@@ -56,7 +56,6 @@ type haLink struct {
 	now       func() time.Time
 
 	mu           sync.Mutex
-	next         uint32
 	waiting      map[uint32]chan *pb.HomeassistantActionResponse
 	answered     bool      // Home Assistant has answered a call since it last connected
 	refusedUntil time.Time // a call went unanswered: refuse at once until then
@@ -100,11 +99,8 @@ func (l *haLink) Call(ctx context.Context, id, action string, entities []string,
 		l.mu.Unlock()
 		return errHANotAllowed
 	}
-	l.next++
-	if l.next == 0 {
-		l.next = 1
-	}
-	cid := l.next
+	// From the device's one counter: the timer list's questions are answered over the same link.
+	cid := component.NextCallID()
 	ch := make(chan *pb.HomeassistantActionResponse, 1)
 	l.waiting[cid] = ch
 	l.mu.Unlock()
