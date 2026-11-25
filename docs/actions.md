@@ -1392,6 +1392,34 @@ actions:
       entity_id: light.kitchen
 ```
 
+## Timers set here in Home Assistant's timer list
+
+Home Assistant 2026.12 gives the device a timer list, `timer_list.<node>_timers`. Timers set by voice,
+on a dashboard or by an automation with `timer_list.create_timer` are in it, and are counted down and
+rung here. The device's own timers, set on the screen, on the setup page, by the assistant or with
+`timer_start`, are not: they run from the device's clock so they ring with Home Assistant away.
+
+When the device may perform Home Assistant actions, they are in the list too: each one gets a
+stand-in there, and dashboards, automations and voice see it beside Home Assistant's own:
+
+- Pausing, resuming, adding or removing time and canceling it in Home Assistant does the same to the
+  timer here, and doing it here does it there.
+- The timer here still counts down and rings, once, also when the stand-in finishes first.
+- A timer set while Home Assistant is away is added once it is back, one changed or canceled
+  meanwhile is changed or canceled there, and one whose stand-in is gone gets a new one. Right after
+  Home Assistant is back, the device's timer wins over what Home Assistant had before it went.
+- Silent timers (`timer_start_silent`) stay out: they show a wait that an automation keeps. So do an
+  add-on's timers: they belong to the add-on and are not kept over a restart.
+
+The device adds the stand-ins through actions, which needs **Allow the device to perform Home Assistant
+actions** on in the device's ESPHome options (Settings > Devices & services > ESPHome > the device >
+Configure). There is no setting on the device for it: the device cannot tell whether that is on, so it
+asks once per connection, when it first has a timer of its own. With actions off, Home Assistant does
+not answer and raises one repair saying how to turn them on; the device then leaves its timers out of
+the list until Home Assistant connects again. Nothing is asked while the device has no timers of its
+own, and Home Assistant versions before 2026.12 are never asked.
+
+
 ## Follow Home Assistant helpers as alarms
 
 In YAML, refer to this action as `esphome.<node>_alarms_follow`.
