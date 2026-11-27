@@ -274,8 +274,8 @@ var tuningSet = onRadar(&asp.Radar, nil)
 // as radarCurves' were with no tuning at all, rising evenly from 16 to the same top as the Dot's do.
 // Worked out from a unit's own files on three stations' worth of music (TestVolumeInFrontKeepsTheLoudness,
 // against untunedCurves). Its EQ changes filter at steps 16, 19, 22 and 25, and the gain jumps at 16
-// and 25. Full volume is 8.7 dB short of the vendor's own: the dial tops out where it did before, and
-// how much louder it should go is for listening to decide.
+// and 25. Full volume is 8.7 dB short of the vendor's own. These play only where the unit has no
+// VolumeCurves.xml in the store; with it, the steps are the unit's own (vendor_volume.go).
 var firstCurves = map[string][VolumeSteps + 1]float64{
 	"radar": {
 		-90, -57.4, -54.4, -50.4, -49.4, -47.4, -45.4, -43.4, -41.4, -40.4,
