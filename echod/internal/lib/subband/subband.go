@@ -60,7 +60,7 @@ type geometry struct {
 	weightsFile string
 }
 
-// The two front ends, from each firmware's own AFE.cfg.
+// The front ends, from each firmware's own AFE.cfg.
 var known = []geometry{
 	{
 		name:        "FilterBank_640 + FBF",
@@ -104,6 +104,26 @@ var known = []geometry{
 		boostDB:     7.2,
 		windowFile:  "coefs_FilterBank_AnalysisSynthesis_768cvxGLow.cfg",
 		weightsFile: "coefs_FBFV2_LowLatency_8beams.cfg",
+	},
+	{
+		// The Echo 2nd gen: the same bank and eight four-tap beams over four of the seven
+		// microphones, channels [0,1,3,4] as its AFE.cfg "ASR MicChannelMapper" selects, in a file of
+		// its own. Read with them, the beams face 45 degrees apart, 20 dB or more louder toward their
+		// own direction than away; any other selection or order leaves most facing one way. The file
+		// runs beam, microphone, band, tap, real and imaginary side by side.
+		name:        "FilterBank_768cvxGLow + FBFV2 8 beams, 4mics Sq",
+		Bands:       128,
+		FFTLen:      256,
+		Hop:         128,
+		WindowLen:   768,
+		Beams:       8,
+		Taps:        4,
+		order:       "emat",
+		perGroup:    1,
+		mics:        []int{0, 1, 3, 4},
+		boostDB:     7.2,
+		windowFile:  "coefs_FilterBank_AnalysisSynthesis_768cvxGLow.cfg",
+		weightsFile: "coefs_FBFV2_4micsSq_8beams_idnr_m15_lowLatency.cfg",
 	},
 }
 
