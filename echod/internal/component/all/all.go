@@ -67,6 +67,7 @@ import (
 	_ "github.com/HuskerMinion/techo5/echod/internal/feature/timezone"
 	_ "github.com/HuskerMinion/techo5/echod/internal/feature/touched"
 	_ "github.com/HuskerMinion/techo5/echod/internal/feature/ultrasound"
+	_ "github.com/HuskerMinion/techo5/echod/internal/feature/vapick"
 	_ "github.com/HuskerMinion/techo5/echod/internal/feature/video"
 	_ "github.com/HuskerMinion/techo5/echod/internal/feature/voice"
 	_ "github.com/HuskerMinion/techo5/echod/internal/feature/wakeword"

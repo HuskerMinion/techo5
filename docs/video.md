@@ -130,6 +130,25 @@ A live stream can't be moved through: the app is told so, and it plays on.
   a tap brings them up, a swipe down ends it.
   The Spot is never brighter than 30% at night anyway, video or not.
 
+## Choosing a search by touch (Video Assistant)
+
+If you run a Video Assistant server at home, a voice search that finds several videos can be chosen
+on the Show itself instead of the assistant guessing which one you meant:
+
+1. Set the three settings under **Screen → Video → Video Assistant**: the server's address, its API
+   token, and the number this device is on the server's player list.
+2. Home Assistant's Video Assistant integration calls the device's `show_pick` action with the words
+   that were said. The device asks the server for the results and shows them as a list — poster,
+   title, year or series — full screen.
+3. **Tap one** and the device tells the server to play it (`POST /api/play`, naming this player);
+   the server resolves the stream for this device and sends it through the ordinary `play_video`
+   path, exactly as any other video. Swipe to reach the rows past the first few; the **×** puts the
+   list away, and nobody tapping within about a minute and a half closes it with nothing played.
+
+The device knows nothing about the library behind the server: it shows what the server searched for
+and hands a tap back to it. The search itself, and what gets played, stay the server's business. The
+list is offered on the Show; the Spot and the Dot do not take it.
+
 ## Good to know
 
 - **The Show fetches whatever address it's given.** That's already true of DLNA music. Only

@@ -49,6 +49,7 @@ func videoSection(w http.ResponseWriter, token string) {
 		fmt.Fprintf(w, `</ul><p><label><input type="checkbox" name="forget" value="yes" style="width:auto"> %s</label></p>`,
 			trf(plural(n, "web_video_forget_d_address", "web_video_forget_d_addresses"), n))
 	}
+	vaFields(w)
 	fmt.Fprintf(w, `<p><button type="submit">%s</button></p></form>`, tr("web_save"))
 	sectionClose(w)
 }
@@ -64,10 +65,16 @@ func videoSummary(c config.Video, installed bool) []string {
 	case c.DLNA:
 		return []string{tr("web_on"), tr("web_video_dlna_on")}
 	}
+	if config.Get().VideoPick.On {
+		return []string{tr("web_on"), tr("web_video_va_pick_on")}
+	}
 	return []string{tr("web_on")}
 }
 
 func saveVideo(r *http.Request) string {
+	if problem := saveVideoPick(r); problem != "" {
+		return problem
+	}
 	on := func(name string) bool { return r.PostFormValue(name) == "yes" }
 	if on("on") != config.Get().Video.On {
 		video.SetOn(on("on"))

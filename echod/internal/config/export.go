@@ -297,6 +297,7 @@ func ClearSecrets(c *Config) {
 	c.CamStream.Pass = ""
 	c.Realtime.Key = ""
 	c.Realtime.MCPToken = ""
+	c.VideoPick.Token = ""
 	for i := range c.Deck.Computers {
 		c.Deck.Computers[i].Key = ""
 	}
@@ -327,6 +328,7 @@ func KeepSecrets(c *Config, from Config) (reenter []string) {
 	keep(&c.Brain.Key, from.Brain.Key, c.Brain.LLM == from.Brain.LLM, "the assistant's key")
 	keep(&c.Dashboard.Key, from.Dashboard.Key, c.Dashboard.Server == from.Dashboard.Server, "the dashboard server's key")
 	keep(&c.MusicAssistant.Token, from.MusicAssistant.Token, c.MusicAssistant.URL == from.MusicAssistant.URL, "Music Assistant's token")
+	keep(&c.VideoPick.Token, from.VideoPick.Token, c.VideoPick.URL == from.VideoPick.URL, "Video Assistant's token")
 	keep(&c.Home.Immich.Key, from.Home.Immich.Key, c.Home.Immich.Server == from.Home.Immich.Server, "Immich's key")
 	keep(&c.Home.Reolink.Pass, from.Home.Reolink.Pass,
 		c.Home.Reolink.Base == from.Home.Reolink.Base && c.Home.Reolink.User == from.Home.Reolink.User &&

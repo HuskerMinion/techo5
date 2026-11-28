@@ -12,6 +12,7 @@ import (
 type pageID struct {
 	phase                                                 string
 	call, ring, pin, ask, videoAsk, video, pairing, wifi  bool
+	pick                                                  bool
 	qr, camTest, sheet, picker, camera, alert, calendar   bool
 	deck, radar, weather, dash, dashSheet, playing, strip bool
 	drawer, drawerPick, saver, sunrise, redClock          bool
@@ -41,7 +42,7 @@ type libPageID struct {
 func pageOf(s *scene) pageID {
 	p := pageID{
 		phase: s.phase, call: s.callPageUp(), ring: s.ring.any(), pin: s.pin.open, ask: s.setupAsking,
-		videoAsk: s.showVideoAsk, video: s.showVideo, pairing: s.bt.Pairing, wifi: s.showWifi,
+		videoAsk: s.showVideoAsk, video: s.showVideo, pairing: s.bt.Pairing, wifi: s.showWifi, pick: s.showPick,
 		qr: s.qrscan != nil, camTest: s.camtest != nil, sheet: s.showSheet, picker: s.showSheet && s.sheet.picker != "",
 		camera: s.showCamera, alert: s.showAlert, calendar: s.showCalendar, deck: s.showDeck, radar: s.showRadar,
 		weather: s.showWeather, dash: s.showDash, dashSheet: s.showDash && s.dashSheetUp(), playing: s.nowPlaying,

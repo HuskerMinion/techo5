@@ -30,6 +30,7 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/feature/talkback"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/tessera"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/timer"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/vapick"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/video"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/hass"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/locale"
@@ -372,6 +373,12 @@ type scene struct {
 	showVideoAsk  bool
 	videoAsk      videoAsk
 
+	// pick is the Video Assistant picker, a search to be chosen by a finger (feature/vapick,
+	// render_pick.go); showPick is its page and pickFrom the first row it draws.
+	showPick bool
+	pick     vapick.State
+	pickFrom int
+
 	// press is the finger a press is shown under, while there is one (press.go).
 	press pressView
 }
@@ -439,6 +446,9 @@ type renderer struct {
 	// what of the canvas goes over the picture (render_video.go).
 	videoZones []videoZone
 	videoOver  image.Rectangle
+	// pickZones are the picker's rows as last drawn and pickCloseAt its × , under zmu (render_pick.go).
+	pickZones   []pickZone
+	pickCloseAt image.Rectangle
 	// seekBars is the bar to seek on that a page drew, the video's or Now Playing's (seekbar.go).
 	seekBars seekBars
 
@@ -731,6 +741,8 @@ func (r *renderer) draw(s scene) {
 	}
 	r.zmu.Lock()
 	r.videoZones = nil
+	r.pickZones = nil
+	r.pickCloseAt = image.Rectangle{}
 	r.zmu.Unlock()
 	// A cue turn goes over the page it was on, the night clock included, when that page is one to be
 	// looked at rather than answered (render_cue.go). Rainbow's begins before the page.
@@ -812,6 +824,11 @@ func (r *renderer) draw(s scene) {
 	// through. Over the Wi-Fi page and the settings, where it is opened from as often as from the clock.
 	if s.portal != nil {
 		r.portalPage(s)
+		return
+	}
+	// A Video Assistant search waiting to be chosen: the list is the screen (render_pick.go).
+	if s.showPick {
+		r.pickPage(s)
 		return
 	}
 	if s.bt.Pairing {

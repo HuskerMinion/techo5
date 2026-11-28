@@ -63,6 +63,7 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/feature/talkback"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/tessera"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/timer"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/vapick"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/video"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/voice"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/ambient"
@@ -551,8 +552,11 @@ type Display struct {
 	cask          askLatch // the cast question drawn (castScene), so a tap answers that one once it has settled
 	pask          askLatch // the setup page's asking, drawn (pageAsk)
 	portalAsk     askLatch // the sign-in page drawn (portal_page.go), so a tap answers the page on the screen
-	videoLit      uint64   // the last video that lit the panel (frame)
-	castAskLit    bool     // the question a phone is waiting behind has lit the panel (castLights)
+	// The picker page (pick.go): the list it shows, and which row it draws first while that list is up.
+	pickQuery  string
+	pickFrom   int
+	videoLit   uint64 // the last video that lit the panel (frame)
+	castAskLit bool   // the question a phone is waiting behind has lit the panel (castLights)
 
 	// notifyLit is the last notification that lit the panel (frame), once per notification like
 	// videoLit. notifySeen is the notification the screen may show at night: the one that came up by
@@ -695,6 +699,7 @@ func build() *Display {
 	})
 	btaudio.Get().Changed.Listen(func(btaudio.State) { d.wake() })
 	phone.Get().Changed.Listen(func(phone.State) { d.wake() })
+	vapick.Get().Changed.Listen(func(struct{}) { d.wake() })
 	doorbell.Get().Changed.Listen(func(struct{}) { d.wake() })
 	camstream.Get().Changed.Listen(func(struct{}) {
 		d.relight(true) // a dark panel keeps a little light while the camera is watched (watchedLight)
@@ -1412,6 +1417,13 @@ func (d *Display) gesture(g touch.Gesture) {
 	// A DLNA video asking to be shown, the same way; and then the video page, which takes every finger.
 	if _, _, _, asking := video.Get().Asking(); asking {
 		d.videoAskGesture(g)
+		d.wake()
+		return
+	}
+	// A Video Assistant search waiting to be chosen: the list takes every finger, over a video that
+	// keeps playing its sound underneath (pick.go).
+	if vapick.Get().Showing() {
+		d.pickGesture(g)
 		d.wake()
 		return
 	}
@@ -3329,6 +3341,7 @@ func (d *Display) frame() (next time.Duration) {
 	}
 	d.pask.drawn(drawnPage, now)
 	d.videoScene(&s, now)
+	d.pickScene(&s, now)
 	d.addonCovered(&s)
 	d.castLatch(&s, cast.Get().AskID(), now) // after the scene says what is over the question
 	d.portalLatch(&s, now)
