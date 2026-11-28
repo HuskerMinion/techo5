@@ -2282,7 +2282,7 @@ phrase, 16 characters or more: anything on the network that hears the devices ca
 fits. The house word is case-sensitive: it has to match exactly, capitals included. When another device refuses this one's
 announcements for having a different word, the setup page names it next to the house word for an
 hour, and the log says so.
-With the switch on and no house word, the setup page and the device's log say it is doing nothing.
+With the switch on and no house word, the setup page and the device's log say it is doing nothing, and the **House word** diagnostic in Home Assistant reads `Not set`.
 
 The wake sound doesn't wait for that. A device that heard its wake word for sure and clearly chimes the
 moment it hears it, as a device on its own does, and the devices decide while you go on talking. The

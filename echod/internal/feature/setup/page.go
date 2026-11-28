@@ -1244,7 +1244,8 @@ func shortWordNote(word string) string {
 // saveHouse keeps the word, and then tells the web feature to look again: the port announcements
 // arrive on is only listening while the word is set, and without the nudge it opens on that
 // feature's own next look, up to a minute later. The first announcement after setup is exactly the
-// one somebody is standing there waiting for.
+// one somebody is standing there waiting for. Home Assistant's House word sensor is told too, so the
+// device page stops showing it as not set the moment it is.
 func saveHouse(v string) string {
 	word := strings.TrimSpace(v)
 	if strings.ContainsAny(word, "\r\n") {
@@ -1255,6 +1256,7 @@ func saveHouse(v string) string {
 	}
 	slog.Info("setup page: the house word was set", "set", word != "")
 	web.Wake()
+	diag.HouseWordChanged()
 	return ""
 }
 

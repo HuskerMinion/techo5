@@ -58,6 +58,8 @@ type Diag struct {
 	purge  *esphome.Button
 	// flash is the eMMC's own report of its wear and what has been written to it since boot.
 	flash *flash
+	// house is whether a house word is set, and nothing more about it.
+	house *houseWord
 
 	// restart is the daemon restarting on request: the way out of a state nothing else clears, without
 	// pulling the plug.
@@ -123,7 +125,7 @@ var (
 
 func Get() *Diag {
 	once.Do(func() {
-		shared = &Diag{wake: make(chan struct{}, 1)}
+		shared = &Diag{wake: make(chan struct{}, 1), house: newHouseWord()}
 		shared.storage()
 		shared.hardware()
 		shared.radio()
@@ -158,6 +160,7 @@ func (d *Diag) Entities() []esphome.Entity {
 		out = append(out, d.bootReason)
 	}
 	out = append(out, d.flash.entities()...)
+	out = append(out, d.house.sensor)
 	// An app on a tablet may not read /proc/stat; a sensor that could never have a value is left out.
 	if _, _, ok := (metrics.Reader{}).CPUTime(); ok {
 		out = append(out, d.cpu)
@@ -746,6 +749,7 @@ func (d *Diag) Measure() {
 // cache. It runs with the rest so the numbers are there before Home Assistant asks.
 func (d *Diag) Restore(c config.Config) {
 	d.Measure()
+	d.house.follow(c.Home.HouseWord, true)
 
 	d.interval.Set(float32(c.Diag.Interval))
 	slog.Info("restored", "what", d.interval.ObjectID, "using", c.Diag.Interval)
@@ -799,6 +803,7 @@ func (d *Diag) Sample() {
 	d.wireless()
 	d.room()
 	d.flash.sample(time.Now())
+	d.house.follow(config.Get().Home.HouseWord, false)
 }
 
 // room is what the level the ring can react to is reading, and the room's floor under it.

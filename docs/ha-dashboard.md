@@ -92,6 +92,12 @@ updated every ten minutes. It starts again from zero at every boot, and Home Ass
 count that as a new cycle, so a statistics graph or card set to a day shows the writes per day. An
 eMMC older than version 5.0 keeps no estimate, so on one of those only Flash data written is offered.
 
+**House word** is `Set` or `Not set`. Without one, Nearest device answers, announcements, the intercom
+and shared settings do nothing on that device, so a new device that was never given one stands out
+here, and an automation on `Not set` can raise a notification for it.
+It changes as soon as the word is saved on the setup page. It never shows the word itself, or
+anything about it.
+
 ## Stop every device at once
 
 This script stops whatever every TECHO5 device is doing: a voice request and anything playing. It
