@@ -30,12 +30,24 @@ type fir struct {
 	from, other           []complex64
 	done                  int
 	fading, settled       bool
+
+	// part, where the block is a power of two, convolves in partitions instead (partitioned.go): the
+	// same output, at a fraction of the work. The fields above then hold only the fade's state.
+	part *partitioned
 }
 
 // newFIR sizes the transform for filters of len(taps[0]) against blocks of block samples, and
 // transforms each of them once. The transform has to hold one block plus the filter's overlap,
 // rounded up to a power of two.
 func newFIR(filters [][]float32, block int) *fir {
+	if block >= 2 && block&(block-1) == 0 {
+		return &fir{block: block, part: newPartitioned(filters, block)}
+	}
+	return newPlainFIR(filters, block)
+}
+
+// newPlainFIR is the overlap-save of one transform per block, for blocks that are not a power of two.
+func newPlainFIR(filters [][]float32, block int) *fir {
 	n := 1
 	for n < block+len(filters[0])-1 {
 		n <<= 1
@@ -64,6 +76,14 @@ func (f *fir) fade(frames, frame int) {
 	if frames <= 0 || frame <= 0 {
 		return
 	}
+	if f.part != nil {
+		if len(f.part.hs) < 2 {
+			return
+		}
+		f.fadeFrames, f.fadeFrame = frames, frame
+		f.part.fadeOn()
+		return
+	}
 	if len(f.hs) < 2 {
 		return
 	}
@@ -87,6 +107,20 @@ func (f *fir) weight(done int) float32 {
 // every change of volume, and a fade restarted from where it had got to is what it then plays. So it
 // is called on a change of volume, not on every block (Chain.Volume).
 func (f *fir) use(i int) {
+	if f.part != nil {
+		if i < 0 || i >= len(f.part.hs) {
+			return
+		}
+		if f.fadeFrames == 0 || !f.settled {
+			f.part.take(i)
+			f.settled, f.fading = true, false
+			return
+		}
+		f.part.fadeFrom(f.fading, f.weight(f.done))
+		f.part.take(i)
+		f.done, f.fading = 0, true
+		return
+	}
 	if i < 0 || i >= len(f.hs) {
 		return
 	}
@@ -107,6 +141,9 @@ func (f *fir) use(i int) {
 }
 
 func (f *fir) reset() {
+	if f.part != nil {
+		f.part.reset()
+	}
 	clear(f.tail)
 	if f.fading {
 		f.fading, f.done = false, 0
@@ -117,6 +154,22 @@ func (f *fir) reset() {
 func (f *fir) process(x []float32) {
 	if len(x) != f.block {
 		panic("asp: block is not the size the filter was built for")
+	}
+	if f.part != nil {
+		y, from := f.part.process(x, f.fading)
+		if !f.fading {
+			copy(x, y)
+			return
+		}
+		for i := range x {
+			w := f.weight(f.done + i)
+			x[i] = w*y[i] + (1-w)*from[i]
+		}
+		f.done += len(x)
+		if f.done >= f.fadeFrames*f.fadeFrame {
+			f.fading = false
+		}
+		return
 	}
 
 	for i, v := range f.tail {

@@ -194,9 +194,10 @@ func TestRadarAgainstReference(t *testing.T) {
 			}
 		}
 
-		// The speaker runs the chain on 1024-sample periods, where the reference runs 384-sample
-		// frames. The filter and the parametric EQ are exact at any block size, so at a volume that
-		// does not change they are checked through it too; the compressor's output is not, as a period that is not whole
+		// The speaker runs the chain on 1024-sample periods, which take the partitioned convolution
+		// (partitioned.go) where the reference's 384-sample frames take the plain one. The filter and
+		// the parametric EQ are exact at any block size, so at a volume that does not change they are
+		// checked through it too; the compressor's output is not, as a period that is not whole
 		// milliseconds is delayed through its queue.
 		if len(gc.Schedule) != 1 || nch != 1 {
 			continue
