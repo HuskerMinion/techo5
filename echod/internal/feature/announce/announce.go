@@ -49,6 +49,12 @@ const (
 	// sendWait bounds telling one device, so a device that is off does not hold up the rest.
 	sendWait = 4 * time.Second
 
+	// sendRate is the slowest each device's copy of a voice is allowed to go, in bytes a second, on
+	// top of sendWait. Every device is sent its copy at once, so a Dot telling six others pushes six
+	// clips through one radio: a seven-second clip is a megabyte and a half, which sendWait alone
+	// does not cover on a weak link, and every copy ran out of time together (#787).
+	sendRate = 32 << 10
+
 	// maxText is as much as an announcement carries: a line, not a letter.
 	maxText = 160
 
@@ -468,7 +474,7 @@ func deliver(word string, to []Peer, m Message) {
 }
 
 func post(p Peer, word string, body []byte, headers map[string]string) error {
-	ctx, cancel := context.WithTimeout(context.Background(), sendWait)
+	ctx, cancel := context.WithTimeout(context.Background(), waitFor(len(body)))
 	defer cancel()
 	addr := net.JoinHostPort(p.Address, fmt.Sprint(p.Port))
 	// Twice at most: the second time signed by the other device's clock, when it says ours is out.
@@ -499,6 +505,11 @@ func post(p Peer, word string, body []byte, headers map[string]string) error {
 		}
 		return nil
 	}
+}
+
+// waitFor is how long telling one device may take, for a body of n bytes.
+func waitFor(n int) time.Duration {
+	return sendWait + time.Duration(n)*time.Second/sendRate
 }
 
 func clip(s string, n int) string {

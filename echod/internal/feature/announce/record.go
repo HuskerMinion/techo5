@@ -8,6 +8,7 @@ import (
 
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/mic"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/speaker"
+	"github.com/HuskerMinion/techo5/echod/internal/lib/endpoint"
 )
 
 // Recording what somebody says, to send to the other rooms.
@@ -58,42 +59,98 @@ func record(ctx context.Context, finish <-chan struct{}) []int16 {
 	frames, stop := mic.Get().Listen("announce")
 	defer stop()
 
-	started := time.Now()
 	deadline := time.NewTimer(longest)
 	defer deadline.Stop()
 
-	var said []int16
-	var lastSound time.Time
+	var e ending
 	for {
 		select {
 		case <-ctx.Done():
 			return nil
 		case <-finish:
-			return trim(said)
+			return e.clip()
 		case <-deadline.C:
 			slog.Info("announcement recording reached the ceiling", "seconds", longest.Seconds())
-			return trim(said)
+			return e.clip()
 		case f, ok := <-frames:
-			if !ok {
-				return trim(said)
-			}
-			if time.Since(started) < leadIn {
-				continue
-			}
-			said = append(said, f...)
-
-			if loud(f) {
-				lastSound = time.Now()
-				continue
-			}
-			// Silence only ends it once something has been said: a device that gave up before anybody
-			// started would be a device you have to talk over.
-			if !lastSound.IsZero() && time.Since(lastSound) > hush {
-				return trim(said)
+			if !ok || e.take(f) {
+				return e.clip()
 			}
 		}
 	}
 }
+
+// toneOut is how long after the microphone opens the prompt can still be heard in it. The end of
+// speech is measured against the loudest thing heard, and the prompt is not the talker.
+const toneOut = 500 * time.Millisecond
+
+// ending is a recording as it comes in, and when it is over.
+//
+// It is over on whichever says so first. A stretch of hush with nothing in it over quietFloor is a
+// quiet room after somebody stopped. But a room with people or a television in it goes over that
+// floor every second or so, and noise reduction and the microphone's leveling only make that more
+// likely, so there it would run to the ceiling and send the room to every other room (#787). The
+// other is how a request ends (package endpoint): the talker is near the device and the room is
+// not, so once the level has fallen well under the talker's own loudest and stayed there for hush,
+// they have stopped, however loud the room is. That one also says where they stopped, so the room
+// after the last word is cut off rather than sent.
+type ending struct {
+	said  []int16
+	heard int // samples taken in, the dropped lead-in too
+
+	lastLoud int // len(said) at the end of the last loud frame, or 0 for none yet
+
+	ep   *endpoint.Detector // from the first loud frame after the prompt, nil until then
+	from int                // len(said) when ep started
+	cut  int                // where ep said the talker stopped, or 0
+}
+
+// hushWindows is hush in the endpoint's windows.
+var hushWindows = int(hush / (time.Second * endpoint.Window / mic.Rate))
+
+// take adds a frame and reports whether the recording is over.
+func (e *ending) take(f []int16) bool {
+	before := e.heard
+	e.heard += len(f)
+	if before < samplesIn(leadIn) {
+		return false
+	}
+	e.said = append(e.said, f...)
+	if len(e.said) >= samplesIn(longest) {
+		slog.Info("announcement recording reached the ceiling", "seconds", longest.Seconds())
+		return true
+	}
+
+	if loud(f) {
+		e.lastLoud = len(e.said)
+		// Silence only ends it once something has been said: a device that gave up before anybody
+		// started would be a device you have to talk over.
+		if e.ep == nil && before >= samplesIn(toneOut) {
+			e.ep = endpoint.New(endpoint.Settings{On: endpoint.Default.On, Off: endpoint.Default.Off,
+				Quiet: hushWindows, Speech: endpoint.Default.Speech})
+			e.from = len(e.said) - len(f)
+		}
+	}
+	if e.ep != nil && e.ep.Feed(f) {
+		e.cut = e.from + e.ep.EndedAt()
+		return true
+	}
+	return e.lastLoud > 0 && len(e.said)-e.lastLoud > samplesIn(hush)
+}
+
+// clip is what was said: up to where the talker stopped, if that is known, less the trailing
+// silence. Where they stopped is the last window near their own level, and a last word said softer
+// than the rest falls under that sooner than under the floor, so twice the tail is kept after it
+// (#464).
+func (e *ending) clip() []int16 {
+	said := e.said
+	if e.cut > 0 {
+		said = said[:min(len(said), e.cut+2*tail)]
+	}
+	return trim(said)
+}
+
+func samplesIn(d time.Duration) int { return int(d * mic.Rate / time.Second) }
 
 // promptLevel is how loud the prompt is: enough to be heard by whoever asked for it, not enough to
 // carry into the next room at night.
@@ -109,14 +166,14 @@ func loud(frame []int16) bool {
 	return false
 }
 
+// tail is kept after the last loud block: the fade of the last word is below the floor, and cutting
+// it there clips the word in the other rooms (#464).
+const tail = mic.Rate / 4 // a quarter of a second
+
 // trim takes the trailing silence off, since it would be played in every room, and reports nothing
 // at all when what is left is too short to be anybody speaking.
 func trim(said []int16) []int16 {
 	const shortest = mic.Rate / 2 // half a second
-	// tail is kept after the last loud block: the fade of the last word is below the floor, and
-	// cutting it there clips the word in the other rooms (#464).
-	const tail = mic.Rate / 4 // a quarter of a second
-
 	end := len(said)
 	for end > 0 && !loud(said[max(0, end-mic.Rate/20):end]) {
 		end -= mic.Rate / 20
