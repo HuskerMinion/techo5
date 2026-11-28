@@ -55,6 +55,10 @@ const (
 	// clock". Publishing "Connecting" on every pass made the sensor alternate with "Waiting" every
 	// ten seconds, which floods Home Assistant and made a last_changed-based monitor unusable.
 	statusAfterFails = 3
+
+	// sendFailsAllowed is how many steps in a row may fail to send on a link that is still up before
+	// it is dropped. A failed step is tried again at the next poll, a second later.
+	sendFailsAllowed = 3
 )
 
 // The reconnect waits are variables so tests can shorten them: a real attempt spends ten seconds
@@ -665,12 +669,21 @@ func (f *Feature) serve(ctx context.Context, c *conn, b *Bridge, address string)
 	ticker := time.NewTicker(pollInterval)
 	defer ticker.Stop()
 
+	// A send that fails on a link that is still up is tried again at the next poll: what was not
+	// sent stays due in the bridge. Only a link that has gone, or keeps failing, ends the serve.
+	fails := 0
 	step := func() bool {
 		now := time.Now()
 		if err := b.Step(timers(now), now); err != nil {
-			slog.Warn("wall clock: sending failed", "err", err)
-			return false
+			fails++
+			if c.Err() != nil || fails >= sendFailsAllowed {
+				slog.Warn("wall clock: sending failed", "err", err)
+				return false
+			}
+			slog.Info("wall clock: sending failed, trying again", "err", err)
+			return true
 		}
+		fails = 0
 		return true
 	}
 	if !step() {

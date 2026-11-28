@@ -1,6 +1,7 @@
 package wallclock
 
 import (
+	"errors"
 	"log/slog"
 	"testing"
 	"time"
@@ -332,4 +333,80 @@ func TestPausedTimerIsNotAnAlert(t *testing.T) {
 		t.Fatal(err)
 	}
 	out.expect(t)
+}
+
+// timeinfos counts the time sends among the calls.
+func (r *recorder) timeinfos() int {
+	n := 0
+	for _, c := range r.calls {
+		if c.name == "timeinfo" {
+			n++
+		}
+	}
+	return n
+}
+
+// A clock just reset can miss the first send, so the time goes again 5 and 30 seconds after connect,
+// and then every 30 minutes as before (techo5#793).
+func TestTimeIsSentAgainAfterConnect(t *testing.T) {
+	out := &recorder{}
+	b := newTestBridge(out)
+	if err := b.OnConnect(start); err != nil {
+		t.Fatal(err)
+	}
+	out.reset()
+
+	want := map[time.Duration]int{5 * time.Second: 1, 30 * time.Second: 1, 30*time.Second + 30*time.Minute: 1}
+	for s := time.Duration(0); s <= 31*time.Minute; s += time.Second {
+		out.reset()
+		if err := b.Step(nil, start.Add(s)); err != nil {
+			t.Fatal(err)
+		}
+		if got := out.timeinfos(); got != want[s] {
+			t.Fatalf("at +%s sent the time %d times, want %d", s, got, want[s])
+		}
+	}
+
+	// A new connect starts the schedule over.
+	at := start.Add(time.Hour)
+	if err := b.OnConnect(at); err != nil {
+		t.Fatal(err)
+	}
+	out.reset()
+	if err := b.Step(nil, at.Add(5*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if out.timeinfos() != 1 {
+		t.Fatalf("after a reconnect the 5-second send did not come: %v", out.calls)
+	}
+}
+
+// A send that failed stays due, and the next step tries it again rather than waiting for the next
+// one on the schedule.
+func TestAFailedTimeSendIsRetried(t *testing.T) {
+	out := &recorder{}
+	b := newTestBridge(out)
+	if err := b.OnConnect(start); err != nil {
+		t.Fatal(err)
+	}
+
+	out.err = errors.New("write frame: broken")
+	if err := b.Step(nil, start.Add(5*time.Second)); err == nil {
+		t.Fatal("a failed send was not reported")
+	}
+	out.err = nil
+	out.reset()
+	if err := b.Step(nil, start.Add(6*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if out.timeinfos() != 1 {
+		t.Fatalf("the failed send was not retried: %v", out.calls)
+	}
+	out.reset()
+	if err := b.Step(nil, start.Add(7*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if out.timeinfos() != 0 {
+		t.Fatalf("the retry was sent again: %v", out.calls)
+	}
 }

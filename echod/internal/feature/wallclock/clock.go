@@ -14,8 +14,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/HuskerMinion/techo5/echod/internal/lib/agt"
@@ -37,6 +39,9 @@ type conn struct {
 
 	deframer agt.Deframer
 	frames   chan agt.Frame
+
+	// heard counts the frames drained after the handshake.
+	heard atomic.Int64
 
 	// sent is a one-deep signal that a frame has gone out. Sniff mode is left by the kernel for
 	// every write, so the wall clock feature uses this to ask for it again soon after the last one.
@@ -72,7 +77,25 @@ func dial(ctx context.Context, mac string, connectTimeout, handshakeTimeout time
 		c.close()
 		return nil, err
 	}
+	go c.drain()
 	return c, nil
+}
+
+// drain reads the clock's frames once the handshake is done, so the read loop never stalls on a full
+// channel and the clock's replies are seen in the log. Nothing else reads them after the handshake;
+// with no reader the loop stopped after 32 frames and the link backed up behind it (techo5#793).
+func (c *conn) drain() {
+	for {
+		select {
+		case f := <-c.frames:
+			c.heard.Add(1)
+			msg := agt.DecodeMessage(f.Payload)
+			slog.Debug("wall clock: frame from the clock", "namespace", msg.Namespace, "name", msg.Name,
+				"checksum_ok", f.ChecksumOK, "bytes", len(f.Payload))
+		case <-c.done:
+			return
+		}
+	}
 }
 
 // handshake sends Discover and waits for the clock's Discover.Response.

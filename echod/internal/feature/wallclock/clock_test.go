@@ -168,3 +168,42 @@ func TestLinkLostWhenPeerCloses(t *testing.T) {
 		t.Fatal("Err() should describe the failure")
 	}
 }
+
+// After the handshake the clock's frames are drained, however many come: with nothing reading them
+// the read loop stopped after 32 and the link backed up behind it (techo5#793).
+func TestFramesAfterTheHandshakeDoNotBlock(t *testing.T) {
+	clockFile, linkFile := socketPair(t)
+	link := newConn(linkFile)
+	defer link.close()
+	go link.drain()
+
+	reply, err := hex.DecodeString(strings.ReplaceAll(inboundDiscoverResponse, " ", ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const sent = 200
+	go func() {
+		for range sent {
+			if _, err := clockFile.Write(reply); err != nil {
+				t.Error(err)
+				return
+			}
+		}
+	}()
+
+	deadline := time.Now().Add(5 * time.Second)
+	for link.heard.Load() < sent {
+		if time.Now().After(deadline) {
+			t.Fatalf("drained %d of %d frames", link.heard.Load(), sent)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	select {
+	case <-link.Done():
+		t.Fatalf("the link ended: %v", link.Err())
+	default:
+	}
+	if err := link.Send(agt.ClearIndicator()); err != nil {
+		t.Fatalf("send after the frames: %v", err)
+	}
+}

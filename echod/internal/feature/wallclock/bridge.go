@@ -70,14 +70,20 @@ type Output interface {
 // Config tunes the bridge.
 type Config struct {
 	TimeinfoInterval time.Duration // a real Echo re-sends timeinfo every 30 min
-	PulseClearDelay  time.Duration // let the finish pulse finish before clearing
-	Timezone         *time.Location
-	Log              *slog.Logger
+	// TimeinfoAfterConnect is when, after a connect, the time is sent again. A clock just reset can
+	// miss the first send and keep its hands at twelve until the next interval (techo5#793).
+	TimeinfoAfterConnect []time.Duration
+	PulseClearDelay      time.Duration // let the finish pulse finish before clearing
+	Timezone             *time.Location
+	Log                  *slog.Logger
 }
 
 func (c Config) withDefaults() Config {
 	if c.TimeinfoInterval <= 0 {
 		c.TimeinfoInterval = 30 * time.Minute
+	}
+	if c.TimeinfoAfterConnect == nil {
+		c.TimeinfoAfterConnect = []time.Duration{5 * time.Second, 30 * time.Second}
 	}
 	if c.PulseClearDelay <= 0 {
 		c.PulseClearDelay = 11 * time.Second
@@ -111,6 +117,10 @@ type Bridge struct {
 	finished []string
 
 	timeinfoAt time.Time
+
+	// connectedAt is when the link came up, and resent how many of the sends after connect are done.
+	connectedAt time.Time
+	resent      int
 }
 
 // New builds a bridge.
@@ -122,11 +132,22 @@ func New(cfg Config, out Output) *Bridge {
 // LED. Any previous view of the clock's state is dropped so the next step re-sends every alert.
 func (b *Bridge) OnConnect(now time.Time) error {
 	b.Disconnected()
+	b.connectedAt, b.resent = now, 0
 	if err := b.out.Timeinfo(now); err != nil {
 		return err
 	}
 	b.timeinfoAt = now
 	return b.out.ClearIndicator()
+}
+
+// timeinfoDue is whether the time should be sent now: never sent, the interval is up, or one of the
+// sends after connect has come round. A send that failed leaves it due, so the next step retries it.
+func (b *Bridge) timeinfoDue(now time.Time) bool {
+	if b.timeinfoAt.IsZero() || now.Sub(b.timeinfoAt) >= b.cfg.TimeinfoInterval {
+		return true
+	}
+	after := b.cfg.TimeinfoAfterConnect
+	return !b.connectedAt.IsZero() && b.resent < len(after) && now.Sub(b.connectedAt) >= after[b.resent]
 }
 
 // Disconnected forgets what the clock was told; a reconnected clock starts empty (a dropped link
@@ -139,11 +160,16 @@ func (b *Bridge) Disconnected() {
 
 // Step reads the timer list once and brings the clock up to date.
 func (b *Bridge) Step(timers []Timer, now time.Time) error {
-	if b.timeinfoAt.IsZero() || now.Sub(b.timeinfoAt) >= b.cfg.TimeinfoInterval {
+	if b.timeinfoDue(now) {
 		if err := b.out.Timeinfo(now); err != nil {
 			return err
 		}
 		b.timeinfoAt = now
+		// Every send after connect that has come round is covered by this one.
+		after := b.cfg.TimeinfoAfterConnect
+		for b.resent < len(after) && now.Sub(b.connectedAt) >= after[b.resent] {
+			b.resent++
+		}
 	}
 	return b.reconcile(timers, now)
 }
