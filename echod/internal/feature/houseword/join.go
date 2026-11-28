@@ -384,13 +384,14 @@ func (n *Side) takeOffer(src string, body []byte) (int, any) {
 	// and the setup page says to open it again. Letting the newest win let whatever offered last be the
 	// one asked about; keeping the first let anything that offered first hold the device.
 	if cur := n.current(now); cur != nil {
+		// An offer already allowed stands whoever else offers: the person at the device has answered it.
+		if cur.phase == allowed {
+			return http.StatusConflict, nil
+		}
 		if cur.src != src {
 			slog.Warn("houseword: two devices offered a house word at once; neither is taken", "first_from", cur.from)
 			n.in, n.joinUntil, n.collided = nil, time.Time{}, true
 			go n.changed()
-			return http.StatusConflict, nil
-		}
-		if cur.phase == allowed {
 			return http.StatusConflict, nil
 		}
 		n.in = nil
