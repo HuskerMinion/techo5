@@ -124,6 +124,7 @@ show/radar-alerts-show8.png
 show/alert-page-show8.png
 show/drawer-call-show8.png
 show/setup-ask-show8.png
+show/house-word-ask-show8.png
 show/record-word-take-show8.png
 show/record-word-again-show8.png
 show/photo-sky-show8.png
@@ -334,3 +335,4 @@ spot/addon-card-style-sun-bottom.png
 spot/addon-card-style-sun.png
 spot/addon-card-style-words.png
 spot/addon-card-style-world.png
+spot/house-word-ask.png

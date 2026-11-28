@@ -17,6 +17,7 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/feature/announce"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/dashboard"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/home"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/houseword"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/notify"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/phone"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/remind"
@@ -234,9 +235,11 @@ type roundScene struct {
 	// setupAsking is the setup page asking something of whoever is at the device: a browser waiting to
 	// be let in, or takes of a word to start or a recording of them running (takes, when nobody is
 	// waiting to be let in). Said on the face so that a request for a press is never something only the
-	// browser knows about.
+	// browser knows about. join is an offer of the house word waiting for an answer here
+	// (feature/houseword), when no browser is waiting to be let in.
 	setupAsking bool
 	takes       takes.Card
+	join        houseword.Ask
 
 	// sunrise is how far the light before an alarm has come, 0 to 1, and sunriseFace whether the sun
 	// is drawn with a face on it.
@@ -434,9 +437,12 @@ func (r *roundRenderer) draw(s roundScene) {
 		return
 	}
 	if s.setupAsking {
-		if s.takes.Up() {
+		switch {
+		case s.takes.Up():
 			r.takesFace(s)
-		} else {
+		case s.join.Up():
+			r.joinFace(s)
+		default:
 			r.setupAskFace(s)
 		}
 		return

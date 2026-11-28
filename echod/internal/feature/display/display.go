@@ -49,6 +49,7 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/feature/firstrun"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/hastate"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/home"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/houseword"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/media"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/mute"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/notify"
@@ -705,6 +706,7 @@ func build() *Display {
 	dashboard.Get().Asked.Listen(d.dashboardAsked)
 	deck.Get().Changed.Listen(d.deckChanged)
 	video.Get().Changed.Listen(func(struct{}) { d.wake() })
+	houseword.Get().Changed.Listen(func(struct{}) { d.wake() })
 	assistant.SetScreen(d.showPage)
 	return d
 }
@@ -1336,7 +1338,7 @@ func (d *Display) gesture(g touch.Gesture) {
 	// a word to start, and Stop while they record. Its page takes every tap, and only the answers decide:
 	// the answers on the page that was drawn, once it has been up long enough to have been read
 	// (pageAsk), since the yes is in the same place on each of them.
-	if asking, c := setup.Get().Asking(), takes.Get().Card(); asking != "" || c.Up() {
+	if asking, j, c := setup.Get().Asking(), houseword.Get().Asking(), takes.Get().Card(); asking != "" || j.Up() || c.Up() {
 		if g.Kind == touch.Tap && d.r != nil {
 			drawn, settled := d.pask.answerable(time.Now())
 			switch {
@@ -1344,6 +1346,10 @@ func (d *Display) gesture(g touch.Gesture) {
 			case asking != "":
 				if allow, answered := d.r.askTap(g.X, g.Y); answered && drawn == letInKey(asking) {
 					answerSetup(allow, asking)
+				}
+			case j.Up():
+				if allow, answered := d.r.askTap(g.X, g.Y); answered && drawn == joinKey(j) {
+					answerJoin(allow, j.ID)
 				}
 			case drawn != takesKey(c):
 			case c.Phase == takes.Armed:
@@ -3227,8 +3233,12 @@ func (d *Display) frame() (next time.Duration) {
 	// still standing in it. It was set only on the idle page once, and the press could not be given
 	// without leaving settings first.
 	s.setupAsking = setup.Get().Waiting()
-	// Takes of a word asked for there are the same kind of page, and wait their turn behind a browser
-	// asking to be let in.
+	// An offer of the house word is the same kind of page, behind a browser asking to be let in, and
+	// takes of a word asked for there behind both.
+	if !s.setupAsking {
+		s.join = houseword.Get().Asking()
+		s.setupAsking = s.join.Up()
+	}
 	if !s.setupAsking {
 		s.takes = takes.Get().Card()
 		s.setupAsking = s.takes.Up()
@@ -3236,7 +3246,7 @@ func (d *Display) frame() (next time.Duration) {
 	// What draw() puts over the page (a call, a ring, the PIN pad) leaves it undrawn, and so unanswerable.
 	drawnPage := uint64(0)
 	if s.setupAsking && !s.callPageUp() && !s.ring.any() && !s.pin.open {
-		drawnPage = pageKey(s.takes)
+		drawnPage = pageKey(s.takes, s.join)
 	}
 	d.pask.drawn(drawnPage, now)
 	d.videoScene(&s, now)

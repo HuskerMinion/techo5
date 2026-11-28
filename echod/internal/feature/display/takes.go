@@ -7,6 +7,7 @@ import (
 	"hash/fnv"
 	"time"
 
+	"github.com/HuskerMinion/techo5/echod/internal/feature/houseword"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/security"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/setup"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/takes"
@@ -21,8 +22,11 @@ import (
 // browser should know.
 
 // asksAtDevice is whether the setup page is asking something of whoever is at the device: a browser to
-// be let in, or a recording of takes to be started or stopped. The screen stays up and lit for it.
-func asksAtDevice() bool { return setup.Get().Waiting() || takes.Get().Card().Up() }
+// be let in, an offer of the house word to be allowed, or a recording of takes to be started or stopped.
+// The screen stays up and lit for it.
+func asksAtDevice() bool {
+	return setup.Get().Waiting() || houseword.Get().Asking().Up() || takes.Get().Card().Up()
+}
 
 // pageAsk: the yes of each of the setup page's askings is in the same place (Allow, Start, Stop), so
 // a tap answers only the page that was drawn, and only once it has been up askSettle (askLatch). A
@@ -30,15 +34,42 @@ func asksAtDevice() bool { return setup.Get().Waiting() || takes.Get().Card().Up
 // the tap meant for what was there.
 
 // pageKey names the asking a frame draws: the browser asking to be let in when there is one, or else
-// the takes' card; 0 for none.
-func pageKey(c takes.Card) uint64 {
+// the offer of the house word, or else the takes' card; 0 for none.
+func pageKey(c takes.Card, j houseword.Ask) uint64 {
 	if c.Up() {
 		return takesKey(c)
 	}
 	if asking := setup.Get().Asking(); asking != "" {
 		return letInKey(asking)
 	}
+	if j.Up() {
+		return joinKey(j)
+	}
 	return 0
+}
+
+// joinKey names an offer of the house word: another page from a browser's, and from the next offer's.
+func joinKey(j houseword.Ask) uint64 {
+	h := fnv.New64a()
+	h.Write([]byte("join " + j.ID))
+	return h.Sum64() | 1<<63
+}
+
+// answerJoin answers an offer of the house word. Allow is behind the settings lock, as letting a browser
+// in is: the word decides what the device takes from the network. It allows the offer whose page was
+// tapped, and no other.
+func answerJoin(allow bool, id string) {
+	switch {
+	case !allow:
+		houseword.Get().Decline(id)
+	case security.Locked():
+		openPIN(tr("ui_house_word"), func() {
+			houseword.Get().Allow(id)
+			security.Relock()
+		})
+	default:
+		houseword.Get().Allow(id)
+	}
 }
 
 // letInKey names a browser asking to be let in, and takesKey a takes card: a recording's card is

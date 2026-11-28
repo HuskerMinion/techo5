@@ -2276,7 +2276,8 @@ by default, and it does nothing until the devices share a house word). With two 
 which is the faster one and not always the one you spoke to. With this on, a device that hears its
 wake word tells the others how clearly it heard it and waits a moment to hear from them, and only
 the one that heard it best answers. The others go back to listening. It is on on
-every device unless you turn it off; they need the same house word, set on each device's setup page,
+every device unless you turn it off; they need the same house word, set on each device's setup page
+or handed from one device to another ([Adding a device to the house](#adding-a-device-to-the-house)),
 which signs what they tell each other so nothing else on the network can silence them. Make it a long
 phrase, 16 characters or more: anything on the network that hears the devices can try words until one
 fits. The house word is case-sensitive: it has to match exactly, capitals included. When another device refuses this one's
@@ -2325,6 +2326,46 @@ speak right beside it, lower it on one that answers from across the room. The lo
 device's score on every wake word. If the device that heard you best loses Home Assistant during the
 wait, the others have already stood down: you hear that one's error, as you would with only one
 device, and say it again.
+
+### Adding a device to the house
+
+Instead of typing the house word on every device, type it on one and hand it to the others from there.
+A device with no house word says so on the network, and the setup page of a device that has one lists
+it in the Announcements card (Voice tab, or Sound on a device without microphones) as **New device
+nearby**, with **Add to this house**. A device that was reset or replaced is added again the same way.
+
+1. On the setup page of a device that has the word, press **Add to this house** next to the new device.
+2. Both show the same six-digit code: that setup page, and the new device's screen. A device without a
+   screen shows it on its own setup page (hold the action button to open it).
+3. On the new device, tap **Allow** if the codes match, or press the action button on a device without
+   a screen. A screen locked with a PIN asks for the PIN first.
+4. Back on the first setup page, press **The codes match: send the word**.
+
+The new device keeps the word as if it had been typed. If the codes differ, press **Cancel** on the
+setup page or **Not now** on the new device: something else on the network is in between.
+
+How it stays safe:
+
+- Nothing joins by itself. Add needs a browser let into the setup page of a device in the house, and
+  Allow needs somebody at the new device.
+- The two devices make fresh keys for this one handover (X25519), and the code comes from both keys and
+  both names. The device offering the word commits to its key before it sees the other's, so a device in
+  between can't pick keys that give both sides the same code: it gets two different codes, which is
+  what comparing them catches.
+- The word is sent only once the new device has allowed it, with its answer signed by a key from the
+  exchange. The word travels encrypted (AES-256-GCM) with a key from the exchange and bound to it. A
+  changed, replayed or late message is refused and ends the offer.
+- An offer lasts three minutes and carries one handover. A new device takes one offer at a time and at
+  most five in ten minutes; a device in the house makes at most five Adds in ten minutes.
+- A device that already has a house word takes none this way, so a word that is set can't be changed
+  from the network. To change it, type it on the setup page.
+- The word, the keys and the code are never written to the log.
+- While a device has no house word, its web port (8181) answers these messages, and nothing else that
+  isn't switched on, so that another device can reach it.
+
+On a device without a screen the code is only on its setup page. Compare it there before pressing the
+action button: a press without comparing still works, but then nothing checks that the word went to
+that device and not to something in between.
 
 ### Sounds of your own
 

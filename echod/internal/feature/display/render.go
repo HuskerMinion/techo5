@@ -20,6 +20,7 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/feature/btaudio"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/dashboard"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/home"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/houseword"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/media"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/notify"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/phone"
@@ -328,9 +329,11 @@ type scene struct {
 	// setupAsking is the setup page asking something of whoever is at the device: a browser waiting to
 	// be let in, or takes of a word to start or a recording of them running (takes, when nobody is
 	// waiting to be let in). It is said on the screen so that a request for a press is never something
-	// only the browser knows about.
+	// only the browser knows about. join is an offer of the house word waiting for an answer here
+	// (feature/houseword), when no browser is waiting to be let in.
 	setupAsking bool
 	takes       takes.Card
+	join        houseword.Ask
 
 	// sunrise is how far the light before an alarm has come, 0 to 1, and sunriseFace whether the sun
 	// is drawn with a face on it.
@@ -769,9 +772,12 @@ func (r *renderer) draw(s scene) {
 	// A browser waiting to be let in: the answer is a tap here, since this device has no button for
 	// it. Under a call and under a ringing alarm, both of which are somebody already being answered.
 	if s.setupAsking {
-		if s.takes.Up() {
+		switch {
+		case s.takes.Up():
 			r.takesPage(s)
-		} else {
+		case s.join.Up():
+			r.joinPage(s)
+		default:
 			r.setupAskPage(s)
 		}
 		return
@@ -1615,6 +1621,8 @@ func (r *renderer) footer(s scene) {
 		r.text(r.tiny, tr("record_wake_word"), r.margin, y, amber)
 	case s.setupAsking && s.takes.Up():
 		r.text(r.tiny, tr("record_takes_of_a_word"), r.margin, y, amber)
+	case s.setupAsking && s.join.Up():
+		r.text(r.tiny, tr("ui_house_word_offered"), r.margin, y, amber)
 	case s.setupAsking:
 		r.text(r.tiny, tr("ui_setup_footer_asking"), r.margin, y, amber)
 	case s.missed != "":

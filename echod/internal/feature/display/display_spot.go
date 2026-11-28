@@ -51,6 +51,7 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/feature/firstrun"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/hastate"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/home"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/houseword"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/media"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/mute"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/notify"
@@ -492,6 +493,7 @@ func build() *Display {
 		d.wake()
 	})
 	btaudio.Get().Changed.Listen(func(btaudio.State) { d.wake() })
+	houseword.Get().Changed.Listen(func(struct{}) { d.wake() })
 	d.listenDashboard()
 	assistant.SetScreen(d.showPageSpot)
 	phone.Get().Changed.Listen(d.callLights)
@@ -841,7 +843,7 @@ func (d *Display) gesture(g touch.Gesture) {
 	// a word to start, and Stop, where Start was, while they record. Its face takes every tap, and only
 	// the answers on the face that was drawn decide, once it has been up long enough to have been read
 	// (pageAsk), since the yes is in the same place on each of them.
-	if asking, c := setup.Get().Asking(), takes.Get().Card(); asking != "" || c.Up() {
+	if asking, j, c := setup.Get().Asking(), houseword.Get().Asking(), takes.Get().Card(); asking != "" || j.Up() || c.Up() {
 		if g.Kind == touch.Tap {
 			drawn, settled := d.pask.answerable(time.Now())
 			yes, answered := askTapSpot(g.Y)
@@ -850,6 +852,10 @@ func (d *Display) gesture(g touch.Gesture) {
 			case asking != "":
 				if drawn == letInKey(asking) {
 					answerSetup(yes, asking)
+				}
+			case j.Up():
+				if drawn == joinKey(j) {
+					answerJoin(yes, j.ID)
 				}
 			case drawn != takesKey(c):
 			case c.Phase == takes.Armed:
@@ -1811,8 +1817,12 @@ func (d *Display) frame() (next time.Duration) {
 	// still standing in it. It was set only on the idle page once, and the press could not be given
 	// without leaving settings first.
 	s.setupAsking = setup.Get().Waiting()
-	// Takes of a word asked for there are the same kind of face, and wait their turn behind a browser
-	// asking to be let in.
+	// An offer of the house word is the same kind of face, behind a browser asking to be let in, and
+	// takes of a word asked for there behind both.
+	if !s.setupAsking {
+		s.join = houseword.Get().Asking()
+		s.setupAsking = s.join.Up()
+	}
 	if !s.setupAsking {
 		s.takes = takes.Get().Card()
 		s.setupAsking = s.takes.Up()

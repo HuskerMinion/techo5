@@ -23,6 +23,7 @@ import (
 	esphome "github.com/ygelfand/go-esphome-device"
 
 	"github.com/HuskerMinion/techo5/echod/internal/component"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/houseword"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/voice"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/web"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/buttons"
@@ -267,7 +268,7 @@ func (f *Feature) Waiting() bool {
 // listeners run in no fixed order and this may be asked either side of the page answering. A recording
 // of takes asked for on the page waits for a press the same way, and says the same (feature/takes).
 func (f *Feature) TookPress() bool {
-	if takesTookPress() || firstRunTakesPress() {
+	if takesTookPress() || firstRunTakesPress() || houseword.Get().TookPress() {
 		return true
 	}
 	now := time.Now()
@@ -311,6 +312,11 @@ func (f *Feature) button(e buttons.Event) {
 		}
 	case buttons.Tap:
 		if f.press() {
+			return
+		}
+		// An offer of the house word waiting for an answer here: the press allows it, behind a browser
+		// waiting to be let in, as the screen's page is (feature/houseword).
+		if houseword.Get().Press() {
 			return
 		}
 		if firstRunTakesPress() {

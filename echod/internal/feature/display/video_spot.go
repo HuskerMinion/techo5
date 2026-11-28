@@ -43,7 +43,7 @@ func (d *Display) videoSceneSpot(s *roundScene, now time.Time) {
 	// The setup page's asking the same way (pageAsk): what is drawn over it leaves it unanswerable.
 	drawnPage := uint64(0)
 	if s.setupAsking && s.call.Phase == phone.Idle && !s.ringing.any() && !s.pin.open {
-		drawnPage = pageKey(s.takes)
+		drawnPage = pageKey(s.takes, s.join)
 	}
 	d.pask.drawn(drawnPage, now)
 	// How a place chosen on the bar would be sent, worked out before d.mu: it asks the player and the
