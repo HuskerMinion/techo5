@@ -179,10 +179,6 @@ func newFinderTuned(t finderTuning) *finder {
 	return f
 }
 
-// look takes one frame without the loopback. playing is whether the speaker is, which with nothing
-// to take it out by means nothing can be told.
-func (f *finder) look(mics [][]int16, playing bool) { f.lookRef(mics, nil, playing) }
-
 // lookRef takes one frame and the loopback of the same time, nil when there is none.
 func (f *finder) lookRef(mics [][]int16, ref []int16, playing bool) {
 	chans := make([][]int16, 0, len(arrayGeometry)+1)

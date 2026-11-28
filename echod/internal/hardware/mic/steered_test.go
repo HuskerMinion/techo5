@@ -17,6 +17,10 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/lib/array"
 )
 
+// look takes one frame without the loopback. playing is whether the speaker is, which with nothing
+// to take it out by means nothing can be told.
+func (f *finder) look(mics [][]int16, playing bool) { f.lookRef(mics, nil, playing) }
+
 // arrayFrames is speech-like noise from bearing as the measured array hears it, in 20 ms frames: a
 // burst of a second, then silence, over a faint independent hiss on every microphone.
 func arrayFrames(bearing float64, seconds float64, seed uint64) [][][]int16 {
