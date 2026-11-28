@@ -4,8 +4,13 @@ package display
 
 import (
 	"image"
+	"net/http"
+	"os"
+	"path/filepath"
 	"testing"
+	"time"
 
+	"github.com/HuskerMinion/techo5/echod/internal/config"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/vapick"
 )
 
@@ -38,5 +43,56 @@ func TestThePickerIsTappedWhereItIsDrawn(t *testing.T) {
 		if closeBtn, row := r.pickTapped(size.X/2, r.s(pickTop)-r.s(30)); closeBtn || row != -1 {
 			t.Errorf("%v: the title reads as close=%v row=%d", size, closeBtn, row)
 		}
+	}
+}
+
+// With PICK_PREVIEW set to a folder, and a live Video Assistant in VA_URL and
+// VA_TOKEN, the picker page is written there on the Show 5 and the Show 8 as
+// the server answers right now: the real search for PICK_QUERY (dune unless
+// said otherwise), the real posters, the real everything. It is a preview, not
+// a test of the server: unreachable, it says so and passes.
+func TestPickerPreview(t *testing.T) {
+	dir, url, token := os.Getenv("PICK_PREVIEW"), os.Getenv("VA_URL"), os.Getenv("VA_TOKEN")
+	if dir == "" {
+		t.Skip("PICK_PREVIEW not set")
+	}
+	if _, err := http.Get(url + "/api/health"); err != nil {
+		t.Skipf("the Video Assistant at %s is not answering: %v", url, err)
+	}
+	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	if err := config.Set().Video().On(true); err != nil {
+		t.Fatal(err)
+	}
+	if err := config.Set().VideoPick().Set(true, url, token, 3); err != nil {
+		t.Fatal(err)
+	}
+	q := os.Getenv("PICK_QUERY")
+	if q == "" {
+		q = "dune"
+	}
+	if _, err := vapick.Get().Show(q); err != nil {
+		t.Fatalf("the search failed: %v", err)
+	}
+	defer vapick.Get().Close()
+	deadline := time.Now().Add(8 * time.Second)
+	for time.Now().Before(deadline) {
+		st := vapick.Get().State()
+		waiting := false
+		for _, it := range st.Items {
+			if it.Thumb != "" && it.Poster == nil {
+				waiting = true
+			}
+		}
+		if !waiting {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	for _, panel := range showPanels()[:2] {
+		s := scene{showPick: true, pick: vapick.Get().State(),
+			now: time.Date(2026, 11, 28, 19, 10, 0, 0, time.UTC), phase: "idle"}
+		img := image.NewRGBA(image.Rect(0, 0, panel.wide, panel.high))
+		newRenderer(img).draw(s)
+		writePNG(t, dir, "picker-"+panel.name+".png", img)
 	}
 }

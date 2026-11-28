@@ -288,3 +288,26 @@ func TestYearText(t *testing.T) {
 		}
 	}
 }
+
+func TestTheSameFilmInTwoLibrariesIsOneRow(t *testing.T) {
+	// A live server showed Dune twice: the same ratingKey in two libraries of one Plex. The
+	// picker asks what to watch, and the same film twice is not two choices.
+	useConfig(t)
+	v := newVAServer(t, `[
+	 {"ratingKey":"37755","title":"Dune","year":2021,"kind":"movie","library_id":2,"thumb":""},
+	 {"ratingKey":"99","title":"Dune: Parte dos","year":2024,"kind":"movie","library_id":2,"thumb":""},
+	 {"ratingKey":"37755","title":"Dune","year":2021,"kind":"movie","library_id":5,"thumb":""}
+	]`)
+	setVA(t, v.URL, 3)
+	f := &Feature{}
+	n, err := f.Show("dune")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n != 2 {
+		t.Fatalf("%d rows, want 2: %+v", n, f.State().Items)
+	}
+	if f.State().Items[0].LibraryID != 2 {
+		t.Error("the row kept is not the one the server ranked first")
+	}
+}

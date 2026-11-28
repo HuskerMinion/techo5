@@ -115,10 +115,17 @@ func (s server) search(q string) ([]Item, error) {
 		return nil, fmt.Errorf("vapick: the search answer is not what it should be: %w", err)
 	}
 	var out []Item
+	seen := map[string]bool{}
 	for _, r := range reply.Items {
 		if r.RatingKey == "" || r.LibraryID == 0 || r.Title == "" {
 			continue // the server found it but cannot play it: an airing, a placeholder
 		}
+		if seen[r.RatingKey] {
+			// The same thing in two libraries of one server is not two choices: a ratingKey is
+			// unique to the server, and the first answer is the one the server ranked higher.
+			continue
+		}
+		seen[r.RatingKey] = true
 		out = append(out, Item{
 			Kind: r.Kind, Title: r.Title, Year: yearText(r.Year), Show: r.GrandparentTtle,
 			Season: r.ParentIndex, Episode: r.Index, LibraryID: r.LibraryID, RatingKey: r.RatingKey,
