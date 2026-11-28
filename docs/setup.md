@@ -2361,10 +2361,12 @@ How it stays safe:
 - The word is sent only once the new device has allowed it, with its answer signed by a key from the
   exchange. The word travels encrypted (AES-256-GCM) with a key from the exchange and bound to it. A
   changed, replayed or late message is refused and ends the offer.
-- An offer lasts three minutes and carries one handover. A new device takes one offer at a time: a
-  newer one replaces one not answered yet, so another sender can't hold the device until its offer runs
-  out, and one already allowed stands. It takes at most three offers in ten minutes from any one place
-  on the network and twelve from all of them; a device in the house makes at most five Adds in ten
+- An offer lasts three minutes and carries one handover. A new device takes one offer at a time. If a
+  second device offers while one offer stands, neither is taken and the device stops taking offers:
+  its setup page says two devices offered at once, and **Join a house** opens it again. Whatever
+  offered last is never taken for the device you pressed Add on. A device takes at most three offers
+  in ten minutes from any one place on the network (an IPv6 sender counts by its /64) and twelve from
+  all of them; a device in the house makes at most five Adds in ten
   minutes. Only the device that made an offer can cancel it or send anything more for it.
 - A device that already has a house word takes none this way, so a word that is set can't be changed
   from the network. To change it, type it on the setup page.

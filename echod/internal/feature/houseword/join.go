@@ -82,7 +82,7 @@ func (n *Side) OpenJoin() bool {
 		return false
 	}
 	n.mu.Lock()
-	n.joinUntil = n.now().Add(joinFor)
+	n.joinUntil, n.collided = n.now().Add(joinFor), false
 	n.offers, n.from = nil, nil // the limits count within one opening: a new one starts them again
 	n.mu.Unlock()
 	slog.Info("houseword: open to join a house", "for", joinFor)
@@ -92,6 +92,13 @@ func (n *Side) OpenJoin() bool {
 		time.AfterFunc(joinFor+time.Second, n.changed)
 	}
 	return true
+}
+
+// Collided is whether the window was closed by two devices offering at once, until it is opened again.
+func (n *Side) Collided() bool {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return n.collided
 }
 
 // CloseJoin stops this device being open to join a house, and ends an offer standing.
@@ -306,14 +313,17 @@ func (n *Side) serve(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(b)
 }
 
-// source is where a message came from, for its limits and for holding an offer to its sender: a global
-// IPv6 address by its /64, anything else by itself.
+// source is where a message came from, for its limits and for holding an offer to its sender: an IPv6
+// address by its /64, an IPv4 address by itself.
 func source(r *http.Request) string {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
 		host = r.RemoteAddr
 	}
-	if ip := net.ParseIP(host); ip != nil && ip.To4() == nil && !ip.IsLinkLocalUnicast() && !ip.IsPrivate() {
+	host, _, _ = strings.Cut(host, "%") // a link-local address's zone is no part of who sent it
+	// Every IPv6 address by its /64, unique local and link-local as well as global: a device picks
+	// addresses within its own /64 as it likes, and could otherwise count as as many senders as it wants.
+	if ip := net.ParseIP(host); ip != nil && ip.To4() == nil {
 		return ip.Mask(net.CIDRMask(64, 128)).String() + "/64"
 	}
 	return host
@@ -368,17 +378,22 @@ func (n *Side) takeOffer(src string, body []byte) (int, any) {
 		slog.Warn("houseword: too many offers of a house word; taking no more for a while", "from_one", !roomHere)
 		return http.StatusTooManyRequests, nil
 	}
-	// One at a time, so whoever is at the device knows which it is answering. One allowed there stands;
-	// one not answered yet gives way to the newest, so an offer from something else on the network
-	// cannot hold the device until it runs out: the newest Add is the one somebody just pressed, and
-	// its code is the one they compare.
+	// One at a time, so whoever is at the device knows which it is answering. The sender of the offer
+	// standing may make it again, as Add pressed twice does. A second sender is two devices offering at
+	// once, and one of them is not the one somebody pressed Add on: neither is kept, the window closes,
+	// and the setup page says to open it again. Letting the newest win let whatever offered last be the
+	// one asked about; keeping the first let anything that offered first hold the device.
 	if cur := n.current(now); cur != nil {
+		if cur.src != src {
+			slog.Warn("houseword: two devices offered a house word at once; neither is taken", "first_from", cur.from)
+			n.in, n.joinUntil, n.collided = nil, time.Time{}, true
+			go n.changed()
+			return http.StatusConflict, nil
+		}
 		if cur.phase == allowed {
 			return http.StatusConflict, nil
 		}
-		slog.Info("houseword: an offer not answered yet gives way to a newer one", "was_from", cur.from)
 		n.in = nil
-		go n.Changed.Emit(struct{}{})
 	}
 	n.offers = append(n.offers, now)
 	n.from[src] = append(n.from[src], now)

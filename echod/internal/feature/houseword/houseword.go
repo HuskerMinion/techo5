@@ -101,6 +101,8 @@ type Side struct {
 
 	// joinUntil is when this device stops being open to join a house, zero when it is not.
 	joinUntil time.Time
+	// collided is a window closed by two devices offering at once, said until it is opened again.
+	collided bool
 
 	// in is the offer this device has been made, nil for none; offers are when the last ones came, all
 	// of them and by where from, and took when a press was last taken for one.

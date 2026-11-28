@@ -60,6 +60,11 @@ func offerPart(w http.ResponseWriter, token string, a houseword.Ask) {
 			fmt.Fprint(w, `<button type="submit">Stop</button></form>`)
 			return
 		}
+		if houseword.Get().Collided() {
+			fmt.Fprint(w, `<p class="note"><strong>Two devices offered a house word at once</strong>, so neither was
+			 taken and this device stopped taking offers. Press <strong>Join a house</strong> again to retry, and Add
+			 from one device only.</p>`)
+		}
 		fmt.Fprint(w, `<p class="note">Or add this device from one already in the house, with nothing to type: press
 		 <strong>Join a house</strong>, then, within three minutes, <strong>Add to this house</strong> next to this
 		 device on the setup page of one in the house. Until then it takes no offer.</p>

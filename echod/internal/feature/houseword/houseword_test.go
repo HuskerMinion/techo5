@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -475,28 +476,63 @@ func TestUnsignedYesSendsNothing(t *testing.T) {
 	}
 }
 
-// The newest offer replaces one not answered yet, so nothing else on the network can hold a device
-// until its offer runs out; one allowed at the device stands.
-func TestNewestOfferReplacesAnUnansweredOne(t *testing.T) {
+// A second device offering while one offer stands ends both and closes the window: whichever offered
+// last is not taken for the one somebody pressed Add on. The sender of the standing offer may make it
+// again.
+func TestTwoSendersEndBoth(t *testing.T) {
 	nw := newNetwork()
 	house, _ := nw.device("Kitchen", word)
-	den, _ := nw.device("Den", "")
+	den, denWord := nw.device("Den", "")
 	other, _ := nw.device("Hall", word)
-	if _, err := other.Add(context.Background(), "Den"); err != nil {
+	if _, err := house.Add(context.Background(), "Den"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := house.Add(context.Background(), "Den"); err != nil {
-		t.Fatalf("an unanswered offer held the device: %v", err)
+		t.Fatalf("the same sender offering again: %v", err)
 	}
-	if den.Asking().From != "Kitchen" {
-		t.Fatal("the newest offer is not the one asked")
+	if _, err := other.Add(context.Background(), "Den"); err == nil {
+		t.Fatal("a second sender's offer was taken")
+	}
+	if den.Offer().Up() || den.Joining() || !den.Collided() {
+		t.Fatalf("after two senders: offer %v, open %v, collided %v", den.Offer().Up(), den.Joining(), den.Collided())
+	}
+	if den.Press() {
+		t.Fatal("a press allowed something")
+	}
+	if err := house.Send(context.Background()); !errors.Is(err, ErrEnded) || *denWord != "" {
+		t.Fatalf("send after two senders: %v, %q", err, *denWord)
+	}
+	// Opened again, a single offer goes through, and the collision is no longer said.
+	den.OpenJoin()
+	if den.Collided() {
+		t.Fatal("still said after opening again")
+	}
+	if _, err := house.Add(context.Background(), "Den"); err != nil {
+		t.Fatal(err)
 	}
 	den.Allow(den.Asking().ID)
-	if _, err := other.Add(context.Background(), "Den"); err == nil {
-		t.Fatal("an offer allowed at the device was replaced")
+	if err := house.Send(context.Background()); err != nil || *denWord != word {
+		t.Fatalf("a single offer after: %v, %q", err, *denWord)
 	}
-	if err := house.Send(context.Background()); err != nil {
-		t.Fatal(err)
+}
+
+// IPv6 senders count by their /64, whatever kind of address: one device minting addresses is one sender.
+func TestSourcesBySlash64(t *testing.T) {
+	seen := map[string]bool{}
+	for i := range 12 {
+		r := httptest.NewRequest(http.MethodPost, path+"offer", nil)
+		r.RemoteAddr = fmt.Sprintf("[fd00:1:2:3::%x]:40000", i+1)
+		seen[source(r)] = true
+		r.RemoteAddr = fmt.Sprintf("[fe80::%x%%wlan0]:40000", i+1)
+		seen[source(r)] = true
+	}
+	if len(seen) != 2 {
+		t.Fatalf("12 addresses in each of two /64s counted as %d senders: %v", len(seen), seen)
+	}
+	r := httptest.NewRequest(http.MethodPost, path+"offer", nil)
+	r.RemoteAddr = "192.0.2.7:40000"
+	if source(r) != "192.0.2.7" {
+		t.Fatal(source(r))
 	}
 }
 
@@ -510,6 +546,7 @@ func TestRealAddWhileFlooded(t *testing.T) {
 		key, nonce, _ := newKey()
 		b, _ := json.Marshal(offerMsg{From: "Kitchen", To: "Den", Commit: commitment(key.PublicKey().Bytes(), nonce)})
 		code, _, _ := nw.post(context.Background(), "den:8181", path+"offer", b)
+		nw.wait(revealWithin) // never shown: it runs out, and is not standing when the real one comes
 		return code
 	}
 	var codes []int
