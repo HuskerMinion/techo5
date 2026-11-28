@@ -48,7 +48,7 @@ func newDirection() *direction {
 				ObjectID: "send_wake_direction",
 				DeviceID: component.DeviceMicrophone,
 				Name:     "Send wake word direction",
-				Icon:     "mdi:compass-off-outline",
+				Icon:     "mdi:compass",
 				Category: esphome.CategoryConfig,
 			},
 		},
@@ -94,13 +94,17 @@ func (d *direction) apply(on bool) {
 	}
 }
 
+// facing is where the microphones last heard the talker, as a fraction clockwise round the ring. A
+// variable so a test can hand the sensor a bearing without an array.
+var facing = func() (float64, bool) { return mic.Get().Facing() }
+
 // set puts where the talker is on the sensor, if this board has one, it is sent, and the microphones
 // know.
 func (d *direction) set() {
 	if d == nil || !config.Get().Wake.SendDirection {
 		return
 	}
-	at, ok := mic.Get().Facing()
+	at, ok := facing()
 	if !ok {
 		return
 	}
