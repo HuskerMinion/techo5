@@ -2330,24 +2330,30 @@ device, and say it again.
 ### Adding a device to the house
 
 Instead of typing the house word on every device, type it on one and hand it to the others from there.
-A device with no house word says so on the network, and the setup page of a device that has one lists
-it in the Announcements card (Voice tab, or Sound on a device without microphones) as **New device
-nearby**, with **Add to this house**. A device that was reset or replaced is added again the same way.
+A device that was reset or replaced is added again the same way.
 
-1. On the setup page of a device that has the word, press **Add to this house** next to the new device.
-2. Both show the same six-digit code: that setup page, and the new device's screen. A device without a
+1. On the new device's setup page, in the Announcements card (Voice tab, or Sound on a device without
+   microphones), press **Join a house**. This works the same on every device, with or without a screen
+   (on a Dot, hold the action button to open the setup page). For three minutes the device says on the
+   network that it has no house word and takes an offer of one; **Stop** ends that sooner.
+2. On the setup page of a device that has the word, the new one is listed as **New device nearby**:
+   press **Add to this house** next to it.
+3. Both show the same six-digit code: that setup page, and the new device's screen. A device without a
    screen shows it on its own setup page (hold the action button to open it).
-3. On the new device, tap **Allow** if the codes match, or press the action button on a device without
-   a screen. A screen locked with a PIN asks for the PIN first.
-4. Back on the first setup page, press **The codes match: send the word**.
+4. On the new device, tap **Allow** if the codes match. On a device without a screen the light ring
+   pulses green while the offer waits, and a press of the action button then allows it; at any other
+   time the button does what it always does. A screen locked with a PIN asks for the PIN first.
+5. Back on the first setup page, press **The codes match: send the word**.
 
 The new device keeps the word as if it had been typed. If the codes differ, press **Cancel** on the
 setup page or **Not now** on the new device: something else on the network is in between.
 
 How it stays safe:
 
-- Nothing joins by itself. Add needs a browser let into the setup page of a device in the house, and
-  Allow needs somebody at the new device.
+- Nothing joins by itself. Join a house needs a browser let into the new device's setup page, Add one
+  let into the setup page of a device in the house, and Allow somebody at the new device. A device
+  nobody opened to join takes no offer, doesn't say it has no word, and answers nothing more on its
+  web port than before.
 - The two devices make fresh keys for this one handover (X25519), and the code comes from both keys and
   both names. The device offering the word commits to its key before it sees the other's, so a device in
   between can't pick keys that give both sides the same code: it gets two different codes, which is
@@ -2355,13 +2361,14 @@ How it stays safe:
 - The word is sent only once the new device has allowed it, with its answer signed by a key from the
   exchange. The word travels encrypted (AES-256-GCM) with a key from the exchange and bound to it. A
   changed, replayed or late message is refused and ends the offer.
-- An offer lasts three minutes and carries one handover. A new device takes one offer at a time and at
-  most five in ten minutes; a device in the house makes at most five Adds in ten minutes.
+- An offer lasts three minutes and carries one handover. A new device takes one offer at a time: a
+  newer one replaces one not answered yet, so another sender can't hold the device until its offer runs
+  out, and one already allowed stands. It takes at most three offers in ten minutes from any one place
+  on the network and twelve from all of them; a device in the house makes at most five Adds in ten
+  minutes. Only the device that made an offer can cancel it or send anything more for it.
 - A device that already has a house word takes none this way, so a word that is set can't be changed
   from the network. To change it, type it on the setup page.
 - The word, the keys and the code are never written to the log.
-- While a device has no house word, its web port (8181) answers these messages, and nothing else that
-  isn't switched on, so that another device can reach it.
 
 On a device without a screen the code is only on its setup page. Compare it there before pressing the
 action button: a press without comparing still works, but then nothing checks that the word went to

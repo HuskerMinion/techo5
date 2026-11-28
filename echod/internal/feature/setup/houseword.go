@@ -52,8 +52,20 @@ func handoverPart(w http.ResponseWriter, token, word string) {
 // offerPart is an offer of the word made to this device, which has none.
 func offerPart(w http.ResponseWriter, token string, a houseword.Ask) {
 	if !a.Up() {
-		fmt.Fprint(w, `<p class="note">Or add this device from one already in the house: its setup page lists this one
-		 as a new device nearby, under Announcements, with <strong>Add to this house</strong>. Nothing to type.</p>`)
+		if until := houseword.Get().JoinUntil(); !until.IsZero() {
+			fmt.Fprintf(w, `<p class="note"><strong>Open to join a house until %s.</strong> On the setup page of a
+			 device already in the house, press <strong>Add to this house</strong> next to this one.</p>
+			 <form method="post" action="/setup/save" class="btns">`, until.Local().Format("3:04 PM"))
+			hidden(w, token, "house-join-stop")
+			fmt.Fprint(w, `<button type="submit">Stop</button></form>`)
+			return
+		}
+		fmt.Fprint(w, `<p class="note">Or add this device from one already in the house, with nothing to type: press
+		 <strong>Join a house</strong>, then, within three minutes, <strong>Add to this house</strong> next to this
+		 device on the setup page of one in the house. Until then it takes no offer.</p>
+		 <form method="post" action="/setup/save" class="btns">`)
+		hidden(w, token, "house-join")
+		fmt.Fprint(w, `<button type="submit">Join a house</button></form>`)
 		return
 	}
 	fmt.Fprintf(w, `<p class="note"><strong>%s offers this device its house word.</strong> The code is
@@ -93,6 +105,12 @@ func saveHandover(ctx context.Context, what, device, id string) string {
 		}
 	case "house-cancel":
 		h.CancelAdd(ctx)
+	case "house-join":
+		if !h.OpenJoin() {
+			return "this device has a house word already"
+		}
+	case "house-join-stop":
+		h.CloseJoin()
 	case "house-decline":
 		if !h.Decline(id) {
 			return "that offer is not waiting any more"

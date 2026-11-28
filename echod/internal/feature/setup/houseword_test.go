@@ -10,7 +10,7 @@ import (
 
 // The handover's buttons come back to the house word's card, on its tab.
 func TestHandoverFormsComeBackToTheHouseCard(t *testing.T) {
-	for _, what := range []string{"house-add", "house-send", "house-cancel", "house-decline"} {
+	for _, what := range []string{"house-add", "house-send", "house-cancel", "house-decline", "house-join", "house-join-stop"} {
 		if got := back(what, "saved", "1"); !strings.Contains(got, "#sec-house") || !strings.Contains(got, "tab="+formTab("house")) {
 			t.Errorf("%s comes back to %s", what, got)
 		}
@@ -39,7 +39,7 @@ func TestAnOfferIsShown(t *testing.T) {
 	}
 	w = httptest.NewRecorder()
 	offerPart(w, "tok", houseword.Ask{})
-	if !strings.Contains(w.Body.String(), "Add to this house") {
+	if !strings.Contains(w.Body.String(), "Add to this house") || !strings.Contains(w.Body.String(), `value="house-join"`) {
 		t.Errorf("no offer: %s", w.Body.String())
 	}
 }

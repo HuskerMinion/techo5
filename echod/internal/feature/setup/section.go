@@ -27,7 +27,7 @@ import (
 // forms that share a card with others.
 var sectionFor = map[string]string{
 	"forget":    "wifi",
-	"house-add": "house", "house-send": "house", "house-cancel": "house", "house-decline": "house",
+	"house-add": "house", "house-send": "house", "house-cancel": "house", "house-decline": "house", "house-join": "house", "house-join-stop": "house",
 	"timer_cancel": "alarm_edit", "snoozes_cancel": "alarm_edit",
 	"doorbell-chime":  "doorbell",
 	"calendar-remove": "calendar",

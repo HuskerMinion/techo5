@@ -122,3 +122,19 @@ func TestHasWordNow(t *testing.T) {
 		t.Fatalf("peers %+v, want Den with a word", p)
 	}
 }
+
+// The record says "word=0" only while the device is open to join a house, never just for having no
+// word (#786).
+func TestWordZeroOnlyWhileJoining(t *testing.T) {
+	got := recordText("Den", true, false)
+	if len(got) != 1 || got[0] != "name=Den" {
+		t.Fatalf("not joining: %q", got)
+	}
+	got = recordText("Den", false, true)
+	if len(got) != 3 || got[1] != "hears=0" || got[2] != "word=0" {
+		t.Fatalf("joining: %q", got)
+	}
+	if OpenToJoin() {
+		t.Fatal("open to join with nothing having opened it")
+	}
+}

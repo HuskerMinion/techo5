@@ -1,9 +1,11 @@
 // Package houseword adds a new device to the house from one already in it: the house's device hands it
 // the house word, so nobody types the word again on every device (#786).
 //
-// It is never automatic. A device with no word says so on the network (announce's "word=0"), and the
-// setup page of a device that has one lists it as a new device nearby, with Add to this house: only
-// somebody already let into that page can press it. The two devices then run an exchange of fresh keys
+// It is never automatic. A device with no word is opened to join a house at the device, from its own
+// setup page behind the let-in, for three minutes (OpenJoin); only then does it say on the network that
+// it has no word (announce's "word=0") or take an offer. The setup page of a device that has the word
+// lists it as a new device nearby, with Add to this house: only somebody already let into that page can
+// press it. The two devices then run an exchange of fresh keys
 // (crypto.go) and both show the same six-digit code. The new device asks whether to allow it, answered
 // the way the setup page's let-in is, a tap on the screen or the action button on a device without one;
 // the house's setup page asks whether the codes match. Only with both answers is the word sent, sealed
@@ -45,10 +47,16 @@ const (
 	// once; an offer never shown takes nothing of offerFor from the next one.
 	revealWithin = 15 * time.Second
 
-	// offersAtMost offers in offerWindow, from anywhere, and a new device takes no more until the window
-	// has moved on: nothing on the network can keep putting the question on its screen.
-	offersAtMost = 5
-	offerWindow  = 10 * time.Minute
+	// joinFor is how long a device stays open to join a house once that is asked for at the device:
+	// outside it, no offer is taken, and its record does not say it has no word.
+	joinFor = 3 * time.Minute
+
+	// fromOneAtMost offers in offerWindow from one place on the network, and offersAtMost from all of
+	// them, and a new device takes no more until the window has moved on: nothing can keep putting the
+	// question on its screen, and one sender running out does not stop another.
+	fromOneAtMost = 3
+	offersAtMost  = 12
+	offerWindow   = 10 * time.Minute
 
 	// addsAtMost Adds in addWindow on the house's side.
 	addsAtMost = 5
@@ -86,12 +94,19 @@ type Side struct {
 	// joined is told the name of a device that took the word from here.
 	joined func(string)
 
+	// wake has the web port and the record looked at again, when what this device answers changes.
+	wake func()
+
 	mu sync.Mutex
 
-	// in is the offer this device has been made, nil for none; offers are when the last ones came, and
-	// took when a press was last taken for one.
+	// joinUntil is when this device stops being open to join a house, zero when it is not.
+	joinUntil time.Time
+
+	// in is the offer this device has been made, nil for none; offers are when the last ones came, all
+	// of them and by where from, and took when a press was last taken for one.
 	in     *offer
 	offers []time.Time
+	from   map[string][]time.Time
 	took   time.Time
 
 	// out is the handover this device is giving, nil for none, and adds when the last Adds were.
@@ -118,14 +133,17 @@ func Get() *Side {
 			peers:   announce.Peers,
 			post:    postHTTP,
 			joined:  announce.HasWordNow,
+			wake:    web.Wake,
 		}
 	})
 	return shared
 }
 
 func init() {
-	// Served only while this device has no word: once it has one there is nothing here to take.
-	web.Handle(path, "", func() bool { return config.Get().Home.HouseWord == "" }, Get().serve)
+	// Served only while this device is open to join a house, or an offer made then is still standing:
+	// a device nobody opened answers nothing more than it did before.
+	web.Handle(path, "", Get().serving, Get().serve)
+	announce.OpenToJoin = Get().Joining
 }
 
 // keepWord keeps the word handed over as the setup page keeps a typed one, and has the web port look

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"strings"
 	"time"
@@ -40,15 +41,17 @@ const (
 
 // offer is a handover being made to this device.
 type offer struct {
-	id, from string
-	commit   []byte
-	key      *ecdh.PrivateKey
-	pub      []byte
-	nonce    []byte
-	t        []byte
-	sec      secrets
-	phase    phase
-	at       time.Time // when it arrived
+	// src is where on the network it came from (source): only from there is anything more about it
+	// taken.
+	id, from, src string
+	commit        []byte
+	key           *ecdh.PrivateKey
+	pub           []byte
+	nonce         []byte
+	t             []byte
+	sec           secrets
+	phase         phase
+	at            time.Time // when it arrived
 }
 
 // until is when the offer ends.
@@ -70,6 +73,71 @@ type Ask struct {
 
 // Up is whether there is an offer.
 func (a Ask) Up() bool { return a.ID != "" }
+
+// OpenJoin opens this device to join a house for joinFor: asked for at the device (its setup page,
+// behind the let-in), and the only time an offer is taken or the record says the device has no word.
+// False for a device that has a word.
+func (n *Side) OpenJoin() bool {
+	if n.word() != "" {
+		return false
+	}
+	n.mu.Lock()
+	n.joinUntil = n.now().Add(joinFor)
+	n.offers, n.from = nil, nil // the limits count within one opening: a new one starts them again
+	n.mu.Unlock()
+	slog.Info("houseword: open to join a house", "for", joinFor)
+	n.changed()
+	if n.wake != nil {
+		// And again as it closes, so the port and the record stop saying it at once.
+		time.AfterFunc(joinFor+time.Second, n.changed)
+	}
+	return true
+}
+
+// CloseJoin stops this device being open to join a house, and ends an offer standing.
+func (n *Side) CloseJoin() {
+	n.mu.Lock()
+	n.joinUntil, n.in = time.Time{}, nil
+	n.mu.Unlock()
+	n.changed()
+}
+
+// Joining is whether this device is open to join a house now.
+func (n *Side) Joining() bool {
+	if n.word() != "" {
+		return false
+	}
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return n.now().Before(n.joinUntil)
+}
+
+// JoinUntil is when the device stops being open to join, zero when it is not.
+func (n *Side) JoinUntil() time.Time {
+	if !n.Joining() {
+		return time.Time{}
+	}
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return n.joinUntil
+}
+
+// serving is whether the handover's messages are answered at all: while open to join, or while an
+// offer made then still stands.
+func (n *Side) serving() bool {
+	if n.Joining() {
+		return true
+	}
+	return n.word() == "" && n.Offer().Up()
+}
+
+// changed tells the screen, the ring, the web port and the record that something moved.
+func (n *Side) changed() {
+	n.Changed.Emit(struct{}{})
+	if n.wake != nil {
+		n.wake()
+	}
+}
 
 // current is the offer standing now, dropping one that has ended. Under mu.
 func (n *Side) current(now time.Time) *offer {
@@ -212,17 +280,18 @@ func (n *Side) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	var code int
 	var reply any
+	src := source(r)
 	switch strings.TrimPrefix(r.URL.Path, path) {
 	case "offer":
-		code, reply = n.takeOffer(body)
+		code, reply = n.takeOffer(src, body)
 	case "reveal":
-		code, reply = n.takeReveal(body)
+		code, reply = n.takeReveal(src, body)
 	case "ready":
-		code, reply = n.takeReady(body)
+		code, reply = n.takeReady(src, body)
 	case "word":
-		code, reply = n.takeWord(body)
+		code, reply = n.takeWord(src, body)
 	case "cancel":
-		code, reply = n.takeCancel(body)
+		code, reply = n.takeCancel(src, body)
 	default:
 		http.NotFound(w, r)
 		return
@@ -237,9 +306,24 @@ func (n *Side) serve(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(b)
 }
 
-// goodName is a device name an offer may carry: one line of printable text, not too long.
+// source is where a message came from, for its limits and for holding an offer to its sender: a global
+// IPv6 address by its /64, anything else by itself.
+func source(r *http.Request) string {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		host = r.RemoteAddr
+	}
+	if ip := net.ParseIP(host); ip != nil && ip.To4() == nil && !ip.IsLinkLocalUnicast() && !ip.IsPrivate() {
+		return ip.Mask(net.CIDRMask(64, 128)).String() + "/64"
+	}
+	return host
+}
+
+// goodName is a device name an offer may carry: one line of printable text, not too long, with no
+// space at either end. Printable leaves out control and format characters, the invisible ones and those
+// that turn text around, so the name on the screen is the name that was sent.
 func goodName(s string) bool {
-	if s == "" || len(s) > longestName || !utf8.ValidString(s) {
+	if s == "" || len(s) > longestName || !utf8.ValidString(s) || s != strings.TrimSpace(s) {
 		return false
 	}
 	for _, c := range s {
@@ -250,7 +334,7 @@ func goodName(s string) bool {
 	return true
 }
 
-func (n *Side) takeOffer(body []byte) (int, any) {
+func (n *Side) takeOffer(src string, body []byte) (int, any) {
 	var m offerMsg
 	if json.Unmarshal(body, &m) != nil || !goodName(m.From) || len(m.Commit) != 32 {
 		return http.StatusBadRequest, nil
@@ -262,19 +346,43 @@ func (n *Side) takeOffer(body []byte) (int, any) {
 	if err != nil {
 		return http.StatusInternalServerError, nil
 	}
+	if !n.Joining() {
+		return http.StatusNotFound, nil // nobody opened this device to join: it takes nothing
+	}
 	now := n.now()
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	if n.current(now) != nil {
-		return http.StatusConflict, nil // one at a time: whoever is at the device knows which it is answering
+	if n.from == nil {
+		n.from = map[string][]time.Time{}
+	}
+	// Only places that have made an offer lately are kept: the map is no bigger than offersAtMost.
+	mine, roomHere := within(n.from[src], now, offerWindow, fromOneAtMost)
+	if len(mine) == 0 {
+		delete(n.from, src)
+	} else {
+		n.from[src] = mine
 	}
 	var room bool
-	if n.offers, room = within(n.offers, now, offerWindow, offersAtMost); !room {
-		slog.Warn("houseword: too many offers of a house word; taking none for a while", "within", offerWindow)
+	n.offers, room = within(n.offers, now, offerWindow, offersAtMost)
+	if !roomHere || !room {
+		slog.Warn("houseword: too many offers of a house word; taking no more for a while", "from_one", !roomHere)
 		return http.StatusTooManyRequests, nil
 	}
+	// One at a time, so whoever is at the device knows which it is answering. One allowed there stands;
+	// one not answered yet gives way to the newest, so an offer from something else on the network
+	// cannot hold the device until it runs out: the newest Add is the one somebody just pressed, and
+	// its code is the one they compare.
+	if cur := n.current(now); cur != nil {
+		if cur.phase == allowed {
+			return http.StatusConflict, nil
+		}
+		slog.Info("houseword: an offer not answered yet gives way to a newer one", "was_from", cur.from)
+		n.in = nil
+		go n.Changed.Emit(struct{}{})
+	}
 	n.offers = append(n.offers, now)
-	o := &offer{id: newID(), from: m.From, commit: m.Commit, key: key, pub: key.PublicKey().Bytes(), nonce: nonce, at: now}
+	n.from[src] = append(n.from[src], now)
+	o := &offer{id: newID(), from: m.From, src: src, commit: m.Commit, key: key, pub: key.PublicKey().Bytes(), nonce: nonce, at: now}
 	if o.id == "" {
 		return http.StatusInternalServerError, nil
 	}
@@ -282,10 +390,10 @@ func (n *Side) takeOffer(body []byte) (int, any) {
 	return http.StatusOK, offerReply{ID: o.id, Pub: o.pub, Nonce: o.nonce}
 }
 
-// standing is the offer of that id in the phase given, or nil. Under mu.
-func (n *Side) standing(id string, want phase) *offer {
+// standing is the offer of that id in the phase given, from where it came from, or nil. Under mu.
+func (n *Side) standing(src, id string, want phase) *offer {
 	o := n.current(n.now())
-	if o == nil || id == "" || !hmac.Equal([]byte(o.id), []byte(id)) || o.phase != want {
+	if o == nil || id == "" || !hmac.Equal([]byte(o.id), []byte(id)) || o.phase != want || o.src != src {
 		return nil
 	}
 	return o
@@ -298,13 +406,13 @@ func (n *Side) end(o *offer, why string) {
 	go n.Changed.Emit(struct{}{})
 }
 
-func (n *Side) takeReveal(body []byte) (int, any) {
+func (n *Side) takeReveal(src string, body []byte) (int, any) {
 	var m revealMsg
 	if json.Unmarshal(body, &m) != nil {
 		return http.StatusBadRequest, nil
 	}
 	n.mu.Lock()
-	o := n.standing(m.ID, offered)
+	o := n.standing(src, m.ID, offered)
 	if o == nil {
 		n.mu.Unlock()
 		return http.StatusGone, nil
@@ -324,36 +432,40 @@ func (n *Side) takeReveal(body []byte) (int, any) {
 	o.sec, o.phase, o.key = sec, asking, nil
 	from := o.from
 	n.mu.Unlock()
+	if n.wake != nil {
+		// Nothing else may look before it runs out on a device without a screen: the ring stops then.
+		time.AfterFunc(offerFor+time.Second, func() { n.Offer(); n.Changed.Emit(struct{}{}) })
+	}
 	slog.Info("houseword: offered the house word, asking at the device", "from", from)
 	n.Changed.Emit(struct{}{})
 	return http.StatusNoContent, nil
 }
 
-func (n *Side) takeReady(body []byte) (int, any) {
+func (n *Side) takeReady(src string, body []byte) (int, any) {
 	var m idMsg
 	if json.Unmarshal(body, &m) != nil {
 		return http.StatusBadRequest, nil
 	}
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	if o := n.standing(m.ID, asking); o != nil {
+	if o := n.standing(src, m.ID, asking); o != nil {
 		return http.StatusAccepted, nil
 	}
-	o := n.standing(m.ID, allowed)
+	o := n.standing(src, m.ID, allowed)
 	if o == nil {
 		return http.StatusGone, nil
 	}
 	return http.StatusOK, macReply{MAC: answer(o.sec.confirm, o.t, saysAllowed)}
 }
 
-func (n *Side) takeWord(body []byte) (int, any) {
+func (n *Side) takeWord(src string, body []byte) (int, any) {
 	var m wordMsg
 	if json.Unmarshal(body, &m) != nil {
 		return http.StatusBadRequest, nil
 	}
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	o := n.standing(m.ID, allowed)
+	o := n.standing(src, m.ID, allowed)
 	if o == nil {
 		return http.StatusGone, nil
 	}
@@ -381,7 +493,7 @@ func (n *Side) takeWord(body []byte) (int, any) {
 	return http.StatusOK, macReply{MAC: answer(o.sec.confirm, o.t, saysKept)}
 }
 
-func (n *Side) takeCancel(body []byte) (int, any) {
+func (n *Side) takeCancel(src string, body []byte) (int, any) {
 	var m idMsg
 	if json.Unmarshal(body, &m) != nil {
 		return http.StatusBadRequest, nil
@@ -389,7 +501,7 @@ func (n *Side) takeCancel(body []byte) (int, any) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	o := n.current(n.now())
-	if o == nil || m.ID == "" || !hmac.Equal([]byte(o.id), []byte(m.ID)) {
+	if o == nil || m.ID == "" || !hmac.Equal([]byte(o.id), []byte(m.ID)) || o.src != src {
 		return http.StatusGone, nil
 	}
 	slog.Info("houseword: an offer of the house word was canceled by the device making it", "from", o.from)

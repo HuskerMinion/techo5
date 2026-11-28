@@ -328,7 +328,7 @@ func (f *Feature) save(w http.ResponseWriter, r *http.Request) {
 		problem = saveReplyPlayer(r.PostFormValue("player"))
 	case "house":
 		problem = saveHouse(r.PostFormValue("word"))
-	case "house-add", "house-send", "house-cancel", "house-decline":
+	case "house-add", "house-send", "house-cancel", "house-decline", "house-join", "house-join-stop":
 		problem = saveHandover(r.Context(), what, r.PostFormValue("device"), r.PostFormValue("id"))
 	case "update-install", "update-check", "update-auto":
 		problem = saveUpdates(what, r.PostFormValue("auto") == "yes")
@@ -469,6 +469,7 @@ var doneSaid = map[string]string{
 	"offered":    "Offered. Compare the codes on both devices.",
 	"handed":     "The house word was sent. The other device has it now.",
 	"canceled":   "Canceled.",
+	"joining":    "Open to join a house for three minutes.",
 	"removed":    "Removed.",
 	"reached":    "The trainer answered.",
 	"trusted":    "Trusted. Test it again.",
@@ -507,8 +508,10 @@ func doneCode(what string, r *http.Request) string {
 		return "offered"
 	case "house-send":
 		return "handed"
-	case "house-cancel", "house-decline":
+	case "house-cancel", "house-decline", "house-join-stop":
 		return "canceled"
+	case "house-join":
+		return "joining"
 	case "font-remove", "sound-remove", "wakeword-remove":
 		return "removed"
 	case "wakeclips-test":

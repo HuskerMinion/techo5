@@ -46,8 +46,9 @@ type Peer struct {
 	// answers no wake word. It says so in its record (hearsKey); one on an older release says nothing
 	// and is taken to hear, as every device before the Skylight did.
 	NoMicrophone bool
-	// NoWord is a device with no house word yet, which says so in its record (wordKey): one that can be
-	// added to the house from another's setup page (feature/houseword). The record is only what the
+	// NoWord is a device with no house word that has been opened to join a house, at the device, and
+	// says so in its record (wordKey): one that can be added from another's setup page
+	// (feature/houseword). The record is only what the
 	// device says of itself, and anything on the network can say it: it decides what a setup page
 	// offers, never what is trusted.
 	NoWord bool
@@ -60,9 +61,27 @@ func (p Peer) Hears() bool { return !p.NoMicrophone }
 // leaves it out, as every release before it did.
 const hearsKey = "hears="
 
-// wordKey is the record's word for a device with no house word, "word=0". A device with one leaves it
+// wordKey is the record's word for a device open to join a house, "word=0" (OpenToJoin). Any other
+// device leaves it out, as every release before it did: one with no word that nobody has opened to
+// join says nothing, so nothing on the network learns it would take a word.
 // out, as every release before it did.
 const wordKey = "word="
+
+// OpenToJoin is whether this device has no house word and has been opened to join a house, at the
+// device, for a few minutes: only then does its record say "word=0". feature/houseword sets it.
+var OpenToJoin = func() bool { return false }
+
+// recordText is the device's TXT record: its name, and what it cannot do or is open to.
+func recordText(name string, hears, joining bool) []string {
+	text := []string{"name=" + name}
+	if !hears {
+		text = append(text, hearsKey+"0")
+	}
+	if joining {
+		text = append(text, wordKey+"0")
+	}
+	return text
+}
 
 // known is one device and when it was last heard from.
 type known struct {
@@ -136,14 +155,8 @@ func (f *Feature) advertise(ctx context.Context) {
 		// The instance and host are each one DNS label; the name in full goes in the TXT record, which
 		// is what a peer is known by (nameOf).
 		label := layout.CutName(name, layout.LabelMax)
-		text := []string{"name=" + name}
-		if !layout.HasMicrophone() {
-			text = append(text, hearsKey+"0")
-		}
-		noWord := config.Get().Home.HouseWord == ""
-		if noWord {
-			text = append(text, wordKey+"0")
-		}
+		joining := OpenToJoin()
+		text := recordText(name, layout.HasMicrophone(), joining)
 		srv, err := zeroconf.RegisterProxy(label, service, domain, web.Port, label, addrs,
 			text, metrics.MulticastInterfaces())
 		if err != nil {
@@ -154,9 +167,9 @@ func (f *Feature) advertise(ctx context.Context) {
 			continue
 		}
 		slog.Info("announce: advertising", "name", name, "port", web.Port)
-		// Again when the addresses change, or when the house word is set or cleared: the record says
-		// whether there is one.
-		for metrics.AddressKey(metrics.Addresses()) == metrics.AddressKey(ips) && (config.Get().Home.HouseWord == "") == noWord {
+		// Again when the addresses change, or when the device is opened to join a house or stops being:
+		// the record says so.
+		for metrics.AddressKey(metrics.Addresses()) == metrics.AddressKey(ips) && OpenToJoin() == joining {
 			if !pause(ctx, advertiseRetry) {
 				srv.Shutdown()
 				return
