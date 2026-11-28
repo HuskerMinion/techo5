@@ -54,51 +54,54 @@ func (t Tone) clamped() Tone {
 	}
 }
 
-// tone is the running state: one shelf each, or nothing at all while they are zero.
+// tone is the running state: the filters in the order they run, none at all while everything is zero.
 type tone struct {
-	low   *biquad
-	high  *biquad
-	words *biquad
+	filters []*biquad
 }
 
+// newTone is TECHO5's own control: a bass shelf, a treble shelf and Clearer speech's shelf.
 func newTone(t Tone, rate int) *tone {
 	t = t.clamped()
 	s := &tone{}
 	if t.Bass != 0 {
-		s.low = newShelf(bassHinge, t.Bass, rate, false)
+		s.filters = append(s.filters, newShelf(bassHinge, t.Bass, rate, false))
 	}
 	if t.Treble != 0 {
-		s.high = newShelf(trebleHinge, t.Treble, rate, true)
+		s.filters = append(s.filters, newShelf(trebleHinge, t.Treble, rate, true))
 	}
 	if t.Speech != 0 {
-		s.words = newShelf(speechHinge, t.Speech, rate, false)
+		s.filters = append(s.filters, newShelf(speechHinge, t.Speech, rate, false))
 	}
 	return s
 }
 
-func (s *tone) process(x []float32) {
-	if s.low != nil {
-		for i, v := range x {
-			x[i] = s.low.step(v)
-		}
+// newUserTone is the vendor's user EQ instead (usereq.go), for a tuning that has one: Bass and Treble
+// as levels of its first and last band, any band between them flat.
+func newUserTone(t Tone, u *userEQ, rate int) *tone {
+	t = t.clamped()
+	levels := make([]int, len(u.perBand))
+	levels[0] = u.level(t.Bass)
+	if n := len(levels); n > 1 {
+		levels[n-1] = u.level(t.Treble)
 	}
-	if s.high != nil {
-		for i, v := range x {
-			x[i] = s.high.step(v)
-		}
-	}
-	if s.words != nil {
-		for i, v := range x {
-			x[i] = s.words.step(v)
-		}
-	}
+	return newUserLevels(levels, t.Speech, u, rate)
 }
 
+// newUserLevels is the user EQ at one level per band, then Clearer speech, which is TECHO5's and
+// stays a shelf of its own after it, where newTone puts it too.
+func newUserLevels(levels []int, speech float64, u *userEQ, rate int) *tone {
+	s := &tone{filters: u.filtersFor(levels, rate)}
+	if speech != 0 {
+		s.filters = append(s.filters, newShelf(speechHinge, speech, rate, false))
+	}
+	return s
+}
+
+func (s *tone) process(x []float32) { cascade64(s.filters, x) }
+
 func (s *tone) reset() {
-	for _, f := range []*biquad{s.low, s.high, s.words} {
-		if f != nil {
-			f.z1, f.z2 = 0, 0
-		}
+	for _, f := range s.filters {
+		f.z1, f.z2 = 0, 0
 	}
 }
 

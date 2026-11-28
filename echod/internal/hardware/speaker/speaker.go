@@ -406,6 +406,13 @@ func New() *Player {
 		p.lanes = append(p.lanes, make([]float32, period))
 	}
 	p.tuning = t
+	// Bass and Treble go through the vendor's own user EQ where the tuning has one (lib/asp usereq.go,
+	// the Echo 2nd gen), through TECHO5's shelves otherwise; say which, and why not where it failed.
+	if own, err := t.UserEQ(); own {
+		slog.Info("speaker tone is the tuning's own user EQ", "tuning", t.Name())
+	} else if err != nil {
+		slog.Warn("speaker tone falls back to TECHO5's shelves", "tuning", t.Name(), "err", err)
+	}
 	curve, ok := firstCurves[t.Name()]
 	if table := t.VolumeTable(); ownVolumeTable() && len(table) == VolumeSteps+1 {
 		// The unit's own curve, where its AFE.cfg has one (the 2nd gen Shows): the one Fire OS turns

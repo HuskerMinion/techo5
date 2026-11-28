@@ -18,6 +18,18 @@ type fir struct {
 
 	tail  []float32
 	block int
+
+	// A change of filter fades in, where the set asks for it (Set.FadeFrames): the vendor's chain
+	// blends the old filter into the new one over that many of its frames of fadeFrame samples, a step
+	// of 1/fadeFrames per frame, rather than switching at once. from is the filter faded from (the
+	// blend that was playing when the change came, so a change during a fade carries on from where
+	// that one had got to), done the samples played since the change, and fading whether a fade is
+	// running. settled is false until the first filter is chosen, which is taken at once, as the
+	// vendor's chain loads its first filter without a fade.
+	fadeFrames, fadeFrame int
+	from, other           []complex64
+	done                  int
+	fading, settled       bool
 }
 
 // newFIR sizes the transform for filters of len(taps[0]) against blocks of block samples, and
@@ -47,14 +59,59 @@ func newFIR(filters [][]float32, block int) *fir {
 	return f
 }
 
-// use picks which bucket's filter the next blocks are convolved with.
-func (f *fir) use(i int) {
-	if i >= 0 && i < len(f.hs) {
-		f.h = f.hs[i]
+// fade turns on the vendor's cross-fade between filters: frames steps of frame samples each.
+func (f *fir) fade(frames, frame int) {
+	if frames <= 0 || frame <= 0 {
+		return
 	}
+	if len(f.hs) < 2 {
+		return
+	}
+	f.fadeFrames, f.fadeFrame = frames, frame
+	f.from = make([]complex64, len(f.work))
+	f.other = make([]complex64, len(f.work))
 }
 
-func (f *fir) reset() { clear(f.tail) }
+// weight is the share of the new filter in a sample played done samples after a change: 0 for the
+// whole of the first frame, k/frames in frame k, and the new filter alone from frame frames on.
+func (f *fir) weight(done int) float32 {
+	k := done / f.fadeFrame
+	if k >= f.fadeFrames {
+		return 1
+	}
+	return float32(k) / float32(f.fadeFrames)
+}
+
+// use picks which bucket's filter the next blocks are convolved with. Where the set fades, every
+// call starts a fade, even to the filter already playing: the vendor's chain sets its filter again on
+// every change of volume, and a fade restarted from where it had got to is what it then plays. So it
+// is called on a change of volume, not on every block (Chain.Volume).
+func (f *fir) use(i int) {
+	if i < 0 || i >= len(f.hs) {
+		return
+	}
+	if f.fadeFrames == 0 || !f.settled {
+		f.h, f.settled, f.fading = f.hs[i], true, false
+		return
+	}
+	// Fade from what is playing now: the old filter, or the blend a running fade has reached.
+	if f.fading {
+		w := complex(f.weight(f.done), 0)
+		for k := range f.from {
+			f.from[k] = (1-w)*f.from[k] + w*f.h[k]
+		}
+	} else {
+		copy(f.from, f.h)
+	}
+	f.h, f.done, f.fading = f.hs[i], 0, true
+}
+
+func (f *fir) reset() {
+	clear(f.tail)
+	if f.fading {
+		f.fading, f.done = false, 0
+	}
+}
 
 // process filters one block in place.
 func (f *fir) process(x []float32) {
@@ -79,13 +136,32 @@ func (f *fir) process(x []float32) {
 	}
 
 	f.f.Forward(f.work)
+	if f.fading {
+		// The block through the filter faded from, too: filtering is linear, so blending the two
+		// outputs sample by sample is blending the filters, frame by frame, as the vendor does.
+		for i := range f.work {
+			f.other[i] = f.work[i] * f.from[i]
+		}
+		f.f.Inverse(f.other)
+	}
 	for i := range f.work {
 		f.work[i] *= f.h[i]
 	}
 	f.f.Inverse(f.work)
 
 	// The first len(tail) outputs are the wrapped ones overlap-save discards; the rest are the block.
+	if !f.fading {
+		for i := range x {
+			x[i] = real(f.work[keep+i])
+		}
+		return
+	}
 	for i := range x {
-		x[i] = real(f.work[keep+i])
+		w := f.weight(f.done + i)
+		x[i] = w*real(f.work[keep+i]) + (1-w)*real(f.other[keep+i])
+	}
+	f.done += len(x)
+	if f.done >= f.fadeFrames*f.fadeFrame {
+		f.fading = false
 	}
 }
