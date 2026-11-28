@@ -96,6 +96,7 @@ show/style-World-show8.png
 show/dash-tiles-normal-show8.png
 show/dash-tiles-large-show8.png
 show/dash-tiles-fill-show8.png
+show/dash-names-line-show8.png
 show/dash-picture-elements-show8.png
 show/dash-connect-show8.png
 show/dash-layout-normal-side.png

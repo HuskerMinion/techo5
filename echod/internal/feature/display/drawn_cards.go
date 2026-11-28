@@ -205,29 +205,42 @@ func (r *paint) block(b dashboard.Block, x, y, w int, pal dashPal, adj dashAdjus
 		// Tiles fill lines of per. A wide tile (grid_options) gets a line to itself, so it starts a
 		// new line if the current one already has a tile on it. A tall tile is that many tile heights,
 		// and a line is as tall as its tallest tile.
-		col, top, lineH := 0, y, 0
-		for _, t := range b.Tiles {
+		boxes := make([]image.Rectangle, len(b.Tiles))
+		line := make([]int, len(b.Tiles))
+		col, top, lineH, n := 0, y, 0, 0
+		for i, t := range b.Tiles {
 			span := 1
 			if t.Wide {
 				span = per
 			}
 			if col > 0 && col+span > per {
-				col, top, lineH = 0, top+lineH+gap, 0
+				col, top, lineH, n = 0, top+lineH+gap, 0, n+1
 			}
-			n := max(t.High, 1)
+			high := max(t.High, 1)
 			left := x + col*(tw+gap)
-			box := image.Rect(left, top, left+span*tw+(span-1)*gap, top+n*th+(n-1)*gap)
-			if r.visible(box.Min.Y, box.Max.Y) {
-				r.tile(box, t, pal, adj)
-				r.zone(tiles, box, t)
-			}
-			lineH = max(lineH, box.Dy())
+			boxes[i] = image.Rect(left, top, left+span*tw+(span-1)*gap, top+high*th+(high-1)*gap)
+			line[i] = n
+			lineH = max(lineH, boxes[i].Dy())
 			if col += span; col >= per {
-				col, top, lineH = 0, top+lineH+gap, 0
+				col, top, lineH, n = 0, top+lineH+gap, 0, n+1
 			}
 		}
 		if col > 0 {
 			top += lineH + gap
+		}
+		// The tiles of a line draw their names at one size: if one name does not fit at the usual
+		// size, all of them take the smaller face, so a line never mixes the two (#789).
+		small := map[int]bool{}
+		for i, t := range b.Tiles {
+			if !r.tileNameFits(boxes[i], t) {
+				small[line[i]] = true
+			}
+		}
+		for i, t := range b.Tiles {
+			if box := boxes[i]; r.visible(box.Min.Y, box.Max.Y) {
+				r.tileSized(box, t, pal, adj, small[line[i]])
+				r.zone(tiles, box, t)
+			}
 		}
 		return top - gap - y
 
@@ -424,6 +437,41 @@ func tileInks(t dashboard.Tile, pal dashPal) (name, value color.RGBA) {
 // tile draws one thing as Home Assistant's tile card does: a round badge with its icon, lit when it
 // is on, then its name, and what it is doing underneath.
 func (r *paint) tile(b image.Rectangle, t dashboard.Tile, pal dashPal, adj dashAdjusting) {
+	r.tileSized(b, t, pal, adj, false)
+}
+
+// tileScale is how much bigger than the usual one a tile in b is, set large or filling the screen: by
+// its height, and no further than its width leaves room for the name. big says it is larger; one that
+// is not has k 1.
+func (r *paint) tileScale(b image.Rectangle) (k float64, big bool) {
+	ref := r.s(tileH)
+	if r.nameBelow {
+		ref = r.s(tileBelowH)
+	}
+	k = min(float64(b.Dy())/float64(ref), float64(b.Dx())/float64(r.s(tileWide)), 2.5)
+	if k <= 1.05 {
+		return 1, false
+	}
+	return k, true
+}
+
+// tileNameFits says whether a tile in b has room for its name at the usual size, on one line. A tile
+// bigger than usual scales its words with it and decides for itself, so it always fits here.
+func (r *paint) tileNameFits(b image.Rectangle, t dashboard.Tile) bool {
+	if _, big := r.tileScale(b); big || t.Name == "" {
+		return true
+	}
+	pad := r.s(12)
+	room := b.Dx() - 2*pad
+	if !r.nameBelow {
+		room -= r.s(44) + r.s(12) // the badge and the space after it
+	}
+	return r.width(r.faces().label, t.Name) <= room
+}
+
+// tileSized is tile, with small asking for its name in the smaller face whether it fits or not, as the
+// other tiles of its line have theirs. A tile bigger than usual ignores small.
+func (r *paint) tileSized(b image.Rectangle, t dashboard.Tile, pal dashPal, adj dashAdjusting, small bool) {
 	fc := r.faces()
 	card := tileCard(t, pal)
 	r.roundFill(b, pal.rad, card, card)
@@ -431,15 +479,8 @@ func (r *paint) tile(b image.Rectangle, t dashboard.Tile, pal dashPal, adj dashA
 
 	// A tile bigger than the usual one, set large or filling the screen, scales its badge and words
 	// with it: by its height, and no further than its width leaves room for the name.
-	ref := r.s(tileH)
-	if r.nameBelow {
-		ref = r.s(tileBelowH)
-	}
-	k := min(float64(b.Dy())/float64(ref), float64(b.Dx())/float64(r.s(tileWide)), 2.5)
-	big := k > 1.05
-	if !big {
-		k = 1
-	}
+	k, big := r.tileScale(b)
+	small = small && !big
 	scale := func(n int) int { return int(float64(n) * k) }
 
 	// A level: a track along the foot of the tile, the sign that a finger can slide it, with a bar on it
@@ -479,7 +520,7 @@ func (r *paint) tile(b image.Rectangle, t dashboard.Tile, pal dashPal, adj dashA
 	}
 
 	if r.nameBelow {
-		r.tileBelow(b, t, pal, scale, big)
+		r.tileBelow(b, t, pal, scale, big, small)
 		return
 	}
 	pad := r.s(scale(12))
@@ -494,7 +535,7 @@ func (r *paint) tile(b image.Rectangle, t dashboard.Tile, pal dashPal, adj dashA
 	}
 	x := bx + badge + r.s(scale(12))
 	room := b.Max.X - pad - x
-	lines, nameFace := r.tileName(name, func() font.Face { return r.textFace(false, scale(21)) }, t.Name, room)
+	lines, nameFace := r.tileName(name, func() font.Face { return r.textFace(false, scale(21)) }, t.Name, room, small)
 	mid := b.Min.Y + b.Dy()/2
 	if len(lines) == 1 {
 		r.text(nameFace, lines[0], x, mid-r.s(scale(3)), nameInk)
@@ -514,11 +555,11 @@ func (r *paint) tile(b image.Rectangle, t dashboard.Tile, pal dashPal, adj dashA
 }
 
 // tileName is a tile's name as it is drawn, in lines and the face to draw them in. A name that fits on
-// one line is drawn at the usual size. One that does not is drawn in the smaller face (small is asked
-// for only then), on one line if that is enough and on two if not, and only what still does not fit on
-// two is cut short, at the end of the second line.
-func (r *paint) tileName(usual font.Face, small func() font.Face, name string, room int) ([]string, font.Face) {
-	if name == "" || r.width(usual, name) <= room {
+// one line is drawn at the usual size. One that does not, or any name when smaller asks for it, is
+// drawn in the smaller face (small is asked for only then), on one line if that is enough and on two if
+// not, and only what still does not fit on two is cut short, at the end of the second line.
+func (r *paint) tileName(usual font.Face, small func() font.Face, name string, room int, smaller bool) ([]string, font.Face) {
+	if name == "" || (!smaller && r.width(usual, name) <= room) {
 		return []string{name}, usual
 	}
 	face := small()
@@ -560,8 +601,8 @@ func (r *paint) tileBadge(ring image.Rectangle, t dashboard.Tile, pal dashPal, i
 // tileBelow is a tile with its badge, smaller, and what it is doing along the top, and its name under
 // them across the tile's whole width, so a long name has the room it would not have beside the badge;
 // one that still does not fit goes to two lines, as tileName has it. scale is tile's: the tile's size
-// against the usual one, and big whether it is larger.
-func (r *paint) tileBelow(b image.Rectangle, t dashboard.Tile, pal dashPal, scale func(int) int, big bool) {
+// against the usual one, big whether it is larger, and small whether its name takes the smaller face.
+func (r *paint) tileBelow(b image.Rectangle, t dashboard.Tile, pal dashPal, scale func(int) int, big, small bool) {
 	fc := r.faces()
 	// A tile taller than its words need - the words grow with its width, not its height - has them in
 	// the middle of it, with the same room above and below.
@@ -578,7 +619,7 @@ func (r *paint) tileBelow(b image.Rectangle, t dashboard.Tile, pal dashPal, scal
 	vx := x + badge + r.s(scale(10))
 	nameInk, valueInk := tileInks(t, pal)
 	r.text(value, r.fit(value, t.Value, b.Max.X-pad-vx), vx, top+badge/2+r.s(scale(7)), valueInk)
-	lines, nameFace := r.tileName(name, func() font.Face { return r.textFace(false, scale(21)) }, t.Name, b.Dx()-2*pad)
+	lines, nameFace := r.tileName(name, func() font.Face { return r.textFace(false, scale(21)) }, t.Name, b.Dx()-2*pad, small)
 	if len(lines) == 2 {
 		r.text(nameFace, lines[0], x, y0+r.s(scale(76)), nameInk)
 		r.text(nameFace, lines[1], x, y0+r.s(scale(99)), nameInk)
