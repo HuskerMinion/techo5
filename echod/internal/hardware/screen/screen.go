@@ -216,6 +216,9 @@ func Open() (*Device, error) {
 	if d.page >= d.pages {
 		d.page = 0
 	}
+	if inPlace && d.pages > 1 {
+		d.toOnePage()
+	}
 
 	// Landscape canvas: the panel turned a quarter turn, where the device needs it.
 	if rotated {
@@ -510,11 +513,26 @@ func words(b []byte) []uint32 {
 	return unsafe.Slice((*uint32)(unsafe.Pointer(&b[0])), len(b)/4)
 }
 
+// toOnePage leaves the framebuffer one page, the first, for a board that draws in place (inPlace):
+// what the panel shows is copied onto it and the panel panned to it, once, so the picture stays as it
+// was, and every frame after is written into the page on show, with no pan.
+func (d *Device) toOnePage() {
+	if d.page != 0 {
+		copy(d.mem[:d.pageBytes], d.mem[d.page*d.pageBytes:(d.page+1)*d.pageBytes])
+		if err := d.pan(0); err != nil {
+			slog.Warn("screen: no pan to the first page; drawing in pages", "err", err)
+			return
+		}
+	}
+	d.page, d.pages = 0, 1
+	slog.Info("screen: drawing in place, on the page shown, with no pan")
+}
+
 // pan shows page next. The mainline kernel's simple-framebuffer on the 2nd gen Show 8 has one page
 // and no pan operation (FBIOPAN_DISPLAY gives EINVAL): there it scans out what was written. DRM's
 // fbdev emulation (mediatek-drm) has two pages and pans with an atomic commit, at the next vblank.
 // On the Echo Show 5's mainline kernel that emulation has a single page, where a pan to the page on
-// show is only a wasted commit, and so it is on a board that sets singlePage.
+// show is only a wasted commit, and so it is on a board that sets singlePage or inPlace.
 func (d *Device) pan(next int) error {
 	if d.out != nil {
 		if err := d.out.show(next); err != nil {
@@ -523,7 +541,7 @@ func (d *Device) pan(next int) error {
 		d.page = next
 		return nil
 	}
-	if d.pages <= 1 && (layout.AthenaMainline() || layout.CronosMainline() || singlePage) {
+	if d.pages <= 1 && (layout.AthenaMainline() || layout.CronosMainline() || singlePage || inPlace) {
 		d.page = 0
 		return nil
 	}
@@ -646,7 +664,8 @@ func skylightRaw(level, top int) int {
 // backlight class device whose range is read from max_brightness.
 const cronosBacklightDir = "/sys/class/backlight/display-backlight"
 
-// Hooks a board of this build sets from its own file; none is set on any Show.
+// Hooks a board of this build sets from its own file; on a Show only inPlace is, on the 1st gen
+// Show 5.
 var (
 	// unblankOnOpen: the board's /dev/fb0 is DRM's fbdev emulation, which shows the buffer only once
 	// unblanked (Open).
@@ -654,6 +673,9 @@ var (
 	// singlePage: a single page on the board's framebuffer scans out what was written, with no pan
 	// (pan).
 	singlePage bool
+	// inPlace: the board's pan disturbs the panel, so a framebuffer of several pages is used as one,
+	// scanned out as written, with no pan (Open, checkers.go).
+	inPlace bool
 	// boardBacklight is the board's backlight node and its top level, ahead of every other (ok true).
 	boardBacklight func() (path string, top int, ok bool)
 )
