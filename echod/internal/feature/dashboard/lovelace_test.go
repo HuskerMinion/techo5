@@ -4,6 +4,8 @@ package dashboard
 
 import (
 	"encoding/json"
+	"image/color"
+	"strconv"
 	"testing"
 
 	"github.com/HuskerMinion/techo5/echod/internal/lib/hass"
@@ -450,5 +452,57 @@ func TestATemplateCardTakesItsGridOptionsAndColor(t *testing.T) {
 	}
 	if n := tiles[2]; n.Wide || n.High != 0 || n.Color.A != 0 {
 		t.Errorf("no grid_options or color: wide %v high %d color %v, want a plain tile", n.Wide, n.High, n.Color)
+	}
+}
+
+// A template card's color may be a template, as its words and icon are: it is rendered with them,
+// and its result read as any color is. A fixed color is drawn as before and asks for no template; a
+// result that is empty or not a color leaves the tile its usual color (#788).
+func TestATemplateCardsColorMayBeATemplate(t *testing.T) {
+	uv := `{% set u = states('sensor.uv_index') | float(0) %}{{ 'green' if u < 2.5 else 'red' }}`
+	var cards []any
+	if err := json.Unmarshal([]byte(`[
+		{"type": "custom:mushroom-template-card", "entity": "sensor.uv_index", "primary": "UV now", "color": `+strconv.Quote(uv)+`},
+		{"type": "custom:mushroom-template-card", "primary": "Old style", "icon_color": "{{ 'deep-orange' }}"},
+		{"type": "custom:mushroom-template-card", "primary": "Fixed", "icon_color": "amber"},
+		{"type": "custom:mushroom-template-card", "primary": "Not a color", "color": "{{ 'sparkly' }}"},
+		{"type": "custom:mushroom-template-card", "primary": "Empty", "color": "{{ '' }}", "icon_color": "blue"}
+	]`), &cards); err != nil {
+		t.Fatal(err)
+	}
+	c := &compiler{seen: map[string]bool{}, need: needs{graphs: map[string]int{}}}
+	l := &lovelaceSource{sects: [][]node{c.cards(cards)}}
+	if len(c.need.templates) != 4 {
+		t.Fatalf("%d templates, want 4, one for each templated color: %+v", len(c.need.templates), c.need.templates)
+	}
+	if v := c.need.templates[0].vars["entity"]; v != "sensor.uv_index" {
+		t.Errorf("the color template's entity is %v, want the card's", v)
+	}
+	rendered := map[int]string{1: " green\n", 2: "deep-orange", 3: "sparkly", 4: ""}
+	states := map[string]hass.LiveEntity{"sensor.uv_index": {ID: "sensor.uv_index", State: "1.2", Attrs: map[string]any{}}}
+	tilesNow := func() []Tile {
+		var tiles []Tile
+		for _, s := range l.sections(look{states: states, rendered: rendered}) {
+			for _, b := range s.Blocks {
+				tiles = append(tiles, b.Tiles...)
+			}
+		}
+		return tiles
+	}
+	tiles := tilesNow()
+	if len(tiles) != 5 {
+		t.Fatalf("%d tiles, want 5", len(tiles))
+	}
+	want := []color.RGBA{haColors["green"], haColors["deep-orange"], haColors["amber"], {}, haColors["blue"]}
+	for i, w := range want {
+		if tiles[i].Color != w {
+			t.Errorf("%s: color %v, want %v", tiles[i].Name, tiles[i].Color, w)
+		}
+	}
+
+	// The UV reading moves on, and the template's new result is drawn.
+	rendered[1] = "red"
+	if got := tilesNow()[0].Color; got != haColors["red"] {
+		t.Errorf("after the reading changed: %v, want red", got)
 	}
 }

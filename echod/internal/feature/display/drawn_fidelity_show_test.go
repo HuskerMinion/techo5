@@ -148,3 +148,28 @@ func TestForecastCellsAreNamed(t *testing.T) {
 		t.Errorf("hourly: %+v", cells)
 	}
 }
+
+// templateColorView is #788's UV card at each of its bands, its color the template's result read as a
+// card color, beside a card whose template gave no color and keeps the usual one.
+func templateColorView(t *testing.T) dashboard.Drawn {
+	var tiles []dashboard.Tile
+	for _, b := range []struct{ uv, color string }{
+		{"1", "green"}, {"4", "yellow"}, {"6", "deep-orange"}, {"9", "red"}, {"11", "purple"}, {"", "not a color"},
+	} {
+		c, _ := dashboard.CardColor(b.color)
+		name := "UV now"
+		if b.uv == "" {
+			name, b.uv = "No reading", "–"
+		}
+		tiles = append(tiles, dashboard.Tile{Name: name, Icon: "mdi:weather-sunny", Value: b.uv, Color: c})
+	}
+	if tiles[5].Color.A != 0 {
+		t.Fatal("a result that is not a color gave one")
+	}
+	return dashboard.Drawn{Sections: []dashboard.Section{{Blocks: []dashboard.Block{{Heading: "UV"}, {Tiles: tiles}}}}}
+}
+
+func TestDrawnTemplateColorPreview(t *testing.T) {
+	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	goldenDraw(t, "dash-template-color-show8", show8Wide, show8High, drawnScene(templateColorView(t)))
+}

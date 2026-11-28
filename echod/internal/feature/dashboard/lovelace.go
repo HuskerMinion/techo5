@@ -294,7 +294,7 @@ func (c *compiler) cardItself(card raw) node {
 		c.follow(e)
 		return templateNode{
 			primary: c.render(str(card, "primary"), e), secondary: c.render(str(card, "secondary"), e),
-			icon: c.render(str(card, "icon"), e), item: c.item(card, e),
+			icon: c.render(str(card, "icon"), e), color: c.templatedColor(card, e), item: c.item(card, e),
 		}
 
 	case kind == "sensor":
@@ -819,10 +819,22 @@ func orIcon(icon, fallback string) string {
 	return icon
 }
 
-// templateNode is a Mushroom template card: its words and icon are templates.
+// templatedColor registers a template card's color for Home Assistant to render when it is a
+// template, from color or, as Mushroom's older cards write it, icon_color (#788). A fixed color is
+// left to cardColorOf, and gives no template.
+func (c *compiler) templatedColor(card raw, entity string) textRef {
+	for _, k := range []string{"color", "icon_color"} {
+		if s := str(card, k); strings.Contains(s, "{{") || strings.Contains(s, "{%") {
+			return c.render(s, entity)
+		}
+	}
+	return textRef{}
+}
+
+// templateNode is a Mushroom template card: its words, icon and color are templates.
 type templateNode struct {
-	primary, secondary, icon textRef
-	item                     tileItem
+	primary, secondary, icon, color textRef
+	item                            tileItem
 }
 
 func (t templateNode) blocks(l look) []Block {
@@ -838,10 +850,12 @@ func (t templateNode) blocks(l look) []Block {
 	}
 	// The card is laid out like any other tile from the same YAML: its grid_options set its width
 	// and height. Its icon_color is drawn whatever the entity's state, as Mushroom draws it, rather
-	// than only while a light or switch is on, as the tile card's color is; a templated color does
-	// not parse and leaves the tile its usual color.
+	// than only while a light or switch is on, as the tile card's color is. A templated color is read
+	// from its latest rendering; one that is empty or not a color leaves the tile its usual color.
 	tile.Wide, tile.High = t.item.wide, t.item.high
-	if t.item.color.A != 0 {
+	if c, ok := CardColor(t.color.get(l.rendered)); ok && t.color.template != 0 {
+		tile.Color = c
+	} else if t.item.color.A != 0 {
 		tile.Color = t.item.color
 	}
 	return []Block{{Tiles: []Tile{tile}}}
