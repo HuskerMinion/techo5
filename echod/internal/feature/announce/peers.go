@@ -46,6 +46,11 @@ type Peer struct {
 	// answers no wake word. It says so in its record (hearsKey); one on an older release says nothing
 	// and is taken to hear, as every device before the Skylight did.
 	NoMicrophone bool
+	// NoWord is a device with no house word yet, which says so in its record (wordKey): one that can be
+	// added to the house from another's setup page (feature/houseword). The record is only what the
+	// device says of itself, and anything on the network can say it: it decides what a setup page
+	// offers, never what is trusted.
+	NoWord bool
 }
 
 // Hears reports whether the device has microphones: whether it can be called, and can answer a wake word.
@@ -54,6 +59,10 @@ func (p Peer) Hears() bool { return !p.NoMicrophone }
 // hearsKey is the record's word for a device without microphones, "hears=0". A device that hears
 // leaves it out, as every release before it did.
 const hearsKey = "hears="
+
+// wordKey is the record's word for a device with no house word, "word=0". A device with one leaves it
+// out, as every release before it did.
+const wordKey = "word="
 
 // known is one device and when it was last heard from.
 type known struct {
@@ -131,6 +140,10 @@ func (f *Feature) advertise(ctx context.Context) {
 		if !layout.HasMicrophone() {
 			text = append(text, hearsKey+"0")
 		}
+		noWord := config.Get().Home.HouseWord == ""
+		if noWord {
+			text = append(text, wordKey+"0")
+		}
 		srv, err := zeroconf.RegisterProxy(label, service, domain, web.Port, label, addrs,
 			text, metrics.MulticastInterfaces())
 		if err != nil {
@@ -141,7 +154,9 @@ func (f *Feature) advertise(ctx context.Context) {
 			continue
 		}
 		slog.Info("announce: advertising", "name", name, "port", web.Port)
-		for metrics.AddressKey(metrics.Addresses()) == metrics.AddressKey(ips) {
+		// Again when the addresses change, or when the house word is set or cleared: the record says
+		// whether there is one.
+		for metrics.AddressKey(metrics.Addresses()) == metrics.AddressKey(ips) && (config.Get().Home.HouseWord == "") == noWord {
 			if !pause(ctx, advertiseRetry) {
 				srv.Shutdown()
 				return
@@ -176,7 +191,7 @@ func (f *Feature) browse(ctx context.Context) {
 				continue
 			}
 			seen[strings.ToLower(name)] = true
-			heard = append(heard, Peer{Name: name, Address: addr, Port: e.Port, NoMicrophone: !hearsOf(e)})
+			heard = append(heard, Peer{Name: name, Address: addr, Port: e.Port, NoMicrophone: !hearsOf(e), NoWord: !wordOf(e)})
 		}
 	}()
 
@@ -261,6 +276,28 @@ func hearsOf(e *zeroconf.ServiceEntry) bool {
 		}
 	}
 	return true
+}
+
+// wordOf is whether the entry's device has a house word: yes unless its record says "word=0".
+func wordOf(e *zeroconf.ServiceEntry) bool {
+	for _, t := range e.Text {
+		if v, ok := strings.CutPrefix(t, wordKey); ok {
+			return v != "0"
+		}
+	}
+	return true
+}
+
+// HasWordNow notes that the device of that name has a house word now, the moment this one has handed it
+// one (feature/houseword), rather than at the next look around, minutes later: the setup page stops
+// offering to add it.
+func HasWordNow(name string) {
+	peers.Lock()
+	defer peers.Unlock()
+	if k, ok := peers.by[strings.ToLower(name)]; ok {
+		k.NoWord = false
+		peers.by[strings.ToLower(name)] = k
+	}
 }
 
 // addressOf is the first routable address the entry carries, IPv4 for preference: an announcement

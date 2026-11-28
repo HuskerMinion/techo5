@@ -3,6 +3,7 @@ package announce
 import (
 	"net"
 	"testing"
+	"time"
 
 	"github.com/libp2p/zeroconf/v2"
 )
@@ -83,5 +84,41 @@ func TestWhetherADeviceHears(t *testing.T) {
 	}
 	if !(Peer{}).Hears() || (Peer{NoMicrophone: true}).Hears() {
 		t.Error("Hears is not the record's word")
+	}
+}
+
+// A device with no house word says so, and one that says nothing has one: every release before the
+// handover said nothing (#786).
+func TestWhetherADeviceHasAWord(t *testing.T) {
+	for _, c := range []struct {
+		text []string
+		want bool
+	}{
+		{[]string{"name=Kitchen"}, true},
+		{[]string{"name=Kitchen", "word=0"}, false},
+		{[]string{"word=1", "name=Kitchen"}, true},
+		{nil, true},
+	} {
+		if got := wordOf(&zeroconf.ServiceEntry{Text: c.text}); got != c.want {
+			t.Errorf("%q: has a word %v, want %v", c.text, got, c.want)
+		}
+	}
+}
+
+// A device handed the word stops being one with none at once, not at the next look.
+func TestHasWordNow(t *testing.T) {
+	peers.Lock()
+	was := peers.by
+	peers.by = map[string]known{"den": {Peer: Peer{Name: "Den", NoWord: true}, at: time.Now()}}
+	peers.Unlock()
+	t.Cleanup(func() {
+		peers.Lock()
+		peers.by = was
+		peers.Unlock()
+	})
+	HasWordNow("DEN")
+	HasWordNow("Attic") // not heard: nothing to note
+	if p := Peers(); len(p) != 1 || p[0].NoWord {
+		t.Fatalf("peers %+v, want Den with a word", p)
 	}
 }
