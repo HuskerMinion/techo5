@@ -216,7 +216,7 @@ func (r *renderer) calendarTimeline(v calendarView, l calLook) {
 		r.calMicroButton(b, t)
 		r.calHitAdd(calHit{r: b.Inset(-r.s(6)), kind: calLater, ev: e})
 	}
-	if len(evs) == 0 && !v.loaded {
+	if !r.calTrouble(v, image.Rect(gx, top, right, r.h)) && len(evs) == 0 && !v.loaded {
 		msg := tr("reading_the_calendar")
 		r.text(r.tiny, msg, gx+r.s(20), top+r.s(40), dim)
 	}
@@ -683,7 +683,7 @@ func (r *renderer) calendarWeek(v calendarView, l calLook) {
 			r.aaDisc(float64(gx+ti*colW+r.s(2)), float64(ny), r.sf(6), amber)
 		}
 	}
-	if !v.loaded {
+	if !r.calTrouble(v, image.Rect(gx, top, right, r.h)) && !v.loaded {
 		msg := tr("reading_the_calendar")
 		r.text(r.tiny, msg, gx+r.s(20), top+r.s(40), dim)
 	}

@@ -223,10 +223,23 @@ func reviewScenes() map[string]scene {
 		hass.Event{Summary: "Review", Calendar: calWork, Start: oct(22, 9, 30), End: oct(22, 10, 0)},
 		hass.Event{Summary: "Plan", Calendar: calWork, Start: oct(22, 10, 0), End: oct(22, 10, 30)})
 	page := func(v calendarView) scene { return scene{now: lookNow, phase: "idle", showCalendar: true, cal: v} }
+	// The page with nothing it can read: no token, or every calendar refused (techo5#791).
+	unread := func(why home.CalendarTrouble, agenda bool) scene {
+		v := lookView()
+		v.events, v.loaded, v.trouble, v.agenda = nil, false, why, agenda
+		return page(v)
+	}
+	unreadWeek := lookView()
+	unreadWeek.day, unreadWeek.week, unreadWeek.events, unreadWeek.loaded, unreadWeek.trouble = octDay(18), true, nil, false, home.CalendarFailed
 	return map[string]scene{
-		"calendar-month-many":      page(many),
-		"calendar-month-many-list": page(list),
-		"calendar-week-edges":      page(week),
-		"clock-next-up-night":      {now: lookNow, phase: "idle", weather: hassSunny(), nextUp: lookCard(), nightDim: true},
+		"calendar-month-no-access":  unread(home.CalendarNoAccess, false),
+		"calendar-month-failed":     unread(home.CalendarFailed, false),
+		"calendar-agenda-no-access": unread(home.CalendarNoAccess, true),
+		"calendar-agenda-failed":    unread(home.CalendarFailed, true),
+		"calendar-week-failed":      page(unreadWeek),
+		"calendar-month-many":       page(many),
+		"calendar-month-many-list":  page(list),
+		"calendar-week-edges":       page(week),
+		"clock-next-up-night":       {now: lookNow, phase: "idle", weather: hassSunny(), nextUp: lookCard(), nightDim: true},
 	}
 }

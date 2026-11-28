@@ -98,7 +98,7 @@ func (r *renderer) calendarMonth(v calendarView, l calLook) {
 		}
 		r.monthWeekEvents(v, l, row, cells, today)
 	}
-	if !v.loaded {
+	if !r.calTrouble(v, image.Rect(r.margin, gridTop, r.w-r.margin, r.h-r.s(8))) && !v.loaded {
 		msg := tr("reading_the_calendar")
 		r.text(r.tiny, msg, r.w-r.margin-r.width(r.tiny, msg), top+r.s(20), dim)
 	}

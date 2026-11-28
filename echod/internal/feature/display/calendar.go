@@ -73,22 +73,32 @@ func (d *Display) openCalendar(agenda bool) bool {
 // agendaEvents is this month's and the next's events together, which hold every day the agenda shows,
 // and whether both have been read.
 func agendaEvents(now time.Time) ([]hass.Event, bool) {
-	first := firstOfMonth(now)
-	return monthsEvents(first, first.AddDate(0, 1, 0))
+	events, ok, _ := agendaRead(now)
+	return events, ok
 }
 
-// monthsEvents is the events of the months holding from and to, and of those between, together, and
-// whether all of them have been read. An event running across the turn of a month is in both: it is
-// kept once.
-func monthsEvents(from, to time.Time) ([]hass.Event, bool) {
+// agendaRead is agendaEvents and, when they are not all there, why not (monthsRead).
+func agendaRead(now time.Time) ([]hass.Event, bool, home.CalendarTrouble) {
+	first := firstOfMonth(now)
+	return monthsRead(first, first.AddDate(0, 1, 0))
+}
+
+// monthsRead is the events of the months holding from and to, and of those between, together, and
+// whether all of them have been read, and if not, why not: the first month's trouble that has one.
+// An event running across the turn of a month is in both: it is kept once.
+func monthsRead(from, to time.Time) ([]hass.Event, bool, home.CalendarTrouble) {
 	var months [][]hass.Event
 	ok := true
+	trouble := home.CalendarFine
 	for m := firstOfMonth(from); !m.After(to); m = m.AddDate(0, 1, 0) {
-		more, read := home.Get().MonthEvents(m)
+		more, read, why := home.Get().MonthRead(m)
 		ok = ok && read
+		if trouble == home.CalendarFine {
+			trouble = why
+		}
 		months = append(months, more)
 	}
-	return joinMonths(months), ok
+	return joinMonths(months), ok, trouble
 }
 
 // joinMonths is the months' events one after another, an event in more than one of them (one running
@@ -148,14 +158,15 @@ func (d *Display) calendarScene(s *scene, now time.Time) {
 	h := home.Get()
 	var events []hass.Event
 	var loaded bool
+	var trouble home.CalendarTrouble
 	switch {
 	case agenda:
-		events, loaded = agendaEvents(now)
+		events, loaded, trouble = agendaRead(now)
 	case week && !day.IsZero():
 		first := weekStart(day)
-		events, loaded = monthsEvents(first, first.AddDate(0, 0, 6))
+		events, loaded, trouble = monthsRead(first, first.AddDate(0, 0, 6))
 	default:
-		events, loaded = h.MonthEvents(month)
+		events, loaded, trouble = h.MonthRead(month)
 	}
 	names := map[string]string{}
 	for _, c := range h.Calendars() {
@@ -164,7 +175,7 @@ func (d *Display) calendarScene(s *scene, now time.Time) {
 	c := config.Get().Calendar
 	s.showCalendar = true
 	s.cal = calendarView{month: month, day: day, week: week, agenda: agenda, detail: detail, scroll: scroll, events: events,
-		loaded: loaded, names: names, order: h.CalendarSources(), hidden: hiddenHere(c), chipsOpen: chips, now: now}
+		loaded: loaded, trouble: trouble, names: names, order: h.CalendarSources(), hidden: hiddenHere(c), chipsOpen: chips, now: now}
 	if !c.NoWeather {
 		s.cal.forecast = h.Forecast()
 	}

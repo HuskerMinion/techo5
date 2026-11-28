@@ -39,6 +39,9 @@ func (r *renderer) calendarAgendaRefined(v calendarView, l calLook) {
 	r.calAgendaMax = most
 	r.calMu.Unlock()
 	if len(rows) == 0 {
+		if r.calTrouble(v, image.Rect(0, top, r.w, r.h)) {
+			return
+		}
 		msg := tr("nothing_in_the_next_two_weeks")
 		if !v.loaded {
 			msg = tr("reading_the_calendar")

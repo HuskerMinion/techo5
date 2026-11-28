@@ -93,7 +93,20 @@ type calendarMonth struct {
 	sources string // the chosen calendars they were read for, joined
 	at      time.Time
 	busy    bool
+	// failed is whether the last read got nothing from any of the chosen calendars, every one of them
+	// refused or missing: the page says so instead of reading on and on. A read that works clears it.
+	failed bool
 }
+
+// CalendarTrouble is why a month's events are not there to show: none, the device has no way to read
+// them, or every calendar failed when they were read.
+type CalendarTrouble int
+
+const (
+	CalendarFine     CalendarTrouble = iota
+	CalendarNoAccess                 // no Home Assistant token, and no link among the calendars
+	CalendarFailed                   // each calendar failed; read again every minute
+)
 
 // Calendars is Home Assistant's calendars as last read, starting a read in the background when that
 // is stale; it never waits.
@@ -224,9 +237,22 @@ func (f *Feature) SetCalendarSources(ids []string) error {
 // MonthEvents is the events of the month holding month, on this device's calendars, and whether they
 // have been read for the calendars chosen now. It starts a read when the month is missing or stale.
 func (f *Feature) MonthEvents(month time.Time) ([]hass.Event, bool) {
+	events, ok, _ := f.MonthRead(month)
+	return events, ok
+}
+
+// CalendarReadable is whether the calendars chosen can be read at all: with a Home Assistant token, or
+// a link among them, which needs none.
+func (f *Feature) CalendarReadable() bool {
+	return hass.Get().Ready() || slices.ContainsFunc(f.CalendarSources(), isLink)
+}
+
+// MonthRead is MonthEvents and, when the events are not there, why not: a month still being read for
+// the first time is CalendarFine.
+func (f *Feature) MonthRead(month time.Time) ([]hass.Event, bool, CalendarTrouble) {
 	sources := f.CalendarSources()
 	if len(sources) == 0 {
-		return nil, true
+		return nil, true, CalendarFine
 	}
 	first := time.Date(month.Year(), month.Month(), 1, 0, 0, 0, 0, time.Local)
 	key, joined := first.Format("2006-01"), strings.Join(sources, ",")
@@ -248,9 +274,15 @@ func (f *Feature) MonthEvents(month time.Time) ([]hass.Event, bool) {
 		go f.readMonth(key, first, sources, joined)
 	}
 	if m.sources != joined {
-		return nil, false
+		switch {
+		case !readable:
+			return nil, false, CalendarNoAccess
+		case m.failed:
+			return nil, false, CalendarFailed
+		}
+		return nil, false, CalendarFine
 	}
-	return slices.Clone(m.events), true
+	return slices.Clone(m.events), true, CalendarFine
 }
 
 // readMonth reads a month's events from each chosen calendar. One calendar failing - a login that ran
@@ -290,10 +322,19 @@ func (f *Feature) readMonth(key string, first time.Time, sources []string, joine
 	m.busy = false
 	if !ok {
 		m.at = time.Now().Add(time.Minute - eventsEvery) // try again in a minute
+		// Every calendar failed, not one skipped for want of a token: the page says it couldn't read
+		// them, once, rather than reading on and on.
+		tried := hass.Get().Ready() || slices.ContainsFunc(sources, isLink)
+		changed := tried && !m.failed && m.sources != joined
+		m.failed = m.failed || tried
 		calendar.Unlock()
+		if changed {
+			calendarVersion.Add(1)
+			f.Changed.Emit(struct{}{})
+		}
 		return
 	}
-	m.events, m.sources, m.at = events, joined, time.Now()
+	m.events, m.sources, m.at, m.failed = events, joined, time.Now(), false
 	calendar.Unlock()
 	calendarVersion.Add(1)
 	f.Changed.Emit(struct{}{})

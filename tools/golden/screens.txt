@@ -22,6 +22,9 @@ show/calendar-month-show8.png
 show/calendar-month-Paper-show8.png
 show/calendar-week-show8.png
 show/calendar-agenda-show8.png
+show/calendar-month-no-access-show8.png
+show/calendar-week-failed-show8.png
+show/calendar-agenda-failed-Paper-show8.png
 show/dashboard-week-show8.png
 show/library-albums-1280x800.png
 show/library-artists-1280x800.png

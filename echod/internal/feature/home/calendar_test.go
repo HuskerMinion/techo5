@@ -1,6 +1,7 @@
 package home
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -113,4 +114,85 @@ func TestCalendarMonths(t *testing.T) {
 	if err := f.SetCalendarSources([]string{"sensor.nope"}); err == nil {
 		t.Error("a non-calendar entity was taken")
 	}
+}
+
+// With no Home Assistant token, a month is never read, and says why rather than reading on and on
+// (techo5#791); a token given later reads it.
+func TestCalendarMonthWithNoAccess(t *testing.T) {
+	reads := fakeCalendars(t)
+	f := Get()
+	if err := f.SetCalendarSources([]string{"calendar.family"}); err != nil {
+		t.Fatal(err)
+	}
+	addr := hass.Get().Address()
+	if err := hass.Get().Disconnect(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	sept := time.Date(2026, 9, 15, 0, 0, 0, 0, time.Local)
+	if f.CalendarReadable() {
+		t.Error("readable with no token and no link")
+	}
+	if ev, ok, why := f.MonthRead(sept); ok || ev != nil || why != CalendarNoAccess {
+		t.Fatalf("with no token: %v, %v, %v", ev, ok, why)
+	}
+	time.Sleep(50 * time.Millisecond)
+	if n := reads.Load(); n != 0 {
+		t.Errorf("read %d times with no token", n)
+	}
+
+	if err := hass.Get().Set(addr, "token"); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "September's events once there is a token", func() bool {
+		ev, ok, why := f.MonthRead(sept)
+		return ok && len(ev) == 3 && why == CalendarFine
+	})
+}
+
+// Every calendar refusing - a token Home Assistant no longer takes - leaves the month failed, not
+// reading forever; one calendar of two failing still shows the other's events.
+func TestCalendarMonthAllFailed(t *testing.T) {
+	fakeCalendars(t)
+	f := Get()
+	sept := time.Date(2026, 9, 15, 0, 0, 0, 0, time.Local)
+
+	if err := f.SetCalendarSources([]string{"calendar.work", "calendar.gone"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, why := f.MonthRead(sept); ok || why != CalendarFine {
+		t.Fatalf("before the first read: %v, %v", ok, why)
+	}
+	eventually(t, "the failed state", func() bool {
+		ev, ok, why := f.MonthRead(sept)
+		return !ok && ev == nil && why == CalendarFailed
+	})
+
+	if err := f.SetCalendarSources([]string{"calendar.family", "calendar.work"}); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the family calendar's events", func() bool {
+		ev, ok, why := f.MonthRead(sept)
+		return ok && len(ev) == 3 && why == CalendarFine
+	})
+}
+
+// A token Home Assistant refuses (401) on every calendar is the failed state too.
+func TestCalendarMonthRefused(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "401: Unauthorized", http.StatusUnauthorized)
+	}))
+	t.Cleanup(srv.Close)
+	fakeCalendars(t)
+	if err := hass.Get().Set(srv.URL, "token"); err != nil {
+		t.Fatal(err)
+	}
+	f := Get()
+	if err := f.SetCalendarSources([]string{"calendar.family"}); err != nil {
+		t.Fatal(err)
+	}
+	sept := time.Date(2026, 9, 15, 0, 0, 0, 0, time.Local)
+	eventually(t, "the failed state", func() bool {
+		_, ok, why := f.MonthRead(sept)
+		return !ok && why == CalendarFailed
+	})
 }
