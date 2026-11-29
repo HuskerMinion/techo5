@@ -30,6 +30,7 @@ type session struct {
 	mu      sync.Mutex
 	ready   chan struct{} // closed when hostapd says AP-ENABLED
 	isUp    bool
+	said    []string // hostapd's last lines before the access point was up, for the error when it is not
 	joined  map[string]bool // the phones that joined, by hardware address; only ever counted
 	locked  string          // the one phone let past the fence, once it has an address
 	allowed map[string]bool // the sign-in page's addresses the phones may reach
@@ -104,9 +105,9 @@ func (s *session) open(ctx context.Context) error {
 	select {
 	case <-s.ready:
 	case <-p.exited():
-		return errors.New("portal: hostapd stopped before the access point was up")
+		return fmt.Errorf("portal: hostapd stopped before the access point was up: %s", s.hostapdSaid())
 	case <-time.After(readyWithin):
-		return errors.New("portal: the access point did not come up")
+		return fmt.Errorf("portal: the access point did not come up: %s", s.hostapdSaid())
 	case <-ctx.Done():
 		return ctx.Err()
 	}
@@ -157,6 +158,11 @@ func (s *session) open(ctx context.Context) error {
 func (s *session) hostapdLine(line string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if !s.isUp && !strings.Contains(line, s.pl.password) {
+		if s.said = append(s.said, strings.TrimSpace(line)); len(s.said) > 6 {
+			s.said = s.said[1:]
+		}
+	}
 	switch {
 	case strings.Contains(line, "AP-ENABLED"):
 		if !s.isUp {
@@ -169,6 +175,13 @@ func (s *session) hostapdLine(line string) {
 			s.joined[strings.ToLower(f[1])] = true
 		}
 	}
+}
+
+// hostapdSaid is what hostapd last said before the access point was up, for the log.
+func (s *session) hostapdSaid() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return strings.Join(s.said, " | ")
 }
 
 // lease is one address dnsmasq gave: to which hardware address.

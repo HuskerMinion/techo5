@@ -75,7 +75,7 @@ func (realHost) start(name string, args []string, line func(string)) (proc, erro
 		if err != nil {
 			return nil, err
 		}
-		cmd.Stdout, out = w, r
+		cmd.Stdout, cmd.Stderr, out = w, w, r
 		defer w.Close()
 	}
 	if err := cmd.Start(); err != nil {
