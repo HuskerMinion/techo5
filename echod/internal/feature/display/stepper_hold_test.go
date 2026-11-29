@@ -5,6 +5,7 @@ package display
 import (
 	"image"
 	"path/filepath"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -20,6 +21,10 @@ type stepClock struct {
 	pending  func() // the repeat timed next, if any
 	waits    []time.Duration
 	wandered bool
+	// limit is where the stepper stops going up (0 for nowhere), and lag that its steps are not drawn
+	// until a test says so (drawn).
+	limit int
+	lag   bool
 }
 
 // fire runs the repeat timed next, moving the clock on by its wait; false when there is none.
@@ -44,8 +49,15 @@ func (c *stepClock) timed() bool {
 	return c.pending != nil
 }
 
-// stepperFakes puts the clock in, with a step that counts itself into steps and saves the count as the
-// bass, for the file to show when it was written.
+// drawn is two settings screens drawn since the last step, the second of which shows it.
+func drawn(d *Display) {
+	d.r.zmu.Lock()
+	d.r.frames += 2
+	d.r.zmu.Unlock()
+}
+
+// stepperFakes puts the clock in, with a step that counts itself into steps, saves the count as the
+// bass, for the file to show when it was written, and draws it on the stepper, up to c.limit.
 func stepperFakes(t *testing.T) (*stepClock, *[]string) {
 	t.Helper()
 	c := &stepClock{now: time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC)}
@@ -72,9 +84,25 @@ func stepperFakes(t *testing.T) (*stepClock, *[]string) {
 		defer c.mu.Unlock()
 		return c.wandered
 	}
-	stepperStep = func(_ *Display, id string, _ part) {
+	stepperStep = func(d *Display, id string, _ part) {
 		steps = append(steps, id)
 		_ = config.Set().Speaker().Bass(float64(len(steps)))
+		c.mu.Lock()
+		v, lag := len(steps), c.lag
+		if c.limit > 0 {
+			v = min(v, c.limit)
+		}
+		c.mu.Unlock()
+		d.r.zmu.Lock()
+		for i := range d.r.zones {
+			if d.r.zones[i].id == id {
+				d.r.zones[i].value = strconv.Itoa(v)
+			}
+		}
+		d.r.zmu.Unlock()
+		if !lag {
+			drawn(d)
+		}
 	}
 	t.Cleanup(func() { stepperAfter, stepperNow, stepperWandered, stepperStep = after, now, wandered, step })
 	return c, &steps
@@ -235,6 +263,64 @@ func TestAHeldStepperStops(t *testing.T) {
 				t.Fatal("the lift's tap after a repeat was let through as one more step")
 			}
 		})
+	}
+}
+
+// A stepper whose step changed nothing is at its end and stops repeating there: the one step past it
+// is all, as one tap past it would be, and a held volume does not chime on.
+func TestAHeldStepperStopsAtItsEnd(t *testing.T) {
+	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	c, steps := stepperFakes(t)
+	c.limit = 3
+	d, plus, _, _ := stepperDisplay(t)
+
+	d.stepperLanded(plus, d.pageShown, false)
+	for range 10 {
+		if !c.fire() {
+			break
+		}
+	}
+	if got := len(*steps); got != 4 {
+		t.Fatalf("%d steps up to an end three steps away, want the three and the one that changed nothing", got)
+	}
+	if c.timed() {
+		t.Fatal("a repeat is still timed at the stepper's end")
+	}
+	if !d.stepperTapped() {
+		t.Fatal("the lift's tap after repeats was let through as one more step")
+	}
+}
+
+// A step not drawn yet is not taken for one that changed nothing: the repeat waits for the frame that
+// shows it, asking for one, and goes on once it is drawn.
+func TestAHeldStepperWaitsForItsStepToBeDrawn(t *testing.T) {
+	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	c, steps := stepperFakes(t)
+	c.lag = true
+	d, plus, _, _ := stepperDisplay(t)
+
+	d.stepperLanded(plus, d.pageShown, false)
+	c.fire()
+	select {
+	case <-d.poke: // the step's own ask for a frame
+	default:
+	}
+	c.fire()
+	if got := len(*steps); got != 1 {
+		t.Fatalf("%d steps before the first was drawn, want 1", got)
+	}
+	if !c.timed() || c.waits[len(c.waits)-1] != stepHoldFast {
+		t.Fatalf("waiting for a frame, the repeat is timed %v (waits %v), want a look again after %v", c.timed(), c.waits, stepHoldFast)
+	}
+	select {
+	case <-d.poke:
+	default:
+		t.Fatal("waiting for a frame, the repeat did not ask for one")
+	}
+	drawn(d)
+	c.fire()
+	if got := len(*steps); got != 2 {
+		t.Fatalf("%d steps after the first was drawn, want 2", got)
 	}
 }
 

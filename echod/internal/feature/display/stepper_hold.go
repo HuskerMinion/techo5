@@ -15,8 +15,9 @@ import (
 // and faster the longer it stays, until it lifts. The touchscreen reports no hold on the Show (holds
 // are for the dashboard and the night light, applyHolds), so the hold is timed here from where the
 // finger landed, and the tap the lift then reports is not one more step. A row behind the settings lock
-// does not repeat: its tap puts the PIN pad up on the lift, as ever. While a stepper repeats, the
-// settings are changed in memory only and written to the flash once, when the finger lifts.
+// does not repeat: its tap puts the PIN pad up on the lift, as ever. A stepper that a step left as it
+// was (at its top or bottom) stops repeating, so a held volume does not chime on at 10. While a stepper
+// repeats, the settings are changed in memory only and written to the flash once, when the finger lifts.
 
 const (
 	// stepHoldFirst is how long a finger stays on − or + before the stepper repeats: about as long
@@ -64,6 +65,12 @@ type stepRepeat struct {
 	repeated bool          // the finger down made a repeat, so its lift's tap is not another step
 	stop     func()        // the next repeat's timer
 	release  func()        // the config's held writes, from the first repeat until the finger lifts
+
+	// before is the row's value as drawn when the last step was made, and shownAt how many settings
+	// screens must have been drawn for one to show what that step made it: a frame under way as the
+	// step was made may have been gathered before it.
+	before  string
+	shownAt uint64
 }
 
 // stepHoldWait is the wait after a repeat that waited wait.
@@ -103,25 +110,30 @@ func (d *Display) stepperLanded(at image.Point, shown pageID, refused bool) {
 	h.stop = stepperAfter(stepHoldFirst, func() { d.stepperTick(seq) })
 }
 
-// stepperStill is whether the stepper the finger is on is still there to step: the finger still where
-// it landed, the settings screen up and on top, the panel lit, the row open, and the same − or + under
-// the finger in the frame drawn. The touchscreen says nothing of a finger sliding sideways until it
-// lifts, nor of a slow one up or down until its first notch, so it is asked (Wandered).
-func (d *Display) stepperStill(at image.Point, id string, p part) bool {
+// stepperAt is the stepper the finger is on, as last drawn, and how many settings screens had been
+// drawn then, while it is still there to step: the finger still where it landed, the settings screen
+// up and on top, the panel lit, the row open, and the same − or + under the finger in the frame drawn.
+// The touchscreen says nothing of a finger sliding sideways until it lifts, nor of a slow one up or
+// down until its first notch, so it is asked (Wandered).
+func (d *Display) stepperAt(at image.Point, id string, p part) (zone, uint64, bool) {
 	if d.r == nil || stepperWandered() || pinIsOpen() || rowLocked(id) {
-		return false
+		return zone{}, 0, false
 	}
 	d.mu.Lock()
 	ok := d.sheet && d.on && d.pageShown.sheetOnTop()
 	d.mu.Unlock()
 	if !ok {
-		return false
+		return zone{}, 0, false
 	}
-	z, ok := d.r.zoneAt(at.X, at.Y)
-	return ok && z.kind == zoneRow && z.id == id && z.part == p
+	z, frames, ok := d.r.zoneFrameAt(at.X, at.Y)
+	if !ok || z.kind != zoneRow || z.id != id || z.part != p {
+		return zone{}, 0, false
+	}
+	return z, frames, true
 }
 
-// stepperTick is one repeat of finger seq's stepper, and the next one timed.
+// stepperTick is one repeat of finger seq's stepper, and the next one timed. The step is made under
+// h.mu, so a lift (stepperStop) waits for it rather than letting it land after the finger is up.
 func (d *Display) stepperTick(seq uint64) {
 	h := &d.stepper
 	h.mu.Lock()
@@ -129,37 +141,43 @@ func (d *Display) stepperTick(seq uint64) {
 		h.mu.Unlock()
 		return
 	}
-	at, id, p, since := h.at, h.id, h.part, h.since
-	h.mu.Unlock()
-	if stepperNow().Sub(since) > stepHoldMax || !d.stepperStill(at, id, p) {
+	z, frames, ok := d.stepperAt(h.at, h.id, h.part)
+	if !ok || stepperNow().Sub(h.since) > stepHoldMax {
+		h.mu.Unlock()
 		d.stepperStopSeq(seq)
 		return
+	}
+	if h.repeated {
+		if frames < h.shownAt {
+			// Not drawn since the last step yet: asked for, and looked at again shortly.
+			h.stop = stepperAfter(stepHoldFast, func() { d.stepperTick(seq) })
+			h.mu.Unlock()
+			d.wake()
+			return
+		}
+		if z.value == h.before {
+			// The last step changed nothing: the stepper is at its end.
+			h.mu.Unlock()
+			d.stepperStopSeq(seq)
+			return
+		}
 	}
 	// A step is a touch on the settings, as a tap is (nextTap): the lock stays open under a finger
 	// that is holding, rather than closing on the row part way through.
 	stillHere()
-	h.mu.Lock()
-	if h.seq != seq {
-		h.mu.Unlock()
-		return
-	}
-	// Marked before the step, so a lift while it is made still leaves its tap out.
+	// Marked before the step, so a lift's tap leaves it out.
 	h.repeated = true
 	if h.release == nil {
 		h.release = config.HoldWrites()
 	}
+	// The second frame from now is the first sure to be gathered after the step.
+	h.before, h.shownAt = z.value, frames+2
+	stepperStep(d, h.id, h.part)
+	wait := h.wait
+	h.wait = stepHoldWait(wait)
+	h.stop = stepperAfter(wait, func() { d.stepperTick(seq) })
 	h.mu.Unlock()
-
-	stepperStep(d, id, p)
 	d.wake()
-
-	h.mu.Lock()
-	if h.seq == seq {
-		wait := h.wait
-		h.wait = stepHoldWait(wait)
-		h.stop = stepperAfter(wait, func() { d.stepperTick(seq) })
-	}
-	h.mu.Unlock()
 }
 
 // stepperStop lets go of the finger's stepper, if any: no more repeats, and what they changed written.
