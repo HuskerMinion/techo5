@@ -2,6 +2,7 @@ package portal
 
 import (
 	"context"
+	"net"
 	"slices"
 	"strconv"
 	"strings"
@@ -190,6 +191,7 @@ type testPortal struct {
 	at     time.Time
 	v      verdict
 	host   string
+	page   bool
 	net    link
 	homeUp bool
 }
@@ -202,7 +204,7 @@ func newTestPortal() *testPortal {
 		tp.mu.Lock()
 		defer tp.mu.Unlock()
 		tp.f.checks++
-		return answer{tp.v, tp.host}
+		return answer{v: tp.v, host: tp.host, page: tp.page}
 	}
 	p.link = func(context.Context) link { tp.mu.Lock(); defer tp.mu.Unlock(); return tp.net }
 	p.now = func() time.Time { tp.mu.Lock(); defer tp.mu.Unlock(); return tp.at }
@@ -520,6 +522,77 @@ func TestNewSignInHostAllowed(t *testing.T) {
 	}
 	if n != 1 {
 		t.Errorf("the new host's rule ran %d times", n)
+	}
+}
+
+// A name server of the device's, the device's own address, loopback or link-local is never let through
+// as the sign-in page's, whether the look's redirect or page names it before the session or during it, or
+// a name resolves to it.
+func TestSignInNeverANameServer(t *testing.T) {
+	for _, host := range []string{"192.0.2.53", "192.0.2.40", "127.0.0.1", "169.254.1.1", "ns.example.invalid"} {
+		tp := newTestPortal()
+		tp.f.taken = []*net.IPNet{{IP: net.IPv4(192, 0, 2, 40), Mask: net.CIDRMask(24, 32)}}
+		tp.resolve = func(context.Context, string, []string) []string { return []string{"192.0.2.53", "192.0.2.40"} }
+		tp.mu.Lock()
+		tp.host = host
+		tp.mu.Unlock()
+		tp.detected(t)
+		pl, err := tp.plan(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(pl.signIn) != 0 || slices.Contains(pl.allowed(), "192.0.2.53") {
+			t.Errorf("%s: let through %v", host, pl.allowed())
+		}
+	}
+	tp := newTestPortal()
+	tp.detected(t)
+	tp.StartFromScreen()
+	tp.after(0)
+	for _, page := range []bool{false, true} {
+		tp.mu.Lock()
+		tp.host, tp.page = "192.0.2.53", page
+		tp.mu.Unlock()
+		tp.after(tick)
+	}
+	for _, c := range tp.f.commands() {
+		if strings.Contains(c, "-d 192.0.2.53 ") {
+			t.Errorf("the name server let through: %s", c)
+		}
+	}
+}
+
+// A host only a page names is taken from the look that found the sign-in, not from a look during the
+// session; a redirect during it still is.
+func TestPageHostNotTakenDuringSession(t *testing.T) {
+	tp := newTestPortal()
+	tp.mu.Lock()
+	tp.host, tp.page = "192.0.2.30", true
+	tp.mu.Unlock()
+	tp.detected(t)
+	pl, err := tp.plan(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(pl.signIn, []string{"192.0.2.30"}) {
+		t.Errorf("the finding's page host: %v", pl.signIn)
+	}
+	tp.StartFromScreen()
+	tp.after(0)
+	tp.mu.Lock()
+	tp.host = "login.example.invalid"
+	tp.mu.Unlock()
+	tp.after(tick)
+	rule := strings.Join(allowRule("192.0.2.31"), " ")
+	if slices.Contains(tp.f.commands(), rule) {
+		t.Error("a page's host was let through during the session")
+	}
+	tp.mu.Lock()
+	tp.page = false
+	tp.mu.Unlock()
+	tp.after(tick)
+	if !slices.Contains(tp.f.commands(), rule) {
+		t.Error("a redirect's host was not let through during the session")
 	}
 }
 

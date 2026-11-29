@@ -1,6 +1,7 @@
 package portal
 
 import (
+	"bytes"
 	"context"
 	"io"
 	"net"
@@ -49,6 +50,7 @@ const checkTimeout = 8 * time.Second
 type answer struct {
 	v    verdict
 	host string // a name or an address, without a port; empty when the answer was no redirect
+	page bool   // host is from a page that sends the browser on, not from a redirect
 }
 
 // newChecker is a look at url with a client of its own: no redirect is followed (the redirect is the
@@ -87,12 +89,13 @@ func look(ctx context.Context, client *http.Client, url string) answer {
 		return a
 	}
 	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
-		if u, err := resp.Location(); err == nil {
+		if u, err := resp.Location(); err == nil && u.User == nil {
 			a.host = u.Hostname()
 		}
 	}
 	if a.host == "" {
 		a.host = pageSendsTo(body)
+		a.page = a.host != ""
 	}
 	return a
 }
@@ -100,19 +103,55 @@ func look(ctx context.Context, client *http.Client, url string) answer {
 // maxPage is how much of an answer's page is read.
 const maxPage = 8 << 10
 
-// sendsOn matches where a page sends the browser by itself, as a network's answer often does in place of
-// a redirect (TP-Link Omada's is a 200 with `top.location.href="…"`): a script setting the location, or
-// a meta refresh. Only an absolute http or https address counts.
-var sendsOn = regexp.MustCompile(`(?i)(?:location(?:\.href)?\s*=\s*|location\.(?:replace|assign)\(\s*|http-equiv\s*=\s*["']?refresh["']?[^>]*?url\s*=\s*)["']?(https?://[^"'\s<>);]+)`)
+// A page sends the browser on by itself, as a network's answer often does in place of a redirect
+// (TP-Link Omada's is a 200 with `top.location.href="…"`), in one of two ways: a script that sets the
+// location, or a meta refresh. Nothing else on a page counts: not a link, not an attribute or a query
+// parameter that happens to say location, not an address anywhere in the text. Only an absolute http or
+// https address, with no user name in it, is taken.
+var (
+	// scriptElem is a script element's text, to its end or to the end of what was read.
+	scriptElem = regexp.MustCompile(`(?is)<script\b[^>]*>(.*?)(?:</script\s*>|\z)`)
+	// setsLocation is a script setting the location, as a whole word: `location`, `top.location.href`,
+	// `window.location.replace(` and the like, with nothing before it that would make it part of another
+	// name, a property of something else or a query parameter. The address is in quotes, as it is in a
+	// script.
+	setsLocation = regexp.MustCompile(`(?i)(?:^|[^\w.\-?&=$])(?:(?:window|top|self|parent|document)\.)?location(?:(?:\.href)?\s*=\s*|\.(?:replace|assign)\(\s*)["'\x60](https?://[^"'\x60\s<>()\\;]+)`)
+	// metaTag is one meta tag; refreshes is whether it is a refresh, and refreshTo where it refreshes to.
+	metaTag   = regexp.MustCompile(`(?is)<meta\b[^>]*>`)
+	refreshes = regexp.MustCompile(`(?i)\shttp-equiv\s*=\s*["']?refresh\b`)
+	refreshTo = regexp.MustCompile(`(?i)\scontent\s*=\s*["']?[^"'>]*?(?:^|[;,\s"'])url\s*=\s*['"]?(https?://[^"'\s<>]+)`)
+)
 
-// pageSendsTo is the host a page sends the browser to by itself, or empty.
+// pageSendsTo is the host a page sends the browser to by itself, or empty. Inside a script, JSON's `\/`
+// is read as the `/` it stands for, since inline scripts often carry their addresses so.
 func pageSendsTo(body []byte) string {
-	m := sendsOn.FindSubmatch(body)
-	if m == nil {
-		return ""
+	for _, m := range scriptElem.FindAllSubmatch(body, -1) {
+		text := bytes.ReplaceAll(m[1], []byte(`\/`), []byte(`/`))
+		for _, l := range setsLocation.FindAllSubmatch(text, -1) {
+			if h := hostOf(l[1]); h != "" {
+				return h
+			}
+		}
 	}
-	u, err := url.Parse(string(m[1]))
-	if err != nil {
+	for _, tag := range metaTag.FindAll(body, -1) {
+		if !refreshes.Match(tag) {
+			continue
+		}
+		if m := refreshTo.FindSubmatch(tag); m != nil {
+			if h := hostOf(m[1]); h != "" {
+				return h
+			}
+		}
+	}
+	return ""
+}
+
+// hostOf is the host of an absolute http or https address, or empty: for anything else, and for an
+// address with a user name before its host (`http://name@host/`), which a page has no need of and is
+// only there to mislead.
+func hostOf(raw []byte) string {
+	u, err := url.Parse(string(raw))
+	if err != nil || u.User != nil || (u.Scheme != "http" && u.Scheme != "https") {
 		return ""
 	}
 	return u.Hostname()

@@ -571,20 +571,57 @@ func lookupUser(h host) (int, error) {
 
 // signInAddrs is the addresses of the host a redirect sent the look to: the host itself when it is an
 // address, else its name asked of the device's name servers, as a phone on the hotspot would ask them.
+// Never one of those name servers (the phones ask the hotspot's own, and the device's may be a box on a
+// house's network with more than DNS on it), nor the device's own addresses, loopback or link-local:
+// whatever a redirect or a page names, it does not open those to the phones.
 func (p *Portal) signInAddrs(ctx context.Context, host string, servers []string) []string {
 	if host == "" {
 		return nil
 	}
-	if ip := net.ParseIP(host).To4(); ip != nil {
-		return []string{ip.String()}
+	var ips []string
+	if ip := net.ParseIP(host); ip != nil {
+		if ip.To4() == nil {
+			return nil
+		}
+		ips = []string{ip.To4().String()}
+	} else {
+		ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		ips = p.resolve(ctx, host, servers)
 	}
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-	ips := p.resolve(ctx, host, servers)
-	if len(ips) > maxSignIn {
-		ips = ips[:maxSignIn]
+	own := p.h.nets()
+	var out []string
+	for _, s := range ips {
+		if signInAddr(s, servers, own) {
+			out = append(out, s)
+		}
 	}
-	return ips
+	if len(out) > maxSignIn {
+		out = out[:maxSignIn]
+	}
+	return out
+}
+
+// signInAddr is whether the phones may be let through to s as a sign-in page's address: an IPv4
+// address, not one of servers nor of own (the device's), and not loopback, link-local, multicast or
+// unspecified.
+func signInAddr(s string, servers []string, own []*net.IPNet) bool {
+	ip := net.ParseIP(s).To4()
+	if ip == nil || ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsMulticast() || ip.IsUnspecified() ||
+		ip.Equal(net.IPv4bcast) {
+		return false
+	}
+	for _, srv := range servers {
+		if ip.Equal(net.ParseIP(srv)) {
+			return false
+		}
+	}
+	for _, n := range own {
+		if ip.Equal(n.IP) {
+			return false
+		}
+	}
+	return true
 }
 
 // resolveVia is name's IPv4 addresses, asked of the first of servers that answers.
@@ -653,8 +690,11 @@ func (p *Portal) keep(ctx context.Context, now time.Time, l link, canceled bool)
 		switch a := p.check(ctx); {
 		case a.v == online:
 			why, next = "online", Online
-		case a.host != "" && !s.seenHost(a.host):
-			// A redirect to another host than before: the phones may reach it too.
+		case a.host != "" && !a.page && !s.seenHost(a.host):
+			// A redirect to another host than before: the phones may reach it too. A host only a page
+			// names is taken from the look that found the sign-in, not again at every look during the
+			// session: a page is a weaker word than a redirect, and the less it is heeded the less it
+			// can open.
 			if err := s.allow(ctx, p.signInAddrs(ctx, a.host, s.pl.upstream)); err != nil {
 				why = err.Error()
 			}
