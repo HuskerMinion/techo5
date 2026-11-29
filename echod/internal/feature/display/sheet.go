@@ -1281,9 +1281,9 @@ func (d *Display) rowTap(id string, p part, opt int) {
 		v := config.Get().Wake.Slot(0).Threshold
 		switch p {
 		case partMinus:
-			v -= 0.02
+			v -= 0.01
 		case partPlus:
-			v += 0.02
+			v += 0.01
 		default:
 			return
 		}
@@ -1292,9 +1292,9 @@ func (d *Display) rowTap(id string, p part, opt int) {
 		v := config.Get().Wake.Slot(0).PlayingThresholdAt()
 		switch p {
 		case partMinus:
-			v -= 0.02
+			v -= 0.01
 		case partPlus:
-			v += 0.02
+			v += 0.01
 		default:
 			return
 		}
