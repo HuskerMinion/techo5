@@ -138,7 +138,10 @@ func TestRoundScenesDraw(t *testing.T) {
 		"jog-volume":    {now: at, phase: "idle", menuOpen: true, menuMode: modeVolume, volume: 14, maxVolume: 30},
 		"setup-ask":     {now: at, phase: "idle", setupAsking: true},
 		"house-word-ask": {now: at, phase: "idle", setupAsking: true,
-			join: houseword.Ask{ID: "1", From: "Kitchen", Code: "042 917"}},
+			join: houseword.Ask{ID: "1", From: "Kitchen", Address: "192.0.2.7", Code: "042 917"}},
+		// An offer whose sender is not where the device of that name is on the network.
+		"house-word-elsewhere": {now: at, phase: "idle", setupAsking: true,
+			join: houseword.Ask{ID: "1", From: "Kitchen", Address: "192.0.2.99", Code: "042 917", Elsewhere: true}},
 		"record-word-take": {now: at, phase: "idle", setupAsking: true,
 			takes: takes.Card{ID: 2, Phase: takes.Recording, Run: true, Take: 7, Of: 20, Gap: 3 * time.Second, Listening: true}},
 		"record-word-again": {now: at, phase: "idle", setupAsking: true,

@@ -148,7 +148,10 @@ func TestShowScenesDraw(t *testing.T) {
 		"setup-ask":            {now: at, phase: "idle", weather: sky, setupAsking: true},
 		// Another device offering its house word (#786): the code to compare, and the same two answers.
 		"house-word-ask": {now: at, phase: "idle", weather: sky, setupAsking: true,
-			join: houseword.Ask{ID: "1", From: "Kitchen", Code: "042 917"}},
+			join: houseword.Ask{ID: "1", From: "Kitchen", Address: "192.0.2.7", Code: "042 917"}},
+		// An offer whose sender is not where the device of that name is on the network.
+		"house-word-elsewhere": {now: at, phase: "idle", weather: sky, setupAsking: true,
+			join: houseword.Ask{ID: "1", From: "Kitchen", Address: "192.0.2.99", Code: "042 917", Elsewhere: true}},
 		// Record wake word: asked for on the setup page, a take to say now, and one not heard and asked again.
 		"record-word-armed": {now: at, phase: "idle", weather: sky, setupAsking: true,
 			takes: takes.Card{ID: 2, Phase: takes.Armed, Run: true, Take: 1, Of: 20, Gap: 3 * time.Second}},
