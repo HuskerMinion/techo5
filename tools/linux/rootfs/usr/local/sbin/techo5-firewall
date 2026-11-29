@@ -15,7 +15,10 @@
 # Out: everything, as before.
 #
 # Only wlan0 is filtered, from a chain of its own: loopback and any other interface are left as they
-# were, and so are rules anything else keeps. Rescue mode (tools/linux/init) runs none of this, on
+# were, and so are rules anything else keeps. The access point beside wlan0 (ap0) carries nothing until
+# echod's sign-in hotspot opens it (feature/portal), which fences it with chains of its own
+# (TECHO5-AP-IN, TECHO5-AP-FWD, TECHO5-AP-GUARD, TECHO5-AP-NAT) for as long as it is open, and takes
+# them away again; nothing here touches them. Rescue mode (tools/linux/init) runs none of this, on
 # purpose: it is what a unit falls back to, and must stay reachable whatever went wrong.
 #
 # The kernel has iptables but not nftables, so the legacy tools are the ones that work. A rule that

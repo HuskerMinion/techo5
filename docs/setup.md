@@ -2748,10 +2748,51 @@ instructions:
 
 The password is kept on the device, readable only by it, as Wi-Fi passphrases are.
 
-Networks that ask you to sign in on a web page, as hotels and some guest networks do, aren't
-supported: the device has no browser to sign in with. Many schools have a page for registering a
-device like this one by its Wi-Fi address (MAC) instead. The setup page shows the address under
-**Network → Wi-Fi**, and an Echo Show shows it on its Wi-Fi page.
+### Hotel and guest Wi-Fi with a sign-in page
+
+Some networks let a device on only after someone signs in on a web page: hotels, some campuses and
+guest networks, open or with a password. The device has no browser, so it signs in with your phone:
+
+1. After joining, the device checks whether the network lets it on, by asking
+   `http://connectivitycheck.gstatic.com/generate_204` for its empty answer, as phones do. It asks again
+   now and then, every 20 minutes while online. If the network wants a sign-in,
+   the screen says **This network wants you to sign in on a web page**, and the pill at the top says
+   **Wi-Fi sign-in needed** until it's done. Tap the pill to see the notice again.
+2. On an Echo Show, press **Sign in with your phone**. The Show opens a Wi-Fi network of its own,
+   named `TECHO5-` and four characters, with a new password each time. Both are shown on the screen
+   with a QR code that joins it.
+3. Join it on your phone: scan the code, or pick the network and type the password. The phone shows
+   the network's sign-in page, as it does on any such network. If it doesn't, open any `http://` site.
+4. Sign in there. The network sees only the Show, so the sign-in lets the Show on. The Show then stops
+   its network and says it's online, and your phone goes back to its own Wi-Fi.
+
+The Show's network stops by itself after 10 minutes, on **Cancel**, when the Show moves to another
+network, and on a restart. When a sign-in runs out later (many hotels end one after a day), the screen
+says so again and the same steps sign in again. There's no setting for any of this: the button only
+shows when a sign-in is wanted.
+
+What it can and can't reach:
+
+- It starts only from a press on the Show's screen: never from Home Assistant, the setup page or the
+  tailnet.
+- The password is shown only on the screen. It isn't logged, kept or sent to Home Assistant.
+- From the Show's network a phone reaches the network the Show is on, and through it the internet.
+  It can't reach anything on the Show (the setup page, SSH, Home Assistant's port, the music
+  receivers, the camera, add-ons), and it can't reach the tailnet. The Show passes no pages through:
+  the sign-in goes from the phone to the network.
+- Nothing is written to the device's storage, and the logs say only when it started and stopped and
+  how many phones joined.
+
+Which devices: the Echo Show 5 1st gen has been tried. The Echo Show 8 1st gen has the same Wi-Fi chip
+and should work. Others get the button only if their Wi-Fi has the second interface it needs (`ap0`);
+on a device where it won't start, the screen says so once and from then on shows only the notice. The
+Echo Spot shows **Wi-Fi sign-in needed** on its clock but has no button. The Echo Dots and the tablets
+don't check.
+
+Without the button, use the network's own way to register a device, if it has one: many schools and
+some hotels have a page for registering a device by its Wi-Fi address (MAC). The setup page shows the
+address under **Network → Wi-Fi**, and an Echo Show shows it on its Wi-Fi page and in the notice. A
+travel router that signs in for you works too.
 
 ### The ring while a Dot starts
 
