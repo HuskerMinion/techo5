@@ -60,12 +60,14 @@ type plan struct {
 	wan      string     // the Wi-Fi link, wlan0
 	upstream []string   // the name servers dnsmasq asks, the device's own
 	// What the phones may reach on the Wi-Fi link's side (destinations): the link's gateway and the
-	// sign-in page's addresses (at most maxSignIn); and what they may not: the link's own subnets (lan),
-	// where the network's other devices are, and the other private ranges. Beyond those, the internet.
+	// sign-in page's addresses (at most maxSignIn), on their ports only; and what they may not: the
+	// link's own subnets (lan), where the network's other devices are, and the other private ranges.
+	// Beyond those, the internet.
 	wanGateway string
 	lan        []string
-	signIn     []string
+	signIn     []signInDest
 	signInHost string // the name or address signIn is of
+	signInPort int    // the port its address named, or its scheme's
 	// dnsUser and dnsGroup are who dnsmasq runs as once it has its sockets: a user of its own that owns
 	// nothing but the leases, in the inet group these kernels give a network socket only to.
 	dnsUser, dnsGroup string
@@ -217,7 +219,7 @@ func (p plan) firewall() [][]string {
 	if p.route {
 		rules = append(rules, m("-N", chainDst))
 		for _, d := range p.allowed() {
-			rules = append(rules, m("-A", chainDst, "-d", d, "-j", "ACCEPT"))
+			rules = append(rules, m(append([]string{"-A", chainDst}, d...)...))
 		}
 		for _, d := range append(append([]string(nil), p.lan...), privateNets...) {
 			rules = append(rules, m("-A", chainDst, "-d", d, "-j", "DROP"))
@@ -250,24 +252,47 @@ func (p plan) firewall() [][]string {
 	)
 }
 
-// allowed is the destinations on the link's side a phone reaches whatever subnet they are in: the
-// gateway and the sign-in page, each once. Not the name servers: the phones ask the hotspot's own
-// (dnsmasq), and the device's may be a box on a house's network with more than DNS on it.
-func (p plan) allowed() []string {
-	var out []string
+// signInDest is one address of a sign-in page and the tcp ports the phones may reach it on.
+type signInDest struct {
+	ip    string
+	ports []int
+}
+
+// allowed is the destinations on the link's side a phone reaches whatever subnet they are in, as the
+// rules' matches: the gateway, on any port, and the sign-in page's addresses on their ports, each once.
+// Not the name servers as such: the phones ask the hotspot's own (dnsmasq), and the device's may be a
+// box on a house's network with more than DNS on it; one that is the sign-in page's too is reached on
+// the page's ports only (signInPorts).
+func (p plan) allowed() [][]string {
+	var out [][]string
+	if p.wanGateway != "" {
+		out = append(out, []string{"-d", p.wanGateway, "-j", "ACCEPT"})
+	}
 	seen := map[string]bool{}
-	for _, d := range append([]string{p.wanGateway}, p.signIn...) {
-		if d != "" && !seen[d] {
-			seen[d] = true
-			out = append(out, d)
+	for _, d := range p.signIn {
+		if d.ip == p.wanGateway {
+			continue // reached on every port already
+		}
+		for _, port := range d.ports {
+			if k := d.ip + ":" + strconv.Itoa(port); !seen[k] {
+				seen[k] = true
+				out = append(out, dstPort(d.ip, port))
+			}
 		}
 	}
 	return out
 }
 
-// allowRule lets the phones reach one more address of the sign-in page, found during the session.
-func allowRule(ip string) []string {
-	return []string{ipt, "-w", "-t", "mangle", "-I", chainDst, "1", "-d", ip, "-j", "ACCEPT"}
+// dstPort is the match and verdict that let the phones reach ip on one tcp port. One rule a port: these
+// kernels do not all have the multiport match (the Show 8 2nd gen's has none).
+func dstPort(ip string, port int) []string {
+	return []string{"-d", ip, "-p", "tcp", "--dport", strconv.Itoa(port), "-j", "ACCEPT"}
+}
+
+// allowRule lets the phones reach one more address of the sign-in page, or one more port of it, found
+// during the session.
+func allowRule(ip string, port int) []string {
+	return append([]string{ipt, "-w", "-t", "mangle", "-I", chainDst, "1"}, dstPort(ip, port)...)
 }
 
 // lockRules let only the phone with hardware address mac, at the address its lease gave it (ip), past
@@ -283,8 +308,12 @@ func lockRules(mac, ip string) [][]string {
 	}
 }
 
-// maxSignIn is the most addresses of sign-in pages a session lets the phones reach.
-const maxSignIn = 8
+// maxSignIn is the most addresses of sign-in pages a session lets the phones reach, and maxPorts the
+// most ports of each.
+const (
+	maxSignIn = 8
+	maxPorts  = 4
+)
 
 // jumps are the rules that send packets to the hotspot's chains: deleted (each as often as it is there)
 // before the chains themselves can go. guard is whether a jump is the mangle fence's.

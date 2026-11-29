@@ -69,6 +69,8 @@ func (f *fakeHost) run(_ context.Context, name string, args ...string) (string, 
 		return "192.0.2.0/24 proto kernel src 192.0.2.40\n", nil
 	case "ip -4 route get 192.0.2.53":
 		return "192.0.2.53 dev wlan0 src 192.0.2.40 uid 0\n    cache\n", nil
+	case "ip -4 route get 192.0.2.2":
+		return "192.0.2.2 dev wlan0 src 192.0.2.40 uid 0\n    cache\n", nil
 	case "ip -4 route get 100.100.100.100":
 		return "100.100.100.100 dev tailscale0 table 52 src 100.64.0.10 uid 0\n    cache\n", nil
 	}

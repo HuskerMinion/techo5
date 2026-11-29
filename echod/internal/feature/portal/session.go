@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"net"
 	"slices"
 	"strconv"
 	"strings"
@@ -29,12 +30,12 @@ type session struct {
 	mu      sync.Mutex
 	ready   chan struct{} // closed when hostapd says AP-ENABLED
 	isUp    bool
-	said    []string        // hostapd's last lines before the access point was up, for the error when it is not
-	joined  map[string]bool // the phones that joined, by hardware address; only ever counted
-	locked  string          // the one phone let past the fence, once it has an address
-	allowed map[string]bool // the sign-in page's addresses the phones may reach
-	capped  bool            // maxSignIn was reached, and said
-	hosts   map[string]bool // the sign-in page's hosts, as redirects named them, already let through
+	said    []string                // hostapd's last lines before the access point was up, for the error when it is not
+	joined  map[string]bool         // the phones that joined, by hardware address; only ever counted
+	locked  string                  // the one phone let past the fence, once it has an address
+	allowed map[string]map[int]bool // the sign-in page's addresses the phones may reach, and on which ports
+	capped  bool                    // maxSignIn or maxPorts was reached, and said
+	hosts   map[string]bool         // the sign-in page's hosts and ports, as redirects named them, already let through
 
 	// What was changed, for teardown to put back: ip_forward's value before (nil: not touched).
 	forward []byte
@@ -46,10 +47,15 @@ type session struct {
 // first (so ap0 is closed before anything can join), then hostapd, the address, forwarding, and last
 // dnsmasq. Any step that fails takes everything back down (teardown) before the error is returned.
 func openSession(ctx context.Context, h host, pl plan) (*session, error) {
-	s := &session{h: h, pl: pl, ready: make(chan struct{}), joined: map[string]bool{}, allowed: map[string]bool{},
-		hosts: map[string]bool{pl.signInHost: true}}
-	for _, ip := range pl.signIn {
-		s.allowed[ip] = true
+	s := &session{h: h, pl: pl, ready: make(chan struct{}), joined: map[string]bool{}, allowed: map[string]map[int]bool{},
+		hosts: map[string]bool{hostPort(pl.signInHost, pl.signInPort): true}}
+	for _, d := range pl.signIn {
+		if s.allowed[d.ip] == nil {
+			s.allowed[d.ip] = map[int]bool{}
+		}
+		for _, port := range d.ports {
+			s.allowed[d.ip][port] = true
+		}
 	}
 	if err := s.open(ctx); err != nil {
 		s.teardown()
@@ -238,44 +244,60 @@ func (s *session) lockTo(ctx context.Context) error {
 }
 
 // allow lets the phones reach addresses of the sign-in page found during the session (a redirect to
-// another host than the first).
-func (s *session) allow(ctx context.Context, ips []string) error {
+// another host than the first), or more ports of one (a redirect to the same host on another port).
+// The gateway is reached on every port already.
+func (s *session) allow(ctx context.Context, ds []signInDest) error {
 	if !s.pl.route {
 		return nil
 	}
-	for _, ip := range ips {
-		s.mu.Lock()
-		had, full := s.allowed[ip], len(s.allowed) >= maxSignIn
-		say := full && !had && !s.capped
-		if full && !had {
-			s.capped = true
-		} else {
-			s.allowed[ip] = true
-		}
-		s.mu.Unlock()
-		if say {
-			slog.Warn("portal: the sign-in page moved to more addresses than are let through; no more are")
-		}
-		if had || full {
+	for _, d := range ds {
+		if d.ip == s.pl.wanGateway {
 			continue
 		}
-		r := allowRule(ip)
-		if _, err := s.h.run(ctx, r[0], r[1:]...); err != nil {
-			return fmt.Errorf("portal: the hotspot's firewall: %w", err)
+		for _, port := range d.ports {
+			s.mu.Lock()
+			ports := s.allowed[d.ip]
+			had := ports[port]
+			full := !had && ((ports == nil && len(s.allowed) >= maxSignIn) || len(ports) >= maxPorts)
+			say := full && !s.capped
+			if full {
+				s.capped = true
+			} else if !had {
+				if ports == nil {
+					ports = map[int]bool{}
+					s.allowed[d.ip] = ports
+				}
+				ports[port] = true
+			}
+			s.mu.Unlock()
+			if say {
+				slog.Warn("portal: the sign-in page moved to more addresses or ports than are let through; no more are")
+			}
+			if had || full {
+				continue
+			}
+			r := allowRule(d.ip, port)
+			if _, err := s.h.run(ctx, r[0], r[1:]...); err != nil {
+				return fmt.Errorf("portal: the hotspot's firewall: %w", err)
+			}
 		}
 	}
 	return nil
 }
 
-// seenHost is whether a redirect's host has been let through already, and marks it as it now is: its
-// name is looked up once a session, not at every look.
-func (s *session) seenHost(host string) bool {
+// seenHost is whether a redirect's host and port have been let through already, and marks them as they
+// now are: its name is looked up once a session for each port, not at every look.
+func (s *session) seenHost(host string, port int) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	had := s.hosts[host]
-	s.hosts[host] = true
+	k := hostPort(host, port)
+	had := s.hosts[k]
+	s.hosts[k] = true
 	return had
 }
+
+// hostPort is a host and port as one key.
+func hostPort(host string, port int) string { return net.JoinHostPort(host, strconv.Itoa(port)) }
 
 // gone is whether hostapd or dnsmasq has stopped by itself.
 func (s *session) gone() bool {

@@ -16,7 +16,7 @@ func testPlan() plan {
 	_, sub, _ := net.ParseCIDR("10.213.47.0/24")
 	return plan{ssid: "TECHO5-AB12", password: "abcdefghjkmn", channel: 6, subnet: sub, wan: "wlan0",
 		upstream: []string{"192.0.2.53"}, wanGateway: "192.0.2.1", lan: []string{"192.0.2.0/24"},
-		signIn: []string{"192.0.2.30"}, dnsUser: "techo5-dns", dnsGroup: "inet", route: true}
+		signIn: []signInDest{{"192.0.2.30", []int{80, 443}}}, signInHost: "192.0.2.30", signInPort: 80, dnsUser: "techo5-dns", dnsGroup: "inet", route: true}
 }
 
 // The look's four answers: a 204 is online; a redirect and a page are a sign-in, the redirect not
@@ -165,7 +165,8 @@ func TestFirewallRules(t *testing.T) {
 		"iptables-legacy -w -I FORWARD 1 -j TECHO5-AP-FWD",
 		"iptables-legacy -w -t mangle -N TECHO5-AP-DST",
 		"iptables-legacy -w -t mangle -A TECHO5-AP-DST -d 192.0.2.1 -j ACCEPT",
-		"iptables-legacy -w -t mangle -A TECHO5-AP-DST -d 192.0.2.30 -j ACCEPT",
+		"iptables-legacy -w -t mangle -A TECHO5-AP-DST -d 192.0.2.30 -p tcp --dport 80 -j ACCEPT",
+		"iptables-legacy -w -t mangle -A TECHO5-AP-DST -d 192.0.2.30 -p tcp --dport 443 -j ACCEPT",
 		"iptables-legacy -w -t mangle -A TECHO5-AP-DST -d 192.0.2.0/24 -j DROP",
 		"iptables-legacy -w -t mangle -A TECHO5-AP-DST -d 10.0.0.0/8 -j DROP",
 		"iptables-legacy -w -t mangle -A TECHO5-AP-DST -d 172.16.0.0/12 -j DROP",
@@ -218,6 +219,9 @@ func TestFirewallLetsThroughOnlyThis(t *testing.T) {
 			d := strings.Fields(r)[7]
 			if !slices.Contains([]string{"192.0.2.1", "192.0.2.30"}, d) {
 				t.Errorf("a destination on the link's side let through: %s", r)
+			}
+			if d != "192.0.2.1" && !strings.Contains(r, " -p tcp --dport ") {
+				t.Errorf("the sign-in page let through on every port: %s", r)
 			}
 		case strings.HasSuffix(r, " "+chainDst+" -j ACCEPT"):
 			// The internet: last, after every drop.
@@ -428,12 +432,15 @@ func TestJoinCode(t *testing.T) {
 }
 
 // A name server is not let through by being one: the phones ask the hotspot's own. One that is also the
-// gateway, or the sign-in page, is let through as that.
+// gateway is let through as that, on every port; the sign-in page on its ports only, and once.
 func TestNameServersNotAllowedAsSuch(t *testing.T) {
 	pl := testPlan()
 	pl.upstream = []string{"192.0.2.53", "192.0.2.1"}
-	if got := pl.allowed(); !slices.Equal(got, []string{"192.0.2.1", "192.0.2.30"}) {
-		t.Errorf("allowed = %v", got)
+	pl.signIn = append(pl.signIn, signInDest{"192.0.2.1", []int{80}}, signInDest{"192.0.2.30", []int{443}})
+	want := []string{"-d 192.0.2.1 -j ACCEPT", "-d 192.0.2.30 -p tcp --dport 80 -j ACCEPT",
+		"-d 192.0.2.30 -p tcp --dport 443 -j ACCEPT"}
+	if got := lines(pl.allowed()); !slices.Equal(got, want) {
+		t.Errorf("allowed = %q", got)
 	}
 }
 

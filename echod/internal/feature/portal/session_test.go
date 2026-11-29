@@ -191,6 +191,7 @@ type testPortal struct {
 	at     time.Time
 	v      verdict
 	host   string
+	port   int // 80 when 0 and there is a host
 	page   bool
 	net    link
 	homeUp bool
@@ -204,7 +205,11 @@ func newTestPortal() *testPortal {
 		tp.mu.Lock()
 		defer tp.mu.Unlock()
 		tp.f.checks++
-		return answer{v: tp.v, host: tp.host, page: tp.page}
+		a := answer{v: tp.v, host: tp.host, port: tp.port, page: tp.page}
+		if a.host != "" && a.port == 0 {
+			a.port = 80
+		}
+		return a
 	}
 	p.link = func(context.Context) link { tp.mu.Lock(); defer tp.mu.Unlock(); return tp.net }
 	p.now = func() time.Time { tp.mu.Lock(); defer tp.mu.Unlock(); return tp.at }
@@ -441,7 +446,7 @@ func TestPlanFromTheDevice(t *testing.T) {
 		t.Fatal(err)
 	}
 	if pl.wanGateway != "192.0.2.1" || !slices.Equal(pl.lan, []string{"192.0.2.0/24"}) ||
-		!slices.Equal(pl.upstream, []string{"192.0.2.53"}) || !slices.Equal(pl.signIn, []string{"192.0.2.30"}) ||
+		!slices.Equal(pl.upstream, []string{"192.0.2.53"}) || !signInIs(pl.signIn, "192.0.2.30 80 443") ||
 		pl.dnsUser != "techo5-dns" || pl.dnsGroup != "inet" || !pl.route {
 		t.Errorf("plan %+v", pl)
 	}
@@ -513,36 +518,65 @@ func TestNewSignInHostAllowed(t *testing.T) {
 	tp.mu.Unlock()
 	tp.after(tick)
 	tp.after(tick)
-	rule := strings.Join(allowRule("192.0.2.31"), " ")
-	n := 0
-	for _, c := range tp.f.commands() {
-		if c == rule {
-			n++
+	for _, port := range []int{80, 443} {
+		rule := strings.Join(allowRule("192.0.2.31", port), " ")
+		n := 0
+		for _, c := range tp.f.commands() {
+			if c == rule {
+				n++
+			}
 		}
-	}
-	if n != 1 {
-		t.Errorf("the new host's rule ran %d times", n)
+		if n != 1 {
+			t.Errorf("the new host's rule for %d ran %d times", port, n)
+		}
 	}
 }
 
-// A name server of the device's, the device's own address, loopback or link-local is never let through
-// as the sign-in page's, whether the look's redirect or page names it before the session or during it, or
-// a name resolves to it.
-func TestSignInNeverANameServer(t *testing.T) {
-	for _, host := range []string{"192.0.2.53", "192.0.2.40", "127.0.0.1", "169.254.1.1", "ns.example.invalid"} {
+// signInIs is whether ds is want: each address with its ports, as "ip port port", by ", ".
+func signInIs(ds []signInDest, want string) bool {
+	var got []string
+	for _, d := range ds {
+		f := []string{d.ip}
+		for _, p := range d.ports {
+			f = append(f, strconv.Itoa(p))
+		}
+		got = append(got, strings.Join(f, " "))
+	}
+	return strings.Join(got, ", ") == want
+}
+
+// The device's own address, loopback or link-local is never let through as the sign-in page's, whether
+// the look's redirect or page names it or a name resolves to it. A name server of the device's is let
+// through only on the port its address named, never on 53 nor on 80 or 443 for another: before the
+// session or during it, from a redirect.
+func TestSignInNameServerOnItsPortOnly(t *testing.T) {
+	for _, c := range []struct {
+		host string
+		port int
+		want string
+	}{
+		{"192.0.2.53", 80, "192.0.2.53 80"},
+		{"192.0.2.53", 8088, "192.0.2.53 8088"},
+		{"192.0.2.53", 53, ""},
+		{"192.0.2.40", 80, ""},
+		{"127.0.0.1", 80, ""},
+		{"169.254.1.1", 80, ""},
+		{"255.255.255.255", 80, ""},
+		{"ns.example.invalid", 443, "192.0.2.53 443"},
+	} {
 		tp := newTestPortal()
 		tp.f.taken = []*net.IPNet{{IP: net.IPv4(192, 0, 2, 40), Mask: net.CIDRMask(24, 32)}}
 		tp.resolve = func(context.Context, string, []string) []string { return []string{"192.0.2.53", "192.0.2.40"} }
 		tp.mu.Lock()
-		tp.host = host
+		tp.host, tp.port = c.host, c.port
 		tp.mu.Unlock()
 		tp.detected(t)
 		pl, err := tp.plan(context.Background())
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(pl.signIn) != 0 || slices.Contains(pl.allowed(), "192.0.2.53") {
-			t.Errorf("%s: let through %v", host, pl.allowed())
+		if !signInIs(pl.signIn, c.want) {
+			t.Errorf("%s:%d: let through %+v, want %q", c.host, c.port, pl.signIn, c.want)
 		}
 	}
 	tp := newTestPortal()
@@ -551,14 +585,115 @@ func TestSignInNeverANameServer(t *testing.T) {
 	tp.after(0)
 	for _, page := range []bool{false, true} {
 		tp.mu.Lock()
-		tp.host, tp.page = "192.0.2.53", page
+		tp.host, tp.port, tp.page = "192.0.2.53", 53, page
 		tp.mu.Unlock()
 		tp.after(tick)
 	}
 	for _, c := range tp.f.commands() {
 		if strings.Contains(c, "-d 192.0.2.53 ") {
-			t.Errorf("the name server let through: %s", c)
+			t.Errorf("the name server let through on 53: %s", c)
 		}
+	}
+	tp.Cancel()
+	tp.after(0)
+	left(t, tp.f)
+}
+
+// Omada's controller is a name server of the network's too, and its page names http on 8088: the phones
+// reach it on tcp 8088 alone. A redirect during the session to the same host on https 8843 (the
+// controller's HTTPS redirect) adds 8843, and nothing else; the way down leaves nothing.
+func TestOmadaOnANameServer(t *testing.T) {
+	tp := newTestPortal()
+	tp.f.files["/etc/resolv.conf"] = []byte("nameserver 192.0.2.2\n")
+	tp.mu.Lock()
+	tp.host, tp.port, tp.page = "192.0.2.2", 8088, true
+	tp.mu.Unlock()
+	tp.detected(t)
+	pl, err := tp.plan(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(pl.upstream, []string{"192.0.2.2"}) || !signInIs(pl.signIn, "192.0.2.2 8088") {
+		t.Fatalf("plan: upstream %v, sign-in %+v", pl.upstream, pl.signIn)
+	}
+	tp.StartFromScreen()
+	tp.after(0)
+	dst := func() []string {
+		var out []string
+		for _, c := range tp.f.commands() {
+			if strings.Contains(c, " "+chainDst+" ") && strings.Contains(c, "192.0.2.2 ") {
+				out = append(out, c)
+			}
+		}
+		return out
+	}
+	if got, want := dst(), []string{ipt + " -w -t mangle -A " + chainDst + " -d 192.0.2.2 -p tcp --dport 8088 -j ACCEPT"}; !slices.Equal(got, want) {
+		t.Errorf("at the start:\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	tp.mu.Lock()
+	tp.port, tp.page = 8843, false
+	tp.mu.Unlock()
+	tp.after(tick)
+	tp.after(tick)
+	want := []string{ipt + " -w -t mangle -A " + chainDst + " -d 192.0.2.2 -p tcp --dport 8088 -j ACCEPT",
+		ipt + " -w -t mangle -I " + chainDst + " 1 -d 192.0.2.2 -p tcp --dport 8843 -j ACCEPT"}
+	if got := dst(); !slices.Equal(got, want) {
+		t.Errorf("after the redirect to 8843:\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	tp.Cancel()
+	tp.after(0)
+	left(t, tp.f)
+}
+
+// A sign-in host that is no name server is reached on its address's port and on 80 and 443 too: a name
+// that resolves to a private address, from http with no port (80 and 443), and one with :8080 (8080, 80
+// and 443), in the firewall's rules as they go in.
+func TestSignInHostPorts(t *testing.T) {
+	for _, c := range []struct {
+		port int
+		want []string
+	}{
+		{80, []string{"80", "443"}},
+		{8080, []string{"8080", "80", "443"}},
+	} {
+		tp := newTestPortal()
+		tp.resolve = func(_ context.Context, name string, _ []string) []string {
+			if name == "portal.example" {
+				return []string{"10.20.30.40"}
+			}
+			return nil
+		}
+		tp.mu.Lock()
+		tp.host, tp.port = "portal.example", c.port
+		tp.mu.Unlock()
+		tp.detected(t)
+		pl, err := tp.plan(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		var want []string
+		for _, p := range c.want {
+			want = append(want, ipt+" -w -t mangle -A "+chainDst+" -d 10.20.30.40 -p tcp --dport "+p+" -j ACCEPT")
+		}
+		var got []string
+		for _, r := range lines(pl.firewall()) {
+			if strings.Contains(r, "-d 10.20.30.40 ") {
+				got = append(got, r)
+			}
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf(":%d:\n%s\nwant\n%s", c.port, strings.Join(got, "\n"), strings.Join(want, "\n"))
+		}
+		// Before the private ranges are dropped.
+		fw := lines(pl.firewall())
+		if slices.Index(fw, want[len(want)-1]) > slices.Index(fw, ipt+" -w -t mangle -A "+chainDst+" -d 10.0.0.0/8 -j DROP") {
+			t.Errorf(":%d: let through after the private ranges are dropped", c.port)
+		}
+		tp.StartFromScreen()
+		tp.after(0)
+		tp.Cancel()
+		tp.after(0)
+		left(t, tp.f)
 	}
 }
 
@@ -574,7 +709,7 @@ func TestPageHostNotTakenDuringSession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(pl.signIn, []string{"192.0.2.30"}) {
+	if !signInIs(pl.signIn, "192.0.2.30 80 443") {
 		t.Errorf("the finding's page host: %v", pl.signIn)
 	}
 	tp.StartFromScreen()
@@ -583,7 +718,7 @@ func TestPageHostNotTakenDuringSession(t *testing.T) {
 	tp.host = "login.example.invalid"
 	tp.mu.Unlock()
 	tp.after(tick)
-	rule := strings.Join(allowRule("192.0.2.31"), " ")
+	rule := strings.Join(allowRule("192.0.2.31", 80), " ")
 	if slices.Contains(tp.f.commands(), rule) {
 		t.Error("a page's host was let through during the session")
 	}
@@ -717,11 +852,11 @@ func TestSignInAddressesCapped(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.teardown()
-	var ips []string
+	var ds []signInDest
 	for i := 0; i < 20; i++ {
-		ips = append(ips, "198.51.100."+strconv.Itoa(i+1))
+		ds = append(ds, signInDest{"198.51.100." + strconv.Itoa(i+1), []int{80}})
 	}
-	if err := s.allow(context.Background(), ips); err != nil {
+	if err := s.allow(context.Background(), ds); err != nil {
 		t.Fatal(err)
 	}
 	n := 0
@@ -732,6 +867,14 @@ func TestSignInAddressesCapped(t *testing.T) {
 	}
 	if n != maxSignIn-1 { // the plan's own one counts
 		t.Errorf("%d more let through, want %d", n, maxSignIn-1)
+	}
+	// And no more than maxPorts ports of one: the plan's own address has two.
+	before := len(f.commands())
+	if err := s.allow(context.Background(), []signInDest{{"192.0.2.30", []int{8080, 8443, 8843, 9000}}}); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.commands()[before:]; len(got) != maxPorts-2 {
+		t.Errorf("more ports let through: %q", got)
 	}
 }
 

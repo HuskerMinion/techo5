@@ -167,6 +167,7 @@ type Portal struct {
 	wanted           map[string]bool // the networks that wanted a sign-in this boot, by name
 	unknowns         int             // looks in a row with no answer
 	signInAt         string          // the host the last finding's redirect sent to, empty for none
+	signInPort       int             // and the port its address named, or its scheme's
 }
 
 var (
@@ -371,7 +372,7 @@ func (p *Portal) detect(ctx context.Context, now time.Time, l link) {
 		p.lastLink = l
 		p.nextLook = now.Add(settle)
 		p.unknowns = 0
-		p.signInAt = "" // a sign-in page learned on one network is never let through on another
+		p.signInAt, p.signInPort = "", 0 // a sign-in page learned on one network is never let through on another
 		changed := p.st.Detected
 		p.st.Detected = false
 		p.mu.Unlock()
@@ -423,7 +424,7 @@ func (p *Portal) detect(ctx context.Context, now time.Time, l link) {
 		p.wanted[l.network] = true
 		p.unknowns = 0
 		if a.host != "" {
-			p.signInAt = a.host
+			p.signInAt, p.signInPort = a.host, a.port
 		}
 		p.nextLook = now.Add(againSignIn)
 	default:
@@ -526,15 +527,15 @@ func (p *Portal) plan(ctx context.Context) (plan, error) {
 		return plan{}, err
 	}
 	p.mu.Lock()
-	at := p.signInAt
+	at, port := p.signInAt, p.signInPort
 	one := p.radioLocked() == 2
 	p.mu.Unlock()
 	ch, band5, ok := channelOn(freq, one)
 	if !ok {
 		return plan{}, errChannel
 	}
-	pl := plan{signInHost: at, ssid: ssidFor(p.mac()), password: pw, channel: ch, band5: band5, subnet: sub, wan: wan,
-		upstream: up, wanGateway: gw, lan: lan, signIn: p.signInAddrs(ctx, at, up),
+	pl := plan{signInHost: at, signInPort: port, ssid: ssidFor(p.mac()), password: pw, channel: ch, band5: band5, subnet: sub, wan: wan,
+		upstream: up, wanGateway: gw, lan: lan, signIn: p.signInAddrs(ctx, at, port, up),
 		dnsUser: dnsUser, dnsGroup: dnsGroup, route: true}
 	if !p.h.exists("/sys/class/net/" + apIface) {
 		pl.makeAP, pl.apMAC = true, apMACFor(p.mac())
@@ -569,13 +570,14 @@ func lookupUser(h host) (int, error) {
 	return lookupID(string(users), dnsUser)
 }
 
-// signInAddrs is the addresses of the host a redirect sent the look to: the host itself when it is an
-// address, else its name asked of the device's name servers, as a phone on the hotspot would ask them.
-// Never one of those name servers (the phones ask the hotspot's own, and the device's may be a box on a
-// house's network with more than DNS on it), nor the device's own addresses, loopback or link-local:
-// whatever a redirect or a page names, it does not open those to the phones.
-func (p *Portal) signInAddrs(ctx context.Context, host string, servers []string) []string {
-	if host == "" {
+// signInAddrs is the addresses of the host a redirect sent the look to, with the tcp ports the phones
+// may reach each on: the host itself when it is an address, else its name asked of the device's name
+// servers, as a phone on the hotspot would ask them. Never the device's own addresses, loopback or
+// link-local: whatever a redirect or a page names, it does not open those to the phones. One of those
+// name servers is the sign-in page's only on the port its address named (signInPorts): portals are
+// often served from the box that answers DNS (Omada's controller), and the phones ask the hotspot's own.
+func (p *Portal) signInAddrs(ctx context.Context, host string, port int, servers []string) []signInDest {
+	if host == "" || port < 1 || port > 65535 {
 		return nil
 	}
 	var ips []string
@@ -590,10 +592,13 @@ func (p *Portal) signInAddrs(ctx context.Context, host string, servers []string)
 		ips = p.resolve(ctx, host, servers)
 	}
 	own := p.h.nets()
-	var out []string
+	var out []signInDest
 	for _, s := range ips {
-		if signInAddr(s, servers, own) {
-			out = append(out, s)
+		if !signInAddr(s, own) {
+			continue
+		}
+		if ports := signInPorts(port, nameServer(s, servers)); len(ports) > 0 {
+			out = append(out, signInDest{ip: net.ParseIP(s).To4().String(), ports: ports})
 		}
 	}
 	if len(out) > maxSignIn {
@@ -602,19 +607,45 @@ func (p *Portal) signInAddrs(ctx context.Context, host string, servers []string)
 	return out
 }
 
-// signInAddr is whether the phones may be let through to s as a sign-in page's address: an IPv4
-// address, not one of servers nor of own (the device's), and not loopback, link-local, multicast or
-// unspecified.
-func signInAddr(s string, servers []string, own []*net.IPNet) bool {
+// signInPorts is the tcp ports a sign-in page's address is reached on, from the port its address named
+// (port): that one, and for an address that is not one of the device's name servers 80 and 443 too, as
+// portals bounce between http and https on the same host. A name server's is that port alone, which is
+// never 53.
+func signInPorts(port int, server bool) []int {
+	if server {
+		if port == 53 {
+			return nil
+		}
+		return []int{port}
+	}
+	out := []int{port}
+	for _, p := range []int{80, 443} {
+		if p != port {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// nameServer is whether s is one of servers.
+func nameServer(s string, servers []string) bool {
+	ip := net.ParseIP(s)
+	for _, srv := range servers {
+		if ip.Equal(net.ParseIP(srv)) {
+			return true
+		}
+	}
+	return false
+}
+
+// signInAddr is whether the phones may be let through to s as a sign-in page's address at all: an IPv4
+// address, not one of own (the device's), and not loopback, link-local, multicast, unspecified or
+// broadcast.
+func signInAddr(s string, own []*net.IPNet) bool {
 	ip := net.ParseIP(s).To4()
 	if ip == nil || ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsMulticast() || ip.IsUnspecified() ||
 		ip.Equal(net.IPv4bcast) {
 		return false
-	}
-	for _, srv := range servers {
-		if ip.Equal(net.ParseIP(srv)) {
-			return false
-		}
 	}
 	for _, n := range own {
 		if ip.Equal(n.IP) {
@@ -690,12 +721,13 @@ func (p *Portal) keep(ctx context.Context, now time.Time, l link, canceled bool)
 		switch a := p.check(ctx); {
 		case a.v == online:
 			why, next = "online", Online
-		case a.host != "" && !a.page && !s.seenHost(a.host):
-			// A redirect to another host than before: the phones may reach it too. A host only a page
+		case a.host != "" && !a.page && !s.seenHost(a.host, a.port):
+			// A redirect to another host than before, or to the same on another port (Omada's http page
+			// handing on to its https one): the phones may reach it there too. A host only a page
 			// names is taken from the look that found the sign-in, not again at every look during the
 			// session: a page is a weaker word than a redirect, and the less it is heeded the less it
 			// can open.
-			if err := s.allow(ctx, p.signInAddrs(ctx, a.host, s.pl.upstream)); err != nil {
+			if err := s.allow(ctx, p.signInAddrs(ctx, a.host, a.port, s.pl.upstream)); err != nil {
 				why = err.Error()
 			}
 		}
