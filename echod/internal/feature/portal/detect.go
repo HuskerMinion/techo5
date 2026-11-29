@@ -5,6 +5,8 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
+	"regexp"
 	"time"
 
 	"github.com/HuskerMinion/techo5/echod/internal/lib/useragent"
@@ -77,15 +79,43 @@ func look(ctx context.Context, client *http.Client, url string) answer {
 		return answer{}
 	}
 	defer resp.Body.Close()
-	// A little of the body, to tell an empty 200 from a page; never more.
-	n, _ := io.Copy(io.Discard, io.LimitReader(resp.Body, 512))
-	a := answer{v: judge(resp.StatusCode, n)}
-	if a.v == signIn && resp.StatusCode >= 300 && resp.StatusCode < 400 {
+	// A little of the body, to tell an empty 200 from a page and to find where a page that sends the
+	// browser on sends it; never more.
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, maxPage))
+	a := answer{v: judge(resp.StatusCode, int64(len(body)))}
+	if a.v != signIn {
+		return a
+	}
+	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
 		if u, err := resp.Location(); err == nil {
 			a.host = u.Hostname()
 		}
 	}
+	if a.host == "" {
+		a.host = pageSendsTo(body)
+	}
 	return a
+}
+
+// maxPage is how much of an answer's page is read.
+const maxPage = 8 << 10
+
+// sendsOn matches where a page sends the browser by itself, as a network's answer often does in place of
+// a redirect (TP-Link Omada's is a 200 with `top.location.href="…"`): a script setting the location, or
+// a meta refresh. Only an absolute http or https address counts.
+var sendsOn = regexp.MustCompile(`(?i)(?:location(?:\.href)?\s*=\s*|location\.(?:replace|assign)\(\s*|http-equiv\s*=\s*["']?refresh["']?[^>]*?url\s*=\s*)["']?(https?://[^"'\s<>);]+)`)
+
+// pageSendsTo is the host a page sends the browser to by itself, or empty.
+func pageSendsTo(body []byte) string {
+	m := sendsOn.FindSubmatch(body)
+	if m == nil {
+		return ""
+	}
+	u, err := url.Parse(string(m[1]))
+	if err != nil {
+		return ""
+	}
+	return u.Hostname()
 }
 
 // judge is what an answer with this status and this much body means. A 200 with nothing in it is taken
