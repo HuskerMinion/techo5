@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -539,8 +540,8 @@ func TestSourcesBySlash64(t *testing.T) {
 	}
 }
 
-// Offers are limited by where they come from, so one sender flooding the device does not stop a real Add;
-// and the house's side limits its own Adds.
+// Offers are limited by where they come from, so one sender flooding the device before the real Add
+// does not stop it; and the house's side limits its own Adds.
 func TestRealAddWhileFlooded(t *testing.T) {
 	nw := newNetwork()
 	house, _ := nw.device("Kitchen", word)
@@ -562,14 +563,13 @@ func TestRealAddWhileFlooded(t *testing.T) {
 	if _, err := house.Add(context.Background(), "Den", ""); err != nil {
 		t.Fatalf("the real Add during a flood: %v", err)
 	}
-	// The flood goes on: refused, and the real offer stands.
-	if code := flood(); code != http.StatusTooManyRequests {
-		t.Fatalf("the flood went on: %d", code)
-	}
 	den.Allow(den.Asking().ID)
 	if err := house.Send(context.Background()); err != nil || *denWord != word {
 		t.Fatalf("after the flood: %v, %q", err, *denWord)
 	}
+	// The flood going on while an offer stands ends it, refused for the limits or not: any second
+	// offer is a collision (TestACollisionBeforeTheLimits). That is a join kept from finishing, which
+	// anything on the network can do; typing the word is the way round it.
 	// Adds on the house's side stop at addsAtMost.
 	nw.device("Attic", "")
 	var err error
@@ -933,21 +933,22 @@ func TestAnOfferArmsItsEnd(t *testing.T) {
 		armed, fire = append(armed, d), append(fire, f)
 		return func() bool { stopped++; return true }
 	}
-	changed := 0
-	den.Changed.Listen(func(struct{}) { changed++ })
+	// Counted as listeners run: some are run from goroutines of their own.
+	var changed atomic.Int32
+	den.Changed.Listen(func(struct{}) { changed.Add(1) })
 	if _, err := house.Add(context.Background(), "Den", ""); err != nil {
 		t.Fatal(err)
 	}
-	if len(armed) != 2 || armed[0] != pressSettle || armed[1] != offerFor {
+	if len(armed) != 3 || armed[0] != pressSettle || armed[1] != offerFor || armed[2] != lookHeard {
 		t.Fatalf("armed %v", armed)
 	}
 	nw.wait(offerFor)
-	changed = 0
+	changed.Store(0)
 	fire[1]()
-	if den.Offer().Up() || changed == 0 {
-		t.Fatalf("at its end: up %v, changed %d", den.Offer().Up(), changed)
+	if den.Offer().Up() || changed.Load() == 0 {
+		t.Fatalf("at its end: up %v, changed %d", den.Offer().Up(), changed.Load())
 	}
-	if stopped != 2 {
+	if stopped != 3 {
 		t.Fatalf("%d stopped as it ran out", stopped)
 	}
 	// Declined, what was armed for it is stopped.
@@ -960,7 +961,7 @@ func TestAnOfferArmsItsEnd(t *testing.T) {
 		t.Fatal(err)
 	}
 	den.Decline(den.Asking().ID)
-	if stopped != 2 {
+	if stopped != 3 {
 		t.Fatalf("%d stopped on decline", stopped)
 	}
 }
@@ -983,8 +984,8 @@ func TestAnOfferFromElsewhereIsFlagged(t *testing.T) {
 	nw.mu.Lock()
 	nw.peers[0].Others = []string{"stranger"}
 	nw.mu.Unlock()
-	if !den.Asking().Elsewhere {
-		t.Fatal("a name two devices answer to was not flagged")
+	if a := den.Asking(); !a.Elsewhere || !a.Doubled {
+		t.Fatal("a name two devices answer to was not flagged as that")
 	}
 }
 
@@ -1018,5 +1019,59 @@ func TestNoRedirectFollowed(t *testing.T) {
 	code, _, err := postHTTP(context.Background(), strings.TrimPrefix(there.URL, "http://"), path+"ready", []byte("{}"))
 	if err != nil || code != http.StatusTemporaryRedirect || hit {
 		t.Fatalf("answered %d, %v; followed %v", code, err, hit)
+	}
+}
+
+// With the limits used up, an offer standing is still ended by the next one, which is refused: the real
+// Add coming late is not turned away for the limits while something else's offer stands.
+func TestACollisionBeforeTheLimits(t *testing.T) {
+	nw := newNetwork()
+	house, _ := nw.device("Kitchen", word)
+	den, _ := nw.device("Den", "")
+	for i := range offersAtMost - 1 {
+		offerFrom(t, nw, fmt.Sprintf("spent%d", i), "Kitchen", false)
+		nw.wait(revealWithin)
+	}
+	if code, _ := offerFrom(t, nw, "rogue", "Kitchen", true); code != http.StatusOK || !den.Asking().Up() {
+		t.Fatalf("the last offer the limits allow: %d", code)
+	}
+	if _, err := house.Add(context.Background(), "Den", ""); err == nil {
+		t.Fatal("taken")
+	}
+	if den.Asking().Up() || !den.Collided() || den.Joining() {
+		t.Fatal("the standing offer outlived the real Add")
+	}
+}
+
+// Once the look an offer asked for is heard, the screen is told if it now reads otherwise, and only
+// then.
+func TestRelookTellsTheScreen(t *testing.T) {
+	nw := newNetwork()
+	nw.device("Kitchen", word)
+	den, _ := nw.device("Den", "")
+	var relook func()
+	den.after = func(d time.Duration, f func()) func() bool {
+		if d == lookHeard {
+			relook = f
+		}
+		return func() bool { return true }
+	}
+	var changed atomic.Int32
+	den.Changed.Listen(func(struct{}) { changed.Add(1) })
+	offerFrom(t, nw, "kitchen", "Kitchen", true)
+	if den.Asking().Elsewhere || relook == nil {
+		t.Fatal("flagged from where it is, or no relook armed")
+	}
+	changed.Store(0)
+	relook()
+	if changed.Load() != 0 {
+		t.Fatal("told with nothing changed")
+	}
+	nw.mu.Lock()
+	nw.peers[0].Others = []string{"stranger"}
+	nw.mu.Unlock()
+	relook()
+	if changed.Load() != 1 {
+		t.Fatalf("told %d times once it read otherwise", changed.Load())
 	}
 }

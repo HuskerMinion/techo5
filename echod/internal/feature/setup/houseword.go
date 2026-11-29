@@ -60,10 +60,12 @@ func (s handover) key() string {
 	return fmt.Sprintf("%016x", h.Sum64())
 }
 
-// waits is whether something on the part can move by itself: a device to add or being added, or this
-// one open to join or offered the word. Only then does the page look again.
+// waits is whether something on the part can move by itself: a device being added or listed to add, or
+// this one open to join or offered the word. Only then does the page look again. A card with nothing
+// listed asks nothing: the look drawing it asks for (Nearby) is heard in seconds, and drawing it again
+// lists the new device.
 func (s handover) waits() bool {
-	return s.word || s.offer.Up() || s.joinOpen != ""
+	return s.giving.Up() || len(s.nearby) > 0 || s.offer.Up() || s.joinOpen != ""
 }
 
 // houseState is what the card polls while it is open: the key of what the handover part shows now.
@@ -198,7 +200,12 @@ func offerPart(w http.ResponseWriter, token string, s handover) {
 	 is:</p>
 	 <p style="font-size:2.4em;font-weight:bold;letter-spacing:.08em;margin:.2em 0">%s</p>`,
 		from, html.EscapeString(a.Address), html.EscapeString(a.Code))
-	if a.Elsewhere {
+	switch {
+	case a.Doubled:
+		fmt.Fprintf(w, `<div class="banner bad"><strong>Another device on the network answers to %s too</strong>:
+		 this offer may be from either. Decline it unless you know %s is the one at %s.</div>`,
+			from, from, html.EscapeString(a.Address))
+	case a.Elsewhere:
 		fmt.Fprintf(w, `<div class="banner bad"><strong>%s is not at %s on the network</strong>, as far as this
 		 device has heard: this offer may not be from it. Decline it, unless %s has just restarted or
 		 moved.</div>`, from, html.EscapeString(a.Address), from)

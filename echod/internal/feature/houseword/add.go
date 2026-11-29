@@ -88,6 +88,7 @@ func (n *Side) Giving() Giving {
 			if p.Address != out.Address && !slices.Contains(p.Others, p.Address) {
 				// The name is somewhere else now than where the offer went.
 				out.Others = append(slices.Clone(p.Others), p.Address)
+				slices.Sort(out.Others)
 			}
 		}
 	}

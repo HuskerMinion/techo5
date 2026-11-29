@@ -79,6 +79,10 @@ const (
 	// for it, as a tap on the screen is not (display's askLatch).
 	pressSettle = 2 * time.Second
 
+	// lookHeard is how long after an offer's code is shown the look it asked for has been heard: a
+	// look lasts three seconds (announce), and the screen is told then if it reads otherwise.
+	lookHeard = 5 * time.Second
+
 	// checkWait is how long the house's side waits to hear whether the new device has been allowed,
 	// as the setup page is drawn (Check).
 	checkWait = 3 * time.Second

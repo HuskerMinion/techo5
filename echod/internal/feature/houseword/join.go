@@ -53,6 +53,8 @@ type offer struct {
 	phase         phase
 	at            time.Time // when it arrived
 	shown         time.Time // when its code was first shown: the key revealed
+	// elsewhere is what the screen was last told of whether it came from where its name is (relook).
+	elsewhere bool
 }
 
 // settled is whether the offer has been asking for pressSettle: a press of the button allows it only
@@ -77,8 +79,9 @@ type Ask struct {
 	// Allowed is an offer allowed at the device, waiting for the word.
 	Allowed bool
 	// Elsewhere is an offer whose sender is not where the device of the name it gave is on the network,
-	// as this device last heard it: something may be using the name of a device in the house.
-	Elsewhere bool
+	// as this device last heard it: something may be using the name of a device in the house. Doubled
+	// is why, when it is that two devices answer to the name: the sender may be either.
+	Elsewhere, Doubled bool
 }
 
 // Up is whether there is an offer.
@@ -189,6 +192,28 @@ func (n *Side) arm(o *offer) {
 	for _, at := range []time.Time{o.shown.Add(pressSettle), o.until()} {
 		n.stops = append(n.stops, n.after(at.Sub(now), n.tick))
 	}
+	// And once the look the offer asked for has been heard (takeOffer): whether it came from where its
+	// name is may read otherwise then.
+	n.stops = append(n.stops, n.after(o.shown.Add(lookHeard).Sub(now), n.relook))
+}
+
+// relook tells the screen when whether the offer standing came from where its name is now reads
+// otherwise than it did.
+func (n *Side) relook() {
+	a := n.Offer()
+	if !a.Up() {
+		return
+	}
+	n.mu.Lock()
+	o := n.current(n.now())
+	moved := o != nil && o.id == a.ID && o.elsewhere != a.Elsewhere
+	if moved {
+		o.elsewhere = a.Elsewhere
+	}
+	n.mu.Unlock()
+	if moved {
+		n.Changed.Emit(struct{}{})
+	}
 }
 
 // tick is one of those moments: an offer that has ended is dropped, and the ring and the screen look
@@ -208,22 +233,30 @@ func (n *Side) Offer() Ask {
 	}
 	a := Ask{ID: o.id, From: o.from, Address: o.src, Code: pretty(o.sec.code), Until: o.until(), Allowed: o.phase == allowed}
 	n.mu.Unlock()
-	a.Elsewhere = !n.namedAt(a.From, a.Address)
+	at, doubled := n.namedAt(a.From, a.Address)
+	a.Elsewhere, a.Doubled = !at, doubled
 	return a
 }
 
-// namedAt is whether the device of that name is at that address, as the network last said, and nothing
-// else answered to the name: a name two devices answer to is no proof of which one is which.
-func (n *Side) namedAt(name, addr string) bool {
+// namedAt is whether the device of that name is at that address, as the network last said, and whether
+// another record answered to the name too: then it is at none, as a name two devices answer to is no
+// proof of which one is which. At is the address the record is reached at, or another its record
+// gives that no other record claimed. A device's record gives every address it has, IPv6 temporary
+// ones too (it is made again when they change), so a sender's own source address is among them; and
+// the house's side sends to the IPv4 address where there is one (addrOf), so its source is that.
+func (n *Side) namedAt(name, addr string) (at, doubled bool) {
 	if n.peers == nil {
-		return false
+		return false, false
 	}
 	for _, p := range n.peers() {
 		if strings.EqualFold(p.Name, name) {
-			return len(p.Others) == 0 && (p.Address == addr || slices.Contains(p.Addresses, addr))
+			if len(p.Others) > 0 {
+				return false, true
+			}
+			return p.Address == addr || slices.Contains(p.Addresses, addr), false
 		}
 	}
-	return false
+	return false, false
 }
 
 // Pressable is whether a press of the action button now allows the offer waiting: one is asking, and
@@ -470,12 +503,6 @@ func (n *Side) takeOffer(src, group string, body []byte) (int, any) {
 	} else {
 		n.from[group] = mine
 	}
-	var room bool
-	n.offers, room = within(n.offers, now, offerWindow, offersAtMost)
-	if !roomHere || !room {
-		slog.Warn("houseword: too many offers of a house word; taking no more for a while", "from_one", !roomHere)
-		return http.StatusTooManyRequests, nil
-	}
 	// One at a time, so whoever is at the device knows which it is answering. A second offer is two
 	// devices offering at once, and one of them is not the one somebody pressed Add on: neither is kept,
 	// the window closes, and the setup page says to open it again. Letting the newest win let whatever
@@ -484,14 +511,25 @@ func (n *Side) takeOffer(src, group string, body []byte) (int, any) {
 	// same address too, once the first has shown its code, and for one already allowed: the press may
 	// have been for whatever offered first. Only an offer not shown yet is made again from its own
 	// address without that: nothing has been shown or answered for it, as with Add pressed twice at once.
-	if cur := n.current(now); cur != nil {
-		if cur.phase != offered || cur.src != src {
-			slog.Warn("houseword: two offers of a house word at once; neither is taken", "first_from", cur.from)
-			n.joinUntil, n.collided = time.Time{}, true
-			n.put(nil)
-			go n.changed()
-			return http.StatusConflict, nil
-		}
+	//
+	// It is asked before the limits: an offer refused for them still says somebody else is offering, and
+	// something that had used up the limits and then offered would otherwise keep its offer standing
+	// against the real Add, the ring pulsing for it.
+	cur := n.current(now)
+	if cur != nil && (cur.phase != offered || cur.src != src) {
+		slog.Warn("houseword: two offers of a house word at once; neither is taken", "first_from", cur.from)
+		n.joinUntil, n.collided = time.Time{}, true
+		n.put(nil)
+		go n.changed()
+		return http.StatusConflict, nil
+	}
+	var room bool
+	n.offers, room = within(n.offers, now, offerWindow, offersAtMost)
+	if !roomHere || !room {
+		slog.Warn("houseword: too many offers of a house word; taking no more for a while", "from_one", !roomHere)
+		return http.StatusTooManyRequests, nil
+	}
+	if cur != nil {
 		n.put(nil)
 	}
 	n.offers = append(n.offers, now)
@@ -549,6 +587,8 @@ func (n *Side) takeReveal(src string, body []byte) (int, any) {
 		return http.StatusForbidden, nil
 	}
 	o.sec, o.phase, o.key, o.shown = sec, asking, nil, n.now()
+	at, _ := n.namedAt(o.from, o.src)
+	o.elsewhere = !at
 	n.arm(o)
 	from := o.from
 	n.mu.Unlock()

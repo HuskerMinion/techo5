@@ -72,6 +72,11 @@ func TestAnOfferFromElsewhereIsFlagged(t *testing.T) {
 	if !strings.Contains(got, "<strong>Kitchen is not at 192.0.2.99 on the network</strong>") {
 		t.Errorf("not flagged: %s", got)
 	}
+	w = httptest.NewRecorder()
+	offerPart(w, "tok", handover{offer: houseword.Ask{ID: "abc", From: "Kitchen", Address: "192.0.2.99", Code: "042 917", Elsewhere: true, Doubled: true}})
+	if d := w.Body.String(); !strings.Contains(d, "Another device on the network answers to Kitchen too") || strings.Contains(d, "is not at") {
+		t.Errorf("two devices on the name: %s", d)
+	}
 	how := "while its ring pulses green"
 	if hasScreen {
 		how = "Tap <strong>Allow</strong> on this device's screen"
@@ -141,9 +146,14 @@ func TestTheHouseCardLooksAgain(t *testing.T) {
 	if strings.Contains(rec.Body.String(), "/setup/house/state") {
 		t.Error("looks again with nothing to wait for")
 	}
-	// A device with the word waits for one to add, and the key the page has is the one asked for.
-	s := handover{word: true}
-	if !s.waits() || s.key() != (handover{word: true}).key() || s.key() == (handover{}).key() {
+	// A device with the word and nothing listed asks nothing; with a device listed it waits, and the key
+	// the page has is the one asked for.
+	if (handover{word: true}).waits() {
+		t.Error("a house card with nothing listed looks again")
+	}
+	s := handover{word: true, nearby: []houseword.Near{{Name: "Den", Address: "192.0.2.5"}}}
+	if !s.waits() || s.key() != (handover{word: true, nearby: []houseword.Near{{Name: "Den", Address: "192.0.2.5"}}}).key() ||
+		s.key() == (handover{word: true}).key() {
 		t.Error("keys")
 	}
 	rec = httptest.NewRecorder()
