@@ -55,8 +55,9 @@ export ARCH=arm64 CROSS_COMPILE=${CROSS_COMPILE:-aarch64-linux-gnu-}
 export KBUILD_BUILD_USER=techo5 KBUILD_BUILD_HOST=skylight-build
 # Fixed, so a build is reproducible, but it is what `uname -v` says: bump it whenever the kernel
 # changes (the board files, the config, the kernel.org version), or a unit cannot tell the new kernel
-# from the one before. The initramfs files and the source tarball carry this time too.
-export KBUILD_BUILD_TIMESTAMP="2026-10-26 12:00:00 UTC" KBUILD_BUILD_VERSION=1
+# from the one before. The initramfs files and the source tarball carry this time too. 2026-11-29
+# 12:00: nat, mangle and the mac match for the sign-in hotspot (echod feature/portal).
+export KBUILD_BUILD_TIMESTAMP="2026-11-29 12:00:00 UTC" KBUILD_BUILD_VERSION=1
 export LC_ALL=C TZ=UTC
 EPOCH=$(date -u -d "${KBUILD_BUILD_TIMESTAMP% UTC}" +%s)
 
