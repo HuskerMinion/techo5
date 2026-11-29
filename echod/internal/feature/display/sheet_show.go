@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/HuskerMinion/techo5/echod/internal/config"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/home"
@@ -225,4 +226,30 @@ func roleLabel(role int) string {
 		return tr("ui_role_dim")
 	}
 	return tr("ui_role_rules")
+}
+
+// sheetIdleLocked closes the settings screen once nobody has touched it for sheetIdle, as the Spot's
+// does (#799); relockOnClose then puts the lock back on, as for Done. Never in the middle of something:
+// the PIN pad up over it, an alarm open in its editor, the custom colors editor, a finger dragging the
+// page, or the Wi-Fi pages (with their keyboard and the address form) and the camera test opened from
+// it, all of which count as being touched. A second tap on Restart or Forget is due within
+// restartWindow of the first, long before this. Caller holds d.mu.
+func (d *Display) sheetIdleLocked(now time.Time) {
+	if !d.sheet {
+		d.sheetAt = time.Time{}
+		return
+	}
+	busy := pinIsOpen() || d.draft != nil || d.colors || d.dragging || d.wifiOpen || d.camtest != nil
+	if d.sheetAt.IsZero() || busy {
+		d.sheetAt = now
+	}
+	if d.touchedAt.After(d.sheetAt) {
+		d.sheetAt = d.touchedAt
+	}
+	if now.Sub(d.sheetAt) <= sheetIdle {
+		return
+	}
+	d.sheet, d.sheetAt = false, time.Time{}
+	d.restartArm, d.picker, d.cardScroll, d.pickScroll, d.colors = time.Time{}, "", 0, 0, false
+	slog.Info("settings sheet: closed, left alone")
 }

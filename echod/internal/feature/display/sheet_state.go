@@ -23,6 +23,9 @@ const sheetVolumeSteps = media.VolumeSteps
 // after the first.
 const restartWindow = 4 * time.Second
 
+// sheetIdle closes the settings screen nobody is touching, on the Spot and on the Show alike (#799).
+const sheetIdle = time.Minute
+
 // sheetCtl is where the settings screen is, kept by the Show's and the Spot's Display under their mu:
 // the open category, a list of choices open over it, how far each is scrolled, and the editors.
 type sheetCtl struct {

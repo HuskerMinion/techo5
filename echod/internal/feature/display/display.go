@@ -287,6 +287,7 @@ type Display struct {
 
 	// sheet is the settings sheet being shown; restartArm is the first of the two taps Restart wants.
 	sheet      bool
+	sheetAt    time.Time // the last touch on it, or when it opened, for closing it when left alone
 	restartArm time.Time
 	forgetArm  time.Time // the first of the two taps Forget wants (forgetRow)
 
@@ -2083,7 +2084,7 @@ const radioCueFor = 20 * time.Second
 // behind the lock ask for the PIN as they are tapped (gate, pin.go).
 func (d *Display) showSheet(on bool) {
 	d.mu.Lock()
-	d.sheet = on
+	d.sheet, d.sheetAt = on, time.Time{}
 	d.restartArm, d.picker, d.cardScroll, d.pickScroll, d.colors = time.Time{}, "", 0, 0, false
 	d.mu.Unlock()
 	slog.Info("settings sheet", "open", on)
@@ -2585,7 +2586,7 @@ func (d *Display) OpenSheet(name string) bool {
 	d.closeDrawer()
 	d.mu.Lock()
 	d.sheet, d.cat, d.picker, d.restartArm = true, cat, "", time.Time{}
-	d.draft, d.cardScroll, d.pickScroll = nil, 0, 0
+	d.draft, d.cardScroll, d.pickScroll, d.sheetAt = nil, 0, 0, time.Time{}
 	d.mu.Unlock()
 	d.wake()
 	return true
@@ -3033,6 +3034,7 @@ func (d *Display) frame() (next time.Duration) {
 	}
 	s.bt = btaudio.Get().State()
 	d.mu.Lock()
+	d.sheetIdleLocked(now)
 	s.showSheet = d.sheet
 	s.updateActive = updateVisible
 	s.updateProgress = d.updateProgress

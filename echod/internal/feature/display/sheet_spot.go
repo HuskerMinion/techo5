@@ -237,9 +237,6 @@ const (
 	spotCardLeft   = 32
 	spotCardRight  = 448
 	spotButtonsY   = 433
-
-	// sheetIdle closes the settings screen nobody is touching.
-	sheetIdle = time.Minute
 )
 
 // sheetFace draws the settings screen: the six categories, a category's card, or a list of choices.

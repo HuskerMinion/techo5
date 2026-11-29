@@ -2652,6 +2652,10 @@ ticked to say the settings are then open to anyone at the screen.
 
 While the lock is on, the PIN is also asked for when **Allow** is pressed on the setup page.
 
+Whether the lock is on or not, the settings screen closes by itself after a minute with nobody
+touching it, and the lock is back on as it closes. It stays up while something is being done in it:
+the PIN pad, an alarm open in its editor, the custom colors, or the Wi-Fi and network address pages.
+
 ## 9. A fixed address
 
 The device gets its address from the router (DHCP). On an Echo Show or an Echo Spot (not an Echo
