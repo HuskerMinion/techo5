@@ -141,6 +141,8 @@ type Portal struct {
 	shownTill time.Time // when an Online or Failed phase gives way to Off
 	lastLink  link
 	nextLook  time.Time
+	foundOn   string // the network of the last finding
+	wasOnline bool   // a look found the device online since that finding
 }
 
 var (
@@ -320,11 +322,16 @@ func (p *Portal) detect(ctx context.Context, now time.Time, l link) {
 	switch v {
 	case online:
 		p.st.Detected = false
+		p.wasOnline = true
 		p.nextLook = now.Add(againOnline)
 	case signIn:
-		if !was {
+		// A new finding is a sign-in wanted on another network, or again after this one had let the device
+		// on (a sign-in that ran out). The same network found again after a look at the link that came back
+		// empty (a supplicant slow to answer) is the same finding, and its notice stays put away.
+		if !was && (l.network != p.foundOn || p.wasOnline || p.st.Episode == 0) {
 			p.st.Episode++
 			p.st.MAC = p.mac()
+			p.foundOn, p.wasOnline = l.network, false
 		}
 		p.st.Detected = true
 		p.nextLook = now.Add(againSignIn)
@@ -474,6 +481,7 @@ func (p *Portal) end(why string, next Phase) {
 	switch next {
 	case Online:
 		p.st.Detected = false
+		p.wasOnline = true
 		p.nextLook = p.now().Add(againOnline)
 		p.st.Hotspot = Hotspot{Phase: Online, Phones: phones}
 		p.shownTill = p.now().Add(shownFor)

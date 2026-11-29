@@ -377,3 +377,26 @@ func TestDetection(t *testing.T) {
 		t.Error("another network kept the old one's finding")
 	}
 }
+
+// A look at the link that comes back empty (a supplicant slow to answer) and the same network found
+// again is the same finding: its notice is not brought back. Another network's is a new one.
+func TestSameNetworkSameFinding(t *testing.T) {
+	tp := newTestPortal()
+	tp.detected(t)
+	set := func(l link) { tp.mu.Lock(); tp.net = l; tp.mu.Unlock() }
+	inn := tp.net
+	set(link{})
+	tp.after(tick)
+	set(inn)
+	tp.after(tick)
+	tp.after(settle)
+	if st := tp.State(); !st.Detected || st.Episode != 1 {
+		t.Errorf("after a blip: %+v", st)
+	}
+	set(link{network: "Another Inn", address: "198.51.100.7"})
+	tp.after(tick)
+	tp.after(settle)
+	if st := tp.State(); !st.Detected || st.Episode != 2 {
+		t.Errorf("another network: %+v", st)
+	}
+}
