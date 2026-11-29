@@ -76,7 +76,9 @@ type out struct {
 	level float32
 
 	// pcm holds frames from base onward. played is where the card has got to, which is what decides
-	// whether a chunk is late — base only says what we happen to be holding.
+	// whether a chunk is late — base only says what we happen to be holding. Frames leave from the
+	// front by slicing, never by moving the rest down: with seconds queued that is megabytes every
+	// period, under mu, on the audio thread (#801). An append past the end copies only what is left.
 	base   uint64
 	played uint64
 	pcm    []int16
@@ -250,7 +252,7 @@ func (o *out) Render(from uint64, buf []int16) {
 		if gone := int((from - o.base) * speaker.Channels); gone >= len(o.pcm) {
 			o.pcm = o.pcm[:0]
 		} else {
-			o.pcm = append(o.pcm[:0], o.pcm[gone:]...)
+			o.pcm = o.pcm[gone:]
 		}
 	}
 	if from > o.base {
@@ -342,7 +344,7 @@ func (o *out) correct(from uint64) {
 		slog.Info("sendspin snapped later", "ms", n*1000/speaker.Rate)
 	case o.drift < -snapBand:
 		n := min(int(-o.drift), len(o.pcm)/speaker.Channels-1)
-		o.pcm = append(o.pcm[:0], o.pcm[n*speaker.Channels:]...)
+		o.pcm = o.pcm[n*speaker.Channels:]
 		o.frame -= uint64(n)
 		o.corrected -= int64(n)
 		o.drift = 0
@@ -357,8 +359,7 @@ func (o *out) correct(from uint64) {
 		o.corrected++
 	case o.drift < -driftBand:
 		// Late: skip the first frame.
-		n := copy(o.pcm, o.pcm[speaker.Channels:])
-		o.pcm = o.pcm[:n]
+		o.pcm = o.pcm[speaker.Channels:]
 		o.frame--
 		o.drift++
 		o.corrected--
@@ -383,7 +384,7 @@ func (o *out) setDelay(ms int) {
 		return
 	}
 	drop := min(int(-d), len(o.pcm)/speaker.Channels)
-	o.pcm = append(o.pcm[:0], o.pcm[drop*speaker.Channels:]...)
+	o.pcm = o.pcm[drop*speaker.Channels:]
 }
 
 // position is the next frame to go to the card and how long until it is heard: the card's word for
