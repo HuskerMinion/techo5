@@ -15,51 +15,83 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/feature/announce"
 )
 
-// The house's side: Add on its setup page makes the offer, the page shows the code, and Send, pressed
-// there once the codes match and the new device has been allowed, sends the word.
+// The house's side: Add on its setup page makes the offer, the page shows the code, and Send, offered
+// there once the new device has been allowed (Check), and pressed once the codes match, sends the word.
 
-// giving is a handover this device is making.
+// giving is a handover this device is making: to the device of that name at that address (host, and
+// addr with the port). allowed is a signed yes from it, once Check has had one. Under mu.
 type giving struct {
-	device, addr, id string
-	t                []byte
-	sec              secrets
-	until            time.Time
+	device, host, addr, id string
+	t                      []byte
+	sec                    secrets
+	until                  time.Time
+	allowed                bool
 }
 
-// Giving is a handover as the setup page shows it: to which device, the code, and until when.
+// Near is a device the setup page can add: its name, the address it is at, and what the network says
+// that is not quite right about it (announce.Peer's Others and Was), for the page to warn of. A device
+// posing as the new one has to answer to its name, and that is how it shows.
+type Near struct {
+	Name, Address string
+	Others        []string
+	Was           string
+}
+
+// Giving is a handover as the setup page shows it: to which device, at what address, the code, until
+// when, and whether the new device has said it was allowed there yet. Others and Was are Near's.
 type Giving struct {
-	Device, Code string
-	Until        time.Time
+	Device, Address, Code string
+	Until                 time.Time
+	Allowed               bool
+	Others                []string
+	Was                   string
 }
 
 // Up is whether there is one.
 func (g Giving) Up() bool { return g.Device != "" }
 
 // Nearby is the devices on the network that say they have no house word: the ones that can be added.
-// Nothing at all while this device has none to give.
-func (n *Side) Nearby() []string {
+// Nothing at all while this device has none to give. Asking has the network looked at now (at most
+// every few seconds), so a device opened to join is listed while the page is up, not minutes later;
+// one heard saying so longer ago than a window lasts is not listed, its window shut.
+func (n *Side) Nearby() []Near {
 	if n.word() == "" {
 		return nil
 	}
-	var out []string
+	if n.look != nil {
+		n.look()
+	}
+	now := n.now()
+	var out []Near
 	for _, p := range n.peers() {
-		if p.NoWord && !strings.EqualFold(p.Name, n.name()) {
-			out = append(out, p.Name)
+		if p.NoWord && !strings.EqualFold(p.Name, n.name()) && now.Sub(p.Seen) < joinFor {
+			out = append(out, Near{Name: p.Name, Address: p.Address, Others: p.Others, Was: p.Was})
 		}
 	}
-	slices.Sort(out)
+	slices.SortFunc(out, func(a, b Near) int { return strings.Compare(a.Name, b.Name) })
 	return out
 }
 
 // Giving is the handover being made, if one is.
 func (n *Side) Giving() Giving {
 	n.mu.Lock()
-	defer n.mu.Unlock()
 	g := n.giving(n.now())
 	if g == nil {
+		n.mu.Unlock()
 		return Giving{}
 	}
-	return Giving{Device: g.device, Code: pretty(g.sec.code), Until: g.until}
+	out := Giving{Device: g.device, Address: g.host, Code: pretty(g.sec.code), Until: g.until, Allowed: g.allowed}
+	n.mu.Unlock()
+	for _, p := range n.peers() {
+		if strings.EqualFold(p.Name, out.Device) {
+			out.Others, out.Was = p.Others, p.Was
+			if p.Address != out.Address && !slices.Contains(p.Others, p.Address) {
+				// The name is somewhere else now than where the offer went.
+				out.Others = append(slices.Clone(p.Others), p.Address)
+			}
+		}
+	}
+	return out
 }
 
 // giving is the handover standing, dropping one that ran out. Under mu.
@@ -70,20 +102,28 @@ func (n *Side) giving(now time.Time) *giving {
 	return n.out
 }
 
-// Add offers the house word to the device of that name, and hands back the code both now show. One
-// being made already is canceled first: one handover at a time, and the newest Add is the one meant.
-func (n *Side) Add(ctx context.Context, device string) (string, error) {
+// Add offers the house word to the device of that name, and hands back the code both now show. at is
+// the address the page showed it at: if the name is somewhere else now, nothing is offered, and the page
+// is looked at again ("" takes it wherever it is). One being made already is canceled first: one
+// handover at a time, and the newest Add is the one meant.
+func (n *Side) Add(ctx context.Context, device, at string) (string, error) {
 	word := n.word()
 	if word == "" {
 		return "", errors.New("this device has no house word to give")
 	}
-	i := slices.IndexFunc(n.peers(), func(p announce.Peer) bool { return strings.EqualFold(p.Name, device) })
+	n.adding.Lock()
+	defer n.adding.Unlock()
+	peers := n.peers()
+	i := slices.IndexFunc(peers, func(p announce.Peer) bool { return strings.EqualFold(p.Name, device) })
 	if i < 0 {
 		return "", fmt.Errorf("%s is not on the network now", device)
 	}
-	p := n.peers()[i]
+	p := peers[i]
 	if !p.NoWord {
 		return "", fmt.Errorf("%s has a house word already", p.Name)
+	}
+	if at != "" && p.Address != at {
+		return "", fmt.Errorf("%s is at another address now (%s, not %s): check which device that is before adding it", p.Name, p.Address, at)
 	}
 	now := n.now()
 	n.mu.Lock()
@@ -106,6 +146,9 @@ func (n *Side) Add(ctx context.Context, device string) (string, error) {
 	me, addr := n.name(), addrOf(p)
 	var r offerReply
 	if err := n.send(ctx, addr, "offer", offerMsg{From: me, To: p.Name, Commit: commitment(pub, nonce)}, &r); err != nil {
+		if errors.Is(err, errNotHere) && n.gone != nil {
+			n.gone(p.Name) // its window has shut: not listed again until it says it is open
+		}
 		return "", fmt.Errorf("%s did not take the offer: %w", p.Name, err)
 	}
 	if r.ID == "" || len(r.Pub) != keySize || len(r.Nonce) != nonceSize {
@@ -120,7 +163,7 @@ func (n *Side) Add(ctx context.Context, device string) (string, error) {
 		return "", fmt.Errorf("%s did not take the offer: %w", p.Name, err)
 	}
 	n.mu.Lock()
-	n.out = &giving{device: p.Name, addr: addr, id: r.ID, t: t, sec: sec, until: n.now().Add(offerFor)}
+	n.out = &giving{device: p.Name, host: p.Address, addr: addr, id: r.ID, t: t, sec: sec, until: n.now().Add(offerFor)}
 	n.mu.Unlock()
 	slog.Info("houseword: offering the house word", "to", p.Name)
 	return pretty(sec.code), nil
@@ -176,6 +219,41 @@ func (n *Side) Send(ctx context.Context) error {
 	return nil
 }
 
+// Check asks the device being added whether it has been allowed there yet, for the setup page to offer
+// Send only once it has: the page asks again as it looks again. A yes counts only signed with the key
+// from the exchange; once one has come it is not asked again. Send still asks for itself.
+func (n *Side) Check(ctx context.Context) {
+	n.mu.Lock()
+	g := n.giving(n.now())
+	if g == nil || g.allowed || n.checking {
+		n.mu.Unlock()
+		return
+	}
+	n.checking = true
+	n.mu.Unlock()
+	defer func() {
+		n.mu.Lock()
+		n.checking = false
+		n.mu.Unlock()
+	}()
+	ctx, cancel := context.WithTimeout(ctx, checkWait)
+	defer cancel()
+	var ok macReply
+	switch err := n.send(ctx, g.addr, "ready", idMsg{ID: g.id}, &ok); {
+	case errors.Is(err, errGone):
+		n.drop(g) // declined there, or over: the page says so by no longer showing it
+		return
+	case err != nil:
+		return // not allowed yet, or not answering just now: asked again as the page looks again
+	}
+	if !hmac.Equal(ok.MAC, answer(g.sec.confirm, g.t, saysAllowed)) {
+		return // not the device the code was shown on: Send, never offered, would refuse it anyway
+	}
+	n.mu.Lock()
+	g.allowed = true
+	n.mu.Unlock()
+}
+
 // CancelAdd gives up the handover being made, and tells the other device.
 func (n *Side) CancelAdd(ctx context.Context) {
 	n.mu.Lock()
@@ -203,6 +281,9 @@ var errWaiting = errors.New("houseword: not allowed yet")
 
 // errGone is the new device's 410: the offer is over there.
 var errGone = errors.New("houseword: the offer is over")
+
+// errNotHere is the new device's 404: not open to join, or not the device named.
+var errNotHere = errors.New("it is not open to join a house now, or is not the device named")
 
 func endedOr(err error) error {
 	if errors.Is(err, errGone) {
@@ -232,7 +313,7 @@ func (n *Side) send(ctx context.Context, addr, what string, msg, reply any) erro
 	case http.StatusTooManyRequests:
 		return errors.New("it has had too many offers; try again in a while")
 	case http.StatusNotFound:
-		return errors.New("it has a house word, or is not the device named")
+		return errNotHere
 	default:
 		return fmt.Errorf("it answered %d", code)
 	}

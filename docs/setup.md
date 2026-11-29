@@ -2375,17 +2375,21 @@ A device that was reset or replaced is added again the same way.
    microphones), press **Join a house**. This works the same on every device, with or without a screen
    (on a Dot, hold the action button to open the setup page). For three minutes the device says on the
    network that it has no house word and takes an offer of one; **Stop** ends that sooner.
-2. On the setup page of a device that has the word, the new one is listed as **New device nearby**:
-   press **Add to this house** next to it.
+2. On the setup page of a device that has the word, the new one is listed as **New device nearby**,
+   with its address, within a few seconds: press **Add to this house** next to it.
 3. Both show the same six-digit code: that setup page, and the new device's screen. A device without a
-   screen shows it on its own setup page (hold the action button to open it).
+   screen shows it on its own setup page (hold the action button to open it), which shows it by
+   itself, large, with the name and address of the device offering it.
 4. On the new device, tap **Allow** if the codes match. On a device without a screen the light ring
-   pulses green while the offer waits, and a press of the action button then allows it; at any other
-   time the button does what it always does. A screen locked with a PIN asks for the PIN first.
-5. Back on the first setup page, press **The codes match: send the word**.
+   pulses green while the offer waits, from two seconds after it came, and a press of the action
+   button then allows it; at any other time the button does what it always does. A screen locked with
+   a PIN asks for the PIN first.
+5. Back on the first setup page, **The codes match: send the word** comes up once the new device has
+   allowed it. Press it.
 
 The new device keeps the word as if it had been typed. If the codes differ, press **Cancel** on the
-setup page or **Not now** on the new device: something else on the network is in between.
+setup page or **Not now** on the new device: something else on the network is in between. If joining
+keeps failing, type the house word on the new device instead: it does the same.
 
 How it stays safe:
 
@@ -2400,10 +2404,15 @@ How it stays safe:
 - The word is sent only once the new device has allowed it, with its answer signed by a key from the
   exchange. The word travels encrypted (AES-256-GCM) with a key from the exchange and bound to it. A
   changed, replayed or late message is refused and ends the offer.
-- An offer lasts three minutes and carries one handover. A new device takes one offer at a time. If a
-  second device offers while one offer stands, neither is taken and the device stops taking offers:
-  its setup page says two devices offered at once, and **Join a house** opens it again. Whatever
-  offered last is never taken for the device you pressed Add on. A device takes at most three offers
+- Each side shows where the other is on the network. The setup page adding a device warns when two
+  devices answer to its name, or when its address changed in the last few minutes; Add goes only to
+  the address it showed. The new device says the address the offer came from, and warns when that is
+  not where the device of the name it gave is.
+- An offer lasts three minutes and carries one handover. A new device takes one offer at a time, held
+  to the exact address it came from. If a second offer comes once one has shown its code, even from the
+  same address, neither is taken and the device stops taking offers: its setup page says two offers
+  came at once, and **Join a house** opens it again. Whatever offered last is never taken for the
+  device you pressed Add on, and a press of the button as an offer has only just come allows nothing. A device takes at most three offers
   in ten minutes from any one place on the network (an IPv6 sender counts by its /64) and twelve from
   all of them; a device in the house makes at most five Adds in ten
   minutes. Only the device that made an offer can cancel it or send anything more for it.

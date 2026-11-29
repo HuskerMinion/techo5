@@ -31,6 +31,7 @@ import (
 
 	"github.com/HuskerMinion/techo5/echod/internal/config"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/announce"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/diag"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/web"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/hook"
 )
@@ -73,6 +74,15 @@ const (
 	// TookPress says why).
 	pressGrace = 50 * time.Millisecond
 
+	// pressSettle is how long an offer has to have been asking before a press of the action button
+	// allows it, and before the ring pulses for it: a press on its way as the offer came is not taken
+	// for it, as a tap on the screen is not (display's askLatch).
+	pressSettle = 2 * time.Second
+
+	// checkWait is how long the house's side waits to hear whether the new device has been allowed,
+	// as the setup page is drawn (Check).
+	checkWait = 3 * time.Second
+
 	// longestWord is the most of a word taken: far more than anybody types.
 	longestWord = 1024
 
@@ -91,8 +101,15 @@ type Side struct {
 	peers   func() []announce.Peer
 	post    func(ctx context.Context, addr, path string, body []byte) (int, []byte, error)
 
-	// joined is told the name of a device that took the word from here.
-	joined func(string)
+	// joined is told the name of a device that took the word from here, and gone the name of one that
+	// turned an offer away as not open to join.
+	joined, gone func(string)
+
+	// look has the devices on the network looked for now, not at the next look minutes away.
+	look func()
+
+	// after runs f in d, and gives back what stops it: the moments an offer's ring and screen change at.
+	after func(d time.Duration, f func()) func() bool
 
 	// wake has the web port and the record looked at again, when what this device answers changes.
 	wake func()
@@ -104,16 +121,22 @@ type Side struct {
 	// collided is a window closed by two devices offering at once, said until it is opened again.
 	collided bool
 
-	// in is the offer this device has been made, nil for none; offers are when the last ones came, all
-	// of them and by where from, and took when a press was last taken for one.
+	// in is the offer this device has been made, nil for none, and stops what was armed for it (arm);
+	// offers are when the last ones came, all of them and by where from, and took when a press was last
+	// taken for one.
 	in     *offer
+	stops  []func() bool
 	offers []time.Time
 	from   map[string][]time.Time
 	took   time.Time
 
-	// out is the handover this device is giving, nil for none, and adds when the last Adds were.
-	out  *giving
-	adds []time.Time
+	// out is the handover this device is giving, nil for none, and adds when the last Adds were;
+	// checking is a Check under way. adding holds one Add at a time: Add pressed twice cancels the
+	// first before making the second, rather than racing it to the new device.
+	out      *giving
+	adds     []time.Time
+	checking bool
+	adding   sync.Mutex
 
 	// Changed fires when an offer arrives, is answered, or ends, for the screen to redraw.
 	Changed hook.Hook[struct{}]
@@ -135,7 +158,12 @@ func Get() *Side {
 			peers:   announce.Peers,
 			post:    postHTTP,
 			joined:  announce.HasWordNow,
-			wake:    web.Wake,
+			gone:    announce.NotJoining,
+			look:    announce.LookNow,
+			after: func(d time.Duration, f func()) func() bool {
+				return time.AfterFunc(d, f).Stop
+			},
+			wake: web.Wake,
 		}
 	})
 	return shared
@@ -148,15 +176,20 @@ func init() {
 	announce.OpenToJoin = Get().Joining
 }
 
-// keepWord keeps the word handed over as the setup page keeps a typed one, and has the web port look
-// again: what is served on it changes with the word.
+// keepWord keeps the word handed over as the setup page keeps a typed one: the web port looks again,
+// as what is served on it changes with the word, and Home Assistant's House word sensor is told (#785).
 func keepWord(word string) error {
 	if err := config.Set().Home().HouseWord(word); err != nil {
 		return err
 	}
 	web.Wake()
+	diag.HouseWordChanged()
 	return nil
 }
+
+// client sends the handover's messages. It follows no redirect: an answer is the device's own or it is
+// none, and a message carried on to wherever a redirect points goes somewhere it was never meant for.
+var client = &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 
 // postHTTP sends one message to another device's web port.
 func postHTTP(ctx context.Context, addr, p string, body []byte) (int, []byte, error) {
@@ -167,7 +200,7 @@ func postHTTP(ctx context.Context, addr, p string, body []byte) (int, []byte, er
 		return 0, nil, err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		return 0, nil, err
 	}

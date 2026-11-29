@@ -329,7 +329,7 @@ func (f *Feature) save(w http.ResponseWriter, r *http.Request) {
 	case "house":
 		problem = saveHouse(r.PostFormValue("word"))
 	case "house-add", "house-send", "house-cancel", "house-decline", "house-join", "house-join-stop":
-		problem = saveHandover(r.Context(), what, r.PostFormValue("device"), r.PostFormValue("id"))
+		problem = saveHandover(r.Context(), what, r.PostFormValue("device"), r.PostFormValue("at"), r.PostFormValue("id"))
 	case "update-install", "update-check", "update-auto":
 		problem = saveUpdates(what, r.PostFormValue("auto") == "yes")
 	case "brain":
