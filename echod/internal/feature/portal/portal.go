@@ -149,6 +149,7 @@ type Portal struct {
 	st        State
 	failed    bool // the hotspot failed to come up this boot
 	tools     int  // hostapd, dnsmasq and the firewall's tools are in the image: 1, not: -1, not looked yet: 0
+	radio     int  // what `iw list` said, looked once: 0 not yet, -1 no access point, 1 one, 2 one of one channel
 	want      bool // a press asked for it
 	cancel    bool // Cancel was pressed
 	sess      *session
@@ -221,7 +222,25 @@ func (p *Portal) capableLocked() bool {
 			p.tools = 1
 		}
 	}
-	return p.tools == 1 && p.h.exists("/sys/class/net/"+apIface)
+	return p.tools == 1 && (p.h.exists("/sys/class/net/"+apIface) || p.radioLocked() > 0)
+}
+
+// radioLocked is what the radio can do, from `iw list` once: -1 no access point (so no ap0 can be made),
+// 1 an access point, 2 an access point that shares the link's one channel.
+func (p *Portal) radioLocked() int {
+	if p.radio == 0 {
+		p.radio = -1
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if out, err := p.h.run(ctx, "iw", "list"); err == nil {
+			if ap, one := radioOf(out); ap && one {
+				p.radio = 2
+			} else if ap {
+				p.radio = 1
+			}
+		}
+	}
+	return p.radio
 }
 
 // StartFromScreen opens the hotspot. Only the press on the screen's Sign in button calls it: there is
@@ -483,10 +502,22 @@ func (p *Portal) plan(ctx context.Context) (plan, error) {
 	}
 	p.mu.Lock()
 	at := p.signInAt
+	one := p.radioLocked() == 2
 	p.mu.Unlock()
-	return plan{signInHost: at, ssid: ssidFor(p.mac()), password: pw, channel: channelFor(freq), subnet: sub, wan: wan,
+	ch, band5, ok := channelOn(freq, one)
+	if !ok {
+		return plan{}, errChannel
+	}
+	pl := plan{signInHost: at, ssid: ssidFor(p.mac()), password: pw, channel: ch, band5: band5, subnet: sub, wan: wan,
 		upstream: up, wanGateway: gw, lan: lan, signIn: p.signInAddrs(ctx, at, up),
-		dnsUser: dnsUser, dnsGroup: dnsGroup, route: true}, nil
+		dnsUser: dnsUser, dnsGroup: dnsGroup, route: true}
+	if !p.h.exists("/sys/class/net/" + apIface) {
+		pl.makeAP, pl.apMAC = true, apMACFor(p.mac())
+		if pl.apMAC == "" {
+			return plan{}, errors.New("portal: no Wi-Fi address to make the access point's from")
+		}
+	}
+	return pl, nil
 }
 
 // dnsUser and dnsGroup are who dnsmasq runs as (tools/linux/mkrootfs.sh makes them): a user that owns
@@ -550,6 +581,8 @@ func resolveVia(ctx context.Context, name string, servers []string) []string {
 	}
 	return nil
 }
+
+var errChannel = errors.New("portal: the Wi-Fi link is on a channel this radio cannot open a hotspot on")
 
 var errNoNameServer = errors.New("portal: the device has no name server to pass the phones' questions to")
 

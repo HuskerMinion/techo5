@@ -751,3 +751,37 @@ func TestSignInHostForgottenOnAnotherNetwork(t *testing.T) {
 		t.Errorf("the last network's sign-in page let through: %v", pl.signIn)
 	}
 }
+
+// The Show 8 2nd gen's radio: no ap0 from the start and one channel for both. The hotspot makes ap0 with
+// an address of its own, shares the link's 5 GHz channel, and takes ap0 away again on the way down.
+func TestOneChannelRadio(t *testing.T) {
+	tp := newTestPortal()
+	tp.f.noAP = true
+	tp.f.iwList = "Wiphy phy0\n\tSupported interface modes:\n\t\t * IBSS\n\t\t * managed\n\t\t * AP\n\t\t * monitor\n" +
+		"\tvalid interface combinations:\n\t\t * #{ IBSS } <= 1, #{ managed, AP, P2P-client, P2P-GO } <= 16,\n" +
+		"\t\t   total <= 16, #channels <= 1, STA/AP BI must match\n"
+	tp.detected(t)
+	if !tp.State().Capable {
+		t.Fatal("a radio that can make ap0 was not offered the hotspot")
+	}
+	pl, err := tp.plan(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !pl.makeAP || pl.apMAC == "" || pl.apMAC == tp.mac() || pl.channel != 36 || !pl.band5 ||
+		!strings.Contains(pl.hostapdConfig(), "hw_mode=a\nchannel=36\n") {
+		t.Fatalf("plan %+v", pl)
+	}
+	s, err := openSession(context.Background(), tp.f, pl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.teardown()
+	cmds := tp.f.commands()
+	for _, c := range []string{"iw dev wlan0 interface add ap0 type __ap", "ip link set ap0 address " + pl.apMAC, "iw dev ap0 del"} {
+		if !slices.Contains(cmds, c) {
+			t.Errorf("not run: %s", c)
+		}
+	}
+	left(t, tp.f)
+}

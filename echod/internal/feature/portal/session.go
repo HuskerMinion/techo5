@@ -79,6 +79,20 @@ func (s *session) open(ctx context.Context) error {
 			return fmt.Errorf("portal: the hotspot's firewall: %w", err)
 		}
 	}
+	if pl.makeAP {
+		// Marked before it is made, so a daemon that dies in between still has it taken away (cleanup).
+		if err := h.write(madeAP, nil, 0o600); err != nil {
+			return err
+		}
+		for _, c := range [][]string{
+			{"iw", "dev", pl.wan, "interface", "add", apIface, "type", "__ap"},
+			{"ip", "link", "set", apIface, "address", pl.apMAC},
+		} {
+			if _, err := h.run(ctx, c[0], c[1:]...); err != nil {
+				return fmt.Errorf("portal: making the access point: %w", err)
+			}
+		}
+	}
 	if err := h.write(hostapdConf, []byte(pl.hostapdConfig()), 0o600); err != nil {
 		return err
 	}
@@ -344,6 +358,10 @@ func step(h host, r []string) error {
 func undo(h host, wantOff bool) {
 	_ = step(h, []string{"ip", "addr", "flush", "dev", apIface})
 	_ = step(h, []string{"ip", "link", "set", apIface, "down"})
+	if h.exists(madeAP) {
+		_ = step(h, []string{"iw", "dev", apIface, "del"})
+		_ = h.removeAll(madeAP)
+	}
 	keepGuard := false
 	if b, err := h.read(ipForward); wantOff && err == nil && strings.TrimSpace(string(b)) == "1" {
 		keepGuard = true

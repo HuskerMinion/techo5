@@ -443,3 +443,33 @@ func TestRuleNumbers(t *testing.T) {
 		t.Errorf("ruleNumbers = %v", got)
 	}
 }
+
+// A radio of one channel shares the link's: 2.4 GHz 1 to 11, or 5 GHz outside the radar channels; any
+// other is no hotspot. A radio of two keeps to channelFor.
+func TestChannelOn(t *testing.T) {
+	type want struct {
+		ch    int
+		band5 bool
+		ok    bool
+	}
+	for freq, w := range map[int]want{2437: {6, false, true}, 2472: {0, false, false}, 5180: {36, true, true},
+		5240: {48, true, true}, 5260: {0, false, false}, 5500: {0, false, false}, 5745: {149, true, true},
+		5825: {165, true, true}, 0: {0, false, false}} {
+		ch, b, ok := channelOn(freq, true)
+		if ch != w.ch || b != w.band5 || ok != w.ok {
+			t.Errorf("channelOn(%d, one) = %d %v %v, want %+v", freq, ch, b, ok, w)
+		}
+	}
+	if ch, b, ok := channelOn(5180, false); ch != defaultChannel || b || !ok {
+		t.Errorf("channelOn(5180, two) = %d %v %v", ch, b, ok)
+	}
+	if ap, one := radioOf("\tSupported interface modes:\n\t\t * managed\n\t\t * monitor\n\tBand 1:\n\t\t * AP\n"); ap || one {
+		t.Errorf("radioOf took an AP outside the modes: %v %v", ap, one)
+	}
+	if got := apMACFor("ac:cc:fc:00:00:01"); got != "ae:cc:fc:00:00:01" {
+		t.Errorf("apMACFor = %s", got)
+	}
+	if got := apMACFor("02:00:00:00:00:01"); got != "02:00:00:00:00:00" {
+		t.Errorf("apMACFor of a local address = %s", got)
+	}
+}

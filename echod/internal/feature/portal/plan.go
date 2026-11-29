@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math/big"
 	"net"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -40,13 +41,21 @@ const (
 	// defaultChannel is where the hotspot goes when the Wi-Fi link is on 5 GHz: the world regulatory
 	// domain the radio runs on lets an access point send on 2.4 GHz only (5 GHz is NO-IR for one).
 	defaultChannel = 6
+
+	// madeAP marks an ap0 the session made itself (a radio that has none from the start, as the Show 8
+	// 2nd gen's MT7663), so the teardown, or the cleanup after a daemon that died, takes it away again.
+	madeAP = runDir + "/made-ap0"
 )
 
 // plan is one hotspot's settings.
 type plan struct {
 	ssid     string
 	password string
-	channel  int        // 1 to 11
+	channel  int // 1 to 11, or the link's own 5 GHz channel on a radio of one channel (band5)
+	band5    bool
+	// makeAP is whether ap0 has to be made first, from the Wi-Fi link's phy, with apMAC as its address.
+	makeAP   bool
+	apMAC    string
 	subnet   *net.IPNet // a /24 of its own
 	wan      string     // the Wi-Fi link, wlan0
 	upstream []string   // the name servers dnsmasq asks, the device's own
@@ -89,7 +98,7 @@ func (p plan) hostapdConfig() string {
 		"interface=" + apIface,
 		"driver=nl80211",
 		"ssid=" + p.ssid,
-		"hw_mode=g",
+		"hw_mode=" + map[bool]string{false: "g", true: "a"}[p.band5],
 		"channel=" + strconv.Itoa(p.channel),
 		"wmm_enabled=1",
 		"auth_algs=1",
@@ -477,6 +486,65 @@ func channelFor(freq int) int {
 		return (freq - 2407) / 5
 	}
 	return defaultChannel
+}
+
+// channelOn is the hotspot's channel on a radio that can be on one channel only (oneChannel): the
+// link's own, which is a 2.4 GHz channel 1 to 11, or a 5 GHz one outside the radar (DFS) channels, which
+// an access point may not start on without listening first. ok is false on any other: no hotspot there.
+// A radio of two channels takes channelFor.
+func channelOn(freq int, oneChannel bool) (ch int, band5, ok bool) {
+	if !oneChannel {
+		return channelFor(freq), false, true
+	}
+	if freq >= 2412 && freq <= 2462 && (freq-2407)%5 == 0 {
+		return (freq - 2407) / 5, false, true
+	}
+	if freq >= 5180 && freq <= 5825 && (freq-5000)%5 == 0 {
+		ch = (freq - 5000) / 5
+		if (ch >= 36 && ch <= 48 && ch%4 == 0) || (ch >= 149 && ch <= 165 && (ch-149)%4 == 0) {
+			return ch, true, true
+		}
+	}
+	return 0, false, false
+}
+
+// radioOf reads `iw list`: whether the radio takes an access point at all (AP among its interface
+// modes), and whether it can be on only one channel at a time ("#channels <= 1"), when the hotspot has
+// to share the link's channel.
+func radioOf(iwList string) (ap, oneChannel bool) {
+	modes := false
+	for _, line := range strings.Split(iwList, "\n") {
+		t := strings.TrimSpace(line)
+		switch {
+		case strings.HasPrefix(t, "Supported interface modes:"):
+			modes = true
+		case modes && strings.HasPrefix(t, "* "):
+			if t == "* AP" {
+				ap = true
+			}
+		case modes:
+			modes = false
+		}
+		if strings.Contains(t, "#channels <= 1") {
+			oneChannel = true
+		}
+	}
+	return ap, oneChannel
+}
+
+// apMACFor is the address of an ap0 the session makes: the link's own with the locally administered bit
+// set, and the last byte changed as well when the link's already has it, so the two never match.
+func apMACFor(mac string) string {
+	hw, err := net.ParseMAC(mac)
+	if err != nil || len(hw) != 6 {
+		return ""
+	}
+	out := slices.Clone(hw)
+	out[0] = (out[0] | 0x02) &^ 0x01
+	if out.String() == hw.String() {
+		out[5] ^= 0x01
+	}
+	return out.String()
 }
 
 // linkFreq reads the frequency out of `iw dev wlan0 link` ("freq: 2437", or "freq: 2437.0"); 0 for none.

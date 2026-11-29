@@ -21,6 +21,7 @@ type fakeHost struct {
 	held    bool
 	ended   []string
 	noAP    bool   // ap0 is not there
+	iwList  string // what `iw list` says
 	silent  bool   // hostapd never says AP-ENABLED
 	failCmd string // a command line containing this fails
 	taken   []*net.IPNet
@@ -59,6 +60,8 @@ func (f *fakeHost) run(_ context.Context, name string, args ...string) (string, 
 	switch strings.Join(line, " ") {
 	case "iw dev wlan0 link":
 		return "Connected to 02:00:00:00:00:01 (on wlan0)\n\tSSID: Example Inn\n\tfreq: 5180\n", nil
+	case "iw list":
+		return f.iwList, nil
 	case "ip -4 route show default":
 		return "default via 192.0.2.1 dev wlan0 metric 302\n", nil
 	case "ip -4 route show dev wlan0 scope link":
