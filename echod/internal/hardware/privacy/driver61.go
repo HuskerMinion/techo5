@@ -49,6 +49,17 @@ func (d driver61) Set(muted bool) error {
 	return nil
 }
 
+// Pressed is the button, which the kernel has already acted on by flipping privacy_state. A press that
+// ends a mute clears the software one too: the lamp and the microphones follow either, so a software
+// mute left on (Home Assistant's switch, or one restored at start-up) would otherwise hold them through
+// every press, with the button only ever moving its own half. The write can be refused while the
+// button's half still holds the line, and the value is cleared all the same.
+func (driver61) Pressed(was bool) {
+	if was {
+		_ = write(lamp61, "0")
+	}
+}
+
 func (d driver61) Toggle() (bool, error) {
 	is, err := d.Get()
 	if err != nil {

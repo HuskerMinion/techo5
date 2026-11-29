@@ -285,11 +285,16 @@ func (m *Mute) Toggle() {
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.mustMove(m.sw.Get()) {
+	was := m.sw.Get()
+	if m.mustMove(was) {
 		if _, err := m.line.Toggle(); err != nil {
 			slog.Error("toggling mute failed", "err", err)
 			return
 		}
+	} else if p, ok := m.line.(interface{ Pressed(was bool) }); ok && m.line.HardwareActs(was) {
+		// The hardware moved its own part of the line; a line with a software part beside it lets
+		// that go too, or a mute left on it holds the microphones whatever the button does.
+		p.Pressed(was)
 	}
 	m.settled(true)
 }
