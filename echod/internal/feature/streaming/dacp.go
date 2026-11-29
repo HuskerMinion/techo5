@@ -22,6 +22,13 @@ import (
 // iTunes_Ctrl_<DACP-ID> (_dacp._tcp), found through avahi; and it takes GET /ctrl-int/1/<command> with
 // the token. This is AirPlay as shairport-sync receives it (classic, not AirPlay 2).
 //
+// An AirPlay 2 session names no DACP-ID or token (shairport-sync sends no daid or acre for one: 5.6.3
+// on a Raspberry Pi, and 5.6.1 on an Echo Dot 2nd gen), so
+// its sender is reached through shairport-sync instead, which holds the session's own channel back to
+// it: its remote control on the system bus (askShairport). Only while the AirPlay 2 receiver runs and
+// a session is open, since once the session has ended there is nothing for shairport-sync to send it
+// on; DACP still comes first wherever a session gave the way to it.
+//
 // Each session that plays names its sender afresh (take), from what it gave as it was set up and
 // nothing else: one from a sender that gives no DACP-ID or token leaves none to ask, rather than the
 // last one, which may be playing somewhere else by now. An iPhone ends the session each time it pauses
@@ -35,6 +42,8 @@ type dacpRemote struct {
 	port   uint16     // its DACP port, as shairport-sync found it (dapo)
 	portOf string     // the DACP-ID port was found for, kept with it when the sender goes (take)
 	took   uint64     // counts the sessions taken (take), for forgetIf
+	ap2    bool       // the receiver running is the AirPlay 2 one (airplay2Runs)
+	live   bool       // a session is open: taken, and not ended (end) or let go of (forget) since
 }
 
 // airplayRemote is the AirPlay receiver's way back to its sender; there is one receiver.
@@ -64,7 +73,24 @@ func (d *dacpRemote) take(s dacpSender) (another bool) {
 	}
 	d.id, d.token, d.client = s.id, s.token, s.client
 	d.took++
+	d.live = true
 	return another
+}
+
+// airplay2Runs says whether the receiver running is the AirPlay 2 one, whose sender shairport-sync's
+// remote control reaches (askShairport), rather than the classic one.
+func (d *dacpRemote) airplay2Runs(on bool) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.ap2 = on
+}
+
+// end is the session ending (airplaySession.ended): what is known of its sender is kept for a pause as
+// it is (take), but shairport-sync has no session left to send a command on.
+func (d *dacpRemote) end() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.live = false
 }
 
 // sessions counts the sessions taken so far, for forgetIf.
@@ -99,6 +125,7 @@ func (d *dacpRemote) forget() {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.id, d.token, d.client = "", "", netip.Addr{}
+	d.live = false
 }
 
 // forgetIf drops the sender unless a session has been taken since sessions said n, and says whether it
@@ -127,29 +154,35 @@ var dacpCommands = map[media.Transport]string{
 // ReceiverControl for AirPlay.
 func (d *dacpRemote) control(t media.Transport) func() bool {
 	d.mu.Lock()
-	of := d.id
+	of, session := d.id, d.took
 	d.mu.Unlock()
-	return func() bool { return d.ask(t, of) }
+	return func() bool { return d.ask(t, of, session) }
 }
 
 // ask asks the sender for t, and says whether it took it: false with no sender to ask, or one that
 // cannot be reached within dacpAskTimeout. A command given for one sender (of, its DACP-ID) and still
 // waiting when another has been taken, behind an ask of a phone slow to answer, is not passed on to
 // the new one, which plays a song of its own: it is let go of as taken, and the track here left as it
-// is.
-func (d *dacpRemote) ask(t media.Transport, of string) bool {
+// is. An AirPlay 2 sender names no DACP-ID to tell it from the next by, so a command for one goes
+// through shairport-sync only while the session it was given in (session, as sessions counts them) is
+// still the one open.
+func (d *dacpRemote) ask(t media.Transport, of string, session uint64) bool {
 	cmd, ok := dacpCommands[t]
 	if !ok {
 		return false
 	}
 	d.mu.Lock()
 	id, token, client, port := d.id, d.token, d.client, d.port
+	viaShairport, same := d.ap2 && d.live, d.took == session
 	d.mu.Unlock()
-	if id != of {
+	if id != of || ((id == "" || token == "") && viaShairport && !same) {
 		slog.Info("streaming: a command given for the last AirPlay sender is not passed to the next", "command", cmd)
 		return true
 	}
 	if id == "" || token == "" {
+		if viaShairport {
+			return askShairport(t)
+		}
 		slog.Info("streaming: no AirPlay sender to ask", "command", cmd)
 		return false
 	}
@@ -182,6 +215,53 @@ func (d *dacpRemote) ask(t media.Transport, of string) bool {
 		slog.Warn("streaming: telling the AirPlay sender failed", "command", cmd, "at", hp, "err", err)
 	}
 	return false
+}
+
+// shairportMethods are the controls the device has as shairport-sync's remote control names them.
+var shairportMethods = map[media.Transport]string{
+	media.TransportPlay:     "Play",
+	media.TransportPause:    "Pause",
+	media.TransportToggle:   "PlayPause",
+	media.TransportNext:     "Next",
+	media.TransportPrevious: "Previous",
+}
+
+// shairportAskTimeout bounds one command through shairport-sync: it is on the device, and answers at
+// once or not at all.
+const shairportAskTimeout = 2 * time.Second
+
+// askShairport asks the AirPlay 2 sender for t through shairport-sync, and says whether shairport-sync
+// took it. Its remote control says it is not available under AirPlay 2 (RemoteControl.Available), and
+// takes the commands all the same, so that is not asked first.
+func askShairport(t media.Transport) bool {
+	method, ok := shairportMethods[t]
+	if !ok {
+		return false
+	}
+	start := time.Now()
+	ctx, cancel := context.WithTimeout(context.Background(), shairportAskTimeout)
+	defer cancel()
+	if err := shairportCall(ctx, method); err != nil {
+		slog.Warn("streaming: telling the AirPlay 2 sender over D-Bus failed", "command", method, "err", err)
+		return false
+	}
+	slog.Info("streaming: told the AirPlay 2 sender over D-Bus", "command", method, "took", time.Since(start).Round(time.Millisecond))
+	return true
+}
+
+// shairportCall calls method on shairport-sync's remote control; a variable, for the tests.
+var shairportCall = shairportRemoteControl
+
+// shairportRemoteControl calls method of shairport-sync's own D-Bus interface, on the system bus avahi
+// is on too (its dbus_service_bus, "system" unless the configuration says otherwise).
+func shairportRemoteControl(ctx context.Context, method string) error {
+	conn, err := dbus.Connect("unix:path="+busSocket, dbus.WithContext(ctx))
+	if err != nil {
+		return fmt.Errorf("system bus: %w", err)
+	}
+	defer conn.Close()
+	return conn.Object("org.gnome.ShairportSync", "/org/gnome/ShairportSync").
+		CallWithContext(ctx, "org.gnome.ShairportSync.RemoteControl."+method, 0).Err
 }
 
 // dacpAskTimeout bounds one command from start to answer: finding the sender and every try at it. A
