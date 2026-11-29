@@ -639,6 +639,7 @@ func build() *Display {
 	d.dimBtn, d.dimSensor = dimButton(d), dimmedSensor()
 	d.lang = langSelect()
 	voice.Changed.Listen(d.changed)
+	voice.SetShownHere(func(heard string) bool { return home.Get().MatchCamera(heard) != "" })
 	media.Get().OnVolume.Listen(d.volumeMoved)
 	ambient.Get().Lux.Listen(d.lux)
 	touch.Get().Gestures.Listen(d.gesture)

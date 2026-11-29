@@ -781,6 +781,22 @@ func (c *conversation) turnEvent(e event) {
 			return
 		}
 
+		// "Show the front door": the screen has put the camera up on hearing it (it heard the transcript
+		// above, before this), and Home Assistant, with no way to show this device's cameras, would only
+		// answer that it cannot. The turn ends quietly, the camera being the answer. Not for realtime
+		// voice, whose model answers the audio, nor when no camera on the device's list is named: that
+		// one is Home Assistant's to answer.
+		if _, rt := c.be.(*rtBackend); !rt && c.phase != phaseIdle && e.text != "" && shownHere != nil && shownHere(e.text) {
+			slog.Info("heard a camera asked for, shown here", "slot", c.slot+1)
+			c.clearPending()
+			c.idle("showed the camera", activity.Answered)
+			if !c.stopsAtOnce() {
+				c.draining = true
+				c.grace = time.NewTimer(drainFor)
+			}
+			return
+		}
+
 		// A wake word followed by only what speech-to-text writes for noise was a wake by mistake. It
 		// ends here, before the answer to "Thank you." is spoken to an empty room. A follow-up is left
 		// alone: "yeah" and "okay" are answers there.

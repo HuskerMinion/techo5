@@ -457,6 +457,13 @@ var (
 	stopVideo    = video.Stop
 )
 
+// shownHere is whether the screen puts up what was heard itself, a camera asked for by its name: the
+// turn is answered by it. Nil on a device without a screen. The screen installs it (SetShownHere).
+var shownHere func(heard string) bool
+
+// SetShownHere installs what the screen shows of what was heard.
+func SetShownHere(fn func(heard string) bool) { shownHere = fn }
+
 // Interrupt is the stop word.
 //
 // It only acts while the device is making a sound. "Stop" is an ordinary word: somebody halfway through
