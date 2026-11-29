@@ -448,7 +448,7 @@ func pick(all []Peer, names []string) []Peer {
 			slog.Warn("no device of that name in the house", "name", n)
 			continue
 		}
-		if !slices.Contains(out, all[i]) {
+		if !slices.ContainsFunc(out, func(p Peer) bool { return p.Name == all[i].Name }) {
 			out = append(out, all[i])
 		}
 	}

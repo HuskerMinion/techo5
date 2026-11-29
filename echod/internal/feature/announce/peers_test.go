@@ -138,3 +138,111 @@ func TestWordZeroOnlyWhileJoining(t *testing.T) {
 		t.Fatal("open to join with nothing having opened it")
 	}
 }
+
+// Two answers to one name that share an address are one device answering twice; two that share none
+// are two devices calling themselves that, and the one kept says so (#786).
+func TestTwoDevicesAnsweringToOneName(t *testing.T) {
+	reset()
+	t.Cleanup(reset)
+	now := time.Now()
+	keep([]Peer{
+		{Name: "Den", Address: "192.0.2.5", Addresses: []string{"192.0.2.5", "2001:db8::5"}, NoWord: true},
+		{Name: "den", Address: "2001:db8::5", Addresses: []string{"2001:db8::5"}, NoWord: true},
+		{Name: "Kitchen", Address: "192.0.2.6", Addresses: []string{"192.0.2.6"}},
+	}, now)
+	got := Peers()
+	if len(got) != 2 || len(got[0].Others) != 0 || !got[0].Seen.Equal(now) || len(got[0].Addresses) != 2 {
+		t.Fatalf("one device answering twice: %+v", got)
+	}
+	keep([]Peer{
+		{Name: "Den", Address: "192.0.2.5", Addresses: []string{"192.0.2.5"}, NoWord: true},
+		{Name: "Den", Address: "192.0.2.66", Addresses: []string{"192.0.2.66"}, NoWord: true},
+		{Name: "Den", Address: "192.0.2.66", Addresses: []string{"192.0.2.66"}, NoWord: true},
+	}, now.Add(time.Second))
+	got = Peers()
+	if got[0].Address != "192.0.2.5" || len(got[0].Others) != 1 || got[0].Others[0] != "192.0.2.66" {
+		t.Fatalf("two devices on one name: %+v", got[0])
+	}
+	// The next look hearing only one says nothing of the other.
+	keep([]Peer{{Name: "Den", Address: "192.0.2.5", Addresses: []string{"192.0.2.5"}}}, now.Add(2*time.Second))
+	if got = Peers(); len(got[0].Others) != 0 {
+		t.Fatalf("still two after one look heard one: %+v", got[0])
+	}
+}
+
+// A name heard at an address it shares nothing with since the last look has moved, and says where it
+// was for movedFor; heard again where it is, it still says so until then.
+func TestADeviceThatMoved(t *testing.T) {
+	reset()
+	t.Cleanup(reset)
+	now := time.Now()
+	keep([]Peer{{Name: "Den", Address: "192.0.2.5", Addresses: []string{"192.0.2.5"}}}, now)
+	keep([]Peer{{Name: "Den", Address: "192.0.2.5", Addresses: []string{"192.0.2.5", "2001:db8::5"}}}, now)
+	if got := Peers(); got[0].Was != "" {
+		t.Fatalf("moved by gaining an address: %+v", got[0])
+	}
+	keep([]Peer{{Name: "Den", Address: "192.0.2.66", Addresses: []string{"192.0.2.66"}}}, now)
+	keep([]Peer{{Name: "Den", Address: "192.0.2.66", Addresses: []string{"192.0.2.66"}}}, now)
+	if got := Peers(); got[0].Was != "192.0.2.5" {
+		t.Fatalf("not said to have moved: %+v", got[0])
+	}
+	peers.Lock()
+	k := peers.by["den"]
+	k.moved = time.Now().Add(-movedFor)
+	peers.by["den"] = k
+	peers.Unlock()
+	if got := Peers(); got[0].Was != "" {
+		t.Fatalf("still said after movedFor: %+v", got[0])
+	}
+}
+
+// Every routable address of an entry is kept, IPv4 first; the one used is the first.
+func TestEveryAddress(t *testing.T) {
+	e := &zeroconf.ServiceEntry{
+		AddrIPv4: []net.IP{net.ParseIP("169.254.3.4"), net.ParseIP("192.0.2.7")},
+		AddrIPv6: []net.IP{net.ParseIP("fe80::1"), net.ParseIP("2001:db8::7")},
+	}
+	if got := addressesOf(e); len(got) != 2 || got[0] != "192.0.2.7" || got[1] != "2001:db8::7" || addressOf(e) != "192.0.2.7" {
+		t.Fatalf("addresses %q", got)
+	}
+}
+
+// A look asked for is asked for once however many ask, and not again within lookAtMost.
+func TestLookNowAtMostSoOften(t *testing.T) {
+	looked.Lock()
+	looked.at = time.Time{}
+	looked.Unlock()
+	select {
+	case <-lookSoon:
+	default:
+	}
+	LookNow()
+	LookNow()
+	if len(lookSoon) != 1 {
+		t.Fatalf("%d looks asked for", len(lookSoon))
+	}
+	<-lookSoon
+	LookNow()
+	if len(lookSoon) != 0 {
+		t.Fatal("asked again within lookAtMost")
+	}
+	looked.Lock()
+	looked.at = time.Now().Add(-lookAtMost)
+	looked.Unlock()
+	LookNow()
+	if len(lookSoon) != 1 {
+		t.Fatal("not asked once lookAtMost had passed")
+	}
+	<-lookSoon
+}
+
+// A device that turned an offer away as not open to join stops being one to add at once.
+func TestNotJoining(t *testing.T) {
+	reset()
+	t.Cleanup(reset)
+	keep([]Peer{{Name: "Den", Address: "192.0.2.5", Addresses: []string{"192.0.2.5"}, NoWord: true}}, time.Now())
+	NotJoining("den")
+	if p := Peers(); len(p) != 1 || p[0].NoWord {
+		t.Fatalf("peers %+v", p)
+	}
+}
