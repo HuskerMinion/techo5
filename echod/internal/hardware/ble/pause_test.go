@@ -143,3 +143,24 @@ func TestNextEventPassesOverCommands(t *testing.T) {
 		t.Fatalf("a partial command: rest %x ok %v err %v", rest, ok, err)
 	}
 }
+
+// An LE Create Connection the controller refuses at Command Status ends with no Connection Complete,
+// so the scan is taken back rather than waited for again every retakeAfter.
+func TestScanTakenBackAfterARefusedConnection(t *testing.T) {
+	was := retakeAfter
+	retakeAfter = 20 * time.Millisecond
+	t.Cleanup(func() { retakeAfter = was })
+	r, peer := pausedRadio(t, true)
+
+	if _, err := r.parse(append(packet(cmdLECreateConnection, make([]byte, 25)), packet(cmdLEScanEnable, []byte{0x00, 0x00})...), func(Advertisement) {}); err != nil {
+		t.Fatal(err)
+	}
+	refused := []byte{h4Event, evtCommandStatus, 4, 0x0c, 1, cmdLECreateConnection & 0xff, cmdLECreateConnection >> 8}
+	if _, err := r.parse(refused, func(Advertisement) {}); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(80 * time.Millisecond)
+	if got := written(peer); len(got) != 3 {
+		t.Fatalf("after a refused connection the radio wrote %x", got)
+	}
+}

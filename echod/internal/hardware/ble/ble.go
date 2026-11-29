@@ -457,6 +457,11 @@ func (r *Radio) parse(b []byte, found func(Advertisement)) ([]byte, error) {
 				r.initiating.Store(false)
 			}
 			reports(event[3:], found)
+		case event[1] == evtCommandStatus && len(event) >= 7 && event[3] != 0 &&
+			binary.LittleEndian.Uint16(event[5:]) == cmdLECreateConnection:
+			// LE Create Connection refused at Command Status: no Connection Complete follows, so the
+			// connection is not being made and the scan can be taken back.
+			r.initiating.Store(false)
 		case event[1] == evtDisconnectionComplete && r.offering:
 			// The controller stopped advertising when the central connected. Its Command Complete
 			// comes back to this reader, which has no use for it; a refusal (another link still up)
