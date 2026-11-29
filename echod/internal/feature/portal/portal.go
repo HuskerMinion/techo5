@@ -218,11 +218,25 @@ func (p *Portal) capableLocked() bool {
 	if p.tools == 0 {
 		// Once: what is in the image does not change, and the screen asks every frame.
 		p.tools = -1
-		if p.h.have("hostapd") && p.h.have("dnsmasq") && p.h.have(ipt) && p.h.have(ip6t) {
+		if p.h.have("hostapd") && p.h.have("dnsmasq") && p.h.have(ipt) && p.h.have(ip6t) && p.tablesLocked() {
 			p.tools = 1
 		}
 	}
 	return p.tools == 1 && (p.h.exists("/sys/class/net/"+apIface) || p.radioLocked() > 0)
+}
+
+// tablesLocked is whether the kernel has the firewall tables the hotspot's fence and routing are built
+// in: nat for the masquerade and mangle for the guard. A kernel without them (the Show 8 2nd gen's, so far)
+// gets the notice and no button, rather than a button whose hotspot cannot start.
+func (p *Portal) tablesLocked() bool {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	for _, t := range []string{"nat", "mangle"} {
+		if _, err := p.h.run(ctx, ipt, "-w", "-t", t, "-S"); err != nil {
+			return false
+		}
+	}
+	return true
 }
 
 // radioLocked is what the radio can do, from `iw list` once: -1 no access point (so no ap0 can be made),

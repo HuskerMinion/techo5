@@ -364,6 +364,14 @@ func TestNoHotspot(t *testing.T) {
 	if tp.State().Capable || tp.StartFromScreen() {
 		t.Error("a device with no ap0 offered the hotspot")
 	}
+
+	// A kernel with no nat table: the notice, and no button.
+	tp = newTestPortal()
+	tp.f.failCmd = "-t nat -S"
+	tp.detected(t)
+	if tp.State().Capable || tp.StartFromScreen() {
+		t.Error("a kernel with no nat table offered the hotspot")
+	}
 }
 
 // No look while the device has no address, a new network forgets the old one's finding, and no answer
