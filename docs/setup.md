@@ -2755,7 +2755,10 @@ guest networks, open or with a password. The device has no browser, so it signs 
 
 1. After joining, the device checks whether the network lets it on, by asking
    `http://connectivitycheck.gstatic.com/generate_204` for its empty answer, as phones do. It asks again
-   now and then, every 20 minutes while online. If the network wants a sign-in,
+   every 2 minutes while a sign-in is wanted, and every 20 minutes once online, but only on a network
+   that wanted a sign-in since the device started; a check that gets no answer waits longer each time,
+   up to an hour. A network that Home Assistant reaches the device over is never taken for one. If the
+   network wants a sign-in,
    the screen says **This network wants you to sign in on a web page**, and the pill at the top says
    **Wi-Fi sign-in needed** until it's done. Tap the pill to see the notice again.
 2. On an Echo Show, press **Sign in with your phone**. The Show opens a Wi-Fi network of its own,
@@ -2776,10 +2779,14 @@ What it can and can't reach:
 - It starts only from a press on the Show's screen: never from Home Assistant, the setup page or the
   tailnet.
 - The password is shown only on the screen. It isn't logged, kept or sent to Home Assistant.
-- From the Show's network a phone reaches the network the Show is on, and through it the internet.
-  It can't reach anything on the Show (the setup page, SSH, Home Assistant's port, the music
-  receivers, the camera, add-ons), and it can't reach the tailnet. The Show passes no pages through:
-  the sign-in goes from the phone to the network.
+- From the Show's network a phone reaches the network's gateway, its name servers, the sign-in page and
+  the internet. It can't reach the network's other devices (other guests, or the devices of a home
+  network), anything on the Show (the setup page, SSH, Home Assistant's port, the music receivers, the
+  camera, add-ons), or the tailnet. The Show passes no pages through: the sign-in goes from the phone
+  to the network.
+- Only the first phone that joins gets anywhere. Another phone that joins with the same password gets
+  no address and reaches nothing.
+- Screenshots of the Show's screen (`/screen.png`) cover the password and the code.
 - Nothing is written to the device's storage, and the logs say only when it started and stopped and
   how many phones joined.
 
