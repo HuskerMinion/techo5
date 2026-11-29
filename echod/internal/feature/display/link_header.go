@@ -15,6 +15,11 @@ func headerLine(s scene) string {
 		lost = tr("no_wifi")
 	case linkNoHome:
 		lost = tr("no_home_assistant")
+	case linkPortal:
+		// Not over the sign-in page itself, which says it better.
+		if s.portal == nil {
+			lost = tr("portal_sign_in_needed")
+		}
 	}
 	switch {
 	case line != "" && lost != "":

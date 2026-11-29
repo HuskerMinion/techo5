@@ -84,6 +84,7 @@ func TestRoundScenesDraw(t *testing.T) {
 	}
 	scenes := map[string]roundScene{
 		"lost-home-spot":       {now: at, phase: "idle", weather: sky, linkDown: linkNoHome},
+		"portal-sign-in-spot":  {now: at, phase: "idle", weather: sky, linkDown: linkPortal},
 		"lost-wifi-muted-spot": {now: at, phase: "idle", weather: sky, muted: true, linkDown: linkNoWifi},
 		"lost-home-night-spot": {now: at, phase: "idle", redClock: true, linkDown: linkNoHome},
 		"failed-spot":          {now: at, phase: "lingering", heard: "Turn off the porch light", failed: voice.FailedNoHome},

@@ -54,6 +54,7 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/feature/mute"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/notify"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/phone"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/portal"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/presence"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/remind"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/security"
@@ -541,6 +542,8 @@ type Display struct {
 	vask          askLatch
 	cask          askLatch // the cast question drawn (castScene), so a tap answers that one once it has settled
 	pask          askLatch // the setup page's asking, drawn (pageAsk)
+	portalAsk     askLatch // the sign-in page drawn (portal_page.go), so a tap answers the page on the screen
+	portalPut     uint64   // the finding whose notice was put away (Not now, or the hotspot started)
 	videoLit      uint64   // the last video that lit the panel (frame)
 	castAskLit    bool     // the question a phone is waiting behind has lit the panel (castLights)
 
@@ -648,6 +651,11 @@ func build() *Display {
 	d.listenPowerKey()
 	mute.Get().LiftedByButton.Listen(func(struct{}) { muteLiftedNote() })
 	go d.watchLink()
+	// The network wanting a sign-in is said as soon as it is found, not at the next look.
+	portal.Changed.Listen(func(struct{}) {
+		d.link.look(time.Now())
+		d.wake()
+	})
 	// A device with no address a while after boot gets the Wi-Fi page without being asked: a
 	// fresh unit, or one carried to another house. The page ends the splash (frame), which would
 	// otherwise wait for Home Assistant forever on a device that cannot reach it.
@@ -1363,6 +1371,12 @@ func (d *Display) gesture(g touch.Gesture) {
 			}
 		}
 		d.wake()
+		return
+	}
+
+	// The sign-in page of a hotel's or guest network, the same way (portal_page.go); and the header's pill
+	// that brings its notice back.
+	if d.portalGesture(g) || d.portalPillGesture(g) {
 		return
 	}
 
@@ -3124,6 +3138,7 @@ func (d *Display) frame() (next time.Duration) {
 	d.mu.Unlock()
 	s.camtest = d.cameraTestView(now)
 	s.qrscan = d.qrScanView(now)
+	s.portal = d.portalViewAt(now)
 	if s.showDrawer && s.drawerTab == drawerCameras {
 		s.cameras = home.Get().Cameras()
 	}
@@ -3258,6 +3273,7 @@ func (d *Display) frame() (next time.Duration) {
 	d.videoScene(&s, now)
 	d.addonCovered(&s)
 	d.castLatch(&s, cast.Get().AskID(), now) // after the scene says what is over the question
+	d.portalLatch(&s, now)
 	if s.showVideo {
 		boring = false
 	}

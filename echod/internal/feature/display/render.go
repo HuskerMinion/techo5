@@ -148,6 +148,10 @@ type scene struct {
 	// qrscan is the QR scan while it is up (qrscan_page.go), over everything but a call.
 	qrscan *qrScanView
 
+	// portal is the sign-in page of a hotel's or guest network while it is up (portal_page.go), over
+	// everything but a call, a ring, the PIN pad and the setup page's questions.
+	portal *portalView
+
 	// radio feeds the drawer's Radio side and the now-playing screen; weather is on the clock when known.
 	radio   home.Radio
 	weather home.Weather
@@ -383,7 +387,12 @@ type renderer struct {
 	paint                    // the canvas, its size, and the settings screen's tap zones
 	climateParts             // the thermostat sheet's, where it was last drawn (climate_sheet.go)
 	fanParts                 // the fan sheet's, where it was last drawn (fan_sheet.go)
-	libParts                 // the music library's, where it was last drawn (library_sheet.go)
+
+	// portalPill is where the header's pill said the network wants a sign-in, in the last frame that drew
+	// it (portal_page.go): a tap there brings the notice back.
+	portalPillMu sync.Mutex
+	portalPill   image.Rectangle
+	libParts     // the music library's, where it was last drawn (library_sheet.go)
 	// glow is the Glow style's images, kept between frames (glow.go).
 	glow glowBuffers
 	// nixie is the Nixie style's tubes, kept between frames (nixie.go).
@@ -739,6 +748,7 @@ func (r *renderer) draw(s scene) {
 	defer r.publishCameraTaps()
 	r.setPopupAt(image.Rectangle{})
 	r.clearAlertTaps()
+	r.setPortalPill(image.Rectangle{})
 	// The red night clock is the whole screen: nothing else, not even the header, is drawn over it.
 	// An alarm or a timer ringing puts the ringing page in its place, in the night's red, with its
 	// Stop and Snooze buttons (nightRingingPage). A call has lifted
@@ -785,6 +795,12 @@ func (r *renderer) draw(s scene) {
 	// A DLNA video asking to be shown, the same way: an answer from somebody at the device.
 	if s.showVideoAsk {
 		r.videoAskPage(s)
+		return
+	}
+	// The sign-in page of a hotel's or guest network: its notice, and the hotspot a phone signs in
+	// through. Over the Wi-Fi page and the settings, where it is opened from as often as from the clock.
+	if s.portal != nil {
+		r.portalPage(s)
 		return
 	}
 	if s.bt.Pairing {
@@ -1561,8 +1577,12 @@ func (r *renderer) headerAt(s scene, y int) {
 		// it), so this never lights a dark bedroom.
 		fill, ink = muteRed, color.RGBA{0, 0, 0, 0xff}
 	}
-	r.roundButton(image.Rect(x-pad, y, x+w+pad, y+r.s(28)), float64(r.s(14)), fill)
+	pill := image.Rect(x-pad, y, x+w+pad, y+r.s(28))
+	r.roundButton(pill, float64(r.s(14)), fill)
 	r.text(r.tiny, line, x, y+r.s(21), ink)
+	if s.linkDown == linkPortal {
+		r.setPortalPill(pill)
+	}
 	r.marked = true
 }
 

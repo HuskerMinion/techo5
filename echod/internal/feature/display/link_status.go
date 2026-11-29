@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/HuskerMinion/techo5/echod/internal/feature/firstrun"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/portal"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/hass"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/wifi"
 )
@@ -30,6 +31,9 @@ const (
 	linkUp     = ""
 	linkNoWifi = "wifi"
 	linkNoHome = "home"
+	// linkPortal is the network wanting a sign-in on a web page (feature/portal). Said at once, before
+	// the others: it is found by asking, not by waiting, and it is what keeps Home Assistant away.
+	linkPortal = "portal"
 )
 
 // linkWatch follows whether Home Assistant is connected to the device, and the Wi-Fi while it is not.
@@ -38,6 +42,7 @@ type linkWatch struct {
 	homeSeen  bool      // Home Assistant has been connected since start
 	downSince time.Time // when it was first found not connected; zero while it is
 	noWifi    bool      // the Wi-Fi has no address, as of the last look while Home Assistant was away
+	portal    bool      // the network wants a sign-in on a web page, as of the last look
 	shown     string    // what the header said at the last look, to know when it has changed
 }
 
@@ -49,6 +54,7 @@ var (
 	// answer is not a Wi-Fi gone.
 	linkWifi      = func() bool { return !wifi.Available() || wifi.HasAddress() }
 	linkHomeKnown = func() bool { return hass.Get().Ready() }
+	linkSignIn    = func() bool { return portal.Get().State().Detected }
 
 	// linkLookMu guards the three looks above and is held while one is taken: the display's watch
 	// takes them every few seconds, while a test may be swapping them (setLinkLooks) or what they read
@@ -91,8 +97,10 @@ func (l *linkWatch) look(now time.Time) bool {
 	if !home {
 		wifiUp = linkLook(&linkWifi)
 	}
+	signIn := linkLook(&linkSignIn)
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	l.portal = signIn
 	if home {
 		l.homeSeen, l.downSince, l.noWifi = true, time.Time{}, false
 	} else {
@@ -115,6 +123,8 @@ func (l *linkWatch) down(now time.Time) string {
 
 func (l *linkWatch) downLocked(now time.Time) string {
 	switch {
+	case l.portal:
+		return linkPortal
 	case l.downSince.IsZero() || now.Sub(l.downSince) < linkDownAfter:
 		return linkUp
 	case l.noWifi:

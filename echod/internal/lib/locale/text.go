@@ -1135,6 +1135,23 @@ var uiEnglish = map[string]string{
 	"ui_this_tablet_has_no_settings_screen_to_open": "This tablet has no settings screen to open",
 	"tablet_apps":                        "Apps",
 	"ui_open_another_app_on_this_tablet": "Open another app on this tablet",
+	// The sign-in page of a hotel's or guest network (feature/portal, portal_page.go).
+	"portal_sign_in_needed": "WI-FI SIGN-IN NEEDED",
+	"portal_title":          "Sign in to this Wi-Fi",
+	"portal_wants_sign_in":  "This network wants you to sign in on a web page.",
+	"portal_how":            "This device opens a Wi-Fi network of its own for a few minutes. Join it on your phone and sign in there.",
+	"portal_sign_in_phone":  "Sign in with your phone",
+	"portal_no_hotspot":     "If the network lets you, register this device by its Wi-Fi address, %s. Or use a travel router.",
+	"portal_starting":       "Starting the hotspot…",
+	"portal_join":           "Join this Wi-Fi on your phone",
+	"portal_network":        "Network",
+	"portal_password":       "Password",
+	"portal_steps":          "Scan the code, or pick the network and type the password. Sign in on the page that opens, or open any http:// site.",
+	"portal_stops_in":       "Stops in %s",
+	"portal_phones":         "%d joined",
+	"portal_online":         "You're online",
+	"portal_online_note":    "The hotspot is off, and your phone goes back to its own Wi-Fi.",
+	"portal_failed":         "The hotspot couldn't start",
 }
 
 var uiTranslations = map[string]map[string]string{
@@ -2235,6 +2252,23 @@ var uiTranslations = map[string]map[string]string{
 		"ui_this_tablet_has_no_settings_screen_to_open": "Aquesta tauleta no té cap pantalla d'ajustos per a obrir",
 		"tablet_apps":                                   "Aplicacions",
 		"ui_open_another_app_on_this_tablet":            "Obre una altra aplicació d'aquesta tauleta",
+		// The sign-in page of a hotel's or guest network (feature/portal, portal_page.go).
+		"portal_sign_in_needed": "CAL INICIAR SESSIÓ A LA WI-FI",
+		"portal_title":          "Inicia sessió en aquesta Wi-Fi",
+		"portal_wants_sign_in":  "Aquesta xarxa demana que iniciïs sessió en una pàgina web.",
+		"portal_how":            "Aquest dispositiu obre una xarxa Wi-Fi pròpia durant uns minuts. Connecta-t'hi amb el telèfon i inicia sessió allà.",
+		"portal_sign_in_phone":  "Inicia sessió amb el telèfon",
+		"portal_no_hotspot":     "Si la xarxa ho permet, registra aquest dispositiu per la seva adreça Wi-Fi, %s. O fes servir un encaminador de viatge.",
+		"portal_starting":       "Iniciant el punt d'accés…",
+		"portal_join":           "Connecta el telèfon a aquesta Wi-Fi",
+		"portal_network":        "Xarxa",
+		"portal_password":       "Contrasenya",
+		"portal_steps":          "Escaneja el codi, o tria la xarxa i escriu la contrasenya. Inicia sessió a la pàgina que s'obri. Si no se n'obre cap, obre qualsevol lloc http://.",
+		"portal_stops_in":       "S'atura d'aquí a %s",
+		"portal_phones":         "%d connectats",
+		"portal_online":         "Ja estàs connectat",
+		"portal_online_note":    "El punt d'accés s'ha apagat i el telèfon torna a la seva Wi-Fi.",
+		"portal_failed":         "No s'ha pogut iniciar el punt d'accés",
 	},
 	"ca-valencia": {
 		// Valencian, as the Acadèmia Valenciana de la Llengua writes it (Catalan as it is written and
@@ -3333,6 +3367,23 @@ var uiTranslations = map[string]map[string]string{
 		"ui_this_tablet_has_no_settings_screen_to_open": "Esta tauleta no té cap pantalla d'ajustos per a obrir",
 		"tablet_apps":                                   "Aplicacions",
 		"ui_open_another_app_on_this_tablet":            "Obri una altra aplicació d'esta tauleta",
+		// The sign-in page of a hotel's or guest network (feature/portal, portal_page.go).
+		"portal_sign_in_needed": "CAL INICIAR SESSIÓ EN LA WI-FI",
+		"portal_title":          "Inicia sessió en esta Wi-Fi",
+		"portal_wants_sign_in":  "Esta xarxa demana que inicies sessió en una pàgina web.",
+		"portal_how":            "Este dispositiu obri una xarxa Wi-Fi pròpia durant uns minuts. Connecta-t'hi amb el telèfon i inicia sessió allí.",
+		"portal_sign_in_phone":  "Inicia sessió amb el telèfon",
+		"portal_no_hotspot":     "Si la xarxa ho permet, registra este dispositiu per la seua adreça Wi-Fi, %s. O utilitza un encaminador de viatge.",
+		"portal_starting":       "Iniciant el punt d'accés…",
+		"portal_join":           "Connecta el telèfon a esta Wi-Fi",
+		"portal_network":        "Xarxa",
+		"portal_password":       "Contrasenya",
+		"portal_steps":          "Escaneja el codi, o tria la xarxa i escriu la contrasenya. Inicia sessió en la pàgina que s'obriga. Si no se n'obri cap, obri qualsevol lloc http://.",
+		"portal_stops_in":       "S'atura d'ací a %s",
+		"portal_phones":         "%d connectats",
+		"portal_online":         "Ja estàs connectat",
+		"portal_online_note":    "El punt d'accés s'ha apagat i el telèfon torna a la seua Wi-Fi.",
+		"portal_failed":         "No s'ha pogut iniciar el punt d'accés",
 	},
 	"es": {
 		// Words that were written into the drawing code and the features behind it: the calendar
@@ -4450,6 +4501,23 @@ var uiTranslations = map[string]map[string]string{
 		"ui_this_tablet_has_no_settings_screen_to_open": "Esta tableta no tiene una pantalla de ajustes que abrir",
 		"tablet_apps":                        "Aplicaciones",
 		"ui_open_another_app_on_this_tablet": "Abre otra aplicación de esta tableta",
+		// The sign-in page of a hotel's or guest network (feature/portal, portal_page.go).
+		"portal_sign_in_needed": "FALTA INICIAR SESIÓN EN LA WI-FI",
+		"portal_title":          "Inicia sesión en esta Wi-Fi",
+		"portal_wants_sign_in":  "Esta red pide que inicies sesión en una página web.",
+		"portal_how":            "Este dispositivo abre una red Wi-Fi propia durante unos minutos. Conéctate a ella con el teléfono e inicia sesión allí.",
+		"portal_sign_in_phone":  "Inicia sesión con el teléfono",
+		"portal_no_hotspot":     "Si la red lo permite, registra este dispositivo por su dirección Wi-Fi, %s. O usa un router de viaje.",
+		"portal_starting":       "Iniciando el punto de acceso…",
+		"portal_join":           "Conecta el teléfono a esta Wi-Fi",
+		"portal_network":        "Red",
+		"portal_password":       "Contraseña",
+		"portal_steps":          "Escanea el código, o elige la red y escribe la contraseña. Inicia sesión en la página que se abra. Si no se abre ninguna, abre cualquier sitio http://.",
+		"portal_stops_in":       "Se apaga en %s",
+		"portal_phones":         "%d conectados",
+		"portal_online":         "Ya tienes conexión",
+		"portal_online_note":    "El punto de acceso se ha apagado y el teléfono vuelve a su propia Wi-Fi.",
+		"portal_failed":         "No se pudo iniciar el punto de acceso",
 	},
 	"fr": {
 		// First run on the screen (feature/display/render_firstrun.go, firstrun_spot.go): its steps, buttons
@@ -5562,6 +5630,23 @@ var uiTranslations = map[string]map[string]string{
 		"ui_this_tablet_has_no_settings_screen_to_open": "Cette tablette n'a pas d'écran de paramètres à ouvrir",
 		"tablet_apps":                        "Applications",
 		"ui_open_another_app_on_this_tablet": "Ouvrir une autre application de cette tablette",
+		// The sign-in page of a hotel's or guest network (feature/portal, portal_page.go).
+		"portal_sign_in_needed": "CONNEXION WI-FI REQUISE",
+		"portal_title":          "Se connecter à ce Wi-Fi",
+		"portal_wants_sign_in":  "Ce réseau demande de se connecter sur une page web.",
+		"portal_how":            "Cet appareil ouvre son propre réseau Wi-Fi pendant quelques minutes. Rejoignez-le avec votre téléphone et connectez-vous là.",
+		"portal_sign_in_phone":  "Se connecter avec le téléphone",
+		"portal_no_hotspot":     "Si le réseau le permet, enregistrez cet appareil par son adresse Wi-Fi, %s. Ou utilisez un routeur de voyage.",
+		"portal_starting":       "Démarrage du point d'accès…",
+		"portal_join":           "Rejoignez ce Wi-Fi avec votre téléphone",
+		"portal_network":        "Réseau",
+		"portal_password":       "Mot de passe",
+		"portal_steps":          "Scannez le code, ou choisissez le réseau et saisissez le mot de passe. Connectez-vous sur la page qui s'ouvre. Si aucune ne s'ouvre, ouvrez n'importe quel site http://.",
+		"portal_stops_in":       "S'arrête dans %s",
+		"portal_phones":         "%d connectés",
+		"portal_online":         "Vous êtes en ligne",
+		"portal_online_note":    "Le point d'accès est éteint et votre téléphone revient à son propre Wi-Fi.",
+		"portal_failed":         "Le point d'accès n'a pas pu démarrer",
 	},
 	"gl": {
 		// First run on the screen (feature/display/render_firstrun.go, firstrun_spot.go): its steps, buttons
@@ -6670,6 +6755,23 @@ var uiTranslations = map[string]map[string]string{
 		"ui_this_tablet_has_no_settings_screen_to_open": "Esta tableta non ten unha pantalla de axustes que abrir",
 		"tablet_apps":                        "Aplicacións",
 		"ui_open_another_app_on_this_tablet": "Abre outra aplicación desta tableta",
+		// The sign-in page of a hotel's or guest network (feature/portal, portal_page.go).
+		"portal_sign_in_needed": "CÓMPRE INICIAR SESIÓN NA WIFI",
+		"portal_title":          "Inicia sesión nesta wifi",
+		"portal_wants_sign_in":  "Esta rede pide que inicies sesión nunha páxina web.",
+		"portal_how":            "Este dispositivo abre unha rede wifi propia durante uns minutos. Conéctate a ela co teléfono e inicia sesión alí.",
+		"portal_sign_in_phone":  "Inicia sesión co teléfono",
+		"portal_no_hotspot":     "Se a rede o permite, rexistra este dispositivo polo seu enderezo wifi, %s. Ou usa un router de viaxe.",
+		"portal_starting":       "Iniciando o punto de acceso…",
+		"portal_join":           "Conecta o teléfono a esta wifi",
+		"portal_network":        "Rede",
+		"portal_password":       "Contrasinal",
+		"portal_steps":          "Escanea o código, ou escolle a rede e escribe o contrasinal. Inicia sesión na páxina que se abra. Se non se abre ningunha, abre calquera sitio http://.",
+		"portal_stops_in":       "Apágase en %s",
+		"portal_phones":         "%d conectados",
+		"portal_online":         "Xa tes conexión",
+		"portal_online_note":    "O punto de acceso apagouse e o teléfono volve á súa propia wifi.",
+		"portal_failed":         "Non se puido iniciar o punto de acceso",
 	},
 	"it": {
 		// First run on the screen (feature/display/render_firstrun.go, firstrun_spot.go): its steps, buttons
@@ -7782,6 +7884,23 @@ var uiTranslations = map[string]map[string]string{
 		"ui_this_tablet_has_no_settings_screen_to_open": "Questo tablet non ha una schermata di impostazioni da aprire",
 		"tablet_apps":                        "App",
 		"ui_open_another_app_on_this_tablet": "Apri un'altra app di questo tablet",
+		// The sign-in page of a hotel's or guest network (feature/portal, portal_page.go).
+		"portal_sign_in_needed": "ACCESSO AL WI-FI RICHIESTO",
+		"portal_title":          "Accedi a questo Wi-Fi",
+		"portal_wants_sign_in":  "Questa rete chiede di accedere da una pagina web.",
+		"portal_how":            "Questo dispositivo apre una propria rete Wi-Fi per pochi minuti. Collegati col telefono e accedi da lì.",
+		"portal_sign_in_phone":  "Accedi col telefono",
+		"portal_no_hotspot":     "Se la rete lo consente, registra questo dispositivo con il suo indirizzo Wi-Fi, %s. Oppure usa un router da viaggio.",
+		"portal_starting":       "Avvio dell'hotspot…",
+		"portal_join":           "Collega il telefono a questo Wi-Fi",
+		"portal_network":        "Rete",
+		"portal_password":       "Password",
+		"portal_steps":          "Inquadra il codice, oppure scegli la rete e digita la password. Accedi dalla pagina che si apre. Se non se ne apre nessuna, apri un qualsiasi sito http://.",
+		"portal_stops_in":       "Si spegne tra %s",
+		"portal_phones":         "%d collegati",
+		"portal_online":         "Sei online",
+		"portal_online_note":    "L'hotspot è spento e il telefono torna al suo Wi-Fi.",
+		"portal_failed":         "Impossibile avviare l'hotspot",
 	},
 	"nl": {
 		// First run on the screen (feature/display/render_firstrun.go, firstrun_spot.go): its steps, buttons
@@ -9625,6 +9744,39 @@ var uiTranslations = map[string]map[string]string{
 		"ui_this_tablet_has_no_settings_screen_to_open": "Deze tablet heeft geen instellingenscherm om te openen",
 		"tablet_apps":                        "Apps",
 		"ui_open_another_app_on_this_tablet": "Open een andere app op deze tablet",
+		// The sign-in page of a hotel's or guest network (feature/portal, portal_page.go).
+		// WI-FI SIGN-IN NEEDED
+		"portal_sign_in_needed": "AANMELDEN BIJ WIFI NODIG",
+		// Sign in to this Wi-Fi
+		"portal_title": "Meld je aan bij deze wifi",
+		// This network wants you to sign in on a web page.
+		"portal_wants_sign_in": "Dit netwerk wil dat je je aanmeldt op een webpagina.",
+		// This device opens a Wi-Fi network of its own for a few minutes. Join it on your phone and sign in there.
+		"portal_how": "Dit apparaat opent een paar minuten een eigen wifinetwerk. Maak er verbinding mee met je telefoon en meld je daar aan.",
+		// Sign in with your phone
+		"portal_sign_in_phone": "Aanmelden met je telefoon",
+		// If the network lets you, register this device by its Wi-Fi address, %s. Or use a travel router.
+		"portal_no_hotspot": "Als het netwerk het toestaat, registreer dit apparaat met zijn wifi-adres, %s. Of gebruik een reisrouter.",
+		// Starting the hotspot…
+		"portal_starting": "Hotspot starten…",
+		// Join this Wi-Fi on your phone
+		"portal_join": "Verbind je telefoon met deze wifi",
+		// Network
+		"portal_network": "Netwerk",
+		// Password
+		"portal_password": "Wachtwoord",
+		// Scan the code, or pick the network and type the password. Sign in on the page that opens, or open any http:// site.
+		"portal_steps": "Scan de code, of kies het netwerk en typ het wachtwoord. Meld je aan op de pagina die opent. Opent er geen, open dan een willekeurige http://-site.",
+		// Stops in %s
+		"portal_stops_in": "Stopt over %s",
+		// %d joined
+		"portal_phones": "%d verbonden",
+		// You're online
+		"portal_online": "Je bent online",
+		// The hotspot is off, and your phone goes back to its own Wi-Fi.
+		"portal_online_note": "De hotspot is uit en je telefoon gaat terug naar zijn eigen wifi.",
+		// The hotspot couldn't start
+		"portal_failed": "De hotspot kon niet starten",
 	},
 	"ja": {
 		// First run on the screen (feature/display/render_firstrun.go, firstrun_spot.go): its steps, buttons
@@ -10737,6 +10889,23 @@ var uiTranslations = map[string]map[string]string{
 		"ui_this_tablet_has_no_settings_screen_to_open": "このタブレットには開ける設定画面がありません",
 		"tablet_apps":                        "アプリ",
 		"ui_open_another_app_on_this_tablet": "このタブレットの別のアプリを開く",
+		// The sign-in page of a hotel's or guest network (feature/portal, portal_page.go).
+		"portal_sign_in_needed": "Wi-Fiのサインインが必要",
+		"portal_title":          "このWi-Fiにサインイン",
+		"portal_wants_sign_in":  "このネットワークはWebページでのサインインを求めています。",
+		"portal_how":            "このデバイスが数分間だけ専用のWi-Fiを開きます。スマートフォンで接続し、そこでサインインしてください。",
+		"portal_sign_in_phone":  "スマートフォンでサインイン",
+		"portal_no_hotspot":     "ネットワークが許可していれば、このデバイスをWi-Fiアドレス %s で登録してください。またはトラベルルーターを使ってください。",
+		"portal_starting":       "アクセスポイントを起動中…",
+		"portal_join":           "スマートフォンをこのWi-Fiに接続",
+		"portal_network":        "ネットワーク",
+		"portal_password":       "パスワード",
+		"portal_steps":          "コードを読み取るか、ネットワークを選んでパスワードを入力してください。開いたページでサインインします。開かない場合は、任意の http:// のサイトを開いてください。",
+		"portal_stops_in":       "あと%sで停止",
+		"portal_phones":         "%d台が接続",
+		"portal_online":         "オンラインになりました",
+		"portal_online_note":    "アクセスポイントを停止しました。スマートフォンは元のWi-Fiに戻ります。",
+		"portal_failed":         "アクセスポイントを起動できませんでした",
 	},
 
 	// de is the German catalog. The English of every entry is above it, so a
@@ -12476,6 +12645,39 @@ var uiTranslations = map[string]map[string]string{
 		"ui_this_tablet_has_no_settings_screen_to_open": "Dieses Tablet hat keinen Einstellungsbildschirm zum Öffnen",
 		"tablet_apps":                        "Apps",
 		"ui_open_another_app_on_this_tablet": "Eine andere App auf diesem Tablet öffnen",
+		// The sign-in page of a hotel's or guest network (feature/portal, portal_page.go).
+		// WI-FI SIGN-IN NEEDED
+		"portal_sign_in_needed": "WLAN-ANMELDUNG NÖTIG",
+		// Sign in to this Wi-Fi
+		"portal_title": "Bei diesem WLAN anmelden",
+		// This network wants you to sign in on a web page.
+		"portal_wants_sign_in": "Dieses Netzwerk verlangt eine Anmeldung auf einer Webseite.",
+		// This device opens a Wi-Fi network of its own for a few minutes. Join it on your phone and sign in there.
+		"portal_how": "Dieses Gerät öffnet für ein paar Minuten ein eigenes WLAN. Verbinde dein Handy damit und melde dich dort an.",
+		// Sign in with your phone
+		"portal_sign_in_phone": "Mit dem Handy anmelden",
+		// If the network lets you, register this device by its Wi-Fi address, %s. Or use a travel router.
+		"portal_no_hotspot": "Wenn das Netzwerk es erlaubt, registriere dieses Gerät mit seiner WLAN-Adresse, %s. Oder nimm einen Reiserouter.",
+		// Starting the hotspot…
+		"portal_starting": "Hotspot wird gestartet…",
+		// Join this Wi-Fi on your phone
+		"portal_join": "Verbinde dein Handy mit diesem WLAN",
+		// Network
+		"portal_network": "Netzwerk",
+		// Password
+		"portal_password": "Passwort",
+		// Scan the code, or pick the network and type the password. Sign in on the page that opens, or open any http:// site.
+		"portal_steps": "Scanne den Code, oder wähle das Netzwerk und gib das Passwort ein. Melde dich auf der Seite an, die sich öffnet. Öffnet sich keine, ruf eine beliebige http://-Seite auf.",
+		// Stops in %s
+		"portal_stops_in": "Endet in %s",
+		// %d joined
+		"portal_phones": "%d verbunden",
+		// You're online
+		"portal_online": "Du bist online",
+		// The hotspot is off, and your phone goes back to its own Wi-Fi.
+		"portal_online_note": "Der Hotspot ist aus, und dein Handy wechselt zurück in sein eigenes WLAN.",
+		// The hotspot couldn't start
+		"portal_failed": "Der Hotspot konnte nicht starten",
 	},
 	"ro": {
 		// Romanian, with tu (the informal you, as Android and Home Assistant write it): "atinge" for the
@@ -13574,6 +13776,23 @@ var uiTranslations = map[string]map[string]string{
 		"ui_this_tablet_has_no_settings_screen_to_open": "Tableta nu are un ecran de setări de deschis",
 		"tablet_apps":                                   "Aplicații",
 		"ui_open_another_app_on_this_tablet":            "Deschide altă aplicație pe tabletă",
+		// The sign-in page of a hotel's or guest network (feature/portal, portal_page.go).
+		"portal_sign_in_needed": "AUTENTIFICARE WI-FI NECESARĂ",
+		"portal_title":          "Conectează-te la acest Wi-Fi",
+		"portal_wants_sign_in":  "Această rețea cere autentificare pe o pagină web.",
+		"portal_how":            "Acest dispozitiv deschide o rețea Wi-Fi proprie pentru câteva minute. Conectează-te la ea de pe telefon și autentifică-te acolo.",
+		"portal_sign_in_phone":  "Autentificare de pe telefon",
+		"portal_no_hotspot":     "Dacă rețeaua permite, înregistrează acest dispozitiv după adresa sa Wi-Fi, %s. Sau folosește un router de călătorie.",
+		"portal_starting":       "Se pornește hotspotul…",
+		"portal_join":           "Conectează telefonul la acest Wi-Fi",
+		"portal_network":        "Rețea",
+		"portal_password":       "Parolă",
+		"portal_steps":          "Scanează codul sau alege rețeaua și scrie parola. Autentifică-te pe pagina care se deschide. Dacă nu se deschide niciuna, deschide orice site http://.",
+		"portal_stops_in":       "Se oprește în %s",
+		"portal_phones":         "%d conectate",
+		"portal_online":         "Ești online",
+		"portal_online_note":    "Hotspotul s-a oprit, iar telefonul revine la propria rețea Wi-Fi.",
+		"portal_failed":         "Hotspotul nu a putut porni",
 	},
 	"tr": {
 		// First run on the screen (feature/display/render_firstrun.go, firstrun_spot.go): its steps, buttons
@@ -14687,6 +14906,23 @@ var uiTranslations = map[string]map[string]string{
 		"ui_this_tablet_has_no_settings_screen_to_open": "Bu tablette açılacak bir ayarlar ekranı yok",
 		"tablet_apps":                        "Uygulamalar",
 		"ui_open_another_app_on_this_tablet": "Bu tabletteki başka bir uygulamayı aç",
+		// The sign-in page of a hotel's or guest network (feature/portal, portal_page.go).
+		"portal_sign_in_needed": "WI-FI OTURUM AÇMA GEREKLİ",
+		"portal_title":          "Bu Wi-Fi'da oturum açın",
+		"portal_wants_sign_in":  "Bu ağ, bir web sayfasında oturum açmanızı istiyor.",
+		"portal_how":            "Bu cihaz birkaç dakikalığına kendi Wi-Fi ağını açar. Telefonunuzla bu ağa bağlanın ve orada oturum açın.",
+		"portal_sign_in_phone":  "Telefonla oturum açın",
+		"portal_no_hotspot":     "Ağ izin veriyorsa bu cihazı Wi-Fi adresiyle (%s) kaydedin. Ya da bir seyahat yönlendiricisi kullanın.",
+		"portal_starting":       "Erişim noktası başlatılıyor…",
+		"portal_join":           "Telefonunuzu bu Wi-Fi'a bağlayın",
+		"portal_network":        "Ağ",
+		"portal_password":       "Şifre",
+		"portal_steps":          "Kodu tarayın ya da ağı seçip şifreyi yazın. Açılan sayfada oturum açın. Hiçbiri açılmazsa herhangi bir http:// sitesi açın.",
+		"portal_stops_in":       "%s sonra kapanır",
+		"portal_phones":         "%d cihaz bağlandı",
+		"portal_online":         "Çevrimiçisiniz",
+		"portal_online_note":    "Erişim noktası kapandı; telefonunuz kendi Wi-Fi ağına döner.",
+		"portal_failed":         "Erişim noktası başlatılamadı",
 	},
 	"pl": {
 		"popup_started":                 "Rozpoczęte",
@@ -15783,5 +16019,22 @@ var uiTranslations = map[string]map[string]string{
 		"ui_this_tablet_has_no_settings_screen_to_open": "Ten tablet nie ma ekranu ustawień do otwarcia",
 		"tablet_apps":                                   "Aplikacje",
 		"ui_open_another_app_on_this_tablet":            "Otwórz inną aplikację na tym tablecie",
+		// The sign-in page of a hotel's or guest network (feature/portal, portal_page.go).
+		"portal_sign_in_needed": "WYMAGANE LOGOWANIE DO WI-FI",
+		"portal_title":          "Zaloguj się do tej sieci Wi-Fi",
+		"portal_wants_sign_in":  "Ta sieć wymaga zalogowania na stronie internetowej.",
+		"portal_how":            "To urządzenie otwiera na kilka minut własną sieć Wi-Fi. Połącz się z nią telefonem i zaloguj się tam.",
+		"portal_sign_in_phone":  "Zaloguj się telefonem",
+		"portal_no_hotspot":     "Jeśli sieć na to pozwala, zarejestruj to urządzenie po jego adresie Wi-Fi, %s. Albo użyj routera podróżnego.",
+		"portal_starting":       "Uruchamianie hotspotu…",
+		"portal_join":           "Połącz telefon z tą siecią Wi-Fi",
+		"portal_network":        "Sieć",
+		"portal_password":       "Hasło",
+		"portal_steps":          "Zeskanuj kod albo wybierz sieć i wpisz hasło. Zaloguj się na stronie, która się otworzy. Jeśli żadna się nie otworzy, otwórz dowolną stronę http://.",
+		"portal_stops_in":       "Wyłączy się za %s",
+		"portal_phones":         "Połączono: %d",
+		"portal_online":         "Jesteś online",
+		"portal_online_note":    "Hotspot jest wyłączony, a telefon wraca do swojej sieci Wi-Fi.",
+		"portal_failed":         "Nie udało się uruchomić hotspotu",
 	},
 }

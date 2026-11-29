@@ -131,6 +131,7 @@ type Portal struct {
 	mu        sync.Mutex
 	st        State
 	failed    bool // the hotspot failed to come up this boot
+	tools     int  // hostapd, dnsmasq and the firewall's tools are in the image: 1, not: -1, not looked yet: 0
 	want      bool // a press asked for it
 	cancel    bool // Cancel was pressed
 	sess      *session
@@ -188,8 +189,14 @@ func (p *Portal) capableLocked() bool {
 	if p.failed {
 		return false
 	}
-	return p.h.exists("/sys/class/net/"+apIface) && p.h.have("hostapd") && p.h.have("dnsmasq") &&
-		p.h.have(ipt) && p.h.have(ip6t)
+	if p.tools == 0 {
+		// Once: what is in the image does not change, and the screen asks every frame.
+		p.tools = -1
+		if p.h.have("hostapd") && p.h.have("dnsmasq") && p.h.have(ipt) && p.h.have(ip6t) {
+			p.tools = 1
+		}
+	}
+	return p.tools == 1 && p.h.exists("/sys/class/net/"+apIface)
 }
 
 // StartFromScreen opens the hotspot. Only the press on the screen's Sign in button calls it: there is
