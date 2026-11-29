@@ -1,0 +1,156 @@
+# Plan: signing in to a hotel or guest Wi-Fi page (captive portal)
+
+Status: plan, for approval. Branch `feat-portal-signin`, not pushed.
+
+## Why
+
+Some networks let a device on only after someone signs in on a web page: hotels, some campuses and some
+guest networks. The Show has no browser, so today it joins such a network and gets nowhere. Two users
+asked for this (a parent whose son takes a Show 5 to college, and someone who wants to take a Show 5
+from hotel to hotel). Together with Tailscale it makes a Show something you can travel with.
+
+## The idea, proven on a Show 5 (2026-11-29)
+
+The Show joins the portal network as usual. For the sign-in it also opens a short-lived Wi-Fi hotspot of
+its own and routes a phone's traffic out through its Wi-Fi link, as a travel router does. The phone's
+browser shows the portal's page, as it does on any portal network. The portal sees only the Show, so
+pressing Accept on the phone lets the **Show** on. The hotspot then goes away.
+
+The Show passes no pages through and never sees what is typed. The phone talks to the portal, usually
+over HTTPS.
+
+What the bench test showed (Show 5 1st gen, with a fake portal on a second Show):
+
+- Amazon's Wi-Fi driver on the MT7668 already makes an `ap0` interface next to `wlan0`, on its own phy.
+  `iw list` reports `#{ managed, AP, P2P-client, P2P-GO } <= 2, total <= 2, #channels <= 2`, so the
+  hotspot and the Wi-Fi link run at the same time, and can be on different channels.
+- The hotspot has to be **2.4 GHz**. The radio is on the world regulatory domain, where 5 GHz channels
+  are no-transmit (NO-IR) for an access point. Channel 6 worked while the link stayed on 5 GHz.
+- Alpine's own `hostapd` 2.11 and `dnsmasq` 2.92 (armhf, v3.24 main) run with only libraries already in
+  the image.
+- The flow worked end to end. The phone joined, opened a site and got the portal page. Accept let
+  the Show on: its own check URL answered 204, and HTTPS and Tailscale worked from the Show. The phone
+  kept browsing through it.
+- boot.sh's Wi-Fi watchdog restarts the supplicant when the address changes, which puts the saved
+  network back. Holding `/run/techo5/wifi-setup` (the marker the screen's Wi-Fi page already sets) during
+  the switch kept it quiet.
+
+## Which devices
+
+| Device | Hotspot (`ap0`) | Status |
+|---|---|---|
+| Echo Show 5 1st gen | Yes | Tested |
+| Echo Show 8 1st gen | Yes (same chip) | Check before release |
+| Echo Spot | Unknown | Check `iw list` |
+| Echo Show 8 2nd gen (mt7663s) | Unknown | Check `iw list` |
+| Skylight | Unknown (brcmfmac) | Check `iw list` |
+| Echo Dots | No `ap0` | Out of scope: no screen to show the password anyway |
+
+A device without a working hotspot gets only the detection and the message (step 1).
+
+## How it works for the user
+
+1. **Detection.** After joining a network, the daemon fetches a known "no content" URL over plain HTTP.
+   If it gets anything other than a 204, the network wants a sign-in. Retry on each new association and
+   every few minutes while the network is in that state.
+   - The Wi-Fi page and a notice on the clock say *"This network wants you to sign in on a web page."*
+   - On a device without a hotspot, it says to use the network's login option, register the device's
+     Wi-Fi address (MAC, shown) or use a travel router.
+2. **Sign in.** On devices that can, the notice has a **Sign in with your phone** button. It is a press
+   on the Show's screen only: no Home Assistant action and no setup-page button.
+3. **The hotspot.** It shows a network name (`TECHO5-<room>` or similar), a fresh random WPA2 password,
+   and a QR code that joins it.
+   - Join it on the phone. The phone's own portal check pops up the hotel's page, or the user opens any
+     `http://` site.
+   - Sign in there.
+4. **Done.** The Show sees its check URL answer 204 and stops the hotspot. The screen says it's online,
+   and the phone goes back to its own network.
+   - The hotspot also stops after 10 minutes, or when **Cancel** is pressed.
+
+There's no new setting: the button only shows when a portal is detected.
+
+## Security
+
+The aim is that the only new exposure is a WPA2 network that lasts a few minutes, whose password only
+someone at the screen can read, and that leads nowhere except the network the Show is already on.
+
+- **Started only by a press on the screen.** Never from Home Assistant, the setup page, the tailnet or by
+  itself.
+- **A new random password every time** (at least 12 characters), shown only on the screen. It is never
+  logged, stored or sent to Home Assistant.
+- **Short-lived.** It stops when the Show is online, after 10 minutes, on Cancel, or when the Wi-Fi link
+  changes network. A reboot always comes back without it.
+- **Nothing on the Show is reachable from the hotspot except DHCP and DNS.** An `ap0` INPUT chain allows
+  udp 67 and udp/tcp 53 to the Show's hotspot address, and drops everything else. That keeps closed:
+  the setup page, SSH, 6053, AirPlay, Spotify Connect, Sendspin, the camera, add-on ports, and ping
+  beyond the gateway.
+- **Forwarding is `ap0` → `wlan0` only.**
+  - Never into `tailscale0` or `netbird0`, and never from `wlan0` back into `ap0` except replies
+    (conntrack ESTABLISHED,RELATED).
+  - This is what stops someone on the hotspot from reaching the owner's Home Assistant through the
+    tailnet.
+  - Use explicit rules, not the FORWARD policy, which is ACCEPT today. The hotspot's subnet is
+    masqueraded out `wlan0` only.
+  - IP forwarding is turned on only while the hotspot runs, and back off after.
+- **Address ranges.** The hotspot's subnet is picked so it can't overlap the network the Show is on, or
+  the tailnet (100.64.0.0/10).
+- **The Show doesn't handle sign-in data.** The portal page goes to the phone and the sign-in goes from
+  the phone. Nothing is proxied or rewritten.
+- **No logs of what the phone visits.** dnsmasq runs without query logging, leases stay in `/run`, and
+  the daemon logs only "hotspot started/stopped/online" and the number of phones that joined.
+- **Pinned packages.** `hostapd` and `dnsmasq` are in `packages-rootfs.txt` at Alpine's versions and
+  updated with the image. dnsmasq binds to `ap0` only and runs only while the hotspot does. The hotspot
+  serves only 2.4 GHz channels allowed on the world domain (1 to 11).
+- **Unchanged.** The portal network itself stays untrusted, as it is today. Home Assistant traffic is
+  protected by Tailscale and the API key.
+
+## Where it goes in the code
+
+- **`feature/portal` (new):**
+  - detection (check URL, state)
+  - the hotspot session: write a `hostapd` config in `/run`, start and stop `hostapd` and `dnsmasq` by
+    pid
+  - firewall chains `TECHO5-AP-IN` and `TECHO5-AP-FWD` with `iptables-legacy`, removed again on stop
+  - the 10-minute and "online" stops
+- **Display:**
+  - the notice, the Wi-Fi page line, the sign-in sheet with the QR code and password (see
+    `render_wifi.go`)
+  - the translations for the new strings
+- **boot.sh watchdog:** the session holds `/run/techo5/wifi-setup` only while the Show re-joins.
+  - The daemon already writes and removes it (`lib/wifi.SetupFlag`).
+  - Check that holding it for up to 10 minutes doesn't fight the screen's own use of it.
+- **`tools/linux/packages-rootfs.txt`:** add `hostapd` and `dnsmasq`. This is about 1.6 MB in the
+  image.
+- **Docs:**
+  - `docs/setup.md` "School, college or work Wi-Fi": replace "aren't supported" with the new flow
+  - which devices can do it
+  - the security notes above, short
+
+## Flash writes and size
+
+The hotspot and leases live in `/run`, and the session writes nothing to `/data`, so it adds no flash
+writes against the 35 MB/day baseline. The image grows by about 1.6 MB.
+
+## Testing
+
+- **Bench:** a fake portal on a second Show, as used on 2026-11-29.
+  - It runs an open `ap0` network with dnsmasq, DNATs port 80 to a small page with an Accept button,
+    and lets a MAC through on Accept.
+  - The fake portal must send `Connection: close`, or a browser keeps reusing the connection it opened
+    before signing in.
+- **Unit tests:** detection (204, redirect, 200 with a page, timeout), the session's stop rules, and
+  that the firewall rules contain no `tailscale0`/`netbird0` forward and are removed on stop.
+- **Device checks:**
+  - from a phone on the hotspot: 8181, 22, 6053 and the add-on ports don't answer
+  - the tailnet's 100.x addresses don't answer
+  - the portal and the internet do
+- **A real hotel or guest network** before release, if one is at hand.
+- **Run `iw list`** on the Spot, the Show 8 2nd gen and the Skylight to fill in the device table.
+
+## Open questions
+
+1. The network name: `TECHO5-<room>` is friendly, but it puts the room name on the air for 10 minutes.
+   `TECHO5-xxxx` from the MAC would avoid that.
+2. Should the Show also redo detection when a portal session expires (many hotels log you out after 24
+   hours), and show the notice again? Probably yes: same flow.
+3. Could a Show on Amazon's older Show 8 1st gen kernel need a different `ap0` bring-up? Check on one.
