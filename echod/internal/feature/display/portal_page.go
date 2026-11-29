@@ -5,6 +5,8 @@ package display
 import (
 	"fmt"
 	"image"
+	"image/draw"
+	"sync/atomic"
 	"time"
 
 	"github.com/HuskerMinion/techo5/echod/internal/feature/portal"
@@ -51,6 +53,17 @@ type portalView struct {
 // before a tap answers it.
 func (v portalView) key() uint64 { return v.episode<<3 | uint64(v.page) }
 
+// noticePut is the finding whose notice was put away (Not now, or the hotspot started).
+var noticePut atomic.Uint64
+
+// signInUp is whether one of the sign-in pages is up: while it is, the screen stays lit and out from
+// under the night light, the dimming and the screensaver (asksAtDevice), as a browser asking to be let in
+// keeps it. The hotspot's password and its countdown have to be read from it, and Cancel pressed.
+func signInUp() bool {
+	st := portalState()
+	return st.Hotspot.Phase != portal.Off || (st.Detected && st.Episode != noticePut.Load())
+}
+
 // portalState is the portal's state; a variable for the tests.
 var portalState = func() portal.State { return portal.Get().State() }
 
@@ -70,10 +83,7 @@ func (d *Display) portalViewAt(now time.Time) *portalView {
 	case portal.Failed:
 		v.page = portalFailed
 	default:
-		d.mu.Lock()
-		put := d.portalPut
-		d.mu.Unlock()
-		if !st.Detected || st.Episode == put {
+		if !st.Detected || st.Episode == noticePut.Load() {
 			return nil
 		}
 		v.page = portalNotice
@@ -105,11 +115,7 @@ func (d *Display) portalGesture(g touch.Gesture) bool {
 	if !settled || key != v.key() {
 		return true
 	}
-	put := func() {
-		d.mu.Lock()
-		d.portalPut = v.episode
-		d.mu.Unlock()
-	}
+	put := func() { noticePut.Store(v.episode) }
 	switch v.page {
 	case portalNotice:
 		if !d.r.actionDecided(g.Y) {
@@ -145,9 +151,7 @@ func (d *Display) portalPillGesture(g touch.Gesture) bool {
 	if pill.Empty() || !image.Pt(g.X, g.Y).In(pill.Inset(-d.r.s(8))) {
 		return false
 	}
-	d.mu.Lock()
-	d.portalPut = 0
-	d.mu.Unlock()
+	noticePut.Store(0)
 	d.wake()
 	return true
 }
@@ -259,6 +263,7 @@ func (r *renderer) portalHotspot(v *portalView) {
 	side := min(r.h-2*r.s(16), r.w*7/20)
 	box := image.Rect(r.margin, (r.h-side)/2, r.margin+side, (r.h+side)/2)
 	r.qrCode(v.code, box)
+	r.addSecret(box)
 
 	x := box.Max.X + r.s(28)
 	room := r.w - x - r.margin
@@ -279,6 +284,8 @@ func (r *renderer) portalHotspot(v *portalView) {
 	r.text(r.body, clipText(r, r.body, v.name, room-labels), x+labels, y, cream)
 	y += r.s(58)
 	r.text(r.title, v.password, x+labels, y, amber)
+	m := r.title.Metrics()
+	r.addSecret(image.Rect(x+labels-r.s(4), y-m.Ascent.Ceil()-r.s(4), x+labels+r.width(r.title, v.password)+r.s(4), y+m.Descent.Ceil()+r.s(4)))
 	y += r.s(50)
 	for _, l := range r.wrapLines(r.tiny, tr("portal_steps"), room) {
 		if y > r.portalCancelRect().Min.Y-r.s(12) {
@@ -301,4 +308,32 @@ func (r *renderer) portalHotspot(v *portalView) {
 		r.text(r.tiny, clipText(r, r.tiny, foot, room), x, y+r.s(6), dim)
 	}
 	r.labelButton(cancel, tr("cancel"), btnSecondary)
+}
+
+// addSecret marks where the frame being drawn shows the hotspot's password or the code that joins it.
+func (r *renderer) addSecret(b image.Rectangle) {
+	r.portalPillMu.Lock()
+	r.secrets = append(r.secrets, b)
+	r.portalPillMu.Unlock()
+}
+
+// clearSecrets forgets them, as a frame starts.
+func (r *renderer) clearSecrets() {
+	r.portalPillMu.Lock()
+	r.secrets = r.secrets[:0]
+	r.portalPillMu.Unlock()
+}
+
+// hideSecrets covers the hotspot's password and its code in img, a copy of the last frame drawn, before
+// it leaves the device: a screenshot (/screen.png, demo or not) is never a way to the password, which is
+// only for whoever stands at the screen.
+func (r *renderer) hideSecrets(img *image.RGBA) {
+	if img == nil {
+		return
+	}
+	r.portalPillMu.Lock()
+	defer r.portalPillMu.Unlock()
+	for _, b := range r.secrets {
+		draw.Draw(img, b.Intersect(img.Rect), image.NewUniform(shift(walnut, 18)), image.Point{}, draw.Src)
+	}
 }

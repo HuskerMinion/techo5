@@ -392,7 +392,9 @@ type renderer struct {
 	// it (portal_page.go): a tap there brings the notice back.
 	portalPillMu sync.Mutex
 	portalPill   image.Rectangle
-	libParts     // the music library's, where it was last drawn (library_sheet.go)
+	// secrets is where the last frame showed the hotspot's password and code, covered in screenshots.
+	secrets  []image.Rectangle
+	libParts // the music library's, where it was last drawn (library_sheet.go)
 	// glow is the Glow style's images, kept between frames (glow.go).
 	glow glowBuffers
 	// nixie is the Nixie style's tubes, kept between frames (nixie.go).
@@ -749,6 +751,7 @@ func (r *renderer) draw(s scene) {
 	r.setPopupAt(image.Rectangle{})
 	r.clearAlertTaps()
 	r.setPortalPill(image.Rectangle{})
+	r.clearSecrets()
 	// The red night clock is the whole screen: nothing else, not even the header, is drawn over it.
 	// An alarm or a timer ringing puts the ringing page in its place, in the night's red, with its
 	// Stop and Snooze buttons (nightRingingPage). A call has lifted

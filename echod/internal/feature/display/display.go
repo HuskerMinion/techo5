@@ -543,7 +543,6 @@ type Display struct {
 	cask          askLatch // the cast question drawn (castScene), so a tap answers that one once it has settled
 	pask          askLatch // the setup page's asking, drawn (pageAsk)
 	portalAsk     askLatch // the sign-in page drawn (portal_page.go), so a tap answers the page on the screen
-	portalPut     uint64   // the finding whose notice was put away (Not now, or the hotspot started)
 	videoLit      uint64   // the last video that lit the panel (frame)
 	castAskLit    bool     // the question a phone is waiting behind has lit the panel (castLights)
 
@@ -2528,6 +2527,7 @@ func (d *Display) answerShots() {
 			var img *image.RGBA
 			if d.r != nil {
 				img = skinnedCopy(d.r.dst, d.shotPlain)
+				d.r.hideSecrets(img)
 			}
 			ch <- img
 		default:

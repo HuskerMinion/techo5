@@ -74,12 +74,13 @@ func TestPortalNoticeOncePerFinding(t *testing.T) {
 	saved := portalState
 	portalState = func() portal.State { return st }
 	t.Cleanup(func() { portalState = saved })
+	t.Cleanup(func() { noticePut.Store(0) })
 	d := &Display{}
 	now := time.Now()
 	if v := d.portalViewAt(now); v == nil || v.page != portalNotice {
 		t.Fatalf("a finding: %+v", v)
 	}
-	d.portalPut = 3
+	noticePut.Store(3)
 	if v := d.portalViewAt(now); v != nil {
 		t.Errorf("put away, still %+v", v)
 	}
@@ -137,16 +138,61 @@ func TestPortalPagesInOtherLanguages(t *testing.T) {
 // no such pill is drawn is left to the page.
 func TestPortalPillBringsTheNoticeBack(t *testing.T) {
 	img := image.NewRGBA(image.Rect(0, 0, showWide, showHigh))
-	d := &Display{r: newRenderer(img), portalPut: 3}
+	t.Cleanup(func() { noticePut.Store(0) })
+	noticePut.Store(3)
+	d := &Display{r: newRenderer(img)}
 	tap := func(x, y int) bool { return d.portalPillGesture(touch.Gesture{Kind: touch.Tap, X: x, Y: y}) }
-	if tap(5, 5) || d.portalPut != 3 {
+	if tap(5, 5) || noticePut.Load() != 3 {
 		t.Fatal("a tap in the corner, with no pill, was taken for one")
 	}
 	d.r.setPortalPill(image.Rect(300, 4, 660, 32))
-	if !tap(480, 18) || d.portalPut != 0 {
+	if !tap(480, 18) || noticePut.Load() != 0 {
 		t.Error("a tap on the pill did not bring the notice back")
 	}
 	if tap(480, 200) {
 		t.Error("a tap under the pill was taken for one")
+	}
+}
+
+// A screenshot of the hotspot's page leaves the device without the password and the code: covered in
+// the copy handed out, while the panel keeps them.
+func TestScreenshotHidesThePassword(t *testing.T) {
+	previewFont(t)
+	img := image.NewRGBA(image.Rect(0, 0, showWide, showHigh))
+	r := newRenderer(img)
+	pw := "k7mq3vtx9cwe"
+	r.draw(scene{now: time.Now(), phase: "idle", portal: &portalView{page: portalRunning, episode: 1, capable: true,
+		name: "TECHO5-AB12", password: pw, code: "WIFI:T:WPA;S:TECHO5-AB12;P:" + pw + ";;", left: time.Minute}})
+	r.portalPillMu.Lock()
+	secrets := append([]image.Rectangle(nil), r.secrets...)
+	r.portalPillMu.Unlock()
+	if len(secrets) != 2 {
+		t.Fatalf("%d places marked, want the code and the password", len(secrets))
+	}
+	d := &Display{r: r, shots: make(chan chan *image.RGBA, 1)}
+	reply := make(chan *image.RGBA, 1)
+	d.shots <- reply
+	d.answerShots()
+	shot := <-reply
+	for _, b := range secrets {
+		one := shot.RGBAAt(b.Min.X+b.Dx()/2, b.Min.Y+b.Dy()/2)
+		for y := b.Min.Y; y < b.Max.Y; y++ {
+			for x := b.Min.X; x < b.Max.X; x++ {
+				if shot.RGBAAt(x, y) != one {
+					t.Fatalf("something left at %d,%d in %v", x, y, b)
+				}
+			}
+		}
+		if img.RGBAAt(b.Min.X+b.Dx()/2, b.Min.Y+b.Dy()/2) == one && b == secrets[0] {
+			t.Error("the panel's own frame was covered too")
+		}
+	}
+	// The next frame without the page has nothing to cover.
+	r.draw(scene{now: time.Now(), phase: "idle"})
+	r.portalPillMu.Lock()
+	n := len(r.secrets)
+	r.portalPillMu.Unlock()
+	if n != 0 {
+		t.Errorf("%d places still marked with no hotspot drawn", n)
 	}
 }

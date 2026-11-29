@@ -185,7 +185,9 @@ func (d *Display) answerVideoShots() {
 	for {
 		select {
 		case ch := <-d.shots:
-			ch <- d.vp.shot(d.dev, d.r.dst)
+			img := d.vp.shot(d.dev, d.r.dst)
+			d.r.hideSecrets(img) // in case the sign-in page is what is drawn over it
+			ch <- img
 		default:
 			return
 		}
