@@ -3,7 +3,6 @@
 package mic
 
 import (
-	"github.com/HuskerMinion/techo5/echod/internal/layout"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/alsa"
 )
 
@@ -42,13 +41,12 @@ var adcs = []string{"A", "B", "C", "D"}
 const MediaService = "media"
 
 // VendorBeamformer offers the vendor's own beamformer when its coefficients are on the vendor
-// partition: the sets the daemon reads (lib/subband) are the Dot's. The Echo 2nd gen's partition holds
-// none of them, so it goes without.
-var VendorBeamformer = !layout.Radar()
+// partition. Both boards here have a set lib/subband reads, the Echo 2nd gen under another name
+// than the Dot 2's; which set a unit gets is decided by its files.
+const VendorBeamformer = true
 
-// vendorBeamformerSkipped says in the log that a board goes without it, where this build would
-// otherwise offer it.
-var vendorBeamformerSkipped = layout.Radar()
+// vendorBeamformerSkipped is false: neither board here goes without it.
+const vendorBeamformerSkipped = false
 
 // resetsOnMute is false: the mute here leaves the converter alone.
 func resetsOnMute() bool { return false }
