@@ -122,7 +122,8 @@ func (u *userEQ) filtersFor(levels []int, rate int) []*biquad {
 			lvl = levels[b]
 		}
 		for range n {
-			f, g := u.filters[k], float64(lvl)*u.scaling[k]
+			// A file whose scaling is above one would widen the listener's control past its range.
+			f, g := u.filters[k], math.Max(-ToneRange, math.Min(ToneRange, float64(lvl)*u.scaling[k]))
 			k++
 			if f.FilterType == "BYPASS" || g == 0 {
 				continue

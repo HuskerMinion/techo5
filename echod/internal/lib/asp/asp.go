@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"time"
 )
 
 // VendorDir is where the tuning lives on a device.
@@ -366,7 +367,7 @@ func (t *Tuning) Chain(block int) (*Chain, error) {
 		err  error
 	)
 	if t.set.VendorDynamics {
-		comp, err = newVendorMBCL(t.mbcl, Rate)
+		comp, err = newVendorMBCL(t.mbcl, Rate, block)
 	} else {
 		comp, err = newMBCL(t.mbcl, Rate)
 	}
@@ -444,6 +445,16 @@ func (c *Chain) SetTone(t Tone) {
 		return
 	}
 	c.tone = newTone(t, Rate)
+}
+
+// Delay is how long the chain holds the signal back, where it knows: the vendor's dynamics
+// (Set.VendorDynamics) count their look-aheads and their queue. The other sets report false.
+func (c *Chain) Delay() (time.Duration, bool) {
+	d, ok := c.comp.(*vendorMBCL)
+	if !ok {
+		return 0, false
+	}
+	return time.Duration(d.delay()) * time.Second / Rate, true
 }
 
 // Process applies the tuning to one block in place. Samples are full scale at ±1, which is what the

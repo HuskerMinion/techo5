@@ -29,7 +29,7 @@ func (t *Tuning) Linked(block, channels int) (*Linked, error) {
 		}
 		l.chains = append(l.chains, c)
 	}
-	d, err := newVendorMBCLN(t.mbcl, Rate, channels)
+	d, err := newVendorMBCLN(t.mbcl, Rate, block, channels)
 	if err != nil {
 		return nil, err
 	}

@@ -123,6 +123,14 @@ func TestUserEQBandsAndScaling(t *testing.T) {
 			t.Errorf("band %d at %g Hz: %.2f dB, want %.2f", i, c.hz, got, c.want)
 		}
 	}
+	// A scaling above one stops at the control's range: -5 at twice is -10, held at -6.
+	f = u.filtersFor([]int{0, 0, -5}, Rate)
+	if len(f) != 1 {
+		t.Fatalf("%d filters", len(f))
+	}
+	if got := gainAt(f[0], Rate/2-1); math.Abs(got+ToneRange) > 0.05 {
+		t.Errorf("treble at -5 scaled twice: %.2f dB, want %.2f", got, -ToneRange)
+	}
 }
 
 // On a tuning with the vendor's user EQ, Bass and Treble are its outer bands, the middle one stays

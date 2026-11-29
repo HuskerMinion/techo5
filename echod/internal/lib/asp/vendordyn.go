@@ -2,6 +2,7 @@ package asp
 
 import (
 	"errors"
+	"fmt"
 	"math"
 )
 
@@ -75,21 +76,30 @@ type vendorMBCL struct {
 
 	// The compressor works in whole 1 ms blocks. A stream whose blocks are not a multiple of that
 	// (the Dot's 1024) goes through a short queue: in holds what has not made a whole block yet, out
-	// what has been processed and not yet handed back, per channel. queued is set once the first block
-	// shows the stream needs it, and out then starts with one block less a sample of silence, so every
-	// call can hand back as much as it took. That delays the stream by under 1 ms more; a stream of
-	// whole blocks is not delayed at all.
+	// what has been processed and not yet handed back, per channel. Whether a stream needs it is
+	// decided once, from its block size, and out then starts with one block less a sample of silence,
+	// so every call can hand back as much as it took. That delays the stream by under 1 ms more; a
+	// stream of whole blocks is not delayed at all.
 	unit    int
 	in, out [][]float32
 	queued  bool
+
+	// one and ready are the slices processN is handed and hands on, kept so a block allocates nothing.
+	one, ready [][]float32
 }
 
-func newVendorMBCL(m mbcl, rate int) (*vendorMBCL, error) { return newVendorMBCLN(m, rate, 1) }
+func newVendorMBCL(m mbcl, rate, block int) (*vendorMBCL, error) {
+	return newVendorMBCLN(m, rate, block, 1)
+}
 
-// newVendorMBCLN is the compressor for a stream of the given number of channels.
-func newVendorMBCLN(m mbcl, rate, channels int) (*vendorMBCL, error) {
+// newVendorMBCLN is the compressor for a stream of the given block size and number of channels. Every
+// block must then be that long.
+func newVendorMBCLN(m mbcl, rate, block, channels int) (*vendorMBCL, error) {
 	if channels < 1 {
 		return nil, errors.New("asp: a stream has at least one channel")
+	}
+	if block < 1 {
+		return nil, fmt.Errorf("asp: a block is %d samples", block)
 	}
 	if !m.PreFilterBypass {
 		// Not read out yet; the Echo 2nd gen's file bypasses it.
@@ -103,7 +113,10 @@ func newVendorMBCLN(m mbcl, rate, channels int) (*vendorMBCL, error) {
 		in:       make([][]float32, channels),
 		out:      make([][]float32, channels),
 		sum:      make([][]float64, channels),
+		one:      make([][]float32, 1),
+		ready:    make([][]float32, channels),
 	}
+	s.queued = block%s.unit != 0
 	for range channels {
 		s.split = append(s.split, newVendorSplit(m.Crossovers, rate))
 	}
@@ -115,6 +128,7 @@ func newVendorMBCLN(m mbcl, rate, channels int) (*vendorMBCL, error) {
 	for b := range s.bands {
 		s.bands[b] = make([][]float64, channels)
 	}
+	s.reset()
 	return s, nil
 }
 
@@ -129,33 +143,48 @@ func (s *vendorMBCL) reset() {
 	s.full.reset()
 	for c := range s.in {
 		s.in[c], s.out[c] = s.in[c][:0], s.out[c][:0]
+		if s.queued {
+			s.out[c] = append(s.out[c], make([]float32, s.unit-1)...)
+		}
 	}
-	s.queued = false
+}
+
+// delay is how many samples the dynamics hold the signal back: the compressor's look-ahead, then a
+// band limiter's and the full-band limiter's, which run in series, and the queue where there is one.
+func (s *vendorMBCL) delay() int {
+	n := s.full.ahead
+	if len(s.comps) > 0 {
+		if len(s.comps[0].delay) > 0 {
+			n += len(s.comps[0].delay[0])
+		}
+		n += s.lims[0].ahead
+	}
+	if s.queued {
+		n += s.unit - 1
+	}
+	return n
 }
 
 // process runs one block of a single-channel stream in place.
-func (s *vendorMBCL) process(x []float32) { s.processN([][]float32{x}) }
+func (s *vendorMBCL) process(x []float32) {
+	s.one[0] = x
+	s.processN(s.one)
+	s.one[0] = nil
+}
 
 // processN runs one block of every channel in place, through the queue where the block is not whole
-// milliseconds. Every channel's block is as long as the first's.
+// milliseconds. Every channel's block is the size the dynamics were built for.
 func (s *vendorMBCL) processN(xs [][]float32) {
-	n := len(xs[0])
-	if !s.queued && len(s.in[0]) == 0 && n%s.unit == 0 {
+	if !s.queued {
 		s.run(xs)
 		return
-	}
-	if !s.queued {
-		s.queued = true
-		for c := range s.out {
-			s.out[c] = append(s.out[c][:0], make([]float32, s.unit-1)...)
-		}
 	}
 	for c, x := range xs {
 		s.in[c] = append(s.in[c], x...)
 	}
 	if whole := len(s.in[0]) / s.unit * s.unit; whole > 0 {
 		done := len(s.out[0])
-		ready := make([][]float32, len(xs))
+		ready := s.ready[:len(xs)]
 		for c := range xs {
 			s.out[c] = append(s.out[c], s.in[c][:whole]...)
 			ready[c] = s.out[c][done:]

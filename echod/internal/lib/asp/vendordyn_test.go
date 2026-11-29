@@ -138,8 +138,8 @@ func TestVendorMBCLQueuesOddBlocks(t *testing.T) {
 	for i := range in {
 		in[i] = float32(r.NormFloat64() * 0.3)
 	}
-	whole, _ := newVendorMBCL(m, Rate)
-	odd, _ := newVendorMBCL(m, Rate)
+	whole, _ := newVendorMBCL(m, Rate, 384)
+	odd, _ := newVendorMBCL(m, Rate, 1024)
 	a := append([]float32(nil), in...)
 	for p := 0; p+384 <= len(a); p += 384 {
 		whole.process(a[p : p+384])
@@ -153,6 +153,55 @@ func TestVendorMBCLQueuesOddBlocks(t *testing.T) {
 	for i := lag; i < n; i++ {
 		if b[i] != a[i-lag] {
 			t.Fatalf("sample %d: %g, want %g", i, b[i], a[i-lag])
+		}
+	}
+}
+
+// The delay the dynamics report is where an impulse first comes out, in whole milliseconds and through
+// the queue, and a block allocates nothing once the stream is going.
+func TestVendorMBCLDelay(t *testing.T) {
+	m := mbcl{
+		PreFilterBypass: true, NumBands: 4, Crossovers: []float64{100, 400, 3000},
+		Bands: []mbclBand{
+			{CompRatio: 4, CompThresh: -20, CompGainMin: -20, LimThresh: -3, LimRelease: 200},
+			{CompRatio: 3, CompThresh: -20, CompGainMin: -20, LimThresh: -3, LimRelease: 200},
+			{CompRatio: 2, CompThresh: -20, CompGainMin: -20, LimThresh: -3, LimRelease: 200},
+			{CompRatio: 2, CompThresh: -20, CompGainMin: -20, LimThresh: -3, LimRelease: 200},
+		},
+		Full: mbclLimit{LimThresh: -1, LimRelease: 200},
+	}
+	for _, c := range []struct{ block, want int }{{384, compAhead + 96 + 96}, {1024, compAhead + 96 + 96 + 47}} {
+		s, err := newVendorMBCL(m, Rate, c.block)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := s.delay(); got != c.want {
+			t.Errorf("block %d: delay %d samples, want %d", c.block, got, c.want)
+		}
+		x := make([]float32, c.block*3)
+		x[0] = 0.1
+		for p := 0; p < len(x); p += c.block {
+			s.process(x[p : p+c.block])
+		}
+		first := -1
+		for i, v := range x {
+			if v != 0 {
+				first = i
+				break
+			}
+		}
+		if first != c.want {
+			t.Errorf("block %d: the impulse comes out at %d, the delay says %d", c.block, first, c.want)
+		}
+		block := make([]float32, c.block)
+		if n := testing.AllocsPerRun(20, func() { s.process(block) }); n != 0 {
+			t.Errorf("block %d: %v allocations a block", c.block, n)
+		}
+		two, _ := newVendorMBCLN(m, Rate, c.block, 2)
+		lr := [][]float32{make([]float32, c.block), make([]float32, c.block)}
+		two.processN(lr)
+		if n := testing.AllocsPerRun(20, func() { two.processN(lr) }); n != 0 {
+			t.Errorf("block %d, two channels: %v allocations a block", c.block, n)
 		}
 	}
 }
