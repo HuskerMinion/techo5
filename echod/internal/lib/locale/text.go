@@ -1146,12 +1146,13 @@ var uiEnglish = map[string]string{
 	"portal_join":           "Join this Wi-Fi on your phone",
 	"portal_network":        "Network",
 	"portal_password":       "Password",
-	"portal_steps":          "Scan the code, or pick the network and type the password. Sign in on the page that opens, or open any http:// site.",
+	"portal_steps":          "Scan the code, or pick the network and type the password. Sign in on the page that opens.",
 	"portal_stops_in":       "Stops in %s",
 	"portal_phones":         "%d joined",
 	"portal_online":         "You're online",
 	"portal_online_note":    "The hotspot is off, and your phone goes back to its own Wi-Fi.",
 	"portal_failed":         "The hotspot couldn't start",
+	"portal_tap_network":    "No page? Tap this network in your phone's Wi-Fi settings.",
 }
 
 var uiTranslations = map[string]map[string]string{
@@ -2263,12 +2264,13 @@ var uiTranslations = map[string]map[string]string{
 		"portal_join":           "Connecta el telèfon a aquesta Wi-Fi",
 		"portal_network":        "Xarxa",
 		"portal_password":       "Contrasenya",
-		"portal_steps":          "Escaneja el codi, o tria la xarxa i escriu la contrasenya. Inicia sessió a la pàgina que s'obri. Si no se n'obre cap, obre qualsevol lloc http://.",
+		"portal_steps":          "Escaneja el codi, o tria la xarxa i escriu la contrasenya. Inicia sessió a la pàgina que s'obri.",
 		"portal_stops_in":       "S'atura d'aquí a %s",
 		"portal_phones":         "%d connectats",
 		"portal_online":         "Ja estàs connectat",
 		"portal_online_note":    "El punt d'accés s'ha apagat i el telèfon torna a la seva Wi-Fi.",
 		"portal_failed":         "No s'ha pogut iniciar el punt d'accés",
+		"portal_tap_network":    "Cap pàgina? Toca aquesta xarxa a la configuració Wi-Fi del telèfon.",
 	},
 	"ca-valencia": {
 		// Valencian, as the Acadèmia Valenciana de la Llengua writes it (Catalan as it is written and
@@ -3378,12 +3380,13 @@ var uiTranslations = map[string]map[string]string{
 		"portal_join":           "Connecta el telèfon a esta Wi-Fi",
 		"portal_network":        "Xarxa",
 		"portal_password":       "Contrasenya",
-		"portal_steps":          "Escaneja el codi, o tria la xarxa i escriu la contrasenya. Inicia sessió en la pàgina que s'obriga. Si no se n'obri cap, obri qualsevol lloc http://.",
+		"portal_steps":          "Escaneja el codi, o tria la xarxa i escriu la contrasenya. Inicia sessió en la pàgina que s'obriga.",
 		"portal_stops_in":       "S'atura d'ací a %s",
 		"portal_phones":         "%d connectats",
 		"portal_online":         "Ja estàs connectat",
 		"portal_online_note":    "El punt d'accés s'ha apagat i el telèfon torna a la seua Wi-Fi.",
 		"portal_failed":         "No s'ha pogut iniciar el punt d'accés",
+		"portal_tap_network":    "Cap pàgina? Toca esta xarxa en la configuració Wi-Fi del telèfon.",
 	},
 	"es": {
 		// Words that were written into the drawing code and the features behind it: the calendar
@@ -4512,12 +4515,13 @@ var uiTranslations = map[string]map[string]string{
 		"portal_join":           "Conecta el teléfono a esta Wi-Fi",
 		"portal_network":        "Red",
 		"portal_password":       "Contraseña",
-		"portal_steps":          "Escanea el código, o elige la red y escribe la contraseña. Inicia sesión en la página que se abra. Si no se abre ninguna, abre cualquier sitio http://.",
+		"portal_steps":          "Escanea el código, o elige la red y escribe la contraseña. Inicia sesión en la página que se abra.",
 		"portal_stops_in":       "Se apaga en %s",
 		"portal_phones":         "%d conectados",
 		"portal_online":         "Ya tienes conexión",
 		"portal_online_note":    "El punto de acceso se ha apagado y el teléfono vuelve a su propia Wi-Fi.",
 		"portal_failed":         "No se pudo iniciar el punto de acceso",
+		"portal_tap_network":    "¿No hay página? Toca esta red en los ajustes de Wi-Fi del teléfono.",
 	},
 	"fr": {
 		// First run on the screen (feature/display/render_firstrun.go, firstrun_spot.go): its steps, buttons
@@ -5641,12 +5645,13 @@ var uiTranslations = map[string]map[string]string{
 		"portal_join":           "Rejoignez ce Wi-Fi avec votre téléphone",
 		"portal_network":        "Réseau",
 		"portal_password":       "Mot de passe",
-		"portal_steps":          "Scannez le code, ou choisissez le réseau et saisissez le mot de passe. Connectez-vous sur la page qui s'ouvre. Si aucune ne s'ouvre, ouvrez n'importe quel site http://.",
+		"portal_steps":          "Scannez le code, ou choisissez le réseau et saisissez le mot de passe. Connectez-vous sur la page qui s'ouvre.",
 		"portal_stops_in":       "S'arrête dans %s",
 		"portal_phones":         "%d connectés",
 		"portal_online":         "Vous êtes en ligne",
 		"portal_online_note":    "Le point d'accès est éteint et votre téléphone revient à son propre Wi-Fi.",
 		"portal_failed":         "Le point d'accès n'a pas pu démarrer",
+		"portal_tap_network":    "Aucune page ? Touchez ce réseau dans les réglages Wi-Fi du téléphone.",
 	},
 	"gl": {
 		// First run on the screen (feature/display/render_firstrun.go, firstrun_spot.go): its steps, buttons
@@ -6766,12 +6771,13 @@ var uiTranslations = map[string]map[string]string{
 		"portal_join":           "Conecta o teléfono a esta wifi",
 		"portal_network":        "Rede",
 		"portal_password":       "Contrasinal",
-		"portal_steps":          "Escanea o código, ou escolle a rede e escribe o contrasinal. Inicia sesión na páxina que se abra. Se non se abre ningunha, abre calquera sitio http://.",
+		"portal_steps":          "Escanea o código, ou escolle a rede e escribe o contrasinal. Inicia sesión na páxina que se abra.",
 		"portal_stops_in":       "Apágase en %s",
 		"portal_phones":         "%d conectados",
 		"portal_online":         "Xa tes conexión",
 		"portal_online_note":    "O punto de acceso apagouse e o teléfono volve á súa propia wifi.",
 		"portal_failed":         "Non se puido iniciar o punto de acceso",
+		"portal_tap_network":    "Non hai páxina? Toca esta rede nos axustes da wifi do teléfono.",
 	},
 	"it": {
 		// First run on the screen (feature/display/render_firstrun.go, firstrun_spot.go): its steps, buttons
@@ -7895,12 +7901,13 @@ var uiTranslations = map[string]map[string]string{
 		"portal_join":           "Collega il telefono a questo Wi-Fi",
 		"portal_network":        "Rete",
 		"portal_password":       "Password",
-		"portal_steps":          "Inquadra il codice, oppure scegli la rete e digita la password. Accedi dalla pagina che si apre. Se non se ne apre nessuna, apri un qualsiasi sito http://.",
+		"portal_steps":          "Inquadra il codice, oppure scegli la rete e digita la password. Accedi dalla pagina che si apre.",
 		"portal_stops_in":       "Si spegne tra %s",
 		"portal_phones":         "%d collegati",
 		"portal_online":         "Sei online",
 		"portal_online_note":    "L'hotspot è spento e il telefono torna al suo Wi-Fi.",
 		"portal_failed":         "Impossibile avviare l'hotspot",
+		"portal_tap_network":    "Nessuna pagina? Tocca questa rete nelle impostazioni Wi-Fi del telefono.",
 	},
 	"nl": {
 		// First run on the screen (feature/display/render_firstrun.go, firstrun_spot.go): its steps, buttons
@@ -9766,7 +9773,7 @@ var uiTranslations = map[string]map[string]string{
 		// Password
 		"portal_password": "Wachtwoord",
 		// Scan the code, or pick the network and type the password. Sign in on the page that opens, or open any http:// site.
-		"portal_steps": "Scan de code, of kies het netwerk en typ het wachtwoord. Meld je aan op de pagina die opent. Opent er geen, open dan een willekeurige http://-site.",
+		"portal_steps": "Scan de code, of kies het netwerk en typ het wachtwoord. Meld je aan op de pagina die opent.",
 		// Stops in %s
 		"portal_stops_in": "Stopt over %s",
 		// %d joined
@@ -9776,7 +9783,8 @@ var uiTranslations = map[string]map[string]string{
 		// The hotspot is off, and your phone goes back to its own Wi-Fi.
 		"portal_online_note": "De hotspot is uit en je telefoon gaat terug naar zijn eigen wifi.",
 		// The hotspot couldn't start
-		"portal_failed": "De hotspot kon niet starten",
+		"portal_failed":      "De hotspot kon niet starten",
+		"portal_tap_network": "Geen pagina? Tik op dit netwerk in de wifi-instellingen van je telefoon.",
 	},
 	"ja": {
 		// First run on the screen (feature/display/render_firstrun.go, firstrun_spot.go): its steps, buttons
@@ -10900,12 +10908,13 @@ var uiTranslations = map[string]map[string]string{
 		"portal_join":           "スマートフォンをこのWi-Fiに接続",
 		"portal_network":        "ネットワーク",
 		"portal_password":       "パスワード",
-		"portal_steps":          "コードを読み取るか、ネットワークを選んでパスワードを入力してください。開いたページでサインインします。開かない場合は、任意の http:// のサイトを開いてください。",
+		"portal_steps":          "コードを読み取るか、ネットワークを選んでパスワードを入力してください。開いたページでサインインします。",
 		"portal_stops_in":       "あと%sで停止",
 		"portal_phones":         "%d台が接続",
 		"portal_online":         "オンラインになりました",
 		"portal_online_note":    "アクセスポイントを停止しました。スマートフォンは元のWi-Fiに戻ります。",
 		"portal_failed":         "アクセスポイントを起動できませんでした",
+		"portal_tap_network":    "ページが開かない場合は、スマートフォンのWi-Fi設定でこのネットワークをタップしてください。",
 	},
 
 	// de is the German catalog. The English of every entry is above it, so a
@@ -12667,7 +12676,7 @@ var uiTranslations = map[string]map[string]string{
 		// Password
 		"portal_password": "Passwort",
 		// Scan the code, or pick the network and type the password. Sign in on the page that opens, or open any http:// site.
-		"portal_steps": "Scanne den Code, oder wähle das Netzwerk und gib das Passwort ein. Melde dich auf der Seite an, die sich öffnet. Öffnet sich keine, ruf eine beliebige http://-Seite auf.",
+		"portal_steps": "Scanne den Code, oder wähle das Netzwerk und gib das Passwort ein. Melde dich auf der Seite an, die sich öffnet.",
 		// Stops in %s
 		"portal_stops_in": "Endet in %s",
 		// %d joined
@@ -12677,7 +12686,8 @@ var uiTranslations = map[string]map[string]string{
 		// The hotspot is off, and your phone goes back to its own Wi-Fi.
 		"portal_online_note": "Der Hotspot ist aus, und dein Handy wechselt zurück in sein eigenes WLAN.",
 		// The hotspot couldn't start
-		"portal_failed": "Der Hotspot konnte nicht starten",
+		"portal_failed":      "Der Hotspot konnte nicht starten",
+		"portal_tap_network": "Keine Seite? Tippe in den WLAN-Einstellungen auf dieses Netzwerk.",
 	},
 	"ro": {
 		// Romanian, with tu (the informal you, as Android and Home Assistant write it): "atinge" for the
@@ -13787,12 +13797,13 @@ var uiTranslations = map[string]map[string]string{
 		"portal_join":           "Conectează telefonul la acest Wi-Fi",
 		"portal_network":        "Rețea",
 		"portal_password":       "Parolă",
-		"portal_steps":          "Scanează codul sau alege rețeaua și scrie parola. Autentifică-te pe pagina care se deschide. Dacă nu se deschide niciuna, deschide orice site http://.",
+		"portal_steps":          "Scanează codul sau alege rețeaua și scrie parola. Autentifică-te pe pagina care se deschide.",
 		"portal_stops_in":       "Se oprește în %s",
 		"portal_phones":         "%d conectate",
 		"portal_online":         "Ești online",
 		"portal_online_note":    "Hotspotul s-a oprit, iar telefonul revine la propria rețea Wi-Fi.",
 		"portal_failed":         "Hotspotul nu a putut porni",
+		"portal_tap_network":    "Nicio pagină? Atinge această rețea în setările Wi-Fi ale telefonului.",
 	},
 	"tr": {
 		// First run on the screen (feature/display/render_firstrun.go, firstrun_spot.go): its steps, buttons
@@ -14917,12 +14928,13 @@ var uiTranslations = map[string]map[string]string{
 		"portal_join":           "Telefonunuzu bu Wi-Fi'a bağlayın",
 		"portal_network":        "Ağ",
 		"portal_password":       "Şifre",
-		"portal_steps":          "Kodu tarayın ya da ağı seçip şifreyi yazın. Açılan sayfada oturum açın. Hiçbiri açılmazsa herhangi bir http:// sitesi açın.",
+		"portal_steps":          "Kodu tarayın ya da ağı seçip şifreyi yazın. Açılan sayfada oturum açın.",
 		"portal_stops_in":       "%s sonra kapanır",
 		"portal_phones":         "%d cihaz bağlandı",
 		"portal_online":         "Çevrimiçisiniz",
 		"portal_online_note":    "Erişim noktası kapandı; telefonunuz kendi Wi-Fi ağına döner.",
 		"portal_failed":         "Erişim noktası başlatılamadı",
+		"portal_tap_network":    "Sayfa açılmazsa telefonunuzun Wi-Fi ayarlarında bu ağa dokunun.",
 	},
 	"pl": {
 		"popup_started":                 "Rozpoczęte",
@@ -16030,11 +16042,12 @@ var uiTranslations = map[string]map[string]string{
 		"portal_join":           "Połącz telefon z tą siecią Wi-Fi",
 		"portal_network":        "Sieć",
 		"portal_password":       "Hasło",
-		"portal_steps":          "Zeskanuj kod albo wybierz sieć i wpisz hasło. Zaloguj się na stronie, która się otworzy. Jeśli żadna się nie otworzy, otwórz dowolną stronę http://.",
+		"portal_steps":          "Zeskanuj kod albo wybierz sieć i wpisz hasło. Zaloguj się na stronie, która się otworzy.",
 		"portal_stops_in":       "Wyłączy się za %s",
 		"portal_phones":         "Połączono: %d",
 		"portal_online":         "Jesteś online",
 		"portal_online_note":    "Hotspot jest wyłączony, a telefon wraca do swojej sieci Wi-Fi.",
 		"portal_failed":         "Nie udało się uruchomić hotspotu",
+		"portal_tap_network":    "Brak strony? Dotknij tej sieci w ustawieniach Wi-Fi telefonu.",
 	},
 }

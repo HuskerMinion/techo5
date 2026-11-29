@@ -293,6 +293,15 @@ func (r *renderer) portalHotspot(v *portalView) {
 		r.text(r.tiny, l, x, y, cream)
 		y += r.s(30)
 	}
+	// A phone that keeps the hotspot but opens no page (a Pixel, until its Wi-Fi entry is tapped).
+	// Only whole: where all its lines don't fit over Cancel, it isn't drawn at all.
+	if tap := r.wrapLines(r.tiny, tr("portal_tap_network"), room); y+r.s(8)+(len(tap)-1)*r.s(30) <= r.portalCancelRect().Min.Y-r.s(12) {
+		y += r.s(8)
+		for _, l := range tap {
+			r.text(r.tiny, l, x, y, dim)
+			y += r.s(30)
+		}
+	}
 	left := int(v.left.Round(time.Second).Seconds())
 	foot := fmt.Sprintf(tr("portal_stops_in"), fmt.Sprintf("%d:%02d", left/60, left%60))
 	if v.phones > 0 {
