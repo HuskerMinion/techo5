@@ -456,10 +456,12 @@ func (d *Display) sheetGesture(g touch.Gesture) {
 		}
 		switch z.kind {
 		case zoneCat:
-			d.mu.Lock()
-			d.cat, d.sheetGrid, d.picker, d.draft = z.cat, false, "", nil
-			d.cardScroll, d.pickScroll, d.restartArm = 0, 0, time.Time{}
-			d.mu.Unlock()
+			d.tabFirst(z.cat, func() {
+				d.mu.Lock()
+				d.cat, d.sheetGrid, d.picker, d.draft = z.cat, false, "", nil
+				d.cardScroll, d.pickScroll, d.restartArm = 0, 0, time.Time{}
+				d.mu.Unlock()
+			})
 		case zoneDone:
 			d.closeSheet()
 		case zoneAction:
@@ -548,7 +550,7 @@ func (d *Display) OpenSheet(name string) bool {
 	}
 	// Asked for from Home Assistant or by voice, the rows behind the lock ask for the PIN all the same,
 	// and so does the screen itself with Ask for the PIN to open Settings on (askFirst).
-	d.askFirst(func() {
+	d.askFirstFor(cat, func() {
 		d.mu.Lock()
 		d.openSettings()
 		if !grid {

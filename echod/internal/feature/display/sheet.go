@@ -1125,10 +1125,12 @@ func (d *Display) nextTap(x, y int) {
 	case zoneDone:
 		d.closeSheet()
 	case zoneCat:
-		d.mu.Lock()
-		d.cat, d.picker, d.restartArm, d.draft, d.colors = z.cat, "", time.Time{}, nil, false
-		d.cardScroll, d.pickScroll = 0, 0
-		d.mu.Unlock()
+		d.tabFirst(z.cat, func() {
+			d.mu.Lock()
+			d.cat, d.picker, d.restartArm, d.draft, d.colors = z.cat, "", time.Time{}, nil, false
+			d.cardScroll, d.pickScroll = 0, 0
+			d.mu.Unlock()
+		})
 	case zoneAction:
 		d.actionTap(z.id)
 	case zoneDismiss:

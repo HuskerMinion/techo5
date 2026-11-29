@@ -141,12 +141,12 @@ func TestThePINFirstOpensTheSettings(t *testing.T) {
 	// Closed, the lock is back on, and Home Assistant's open asks as well.
 	d.showSheet(false)
 	security.Relock()
-	if !d.OpenSheet("alarms") || d.sheet || !pinIsOpen() {
+	if !d.OpenSheet("sound") || d.sheet || !pinIsOpen() {
 		t.Fatalf("OpenSheet: settings up %v, pad up %v; want the pad first", d.sheet, pinIsOpen())
 	}
 	typePIN("2468")
-	if !d.sheet || d.cat != catAlarms {
-		t.Errorf("OpenSheet after the PIN: settings up %v on %v, want Alarms", d.sheet, d.cat)
+	if !d.sheet || d.cat != catSound {
+		t.Errorf("OpenSheet after the PIN: settings up %v on %v, want Sound", d.sheet, d.cat)
 	}
 }
 
@@ -210,5 +210,25 @@ func TestThePINFirstRowIsUnderTheLock(t *testing.T) {
 			}
 			_ = f.Close()
 		}
+	}
+}
+
+// With Ask for the PIN to open Settings on, the Show's alarms asked for from a dashboard tile or Home
+// Assistant open with no PIN, but another tab from them asks for it first.
+func TestTheShowsAlarmsOpenButOtherTabsAskFirst(t *testing.T) {
+	d := pinFirstDisplay(t, true)
+	t.Cleanup(func() { alarmsOnly.Store(false) })
+	d.OpenSheet("alarms")
+	if !d.sheet || d.cat != catAlarms || pinIsOpen() {
+		t.Fatalf("alarms: up %v on %v, pad up %v; want the alarms and no pad", d.sheet, d.cat, pinIsOpen())
+	}
+	d.r.zones = []zone{{r: image.Rect(10, 10, 90, 90), kind: zoneCat, cat: catSecurity}}
+	d.nextTap(50, 50)
+	if !pinIsOpen() || d.cat == catSecurity {
+		t.Fatalf("another tab from the alarms: pad up %v, tab %v; want the pad first", pinIsOpen(), d.cat)
+	}
+	typePIN("2468")
+	if d.cat != catSecurity || alarmsOnly.Load() {
+		t.Fatalf("after the PIN: tab %v, alarms only %v; want the tab", d.cat, alarmsOnly.Load())
 	}
 }

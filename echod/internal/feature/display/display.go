@@ -2584,7 +2584,7 @@ func (d *Display) OpenSheet(name string) bool {
 	}
 	// Asked for from Home Assistant or by voice, the rows behind the lock ask for the PIN all the same,
 	// and so does the screen itself with Ask for the PIN to open Settings on (askFirst).
-	d.askFirst(func() {
+	d.askFirstFor(cat, func() {
 		d.closeDrawer()
 		d.mu.Lock()
 		d.sheet, d.cat, d.picker, d.restartArm = true, cat, "", time.Time{}

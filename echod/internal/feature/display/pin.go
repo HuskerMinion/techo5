@@ -172,14 +172,53 @@ func gate(id, what string, up func() bool, tap func()) {
 // on (#799), once the right PIN is in, the pad up first under its Settings title. The right PIN opens
 // the lock as any right PIN does, so the rows behind it do not ask again until the screen closes; Cancel
 // or a wrong PIN leaves the screen shut, and the wrong tries count toward the wait as ever.
+//
+// A pad already up for something else (an Allow, a let-in, a setting) is left as it is: a request for
+// the settings from Home Assistant or by voice does not take it over, or the PIN typed for that would
+// open the settings in its place and lose what it was typed for.
 func (d *Display) askFirst(open func()) {
 	if !security.AskToOpen() {
 		open()
 		return
 	}
+	if pinIsOpen() {
+		slog.Info("settings: the PIN pad is up for something else; the settings wait")
+		return
+	}
 	slog.Info("settings: the PIN first")
-	openPIN("", open)
+	openPIN("", func() {
+		alarmsOnly.Store(false)
+		open()
+	})
 	d.wake()
+}
+
+// alarmsOnly is the settings screen opened on the alarms with no PIN, Ask for the PIN to open Settings
+// on: the alarms are part of using the device, as their rows are everyday, but another tab from there
+// asks for the PIN as the screen itself would. It ends as the screen closes.
+var alarmsOnly atomic.Bool
+
+// askFirstFor is askFirst for the settings opened on one tab: the alarms open as they are.
+func (d *Display) askFirstFor(cat category, open func()) {
+	// Settings already open past the PIN stay open past it: the alarms asked for over them are no
+	// reason to ask again for the rest.
+	past := sheetWasOpen.Load() && !alarmsOnly.Load()
+	if cat == catAlarms && security.AskToOpen() && !past {
+		alarmsOnly.Store(true)
+		open()
+		return
+	}
+	d.askFirst(open)
+}
+
+// tabFirst is a tap on another tab: from the alarms opened with no PIN it asks for the PIN first, and
+// otherwise it changes the tab now.
+func (d *Display) tabFirst(cat category, change func()) {
+	if alarmsOnly.Load() && cat != catAlarms {
+		d.askFirst(change)
+		return
+	}
+	change()
 }
 
 // stillHere keeps an open lock open while the settings are being touched, everyday rows and scrolling
@@ -197,6 +236,7 @@ var sheetWasOpen atomic.Bool
 // setting does not leave the rest open behind a screen that has gone.
 func relockOnClose(open bool) {
 	if sheetWasOpen.Swap(open) && !open {
+		alarmsOnly.Store(false)
 		security.Relock()
 	}
 }
