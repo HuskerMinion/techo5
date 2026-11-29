@@ -23,16 +23,25 @@ type fakeHost struct {
 	silent  bool   // hostapd never says AP-ENABLED
 	failCmd string // a command line containing this fails
 	taken   []*net.IPNet
+	chains  map[string]bool   // the hotspot's chains that exist, by "command table name"
+	tops    map[string]string // what `-S` lists for a built-in chain, by "command table chain"
+	owners  map[string]string // who a file was given to (chown), "user:group"
+	keepX   bool              // -X never takes a chain out
 }
 
 func newFakeHost() *fakeHost {
 	return &fakeHost{
 		files: map[string][]byte{
 			ipForward:          []byte("0\n"),
-			"/etc/resolv.conf": []byte("nameserver 192.0.2.53\n"),
+			"/etc/resolv.conf": []byte("nameserver 192.0.2.53\nnameserver 100.100.100.100\n"),
+			"/etc/passwd":      []byte("root:x:0:0:root:/root:/bin/sh\ntecho5-dns:x:90:90:techo5-dns:/var/empty:/sbin/nologin\n"),
+			"/etc/group":       []byte("root:x:0:root\ninet:x:3003:avahi,techo5-dns\n"),
 		},
-		modes: map[string]os.FileMode{},
-		procs: map[string]*fakeProc{},
+		chains: map[string]bool{},
+		tops:   map[string]string{},
+		owners: map[string]string{},
+		modes:  map[string]os.FileMode{},
+		procs:  map[string]*fakeProc{},
 	}
 }
 
@@ -48,9 +57,50 @@ func (f *fakeHost) run(_ context.Context, name string, args ...string) (string, 
 	case "iw dev wlan0 link":
 		return "Connected to 02:00:00:00:00:01 (on wlan0)\n\tSSID: Example Inn\n\tfreq: 5180\n", nil
 	case "ip -4 route show default":
-		return "default via 192.0.2.1 dev wlan0\n", nil
-	case ipt + " -w -S FORWARD":
-		return "-P FORWARD ACCEPT\n-A FORWARD -j " + chainFwd + "\n", nil
+		return "default via 192.0.2.1 dev wlan0 metric 302\n", nil
+	case "ip -4 route show dev wlan0 scope link":
+		return "192.0.2.0/24 proto kernel src 192.0.2.40\n", nil
+	case "ip -4 route get 192.0.2.53":
+		return "192.0.2.53 dev wlan0 src 192.0.2.40 uid 0\n    cache\n", nil
+	case "ip -4 route get 100.100.100.100":
+		return "100.100.100.100 dev tailscale0 table 52 src 100.64.0.10 uid 0\n    cache\n", nil
+	}
+	// iptables: the hotspot's chains made and taken out, and listed only while they are there.
+	if (name == ipt || name == ip6t) && len(args) >= 2 {
+		table, rest := "filter", args[1:]
+		if len(rest) >= 2 && rest[0] == "-t" {
+			table, rest = rest[1], rest[2:]
+		}
+		if len(rest) >= 2 {
+			key := name + " " + table + " " + rest[1]
+			switch rest[0] {
+			case "-N":
+				f.chains[key] = true
+			case "-X":
+				if !f.keepX {
+					delete(f.chains, key)
+				}
+			case "-S":
+				if strings.HasPrefix(rest[1], "TECHO5-") {
+					if !f.chains[key] {
+						return "", errors.New("no chain")
+					}
+					return "", nil
+				}
+				if l, ok := f.tops[key]; ok {
+					return l, nil
+				}
+				for _, t := range tops {
+					if t.cmd == name && t.table == table && t.chain == rest[1] {
+						out := "-P " + t.chain + " ACCEPT\n"
+						for _, o := range t.ours {
+							out += "-A " + t.chain + " " + o + "\n"
+						}
+						return out + "-A " + t.chain + " -j ts-forward\n", nil
+					}
+				}
+			}
+		}
 	}
 	return "", nil
 }
@@ -91,7 +141,14 @@ func (f *fakeHost) write(path string, b []byte, mode os.FileMode) error {
 	return nil
 }
 
-func (f *fakeHost) mkdir(path string) error { return f.write(path, nil, 0o700) }
+func (f *fakeHost) mkdir(path string, mode os.FileMode) error { return f.write(path, nil, mode) }
+
+func (f *fakeHost) chown(path, user, group string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.owners[path] = user + ":" + group
+	return nil
+}
 
 func (f *fakeHost) removeAll(path string) error {
 	f.mu.Lock()

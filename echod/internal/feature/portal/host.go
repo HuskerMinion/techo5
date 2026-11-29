@@ -26,7 +26,9 @@ type host interface {
 	start(name string, args []string, line func(string)) (proc, error)
 	read(path string) ([]byte, error)
 	write(path string, b []byte, mode os.FileMode) error
-	mkdir(path string) error
+	mkdir(path string, mode os.FileMode) error
+	// chown gives path to user and group, by name.
+	chown(path, user, group string) error
 	removeAll(path string) error
 	exists(path string) bool
 	// have is whether a command is in the image.
@@ -124,7 +126,33 @@ func (realHost) write(path string, b []byte, mode os.FileMode) error {
 	return os.WriteFile(path, b, mode)
 }
 
-func (realHost) mkdir(path string) error { return os.MkdirAll(path, 0o700) }
+func (realHost) mkdir(path string, mode os.FileMode) error {
+	if err := os.MkdirAll(path, mode); err != nil {
+		return err
+	}
+	return os.Chmod(path, mode) // MkdirAll's mode is under the umask, and a folder left before keeps its own
+}
+
+func (realHost) chown(path, user, group string) error {
+	uid, err := idOf("/etc/passwd", user)
+	if err != nil {
+		return err
+	}
+	gid, err := idOf("/etc/group", group)
+	if err != nil {
+		return err
+	}
+	return os.Chown(path, uid, gid)
+}
+
+// idOf is the number of name in an /etc/passwd or /etc/group file (its third field).
+func idOf(file, name string) (int, error) {
+	b, err := os.ReadFile(file)
+	if err != nil {
+		return 0, err
+	}
+	return lookupID(string(b), name)
+}
 
 func (realHost) removeAll(path string) error { return os.RemoveAll(path) }
 

@@ -50,6 +50,16 @@ type plan struct {
 	subnet   *net.IPNet // a /24 of its own
 	wan      string     // the Wi-Fi link, wlan0
 	upstream []string   // the name servers dnsmasq asks, the device's own
+	// What the phones may reach on the Wi-Fi link's side (destinations): the link's gateway, the name
+	// servers and the sign-in page's addresses; and what they may not: the link's own subnets (lan),
+	// where the network's other devices are. Beyond those, the internet.
+	wanGateway string
+	lan        []string
+	signIn     []string
+	signInHost string // the name or address signIn is of
+	// dnsUser and dnsGroup are who dnsmasq runs as once it has its sockets: a user of its own that owns
+	// nothing but the leases, in the inet group these kernels give a network socket only to.
+	dnsUser, dnsGroup string
 	// route is whether the hotspot's phones are routed out the Wi-Fi link, which signing in to a
 	// network's page needs. Off, nothing is forwarded at all and ip_forward is left alone: a hotspot
 	// that only leads to the device itself.
@@ -68,8 +78,11 @@ func (p plan) host(n byte) string {
 	return net.IPv4(ip[0], ip[1], ip[2], n).String()
 }
 
-// hostapdConfig is hostapd's configuration: WPA2 with the session's password, on a 2.4 GHz channel,
-// phones kept from each other (ap_isolate), and no control socket, since nothing here talks to it.
+// hostapdConfig is hostapd's configuration: WPA2 with the session's password, on a 2.4 GHz channel, two
+// stations at most (and only the first phone given an address is let past the firewall: session.lockTo),
+// phones kept from each other where the driver does it (ap_isolate), nothing to syslog, and no control
+// socket, since nothing here talks to it. Management frame protection (ieee80211w) is left off: whether
+// Amazon's driver takes it is not known, and a hotspot that does not start helps nobody.
 func (p plan) hostapdConfig() string {
 	return strings.Join([]string{
 		"# The sign-in hotspot (echod feature/portal). Removed when it stops.",
@@ -85,22 +98,23 @@ func (p plan) hostapdConfig() string {
 		"wpa_key_mgmt=WPA-PSK",
 		"rsn_pairwise=CCMP",
 		"wpa_passphrase=" + p.password,
-		"max_num_sta=8",
+		"max_num_sta=2",
 		"ap_isolate=1",
+		"logger_syslog=0",
 		"",
 	}, "\n")
 }
 
 // dnsmasqArgs is dnsmasq's command line: DHCP and DNS on the hotspot only, from the hotspot's address
 // only, names asked of the device's own name servers, leases in /run, no file of its own read, and
-// nothing logged (not even DHCP, which would name the phones). As root: its default user is not on the
-// image, and it binds nothing but the hotspot's address.
+// nothing logged (not even DHCP, which would name the phones). It drops root for dnsUser once its
+// sockets are open, keeping only the capabilities DHCP needs, which dnsmasq does by itself.
 func (p plan) dnsmasqArgs() []string {
 	gw := p.gateway()
 	args := []string{
 		"--keep-in-foreground",
 		"--conf-file=/dev/null",
-		"--user=root", "--group=root",
+		"--user=" + p.dnsUser, "--group=" + p.dnsGroup,
 		"--interface=" + apIface, "--except-interface=lo", "--bind-interfaces",
 		"--listen-address=" + gw,
 		"--no-resolv", "--no-hosts", "--no-poll",
@@ -127,11 +141,18 @@ const (
 	chainIn    = "TECHO5-AP-IN"    // INPUT from ap0: DHCP and DNS to the hotspot's address, nothing else
 	chainFwd   = "TECHO5-AP-FWD"   // FORWARD: ap0 to the Wi-Fi link and the replies back, nothing else
 	chainGuard = "TECHO5-AP-GUARD" // the same in mangle, before anything in filter can let more through
+	chainDst   = "TECHO5-AP-DST"   // mangle: where on the Wi-Fi link's side a phone may go
 	chainNat   = "TECHO5-AP-NAT"   // the hotspot's subnet masqueraded out the Wi-Fi link
 
 	ipt  = "iptables-legacy"
 	ip6t = "ip6tables-legacy"
 )
+
+// privateNets are the ranges a phone may reach on the Wi-Fi link's side only as the sign-in page, the
+// name servers or the gateway: other private networks routed beyond the link, which at a hotel are the
+// hotel's own and at home are the house. 100.64.0.0/10 is not among them: some hotels number their
+// guests in it, and the tailnet is fenced by interface (only out wlan0 is forwarded at all).
+var privateNets = []string{"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16"}
 
 // firewall is the rules that fence the hotspot in, in the order they go in.
 //
@@ -139,21 +160,25 @@ const (
 // the hotspot's address, and drops the rest: nothing the device serves (the setup page, SSH, 6053, the
 // music receivers, the camera, add-ons) is reachable from the hotspot, nor is any of its other addresses.
 //
-// FORWARD is ap0 out to the Wi-Fi link (to anything on that side, private addresses included: a
-// network's sign-in page is often served from its own LAN) and the conntrack replies back, never the
-// tailnet's range whichever way it would go, and nothing else at all while
-// the hotspot runs: never into tailscale0 or netbird0, never from the Wi-Fi link into ap0. The jump is
-// first in FORWARD for every packet (the device forwards nothing of its own, and ip_forward is on only
-// for this), so the FORWARD policy, ACCEPT, never decides. Tailscale's own chain, which accepts anything
-// out tailscale0, can be put above it when tailscaled starts, so the same fence is in mangle as well,
-// which is walked first and which tailscaled leaves alone; the filter jump is also put back on top if it
-// is found under another (guardCheck).
+// FORWARD is ap0 out to the Wi-Fi link and the conntrack replies back, and nothing else at all while the
+// hotspot runs: never into tailscale0 or netbird0 or out any interface but wlan0, never from the Wi-Fi
+// link into ap0. On the link's side a phone reaches the gateway, the name servers and the sign-in page
+// (chainDst), and the internet beyond the gateway; not the link's own subnets or other private networks,
+// so it cannot reach the network's other devices (a hotel's other guests, or a house's own devices and
+// its Home Assistant, on a network wrongly taken for one that wants a sign-in).
+//
+// The jump is first in FORWARD for every packet (the device forwards nothing of its own, and ip_forward
+// is on only for this), so the FORWARD policy, ACCEPT, never decides. Tailscale's own chain, which
+// accepts anything out tailscale0, can be put above it when tailscaled starts, so the fence, with the
+// destinations, is in mangle, which is walked first and which tailscaled leaves alone; and each jump is
+// put back on top when it is found under another (guard).
 //
 // IPv6 from or to ap0 is dropped: the hotspot is IPv4 only, and a phone's link-local address must not
 // reach the device's services over the back door.
 func (p plan) firewall() [][]string {
 	sub, gw, wan := p.subnet.String(), p.gateway(), p.wan
 	w := func(t string, args ...string) []string { return append([]string{t, "-w"}, args...) }
+	m := func(args ...string) []string { return append([]string{ipt, "-w", "-t", "mangle"}, args...) }
 	rules := [][]string{
 		w(ipt, "-N", chainIn),
 		w(ipt, "-A", chainIn, "-p", "udp", "--sport", "68", "--dport", "67", "-d", "255.255.255.255", "-j", "ACCEPT"),
@@ -166,23 +191,31 @@ func (p plan) firewall() [][]string {
 	}
 	if p.route {
 		rules = append(rules,
-			w(ipt, "-A", chainFwd, "-d", tailnet, "-j", "DROP"),
 			w(ipt, "-A", chainFwd, "-i", apIface, "-o", wan, "-s", sub, "-j", "ACCEPT"),
 			w(ipt, "-A", chainFwd, "-i", wan, "-o", apIface, "-d", sub, "-m", "state", "--state", "ESTABLISHED,RELATED", "-j", "ACCEPT"))
 	}
 	rules = append(rules,
 		w(ipt, "-A", chainFwd, "-j", "DROP"),
-		w(ipt, "-I", "FORWARD", "1", "-j", chainFwd),
-		w(ipt, "-t", "mangle", "-N", chainGuard))
+		w(ipt, "-I", "FORWARD", "1", "-j", chainFwd))
+	if p.route {
+		rules = append(rules, m("-N", chainDst))
+		for _, d := range p.allowed() {
+			rules = append(rules, m("-A", chainDst, "-d", d, "-j", "ACCEPT"))
+		}
+		for _, d := range append(append([]string(nil), p.lan...), privateNets...) {
+			rules = append(rules, m("-A", chainDst, "-d", d, "-j", "DROP"))
+		}
+		rules = append(rules, m("-A", chainDst, "-j", "ACCEPT"))
+	}
+	rules = append(rules, m("-N", chainGuard))
 	if p.route {
 		rules = append(rules,
-			w(ipt, "-t", "mangle", "-A", chainGuard, "-d", tailnet, "-j", "DROP"),
-			w(ipt, "-t", "mangle", "-A", chainGuard, "-i", apIface, "-o", wan, "-s", sub, "-j", "RETURN"),
-			w(ipt, "-t", "mangle", "-A", chainGuard, "-i", wan, "-o", apIface, "-d", sub, "-m", "state", "--state", "ESTABLISHED,RELATED", "-j", "RETURN"))
+			m("-A", chainGuard, "-i", apIface, "-o", wan, "-s", sub, "-j", chainDst),
+			m("-A", chainGuard, "-i", wan, "-o", apIface, "-d", sub, "-m", "state", "--state", "ESTABLISHED,RELATED", "-j", "RETURN"))
 	}
 	rules = append(rules,
-		w(ipt, "-t", "mangle", "-A", chainGuard, "-j", "DROP"),
-		w(ipt, "-t", "mangle", "-I", "FORWARD", "1", "-j", chainGuard))
+		m("-A", chainGuard, "-j", "DROP"),
+		m("-I", "FORWARD", "1", "-j", chainGuard))
 	if p.route {
 		rules = append(rules,
 			w(ipt, "-t", "nat", "-N", chainNat),
@@ -200,44 +233,100 @@ func (p plan) firewall() [][]string {
 	)
 }
 
-// jumps are the rules that send packets to the hotspot's chains: deleted (each as often as it is there)
-// before the chains themselves can go.
-var jumps = [][]string{
-	{ipt, "-w", "-D", "INPUT", "-i", apIface, "-j", chainIn},
-	{ipt, "-w", "-D", "FORWARD", "-j", chainFwd},
-	{ipt, "-w", "-t", "mangle", "-D", "FORWARD", "-j", chainGuard},
-	{ipt, "-w", "-t", "nat", "-D", "POSTROUTING", "-j", chainNat},
-	{ip6t, "-w", "-D", "INPUT", "-i", apIface, "-j", chainIn},
-	{ip6t, "-w", "-D", "FORWARD", "-i", apIface, "-j", chainFwd},
-	{ip6t, "-w", "-D", "FORWARD", "-o", apIface, "-j", chainFwd},
+// allowed is the destinations on the link's side a phone reaches whatever subnet they are in: the
+// gateway, the name servers and the sign-in page, each once.
+func (p plan) allowed() []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, d := range append(append([]string{p.wanGateway}, p.upstream...), p.signIn...) {
+		if d != "" && !seen[d] {
+			seen[d] = true
+			out = append(out, d)
+		}
+	}
+	return out
 }
 
-// chains are the hotspot's chains, by command and table, emptied and removed after the jumps.
+// allowRule lets the phones reach one more address of the sign-in page, found during the session.
+func allowRule(ip string) []string {
+	return []string{ipt, "-w", "-t", "mangle", "-I", chainDst, "1", "-d", ip, "-j", "ACCEPT"}
+}
+
+// lockRules let only the phone with hardware address mac past the fence: put in when the first phone
+// is given an address, so another that joins with the password (read off the screen over a shoulder)
+// gets no address, no name and no way out, whatever the driver does with max_num_sta and ap_isolate.
+func lockRules(mac string) [][]string {
+	return [][]string{
+		{ipt, "-w", "-I", chainIn, "1", "-m", "mac", "!", "--mac-source", mac, "-j", "DROP"},
+		{ipt, "-w", "-t", "mangle", "-I", chainGuard, "1", "-i", apIface, "-m", "mac", "!", "--mac-source", mac, "-j", "DROP"},
+	}
+}
+
+// jumps are the rules that send packets to the hotspot's chains: deleted (each as often as it is there)
+// before the chains themselves can go. guard is whether a jump is the mangle fence's.
+var jumps = []struct {
+	rule  []string
+	guard bool
+}{
+	{[]string{ipt, "-w", "-D", "INPUT", "-i", apIface, "-j", chainIn}, false},
+	{[]string{ipt, "-w", "-D", "FORWARD", "-j", chainFwd}, false},
+	{[]string{ipt, "-w", "-t", "mangle", "-D", "FORWARD", "-j", chainGuard}, true},
+	{[]string{ipt, "-w", "-t", "nat", "-D", "POSTROUTING", "-j", chainNat}, false},
+	{[]string{ip6t, "-w", "-D", "INPUT", "-i", apIface, "-j", chainIn}, false},
+	{[]string{ip6t, "-w", "-D", "FORWARD", "-i", apIface, "-j", chainFwd}, false},
+	{[]string{ip6t, "-w", "-D", "FORWARD", "-o", apIface, "-j", chainFwd}, false},
+}
+
+// chains are the hotspot's chains, by command and table, emptied and removed after the jumps; the
+// fence's own chain before the destinations it jumps to.
 var chains = []struct {
 	cmd, table, name string
+	guard            bool
 }{
-	{ipt, "filter", chainIn},
-	{ipt, "filter", chainFwd},
-	{ipt, "mangle", chainGuard},
-	{ipt, "nat", chainNat},
-	{ip6t, "filter", chainIn},
-	{ip6t, "filter", chainFwd},
+	{ipt, "filter", chainIn, false},
+	{ipt, "filter", chainFwd, false},
+	{ipt, "mangle", chainGuard, true},
+	{ipt, "mangle", chainDst, true},
+	{ipt, "nat", chainNat, false},
+	{ip6t, "filter", chainIn, false},
+	{ip6t, "filter", chainFwd, false},
 }
 
 // unfirewall is the rules that take the hotspot's chains away again. Every one is run whatever came
 // before it, and each jump as often as it might be there (up to a few), so what a failed start or a
-// daemon that died partway left behind goes too.
-func unfirewall() [][]string {
+// daemon that died partway left behind goes too. keepGuard leaves the mangle fence where it is: for
+// forwarding that could not be turned back off, when the fence is all that keeps anything from being
+// forwarded anywhere.
+func unfirewall(keepGuard bool) [][]string {
 	var out [][]string
 	for _, j := range jumps {
+		if j.guard && keepGuard {
+			continue
+		}
 		for i := 0; i < 4; i++ {
-			out = append(out, j)
+			out = append(out, j.rule)
 		}
 	}
 	for _, c := range chains {
+		if c.guard && keepGuard {
+			continue
+		}
 		for _, op := range []string{"-F", "-X"} {
 			out = append(out, []string{c.cmd, "-w", "-t", c.table, op, c.name})
 		}
+	}
+	return out
+}
+
+// leftChains are the commands that find a chain of the hotspot's still there: each succeeds only for a
+// chain that is.
+func leftChains(keepGuard bool) [][]string {
+	var out [][]string
+	for _, c := range chains {
+		if c.guard && keepGuard {
+			continue
+		}
+		out = append(out, []string{c.cmd, "-w", "-t", c.table, "-S", c.name})
 	}
 	return out
 }
@@ -253,15 +342,40 @@ var guardChecks = [][]string{
 	{ip6t, "-w", "-C", "FORWARD", "-o", apIface, "-j", chainFwd},
 }
 
-// firstForward is whether `iptables -S FORWARD` lists the hotspot's jump before any other rule.
-func firstForward(listing string) bool {
+// tops are the built-in chains whose first rules must be the hotspot's jumps, so nothing put in above
+// them later decides first: by command, table, chain, and the jumps (as -S lists them, less "-A chain").
+var tops = []struct {
+	cmd, table, chain string
+	ours              []string
+}{
+	{ipt, "filter", "INPUT", []string{"-i " + apIface + " -j " + chainIn}},
+	{ipt, "filter", "FORWARD", []string{"-j " + chainFwd}},
+	{ipt, "mangle", "FORWARD", []string{"-j " + chainGuard}},
+	{ip6t, "filter", "INPUT", []string{"-i " + apIface + " -j " + chainIn}},
+	{ip6t, "filter", "FORWARD", []string{"-o " + apIface + " -j " + chainFwd, "-i " + apIface + " -j " + chainFwd}},
+}
+
+// onTop is whether `-S chain` lists ours as the chain's first rules, in any order among themselves.
+func onTop(listing, chain string, ours []string) bool {
+	want := map[string]bool{}
+	for _, o := range ours {
+		want["-A "+chain+" "+o] = true
+	}
+	n := 0
 	for _, line := range strings.Split(listing, "\n") {
 		line = strings.TrimSpace(line)
-		if strings.HasPrefix(line, "-A FORWARD ") {
-			return line == "-A FORWARD -j "+chainFwd
+		if !strings.HasPrefix(line, "-A "+chain+" ") {
+			continue
 		}
+		if n == len(ours) {
+			break
+		}
+		if !want[line] {
+			return false
+		}
+		n++
 	}
-	return false
+	return n == len(ours)
 }
 
 // candidates are the subnets the hotspot can take, in order: unusual ones, so that the first is almost
@@ -346,11 +460,9 @@ func linkFreq(out string) int {
 }
 
 // nameServers is the servers dnsmasq passes the phones' questions to: the device's own, from its
-// resolv.conf. Only IPv4 ones off the device and outside the tailnet: a tailnet resolver would answer
-// with the tailnet's names. With none of those, the gateway (`ip -4 route show default`), which on
-// almost every network is a name server too.
-func nameServers(resolv, defaultRoute string) []string {
-	_, tn, _ := net.ParseCIDR(tailnet)
+// resolv.conf, IPv4 and off the device; with none of those, the gateway, which on almost every network
+// is a name server too. Run.plan keeps only those reached out the Wi-Fi link (throughLink).
+func nameServers(resolv, gateway string) []string {
 	var out []string
 	for _, line := range strings.Split(resolv, "\n") {
 		f := strings.Fields(line)
@@ -358,25 +470,58 @@ func nameServers(resolv, defaultRoute string) []string {
 			continue
 		}
 		ip := net.ParseIP(f[1]).To4()
-		if ip == nil || ip.IsLoopback() || ip.IsUnspecified() || ip.IsLinkLocalUnicast() || tn.Contains(ip) {
+		if ip == nil || ip.IsLoopback() || ip.IsUnspecified() || ip.IsLinkLocalUnicast() {
 			continue
 		}
 		out = append(out, ip.String())
 	}
-	if len(out) > 0 {
-		return out
+	if len(out) == 0 && gateway != "" {
+		out = []string{gateway}
 	}
-	for _, line := range strings.Split(defaultRoute, "\n") {
-		f := strings.Fields(line)
-		for i := 0; i+1 < len(f); i++ {
-			if f[i] == "via" {
-				if ip := net.ParseIP(f[i+1]).To4(); ip != nil && !tn.Contains(ip) {
-					return []string{ip.String()}
-				}
-			}
+	return out
+}
+
+// lookupID is name's number in the text of an /etc/passwd or /etc/group file.
+func lookupID(text, name string) (int, error) {
+	for _, line := range strings.Split(text, "\n") {
+		f := strings.Split(line, ":")
+		if len(f) >= 3 && f[0] == name {
+			return strconv.Atoi(f[2])
 		}
 	}
-	return nil
+	return 0, fmt.Errorf("portal: no %s on this image", name)
+}
+
+// throughLink is whether `ip route get <address>` sends it out the Wi-Fi link (wan): a name server
+// reached another way (over the tailnet, say) is no use to the hotspot's phones.
+func throughLink(routeGet, wan string) bool {
+	f := strings.Fields(routeGet)
+	for i := 0; i+1 < len(f); i++ {
+		if f[i] == "dev" {
+			return f[i+1] == wan
+		}
+	}
+	return false
+}
+
+// defaultGateway is the gateway out the Wi-Fi link in `ip -4 route show default`, empty for none.
+func defaultGateway(defaultRoute, wan string) string {
+	for _, line := range strings.Split(defaultRoute, "\n") {
+		f := strings.Fields(line)
+		via, dev := "", ""
+		for i := 0; i+1 < len(f); i++ {
+			switch f[i] {
+			case "via":
+				via = f[i+1]
+			case "dev":
+				dev = f[i+1]
+			}
+		}
+		if ip := net.ParseIP(via).To4(); ip != nil && dev == wan {
+			return ip.String()
+		}
+	}
+	return ""
 }
 
 // ssidFor is the hotspot's name: TECHO5- and the last four hex digits of the Wi-Fi address, so two

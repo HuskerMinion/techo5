@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"sync"
 	"time"
@@ -13,6 +14,10 @@ import (
 // given up. A variable, for the tests.
 var readyWithin = 15 * time.Second
 
+// stepWithin is how long each command of a teardown has: its own, so one that hangs (an iptables lock
+// held elsewhere) cannot use up the time of those after it.
+const stepWithin = 5 * time.Second
+
 // session is one hotspot, from the first rule going in to the last thing it set up being taken away.
 type session struct {
 	h  host
@@ -20,10 +25,13 @@ type session struct {
 
 	hostapd, dnsmasq proc
 
-	mu     sync.Mutex
-	ready  chan struct{} // closed when hostapd says AP-ENABLED
-	isUp   bool
-	joined map[string]bool // the phones that joined, by hardware address; only ever counted
+	mu      sync.Mutex
+	ready   chan struct{} // closed when hostapd says AP-ENABLED
+	isUp    bool
+	joined  map[string]bool // the phones that joined, by hardware address; only ever counted
+	locked  string          // the one phone let past the fence, once it has an address
+	allowed map[string]bool // the sign-in page's addresses the phones may reach
+	hosts   map[string]bool // the sign-in page's hosts, as redirects named them, already let through
 
 	// What was changed, for teardown to put back: ip_forward's value before (nil: not touched).
 	forward []byte
@@ -35,7 +43,11 @@ type session struct {
 // first (so ap0 is closed before anything can join), then hostapd, the address, forwarding, and last
 // dnsmasq. Any step that fails takes everything back down (teardown) before the error is returned.
 func openSession(ctx context.Context, h host, pl plan) (*session, error) {
-	s := &session{h: h, pl: pl, ready: make(chan struct{}), joined: map[string]bool{}}
+	s := &session{h: h, pl: pl, ready: make(chan struct{}), joined: map[string]bool{}, allowed: map[string]bool{},
+		hosts: map[string]bool{pl.signInHost: true}}
+	for _, ip := range pl.signIn {
+		s.allowed[ip] = true
+	}
 	if err := s.open(ctx); err != nil {
 		s.teardown()
 		return nil, err
@@ -46,7 +58,8 @@ func openSession(ctx context.Context, h host, pl plan) (*session, error) {
 func (s *session) open(ctx context.Context) error {
 	h, pl := s.h, s.pl
 	h.hold(true) // the keeper must not restart the supplicant under the hotspot
-	if err := h.mkdir(runDir); err != nil {
+	// The folder can be passed through (not read) by dnsmasq's user, for the one file it owns there.
+	if err := h.mkdir(runDir, 0o711); err != nil {
 		return err
 	}
 	for _, r := range pl.firewall() {
@@ -94,6 +107,13 @@ func (s *session) open(ctx context.Context) error {
 			return err
 		}
 	}
+	// The leases are the one file dnsmasq writes once it is no longer root.
+	if err := h.write(leaseFile, nil, 0o600); err != nil {
+		return err
+	}
+	if err := h.chown(leaseFile, pl.dnsUser, pl.dnsGroup); err != nil {
+		return err
+	}
 	d, err := h.start("dnsmasq", pl.dnsmasqArgs(), nil)
 	if err != nil {
 		return err
@@ -121,18 +141,86 @@ func (s *session) hostapdLine(line string) {
 	}
 }
 
+// leases is the hardware addresses dnsmasq has given addresses to, the first first: dnsmasq writes the
+// file afresh with the newest lease at the top, so the first given is the last line.
+func (s *session) leases() []string {
+	b, _ := s.h.read(leaseFile)
+	var macs []string
+	lines := strings.Split(string(b), "\n")
+	for i := len(lines) - 1; i >= 0; i-- {
+		if f := strings.Fields(lines[i]); len(f) >= 3 {
+			macs = append(macs, strings.ToLower(f[1]))
+		}
+	}
+	return macs
+}
+
 // phones is how many phones have joined the hotspot: those hostapd said joined, and those dnsmasq gave
 // an address to, which counts them where hostapd printed nothing.
 func (s *session) phones() int {
-	b, _ := s.h.read(leaseFile)
+	macs := s.leases()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for _, line := range strings.Split(string(b), "\n") {
-		if f := strings.Fields(line); len(f) >= 3 {
-			s.joined[strings.ToLower(f[1])] = true
-		}
+	for _, m := range macs {
+		s.joined[m] = true
 	}
 	return len(s.joined)
+}
+
+// lockTo lets only the first phone given an address past the fence (lockRules), once there is one.
+// Max_num_sta and ap_isolate are left to a driver that may not keep them; this does not depend on it.
+func (s *session) lockTo(ctx context.Context) error {
+	s.mu.Lock()
+	locked := s.locked
+	s.mu.Unlock()
+	if locked != "" {
+		return nil
+	}
+	macs := s.leases()
+	if len(macs) == 0 {
+		return nil
+	}
+	for _, r := range lockRules(macs[0]) {
+		if _, err := s.h.run(ctx, r[0], r[1:]...); err != nil {
+			return fmt.Errorf("portal: the hotspot's firewall: %w", err)
+		}
+	}
+	s.mu.Lock()
+	s.locked = macs[0]
+	s.mu.Unlock()
+	return nil
+}
+
+// allow lets the phones reach addresses of the sign-in page found during the session (a redirect to
+// another host than the first).
+func (s *session) allow(ctx context.Context, ips []string) error {
+	if !s.pl.route {
+		return nil
+	}
+	for _, ip := range ips {
+		s.mu.Lock()
+		had := s.allowed[ip]
+		s.allowed[ip] = true
+		s.mu.Unlock()
+		if had {
+			continue
+		}
+		r := allowRule(ip)
+		if _, err := s.h.run(ctx, r[0], r[1:]...); err != nil {
+			return fmt.Errorf("portal: the hotspot's firewall: %w", err)
+		}
+	}
+	return nil
+}
+
+// seenHost is whether a redirect's host has been let through already, and marks it as it now is: its
+// name is looked up once a session, not at every look.
+func (s *session) seenHost(host string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	had := s.hosts[host]
+	s.hosts[host] = true
+	return had
 }
 
 // gone is whether hostapd or dnsmasq has stopped by itself.
@@ -150,25 +238,34 @@ func (s *session) gone() bool {
 	return false
 }
 
-// guard checks the fence is still whole: each jump still there, the filter FORWARD jump on top of every
-// other (put back there when it is not, as tailscaled starting can put its own above it). A jump that
-// is gone is an error, and the session ends on it.
+// guard checks the fence is still whole: each jump still there, and each on top of its chain (put back
+// there when it is not, as tailscaled starting puts its own above it). A jump that is gone is an error,
+// and the session ends on it.
 func (s *session) guard(ctx context.Context) error {
 	for _, c := range guardChecks {
 		if _, err := s.h.run(ctx, c[0], c[1:]...); err != nil {
 			return fmt.Errorf("portal: the hotspot's firewall changed: %w", err)
 		}
 	}
-	out, err := s.h.run(ctx, ipt, "-w", "-S", "FORWARD")
-	if err != nil {
-		return err
-	}
-	if !firstForward(out) {
-		if _, err := s.h.run(ctx, ipt, "-w", "-D", "FORWARD", "-j", chainFwd); err != nil {
+	for _, t := range tops {
+		out, err := s.h.run(ctx, t.cmd, "-w", "-t", t.table, "-S", t.chain)
+		if err != nil {
 			return err
 		}
-		if _, err := s.h.run(ctx, ipt, "-w", "-I", "FORWARD", "1", "-j", chainFwd); err != nil {
-			return err
+		if onTop(out, t.chain, t.ours) {
+			continue
+		}
+		// Each taken out and put in at the top again, the last first, so they end in their order.
+		for i := len(t.ours) - 1; i >= 0; i-- {
+			spec := strings.Fields(t.ours[i])
+			del := append([]string{"-w", "-t", t.table, "-D", t.chain}, spec...)
+			ins := append([]string{"-w", "-t", t.table, "-I", t.chain, "1"}, spec...)
+			if _, err := s.h.run(ctx, t.cmd, del...); err != nil {
+				return err
+			}
+			if _, err := s.h.run(ctx, t.cmd, ins...); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
@@ -185,38 +282,69 @@ func (s *session) teardown() {
 				p.stop()
 			}
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
 		if s.forward != nil {
 			_ = s.h.write(ipForward, s.forward, 0o644)
 		}
-		undo(ctx, s.h)
+		undo(s.h)
 	})
 }
 
+// step runs one command of a teardown with its own time.
+func step(h host, r []string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), stepWithin)
+	defer cancel()
+	_, err := h.run(ctx, r[0], r[1:]...)
+	return err
+}
+
 // undo is the part of a teardown that needs no session: the address, the firewall, the files and the
-// flag. It is also the cleanup after a daemon that died with a hotspot up, which first stops what that
-// daemon left running, by its pid files, and puts ip_forward back from what it kept.
-func undo(ctx context.Context, h host) {
-	_, _ = h.run(ctx, "ip", "addr", "flush", "dev", apIface)
-	_, _ = h.run(ctx, "ip", "link", "set", apIface, "down")
-	for _, r := range unfirewall() {
-		_, _ = h.run(ctx, r[0], r[1:]...)
+// flag. It is also the end of the cleanup after a daemon that died with a hotspot up.
+//
+// Forwarding that is still on after it was put back (it was on before, or the write did not take)
+// keeps the mangle fence, which then is all that stops the device forwarding anything anywhere, and
+// says so. The folder in /run goes only once every chain is gone, so a teardown that could not finish
+// is finished by the next start (cleanup); the password's file goes in any case.
+func undo(h host) {
+	_ = step(h, []string{"ip", "addr", "flush", "dev", apIface})
+	_ = step(h, []string{"ip", "link", "set", apIface, "down"})
+	keepGuard := false
+	if b, err := h.read(ipForward); err == nil && strings.TrimSpace(string(b)) == "1" {
+		keepGuard = true
+		slog.Warn("portal: forwarding is still on after the hotspot; its fence stays in the firewall")
 	}
-	_ = h.removeAll(runDir)
+	for _, r := range unfirewall(keepGuard) {
+		_ = step(h, r)
+	}
+	whole := true
+	for _, r := range leftChains(keepGuard) {
+		if step(h, r) == nil {
+			whole = false
+		}
+	}
+	_ = h.removeAll(hostapdConf)
+	_ = h.removeAll(leaseFile)
+	if whole && !keepGuard {
+		_ = h.removeAll(runDir)
+	} else if !whole {
+		slog.Warn("portal: some of the hotspot's firewall could not be taken out; the next start tries again")
+	}
 	h.hold(false)
 }
 
 // cleanup is what Run does before anything else: a hotspot a daemon that died left behind is taken
 // down. Nothing is done where nothing was left (no runDir), so a start without one runs no commands.
-func cleanup(ctx context.Context, h host) {
+// ip_forward goes back to what the hotspot found, or off when that was not kept: the device forwards
+// nothing of its own.
+func cleanup(h host) {
 	if !h.exists(runDir) {
 		return
 	}
 	h.endLeftover(dnsmasqPid, "dnsmasq")
 	h.endLeftover(hostapdPid, "hostapd")
-	if was, err := h.read(forwardWas); err == nil && len(strings.TrimSpace(string(was))) == 1 {
-		_ = h.write(ipForward, was, 0o644)
+	was, err := h.read(forwardWas)
+	if err != nil || len(strings.TrimSpace(string(was))) != 1 {
+		was = []byte("0\n")
 	}
-	undo(ctx, h)
+	_ = h.write(ipForward, was, 0o644)
+	undo(h)
 }

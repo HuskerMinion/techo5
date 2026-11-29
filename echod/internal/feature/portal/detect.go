@@ -6,6 +6,8 @@ import (
 	"net"
 	"net/http"
 	"time"
+
+	"github.com/HuskerMinion/techo5/echod/internal/lib/useragent"
 )
 
 // checkURL is the address a network that lets the device on answers with nothing: 204 No Content, from
@@ -40,37 +42,50 @@ func (v verdict) String() string {
 // checkTimeout is how long a look waits for the answer.
 const checkTimeout = 8 * time.Second
 
+// answer is what one look found: the verdict, and for a redirect, the host it sends to (the sign-in
+// page's, which the hotspot's phones have to reach). The redirect is never followed from here.
+type answer struct {
+	v    verdict
+	host string // a name or an address, without a port; empty when the answer was no redirect
+}
+
 // newChecker is a look at url with a client of its own: no redirect is followed (the redirect is the
 // answer), no connection is kept for the next look (a network's answer changes when somebody signs in,
-// and a kept connection would carry the old one), no proxy is asked, and nothing waits longer than
-// checkTimeout.
-func newChecker(url string) func(context.Context) verdict {
+// and a kept connection would carry the old one), no proxy is asked, nothing waits longer than
+// checkTimeout, and the request names the device as every other it makes does.
+func newChecker(url string) func(context.Context) answer {
 	client := &http.Client{
 		Timeout: checkTimeout,
-		Transport: &http.Transport{
+		Transport: useragent.Transport(&http.Transport{
 			Proxy:             nil,
 			DialContext:       (&net.Dialer{Timeout: checkTimeout}).DialContext,
 			DisableKeepAlives: true,
-		},
+		}),
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
-	return func(ctx context.Context) verdict { return look(ctx, client, url) }
+	return func(ctx context.Context) answer { return look(ctx, client, url) }
 }
 
 // look asks url once and says what the answer means.
-func look(ctx context.Context, client *http.Client, url string) verdict {
+func look(ctx context.Context, client *http.Client, url string) answer {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
-		return unknown
+		return answer{}
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return unknown
+		return answer{}
 	}
 	defer resp.Body.Close()
 	// A little of the body, to tell an empty 200 from a page; never more.
 	n, _ := io.Copy(io.Discard, io.LimitReader(resp.Body, 512))
-	return judge(resp.StatusCode, n)
+	a := answer{v: judge(resp.StatusCode, n)}
+	if a.v == signIn && resp.StatusCode >= 300 && resp.StatusCode < 400 {
+		if u, err := resp.Location(); err == nil {
+			a.host = u.Hostname()
+		}
+	}
+	return a
 }
 
 // judge is what an answer with this status and this much body means. A 200 with nothing in it is taken

@@ -30,7 +30,10 @@ func left(t *testing.T, f *fakeHost) {
 		}
 	}
 	cmds := f.commands()
-	for _, u := range lines(unfirewall()) {
+	if len(f.chains) != 0 {
+		t.Errorf("chains left: %v", f.chains)
+	}
+	for _, u := range lines(unfirewall(false)) {
 		if !slices.Contains(cmds, u) {
 			t.Errorf("not run on the way down: %s", u)
 		}
@@ -62,7 +65,7 @@ func TestSessionUpAndDown(t *testing.T) {
 		t.Error("ip_forward not on")
 	}
 	for p := range f.files {
-		if p != ipForward && p != "/etc/resolv.conf" && !strings.HasPrefix(p, runDir) {
+		if p != ipForward && !strings.HasPrefix(p, "/etc/") && !strings.HasPrefix(p, runDir) {
 			t.Errorf("written outside /run: %s", p)
 		}
 	}
@@ -164,15 +167,14 @@ func TestGuard(t *testing.T) {
 // back and takes the rest away. With nothing left, it runs nothing.
 func TestCleanup(t *testing.T) {
 	f := newFakeHost()
-	cleanup(context.Background(), f)
+	cleanup(f)
 	if len(f.commands()) != 0 || len(f.ended) != 0 {
 		t.Errorf("cleanup with nothing left ran %v", f.commands())
 	}
 	f.files[runDir] = nil
-	f.files[forwardWas] = []byte("0\n")
-	f.files[ipForward] = []byte("1\n")
+	f.files[ipForward] = []byte("1\n") // and nothing kept of what it was: off, as the device has it
 	f.held = true
-	cleanup(context.Background(), f)
+	cleanup(f)
 	if !slices.Equal(f.ended, []string{"dnsmasq", "hostapd"}) {
 		t.Errorf("leftovers stopped: %v", f.ended)
 	}
@@ -182,21 +184,30 @@ func TestCleanup(t *testing.T) {
 // testPortal is a Portal on the fake device, its looks answered by the test.
 type testPortal struct {
 	*Portal
-	f   *fakeHost
-	mu  sync.Mutex
-	at  time.Time
-	v   verdict
-	net link
+	f      *fakeHost
+	mu     sync.Mutex
+	at     time.Time
+	v      verdict
+	host   string
+	net    link
+	homeUp bool
 }
 
 func newTestPortal() *testPortal {
 	tp := &testPortal{f: newFakeHost(), at: time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC),
 		net: link{network: "Example Inn", address: "192.0.2.40"}}
 	p := newPortal(tp.f)
-	p.check = func(context.Context) verdict { tp.mu.Lock(); defer tp.mu.Unlock(); return tp.v }
+	p.check = func(context.Context) answer { tp.mu.Lock(); defer tp.mu.Unlock(); return answer{tp.v, tp.host} }
 	p.link = func(context.Context) link { tp.mu.Lock(); defer tp.mu.Unlock(); return tp.net }
 	p.now = func() time.Time { tp.mu.Lock(); defer tp.mu.Unlock(); return tp.at }
 	p.mac = func() string { return "02:00:00:00:ab:12" }
+	p.home = func() bool { tp.mu.Lock(); defer tp.mu.Unlock(); return tp.homeUp }
+	p.resolve = func(_ context.Context, name string, _ []string) []string {
+		if name == "login.example.invalid" {
+			return []string{"192.0.2.31"}
+		}
+		return nil
+	}
 	p.wan = func() string { return "wlan0" }
 	tp.Portal = p
 	return tp
@@ -398,5 +409,238 @@ func TestSameNetworkSameFinding(t *testing.T) {
 	tp.after(settle)
 	if st := tp.State(); !st.Detected || st.Episode != 2 {
 		t.Errorf("another network: %+v", st)
+	}
+}
+
+// The plan comes from the device: the link's gateway and subnet, its name servers out the link only (not
+// one over the tailnet), the sign-in page's address from the redirect, and dnsmasq's own user.
+func TestPlanFromTheDevice(t *testing.T) {
+	tp := newTestPortal()
+	tp.mu.Lock()
+	tp.host = "192.0.2.30"
+	tp.mu.Unlock()
+	tp.detected(t)
+	pl, err := tp.plan(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pl.wanGateway != "192.0.2.1" || !slices.Equal(pl.lan, []string{"192.0.2.0/24"}) ||
+		!slices.Equal(pl.upstream, []string{"192.0.2.53"}) || !slices.Equal(pl.signIn, []string{"192.0.2.30"}) ||
+		pl.dnsUser != "techo5-dns" || pl.dnsGroup != "inet" || !pl.route {
+		t.Errorf("plan %+v", pl)
+	}
+	// No user of its own for dnsmasq: no hotspot rather than one as root.
+	delete(tp.f.files, "/etc/passwd")
+	if _, err := tp.plan(context.Background()); err == nil {
+		t.Error("planned with no user for dnsmasq")
+	}
+}
+
+// The leases file is dnsmasq's user's; the folder only passed through.
+func TestLeasesOwnedByDnsmasqUser(t *testing.T) {
+	f := newFakeHost()
+	s, err := openSession(context.Background(), f, testPlan())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.teardown()
+	if f.owners[leaseFile] != "techo5-dns:inet" || f.modes[leaseFile] != 0o600 || f.modes[runDir] != 0o711 {
+		t.Errorf("owners %v, modes %o %o", f.owners, f.modes[leaseFile], f.modes[runDir])
+	}
+}
+
+// Once the first phone has an address, only it gets past the fence; a second gets nothing.
+func TestOnlyTheFirstPhone(t *testing.T) {
+	tp := newTestPortal()
+	tp.detected(t)
+	tp.StartFromScreen()
+	tp.after(0)
+	_ = tp.f.write(leaseFile, []byte("1700000900 02:00:00:00:00:0b 10.213.47.11 * *\n1700000000 02:00:00:00:00:0a 10.213.47.10 phone *\n"), 0o600)
+	tp.after(tick)
+	cmds := tp.f.commands()
+	for _, r := range lines(lockRules("02:00:00:00:00:0a")) {
+		if !slices.Contains(cmds, r) {
+			t.Errorf("not run: %s", r)
+		}
+	}
+	for _, c := range cmds {
+		if strings.Contains(c, "--mac-source 02:00:00:00:00:0b") {
+			t.Errorf("the second phone let through: %s", c)
+		}
+	}
+	tp.after(tick)
+	n := 0
+	for _, c := range tp.f.commands() {
+		if strings.Contains(c, "--mac-source") {
+			n++
+		}
+	}
+	if n != 2 {
+		t.Errorf("the lock went in %d times", n/2)
+	}
+	tp.Cancel()
+	tp.after(0)
+	left(t, tp.f)
+}
+
+// A redirect to another host during the session lets the phones reach it too, once.
+func TestNewSignInHostAllowed(t *testing.T) {
+	tp := newTestPortal()
+	tp.detected(t)
+	tp.StartFromScreen()
+	tp.after(0)
+	tp.mu.Lock()
+	tp.host = "login.example.invalid"
+	tp.mu.Unlock()
+	tp.after(tick)
+	tp.after(tick)
+	rule := strings.Join(allowRule("192.0.2.31"), " ")
+	n := 0
+	for _, c := range tp.f.commands() {
+		if c == rule {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Errorf("the new host's rule ran %d times", n)
+	}
+}
+
+// A jump found under another is put back on top; one on top is left alone.
+func TestGuardPutsJumpsBackOnTop(t *testing.T) {
+	f := newFakeHost()
+	s, err := openSession(context.Background(), f, testPlan())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.teardown()
+	f.tops[ipt+" mangle FORWARD"] = "-P FORWARD ACCEPT\n-A FORWARD -j other\n-A FORWARD -j " + chainGuard + "\n"
+	f.tops[ip6t+" filter FORWARD"] = "-A FORWARD -i ap0 -j " + chainFwd + "\n-A FORWARD -j other\n-A FORWARD -o ap0 -j " + chainFwd + "\n"
+	before := len(f.commands())
+	if err := s.guard(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	moved := f.commands()[before:]
+	for _, want := range []string{
+		ipt + " -w -t mangle -D FORWARD -j " + chainGuard, ipt + " -w -t mangle -I FORWARD 1 -j " + chainGuard,
+		ip6t + " -w -t filter -D FORWARD -i ap0 -j " + chainFwd, ip6t + " -w -t filter -I FORWARD 1 -i ap0 -j " + chainFwd,
+		ip6t + " -w -t filter -I FORWARD 1 -o ap0 -j " + chainFwd,
+	} {
+		if !slices.Contains(moved, want) {
+			t.Errorf("not run: %s", want)
+		}
+	}
+	for _, c := range moved {
+		if strings.Contains(c, "-t filter -D INPUT") || strings.Contains(c, "-t filter -D FORWARD -j "+chainFwd) {
+			t.Errorf("a jump on top was moved: %s", c)
+		}
+	}
+}
+
+// Forwarding still on after it was put back keeps the mangle fence (and the folder that says what
+// forwarding was); the rest goes. Chains that would not go keep the folder, but not the password.
+func TestTeardownKeepsTheFenceWhileForwarding(t *testing.T) {
+	f := newFakeHost()
+	f.files[ipForward] = []byte("1\n") // on before the hotspot
+	s, err := openSession(context.Background(), f, testPlan())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.teardown()
+	for k := range f.chains {
+		if !strings.Contains(k, "mangle") {
+			t.Errorf("left: %s", k)
+		}
+	}
+	if !f.chains[ipt+" mangle "+chainGuard] || !f.chains[ipt+" mangle "+chainDst] {
+		t.Error("the fence went while forwarding stays on")
+	}
+	if _, ok := f.files[hostapdConf]; ok {
+		t.Error("the password's file stayed")
+	}
+	if !f.exists(runDir) {
+		t.Error("the folder went with the fence still up")
+	}
+	if f.held {
+		t.Error("the keeper's flag stayed")
+	}
+
+	f = newFakeHost()
+	f.keepX = true
+	s, err = openSession(context.Background(), f, testPlan())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.teardown()
+	if !f.exists(runDir) {
+		t.Error("the folder went though chains would not")
+	}
+	if _, ok := f.files[hostapdConf]; ok {
+		t.Error("the password's file stayed")
+	}
+}
+
+// A look with no answer waits longer each time, to an hour; an answer starts it over.
+func TestBackoff(t *testing.T) {
+	for n, want := range []time.Duration{time.Minute, 2 * time.Minute, 4 * time.Minute, 8 * time.Minute, 16 * time.Minute, 32 * time.Minute, time.Hour, time.Hour} {
+		if got := backoff(n); got != want {
+			t.Errorf("backoff(%d) = %v, want %v", n, got, want)
+		}
+	}
+	tp := newTestPortal()
+	tp.answer(unknown)
+	tp.after(0)
+	tp.after(settle)
+	tp.mu.Lock()
+	first := tp.nextLook.Sub(tp.at)
+	tp.mu.Unlock()
+	tp.after(first)
+	tp.mu.Lock()
+	second := tp.nextLook.Sub(tp.at)
+	tp.mu.Unlock()
+	if first != time.Minute || second != 2*time.Minute {
+		t.Errorf("waits %v then %v", first, second)
+	}
+}
+
+// Online on a network that never wanted a sign-in: no more looks until the next join. On one that did:
+// a look every 20 minutes, for a sign-in that runs out.
+func TestOnlineLooksOnlyWhereSignInWasWanted(t *testing.T) {
+	tp := newTestPortal()
+	tp.answer(online)
+	tp.after(0)
+	tp.after(settle)
+	tp.mu.Lock()
+	next := tp.nextLook
+	tp.mu.Unlock()
+	if !next.IsZero() {
+		t.Errorf("another look planned on a network that never wanted a sign-in: %v", next)
+	}
+	tp.mu.Lock()
+	tp.net = link{network: "Example Inn Guest", address: "192.0.2.41"}
+	tp.mu.Unlock()
+	tp.detected(t)
+	tp.answer(online)
+	tp.after(againSignIn)
+	tp.mu.Lock()
+	next = tp.nextLook
+	at := tp.at
+	tp.mu.Unlock()
+	if next.Sub(at) != againOnline {
+		t.Errorf("on a network that wanted one, the next look in %v", next.Sub(at))
+	}
+}
+
+// A network Home Assistant reaches the device over lets it on, whatever the look says.
+func TestHomeConnectedIsNoSignIn(t *testing.T) {
+	tp := newTestPortal()
+	tp.mu.Lock()
+	tp.homeUp = true
+	tp.mu.Unlock()
+	tp.answer(signIn)
+	tp.after(0)
+	tp.after(settle)
+	if tp.State().Detected || tp.StartFromScreen() {
+		t.Error("a network with Home Assistant connected was taken for a sign-in")
 	}
 }

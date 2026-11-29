@@ -1,10 +1,11 @@
 // Package portal is signing in to a network that wants it done on a web page: a hotel's, a campus's,
 // some guest networks. The device has no browser, so it joins such a network and gets nowhere.
 //
-// It finds them first. After each join, and every so often after, it asks checkURL for its 204; any
-// other answer is a network that wants a sign-in, and the screen says so (feature/display). The look is
-// made again later while the device is online, so a sign-in that runs out (many hotels end one after a
-// day) is found and said the same way.
+// It finds them first. After each join it asks checkURL for its 204; any other answer is a network that
+// wants a sign-in, and the screen says so (feature/display). While one is wanted it asks again every few
+// minutes, and on a network that wanted one it goes on asking while the device is online, so a sign-in
+// that runs out (many hotels end one after a day) is found and said the same way. A network that never
+// wanted one is not asked again until the next join, and a look with no answer waits longer each time.
 //
 // On a device that can, the screen then offers to sign in with a phone. A press there, and only there,
 // opens a hotspot of the device's own for ten minutes at most: a WPA2 network named TECHO5- and four
@@ -17,7 +18,9 @@
 // flash, logged beyond its start and stop, or told to Home Assistant.
 //
 // Nothing on the device is reachable from the hotspot but DHCP and DNS, and the hotspot leads nowhere
-// but out the Wi-Fi link: never into the tailnet (plan.firewall has the rules).
+// but out the Wi-Fi link, and there only to the gateway, the name servers, the sign-in page and the
+// internet: never into the tailnet, and not to the network's other devices. Only the first phone given
+// an address gets past the fence (plan.firewall and lockRules have the rules).
 //
 // Which devices: the hotspot is Amazon's ap0 beside wlan0, which a Show 5 1st gen has (and the Show 8
 // 1st gen, on the same chip). It is offered wherever ap0 is there along with the tools, and taken back
@@ -30,12 +33,14 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"net"
 	"runtime"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/HuskerMinion/techo5/echod/internal/component"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/firstrun"
 	"github.com/HuskerMinion/techo5/echod/internal/layout"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/hook"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/wifi"
@@ -56,11 +61,14 @@ const (
 	// settle is how long after a join before the first look: the address and the route come a moment
 	// after the association.
 	settle = 5 * time.Second
-	// The looks between: while a sign-in is wanted, while the device is online (for a sign-in that runs
-	// out), and after a look that got no answer.
-	againSignIn  = 2 * time.Minute
-	againOnline  = 20 * time.Minute
-	againUnknown = time.Minute
+	// The looks between: while a sign-in is wanted, and while the device is online on a network that
+	// wanted one this boot (for a sign-in that runs out). On a network that never wanted one, nothing
+	// more is asked until the next join.
+	againSignIn = 2 * time.Minute
+	againOnline = 20 * time.Minute
+	// After a look that got no answer, the next waits firstUnknown, doubling to mostUnknown.
+	firstUnknown = time.Minute
+	mostUnknown  = time.Hour
 	// guardEvery is how often a session checks its fence is whole.
 	guardEvery = 15 * time.Second
 	// shownFor is how long the screen says the device is online once the hotspot has stopped for it,
@@ -120,11 +128,17 @@ type link struct {
 // Portal is the component.
 type Portal struct {
 	h     host
-	check func(context.Context) verdict
+	check func(context.Context) answer
 	link  func(context.Context) link
-	mac   func() string
-	wan   func() string
-	now   func() time.Time
+	// home is whether Home Assistant is connected to the device now: a network it reaches the device
+	// over is one that lets the device on, whatever a look says, so it is never taken for a sign-in (a
+	// router's own "no internet" page at home, say).
+	home func() bool
+	// resolve is a name's IPv4 addresses, asked of servers (the device's own name servers).
+	resolve func(ctx context.Context, name string, servers []string) []string
+	mac     func() string
+	wan     func() string
+	now     func() time.Time
 
 	kick chan struct{}
 
@@ -141,8 +155,11 @@ type Portal struct {
 	shownTill time.Time // when an Online or Failed phase gives way to Off
 	lastLink  link
 	nextLook  time.Time
-	foundOn   string // the network of the last finding
-	wasOnline bool   // a look found the device online since that finding
+	foundOn   string          // the network of the last finding
+	wasOnline bool            // a look found the device online since that finding
+	wanted    map[string]bool // the networks that wanted a sign-in this boot, by name
+	unknowns  int             // looks in a row with no answer
+	signInAt  string          // the host the last finding's redirect sent to, empty for none
 }
 
 var (
@@ -167,10 +184,13 @@ func newPortal(h host) *Portal {
 			}
 			return link{network: st.SSID, address: st.Address}
 		},
-		mac:  wifi.MAC,
-		wan:  layout.WifiInterface,
-		now:  time.Now,
-		kick: make(chan struct{}, 1),
+		home:    func() bool { return firstrun.HomeConnected() },
+		resolve: resolveVia,
+		mac:     wifi.MAC,
+		wan:     layout.WifiInterface,
+		now:     time.Now,
+		kick:    make(chan struct{}, 1),
+		wanted:  map[string]bool{},
 	}
 }
 
@@ -253,7 +273,7 @@ func (p *Portal) poke() {
 func (p *Portal) Run(ctx context.Context) error {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
-	cleanup(ctx, p.h)
+	cleanup(p.h)
 	t := time.NewTicker(tick)
 	defer t.Stop()
 	for {
@@ -303,6 +323,7 @@ func (p *Portal) detect(ctx context.Context, now time.Time, l link) {
 		// Another network, or another address on it: what was found of the last one holds no longer.
 		p.lastLink = l
 		p.nextLook = now.Add(settle)
+		p.unknowns = 0
 		changed := p.st.Detected
 		p.st.Detected = false
 		p.mu.Unlock()
@@ -311,19 +332,26 @@ func (p *Portal) detect(ctx context.Context, now time.Time, l link) {
 		}
 		return
 	}
-	due := l.address != "" && !now.Before(p.nextLook)
+	due := l.address != "" && !p.nextLook.IsZero() && !now.Before(p.nextLook)
 	p.mu.Unlock()
 	if !due {
 		return
 	}
-	v := p.check(ctx)
+	a := p.check(ctx)
+	if a.v == signIn && p.home() {
+		a = answer{v: online}
+	}
 	p.mu.Lock()
 	was := p.st.Detected
-	switch v {
+	switch a.v {
 	case online:
 		p.st.Detected = false
 		p.wasOnline = true
-		p.nextLook = now.Add(againOnline)
+		p.unknowns = 0
+		p.nextLook = time.Time{}
+		if p.wanted[l.network] {
+			p.nextLook = now.Add(againOnline)
+		}
 	case signIn:
 		// A new finding is a sign-in wanted on another network, or again after this one had let the device
 		// on (a sign-in that ran out). The same network found again after a look at the link that came back
@@ -334,9 +362,15 @@ func (p *Portal) detect(ctx context.Context, now time.Time, l link) {
 			p.foundOn, p.wasOnline = l.network, false
 		}
 		p.st.Detected = true
+		p.wanted[l.network] = true
+		p.unknowns = 0
+		if a.host != "" {
+			p.signInAt = a.host
+		}
 		p.nextLook = now.Add(againSignIn)
 	default:
-		p.nextLook = now.Add(againUnknown)
+		p.nextLook = now.Add(backoff(p.unknowns))
+		p.unknowns++
 	}
 	is := p.st.Detected
 	p.mu.Unlock()
@@ -348,6 +382,15 @@ func (p *Portal) detect(ctx context.Context, now time.Time, l link) {
 		}
 		Changed.Emit(struct{}{})
 	}
+}
+
+// backoff is the wait after the n+1th look in a row that got no answer.
+func backoff(n int) time.Duration {
+	d := firstUnknown
+	for i := 0; i < n && d < mostUnknown; i++ {
+		d *= 2
+	}
+	return min(d, mostUnknown)
 }
 
 // open opens a hotspot for the press that asked for one.
@@ -398,18 +441,96 @@ func (p *Portal) plan(ctx context.Context) (plan, error) {
 	if out, err := p.h.run(ctx, "iw", "dev", wan, "link"); err == nil {
 		freq = linkFreq(out)
 	}
-	resolv, _ := p.h.read("/etc/resolv.conf")
 	def, _ := p.h.run(ctx, "ip", "-4", "route", "show", "default")
-	up := nameServers(string(resolv), def)
+	gw := defaultGateway(def, wan)
+	// The Wi-Fi link's own subnets: where the network's other devices are.
+	var lan []string
+	if out, err := p.h.run(ctx, "ip", "-4", "route", "show", "dev", wan, "scope", "link"); err == nil {
+		for _, n := range routes(out) {
+			lan = append(lan, n.String())
+		}
+	}
+	resolv, _ := p.h.read("/etc/resolv.conf")
+	var up []string
+	for _, ns := range nameServers(string(resolv), gw) {
+		if out, err := p.h.run(ctx, "ip", "-4", "route", "get", ns); err == nil && throughLink(out, wan) {
+			up = append(up, ns)
+		}
+	}
 	if len(up) == 0 {
 		return plan{}, errNoNameServer
+	}
+	if _, err := lookupUser(p.h); err != nil {
+		return plan{}, err
 	}
 	pw, err := newPassword()
 	if err != nil {
 		return plan{}, err
 	}
-	return plan{ssid: ssidFor(p.mac()), password: pw, channel: channelFor(freq), subnet: sub, wan: wan,
-		upstream: up, route: true}, nil
+	p.mu.Lock()
+	at := p.signInAt
+	p.mu.Unlock()
+	return plan{signInHost: at, ssid: ssidFor(p.mac()), password: pw, channel: channelFor(freq), subnet: sub, wan: wan,
+		upstream: up, wanGateway: gw, lan: lan, signIn: p.signInAddrs(ctx, at, up),
+		dnsUser: dnsUser, dnsGroup: dnsGroup, route: true}, nil
+}
+
+// dnsUser and dnsGroup are who dnsmasq runs as (tools/linux/mkrootfs.sh makes them): a user that owns
+// nothing but the leases, and the group these kernels give a network socket only to.
+const (
+	dnsUser  = "techo5-dns"
+	dnsGroup = "inet"
+)
+
+// lookupUser is dnsmasq's user, there on the image or an error: without it there is no dnsmasq that is
+// not root, so no hotspot.
+func lookupUser(h host) (int, error) {
+	users, err := h.read("/etc/passwd")
+	if err != nil {
+		return 0, err
+	}
+	groups, err := h.read("/etc/group")
+	if err != nil {
+		return 0, err
+	}
+	if _, err := lookupID(string(groups), dnsGroup); err != nil {
+		return 0, err
+	}
+	return lookupID(string(users), dnsUser)
+}
+
+// signInAddrs is the addresses of the host a redirect sent the look to: the host itself when it is an
+// address, else its name asked of the device's name servers, as a phone on the hotspot would ask them.
+func (p *Portal) signInAddrs(ctx context.Context, host string, servers []string) []string {
+	if host == "" {
+		return nil
+	}
+	if ip := net.ParseIP(host).To4(); ip != nil {
+		return []string{ip.String()}
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	return p.resolve(ctx, host, servers)
+}
+
+// resolveVia is name's IPv4 addresses, asked of the first of servers that answers.
+func resolveVia(ctx context.Context, name string, servers []string) []string {
+	for _, srv := range servers {
+		r := &net.Resolver{PreferGo: true, Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
+			var d net.Dialer
+			return d.DialContext(ctx, network, net.JoinHostPort(srv, "53"))
+		}}
+		ips, err := r.LookupIP(ctx, "ip4", name)
+		if err != nil {
+			continue
+		}
+		var out []string
+		for _, ip := range ips {
+			out = append(out, ip.String())
+		}
+		return out
+	}
+	return nil
 }
 
 var errNoNameServer = errors.New("portal: the device has no name server to pass the phones' questions to")
@@ -447,8 +568,21 @@ func (p *Portal) keep(ctx context.Context, now time.Time, l link, canceled bool)
 			why = err.Error()
 		}
 	}
-	if why == "" && p.check(ctx) == online {
-		why, next = "online", Online
+	if why == "" {
+		if err := s.lockTo(ctx); err != nil {
+			why = err.Error()
+		}
+	}
+	if why == "" {
+		switch a := p.check(ctx); {
+		case a.v == online:
+			why, next = "online", Online
+		case a.host != "" && !s.seenHost(a.host):
+			// A redirect to another host than before: the phones may reach it too.
+			if err := s.allow(ctx, p.signInAddrs(ctx, a.host, s.pl.upstream)); err != nil {
+				why = err.Error()
+			}
+		}
 	}
 	phones := s.phones()
 	p.mu.Lock()

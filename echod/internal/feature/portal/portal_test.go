@@ -15,15 +15,20 @@ import (
 func testPlan() plan {
 	_, sub, _ := net.ParseCIDR("10.213.47.0/24")
 	return plan{ssid: "TECHO5-AB12", password: "abcdefghjkmn", channel: 6, subnet: sub, wan: "wlan0",
-		upstream: []string{"192.0.2.53"}, route: true}
+		upstream: []string{"192.0.2.53"}, wanGateway: "192.0.2.1", lan: []string{"192.0.2.0/24"},
+		signIn: []string{"192.0.2.30"}, dnsUser: "techo5-dns", dnsGroup: "inet", route: true}
 }
 
 // The look's four answers: a 204 is online; a redirect and a page are a sign-in, the redirect not
 // followed; no answer in time is nothing concluded. An empty 200 counts as the 204, as phones count it.
 func TestLookAtTheCheckURL(t *testing.T) {
 	var followed bool
+	var agent string
 	mux := http.NewServeMux()
-	mux.HandleFunc("/204", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNoContent) })
+	mux.HandleFunc("/204", func(w http.ResponseWriter, r *http.Request) {
+		agent = r.UserAgent()
+		w.WriteHeader(http.StatusNoContent)
+	})
 	mux.HandleFunc("/redirect", func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "https://portal.example.invalid/login", http.StatusFound)
 	})
@@ -44,22 +49,28 @@ func TestLookAtTheCheckURL(t *testing.T) {
 	defer srv.Close()
 
 	for path, want := range map[string]verdict{"/204": online, "/redirect": signIn, "/page": signIn, "/empty": online} {
-		if got := newChecker(srv.URL + path)(context.Background()); got != want {
-			t.Errorf("%s: %v, want %v", path, got, want)
+		if got := newChecker(srv.URL + path)(context.Background()); got.v != want {
+			t.Errorf("%s: %v, want %v", path, got.v, want)
 		}
 	}
 	if followed {
 		t.Error("the redirect was followed")
 	}
+	if got := newChecker(srv.URL + "/redirect")(context.Background()); got.host != "portal.example.invalid" {
+		t.Errorf("the redirect's host: %q", got.host)
+	}
+	if !strings.HasPrefix(agent, "TECHO5/") {
+		t.Errorf("the look named itself %q", agent)
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 	defer cancel()
-	if got := newChecker(srv.URL + "/slow")(ctx); got != unknown {
+	if got := newChecker(srv.URL + "/slow")(ctx); got.v != unknown {
 		t.Errorf("a look with no answer in time: %v, want unknown", got)
 	}
 	closed := httptest.NewServer(mux)
 	url := closed.URL
 	closed.Close()
-	if got := newChecker(url + "/204")(context.Background()); got != unknown {
+	if got := newChecker(url + "/204")(context.Background()); got.v != unknown {
 		t.Errorf("a look nobody answered: %v, want unknown", got)
 	}
 }
@@ -94,8 +105,9 @@ wpa=2
 wpa_key_mgmt=WPA-PSK
 rsn_pairwise=CCMP
 wpa_passphrase=abcdefghjkmn
-max_num_sta=8
+max_num_sta=2
 ap_isolate=1
+logger_syslog=0
 `
 	if got := testPlan().hostapdConfig(); got != want {
 		t.Errorf("hostapd config:\n%s\nwant:\n%s", got, want)
@@ -105,7 +117,7 @@ ap_isolate=1
 // dnsmasq's line: the hotspot only, leases in /run, upstream named, nothing logged, no file read.
 func TestDnsmasqArgs(t *testing.T) {
 	want := []string{
-		"--keep-in-foreground", "--conf-file=/dev/null", "--user=root", "--group=root",
+		"--keep-in-foreground", "--conf-file=/dev/null", "--user=techo5-dns", "--group=inet",
 		"--interface=ap0", "--except-interface=lo", "--bind-interfaces", "--listen-address=10.213.47.1",
 		"--no-resolv", "--no-hosts", "--no-poll", "--server=192.0.2.53",
 		"--domain-needed", "--bogus-priv",
@@ -144,14 +156,22 @@ func TestFirewallRules(t *testing.T) {
 		"iptables-legacy -w -A TECHO5-AP-IN -j DROP",
 		"iptables-legacy -w -I INPUT 1 -i ap0 -j TECHO5-AP-IN",
 		"iptables-legacy -w -N TECHO5-AP-FWD",
-		"iptables-legacy -w -A TECHO5-AP-FWD -d 100.64.0.0/10 -j DROP",
 		"iptables-legacy -w -A TECHO5-AP-FWD -i ap0 -o wlan0 -s 10.213.47.0/24 -j ACCEPT",
 		"iptables-legacy -w -A TECHO5-AP-FWD -i wlan0 -o ap0 -d 10.213.47.0/24 -m state --state ESTABLISHED,RELATED -j ACCEPT",
 		"iptables-legacy -w -A TECHO5-AP-FWD -j DROP",
 		"iptables-legacy -w -I FORWARD 1 -j TECHO5-AP-FWD",
+		"iptables-legacy -w -t mangle -N TECHO5-AP-DST",
+		"iptables-legacy -w -t mangle -A TECHO5-AP-DST -d 192.0.2.1 -j ACCEPT",
+		"iptables-legacy -w -t mangle -A TECHO5-AP-DST -d 192.0.2.53 -j ACCEPT",
+		"iptables-legacy -w -t mangle -A TECHO5-AP-DST -d 192.0.2.30 -j ACCEPT",
+		"iptables-legacy -w -t mangle -A TECHO5-AP-DST -d 192.0.2.0/24 -j DROP",
+		"iptables-legacy -w -t mangle -A TECHO5-AP-DST -d 10.0.0.0/8 -j DROP",
+		"iptables-legacy -w -t mangle -A TECHO5-AP-DST -d 172.16.0.0/12 -j DROP",
+		"iptables-legacy -w -t mangle -A TECHO5-AP-DST -d 192.168.0.0/16 -j DROP",
+		"iptables-legacy -w -t mangle -A TECHO5-AP-DST -d 169.254.0.0/16 -j DROP",
+		"iptables-legacy -w -t mangle -A TECHO5-AP-DST -j ACCEPT",
 		"iptables-legacy -w -t mangle -N TECHO5-AP-GUARD",
-		"iptables-legacy -w -t mangle -A TECHO5-AP-GUARD -d 100.64.0.0/10 -j DROP",
-		"iptables-legacy -w -t mangle -A TECHO5-AP-GUARD -i ap0 -o wlan0 -s 10.213.47.0/24 -j RETURN",
+		"iptables-legacy -w -t mangle -A TECHO5-AP-GUARD -i ap0 -o wlan0 -s 10.213.47.0/24 -j TECHO5-AP-DST",
 		"iptables-legacy -w -t mangle -A TECHO5-AP-GUARD -i wlan0 -o ap0 -d 10.213.47.0/24 -m state --state ESTABLISHED,RELATED -j RETURN",
 		"iptables-legacy -w -t mangle -A TECHO5-AP-GUARD -j DROP",
 		"iptables-legacy -w -t mangle -I FORWARD 1 -j TECHO5-AP-GUARD",
@@ -172,22 +192,39 @@ func TestFirewallRules(t *testing.T) {
 	}
 }
 
-// What the rules let through, read off them as a whole: nothing toward the tailnet, nothing into ap0
-// but replies, nothing in from ap0 but DHCP and DNS.
+// What the rules let through, read off them as a whole: in from ap0 only DHCP and DNS; forwarded only
+// out the Wi-Fi link, and there only to the gateway, the name servers, the sign-in page and what is
+// neither the link's own subnet nor another private network; into ap0 only replies; nothing naming the
+// tailnet's interfaces, and the tailnet's range not dropped by address (hotels number guests in it).
 func TestFirewallLetsThroughOnlyThis(t *testing.T) {
-	for _, r := range lines(testPlan().firewall()) {
-		if strings.Contains(r, "tailscale0") || strings.Contains(r, "netbird0") {
-			t.Errorf("a rule names the tailnet's interface: %s", r)
+	rules := lines(testPlan().firewall())
+	for _, r := range rules {
+		if strings.Contains(r, "tailscale0") || strings.Contains(r, "netbird0") || strings.Contains(r, tailnet) {
+			t.Errorf("a rule names the tailnet: %s", r)
 		}
-		accepts := strings.HasSuffix(r, "-j ACCEPT") || strings.HasSuffix(r, "-j RETURN")
+		passes := strings.HasSuffix(r, "-j ACCEPT") || strings.HasSuffix(r, "-j RETURN") || strings.HasSuffix(r, "-j "+chainDst)
 		switch {
-		case !accepts:
+		case !passes:
 		case strings.Contains(r, " "+chainIn+" "):
 			if !strings.Contains(r, "--dport 67") && !strings.Contains(r, "--dport 53") {
 				t.Errorf("INPUT from the hotspot lets in more than DHCP and DNS: %s", r)
 			}
 			if !strings.Contains(r, "-d 10.213.47.1") && !strings.Contains(r, "-d 255.255.255.255") {
 				t.Errorf("INPUT from the hotspot lets in to another address: %s", r)
+			}
+		case strings.Contains(r, " "+chainDst+" -d "):
+			d := strings.Fields(r)[7]
+			if !slices.Contains([]string{"192.0.2.1", "192.0.2.53", "192.0.2.30"}, d) {
+				t.Errorf("a destination on the link's side let through: %s", r)
+			}
+		case strings.HasSuffix(r, " "+chainDst+" -j ACCEPT"):
+			// The internet: last, after every drop.
+			last := slices.Index(rules, r)
+			for _, d := range append([]string{"192.0.2.0/24"}, privateNets...) {
+				drop := "iptables-legacy -w -t mangle -A " + chainDst + " -d " + d + " -j DROP"
+				if i := slices.Index(rules, drop); i < 0 || i > last {
+					t.Errorf("not dropped before the internet: %s", d)
+				}
 			}
 		case strings.Contains(r, "-i ap0"):
 			if !strings.Contains(r, "-o wlan0") {
@@ -208,7 +245,7 @@ func TestFirewallWithoutRouting(t *testing.T) {
 	pl := testPlan()
 	pl.route = false
 	for _, r := range lines(pl.firewall()) {
-		if strings.Contains(r, "FWD -i") || strings.Contains(r, "GUARD -i") || strings.Contains(r, "MASQUERADE") {
+		if strings.Contains(r, "FWD -i") || strings.Contains(r, "GUARD -i") || strings.Contains(r, "MASQUERADE") || strings.Contains(r, chainDst) {
 			t.Errorf("forwarded without routing: %s", r)
 		}
 	}
@@ -216,7 +253,7 @@ func TestFirewallWithoutRouting(t *testing.T) {
 
 // Every jump the rules put in, and every chain they make, is taken out again by unfirewall.
 func TestUnfirewallUndoesEveryRule(t *testing.T) {
-	undo := strings.Join(lines(unfirewall()), "\n")
+	undo := strings.Join(lines(unfirewall(false)), "\n")
 	for _, r := range testPlan().firewall() {
 		s := strings.Join(r, " ")
 		switch {
@@ -242,12 +279,23 @@ func TestUnfirewallUndoesEveryRule(t *testing.T) {
 	}
 }
 
-func TestFirstForward(t *testing.T) {
-	if !firstForward("-P FORWARD ACCEPT\n-A FORWARD -j TECHO5-AP-FWD\n-A FORWARD -j ts-forward\n") {
+// The jumps on top of their chains, ip6's two in either order; under another, not.
+func TestOnTop(t *testing.T) {
+	if !onTop("-P FORWARD ACCEPT\n-A FORWARD -j TECHO5-AP-FWD\n-A FORWARD -j ts-forward\n", "FORWARD", []string{"-j TECHO5-AP-FWD"}) {
 		t.Error("ours on top read as not")
 	}
-	if firstForward("-P FORWARD ACCEPT\n-A FORWARD -j ts-forward\n-A FORWARD -j TECHO5-AP-FWD\n") {
+	if onTop("-P FORWARD ACCEPT\n-A FORWARD -j ts-forward\n-A FORWARD -j TECHO5-AP-FWD\n", "FORWARD", []string{"-j TECHO5-AP-FWD"}) {
 		t.Error("another on top read as ours")
+	}
+	two := []string{"-o ap0 -j TECHO5-AP-FWD", "-i ap0 -j TECHO5-AP-FWD"}
+	if !onTop("-A FORWARD -i ap0 -j TECHO5-AP-FWD\n-A FORWARD -o ap0 -j TECHO5-AP-FWD\n-A FORWARD -j x\n", "FORWARD", two) {
+		t.Error("the two, the other way round, read as not on top")
+	}
+	if onTop("-A FORWARD -i ap0 -j TECHO5-AP-FWD\n-A FORWARD -j x\n-A FORWARD -o ap0 -j TECHO5-AP-FWD\n", "FORWARD", two) {
+		t.Error("one of two under another read as on top")
+	}
+	if onTop("-P INPUT ACCEPT\n", "INPUT", []string{"-i ap0 -j TECHO5-AP-IN"}) {
+		t.Error("none read as on top")
 	}
 }
 
@@ -308,16 +356,31 @@ func TestChannel(t *testing.T) {
 }
 
 func TestNameServers(t *testing.T) {
-	got := nameServers("nameserver 127.0.0.1\nnameserver 100.100.100.100\nnameserver 192.0.2.53\nnameserver 2001:db8::1\n", "")
-	if !slices.Equal(got, []string{"192.0.2.53"}) {
+	got := nameServers("nameserver 127.0.0.1\nnameserver 100.64.0.53\nnameserver 192.0.2.53\nnameserver 2001:db8::1\n", "192.0.2.1")
+	if !slices.Equal(got, []string{"100.64.0.53", "192.0.2.53"}) {
 		t.Errorf("nameServers = %v", got)
 	}
-	got = nameServers("nameserver 127.0.0.1\n", "default via 192.0.2.1 dev wlan0\n")
+	got = nameServers("nameserver 127.0.0.1\n", "192.0.2.1")
 	if !slices.Equal(got, []string{"192.0.2.1"}) {
 		t.Errorf("the gateway as the fallback: %v", got)
 	}
 	if got := nameServers("", ""); got != nil {
 		t.Errorf("none: %v", got)
+	}
+	if !throughLink("192.0.2.53 via 192.0.2.1 dev wlan0 src 192.0.2.40 uid 0\n    cache\n", "wlan0") {
+		t.Error("a server out the link read as not")
+	}
+	if throughLink("100.100.100.100 dev tailscale0 table 52 src 100.64.0.10\n", "wlan0") {
+		t.Error("a server over the tailnet read as out the link")
+	}
+	if got := defaultGateway("default via 100.64.0.1 dev tailscale0\ndefault via 192.0.2.1 dev wlan0 metric 302\n", "wlan0"); got != "192.0.2.1" {
+		t.Errorf("defaultGateway = %q", got)
+	}
+	if id, err := lookupID("root:x:0:0::/root:/bin/sh\ninet:x:3003:avahi\n", "inet"); err != nil || id != 3003 {
+		t.Errorf("lookupID = %d, %v", id, err)
+	}
+	if _, err := lookupID("root:x:0:0::/root:/bin/sh\n", "techo5-dns"); err == nil {
+		t.Error("a user not there was found")
 	}
 }
 

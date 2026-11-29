@@ -167,6 +167,15 @@ if [ -e "$IN/bin/techo5-ffmpeg" ]; then
 	grep -q '^inet:' "$R/etc/group" || echo 'inet:x:3003:' >> "$R/etc/group"
 	grep -Eq "^inet:.*[:,]techo5-video(,|\$)" "$R/etc/group" || sed -i -E "/^inet:/{s/:\$/:techo5-video/;t;s/\$/,techo5-video/}" "$R/etc/group"
 fi
+# The sign-in hotspot's DHCP and DNS (echod feature/portal): dnsmasq drops root for a user of its own once
+# its sockets are open, owning nothing but the hotspot's leases, with inet (3003) as its group for the
+# sockets it opens to the name servers after (see the receivers' user above).
+if [ -x "$R/usr/sbin/dnsmasq" ]; then
+	grep -q '^techo5-dns:' "$R/etc/group" || echo 'techo5-dns:x:90:' >> "$R/etc/group"
+	grep -q '^techo5-dns:' "$R/etc/passwd" || echo 'techo5-dns:x:90:90:techo5-dns:/var/empty:/sbin/nologin' >> "$R/etc/passwd"
+	grep -q '^inet:' "$R/etc/group" || echo 'inet:x:3003:' >> "$R/etc/group"
+	grep -Eq "^inet:.*[:,]techo5-dns(,|\$)" "$R/etc/group" || sed -i -E "/^inet:/{s/:\$/:techo5-dns/;t;s/\$/,techo5-dns/}" "$R/etc/group"
+fi
 install -m 755 "$IN/tools/slotctl" "$R/usr/local/sbin/slotctl"
 # The boot layer's A/B record tool: slotctl and boot.sh use it, and it changes nothing without one.
 install -m 755 "$IN/tools/bootctl" "$R/usr/local/sbin/bootctl"
