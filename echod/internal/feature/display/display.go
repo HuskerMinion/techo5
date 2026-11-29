@@ -556,6 +556,7 @@ type Display struct {
 	pickQuery  string
 	pickFrom   int
 	videoLit   uint64 // the last video that lit the panel (frame)
+	pickLit    int    // the last picker list that lit the panel (vapick's own number)
 	castAskLit bool   // the question a phone is waiting behind has lit the panel (castLights)
 
 	// notifyLit is the last notification that lit the panel (frame), once per notification like
@@ -2882,6 +2883,16 @@ func (d *Display) lightForEvents(now time.Time, on, night bool, call phone.State
 				d.nightGlow, d.nightDark = true, false
 				d.mu.Unlock()
 			}
+			d.apply(true, d.ceilingOrDefault(), false)
+			on = true
+		}
+	}
+	if ps := vapick.Get().State(); ps.Showing && ps.Gen != d.pickLit {
+		// A search going up lights a dark panel, day or night: somebody asked for it by a voice that
+		// has just moved on, and the list is the answer waiting for their finger. Once per list, so a
+		// screen turned off while one is up stays off: whoever wants it back taps, as anywhere else.
+		d.pickLit = ps.Gen
+		if !on {
 			d.apply(true, d.ceilingOrDefault(), false)
 			on = true
 		}

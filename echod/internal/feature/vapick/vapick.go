@@ -48,6 +48,9 @@ type State struct {
 	// Note is a locale key for something that went wrong since the list went up, empty for none.
 	Note  string
 	Items []Item
+	// Gen numbers the list: every search is a new one, so the screen can light for each list once,
+	// the way it lights once for each video.
+	Gen int
 }
 
 // Feature is the picker: one list at a time, or none.
@@ -301,7 +304,7 @@ func (f *Feature) Showing() bool {
 func (f *Feature) State() State {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	st := State{Showing: f.show, Query: f.query, Note: f.note}
+	st := State{Showing: f.show, Query: f.query, Note: f.note, Gen: f.gen}
 	if f.show {
 		st.Items = slices.Clone(f.items)
 	}
