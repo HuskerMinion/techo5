@@ -15,6 +15,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/HuskerMinion/techo5/echod/internal/layout"
@@ -421,10 +422,31 @@ func oneLine(s string) bool {
 }
 
 // SettingUp marks, or clears, the setup in progress for the boot scripts.
-func SettingUp(on bool) {
+func SettingUp(on bool) { Hold("setup", on) }
+
+// setupFlag is SetupFlag, a variable so that a test can put it somewhere harmless.
+var setupFlag = SetupFlag
+
+// setupHolds is who holds SetupFlag now: the screen's or the setup page's setup ("setup", SettingUp),
+// and the sign-in hotspot ("portal", feature/portal). The flag stays while any of them holds it, so the
+// Wi-Fi page closing in the middle of a sign-in does not let the keeper restart the supplicant under it.
+var setupHolds = struct {
+	sync.Mutex
+	by map[string]bool
+}{by: map[string]bool{}}
+
+// Hold marks, or clears, one holder's part in SetupFlag: the file is there while anyone holds it.
+func Hold(who string, on bool) {
+	setupHolds.Lock()
+	defer setupHolds.Unlock()
 	if on {
-		_ = os.WriteFile(SetupFlag, []byte("1"), 0o644)
+		setupHolds.by[who] = true
+	} else {
+		delete(setupHolds.by, who)
+	}
+	if len(setupHolds.by) > 0 {
+		_ = os.WriteFile(setupFlag, []byte("1"), 0o644)
 		return
 	}
-	_ = os.Remove(SetupFlag)
+	_ = os.Remove(setupFlag)
 }

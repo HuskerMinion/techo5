@@ -36,3 +36,9 @@ libuuid
 # The Wi-Fi firewall (usr/local/sbin/techo5-firewall): the kernel has iptables, not nftables.
 iptables          # the extensions (/usr/lib/xtables), which the legacy tools load too
 iptables-legacy
+# Signing in to a hotel's or guest network's web page (echod feature/portal): a hotspot of ten minutes at most
+# on the access point the Wi-Fi driver has beside wlan0 (ap0), with DHCP and DNS for the phone that signs
+# in. hostapd 2.11-r4 and dnsmasq 2.92_p2-r0 at v3.24; both use only libraries already here (libnl3 from
+# wpa_supplicant, libssl3). About 1.9 MB installed.
+hostapd
+dnsmasq
