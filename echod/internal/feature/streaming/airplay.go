@@ -61,9 +61,12 @@ func runAirPlayReceiver(ctx context.Context, name string) {
 	if why := airplay2Missing(); why != "" {
 		slog.Info("streaming: AirPlay is the classic receiver here", "why", why)
 	} else if writeConf(conf, shairportConf(name, meta, true, setsVolume)) {
-		// Its senders are let in through the firewall only while it runs (airplay2_door.go).
+		// Its senders are let in through the firewall only while it runs (airplay2_door.go), and reached
+		// through it rather than over DACP (askShairport).
 		airplay2Door(true)
+		airplayRemote.airplay2Runs(true)
 		failed := runAirPlay2(ctx, conf, w, cred)
+		airplayRemote.airplay2Runs(false)
 		airplay2Door(false)
 		if !failed {
 			return
@@ -358,6 +361,14 @@ func readAirPlayMetadata(ctx context.Context, path string) {
 // it plays (take): a session that gave no DACP-ID or token has none, rather than the last one's.
 // shairport-sync starting afresh (svna) ends a session it had open, which no pend will.
 //
+// Under AirPlay 2 there are no caps: the sender pausing, from the phone or asked from here, is paus, and
+// playing again pres, then prsm; a skip asked from here is paus, pres, the new song and prsm, and one on
+// the phone pres and prsm. The session stays open through all of it, with no pend, and names no daid or
+// acre (shairport-sync 5.6.3 on a Raspberry Pi, with an iPhone; the same on an Echo Dot 2nd gen's 5.6.1).
+// Its clip comes before snam, which drops it, so no disc ends it: its pend does, which shairport-sync
+// sends before the disc as a session ends, while a disc alone can be another connection of the same
+// phone's closing, its remote control's, with the session playing on.
+//
 // caps, next, from, open and kept belong to the goroutine reading the metadata; the timer that ends the
 // wait for a paused sender touches only remote and gone.
 type airplaySession struct {
@@ -394,14 +405,14 @@ func (s *airplaySession) heard(typ, code string, d []byte) (another bool) {
 	}
 	switch {
 	case typ == "core" && code == "caps" && len(d) == 1 && (d[0] == 1 || d[0] == 2):
-		if d[0] == 1 && s.caps == 2 {
-			// Playing again within the session: an iPhone that pauses keeps it a while before it
-			// ends it, and one played again meanwhile says no more than this.
-			s.starts.start()
-		}
-		s.caps = d[0]
-		s.paused(d[0] == 2)
+		s.said(d[0])
 	case typ != "ssnc":
+	case code == "paus":
+		// AirPlay 2's caps 2 and 1. A skip asked from here shows as paused for the moment between
+		// them.
+		s.said(2)
+	case code == "pres":
+		s.said(1)
 	case code == "snam", code == "snua":
 		// A session announced: whatever was said of a sender before it is from a setup that never
 		// played.
@@ -438,17 +449,33 @@ func (s *airplaySession) heard(typ, code string, d []byte) (another bool) {
 	return another
 }
 
+// said is the sender saying it plays (1) or has paused (2), as caps says it.
+func (s *airplaySession) said(caps byte) {
+	if caps == 1 && s.caps == 2 {
+		// Playing again within the session: an iPhone that pauses keeps it a while before it ends it,
+		// and one played again meanwhile says no more than this.
+		s.starts.start()
+	}
+	s.caps = caps
+	s.paused(caps == 2)
+}
+
 // ended is the session ending (pend, or disc from the session's own address), and says whether it is
 // over for good. One the sender ended as it paused is not, for airplayKeptFor: the song stays for the
 // screen, with play on it, and the way back to the sender is kept for that play to reach it. If no
 // session has played by then, the sender has gone: the way back is dropped, and its track, if still
 // paused here, ends. A session ended without the pause is the sender gone at once, and a track the
 // device paused for it ends with it. A wait already running is the last session's, and is replaced.
+//
+// A paused AirPlay 2 session that ends is kept the same way, but its sender has no DACP remote, and
+// shairport-sync none of the session left to send on (dacpRemote.end): a play from here reaches
+// nothing, and the phone has to be played from itself.
 func (s *airplaySession) ended() bool {
 	if s == nil {
 		return true
 	}
 	s.open = false
+	s.remote.end()
 	s.stopKept()
 	if s.caps == 2 {
 		n := s.remote.sessions()
