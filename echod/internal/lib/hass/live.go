@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"strconv"
 	"sync"
 	"time"
 )
@@ -370,20 +369,8 @@ func copyEntity(e *LiveEntity) LiveEntity {
 // reads changes: got is called with each result, on the connection's reader, so it must not block.
 func (l *Live) RenderTemplate(ctx context.Context, text string, vars map[string]any, got func(string)) error {
 	handle := func(raw json.RawMessage) {
-		var ev struct {
-			Result any `json:"result"`
-		}
-		if json.Unmarshal(raw, &ev) != nil || ev.Result == nil {
-			return
-		}
-		switch v := ev.Result.(type) {
-		case string:
-			got(v)
-		case float64:
-			got(strconv.FormatFloat(v, 'f', -1, 64))
-		default:
-			b, _ := json.Marshal(v)
-			got(string(b))
+		if text, ok := templateResult(raw); ok {
+			got(text)
 		}
 	}
 	cmd := map[string]any{"type": "render_template", "template": text}

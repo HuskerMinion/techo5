@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -39,6 +40,8 @@ type wsSession struct {
 	// a caller that waits. It is the caller's, not this handshake's, so a walk that may run for minutes is
 	// not cut off thirty seconds in.
 	deadline time.Time
+	// acc is the access it was opened with, for what is learned of it on the way (adminFor).
+	acc access
 }
 
 // wsOpen dials and authenticates. The caller closes the connection.
@@ -99,7 +102,7 @@ func (c *Client) wsOpen(ctx context.Context) (*wsSession, error) {
 		conn.Close()
 		return nil, fmt.Errorf("hass: websocket auth: %s %s", hello.Type, hello.Message)
 	}
-	return &wsSession{conn: conn, deadline: caller}, nil
+	return &wsSession{conn: conn, deadline: caller, acc: acc}, nil
 }
 
 // call sends one command and returns its raw result, allowing it 30 seconds or what is left of the
@@ -138,6 +141,83 @@ func (s *wsSession) call(cmd map[string]any) (json.RawMessage, error) {
 			return nil, &CommandError{Command: fmt.Sprint(cmd["type"]), Code: res.Error.Code, Message: res.Error.Message}
 		}
 		return res.Result, nil
+	}
+}
+
+// render has Home Assistant render a template once and returns the text. It is the websocket's
+// render_template, which any user may ask for, where the REST API's /api/template is an administrator's
+// only: Home Assistant counts its refusal as a failed login, and a device whose token is not an
+// administrator's was banned for them (#796). The command answers with a subscription: its result
+// first, then the rendering as an event, which is all that is waited for.
+func (s *wsSession) render(text string) (string, error) {
+	s.next++
+	id := s.next
+	// report_errors, so a template that fails says so at once rather than leaving the wait to run out.
+	cmd := map[string]any{"id": id, "type": "render_template", "template": text, "report_errors": true}
+	dl := time.Now().Add(30 * time.Second)
+	if !s.deadline.IsZero() && s.deadline.Before(dl) {
+		dl = s.deadline
+	}
+	_ = s.conn.SetReadDeadline(dl)
+	_ = s.conn.SetWriteDeadline(dl)
+	if err := s.conn.WriteJSON(cmd); err != nil {
+		return "", err
+	}
+	for {
+		var res struct {
+			ID      int             `json:"id"`
+			Type    string          `json:"type"`
+			Success bool            `json:"success"`
+			Event   json.RawMessage `json:"event"`
+			Error   struct {
+				Code    string `json:"code"`
+				Message string `json:"message"`
+			} `json:"error"`
+		}
+		if err := s.conn.ReadJSON(&res); err != nil {
+			return "", err
+		}
+		if res.ID != id {
+			continue
+		}
+		switch res.Type {
+		case "result":
+			if !res.Success {
+				return "", &CommandError{Command: "render_template", Code: res.Error.Code, Message: res.Error.Message}
+			}
+		case "event":
+			var ev struct {
+				Error string `json:"error"`
+				Level string `json:"level"`
+			}
+			if text, ok := templateResult(res.Event); ok {
+				return text, nil
+			}
+			// A warning (an undefined variable, say) comes the same way, ahead of the rendering.
+			if json.Unmarshal(res.Event, &ev) == nil && ev.Error != "" && ev.Level == "ERROR" {
+				return "", &CommandError{Command: "render_template", Code: "template_error", Message: ev.Error}
+			}
+		}
+	}
+}
+
+// templateResult is the text of a render_template event, which Home Assistant sends as the type the
+// rendering parsed to: a string, a number, or a list or mapping. False when it carries no result.
+func templateResult(raw json.RawMessage) (string, bool) {
+	var ev struct {
+		Result any `json:"result"`
+	}
+	if json.Unmarshal(raw, &ev) != nil || ev.Result == nil {
+		return "", false
+	}
+	switch v := ev.Result.(type) {
+	case string:
+		return v, true
+	case float64:
+		return strconv.FormatFloat(v, 'f', -1, 64), true
+	default:
+		b, _ := json.Marshal(v)
+		return string(b), true
 	}
 }
 
