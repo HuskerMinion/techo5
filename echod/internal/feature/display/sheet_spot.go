@@ -546,14 +546,17 @@ func (d *Display) OpenSheet(name string) bool {
 	if !ok && !grid {
 		return false
 	}
-	// Asked for from Home Assistant or by voice, the rows behind the lock ask for the PIN all the same.
-	d.mu.Lock()
-	d.openSettings()
-	if !grid {
-		d.cat, d.sheetGrid = cat, false
-	}
-	d.mu.Unlock()
-	d.wake()
+	// Asked for from Home Assistant or by voice, the rows behind the lock ask for the PIN all the same,
+	// and so does the screen itself with Ask for the PIN to open Settings on (askFirst).
+	d.askFirst(func() {
+		d.mu.Lock()
+		d.openSettings()
+		if !grid {
+			d.cat, d.sheetGrid = cat, false
+		}
+		d.mu.Unlock()
+		d.wake()
+	})
 	return true
 }
 

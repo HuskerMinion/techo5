@@ -1883,7 +1883,7 @@ func (d *Display) gesture(g touch.Gesture) {
 			d.mu.Lock()
 			d.openedBy = image.Pt(g.X, g.Y)
 			d.mu.Unlock()
-			d.showSheet(true)
+			d.askFirst(func() { d.showSheet(true) })
 			return
 		}
 		swipeVolume(-1)
@@ -2582,13 +2582,16 @@ func (d *Display) OpenSheet(name string) bool {
 	if !ok {
 		return false
 	}
-	// Asked for from Home Assistant or by voice, the rows behind the lock ask for the PIN all the same.
-	d.closeDrawer()
-	d.mu.Lock()
-	d.sheet, d.cat, d.picker, d.restartArm = true, cat, "", time.Time{}
-	d.draft, d.cardScroll, d.pickScroll, d.sheetAt = nil, 0, 0, time.Time{}
-	d.mu.Unlock()
-	d.wake()
+	// Asked for from Home Assistant or by voice, the rows behind the lock ask for the PIN all the same,
+	// and so does the screen itself with Ask for the PIN to open Settings on (askFirst).
+	d.askFirst(func() {
+		d.closeDrawer()
+		d.mu.Lock()
+		d.sheet, d.cat, d.picker, d.restartArm = true, cat, "", time.Time{}
+		d.draft, d.cardScroll, d.pickScroll, d.sheetAt = nil, 0, 0, time.Time{}
+		d.mu.Unlock()
+		d.wake()
+	})
 	return true
 }
 

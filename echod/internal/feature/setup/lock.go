@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"net/http"
 
+	"github.com/HuskerMinion/techo5/echod/internal/config"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/security"
 )
 
@@ -31,6 +32,14 @@ func lockSection(w http.ResponseWriter, token string) {
 	 <p><button type="submit" name="do" value="set">Set the PIN</button></p></form>`, state,
 		onceField("lockpin", "New PIN, 4 to 8 digits", "pin", `inputmode="numeric" pattern="[0-9]{4,8}" required`))
 	if security.LockSet() {
+		// The screen itself behind the PIN (#799), for a child's device; a form of its own, as the screen's
+		// row is one of its own.
+		fmt.Fprint(w, `<form method="post" action="/setup/save">`)
+		hidden(w, token, "lock")
+		fmt.Fprintf(w, `<p><label><input type="checkbox" name="toopen" value="yes" style="width:auto"%s> Ask for the PIN to open
+		  Settings: the screen shows the PIN pad before the settings open, rather than opening them with the everyday
+		  settings above usable by anyone</label></p>
+		 <p><button type="submit" name="do" value="toopen">Save</button></p></form>`, checkedIf(config.Get().Security.LockToOpen))
 		// Turning it off is a form of its own, behind a box to tick: it was a button beside Set the
 		// PIN, and one press there left the settings open to anyone at the screen.
 		fmt.Fprint(w, `<form method="post" action="/setup/save">`)
@@ -43,6 +52,12 @@ func lockSection(w http.ResponseWriter, token string) {
 }
 
 func saveLock(r *http.Request) string {
+	if r.PostFormValue("do") == "toopen" {
+		if err := security.Get().SetLockToOpen(r.PostFormValue("toopen") == "yes"); err != nil {
+			return err.Error()
+		}
+		return ""
+	}
 	pin := ""
 	if r.PostFormValue("do") == "clear" && r.PostFormValue("understood") != "yes" {
 		return "tick the box to say you know anyone can change the settings on the screen with the lock off"

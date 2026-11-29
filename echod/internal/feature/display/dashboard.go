@@ -380,7 +380,7 @@ func (d *Display) dashGesture(g touch.Gesture) {
 			}
 		case edgeTop:
 			if g.Y-start.Y > far {
-				d.showSheet(true)
+				d.askFirst(func() { d.showSheet(true) })
 			}
 		}
 	}

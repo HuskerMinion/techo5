@@ -120,6 +120,7 @@ show/notification-show8.png
 show/ringing-alarm-show8.png
 show/ringing-timer-show8.png
 show/pin-pad-show8.png
+show/settings-security-lock-show8.png
 show/radar-alerts-show8.png
 show/alert-page-show8.png
 show/drawer-call-show8.png

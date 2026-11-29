@@ -3,12 +3,17 @@
 package display
 
 import (
+	"image"
+	"image/png"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/HuskerMinion/techo5/echod/internal/config"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/security"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/voice"
+	"github.com/HuskerMinion/techo5/echod/internal/hardware/touch"
 )
 
 // The Show's settings close by themselves once nobody has touched them for sheetIdle, as the Spot's do
@@ -82,6 +87,128 @@ func TestTheShowsSettingsStayUpMidEdit(t *testing.T) {
 		d.sheetIdleLocked(at.Add(sheetIdle + time.Second))
 		if d.sheet {
 			t.Errorf("%s: still up sheetIdle after the edit", name)
+		}
+	}
+}
+
+// pinFirstDisplay is a lit, idle clock on a device with the settings lock on, and Ask for the PIN to
+// open Settings set to on.
+func pinFirstDisplay(t *testing.T, on bool) *Display {
+	t.Helper()
+	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	if err := config.Set().Screen().Welcomed(true); err != nil {
+		t.Fatal(err)
+	}
+	if err := security.Get().SetPIN("2468"); err != nil {
+		t.Fatal(err)
+	}
+	if err := security.Get().SetLockToOpen(on); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		pinPress("cancel")
+		_ = security.Get().SetPIN("")
+	})
+	return &Display{r: testRenderer(), on: true, clockUp: true, poke: make(chan struct{}, 1), view: voice.State{Phase: "idle"}}
+}
+
+// With Ask for the PIN to open Settings on (#799), the swipe from the top edge puts the pad up, for the
+// settings as a whole; a wrong PIN or Cancel leaves them shut, and the right one opens them.
+func TestThePINFirstOpensTheSettings(t *testing.T) {
+	d := pinFirstDisplay(t, true)
+	swipe := func() { d.gesture(touch.Gesture{Kind: touch.SwipeDown, X: 480, Y: 5}) }
+	swipe()
+	if p := pinNow(time.Now()); d.sheet || !p.open || p.what != "" {
+		t.Fatalf("the swipe: settings up %v, pad up %v for %q; want the pad for the settings and nothing open", d.sheet, p.open, p.what)
+	}
+	typePIN("0000")
+	if d.sheet || !pinIsOpen() {
+		t.Fatalf("a wrong PIN: settings up %v, pad up %v", d.sheet, pinIsOpen())
+	}
+	if c := config.Get().Security; c.LockFails != 1 {
+		t.Errorf("the wrong PIN counted as %d tries, want 1", c.LockFails)
+	}
+	pinPress("cancel")
+	if d.sheet {
+		t.Fatal("Cancel opened the settings")
+	}
+	swipe()
+	typePIN("2468")
+	if !d.sheet || pinIsOpen() {
+		t.Fatalf("the right PIN: settings up %v, pad up %v", d.sheet, pinIsOpen())
+	}
+
+	// Closed, the lock is back on, and Home Assistant's open asks as well.
+	d.showSheet(false)
+	security.Relock()
+	if !d.OpenSheet("alarms") || d.sheet || !pinIsOpen() {
+		t.Fatalf("OpenSheet: settings up %v, pad up %v; want the pad first", d.sheet, pinIsOpen())
+	}
+	typePIN("2468")
+	if !d.sheet || d.cat != catAlarms {
+		t.Errorf("OpenSheet after the PIN: settings up %v on %v, want Alarms", d.sheet, d.cat)
+	}
+}
+
+// Off, as it always was (#719): the swipe opens the settings with no pad, the lock on or not.
+func TestWithoutThePINFirstTheSettingsOpen(t *testing.T) {
+	d := pinFirstDisplay(t, false)
+	d.gesture(touch.Gesture{Kind: touch.SwipeDown, X: 480, Y: 5})
+	if !d.sheet || pinIsOpen() {
+		t.Fatalf("the swipe: settings up %v, pad up %v; want the settings and no pad", d.sheet, pinIsOpen())
+	}
+	if !security.Locked() {
+		t.Error("opening the settings opened the lock")
+	}
+	// On with no PIN set, it means nothing.
+	d.showSheet(false)
+	if err := security.Get().SetLockToOpen(true); err != nil {
+		t.Fatal(err)
+	}
+	if err := security.Get().SetPIN(""); err != nil {
+		t.Fatal(err)
+	}
+	if !d.OpenSheet("general") || !d.sheet || pinIsOpen() {
+		t.Errorf("with no PIN: settings up %v, pad up %v; want the settings and no pad", d.sheet, pinIsOpen())
+	}
+}
+
+// The Privacy & Security card with the lock on: Ask for the PIN to open Settings under Settings lock,
+// on. With SHOW_PREVIEW set, written there as settings-security-lock (golden).
+func TestThePINFirstRowIsUnderTheLock(t *testing.T) {
+	previewFont(t)
+	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	if err := security.Get().SetPIN("2468"); err != nil {
+		t.Fatal(err)
+	}
+	if err := security.Get().SetLockToOpen(true); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = security.Get().SetPIN("") })
+	at := time.Date(2026, 9, 16, 14, 7, 0, 0, time.Local)
+	for _, panel := range []struct {
+		name       string
+		wide, high int
+	}{{"", showWide, showHigh}, {"-show8", show8Wide, show8High}} {
+		img := image.NewRGBA(image.Rect(0, 0, panel.wide, panel.high))
+		r := newRenderer(img)
+		r.draw(scene{now: at, phase: "idle", showSheet: true, sheet: settings{cat: catSecurity, cardScroll: 55}})
+		found := false
+		for _, z := range r.zones {
+			found = found || z.id == "locktoopen"
+		}
+		if !found {
+			t.Errorf("%s: no Ask for the PIN to open Settings row on the card", panel.name)
+		}
+		if dir := os.Getenv("SHOW_PREVIEW"); dir != "" {
+			f, err := os.Create(filepath.Join(dir, "settings-security-lock"+panel.name+".png"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := png.Encode(f, img); err != nil {
+				t.Fatal(err)
+			}
+			_ = f.Close()
 		}
 	}
 }

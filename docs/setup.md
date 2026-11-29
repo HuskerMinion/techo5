@@ -2652,6 +2652,14 @@ ticked to say the settings are then open to anyone at the screen.
 
 While the lock is on, the PIN is also asked for when **Allow** is pressed on the setup page.
 
+For a device a child uses, **Ask for the PIN to open Settings** (off by default; under the Settings
+lock row in Settings → Privacy & Security, and on the setup page under Privacy) puts the PIN pad up
+before the settings screen opens at all: from the swipe down from the top edge, from the Spot's
+menu, and when Home Assistant opens the settings. Cancel, or a wrong PIN, leaves them shut, and the
+same five tries apply. Once the PIN is in, the settings open with nothing behind the lock asking
+again until they close. It only does anything while a PIN is set, and turning it off is behind the
+PIN like the lock's other settings. A saved settings file neither carries it nor changes it.
+
 Whether the lock is on or not, the settings screen closes by itself after a minute with nobody
 touching it, and the lock is back on as it closes. It stays up while something is being done in it:
 the PIN pad, an alarm open in its editor, the custom colors, or the Wi-Fi and network address pages.

@@ -247,6 +247,42 @@ func TestTheTalkBackPasswordCanBeRemoved(t *testing.T) {
 	}
 }
 
+// Ask for the PIN to open Settings (#799) is on the page only with a PIN set, and saves both ways.
+func TestThePINToOpenSettingsSaves(t *testing.T) {
+	if !hasScreen {
+		t.Skip("the settings lock is a screen's")
+	}
+	f, c := in(t)
+	w := httptest.NewRecorder()
+	lockSection(w, c.Value)
+	if strings.Contains(w.Body.String(), `name="toopen"`) {
+		t.Error("the PIN to open Settings is offered with no PIN set")
+	}
+	if p := post(t, f, c, url.Values{"what": {"lock"}, "do": {"set"}, "pin": {"80417"}}).Query().Get("problem"); p != "" {
+		t.Fatal(p)
+	}
+	if p := post(t, f, c, url.Values{"what": {"lock"}, "do": {"toopen"}, "toopen": {"yes"}}).Query().Get("problem"); p != "" {
+		t.Fatal(p)
+	}
+	if !config.Get().Security.LockToOpen {
+		t.Fatal("ticked and saved, the PIN to open Settings is off")
+	}
+	w = httptest.NewRecorder()
+	lockSection(w, c.Value)
+	if !strings.Contains(w.Body.String(), `name="toopen" value="yes" style="width:auto" checked`) {
+		t.Errorf("the box is not ticked:\n%s", w.Body.String())
+	}
+	if p := post(t, f, c, url.Values{"what": {"lock"}, "do": {"toopen"}}).Query().Get("problem"); p != "" {
+		t.Fatal(p)
+	}
+	if config.Get().Security.LockToOpen {
+		t.Error("unticked and saved, the PIN to open Settings is still on")
+	}
+	if config.Get().Security.LockPIN == "" {
+		t.Error("saving the box cleared the PIN")
+	}
+}
+
 // The settings lock's PIN is drawn as the other secrets are: an empty field, closed to a password
 // manager, with a Show box; and with a PIN set, neither the PIN nor what is kept of it is in the page.
 func TestTheLockPINIsASecretField(t *testing.T) {

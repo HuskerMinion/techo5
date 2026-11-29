@@ -19,9 +19,10 @@ import (
 
 // The settings lock: a PIN the device asks for before its settings change, so guests and children can
 // use the device (the clock, the music, the voice assistant, the call button) without changing it. The
-// settings screen itself opens without it: how the device looks, sounds and is used (alarms and timers,
-// the volume and tone, brightness, the theme and the clock) stays open to everyone, and what reaches
-// other systems asks for the PIN (display/pin.go, everyday).
+// settings screen itself opens without it, unless Ask for the PIN to open Settings is on (AskToOpen):
+// how the device looks, sounds and is used (alarms and timers, the volume and tone, brightness, the
+// theme and the clock) stays open to everyone, and what reaches other systems asks for the PIN
+// (display/pin.go, everyday).
 // Off until a PIN is set, from Home Assistant (the settings_lock_pin action) or the setup page; the
 // "Settings lock" switch shows whether one is set, and turning it off clears it, which is the way back in
 // from a forgotten PIN. A right PIN opens the settings for a couple of minutes; wrong ones in a row make
@@ -55,6 +56,23 @@ func Locked() bool {
 	lock.mu.Lock()
 	defer lock.mu.Unlock()
 	return time.Now().After(lock.unlockedUntil)
+}
+
+// AskToOpen is whether the settings screen asks for the PIN before it opens at all (#799): only with
+// Ask for the PIN to open Settings on, and only while the lock is on. Off, the screen opens, and the
+// rows behind the lock ask as they are tapped.
+func AskToOpen() bool { return config.Get().Security.LockToOpen && Locked() }
+
+// SetLockToOpen turns Ask for the PIN to open Settings on or off. Turning it off is a setting behind
+// the lock like any other: from the settings screen it takes the PIN (display/pin.go, everyday), and
+// from the setup page the let-in that page asks for.
+func (f *Feature) SetLockToOpen(on bool) error {
+	if err := config.Set().Security().LockToOpen(on); err != nil {
+		return err
+	}
+	slog.Info("settings lock: the PIN to open the settings", "on", on)
+	f.Changed.Emit(struct{}{})
+	return nil
 }
 
 // TryPIN checks a PIN typed on the screen. A right one opens the settings for a while; a wrong one counts

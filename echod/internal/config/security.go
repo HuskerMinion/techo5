@@ -40,6 +40,11 @@ type Security struct {
 	// LockPIN is the settings lock's PIN, salted and hashed (feature/security lock.go); empty for no lock.
 	LockPIN string `json:"lock_pin,omitempty"`
 
+	// LockToOpen has the settings screen itself ask for the PIN before it opens (#799), for a device a
+	// child uses: off, as it always was, the screen opens and only the rows behind the lock ask. Only
+	// while a PIN is set. The device's own, like the rest of Security: a settings file never changes it.
+	LockToOpen bool `json:"lock_to_open,omitempty"`
+
 	// LockFails and LockBlockedUntil are the wrong PINs in a row and the wait they earned, kept here so
 	// that pulling the plug does not start the count over.
 	LockFails        int   `json:"lock_fails,omitempty"`
@@ -67,6 +72,10 @@ func (w SecurityWriter) Screen(v bool) error {
 
 func (w SecurityWriter) LockPIN(v string) error {
 	return w.st.Update(func(c *Config) { c.Security.LockPIN = v })
+}
+
+func (w SecurityWriter) LockToOpen(v bool) error {
+	return w.st.Update(func(c *Config) { c.Security.LockToOpen = v })
 }
 
 func (w SecurityWriter) LockTries(fails int, blockedUntil int64) error {

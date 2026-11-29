@@ -4,6 +4,7 @@ package display
 
 import (
 	"fmt"
+	"log/slog"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -165,6 +166,20 @@ func gate(id, what string, up func() bool, tap func()) {
 			tap()
 		}
 	})
+}
+
+// askFirst runs open, which puts the settings screen up, now; or, with Ask for the PIN to open Settings
+// on (#799), once the right PIN is in, the pad up first under its Settings title. The right PIN opens
+// the lock as any right PIN does, so the rows behind it do not ask again until the screen closes; Cancel
+// or a wrong PIN leaves the screen shut, and the wrong tries count toward the wait as ever.
+func (d *Display) askFirst(open func()) {
+	if !security.AskToOpen() {
+		open()
+		return
+	}
+	slog.Info("settings: the PIN first")
+	openPIN("", open)
+	d.wake()
 }
 
 // stillHere keeps an open lock open while the settings are being touched, everyday rows and scrolling

@@ -341,6 +341,25 @@ func TestARestoreDoesNotStartListening(t *testing.T) {
 	}
 }
 
+// Ask for the PIN to open Settings is this device's own (#799): a settings file with it off does not
+// turn it off here, and one with it on does not turn it on.
+func TestARestoreKeepsThePINToOpen(t *testing.T) {
+	for _, here := range []bool{true, false} {
+		from := Defaults()
+		from.Security.LockToOpen = !here
+		file, _ := Export(from, "m", "v0")
+		mine := Defaults()
+		mine.Security.LockToOpen = here
+		r, err := Restored(mine, file, "m")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r.Config.Security.LockToOpen != here {
+			t.Errorf("a restore changed the PIN to open Settings from %v to %v", here, r.Config.Security.LockToOpen)
+		}
+	}
+}
+
 // Every server a restore changes is shown, keyless ones too.
 func TestServerChangesAreShown(t *testing.T) {
 	here := Defaults()

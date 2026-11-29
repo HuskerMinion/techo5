@@ -1411,7 +1411,7 @@ func (d *Display) act(id itemID) {
 			d.locked(d.closeMenu)
 		}
 	case itemSettings:
-		d.locked(d.openSettings)
+		d.askFirst(func() { d.locked(d.openSettings) })
 	case itemSleep:
 		d.locked(d.closeMenu)
 		d.mu.Lock()
