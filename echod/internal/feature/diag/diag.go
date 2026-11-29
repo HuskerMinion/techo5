@@ -82,6 +82,7 @@ type Diag struct {
 	booted            *esphome.TextSensor
 	lux               *esphome.Sensor
 	lensCover         *esphome.BinarySensor
+	bootImage         *esphome.BinarySensor // nil where there is nothing to report (bootimage_dot.go)
 	roomLevel         *esphome.Sensor
 	roomFloor         *esphome.Sensor
 
@@ -158,6 +159,9 @@ func (d *Diag) Entities() []esphome.Entity {
 	}
 	if _, ok := bootreason.Last(); ok {
 		out = append(out, d.bootReason)
+	}
+	if d.bootImage != nil {
+		out = append(out, d.bootImage)
 	}
 	out = append(out, d.flash.entities()...)
 	out = append(out, d.house.sensor)
@@ -670,6 +674,23 @@ func (d *Diag) hardware() {
 			Category: esphome.CategoryDiagnostic,
 		},
 		DeviceClass: "timestamp",
+	}
+
+	// A Dot whose boot image predates writing the bootloader message back first thing: Home Assistant
+	// shows it as an update to install, which tools/update-boot.py does (bootimage_dot.go). Only where
+	// the boot image's first breadcrumb could be read, and read once: it is this boot's.
+	if known, old := bootImageOld(); known {
+		d.bootImage = &esphome.BinarySensor{
+			Base: esphome.Base{
+				ObjectID: "boot_image_update", Name: "Boot image update", Icon: "mdi:chip",
+				Category: esphome.CategoryDiagnostic,
+			},
+			DeviceClass: "update",
+		}
+		d.bootImage.Set(old)
+		if old {
+			slog.Warn("boot image: older than dot-v1.0.59; a boot cut short can leave the next power-on in Fire OS. tools/update-boot.py updates it")
+		}
 	}
 
 	// Where the room's brightness is read from. A file under iio or an als_lux is preferred when the
