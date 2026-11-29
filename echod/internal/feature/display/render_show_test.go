@@ -152,6 +152,9 @@ func TestShowScenesDraw(t *testing.T) {
 		// An offer whose sender is not where the device of that name is on the network.
 		"house-word-elsewhere": {now: at, phase: "idle", weather: sky, setupAsking: true,
 			join: houseword.Ask{ID: "1", From: "Kitchen", Address: "192.0.2.99", Code: "042 917", Elsewhere: true}},
+		// An offer whose name two devices on the network answer to.
+		"house-word-doubled": {now: at, phase: "idle", weather: sky, setupAsking: true,
+			join: houseword.Ask{ID: "1", From: "Kitchen", Address: "192.0.2.7", Code: "042 917", Elsewhere: true, Doubled: true}},
 		// Record wake word: asked for on the setup page, a take to say now, and one not heard and asked again.
 		"record-word-armed": {now: at, phase: "idle", weather: sky, setupAsking: true,
 			takes: takes.Card{ID: 2, Phase: takes.Armed, Run: true, Take: 1, Of: 20, Gap: 3 * time.Second}},

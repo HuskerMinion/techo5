@@ -6,7 +6,8 @@ import "fmt"
 
 // The face that answers an offer of the house word from another device (feature/houseword): the code to
 // find on that device's setup page, large, and the two answers where a browser asking to be let in has
-// them. Above, the address it came from, or that it is not where the device of that name is; below, to
+// them. Above, the address it came from, or that it is not where the device of that name is, or that two
+// devices answer to the name; below, to
 // allow only an offer somebody asked for.
 
 func (r *roundRenderer) joinFace(s roundScene) {
@@ -15,9 +16,12 @@ func (r *roundRenderer) joinFace(s roundScene) {
 	if len(from) > 14 {
 		from = append(from[:13], '…')
 	}
-	if j.Elsewhere {
+	switch {
+	case j.Doubled:
+		r.centered(r.small, tr("ui_house_word_doubled_spot"), 80, colAccent)
+	case j.Elsewhere:
 		r.centered(r.small, tr("ui_house_word_elsewhere_spot"), 80, colAccent)
-	} else {
+	default:
 		addr := []rune(j.Address)
 		if len(addr) > 22 {
 			addr = append(addr[:21], '…')

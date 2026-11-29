@@ -7,8 +7,8 @@ import "fmt"
 // The page that answers an offer of the house word from another device (feature/houseword): which device
 // offers it, and the code to find on that device's setup page, over the same two answers as a browser
 // asking to be let in. The code is the point of the page, so it is the largest thing on it. Beside the
-// title, the address the offer came from; an offer from somewhere the device of that name is not says so
-// in place of the hint; and where there is room, to decline an offer nobody asked for: anything on the
+// title, the address the offer came from; an offer from somewhere the device of that name is not, or
+// whose name two devices answer to, says so in place of the hint; and where there is room, to decline an offer nobody asked for: anything on the
 // network can make one.
 
 func (r *renderer) joinPage(s scene) {
@@ -22,9 +22,12 @@ func (r *renderer) joinPage(s scene) {
 		r.text(r.small, from, r.w-r.margin-r.width(r.small, from), r.s(96), dim)
 	}
 	r.text(r.body, r.clipTo(r.body, fmt.Sprintf(tr("ui_house_word_from"), j.From), w), r.margin, r.s(152), cream)
-	if j.Elsewhere {
+	switch {
+	case j.Doubled:
+		r.text(r.small, r.clipTo(r.small, fmt.Sprintf(tr("ui_house_word_doubled"), j.From), w), r.margin, r.s(194), amber)
+	case j.Elsewhere:
 		r.text(r.small, r.clipTo(r.small, fmt.Sprintf(tr("ui_house_word_elsewhere"), j.From), w), r.margin, r.s(194), amber)
-	} else {
+	default:
 		r.text(r.small, r.clipTo(r.small, tr("ui_house_word_hint"), w), r.margin, r.s(194), dim)
 	}
 	r.text(r.big, j.Code, r.margin, r.s(302), amber)
