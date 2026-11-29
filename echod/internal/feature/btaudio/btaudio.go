@@ -126,6 +126,13 @@ type Feature struct {
 	statuses  []bluez.PlayerStatus
 	following bool
 
+	// songs is each phone's song as followed (song.go), and songQueue the changes to it waiting to be
+	// followed, as statuses are.
+	songMu        sync.Mutex
+	songs         map[dbus.ObjectPath]phoneSong
+	songQueue     []bluez.PlayerTrack
+	songFollowing bool
+
 	mu      sync.Mutex
 	adapter *bluez.Adapter
 	alsa    *bluealsa.Client
@@ -378,6 +385,10 @@ func (f *Feature) open(ctx context.Context) error {
 	f.mu.Unlock()
 	a.Changed.Listen(func(struct{}) { f.wake() })
 	a.PlayerChanged.Listen(f.followPlayer)
+	a.TrackChanged.Listen(f.followTrack)
+	for _, t := range a.Songs() {
+		f.followTrack(t) // the phones already connected, with what they said before this listened
+	}
 	// The Secure Connections setting goes on each hci0: this one, and every new one under the same
 	// adapter, which bluetoothd sets up with Secure Connections on again.
 	a.Returned.Listen(func(struct{}) { f.sc.up() })
@@ -847,6 +858,12 @@ func (f *Feature) give(al *bluealsa.Client, s *inStream) {
 		"codec", s.pcm.Codec, "rate", s.pcm.Rate, "channels", s.pcm.Channels)
 	media.ReceiverControl(s.item, f.control(s.dev.Path, displayName(s.dev)))
 	media.Get().PlayReceived(s.item, s.hand(), s.pcm.Rate, s.pcm.Channels)
+	f.mu.Lock()
+	a := f.adapter
+	f.mu.Unlock()
+	if a != nil {
+		f.showSong(a, s.dev, s.item)
+	}
 	f.oneVolume(al, s.latest())
 }
 

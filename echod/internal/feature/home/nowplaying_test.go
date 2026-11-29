@@ -375,8 +375,8 @@ func TestThePageAndTheSensorsGoByOneOrder(t *testing.T) {
 	}
 }
 
-// A phone over Bluetooth is named with no song, since nothing reads one from it; one it was told would
-// be named.
+// A phone over Bluetooth is named with no song when it names none, and with the one it names over
+// AVRCP (feature/btaudio) when it does.
 func TestAPhoneOverBluetoothIsNowPlaying(t *testing.T) {
 	got := nowPlayingOf(playing(playingSnapshot{recvFrom: media.BluetoothPrefix + "A phone", ownPlaying: true, radioStation: "Radio Paradise"}))
 	if want := (nowPlaying{source: "Bluetooth", state: "playing"}); got != want {
@@ -385,6 +385,21 @@ func TestAPhoneOverBluetoothIsNowPlaying(t *testing.T) {
 	got = nowPlayingOf(playing(playingSnapshot{recvFrom: media.BluetoothPrefix + "A phone", recvTitle: "Africa", recvArtist: "Toto"}))
 	if want := (nowPlaying{"Bluetooth", "Africa", "Toto", "", "playing"}); got != want {
 		t.Errorf("told a song: %+v, want %+v", got, want)
+	}
+}
+
+// The page names a phone over Bluetooth, with its song under it where the phone names one, and with
+// none the phone's name alone.
+func TestThePageNamesAPhonesSong(t *testing.T) {
+	from := media.BluetoothPrefix + "A phone"
+	r := carriedFrom(Radio{Chosen: "KXYZ"}, playingSnapshot{recvFrom: from, recvTitle: "Africa", recvArtist: "Toto",
+		recvAlbum: "Toto IV", ownPlaying: true})
+	if r.Now != from || r.Title != "Africa" || r.Artist != "Toto" || r.Album != "Toto IV" || !r.Playing || r.Chosen != "" || !r.Music {
+		t.Errorf("with a song: %+v", r)
+	}
+	r = carriedFrom(Radio{Title: "A station's song"}, playingSnapshot{recvFrom: from, ownPaused: true})
+	if r.Now != from || r.Title != "" || r.Artist != "" || !r.Paused {
+		t.Errorf("with none: %+v", r)
 	}
 }
 

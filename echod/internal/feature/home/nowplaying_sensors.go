@@ -164,8 +164,8 @@ func bluetoothFrom(from string) bool { return strings.HasPrefix(from, media.Blue
 // has let go of the speaker nothing drops the hold, so the held track is named again when that ends, as
 // on the page.
 //
-// This device's own track is named when Home Assistant named it (media_title), when it is a phone over Bluetooth (with a song only if the device
-// was told one; nothing reads one from a phone yet) or a station the radio sensors name, with what they
+// This device's own track is named when Home Assistant named it (media_title), when it is a phone over Bluetooth (with its song where the phone
+// names one over AVRCP) or a station the radio sensors name, with what they
 // say is on.
 func nowPlayingOf(s playingSnapshot) nowPlaying {
 	var n nowPlaying

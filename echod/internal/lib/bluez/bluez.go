@@ -94,6 +94,10 @@ type Adapter struct {
 	// playing or not. Listeners must not block.
 	PlayerChanged hook.Hook[PlayerStatus]
 
+	// TrackChanged fires when the song a device's AVRCP player says it is on changes, or what it is
+	// doing with it: its Track, Status or Position (PlayerTrack). Listeners must not block.
+	TrackChanged hook.Hook[PlayerTrack]
+
 	// Returned fires when bluetoothd puts the adapter back at its path: a new hci0 under the same name,
 	// as a bridge that restarted brings up (techo5-lib.sh t5_bt_again). What was set on the controller
 	// before, rather than kept by bluetoothd, is gone. Listeners must not block.
@@ -103,10 +107,12 @@ type Adapter struct {
 	devices map[dbus.ObjectPath]*Device
 	// players is the AVRCP side of what bluetoothd exports, as GetManagedObjects gives it but only
 	// that: each device's MediaControl1 with the Player it names, and each MediaPlayer1. A player's
-	// Status is followed only for the player Control would ask (playerOf).
+	// Status is followed only for the player Control would ask (playerOf), and so is its song.
 	players map[dbus.ObjectPath]map[string]map[string]dbus.Variant
-	agent   *agent
-	stop    func()
+	// songs is each device's song as TrackChanged last gave it (songChangedLocked).
+	songs map[dbus.ObjectPath]PlayerTrack
+	agent *agent
+	stop  func()
 }
 
 // Open connects to bluetoothd and takes the first adapter. It fails while bluetoothd or the
@@ -163,11 +169,18 @@ func (a *Adapter) load() error {
 		}
 		addPlayers(a.players, path, ifcs)
 	}
+	a.songs = map[dbus.ObjectPath]PlayerTrack{}
+	for path := range a.devices {
+		if t := songOf(a.players, path); t.Player != "" {
+			t.PositionSaid = true // read just now, with the rest
+			a.songs[path] = t
+		}
+	}
 	return nil
 }
 
-// addPlayers keeps in players what of path's interfaces ifcs playerOf looks at: a MediaControl1's
-// Player, and a MediaPlayer1 being there.
+// addPlayers keeps in players what of path's interfaces ifcs playerOf looks at, a MediaControl1's
+// Player and a MediaPlayer1 being there, and what songOf reads of the MediaPlayer1.
 func addPlayers(players map[dbus.ObjectPath]map[string]map[string]dbus.Variant, path dbus.ObjectPath, ifcs map[string]map[string]dbus.Variant) {
 	for _, ifc := range []string{controlIfc, playerIfc} {
 		props, ok := ifcs[ifc]
@@ -180,6 +193,13 @@ func addPlayers(players map[dbus.ObjectPath]map[string]map[string]dbus.Variant, 
 		kept := map[string]dbus.Variant{}
 		if v, ok := props["Player"]; ok && ifc == controlIfc {
 			kept["Player"] = v
+		}
+		if ifc == playerIfc {
+			for _, k := range songProps {
+				if v, ok := props[k]; ok {
+					kept[k] = v
+				}
+			}
 		}
 		players[path][ifc] = kept
 	}
@@ -407,14 +427,15 @@ func advertOnly(props map[string]dbus.Variant) bool {
 }
 
 func (a *Adapter) signal(s *dbus.Signal) {
-	if st, ok := playerStatus(s); ok {
-		if a.addressed(st) {
-			a.PlayerChanged.Emit(st)
+	if s.Name == propsIfc+".PropertiesChanged" && len(s.Body) >= 2 {
+		if ifc, _ := s.Body[0].(string); ifc == playerIfc {
+			a.playerChanged(s)
+			return
 		}
-		return
 	}
 	changed, returned := false, false
 	var heard *Device
+	var songs []PlayerTrack
 	a.mu.Lock()
 	switch s.Name {
 	case objMgrIfc + ".InterfacesAdded":
@@ -425,6 +446,12 @@ func (a *Adapter) signal(s *dbus.Signal) {
 				returned = true
 			}
 			addPlayers(a.players, path, ifcs)
+			if _, ok := ifcs[playerIfc]; ok || ifcs[controlIfc] != nil {
+				_, said := ifcs[playerIfc]["Position"]
+				if t, ok := a.songChangedLocked(deviceOf(path), said); ok {
+					songs = append(songs, t)
+				}
+			}
 			if props, ok := ifcs[deviceIfc]; ok {
 				a.devices[path] = deviceFrom(path, props)
 				changed = true
@@ -439,12 +466,16 @@ func (a *Adapter) signal(s *dbus.Signal) {
 			for _, i := range ifcs {
 				if i == deviceIfc {
 					delete(a.devices, path)
+					delete(a.songs, path)
 					changed = true
 				}
 				if i == controlIfc || i == playerIfc {
 					delete(a.players[path], i)
 					if len(a.players[path]) == 0 {
 						delete(a.players, path)
+					}
+					if t, ok := a.songChangedLocked(deviceOf(path), false); ok {
+						songs = append(songs, t)
 					}
 				}
 			}
@@ -453,6 +484,9 @@ func (a *Adapter) signal(s *dbus.Signal) {
 		if len(s.Body) >= 2 {
 			if ifc, _ := s.Body[0].(string); ifc == controlIfc {
 				a.controlChanged(s)
+				if t, ok := a.songChangedLocked(s.Path, false); ok {
+					songs = append(songs, t)
+				}
 			}
 			if ifc, _ := s.Body[0].(string); ifc == deviceIfc {
 				if d, ok := a.devices[s.Path]; ok {
@@ -479,6 +513,9 @@ func (a *Adapter) signal(s *dbus.Signal) {
 	}
 	if heard != nil {
 		a.Advertised.Emit(*heard)
+	}
+	for _, t := range songs {
+		a.TrackChanged.Emit(t)
 	}
 }
 

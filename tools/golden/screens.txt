@@ -231,6 +231,9 @@ show/video-seek-drag-show8.png
 show/nowplaying-position-show8.png
 show/nowplaying-seekbar-show8.png
 show/nowplaying-modern-seekbar-show8.png
+show/nowplaying-bluetooth-show8.png
+show/nowplaying-modern-bluetooth-show8.png
+show/nowplaying-bluetooth-unnamed-show8.png
 spot/video-spot-seek.png
 spot/video-spot-seek-drag.png
 show/video-fit-show8.png
