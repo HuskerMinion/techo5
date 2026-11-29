@@ -146,6 +146,8 @@ func (r *Radio) Start(scan, active bool, advertisement []byte, found func(Advert
 		return err
 	}
 	r.fd = fd
+	// A connection the kernel was making when the radio last stopped is no part of this start.
+	r.initiating.Store(false)
 
 	// A scan asked for while paused is started by the last resume instead.
 	if err := r.begin(scan && r.paused == 0, active, advertisement); err != nil {
