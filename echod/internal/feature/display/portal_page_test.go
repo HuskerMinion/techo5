@@ -196,3 +196,29 @@ func TestScreenshotHidesThePassword(t *testing.T) {
 		t.Errorf("%d places still marked with no hotspot drawn", n)
 	}
 }
+
+// Only a hotspot's page keeps the screen lit over the night; the notice keeps to the night's rules, and
+// the red clock stays over it.
+func TestOnlyTheHotspotLightsTheNight(t *testing.T) {
+	st := portal.State{Detected: true, Episode: 1, Capable: true}
+	saved := portalState
+	portalState = func() portal.State { return st }
+	t.Cleanup(func() { portalState = saved })
+	if signInUp() {
+		t.Error("the notice alone counted as asked at the device")
+	}
+	for _, ph := range []portal.Phase{portal.Starting, portal.Running, portal.Online, portal.Failed} {
+		st.Hotspot.Phase = ph
+		if !signInUp() {
+			t.Errorf("phase %d did not count", ph)
+		}
+	}
+	notice := scene{redClock: true, phase: "idle", portal: &portalView{page: portalNotice, episode: 1}}
+	if !notice.redClockFace() {
+		t.Error("the notice took the red clock's place")
+	}
+	running := scene{redClock: true, phase: "idle", portal: &portalView{page: portalRunning, episode: 1}}
+	if running.redClockFace() {
+		t.Error("the hotspot's page was under the red clock")
+	}
+}
