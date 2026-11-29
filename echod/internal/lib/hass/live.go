@@ -224,16 +224,24 @@ func (l *Live) FollowEntities(ctx context.Context, ids []string, changed func(Li
 			out = append(out, copyEntity(e))
 		}
 		for id, r := range ev.Changed {
+			// What changed comes under "+" and what was removed under "-". The removals are read by
+			// the key rather than through a struct tag: json:"-" skips a field instead of naming it,
+			// which left every removed attribute on the device (#815).
 			var c struct {
 				Plus *struct {
 					S *string        `json:"s"`
 					A map[string]any `json:"a"`
 				} `json:"+"`
-				Minus *struct {
-					A []string `json:"a"`
-				} `json:"-"`
 			}
-			if err := json.Unmarshal(r, &c); err != nil {
+			var minus struct {
+				A []string `json:"a"`
+			}
+			var keys map[string]json.RawMessage
+			if err := json.Unmarshal(r, &c); err != nil || json.Unmarshal(r, &keys) != nil {
+				bad = append(bad, id)
+				continue
+			}
+			if m, ok := keys["-"]; ok && json.Unmarshal(m, &minus) != nil {
 				bad = append(bad, id)
 				continue
 			}
@@ -250,10 +258,8 @@ func (l *Live) FollowEntities(ctx context.Context, ids []string, changed func(Li
 					e.Attrs[k] = v
 				}
 			}
-			if c.Minus != nil {
-				for _, k := range c.Minus.A {
-					delete(e.Attrs, k)
-				}
+			for _, k := range minus.A {
+				delete(e.Attrs, k)
 			}
 			out = append(out, copyEntity(e))
 		}

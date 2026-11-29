@@ -167,3 +167,34 @@ func TestFirstStatesAreNotReadForAFollowerThatGaveUp(t *testing.T) {
 		t.Errorf("filled %d states for a follower that gave up", filled)
 	}
 }
+
+// An attribute Home Assistant removes goes on the device too. Its change event names it under "-",
+// which a json:"-" tag never reads (encoding/json skips such a field), so a media player that turned
+// off kept its last title on the dashboard until it was opened again (#815).
+func TestAnAttributeHomeAssistantRemovesIsRemovedHere(t *testing.T) {
+	l := fakeLive(t, `{"a":{"media_player.tv":{"s":"playing","a":{"media_title":"News","volume_level":0.4}}},`+
+		`"c":{"media_player.tv":{"+":{"s":"off"},"-":{"a":["media_title"]}}}}`, "[]")
+	var mu sync.Mutex
+	var last LiveEntity
+	err := l.FollowEntities(context.Background(), []string{"media_player.tv"}, func(e LiveEntity) {
+		mu.Lock()
+		last = e
+		mu.Unlock()
+	}, func(string) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the change never arrived", func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return last.State == "off"
+	})
+	mu.Lock()
+	defer mu.Unlock()
+	if _, ok := last.Attrs["media_title"]; ok {
+		t.Errorf("media_title is still there: %v", last.Attrs)
+	}
+	if last.Attrs["volume_level"] != 0.4 {
+		t.Errorf("an attribute that stayed was lost: %v", last.Attrs)
+	}
+}
