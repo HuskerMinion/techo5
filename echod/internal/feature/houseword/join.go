@@ -53,8 +53,9 @@ type offer struct {
 	phase         phase
 	at            time.Time // when it arrived
 	shown         time.Time // when its code was first shown: the key revealed
-	// elsewhere is what the screen was last told of whether it came from where its name is (relook).
-	elsewhere bool
+	// elsewhere and doubled are what the screen was last told of whether it came from where its name
+	// is, and why not (relook).
+	elsewhere, doubled bool
 }
 
 // settled is whether the offer has been asking for pressSettle: a press of the button allows it only
@@ -206,9 +207,9 @@ func (n *Side) relook() {
 	}
 	n.mu.Lock()
 	o := n.current(n.now())
-	moved := o != nil && o.id == a.ID && o.elsewhere != a.Elsewhere
+	moved := o != nil && o.id == a.ID && (o.elsewhere != a.Elsewhere || o.doubled != a.Doubled)
 	if moved {
-		o.elsewhere = a.Elsewhere
+		o.elsewhere, o.doubled = a.Elsewhere, a.Doubled
 	}
 	n.mu.Unlock()
 	if moved {
@@ -240,10 +241,14 @@ func (n *Side) Offer() Ask {
 
 // namedAt is whether the device of that name is at that address, as the network last said, and whether
 // another record answered to the name too: then it is at none, as a name two devices answer to is no
-// proof of which one is which. At is the address the record is reached at, or another its record
-// gives that no other record claimed. A device's record gives every address it has, IPv6 temporary
-// ones too (it is made again when they change), so a sender's own source address is among them; and
-// the house's side sends to the IPv4 address where there is one (addrOf), so its source is that.
+// proof of which one is which. Nor is it at any while it has lately moved (announce's Was): something
+// heard alone at a new address under the name is said here as on the house's page.
+//
+// An IPv4 sender is at the address its record is reached at, and nowhere else its record lists: the
+// house's side sends from its IPv4 address, the one its record is reached at (addrOf goes IPv4 first),
+// and a record listing a second IPv4 address may be listing another device's. An IPv6 sender may be at
+// any address its record gives: the record has every address the device has, temporary ones too (it
+// is made again when they change), and the source is whichever the device picked.
 func (n *Side) namedAt(name, addr string) (at, doubled bool) {
 	if n.peers == nil {
 		return false, false
@@ -252,6 +257,12 @@ func (n *Side) namedAt(name, addr string) (at, doubled bool) {
 		if strings.EqualFold(p.Name, name) {
 			if len(p.Others) > 0 {
 				return false, true
+			}
+			if p.Was != "" {
+				return false, false
+			}
+			if ip := net.ParseIP(addr); ip == nil || ip.To4() != nil {
+				return p.Address == addr, false
 			}
 			return p.Address == addr || slices.Contains(p.Addresses, addr), false
 		}
@@ -587,8 +598,8 @@ func (n *Side) takeReveal(src string, body []byte) (int, any) {
 		return http.StatusForbidden, nil
 	}
 	o.sec, o.phase, o.key, o.shown = sec, asking, nil, n.now()
-	at, _ := n.namedAt(o.from, o.src)
-	o.elsewhere = !at
+	at, doubled := n.namedAt(o.from, o.src)
+	o.elsewhere, o.doubled = !at, doubled
 	n.arm(o)
 	from := o.from
 	n.mu.Unlock()

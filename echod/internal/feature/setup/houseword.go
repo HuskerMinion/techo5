@@ -60,12 +60,13 @@ func (s handover) key() string {
 	return fmt.Sprintf("%016x", h.Sum64())
 }
 
-// waits is whether something on the part can move by itself: a device being added or listed to add, or
-// this one open to join or offered the word. Only then does the page look again. A card with nothing
-// listed asks nothing: the look drawing it asks for (Nearby) is heard in seconds, and drawing it again
-// lists the new device.
+// waits is whether something on the part can move by itself: on a device with the word, a new device
+// can be opened to join at any time and is then listed within seconds, so its open card looks again
+// (for five minutes, and the network at most every ten seconds: LookNow); on one without, while it is
+// open to join or offered the word. The key changes only with what the part shows, so the card is
+// drawn again only then.
 func (s handover) waits() bool {
-	return s.giving.Up() || len(s.nearby) > 0 || s.offer.Up() || s.joinOpen != ""
+	return s.word || s.offer.Up() || s.joinOpen != ""
 }
 
 // houseState is what the card polls while it is open: the key of what the handover part shows now.

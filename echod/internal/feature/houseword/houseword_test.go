@@ -1074,4 +1074,45 @@ func TestRelookTellsTheScreen(t *testing.T) {
 	if changed.Load() != 1 {
 		t.Fatalf("told %d times once it read otherwise", changed.Load())
 	}
+	// From elsewhere already, and then two devices on the name: other words, so told again.
+	den.Decline(den.Asking().ID)
+	nw.mu.Lock()
+	nw.peers[0].Others = nil
+	nw.mu.Unlock()
+	offerFrom(t, nw, "stranger", "Kitchen", true)
+	if a := den.Asking(); !a.Elsewhere || a.Doubled {
+		t.Fatalf("from elsewhere: %+v", a)
+	}
+	nw.mu.Lock()
+	nw.peers[0].Others = []string{"stranger"}
+	nw.mu.Unlock()
+	changed.Store(0)
+	relook()
+	if changed.Load() != 1 {
+		t.Fatalf("told %d times once it was two devices on the name", changed.Load())
+	}
+}
+
+// An IPv4 sender is at its name only from the address the record is reached at, not another IPv4 address
+// the record lists beside it; an IPv6 sender may be at any the record gives. A name that moved lately is
+// at none.
+func TestNamedAtByKindOfAddress(t *testing.T) {
+	n := &Side{peers: func() []announce.Peer {
+		return []announce.Peer{{Name: "Kitchen", Address: "192.0.2.6", Addresses: []string{"192.0.2.6", "192.0.2.66", "2001:db8::6", "2001:db8::7"}},
+			{Name: "Den", Address: "192.0.2.5", Addresses: []string{"192.0.2.5"}, Was: "192.0.2.4"}}
+	}}
+	for _, c := range []struct {
+		name, addr string
+		at         bool
+	}{
+		{"Kitchen", "192.0.2.6", true},
+		{"Kitchen", "192.0.2.66", false},
+		{"Kitchen", "2001:db8::7", true},
+		{"Kitchen", "2001:db8::8", false},
+		{"Den", "192.0.2.5", false},
+	} {
+		if at, doubled := n.namedAt(c.name, c.addr); at != c.at || doubled {
+			t.Errorf("%s at %s: %v %v, want %v", c.name, c.addr, at, doubled, c.at)
+		}
+	}
 }

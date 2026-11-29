@@ -146,10 +146,13 @@ func TestTheHouseCardLooksAgain(t *testing.T) {
 	if strings.Contains(rec.Body.String(), "/setup/house/state") {
 		t.Error("looks again with nothing to wait for")
 	}
-	// A device with the word and nothing listed asks nothing; with a device listed it waits, and the key
-	// the page has is the one asked for.
-	if (handover{word: true}).waits() {
-		t.Error("a house card with nothing listed looks again")
+	// A device with the word waits for a device to be listed even with none yet, and the key the page
+	// has is the one asked for until what it shows changes.
+	if !(handover{word: true}).waits() {
+		t.Error("a house card with nothing listed yet does not look again")
+	}
+	if (handover{word: true}).key() != handoverNow("w").key() {
+		t.Error("the key of a card with nothing listed is not the one asked for")
 	}
 	s := handover{word: true, nearby: []houseword.Near{{Name: "Den", Address: "192.0.2.5"}}}
 	if !s.waits() || s.key() != (handover{word: true, nearby: []houseword.Near{{Name: "Den", Address: "192.0.2.5"}}}).key() ||
