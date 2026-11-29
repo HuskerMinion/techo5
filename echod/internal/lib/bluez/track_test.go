@@ -3,6 +3,7 @@
 package bluez
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -112,5 +113,25 @@ func TestSongsAreReadAtOpen(t *testing.T) {
 	}
 	if got := songOf(players, "/org/bluez/hci0/dev_00_00_00_00_00_00"); got.Player != "" || got.Title != "" {
 		t.Errorf("a device with no player has %+v", got)
+	}
+}
+
+func TestAPhonesSongTextIsCleaned(t *testing.T) {
+	long := strings.Repeat("a", 300)
+	cases := map[string]string{
+		"Song":                   "Song",
+		"  two\nlines\r ":        "twolines",
+		"\u202Eevil\u202C":       "evil",
+		"tab\there":              "tabhere",
+		"Caf\u00e9 \u97f3\u697d": "Caf\u00e9 \u97f3\u697d",
+		long:                     long[:songLen],
+	}
+	for in, want := range cases {
+		if got := songText(dbus.MakeVariant(in)); got != want {
+			t.Errorf("songText(%q) = %q, want %q", in, got, want)
+		}
+	}
+	if got := songText(dbus.MakeVariant(uint32(3))); got != "" {
+		t.Errorf("a non-string title = %q, want empty", got)
 	}
 }

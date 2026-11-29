@@ -4,7 +4,9 @@ package bluez
 
 import (
 	"slices"
+	"strings"
 	"time"
+	"unicode"
 
 	"github.com/godbus/dbus/v5"
 )
@@ -49,9 +51,9 @@ func songOf(players map[dbus.ObjectPath]map[string]map[string]dbus.Variant, devi
 		t.Position = time.Duration(ms) * time.Millisecond
 	}
 	track, _ := props["Track"].Value().(map[string]dbus.Variant)
-	t.Title, _ = track["Title"].Value().(string)
-	t.Artist, _ = track["Artist"].Value().(string)
-	t.Album, _ = track["Album"].Value().(string)
+	t.Title = songText(track["Title"])
+	t.Artist = songText(track["Artist"])
+	t.Album = songText(track["Album"])
 	if ms, ok := track["Duration"].Value().(uint32); ok {
 		t.Duration = time.Duration(ms) * time.Millisecond
 	}
@@ -147,4 +149,24 @@ func (a *Adapter) Songs() []PlayerTrack {
 		out = append(out, t)
 	}
 	return out
+}
+
+// songLen is the most runes of a title, artist or album kept, as the Home Assistant sensors keep.
+const songLen = 255
+
+// songText is a phone's title, artist or album as it may be shown: the phone is not trusted, so
+// newlines, direction overrides and other characters that are not printable are dropped, and the rest
+// is cut to songLen runes.
+func songText(v dbus.Variant) string {
+	s, _ := v.Value().(string)
+	s = strings.Map(func(r rune) rune {
+		if unicode.IsPrint(r) {
+			return r
+		}
+		return -1
+	}, s)
+	if r := []rune(s); len(r) > songLen {
+		s = string(r[:songLen])
+	}
+	return strings.TrimSpace(s)
 }
