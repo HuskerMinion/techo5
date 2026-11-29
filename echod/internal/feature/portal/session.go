@@ -2,7 +2,6 @@ package portal
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
@@ -30,7 +29,7 @@ type session struct {
 	mu      sync.Mutex
 	ready   chan struct{} // closed when hostapd says AP-ENABLED
 	isUp    bool
-	said    []string // hostapd's last lines before the access point was up, for the error when it is not
+	said    []string        // hostapd's last lines before the access point was up, for the error when it is not
 	joined  map[string]bool // the phones that joined, by hardware address; only ever counted
 	locked  string          // the one phone let past the fence, once it has an address
 	allowed map[string]bool // the sign-in page's addresses the phones may reach
