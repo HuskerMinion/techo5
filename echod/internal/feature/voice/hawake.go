@@ -147,6 +147,12 @@ type watching struct {
 	faint bool
 	from  time.Time
 
+	// heard is when a wake under the threshold was first heard, its early claim's time, which its claim
+	// against the other devices is dated from (#802): the question goes once the score has fallen
+	// away, up to detect's CandidateFor later, and a claim dated then looks back too short a way for
+	// one another device made as the word was said. Zero dates the claim from.
+	heard time.Time
+
 	// started is Home Assistant having said its engine is listening (WAKE_WORD_START).
 	started bool
 
@@ -503,6 +509,9 @@ func (c *conversation) heardOnHA() {
 	if f := confirmedContest.Load(); f != nil && w.mode == watchConfirm && !w.faint {
 		c.decided++
 		gen, slot, from, clarity, mean := c.decided, w.slot, w.from, w.clarity, w.mean
+		if !w.heard.IsZero() {
+			from = w.heard
+		}
 		c.deciding = &deciding{w: w, at: c.now(), gen: gen}
 		safe.Go("confirmed wake claim", func() {
 			(*f)(slot, from, clarity, mean, settled, func(answer, claimed bool) {
@@ -611,6 +620,8 @@ func (c *conversation) confirm(slot int, peak float64) {
 		// Told of as its score went over: the question keeps that claim, and the clarity it was made with.
 		c.early = nil
 		c.watch.clarity, c.watch.mean, c.watch.settled = e.clarity, e.mean, e.settled
+		// Its claim is dated then too, as the word was heard, not now that the score has fallen away.
+		c.watch.heard = e.at
 		return
 	}
 	c.watch.mean = math.NaN()

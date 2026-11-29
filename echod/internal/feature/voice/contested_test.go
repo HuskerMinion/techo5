@@ -264,3 +264,24 @@ func TestNoEarlyUnsureClaimWithConfirmOff(t *testing.T) {
 		t.Fatal("an early unsure claim with confirming off")
 	}
 }
+
+// A confirmed wake whose early claim went as its score went over is claimed against the other devices
+// from then, not from the question up to 600 ms later: the look back for a better claim starts at
+// the word, where one made as it was said is (#802). The turn still reaches back to the question.
+func TestAConfirmedWakeIsClaimedFromItsEarlyClaim(t *testing.T) {
+	SetAskingClaim(func(int, float64, float64) func(bool) { return func(bool) {} })
+	t.Cleanup(func() { askingClaim.Store(nil) })
+	ct := withContest(t)
+	w := newWatcher(t, config.OnHA{Confirm: true})
+	early := w.at
+	w.handle(event{kind: evCandidateStart, slot: 0})
+	w.at = w.at.Add(500 * time.Millisecond)
+	asked := w.confirmedWake()
+	w.decision(ct, true)
+	if !ct.at.Equal(early) {
+		t.Errorf("claimed at %v, want the early claim's %v", ct.at, early)
+	}
+	if !w.conversation.opened.Equal(asked) {
+		t.Errorf("the turn opened at %v, want the question's %v", w.conversation.opened, asked)
+	}
+}
