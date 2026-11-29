@@ -53,3 +53,41 @@ func TestTheBreadcrumbIsReadFromBlock17OfMisc(t *testing.T) {
 		t.Error("a misc that can't be read gave an answer")
 	}
 }
+
+// A current crumb is still out of date where kaeru would keep boot-fastboot and the message isn't it.
+func TestAnImageThatDoesNotUseKaerusKeptMessageIsOld(t *testing.T) {
+	if layout.Cannoli() {
+		t.Skip("the Echo Dot 5th gen never writes misc")
+	}
+	dir := t.TempDir()
+	was, wasExpdb := miscPath, expdbPath
+	t.Cleanup(func() { miscPath, expdbPath = was, wasExpdb })
+	miscPath, expdbPath = filepath.Join(dir, "misc"), filepath.Join(dir, "expdb")
+	for _, c := range []struct {
+		name, msg string
+		kaeru     bool
+		old       bool
+	}{
+		{"boot-recovery under a kaeru that keeps boot-fastboot", "boot-recovery", true, true},
+		{"boot-fastboot under it", "boot-fastboot", true, false},
+		{"boot-recovery under a loader without it", "boot-recovery", false, false},
+	} {
+		b := make([]byte, 64*512)
+		copy(b, c.msg)
+		copy(b[17*512:], "TECHO5-DOT 01 bootloader message at boot: empty\n")
+		if err := os.WriteFile(miscPath, b, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		e := make([]byte, 4096)
+		if c.kaeru {
+			copy(e[100:], "kaeru-version")
+			copy(e[900:], "boot-fastboot")
+		}
+		if err := os.WriteFile(expdbPath, e, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if known, old := bootImageOld(); !known || old != c.old {
+			t.Errorf("%s: known %v old %v, want old %v", c.name, known, old, c.old)
+		}
+	}
+}

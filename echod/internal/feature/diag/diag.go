@@ -676,7 +676,7 @@ func (d *Diag) hardware() {
 		DeviceClass: "timestamp",
 	}
 
-	// A Dot whose boot image predates writing the bootloader message back first thing: Home Assistant
+	// A Dot whose boot image leaves a window where a boot cut short ends in Fire OS: Home Assistant
 	// shows it as an update to install, which tools/update-boot.py does (bootimage_dot.go). Only where
 	// the boot image's first breadcrumb could be read, and read once: it is this boot's.
 	if known, old := bootImageOld(); known {
@@ -689,7 +689,7 @@ func (d *Diag) hardware() {
 		}
 		d.bootImage.Set(old)
 		if old {
-			slog.Warn("boot image: older than dot-v1.0.59; a boot cut short can leave the next power-on in Fire OS. tools/update-boot.py updates it")
+			slog.Warn("boot image: out of date; a boot cut short can leave the next power-on in Fire OS. tools/update-boot.py updates it")
 		}
 	}
 

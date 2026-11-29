@@ -83,9 +83,10 @@ SSH), `recovery` (the device restarted itself to get out of a fault, such as no 
 `watchdog` and `panic` catches the restarts nobody asked for.
 
 On an Echo Dot 2nd or 3rd gen, an Echo 2nd gen and an Echo Input, **Boot image update** turns on when the
-boot image in the recovery partition is older than dot-v1.0.59. Home Assistant's updates don't replace
-that image. An old one puts the bootloader message back several seconds into each boot, so a power cut or
-a crash in those seconds can leave the next power-on in Fire OS's setup. Run
+boot image in the recovery partition is out of date. Home Assistant's updates don't replace that image.
+An old one leaves a window early in each boot where a power cut or a crash can leave the next power-on in
+Fire OS's setup; a current one uses the bootloader message the unlock's bootloader keeps, so there is no
+such window. Run
 `python3 tools/update-boot.py --serial <serial> --address <address>` from the techo5-dot repo, with SSH
 switched on, to bring it up to date. It keeps the slots, the settings and the Home Assistant key.
 

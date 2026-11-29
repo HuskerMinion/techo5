@@ -19,15 +19,24 @@ import (
 // thing, and says so in its first breadcrumb in misc: "bootloader message at boot: …". An older image's
 // first breadcrumb is "init started", so the breadcrumb tells the two apart on every boot.
 //
+// Since 2026-11-29 the image also writes boot-fastboot rather than boot-recovery where the unlock's
+// loader (kaeru, in expdb) keeps that message across boots, which closes the window altogether. An image
+// that hasn't, on a unit whose kaeru would keep it, is out of date too.
+//
 // The Echo Dot 5th gen boots from slot B through its own U-Boot and never writes misc, so it has nothing
 // to report here.
 
 // miscPath and crumbOffset are where the first breadcrumb of this boot is: misc, the 512-byte block 17
-// (the initramfs writes breadcrumb n to block 16 + n). Variables, for tests.
+// (the initramfs writes breadcrumb n to block 16 + n). expdbPath is where kaeru runs from. Variables, for
+// tests.
 var (
 	miscPath    = "/dev/mmcblk0p8"
 	crumbOffset = int64(17 * 512)
+	expdbPath   = "/dev/mmcblk0p7"
 )
+
+// kaeruLooked is how much of expdb is searched: the loader and kaeru sit in its first 300 KiB.
+const kaeruLooked = 2 << 20
 
 // bootImageOld reports whether this unit's boot image predates the bootloader-message fix. known is
 // false when the breadcrumb can't be read or isn't one of ours, so no sensor is put up on a guess.
@@ -45,7 +54,32 @@ func bootImageOld() (known, old bool) {
 	if n == 0 {
 		return false, false
 	}
-	return crumbSaysOld(b[:n])
+	if known, old = crumbSaysOld(b[:n]); !known || old {
+		return known, old
+	}
+	msg := make([]byte, 32)
+	if n, _ := f.ReadAt(msg, 0); n < len(msg) {
+		return true, false
+	}
+	return true, !messageKept(msg) && kaeruKeeps()
+}
+
+// messageKept reports whether the bootloader message is boot-fastboot, the one kaeru keeps.
+func messageKept(msg []byte) bool {
+	return string(bytes.TrimRight(msg, "\x00")) == "boot-fastboot"
+}
+
+// kaeruKeeps reports whether the loader in expdb is a kaeru that knows boot-fastboot. It is read once,
+// at start-up; a partition that can't be read says no, so no update is asked for on a guess.
+func kaeruKeeps() bool {
+	f, err := os.Open(expdbPath)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	b := make([]byte, kaeruLooked)
+	n, _ := f.ReadAt(b, 0)
+	return bytes.Contains(b[:n], []byte("kaeru")) && bytes.Contains(b[:n], []byte("boot-fastboot"))
 }
 
 // crumbSaysOld reads one breadcrumb block: "TECHO5-DOT 01 …" (the Dot 2nd gen and the Echo 2nd gen) or
