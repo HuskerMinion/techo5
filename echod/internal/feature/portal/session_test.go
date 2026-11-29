@@ -66,7 +66,7 @@ func TestSessionUpAndDown(t *testing.T) {
 		t.Error("ip_forward not on")
 	}
 	for p := range f.files {
-		if p != ipForward && !strings.HasPrefix(p, "/etc/") && !strings.HasPrefix(p, runDir) {
+		if p != ipForward && !strings.HasPrefix(p, "/etc/") && !strings.HasPrefix(p, "/sys/") && !strings.HasPrefix(p, runDir) {
 			t.Errorf("written outside /run: %s", p)
 		}
 	}
@@ -792,4 +792,26 @@ func TestOneChannelRadio(t *testing.T) {
 		}
 	}
 	left(t, tp.f)
+}
+
+// An ap0 the session made that will not go away keeps its mark, so the next start's cleanup tries again
+// rather than taking it for the driver's own.
+func TestMadeAPThatStays(t *testing.T) {
+	f := newFakeHost()
+	f.failCmd = "iw dev ap0 del"
+	pl := testPlan()
+	pl.makeAP, pl.apMAC = true, "02:00:00:00:00:02"
+	s, err := openSession(context.Background(), f, pl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.teardown()
+	if _, err := f.read(madeAP); err != nil {
+		t.Error("the mark went with ap0 still there")
+	}
+	f.failCmd = ""
+	cleanup(f)
+	if _, err := f.read(madeAP); err == nil {
+		t.Error("cleanup left the mark after ap0 went")
+	}
 }

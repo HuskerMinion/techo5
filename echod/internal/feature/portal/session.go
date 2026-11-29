@@ -371,8 +371,11 @@ func undo(h host, wantOff bool) {
 	_ = step(h, []string{"ip", "addr", "flush", "dev", apIface})
 	_ = step(h, []string{"ip", "link", "set", apIface, "down"})
 	if h.exists(madeAP) {
-		_ = step(h, []string{"iw", "dev", apIface, "del"})
-		_ = h.removeAll(madeAP)
+		// The mark stays while ap0 does, so the next start (cleanup) tries again rather than taking a
+		// made ap0 for the driver's own.
+		if step(h, []string{"iw", "dev", apIface, "del"}) == nil || !h.exists("/sys/class/net/"+apIface) {
+			_ = h.removeAll(madeAP)
+		}
 	}
 	keepGuard := false
 	if b, err := h.read(ipForward); wantOff && err == nil && strings.TrimSpace(string(b)) == "1" {
@@ -390,7 +393,7 @@ func undo(h host, wantOff bool) {
 	}
 	_ = h.removeAll(hostapdConf)
 	_ = h.removeAll(leaseFile)
-	if whole && !keepGuard {
+	if whole && !keepGuard && !h.exists(madeAP) {
 		_ = h.removeAll(runDir)
 	} else if !whole {
 		slog.Warn("portal: some of the hotspot's firewall could not be taken out; the next start tries again")

@@ -145,25 +145,28 @@ type Portal struct {
 
 	kick chan struct{}
 
-	mu        sync.Mutex
-	st        State
-	failed    bool // the hotspot failed to come up this boot
-	tools     int  // hostapd, dnsmasq and the firewall's tools are in the image: 1, not: -1, not looked yet: 0
-	radio     int  // what `iw list` said, looked once: 0 not yet, -1 no access point, 1 one, 2 one of one channel
-	want      bool // a press asked for it
-	cancel    bool // Cancel was pressed
-	sess      *session
-	sessNet   string // the network the session was opened on
-	lost      int    // looks in a row that found the link on another network, or none
-	guardAt   time.Time
-	shownTill time.Time // when an Online or Failed phase gives way to Off
-	lastLink  link
-	nextLook  time.Time
-	foundOn   string          // the network of the last finding
-	wasOnline bool            // a look found the device online since that finding
-	wanted    map[string]bool // the networks that wanted a sign-in this boot, by name
-	unknowns  int             // looks in a row with no answer
-	signInAt  string          // the host the last finding's redirect sent to, empty for none
+	mu     sync.Mutex
+	st     State
+	failed bool // the hotspot failed to come up this boot
+	tools  int  // hostapd, dnsmasq and the firewall's tools are in the image: 1, not: -1, not looked yet: 0
+	radio  int  // what the link's phy said: 0 not yet, -1 no access point, 1 one, 2 one of one channel
+	// toolsAt and radioAt are when a look that found nothing was made: it is made again after relook,
+	// so that a firewall busy at boot, or a radio not up yet, does not take the hotspot away for good.
+	toolsAt, radioAt time.Time
+	want             bool // a press asked for it
+	cancel           bool // Cancel was pressed
+	sess             *session
+	sessNet          string // the network the session was opened on
+	lost             int    // looks in a row that found the link on another network, or none
+	guardAt          time.Time
+	shownTill        time.Time // when an Online or Failed phase gives way to Off
+	lastLink         link
+	nextLook         time.Time
+	foundOn          string          // the network of the last finding
+	wasOnline        bool            // a look found the device online since that finding
+	wanted           map[string]bool // the networks that wanted a sign-in this boot, by name
+	unknowns         int             // looks in a row with no answer
+	signInAt         string          // the host the last finding's redirect sent to, empty for none
 }
 
 var (
@@ -215,9 +218,9 @@ func (p *Portal) capableLocked() bool {
 	if p.failed {
 		return false
 	}
-	if p.tools == 0 {
-		// Once: what is in the image does not change, and the screen asks every frame.
-		p.tools = -1
+	if p.tools == 0 || (p.tools == -1 && p.now().Sub(p.toolsAt) >= relook) {
+		// Once when found: what is in the image does not change, and the screen asks every frame.
+		p.tools, p.toolsAt = -1, p.now()
 		if p.h.have("hostapd") && p.h.have("dnsmasq") && p.h.have(ipt) && p.h.have(ip6t) && p.tablesLocked() {
 			p.tools = 1
 		}
@@ -239,14 +242,19 @@ func (p *Portal) tablesLocked() bool {
 	return true
 }
 
-// radioLocked is what the radio can do, from `iw list` once: -1 no access point (so no ap0 can be made),
-// 1 an access point, 2 an access point that shares the link's one channel.
+// radioLocked is what the Wi-Fi link's own radio (phy) can do: -1 no access point (so no ap0 can be
+// made), 1 an access point, 2 an access point that shares the link's one channel. Only that phy is read:
+// another one's combinations (the Show 5's ap0 and p2p0 are on phys of their own) say nothing of it.
 func (p *Portal) radioLocked() int {
-	if p.radio == 0 {
-		p.radio = -1
+	if p.radio == 0 || (p.radio == -1 && p.now().Sub(p.radioAt) >= relook) {
+		p.radio, p.radioAt = -1, p.now()
+		name, err := p.h.read("/sys/class/net/" + p.wan() + "/phy80211/name")
+		if err != nil {
+			return p.radio
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		if out, err := p.h.run(ctx, "iw", "list"); err == nil {
+		if out, err := p.h.run(ctx, "iw", "phy", strings.TrimSpace(string(name)), "info"); err == nil {
 			if ap, one := radioOf(out); ap && one {
 				p.radio = 2
 			} else if ap {
@@ -256,6 +264,9 @@ func (p *Portal) radioLocked() int {
 	}
 	return p.radio
 }
+
+// relook is how long a look at the tools or the radio that found nothing stands before it is made again.
+const relook = time.Minute
 
 // StartFromScreen opens the hotspot. Only the press on the screen's Sign in button calls it: there is
 // no entity, action or page anywhere else that does. It does nothing unless the network wants a sign-in

@@ -36,10 +36,11 @@ type fakeHost struct {
 func newFakeHost() *fakeHost {
 	return &fakeHost{
 		files: map[string][]byte{
-			ipForward:          []byte("0\n"),
-			"/etc/resolv.conf": []byte("nameserver 192.0.2.53\nnameserver 100.100.100.100\n"),
-			"/etc/passwd":      []byte("root:x:0:0:root:/root:/bin/sh\ntecho5-dns:x:90:90:techo5-dns:/var/empty:/sbin/nologin\n"),
-			"/etc/group":       []byte("root:x:0:root\ninet:x:3003:avahi,techo5-dns\n"),
+			ipForward:                            []byte("0\n"),
+			"/etc/resolv.conf":                   []byte("nameserver 192.0.2.53\nnameserver 100.100.100.100\n"),
+			"/etc/passwd":                        []byte("root:x:0:0:root:/root:/bin/sh\ntecho5-dns:x:90:90:techo5-dns:/var/empty:/sbin/nologin\n"),
+			"/etc/group":                         []byte("root:x:0:root\ninet:x:3003:avahi,techo5-dns\n"),
+			"/sys/class/net/wlan0/phy80211/name": []byte("phy0\n"),
 		},
 		chains: map[string]bool{},
 		tops:   map[string]string{},
@@ -60,7 +61,7 @@ func (f *fakeHost) run(_ context.Context, name string, args ...string) (string, 
 	switch strings.Join(line, " ") {
 	case "iw dev wlan0 link":
 		return "Connected to 02:00:00:00:00:01 (on wlan0)\n\tSSID: Example Inn\n\tfreq: 5180\n", nil
-	case "iw list":
+	case "iw phy phy0 info":
 		return f.iwList, nil
 	case "ip -4 route show default":
 		return "default via 192.0.2.1 dev wlan0 metric 302\n", nil
