@@ -141,14 +141,16 @@ func Mixings() []config.Mixing {
 	return out
 }
 
-// NewMixer builds one, falling back to the array for anything this build does not have: a setting
-// left over from another version, or from a device with the coefficients this one lacks, should not
-// leave it deaf.
+// NewMixer builds one, falling back to this board's default for anything this build does not have: a
+// setting left over from another version, or from a device with the coefficients this one lacks, should
+// not leave it deaf. The mixing handed back is the one that runs, so the select says what is heard.
 func NewMixer(m config.Mixing) (Mixer, config.Mixing) {
-	for _, have := range mixes() {
-		if have.name == m {
-			return have.make(), m
+	for _, want := range []config.Mixing{m, config.DefaultMixing} {
+		for _, have := range mixes() {
+			if have.name == want {
+				return have.make(), want
+			}
 		}
 	}
-	return Center{}, config.DefaultMixing
+	return Center{}, config.MixCenter
 }
