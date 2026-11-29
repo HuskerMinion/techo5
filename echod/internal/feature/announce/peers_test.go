@@ -258,3 +258,33 @@ func TestNotJoining(t *testing.T) {
 		t.Fatalf("peers %+v", p)
 	}
 }
+
+// A record giving the real device's address first and its own beside it, heard before the real one, is
+// still two devices: the real record lacks an address the first gives.
+func TestARecordListingTheRealAddressFirst(t *testing.T) {
+	reset()
+	t.Cleanup(reset)
+	rogue := Peer{Name: "Kitchen", Address: "192.0.2.6", Addresses: []string{"192.0.2.6", "192.0.2.66"}}
+	real := Peer{Name: "Kitchen", Address: "192.0.2.6", Addresses: []string{"192.0.2.6"}}
+	keep([]Peer{rogue, real}, time.Now())
+	if got := Peers()[0]; len(got.Others) != 1 || got.Others[0] != "192.0.2.66" {
+		t.Fatalf("a record posing with the real address first: %+v", got)
+	}
+}
+
+// A move is the address changing to another of the same kind: a device heard over IPv6 before its IPv4
+// address came, then over IPv4, has not moved.
+func TestAMoveIsWithinOneKindOfAddress(t *testing.T) {
+	reset()
+	t.Cleanup(reset)
+	now := time.Now()
+	keep([]Peer{{Name: "Den", Address: "2001:db8::5", Addresses: []string{"2001:db8::5"}}}, now)
+	keep([]Peer{{Name: "Den", Address: "192.0.2.5", Addresses: []string{"192.0.2.5", "2001:db8::5"}}}, now)
+	if got := Peers()[0]; got.Was != "" {
+		t.Fatalf("IPv6 to IPv4 said as a move: %+v", got)
+	}
+	keep([]Peer{{Name: "Den", Address: "192.0.2.66", Addresses: []string{"192.0.2.66"}}}, now)
+	if got := Peers()[0]; got.Was != "192.0.2.5" {
+		t.Fatalf("IPv4 to IPv4 not said as a move: %+v", got)
+	}
+}

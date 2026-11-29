@@ -292,9 +292,10 @@ func keep(heard []Peer, now time.Time) {
 	// One device answers more than once - two interfaces, or a record repeated as the browse runs - and
 	// a peer listed twice is an announcement played twice in one room: the first answer to a name is
 	// kept. A later one is the same record again, or another device calling itself that: the address it
-	// is reached at, if that is not the first's, is one of the first's Others, and so is any address it
-	// gives that the first does not. Sharing an address is no proof of being one device: a record that
-	// lists another device's address beside its own first would otherwise pass for that device. One
+	// is reached at, if that is not the first's, is one of the first's Others, and so is any other address
+	// one of the two gives and the other does not. Sharing an address is no proof of being one device: a
+	// record that lists another device's address beside its own, heard before or after that device's,
+	// would otherwise pass for it. One
 	// honest device is one record (zeroconf hands one entry per record a look), its IPv4 and IPv6
 	// addresses in it together, so it never shows as two.
 	var order []string
@@ -316,6 +317,11 @@ func keep(heard []Peer, now time.Time) {
 				other = append(other, a)
 			}
 		}
+		for _, a := range first.Addresses {
+			if a != first.Address && !slices.Contains(p.Addresses, a) {
+				other = append(other, a)
+			}
+		}
 		for _, a := range other {
 			if len(first.Others) < mostOthers && !slices.Contains(first.Others, a) {
 				first.Others = append(first.Others, a)
@@ -334,10 +340,12 @@ func keep(heard []Peer, now time.Time) {
 		p.Seen = now
 		slices.Sort(p.Others) // in no order of answering: the setup page polls on what it shows
 		// Moved is the address it is reached at changing, not only every address: a record that lists
-		// the old one beside a new one first still sends everything to the new one.
+		// the old one beside a new one first still sends everything to the new one. Only to another of
+		// the same kind: a device whose IPv4 address was not there yet as it started is reached over IPv6
+		// for a look, and that is no move.
 		if before, ok := peers.by[key]; ok {
 			k.moved, p.Was = before.moved, before.Was
-			if before.Address != "" && before.Address != p.Address {
+			if before.Address != "" && before.Address != p.Address && sameFamily(before.Address, p.Address) {
 				k.moved, p.Was = now, before.Address
 			}
 		}
@@ -425,6 +433,12 @@ func notOpenToJoin(name string) {
 		k.NoWord = false
 		peers.by[strings.ToLower(name)] = k
 	}
+}
+
+// sameFamily is whether two addresses are both IPv4 or both IPv6.
+func sameFamily(a, b string) bool {
+	ia, ib := net.ParseIP(a), net.ParseIP(b)
+	return ia != nil && ib != nil && (ia.To4() == nil) == (ib.To4() == nil)
 }
 
 // addressOf is the first routable address the entry carries, IPv4 for preference: an announcement
