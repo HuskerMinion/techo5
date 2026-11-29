@@ -780,3 +780,28 @@ func TestAReceiverTakesItsOwnSkipWhileHeard(t *testing.T) {
 		t.Error("a skip passed on ended the track here")
 	}
 }
+
+// Home Assistant skips through the Next track and Previous track buttons: a press reaches the sender
+// as the next song word's skip does, and a press with nowhere to go changes nothing.
+func TestTheSkipButtonsReachTheSender(t *testing.T) {
+	const name = "Bluetooth: a phone (skip buttons)"
+	snd := newSender(t, name, true)
+	p, _ := receivedPlayer(name)
+	p.buildSkipButtons()
+
+	p.nextTrack.OnPress()
+	if got := snd.next(t); got != TransportNext {
+		t.Fatalf("Next track asked %v, want a next", got)
+	}
+	p.previousTrack.OnPress()
+	if got := snd.next(t); got != TransportPrevious {
+		t.Fatalf("Previous track asked %v, want a previous", got)
+	}
+
+	q, s := receivedPlayer("Bluetooth (skip buttons, no way back)")
+	q.buildSkipButtons()
+	q.nextTrack.OnPress()
+	if playing, _ := s.Playing(); !playing || q.Receiving() == "" {
+		t.Error("Next track with nowhere to go changed the track")
+	}
+}

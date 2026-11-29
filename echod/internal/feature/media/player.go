@@ -62,6 +62,10 @@ type Player struct {
 	output *esphome.Select
 	stream *Stream
 
+	// nextTrack and previousTrack are a skip from Home Assistant, which has no media command for one
+	// (skip_buttons.go).
+	nextTrack, previousTrack *esphome.Button
+
 	// resampling is how voice is stretched to the playback rate. A reply arrives at the pipeline's
 	// rate and the speaker runs at the codec's, so something has to bridge them and which filter does
 	// it is audible.
@@ -601,6 +605,7 @@ func build() *Player {
 	// What the player asks Home Assistant to convert to changes only while nothing is connected
 	// (component.Between): the setup page reconnects when a reply player is chosen or cleared.
 	component.Between.Listen(func(struct{}) { p.describeFormats(config.Get()) })
+	p.buildSkipButtons()
 	return p
 }
 
@@ -686,7 +691,8 @@ func (p *Player) SetLouderSpeech(on bool) {
 
 func (p *Player) Entities() []esphome.Entity {
 	out := []esphome.Entity{p.mp, p.jack, p.resampling, p.onTurn, p.duck, p.asp, p.bass, p.treble,
-		p.quiet, p.night, p.voiceVol, p.callVol, p.nearMiss, p.haSounds, p.louder, p.clearer, p.sleep.sel}
+		p.quiet, p.night, p.voiceVol, p.callVol, p.nearMiss, p.haSounds, p.louder, p.clearer, p.sleep.sel,
+		p.nextTrack, p.previousTrack}
 	// Asked as the entities are listed (once, as the API starts): the mixer if it opens by then,
 	// which leaves out a board that turned out not to have the amplifier, or still may have it.
 	if p.gain != nil && (speaker.GainAvailable() || speaker.GainPossible()) {

@@ -776,8 +776,12 @@ HTTP.
   slider (night volume still caps a raise from the phone), unless **Bluetooth sets the volume** is
   off (below). Pause and play on the device, by voice or
   from Home Assistant, reach the phone over Bluetooth, and so do next and previous on the screen of
-  a Show or a Spot; a pause or a play on the phone is followed here, so the song picks up where it
-  was paused whichever side plays it again, for half an hour after the pause. A phone takes the
+  a Show or a Spot and the **Next track** and **Previous track** buttons in Home Assistant (its
+  media player has no next or previous for the device: the ESPHome API has no such command). The
+  buttons skip whatever the device can skip, as the next song word does: a phone's song, an
+  iPhone's over AirPlay, Music Assistant's queue; with nothing to skip to they do nothing. A pause
+  or a play on the phone is followed here, so the song picks up where it was paused whichever side
+  plays it again, for half an hour after the pause. A phone takes the
   speaker once it plays: after a second and a half of music, which is not heard, over anything
   playing or paused here (Music Assistant, AirPlay, Spotify Connect, DLNA, the radio, another phone).
   An app that opens the phone's audio without playing anything (a browser does, coming back to the
