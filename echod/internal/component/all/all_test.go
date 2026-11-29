@@ -86,6 +86,8 @@ var registered = []string{
 	"hangup_word",
 	"hangup_word_threshold",
 	"headphones",
+	"next_track",
+	"previous_track",
 	"hear_call_under_assistant",
 	"phone_plain_sip",
 	"call_contacts_by_voice",
