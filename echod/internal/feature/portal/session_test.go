@@ -3,6 +3,7 @@ package portal
 import (
 	"context"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -197,7 +198,12 @@ func newTestPortal() *testPortal {
 	tp := &testPortal{f: newFakeHost(), at: time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC),
 		net: link{network: "Example Inn", address: "192.0.2.40"}}
 	p := newPortal(tp.f)
-	p.check = func(context.Context) answer { tp.mu.Lock(); defer tp.mu.Unlock(); return answer{tp.v, tp.host} }
+	p.check = func(context.Context) answer {
+		tp.mu.Lock()
+		defer tp.mu.Unlock()
+		tp.f.checks++
+		return answer{tp.v, tp.host}
+	}
 	p.link = func(context.Context) link { tp.mu.Lock(); defer tp.mu.Unlock(); return tp.net }
 	p.now = func() time.Time { tp.mu.Lock(); defer tp.mu.Unlock(); return tp.at }
 	p.mac = func() string { return "02:00:00:00:ab:12" }
@@ -458,7 +464,7 @@ func TestOnlyTheFirstPhone(t *testing.T) {
 	_ = tp.f.write(leaseFile, []byte("1700000900 02:00:00:00:00:0b 10.213.47.11 * *\n1700000000 02:00:00:00:00:0a 10.213.47.10 phone *\n"), 0o600)
 	tp.after(tick)
 	cmds := tp.f.commands()
-	for _, r := range lines(lockRules("02:00:00:00:00:0a")) {
+	for _, r := range lines(lockRules("02:00:00:00:00:0a", "10.213.47.10")) {
 		if !slices.Contains(cmds, r) {
 			t.Errorf("not run: %s", r)
 		}
@@ -477,6 +483,9 @@ func TestOnlyTheFirstPhone(t *testing.T) {
 	}
 	if n != 2 {
 		t.Errorf("the lock went in %d times", n/2)
+	}
+	if !slices.Contains(tp.f.commands(), ipt+" -w -t mangle -I "+chainGuard+" 1 -i ap0 ! -s 10.213.47.10 -j DROP") {
+		t.Error("not locked to the first phone's address too")
 	}
 	tp.Cancel()
 	tp.after(0)
@@ -506,7 +515,8 @@ func TestNewSignInHostAllowed(t *testing.T) {
 	}
 }
 
-// A jump found under another is put back on top; one on top is left alone.
+// A jump found under another is put back on top, the new copy in before the old one goes (by number);
+// one on top is left alone.
 func TestGuardPutsJumpsBackOnTop(t *testing.T) {
 	f := newFakeHost()
 	s, err := openSession(context.Background(), f, testPlan())
@@ -521,27 +531,41 @@ func TestGuardPutsJumpsBackOnTop(t *testing.T) {
 		t.Fatal(err)
 	}
 	moved := f.commands()[before:]
-	for _, want := range []string{
-		ipt + " -w -t mangle -D FORWARD -j " + chainGuard, ipt + " -w -t mangle -I FORWARD 1 -j " + chainGuard,
-		ip6t + " -w -t filter -D FORWARD -i ap0 -j " + chainFwd, ip6t + " -w -t filter -I FORWARD 1 -i ap0 -j " + chainFwd,
-		ip6t + " -w -t filter -I FORWARD 1 -o ap0 -j " + chainFwd,
-	} {
-		if !slices.Contains(moved, want) {
-			t.Errorf("not run: %s", want)
+	ins := slices.Index(moved, ipt+" -w -t mangle -I FORWARD 1 -j "+chainGuard)
+	del := slices.Index(moved, ipt+" -w -t mangle -D FORWARD 3")
+	if ins < 0 || del < 0 || ins > del {
+		t.Errorf("mangle FORWARD not put in first and the old one taken out by number:\n%s", strings.Join(moved, "\n"))
+	}
+	for _, c := range []struct{ key, chain string }{{ipt + " mangle FORWARD", "FORWARD"}, {ip6t + " filter FORWARD", "FORWARD"}} {
+		var ours []string
+		for _, tp := range tops {
+			if tp.cmd+" "+tp.table+" "+tp.chain == c.key {
+				ours = tp.ours
+			}
+		}
+		if !onTop(f.tops[c.key], c.chain, ours) {
+			t.Errorf("%s not on top after:\n%s", c.key, f.tops[c.key])
+		}
+		for _, o := range ours {
+			if n := len(ruleNumbers(f.tops[c.key], c.chain, o)); n != 1 {
+				t.Errorf("%s: %d copies of %s", c.key, n, o)
+			}
 		}
 	}
 	for _, c := range moved {
-		if strings.Contains(c, "-t filter -D INPUT") || strings.Contains(c, "-t filter -D FORWARD -j "+chainFwd) {
+		if strings.Contains(c, "-t filter -D INPUT") || strings.Contains(c, "-I INPUT") {
 			t.Errorf("a jump on top was moved: %s", c)
 		}
 	}
 }
 
-// Forwarding still on after it was put back keeps the mangle fence (and the folder that says what
-// forwarding was); the rest goes. Chains that would not go keep the folder, but not the password.
+// Forwarding off before the hotspot that will not go off again keeps the mangle fence (and the folder
+// that says what forwarding was); the rest goes, and the next start takes the kept chains over. Forwarding
+// on before is somebody else's: the fence goes with the rest. Chains that would not go keep the folder,
+// but not the password.
 func TestTeardownKeepsTheFenceWhileForwarding(t *testing.T) {
 	f := newFakeHost()
-	f.files[ipForward] = []byte("1\n") // on before the hotspot
+	f.stuck = true
 	s, err := openSession(context.Background(), f, testPlan())
 	if err != nil {
 		t.Fatal(err)
@@ -564,6 +588,30 @@ func TestTeardownKeepsTheFenceWhileForwarding(t *testing.T) {
 	if f.held {
 		t.Error("the keeper's flag stayed")
 	}
+	s, err = openSession(context.Background(), f, testPlan())
+	if err != nil {
+		t.Fatalf("the next start, over the kept fence: %v", err)
+	}
+	if !slices.Contains(f.commands(), ipt+" -w -t mangle -F "+chainGuard) {
+		t.Error("the kept fence was not emptied for the new one")
+	}
+	f.stuck = false
+	s.teardown()
+	left(t, f)
+
+	f = newFakeHost()
+	f.files[ipForward] = []byte("1\n") // on before the hotspot
+	s, err = openSession(context.Background(), f, testPlan())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.teardown()
+	if len(f.chains) != 0 {
+		t.Errorf("chains kept for forwarding that was on before: %v", f.chains)
+	}
+	if string(f.files[ipForward]) != "1\n" {
+		t.Errorf("ip_forward = %q, want it as it was", f.files[ipForward])
+	}
 
 	f = newFakeHost()
 	f.keepX = true
@@ -577,6 +625,32 @@ func TestTeardownKeepsTheFenceWhileForwarding(t *testing.T) {
 	}
 	if _, ok := f.files[hostapdConf]; ok {
 		t.Error("the password's file stayed")
+	}
+}
+
+// No more than maxSignIn addresses of sign-in pages are let through in a session.
+func TestSignInAddressesCapped(t *testing.T) {
+	f := newFakeHost()
+	s, err := openSession(context.Background(), f, testPlan())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.teardown()
+	var ips []string
+	for i := 0; i < 20; i++ {
+		ips = append(ips, "198.51.100."+strconv.Itoa(i+1))
+	}
+	if err := s.allow(context.Background(), ips); err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	for _, c := range f.commands() {
+		if strings.Contains(c, "-I "+chainDst+" 1") {
+			n++
+		}
+	}
+	if n != maxSignIn-1 { // the plan's own one counts
+		t.Errorf("%d more let through, want %d", n, maxSignIn-1)
 	}
 }
 
@@ -603,28 +677,28 @@ func TestBackoff(t *testing.T) {
 	}
 }
 
-// Online on a network that never wanted a sign-in: no more looks until the next join. On one that did:
-// a look every 20 minutes, for a sign-in that runs out.
-func TestOnlineLooksOnlyWhereSignInWasWanted(t *testing.T) {
+// Online on a network that never wanted a sign-in: a look an hour on, for a sign-in from before a
+// restart that runs out. On one that did: every 20 minutes.
+func TestOnlineLooks(t *testing.T) {
 	tp := newTestPortal()
 	tp.answer(online)
 	tp.after(0)
 	tp.after(settle)
 	tp.mu.Lock()
-	next := tp.nextLook
+	next, at := tp.nextLook, tp.at
 	tp.mu.Unlock()
-	if !next.IsZero() {
-		t.Errorf("another look planned on a network that never wanted a sign-in: %v", next)
+	if next.Sub(at) != againQuiet {
+		t.Errorf("on a network that never wanted a sign-in, the next look in %v", next.Sub(at))
 	}
-	tp.mu.Lock()
-	tp.net = link{network: "Example Inn Guest", address: "192.0.2.41"}
-	tp.mu.Unlock()
-	tp.detected(t)
+	tp.answer(signIn)
+	tp.after(againQuiet)
+	if !tp.State().Detected {
+		t.Error("a sign-in that ran out on a network found online after a restart was not found")
+	}
 	tp.answer(online)
 	tp.after(againSignIn)
 	tp.mu.Lock()
-	next = tp.nextLook
-	at := tp.at
+	next, at = tp.nextLook, tp.at
 	tp.mu.Unlock()
 	if next.Sub(at) != againOnline {
 		t.Errorf("on a network that wanted one, the next look in %v", next.Sub(at))
@@ -640,7 +714,40 @@ func TestHomeConnectedIsNoSignIn(t *testing.T) {
 	tp.answer(signIn)
 	tp.after(0)
 	tp.after(settle)
+	tp.after(againQuiet)
 	if tp.State().Detected || tp.StartFromScreen() {
 		t.Error("a network with Home Assistant connected was taken for a sign-in")
+	}
+	if tp.f.checks != 0 {
+		t.Errorf("%d looks made with Home Assistant connected", tp.f.checks)
+	}
+	tp.mu.Lock()
+	tp.homeUp = false
+	tp.mu.Unlock()
+	tp.after(againQuiet)
+	if !tp.State().Detected {
+		t.Error("not looked at again once Home Assistant was away")
+	}
+}
+
+// A sign-in page learned on one network is not let through on the next.
+func TestSignInHostForgottenOnAnotherNetwork(t *testing.T) {
+	tp := newTestPortal()
+	tp.mu.Lock()
+	tp.host = "192.0.2.30"
+	tp.mu.Unlock()
+	tp.detected(t)
+	tp.mu.Lock()
+	tp.host = ""
+	tp.net = link{network: "Another Inn", address: "198.51.100.7"}
+	tp.mu.Unlock()
+	tp.after(tick)
+	tp.after(settle)
+	pl, err := tp.plan(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pl.signIn) != 0 {
+		t.Errorf("the last network's sign-in page let through: %v", pl.signIn)
 	}
 }

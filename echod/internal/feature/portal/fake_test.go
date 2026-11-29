@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 )
@@ -27,6 +28,8 @@ type fakeHost struct {
 	tops    map[string]string // what `-S` lists for a built-in chain, by "command table chain"
 	owners  map[string]string // who a file was given to (chown), "user:group"
 	keepX   bool              // -X never takes a chain out
+	stuck   bool              // ip_forward cannot be turned off
+	checks  int
 }
 
 func newFakeHost() *fakeHost {
@@ -75,9 +78,28 @@ func (f *fakeHost) run(_ context.Context, name string, args ...string) (string, 
 			key := name + " " + table + " " + rest[1]
 			switch rest[0] {
 			case "-N":
+				if f.chains[key] {
+					return "", errors.New("chain already exists")
+				}
 				f.chains[key] = true
-			case "-X":
-				if !f.keepX {
+			case "-I", "-D":
+				// A built-in chain the test lists: rules put in at the top, or taken out by number.
+				l, ok := f.tops[key]
+				if !ok {
+					break
+				}
+				if rest[0] == "-I" && len(rest) >= 3 && rest[2] == "1" {
+					f.tops[key] = insertTop(l, rest[1], strings.Join(rest[3:], " "))
+				} else if rest[0] == "-D" && len(rest) == 3 {
+					if n, err := strconv.Atoi(rest[2]); err == nil {
+						f.tops[key] = deleteNth(l, rest[1], n)
+					}
+				}
+			case "-X", "-F":
+				if strings.HasPrefix(rest[1], "TECHO5-") && !f.chains[key] {
+					return "", errors.New("no chain")
+				}
+				if rest[0] == "-X" && !f.keepX {
 					delete(f.chains, key)
 				}
 			case "-S":
@@ -136,6 +158,9 @@ func (f *fakeHost) read(path string) ([]byte, error) {
 func (f *fakeHost) write(path string, b []byte, mode os.FileMode) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if path == ipForward && f.stuck && strings.TrimSpace(string(b)) == "0" {
+		return nil
+	}
 	f.files[path] = append([]byte(nil), b...)
 	f.modes[path] = mode
 	return nil
@@ -216,3 +241,36 @@ func (p *fakeProc) stop() {
 func (p *fakeProc) exit() { p.once.Do(func() { close(p.done) }) }
 
 func (p *fakeProc) exited() <-chan struct{} { return p.done }
+
+// insertTop puts rule first among chain's rules in a -S listing.
+func insertTop(listing, chain, rule string) string {
+	var out []string
+	done := false
+	for _, line := range strings.Split(strings.TrimRight(listing, "\n"), "\n") {
+		if !done && strings.HasPrefix(line, "-A "+chain+" ") {
+			out = append(out, "-A "+chain+" "+rule)
+			done = true
+		}
+		out = append(out, line)
+	}
+	if !done {
+		out = append(out, "-A "+chain+" "+rule)
+	}
+	return strings.Join(out, "\n") + "\n"
+}
+
+// deleteNth takes chain's rule number n out of a -S listing.
+func deleteNth(listing, chain string, n int) string {
+	var out []string
+	i := 0
+	for _, line := range strings.Split(strings.TrimRight(listing, "\n"), "\n") {
+		if strings.HasPrefix(line, "-A "+chain+" ") {
+			i++
+			if i == n {
+				continue
+			}
+		}
+		out = append(out, line)
+	}
+	return strings.Join(out, "\n") + "\n"
+}

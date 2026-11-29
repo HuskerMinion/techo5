@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -31,6 +33,7 @@ type session struct {
 	joined  map[string]bool // the phones that joined, by hardware address; only ever counted
 	locked  string          // the one phone let past the fence, once it has an address
 	allowed map[string]bool // the sign-in page's addresses the phones may reach
+	capped  bool            // maxSignIn was reached, and said
 	hosts   map[string]bool // the sign-in page's hosts, as redirects named them, already let through
 
 	// What was changed, for teardown to put back: ip_forward's value before (nil: not touched).
@@ -64,6 +67,15 @@ func (s *session) open(ctx context.Context) error {
 	}
 	for _, r := range pl.firewall() {
 		if _, err := h.run(ctx, r[0], r[1:]...); err != nil {
+			// A chain already there is one a teardown kept (the fence, while forwarding would not go
+			// off): emptied and used again, so its jump never goes missing in between.
+			if i := slices.Index(r, "-N"); i >= 0 {
+				flush := slices.Clone(r)
+				flush[i] = "-F"
+				if _, ferr := h.run(ctx, flush[0], flush[1:]...); ferr == nil {
+					continue
+				}
+			}
 			return fmt.Errorf("portal: the hotspot's firewall: %w", err)
 		}
 	}
@@ -94,9 +106,13 @@ func (s *session) open(ctx context.Context) error {
 		}
 	}
 	if pl.route {
-		was, err := h.read(ipForward)
-		if err != nil {
-			return err
+		// What it was before the hotspot: kept from an earlier one that could not turn it back off, else
+		// as it is now.
+		was, err := h.read(forwardWas)
+		if err != nil || len(strings.TrimSpace(string(was))) != 1 {
+			if was, err = h.read(ipForward); err != nil {
+				return err
+			}
 		}
 		was = []byte(strings.TrimSpace(string(was)) + "\n")
 		if err := h.write(forwardWas, was, 0o600); err != nil {
@@ -141,28 +157,31 @@ func (s *session) hostapdLine(line string) {
 	}
 }
 
-// leases is the hardware addresses dnsmasq has given addresses to, the first first: dnsmasq writes the
-// file afresh with the newest lease at the top, so the first given is the last line.
-func (s *session) leases() []string {
+// lease is one address dnsmasq gave: to which hardware address.
+type lease struct{ mac, ip string }
+
+// leases is the addresses dnsmasq has given, the first first: dnsmasq writes the file afresh with the
+// newest lease at the top, so the first given is the last line.
+func (s *session) leases() []lease {
 	b, _ := s.h.read(leaseFile)
-	var macs []string
+	var out []lease
 	lines := strings.Split(string(b), "\n")
 	for i := len(lines) - 1; i >= 0; i-- {
 		if f := strings.Fields(lines[i]); len(f) >= 3 {
-			macs = append(macs, strings.ToLower(f[1]))
+			out = append(out, lease{strings.ToLower(f[1]), f[2]})
 		}
 	}
-	return macs
+	return out
 }
 
 // phones is how many phones have joined the hotspot: those hostapd said joined, and those dnsmasq gave
 // an address to, which counts them where hostapd printed nothing.
 func (s *session) phones() int {
-	macs := s.leases()
+	ls := s.leases()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for _, m := range macs {
-		s.joined[m] = true
+	for _, l := range ls {
+		s.joined[l.mac] = true
 	}
 	return len(s.joined)
 }
@@ -176,17 +195,18 @@ func (s *session) lockTo(ctx context.Context) error {
 	if locked != "" {
 		return nil
 	}
-	macs := s.leases()
-	if len(macs) == 0 {
+	ls := s.leases()
+	if len(ls) == 0 {
 		return nil
 	}
-	for _, r := range lockRules(macs[0]) {
+	first := ls[0]
+	for _, r := range lockRules(first.mac, first.ip) {
 		if _, err := s.h.run(ctx, r[0], r[1:]...); err != nil {
 			return fmt.Errorf("portal: the hotspot's firewall: %w", err)
 		}
 	}
 	s.mu.Lock()
-	s.locked = macs[0]
+	s.locked = first.mac
 	s.mu.Unlock()
 	return nil
 }
@@ -199,10 +219,18 @@ func (s *session) allow(ctx context.Context, ips []string) error {
 	}
 	for _, ip := range ips {
 		s.mu.Lock()
-		had := s.allowed[ip]
-		s.allowed[ip] = true
+		had, full := s.allowed[ip], len(s.allowed) >= maxSignIn
+		say := full && !had && !s.capped
+		if full && !had {
+			s.capped = true
+		} else {
+			s.allowed[ip] = true
+		}
 		s.mu.Unlock()
-		if had {
+		if say {
+			slog.Warn("portal: the sign-in page moved to more addresses than are let through; no more are")
+		}
+		if had || full {
 			continue
 		}
 		r := allowRule(ip)
@@ -255,16 +283,24 @@ func (s *session) guard(ctx context.Context) error {
 		if onTop(out, t.chain, t.ours) {
 			continue
 		}
-		// Each taken out and put in at the top again, the last first, so they end in their order.
+		// Each put in at the top again first and only then its old copy taken out, by its number, so the
+		// chain is never without it; the last first, so they end in their order.
 		for i := len(t.ours) - 1; i >= 0; i-- {
 			spec := strings.Fields(t.ours[i])
-			del := append([]string{"-w", "-t", t.table, "-D", t.chain}, spec...)
 			ins := append([]string{"-w", "-t", t.table, "-I", t.chain, "1"}, spec...)
-			if _, err := s.h.run(ctx, t.cmd, del...); err != nil {
-				return err
-			}
 			if _, err := s.h.run(ctx, t.cmd, ins...); err != nil {
 				return err
+			}
+			out, err := s.h.run(ctx, t.cmd, "-w", "-t", t.table, "-S", t.chain)
+			if err != nil {
+				return err
+			}
+			// The copies after the one just put in at 1 are the old ones.
+			nums := ruleNumbers(out, t.chain, t.ours[i])
+			for j := len(nums) - 1; j >= 1; j-- {
+				if _, err := s.h.run(ctx, t.cmd, "-w", "-t", t.table, "-D", t.chain, strconv.Itoa(nums[j])); err != nil {
+					return err
+				}
 			}
 		}
 	}
@@ -285,7 +321,7 @@ func (s *session) teardown() {
 		if s.forward != nil {
 			_ = s.h.write(ipForward, s.forward, 0o644)
 		}
-		undo(s.h)
+		undo(s.h, s.forward != nil && strings.TrimSpace(string(s.forward)) == "0")
 	})
 }
 
@@ -300,15 +336,16 @@ func step(h host, r []string) error {
 // undo is the part of a teardown that needs no session: the address, the firewall, the files and the
 // flag. It is also the end of the cleanup after a daemon that died with a hotspot up.
 //
-// Forwarding that is still on after it was put back (it was on before, or the write did not take)
-// keeps the mangle fence, which then is all that stops the device forwarding anything anywhere, and
-// says so. The folder in /run goes only once every chain is gone, so a teardown that could not finish
+// Forwarding that was off before the hotspot and is still on after it was put back (the write did not
+// take) keeps the mangle fence, which then is all that stops the device forwarding anything anywhere,
+// and says so; wantOff is whether it was off before. Forwarding that was on before is somebody else's,
+// and the fence goes with the rest. The folder in /run goes only once every chain is gone, so a teardown that could not finish
 // is finished by the next start (cleanup); the password's file goes in any case.
-func undo(h host) {
+func undo(h host, wantOff bool) {
 	_ = step(h, []string{"ip", "addr", "flush", "dev", apIface})
 	_ = step(h, []string{"ip", "link", "set", apIface, "down"})
 	keepGuard := false
-	if b, err := h.read(ipForward); err == nil && strings.TrimSpace(string(b)) == "1" {
+	if b, err := h.read(ipForward); wantOff && err == nil && strings.TrimSpace(string(b)) == "1" {
 		keepGuard = true
 		slog.Warn("portal: forwarding is still on after the hotspot; its fence stays in the firewall")
 	}
@@ -346,5 +383,5 @@ func cleanup(h host) {
 		was = []byte("0\n")
 	}
 	_ = h.write(ipForward, was, 0o644)
-	undo(h)
+	undo(h, strings.TrimSpace(string(was)) == "0")
 }

@@ -155,6 +155,9 @@ func TestFirewallRules(t *testing.T) {
 		"iptables-legacy -w -A TECHO5-AP-IN -p tcp --dport 53 -d 10.213.47.1 -j ACCEPT",
 		"iptables-legacy -w -A TECHO5-AP-IN -j DROP",
 		"iptables-legacy -w -I INPUT 1 -i ap0 -j TECHO5-AP-IN",
+		"iptables-legacy -w -N TECHO5-AP-ADDR",
+		"iptables-legacy -w -A TECHO5-AP-ADDR -d 10.213.47.1 -j DROP",
+		"iptables-legacy -w -I INPUT 1 ! -i ap0 -j TECHO5-AP-ADDR",
 		"iptables-legacy -w -N TECHO5-AP-FWD",
 		"iptables-legacy -w -A TECHO5-AP-FWD -i ap0 -o wlan0 -s 10.213.47.0/24 -j ACCEPT",
 		"iptables-legacy -w -A TECHO5-AP-FWD -i wlan0 -o ap0 -d 10.213.47.0/24 -m state --state ESTABLISHED,RELATED -j ACCEPT",
@@ -162,7 +165,6 @@ func TestFirewallRules(t *testing.T) {
 		"iptables-legacy -w -I FORWARD 1 -j TECHO5-AP-FWD",
 		"iptables-legacy -w -t mangle -N TECHO5-AP-DST",
 		"iptables-legacy -w -t mangle -A TECHO5-AP-DST -d 192.0.2.1 -j ACCEPT",
-		"iptables-legacy -w -t mangle -A TECHO5-AP-DST -d 192.0.2.53 -j ACCEPT",
 		"iptables-legacy -w -t mangle -A TECHO5-AP-DST -d 192.0.2.30 -j ACCEPT",
 		"iptables-legacy -w -t mangle -A TECHO5-AP-DST -d 192.0.2.0/24 -j DROP",
 		"iptables-legacy -w -t mangle -A TECHO5-AP-DST -d 10.0.0.0/8 -j DROP",
@@ -193,7 +195,7 @@ func TestFirewallRules(t *testing.T) {
 }
 
 // What the rules let through, read off them as a whole: in from ap0 only DHCP and DNS; forwarded only
-// out the Wi-Fi link, and there only to the gateway, the name servers, the sign-in page and what is
+// out the Wi-Fi link, and there only to the gateway, the sign-in page and what is
 // neither the link's own subnet nor another private network; into ap0 only replies; nothing naming the
 // tailnet's interfaces, and the tailnet's range not dropped by address (hotels number guests in it).
 func TestFirewallLetsThroughOnlyThis(t *testing.T) {
@@ -214,7 +216,7 @@ func TestFirewallLetsThroughOnlyThis(t *testing.T) {
 			}
 		case strings.Contains(r, " "+chainDst+" -d "):
 			d := strings.Fields(r)[7]
-			if !slices.Contains([]string{"192.0.2.1", "192.0.2.53", "192.0.2.30"}, d) {
+			if !slices.Contains([]string{"192.0.2.1", "192.0.2.30"}, d) {
 				t.Errorf("a destination on the link's side let through: %s", r)
 			}
 		case strings.HasSuffix(r, " "+chainDst+" -j ACCEPT"):
@@ -422,5 +424,22 @@ func TestJoinCode(t *testing.T) {
 	}
 	if got := joinCode(`a;b`, `c:d`); got != `WIFI:T:WPA;S:a\;b;P:c\:d;;` {
 		t.Errorf("escaped: %q", got)
+	}
+}
+
+// A name server is not let through by being one: the phones ask the hotspot's own. One that is also the
+// gateway, or the sign-in page, is let through as that.
+func TestNameServersNotAllowedAsSuch(t *testing.T) {
+	pl := testPlan()
+	pl.upstream = []string{"192.0.2.53", "192.0.2.1"}
+	if got := pl.allowed(); !slices.Equal(got, []string{"192.0.2.1", "192.0.2.30"}) {
+		t.Errorf("allowed = %v", got)
+	}
+}
+
+func TestRuleNumbers(t *testing.T) {
+	l := "-P INPUT ACCEPT\n-A INPUT -i ap0 -j TECHO5-AP-IN\n-A INPUT -j ts-input\n-A INPUT -i ap0 -j TECHO5-AP-IN\n"
+	if got := ruleNumbers(l, "INPUT", "-i ap0 -j TECHO5-AP-IN"); !slices.Equal(got, []int{1, 3}) {
+		t.Errorf("ruleNumbers = %v", got)
 	}
 }

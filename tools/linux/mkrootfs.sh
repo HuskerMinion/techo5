@@ -171,6 +171,12 @@ fi
 # its sockets are open, owning nothing but the hotspot's leases, with inet (3003) as its group for the
 # sockets it opens to the name servers after (see the receivers' user above).
 if [ -x "$R/usr/sbin/dnsmasq" ]; then
+	# Number 90 is its own: the build stops rather than give it to a user or group already there.
+	if grep -v '^techo5-dns:' "$R/etc/passwd" | cut -d: -f3 | grep -qx 90 ||
+		grep -v '^techo5-dns:' "$R/etc/group" | cut -d: -f3 | grep -qx 90; then
+		echo "mkrootfs: uid or gid 90 is taken; techo5-dns needs a number of its own" >&2
+		exit 1
+	fi
 	grep -q '^techo5-dns:' "$R/etc/group" || echo 'techo5-dns:x:90:' >> "$R/etc/group"
 	grep -q '^techo5-dns:' "$R/etc/passwd" || echo 'techo5-dns:x:90:90:techo5-dns:/var/empty:/sbin/nologin' >> "$R/etc/passwd"
 	grep -q '^inet:' "$R/etc/group" || echo 'inet:x:3003:' >> "$R/etc/group"

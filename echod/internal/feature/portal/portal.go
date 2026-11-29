@@ -3,9 +3,10 @@
 //
 // It finds them first. After each join it asks checkURL for its 204; any other answer is a network that
 // wants a sign-in, and the screen says so (feature/display). While one is wanted it asks again every few
-// minutes, and on a network that wanted one it goes on asking while the device is online, so a sign-in
-// that runs out (many hotels end one after a day) is found and said the same way. A network that never
-// wanted one is not asked again until the next join, and a look with no answer waits longer each time.
+// minutes, and while the device is online it goes on asking, every 20 minutes on a network that wanted
+// one and hourly on any other, so a sign-in that runs out (many hotels end one after a day) is found and
+// said the same way, even one from before a restart. A look with no answer waits longer each time, and
+// none is made while Home Assistant is connected.
 //
 // On a device that can, the screen then offers to sign in with a phone. A press there, and only there,
 // opens a hotspot of the device's own for ten minutes at most: a WPA2 network named TECHO5- and four
@@ -61,11 +62,13 @@ const (
 	// settle is how long after a join before the first look: the address and the route come a moment
 	// after the association.
 	settle = 5 * time.Second
-	// The looks between: while a sign-in is wanted, and while the device is online on a network that
-	// wanted one this boot (for a sign-in that runs out). On a network that never wanted one, nothing
-	// more is asked until the next join.
+	// The looks between: while a sign-in is wanted, while the device is online on a network that wanted
+	// one this boot (for a sign-in that runs out), and while it is online on any other, slowly: a hotel's
+	// sign-in from before a restart runs out with no join to notice it by. None is made while Home
+	// Assistant is connected, which says the network lets the device on.
 	againSignIn = 2 * time.Minute
 	againOnline = 20 * time.Minute
+	againQuiet  = time.Hour
 	// After a look that got no answer, the next waits firstUnknown, doubling to mostUnknown.
 	firstUnknown = time.Minute
 	mostUnknown  = time.Hour
@@ -324,6 +327,7 @@ func (p *Portal) detect(ctx context.Context, now time.Time, l link) {
 		p.lastLink = l
 		p.nextLook = now.Add(settle)
 		p.unknowns = 0
+		p.signInAt = "" // a sign-in page learned on one network is never let through on another
 		changed := p.st.Detected
 		p.st.Detected = false
 		p.mu.Unlock()
@@ -337,10 +341,20 @@ func (p *Portal) detect(ctx context.Context, now time.Time, l link) {
 	if !due {
 		return
 	}
-	a := p.check(ctx)
-	if a.v == signIn && p.home() {
-		a = answer{v: online}
+	if p.home() {
+		// Home Assistant reaches the device over this network: it lets the device on, whatever a look
+		// would say (a router's own "no internet" page at home, say), and no look is made.
+		p.mu.Lock()
+		p.nextLook = now.Add(againQuiet)
+		changed := p.st.Detected
+		p.st.Detected = false
+		p.mu.Unlock()
+		if changed {
+			Changed.Emit(struct{}{})
+		}
+		return
 	}
+	a := p.check(ctx)
 	p.mu.Lock()
 	was := p.st.Detected
 	switch a.v {
@@ -348,7 +362,7 @@ func (p *Portal) detect(ctx context.Context, now time.Time, l link) {
 		p.st.Detected = false
 		p.wasOnline = true
 		p.unknowns = 0
-		p.nextLook = time.Time{}
+		p.nextLook = now.Add(againQuiet)
 		if p.wanted[l.network] {
 			p.nextLook = now.Add(againOnline)
 		}
@@ -510,7 +524,11 @@ func (p *Portal) signInAddrs(ctx context.Context, host string, servers []string)
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	return p.resolve(ctx, host, servers)
+	ips := p.resolve(ctx, host, servers)
+	if len(ips) > maxSignIn {
+		ips = ips[:maxSignIn]
+	}
+	return ips
 }
 
 // resolveVia is name's IPv4 addresses, asked of the first of servers that answers.
