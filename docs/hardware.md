@@ -302,8 +302,9 @@ Crown has the same fault: a 10 kHz tone played reaches its loopback at 6 kHz and
 3 kHz, while the microphones hear neither, so crown takes the software reference too. With the
 built-in canceller that made no difference to the wake word over music that could be measured, but
 with Amazon's factory ASP as the External ASP the wake word scores over music rose from 0.60-1.00 to
-0.88-1.00. Cronos reads its loopback through what looks like the same FPGA and may have the same
-fault; it has not been measured, so it keeps the card's loopback.
+0.88-1.00. Cronos has it too: a 10 kHz tone played reaches its loopback at 6 kHz and a 13 kHz one at
+3 kHz, at the level they were played (measured on a unit 2026-11-29, #806), so it takes the software
+reference as well.
 
 ### Android's audio stack cannot share the devices
 
