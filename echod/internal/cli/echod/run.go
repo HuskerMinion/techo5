@@ -11,6 +11,7 @@ import (
 
 	"github.com/HuskerMinion/techo5/echod/internal/android/logd"
 	"github.com/HuskerMinion/techo5/echod/internal/boot"
+	"github.com/HuskerMinion/techo5/echod/internal/config"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/privacy"
 	"github.com/HuskerMinion/techo5/echod/internal/layout"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/panelctl"
@@ -52,7 +53,10 @@ func newRunCmd() *cobra.Command {
 			safe.Go("profile", func() { profile.Watch(ctx) })
 			// This process holds the mute; the CLI's tools that open the capture do not.
 			privacy.HoldTheMute()
-			return boot.Run(ctx)
+			err := boot.Run(ctx)
+			// A stepper held on the screen as the daemon stops keeps its steps (config.HoldWrites).
+			config.Flush()
+			return err
 		},
 	}
 

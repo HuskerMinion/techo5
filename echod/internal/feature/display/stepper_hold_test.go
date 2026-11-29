@@ -5,42 +5,95 @@ package display
 import (
 	"image"
 	"path/filepath"
-	"sync/atomic"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/HuskerMinion/techo5/echod/internal/config"
 )
 
-// stepperDisplay is a Show with the settings screen up and on top, its last frame having drawn one
-// stepper's + at plus and a switch at other.
-func stepperDisplay(t *testing.T) (d *Display, plus, other image.Point) {
+// stepClock stands in for the repeat's timer and clock: a test moves it on by hand, so nothing in it
+// waits on the machine, and it records each wait asked for.
+type stepClock struct {
+	mu       sync.Mutex
+	now      time.Time
+	pending  func() // the repeat timed next, if any
+	waits    []time.Duration
+	wandered bool
+}
+
+// fire runs the repeat timed next, moving the clock on by its wait; false when there is none.
+func (c *stepClock) fire() bool {
+	c.mu.Lock()
+	f := c.pending
+	c.pending = nil
+	if f != nil {
+		c.now = c.now.Add(c.waits[len(c.waits)-1])
+	}
+	c.mu.Unlock()
+	if f == nil {
+		return false
+	}
+	f()
+	return true
+}
+
+func (c *stepClock) timed() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.pending != nil
+}
+
+// stepperFakes puts the clock in, with a step that counts itself into steps and saves the count as the
+// bass, for the file to show when it was written.
+func stepperFakes(t *testing.T) (*stepClock, *[]string) {
+	t.Helper()
+	c := &stepClock{now: time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC)}
+	var steps []string
+	after, now, wandered, step := stepperAfter, stepperNow, stepperWandered, stepperStep
+	stepperAfter = func(wait time.Duration, f func()) func() {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		c.pending = f
+		c.waits = append(c.waits, wait)
+		return func() {
+			c.mu.Lock()
+			defer c.mu.Unlock()
+			c.pending = nil
+		}
+	}
+	stepperNow = func() time.Time {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		return c.now
+	}
+	stepperWandered = func() bool {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		return c.wandered
+	}
+	stepperStep = func(_ *Display, id string, _ part) {
+		steps = append(steps, id)
+		_ = config.Set().Speaker().Bass(float64(len(steps)))
+	}
+	t.Cleanup(func() { stepperAfter, stepperNow, stepperWandered, stepperStep = after, now, wandered, step })
+	return c, &steps
+}
+
+// stepperDisplay is a Show with the settings screen up and on top, its last frame having drawn the
+// bass's + at plus, the ring volume's + at ring, and a switch at other.
+func stepperDisplay(t *testing.T) (d *Display, plus, ring, other image.Point) {
 	t.Helper()
 	img := image.NewRGBA(image.Rect(0, 0, showWide, showHigh))
 	d = &Display{on: true, sheet: true, poke: make(chan struct{}, 1), r: newRenderer(img)}
 	d.pageShown = pageID{sheet: true}
 	d.r.zones = []zone{
 		{r: image.Rect(100, 100, 160, 160), kind: zoneRow, id: "bass", part: partPlus},
+		{r: image.Rect(100, 300, 160, 360), kind: zoneRow, id: "ringvol", part: partPlus},
 		{r: image.Rect(400, 100, 460, 160), kind: zoneRow, id: "bass", part: partMain},
 	}
 	t.Cleanup(d.stepperStop)
-	return d, image.Pt(130, 130), image.Pt(430, 130)
-}
-
-// countSteps puts a step in that counts itself and saves the count as the bass, for the file to show
-// when it was written.
-func countSteps(t *testing.T) *atomic.Int32 {
-	t.Helper()
-	var n atomic.Int32
-	was := stepperStep
-	stepperStep = func(_ *Display, id string, p part) {
-		if id != "bass" || p != partPlus {
-			t.Errorf("stepped %s %v, want bass's +", id, p)
-		}
-		_ = config.Set().Speaker().Bass(float64(n.Add(1)))
-	}
-	t.Cleanup(func() { stepperStep = was })
-	return &n
+	return d, image.Pt(130, 130), image.Pt(130, 330), image.Pt(430, 130)
 }
 
 func bassOnDisk(t *testing.T, path string) float64 {
@@ -52,80 +105,136 @@ func bassOnDisk(t *testing.T, path string) float64 {
 	return st.Get().Speaker.Bass
 }
 
-// A finger held on a stepper's + steps it again and again, faster as it stays, and writes the settings
-// once, when it lifts; the lift's tap is not one more step.
+// A finger held on a stepper's + steps it again and again, each wait shorter down to stepHoldFast, and
+// writes the settings once, when it lifts; the lift's tap is not one more step.
 func TestAHeldStepperRepeatsAndWritesOnceOnTheLift(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "state.json")
 	config.Use(path)
-	d, plus, _ := stepperDisplay(t)
-	n := countSteps(t)
+	c, steps := stepperFakes(t)
+	d, plus, _, _ := stepperDisplay(t)
 
 	d.stepperLanded(plus, d.pageShown, false)
-	time.Sleep(stepHoldFirst + stepHoldSlow + stepHoldWait(stepHoldSlow) + 100*time.Millisecond)
-	if got := n.Load(); got < 3 {
-		t.Fatalf("%d steps after holding past three repeats, want at least 3", got)
+	for range 20 {
+		if !c.fire() {
+			t.Fatal("a held stepper stopped repeating")
+		}
+	}
+	if got := len(*steps); got != 20 {
+		t.Fatalf("%d steps after 20 repeats", got)
+	}
+	want := []time.Duration{stepHoldFirst, stepHoldSlow}
+	for w := stepHoldSlow; len(want) < 21; {
+		w = stepHoldWait(w)
+		want = append(want, w)
+	}
+	for i, w := range c.waits {
+		if w != want[i] {
+			t.Fatalf("wait %d is %v, want %v (all: %v)", i, w, want[i], c.waits)
+		}
+	}
+	if last := c.waits[len(c.waits)-1]; last != stepHoldFast {
+		t.Fatalf("the waits come down to %v, want %v", last, stepHoldFast)
 	}
 	if got := bassOnDisk(t, path); got != 0 {
 		t.Fatalf("the file has bass %v while the finger is down, want nothing written yet", got)
 	}
+
 	if !d.stepperTapped() {
 		t.Fatal("the lift's tap after repeats was let through as one more step")
 	}
 	d.stepperStop() // the lift itself, which the touchscreen reports after the tap
-	steps := n.Load()
-	if got := bassOnDisk(t, path); got != float64(steps) {
-		t.Fatalf("the file has bass %v after the lift, want %d", got, steps)
+	if got := bassOnDisk(t, path); got != 20 {
+		t.Fatalf("the file has bass %v after the lift, want 20", got)
 	}
-	time.Sleep(stepHoldSlow + 50*time.Millisecond)
-	if got := n.Load(); got != steps {
-		t.Fatalf("%d steps after the lift, want it to stay at %d", got, steps)
+	if c.timed() {
+		t.Fatal("a repeat is still timed after the lift")
 	}
 }
 
-// A quick tap on a stepper does not repeat, and its tap is the step; a finger on anything that is not
-// a stepper's − or +, or on a page over the settings, is never timed.
-func TestOnlyAStepperHeldOnTheSettingsRepeats(t *testing.T) {
+// A quick tap on a stepper does not repeat, and its tap is the step.
+func TestAQuickTapOnAStepperIsOneStep(t *testing.T) {
 	config.Use(filepath.Join(t.TempDir(), "state.json"))
-	d, plus, other := stepperDisplay(t)
-	n := countSteps(t)
+	c, steps := stepperFakes(t)
+	d, plus, _, _ := stepperDisplay(t)
 
 	d.stepperLanded(plus, d.pageShown, false)
-	time.Sleep(stepHoldFirst / 3)
 	if d.stepperTapped() {
 		t.Fatal("a quick tap on a stepper was taken for a repeat")
 	}
-
-	d.stepperLanded(other, d.pageShown, false)
-	d.stepperLanded(plus, pageID{sheet: true, pin: true}, false)
-	d.mu.Lock()
-	shown := d.pageShown
-	d.mu.Unlock()
-	d.stepperLanded(plus, shown, true) // a card over the page
-	time.Sleep(stepHoldFirst + stepHoldSlow)
-	if got := n.Load(); got != 0 {
-		t.Fatalf("%d steps from fingers that were not on a stepper of the settings, want none", got)
+	if c.timed() || len(*steps) != 0 {
+		t.Fatalf("a quick tap left a repeat timed (%v) or stepped %d times", c.timed(), len(*steps))
 	}
 }
 
-// The stepper stops when the settings go away under the finger, and the lift's tap is still not one more
-// step for the repeats it made.
-func TestAHeldStepperStopsWhenTheSettingsClose(t *testing.T) {
+// A finger on anything that is not a stepper's − or +, on the ring volume, which plays the alarm at
+// each step, or on a page over the settings is never timed.
+func TestOnlyARepeatableStepperOnTheSettingsIsTimed(t *testing.T) {
 	config.Use(filepath.Join(t.TempDir(), "state.json"))
-	d, plus, _ := stepperDisplay(t)
-	n := countSteps(t)
+	c, _ := stepperFakes(t)
+	d, plus, ring, other := stepperDisplay(t)
 
-	d.stepperLanded(plus, d.pageShown, false)
-	time.Sleep(stepHoldFirst + 50*time.Millisecond)
-	d.mu.Lock()
-	d.sheet = false
-	d.mu.Unlock()
-	time.Sleep(2 * stepHoldSlow)
-	steps := n.Load()
-	if steps != 1 {
-		t.Fatalf("%d steps, want the one before the settings closed", steps)
+	for _, f := range []struct {
+		name    string
+		at      image.Point
+		shown   pageID
+		refused bool
+	}{
+		{"a switch", other, d.pageShown, false},
+		{"the ring volume", ring, d.pageShown, false},
+		{"a PIN pad over the settings", plus, pageID{sheet: true, pin: true}, false},
+		{"an open list", plus, pageID{sheet: true, picker: true}, false},
+		{"a card over the page", plus, d.pageShown, true},
+	} {
+		d.stepperLanded(f.at, f.shown, f.refused)
+		if c.timed() {
+			t.Errorf("a finger on %s was timed for a repeat", f.name)
+		}
+		d.stepperStop()
 	}
-	if !d.stepperTapped() {
-		t.Fatal("the lift's tap after a repeat was let through as one more step")
+}
+
+// The repeat stops, and the lift's tap is still not one more step for the repeats it made, when the
+// finger slides off where it landed, when the settings close, and once stepHoldMax has gone by.
+func TestAHeldStepperStops(t *testing.T) {
+	for _, f := range []struct {
+		name string
+		then func(d *Display, c *stepClock)
+	}{
+		{"the finger slides", func(_ *Display, c *stepClock) {
+			c.mu.Lock()
+			c.wandered = true
+			c.mu.Unlock()
+		}},
+		{"the settings close", func(d *Display, _ *stepClock) {
+			d.mu.Lock()
+			d.sheet = false
+			d.mu.Unlock()
+		}},
+		{"the cap is reached", func(_ *Display, c *stepClock) {
+			c.mu.Lock()
+			c.now = c.now.Add(stepHoldMax)
+			c.mu.Unlock()
+		}},
+	} {
+		t.Run(f.name, func(t *testing.T) {
+			config.Use(filepath.Join(t.TempDir(), "state.json"))
+			c, steps := stepperFakes(t)
+			d, plus, _, _ := stepperDisplay(t)
+
+			d.stepperLanded(plus, d.pageShown, false)
+			c.fire()
+			f.then(d, c)
+			c.fire()
+			if got := len(*steps); got != 1 {
+				t.Fatalf("%d steps, want the one before %s", got, f.name)
+			}
+			if c.timed() {
+				t.Fatalf("a repeat is still timed after %s", f.name)
+			}
+			if !d.stepperTapped() {
+				t.Fatal("the lift's tap after a repeat was let through as one more step")
+			}
+		})
 	}
 }
 

@@ -173,6 +173,16 @@ func Get() *Screen {
 
 func (s *Screen) Name() string { return "touchscreen" }
 
+// Wandered is whether the finger down now has gone further from where it landed than a tap moves: a
+// slide sideways says nothing until it lifts, and a slow one up or down nothing until its first notch,
+// so a page that acts while a finger stays put (a stepper held on the Show's settings) asks this.
+// False with no finger down.
+func (s *Screen) Wandered() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.cur != nil && s.cur.wandered
+}
+
 // Touched reports whether a finger is on the panel now.
 func (s *Screen) Touched() bool {
 	s.mu.Lock()
@@ -194,6 +204,7 @@ type finger struct {
 	held         bool        // it became a hold: Drag and Release follow
 	unfollowed   bool        // handed back to swipes (Unfollow): follow mode does not take it again
 	holdTimer    *time.Timer // pending hold, stopped by movement or a lift
+	wandered     bool        // it went further than a tap moves (tapMove), so its lift is no tap
 }
 
 // axis is the direction a finger settled on.
@@ -456,8 +467,11 @@ func (s *Screen) moved(f *finger) {
 		s.Gestures.Emit(Gesture{Kind: Drag, X: x1, Y: y1})
 		return
 	}
-	if f.holdTimer != nil && (abs(x1-x0) > tapMove || abs(y1-y0) > tapMove) {
-		f.holdTimer.Stop()
+	if abs(x1-x0) > tapMove || abs(y1-y0) > tapMove {
+		f.wandered = true
+		if f.holdTimer != nil {
+			f.holdTimer.Stop()
+		}
 	}
 	settle(f, x1-x0, y1-y0)
 	if f.axis != vertical {

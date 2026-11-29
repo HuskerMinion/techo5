@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/HuskerMinion/techo5/echod/internal/config"
+	"github.com/HuskerMinion/techo5/echod/internal/hardware/touch"
 )
 
 // A finger held on a stepper's − or + on the settings screen steps it again and again, slowly at first
@@ -34,6 +35,22 @@ const (
 // stepperStep is one step of a stepper, as a tap on its − or + makes it; a test puts its own in.
 var stepperStep = func(d *Display, id string, p part) { d.rowTap(id, p, 0) }
 
+// stepperAfter times the next repeat, stepperNow is the clock stepHoldMax is counted on, and
+// stepperWandered is whether the finger down has slid off where it landed. The tests put their own
+// in, so nothing in them hangs on how fast the machine running them is.
+var (
+	stepperAfter = func(wait time.Duration, f func()) (stop func()) {
+		t := time.AfterFunc(wait, f)
+		return func() { t.Stop() }
+	}
+	stepperNow      = time.Now
+	stepperWandered = func() bool { return touch.Get().Wandered() }
+)
+
+// stepperNoRepeat are the steppers a held finger does not repeat: the alarms' ring volume plays a round
+// of the alarm sound at every step (alarm.SetRingVolume), which held would ring it over and over.
+var stepperNoRepeat = map[string]bool{"ringvol": true}
+
 // stepRepeat is the stepper under a finger that is down, while there is one to repeat.
 type stepRepeat struct {
 	mu       sync.Mutex
@@ -45,8 +62,8 @@ type stepRepeat struct {
 	since    time.Time
 	wait     time.Duration // before the next repeat
 	repeated bool          // the finger down made a repeat, so its lift's tap is not another step
-	timer    *time.Timer
-	release  func() // the config's held writes, from the first repeat until the finger lifts
+	stop     func()        // the next repeat's timer
+	release  func()        // the config's held writes, from the first repeat until the finger lifts
 }
 
 // stepHoldWait is the wait after a repeat that waited wait.
@@ -74,21 +91,24 @@ func (d *Display) stepperLanded(at image.Point, shown pageID, refused bool) {
 		return
 	}
 	z, ok := d.r.zoneAt(at.X, at.Y)
-	if !ok || z.kind != zoneRow || (z.part != partMinus && z.part != partPlus) || rowLocked(z.id) {
+	stepper := ok && z.kind == zoneRow && (z.part == partMinus || z.part == partPlus)
+	if !stepper || stepperNoRepeat[z.id] || rowLocked(z.id) {
 		return
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.next++
 	seq := h.next
-	h.seq, h.at, h.id, h.part, h.since, h.wait = seq, at, z.id, z.part, time.Now(), stepHoldSlow
-	h.timer = time.AfterFunc(stepHoldFirst, func() { d.stepperTick(seq) })
+	h.seq, h.at, h.id, h.part, h.since, h.wait = seq, at, z.id, z.part, stepperNow(), stepHoldSlow
+	h.stop = stepperAfter(stepHoldFirst, func() { d.stepperTick(seq) })
 }
 
-// stepperStill is whether the stepper the finger is on is still there to step: the settings screen up
-// and on top, the panel lit, the row open, and the same − or + under the finger in the frame drawn.
+// stepperStill is whether the stepper the finger is on is still there to step: the finger still where
+// it landed, the settings screen up and on top, the panel lit, the row open, and the same − or + under
+// the finger in the frame drawn. The touchscreen says nothing of a finger sliding sideways until it
+// lifts, nor of a slow one up or down until its first notch, so it is asked (Wandered).
 func (d *Display) stepperStill(at image.Point, id string, p part) bool {
-	if d.r == nil || pinIsOpen() || rowLocked(id) {
+	if d.r == nil || stepperWandered() || pinIsOpen() || rowLocked(id) {
 		return false
 	}
 	d.mu.Lock()
@@ -111,10 +131,13 @@ func (d *Display) stepperTick(seq uint64) {
 	}
 	at, id, p, since := h.at, h.id, h.part, h.since
 	h.mu.Unlock()
-	if time.Since(since) > stepHoldMax || !d.stepperStill(at, id, p) {
+	if stepperNow().Sub(since) > stepHoldMax || !d.stepperStill(at, id, p) {
 		d.stepperStopSeq(seq)
 		return
 	}
+	// A step is a touch on the settings, as a tap is (nextTap): the lock stays open under a finger
+	// that is holding, rather than closing on the row part way through.
+	stillHere()
 	h.mu.Lock()
 	if h.seq != seq {
 		h.mu.Unlock()
@@ -134,7 +157,7 @@ func (d *Display) stepperTick(seq uint64) {
 	if h.seq == seq {
 		wait := h.wait
 		h.wait = stepHoldWait(wait)
-		h.timer = time.AfterFunc(wait, func() { d.stepperTick(seq) })
+		h.stop = stepperAfter(wait, func() { d.stepperTick(seq) })
 	}
 	h.mu.Unlock()
 }
@@ -150,11 +173,11 @@ func (d *Display) stepperStopSeq(seq uint64) {
 		h.mu.Unlock()
 		return
 	}
-	if h.timer != nil {
-		h.timer.Stop()
+	if h.stop != nil {
+		h.stop()
 	}
 	release := h.release
-	h.seq, h.timer, h.release = 0, nil, nil
+	h.seq, h.stop, h.release = 0, nil, nil
 	h.mu.Unlock()
 	if release != nil {
 		release()

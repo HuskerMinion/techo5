@@ -184,6 +184,23 @@ func (st *Store) Update(f func(*Config)) error {
 // once, and takes the held ones with it. Calling release more than once is harmless.
 func HoldWrites() (release func()) { return store().HoldWrites() }
 
+// Flush writes what HoldWrites is holding now, holds or not: for the daemon stopping while a stepper
+// is held, which would lose those changes otherwise. The holds stay open, and a change after it is
+// held again.
+func Flush() { store().Flush() }
+
+// Flush is the package's Flush for this store.
+func (st *Store) Flush() {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if !st.dirty {
+		return
+	}
+	if err := st.write(); err != nil {
+		slog.Warn("config: writing the held changes failed", "path", st.path, "err", err)
+	}
+}
+
 // HoldWrites is the package's HoldWrites for this store.
 func (st *Store) HoldWrites() (release func()) {
 	st.mu.Lock()

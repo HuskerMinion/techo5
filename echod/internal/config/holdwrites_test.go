@@ -76,3 +76,25 @@ func TestACheckedChangeWritesWhatWasHeld(t *testing.T) {
 		t.Fatalf("the file reads threshold %v, bass %v; want 0.95 and 3", c.Wake.Slot(0).Threshold, c.Speaker.Bass)
 	}
 }
+
+// Flush writes what a hold is keeping without closing it, for the daemon stopping under a held stepper.
+func TestFlushWritesWhatIsHeld(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.json")
+	st, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	release := st.HoldWrites()
+	defer release()
+	if err := st.Update(func(c *Config) { c.Speaker.Bass = 2 }); err != nil {
+		t.Fatal(err)
+	}
+	st.Flush()
+	again, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := again.Get().Speaker.Bass; got != 2 {
+		t.Fatalf("the file has bass %v after a flush, want 2", got)
+	}
+}
