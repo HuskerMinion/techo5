@@ -3085,6 +3085,12 @@ on the setup page's **Add-ons** card (**System** tab). The card has three parts:
   **Remove**, and a link to its own page if it has one.
 - **Found on this device, not from the catalog:** programs started by hand from `rc.local` (below).
 
+Some companions run beside Home Assistant rather than on the device, and aren't on this card.
+[VoicePrint](https://github.com/HuskerMinion/techo5-voiceprint) knows who is speaking to each device and
+tells the assistant, so "my calendar" means the person who asked. It works as a speech-to-text step in
+the Assist pipeline, for every TECHO5 device, Dots included, and installs as a Home Assistant app or a
+Docker container.
+
 Every install shows this warning first, and you have to tick the box under it to go on:
 
 > **Add-ons run on this device with access to its microphones, speaker, network and your Home Assistant
