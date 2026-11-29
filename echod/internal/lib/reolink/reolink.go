@@ -228,21 +228,33 @@ func (c *Client) Channels(ctx context.Context) ([]Channel, error) {
 	}
 	var v struct {
 		Status []struct {
-			Channel int    `json:"channel"`
-			Name    string `json:"name"`
-			Online  int    `json:"online"`
+			Channel  int    `json:"channel"`
+			Name     string `json:"name"`
+			Online   int    `json:"online"`
+			TypeInfo string `json:"typeInfo"`
+			UID      string `json:"uid"`
 		} `json:"status"`
 	}
 	if err := json.Unmarshal(r.Value, &v); err != nil {
 		return nil, err
 	}
-	var out []Channel
+	// A recorder or hub lists every slot it has, cameras or not. An offline slot with no name, model
+	// or UID of its own is an empty one and is left out; an offline camera that has any of them is
+	// kept. When that would leave none, every slot is given.
+	var all, out []Channel
 	for _, s := range v.Status {
 		name := strings.TrimSpace(s.Name)
 		if name == "" {
 			name = fmt.Sprintf("Camera %d", s.Channel+1)
 		}
-		out = append(out, Channel{Number: s.Channel, Name: name, Online: s.Online == 1})
+		ch := Channel{Number: s.Channel, Name: name, Online: s.Online == 1}
+		all = append(all, ch)
+		if ch.Online || strings.TrimSpace(s.Name) != "" || strings.TrimSpace(s.TypeInfo) != "" || strings.TrimSpace(s.UID) != "" {
+			out = append(out, ch)
+		}
+	}
+	if len(out) == 0 {
+		return all, nil
 	}
 	return out, nil
 }
