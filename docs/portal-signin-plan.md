@@ -147,6 +147,44 @@ writes against the 35 MB/day baseline. The image grows by about 1.6 MB.
 - **A real hotel or guest network** before release, if one is at hand.
 - **Run `iw list`** on the Spot, the Show 8 2nd gen and the Skylight to fill in the device table.
 
+## Follow-up, after the portal sign-in ships: setting a Show up from a phone
+
+This uses the same short-lived hotspot for another job: getting a Show onto a network with a phone,
+instead of typing a long Wi-Fi password on its screen. It helps:
+- on a new network, or after a router or password change
+- when setting a Show up for someone else (the `--for-someone-else` installs)
+
+`docs/standalone-plan.md` lists it as option 3. This plan's hotspot code is the moving part it was
+waiting for.
+
+How it works for the user:
+
+1. On the Show's Wi-Fi page, **Set up from your phone** starts the hotspot and shows its name, a fresh
+   password and a QR code. It's the same press-on-the-screen start as the sign-in, never remote.
+2. The phone joins and opens the setup page at the hotspot address (a second QR code, or a page that
+   opens by itself).
+   - The setup page asks to be let in, as it does today.
+   - The Show's screen shows the tap that lets the phone in, so only someone at the Show gets in.
+3. The phone picks the network and types the password on the setup page's Wi-Fi section. That includes
+   the school/work (802.1X) form, which is much easier on a phone than on the Show.
+4. The Show joins the network and stops the hotspot. The phone goes back to its own Wi-Fi.
+   - If the new network has a sign-in page, the Show goes straight on to the portal flow above, with
+     the phone already joined.
+
+How it differs from the sign-in hotspot:
+
+- **No routing:** forwarding stays off. The phone reaches only the Show.
+- **One more port:** `ap0` INPUT allows DHCP, DNS and the setup page's port (8181), and nothing else.
+  Everything else stays closed: SSH, 6053, AirPlay, Sendspin, the camera and the add-on ports.
+- **The setup page's own let-in still applies.** Joining the hotspot alone gets the phone nothing but
+  the "asking to be let in" page.
+- **Same 10-minute limit,** Cancel, and stop on success. It works with no saved network at all, which
+  is the case it is most for. The watchdog's "no network saved" branch already leaves the supplicant
+  alone.
+
+Same devices as the sign-in hotspot (those with `ap0`). The Dots keep Improv over Bluetooth, which
+already does this job for them.
+
 ## Open questions
 
 1. The network name: `TECHO5-<room>` is friendly, but it puts the room name on the air for 10 minutes.
