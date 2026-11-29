@@ -2,6 +2,7 @@ package announce
 
 import (
 	"net"
+	"slices"
 	"testing"
 	"time"
 
@@ -139,17 +140,14 @@ func TestWordZeroOnlyWhileJoining(t *testing.T) {
 	}
 }
 
-// Two answers to one name that share an address are one device answering twice; two that share none
-// are two devices calling themselves that, and the one kept says so (#786).
+// The same record twice is one device, its IPv4 and IPv6 addresses together; another record answering
+// to the name is another device calling itself that, and the one kept says so (#786).
 func TestTwoDevicesAnsweringToOneName(t *testing.T) {
 	reset()
 	t.Cleanup(reset)
 	now := time.Now()
-	keep([]Peer{
-		{Name: "Den", Address: "192.0.2.5", Addresses: []string{"192.0.2.5", "2001:db8::5"}, NoWord: true},
-		{Name: "den", Address: "2001:db8::5", Addresses: []string{"2001:db8::5"}, NoWord: true},
-		{Name: "Kitchen", Address: "192.0.2.6", Addresses: []string{"192.0.2.6"}},
-	}, now)
+	den := Peer{Name: "Den", Address: "192.0.2.5", Addresses: []string{"192.0.2.5", "2001:db8::5"}, NoWord: true}
+	keep([]Peer{den, den, {Name: "Kitchen", Address: "192.0.2.6", Addresses: []string{"192.0.2.6"}}}, now)
 	got := Peers()
 	if len(got) != 2 || len(got[0].Others) != 0 || !got[0].Seen.Equal(now) || len(got[0].Addresses) != 2 {
 		t.Fatalf("one device answering twice: %+v", got)
@@ -170,29 +168,43 @@ func TestTwoDevicesAnsweringToOneName(t *testing.T) {
 	}
 }
 
-// A name heard at an address it shares nothing with since the last look has moved, and says where it
-// was for movedFor; heard again where it is, it still says so until then.
-func TestADeviceThatMoved(t *testing.T) {
+// A record that lists the real device's address beside its own, heard first, does not pass for it: the
+// real record answering too is another device on the name, and the address it is reached at changing
+// is a move, though the old one is still listed.
+func TestARecordListingAnotherDevicesAddress(t *testing.T) {
 	reset()
 	t.Cleanup(reset)
 	now := time.Now()
-	keep([]Peer{{Name: "Den", Address: "192.0.2.5", Addresses: []string{"192.0.2.5"}}}, now)
-	keep([]Peer{{Name: "Den", Address: "192.0.2.5", Addresses: []string{"192.0.2.5", "2001:db8::5"}}}, now)
-	if got := Peers(); got[0].Was != "" {
-		t.Fatalf("moved by gaining an address: %+v", got[0])
+	real := Peer{Name: "Den", Address: "192.0.2.5", Addresses: []string{"192.0.2.5"}, NoWord: true}
+	keep([]Peer{real}, now)
+	rogue := Peer{Name: "Den", Address: "192.0.2.66", Addresses: []string{"192.0.2.66", "192.0.2.5"}, NoWord: true}
+	keep([]Peer{rogue, real}, now.Add(time.Second))
+	got := Peers()[0]
+	if got.Address != "192.0.2.66" || len(got.Others) != 1 || got.Others[0] != "192.0.2.5" || got.Was != "192.0.2.5" {
+		t.Fatalf("a record posing with the real address: %+v", got)
 	}
-	keep([]Peer{{Name: "Den", Address: "192.0.2.66", Addresses: []string{"192.0.2.66"}}}, now)
-	keep([]Peer{{Name: "Den", Address: "192.0.2.66", Addresses: []string{"192.0.2.66"}}}, now)
-	if got := Peers(); got[0].Was != "192.0.2.5" {
-		t.Fatalf("not said to have moved: %+v", got[0])
+}
+
+// Others is sorted, whatever order the answers came in, and capped, as an entry's addresses and the
+// answers of one look are.
+func TestOthersSortedAndCapped(t *testing.T) {
+	reset()
+	t.Cleanup(reset)
+	heard := []Peer{{Name: "Den", Address: "192.0.2.5", Addresses: []string{"192.0.2.5"}}}
+	for _, a := range []string{"192.0.2.9", "192.0.2.7", "192.0.2.8", "192.0.2.10", "192.0.2.11", "192.0.2.12"} {
+		heard = append(heard, Peer{Name: "Den", Address: a, Addresses: []string{a}})
 	}
-	peers.Lock()
-	k := peers.by["den"]
-	k.moved = time.Now().Add(-movedFor)
-	peers.by["den"] = k
-	peers.Unlock()
-	if got := Peers(); got[0].Was != "" {
-		t.Fatalf("still said after movedFor: %+v", got[0])
+	keep(heard, time.Now())
+	got := Peers()[0].Others
+	if len(got) != mostOthers || !slices.IsSorted(got) {
+		t.Fatalf("others %q", got)
+	}
+	e := &zeroconf.ServiceEntry{}
+	for i := range 20 {
+		e.AddrIPv4 = append(e.AddrIPv4, net.IPv4(192, 0, 2, byte(i+1)))
+	}
+	if got := addressesOf(e); len(got) != mostAddresses {
+		t.Fatalf("%d addresses kept", len(got))
 	}
 }
 

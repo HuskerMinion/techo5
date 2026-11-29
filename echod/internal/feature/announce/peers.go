@@ -36,6 +36,12 @@ const (
 	// movedFor is how long a device whose address changed is said to have moved (Peer.Was).
 	movedFor = 10 * time.Minute
 
+	// mostAddresses of one record are kept, mostOthers other addresses answering to one name, and
+	// mostHeard answers of one look: a flood of records on the network grows nothing without end.
+	mostAddresses = 8
+	mostOthers    = 4
+	mostHeard     = 64
+
 	// advertiseRetry is how long to wait before trying again, while the network is still coming up.
 	advertiseRetry = 3 * time.Second
 
@@ -64,10 +70,11 @@ type Peer struct {
 	Addresses []string
 	// Seen is when a look last heard it.
 	Seen time.Time
-	// Others is the addresses of other records that answered to the same name in the last look, sharing
-	// no address with this one: two devices calling themselves one name. Was is the address it was heard
-	// at before, when that changed in the last movedFor. Either can be something on the network posing
-	// as the device, and a setup page about to hand it the house word says so (feature/houseword).
+	// Others is the addresses another record answering to the same name in the last look gave that this
+	// one is not at, sorted, at most mostOthers: two devices calling themselves one name. Was is the
+	// address it was heard at before, when that changed in the last movedFor. Either can be something on
+	// the network posing as the device, and a setup page about to hand it the house word says so
+	// (feature/houseword).
 	Others []string
 	Was    string
 }
@@ -251,7 +258,10 @@ func (f *Feature) browse(ctx context.Context) {
 			if len(addrs) == 0 {
 				continue
 			}
-			heard = append(heard, Peer{Name: name, Address: addressOf(e), Addresses: addrs, Port: e.Port,
+			if len(heard) >= mostHeard {
+				continue // read on, so the look is not held up, but keep no more
+			}
+			heard = append(heard, Peer{Name: name, Address: addrs[0], Addresses: addrs, Port: e.Port,
 				NoMicrophone: !hearsOf(e), NoWord: !wordOf(e)})
 		}
 	}()
@@ -280,22 +290,38 @@ func (f *Feature) browse(ctx context.Context) {
 // keep puts what a look heard in the list.
 func keep(heard []Peer, now time.Time) {
 	// One device answers more than once - two interfaces, or a record repeated as the browse runs - and
-	// a peer listed twice is an announcement played twice in one room: answers that share an address
-	// are one device, and the first is kept. An answer to the same name that shares none is another
-	// device calling itself that, and is kept as one of its Others.
+	// a peer listed twice is an announcement played twice in one room: the first answer to a name is
+	// kept. A later one is the same record again, or another device calling itself that: the address it
+	// is reached at, if that is not the first's, is one of the first's Others, and so is any address it
+	// gives that the first does not. Sharing an address is no proof of being one device: a record that
+	// lists another device's address beside its own first would otherwise pass for that device. One
+	// honest device is one record (zeroconf hands one entry per record a look), its IPv4 and IPv6
+	// addresses in it together, so it never shows as two.
 	var order []string
 	byName := map[string]Peer{}
 	for _, p := range heard {
 		key := strings.ToLower(p.Name)
 		first, ok := byName[key]
-		switch {
-		case !ok:
+		if !ok {
 			order = append(order, key)
 			byName[key] = p
-		case !shareAny(first.Addresses, p.Addresses) && !slices.Contains(first.Others, p.Address):
-			first.Others = append(first.Others, p.Address)
-			byName[key] = first
+			continue
 		}
+		var other []string
+		if p.Address != first.Address {
+			other = append(other, p.Address)
+		}
+		for _, a := range p.Addresses {
+			if !slices.Contains(first.Addresses, a) {
+				other = append(other, a)
+			}
+		}
+		for _, a := range other {
+			if len(first.Others) < mostOthers && !slices.Contains(first.Others, a) {
+				first.Others = append(first.Others, a)
+			}
+		}
+		byName[key] = first
 	}
 
 	peers.Lock()
@@ -306,9 +332,12 @@ func keep(heard []Peer, now time.Time) {
 	for _, key := range order {
 		p, k := byName[key], known{at: now}
 		p.Seen = now
+		slices.Sort(p.Others) // in no order of answering: the setup page polls on what it shows
+		// Moved is the address it is reached at changing, not only every address: a record that lists
+		// the old one beside a new one first still sends everything to the new one.
 		if before, ok := peers.by[key]; ok {
 			k.moved, p.Was = before.moved, before.Was
-			if !shareAny(before.Addresses, p.Addresses) {
+			if before.Address != "" && before.Address != p.Address {
 				k.moved, p.Was = now, before.Address
 			}
 		}
@@ -334,20 +363,6 @@ func keep(heard []Peer, now time.Time) {
 	if count != was {
 		slog.Info("announce: other devices in the house", "count", count, "answered_this_look", len(byName))
 	}
-}
-
-// shareAny is whether two lists of addresses have one in common. A list with none, as a device kept
-// before the addresses were, shares one with anything.
-func shareAny(a, b []string) bool {
-	if len(a) == 0 || len(b) == 0 {
-		return true
-	}
-	for _, x := range a {
-		if slices.Contains(b, x) {
-			return true
-		}
-	}
-	return false
 }
 
 // closeQuietly closes a channel that may already be closed.
@@ -421,12 +436,12 @@ func addressOf(e *zeroconf.ServiceEntry) string {
 	return ""
 }
 
-// addressesOf is every routable address the entry carries, IPv4 first.
+// addressesOf is the routable addresses the entry carries, IPv4 first, at most mostAddresses.
 func addressesOf(e *zeroconf.ServiceEntry) []string {
 	var out []string
 	for _, ips := range [][]net.IP{e.AddrIPv4, e.AddrIPv6} {
 		for _, ip := range ips {
-			if ip.IsGlobalUnicast() {
+			if ip.IsGlobalUnicast() && len(out) < mostAddresses {
 				out = append(out, ip.String())
 			}
 		}
