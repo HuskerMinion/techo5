@@ -40,29 +40,24 @@ func musicSection(ctx context.Context, w http.ResponseWriter, token string) {
 		// the tab up on every draw.
 		got, ok := musicLookup.get(waitFor(ctx, w), lookupKey(m.URL, m.Token), func(ctx context.Context) musicAnswer { return askMusic(ctx, m) })
 		if a = got; !ok {
-			a = musicAnswer{status: "still being asked; reload the page in a moment for its answer", perr: errors.New("it has not answered yet")}
+			a = musicAnswer{status: tr("web_music_still_asking"), perr: errors.New(tr("web_music_not_answered_yet"))}
 		}
-		fmt.Fprintf(w, `<p style="margin-top:0"><b>Now:</b> %s</p>`, html.EscapeString(a.status))
+		fmt.Fprintf(w, `<p style="margin-top:0"><b>%s</b> %s</p>`, tr("web_music_now"), html.EscapeString(a.status))
 	}
-	fmt.Fprintf(w, `<p class="note" style="margin-top:0">For "play some Eagles" by voice, when the voice assistant
-	  answers directly: it searches this Music Assistant and plays what it finds here. Music Assistant has to
-	  know this device as a player first. On the same network it finds it by itself; from farther away, add
-	  one of this device's addresses (%s) in Music Assistant's Sendspin settings, under the manual discovery
-	  IP addresses. Make the token for a Music Assistant user allowed only this device's player.</p>
-	 <label for="maurl">Address</label>
+	fmt.Fprintf(w, `<p class="note" style="margin-top:0">%s</p>
+	 <label for="maurl">%s</label>
 	 <input id="maurl" name="url" type="url" inputmode="url" value="%s" placeholder="http://192.168.1.20:8095" autocomplete="off">
 	 %s`,
-		html.EscapeString(strings.Join(addrs, ", ")), html.EscapeString(m.URL),
-		secretField("matoken", "Token (a long-lived one)", "matoken", m.Token != "", "notoken"))
+		trf("web_music_intro_s", html.EscapeString(strings.Join(addrs, ", "))), tr("web_music_address"), html.EscapeString(m.URL),
+		secretField("matoken", tr("web_music_token"), "matoken", m.Token != "", "notoken"))
 	if m.Set() {
 		sourceField(w, m, a.providers, a.perr)
 	}
-	fmt.Fprintf(w, `<label for="sdelay">Playback delay, milliseconds (0 to %d)</label>
+	fmt.Fprintf(w, `<label for="sdelay">%s</label>
 	 <input id="sdelay" name="sendspin_delay" type="number" inputmode="numeric" min="0" max="%d" step="1" value="%d">
-	 <p class="note">Holds this device back against the group, to match a player that is slower than it. 0 plays as
-	 Music Assistant schedules it. It applies as soon as it is saved, even in a song that is playing.</p>`,
-		config.MaxSendspinDelayMs, config.MaxSendspinDelayMs, sendspin.Get().Delay())
-	fmt.Fprint(w, `<p><button type="submit">Save</button></p></form>`)
+	 <p class="note">%s</p>`,
+		trf("web_music_delay_d", config.MaxSendspinDelayMs), config.MaxSendspinDelayMs, sendspin.Get().Delay(), tr("web_music_delay_note"))
+	fmt.Fprintf(w, `<p><button type="submit">%s</button></p></form>`, tr("web_save"))
 	pairingToken(w, sendspin.PairingToken())
 	sectionClose(w)
 }
@@ -74,22 +69,21 @@ func pairingToken(w http.ResponseWriter, tok string) {
 	if tok == "" {
 		return
 	}
-	fmt.Fprintf(w, `<details><summary>Pair with Music Assistant</summary><div class="body">
-	 <p class="note">Music Assistant plays to this device once it is approved there. Pairing goes further: copy
-	 this token into Music Assistant when it offers to pair with the device, and from then on the two know each
-	 other. Anyone with the token can pair a server with this device, so keep it to yourself.</p>
+	fmt.Fprintf(w, `<details><summary>%s</summary><div class="body">
+	 <p class="note">%s</p>
 	 <p><code id="sstok" style="overflow-wrap:anywhere;word-break:break-all">%s</code></p>
-	 <p><button type="button" class="quiet" onclick="ssCopy(this)">Copy the token</button></p>
+	 <p><button type="button" class="quiet" onclick="ssCopy(this)">%s</button></p>
 	 <script>
 	 // The page is plain HTTP, where a browser may refuse the clipboard: then the token is selected to copy.
 	 function ssCopy(b){const k=document.getElementById('sstok');
-	  const pick=()=>{const r=document.createRange();r.selectNodeContents(k);const s=getSelection();s.removeAllRanges();s.addRange(r);b.textContent='Selected: copy it'};
-	  if(navigator.clipboard&&window.isSecureContext){navigator.clipboard.writeText(k.textContent).then(()=>{b.textContent='Copied'},pick)}else{pick()}}
-	 </script>`, html.EscapeString(tok))
+	  const pick=()=>{const r=document.createRange();r.selectNodeContents(k);const s=getSelection();s.removeAllRanges();s.addRange(r);b.textContent=%s};
+	  if(navigator.clipboard&&window.isSecureContext){navigator.clipboard.writeText(k.textContent).then(()=>{b.textContent=%s},pick)}else{pick()}}
+	 </script>`, tr("web_music_pair_title"), tr("web_music_pair_note"), html.EscapeString(tok), tr("web_music_copy_token"),
+		trJS("web_music_selected_copy_it"), trJS("web_music_copied"))
 	if c, err := qr.Encode(tok, qr.M); err == nil {
 		c.Scale = 5
-		fmt.Fprintf(w, `<p><img alt="The token as a QR code" width="%d" height="%d" src="data:image/png;base64,%s"></p>`,
-			(c.Size+8)*5, (c.Size+8)*5, base64.StdEncoding.EncodeToString(c.PNG()))
+		fmt.Fprintf(w, `<p><img alt="%s" width="%d" height="%d" src="data:image/png;base64,%s"></p>`,
+			trAttr("web_music_token_qr"), (c.Size+8)*5, (c.Size+8)*5, base64.StdEncoding.EncodeToString(c.PNG()))
 	}
 	fmt.Fprint(w, `</div></details>`)
 }
@@ -101,14 +95,14 @@ func musicSummary(m config.MusicAssistant, delayMs int) []string {
 	var out []string
 	switch {
 	case m.URL == "":
-		return []string{"Not set up"}
+		return []string{tr("web_music_sum_not_set_up")}
 	case m.Token == "":
-		out = append(out, "No token yet")
+		out = append(out, tr("web_music_sum_no_token"))
 	default:
-		out = append(out, "Set up")
+		out = append(out, tr("web_music_sum_set_up"))
 	}
 	if delayMs > 0 {
-		out = append(out, fmt.Sprintf("delay %d ms", delayMs))
+		out = append(out, trf("web_music_sum_delay_d", delayMs))
 	}
 	return out
 }
@@ -128,7 +122,7 @@ var musicLookup = &lookup[musicAnswer]{ask: 8 * time.Second}
 // did not would only wait the same time again.
 func askMusic(ctx context.Context, m config.MusicAssistant) musicAnswer {
 	status, answered := musicStatus(ctx, m)
-	a := musicAnswer{status: status, perr: errors.New("it did not answer")}
+	a := musicAnswer{status: status, perr: errors.New(tr("web_music_did_not_answer"))}
 	if answered {
 		ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
 		defer cancel()
@@ -140,7 +134,7 @@ func askMusic(ctx context.Context, m config.MusicAssistant) musicAnswer {
 // sourceField is the Music source choice: the services Music Assistant has (askMusic). One it will not
 // list is said so, and the saved choice is kept.
 func sourceField(w http.ResponseWriter, m config.MusicAssistant, providers []musicassistant.Provider, err error) {
-	fmt.Fprint(w, `<label for="masource">Music source</label><select id="masource" name="source">`)
+	fmt.Fprintf(w, `<label for="masource">%s</label><select id="masource" name="source">`, tr("web_music_source"))
 	option := func(value, label string) {
 		sel := ""
 		if value == m.Source {
@@ -148,21 +142,19 @@ func sourceField(w http.ResponseWriter, m config.MusicAssistant, providers []mus
 		}
 		fmt.Fprintf(w, `<option value="%s"%s>%s</option>`, html.EscapeString(value), sel, html.EscapeString(label))
 	}
-	option("", "Any: the whole library")
+	option("", tr("web_music_source_any"))
 	listed := m.Source == ""
 	for _, p := range providers {
 		option(p.InstanceID, p.Name)
 		listed = listed || p.InstanceID == m.Source
 	}
 	if !listed {
-		option(m.Source, m.Source+" (saved)")
+		option(m.Source, trf("web_music_source_saved_s", m.Source))
 	}
 	fmt.Fprint(w, `</select>`)
-	note := `By voice, this service is searched first, and the rest of the library only when it has nothing by
-	  that name. Saying the service ("play Taylor Swift on YouTube Music") picks one for that request.
-	  Needs Music Assistant 2.10 or later.`
+	note := tr("web_music_source_note")
 	if err != nil {
-		note = "Music Assistant would not list its services (" + err.Error() + "), so only the saved choice is shown. " + note
+		note = trf("web_music_source_unlisted_s_s", err.Error(), note)
 	}
 	fmt.Fprintf(w, `<p class="note">%s</p>`, html.EscapeString(note))
 }
@@ -185,10 +177,10 @@ func saveMusic(r *http.Request) string {
 	if addr != "" {
 		u, err := url.Parse(addr)
 		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-			return "the address should be like http://192.168.1.20:8095"
+			return tr("web_music_bad_address")
 		}
 		if u.User != nil {
-			return "the address should not have a name or password in it: the token is what signs in"
+			return tr("web_music_address_has_user")
 		}
 	}
 	// The source is checked before anything is saved, so a refused form saves none of it.
@@ -196,14 +188,14 @@ func saveMusic(r *http.Request) string {
 	if _, shown := r.PostForm["source"]; shown { // only a form that showed the choice carries it
 		src, hasSource = strings.TrimSpace(r.PostFormValue("source")), true
 		if !sourceOK(src) {
-			return "that is not a Music Assistant service"
+			return tr("web_music_not_a_service")
 		}
 	}
 	delay, hasDelay := 0, false
 	if v := strings.TrimSpace(r.PostFormValue("sendspin_delay")); v != "" { // only the page's own form carries it
 		n, err := strconv.Atoi(v)
 		if err != nil || n < 0 || n > config.MaxSendspinDelayMs {
-			return fmt.Sprintf("the playback delay is a whole number of milliseconds, 0 to %d", config.MaxSendspinDelayMs)
+			return trf("web_music_bad_delay_d", config.MaxSendspinDelayMs)
 		}
 		delay, hasDelay = n, true
 	}
@@ -215,19 +207,19 @@ func saveMusic(r *http.Request) string {
 		tok = &empty
 	case t != "":
 		if strings.ContainsFunc(t, func(c rune) bool { return unicode.IsSpace(c) || unicode.IsControl(c) }) {
-			return "a token is one word"
+			return tr("web_music_token_one_word")
 		}
 		tok = &t
 	}
 	if err := config.Set().MusicAssistant().Server(addr, tok); err != nil {
-		return "could not save it: " + err.Error()
+		return trf("web_music_could_not_save_s", err.Error())
 	}
 	if hasDelay && delay != sendspin.Get().Delay() {
 		sendspin.Get().SetDelay(delay)
 	}
 	if hasSource {
 		if err := config.Set().MusicAssistant().SetSource(src); err != nil {
-			return "could not save the music source: " + err.Error()
+			return trf("web_music_could_not_save_source_s", err.Error())
 		}
 	}
 	musicLookup.forget() // the next draw asks the server as it is now saved
@@ -241,22 +233,22 @@ func saveMusic(r *http.Request) string {
 func musicStatus(ctx context.Context, m config.MusicAssistant) (status string, answered bool) {
 	player, err := media.LibraryPlayerIDs()
 	if err != nil {
-		return "this device does not know its own player id", true // the server was not asked
+		return tr("web_music_no_player_id"), true // the server was not asked
 	}
 	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
 	defer cancel()
 	st, err := musicassistant.Client{URL: m.URL, Token: m.Token}.Player(ctx, player...)
 	switch {
 	case err != nil && strings.Contains(err.Error(), "refused the token"):
-		return "reachable, but it refused the token: make a new one and save it here", true
+		return tr("web_music_token_refused"), true
 	case err != nil && strings.Contains(err.Error(), "did not answer"):
-		return "not reachable: " + err.Error(), false
+		return trf("web_music_not_reachable_s", err.Error()), false
 	case err != nil:
 		return err.Error(), true
 	case !st.Available:
-		return "reachable, but this device is not connected to it as a player, so it cannot play from it", true
+		return tr("web_music_not_a_player"), true
 	case st.State == "playing":
-		return "connected, and playing on this device", true
+		return tr("web_music_playing"), true
 	}
-	return "connected: this device is a player in it", true
+	return tr("web_music_connected"), true
 }

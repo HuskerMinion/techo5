@@ -228,7 +228,7 @@ func TestWhatWasDoneIsSaidAsItWas(t *testing.T) {
 		t.Error("a code the page does not know was not shown as a plain save")
 	}
 	for code, said := range doneSaid {
-		if said == "" || doneWords(code) != said {
+		if said == "" || doneWords(code) != tr(said) {
 			t.Errorf("code %q says %q", code, doneWords(code))
 		}
 	}

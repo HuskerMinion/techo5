@@ -73,7 +73,7 @@ func (s handover) waits() bool {
 // It is not the page being used (watching): the card stops asking after a few minutes.
 func (f *Feature) houseState(w http.ResponseWriter, r *http.Request) {
 	if _, in := f.session(r); !in {
-		http.Error(w, "not let in", http.StatusForbidden)
+		http.Error(w, tr("web_houseword_not_let_in"), http.StatusForbidden)
 		return
 	}
 	s := handoverNow(config.Get().Home.HouseWord)
@@ -116,25 +116,21 @@ func givingPart(w http.ResponseWriter, token string, s handover) {
 	g := s.giving
 	if g.Up() {
 		dev := html.EscapeString(g.Device)
-		fmt.Fprintf(w, `<p class="note"><strong>Adding %s</strong>, at %s. The code is <strong>%s</strong>.</p>%s`,
-			dev, html.EscapeString(g.Address), html.EscapeString(g.Code), posingNote(g.Device, g.Others, g.Was))
+		fmt.Fprintf(w, `<p class="note">%s</p>%s`,
+			trf("web_houseword_adding_s_s_s", dev, html.EscapeString(g.Address), html.EscapeString(g.Code)),
+			posingNote(g.Device, g.Others, g.Was))
 		if g.Allowed {
-			fmt.Fprintf(w, `<p class="note"><strong>%s says it was allowed there.</strong> If its code was the same,
-			 send the word. If nobody allowed it on %s just now, or the codes differ, cancel: something else
-			 answered for it.</p>
-			 <form method="post" action="/setup/save" class="btns">`, dev, dev)
+			fmt.Fprintf(w, `<p class="note">%s</p>
+			 <form method="post" action="/setup/save" class="btns">`, trf("web_houseword_allowed_there_s_s", dev, dev))
 			hidden(w, token, "house-send")
-			fmt.Fprint(w, `<button type="submit">The codes match: send the word</button></form>`)
+			fmt.Fprintf(w, `<button type="submit">%s</button></form>`, tr("web_houseword_codes_match_send"))
 		} else {
-			fmt.Fprintf(w, `<p class="note"><strong>%s has not allowed it yet.</strong> Check that it shows the same
-			 code: on its screen, or on its setup page on a device with no screen. If it does, allow it there (tap
-			 Allow, or press its action button while its ring pulses green); Send comes up here once it has. If the
-			 codes differ, cancel: another device is in between.</p>`, dev)
+			fmt.Fprintf(w, `<p class="note">%s</p>`, trf("web_houseword_not_allowed_yet_s", dev))
 		}
 		fmt.Fprint(w, `<form method="post" action="/setup/save" class="btns">`)
 		hidden(w, token, "house-cancel")
-		fmt.Fprintf(w, `<button type="submit">Cancel</button></form>
-		 <p class="note">The offer ends at %s.</p>`, g.Until.Local().Format("3:04 PM"))
+		fmt.Fprintf(w, `<button type="submit">%s</button></form>
+		 <p class="note">%s</p>`, tr("web_cancel"), trf("web_houseword_offer_ends_s", g.Until.Local().Format("3:04 PM")))
 	}
 	for _, d := range s.nearby {
 		if strings.EqualFold(d.Name, g.Device) {
@@ -142,10 +138,10 @@ func givingPart(w http.ResponseWriter, token string, s handover) {
 		}
 		fmt.Fprint(w, `<form method="post" action="/setup/save" class="btns">`)
 		hidden(w, token, "house-add")
-		fmt.Fprintf(w, `<input type="hidden" name="device" value="%s"><input type="hidden" name="at" value="%s"><span>New
-		 device nearby: <strong>%s</strong>, at %s</span> <button type="submit">Add to this house</button></form>%s`,
-			html.EscapeString(d.Name), html.EscapeString(d.Address), html.EscapeString(d.Name), html.EscapeString(d.Address),
-			posingNote(d.Name, d.Others, d.Was))
+		fmt.Fprintf(w, `<input type="hidden" name="device" value="%s"><input type="hidden" name="at" value="%s"><span>%s</span> <button type="submit">%s</button></form>%s`,
+			html.EscapeString(d.Name), html.EscapeString(d.Address),
+			trf("web_houseword_new_nearby_s_s", html.EscapeString(d.Name), html.EscapeString(d.Address)),
+			tr("web_houseword_add_to_house"), posingNote(d.Name, d.Others, d.Was))
 	}
 }
 
@@ -156,15 +152,12 @@ func posingNote(name string, others []string, was string) string {
 	n := html.EscapeString(name)
 	out := ""
 	if len(others) > 0 {
-		out += fmt.Sprintf(`
-		 <div class="banner bad"><strong>Another device on the network answers to %s too</strong>, at %s. One of
-		  them may be posing as it: add it only once you know which is the new device, and check the code on
-		  it.</div>`, n, html.EscapeString(strings.Join(others, ", ")))
+		out += `
+		 <div class="banner bad">` + trf("web_houseword_another_answers_s_s", n, html.EscapeString(strings.Join(others, ", "))) + `</div>`
 	}
 	if was != "" {
-		out += fmt.Sprintf(`
-		 <div class="banner bad"><strong>%s was at %s a few minutes ago.</strong> If it has not just restarted
-		  or moved, something may be posing as it: check the code on the device itself.</div>`, n, html.EscapeString(was))
+		out += `
+		 <div class="banner bad">` + trf("web_houseword_was_elsewhere_s_s", n, html.EscapeString(was)) + `</div>`
 	}
 	return out
 }
@@ -175,63 +168,53 @@ func offerPart(w http.ResponseWriter, token string, s handover) {
 	a := s.offer
 	if !a.Up() {
 		if s.joinOpen != "" {
-			fmt.Fprintf(w, `<p class="note"><strong>Open to join a house until %s.</strong> On the setup page of a
-			 device already in the house, press <strong>Add to this house</strong> next to this one. The code to
-			 compare comes up here by itself.</p>%s
-			 <form method="post" action="/setup/save" class="btns">`, s.joinOpen, fallbackNote)
+			fmt.Fprintf(w, `<p class="note">%s</p>%s
+			 <form method="post" action="/setup/save" class="btns">`, trf("web_houseword_open_to_join_s", s.joinOpen), fallbackNote())
 			hidden(w, token, "house-join-stop")
-			fmt.Fprint(w, `<button type="submit">Stop</button></form>`)
+			fmt.Fprintf(w, `<button type="submit">%s</button></form>`, tr("web_stop"))
 			return
 		}
 		if s.collided {
-			fmt.Fprint(w, `<p class="note"><strong>Two offers of a house word came at once</strong>, so neither was
-			 taken and this device stopped taking offers. Press <strong>Join a house</strong> again to retry, and Add
-			 from one device only.</p>`)
+			fmt.Fprintf(w, `<p class="note">%s</p>`, tr("web_houseword_two_offers"))
 		}
-		fmt.Fprintf(w, `<p class="note">Or add this device from one already in the house, with nothing to type: press
-		 <strong>Join a house</strong>, then, within three minutes, <strong>Add to this house</strong> next to this
-		 device on the setup page of one in the house. Until then it takes no offer.</p>%s
-		 <form method="post" action="/setup/save" class="btns">`, fallbackNote)
+		fmt.Fprintf(w, `<p class="note">%s</p>%s
+		 <form method="post" action="/setup/save" class="btns">`, tr("web_houseword_or_join"), fallbackNote())
 		hidden(w, token, "house-join")
-		fmt.Fprint(w, `<button type="submit">Join a house</button></form>`)
+		fmt.Fprintf(w, `<button type="submit">%s</button></form>`, tr("web_houseword_join_a_house"))
 		return
 	}
 	from := html.EscapeString(a.From)
-	fmt.Fprintf(w, `<p class="note"><strong>%s</strong>, at %s, offers this device its house word. The code
-	 is:</p>
+	fmt.Fprintf(w, `<p class="note">%s</p>
 	 <p style="font-size:2.4em;font-weight:bold;letter-spacing:.08em;margin:.2em 0">%s</p>`,
-		from, html.EscapeString(a.Address), html.EscapeString(a.Code))
+		trf("web_houseword_offers_s_s", from, html.EscapeString(a.Address)), html.EscapeString(a.Code))
 	switch {
 	case a.Doubled:
-		fmt.Fprintf(w, `<div class="banner bad"><strong>Another device on the network answers to %s too</strong>:
-		 this offer may be from either. Decline it unless you know %s is the one at %s.</div>`,
-			from, from, html.EscapeString(a.Address))
+		fmt.Fprintf(w, `<div class="banner bad">%s</div>`,
+			trf("web_houseword_offer_doubled_s_s_s", from, from, html.EscapeString(a.Address)))
 	case a.Elsewhere:
-		fmt.Fprintf(w, `<div class="banner bad"><strong>%s is not at %s on the network</strong>, as far as this
-		 device has heard: this offer may not be from it. Decline it, unless %s has just restarted or
-		 moved.</div>`, from, html.EscapeString(a.Address), from)
+		fmt.Fprintf(w, `<div class="banner bad">%s</div>`,
+			trf("web_houseword_offer_elsewhere_s_s_s", from, html.EscapeString(a.Address), from))
 	}
 	switch {
 	case a.Allowed:
-		fmt.Fprintf(w, `<p class="note">Allowed. Waiting for %s to send the word.</p>`, from)
+		fmt.Fprintf(w, `<p class="note">%s</p>`, trf("web_houseword_allowed_waiting_s", from))
 	case hasScreen:
-		fmt.Fprintf(w, `<p class="note">Tap <strong>Allow</strong> on this device's screen only if the setup page of
-		 %s shows this same code. If nobody pressed Add to this house there just now, decline it.</p>`, from)
+		fmt.Fprintf(w, `<p class="note">%s</p>`, trf("web_houseword_tap_allow_s", from))
 	default:
-		fmt.Fprintf(w, `<p class="note">Press this device's action button, while its ring pulses green, only if
-		 the setup page of %s shows this same code. If nobody pressed Add to this house there just now,
-		 decline it.</p>`, from)
+		fmt.Fprintf(w, `<p class="note">%s</p>`, trf("web_houseword_press_button_s", from))
 	}
 	fmt.Fprint(w, `<form method="post" action="/setup/save" class="btns">`)
 	hidden(w, token, "house-decline")
-	fmt.Fprintf(w, `<input type="hidden" name="id" value="%s"><button type="submit">Decline</button></form>`,
-		html.EscapeString(a.ID))
+	fmt.Fprintf(w, `<input type="hidden" name="id" value="%s"><button type="submit">%s</button></form>`,
+		html.EscapeString(a.ID), tr("web_houseword_decline"))
 }
 
 // fallbackNote is the way nothing on the network can get in the way of: anything there can keep a join
 // from finishing, by offering at the same time, and typing the word needs nothing from it.
-const fallbackNote = `
-		 <p class="note">If joining keeps failing, type the house word above instead: it does the same.</p>`
+func fallbackNote() string {
+	return `
+		 <p class="note">` + tr("web_houseword_fallback") + `</p>`
+}
 
 // saveHandover is one of the handover's buttons: Add, Send, Cancel or Decline. at is the address Add
 // was shown next to.
@@ -246,23 +229,23 @@ func saveHandover(ctx context.Context, what, device, at, id string) string {
 	case "house-send":
 		switch err := h.Send(ctx); {
 		case errors.Is(err, houseword.ErrNotAllowed):
-			return "not allowed on the new device yet: allow it there, then send the word again"
+			return tr("web_houseword_send_not_allowed")
 		case errors.Is(err, houseword.ErrEnded):
-			return "the offer was declined on the new device, or has ended: add it again"
+			return tr("web_houseword_send_ended")
 		case err != nil:
-			return "the word was not sent: " + err.Error()
+			return trf("web_houseword_not_sent_s", err.Error())
 		}
 	case "house-cancel":
 		h.CancelAdd(ctx)
 	case "house-join":
 		if !h.OpenJoin() {
-			return "this device has a house word already"
+			return tr("web_houseword_has_word_already")
 		}
 	case "house-join-stop":
 		h.CloseJoin()
 	case "house-decline":
 		if !h.Decline(id) {
-			return "that offer is not waiting any more"
+			return tr("web_houseword_offer_gone")
 		}
 	}
 	return ""

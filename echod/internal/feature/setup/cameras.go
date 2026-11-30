@@ -34,40 +34,37 @@ func haCamerasSection(w http.ResponseWriter, token string) {
 	for _, c := range list {
 		names = append(names, html.EscapeString(c.Name))
 	}
-	sectionOpen(w, "hacameras", "Home Assistant cameras", haCamerasSummary(mode, list)...)
+	sectionOpen(w, "hacameras", tr("web_cameras_ha_title"), haCamerasSummary(mode, list)...)
 	fmt.Fprint(w, `<form method="post" action="/setup/save">`)
 	hidden(w, token, "hacameras")
 	var now string
 	switch {
 	case mode == "none":
-		now = "none of Home Assistant's cameras."
+		now = tr("web_cameras_lists_none")
 	case mode == "all" && len(names) == 0:
-		now = "every camera Home Assistant has, and it has listed none yet (it needs a Home Assistant token)."
+		now = tr("web_cameras_lists_all_none_yet")
 	case mode == "all":
-		now = fmt.Sprintf("every camera Home Assistant has: %d now, %s.", len(names), strings.Join(names, ", "))
+		now = trf("web_cameras_lists_all_d_s", len(names), strings.Join(names, ", "))
 	default:
-		now = fmt.Sprintf("these %d: %s.", len(names), strings.Join(names, ", "))
+		now = trf("web_cameras_lists_these_d_s", len(names), strings.Join(names, ", "))
 	}
-	fmt.Fprintf(w, `<p style="margin:0">This device lists %s</p>`, now)
+	fmt.Fprintf(w, `<p style="margin:0">%s</p>`, now)
 	var lines []string
 	for _, c := range list {
 		lines = append(lines, c.Entity+"="+c.Name)
 	}
 	text := strings.Join(lines, "\n")
-	fmt.Fprintf(w, `<p><label><input type="radio" name="mode" value="none"%s> None</label>
-	 <label><input type="radio" name="mode" value="all"%s> All of Home Assistant's cameras</label>
-	 <label><input type="radio" name="mode" value="these"%s> These:</label></p>
+	fmt.Fprintf(w, `<p><label><input type="radio" name="mode" value="none"%s> %s</label>
+	 <label><input type="radio" name="mode" value="all"%s> %s</label>
+	 <label><input type="radio" name="mode" value="these"%s> %s</label></p>
 	 <input type="hidden" name="was_mode" value="%s">
 	 <div class="theseonly"><textarea id="hacams" name="list" rows="4" maxlength="4000" placeholder="camera.front_door=Front door">%s</textarea></div>
 	 <input type="hidden" name="was_list" value="%s">
-	 <p class="note">One camera a line, its entity and the name to say for it: camera.front_door=Front door.
-	  The name can be left off. A device that shares a Home Assistant with other homes is best set to None
-	  or a list, so it does not show the other homes' cameras. Cameras set up below (Reolink, go2rtc) and
-	  the device's own camera are listed either way. An automation can still put any camera up with
-	  home_show_camera.</p>
-	 <p><button type="submit">Save</button></p></form>`,
-		checkedIf(mode == "none"), checkedIf(mode == "all"), checkedIf(mode == "these"), mode,
-		html.EscapeString(text), html.EscapeString(text))
+	 <p class="note">%s</p>
+	 <p><button type="submit">%s</button></p></form>`,
+		checkedIf(mode == "none"), tr("web_cameras_mode_none"), checkedIf(mode == "all"), tr("web_cameras_mode_all"),
+		checkedIf(mode == "these"), tr("web_cameras_mode_these"), mode,
+		html.EscapeString(text), html.EscapeString(text), tr("web_cameras_ha_note"), tr("web_save"))
 	sectionClose(w)
 }
 
@@ -76,12 +73,12 @@ func haCamerasSection(w http.ResponseWriter, token string) {
 func haCamerasSummary(mode string, list []config.Camera) []string {
 	switch mode {
 	case "none":
-		return []string{"None"}
+		return []string{tr("web_cameras_none")}
 	case "all":
 		if len(list) == 0 {
-			return []string{"All"}
+			return []string{tr("web_cameras_all")}
 		}
-		return []string{"All", count(len(list), "camera", "cameras") + " now"}
+		return []string{tr("web_cameras_all"), trf(plural(len(list), "web_cameras_d_camera_now", "web_cameras_d_cameras_now"), len(list))}
 	}
 	var names []string
 	for _, c := range list {
@@ -92,7 +89,7 @@ func haCamerasSummary(mode string, list []config.Camera) []string {
 		names = append(names, name)
 	}
 	if len(names) == 0 {
-		return []string{"None picked"}
+		return []string{tr("web_cameras_none_picked")}
 	}
 	return []string{strings.Join(names, ", ")}
 }
@@ -126,13 +123,13 @@ func saveHACameras(r *http.Request) string {
 		cams = nil
 	case "these":
 		if listNone || len(cams) == 0 {
-			return "list at least one camera under These, or choose None"
+			return tr("web_cameras_list_at_least_one")
 		}
 	default:
-		return "choose None, All or These"
+		return tr("web_cameras_choose_mode")
 	}
 	if err := home.SetCameras(cams, none); err != nil {
-		return "could not save the cameras: " + err.Error()
+		return trf("web_cameras_save_failed_s", err.Error())
 	}
 	slog.Info("setup page: Home Assistant cameras set", "mode", mode, "count", len(cams))
 	return ""
@@ -142,7 +139,7 @@ func saveHACameras(r *http.Request) string {
 // password is never shown: it is written, or left alone.
 func reolinkSection(w http.ResponseWriter, token string) {
 	r := config.Get().Home.Reolink
-	sectionOpen(w, "reolink", "Reolink cameras", reolinkSummary(r)...)
+	sectionOpen(w, "reolink", tr("web_cameras_reolink_title"), reolinkSummary(r)...)
 	// Saving logs in to the recorder and lists its cameras before it answers (home.SetReolink).
 	fmt.Fprintf(w, `<form method="post" action="/setup/save"%s>`, busy(busyReolink))
 	hidden(w, token, "reolink")
@@ -151,22 +148,18 @@ func reolinkSection(w http.ResponseWriter, token string) {
 		for _, c := range r.Cameras {
 			names = append(names, html.EscapeString(c.Name))
 		}
-		fmt.Fprintf(w, `<p style="margin:0">Set up: %d camera(s): %s. Say "show the" and a camera's name, or
-		 swipe in from the right edge.</p>`, len(r.Cameras), strings.Join(names, ", "))
+		fmt.Fprintf(w, `<p style="margin:0">%s</p>`, trf("web_cameras_reolink_set_up_d_s", len(r.Cameras), strings.Join(names, ", ")))
 	}
 	host := strings.TrimPrefix(strings.TrimPrefix(r.Base, "https://"), "http://")
-	fmt.Fprintf(w, `<label for="rlhost">NVR, Home Hub or camera address</label>
+	fmt.Fprintf(w, `<label for="rlhost">%s</label>
 	 <input id="rlhost" name="host" value="%s" placeholder="192.168.1.30" autocomplete="off">
-	 <label for="rluser">User</label>
+	 <label for="rluser">%s</label>
 	 <input id="rluser" name="user" value="%s" placeholder="admin" autocomplete="off">
 	 %s
-	 <p class="note">The device logs in to the recorder and lists its cameras by the names they have in the
-	  Reolink app. A user of its own with only "view" rights is the tidy way. Clear the address and save
-	  to take the cameras away. Removing the saved password leaves the cameras on the list, but they
-	  cannot be read until one is typed again.</p>
-	 <p><button type="submit">Save</button></p></form>`,
-		html.EscapeString(host), html.EscapeString(r.User),
-		secretField("rlpass", "Password", "pass", r.Pass != "", "nopass"))
+	 <p class="note">%s</p>
+	 <p><button type="submit">%s</button></p></form>`,
+		tr("web_cameras_reolink_address"), html.EscapeString(host), tr("web_cameras_user"), html.EscapeString(r.User),
+		secretField("rlpass", tr("web_cameras_password"), "pass", r.Pass != "", "nopass"), tr("web_cameras_reolink_note"), tr("web_save"))
 	sectionClose(w)
 }
 
@@ -174,11 +167,11 @@ func reolinkSection(w http.ResponseWriter, token string) {
 // password is missing. The password is never said.
 func reolinkSummary(r config.Reolink) []string {
 	if r.Base == "" {
-		return []string{"Not set up"}
+		return []string{tr("web_cameras_not_set_up")}
 	}
-	out := []string{count(len(r.Cameras), "camera", "cameras")}
+	out := []string{trf(plural(len(r.Cameras), "web_cameras_d_camera", "web_cameras_d_cameras"), len(r.Cameras))}
 	if r.Pass == "" {
-		out = append(out, "no password")
+		out = append(out, tr("web_cameras_no_password"))
 	}
 	return out
 }
@@ -187,7 +180,7 @@ func saveReolink(r *http.Request) string {
 	host := strings.TrimSpace(r.PostFormValue("host"))
 	user := strings.TrimSpace(r.PostFormValue("user"))
 	if strings.ContainsAny(host+user+r.PostFormValue("pass"), "\r\n") {
-		return "the address, user and password are one line each"
+		return tr("web_cameras_one_line_each")
 	}
 	if host != "" && user == "" {
 		user = "admin"
@@ -197,7 +190,7 @@ func saveReolink(r *http.Request) string {
 	}
 	n, err := home.SetReolink(host, user, r.PostFormValue("pass"))
 	if err != nil {
-		return "could not set up the cameras: " + err.Error()
+		return trf("web_cameras_set_up_failed_s", err.Error())
 	}
 	doorbell.Get().Poke() // its address and login are the recorder's
 	slog.Info("setup page: Reolink cameras set", "cameras", n)
@@ -215,7 +208,7 @@ func removeReolinkPassword() string {
 	}
 	cur.Pass = ""
 	if err := config.Set().Home().Reolink(cur); err != nil {
-		return "could not remove the password: " + err.Error()
+		return trf("web_cameras_remove_password_failed_s", err.Error())
 	}
 	home.Get().Changed.Emit(struct{}{})
 	doorbell.Get().Poke()

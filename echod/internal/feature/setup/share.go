@@ -57,9 +57,9 @@ func shareDevices() []string {
 // links are asked for, and when sharing cannot work for want of a house word.
 func shareSummary(s config.Share, houseWord bool) []string {
 	if !s.On {
-		return []string{"Off"}
+		return []string{tr("web_off")}
 	}
-	out := []string{"On"}
+	out := []string{tr("web_on")}
 	linked := 0
 	for _, devices := range s.Links {
 		if len(devices) > 0 {
@@ -67,13 +67,13 @@ func shareSummary(s config.Share, houseWord bool) []string {
 		}
 	}
 	if linked > 0 {
-		out = append(out, count(linked, "setting", "settings")+" linked")
+		out = append(out, trf(plural(linked, "web_share_sum_d_setting_linked", "web_share_sum_d_settings_linked"), linked))
 	}
 	if n := len(s.Requests); n > 0 {
-		out = append(out, count(n, "request", "requests"))
+		out = append(out, trf(plural(n, "web_share_sum_d_request", "web_share_sum_d_requests"), n))
 	}
 	if !houseWord {
-		out = append(out, "no house word")
+		out = append(out, tr("web_share_sum_no_house_word"))
 	}
 	return out
 }
@@ -81,69 +81,63 @@ func shareSummary(s config.Share, houseWord bool) []string {
 func shareSection(w http.ResponseWriter, token string) {
 	c := config.Get()
 	s := c.Share
-	sectionOpen(w, "share", "Shared settings", shareSummary(s, c.Home.HouseWord != "")...)
+	sectionOpen(w, "share", tr("web_share_title"), shareSummary(s, c.Home.HouseWord != "")...)
 	devices := shareDevices()
 	// Requests first, each a form of its own, ahead of the settings' form.
 	if s.On && len(s.Requests) > 0 {
-		fmt.Fprint(w, `<h4>Asked to link</h4>`)
+		fmt.Fprintf(w, `<h4>%s</h4>`, tr("web_share_asked_to_link"))
 		for _, rq := range s.Requests {
 			fmt.Fprintf(w, `<form method="post" action="/setup/share-request" class="btns">
 			 <input type="hidden" name="token" value="%s"><input type="hidden" name="id" value="%s">
 			 <input type="hidden" name="device" value="%s">
-			 <span>%s asks to link <strong>%s</strong></span>
-			 <button type="submit" name="op" value="accept">Accept</button>
-			 <button type="submit" name="op" value="decline">Decline</button></form>`,
+			 <span>%s</span>
+			 <button type="submit" name="op" value="accept">%s</button>
+			 <button type="submit" name="op" value="decline">%s</button></form>`,
 				html.EscapeString(token), html.EscapeString(rq.ID), html.EscapeString(rq.Device),
-				html.EscapeString(rq.Device), html.EscapeString(shareName(rq.ID)))
+				trf("web_share_s_asks_to_link_s", html.EscapeString(rq.Device), html.EscapeString(shareName(rq.ID))),
+				tr("web_share_accept"), tr("web_share_decline"))
 		}
 	}
 	fmt.Fprintf(w, `<form method="post" action="/setup/share"><input type="hidden" name="token" value="%s">
-	 <label><input type="checkbox" name="on" value="1"%s> Share settings with the other devices</label>
-	 <p class="note">Off on every device until it is turned on here or with the Settings sharing switch in Home
-	  Assistant; a device with it off takes nothing. With it on, any device of the house can copy the settings
-	  listed here to this one, except those kept. Tick a device for a setting to ask it to link: once accepted
-	  there, a change to that setting on either reaches the other, the latest change winning; another device can
-	  ask, never link this one by itself. Keep mine: nothing another device sends changes it. What opens the
-	  device to the network, uses or shows the use of its microphones or camera, holds a password or says where
-	  its voice goes is never shared. Every device needs the same house word (Voice).</p>`,
-		html.EscapeString(token), checked(s.On))
+	 <label><input type="checkbox" name="on" value="1"%s> %s</label>
+	 <p class="note">%s</p>`,
+		html.EscapeString(token), checked(s.On), tr("web_share_on"), tr("web_share_note"))
 	if c.Home.HouseWord == "" {
-		fmt.Fprint(w, `<p class="note"><strong>This device has no house word set</strong>, so it can neither send nor take
-		 shared settings.</p>`)
+		fmt.Fprintf(w, `<p class="note">%s</p>`, tr("web_share_no_house_word"))
 	}
 	if s.On {
 		if len(devices) == 0 {
-			fmt.Fprint(w, `<p class="note">No other device is on the network now.</p>`)
+			fmt.Fprintf(w, `<p class="note">%s</p>`, tr("web_share_no_other_device"))
 		}
 		for _, sec := range share.Sections() {
-			fmt.Fprintf(w, `<details><summary>%s</summary><div style="overflow-x:auto"><table class="share"><tr><th>Setting</th><th>Keep mine</th>`,
-				html.EscapeString(sec.Name))
+			fmt.Fprintf(w, `<details><summary>%s</summary><div style="overflow-x:auto"><table class="share"><tr><th>%s</th><th>%s</th>`,
+				html.EscapeString(sec.Name), tr("web_share_setting"), tr("web_share_keep_mine"))
 			for _, d := range devices {
 				fmt.Fprintf(w, `<th>%s</th>`, html.EscapeString(d))
 			}
-			fmt.Fprint(w, `<th>Last from</th></tr>`)
+			fmt.Fprintf(w, `<th>%s</th></tr>`, tr("web_share_last_from"))
 			for _, st := range sec.Settings {
 				fmt.Fprintf(w, `<tr><td>%s<input type="hidden" name="id" value="%s"></td>
-				 <td><input type="checkbox" name="keep_%s" value="1"%s aria-label="Keep mine: %s"></td>`,
+				 <td><input type="checkbox" name="keep_%s" value="1"%s aria-label="%s"></td>`,
 					html.EscapeString(st.Name), html.EscapeString(st.ID), html.EscapeString(st.ID),
-					checked(s.Kept(st.ID)), html.EscapeString(st.Name))
+					checked(s.Kept(st.ID)), html.EscapeString(trf("web_share_keep_mine_s", st.Name)))
 				for _, d := range devices {
 					asked := ""
 					switch {
 					case share.NoAnswer(s, st.ID, d, time.Now()):
-						asked = ` <small>no answer</small>`
+						asked = ` <small>` + tr("web_share_no_answer") + `</small>`
 					case s.WaitingFor(st.ID, d):
-						asked = ` <small>asked</small>`
+						asked = ` <small>` + tr("web_share_asked") + `</small>`
 					}
-					fmt.Fprintf(w, `<td><input type="checkbox" name="link_%s" value="%s"%s aria-label="%s with %s">%s</td>`,
+					fmt.Fprintf(w, `<td><input type="checkbox" name="link_%s" value="%s"%s aria-label="%s">%s</td>`,
 						html.EscapeString(st.ID), html.EscapeString(d), checked(s.LinkedWith(st.ID, d)),
-						html.EscapeString(st.Name), html.EscapeString(d), asked)
+						html.EscapeString(trf("web_share_s_with_s", st.Name, d)), asked)
 				}
 				from := ""
 				if f, ok := s.From[st.ID]; ok {
 					by := f.Device
 					if f.Via != "" {
-						by = f.Via + " (a copy)"
+						by = trf("web_share_s_a_copy", f.Via)
 					}
 					from = by + ", " + f.At.Local().Format("Jan 2 15:04")
 				}
@@ -152,14 +146,13 @@ func shareSection(w http.ResponseWriter, token string) {
 			fmt.Fprint(w, `</table></div></details>`)
 		}
 	}
-	fmt.Fprint(w, `<p><button type="submit">Save</button></p></form>`)
+	fmt.Fprintf(w, `<p><button type="submit">%s</button></p></form>`, tr("web_save"))
 
 	if s.On && len(devices) > 0 {
-		fmt.Fprintf(w, `<h4>Copy once</h4><form method="post" action="/setup/share-copy">
+		fmt.Fprintf(w, `<h4>%s</h4><form method="post" action="/setup/share-copy">
 		 <input type="hidden" name="token" value="%s">
-		 <p class="note">This device's value for each setting ticked goes to each device ticked, once, with no
-		  link. A device that keeps a setting its own, or has sharing off, says so.</p><p>To:`,
-			html.EscapeString(token))
+		 <p class="note">%s</p><p>%s`,
+			tr("web_share_copy_once"), html.EscapeString(token), tr("web_share_copy_note"), tr("web_share_copy_to"))
 		for _, d := range devices {
 			fmt.Fprintf(w, ` <label><input type="checkbox" name="to" value="%s"> %s</label>`, html.EscapeString(d), html.EscapeString(d))
 		}
@@ -172,7 +165,7 @@ func shareSection(w http.ResponseWriter, token string) {
 			}
 			fmt.Fprint(w, `</details>`)
 		}
-		fmt.Fprint(w, `<p><button type="submit">Copy</button></p></form>`)
+		fmt.Fprintf(w, `<p><button type="submit">%s</button></p></form>`, tr("web_share_copy"))
 	}
 	sectionClose(w)
 }
@@ -192,12 +185,12 @@ func (f *Feature) shareForm(w http.ResponseWriter, r *http.Request) bool {
 		return false
 	}
 	if r.Method != http.MethodPost {
-		http.Error(w, "post the form", http.StatusMethodNotAllowed)
+		http.Error(w, tr("web_share_post_the_form"), http.StatusMethodNotAllowed)
 		return false
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, shareBody)
 	if err := r.ParseForm(); err != nil || !sameToken(r.PostFormValue("token"), token) {
-		http.Error(w, "that did not come from this page", http.StatusForbidden)
+		http.Error(w, tr("web_share_not_from_this_page"), http.StatusForbidden)
 		return false
 	}
 	f.used()
@@ -212,7 +205,7 @@ func (f *Feature) saveShare(w http.ResponseWriter, r *http.Request) {
 	}
 	on := r.PostFormValue("on") == "1"
 	if err := config.Set().Share().On(on); err != nil {
-		http.Redirect(w, r, back("share", "problem", "could not be saved: "+err.Error()), http.StatusSeeOther)
+		http.Redirect(w, r, back("share", "problem", trf("web_share_could_not_be_saved_s", err.Error())), http.StatusSeeOther)
 		return
 	}
 	share.Get().Restore(config.Get())
@@ -312,26 +305,26 @@ func (f *Feature) copyShare(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !config.Get().Share.On {
-		http.Redirect(w, r, back("share", "problem", "turn settings sharing on first"), http.StatusSeeOther)
+		http.Redirect(w, r, back("share", "problem", tr("web_share_turn_on_first")), http.StatusSeeOther)
 		return
 	}
 	ids, devices := r.PostForm["copy"], r.PostForm["to"]
 	if len(ids) == 0 || len(devices) == 0 {
-		http.Redirect(w, r, back("share", "problem", "tick the settings to copy and the devices to copy them to"), http.StatusSeeOther)
+		http.Redirect(w, r, back("share", "problem", tr("web_share_tick_what_to_copy")), http.StatusSeeOther)
 		return
 	}
 	results := share.Get().Copy(context.WithoutCancel(r.Context()), ids, devices)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	head(w)
-	fmt.Fprintf(w, `<div class="wrap"><h1>%s</h1><p class="sub">Settings copied</p><fieldset><legend>What each device took</legend>`,
-		html.EscapeString(deviceName()))
+	fmt.Fprintf(w, `<div class="wrap"><h1>%s</h1><p class="sub">%s</p><fieldset><legend>%s</legend>`,
+		html.EscapeString(deviceName()), tr("web_share_settings_copied"), tr("web_share_what_each_took"))
 	sort.Strings(devices)
 	for _, d := range devices {
 		r, ok := results[d]
 		fmt.Fprintf(w, `<h4>%s</h4><ul>`, html.EscapeString(d))
 		if !ok {
-			fmt.Fprint(w, `<li>Nothing sent: it is this device.</li>`)
+			fmt.Fprintf(w, `<li>%s</li>`, tr("web_share_nothing_sent_this_device"))
 		}
 		for _, id := range ids {
 			if !share.Shareable(id) {
@@ -341,7 +334,7 @@ func (f *Feature) copyShare(w http.ResponseWriter, r *http.Request) {
 		}
 		fmt.Fprint(w, `</ul>`)
 	}
-	fmt.Fprint(w, `<p><a href="/setup?tab=system">Back to the setup page</a></p></fieldset></div>`)
+	fmt.Fprintf(w, `<p><a href="/setup?tab=system">%s</a></p></fieldset></div>`, tr("web_back_to_setup"))
 }
 
 // shareName is a setting's name as the page shows it.
@@ -365,7 +358,7 @@ func (f *Feature) answerShare(w http.ResponseWriter, r *http.Request) {
 	if !slices.ContainsFunc(config.Get().Share.Requests, func(q config.ShareRequest) bool {
 		return q.ID == id && strings.EqualFold(q.Device, device)
 	}) {
-		http.Redirect(w, r, back("share", "problem", "that request is not waiting any more"), http.StatusSeeOther)
+		http.Redirect(w, r, back("share", "problem", tr("web_share_request_gone")), http.StatusSeeOther)
 		return
 	}
 	ctx := context.WithoutCancel(r.Context())
@@ -375,12 +368,12 @@ func (f *Feature) answerShare(w http.ResponseWriter, r *http.Request) {
 		if outcome, err := share.Get().Accept(ctx, id, device); err != nil {
 			to = back("share", "problem", err.Error())
 		} else if outcome != share.Linked {
-			to = back("share", "problem", fmt.Sprintf("linked here; %s answered %s", device, orUnreachable(outcome)))
+			to = back("share", "problem", trf("web_share_linked_here_s_answered_s", device, orUnreachable(outcome)))
 		}
 	case "decline":
 		share.Get().Decline(ctx, id, device)
 	default:
-		to = back("share", "problem", "accept or decline")
+		to = back("share", "problem", tr("web_share_accept_or_decline"))
 	}
 	http.Redirect(w, r, to, http.StatusSeeOther)
 }

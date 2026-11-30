@@ -184,7 +184,7 @@ func (f *Feature) index(w http.ResponseWriter, r *http.Request) {
 // wait starts this browser waiting for a press and gives it the cookie the press will let in.
 func (f *Feature) wait(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
-		http.Error(w, "post to ask", http.StatusMethodNotAllowed)
+		http.Error(w, tr("web_page_post_to_ask"), http.StatusMethodNotAllowed)
 		return
 	}
 	from, _, err := net.SplitHostPort(r.RemoteAddr)
@@ -194,14 +194,10 @@ func (f *Feature) wait(w http.ResponseWriter, r *http.Request) {
 	token, ok := f.awaitFrom(from, web.AwayRequest(r)) // for Home Assistant's let in (remote.go)
 	if !ok {
 		if f.ShutOut() {
-			refusalPage(w, http.StatusTooManyRequests, "Too many tries",
-				"This device was asked to let a browser in several times and nobody at it answered, so it has "+
-					"stopped asking for a few minutes. Try again then, with somebody at the device.")
+			refusalPage(w, http.StatusTooManyRequests, tr("web_page_too_many_tries"), tr("web_page_too_many_tries_why"))
 			return
 		}
-		refusalPage(w, http.StatusConflict, "Another browser is waiting",
-			"Another browser is already waiting to be let in, and the device answers one at a time, so that "+
-				"whoever is at it knows which browser they are letting in. Try again in a minute.")
+		refusalPage(w, http.StatusConflict, tr("web_page_another_browser_waiting"), tr("web_page_another_browser_waiting_why"))
 		return
 	}
 	// The cookie covers the whole port, not just this page: the screenshot page asks the same
@@ -245,7 +241,7 @@ func (f *Feature) save(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Method != http.MethodPost {
-		http.Error(w, "post to save", http.StatusMethodNotAllowed)
+		http.Error(w, tr("web_page_post_to_save"), http.StatusMethodNotAllowed)
 		return
 	}
 	limit := int64(maxBody)
@@ -254,14 +250,14 @@ func (f *Feature) save(w http.ResponseWriter, r *http.Request) {
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, limit)
 	if err := r.ParseForm(); err != nil {
-		http.Error(w, "that form was too big or malformed", http.StatusBadRequest)
+		http.Error(w, tr("web_page_form_too_big"), http.StatusBadRequest)
 		return
 	}
 	// The form carries the session it came from, so a page on another site cannot post here with a
 	// browser's cookie.
 	if !sameToken(r.PostFormValue("token"), token) {
 		slog.Warn("setup page: a save arrived without the page's own token")
-		http.Error(w, "that form did not come from this page", http.StatusForbidden)
+		http.Error(w, tr("web_page_form_not_from_page"), http.StatusForbidden)
 		return
 	}
 
@@ -288,23 +284,23 @@ func (f *Feature) save(w http.ResponseWriter, r *http.Request) {
 		on, known := onNetwork(r.Context())
 		switch {
 		case ssid == "":
-			problem = "no network was named to forget"
+			problem = tr("web_page_no_network_to_forget")
 		case !known && !ticked:
-			problem = "the device cannot tell which network it is on just now; try again in a moment"
+			problem = tr("web_page_cannot_tell_network")
 		case ssid == on && !ticked:
-			problem = "tick the box to say you know this is the network the device is on now"
+			problem = tr("web_page_tick_network_on_now")
 		default:
 			if err := wifi.Forget(r.Context(), ssid); err != nil {
-				problem = "could not forget " + ssid + ": " + err.Error()
+				problem = trf("web_page_could_not_forget_s_s", ssid, err.Error())
 			} else {
 				slog.Info("setup page: a network was forgotten", "ssid", ssid)
 			}
 		}
 	case "giftreset":
 		if r.PostFormValue("understood") != "yes" {
-			problem = "tick the box to say you know everything on the device is cleared"
+			problem = tr("web_page_tick_everything_cleared")
 		} else if err := firstrun.Reset(); err != nil {
-			problem = "the reset did not finish: " + err.Error()
+			problem = trf("web_page_reset_did_not_finish_s", err.Error())
 		} else {
 			renamed = true // the same banner: the device is restarting
 		}
@@ -392,13 +388,13 @@ func (f *Feature) save(w http.ResponseWriter, r *http.Request) {
 		problem = saveTodo(r)
 	case "ringwait":
 		if err := config.Set().Ring().NoWaitWalk(r.PostFormValue("walk") == ""); err != nil {
-			problem = "could not save it: " + err.Error()
+			problem = trf("web_page_could_not_save_it_s", err.Error())
 		}
 	case "adopt":
 		if r.PostFormValue("understood") != "yes" {
-			problem = "tick the box to say you know a Home Assistant that has this device now loses it"
+			problem = tr("web_page_tick_ha_loses_it")
 		} else if _, err := api.Get().OpenAdoption(); err != nil {
-			problem = "could not open the device to a Home Assistant: " + err.Error()
+			problem = trf("web_page_could_not_open_adoption_s", err.Error())
 		}
 	case "dashboard":
 		problem = saveDashboard(r)
@@ -425,7 +421,7 @@ func (f *Feature) save(w http.ResponseWriter, r *http.Request) {
 			}
 		default:
 			if err := timezone.Get().Choose(zone); err != nil {
-				problem = "that is not a time zone this device knows: " + err.Error()
+				problem = trf("web_page_not_a_time_zone_s", err.Error())
 			}
 		}
 	case "timeserver":
@@ -436,7 +432,7 @@ func (f *Feature) save(w http.ResponseWriter, r *http.Request) {
 		if save, ok := saves[what]; ok {
 			problem = save(r)
 		} else if !alarmSave(r, what, &problem) {
-			problem = "this page has no such form to save; open the page again and try once more"
+			problem = tr("web_page_no_such_form")
 		}
 	}
 
@@ -457,31 +453,32 @@ func (f *Feature) save(w http.ResponseWriter, r *http.Request) {
 
 // What the page says was done. Most forms save something, and "Saved." is right for them. Some only do
 // something - play a sound, look for an update, forget a network - and the page said "Saved." for
-// those too. The redirect carries a short code for which, and only the codes here are ever shown.
+// those too. The redirect carries a short code for which, and only the codes here are ever shown. The
+// table is of the words' keys, read in the page's language as the page is drawn (doneWords).
 var doneSaid = map[string]string{
-	"1":          "Saved.",
-	"playing":    "Playing.",
-	"stopped":    "Stopped.",
-	"chimed":     "The chime is playing.",
-	"checked":    "Checked for an update.",
-	"installing": "Installing the update.",
-	"forgotten":  "Forgotten.",
-	"offered":    "Offered. Compare the codes on both devices.",
-	"handed":     "The house word was sent. The other device has it now.",
-	"canceled":   "Canceled.",
-	"joining":    "Open to join a house for three minutes.",
-	"removed":    "Removed.",
-	"reached":    "The trainer answered.",
-	"trusted":    "Trusted. Test it again.",
-	"tested":     "The add-on says these settings work. They are not saved until Save is pressed.",
+	"1":          "web_page_done_saved",
+	"playing":    "web_page_done_playing",
+	"stopped":    "web_page_done_stopped",
+	"chimed":     "web_page_done_chimed",
+	"checked":    "web_page_done_checked",
+	"installing": "web_page_done_installing",
+	"forgotten":  "web_page_done_forgotten",
+	"offered":    "web_page_done_offered",
+	"handed":     "web_page_done_handed",
+	"canceled":   "web_page_done_canceled",
+	"joining":    "web_page_done_joining",
+	"removed":    "web_page_done_removed",
+	"reached":    "web_page_done_reached",
+	"trusted":    "web_page_done_trusted",
+	"tested":     "web_page_done_tested",
 }
 
 // doneWords is what the page says for a redirect's code; anything else is a save.
 func doneWords(code string) string {
 	if s, ok := doneSaid[code]; ok {
-		return s
+		return tr(s)
 	}
-	return doneSaid["1"]
+	return tr(doneSaid["1"])
 }
 
 // doneCode is the code for what a form that went through did.
@@ -535,37 +532,34 @@ func doneCode(what string, r *http.Request) string {
 func (f *Feature) lockedPage(w http.ResponseWriter, mine bool, said string) {
 	waiting := f.Waiting()
 	head(w)
-	fmt.Fprintf(w, `<div class="wrap"><h1>%s</h1><p class="sub">Setup</p>`, html.EscapeString(deviceName()))
+	fmt.Fprintf(w, `<div class="wrap"><h1>%s</h1><p class="sub">%s</p>`, html.EscapeString(deviceName()), tr("web_setup"))
 	defer fmt.Fprint(w, `</div>`)
-	ask := "Ask to be let in"
+	ask := tr("web_ask_to_be_let_in")
 	if said != "" {
-		fmt.Fprintf(w, `<div class="banner" role="status">%s</div>`, html.EscapeString(said))
+		fmt.Fprintf(w, `<div class="banner" role="status">%s</div>`, html.EscapeString(tr(said)))
 		if said == saidNoAnswer {
-			ask = "Ask again"
+			ask = tr("web_ask_again")
 		}
 	}
 	switch {
 	case !waiting:
-		fmt.Fprintf(w, `<form method="post" action="/setup/wait"><p>To change anything here, ask to be let
-		 in, then %s. That is what proves you are standing in front of it.</p>
-		 <p><button type="submit">%s</button></p></form>`, letInBy, ask)
+		fmt.Fprintf(w, `<form method="post" action="/setup/wait"><p>%s</p>
+		 <p><button type="submit">%s</button></p></form>`, trf("web_ask_then_s", letInBy()), ask)
 	case mine:
 		fmt.Fprintf(w, `<p><strong>%s</strong></p>
-		 <p class="note">The device is showing that a browser is asking, and waits %d seconds for the answer.</p>
-		 <p><a href="/setup">Check again</a></p>
+		 <p class="note">%s</p>
+		 <p><a href="/setup">%s</a></p>
 		 <script>setInterval(async()=>{try{const r=await fetch('/setup/state');
 		 if(!r.ok){location.href='/setup';return}const s=await r.json();
 		 if(s.in)location.href='/setup';else if(!s.waiting)location.href='/setup?waited=1';}catch(e){}},2000)</script>`,
-			letInNow, int(pressWait/time.Second))
+			letInNow(), trf("web_device_showing_asking_d", int(pressWait/time.Second)), tr("web_check_again"))
 	default:
 		// The device is asking about some other browser. Telling this one to press would have its owner
 		// let that one in.
-		fmt.Fprint(w, `<p>Another browser is asking to be let in just now, and the device answers one at a
-		 time. Ask from this one once that is over, in a minute at most.</p>
-		 <p><a href="/setup">Check again</a></p>`)
+		fmt.Fprintf(w, `<p>%s</p>
+		 <p><a href="/setup">%s</a></p>`, tr("web_another_browser_asking"), tr("web_check_again"))
 	}
-	fmt.Fprint(w, `<p class="note">This page is on your own network, without encryption, and closes
-	 itself when it is left alone.</p>`)
+	fmt.Fprintf(w, `<p class="note">%s</p>`, tr("web_own_network_no_encryption"))
 }
 
 // settingsPage draws a tab. open is which of its cards the address asks to be drawn open (openOf).
@@ -583,12 +577,11 @@ func (f *Feature) settingsPage(ctx context.Context, w http.ResponseWriter, token
 		fmt.Fprint(page, `<section>`)
 		for _, t := range shownTabs() {
 			if t.id == tab {
-				tabHead(page, tab, "", html.EscapeString(t.title))
+				tabHead(page, tab, "", html.EscapeString(t.title()))
 			}
 		}
 		if renamed != "" {
-			fmt.Fprint(page, `<div class="banner ok">Renamed. The device is restarting and will be back in a minute or
-			 so. Home Assistant keeps it as the same device, under its old entity ids.</div>`)
+			fmt.Fprintf(page, `<div class="banner ok">%s</div>`, tr("web_page_renamed_restarting"))
 		}
 		if !sections.said {
 			banner(page, saved, problem)
@@ -635,27 +628,27 @@ func (f *Feature) drawTab(ctx context.Context, w http.ResponseWriter, token, tab
 		alarmsSection(w, token)
 	case "sound":
 		speakerSection(w, token)
-		fmt.Fprint(w, `<h3>Music</h3>`)
+		fmt.Fprintf(w, `<h3>%s</h3>`, tr("web_page_group_music"))
 		stationsSection(w, token)
 		streamingSection(w, token)
 		bluetoothSection(w, token)
 		musicSection(ctx, w, token)
 		// A device that cannot hear has no Voice tab: the announcements it plays are set here.
 		if !layout.HasMicrophone() {
-			fmt.Fprint(w, `<h3>Announcements</h3>`)
+			fmt.Fprintf(w, `<h3>%s</h3>`, tr("web_page_announcements"))
 			houseSection(w, token)
 		}
-		fmt.Fprint(w, `<h3>More</h3>`)
+		fmt.Fprintf(w, `<h3>%s</h3>`, tr("web_page_group_more"))
 		soundsSection(w, token)
 	case "voice":
 		brainSection(w, token)
 		listeningSection(w, token)
 		replyPlayerSection(w, token)
-		fmt.Fprint(w, `<h3>Calls and announcements</h3>`)
+		fmt.Fprintf(w, `<h3>%s</h3>`, tr("web_page_group_calls"))
 		houseSection(w, token)
 		phoneBookSection(w, token)
 		wakeCallSection(w, token)
-		fmt.Fprint(w, `<h3>More</h3>`)
+		fmt.Fprintf(w, `<h3>%s</h3>`, tr("web_page_group_more"))
 		realtimeSection(w, token)
 		wakeWordsSection(w, token)
 		scoresSection(w)
@@ -670,11 +663,11 @@ func (f *Feature) drawTab(ctx context.Context, w http.ResponseWriter, token, tab
 		dashboardSection(w, token)
 		calendarLookSection(w, token)
 		todoSection(w, token)
-		fmt.Fprint(w, `<h3>Photos and video</h3>`)
+		fmt.Fprintf(w, `<h3>%s</h3>`, tr("web_page_group_photos"))
 		immichSection(w, token)
 		photosSection(w, token)
 		videoSection(w, token)
-		fmt.Fprint(w, `<h3>More</h3>`)
+		fmt.Fprintf(w, `<h3>%s</h3>`, tr("web_page_group_more"))
 		deckSection(w, token)
 	case "cameras":
 		// Which cameras the screen shows, where their pictures come from and the buttons on their
@@ -696,17 +689,16 @@ func (f *Feature) drawTab(ctx context.Context, w http.ResponseWriter, token, tab
 		if wifi.Available() {
 			f.wifiSection(w, token, scan)
 		} else {
-			sectionOpen(w, "wifi", "Wi-Fi", "Not changed here")
-			fmt.Fprint(w, `<p class="note" style="margin:0">This device's network
-			 is not one this page can change.</p>`)
+			sectionOpen(w, "wifi", tr("web_page_wifi"), tr("web_page_wifi_not_changed_here"))
+			fmt.Fprintf(w, `<p class="note" style="margin:0">%s</p>`, tr("web_page_wifi_not_changeable"))
 			sectionClose(w)
 		}
 		haAccessSection(w, token)
 		homeAssistantSection(w, token)
-		fmt.Fprint(w, `<h3>Away from home</h3>`)
+		fmt.Fprintf(w, `<h3>%s</h3>`, tr("web_page_group_away"))
 		tailscaleSection(w, token)
 		netbirdSection(w, token)
-		fmt.Fprint(w, `<h3>More</h3>`)
+		fmt.Fprintf(w, `<h3>%s</h3>`, tr("web_page_group_more"))
 		if wifi.Available() {
 			addressSection(w, token)
 		}
@@ -739,12 +731,11 @@ func (f *Feature) drawTab(ctx context.Context, w http.ResponseWriter, token, tab
 
 // timezoneSection is which zone the clock shows.
 func timezoneSection(w http.ResponseWriter, token string) {
-	sectionOpen(w, "timezone", "Time zone", timezoneSummary(timezone.Get().Current(), timezone.Get().SetHere())...)
+	sectionOpen(w, "timezone", tr("web_page_time_zone"), timezoneSummary(timezone.Get().Current(), timezone.Get().SetHere())...)
 	fmt.Fprint(w, `<form method="post" action="/setup/save">`)
 	hidden(w, token, "timezone")
 	zoneSelect(w)
-	fmt.Fprint(w, `<p class="note">The device's clock keeps time on its own; this is only
-	 which zone it shows.</p><p><button type="submit">Save</button></p></form>`)
+	fmt.Fprintf(w, `<p class="note">%s</p><p><button type="submit">%s</button></p></form>`, tr("web_page_time_zone_note"), tr("web_save"))
 	sectionClose(w)
 }
 
@@ -754,19 +745,19 @@ func timezoneSummary(zone string, setHere bool) []string {
 		return []string{zone}
 	}
 	if zone == "" {
-		return []string{"Follow Home Assistant"}
+		return []string{tr("web_page_follow_home_assistant")}
 	}
-	return []string{"Follow Home Assistant", zone}
+	return []string{tr("web_page_follow_home_assistant"), zone}
 }
 
 // zoneSelect is the list of zones, the one in force chosen: the System tab's and first run's.
 func zoneSelect(w io.Writer) {
 	cur := timezone.Get().Current()
-	fmt.Fprint(w, `<label for="zone">Zone</label><select id="zone" name="zone">`)
-	fmt.Fprintf(w, `<option value=""%s>Follow Home Assistant</option>`, selected(!timezone.Get().SetHere()))
+	fmt.Fprintf(w, `<label for="zone">%s</label><select id="zone" name="zone">`, tr("web_page_zone"))
+	fmt.Fprintf(w, `<option value=""%s>%s</option>`, selected(!timezone.Get().SetHere()), tr("web_page_follow_home_assistant"))
 	if !timezone.HasDatabase() {
 		// An image without the zone database still puts the common zones in force (timezone.Common).
-		fmt.Fprint(w, `<optgroup label="Common">`)
+		fmt.Fprintf(w, `<optgroup label="%s">`, trAttr("web_page_zones_common"))
 		for _, full := range timezone.Common {
 			fmt.Fprintf(w, `<option value="%s"%s>%s</option>`,
 				html.EscapeString(full), selected(full == cur && timezone.Get().SetHere()), html.EscapeString(full))
@@ -791,26 +782,39 @@ func timeServerSection(w http.ResponseWriter, token string) {
 		return
 	}
 	server := timezone.Server()
-	sectionOpen(w, "timeserver", "Time server", timeServerSummary(server)...)
+	sectionOpen(w, "timeserver", tr("web_page_time_server"), timeServerSummary(server)...)
 	fmt.Fprint(w, `<form method="post" action="/setup/save">`)
 	hidden(w, token, "timeserver")
-	fmt.Fprintf(w, `<label for="ntp">Your own time server (optional)</label>
+	fmt.Fprintf(w, `<label for="ntp">%s</label>
 	 <input id="ntp" name="server" value="%s" placeholder="192.168.1.1" maxlength="253" autocomplete="off">
-	 <p class="note">The device sets its clock from time servers on the internet. A device that cannot
-	  reach them can use one on your network, like your router: it is asked first, and the internet's
-	  after it. %s Leave it empty for the internet's only. Without any time server, the clock is set
-	  from Home Assistant's when it connects.</p>
-	 <p><button type="submit">Save</button></p></form>`, html.EscapeString(server), timezone.ServerWhen)
+	 <p class="note">%s</p>
+	 <p><button type="submit">%s</button></p></form>`, tr("web_page_time_server_label"), html.EscapeString(server),
+		trf("web_page_time_server_note_s", serverWhen()), tr("web_save"))
 	sectionClose(w)
+}
+
+// serverWhenKeys are the words timezone.ServerWhen has on each build, by the key they are translated
+// with: the timezone package says them in English, and the page says them in its language.
+var serverWhenKeys = map[string]string{
+	"It is asked within a minute of saving.": "web_page_ntp_asked_within_minute",
+	"It is asked from the next restart on.":  "web_page_ntp_asked_next_restart",
+}
+
+// serverWhen is timezone.ServerWhen in the page's language, or as it is when it has no key here.
+func serverWhen() string {
+	if key, ok := serverWhenKeys[timezone.ServerWhen]; ok {
+		return tr(key)
+	}
+	return timezone.ServerWhen
 }
 
 // timeServerSummary is the line on the shut card: the home's own time server, asked first, or the
 // internet's only.
 func timeServerSummary(server string) []string {
 	if server == "" {
-		return []string{"The internet's only"}
+		return []string{tr("web_page_time_server_internet_only")}
 	}
-	return []string{server, "then the internet's"}
+	return []string{server, tr("web_page_time_server_then_internet")}
 }
 
 // switchedOnSection says what the device has open. It shows and does not change: a web page that could
@@ -820,39 +824,32 @@ func switchedOnSection(w http.ResponseWriter) {
 	s := config.Get().Security
 	onOff := func(on bool) string {
 		if on {
-			return "<strong>on</strong>"
+			return tr("web_page_switch_on")
 		}
-		return "off"
+		return tr("web_page_switch_off")
 	}
 	// A panel has no SSH and no camera page at all (privacy_panel.go): "off" would send somebody
 	// looking for a switch that is not there.
 	ssh, camera, missing := onOff(s.SSH), onOff(s.Camera), ""
 	if !sshHere {
-		ssh = "not available on this device"
+		ssh = tr("web_page_switch_not_here")
 	}
 	if !cameraWebHere {
-		camera = "not available on this device"
+		camera = tr("web_page_switch_not_here")
 	}
 	if !sshHere || !cameraWebHere {
-		missing = " " + notHereWhy
+		missing = " " + tr(notHereWhy)
 	}
-	sectionOpen(w, "switchedon", "What is switched on")
-	fmt.Fprintf(w, `<p style="margin:0">SSH: %s · Camera on the network: %s · Screen on the network: %s</p>
-	 <p class="note">Shown here, not changed here. Change them on the device's own screen, or in Home
-	  Assistant.%s</p>`, ssh, camera, onOff(s.Screen), missing)
+	sectionOpen(w, "switchedon", tr("web_page_switched_on"))
+	fmt.Fprintf(w, `<p style="margin:0">%s</p>
+	 <p class="note">%s</p>`, trf("web_page_switched_on_line_s_s_s", ssh, camera, onOff(s.Screen)), trf("web_page_switched_on_note_s", missing))
 	sectionClose(w)
 }
 
 // thisPageSection is what this page will never do, and the few things it can that reach past a setting.
 func thisPageSection(w http.ResponseWriter) {
-	sectionOpen(w, "thispage", "This page")
-	fmt.Fprint(w, `<p class="note" style="margin:0">It opens only after a press on the device, and closes itself when it
-	  is left alone. It is on your own network, without encryption. It never touches SSH keys or the
-	  software the device runs, and never shows the Home Assistant key. It can let a Home Assistant add
-	  the device for 15 minutes (Network), which sets a new key. It can record takes of a word from the
-	  microphones (Voice) only while Record takes of a word is switched on, and only after a
-	  press on the device for each recording; the takes stay in memory, and come to you over this page.
-	  It shows the baby monitor's link, and can replace it, but cannot switch the monitor on.</p>`)
+	sectionOpen(w, "thispage", tr("web_page_this_page"))
+	fmt.Fprintf(w, `<p class="note" style="margin:0">%s</p>`, tr("web_page_this_page_note"))
 	sectionClose(w)
 }
 
@@ -868,27 +865,26 @@ func (f *Feature) wifiSection(w http.ResponseWriter, token string, scan bool) {
 	st := wifi.Current(ctx)
 	saved := wifi.Saved()
 
-	sectionOpen(w, "wifi", "Wi-Fi", wifiSummary(st.Connected, st.SSID, len(saved))...)
+	sectionOpen(w, "wifi", tr("web_page_wifi"), wifiSummary(st.Connected, st.SSID, len(saved))...)
 	switch {
 	case st.Connected:
-		fmt.Fprintf(w, `<p>On <strong>%s</strong>, at %s.</p>`, html.EscapeString(st.SSID), html.EscapeString(st.Address))
+		fmt.Fprintf(w, `<p>%s</p>`, trf("web_page_wifi_on_s_at_s", html.EscapeString(st.SSID), html.EscapeString(st.Address)))
 	default:
-		fmt.Fprintf(w, `<p class="bad">Not on a network (%s).</p>`, html.EscapeString(st.State))
+		fmt.Fprintf(w, `<p class="bad">%s</p>`, trf("web_page_wifi_not_on_network_s", html.EscapeString(st.State)))
 	}
 	macNote(w)
 
 	if len(saved) > 0 {
-		fmt.Fprint(w, `<p class="note">Remembered, in the order it tries them:</p><ul>`)
+		fmt.Fprintf(w, `<p class="note">%s</p><ul>`, tr("web_page_wifi_remembered"))
 		for _, ssid := range saved {
 			fmt.Fprintf(w, `<li>%s <form method="post" action="/setup/save" style="display:inline">`, html.EscapeString(ssid))
 			hidden(w, token, "forget")
 			fmt.Fprintf(w, `<input type="hidden" name="ssid" value="%s">`, html.EscapeString(ssid))
 			if st.Connected && strings.TrimSpace(ssid) == strings.TrimSpace(st.SSID) {
 				// The one it is on, and so the one this page came over (save's "forget").
-				fmt.Fprint(w, `<label><input type="checkbox" name="understood" value="yes"> I know the device
-				 is on this network now: forgetting it takes the device off it, and this page with it</label>`)
+				fmt.Fprintf(w, `<label><input type="checkbox" name="understood" value="yes"> %s</label>`, tr("web_page_wifi_forget_understood"))
 			}
-			fmt.Fprint(w, ` <button type="submit" class="quiet danger">Forget</button></form></li>`)
+			fmt.Fprintf(w, ` <button type="submit" class="quiet danger">%s</button></form></li>`, tr("web_page_wifi_forget"))
 		}
 		fmt.Fprint(w, `</ul>`)
 	}
@@ -900,15 +896,15 @@ func (f *Feature) wifiSection(w http.ResponseWriter, token string, scan bool) {
 // wifiSummary is the line on the shut card: the network the device is on, and how many it remembers.
 // Network names only; never a passphrase.
 func wifiSummary(connected bool, ssid string, remembered int) []string {
-	out := []string{"Not connected"}
+	out := []string{tr("web_page_not_connected")}
 	if connected {
-		out = []string{"Connected"}
+		out = []string{tr("web_page_connected")}
 		if ssid != "" {
-			out = []string{"Connected to " + ssid}
+			out = []string{trf("web_page_connected_to_s", ssid)}
 		}
 	}
 	if remembered > 0 {
-		out = append(out, fmt.Sprintf("%d remembered", remembered))
+		out = append(out, trf("web_page_d_remembered", remembered))
 	}
 	return out
 }
@@ -921,52 +917,50 @@ var wifiScan = wifi.Scan
 func wifiJoinForm(ctx context.Context, w http.ResponseWriter, token string, scan bool) {
 	fmt.Fprintf(w, `<form method="post" action="/setup/save"%s>`, busy(busyWifi))
 	hidden(w, token, "wifi")
-	fmt.Fprint(w, `<label for="ssid">Network</label><select id="ssid" name="ssid">`)
+	fmt.Fprintf(w, `<label for="ssid">%s</label><select id="ssid" name="ssid">`, tr("web_page_network"))
 	if s, ok := w.(*sectionWriter); ok && s.finding {
 		scan = false // a find never scans (find.go)
 	}
 	if scan {
 		nets, err := wifiScan(ctx)
 		if err != nil {
-			fmt.Fprint(w, `<option value="">(the scan failed)</option>`)
+			fmt.Fprintf(w, `<option value="">%s</option>`, tr("web_page_scan_failed"))
 		}
 		for _, n := range nets {
 			login := ""
 			if n.Enterprise {
-				login = " (username and password)"
+				login = " " + tr("web_page_scan_username_and_password")
 			}
 			fmt.Fprintf(w, `<option value="%s">%s%s%s</option>`,
 				html.EscapeString(n.SSID), html.EscapeString(n.SSID), lock(n.Secured), login)
 		}
 	} else {
-		fmt.Fprint(w, `<option value="">(not scanned yet)</option>`)
+		fmt.Fprintf(w, `<option value="">%s</option>`, tr("web_page_not_scanned_yet"))
 	}
 	fmt.Fprint(w, `</select>`)
 	if !scan {
-		fmt.Fprint(w, `<p><a href="/setup?tab=network&amp;scan=1&amp;open=wifi#sec-wifi">Scan for networks</a> — it takes a few seconds.</p>`)
+		fmt.Fprintf(w, `<p>%s</p>`, trf("web_page_scan_for_networks_s", "/setup?tab=network&amp;scan=1&amp;open=wifi#sec-wifi"))
 	}
 	// A passphrase typed wrong is only found out after the join has been waited for, so it can be
 	// looked at before it is sent (secret.go).
-	fmt.Fprint(w, `<label for="other">…or a name it did not find</label>
-	 <input id="other" name="other" autocomplete="off" placeholder="Network name">
-	 `+passphraseField())
+	fmt.Fprintf(w, `<label for="other">%s</label>
+	 <input id="other" name="other" autocomplete="off" placeholder="%s">
+	 `, tr("web_page_other_network"), trAttr("web_page_network_name"))
+	fmt.Fprint(w, passphraseField())
 	loginFields(w)
-	fmt.Fprint(w, `
-	 <p class="note">The networks it already remembers are kept. If the one you add is somewhere else,
-	  nothing changes here until the device is taken there. If it is a network in range, the device
-	  moves to it — and this page goes with it, so you will have to find it again at its new address.</p>
-	 <p><button type="submit">Add network</button></p></form>`)
+	fmt.Fprintf(w, `
+	 <p class="note">%s</p>
+	 <p><button type="submit">%s</button></p></form>`, tr("web_page_add_network_note"), tr("web_page_add_network"))
 }
 
 // diagnosticsSection offers the bundle. It is on Status, where the page opens, because somebody who
 // came here to ask for help should not have to look through the tabs to find it.
 func diagnosticsSection(w http.ResponseWriter) {
-	sectionOpen(w, "diagnostics", "Something wrong?")
-	fmt.Fprint(w, `<p><a href="/setup/diagnostics.txt">Download diagnostics</a> — what this device knows about
-	  itself, the last of its log, its recent wake words, and what it is set to.</p>
-	 <p class="note">Addresses, network names, keys and serial numbers are replaced before you get it,
-	  so it can go straight into an issue. Worth a look before you send it all the same.</p>
-	 <p><a href="/setup/log">Follow the log live</a> — the same log, with the same parts replaced, as it is written.</p>`)
+	sectionOpen(w, "diagnostics", tr("web_page_something_wrong"))
+	fmt.Fprintf(w, `<p>%s</p>
+	 <p class="note">%s</p>
+	 <p>%s</p>`, trf("web_page_download_diagnostics_s", "/setup/diagnostics.txt"), tr("web_page_diagnostics_note"),
+		trf("web_page_follow_log_s", "/setup/log"))
 	sectionClose(w)
 }
 
@@ -976,7 +970,7 @@ func diagnosticsSection(w http.ResponseWriter) {
 func stationsSection(w http.ResponseWriter, token string) {
 	list := home.OwnStations()
 	station, playing := home.Get().NowPlaying()
-	sectionOpen(w, "stations", "Radio stations on this device", stationsSummary(len(list), station, playing)...)
+	sectionOpen(w, "stations", tr("web_page_stations"), stationsSummary(len(list), station, playing)...)
 	fmt.Fprint(w, `<form method="post" action="/setup/save">`)
 	hidden(w, token, "stations")
 	// One more row than there are stations, so there is always somewhere to add one; clearing a
@@ -986,29 +980,28 @@ func stationsSection(w http.ResponseWriter, token string) {
 		if i < len(list) {
 			st = list[i]
 		}
-		fmt.Fprintf(w, `<label for="n%d">Name</label>
-		 <input id="n%d" name="name" value="%s" maxlength="40" autocomplete="off" placeholder="Station name">
-		 <label for="u%d">Stream address</label>
+		fmt.Fprintf(w, `<label for="n%d">%s</label>
+		 <input id="n%d" name="name" value="%s" maxlength="40" autocomplete="off" placeholder="%s">
+		 <label for="u%d">%s</label>
 		 <input id="u%d" name="url" type="url" inputmode="url" value="%s" autocomplete="off" placeholder="https://…">
-		 <p><button type="submit" name="play" value="%d" class="quiet">Play this one</button></p>`,
-			i, i, html.EscapeString(st.Name), i, i, html.EscapeString(st.URL), i)
+		 <p><button type="submit" name="play" value="%d" class="quiet">%s</button></p>`,
+			i, tr("web_page_name"), i, html.EscapeString(st.Name), trAttr("web_page_station_name"),
+			i, tr("web_page_stream_address"), i, html.EscapeString(st.URL), i, tr("web_page_play_this_one"))
 	}
 
 	// What the device is doing, because a page with play buttons and no answer is a remote control
 	// with no display — and on a Dot it is the only place this can be seen at all.
 	if playing {
 		if station == "" {
-			station = "something"
+			station = tr("web_page_something")
 		}
-		fmt.Fprintf(w, `<p class="playing">Playing %s
-		 <button type="submit" name="stop" value="1" class="quiet">Stop</button></p>`,
-			html.EscapeString(station))
+		fmt.Fprintf(w, `<p class="playing">%s
+		 <button type="submit" name="stop" value="1" class="quiet">%s</button></p>`,
+			trf("web_page_playing_s", html.EscapeString(station)), tr("web_stop"))
 	}
 
-	fmt.Fprint(w, `<p class="note">Play uses what is typed in the row, saved or not, so an address can
-	 be tried before it is kept. Clear a name to take a station out. They show on the device under
-	 Radio, as "On this device".</p>
-	 <p><button type="submit">Save stations</button></p></form>`)
+	fmt.Fprintf(w, `<p class="note">%s</p>
+	 <p><button type="submit">%s</button></p></form>`, tr("web_page_stations_note"), tr("web_page_save_stations"))
 	sectionClose(w)
 }
 
@@ -1017,17 +1010,17 @@ func stationsSummary(n int, station string, playing bool) []string {
 	var out []string
 	switch n {
 	case 0:
-		out = append(out, "None added")
+		out = append(out, tr("web_page_none_added"))
 	case 1:
-		out = append(out, "1 station")
+		out = append(out, tr("web_page_one_station"))
 	default:
-		out = append(out, fmt.Sprintf("%d stations", n))
+		out = append(out, trf("web_page_d_stations", n))
 	}
 	if playing {
 		if station == "" {
-			station = "something"
+			station = tr("web_page_something")
 		}
-		out = append(out, "playing "+station)
+		out = append(out, trf("web_page_summary_playing_s", station))
 	}
 	return out
 }
@@ -1039,20 +1032,20 @@ func playRow(r *http.Request) string {
 	i, err := strconv.Atoi(r.PostFormValue("play"))
 	names, urls := r.PostForm["name"], r.PostForm["url"]
 	if err != nil || i < 0 || i >= len(names) || i >= len(urls) {
-		return "that row is not one of these"
+		return tr("web_page_row_not_one_of_these")
 	}
 	name, u := strings.TrimSpace(names[i]), strings.TrimSpace(urls[i])
 	switch {
 	case name == "" && u == "":
-		return "fill the row in first"
+		return tr("web_page_fill_row_first")
 	case u == "":
-		return name + " has no stream address"
+		return trf("web_page_s_has_no_stream_address", name)
 	}
 	if name == "" {
-		name = "that stream"
+		name = tr("web_page_that_stream")
 	}
 	if !home.Get().PlayStream(name, u) {
-		return name + "'s address has to start with http:// or https://"
+		return trf("web_page_s_address_must_start_http", name)
 	}
 	return ""
 }
@@ -1064,7 +1057,7 @@ func playRow(r *http.Request) string {
 func saveStations(r *http.Request) string {
 	names, urls := r.PostForm["name"], r.PostForm["url"]
 	if len(names) != len(urls) {
-		return "that form did not arrive whole"
+		return tr("web_page_form_not_whole")
 	}
 	kept := map[string]bool{}
 	for _, s := range home.OwnStations() {
@@ -1077,16 +1070,16 @@ func saveStations(r *http.Request) string {
 		case name == "" && (u == "" || kept[u]):
 			continue // a row never filled in, or one being taken out
 		case name == "":
-			return "a station needs a name as well as an address"
+			return tr("web_page_station_needs_name")
 		case u == "":
-			return name + " has no stream address"
+			return trf("web_page_s_has_no_stream_address", name)
 		case !strings.HasPrefix(u, "http://") && !strings.HasPrefix(u, "https://"):
-			return name + "'s address has to start with http:// or https://"
+			return trf("web_page_s_address_must_start_http", name)
 		}
 		list = append(list, config.Station{Name: name, URL: u})
 	}
 	if err := home.SetOwnStations(list); err != nil {
-		return "could not save them: " + err.Error()
+		return trf("web_page_could_not_save_them_s", err.Error())
 	}
 	return ""
 }
@@ -1100,22 +1093,20 @@ func saveStations(r *http.Request) string {
 // which is confusing enough to warn about, and reason to rename in Home Assistant as well.
 func nameSection(w http.ResponseWriter, token string) {
 	name := deviceName()
-	sectionOpen(w, "name", "Name", name)
+	sectionOpen(w, "name", tr("web_page_name"), name)
 	fmt.Fprint(w, `<form method="post" action="/setup/save">`)
 	hidden(w, token, "name")
-	fmt.Fprintf(w, `<label for="name">This device is called</label>
+	fmt.Fprintf(w, `<label for="name">%s</label>
 	 <input id="name" name="name" value="%s" maxlength="31" autocomplete="off">
-	 <p class="bad"><strong>Home Assistant keeps the entity ids it already gave this device.</strong>
-	  It knows the device by its address, not its name, so <code>%s</code> stays as it is and your
-	  automations keep working — but it will no longer look like the new name, and Home Assistant will
-	  go on showing the old one in places until you rename the device there too.</p>
-	 <p class="note">On a device that does not use Home Assistant, none of that applies: the name is
-	  only what the screen says. Naming a device before you hand it to somebody is what this is for.</p>
+	 <p class="bad">%s</p>
+	 <p class="note">%s</p>
 	 <p><label><input type="checkbox" name="understood" value="yes" style="width:auto">
-	  I understand the entity ids in Home Assistant do not change with it</label></p>
-	 <p class="note">The device restarts to announce the new name, and this page goes with it.</p>
-	 <p><button type="submit">Rename and restart</button></p></form>`,
-		html.EscapeString(name), html.EscapeString("media_player."+layout.EntitySlug(name)+"_speaker"))
+	  %s</label></p>
+	 <p class="note">%s</p>
+	 <p><button type="submit">%s</button></p></form>`,
+		tr("web_page_device_is_called"), html.EscapeString(name),
+		trf("web_page_rename_keeps_ids_s", html.EscapeString("media_player."+layout.EntitySlug(name)+"_speaker")),
+		tr("web_page_rename_no_ha"), tr("web_page_rename_understood"), tr("web_page_rename_restarts"), tr("web_page_rename_and_restart"))
 	sectionClose(w)
 }
 
@@ -1125,25 +1116,20 @@ func homeAssistantSection(w http.ResponseWriter, token string) {
 	until := api.Get().AdoptionOpenUntil()
 	sectionOpen(w, "adopt", "Home Assistant", adoptSummary(until, statusHome())...)
 	if !until.IsZero() {
-		fmt.Fprintf(w, `<p style="margin:0"><strong>Open until %s.</strong> In Home Assistant, go to
-		 <strong>Settings → Devices &amp; services</strong>. This device shows up under
-		 <strong>Discovered</strong>: choose <strong>Add</strong>. If it doesn't, choose <strong>Add
-		 integration → ESPHome</strong> and type this device's address, port 6053.</p>
-		 <p class="note">The first Home Assistant to add it sets its key, and the device keeps that key.
-		  If none does by then, it closes with a new key nobody has.</p>`,
-			html.EscapeString(until.Local().Format("3:04 PM")))
+		fmt.Fprintf(w, `<p style="margin:0">%s</p>
+		 <p class="note">%s</p>`,
+			trf("web_page_adopt_open_until_s", html.EscapeString(until.Local().Format("3:04 PM"))), tr("web_page_adopt_first_sets_key"))
 		sectionClose(w)
 		return
 	}
 	fmt.Fprint(w, `<form method="post" action="/setup/save">`)
 	hidden(w, token, "adopt")
-	fmt.Fprint(w, `<p style="margin:0">To add this device to your own Home Assistant when it came from
-	 somebody else's, or left one: for 15 minutes the device has no key, and the Home Assistant that adds
-	 it sets one.</p>
-	 <p class="bad"><strong>A Home Assistant that has this device now loses it.</strong></p>
+	fmt.Fprintf(w, `<p style="margin:0">%s</p>
+	 <p class="bad">%s</p>
 	 <p><label><input type="checkbox" name="understood" value="yes">
-	  I know a Home Assistant that has this device now loses it</label></p>
-	 <p><button type="submit" class="danger">Let a Home Assistant add this device</button></p></form>`)
+	  %s</label></p>
+	 <p><button type="submit" class="danger">%s</button></p></form>`,
+		tr("web_page_adopt_how"), tr("web_page_adopt_loses_it"), tr("web_page_adopt_understood"), tr("web_page_adopt_button"))
 	sectionClose(w)
 }
 
@@ -1152,17 +1138,17 @@ func homeAssistantSection(w http.ResponseWriter, token string) {
 func adoptSummary(until time.Time, connected bool) []string {
 	switch {
 	case !until.IsZero():
-		return []string{"Open to be added until " + until.Local().Format("3:04 PM")}
+		return []string{trf("web_page_adopt_summary_until_s", until.Local().Format("3:04 PM"))}
 	case connected:
-		return []string{"Connected"}
+		return []string{tr("web_page_connected")}
 	}
-	return []string{"Not connected"}
+	return []string{tr("web_page_not_connected")}
 }
 
 // ringWaitSection is whether the ring walks after a start while Home Assistant has not connected, for
 // a device used without one, such as an AirPlay speaker (techo5-dot#39).
 func ringWaitSection(w http.ResponseWriter, token string) {
-	sectionOpen(w, "ringwait", "Ring while starting", onOff(!config.Get().Ring.NoWaitWalk))
+	sectionOpen(w, "ringwait", tr("web_page_ring_while_starting"), onOff(!config.Get().Ring.NoWaitWalk))
 	fmt.Fprint(w, `<form method="post" action="/setup/save">`)
 	hidden(w, token, "ringwait")
 	checked := ""
@@ -1170,10 +1156,9 @@ func ringWaitSection(w http.ResponseWriter, token string) {
 		checked = " checked"
 	}
 	fmt.Fprintf(w, `<p><label><input type="checkbox" name="walk" value="1" style="width:auto"%s>
-	  Walk around the ring after a start until Home Assistant connects</label></p>
-	 <p class="note">It stops by itself after five minutes. Turn it off for a device used without Home Assistant,
-	  such as an AirPlay speaker.</p>
-	 <p><button type="submit">Save</button></p></form>`, checked)
+	  %s</label></p>
+	 <p class="note">%s</p>
+	 <p><button type="submit">%s</button></p></form>`, checked, tr("web_page_ring_walk"), tr("web_page_ring_walk_note"), tr("web_save"))
 	sectionClose(w)
 }
 
@@ -1185,24 +1170,19 @@ func ringWaitSection(w http.ResponseWriter, token string) {
 // than leaving as something guessable, and it means the same word has to go on every device here.
 func houseSection(w http.ResponseWriter, token string) {
 	word := config.Get().Home.HouseWord
-	sectionOpen(w, "house", "Announcements", houseSummary(word)...)
+	sectionOpen(w, "house", tr("web_page_announcements"), houseSummary(word)...)
 	fmt.Fprint(w, `<form method="post" action="/setup/save">`)
 	hidden(w, token, "house")
-	fmt.Fprintf(w, `<label for="word">House word</label>
+	fmt.Fprintf(w, `<label for="word">%s</label>
 	 <input id="word" name="word" value="%s" maxlength="63" autocomplete="off">
-	 <p class="note">Type the <strong>same word on every device in this house</strong>, or type it on one
-	  and add the others from its setup page, below: nothing to type on them. They then find each other on
-	  the network, and speaking to one plays it on the others. Anything that does not have the word is
-	  ignored.</p>
-	 <p class="note">Case-sensitive: it has to match the other devices' exactly, capitals included.</p>%s
-	 <p class="note">Leave it empty to turn announcements and intercom calls off here: the device takes
-	  neither. The other devices can still see it on the network, but what they send it is refused.
-	  Reminders set to go off on other devices use it too.</p>
-	 <p class="note">Make it a long phrase, %d characters or more. What the devices send each other is
-	  signed with it, and anything on the network that hears them can try words until one fits.</p>%s
-	 <p><button type="submit">Save</button></p></form>`,
-		html.EscapeString(word), otherWordNote(announce.OtherWords()), longHouseWord,
-		shortWordNote(word)+nearestWordNote(word, config.Get().Nearest.Enabled()))
+	 <p class="note">%s</p>
+	 <p class="note">%s</p>%s
+	 <p class="note">%s</p>
+	 <p class="note">%s</p>%s
+	 <p><button type="submit">%s</button></p></form>`,
+		tr("web_page_house_word"), html.EscapeString(word), tr("web_page_house_word_same"), tr("web_page_house_word_case"),
+		otherWordNote(announce.OtherWords()), tr("web_page_house_word_empty"), trf("web_page_house_word_long_d", longHouseWord),
+		shortWordNote(word)+nearestWordNote(word, config.Get().Nearest.Enabled()), tr("web_save"))
 	handoverPart(w, token, word)
 	sectionClose(w)
 }
@@ -1211,9 +1191,9 @@ func houseSection(w http.ResponseWriter, token string) {
 // The word itself is never said: what the devices send each other is signed with it.
 func houseSummary(word string) []string {
 	if word == "" {
-		return []string{"Off"}
+		return []string{tr("web_off")}
 	}
-	return []string{"On", "house word set"}
+	return []string{tr("web_on"), tr("web_page_house_word_set")}
 }
 
 // nearestWordNote is the warning for Nearest device answers switched on with no house word, which
@@ -1223,8 +1203,7 @@ func nearestWordNote(word string, nearest bool) string {
 		return ""
 	}
 	return `
-	 <p class="note"><strong>Nearest device answers is on, but it does nothing until this device has a
-	  house word.</strong> Set the same word here as on the other devices.</p>`
+	 <p class="note">` + tr("web_page_nearest_needs_word") + `</p>`
 }
 
 // otherWordNote names the devices here that refused this one's announcements in the last hour, for
@@ -1233,14 +1212,9 @@ func otherWordNote(names []string) string {
 	if len(names) == 0 {
 		return ""
 	}
-	devices := "other devices here use"
-	if len(names) == 1 {
-		devices = "other device here uses"
-	}
-	return fmt.Sprintf(`
-	 <p class="note"><strong>%d %s a different house word: %s.</strong> They refuse what this one
-	  sends them. Check the word on each, capitals included.</p>`,
-		len(names), devices, html.EscapeString(strings.Join(names, ", ")))
+	said := plural(len(names), "web_page_other_word_one_d_s", "web_page_other_word_many_d_s")
+	return `
+	 <p class="note">` + trf(said, len(names), html.EscapeString(strings.Join(names, ", "))) + `</p>`
 }
 
 // longHouseWord is how long a house word has to be before the page stops saying it is short. A short
@@ -1253,8 +1227,7 @@ func shortWordNote(word string) string {
 		return ""
 	}
 	return `
-	 <p class="note"><strong>This word is short.</strong> It works, but it is easy to guess: a longer one
-	  keeps the announcements, the intercom and the other devices' messages yours.</p>`
+	 <p class="note">` + tr("web_page_house_word_short") + `</p>`
 }
 
 // saveHouse keeps the word, and then tells the web feature to look again: the port announcements
@@ -1265,10 +1238,10 @@ func shortWordNote(word string) string {
 func saveHouse(v string) string {
 	word := strings.TrimSpace(v)
 	if strings.ContainsAny(word, "\r\n") {
-		return "a house word is one word on one line"
+		return tr("web_page_house_word_one_line")
 	}
 	if err := config.Set().Home().HouseWord(word); err != nil {
-		return "could not save it: " + err.Error()
+		return trf("web_page_could_not_save_it_s", err.Error())
 	}
 	slog.Info("setup page: the house word was set", "set", word != "")
 	web.Wake()
@@ -1298,7 +1271,7 @@ var onNetwork = func(ctx context.Context) (string, bool) {
 // passphraseField is the Wi-Fi passphrase, on the Network tab and in first run: used to join and
 // handed to the Wi-Fi, never kept by the page.
 func passphraseField() string {
-	return onceField("passphrase", "Passphrase", "passphrase", "")
+	return onceField("passphrase", tr("web_page_passphrase"), "passphrase", "")
 }
 
 func lock(secured bool) string {
@@ -1336,7 +1309,7 @@ func joinWifiFrom(r *http.Request, ssid string) string {
 
 func joinWifiWith(ctx context.Context, ssid, passphrase string, login *wifi.Login) string {
 	if ssid == "" {
-		return "no network was named"
+		return tr("web_page_no_network_named")
 	}
 	wifi.SettingUp(true)
 	defer wifi.SettingUp(false)
@@ -1361,26 +1334,23 @@ func loginFields(w io.Writer) { io.WriteString(w, loginFieldsHTML()) }
 
 func loginFieldsHTML() string {
 	var w strings.Builder
-	fmt.Fprint(&w, `<details><summary>School or work network (a username as well as a password)</summary>
-	 <p class="note">Fill these in from the network's own Wi-Fi instructions, and put the password in the
-	  Passphrase field above. Leave the username empty for a network with only a passphrase.</p>
-	 <label for="identity">Username</label>
+	fmt.Fprintf(&w, `<details><summary>%s</summary>
+	 <p class="note">%s</p>
+	 <label for="identity">%s</label>
 	 <input id="identity" name="eap_identity" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore placeholder="name@school.edu">
-	 <label for="eap">Sign-in method</label><select id="eap" name="eap">`)
+	 <label for="eap">%s</label><select id="eap" name="eap">`,
+		tr("web_page_login_school_or_work"), tr("web_page_login_note"), tr("web_page_login_username"), tr("web_page_login_method"))
 	for _, m := range wifi.Methods {
 		fmt.Fprintf(&w, `<option value="%s">%s</option>`, m.Name, html.EscapeString(m.Label))
 	}
-	fmt.Fprint(&w, `</select>
-	 <label for="server">Server name (domain)</label>
+	fmt.Fprintf(&w, `</select>
+	 <label for="server">%s</label>
 	 <input id="server" name="server" autocomplete="off" placeholder="school.edu">
-	 <p class="note">The name the instructions give for the sign-in server or its certificate. The device
-	  sends the password only to a server that proves it has that name, so a look-alike network can't
-	  collect it.</p>
-	 <label><input type="checkbox" name="nocheck" value="1"> Don't check the server (only when the
-	  instructions say not to)</label>
-	 <label for="anonymous">Anonymous identity (only if the instructions give one)</label>
+	 <p class="note">%s</p>
+	 <label><input type="checkbox" name="nocheck" value="1"> %s</label>
+	 <label for="anonymous">%s</label>
 	 <input id="anonymous" name="anonymous" autocomplete="off" placeholder="anonymous@school.edu">
-	 </details>`)
+	 </details>`, tr("web_page_login_server"), tr("web_page_login_server_note"), tr("web_page_login_nocheck"), tr("web_page_login_anonymous"))
 	return w.String()
 }
 
@@ -1388,8 +1358,7 @@ func loginFieldsHTML() string {
 // device that has no web browser to sign in with.
 func macNote(w io.Writer) {
 	if mac := wifi.MAC(); mac != "" {
-		fmt.Fprintf(w, `<p class="note">This device's Wi-Fi address (MAC) is <strong>%s</strong>. Some school
-		 and dorm networks ask for it to register a device.</p>`, html.EscapeString(mac))
+		fmt.Fprintf(w, `<p class="note">%s</p>`, trf("web_page_mac_note_s", html.EscapeString(mac)))
 	}
 }
 

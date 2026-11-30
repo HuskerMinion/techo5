@@ -35,12 +35,12 @@ func TestThePageSaysHowThisDeviceLetsABrowserIn(t *testing.T) {
 		wrong = "Allow"
 	}
 	body := get(f, "/setup", nil).Body.String()
-	if !strings.Contains(body, letInBy) || strings.Contains(body, wrong) {
+	if !strings.Contains(body, letInBy()) || strings.Contains(body, wrong) {
 		t.Errorf("the page to ask from: %s", first(body))
 	}
 	c := ask(t, f)
 	body = get(f, "/setup", c).Body.String()
-	if !strings.Contains(body, letInNow) || strings.Contains(body, wrong) {
+	if !strings.Contains(body, letInNow()) || strings.Contains(body, wrong) {
 		t.Errorf("the page that waits: %s", first(body))
 	}
 }
@@ -60,7 +60,7 @@ func TestAWaitThatRanOutSaysSo(t *testing.T) {
 		t.Fatalf("while the device waits, the poll says %s", got)
 	}
 	body := get(f, "/setup?waited=1", c).Body.String()
-	if strings.Contains(body, saidNoAnswer) || !strings.Contains(body, letInNow) || !strings.Contains(body, "waited=1") {
+	if strings.Contains(body, tr(saidNoAnswer)) || !strings.Contains(body, letInNow()) || !strings.Contains(body, "waited=1") {
 		t.Errorf("a browser still being asked about was told its wait was over: %s", first(body))
 	}
 
@@ -71,12 +71,12 @@ func TestAWaitThatRanOutSaysSo(t *testing.T) {
 		t.Fatalf("after the wait ran out, the poll says %s", got)
 	}
 	body = get(f, "/setup?waited=1", c).Body.String()
-	for _, want := range []string{saidNoAnswer, ">Ask again</button>", `action="/setup/wait"`} {
+	for _, want := range []string{tr(saidNoAnswer), ">Ask again</button>", `action="/setup/wait"`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the page after a wait that ran out lacks %q: %s", want, first(body))
 		}
 	}
-	if strings.Contains(body, "setInterval") || strings.Contains(body, letInNow) {
+	if strings.Contains(body, "setInterval") || strings.Contains(body, letInNow()) {
 		t.Error("the page still waits for a press the device has stopped waiting for")
 	}
 	// Refused at the device is the same to the browser: the wait is over and it is not in.
@@ -109,12 +109,12 @@ func TestOnlyTheBrowserBeingAskedAboutIsToldToAnswer(t *testing.T) {
 	}
 	for _, who := range []*http.Cookie{nil, other} {
 		body := get(f, "/setup", who).Body.String()
-		if strings.Contains(body, letInNow) || strings.Contains(body, "setInterval") ||
+		if strings.Contains(body, letInNow()) || strings.Contains(body, "setInterval") ||
 			!strings.Contains(body, "Another browser is asking") {
 			t.Errorf("a browser the device is not asking about got: %s", first(body))
 		}
 	}
-	if body := get(f, "/setup", c).Body.String(); !strings.Contains(body, letInNow) {
+	if body := get(f, "/setup", c).Body.String(); !strings.Contains(body, letInNow()) {
 		t.Error("the browser being asked about is not told to answer")
 	}
 }
@@ -214,7 +214,7 @@ func TestAClosedPageSaysSoToTheBrowserThatWasUsingIt(t *testing.T) {
 	for _, method := range []string{http.MethodGet, http.MethodPost} {
 		w := come(method, c)
 		turnedAway(t, "the closed page by "+method, w, http.StatusNotFound, "The setup page is closed")
-		if !strings.Contains(w.Body.String(), html.EscapeString(reopenBy)) || strings.Contains(w.Body.String(), "walnut") {
+		if !strings.Contains(w.Body.String(), html.EscapeString(reopenBy())) || strings.Contains(w.Body.String(), "walnut") {
 			t.Errorf("the closed page: %s", first(w.Body.String()))
 		}
 		if w.Header().Get("Connection") != "close" {

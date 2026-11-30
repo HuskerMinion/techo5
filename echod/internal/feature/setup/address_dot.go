@@ -11,5 +11,5 @@ import "net/http"
 func addressSection(http.ResponseWriter, string) {}
 
 func saveAddress(http.ResponseWriter, *http.Request) (problem string, handled bool) {
-	return "this device cannot set its network address", false
+	return tr("web_address_unsupported"), false
 }

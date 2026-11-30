@@ -27,56 +27,55 @@ var providerNames = map[string]string{"openai": "OpenAI", "xai": "xAI (Grok)", "
 func realtimeSection(w http.ResponseWriter, token string) {
 	c := config.Get()
 	rt := c.Realtime
-	sectionOpen(w, "realtime", "Realtime voice", realtimeSummary(c)...)
+	sectionOpen(w, "realtime", tr("web_realtime_title"), realtimeSummary(c)...)
 	fmt.Fprint(w, `<form method="post" action="/setup/save">`)
 	hidden(w, token, "realtime")
-	who := "the provider chosen"
+	who := tr("web_realtime_provider_chosen")
 	if n, ok := providerNames[rt.Provider]; ok {
 		who = n
 	}
-	fmt.Fprintf(w, `<p class="note"><strong>A wake word chosen for realtime voice sends what you say, as audio, to
-	 %s, while you speak, and their model answers out loud. They bill for it, by the amount of audio.</strong>
-	 The device keeps to the minutes a day set here, counting all the time a session is open, and ends any one
-	 turn after five minutes. Off until a wake word is ticked below.</p>`, html.EscapeString(who))
-	fmt.Fprint(w, `<label for="rtp">Provider</label><select id="rtp" name="provider"><option value="">None</option>`)
+	fmt.Fprintf(w, `<p class="note">%s</p>`, trf("web_realtime_warning_s", html.EscapeString(who)))
+	fmt.Fprintf(w, `<label for="rtp">%s</label><select id="rtp" name="provider"><option value="">%s</option>`,
+		tr("web_realtime_provider"), tr("web_realtime_none"))
 	for _, p := range config.RealtimeProviders {
 		fmt.Fprintf(w, `<option value="%s"%s>%s</option>`, p, selected(rt.Provider == p), html.EscapeString(providerNames[p]))
 	}
+	own := trAttr("web_realtime_providers_own")
 	fmt.Fprintf(w, `</select>
 	 %s
-	 <label for="rtend">Relay (optional)</label>
+	 <label for="rtend">%s</label>
 	 <input id="rtend" name="endpoint" value="%s" placeholder="wss://relay.home.arpa/realtime" autocomplete="off">
-	 <p class="note">A relay on your network in place of the provider's own address, which can hold the key
-	  itself: a wss:// address only, since your voice goes through it.</p>
-	 <label for="rtmodel">Model</label>
-	 <input id="rtmodel" name="model" value="%s" placeholder="the provider's own" autocomplete="off">
-	 <label for="rtvoice">Voice</label>
-	 <input id="rtvoice" name="voice" value="%s" placeholder="the provider's own" autocomplete="off">
-	 <label for="rtmin">Minutes a day, at most</label>
+	 <p class="note">%s</p>
+	 <label for="rtmodel">%s</label>
+	 <input id="rtmodel" name="model" value="%s" placeholder="%s" autocomplete="off">
+	 <label for="rtvoice">%s</label>
+	 <input id="rtvoice" name="voice" value="%s" placeholder="%s" autocomplete="off">
+	 <label for="rtmin">%s</label>
 	 <input id="rtmin" name="minutes" type="number" min="1" max="%d" value="%d">
-	 <p class="note">Used today: %d of %d minutes.</p>
+	 <p class="note">%s</p>
 	 %s
-	 <p class="note">With Home Assistant's Model Context Protocol Server integration added, and a long-lived
-	  token from a Home Assistant user of its own with no administrator rights, the model can do in the house
-	  what Assist can. Without it, it has this device's own abilities only. Either way, once a turn has read
-	  the web or a calendar, nothing that changes anything runs in it.</p>`,
-		secretField("rtkey", "Key", "key", rt.Key != "", "nokey"),
-		html.EscapeString(rt.Endpoint), html.EscapeString(rt.Model), html.EscapeString(rt.Voice),
-		config.MaxDailyMinutes, rt.Daily(), usedMinutes(rt), rt.Daily(),
-		secretField("rtmcp", "Home Assistant token for its MCP server (optional)", "mcp", rt.MCPToken != "", "nomcp"))
-	fmt.Fprint(w, `<p>Answer with realtime voice:</p>`)
+	 <p class="note">%s</p>`,
+		secretField("rtkey", tr("web_realtime_key"), "key", rt.Key != "", "nokey"),
+		tr("web_realtime_relay"), html.EscapeString(rt.Endpoint), tr("web_realtime_relay_note"),
+		tr("web_realtime_model"), html.EscapeString(rt.Model), own,
+		tr("web_realtime_voice"), html.EscapeString(rt.Voice), own,
+		tr("web_realtime_minutes"), config.MaxDailyMinutes, rt.Daily(),
+		trf("web_realtime_used_today_d_d", usedMinutes(rt), rt.Daily()),
+		secretField("rtmcp", tr("web_realtime_mcp_token"), "mcp", rt.MCPToken != "", "nomcp"),
+		tr("web_realtime_mcp_note"))
+	fmt.Fprintf(w, `<p>%s</p>`, tr("web_realtime_answer_with"))
 	for _, i := range realtimeChoices(c) {
-		on, name := false, fmt.Sprintf("wake word %d", i+1)
+		on, name := false, trf("web_realtime_wake_word_d", i+1)
 		if i < len(c.Wake.Words) {
 			on = c.Wake.Words[i].Realtime
 			if id := c.Wake.Words[i].ID; id != "" {
-				name = fmt.Sprintf("wake word %d (%s)", i+1, id)
+				name = trf("web_realtime_wake_word_d_s", i+1, id)
 			}
 		}
 		fmt.Fprintf(w, `<label><input type="checkbox" name="slot%d" value="yes" style="width:auto"%s> %s</label><br>`,
 			i, checkedIf(on), html.EscapeString(name))
 	}
-	fmt.Fprint(w, `<p><button type="submit">Save</button></p></form>`)
+	fmt.Fprintf(w, `<p><button type="submit">%s</button></p></form>`, tr("web_save"))
 	sectionClose(w)
 }
 
@@ -89,13 +88,13 @@ func realtimeSummary(c config.Config) []string {
 		on = on || i < len(c.Wake.Words) && c.Wake.Words[i].Realtime
 	}
 	if !on || rt.Provider == "" {
-		return []string{"Off"}
+		return []string{tr("web_off")}
 	}
 	who := rt.Provider
 	if n, ok := providerNames[rt.Provider]; ok {
 		who = n
 	}
-	return []string{"On", who, fmt.Sprintf("%d of %d min today", usedMinutes(rt), rt.Daily())}
+	return []string{tr("web_on"), who, trf("web_realtime_min_today_d_d", usedMinutes(rt), rt.Daily())}
 }
 
 // realtimeChoices is the slots there are to choose: those with a wake word, the first always. Ticking
@@ -119,23 +118,23 @@ func saveRealtime(r *http.Request) string {
 	v := func(k string) string { return strings.TrimSpace(r.PostFormValue(k)) }
 	provider, endpoint := v("provider"), v("endpoint")
 	if provider != "" && !slices.Contains(config.RealtimeProviders, provider) {
-		return "that is not a provider realtime voice speaks"
+		return tr("web_realtime_not_a_provider")
 	}
 	if endpoint != "" {
 		u, err := url.Parse(endpoint)
 		if err != nil || u.Scheme != "wss" || u.Host == "" || u.User != nil {
-			return "the relay should be a secure address like wss://relay.home.arpa/realtime, with no login in it"
+			return tr("web_realtime_relay_bad")
 		}
 	}
 	minutes, err := strconv.Atoi(v("minutes"))
 	if err != nil || minutes < 1 || minutes > config.MaxDailyMinutes {
-		return fmt.Sprintf("minutes a day are 1 to %d", config.MaxDailyMinutes)
+		return trf("web_realtime_minutes_range_d", config.MaxDailyMinutes)
 	}
 	if strings.ContainsAny(v("model")+v("voice")+r.PostFormValue("key")+r.PostFormValue("mcp"), "\r\n") {
-		return "the model, voice, key and token are one line each"
+		return tr("web_realtime_one_line_each")
 	}
 	if err := config.Set().Realtime().Set(provider, endpoint, v("model"), v("voice"), minutes); err != nil {
-		return "could not save it: " + err.Error()
+		return trf("web_realtime_could_not_save_s", err.Error())
 	}
 	switch key := v("key"); {
 	case r.PostFormValue("nokey") == "yes":
@@ -155,7 +154,7 @@ func saveRealtime(r *http.Request) string {
 		was := i < len(config.Get().Wake.Words) && config.Get().Wake.Words[i].Realtime
 		if on != was {
 			if err := config.Set().Wake(i).Realtime(on); err != nil {
-				return "could not save it: " + err.Error()
+				return trf("web_realtime_could_not_save_s", err.Error())
 			}
 		}
 		if on {
@@ -163,7 +162,7 @@ func saveRealtime(r *http.Request) string {
 		}
 	}
 	if len(chosen) > 0 && !config.Get().Realtime.Ready() {
-		return "saved; realtime voice is not set up yet, so a wake word chosen for it says so when it is used"
+		return tr("web_realtime_saved_not_ready")
 	}
 	slog.Info("setup page: realtime voice saved", "provider", provider, "slots", chosen)
 	return ""

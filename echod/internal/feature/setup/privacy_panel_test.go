@@ -18,7 +18,7 @@ func TestAPanelSaysSSHIsNotHere(t *testing.T) {
 	rec := httptest.NewRecorder()
 	switchedOnSection(rec)
 	got := rec.Body.String()
-	for _, want := range []string{"SSH: not available on this device", "Camera on the network: not available on this device", notHereWhy} {
+	for _, want := range []string{"SSH: not available on this device", "Camera on the network: not available on this device", tr(notHereWhy)} {
 		if !strings.Contains(got, want) {
 			t.Errorf("page has no %q:\n%s", want, got)
 		}

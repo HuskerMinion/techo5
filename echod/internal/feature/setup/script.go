@@ -1,35 +1,32 @@
 package setup
 
-import (
-	"html"
-	"io"
-)
+import "io"
 
 // The page's one script of its own, written once at the foot of a page. Nothing on the page needs it:
 // every form posts and comes back the same without it, which is what a browser with script turned off
 // gets.
 
 // busy marks a form whose answer takes a while, with what to say beside its button while it is on its
-// way: joining a network holds the request for up to a minute, and a page that only sat there got its
+// way (say is the words' key, one of the busy ones below): joining a network holds the request for up to a minute, and a page that only sat there got its
 // button pressed again. It is an attribute on the form's own tag and nothing else, so the form is the
 // same form without the script.
 func busy(say string) string {
-	return ` data-busy="` + html.EscapeString(say) + `"`
+	return ` data-busy="` + trAttr(say) + `"`
 }
 
-// What the forms that take a while say.
+// What the forms that take a while say: the keys of the words, which busy reads in the page's language.
 const (
-	busyWifi      = "Joining, up to a minute…"
-	busyTailscale = "Joining, up to half a minute…"
-	busySound     = "Sending…"
-	busyPack      = "Loading the pack…"
-	busyInstall   = "Starting the install…"
-	busyCheck     = "Checking, up to half a minute…"
-	busyReolink   = "Looking for the cameras, up to half a minute…"
-	busyImmich    = "Asking Immich, a few seconds…"
-	busyLook      = "Reading the file…"
-	busyTrainer   = "Asking the trainer, a few seconds…"
-	busyRestore   = "Restoring, then restarting…"
+	busyWifi      = "web_script_busy_wifi"
+	busyTailscale = "web_script_busy_tailscale"
+	busySound     = "web_script_busy_sound"
+	busyPack      = "web_script_busy_pack"
+	busyInstall   = "web_script_busy_install"
+	busyCheck     = "web_script_busy_check"
+	busyReolink   = "web_script_busy_reolink"
+	busyImmich    = "web_script_busy_immich"
+	busyLook      = "web_script_busy_look"
+	busyTrainer   = "web_script_busy_trainer"
+	busyRestore   = "web_script_busy_restore"
 )
 
 // pageScript is the script. On the submit of a form marked busy it puts the form's words beside the

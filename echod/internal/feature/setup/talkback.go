@@ -22,30 +22,28 @@ func talkBackSection(w http.ResponseWriter, token string) {
 		return
 	}
 	c := config.Get()
-	sectionOpen(w, "talkback", "Talk through cameras", talkBackSummary(c)...)
+	sectionOpen(w, "talkback", tr("web_talkback_title"), talkBackSummary(c)...)
 	fmt.Fprint(w, `<form method="post" action="/setup/save">`)
 	hidden(w, token, "talkback")
-	state := "off: turn on Talk through cameras under Privacy &amp; Security, on the device or in Home Assistant"
+	state := tr("web_talkback_note_off")
 	if c.Security.TalkBack {
-		state = "on"
+		state = tr("web_talkback_note_on")
 	}
-	fmt.Fprintf(w, `<p class="note" style="margin-top:0">Talk on the camera page sends this device's microphones
-	  to the camera's own speaker, straight over its RTSP stream, for cameras that have a speaker and ONVIF
-	  two-way audio (most Reolinks do). The switch is %s.</p>`, state)
+	fmt.Fprintf(w, `<p class="note" style="margin-top:0">%s</p>`, state)
 
 	var found []string
 	for _, cam := range c.Home.Reolink.Cameras {
 		found = append(found, html.EscapeString(cam.Name))
 	}
 	if len(found) > 0 {
-		fmt.Fprintf(w, `<p class="note">From the Reolink recorder, with nothing to set: %s.</p>`, strings.Join(found, ", "))
+		fmt.Fprintf(w, `<p class="note">%s</p>`, trf("web_talkback_from_recorder_s", strings.Join(found, ", ")))
 	}
 
-	fmt.Fprintf(w, `<label for="tbuser">User</label>
+	fmt.Fprintf(w, `<label for="tbuser">%s</label>
 	 <input id="tbuser" name="user" value="%s" placeholder="admin" autocomplete="off">
 	 %s`,
-		html.EscapeString(c.TalkBack.User),
-		secretField("tbpass", "Password", "pass", c.TalkBack.Pass != "", "nopass"))
+		tr("web_talkback_user"), html.EscapeString(c.TalkBack.User),
+		secretField("tbpass", tr("web_talkback_password"), "pass", c.TalkBack.Pass != "", "nopass"))
 
 	cams := talkBackCameras()
 	for i, cam := range cams {
@@ -61,27 +59,19 @@ func talkBackSection(w http.ResponseWriter, token string) {
 				fmt.Fprint(w, `<input type="hidden" name="pic" value="">`)
 			}
 		case video.CanRTSP():
-			fmt.Fprintf(w, `<label for="tbpic%d">%s: picture (optional)</label>
+			fmt.Fprintf(w, `<label for="tbpic%d">%s</label>
 			 <input id="tbpic%d" name="pic" value="%s" placeholder="rtsp://192.168.1.40:554/h264Preview_01_sub" autocomplete="off">`,
-				i, html.EscapeString(cam.Name), i, html.EscapeString(c.TalkBack.Pictures[cam.Entity]))
+				i, trf("web_talkback_s_picture", html.EscapeString(cam.Name)), i, html.EscapeString(c.TalkBack.Pictures[cam.Entity]))
 		}
 	}
 	if len(cams) == 0 {
-		fmt.Fprint(w, `<p class="note">No other cameras are on the list.</p>`)
+		fmt.Fprintf(w, `<p class="note">%s</p>`, tr("web_talkback_no_cameras"))
 	}
-	fmt.Fprint(w, `<p class="note">A camera's address is its RTSP stream: for a Reolink,
-	  rtsp://<i>address</i>:554/h264Preview_01_main, with RTSP turned on in the camera's network settings.
-	  Leave it empty for a camera with no speaker, and it gets no Talk. Put the login in User and
-	  Password, not in the address. The device only sends it protected (digest), never in the clear.</p>`)
+	fmt.Fprintf(w, `<p class="note">%s</p>`, tr("web_talkback_address_note"))
 	if video.CanRTSP() {
-		fmt.Fprint(w, `<p class="note">A camera's picture, if given, is read from that address on the camera page
-		  instead of Home Assistant's stream, which is seconds behind: a stream about the screen's size, for a
-		  Reolink rtsp://<i>address</i>:554/h264Preview_01_sub. Its sound comes from the address above. Both
-		  only with Live camera video on (the device's switch in Home Assistant, under its configuration); with it off the
-		  camera page shows snapshots, and its sound comes through Home Assistant. A camera that only takes its
-		  login in the clear (Basic) is not read this way, and is shown through Home Assistant instead.</p>`)
+		fmt.Fprintf(w, `<p class="note">%s</p>`, tr("web_talkback_picture_note"))
 	}
-	fmt.Fprint(w, `<p><button type="submit">Save</button></p></form>`)
+	fmt.Fprintf(w, `<p><button type="submit">%s</button></p></form>`, tr("web_save"))
 	sectionClose(w)
 }
 
@@ -105,11 +95,11 @@ func saveTalkBack(r *http.Request) string {
 	user := strings.TrimSpace(r.PostFormValue("user"))
 	pass := r.PostFormValue("pass")
 	if len(user) > 128 || len(pass) > 128 {
-		return "the user and password are 128 characters at most"
+		return tr("web_talkback_login_too_long")
 	}
 	control := func(c rune) bool { return c < 0x20 || c == 0x7f }
 	if strings.ContainsFunc(user+pass, control) || strings.ContainsAny(user, `"\`) {
-		return "the user and password are one line each, and the user has no quotes or backslashes"
+		return tr("web_talkback_login_one_line")
 	}
 	known := map[string]bool{}
 	for _, cam := range talkBackCameras() {
@@ -117,7 +107,7 @@ func saveTalkBack(r *http.Request) string {
 	}
 	ents, addrs, pics := r.PostForm["entity"], r.PostForm["addr"], r.PostForm["pic"]
 	if len(ents) != len(addrs) || (len(pics) != 0 && len(pics) != len(ents)) {
-		return "the form came back incomplete; reload the page and try again"
+		return tr("web_talkback_form_incomplete")
 	}
 	kept, pictures := map[string]string{}, map[string]string{}
 	for e, a := range config.Get().TalkBack.Pictures {
@@ -137,7 +127,7 @@ func saveTalkBack(r *http.Request) string {
 			if strings.TrimSpace(addrs[i]) != "" || (len(pics) != 0 && strings.TrimSpace(pics[i]) != "") {
 				// Home Assistant's list is not to hand (it is offline, or the camera has left it):
 				// saying so beats dropping the address that was typed.
-				return "the camera list isn't available right now, so nothing was saved; try again in a minute"
+				return tr("web_talkback_list_unavailable")
 			}
 			continue
 		}
@@ -172,7 +162,7 @@ func saveTalkBack(r *http.Request) string {
 		save = func() error { return config.Set().TalkBack().SaveWithPictures(user, p, kept, pictures) }
 	}
 	if err := save(); err != nil {
-		return "could not save it: " + err.Error()
+		return trf("web_talkback_save_failed_s", err.Error())
 	}
 	slog.Info("setup page: talk back set", "cameras", len(kept), "password", p != nil)
 	return ""
@@ -186,10 +176,10 @@ func rtspAddress(a string) string {
 	}
 	u, err := url.Parse(a)
 	if err != nil || u.Scheme != "rtsp" || u.Hostname() == "" || len(a) > 512 || strings.ContainsAny(a, "\r\n ") {
-		return "a camera's address should be like rtsp://192.168.1.40:554/h264Preview_01_main"
+		return tr("web_talkback_address_like")
 	}
 	if u.User != nil {
-		return "put the login in User and Password, not in the address"
+		return tr("web_talkback_login_not_in_address")
 	}
 	return ""
 }
@@ -198,10 +188,10 @@ func rtspAddress(a string) string {
 // that need one. The password is never said.
 func talkBackSummary(c config.Config) []string {
 	if !c.Security.TalkBack {
-		return []string{"Off"}
+		return []string{tr("web_off")}
 	}
 	if c.TalkBack.Pass == "" {
-		return []string{"On"}
+		return []string{tr("web_on")}
 	}
-	return []string{"On", "login set"}
+	return []string{tr("web_on"), tr("web_talkback_login_set")}
 }

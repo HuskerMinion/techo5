@@ -34,27 +34,21 @@ func babySection(w http.ResponseWriter, token string) {
 	if light == babymon.LightNames()[0] {
 		light = "" // as it comes: not worth the room on the card's line
 	}
-	sectionOpen(w, "baby", "Baby monitor", babySummary(on, listening, light)...)
+	sectionOpen(w, "baby", tr("web_babymon_title"), babySummary(on, listening, light)...)
 	if !on {
-		fmt.Fprint(w, `<p style="margin:0">The baby monitor is off. Turn on <strong>Baby monitor</strong> under
-		 Privacy &amp; Security, on the device's screen or in Home Assistant, and its link shows here.</p>`)
+		fmt.Fprintf(w, `<p style="margin:0">%s</p>`, tr("web_babymon_off_note"))
 	} else {
 		n := listening
-		fmt.Fprintf(w, `<p style="margin:0">The baby monitor is <strong>on</strong>: %d listening now (up to %d).</p>
-		 <p>Open this link in a browser on your Wi-Fi, and tap Listen:</p>
+		fmt.Fprintf(w, `<p style="margin:0">%s</p>
+		 <p>%s</p>
 		 <p><a id="babylink" href="/baby?k=%s" style="word-break:break-all">/baby?k=%s</a></p>
 		 <script>var a=document.getElementById('babylink');a.textContent=location.origin+a.getAttribute('href');</script>
-		 <form method="post" action="/setup/save">`, n, babymon.Max, html.EscapeString(s.BabyKey), html.EscapeString(s.BabyKey))
+		 <form method="post" action="/setup/save">`, trf("web_babymon_on_d_d", n, babymon.Max), tr("web_babymon_open_link"),
+			html.EscapeString(s.BabyKey), html.EscapeString(s.BabyKey))
 		hidden(w, token, "babylink")
-		fmt.Fprint(w, `<p><button type="submit" class="danger">New link</button></p></form>`)
+		fmt.Fprintf(w, `<p><button type="submit" class="danger">%s</button></p></form>`, tr("web_babymon_new_link"))
 	}
-	fmt.Fprint(w, `<p class="note">With it on, anyone on your home network who has the link can hear this room, live, in
-	 a browser: the same sound the wake word hears, after echo cancellation. Keep the link private, as you
-	 would a password. It is not encrypted on the way, as this page is not. Up to three can listen at once. A Show
-	 or a Spot draws an amber dot on its screen and a Dot pulses its ring in amber while anyone listens,
-	 unless <strong>Baby monitor light</strong> below says otherwise. Home Assistant has a Listening now
-	 sensor, and the mute button stops the sound at once. A new link ends every listener and stops the old
-	 link working. Voice keeps working while someone listens.</p>`)
+	fmt.Fprintf(w, `<p class="note">%s</p>`, tr("web_babymon_note"))
 	babyLightForm(w, token, s.BabyLight)
 	sectionClose(w)
 }
@@ -64,11 +58,11 @@ func babySection(w http.ResponseWriter, token string) {
 // password, is never on it.
 func babySummary(on bool, listening int, light string) []string {
 	if !on {
-		return []string{"Off"}
+		return []string{tr("web_off")}
 	}
-	out := []string{"On", fmt.Sprintf("%d listening", listening)}
+	out := []string{tr("web_on"), trf("web_babymon_d_listening", listening)}
 	if light != "" {
-		out = append(out, "light "+light)
+		out = append(out, trf("web_babymon_light_s", light))
 	}
 	return out
 }
@@ -77,19 +71,13 @@ func babySummary(on bool, listening int, light string) []string {
 func babyLightForm(w http.ResponseWriter, token, now string) {
 	fmt.Fprint(w, `<form method="post" action="/setup/save">`)
 	hidden(w, token, "babylight")
-	fmt.Fprint(w, `<label for="babylight">Baby monitor light</label><select id="babylight" name="babylight">`)
+	fmt.Fprintf(w, `<label for="babylight">%s</label><select id="babylight" name="babylight">`, tr("web_babymon_light"))
 	for _, name := range babymon.LightNames() {
 		fmt.Fprintf(w, `<option%s>%s</option>`, selected(name == babymon.LightName(now)), html.EscapeString(name))
 	}
-	fmt.Fprint(w, `</select>
-	 <p class="note"><strong>Warning:</strong> this is how the room can tell that someone is listening.
-	 <strong>Dimmest</strong> keeps the mark at its least light: a dark amber dot on a Show's or a Spot's
-	 screen, which stays at its dimmest backlight, or one dim segment of a Dot's ring, steady.
-	 <strong>Off</strong> shows nothing at all, and a dark screen stays dark, so nobody in the room can see
-	 that the microphones are being heard. Use them only in a room where everyone knows the monitor is
-	 there, such as a sleeping baby's. It changes only the baby monitor's light: the camera's and every
-	 other light stay as they are. Home Assistant's Listening now sensor still says when someone listens.</p>
-	 <p><button type="submit">Save</button></p></form>`)
+	fmt.Fprintf(w, `</select>
+	 <p class="note">%s</p>
+	 <p><button type="submit">%s</button></p></form>`, tr("web_babymon_light_warning"), tr("web_save"))
 }
 
 func saveBabyLight(r *http.Request) string {
@@ -102,7 +90,7 @@ func saveBabyLight(r *http.Request) string {
 
 func saveBabyLink(r *http.Request) string {
 	if !config.Get().Security.Baby {
-		return "The baby monitor is off"
+		return tr("web_babymon_is_off")
 	}
 	if err := security.Get().ReplaceBabyKey(); err != nil {
 		return err.Error()

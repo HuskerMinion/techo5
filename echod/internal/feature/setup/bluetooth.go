@@ -36,27 +36,23 @@ func bluetoothSection(w http.ResponseWriter, token string) {
 	if !sc && !vol {
 		return
 	}
-	sectionOpen(w, "bluetooth", "Bluetooth", bluetoothSummary(bt, sc, vol)...)
+	sectionOpen(w, "bluetooth", tr("web_bluetooth_title"), bluetoothSummary(bt, sc, vol)...)
 	fmt.Fprint(w, `<form method="post" action="/setup/save">`)
 	hidden(w, token, "bluetooth")
 	if vol {
 		fmt.Fprintf(w, `
-	 <p><label><input type="checkbox" name="setsvolume" value="yes" style="width:auto"%s> Bluetooth sets the volume</label></p>
-	 <p class="note">On, a phone or a computer playing to this device has one volume, this device's: its
-	  volume slider moves this device's volume, and the volume buttons and Home Assistant move its slider.
-	  Off, this device keeps its own volume, and the phone's or the computer's own level only makes its own
-	  sound quieter. Turn it off for a computer that takes this device to full volume.</p>`, checkedIf(bt.SetsVolume()))
+	 <p><label><input type="checkbox" name="setsvolume" value="yes" style="width:auto"%s> %s</label></p>
+	 <p class="note">%s</p>`, checkedIf(bt.SetsVolume()), tr("web_bluetooth_sets_volume"), tr("web_bluetooth_sets_volume_note"))
 	}
 	if sc {
 		fmt.Fprintf(w, `
-	 <p><label><input type="checkbox" name="sc" value="yes" style="width:auto"%s> Secure Connections</label></p>
-	 <p class="note">Leave it on unless a phone pairs with this device and is dropped a second or two later.
-	  Off, such a phone pairs the older way and stays. A phone set to pair only with Secure Connections then
-	  cannot pair at all.</p>
-	 <p class="note">Changing it turns Bluetooth off and on again: whatever is connected drops for a moment.</p>`, checkedIf(bt.SecureConnections()))
+	 <p><label><input type="checkbox" name="sc" value="yes" style="width:auto"%s> %s</label></p>
+	 <p class="note">%s</p>
+	 <p class="note">%s</p>`, checkedIf(bt.SecureConnections()), tr("web_bluetooth_secure_connections"),
+			tr("web_bluetooth_secure_connections_note"), tr("web_bluetooth_restarts"))
 	}
-	fmt.Fprint(w, `
-	 <p><button type="submit">Save</button></p></form>`)
+	fmt.Fprintf(w, `
+	 <p><button type="submit">%s</button></p></form>`, tr("web_save"))
 	sectionClose(w)
 }
 
@@ -65,16 +61,16 @@ func bluetoothSummary(bt secureConnSetting, sc, vol bool) []string {
 	var out []string
 	if vol {
 		if bt.SetsVolume() {
-			out = append(out, "Sets the volume")
+			out = append(out, tr("web_bluetooth_sum_sets_volume"))
 		} else {
-			out = append(out, "Keeps its own volume")
+			out = append(out, tr("web_bluetooth_sum_own_volume"))
 		}
 	}
 	if sc {
 		if bt.SecureConnections() {
-			out = append(out, "Secure Connections on")
+			out = append(out, tr("web_bluetooth_sum_sc_on"))
 		} else {
-			out = append(out, "Secure Connections off")
+			out = append(out, tr("web_bluetooth_sum_sc_off"))
 		}
 	}
 	return out
@@ -84,12 +80,12 @@ func saveBluetooth(r *http.Request) string {
 	bt := secureConns()
 	sc, vol := bt.SecureConnectionsHere(), bt.AudioHere()
 	if !sc && !vol {
-		return "this device has no such setting"
+		return tr("web_bluetooth_no_such_setting")
 	}
 	if vol {
 		if on := r.PostFormValue("setsvolume") == "yes"; on != bt.SetsVolume() {
 			if err := bt.SetSetsVolume(on); err != nil {
-				return "could not save it"
+				return tr("web_bluetooth_could_not_save")
 			}
 			slog.Info("setup page: bluetooth sets the volume set", "on", on)
 		}
@@ -97,7 +93,7 @@ func saveBluetooth(r *http.Request) string {
 	if sc {
 		if on := r.PostFormValue("sc") == "yes"; on != bt.SecureConnections() {
 			if err := bt.SetSecureConnections(on); err != nil {
-				return "could not save it"
+				return tr("web_bluetooth_could_not_save")
 			}
 			slog.Info("setup page: bluetooth secure connections set", "on", on)
 		}

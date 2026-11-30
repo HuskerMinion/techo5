@@ -55,12 +55,12 @@ func (f *Feature) takes(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Method != http.MethodPost {
-		http.Error(w, "post to record", http.StatusMethodNotAllowed)
+		http.Error(w, tr("web_takes_post_to_record"), http.StatusMethodNotAllowed)
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, maxBody)
 	if err := r.ParseForm(); err != nil || !sameToken(r.PostFormValue("token"), token) {
-		http.Error(w, "that did not come from this page", http.StatusForbidden)
+		http.Error(w, tr("web_takes_not_from_page"), http.StatusForbidden)
 		return
 	}
 	rec := recorder()
@@ -112,7 +112,7 @@ func (f *Feature) takes(w http.ResponseWriter, r *http.Request) {
 			rec.Discard("thrown away on the setup page")
 		}
 	default:
-		problem = "that is not something this section does"
+		problem = tr("web_takes_not_this_section")
 	}
 	to := back("takes", "", "")
 	if problem != "" {
@@ -126,7 +126,7 @@ func (f *Feature) takes(w http.ResponseWriter, r *http.Request) {
 func (f *Feature) takesState(w http.ResponseWriter, r *http.Request) {
 	token, in := f.session(r)
 	if !in {
-		http.Error(w, "not let in", http.StatusForbidden)
+		http.Error(w, tr("web_takes_not_let_in"), http.StatusForbidden)
 		return
 	}
 	st := recorder().State(token)
@@ -204,7 +204,7 @@ func (f *Feature) stillHere(token string) bool {
 func (f *Feature) takesTake(w http.ResponseWriter, r *http.Request) {
 	token, in := f.session(r)
 	if !in {
-		http.Error(w, "not let in", http.StatusForbidden)
+		http.Error(w, tr("web_takes_not_let_in"), http.StatusForbidden)
 		return
 	}
 	n, _ := strconv.Atoi(r.URL.Query().Get("n"))
@@ -225,53 +225,47 @@ func takesSection(w http.ResponseWriter, token string) {
 	if !layout.HasMicrophone() {
 		return
 	}
-	sectionOpen(w, "takes", "Record takes of a word", onOff(config.Get().Security.Takes))
-	fmt.Fprintf(w, `<p class="note" style="margin-top:0">For training a wake word, or a command word, on what this
-	  device really hears: it records up to two minutes from its own microphones, exactly as the wake word
-	  hears them, and cuts it into one take each time the word is said. Each recording starts %s.</p>`,
-		onThisDevice("at the device, with a tap on Start on its screen", "with a press of the action button on the device"))
+	sectionOpen(w, "takes", tr("web_takes_title"), onOff(config.Get().Security.Takes))
+	fmt.Fprintf(w, `<p class="note" style="margin-top:0">%s</p>`,
+		trf("web_takes_intro_s", onThisDevice(tr("web_takes_starts_at_screen"), tr("web_takes_starts_by_button"))))
 	if !config.Get().Security.Takes {
-		fmt.Fprintf(w, `<p class="note">It is off. Turn on <strong>Record takes of a word</strong> under Privacy &amp;
-		  Security, on the device's screen or in Home Assistant.%s</p>`,
-			onThisDevice(` <strong>Record wake word</strong> can still be started on the device itself, under
-		  Sound &amp; Voice in its settings: Start there needs no switch.`, ""))
+		fmt.Fprintf(w, `<p class="note">%s</p>`,
+			trf("web_takes_off_s", onThisDevice(" "+tr("web_takes_off_run_on_device"), "")))
 		sectionClose(w)
 		return
 	}
 	st := recorder().State(token)
 	if st.Why != "" && st.Phase == takes.Idle {
-		fmt.Fprintf(w, `<p><strong>The last recording:</strong> %s.</p>`, html.EscapeString(st.Why))
+		fmt.Fprintf(w, `<p>%s</p>`, trf("web_takes_last_recording_s", html.EscapeString(st.Why)))
 	}
 	switch {
 	case !st.Mine && st.Run && (st.Phase == takes.Armed || st.Phase == takes.Recording):
-		fmt.Fprintf(w, `<p>The device is recording its wake word right now: take %d of %d.</p>`, st.Take, st.Of)
+		fmt.Fprintf(w, `<p>%s</p>`, trf("web_takes_device_running_d_d", st.Take, st.Of))
 	case st.Mine && st.Run && st.Phase == takes.Armed:
-		fmt.Fprintf(w, `<p><strong>Press the action button on the device to start</strong>, or tap Start on its screen.
-		 Waiting a minute to record the wake word %d times, %d seconds apart.</p>`, st.Of, int(st.Gap.Seconds()))
-		takesButtons(w, token, "stop", "Cancel")
+		fmt.Fprintf(w, `<p>%s</p>`, trf("web_takes_run_armed_d_d", st.Of, int(st.Gap.Seconds())))
+		takesButtons(w, token, "stop", tr("web_cancel"))
 		takesPoll(w, takes.Armed)
 	case st.Mine && st.Run && st.Phase == takes.Recording:
-		fmt.Fprintf(w, `<p>Recording the wake word: take <span id="takestake">%d</span> of %d, <span id="takessent">%d</span>
-		 on their way to wakesmith.</p>`, st.Take, st.Of, st.Kept)
-		fmt.Fprint(w, `<p class="note">Say the wake word after each beep. A take that isn't heard is asked for again.
-		  A press of the action button, or Stop on the screen, ends it; the takes so far still go.</p>`)
-		takesButtons(w, token, "stop", "Stop")
+		// The numbers that the poll keeps up to date are spans of their own, put into the words as they are.
+		fmt.Fprintf(w, `<p>%s</p>`, trf("web_takes_run_recording_s_d_s",
+			fmt.Sprintf(`<span id="takestake">%d</span>`, st.Take), st.Of, fmt.Sprintf(`<span id="takessent">%d</span>`, st.Kept)))
+		fmt.Fprintf(w, `<p class="note">%s</p>`, tr("web_takes_run_recording_note"))
+		takesButtons(w, token, "stop", tr("web_stop"))
 		takesPoll(w, takes.Recording)
 	case !st.Mine && (st.Phase == takes.Armed || st.Phase == takes.Recording):
-		fmt.Fprint(w, `<p>Another browser is recording takes on this device right now.</p>`)
+		fmt.Fprintf(w, `<p>%s</p>`, tr("web_takes_another_recording"))
 	case !st.Mine && st.Phase == takes.Kept:
-		fmt.Fprint(w, `<p>Another browser's takes are kept on this device, until it throws them away or this page closes.</p>`)
+		fmt.Fprintf(w, `<p>%s</p>`, tr("web_takes_another_kept"))
 	case st.Mine && st.Phase == takes.Armed:
-		fmt.Fprintf(w, `<p><strong>Press the action button on the device to start</strong>, or tap Start on its screen.
-		 Waiting a minute for “%s”.</p>`, html.EscapeString(st.Word))
-		takesButtons(w, token, "stop", "Cancel")
+		fmt.Fprintf(w, `<p>%s</p>`, trf("web_takes_armed_s", html.EscapeString(st.Word)))
+		takesButtons(w, token, "stop", tr("web_cancel"))
 		takesPoll(w, takes.Armed)
 	case st.Mine && st.Phase == takes.Recording:
-		fmt.Fprintf(w, `<p>Recording takes of “%s”: <span id="takestime">%s</span> of %s, about <span id="takesabout">%d</span>
-		 so far.</p>`, html.EscapeString(st.Word), minSec(st.Elapsed), minSec(takes.Longest), st.About)
-		fmt.Fprint(w, `<p class="note">Say it, wait a second, and say it again, near and far, facing toward and away.
-		  A press of the action button, or Stop on the screen, ends it.</p>`)
-		takesButtons(w, token, "stop", "Stop and keep the takes", "discard", "Throw away")
+		fmt.Fprintf(w, `<p>%s</p>`, trf("web_takes_recording_s_s_s_s", html.EscapeString(st.Word),
+			`<span id="takestime">`+minSec(st.Elapsed)+`</span>`, minSec(takes.Longest),
+			fmt.Sprintf(`<span id="takesabout">%d</span>`, st.About)))
+		fmt.Fprintf(w, `<p class="note">%s</p>`, tr("web_takes_recording_note"))
+		takesButtons(w, token, "stop", tr("web_takes_stop_and_keep"), "discard", tr("web_takes_throw_away"))
 		takesPoll(w, takes.Recording)
 	case st.Mine && st.Phase == takes.Kept:
 		keptSection(w, token, st)
@@ -286,13 +280,10 @@ func takesSection(w http.ResponseWriter, token string) {
 // runForm is Record wake word: how many takes of the device's own wake word, how far apart, and the
 // button that asks for the run, or what has to be set first.
 func runForm(w http.ResponseWriter, token string) {
-	fmt.Fprint(w, `<p style="margin:1.2em 0 .3em"><strong>Record wake word</strong></p>
-	 <p class="note" style="margin-top:0">A counted run of takes of this device's own wake word, each sent to your
-	  wakesmith as an example of the word. The device beeps before each take: say the wake word after the
-	  beep. Between takes, move around the room, or turn on a fan or the TV, so the takes are not all
-	  alike. The device doesn't answer its wake word during the run.</p>`)
+	fmt.Fprintf(w, `<p style="margin:1.2em 0 .3em"><strong>%s</strong></p>
+	 <p class="note" style="margin-top:0">%s</p>`, tr("web_takes_run_title"), tr("web_takes_run_about"))
 	if b := runBlocked(); b != takes.RunReady {
-		fmt.Fprintf(w, `<p class="note"><strong>%s.</strong></p>`, html.EscapeString(sentence(b.Text())))
+		fmt.Fprintf(w, `<p class="note"><strong>%s</strong></p>`, trf("web_takes_block_sentence_s", html.EscapeString(sentence(runBlockText(b)))))
 		return
 	}
 	count, gap := recorder().RunPlan()
@@ -300,16 +291,35 @@ func runForm(w http.ResponseWriter, token string) {
 	 <input type="hidden" name="do" value="run">`, html.EscapeString(token))
 	runWordChoice(w)
 	fmt.Fprintf(w, `
-	 <label for="runcount">Takes</label>
+	 <label for="runcount">%s</label>
 	 <input id="runcount" name="count" type="number" min="%d" max="%d" value="%d" required>
-	 <label for="rungap">Seconds between takes</label>
+	 <label for="rungap">%s</label>
 	 <input id="rungap" name="gap" type="number" min="%d" max="%d" value="%d" required>
-	 <p><button type="submit">Record wake word</button></p></form>
-	 <p class="note">It starts %s. They are kept on the device until they reach wakesmith, whether or not
-	  Keep wake clips is on, and deleted if wakesmith refuses one, if Send wake clips to moves off wakesmith
-	  or to another address, or if Record takes of a word is turned off.</p>`,
-		takes.RunCountMin, takes.RunCountMax, count, takes.RunGapMin, takes.RunGapMax, gap,
-		onThisDevice("with a tap on Start on the device's screen", "with a press of the action button on the device"))
+	 <p><button type="submit">%s</button></p></form>
+	 <p class="note">%s</p>`,
+		tr("web_takes_run_count"), takes.RunCountMin, takes.RunCountMax, count,
+		tr("web_takes_run_gap"), takes.RunGapMin, takes.RunGapMax, gap, tr("web_takes_run_button"),
+		trf("web_takes_run_starts_s", onThisDevice(tr("web_takes_run_starts_at_screen"), tr("web_takes_starts_by_button"))))
+}
+
+// runBlockText is what stands in the way of a run, in the page's words: the recorder's own (RunBlock's
+// Text) for one this page has no words for.
+func runBlockText(b takes.RunBlock) string {
+	switch b {
+	case takes.RunNoMicrophone:
+		return tr("web_takes_block_no_microphone")
+	case takes.RunSwitchOff:
+		return tr("web_takes_block_switch_off")
+	case takes.RunNotWakesmith:
+		return tr("web_takes_block_not_wakesmith")
+	case takes.RunClockNotSet:
+		return tr("web_takes_block_clock_not_set")
+	case takes.RunNoWakeWord:
+		return tr("web_takes_block_no_wake_word")
+	case takes.RunTakesKept:
+		return tr("web_takes_block_takes_kept")
+	}
+	return b.Text()
 }
 
 // runWordChoice is which of the loaded wake words the run is of, with two or more loaded: one alone
@@ -320,9 +330,9 @@ func runWordChoice(w http.ResponseWriter) {
 		return
 	}
 	now, _ := runWord()
-	fmt.Fprint(w, `
-	 <label for="runslot">Wake word</label>
-	 <select id="runslot" name="slot">`)
+	fmt.Fprintf(w, `
+	 <label for="runslot">%s</label>
+	 <select id="runslot" name="slot">`, tr("web_takes_run_wake_word"))
 	for _, sw := range words {
 		sel := ""
 		if sw.Slot == now.Slot {
@@ -346,34 +356,25 @@ func sentence(s string) string {
 func recordForm(w http.ResponseWriter, token, word string) {
 	fmt.Fprintf(w, `<form method="post" action="/setup/takes"><input type="hidden" name="token" value="%s">
 	 <input type="hidden" name="do" value="record">
-	 <label for="takesword">The word, as you say it</label>
+	 <label for="takesword">%s</label>
 	 <input id="takesword" name="word" maxlength="%d" list="takeswords" value="%s" required>`,
-		html.EscapeString(token), takes.MaxWord, html.EscapeString(word))
+		html.EscapeString(token), tr("web_takes_the_word"), takes.MaxWord, html.EscapeString(word))
 	fmt.Fprint(w, `<datalist id="takeswords">`)
 	for _, m := range models().Ours() {
 		fmt.Fprintf(w, `<option value="%s">`, html.EscapeString(m.Phrase))
 	}
-	fmt.Fprint(w, `</datalist>
-	 <div class="kinds"><label><input type="radio" name="kind" value="word" checked>Takes of the word</label>
-	 <label><input type="radio" name="kind" value="not">Takes of something that sounds like it, which a model has
-	  to learn is not the word</label></div>
-	 <p><button type="submit">Record</button></p></form>
-	 <p class="note">Say the word, wait a second, and say it again, 20 to 30 times. Mute the other devices nearby
-	  first: they hear it too. It won't record while the microphones are muted, during a call, a talk through a
-	  camera, an announcement or a ring, or while anything is playing, and the takes don't wake this device or
-	  keep wake clips. Nothing is saved on the device: the takes stay in memory until you throw them away, record
-	  again or this page closes, and they come to you over this page, on your own network without
-	  encryption.</p>`)
+	fmt.Fprintf(w, `</datalist>
+	 <div class="kinds"><label><input type="radio" name="kind" value="word" checked>%s</label>
+	 <label><input type="radio" name="kind" value="not">%s</label></div>
+	 <p><button type="submit">%s</button></p></form>
+	 <p class="note">%s</p>`, tr("web_takes_kind_word"), tr("web_takes_kind_not"), tr("web_takes_record"),
+		tr("web_takes_record_note"))
 }
 
 // keptSection is the takes a recording was cut into: listen to them, download them, or throw them away.
 func keptSection(w http.ResponseWriter, token string, st takes.State) {
-	noun := "takes"
-	if st.Takes == 1 {
-		noun = "take"
-	}
-	fmt.Fprintf(w, `<p><strong>%d %s of “%s”</strong>, from %s of recording.`, st.Takes, noun,
-		html.EscapeString(st.Word), minSec(st.Elapsed))
+	fmt.Fprintf(w, `<p>%s`, trf(plural(st.Takes, "web_takes_kept_one_d_s_s", "web_takes_kept_many_d_s_s"), st.Takes,
+		html.EscapeString(st.Word), minSec(st.Elapsed)))
 	if len(st.LeftOut) > 0 {
 		counts, order := map[string]int{}, []string{}
 		for _, l := range st.LeftOut {
@@ -386,26 +387,24 @@ func keptSection(w http.ResponseWriter, token string, st takes.State) {
 		for _, why := range order {
 			parts = append(parts, fmt.Sprintf("%d %s", counts[why], why))
 		}
-		fmt.Fprintf(w, ` Left out: %s.`, html.EscapeString(strings.Join(parts, ", ")))
+		fmt.Fprint(w, " "+trf("web_takes_left_out_s", html.EscapeString(strings.Join(parts, ", "))))
 	}
 	fmt.Fprint(w, `</p>`)
 	if st.Lost {
-		fmt.Fprint(w, `<p class="note"><strong>Some audio was lost while recording.</strong> Listen before using these.</p>`)
+		fmt.Fprintf(w, `<p class="note">%s</p>`, tr("web_takes_audio_lost"))
 	}
 	if st.Takes == 0 {
-		fmt.Fprint(w, `<p>Nothing stood out from the room. Say it closer, or louder, and record again.</p>`)
+		fmt.Fprintf(w, `<p>%s</p>`, tr("web_takes_nothing_stood_out"))
 	} else {
-		fmt.Fprint(w, `<details><summary>Listen to them</summary><div class="body">`)
+		fmt.Fprintf(w, `<details><summary>%s</summary><div class="body">`, tr("web_takes_listen"))
 		for n := 1; n <= st.Takes; n++ {
 			fmt.Fprintf(w, `<p style="margin:.3em 0">%d <audio controls preload="none" src="/setup/takes/take?n=%d"></audio></p>`, n, n)
 		}
 		fmt.Fprintf(w, `</div></details>
-		 <p><a href="/setup/takes.zip">Download the takes</a> (.zip, about %s): a folder of 16 kHz mono WAVs, one take
-		  each, for wakesmith's Real voices or for training a wake word by hand, and a takes.json of where
-		  each came from.</p>`, kb(st.Bytes))
+		 <p>%s</p>`, trf("web_takes_download_s", kb(st.Bytes)))
 	}
-	takesButtons(w, token, "discard", "Throw away")
-	fmt.Fprint(w, `<p class="note">Recording again replaces these.</p>`)
+	takesButtons(w, token, "discard", tr("web_takes_throw_away"))
+	fmt.Fprintf(w, `<p class="note">%s</p>`, tr("web_takes_again_replaces"))
 	recordForm(w, token, st.Word)
 }
 
@@ -426,7 +425,7 @@ func takesButtons(w http.ResponseWriter, token string, pairs ...string) {
 // takesPoll keeps the line up to date while a recording waits or runs, and reloads the section when it
 // has moved on from shown, the phase the page was drawn in. Without script, Check again does the same.
 func takesPoll(w http.ResponseWriter, shown takes.Phase) {
-	fmt.Fprintf(w, `<p class="note"><a href="/setup?tab=voice&amp;open=takes#sec-takes">Check again</a></p>
+	fmt.Fprintf(w, `<p class="note"><a href="/setup?tab=voice&amp;open=takes#sec-takes">%s</a></p>
 	 <script>(()=>{const time=document.getElementById('takestime'),about=document.getElementById('takesabout');
 	 const t=s=>Math.floor(s/60)+':'+String(Math.floor(s%%60)).padStart(2,'0');const shown=%q;
 	 const tick=async()=>{try{const r=await fetch('/setup/takes/state',{cache:'no-store'});if(!r.ok){location.reload();return}
@@ -435,7 +434,7 @@ func takesPoll(w http.ResponseWriter, shown takes.Phase) {
 	  if(time)time.textContent=t(s.seconds);if(about)about.textContent=s.about;
 	  const take=document.getElementById('takestake'),sent=document.getElementById('takessent');
 	  if(take)take.textContent=s.take;if(sent)sent.textContent=s.sent;
-	 }catch(e){}setTimeout(tick,1000)};setTimeout(tick,1000)})()</script>`, shown.String())
+	 }catch(e){}setTimeout(tick,1000)};setTimeout(tick,1000)})()</script>`, tr("web_check_again"), shown.String())
 }
 
 // minSec is a duration as minutes and seconds.

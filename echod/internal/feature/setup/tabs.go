@@ -23,18 +23,34 @@ import (
 // and the tailnets. Voice and Cameras are tabs of their own now, Connections is Network, and General,
 // with the place and the calendars' links from what was Weather & Calendar, is System.
 
-type tab struct{ id, title, blurb string }
+// A tab is its id and the keys of its title and of the line under it in the rail, which are read in the
+// page's language as the page is drawn (title, blurb).
+type tab struct{ id, titleKey, blurbKey string }
 
 var tabs = []tab{
-	{"status", "Status", "What is connected and running"},
-	{"alarms", "Alarms & Timers", "Alarms, timers and reminders"},
-	{"sound", "Sound", "Speaker, music, radio, Bluetooth"},
-	{"voice", "Voice", "Voice assistant, wake words, calls"},
-	{"screen", "Screen", "Clock, themes, dashboard, photos"},
-	{"cameras", "Cameras", "Cameras, doorbell, streaming"},
-	{"network", "Network", "Wi-Fi, Home Assistant, away from home"},
-	{"privacy", "Privacy", "Lock, baby monitor, remote access"},
-	{"system", "System", "Name, place, time, updates, backup"},
+	{"status", "web_tabs_status", "web_tabs_status_blurb"},
+	{"alarms", "web_tabs_alarms", "web_tabs_alarms_blurb"},
+	{"sound", "web_tabs_sound", "web_tabs_sound_blurb"},
+	{"voice", "web_tabs_voice", "web_tabs_voice_blurb"},
+	{"screen", "web_tabs_screen", "web_tabs_screen_blurb"},
+	{"cameras", "web_tabs_cameras", "web_tabs_cameras_blurb"},
+	{"network", "web_tabs_network", "web_tabs_network_blurb"},
+	{"privacy", "web_tabs_privacy", "web_tabs_privacy_blurb"},
+	{"system", "web_tabs_system", "web_tabs_system_blurb"},
+}
+
+// title is the tab's name, and blurb the line under it in the rail.
+func (t tab) title() string { return tr(t.titleKey) }
+func (t tab) blurb() string { return tr(t.blurbKey) }
+
+// tabTitle is the name of the tab with this id, for a link to it.
+func tabTitle(id string) string {
+	for _, t := range tabs {
+		if t.id == id {
+			return t.title()
+		}
+	}
+	return id
 }
 
 // shownTabs are the tabs this device has: Screen only where there is a screen, and Voice only where
@@ -83,9 +99,9 @@ func head(w http.ResponseWriter) {
 	if p.Light() {
 		scheme, ok, bad = "light", "#3f7a1c", "#b3401e"
 	}
-	fmt.Fprintf(w, `<!doctype html><html lang="en"><meta charset="utf-8">
+	fmt.Fprintf(w, `<!doctype html><html lang="%s"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>TECHO5 setup</title>
+<title>%s</title>
 <style>
  :root{--bg:%s;--accent:%s;--text:%s;--dim:%s;--line:%s;--ok:%s;--bad:%s;color-scheme:%s;
   --field:color-mix(in srgb,var(--text) 6%%,var(--bg));--drawer:color-mix(in srgb,var(--text) 3%%,var(--bg));
@@ -195,7 +211,7 @@ func head(w http.ResponseWriter) {
  .top{display:flex;justify-content:space-between;align-items:flex-start;gap:1rem} .top form{flex:none}
  span.busy{margin-left:.6rem} button:disabled{opacity:.6;cursor:default}
  label.show{margin:.3rem 0 0} label.show[hidden]{display:none} p.secret{margin:.2rem 0 .6rem} p.secret label{margin:0}
-</style>`, c[0], c[1], c[2], c[3], c[4], ok, bad, scheme)
+</style>`, htmlLang(), html.EscapeString(tr("web_page_title")), c[0], c[1], c[2], c[3], c[4], ok, bad, scheme)
 }
 
 // nav is the tabs, the one being shown marked, with its sections listed under it (toc).
@@ -207,7 +223,7 @@ func nav(w http.ResponseWriter, on string, cards []card) {
 			cls = ` class="on" aria-current="page"`
 		}
 		fmt.Fprintf(w, `<a href="/setup?tab=%s"%s>%s<small>%s</small></a>`,
-			t.id, cls, html.EscapeString(t.title), html.EscapeString(t.blurb))
+			t.id, cls, html.EscapeString(t.title()), html.EscapeString(t.blurb()))
 		if t.id == on {
 			toc(w, t.id, cards)
 		}

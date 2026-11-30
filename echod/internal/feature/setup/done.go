@@ -15,10 +15,10 @@ func init() { routes["/setup/done"] = (*Feature).done }
 // alone long enough to close itself, on a phone put back in a pocket or a computer somebody else sits
 // down at next. It is a form with the page's token like every other, so only the page can press it.
 func pageTop(w http.ResponseWriter, token string) {
-	fmt.Fprintf(w, `<div class="wrap"><div class="top"><div><h1>%s</h1><p class="sub">Setup</p></div>
+	fmt.Fprintf(w, `<div class="wrap"><div class="top"><div><h1>%s</h1><p class="sub">%s</p></div>
 	 <form method="post" action="/setup/done"><input type="hidden" name="token" value="%s">
-	 <button type="submit" class="quiet">Done</button></form></div>`,
-		html.EscapeString(deviceName()), html.EscapeString(token))
+	 <button type="submit" class="quiet">%s</button></form></div>`,
+		html.EscapeString(deviceName()), tr("web_setup"), html.EscapeString(token), tr("web_done_done"))
 }
 
 // done ends the session of the browser that pressed Done, and sends it to the locked page, which says
@@ -34,17 +34,17 @@ func (f *Feature) done(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Method != http.MethodPost {
-		http.Error(w, "post to leave", http.StatusMethodNotAllowed)
+		http.Error(w, tr("web_done_post_to_leave"), http.StatusMethodNotAllowed)
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, maxBody)
 	if err := r.ParseForm(); err != nil {
-		http.Error(w, "that form was too big or malformed", http.StatusBadRequest)
+		http.Error(w, tr("web_done_form_too_big"), http.StatusBadRequest)
 		return
 	}
 	if !sameToken(r.PostFormValue("token"), token) {
 		slog.Warn("setup page: a Done arrived without the page's own token")
-		http.Error(w, "that form did not come from this page", http.StatusForbidden)
+		http.Error(w, tr("web_done_form_not_ours"), http.StatusForbidden)
 		return
 	}
 	f.leave(token)

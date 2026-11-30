@@ -13,10 +13,10 @@ import (
 // What is the same for all of them, and was already: a secret that is saved is never written into the
 // page. The field is always empty, and the page says only whether there is one.
 
-// What a field for a secret that is kept says under it.
+// What a field for a secret that is kept says under it: the keys of the words.
 const (
-	secretSaved = "One is saved. Leave this empty to keep it."
-	secretNone  = "None is saved."
+	secretSaved = "web_secret_saved"
+	secretNone  = "web_secret_none"
 )
 
 // secretField is the field for a password, key or token the device keeps: its label, the field, a Show
@@ -31,10 +31,10 @@ func secretField(id, label, name string, saved bool, remove string) string {
 	if saved {
 		said = secretSaved
 	}
-	out := typedSecret(id, label, name, "") + `<p class="note secret">` + said + `</p>`
+	out := typedSecret(id, label, name, "") + `<p class="note secret">` + tr(said) + `</p>`
 	if saved && remove != "" {
-		out += fmt.Sprintf(`<p class="secret"><label><input type="checkbox" name="%s" value="yes"> Remove the saved one</label></p>`,
-			html.EscapeString(remove))
+		out += fmt.Sprintf(`<p class="secret"><label><input type="checkbox" name="%s" value="yes"> %s</label></p>`,
+			html.EscapeString(remove), tr("web_secret_remove_saved"))
 	}
 	return out
 }
@@ -55,6 +55,6 @@ func typedSecret(id, label, name, attrs string) string {
 	}
 	return fmt.Sprintf(`<label for="%[1]s">%[2]s</label>
 	 <input id="%[1]s" name="%[3]s" type="password" value="" autocomplete="new-password"%[4]s>
-	 <label class="show" hidden><input type="checkbox" data-show="%[1]s"> Show</label>`,
-		html.EscapeString(id), html.EscapeString(label), html.EscapeString(name), attrs)
+	 <label class="show" hidden><input type="checkbox" data-show="%[1]s"> %[5]s</label>`,
+		html.EscapeString(id), html.EscapeString(label), html.EscapeString(name), attrs, tr("web_secret_show"))
 }

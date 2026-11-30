@@ -210,3 +210,22 @@ func TestAFindHasNoSideEffects(t *testing.T) {
 		t.Error("a find took the refused form from its tab")
 	}
 }
+
+// A word starts a word in the text, except in Japanese, which puts no spaces between its words and is
+// found anywhere: the page is drawn in the screen's language, and a find searches what is drawn.
+func TestFindWordStarts(t *testing.T) {
+	for _, c := range []struct {
+		text, w string
+		want    bool
+	}{
+		{"the screen is dimmed", "dim", true},
+		{"spinning", "pin", false},
+		{"écran de veille", "veille", true},
+		{"画面のタイムゾーンを選ぶ", "タイムゾーン", true},
+		{"画面のタイムゾーンを選ぶ", "時計", false},
+	} {
+		if got := hasWord(c.text, c.w); got != c.want {
+			t.Errorf("hasWord(%q, %q) = %v", c.text, c.w, got)
+		}
+	}
+}
