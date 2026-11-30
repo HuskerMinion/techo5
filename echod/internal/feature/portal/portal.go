@@ -77,6 +77,13 @@ const (
 	againSignIn = 2 * time.Minute
 	againOnline = 20 * time.Minute
 	againQuiet  = time.Hour
+
+	// homeFresh is how long after a change of network or address Home Assistant seeming connected only
+	// puts the look off by homeAgain: a connection made over the last network takes a minute or so to be
+	// found dead, and a look put off by againQuiet then waited an hour on a network that wanted a sign-in
+	// (the Echo Show 5 2nd gen, 2026-11-30).
+	homeFresh = 3 * time.Minute
+	homeAgain = 15 * time.Second
 	// After a look that got no answer, the next waits firstUnknown, doubling to mostUnknown.
 	firstUnknown = time.Minute
 	mostUnknown  = time.Hour
@@ -198,6 +205,7 @@ type Portal struct {
 	guardAt          time.Time
 	shownTill        time.Time // when an Online or Failed phase gives way to Off
 	lastLink         link
+	linkAt           time.Time // when lastLink became the link
 	nextLook         time.Time
 	foundOn          string          // the network of the last finding
 	wasOnline        bool            // a look found the device online since that finding
@@ -449,7 +457,7 @@ func (p *Portal) detect(ctx context.Context, now time.Time, l link) {
 	p.mu.Lock()
 	if l != p.lastLink {
 		// Another network, or another address on it: what was found of the last one holds no longer.
-		p.lastLink = l
+		p.lastLink, p.linkAt = l, now
 		p.nextLook = now.Add(settle)
 		p.unknowns = 0
 		p.signInAt, p.signInPort = "", 0 // a sign-in page learned on one network is never let through on another
@@ -471,6 +479,9 @@ func (p *Portal) detect(ctx context.Context, now time.Time, l link) {
 		// would say (a router's own "no internet" page at home, say), and no look is made.
 		p.mu.Lock()
 		p.nextLook = now.Add(againQuiet)
+		if now.Sub(p.linkAt) < homeFresh {
+			p.nextLook = now.Add(homeAgain)
+		}
 		changed := p.st.Detected
 		p.st.Detected = false
 		p.mu.Unlock()

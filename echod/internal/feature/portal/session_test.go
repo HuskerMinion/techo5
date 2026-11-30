@@ -965,6 +965,32 @@ func TestHomeConnectedIsNoSignIn(t *testing.T) {
 	}
 }
 
+// Home Assistant still seeming connected right after a move to a network that wants a sign-in (its
+// connection over the last network not yet found dead) puts the look off by seconds, not an hour.
+func TestHomeJustAfterAMoveLooksSoon(t *testing.T) {
+	tp := newTestPortal()
+	tp.mu.Lock()
+	tp.homeUp = true
+	tp.net = link{network: "Guest", address: "10.0.0.101"}
+	tp.mu.Unlock()
+	tp.answer(signIn)
+	tp.after(0)      // the move
+	tp.after(settle) // Home Assistant still seems up: no look
+	if tp.f.checks != 0 || tp.State().Detected {
+		t.Fatalf("looked with Home Assistant connected (%d looks)", tp.f.checks)
+	}
+	for i := 0; i < 3; i++ { // 45 s more of it
+		tp.after(homeAgain)
+	}
+	tp.mu.Lock()
+	tp.homeUp = false // its connection is found dead
+	tp.mu.Unlock()
+	tp.after(homeAgain)
+	if !tp.State().Detected {
+		t.Fatal("the sign-in was not found within a minute of Home Assistant going")
+	}
+}
+
 // A sign-in page learned on one network is not let through on the next.
 func TestSignInHostForgottenOnAnotherNetwork(t *testing.T) {
 	tp := newTestPortal()
