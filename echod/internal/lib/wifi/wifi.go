@@ -318,7 +318,17 @@ func renewLease() {
 	if err != nil {
 		return
 	}
+	// Released first, then asked again. A renewal alone asks the network now joined for the address
+	// the last one gave, and coming back from another network that is an address from the wrong one:
+	// an Omada gateway refused it and then answered none of the device's requests for an address that
+	// followed, for an hour and more, while the device kept using the other network's address where
+	// nothing could reach it (2026-11-29 and 11-30, after visits to a guest network). Released, the
+	// address is off the interface at once, the old network's server is told it is free, and the
+	// renewal that follows starts over with a discover, which any network answers. Every caller has just
+	// joined a network, or has no address to lose.
 	if proc, err := os.FindProcess(p); err == nil {
+		_ = proc.Signal(sigRelease)
+		time.Sleep(300 * time.Millisecond)
 		_ = proc.Signal(sigRenew)
 	}
 }
