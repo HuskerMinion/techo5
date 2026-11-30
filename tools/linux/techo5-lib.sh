@@ -533,7 +533,10 @@ t5_wifi_unpin() {
 # at -70 dBm, took 70 s to get a lease and ran at 20-40 Mbit/s, next to a -34 dBm 2.4 GHz radio.
 #
 # Called by the keeper every minute. A 5 GHz radio at T5_5G_MIN dBm or better is strong: the link moves
-# to the strongest one when it is on 2.4 GHz or on a weak 5 GHz radio. With no strong 5 GHz radio, a
+# to the strongest one when it is on 2.4 GHz or on a weak 5 GHz radio, and from a strong one to another
+# on another channel that is T5_STEP dB (8) stronger still. On a network with no strong 5 GHz radio, a
+# 2.4 GHz link moves to the network's strongest 2.4 GHz radio on another channel when that is T5_STEP
+# dB stronger. Only by channel: a stronger radio on the link's own channel is left to the supplicant. With no strong 5 GHz radio, a
 # weak 5 GHz link moves to 2.4 GHz when that is T5_2G_GAIN dB stronger and at T5_2G_MIN or better. Until
 # the link is on a strong 5 GHz radio it keeps scanning, every five minutes, so a 5 GHz radio that comes
 # back (or was never listed: a connected supplicant stops scanning) is found. A move pins the running
@@ -569,13 +572,17 @@ t5_wifi_prefer5() {
 			: > $pin.miss
 		fi
 	fi
+	# Never while the sign-in hotspot runs (feature/portal: its leases are there only then): where the
+	# hotspot shares the link's channel (the Spot, the Show 8 2nd gen), a move would take it down.
+	[ -e /run/techo5/portal/leases ] && return 0
 	link=$(iw dev wlan0 link 2>/dev/null)
 	freq=$(echo "$link" | sed -n 's/.*freq: \([0-9]*\).*/\1/p'); freq=${freq%%.*}
 	sig=$(echo "$link" | sed -n 's/.*signal: \(-*[0-9]*\).*/\1/p')
 	[ -n "$freq" ] && [ -n "$sig" ] || return 0
 	strong=${T5_5G_MIN:--65}
-	# On a strong 5 GHz radio already: nothing to look for.
-	[ "$freq" -gt 4000 ] && [ "$sig" -ge "$strong" ] && return 0
+	step=${T5_STEP:-8}
+	onstrong=0
+	[ "$freq" -gt 4000 ] && [ "$sig" -ge "$strong" ] && onstrong=1
 	now=$(cut -d. -f1 /proc/uptime)
 	mkdir -p /run/techo5
 	[ "$now" -ge "$(cat /run/techo5/prefer5-after 2>/dev/null || echo 0)" ] || return 0
@@ -589,20 +596,28 @@ t5_wifi_prefer5() {
 	sig5=${best5%% *}; f5=${best5##* }
 	sig2=${best2%% *}; f2=${best2##* }
 
-	# Keep looking: the list ages out, and radios come and go.
-	if [ "$now" -ge "$(cat /run/techo5/prefer5-scan 2>/dev/null || echo 0)" ]; then
+	# Keep looking: the list ages out, and radios come and go. Not on a strong 5 GHz radio, where a scan
+	# would cost the link for nothing most of the time; what the list still has is looked at all the same.
+	if [ $onstrong = 0 ] && [ "$now" -ge "$(cat /run/techo5/prefer5-scan 2>/dev/null || echo 0)" ]; then
 		$w scan >/dev/null 2>&1
 		echo $((now + 300)) > /run/techo5/prefer5-scan
 	fi
 
 	target=
-	if [ -n "$sig5" ] && [ "$sig5" -ge "$strong" ] && [ "$f5" != "$freq" ]; then
+	if [ -n "$sig5" ] && [ "$sig5" -ge "$strong" ] && [ "$f5" != "$freq" ] &&
+		{ [ $onstrong = 0 ] || [ $((sig5 - sig)) -ge "$step" ]; }; then
 		target=$f5
 		log "wifi: on $freq MHz at $sig dBm while '$ssid' has 5 GHz at $sig5 dBm; moving to $f5 MHz"
-	elif [ "$freq" -gt 4000 ] && [ -n "$sig2" ] && [ "$sig2" -ge "${T5_2G_MIN:--60}" ] &&
+	elif [ $onstrong = 0 ] && [ "$freq" -gt 4000 ] && [ -n "$sig2" ] && [ "$sig2" -ge "${T5_2G_MIN:--60}" ] &&
 		[ $((sig2 - sig)) -ge "${T5_2G_GAIN:-20}" ]; then
 		target=$f2
 		log "wifi: on a weak 5 GHz radio ($sig dBm) while '$ssid' has 2.4 GHz at $sig2 dBm; moving to $f2 MHz"
+	elif [ "$freq" -lt 4000 ] && [ -n "$sig2" ] && [ "$f2" != "$freq" ] && [ $((sig2 - sig)) -ge "$step" ]; then
+		# A network on 2.4 GHz alone (a hotel's or guest network often is): the strongest of its radios
+		# there, when it is clearly stronger. The supplicant took one 8 dB weaker beside it, an outdoor
+		# radio that heard the device at -86 dBm while the device heard it at -50 (2026-11-30).
+		target=$f2
+		log "wifi: on $freq MHz at $sig dBm while '$ssid' has $f2 MHz at $sig2 dBm; moving to $f2 MHz"
 	fi
 	[ -n "$target" ] || return 0
 
