@@ -362,3 +362,25 @@ type ScreenStateEvent struct {
 	Shown     bool   `json:"shown"`
 	Dismissed bool   `json:"dismissed,omitempty"`
 }
+
+// Voice states, a voice event's State: the phases of a turn as the screen's cue follows them.
+const (
+	VoiceListening = "listening"
+	VoiceThinking  = "thinking"
+	VoiceReplying  = "replying"
+	VoiceIdle      = "idle"
+)
+
+// MaxVoiceText is the most characters of the words heard, and of the reply, a voice event carries: as
+// many as the device's own esphome.techo5_voice event gives Home Assistant.
+const MaxVoiceText = 1000
+
+// VoiceEvent is a voice event's data, and voice.status's answer: the phase the device's voice is in.
+// Heard and Reply are only ever given to an add-on granted voice.transcripts, and only while the device
+// sends Home Assistant the words too (its Send voice text switch); voice.status never has them. They are
+// the turn's words so far: Heard once the words are known, Reply once the answer has come.
+type VoiceEvent struct {
+	State string `json:"state"`
+	Heard string `json:"heard,omitempty"`
+	Reply string `json:"reply,omitempty"`
+}

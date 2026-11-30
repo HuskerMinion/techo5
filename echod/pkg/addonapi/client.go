@@ -31,6 +31,8 @@ type Client struct {
 	media chan MediaState
 	// screen, once WatchScreen has made it, is where touch, swipe, back and screen.state go.
 	screen chan ScreenEvent
+	// voice, once WatchVoice has made it, is where voice events go.
+	voice chan VoiceEvent
 }
 
 // ErrClosed is a request on a connection that has ended.
@@ -106,6 +108,9 @@ func (c *Client) read() {
 		if c.screen != nil {
 			close(c.screen)
 		}
+		if c.voice != nil {
+			close(c.voice)
+		}
 		c.mu.Unlock()
 		close(c.events)
 		close(c.done)
@@ -122,8 +127,15 @@ func (c *Client) read() {
 		}
 		if f.Event != "" {
 			c.mu.Lock()
-			media, screen := c.media, c.screen
+			media, screen, voice := c.media, c.screen, c.voice
 			c.mu.Unlock()
+			if voice != nil && f.Event == EventVoice {
+				var v VoiceEvent
+				if err := json.Unmarshal(f.Data, &v); err == nil {
+					voice <- v
+					continue
+				}
+			}
 			if media != nil && f.Event == EventMediaState {
 				var st MediaState
 				if err := json.Unmarshal(f.Data, &st); err == nil {
@@ -454,6 +466,31 @@ func (c *Client) WatchScreen() <-chan ScreenEvent {
 		}
 	}
 	return c.screen
+}
+
+// VoiceStatus is the phase the device's voice is in now (VoiceIdle between turns), with the voice.events
+// capability: for an add-on that connects in the middle of a turn. It never carries the words.
+func (c *Client) VoiceStatus(ctx context.Context) (VoiceEvent, error) {
+	var v VoiceEvent
+	err := c.Call(ctx, OpVoiceStatus, None{}, &v)
+	return v, err
+}
+
+// WatchVoice has voice events, which say what the device's voice is doing (and, with voice.transcripts,
+// the words heard and the reply), arrive on the channel it returns rather than on Events, decoded, in the
+// order the device went through them; it is closed when the connection ends. As with WatchMedia, an
+// add-on that leaves it unread holds up everything the daemon sends and is disconnected once the
+// daemon's queue for it is full. Asked again, it returns the same channel.
+func (c *Client) WatchVoice() <-chan VoiceEvent {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.voice == nil {
+		c.voice = make(chan VoiceEvent, 16)
+		if c.err != nil {
+			close(c.voice)
+		}
+	}
+	return c.voice
 }
 
 // Building blocks, for a scene written in Go. Each is a Block with its type set; set the rest of its

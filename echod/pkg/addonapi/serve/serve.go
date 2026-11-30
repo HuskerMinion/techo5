@@ -112,6 +112,7 @@ type Device interface {
 	// about the add-on's own media only, never what else plays. The device tells the server when it may
 	// have changed (MediaChanged) and when it ends (MediaEnded).
 	MediaStatus(id string) addonapi.MediaState
+	// The voice is not asked: the device tells the server each state of its voice as it changes (Voice).
 }
 
 // Server serves every running add-on's socket.
@@ -137,6 +138,7 @@ type Server struct {
 	addons map[string]*addon
 	holds  int    // keep-awake holds alive, every add-on's
 	screen Screen // the display's side of the add-on screen; nil without one (SetScreen)
+	voice  voiceFeed
 
 	logs logLimit
 }

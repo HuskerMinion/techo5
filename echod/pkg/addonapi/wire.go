@@ -28,10 +28,12 @@ import (
 // screen capability, so a device that has no screen ops skips that version.
 const Version = 1
 
-// Levels are the catalog's names for what this package speaks: stage 1, and stage 2's screen.
+// Levels are the catalog's names for what this package speaks: stage 1, stage 2's screen, and stage
+// 3's voice.
 const (
 	LevelAPI1    = "api1"
 	LevelScreen1 = "screen1"
+	LevelVoice1  = "voice1"
 )
 
 // EnvSocket names the environment variable the daemon gives an add-on the socket's path in.
@@ -75,11 +77,16 @@ const (
 	// CapScreen is stage 2's ("screen1"): a page of the add-on's own under the Add-ons tab, and a small
 	// card over the clock.
 	CapScreen = "screen"
+	// CapVoiceEvents is stage 3's ("voice1"): when somebody talks to the device, as the screen's cue
+	// follows it (voice events), never what is said. CapVoiceTranscripts adds the words heard and the
+	// reply to them; it is a line of its own, in bold, and needs CapVoiceEvents.
+	CapVoiceEvents      = "voice.events"
+	CapVoiceTranscripts = "voice.transcripts"
 )
 
 // Capabilities is every capability this level knows, in the order the consent screen lists them.
 var Capabilities = []string{CapCommands, CapEvents, CapSpeak, CapSound, CapTimers, CapKeepAwake, CapSettings,
-	CapEntities, CapMedia, CapScreen}
+	CapEntities, CapMedia, CapScreen, CapVoiceEvents, CapVoiceTranscripts}
 
 // Ops an add-on can ask for.
 const (
@@ -112,6 +119,9 @@ const (
 	OpCardClear   = "card.clear"
 	OpImagePut    = "image.put"
 	OpImageDrop   = "image.drop"
+
+	// Stage 3, with the voice.events capability.
+	OpVoiceStatus = "voice.status"
 )
 
 // Events the daemon sends.
@@ -129,6 +139,9 @@ const (
 	EventBack        = "back"
 	EventScreenState = "screen.state"
 	EventChange      = "change"
+
+	// Stage 3, with the voice.events capability.
+	EventVoice = "voice"
 )
 
 // Error codes, a fixed set.
