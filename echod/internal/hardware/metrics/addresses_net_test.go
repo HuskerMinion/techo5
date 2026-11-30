@@ -79,3 +79,12 @@ func TestUSBGadgetLeftOut(t *testing.T) {
 		}
 	}
 }
+
+// The sign-in hotspot's interfaces are never advertised; the Wi-Fi link and others are.
+func TestHotspotIface(t *testing.T) {
+	for name, want := range map[string]bool{"ap0": true, "p2p0": true, "wlan0": false, "ap1": false, "eth0": false} {
+		if got := hotspotIface(name); got != want {
+			t.Errorf("hotspotIface(%q) = %v, want %v", name, got, want)
+		}
+	}
+}

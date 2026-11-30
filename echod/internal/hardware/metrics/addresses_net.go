@@ -17,7 +17,10 @@ import (
 // end of the cable, and advertised over mDNS it became the address Home Assistant kept for the device
 // and could not connect to (unit 1, 2026-10-15). Nor is the Tailscale interface (feature/tailscale), or
 // NetBird's (the techo5-netbird add-on's, #580): its address is the tailnet's, which the house's devices and Home Assistant at home must not be sent
-// to; a device from away reaches it by its tailnet name.
+// to; a device from away reaches it by its tailnet name. Nor is the sign-in hotspot's (feature/portal: ap0,
+// or p2p0 on the Echo Dot 2nd gen): its address is on the hotspot's own network, which only the phone
+// signing in is on. Advertised, it was in the device's mDNS records and IP address beside the real one
+// for as long as the hotspot ran (the Echo Spot, 2026-11-30).
 //
 // Not a Reader: this comes from the network stack rather than from a file under Root, so there is
 // nothing for a test to point somewhere else.
@@ -28,7 +31,7 @@ func Addresses() []net.IP {
 	}
 	var ips []net.IP
 	for _, i := range ifs {
-		if usbGadget(i.Name) || strings.HasPrefix(i.Name, "tailscale") || i.Name == "netbird0" {
+		if usbGadget(i.Name) || strings.HasPrefix(i.Name, "tailscale") || i.Name == "netbird0" || hotspotIface(i.Name) {
 			continue
 		}
 		addrs, err := i.Addrs()
@@ -39,6 +42,10 @@ func Addresses() []net.IP {
 	}
 	return ips
 }
+
+// hotspotIface is whether an interface is the one feature/portal runs its hotspot on. Neither has an
+// address at any other time.
+func hotspotIface(name string) bool { return name == "ap0" || name == "p2p0" }
 
 // netClass is where the kernel lists network interfaces; a variable for the tests.
 var netClass = "/sys/class/net"
