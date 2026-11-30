@@ -307,6 +307,29 @@ for m in ${WIFI_PRE_MODULES:-}; do
 	n=$(basename "$m" .ko | tr - _)
 	grep -q "^$n " /proc/modules || insmod "$m" 2>"$(t5_tmp)/insmod.err" || log "wifi: insmod $m failed: $(cat "$(t5_tmp)/insmod.err")"
 done
+# The Wi-Fi driver's own settings (WIFI_DRIVER_CONF, device.conf: the Echo Spot): one line in config.txt
+# beside its NVRAM in the vendor tree, which Broadcom's bcmdhd reads as it loads. The Spot's is
+# disable_proptx=1: without it the driver turns its packet flow control on whenever an access point is
+# up, and the Spot's own packets on the sign-in hotspot (feature/portal) stall the Wi-Fi link. Written
+# into the store's tree and the booted slot's before the driver loads, so it holds from this boot on.
+if [ -n "${WIFI_DRIVER_CONF:-}" ]; then
+	stale=
+	for d in /store/vendor "/store/slots/$(cat /run/techo5/slot 2>/dev/null)/vendor"; do
+		[ -d "$d/firmware" ] && [ "$(cat "$d/firmware/config.txt" 2>/dev/null)" != "$WIFI_DRIVER_CONF" ] && stale="$stale $d"
+	done
+	if [ -z "$stale" ]; then
+		:
+	elif mount -o remount,rw /store; then
+		for d in $stale; do
+			printf '%s\n' "$WIFI_DRIVER_CONF" > "$d/firmware/config.txt" || log "wifi: driver settings not written in $d"
+		done
+		sync
+		mount -o remount,ro /store || log "wifi: the store stayed writable"
+		log "wifi: driver settings written in$stale"
+	else
+		log "wifi: the store could not be made writable for the driver settings"
+	fi
+fi
 # The screen is the daemon's, which starts only once this script ends, so the boot gives Wi-Fi a short
 # while here: 20 s to join, 10 for a lease. A network that takes longer is waited for by the supplicant
 # and the DHCP client, which go on in the background, and the keeper below sets the clock once the
@@ -315,6 +338,12 @@ done
 WIFI_WAIT=20 WIFI_LEASE_WAIT=10
 t5_wifi_up $WIFI_MODULE $LOGDIR/wpa_supplicant.conf
 unset WIFI_WAIT WIFI_LEASE_WAIT
+# The sign-in hotspot is offered on such a unit only once the driver has said it took the setting, its
+# own "key = value" line as it loads, never on the file alone (feature/portal, here_spot.go).
+if [ -n "${WIFI_DRIVER_CONF:-}" ] && dmesg | grep -qF "${WIFI_DRIVER_CONF%%=*} = ${WIFI_DRIVER_CONF#*=}"; then
+	: > /run/techo5/wifi-ap-ready
+	log "wifi: driver settings in effect ($WIFI_DRIVER_CONF)"
+fi
 # Networks written into the file by hand reach a supplicant that started without any
 # (WIFI_CONF_WATCH, device.conf: athena).
 [ "${WIFI_CONF_WATCH:-}" = 1 ] && t5_wifi_watch $LOGDIR/wpa_supplicant.conf

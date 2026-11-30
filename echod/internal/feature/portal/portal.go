@@ -312,7 +312,7 @@ func (p *Portal) radioLocked() int {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		if out, err := p.h.run(ctx, "iw", "phy", strings.TrimSpace(string(name)), "info"); err == nil {
-			if ap, one := radioOf(out); ap && one {
+			if ap, one := radioOf(out); ap && (one || sharesLinkChannel) {
 				p.radio = 2
 			} else if ap {
 				p.radio = 1
