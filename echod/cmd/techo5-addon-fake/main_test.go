@@ -422,3 +422,69 @@ func TestTheFakeDrawsScenes(t *testing.T) {
 		}
 	}
 }
+
+// The fake tells an add-on of somebody talking to the device as the keyboard says it, the words only
+// to one granted transcripts.
+func TestTheFakeTalks(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("the API refuses root")
+	}
+	for _, transcripts := range []bool{false, true} {
+		dir, err := os.MkdirTemp("", "afake")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer os.RemoveAll(dir)
+		caps := `"voice.events"`
+		if transcripts {
+			caps += `,"voice.transcripts"`
+		}
+		man := filepath.Join(dir, "addon.json")
+		if err := os.WriteFile(man, []byte(`{"id":"pause","version":"0.1.0","command":["pause"],"ports":[],"root":false,
+		 "memory_mb":10,"api":1,"capabilities":[`+caps+`]}`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		in, keys := io.Pipe()
+		out := &syncBuffer{}
+		done := make(chan error, 1)
+		go func() { done <- run(man, "", filepath.Join(dir, "run"), "dot", nil, in, out, drawing{}) }()
+		waitFor(t, out, "export TECHO5_ADDON_API=")
+		path := regexp.MustCompile(`TECHO5_ADDON_API=(\S+)`).FindStringSubmatch(out.String())[1]
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		c, err := addonapi.Dial(ctx, path)
+		cancel()
+		if err != nil {
+			t.Fatal(err)
+		}
+		voice := c.WatchVoice()
+		_, _ = io.WriteString(keys, "voice turn what's the weather\n")
+		words := func(s string) string {
+			if transcripts {
+				return s
+			}
+			return ""
+		}
+		for _, want := range []addonapi.VoiceEvent{
+			{State: addonapi.VoiceListening},
+			{State: addonapi.VoiceThinking, Heard: words("what's the weather")},
+			{State: addonapi.VoiceReplying, Heard: words("what's the weather"), Reply: words("Done.")},
+			{State: addonapi.VoiceIdle},
+		} {
+			select {
+			case v := <-voice:
+				if v != want {
+					t.Errorf("transcripts %v: %+v, want %+v", transcripts, v, want)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatalf("transcripts %v: no voice event; want %+v", transcripts, want)
+			}
+		}
+		_, _ = io.WriteString(keys, "voice heard nothing\n")
+		waitFor(t, out, "no turn is open")
+		c.Close()
+		_, _ = io.WriteString(keys, "quit\n")
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+	}
+}

@@ -3,8 +3,8 @@
 // peer check, the limits and every capability's refusal are the device's, and logs what each request
 // would have done instead of doing it. From the keyboard it sends the add-on what a device would: a
 // command from Home Assistant, a button press, a timer ringing, new settings, a settings test, what
-// the media it started is doing (media.state), and taps, swipes and the back gesture on its page and
-// card. Its scenes are checked as the device checks them, and said in the log.
+// the media it started is doing (media.state), taps, swipes and the back gesture on its page and
+// card, and somebody talking to the device (voice). Its scenes are checked as the device checks them, and said in the log.
 //
 //	techo5-addon-fake -manifest addon.json [-settings values.json] [-socket path] [-- program args...]
 //
@@ -152,6 +152,9 @@ type fake struct {
 	media    addonapi.MediaState
 	pos      time.Duration
 	posAt    time.Time
+
+	// What the device's voice is doing, as the keyboard says it: its phase and the turn's words so far.
+	voice addonapi.VoiceEvent
 }
 
 type fakeTimer struct {
@@ -428,6 +431,49 @@ func (d *fake) mediaKeys(rest string) {
 	d.say("the media is now %s", verb)
 }
 
+// voiceKeys is the keyboard's voice command: what the device's voice does, told to the add-on as a
+// device tells it (serve.Voice): the phases to an add-on granted voice.events, the words too to one
+// granted voice.transcripts.
+func (d *fake) voiceKeys(rest string) {
+	verb, words, _ := strings.Cut(rest, " ")
+	words = strings.TrimSpace(words)
+	var steps []addonapi.VoiceEvent
+	d.mu.Lock()
+	switch verb {
+	case addonapi.VoiceListening:
+		d.voice = addonapi.VoiceEvent{State: verb}
+		steps = append(steps, d.voice)
+	case addonapi.VoiceThinking, addonapi.VoiceReplying, addonapi.VoiceIdle:
+		d.voice.State = verb
+		steps = append(steps, d.voice)
+	case "heard", "reply":
+		if d.voice.State == "" || d.voice.State == addonapi.VoiceIdle {
+			d.mu.Unlock()
+			d.say("no turn is open; voice listening opens one")
+			return
+		}
+		if verb == "heard" {
+			d.voice.Heard = words
+		} else {
+			d.voice.Reply = words
+		}
+		steps = append(steps, d.voice)
+	case "turn":
+		d.voice = addonapi.VoiceEvent{State: addonapi.VoiceIdle, Heard: words, Reply: "Done."}
+		steps = []addonapi.VoiceEvent{{State: addonapi.VoiceListening}, {State: addonapi.VoiceThinking, Heard: words},
+			{State: addonapi.VoiceReplying, Heard: words, Reply: "Done."}, {State: addonapi.VoiceIdle}}
+	default:
+		d.mu.Unlock()
+		d.say("voice takes listening, thinking, replying or idle, heard WORDS, reply WORDS, or turn WORDS")
+		return
+	}
+	d.mu.Unlock()
+	for _, st := range steps {
+		d.srv.Voice(st)
+	}
+	d.say("the voice is %s", steps[len(steps)-1].State)
+}
+
 const help = `the keyboard's commands:
   command NAME [JSON]   call a command from Home Assistant, as addon_command does, and wait for its answer
   press NAME            press a command's button, which waits for nothing
@@ -439,6 +485,10 @@ const help = `the keyboard's commands:
   media STATE [SECONDS] the add-on's media is playing, paused or buffering (at SECONDS in), as media.state says
   media duration SECONDS the add-on's media says how long it is
   media REASON          the add-on's media ends: ended, device (the Stop button), replaced (other media), error
+  voice STATE           the device's voice is listening, thinking, replying or idle (listening starts a turn)
+  voice heard WORDS     the words heard in this turn, for an add-on granted voice.transcripts
+  voice reply WORDS     the reply in this turn, likewise
+  voice turn WORDS      a whole turn: listening, thinking with WORDS heard, replying "Done.", then idle
   tile                  tap the add-on's tile under the Add-ons tab: its page comes up
   touch ID [page|card]  tap the button, chip or list item of this id on the page (or the card) in view
   change ID VALUE [page|card] a tap on a stepper (VALUE, the number it makes it) or a toggle (on or off)
@@ -528,6 +578,8 @@ func (d *fake) keyboard(in io.Reader, m catalog.Manifest) error {
 			}
 		case "media":
 			d.mediaKeys(rest)
+		case "voice":
+			d.voiceKeys(rest)
 		case "tile", "touch", "change", "swipe", "back", "shown", "dismiss", "close", "scene":
 			d.screenKeys(verb, rest)
 		case "stop":
