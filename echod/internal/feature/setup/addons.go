@@ -105,7 +105,13 @@ var capabilityLines = map[string]string{
 	addonapi.CapEntities:  "Adds entities to Home Assistant: %s.",
 	addonapi.CapMedia:     "Plays video and audio from the network on this device.",
 	addonapi.CapScreen:    "Shows a page of its own under the Add-ons tab, and a small card over the clock, which may stay over the night clock, dimmed.",
+	addonapi.CapHARead:    "Reads these from Home Assistant, as they change: %s.",
+	addonapi.CapHACall:    "Asks Home Assistant to run these actions, on the entities it reads and no others: %s.",
 }
+
+// boldCapabilities are the lines drawn in bold, as running as root is: what reaches into the rest of the
+// home through Home Assistant.
+var boldCapabilities = []string{addonapi.CapHARead, addonapi.CapHACall}
 
 // capabilityLine is a capability's line, for a version that lists commands and entities as given.
 func capabilityLine(c string, v catalog.Version) string {
@@ -122,6 +128,17 @@ func capabilityLine(c string, v catalog.Version) string {
 		return fmt.Sprintf(line, strings.Join(words, ", "))
 	case addonapi.CapEntities:
 		return fmt.Sprintf(line, strings.Join(v.Entities, ", "))
+	case addonapi.CapHARead:
+		var words []string
+		for _, r := range v.HARead {
+			if entity, attribute, ok := strings.Cut(r, ":"); ok {
+				r = entity + " (its " + attribute + ")"
+			}
+			words = append(words, r)
+		}
+		return fmt.Sprintf(line, strings.Join(words, ", "))
+	case addonapi.CapHACall:
+		return fmt.Sprintf(line, strings.Join(v.HACall, ", "))
 	}
 	return line
 }
@@ -150,6 +167,10 @@ func moreWords(more []string) []string {
 func addonsCapabilities(w http.ResponseWriter, v catalog.Version) {
 	for _, c := range addonapi.Capabilities {
 		if !slices.Contains(v.Capabilities, c) {
+			continue
+		}
+		if slices.Contains(boldCapabilities, c) {
+			fmt.Fprintf(w, `<li><strong>%s</strong></li>`, html.EscapeString(capabilityLine(c, v)))
 			continue
 		}
 		fmt.Fprintf(w, `<li>%s</li>`, html.EscapeString(capabilityLine(c, v)))

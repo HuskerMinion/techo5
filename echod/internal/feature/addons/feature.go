@@ -98,6 +98,17 @@ func objectIDsOf(id string, man catalog.Manifest) []string {
 	return out
 }
 
+// listedOf is what Home Assistant is given of an add-on at the start of a connection: its object ids,
+// and what it reads from Home Assistant (feature/hastate), so that an update changing either asks for
+// the reconnect that brings it.
+func listedOf(id string, man catalog.Manifest) []string {
+	out := objectIDsOf(id, man)
+	for _, r := range man.HARead {
+		out = append(out, "ha_read:"+r)
+	}
+	return out
+}
+
 // ObjectPrefix is what every Home Assistant object id an add-on adds starts with: its update entity's,
 // and an underscore. Its entities and its commands' buttons (feature/addonhost) are named under it, so
 // none can take the name of one of the device's own.

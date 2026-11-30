@@ -27,10 +27,13 @@ func TestEveryCapabilityHasItsConsentLine(t *testing.T) {
 		"entities":  "Adds entities to Home Assistant: sensor.step.",
 		"media":     "Plays video and audio from the network on this device.",
 		"screen":    "Shows a page of its own under the Add-ons tab, and a small card over the clock, which may stay over the night clock, dimmed.",
+		"ha.read":   "Reads these from Home Assistant, as they change: light.example, weather.example (its temperature).",
+		"ha.call":   "Asks Home Assistant to run these actions, on the entities it reads and no others: light.turn_on, light.turn_off.",
 	}
 	l := plexListing(true, "", false)
 	l.Version.API, l.Version.Capabilities = 1, addonapi.Capabilities
 	l.Version.Commands, l.Version.Entities = []string{"next", "start_cooking"}, []string{"sensor.step"}
+	l.Version.HARead, l.Version.HACall = []string{"light.example", "weather.example:temperature"}, []string{"light.turn_on", "light.turn_off"}
 	for _, c := range addonapi.Capabilities {
 		if got := capabilityLine(c, l.Version); got != want[c] {
 			t.Errorf("%s says %q, not %q", c, got, want[c])
@@ -47,6 +50,12 @@ func TestEveryCapabilityHasItsConsentLine(t *testing.T) {
 		i := strings.Index(body, escaped(line))
 		if i < 0 || i > strings.Index(body, "Add-ons run on this device") {
 			t.Errorf("the line %q is not above the warning:\n%s", line, body)
+		}
+	}
+	// What reaches into the rest of the home is in bold, as root is.
+	for _, c := range []string{addonapi.CapHARead, addonapi.CapHACall} {
+		if !strings.Contains(body, "<strong>"+escaped(want[c])+"</strong>") {
+			t.Errorf("the %s line is not in bold", c)
 		}
 	}
 	// A listing without the API says nothing of it.
