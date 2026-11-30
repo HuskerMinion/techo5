@@ -821,11 +821,9 @@ func (c *Client) MusicAssistantFor(own, name, haName string) (string, error) {
 			}
 		}
 		friendly, _ := s.Attributes["friendly_name"].(string)
-		frNorm := strings.ToLower(strings.TrimSpace(friendly))
 		matchesName := name != "" && strings.EqualFold(strings.TrimSpace(name), strings.TrimSpace(friendly))
 		matchesHA := haName != "" && strings.EqualFold(strings.TrimSpace(haName), strings.TrimSpace(friendly))
 		if !matchesName && !matchesHA {
-			_ = frNorm
 			continue
 		}
 		// A queue named for the device as well is not the thing to resume or unjoin, so it is not the
@@ -866,7 +864,8 @@ func (c *Client) MusicAssistantFor(own, name, haName string) (string, error) {
 // name). Empty when the template finds nothing or the call fails. Used to match Music Assistant players
 // that were renamed after the HA device name (#672).
 func (c *Client) HADeviceName(own string) string {
-	tmpl := "{%- set d = device_id(" + "'" + own + "'" + ") -%}" +
+	q := "'" + strings.NewReplacer(`\`, `\\`, `'`, `\'`).Replace(own) + "'"
+	tmpl := "{%- set d = device_id(" + q + ") -%}" +
 		"{%- if d -%}{{ device_attr(d, 'name_by_user') or device_attr(d, 'name') or '' }}{%- endif -%}"
 	out, err := c.Render(tmpl)
 	if err != nil {
