@@ -104,6 +104,37 @@ func ParseOnOff(arg string, def bool) bool {
 	return def
 }
 
+// cameraAudio is what a view asks of its camera's own sound: none, heard at once, or asked for and kept
+// coming silenced, with Unmute on the view (#816). Muted is for a doorbell put up on every screen: no
+// room hears the street unasked, and whoever walks up to one screen can bring the door in on that one
+// alone, from the request already made, without a second call to Home Assistant.
+type cameraAudio uint8
+
+const (
+	audioOff   cameraAudio = iota // no sound, and no control for one
+	audioOn                       // heard at once, with Mute on the view
+	audioMuted                    // connected and silent from the start, with Unmute on the view
+)
+
+// audioFrom is the device's own Camera sound setting, or any other on or off, as a view's sound.
+func audioFrom(on bool) cameraAudio {
+	if on {
+		return audioOn
+	}
+	return audioOff
+}
+
+// parseCameraSound reads the sound argument of home_show_camera_sound and of a notification's camera
+// picture: "muted", in any case and with spaces around, for a sound that starts silenced, and otherwise
+// what ParseOnOff reads, with def — the device's own setting — for anything it does not. A word of its
+// own here rather than in ParseOnOff, so that a notification's chime and speak do not learn it.
+func parseCameraSound(arg string, def bool) cameraAudio {
+	if strings.EqualFold(strings.TrimSpace(arg), "muted") {
+		return audioMuted
+	}
+	return audioFrom(ParseOnOff(arg, def))
+}
+
 // overPlayer is the media player's side of a sound played over the music. It is a field of functions so
 // that what this feature decides about a view's sound can be tested without a speaker: which request
 // belongs to which view, what a tap does to it, and when one is asked for again, are all decisions about
@@ -164,7 +195,15 @@ func (f *Feature) startCameraSound(entity string, env soundEnv) {
 	token := env.player.Ask()
 	f.mu.Lock()
 	f.camSound, f.camOver = entity, token
+	muted := f.camMuted
 	f.mu.Unlock()
+
+	// A view asked for muted is silenced before its call is made, so not a moment of it is heard: the
+	// stream arrives and is read and thrown away, exactly as a tap on Mute leaves it, and a tap on
+	// Unmute brings in this same request.
+	if muted {
+		env.player.Mute(token, true)
+	}
 
 	f.spawn(func() { f.watchCameraSound(entity, token, env) })
 	f.spawn(func() { f.askCameraSound(entity, token, env) })

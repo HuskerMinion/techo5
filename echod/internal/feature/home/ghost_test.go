@@ -186,7 +186,7 @@ func TestATappedCameraStaysDownWhenItsFirstFrameArrives(t *testing.T) {
 func TestAPlainCameraTappedBeforeItsFirstFrameStaysDown(t *testing.T) {
 	ha := newSlowHA(t)
 	f := newFeature(t)
-	f.showCamera("camera.front_door", time.Minute, false)
+	f.showCamera("camera.front_door", time.Minute, audioOff)
 	eventually(t, "the request to start", func() bool { return ha.started.Load() >= 1 })
 	f.HideCamera()
 	ha.open.Do(func() { close(ha.release) })

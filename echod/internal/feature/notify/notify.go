@@ -334,8 +334,8 @@ func (f *Feature) NotifySized(message, title, icon, chime, speak, tag string, se
 // NotifyPicture puts words up over a picture on the camera page, or the picture alone when there are
 // none: a doorbell's camera says enough by itself. The picture is checked on every device, so a Dot
 // refuses what a Show would. chime and speak are as Notify takes them, and sound is a camera's own audio
-// as home_show_camera_sound takes it (on or off, or anything else for the device's Camera sound
-// setting); it stays off at night and in quiet hours.
+// as home_show_camera_sound takes it (on, off or muted, or anything else for the device's Camera
+// sound setting); it stays off at night and in quiet hours, muted included.
 func (f *Feature) NotifyPicture(message, title, picture, chime, speak, sound, tag string, seconds int) error {
 	return f.NotifyPictureSized(message, title, picture, chime, speak, sound, tag, seconds, "")
 }

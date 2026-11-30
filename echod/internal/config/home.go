@@ -153,7 +153,7 @@ type Home struct {
 	// CameraSound plays a camera's own audio on this device while its view is up: the yard or the
 	// street, in the room. Off unless somebody asks for it — a device that starts making the
 	// outside's noise unasked is a device people turn off — and the home_show_camera_sound action
-	// can ask for it, or refuse it, for one view whatever this says.
+	// can ask for it, refuse it, or ask for it muted, for one view whatever this says.
 	CameraSound bool `json:"camera_sound,omitempty"`
 
 	// CameraLive shows a camera Home Assistant can stream as live video, decoded on the device, with its
