@@ -92,6 +92,8 @@ fields:
             value: "on"
           - label: "Off"
             value: "off"
+          - label: Muted, with Unmute on the view
+            value: muted
   tag:
     name: Tag
     description: Carried back on the notification's events, for an automation to tell this one from others.

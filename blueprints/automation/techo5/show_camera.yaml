@@ -6,7 +6,7 @@ blueprint:
     Puts a camera's live view up on TECHO5 screens when something happens: the garage door opens, a gate opens, motion at the door.
 
     - <ha-icon icon="mdi:cctv"></ha-icon> **On the devices you choose**, or every TECHO5 device with a screen when you leave them empty
-    - <ha-icon icon="mdi:volume-high"></ha-icon> **The camera's sound** follows each device's own Camera sound setting, or is turned on or off for this view
+    - <ha-icon icon="mdi:volume-high"></ha-icon> **The camera's sound** follows each device's own Camera sound setting, or is on, off or muted (with Unmute on the view) for this view
 
     <ha-alert alert-type="info" title="Before you start">Each device needs its <code>home_assistant</code> action set up, or the view shows "hass: no access configured" in place of the picture.</ha-alert>
 
@@ -64,6 +64,8 @@ blueprint:
               value: "on"
             - label: "Off"
               value: "off"
+            - label: Muted, with Unmute on the view
+              value: muted
 
 variables:
   chosen: !input devices

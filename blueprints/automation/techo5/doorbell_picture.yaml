@@ -74,6 +74,8 @@ blueprint:
               value: "on"
             - label: "Off"
               value: "off"
+            - label: Muted, with Unmute on the view
+              value: muted
     seconds:
       name: Show it for
       default: 60
