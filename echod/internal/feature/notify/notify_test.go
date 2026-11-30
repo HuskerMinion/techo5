@@ -669,17 +669,17 @@ func TestADotSpeaks(t *testing.T) {
 	waitFor(t, "its end", func() bool { return len(r.fired()) == 2 }) // so nothing outlives the test
 }
 
-// A picture's sound argument goes to the camera page as it was given: what "on", "off" and "" mean for
-// a camera's audio is the camera page's business, the same as for home_show_camera_sound.
+// A picture's sound argument goes to the camera page as it was given: what "on", "off", "muted" and ""
+// mean for a camera's audio is the camera page's business, the same as for home_show_camera_sound.
 func TestAPicturesSoundGoesToTheCameraPage(t *testing.T) {
 	r := newRig(t, true)
-	for _, sound := range []string{"on", "off", ""} {
+	for _, sound := range []string{"on", "off", "muted", ""} {
 		if err := r.f.NotifyPicture("m", "", "camera.front_door", "", "", sound, "", 0); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if got := strings.Join(r.pics.sounds, ","); got != "on,off," {
-		t.Errorf("sounds passed %q, want %q", got, "on,off,")
+	if got := strings.Join(r.pics.sounds, ","); got != "on,off,muted," {
+		t.Errorf("sounds passed %q, want %q", got, "on,off,muted,")
 	}
 }
 
@@ -746,16 +746,18 @@ func TestChimeAndSpeakReadOnAndOff(t *testing.T) {
 	}
 }
 
-// A hushed notification asks the camera page for no sound, whatever the caller or the device setting said.
+// A hushed notification asks the camera page for no sound, whatever the caller or the device setting
+// said, a sound asked for muted included: at night there is no stream kept coming to unmute.
 func TestHushedForcesTheCameraSoundOff(t *testing.T) {
 	r := newRig(t, true)
 	r.hushed.Store(true)
 	_ = r.f.NotifyPicture("m", "", "camera.front_door", "", "", "on", "", 0)
 	_ = r.f.NotifyPicture("m", "", "camera.front_door", "", "", "", "", 0)
+	_ = r.f.NotifyPicture("m", "", "camera.front_door", "", "", "muted", "", 0)
 	r.hushed.Store(false)
 	_ = r.f.NotifyPicture("m", "", "camera.front_door", "", "", "on", "", 0)
-	if got := strings.Join(r.pics.sounds, ","); got != "off,off,on" {
-		t.Errorf("sounds passed %q, want %q", got, "off,off,on")
+	if got := strings.Join(r.pics.sounds, ","); got != "off,off,off,on" {
+		t.Errorf("sounds passed %q, want %q", got, "off,off,off,on")
 	}
 }
 
