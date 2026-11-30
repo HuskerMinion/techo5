@@ -364,11 +364,14 @@ func TestDotNotice(t *testing.T) {
 	if got := d.last(); !slices.Equal(got, []string{clipOffer}) {
 		t.Errorf("after quiet hours: %v", got)
 	}
+}
 
-	saved := hotspotHere
-	hotspotHere = func() bool { return false }
-	t.Cleanup(func() { hotspotHere = saved })
-	d = newDotTest(t)
+// A Dot with no hotspot says only that a sign-in is wanted, and its hold is not the sign-in's.
+func TestDotNoticeNoHotspot(t *testing.T) {
+	d := newDotTest(t)
+	d.Portal.mu.Lock()
+	d.Portal.hotspot = func() bool { return false }
+	d.Portal.mu.Unlock()
 	d.detected(t)
 	d.a.changed()
 	if got := d.last(); !slices.Equal(got, []string{clipNotice}) {

@@ -173,6 +173,9 @@ type Portal struct {
 	// over is one that lets the device on, whatever a look says, so it is never taken for a sign-in (a
 	// router's own "no internet" page at home, say).
 	home func() bool
+	// hotspot is whether this device may open the hotspot at all (hotspotHere, the build's), kept per
+	// portal so a test can say for one portal alone.
+	hotspot func() bool
 	// resolve is a name's IPv4 addresses, asked of servers (the device's own name servers).
 	resolve func(ctx context.Context, name string, servers []string) []string
 	mac     func() string
@@ -228,9 +231,10 @@ func Get() *Portal {
 
 func newPortal(h host) *Portal {
 	return &Portal{
-		h:     h,
-		ap:    deviceAP(),
-		check: newChecker(checkURL),
+		h:       h,
+		ap:      deviceAP(),
+		hotspot: hotspotHere,
+		check:   newChecker(checkURL),
 		link: func(ctx context.Context) link {
 			st := wifi.Current(ctx)
 			if !st.Connected {
@@ -265,7 +269,7 @@ func (p *Portal) State() State {
 // capableLocked is whether a hotspot can be opened here: ap0 there, the tools in the image, and no
 // failure to come up this boot.
 func (p *Portal) capableLocked() bool {
-	if p.failed || !hotspotHere() {
+	if p.failed || !p.hotspot() {
 		return false
 	}
 	if p.tools == 0 || (p.tools == -1 && p.now().Sub(p.toolsAt) >= relook) {

@@ -3,7 +3,6 @@ package portal
 import (
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/buttons"
@@ -145,16 +144,6 @@ type aloud struct {
 	hushTill  time.Time // a cancel before then is not said
 	lastPress time.Time // the last press the sign-in took
 	ringOn    bool
-}
-
-// spoken is the device's aloud, on a device that has one (dot.go).
-var spoken atomic.Pointer[aloud]
-
-// takesButton is whether the sign-in takes this event of the buttons, so nothing else acts on it: the
-// voice assistant, the setup page, the radio (buttons.Claim). Always false on a device with a screen.
-func takesButton(e buttons.Event) bool {
-	a := spoken.Load()
-	return a != nil && a.owns(e)
 }
 
 // owns is whether e is the sign-in's. It answers the same before and after button has acted on e (the
