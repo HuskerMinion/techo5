@@ -5,7 +5,9 @@ Assistant and voice, say words, play short sounds, set timers that ring on the d
 on, have settings of its own on the setup page, add entities to Home Assistant, and play a video or
 audio. This is level 1 of the API (`api1`). Stage 2 (`screen1`) adds a page of the add-on's own and a
 card over the clock, drawn by the daemon from a scene the add-on sends: see
-[Stage 2: the screen](#stage-2-the-screen). The plan it was built from, and the stages after it, are in
+[Stage 2: the screen](#stage-2-the-screen). Stage 3's voice (`voice1`) tells an add-on when somebody
+talks to the device, and, only with a capability of its own, what was said: see
+[Stage 3: the voice](#stage-3-the-voice). The plan it was built from, and the stages after it, are in
 [addon-api-plan.md](addon-api-plan.md).
 
 Everything here is checked by the daemon on every request. An add-on gets only the capabilities its
@@ -80,9 +82,11 @@ Each is one line on the consent screen, word for word:
 | `entities` | Adds entities to Home Assistant: *sensor.step*. | `entity.set` |
 | `media` | Plays video and audio from the network on this device. | `media.play`, `media.pause`, `media.resume`, `media.stop`, `media.status` |
 | `screen` | Shows a page of its own under the Add-ons tab, and a small card over the clock, which may stay over the night clock, dimmed. | `scene.set`, `scene.patch`, `screen.open`, `screen.close`, `card.clear`, `image.put`, `image.drop` (stage 2, requires `screen1`) |
+| `voice.events` | Knows when somebody talks to this device (listening, thinking, answering), never what is said. | `voice.status`; the `voice` event (stage 3, requires `voice1`) |
+| `voice.transcripts` | **Gets the words of everything said to this device, and its answers, as text: what anyone near it says to it reaches this add-on's code.** | the words in the `voice` event (stage 3, requires `voice1`; only beside `voice.events`) |
 
 `commands`, `settings` and `entities` are declared in `addon.json` exactly when their capability is
-listed.
+listed. `voice.transcripts`' line is in bold, and its words are in every screen language's catalog.
 
 ### Commands
 
@@ -642,6 +646,59 @@ again: the owner opens it again from its tile, or the add-on with `screen.open` 
 Only a page opened before the add-on had set one (drawn waiting for it) is in view the moment the add-on
 sets it. Its tile is under the Add-ons tab while it runs.
 
+## Stage 3: the voice
+
+With `voice.events` an add-on is told when somebody talks to the device: the `voice` event, each time
+the device's voice goes into another phase of a turn, as the screen's cue follows it. With
+`voice.transcripts` as well, a capability of its own whose line on the consent screen is in bold, the
+same events carry the words heard and the reply, as the device's `esphome.techo5_voice` event gives them
+to Home Assistant. Never audio, by any capability. A version that uses either requires `voice1` beside
+`api1`, so a device before stage 3 skips it; `voice.transcripts` is refused without `voice.events`. The
+voice is on every device, the Dot too.
+
+```json
+{"id": "kitchen", "api": 1, "capabilities": ["voice.events", "voice.transcripts"], "...": "the rest as for any add-on"}
+{"version": "0.2.0", "requires": ["api1", "voice1"], "api": 1, "capabilities": ["voice.events", "voice.transcripts"], "...": "..."}
+```
+
+### voice.status
+
+Answers the phase the device's voice is in now, `{"state": "idle"}` between turns, for an add-on that
+connects in the middle of one. It never carries words, with or without transcripts.
+
+### voice
+
+```json
+{"state": "listening"}
+{"state": "thinking", "heard": "turn on the kitchen light"}
+{"state": "replying", "heard": "turn on the kitchen light", "reply": "Turned on the light"}
+{"state": "idle"}
+```
+
+| Field | Means |
+| --- | --- |
+| `state` | `listening` (a turn opened: the wake word, the button, a follow-up, or a question from Home Assistant), `thinking` (Home Assistant has the words and is working on an answer), `replying` (the answer is being said, or a question Home Assistant asks is), `idle` (the turn is over, however it ended) |
+| `heard` | with `voice.transcripts`: the words heard in this turn, once they are known |
+| `reply` | with `voice.transcripts`: the answer, once it has come |
+
+The phases are the ones the screen's cue shows, in the order the device goes through them; a turn may
+skip one (a turn woken by mistake goes from `listening` to `idle`). An add-on with `voice.events` alone
+is told a phase when it changes, and nothing else. One with transcripts is told the turn's words so far
+with each phase, and again when new words come within a phase (realtime voice can hear more than once);
+`idle` carries none, as the turn is over. The words are those the screen shows, at most 1000 characters
+each. While the device's **Send voice text** switch is off, Home Assistant gets no words of a turn, and
+neither does any add-on: the phases still go.
+
+While an add-on granted transcripts is connected, its card on the setup page says so in bold:
+"Connected, and getting the words said to this device." (or, with Send voice text off, that it gets
+none now).
+
+The events go to every connection that has said hello, in order. The device's voice never waits for an
+add-on: it hands each state over and goes on, and the add-on's events are sent from a queue of their
+own; states that pile up there past 32 (only if the device is starved) let the oldest go, as each says
+the turn so far, and two in a row of the same phase are one, the latest words. Nothing of the voice is
+kept for an add-on, logged or written, so nothing is left behind when it goes.
+
 ## From Home Assistant
 
 The `addon_command` action (`esphome.<device>_addon_command`) calls a command:
@@ -672,8 +729,8 @@ and it calls `addon_command`.
 
 The daemon writes nothing per message, and logs nothing per message or connection. The socket is on
 `/run`, in RAM. An add-on's settings are written to `/data/techo5-addons/<id>/settings.json` (root's,
-`0600`) only when Save changes them. Its timers, queues, holds, entity states, scenes and what its
-media is doing are in memory only; nothing about `media.state` is logged above Debug, and nothing about
+`0600`) only when Save changes them. Its timers, queues, holds, entity states, scenes, what its
+media is doing and the voice's events are in memory only; nothing about `media.state` is logged above Debug, and nothing about the voice or
 a scene at all. Its images, put or fetched, are in memory only too, never written; a fetch that fails
 is said in the log at most once a minute for each add-on.
 
@@ -700,6 +757,11 @@ say; the add-on is told of its page, and nothing of its card), `change ID VALUE 
 `close` (the name bar's way out) do what the owner would. `tile` before the add-on has set its page
 brings the waiting page up, and the page is in view as soon as it is set, as on a device.
 
+Somebody talking to the device: `voice listening`, `thinking`, `replying` or `idle` moves the device's
+voice to that phase, `voice heard WORDS` and `voice reply WORDS` give the open turn its words, and
+`voice turn WORDS` runs a whole turn. Each is told to the add-on as a device tells it, the words only to
+one granted `voice.transcripts`.
+
 `-png page.png` draws the page to `page.png` and the card to `page-card.png` each time they change,
 with the device's own layout code, fonts and theme, at the size `-size` names: `show5` (960 by 480),
 `show8` (1280 by 800, the default) or `spot` (480 by 480, the circle's outside black; the default with
@@ -720,3 +782,5 @@ In Go, `Client.StartMedia` answers the media's id, `Client.MediaStatus` asks `me
 ops, `Client.WatchScreen` has its events arrive decoded on a channel of their own, and `Column`, `Row`,
 `Card`, `List`, `Text`, `Title`, `Button`, `Chip`, `Stepper`, `Toggle`, `Progress`, `Countdown`, `Image`, `ImageNamed`,
 `ImageData`, `Divider` and `Spacer` build blocks; a `change` event's `Number` and `Bool` read its value. `SetScene` checks a scene as the device does before sending it.
+`Client.WatchVoice` has `voice` events arrive decoded on a channel of their own, and `Client.VoiceStatus`
+asks `voice.status`.

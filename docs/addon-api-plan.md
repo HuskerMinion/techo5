@@ -801,3 +801,56 @@ line, and with the footer busy and the Call button up; it failed for the Sun and
 
 The page going with the add-on's last connection is as decided: the display puts it away, and it does
 not come back on its own when the add-on connects again; the docs now say so.
+
+## Stage 3 as built (voice)
+
+The voice half of stage 3: the `voice` events, and the words with them behind a capability of their own.
+[addon-api.md](addon-api.md#stage-3-the-voice) says what was built. Where it differs from the plan, and
+why:
+
+- **Two capabilities, `voice.events` and `voice.transcripts`**, not one `voice.events` with transcripts
+  "if asked". The plan and the decisions want transcripts behind a separate bold line; a line is a
+  capability, pinned by the catalog and the consent hash and checked by the daemon, so the words are one
+  of their own. An update that adds them asks for the box again, as any new capability does, and the
+  update's card says their line whole (the part after its colon is the warning). `voice.transcripts` is
+  refused without `voice.events`: the words ride on the voice events.
+- **The lines.** `voice.events`: "Knows when somebody talks to this device (listening, thinking,
+  answering), never what is said." `voice.transcripts`, in bold: "Gets the words of everything said to
+  this device, and its answers, as text: what anyone near it says to it reaches this add-on's code." The
+  plan's "Knows when you talk to the device (and, if asked, what you said)" became two lines, and the
+  second says plainly where the words go, as the plan asks.
+- **`voice1` and `"api": 1`.** As with `screen1`, the voice adds an op and an event and changes none, so
+  the level stays 1 and a version with either capability requires `voice1` beside `api1`; a device before
+  stage 3 skips it. The Dot may have it: it has a voice and no screen, and nothing here draws.
+- **What the phases are.** The device's own `voice.Changed`, the state the screen's cue and words are
+  drawn from, so an add-on is told exactly what the screen shows: a question Home Assistant asks is
+  `replying` while it is said, and a turn woken by mistake goes from `listening` straight to `idle`.
+- **The words follow Send voice text.** The plan gives an add-on the words "as `esphome.techo5_voice`
+  gives Home Assistant"; with the device's Send voice text switch off, Home Assistant gets none, so no
+  add-on does either, transcripts or not. The phases still go. Its card says it gets none then.
+- **`voice.status`**, not in the plan: an add-on that connects (or reconnects) in the middle of a turn
+  would otherwise not know until the next phase. It answers the phase only, never words, with or without
+  transcripts, so the words reach an add-on only as they happen.
+- **`idle` carries no words**, and an add-on with transcripts is told again when new words come within a
+  phase (realtime voice can hear more than once in a turn); one without them is told phases only.
+- **No rate limit of its own.** The events are the device's, not the add-on's requests: there are as
+  many as there are turns, and an add-on cannot make more. The device's voice never waits for an add-on:
+  it hands each state to a queue and goes on; one goroutine of the server's, there only while there is
+  something to send, sends them in order to each connection that said hello. Two states in a row of the
+  same phase are one (the latest words), and past 32 waiting the oldest go, as each says the turn so far.
+  An add-on that stops reading is disconnected by the existing 128-message rule.
+- **Where it shows that an add-on hears the words.** The plan says the card shows it. While an add-on
+  granted transcripts is connected, its card on the setup page says so in bold: "Connected, and getting
+  the words said to this device.", or "Connected; it gets no words while Send voice text is off." The
+  card is where the owner manages the add-on (its state, its log, its limits, Remove), so the line stands
+  beside what can be done about it, and nothing new is drawn on the device's screen, which a household
+  looks at all day: a mark on the clock would be one more thing on every screen and every golden, for
+  something the owner agreed to with a bold line. Left open: whether the screen should show it too (the
+  microphone pill, or the Add-ons tab's row for an add-on that also has a page); `Host.Transcribing` is
+  there for it.
+- **The lines are translated**, in every screen language's catalog (`lib/locale`), with the card's two
+  lines; the setup page, which is in English throughout, shows the English. The other consent lines are
+  still only in the setup page's code, in English.
+
+Storage, per day: nothing. The voice's queue and what was last sent are in RAM, a few hundred bytes;
+nothing of the voice is logged at any level or written, and nothing is kept per add-on.
