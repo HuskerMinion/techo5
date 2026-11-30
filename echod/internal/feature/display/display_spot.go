@@ -373,6 +373,7 @@ type Display struct {
 	vp            videoPainter
 	vask          askLatch
 	pask          askLatch // the setup page's asking, drawn (pageAsk)
+	portalAsk     askLatch // the sign-in page drawn (portal_spot.go), so a tap answers the page on the screen
 	videoLit      uint64
 
 	// notifyLit is the last notification that lit the face, once per notification like videoLit.
@@ -874,6 +875,10 @@ func (d *Display) gesture(g touch.Gesture) {
 		d.wake()
 		return
 	}
+	// The sign-in page takes every finger while it is up (portal_spot.go).
+	if d.portalGestureSpot(g) {
+		return
+	}
 	// A DLNA video asking to be shown, the same way; then the video face, which takes every finger.
 	if _, _, _, asking := video.Get().Asking(); asking {
 		if id, ok := d.vask.answerable(time.Now()); ok && g.Kind == touch.Tap {
@@ -1096,6 +1101,11 @@ func (d *Display) gesture(g touch.Gesture) {
 		d.mu.Lock()
 		idle := pageIdle(d.view.Phase)
 		d.mu.Unlock()
+		// The network wanting a sign-in, its notice put away: the clock brings it back (portal_spot.go).
+		if idle && portalNoticeAgain() {
+			d.wake()
+			return
+		}
 		if idle && d.clockTapTaken() {
 			return
 		}
@@ -1834,6 +1844,9 @@ func (d *Display) frame() (next time.Duration) {
 		s.takes = takes.Get().Card()
 		s.setupAsking = s.takes.Up()
 	}
+	// A hotel's or guest network wanting a sign-in, and the hotspot a phone signs in through: under the
+	// above, over first run and everything else (portal_spot.go).
+	d.portalSceneSpot(&s, now)
 	// First run still to do takes the face (firstrun_spot.go), under all of the above.
 	if s.firstRunUp = d.firstRunActive(); s.firstRunUp {
 		s.firstRun = d.firstRunView(now)
@@ -1976,7 +1989,9 @@ func (d *Display) frame() (next time.Duration) {
 	for pending := true; pending; {
 		select {
 		case reply := <-d.shots:
-			reply <- skinnedCopy(d.dev.Canvas(), plain)
+			img := skinnedCopy(d.dev.Canvas(), plain)
+			d.r.hideSecretsSpot(img)
+			reply <- img
 		default:
 			pending = false
 		}

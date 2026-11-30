@@ -83,8 +83,15 @@ func TestRoundScenesDraw(t *testing.T) {
 		week = append(week, hass.Day{When: at.AddDate(0, 0, i), Condition: c, High: float64(78 - 3*i), Low: float64(55 - 2*i), Rain: 10 * i})
 	}
 	scenes := map[string]roundScene{
-		"lost-home-spot":       {now: at, phase: "idle", weather: sky, linkDown: linkNoHome},
-		"portal-sign-in-spot":  {now: at, phase: "idle", weather: sky, linkDown: linkPortal},
+		"lost-home-spot":                {now: at, phase: "idle", weather: sky, linkDown: linkNoHome},
+		"portal-sign-in-spot":           {now: at, phase: "idle", weather: sky, linkDown: linkPortal},
+		"portal-notice-spot":            {now: at, phase: "idle", linkDown: linkPortal, portal: &portalView{page: portalNotice, episode: 1, capable: true, mac: "02:00:00:00:ab:12"}},
+		"portal-notice-no-hotspot-spot": {now: at, phase: "idle", linkDown: linkPortal, portal: &portalView{page: portalNotice, episode: 1, mac: "02:00:00:00:ab:12"}},
+		"portal-starting-spot":          {now: at, phase: "idle", linkDown: linkPortal, portal: &portalView{page: portalStarting, episode: 1, capable: true}},
+		"portal-hotspot-spot": {now: at, phase: "idle", linkDown: linkPortal, portal: &portalView{page: portalRunning, episode: 1, capable: true, name: "TECHO5-AB12",
+			password: "k7mq3vtx9cwe", code: "WIFI:T:WPA;S:TECHO5-AB12;P:k7mq3vtx9cwe;;", left: 9*time.Minute + 41*time.Second, phones: 1}},
+		"portal-online-spot":   {now: at, phase: "idle", portal: &portalView{page: portalOnline, episode: 1, capable: true}},
+		"portal-failed-spot":   {now: at, phase: "idle", linkDown: linkPortal, portal: &portalView{page: portalFailed, episode: 1, mac: "02:00:00:00:ab:12"}},
 		"lost-wifi-muted-spot": {now: at, phase: "idle", weather: sky, muted: true, linkDown: linkNoWifi},
 		"lost-home-night-spot": {now: at, phase: "idle", redClock: true, linkDown: linkNoHome},
 		"failed-spot":          {now: at, phase: "lingering", heard: "Turn off the porch light", failed: voice.FailedNoHome},

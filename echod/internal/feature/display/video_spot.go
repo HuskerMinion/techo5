@@ -24,7 +24,7 @@ func videoCoveredSpot(s roundScene) bool {
 	// A cue's rim, and its captions while they stay: the video stays paused until they are gone.
 	turn := s.phase == "listening" || s.phase == "thinking" || s.phase == "replying" || cueLit(s.cue) ||
 		(s.cue != "" && (cueWords(s.cue, s.heard, s.reply) != "" || s.failed != ""))
-	return s.call.Phase != phone.Idle || s.ringing.any() || s.pin.open || s.setupAsking || s.showVideoAsk || s.btPairing ||
+	return s.call.Phase != phone.Idle || s.ringing.any() || s.pin.open || s.setupAsking || s.portal != nil || s.showVideoAsk || s.btPairing ||
 		s.showCamera || s.sheetOpen || s.menuOpen || s.announceRecording || s.showReminder || s.showAnnouncement || turn
 }
 
