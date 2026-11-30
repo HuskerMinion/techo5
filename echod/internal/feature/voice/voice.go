@@ -166,7 +166,9 @@ func build() *Voice {
 	// The action button is the only one where a hold means something different from a press, and what
 	// it means is the conversation's to decide. The other buttons are somebody else's listeners.
 	buttons.Get().Events.Listen(func(e buttons.Event) {
-		if e.Name != buttons.Action {
+		// A press something else has taken for the while (buttons.Claim: the sign-in on a Dot) is not
+		// the assistant's.
+		if e.Name != buttons.Action || buttons.Claimed(e) {
 			return
 		}
 		switch e.Kind {

@@ -117,14 +117,14 @@ logger_syslog=0
 // dnsmasq's line: the hotspot only, leases in /run, upstream named, nothing logged, no file read.
 func TestDnsmasqArgs(t *testing.T) {
 	want := []string{
-		"--keep-in-foreground", "--conf-file=/dev/null", "--user=techo5-dns", "--group=inet",
+		"--keep-in-foreground", "--conf-file=/run/techo5/portal/dnsmasq.conf", "--user=techo5-dns", "--group=inet",
 		"--interface=ap0", "--except-interface=lo", "--bind-interfaces", "--listen-address=10.213.47.1",
 		"--no-resolv", "--no-hosts", "--no-poll", "--server=192.0.2.53",
 		"--domain-needed", "--bogus-priv",
 		"--dhcp-range=10.213.47.10,10.213.47.60,255.255.255.0,15m", "--dhcp-lease-max=16",
 		"--dhcp-option=option:router,10.213.47.1", "--dhcp-option=option:dns-server,10.213.47.1",
 		"--dhcp-authoritative", "--dhcp-leasefile=/run/techo5/portal/leases",
-		"--pid-file=/run/techo5/portal/dnsmasq.pid", "--quiet-dhcp", "--log-facility=/dev/null",
+		"--pid-file=/run/techo5/portal/dnsmasq.pid", "--quiet-dhcp", "--log-facility=-",
 	}
 	got := testPlan().dnsmasqArgs()
 	if !slices.Equal(got, want) {

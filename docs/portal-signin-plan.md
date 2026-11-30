@@ -44,7 +44,9 @@ What the bench test showed (Show 5 1st gen, with a fake portal on a second Show)
 | Echo Spot | Unknown | Check `iw list` |
 | Echo Show 8 2nd gen (mt7663s) | Unknown | Check `iw list` |
 | Skylight | Unknown (brcmfmac) | Check `iw list` |
-| Echo Dots | No `ap0` | Out of scope: no screen to show the password anyway |
+| Echo Dot 3rd gen, Echo Input | Yes (same MT7668 and driver as the Show 5) | Tried by hand (hostapd, dnsmasq, the fence, a phone online); the password is spoken |
+| Echo Dot 2nd gen, Echo 2nd gen | No (the driver hung) | Detection and a spoken notice only |
+| Echo Dot 5th gen | Untried | Detection and a spoken notice only |
 
 A device without a working hotspot gets only the detection and the message (step 1).
 
@@ -103,6 +105,29 @@ someone at the screen can read, and that leads nowhere except the network the Sh
   serves only 2.4 GHz channels allowed on the world domain (1 to 11).
 - **Unchanged.** The portal network itself stays untrusted, as it is today. Home Assistant traffic is
   protected by Tailscale and the API key.
+
+## On a Dot (Echo Dot 3rd gen, Echo Input)
+
+No screen, so everything is said, from clips recorded once with Piper (`tools/make-dot-prompts.py`, as
+Improv's are; English only, as those are) and played on the Dot's own speaker: no Home Assistant is
+there to speak for it on such a network.
+
+- **Notice:** once per finding, "This Wi-Fi network wants you to sign in on a web page. To sign in with
+  your phone, hold my action button for a second." Self-started, so it waits out quiet hours.
+- **Start:** a hold (700 ms) of the action button, only while a sign-in is wanted and no hotspot runs.
+  The hold is otherwise the second assistant's and the setup page's; on a network that wants a sign-in
+  neither is any use (no Home Assistant), and a setup page open to a hotel's network is unwanted, so the
+  sign-in takes it (`buttons.Claim`). The long hold (5 s, Bluetooth pairing) stays pairing's, and takes
+  back a hotspot its own hold had just started.
+- **Password:** 16 digits (about 53 bits), said one at a time in four groups of four. Digits sound
+  alike in no voice the way b, d, e and v do. The name, `TECHO5-` and four hex digits of the MAC as on the
+  Show, is spelled out.
+- **While it runs:** a press says the name and password again, a hold stops it; every press of the
+  action button is the sign-in's (no turn, no setup-page let-in, no radio). The ring pulses violet.
+- **Stops:** said for online, the ten minutes, a stop and a failure.
+- **Image:** `hostapd` and `dnsmasq` in techo5-dot's `packages-donut.txt` (Dot 3 and Input image only,
+  about 1.4 MB installed); `techo5-dns` (uid 90, in `inet`) made by its boot.sh. No `iw`: ap0 is there
+  from the start, and the link's frequency comes from the supplicant.
 
 ## Where it goes in the code
 

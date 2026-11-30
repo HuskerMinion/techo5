@@ -104,3 +104,21 @@ func TestDoneNeedsTheSessionAndThePagesToken(t *testing.T) {
 		t.Error("a Done that was refused ended the session all the same")
 	}
 }
+
+// A press something else has taken for the while (buttons.Claim: the sign-in on a Dot) lets no browser
+// in; the same press, once nothing takes it, does.
+func TestClaimedPressLetsNobodyIn(t *testing.T) {
+	f, _ := in(t)
+	other := ask(t, f)
+	press := buttons.Event{Name: buttons.Action, Kind: buttons.Tap}
+	cancel := buttons.Claim(func(e buttons.Event) bool { return e == press })
+	f.button(press)
+	cancel()
+	if f.letIn(other.Value) {
+		t.Fatal("a claimed press let the browser in")
+	}
+	f.button(press)
+	if !f.letIn(other.Value) {
+		t.Error("the press, no longer claimed, did not let the browser in")
+	}
+}

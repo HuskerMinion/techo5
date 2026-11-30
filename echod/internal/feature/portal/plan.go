@@ -25,6 +25,10 @@ const (
 	runDir = "/run/techo5/portal"
 
 	hostapdConf = runDir + "/hostapd.conf"
+	// dnsmasqConf is the file dnsmasq is told to read in place of its own /etc/dnsmasq.conf: empty, so
+	// everything it does is on its command line. Not /dev/null, which on a Dot not yet updated past its
+	// boot image's fault is a plain file anybody's program may have written into.
+	dnsmasqConf = runDir + "/dnsmasq.conf"
 	hostapdPid  = runDir + "/hostapd.pid"
 	dnsmasqPid  = runDir + "/dnsmasq.pid"
 	leaseFile   = runDir + "/leases"
@@ -117,14 +121,15 @@ func (p plan) hostapdConfig() string {
 }
 
 // dnsmasqArgs is dnsmasq's command line: DHCP and DNS on the hotspot only, from the hotspot's address
-// only, names asked of the device's own name servers, leases in /run, no file of its own read, and
-// nothing logged (not even DHCP, which would name the phones). It drops root for dnsUser once its
+// only, names asked of the device's own name servers, leases in /run, no file of its own read (only the
+// session's empty dnsmasqConf), and nothing logged (not even DHCP, which would name the phones): what
+// little it says of itself goes to its stderr, which the session reads and drops. It drops root for dnsUser once its
 // sockets are open, keeping only the capabilities DHCP needs, which dnsmasq does by itself.
 func (p plan) dnsmasqArgs() []string {
 	gw := p.gateway()
 	args := []string{
 		"--keep-in-foreground",
-		"--conf-file=/dev/null",
+		"--conf-file=" + dnsmasqConf,
 		"--user=" + p.dnsUser, "--group=" + p.dnsGroup,
 		"--interface=" + apIface, "--except-interface=lo", "--bind-interfaces",
 		"--listen-address=" + gw,
@@ -143,7 +148,7 @@ func (p plan) dnsmasqArgs() []string {
 		"--dhcp-leasefile="+leaseFile,
 		"--pid-file="+dnsmasqPid,
 		"--quiet-dhcp",
-		"--log-facility=/dev/null",
+		"--log-facility=-",
 	)
 }
 
@@ -675,15 +680,27 @@ const passwordChars = "abcdefghjkmnpqrstuvwxyz23456789"
 const passwordLen = 12
 
 // newPassword is a fresh password from the system's random source.
-func newPassword() (string, error) {
-	b := make([]byte, passwordLen)
-	max := big.NewInt(int64(len(passwordChars)))
+func newPassword() (string, error) { return newPasswordOf(passwordChars, passwordLen) }
+
+// spokenChars and spokenLen are a password a device with no screen says aloud (speaksPassword): digits
+// only, which are said the same way in any voice and typed from one keyboard, and none of which sounds
+// like another the way b, d, e and v do. 16 of 10 is about 53 bits, near the 59 of the one on a screen,
+// said in four groups of four.
+const (
+	spokenChars = "0123456789"
+	spokenLen   = 16
+)
+
+// newPasswordOf is n characters picked at random from chars.
+func newPasswordOf(chars string, n int) (string, error) {
+	b := make([]byte, n)
+	max := big.NewInt(int64(len(chars)))
 	for i := range b {
-		n, err := rand.Int(rand.Reader, max)
+		k, err := rand.Int(rand.Reader, max)
 		if err != nil {
 			return "", fmt.Errorf("portal: no randomness for a password: %w", err)
 		}
-		b[i] = passwordChars[n.Int64()]
+		b[i] = chars[k.Int64()]
 	}
 	return string(b), nil
 }

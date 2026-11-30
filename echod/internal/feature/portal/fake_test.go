@@ -10,6 +10,10 @@ import (
 	"sync"
 )
 
+// The tests are of a device that may open the hotspot, whatever the build: a Dot build's is the Dot 3's
+// board (here_dot.go), which the machine running them is not.
+func init() { hotspotHere = func() bool { return true } }
+
 // fakeHost is a device for the tests: it records every command and process, keeps its files in memory,
 // and fails a command, or brings hostapd up or not, as a test says.
 type fakeHost struct {

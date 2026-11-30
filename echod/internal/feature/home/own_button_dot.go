@@ -18,10 +18,11 @@ import (
 //
 // Not while something else has the microphones, or just had them: the two taps then were the press that
 // started a recording of takes and the one that stopped it (feature/takes), and music is not what either
-// was for.
+// was for. Nor while the taps are taken for the while (buttons.Claim: the sign-in's hotspot, where a tap
+// says its password again).
 func init() {
 	buttons.Get().Events.Listen(func(e buttons.Event) {
-		if e.Name != buttons.Action || e.Kind != buttons.DoubleTap || voice.MicTaken() {
+		if e.Name != buttons.Action || e.Kind != buttons.DoubleTap || voice.MicTaken() || buttons.Claimed(e) {
 			return
 		}
 		safe.Go("radio button", func() {

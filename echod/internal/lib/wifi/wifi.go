@@ -52,6 +52,7 @@ type Status struct {
 	Connected bool // associated and authenticated
 	Address   string
 	State     string // the supplicant's word for it
+	Freq      int    // the link's frequency in MHz, 0 when the supplicant does not say
 }
 
 // Available reports whether this device has a supplicant to talk to.
@@ -108,6 +109,8 @@ func Current(ctx context.Context) Status {
 		case "wpa_state":
 			st.State = strings.ToLower(v)
 			st.Connected = v == "COMPLETED"
+		case "freq":
+			st.Freq, _ = strconv.Atoi(v)
 		}
 	}
 	st.Address = address()

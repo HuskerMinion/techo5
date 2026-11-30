@@ -26,8 +26,12 @@
 // Which devices: the hotspot is Amazon's ap0 beside wlan0, which a Show 5 1st gen has (and the Show 8
 // 1st gen, on the same chip). It is offered wherever ap0 is there along with the tools, and taken back
 // for the rest of the boot the first time it fails to come up, so a device whose ap0 does not work as an
-// access point says what the network wants and how else to get on, without the button. The Dots, which
-// have neither ap0 nor a screen, and the tablets, whose Wi-Fi is Android's, do without it entirely.
+// access point says what the network wants and how else to get on, without the button. The tablets,
+// whose Wi-Fi is Android's, do without it entirely.
+//
+// An Echo Dot 3rd gen and an Echo Input have the same ap0 and no screen: a hold of the action button
+// starts the hotspot there, and the Dot says its name and password aloud (device.go). The other Dots
+// look for a network that wants a sign-in and say so, without the hotspot (here_dot.go).
 package portal
 
 import (
@@ -122,6 +126,26 @@ type State struct {
 // Changed fires when anything in State does, for the screen to draw again.
 var Changed hook.Hook[struct{}]
 
+// Stop is why a hotspot ended, for a device with no screen to say so (dot.go).
+type Stop int
+
+const (
+	// StopOnline is the network having let the device on.
+	StopOnline Stop = iota
+	// StopTime is the ten minutes being up.
+	StopTime
+	// StopCanceled is the person at the device having stopped it.
+	StopCanceled
+	// StopFailed is a hotspot that could not start.
+	StopFailed
+	// StopOther is anything else: the link moving to another network, a process of it stopping, its
+	// fence changed.
+	StopOther
+)
+
+// Stopped fires once a hotspot has ended, or failed to start, with why.
+var Stopped hook.Hook[Stop]
+
 // link is the Wi-Fi link as a look sees it.
 type link struct {
 	network string // the network's name
@@ -142,14 +166,18 @@ type Portal struct {
 	mac     func() string
 	wan     func() string
 	now     func() time.Time
+	// freq is the Wi-Fi link's frequency in MHz from the supplicant, for an image without iw.
+	freq func(context.Context) int
 
 	kick chan struct{}
 
 	mu     sync.Mutex
 	st     State
 	failed bool // the hotspot failed to come up this boot
-	tools  int  // hostapd, dnsmasq and the firewall's tools are in the image: 1, not: -1, not looked yet: 0
-	radio  int  // what the link's phy said: 0 not yet, -1 no access point, 1 one, 2 one of one channel
+	// capable is what the last State found of capableLocked, for a press that must not wait on a look.
+	capable bool
+	tools   int // hostapd, dnsmasq and the firewall's tools are in the image: 1, not: -1, not looked yet: 0
+	radio   int // what the link's phy said: 0 not yet, -1 no access point, 1 one, 2 one of one channel
 	// toolsAt and radioAt are when a look that found nothing was made: it is made again after relook,
 	// so that a firewall busy at boot, or a radio not up yet, does not take the hotspot away for good.
 	toolsAt, radioAt time.Time
@@ -195,6 +223,7 @@ func newPortal(h host) *Portal {
 		home:    func() bool { return firstrun.HomeConnected() },
 		resolve: resolveVia,
 		mac:     wifi.MAC,
+		freq:    func(ctx context.Context) int { return wifi.Current(ctx).Freq },
 		wan:     layout.WifiInterface,
 		now:     time.Now,
 		kick:    make(chan struct{}, 1),
@@ -210,13 +239,14 @@ func (p *Portal) State() State {
 	defer p.mu.Unlock()
 	st := p.st
 	st.Capable = p.capableLocked()
+	p.capable = st.Capable
 	return st
 }
 
 // capableLocked is whether a hotspot can be opened here: ap0 there, the tools in the image, and no
 // failure to come up this boot.
 func (p *Portal) capableLocked() bool {
-	if p.failed {
+	if p.failed || !hotspotHere() {
 		return false
 	}
 	if p.tools == 0 || (p.tools == -1 && p.now().Sub(p.toolsAt) >= relook) {
@@ -272,7 +302,14 @@ const relook = time.Minute
 // StartFromScreen opens the hotspot. Only the press on the screen's Sign in button calls it: there is
 // no entity, action or page anywhere else that does. It does nothing unless the network wants a sign-in
 // and this device can, or one is already up; it reports whether it started one.
-func (p *Portal) StartFromScreen() bool {
+func (p *Portal) StartFromScreen() bool { return p.startHere() }
+
+// StartFromButton is StartFromScreen for a device with no screen: only a hold of its own action button
+// calls it (dot.go), never anything from the network.
+func (p *Portal) StartFromButton() bool { return p.startHere() }
+
+// startHere is a start asked for by somebody at the device.
+func (p *Portal) startHere() bool {
 	p.mu.Lock()
 	if !p.st.Detected || !p.capableLocked() || p.sess != nil || p.st.Hotspot.Phase == Starting || p.st.Hotspot.Phase == Running {
 		p.mu.Unlock()
@@ -327,7 +364,7 @@ func (p *Portal) Run(ctx context.Context) error {
 	for {
 		select {
 		case <-ctx.Done():
-			p.end("the daemon is stopping", Off)
+			p.end(whyStopping, Off)
 			return nil
 		case <-t.C:
 		case <-p.kick:
@@ -467,6 +504,7 @@ func (p *Portal) open(ctx context.Context, now time.Time, l link) {
 		p.mu.Unlock()
 		slog.Warn("portal: the hotspot could not start; it is not offered again until a restart", "err", err)
 		Changed.Emit(struct{}{})
+		Stopped.Emit(StopFailed)
 		return
 	}
 	if p.cancel || p.st.Hotspot.Phase != Starting {
@@ -475,6 +513,7 @@ func (p *Portal) open(ctx context.Context, now time.Time, l link) {
 		p.mu.Unlock()
 		s.teardown()
 		slog.Info("portal: hotspot stopped", "why", "canceled", "phones", 0)
+		Stopped.Emit(StopCanceled)
 		return
 	}
 	p.sess, p.sessNet, p.lost, p.guardAt = s, l.network, 0, now
@@ -499,6 +538,9 @@ func (p *Portal) plan(ctx context.Context) (plan, error) {
 	freq := 0
 	if out, err := p.h.run(ctx, "iw", "dev", wan, "link"); err == nil {
 		freq = linkFreq(out)
+	} else if p.freq != nil {
+		// No iw in the image (the Dots'): the supplicant says what frequency the link is on.
+		freq = p.freq(ctx)
 	}
 	def, _ := p.h.run(ctx, "ip", "-4", "route", "show", "default")
 	gw := defaultGateway(def, wan)
@@ -523,6 +565,9 @@ func (p *Portal) plan(ctx context.Context) (plan, error) {
 		return plan{}, err
 	}
 	pw, err := newPassword()
+	if speaksPassword() {
+		pw, err = newPasswordOf(spokenChars, spokenLen)
+	}
 	if err != nil {
 		return plan{}, err
 	}
@@ -698,9 +743,9 @@ func (p *Portal) keep(ctx context.Context, now time.Time, l link, canceled bool)
 	why, next := "", Off
 	switch {
 	case canceled:
-		why = "canceled"
+		why = whyCanceled
 	case !now.Before(until):
-		why = "ten minutes"
+		why = whyTime
 	case s.gone():
 		why = "a process of it stopped"
 	case lost >= 2:
@@ -748,6 +793,14 @@ func (p *Portal) keep(ctx context.Context, now time.Time, l link, canceled bool)
 	}
 }
 
+// The two stops that are said apart from the rest (Stop).
+const (
+	whyCanceled = "canceled"
+	whyTime     = "ten minutes"
+	// whyStopping is the daemon stopping, which nothing says aloud.
+	whyStopping = "the daemon is stopping"
+)
+
 // end takes the session down, and says which phase follows it.
 func (p *Portal) end(why string, next Phase) {
 	p.mu.Lock()
@@ -771,10 +824,21 @@ func (p *Portal) end(why string, next Phase) {
 		p.st.Hotspot = Hotspot{}
 	}
 	p.mu.Unlock()
+	stop := StopOther
 	if next == Online {
+		stop = StopOnline
 		slog.Info("portal: online; hotspot stopped", "phones", phones)
 	} else {
+		switch why {
+		case whyCanceled:
+			stop = StopCanceled
+		case whyTime:
+			stop = StopTime
+		}
 		slog.Info("portal: hotspot stopped", "why", strings.TrimPrefix(why, "portal: "), "phones", phones)
 	}
 	Changed.Emit(struct{}{})
+	if why != whyStopping {
+		Stopped.Emit(stop)
+	}
 }

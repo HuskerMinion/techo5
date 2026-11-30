@@ -2792,8 +2792,27 @@ What it can and can't reach:
 Which devices: the Echo Show 5 1st gen has been tried. The Echo Show 8 1st gen has the same Wi-Fi chip
 and should work. Others get the button only if their Wi-Fi has the second interface it needs (`ap0`);
 on a device where it won't start, the screen says so once and from then on shows only the notice. The
-Echo Spot shows **Wi-Fi sign-in needed** on its clock but has no button. The Echo Dots and the tablets
-don't check.
+Echo Spot shows **Wi-Fi sign-in needed** on its clock but has no button. The Echo Dot 3rd gen and the
+Echo Input sign in by voice (below). The other Echo Dots and the Echo 2nd gen say a sign-in is wanted
+and how else to get on, without the hotspot. The tablets don't check.
+
+On an Echo Dot 3rd gen or an Echo Input, which have no screen, the Dot speaks instead (the Echo Input
+through what is plugged into its line out):
+
+1. When the network wants a sign-in, the Dot says so once, and to **hold the action button** for a
+   second to sign in with your phone. In quiet hours it waits until they end.
+2. Hold the action button until the tone. The Dot opens its network and says its name (`TECHO5-` and
+   four characters, spelled out) and its password: 16 digits, said one at a time in four groups of
+   four. The ring pulses violet while the network is up.
+3. Join it on your phone and sign in as above. **Press** the action button to hear the name and the
+   password again; **hold** it to stop the network.
+4. The Dot says when it's online, when the 10 minutes are up, and when its network stops.
+
+While a sign-in is wanted, the hold is the sign-in's, not the second assistant's or the setup page's;
+while the Dot's network is up, every press of the action button is the sign-in's. A longer hold still
+starts Bluetooth pairing, and takes back a network that hold had just started. The same rules as on a
+Show apply: only the button starts it, the password is said and never logged or sent to Home
+Assistant, and the phone reaches only the network's sign-in page and the internet.
 
 Without the button, use the network's own way to register a device, if it has one: many schools and
 some hotels have a page for registering a device by its Wi-Fi address (MAC). The setup page shows the

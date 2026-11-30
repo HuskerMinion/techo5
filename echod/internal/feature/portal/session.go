@@ -150,7 +150,12 @@ func (s *session) open(ctx context.Context) error {
 	if err := h.chown(leaseFile, pl.dnsUser, pl.dnsGroup); err != nil {
 		return err
 	}
-	d, err := h.start("dnsmasq", pl.dnsmasqArgs(), nil)
+	if err := h.write(dnsmasqConf, nil, 0o600); err != nil {
+		return err
+	}
+	// Its stderr is read and dropped: a pipe of its own rather than /dev/null, which is not to be counted
+	// on (dnsmasqConf), and nothing of what it says is kept.
+	d, err := h.start("dnsmasq", pl.dnsmasqArgs(), func(string) {})
 	if err != nil {
 		return err
 	}
@@ -414,6 +419,7 @@ func undo(h host, wantOff bool) {
 		}
 	}
 	_ = h.removeAll(hostapdConf)
+	_ = h.removeAll(dnsmasqConf)
 	_ = h.removeAll(leaseFile)
 	if whole && !keepGuard && !h.exists(madeAP) {
 		_ = h.removeAll(runDir)
