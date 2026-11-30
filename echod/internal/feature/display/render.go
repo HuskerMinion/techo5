@@ -375,6 +375,10 @@ type scene struct {
 // renderer draws scenes onto one canvas. Faces are made once: parsing a font is cheap, but
 // building a face at each size is not something to do per frame.
 type renderer struct {
+	// sheetFrames counts the settings screens drawn, under zmu, for a held stepper to tell a frame
+	// drawn since its step from one that was under way already (zoneFrameAt). The Show's alone: the
+	// Spot's settings have no held stepper.
+	sheetFrames uint64
 	// appsDrawn is whether the last frame drew a panel's apps list (apps_pop.go): only then do fingers go
 	// to it, since a page drawn instead of it (a camera, an alert, a turn) is what they are for. It is
 	// the last finished frame's, published as the frame ends: a tap while the next frame is still being

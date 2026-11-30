@@ -52,7 +52,7 @@ func (c *stepClock) timed() bool {
 // drawn is two settings screens drawn since the last step, the second of which shows it.
 func drawn(d *Display) {
 	d.r.zmu.Lock()
-	d.r.frames += 2
+	d.r.sheetFrames += 2
 	d.r.zmu.Unlock()
 }
 

@@ -215,3 +215,11 @@ func (d *Display) stepperTapped() bool {
 	d.stepperStop()
 	return repeated
 }
+
+// zoneFrameAt is zoneAt, and how many settings screens had been drawn when it was.
+func (r *renderer) zoneFrameAt(x, y int) (zone, uint64, bool) {
+	r.zmu.Lock()
+	defer r.zmu.Unlock()
+	z, ok := zoneIn(r.zones, image.Pt(x, y), r.s(zoneSlop))
+	return z, r.sheetFrames, ok
+}

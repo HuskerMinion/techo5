@@ -42,9 +42,6 @@ type paint struct {
 	zmu              sync.Mutex
 	zones, pending   []zone
 	cardMax, pickMax int
-	// frames counts the settings screens drawn, under zmu, for a held stepper to tell a frame drawn
-	// since its step from one that was under way already (zoneFrameAt).
-	frames uint64
 
 	// fc is the text sizes, when a device sets its own; round is a round panel, whose scroll
 	// indicator follows the circle's edge.
@@ -448,14 +445,6 @@ func (r *paint) zoneAt(x, y int) (zone, bool) {
 	r.zmu.Lock()
 	defer r.zmu.Unlock()
 	return zoneIn(r.zones, image.Pt(x, y), r.s(zoneSlop))
-}
-
-// zoneFrameAt is zoneAt, and how many settings screens had been drawn when it was.
-func (r *paint) zoneFrameAt(x, y int) (zone, uint64, bool) {
-	r.zmu.Lock()
-	defer r.zmu.Unlock()
-	z, ok := zoneIn(r.zones, image.Pt(x, y), r.s(zoneSlop))
-	return z, r.frames, ok
 }
 
 // zoneSlop is a finger's reach around a zone, in the Show 5's pixels: the same in millimeters on every
