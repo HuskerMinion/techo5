@@ -781,15 +781,16 @@ func (c *Client) Entities(domain string) ([]Entity, error) {
 }
 
 // MusicAssistantFor finds Music Assistant's own player for this device: the one it plays through the
-// media player it owns here. own is this device's media player entity, and name is what this device calls
-// itself - which is what it announces to Music Assistant over Sendspin, and so what Music Assistant names
-// its player. Empty when there is none.
+// media player it owns here. own is this device's media player entity, name is what this device calls
+// itself (announced to Music Assistant over Sendspin), and haName is the name the device has in Home
+// Assistant (name_by_user or name). Music Assistant 2.10 renames its player after the HA device name
+// once someone names the device in Home Assistant (#672), so both names are tried. Empty when there is none.
 //
 // Two ways, because what Music Assistant puts in active_queue changed: it used to be the entity id of this
 // device's own player, and it is now the queue's own id (up<id>, which is the entity's unique_id as
 // well) - so that test alone finds nothing, on every device running it. The name is what holds, and
 // mass_player_type tells a player from a queue when both are named for the device.
-func (c *Client) MusicAssistantFor(own, name string) (string, error) {
+func (c *Client) MusicAssistantFor(own, name, haName string) (string, error) {
 	out, err := c.do("GET", "/api/states", nil)
 	if err != nil {
 		return "", err
@@ -805,7 +806,7 @@ func (c *Client) MusicAssistantFor(own, name string) (string, error) {
 	// Assistant's. But where Home Assistant gave the clean entity id to Music Assistant's player and the
 	// device's own ESPHome entity a "_speaker" one, own is that Music Assistant player; skipping it alone
 	// left nothing (#485), so it stands as the last resort when it is a Music Assistant player of this name.
-	named, ownMatch := "", ""
+	named, namedHA, ownMatch := "", "", ""
 	for _, s := range states {
 		if !strings.HasPrefix(s.EntityID, "media_player.") {
 			continue
@@ -819,11 +820,12 @@ func (c *Client) MusicAssistantFor(own, name string) (string, error) {
 				return s.EntityID, nil
 			}
 		}
-		if name == "" {
-			continue
-		}
 		friendly, _ := s.Attributes["friendly_name"].(string)
-		if !strings.EqualFold(strings.TrimSpace(friendly), strings.TrimSpace(name)) {
+		frNorm := strings.ToLower(strings.TrimSpace(friendly))
+		matchesName := name != "" && strings.EqualFold(strings.TrimSpace(name), strings.TrimSpace(friendly))
+		matchesHA := haName != "" && strings.EqualFold(strings.TrimSpace(haName), strings.TrimSpace(friendly))
+		if !matchesName && !matchesHA {
+			_ = frNorm
 			continue
 		}
 		// A queue named for the device as well is not the thing to resume or unjoin, so it is not the
@@ -839,14 +841,38 @@ func (c *Client) MusicAssistantFor(own, name string) (string, error) {
 			continue
 		}
 		if kind == "player" {
-			return s.EntityID, nil
+			if matchesName {
+				return s.EntityID, nil
+			}
+			if namedHA == "" {
+				namedHA = s.EntityID
+			}
+			continue
 		}
-		named = s.EntityID
+		if matchesName && named == "" {
+			named = s.EntityID
+		}
 	}
 	if named != "" {
 		return named, nil
 	}
+	if namedHA != "" {
+		return namedHA, nil
+	}
 	return ownMatch, nil
+}
+
+// HADeviceName returns the name Home Assistant has given the device that owns own (name_by_user, then
+// name). Empty when the template finds nothing or the call fails. Used to match Music Assistant players
+// that were renamed after the HA device name (#672).
+func (c *Client) HADeviceName(own string) string {
+	tmpl := "{%- set d = device_id(" + "'" + own + "'" + ") -%}" +
+		"{%- if d -%}{{ device_attr(d, 'name_by_user') or device_attr(d, 'name') or '' }}{%- endif -%}"
+	out, err := c.Render(tmpl)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(out)
 }
 
 // RemoveOwnEntry deletes Home Assistant's ESPHome entry for the device whose Wi-Fi address is mac

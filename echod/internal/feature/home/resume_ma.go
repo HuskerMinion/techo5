@@ -52,10 +52,12 @@ func resumeMusicAssistant() {
 // when the device is allowed to perform Home Assistant actions (the ESPHome integration's option for
 // it); otherwise Home Assistant says so in its own log and repairs.
 func resumeOverAPI() {
+	own := speakerEntity()
+	haName := hass.Get().HADeviceName(own)
 	unheard := false
 	component.CallService.Emit(component.Call{
 		Service:   "media_player.media_play",
-		Templates: map[string]string{"entity_id": maPlayerTemplate(speakerEntity(), config.Get().Device.Name)},
+		Templates: map[string]string{"entity_id": maPlayerTemplate(own, config.Get().Device.Name, haName)},
 		Unheard:   func() { unheard = true },
 	})
 	if unheard {
@@ -66,8 +68,9 @@ func resumeOverAPI() {
 }
 
 // maPlayerTemplate is a Home Assistant template naming Music Assistant's player for the device whose
-// own media player is own and whose name is name: the one whose active queue is own, or else the
-// player of that name (a queue of that name only when nothing else is).
+// own media player is own, whose device name is name, and whose Home Assistant device name is haName.
+// Music Assistant 2.10 renames its player after the HA device name once someone names the device in
+// Home Assistant (#672), so both names are tried: name first, haName as a fallback.
 //
 // own is skipped in the search, so a device whose own player is named for itself is not mistaken for
 // Music Assistant's player of the same name. But where Home Assistant has given the clean entity id to
@@ -75,18 +78,23 @@ func resumeOverAPI() {
 // Assistant player, and skipping it alone left nothing to resume (#485); so own stands as the last
 // resort when it is itself a Music Assistant player of this name. An empty answer renders as 'none', a
 // media_player target Home Assistant takes as nothing rather than rejecting the call.
-func maPlayerTemplate(own, name string) string {
+func maPlayerTemplate(own, name, haName string) string {
 	q := func(s string) string { return "'" + strings.NewReplacer(`\`, `\\`, `'`, `\'`).Replace(s) + "'" }
-	return "{%- set own = " + q(own) + " -%}{%- set name = " + q(strings.ToLower(strings.TrimSpace(name))) + " -%}" +
-		"{%- set ns = namespace(q='', p='', n='', o='') -%}" +
+	return "{%- set own = " + q(own) + " -%}" +
+		"{%- set name = " + q(strings.ToLower(strings.TrimSpace(name))) + " -%}" +
+		"{%- set ha = " + q(strings.ToLower(strings.TrimSpace(haName))) + " -%}" +
+		"{%- set ns = namespace(q='', p='', ph='', n='', o='') -%}" +
 		"{%- for s in states.media_player if s.attributes.app_id == 'music_assistant' -%}" +
+		"{%- set sn = s.name | lower | trim -%}" +
 		"{%- if s.entity_id == own -%}" +
-		"{%- if name != '' and (s.name | lower | trim) == name and s.attributes.mass_player_type == 'player' -%}{%- set ns.o = s.entity_id -%}{%- endif -%}" +
+		"{%- if (name != '' and sn == name) or (ha != '' and sn == ha) -%}{%- if s.attributes.mass_player_type == 'player' -%}{%- set ns.o = s.entity_id -%}{%- endif -%}{%- endif -%}" +
 		"{%- elif s.attributes.active_queue == own -%}{%- set ns.q = s.entity_id -%}" +
-		"{%- elif name != '' and (s.name | lower | trim) == name -%}" +
+		"{%- elif name != '' and sn == name -%}" +
 		"{%- if s.attributes.mass_player_type == 'player' -%}{%- set ns.p = s.entity_id -%}" +
 		"{%- elif s.attributes.mass_player_type != 'queue' -%}{%- set ns.n = s.entity_id -%}{%- endif -%}" +
-		"{%- endif -%}{%- endfor -%}{{ ns.q or ns.p or ns.n or ns.o or 'none' }}"
+		"{%- elif ha != '' and sn == ha -%}" +
+		"{%- if s.attributes.mass_player_type == 'player' -%}{%- set ns.ph = s.entity_id -%}{%- endif -%}" +
+		"{%- endif -%}{%- endfor -%}{{ ns.q or ns.p or ns.ph or ns.n or ns.o or 'none' }}"
 }
 
 // resumeDirect resumes this device's own player at the server, found by its ids there (its Sendspin
@@ -113,8 +121,10 @@ func MusicAssistantPlayer() string {
 }
 
 // musicAssistantPlayer is Music Assistant's own player for this device, empty when there is none. It is
-// found by the name this device calls itself, which is the name it announces to Music Assistant over
-// Sendspin and so the name Music Assistant gives its player; see hass.Client.MusicAssistantFor.
+// found by the name this device calls itself or the name it has in Home Assistant (#672): Music
+// Assistant 2.10 renames its player after the HA device name once someone names the device there.
 func musicAssistantPlayer() (string, error) {
-	return hass.Get().MusicAssistantFor(speakerEntity(), config.Get().Device.Name)
+	own := speakerEntity()
+	haName := hass.Get().HADeviceName(own)
+	return hass.Get().MusicAssistantFor(own, config.Get().Device.Name, haName)
 }
