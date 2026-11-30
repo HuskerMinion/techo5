@@ -95,6 +95,11 @@ someone at the screen can read, and that leads nowhere except the network the Sh
   - Use explicit rules, not the FORWARD policy, which is ACCEPT today. The hotspot's subnet is
     masqueraded out `wlan0` only.
   - IP forwarding is turned on only while the hotspot runs, and back off after.
+- **The network's own gateway is open to the phone, on every port.** Many sign-in pages are served by
+  the gateway itself, on a port of its choosing, so the phone may reach it while the hotspot runs; every
+  other address on that network stays closed except the sign-in page's own. On a hotel's network that is
+  the hotel's gateway. On a home network it would be the home router's admin page, but there the sign-in
+  is never offered with Home Assistant connected, and needs a press and the password from the screen.
 - **Address ranges.** The hotspot's subnet is picked so it can't overlap the network the Show is on, or
   the tailnet (100.64.0.0/10).
 - **The Show doesn't handle sign-in data.** The portal page goes to the phone and the sign-in goes from

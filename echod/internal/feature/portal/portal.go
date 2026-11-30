@@ -298,8 +298,9 @@ func (p *Portal) apProgram() string {
 }
 
 // tablesLocked is whether the kernel has the firewall tables the hotspot's fence and routing are built
-// in: nat for the masquerade and mangle for the guard. A kernel without them (the Show 8 2nd gen's, so far)
-// gets the notice and no button, rather than a button whose hotspot cannot start.
+// in: nat for the masquerade and mangle for the guard. A kernel without them (the Show 8 2nd gen's and
+// the Skylight's before v1.6.57) gets the notice and no button, rather than a button whose hotspot
+// cannot start.
 func (p *Portal) tablesLocked() bool {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()

@@ -307,7 +307,7 @@ for m in ${WIFI_PRE_MODULES:-}; do
 	n=$(basename "$m" .ko | tr - _)
 	grep -q "^$n " /proc/modules || insmod "$m" 2>"$(t5_tmp)/insmod.err" || log "wifi: insmod $m failed: $(cat "$(t5_tmp)/insmod.err")"
 done
-# The Wi-Fi driver's own settings (WIFI_DRIVER_CONF, device.conf: the Echo Spot): one line in config.txt
+# The Wi-Fi driver's own settings (WIFI_DRIVER_CONF, device.conf: the Echo Spot): its line in config.txt
 # beside its NVRAM in the vendor tree, which Broadcom's bcmdhd reads as it loads. The Spot's is
 # disable_proptx=1: without it the driver turns its packet flow control on whenever an access point is
 # up, and the Spot's own packets on the sign-in hotspot (feature/portal) stall the Wi-Fi link. Written
@@ -315,13 +315,15 @@ done
 if [ -n "${WIFI_DRIVER_CONF:-}" ]; then
 	stale=
 	for d in /store/vendor "/store/slots/$(cat /run/techo5/slot 2>/dev/null)/vendor"; do
-		[ -d "$d/firmware" ] && [ "$(cat "$d/firmware/config.txt" 2>/dev/null)" != "$WIFI_DRIVER_CONF" ] && stale="$stale $d"
+		[ -d "$d/firmware" ] && ! grep -qxF "$WIFI_DRIVER_CONF" "$d/firmware/config.txt" 2>/dev/null && stale="$stale $d"
 	done
 	if [ -z "$stale" ]; then
 		:
 	elif mount -o remount,rw /store; then
 		for d in $stale; do
-			printf '%s\n' "$WIFI_DRIVER_CONF" > "$d/firmware/config.txt" || log "wifi: driver settings not written in $d"
+			# Its own line only: any other line the file already had stays as it was.
+			f="$d/firmware/config.txt"
+			{ grep -v "^${WIFI_DRIVER_CONF%%=*}=" "$f" 2>/dev/null; printf '%s\n' "$WIFI_DRIVER_CONF"; } > "$f.new" && mv "$f.new" "$f" || log "wifi: driver settings not written in $d"
 		done
 		sync
 		mount -o remount,ro /store || log "wifi: the store stayed writable"
