@@ -30,7 +30,8 @@ LINES = {
 
 # The sign-in's (feature/portal, device.go): what it says when a network wants a sign-in on a web page, and
 # the hotspot's name and password, a character at a time. The name is TECHO5- and four hex digits, so
-# the letters a to f are here too; the password is digits only.
+# the letters a to f are here too; the password is digits only. The notice goes in say/, which every Dot
+# carries; the rest in say/hotspot/, which only the Dot 3's build does (PORTAL_EVERY_DOT).
 PORTAL_LINES = {
     'offer': ("This Wi-Fi network wants you to sign in on a web page. "
               "To sign in with your phone, hold my action button for a second."),
@@ -45,6 +46,7 @@ PORTAL_LINES = {
     'time': ("Ten minutes are up, so my Wi-Fi network for your phone is off. "
              "Hold my action button to start it again."),
     'stopped': "My Wi-Fi network for your phone is off.",
+    'bluetooth': "Turn off Bluetooth to hear the password.",
     'failed': ("My Wi-Fi network for your phone could not start. "
                "Register my Wi-Fi address with the network, or use a travel router."),
 }
@@ -52,6 +54,9 @@ for d, word in enumerate(('zero', 'one', 'two', 'three', 'four', 'five', 'six', 
     PORTAL_LINES['c%d' % d] = word + '.'
 for letter, word in zip('abcdef', ('Ay.', 'Bee.', 'See.', 'Dee.', 'Ee.', 'Eff.')):
     PORTAL_LINES['c' + letter] = word
+
+# The sign-in's clips every Dot carries: the others are the hotspot's.
+PORTAL_EVERY_DOT = ('notice',)
 
 RATE = 16000
 FEATURE = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'echod', 'internal', 'feature')
@@ -102,10 +107,11 @@ def main():
         with open(os.path.join(OUT, name + '.pcm'), 'wb') as f:
             f.write(pcm)
         print('%s: %.1f seconds' % (name, len(pcm) / 2 / RATE))
-    os.makedirs(PORTAL_OUT, exist_ok=True)
     for name, text in PORTAL_LINES.items():
+        out = PORTAL_OUT if name in PORTAL_EVERY_DOT else os.path.join(PORTAL_OUT, 'hotspot')
+        os.makedirs(out, exist_ok=True)
         data = ulaw(trim(speak(voice, text)))
-        with open(os.path.join(PORTAL_OUT, name + '.ulaw'), 'wb') as f:
+        with open(os.path.join(out, name + '.ulaw'), 'wb') as f:
             f.write(data)
         print('portal %s: %.1f seconds' % (name, len(data) / RATE))
 

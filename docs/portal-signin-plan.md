@@ -124,7 +124,18 @@ there to speak for it on such a network.
   Show, is spelled out.
 - **While it runs:** a press says the name and password again, a hold stops it; every press of the
   action button is the sign-in's (no turn, no setup-page let-in, no radio). The ring pulses violet.
-- **Stops:** said for online, the ten minutes, a stop and a failure.
+- **Stops:** said for online, the ten minutes, a stop and a failure; in quiet hours only within 30 s
+  of a press.
+- **Who hears the password:** only the Dot's own speaker. With a Bluetooth sink attached the codec
+  gets silence and the speaker layer can't send one sound to it alone, so the Dot says "Turn off
+  Bluetooth to hear the password." in its place; a sink that attaches mid-readout stops the speaker.
+  During the readout the microphones hand on silence at the source (`privacy.Hush`, the same cut a
+  software mute makes), so wake detection, kept clips, the pre-roll, the baby monitor and a call all
+  get silence, and pick up again after.
+- **Alarms:** while the hotspot runs, a press stops a ringing alarm or timer before it repeats anything.
+- **The press:** decided from what the portal last published (atomics), never under the portal's lock;
+  the work goes to a goroutine of its own.
+- **Size:** the hotspot's clips are only in the `dot,donut` build; the other Dots carry the notice.
 - **Image:** `hostapd` and `dnsmasq` in techo5-dot's `packages-donut.txt` (Dot 3 and Input image only,
   about 1.4 MB installed); `techo5-dns` (uid 90, in `inet`) made by its boot.sh. No `iw`: ap0 is there
   from the start, and the link's frequency comes from the supplicant.

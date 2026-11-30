@@ -42,6 +42,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/HuskerMinion/techo5/echod/internal/component"
@@ -176,8 +177,12 @@ type Portal struct {
 	failed bool // the hotspot failed to come up this boot
 	// capable is what the last State found of capableLocked, for a press that must not wait on a look.
 	capable bool
-	tools   int // hostapd, dnsmasq and the firewall's tools are in the image: 1, not: -1, not looked yet: 0
-	radio   int // what the link's phy said: 0 not yet, -1 no access point, 1 one, 2 one of one channel
+	// armedNow and upNow are what a press reads (armed), kept apart from mu, which a look at the tools
+	// holds through commands that take seconds: whether a hold would start a hotspot, and whether one is
+	// starting or up. publishLocked keeps them.
+	armedNow, upNow atomic.Bool
+	tools           int // hostapd, dnsmasq and the firewall's tools are in the image: 1, not: -1, not looked yet: 0
+	radio           int // what the link's phy said: 0 not yet, -1 no access point, 1 one, 2 one of one channel
 	// toolsAt and radioAt are when a look that found nothing was made: it is made again after relook,
 	// so that a firewall busy at boot, or a radio not up yet, does not take the hotspot away for good.
 	toolsAt, radioAt time.Time
@@ -240,6 +245,7 @@ func (p *Portal) State() State {
 	st := p.st
 	st.Capable = p.capableLocked()
 	p.capable = st.Capable
+	p.publishLocked()
 	return st
 }
 
@@ -341,7 +347,24 @@ func (p *Portal) Dismiss() {
 		p.st.Hotspot = Hotspot{}
 	}
 	p.mu.Unlock()
+	p.changed()
+}
+
+// changed publishes what a press may read (armedNow, upNow) and tells the screen. Never called with mu
+// held.
+func (p *Portal) changed() {
+	p.mu.Lock()
+	p.publishLocked()
+	p.mu.Unlock()
 	Changed.Emit(struct{}{})
+}
+
+// publishLocked is publish with mu held.
+func (p *Portal) publishLocked() {
+	ph := p.st.Hotspot.Phase
+	up := ph == Starting || ph == Running || p.sess != nil
+	p.upNow.Store(up)
+	p.armedNow.Store(!up && p.st.Detected && ph == Off && !p.failed && p.capable)
 }
 
 func (p *Portal) poke() {
@@ -349,7 +372,7 @@ func (p *Portal) poke() {
 	case p.kick <- struct{}{}:
 	default:
 	}
-	Changed.Emit(struct{}{})
+	p.changed()
 }
 
 // Run looks at the link and the network, and keeps a hotspot while there is one. Its thread is its own
@@ -385,7 +408,7 @@ func (p *Portal) step(ctx context.Context) {
 		p.shownTill = time.Time{}
 		if ph := p.st.Hotspot.Phase; ph == Online || ph == Failed {
 			p.st.Hotspot = Hotspot{}
-			defer Changed.Emit(struct{}{})
+			defer p.changed()
 		}
 	}
 	p.mu.Unlock()
@@ -414,7 +437,7 @@ func (p *Portal) detect(ctx context.Context, now time.Time, l link) {
 		p.st.Detected = false
 		p.mu.Unlock()
 		if changed {
-			Changed.Emit(struct{}{})
+			p.changed()
 		}
 		return
 	}
@@ -432,7 +455,7 @@ func (p *Portal) detect(ctx context.Context, now time.Time, l link) {
 		p.st.Detected = false
 		p.mu.Unlock()
 		if changed {
-			Changed.Emit(struct{}{})
+			p.changed()
 		}
 		return
 	}
@@ -476,7 +499,7 @@ func (p *Portal) detect(ctx context.Context, now time.Time, l link) {
 		} else {
 			slog.Info("portal: this network lets the device on")
 		}
-		Changed.Emit(struct{}{})
+		p.changed()
 	}
 }
 
@@ -503,7 +526,7 @@ func (p *Portal) open(ctx context.Context, now time.Time, l link) {
 		p.shownTill = now.Add(failedFor)
 		p.mu.Unlock()
 		slog.Warn("portal: the hotspot could not start; it is not offered again until a restart", "err", err)
-		Changed.Emit(struct{}{})
+		p.changed()
 		Stopped.Emit(StopFailed)
 		return
 	}
@@ -521,7 +544,7 @@ func (p *Portal) open(ctx context.Context, now time.Time, l link) {
 		Code: joinCode(pl.ssid, pl.password), Until: now.Add(lifetime)}
 	p.mu.Unlock()
 	slog.Info("portal: hotspot started", "channel", pl.channel, "for", lifetime)
-	Changed.Emit(struct{}{})
+	p.changed()
 }
 
 // plan is a new hotspot's settings, from the device as it is now.
@@ -789,7 +812,7 @@ func (p *Portal) keep(ctx context.Context, now time.Time, l link, canceled bool)
 		return
 	}
 	if changed {
-		Changed.Emit(struct{}{})
+		p.changed()
 	}
 }
 
@@ -837,7 +860,7 @@ func (p *Portal) end(why string, next Phase) {
 		}
 		slog.Info("portal: hotspot stopped", "why", strings.TrimPrefix(why, "portal: "), "phones", phones)
 	}
-	Changed.Emit(struct{}{})
+	p.changed()
 	if why != whyStopping {
 		Stopped.Emit(stop)
 	}

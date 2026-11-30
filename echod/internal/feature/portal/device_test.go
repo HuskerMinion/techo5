@@ -19,11 +19,17 @@ type dotTest struct {
 	*testPortal
 	a *aloud
 
-	mu     sync.Mutex
-	said   [][]string
-	tones  []bool
-	ringOn bool
-	quiet  bool
+	mu       sync.Mutex
+	said     [][]string
+	tones    []bool
+	ringOn   bool
+	quiet    bool
+	sink     bool            // a Bluetooth speaker attached
+	hushed   int             // hushes of the microphones not let go of
+	later    []func()        // what after was asked to run, in order
+	guarded  []time.Duration // the readouts guardSink watched
+	ringing  bool            // an alarm or a timer ringing
+	ringStop int             // how often a press stopped one
 }
 
 func newDotTest(t *testing.T) *dotTest {
@@ -40,10 +46,35 @@ func newDotTest(t *testing.T) *dotTest {
 			d.said = append(d.said, clips)
 			return 20 * time.Second
 		},
-		tone:  func(on bool) { d.mu.Lock(); d.tones = append(d.tones, on); d.mu.Unlock() },
-		ring:  func(on bool) { d.mu.Lock(); d.ringOn = on; d.mu.Unlock() },
-		quiet: func() bool { d.mu.Lock(); defer d.mu.Unlock(); return d.quiet },
-		now:   d.Portal.now,
+		tone:    func(on bool) { d.mu.Lock(); d.tones = append(d.tones, on); d.mu.Unlock() },
+		ring:    func(on bool) { d.mu.Lock(); d.ringOn = on; d.mu.Unlock() },
+		quiet:   func() bool { d.mu.Lock(); defer d.mu.Unlock(); return d.quiet },
+		now:     d.Portal.now,
+		sinking: func() bool { d.mu.Lock(); defer d.mu.Unlock(); return d.sink },
+		guardSink: func(dur time.Duration) {
+			d.mu.Lock()
+			d.guarded = append(d.guarded, dur)
+			d.mu.Unlock()
+		},
+		hush: func() func() {
+			d.mu.Lock()
+			d.hushed++
+			d.mu.Unlock()
+			var once sync.Once
+			return func() { once.Do(func() { d.mu.Lock(); d.hushed--; d.mu.Unlock() }) }
+		},
+		after: func(_ time.Duration, f func()) { d.mu.Lock(); d.later = append(d.later, f); d.mu.Unlock() },
+		stopRing: func() bool {
+			d.mu.Lock()
+			defer d.mu.Unlock()
+			if !d.ringing {
+				return false
+			}
+			d.ringing = false
+			d.ringStop++
+			return true
+		},
+		async: func(f func()) { f() },
 	}
 	t.Cleanup(Stopped.Listen(func(s Stop) { d.a.stopped(s) }))
 	return d
@@ -182,7 +213,7 @@ func TestDotSpeaksThePasswordAndLogsNone(t *testing.T) {
 		t.Fatalf("hotspot %+v", h)
 	}
 	got := d.last()
-	if !slices.Equal(got, readout(h.Name, h.Password, true)) {
+	if !slices.Equal(got, readout(h.Name, h.Password, true, true)) {
 		t.Fatalf("said %v", got)
 	}
 	var digits []string
@@ -202,7 +233,7 @@ func TestDotSpeaksThePasswordAndLogsNone(t *testing.T) {
 	}
 	d.after(30 * time.Second)
 	d.press(buttons.Tap)
-	if d.count() != n+1 || !slices.Equal(d.last(), readout(h.Name, h.Password, false)) {
+	if d.count() != n+1 || !slices.Equal(d.last(), readout(h.Name, h.Password, false, true)) {
 		t.Errorf("the tap's readout: %v", d.last())
 	}
 	d.answer(online)
@@ -216,7 +247,7 @@ func TestDotSpeaksThePasswordAndLogsNone(t *testing.T) {
 }
 
 func TestReadout(t *testing.T) {
-	got := readout("TECHO5-AB12", "0123456789012345", true)
+	got := readout("TECHO5-AB12", "0123456789012345", true, true)
 	want := []string{clipStarted, pauseLong, clipName, pauseShort, clipDash, pauseShort, "ca", pauseShort, "cb",
 		pauseShort, "c1", pauseShort, "c2", pauseLong, clipPassword,
 		pauseShort, "c0", pauseShort, "c1", pauseShort, "c2", pauseShort, "c3",
@@ -227,7 +258,7 @@ func TestReadout(t *testing.T) {
 	if !slices.Equal(got, want) {
 		t.Errorf("readout\n got %v\nwant %v", got, want)
 	}
-	if again := readout("TECHO5", "12", false); !slices.Equal(again, []string{clipName, pauseLong, clipPassword, pauseShort, "c1", pauseShort, "c2", pauseLong, clipAgain}) {
+	if again := readout("TECHO5", "12", false, true); !slices.Equal(again, []string{clipName, pauseLong, clipPassword, pauseShort, "c1", pauseShort, "c2", pauseLong, clipAgain}) {
 		t.Errorf("a name with no end: %v", again)
 	}
 	// Every character a name (TECHO5- and hex) or a spoken password can hold has a clip.
@@ -365,5 +396,216 @@ func TestPlanWithoutIw(t *testing.T) {
 	tp.freq = func(context.Context) int { return 0 }
 	if pl, err := tp.plan(context.Background()); err != nil || pl.channel != defaultChannel {
 		t.Errorf("with no frequency known: channel %d, %v", pl.channel, err)
+	}
+}
+
+// runLater runs what the readout left for after it: the microphones let go of.
+func (d *dotTest) runLater() {
+	d.mu.Lock()
+	later := d.later
+	d.later = nil
+	d.mu.Unlock()
+	for _, f := range later {
+		f()
+	}
+}
+
+// running brings a dotTest to a hotspot up and read out.
+func (d *dotTest) running(t *testing.T) Hotspot {
+	t.Helper()
+	d.detected(t)
+	d.a.changed()
+	d.press(buttons.Hold)
+	d.step(0)
+	h := d.State().Hotspot
+	if h.Phase != Running {
+		t.Fatalf("not running: %+v", h)
+	}
+	return h
+}
+
+// countDigits is how many digits clips say: the name's (four hex digits at most) and the password's.
+func countDigits(clips []string) int {
+	n := 0
+	for _, c := range clips {
+		if len(c) == 2 && c[0] == 'c' && c[1] >= '0' && c[1] <= '9' {
+			n++
+		}
+	}
+	return n
+}
+
+// With a Bluetooth speaker playing the Dot's sound, the password is not said, the name and how to hear it
+// are, with the word to turn Bluetooth off; once it is off, a press says the password.
+func TestDotNoPasswordToABluetoothSpeaker(t *testing.T) {
+	d := newDotTest(t)
+	d.sink = true
+	h := d.running(t)
+	got := d.last()
+	if digits := countDigits(got); digits > 4 {
+		t.Fatalf("%d digits went to the Bluetooth speaker, more than the name has: %v", digits, got)
+	}
+	if slices.Contains(got, clipPassword) || !slices.Contains(got, clipBluetooth) || !slices.Contains(got, clipName) || got[0] != clipStarted {
+		t.Errorf("said %v", got)
+	}
+	if d.hushed != 0 || len(d.guarded) != 0 {
+		t.Error("the microphones were hushed with no password said")
+	}
+	d.mu.Lock()
+	d.sink = false
+	d.mu.Unlock()
+	d.after(time.Minute)
+	d.press(buttons.Tap)
+	if got := d.last(); !slices.Equal(got, readout(h.Name, h.Password, false, true)) {
+		t.Errorf("with Bluetooth off: %v", got)
+	}
+}
+
+// While the password is said the microphones are hushed, so no wake word, kept clip, baby monitor or call
+// hears it, and a Bluetooth speaker coming on is watched for; after it, they hear again.
+func TestDotReadoutHushesTheMicrophones(t *testing.T) {
+	d := newDotTest(t)
+	d.running(t)
+	if d.hushed != 1 || len(d.guarded) != 1 || d.guarded[0] != 20*time.Second {
+		t.Fatalf("hushed %d, guarded %v", d.hushed, d.guarded)
+	}
+	d.runLater()
+	if d.hushed != 0 {
+		t.Error("the microphones stayed hushed after the readout")
+	}
+	d.after(time.Minute)
+	d.press(buttons.Tap)
+	if d.hushed != 1 {
+		t.Error("the readout again on a press did not hush them")
+	}
+	d.runLater()
+	if d.hushed != 0 {
+		t.Error("still hushed")
+	}
+}
+
+// A press never waits on the portal's lock, which a look at the tools holds through commands of seconds:
+// the claim and the hold's work are taken without it.
+func TestDotPressNeverWaits(t *testing.T) {
+	d := newDotTest(t)
+	d.detected(t)
+	d.a.async = func(f func()) { go f() }
+	d.mu.Lock()
+	d.tones = nil
+	d.mu.Unlock()
+	d.Portal.mu.Lock() // a look at the tools, holding it
+	done := make(chan bool, 1)
+	go func() {
+		e := buttons.Event{Name: buttons.Action, Kind: buttons.Hold}
+		claimed := takesButtonOf(d.a, e)
+		d.a.button(e)
+		done <- claimed
+	}()
+	select {
+	case claimed := <-done:
+		if !claimed {
+			t.Error("the hold was not the sign-in's")
+		}
+	case <-time.After(2 * time.Second):
+		d.Portal.mu.Unlock()
+		t.Fatal("the press waited on the portal's lock")
+	}
+	d.Portal.mu.Unlock()
+	deadline := time.Now().Add(2 * time.Second)
+	for d.State().Hotspot.Phase != Starting && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if ph := d.State().Hotspot.Phase; ph != Starting {
+		t.Errorf("the hold's work did not start it once the lock was free: %v", ph)
+	}
+}
+
+// takesButtonOf is takesButton for a given aloud.
+func takesButtonOf(a *aloud, e buttons.Event) bool { return a.owns(e) }
+
+// A press while the hotspot is up stops an alarm or a timer ringing first, and says nothing; the next
+// says the password again.
+func TestDotTapStopsARingFirst(t *testing.T) {
+	d := newDotTest(t)
+	h := d.running(t)
+	d.after(time.Minute)
+	d.mu.Lock()
+	d.ringing = true
+	d.mu.Unlock()
+	n := d.count()
+	if d.press(buttons.Tap) {
+		t.Error("the tap was left to the others")
+	}
+	if d.ringStop != 1 || d.count() != n {
+		t.Errorf("rings stopped %d, said %d more", d.ringStop, d.count()-n)
+	}
+	d.press(buttons.Tap)
+	if !slices.Equal(d.last(), readout(h.Name, h.Password, false, true)) {
+		t.Errorf("the next press: %v", d.last())
+	}
+}
+
+// In quiet hours the stops nobody just asked for are not said (the ten minutes, online, the link gone);
+// a stop by a hold is, as the reply to it.
+func TestDotQuietHoursStops(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		do   func(d *dotTest)
+		said string // "" for nothing
+	}{
+		{"ten minutes", func(d *dotTest) { d.step(lifetime) }, ""},
+		{"online", func(d *dotTest) { d.answer(online); d.step(tick) }, ""},
+		{"the link gone", func(d *dotTest) { d.f.proc("hostapd").exit(); d.step(tick) }, ""},
+		{"a hold", func(d *dotTest) { d.press(buttons.Hold); d.step(0) }, clipStopped},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			d := newDotTest(t)
+			d.running(t)
+			d.after(2 * replyWithin) // the hold that started it is long past
+			d.mu.Lock()
+			d.quiet = true
+			d.mu.Unlock()
+			n := d.count()
+			c.do(d)
+			if d.State().Hotspot.Phase == Running {
+				t.Fatal("still running")
+			}
+			switch {
+			case c.said == "" && d.count() != n:
+				t.Errorf("said in quiet hours: %v", d.last())
+			case c.said != "" && !slices.Equal(d.last(), []string{c.said}):
+				t.Errorf("the reply to the press: %v", d.last())
+			}
+		})
+	}
+}
+
+// A hold gone on to pairing that took back a start which then failed leaves no hush behind: a later stop
+// by a hold is said.
+func TestDotHushClearedByAFailedStart(t *testing.T) {
+	saved := readyWithin
+	readyWithin = 50 * time.Millisecond
+	t.Cleanup(func() { readyWithin = saved })
+	d := newDotTest(t)
+	d.f.silent = true
+	d.detected(t)
+	d.a.changed()
+	d.press(buttons.Hold)
+	d.press(buttons.LongHold) // held on to pairing: the start is taken back, and its stop not said
+	if d.a.hushTill.IsZero() {
+		t.Fatal("no hush for the hold gone on to pairing")
+	}
+	// The start had already failed by the time the cancel was looked at.
+	d.a.stopped(StopFailed)
+	n := d.count()
+	if !d.a.hushTill.IsZero() {
+		t.Fatal("the hush stayed after the failed start")
+	}
+	d.a.mu.Lock()
+	d.a.lastPress = d.Portal.now()
+	d.a.mu.Unlock()
+	d.a.stopped(StopCanceled)
+	if d.count() != n+1 || !slices.Equal(d.last(), []string{clipStopped}) {
+		t.Errorf("a later stop was not said: %v", d.last())
 	}
 }

@@ -22,10 +22,17 @@ import (
 // or the tailnet does. A notice that falls in quiet hours waits for them to end.
 //
 // Once the hotspot is up the Dot says its name and its password, the password one digit at a time in
-// four groups of four, and the ring pulses. A press of the action button says them again; a hold stops
-// the hotspot. It says when the device is online, when the ten minutes are up, and when the hotspot
-// stopped. While it is up, every press of the action button is the sign-in's: none starts a turn, opens
-// the setup page, lets a browser in or starts the radio. The password is said and never logged.
+// four groups of four, and the ring pulses. A press of the action button says them again (after it stops
+// an alarm or a timer ringing, which comes first); a hold stops the hotspot. It says when the device is
+// online, when the ten minutes are up, and when the hotspot stopped, unless that falls in quiet hours
+// with nobody having pressed the button just before. While it is up, every press of the action button
+// is the sign-in's: none starts a turn, opens the setup page, lets a browser in or starts the radio.
+//
+// The password is said and never logged. Only to the Dot's own speaker: while a Bluetooth speaker plays
+// its sound (it may be in another room, and the speaker layer has no way to send one sound to the codec
+// while the rest goes to the sink), the readout says to turn Bluetooth off instead, and one that comes
+// on while the password is being said cuts it short (dot.go). While it is said the microphones hand on
+// silence (privacy.Hush), so no wake word, kept clip, pre-roll, baby monitor or call hears it.
 
 // The clips, by name (tools/make-dot-prompts.py has what each says), and the two pauses between them.
 const (
@@ -40,6 +47,9 @@ const (
 	clipTime     = "time"     // the ten minutes are up; hold to start again
 	clipStopped  = "stopped"  // the hotspot is off
 	clipFailed   = "failed"   // it could not start
+	// clipBluetooth is said in the password's place while a Bluetooth speaker plays the Dot's sound,
+	// which may be in another room: "Turn off Bluetooth to hear the password."
+	clipBluetooth = "bluetooth"
 
 	pauseShort = "," // between two digits, letters or words
 	pauseLong  = "." // between groups, and between sentences
@@ -58,8 +68,9 @@ func charClip(r rune) string {
 }
 
 // readout is what is said of a hotspot: its name, its password and how to hear them again; with the
-// sentence that says one is up first when first is set.
-func readout(name, password string, first bool) []string {
+// sentence that says one is up first when first is set, and the word to turn Bluetooth off in the
+// password's place when withPassword is not.
+func readout(name, password string, first, withPassword bool) []string {
 	var out []string
 	if first {
 		out = append(out, clipStarted, pauseLong)
@@ -73,7 +84,11 @@ func readout(name, password string, first bool) []string {
 			}
 		}
 	}
-	out = append(out, pauseLong, clipPassword)
+	out = append(out, pauseLong)
+	if !withPassword {
+		return append(out, clipBluetooth, pauseLong, clipAgain)
+	}
+	out = append(out, clipPassword)
 	for i, r := range password {
 		switch {
 		case i > 0 && i%4 == 0:
@@ -86,9 +101,19 @@ func readout(name, password string, first bool) []string {
 	return append(out, pauseLong, clipAgain)
 }
 
-// hushFor is how long a stop the person did not ask to hear of (a hold that went on to Bluetooth
-// pairing) is kept from being said.
-const hushFor = 30 * time.Second
+const (
+	// hushFor is how long a stop the person did not ask to hear of (a hold that went on to Bluetooth
+	// pairing) is kept from being said.
+	hushFor = 30 * time.Second
+	// replyWithin is how soon after a press a stop is a reply to it, said even in quiet hours.
+	replyWithin = 30 * time.Second
+	// micsAfter is how long past the readout's end the microphones stay hushed: what was queued ahead
+	// of it, and the room's echo.
+	micsAfter = time.Second
+	// saying is how long a readout is taken to run before it has been measured, so a second press made
+	// while the first is being worked out does not start another.
+	saying = time.Minute
+)
 
 // aloud is the sign-in on a device with no screen.
 type aloud struct {
@@ -100,14 +125,26 @@ type aloud struct {
 	ring  func(on bool)
 	quiet func() bool
 	now   func() time.Time
+	// sinking is whether a Bluetooth speaker plays the device's sound now; guardSink watches for one
+	// coming on in the d a password is being said, and cuts it short.
+	sinking   func() bool
+	guardSink func(d time.Duration)
+	// hush cuts the microphones until release (privacy.Hush); after runs f in d (time.AfterFunc).
+	hush  func() (release func())
+	after func(d time.Duration, f func())
+	// stopRing stops an alarm or a timer ringing, and says whether one was.
+	stopRing func() bool
+	// async runs what a press asks for off the buttons' reader, which must never wait on the portal.
+	async func(f func())
 
-	mu       sync.Mutex
-	episode  uint64    // the finding last told of
-	readFor  time.Time // the hotspot last read out, by its end
-	busyTill time.Time // when what is being said ends
-	held     bool      // the hold now down started the hotspot
-	hushTill time.Time // a cancel before then is not said
-	ringOn   bool
+	mu        sync.Mutex
+	episode   uint64    // the finding last told of
+	readFor   time.Time // the hotspot last read out, by its end
+	busyTill  time.Time // when what is being said ends
+	held      bool      // the hold now down started the hotspot
+	hushTill  time.Time // a cancel before then is not said
+	lastPress time.Time // the last press the sign-in took
+	ringOn    bool
 }
 
 // spoken is the device's aloud, on a device that has one (dot.go).
@@ -122,7 +159,8 @@ func takesButton(e buttons.Event) bool {
 
 // owns is whether e is the sign-in's. It answers the same before and after button has acted on e (the
 // listeners run in no set order): a hold that starts the hotspot finds it armed, and after, starting; a
-// hold that stops it finds it up, and after, armed again.
+// hold that stops it finds it up, and after, armed again. It reads only what the portal published, so it
+// never waits.
 func (a *aloud) owns(e buttons.Event) bool {
 	if e.Name != buttons.Action {
 		return false
@@ -137,55 +175,91 @@ func (a *aloud) owns(e buttons.Event) bool {
 	return false
 }
 
-// button is the action button.
+// button is the action button, on the buttons' reader: it decides at once and leaves the work to async.
 func (a *aloud) button(e buttons.Event) {
 	if e.Name != buttons.Action {
 		return
 	}
+	now := a.now()
 	a.mu.Lock()
 	held := a.held
-	if e.Kind != buttons.LongHold {
-		a.held = false
+	a.held = false // the hold that started a hotspot is over by any later event of the button
+	if e.Kind == buttons.LongHold && held {
+		// Held on past the hold, to Bluetooth pairing: the hotspot that hold started is not what was
+		// wanted, and its stop is not said over the pairing's tone.
+		a.hushTill = now.Add(hushFor)
 	}
 	a.mu.Unlock()
 	if e.Kind == buttons.LongHold {
-		// Held on past the hold, to Bluetooth pairing: the hotspot that hold started is not what was wanted,
-		// and its stop is not said over the pairing's tone.
 		if held {
-			a.mu.Lock()
-			a.held = false
-			a.hushTill = a.now().Add(hushFor)
-			a.mu.Unlock()
-			a.p.Cancel()
+			a.async(a.p.Cancel)
 		}
 		return
 	}
 	if !a.owns(e) {
 		return
 	}
+	a.mu.Lock()
+	a.lastPress = now
+	a.mu.Unlock()
 	armed, up := a.p.armed()
 	switch {
 	case e.Kind == buttons.Hold && up:
 		a.tone(false)
-		a.p.Cancel()
+		a.async(a.p.Cancel)
 	case e.Kind == buttons.Hold && armed:
-		if a.p.StartFromButton() {
-			a.mu.Lock()
-			a.held = true
-			a.mu.Unlock()
-			a.tone(true)
-		}
-	case e.Kind == buttons.Tap:
-		h := a.p.State().Hotspot
-		if h.Phase != Running {
-			return
-		}
 		a.mu.Lock()
-		defer a.mu.Unlock()
-		if a.now().Before(a.busyTill) {
-			return // still saying it
-		}
-		a.sayLocked(readout(h.Name, h.Password, false))
+		a.held = true
+		a.mu.Unlock()
+		a.tone(true)
+		a.async(func() {
+			if !a.p.StartFromButton() {
+				a.mu.Lock()
+				a.held = false
+				a.mu.Unlock()
+			}
+		})
+	case e.Kind == buttons.Tap:
+		a.async(a.tapped)
+	}
+}
+
+// tapped is a press while a hotspot is up: an alarm or a timer ringing is stopped first, as a press
+// stops one anywhere else; otherwise the name and the password are said again, unless they are being
+// said now.
+func (a *aloud) tapped() {
+	if a.stopRing() {
+		return
+	}
+	h := a.p.State().Hotspot
+	if h.Phase != Running {
+		return
+	}
+	a.mu.Lock()
+	if a.now().Before(a.busyTill) {
+		a.mu.Unlock()
+		return // still saying it
+	}
+	a.busyTill = a.now().Add(saying)
+	a.mu.Unlock()
+	a.read(h, false)
+}
+
+// read says a hotspot's name and password, the password only to the device's own speaker and with the
+// microphones hushed for as long as it is said.
+func (a *aloud) read(h Hotspot, first bool) {
+	with := !a.sinking()
+	var release func()
+	if with {
+		release = a.hush()
+	}
+	d := a.say(readout(h.Name, h.Password, first, with))
+	a.mu.Lock()
+	a.busyTill = a.now().Add(d)
+	a.mu.Unlock()
+	if with {
+		a.guardSink(d)
+		a.after(d+micsAfter, release)
 	}
 }
 
@@ -194,33 +268,56 @@ func (a *aloud) button(e buttons.Event) {
 func (a *aloud) changed() {
 	st := a.p.State()
 	a.mu.Lock()
-	defer a.mu.Unlock()
 	up := st.Hotspot.Phase == Starting || st.Hotspot.Phase == Running
-	if up != a.ringOn {
-		a.ringOn = up
-		a.ring(up)
-	}
+	ring := up != a.ringOn
+	a.ringOn = up
+	notice := ""
 	if st.Detected && st.Episode != a.episode && st.Hotspot.Phase == Off && !a.quiet() {
 		// Once for each finding, said by the device of itself: not in quiet hours, after them.
 		a.episode = st.Episode
+		notice = clipNotice
 		if st.Capable {
-			a.sayLocked([]string{clipOffer})
-		} else {
-			a.sayLocked([]string{clipNotice})
+			notice = clipOffer
 		}
 	}
-	if st.Hotspot.Phase == Running && !st.Hotspot.Until.Equal(a.readFor) {
+	readNow := st.Hotspot.Phase == Running && !st.Hotspot.Until.Equal(a.readFor)
+	if readNow {
 		// The person who held the button for it is waiting for this: not held back by quiet hours.
 		a.readFor = st.Hotspot.Until
 		a.episode = st.Episode
-		a.sayLocked(readout(st.Hotspot.Name, st.Hotspot.Password, true))
+		a.busyTill = a.now().Add(saying)
+	}
+	a.mu.Unlock()
+	if ring {
+		a.ring(up)
+	}
+	if notice != "" {
+		d := a.say([]string{notice})
+		a.mu.Lock()
+		a.busyTill = a.now().Add(d)
+		a.mu.Unlock()
+	}
+	if readNow {
+		a.read(st.Hotspot, true)
 	}
 }
 
-// stopped says why a hotspot ended.
+// stopped says why a hotspot ended: in quiet hours only as the reply to a press just made.
 func (a *aloud) stopped(why Stop) {
+	now := a.now()
 	a.mu.Lock()
-	defer a.mu.Unlock()
+	hushed := now.Before(a.hushTill)
+	// Whatever ends the hotspot a hold gone on to pairing took back, the hush ends with it: a cancel or
+	// a start that failed is not said, and a later stop is.
+	a.hushTill = time.Time{}
+	replied := now.Sub(a.lastPress) < replyWithin
+	a.mu.Unlock()
+	if hushed && (why == StopCanceled || why == StopFailed) {
+		return
+	}
+	if !replied && a.quiet() {
+		return
+	}
 	clip := clipStopped
 	switch why {
 	case StopOnline:
@@ -229,29 +326,14 @@ func (a *aloud) stopped(why Stop) {
 		clip = clipTime
 	case StopFailed:
 		clip = clipFailed
-	case StopCanceled:
-		if a.now().Before(a.hushTill) {
-			a.hushTill = time.Time{}
-			return
-		}
 	}
-	a.sayLocked([]string{clip})
-}
-
-func (a *aloud) sayLocked(clips []string) {
-	d := a.say(clips)
-	a.busyTill = a.now().Add(d)
+	d := a.say([]string{clip})
+	a.mu.Lock()
+	a.busyTill = now.Add(d)
+	a.mu.Unlock()
 }
 
 // armed is whether a hold of the button would start a hotspot now (a sign-in wanted, the device able,
-// none up), and up whether one is starting or running. It asks nothing of the device: whether it can is
-// as the last State found it (the notice that offered the hold came from one), so a press is never held
-// up by a look at the tools or the radio.
-func (p *Portal) armed() (armed, up bool) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	ph := p.st.Hotspot.Phase
-	up = ph == Starting || ph == Running || p.sess != nil
-	armed = !up && p.st.Detected && ph == Off && !p.failed && p.capable
-	return armed, up
-}
+// none up), and up whether one is starting or running. It takes no lock: a press reads what the portal
+// last published (publishLocked), so the button's reader never waits on a look at the tools or the radio.
+func (p *Portal) armed() (armed, up bool) { return p.armedNow.Load(), p.upNow.Load() }

@@ -4,11 +4,15 @@ package portal
 
 import (
 	"embed"
+	"log/slog"
+	"sync"
 	"time"
 
 	"github.com/HuskerMinion/techo5/echod/internal/config"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/ring"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/buttons"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/led"
+	"github.com/HuskerMinion/techo5/echod/internal/hardware/privacy"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/speaker"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/g711"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/safe"
@@ -16,8 +20,9 @@ import (
 
 // The sign-in on a Dot (device.go): its clips on the speaker, its pulse on the ring and its action button.
 //
-// The clips (tools/make-dot-prompts.py) are 8-bit mu-law at 16 kHz, half the size of Improv's raw ones:
-// about 40 seconds of speech in all.
+// The clips (tools/make-dot-prompts.py) are 8-bit mu-law at 16 kHz, half the size of Improv's raw ones.
+// Every Dot carries the notice (sayFiles); only the Dot 3's build carries the hotspot's (hotspotFiles,
+// clips_donut.go).
 //
 //go:embed say/*.ulaw
 var sayFiles embed.FS
@@ -33,9 +38,15 @@ const (
 	pauseLongMs  = 800
 )
 
+// sinkEvery is how often a password being said looks for a Bluetooth speaker that came on.
+const sinkEvery = 200 * time.Millisecond
+
 func init() {
 	p := Get()
-	ring := led.Get().Claim(led.PriorityBusy)
+	ringLight := led.Get().Claim(led.PriorityBusy)
+	// One goroutine does what the button, the state and the clock ask for, in order: the buttons'
+	// reader hands it work and goes back to the buttons at once.
+	work := make(chan func(), 8)
 	a := &aloud{
 		p: p,
 		say: func(clips []string) time.Duration {
@@ -56,20 +67,31 @@ func init() {
 		},
 		ring: func(on bool) {
 			if on {
-				ring.Play(led.EffectPulse, hotspotColor)
+				ringLight.Play(led.EffectPulse, hotspotColor)
 			} else {
-				ring.Clear()
+				ringLight.Clear()
 			}
 		},
-		quiet: config.Quiet,
-		now:   time.Now,
+		quiet:     config.Quiet,
+		now:       time.Now,
+		sinking:   func() bool { return speaker.Get().Sinking() != "" },
+		guardSink: guardSink,
+		hush:      privacy.Hush,
+		after:     func(d time.Duration, f func()) { time.AfterFunc(d, f) },
+		stopRing:  func() bool { return ring.IsSounding() && ring.End() },
+		async: func(f func()) {
+			select {
+			case work <- f:
+			default: // a burst of presses: what the work cannot keep up with is dropped
+			}
+		},
 	}
 	spoken.Store(a)
 	buttons.Claim(takesButton)
 	Stopped.Listen(a.stopped)
 	buttons.Get().Events.Listen(a.button)
-	// A look at the state off the goroutine that changed it (the button's, on a cancel), and once a
-	// minute for a notice that waited out quiet hours.
+	// A look at the state off the goroutine that changed it, and once a minute for a notice that waited
+	// out quiet hours.
 	kick := make(chan struct{}, 1)
 	Changed.Listen(func(struct{}) {
 		select {
@@ -82,10 +104,35 @@ func init() {
 		defer t.Stop()
 		for {
 			select {
+			case f := <-work:
+				f()
+				continue
 			case <-kick:
 			case <-t.C:
 			}
 			a.changed()
+		}
+	})
+}
+
+// guardSink watches, for the d a password is being said, for a Bluetooth speaker coming on, which would
+// carry the rest of it to wherever that speaker is: the speaker is stopped at once, the password with it.
+func guardSink(d time.Duration) {
+	safe.Go("portal password guard", func() {
+		t := time.NewTicker(sinkEvery)
+		defer t.Stop()
+		end := time.After(d)
+		for {
+			select {
+			case <-end:
+				return
+			case <-t.C:
+				if speaker.Get().Sinking() != "" {
+					speaker.Sound().Silence()
+					slog.Info("portal: a Bluetooth speaker came on while the password was being said; it was cut short")
+					return
+				}
+			}
 		}
 	})
 }
@@ -109,25 +156,48 @@ func notesFor(clips []string) []speaker.Note {
 	return out
 }
 
+// decoded are the clips decoded from mu-law, at 16 kHz, each the first time it is said (never on the
+// buttons' reader, which only hands the work on), and kept.
+var decoded sync.Map // name -> []int16
+
 // clipNote is the clip named name as a note.
 func clipNote(name string) (speaker.Note, bool) {
-	b, err := sayFiles.ReadFile("say/" + name + ".ulaw")
-	if err != nil || len(b) < 2 {
+	in, ok := clipSamples(name)
+	if !ok {
 		return speaker.Note{}, false
 	}
 	// Up to the speaker's rate by straight lines between samples, as Improv's prompts are: speech at
 	// 16 kHz has nothing above 8 kHz to spoil.
 	k := speaker.Rate / sayRate
-	out := make([]int16, 0, len(b)*k)
-	for i := range b {
-		s := int(g711.ULawDecode(b[i]))
+	out := make([]int16, 0, len(in)*k)
+	for i, s := range in {
 		next := s
-		if i+1 < len(b) {
-			next = int(g711.ULawDecode(b[i+1]))
+		if i+1 < len(in) {
+			next = in[i+1]
 		}
 		for j := 0; j < k; j++ {
-			out = append(out, int16(s+(next-s)*j/k))
+			out = append(out, int16(int(s)+(int(next)-int(s))*j/k))
 		}
 	}
 	return speaker.Synth(out), true
+}
+
+// clipSamples is the clip named name at 16 kHz: the hotspot's own, or the notice every Dot has.
+func clipSamples(name string) ([]int16, bool) {
+	if v, ok := decoded.Load(name); ok {
+		return v.([]int16), true
+	}
+	b, err := hotspotFiles.ReadFile("say/hotspot/" + name + ".ulaw")
+	if err != nil {
+		b, err = sayFiles.ReadFile("say/" + name + ".ulaw")
+	}
+	if err != nil || len(b) < 2 {
+		return nil, false
+	}
+	pcm := make([]int16, len(b))
+	for i, c := range b {
+		pcm[i] = g711.ULawDecode(c)
+	}
+	decoded.Store(name, pcm)
+	return pcm, true
 }

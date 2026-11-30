@@ -6,6 +6,7 @@ package privacy
 
 import (
 	"os"
+	"sync"
 	"sync/atomic"
 	"time"
 )
@@ -49,9 +50,25 @@ func present(path string) bool {
 // nothing else ever sets it.
 var softwareCut atomic.Bool
 
-// SoftwareCut reports whether the capture source must hand on silence because a software mute is on.
-// It is always false where only the hardware cuts the microphones.
-func SoftwareCut() bool { return softwareCut.Load() }
+// SoftwareCut reports whether the capture source must hand on silence: a software mute is on, or
+// something has hushed the microphones for a moment of its own (Hush). Without either it is false where
+// only the hardware cuts the microphones.
+func SoftwareCut() bool { return softwareCut.Load() || hushes.Load() > 0 }
+
+// hushes counts the Hush calls not yet let go of.
+var hushes atomic.Int32
+
+// Hush has the capture source hand on silence until release is called, whatever the mute: for a moment
+// in which nothing must be heard, kept or streamed (feature/portal reading a password aloud). Wake
+// detection, the pre-roll history, a kept clip, the baby monitor and a call all get silence from the
+// next frame, the way a software mute gives it them. It is not a mute: the mute's state, its light and
+// what is saved of it do not move, and the hardware latch is not touched. release may be called more than
+// once; only the first counts.
+func Hush() (release func()) {
+	hushes.Add(1)
+	var once sync.Once
+	return func() { once.Do(func() { hushes.Add(-1) }) }
+}
 
 // Seed puts the saved mute in force before the first frame is captured, on a device whose mute is
 // the daemon's own.

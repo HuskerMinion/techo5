@@ -2805,8 +2805,14 @@ through what is plugged into its line out):
    four characters, spelled out) and its password: 16 digits, said one at a time in four groups of
    four. The ring pulses violet while the network is up.
 3. Join it on your phone and sign in as above. **Press** the action button to hear the name and the
-   password again; **hold** it to stop the network.
-4. The Dot says when it's online, when the 10 minutes are up, and when its network stops.
+   password again (a press stops a ringing alarm or timer first); **hold** it to stop the network.
+4. The Dot says when it's online, when the 10 minutes are up, and when its network stops. In quiet
+   hours it says these only right after a press.
+
+The password is said only on the Dot's own speaker. While a Bluetooth speaker plays the Dot's sound,
+the Dot says **Turn off Bluetooth to hear the password** instead, and a Bluetooth speaker that connects
+while the password is being said stops it. While the password is said the microphones hear nothing: no
+wake word, recording, baby monitor or call picks it up.
 
 While a sign-in is wanted, the hold is the sign-in's, not the second assistant's or the setup page's;
 while the Dot's network is up, every press of the action button is the sign-in's. A longer hold still
