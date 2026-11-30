@@ -19,6 +19,7 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/feature/addons"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/addons/catalog"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/diag"
+	"github.com/HuskerMinion/techo5/echod/internal/lib/locale"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/safe"
 	"github.com/HuskerMinion/techo5/echod/pkg/addonapi"
 )
@@ -105,7 +106,15 @@ var capabilityLines = map[string]string{
 	addonapi.CapEntities:  "Adds entities to Home Assistant: %s.",
 	addonapi.CapMedia:     "Plays video and audio from the network on this device.",
 	addonapi.CapScreen:    "Shows a page of its own under the Add-ons tab, and a small card over the clock, which may stay over the night clock, dimmed.",
+	// The voice's lines are in the screen's catalogs (lib/locale), translated, and said here in English
+	// as the rest of this page is.
+	addonapi.CapVoiceEvents:      locale.Text("en", "addon_cap_voice_events"),
+	addonapi.CapVoiceTranscripts: locale.Text("en", "addon_cap_voice_transcripts"),
 }
+
+// boldCapabilities are the capabilities whose line is in bold, as running as root is: what they let an
+// add-on have reaches past the device, and the owner should not pass over it.
+var boldCapabilities = []string{addonapi.CapVoiceTranscripts}
 
 // capabilityLine is a capability's line, for a version that lists commands and entities as given.
 func capabilityLine(c string, v catalog.Version) string {
@@ -139,7 +148,9 @@ func moreWords(more []string) []string {
 			out = append(out, m)
 			continue
 		}
-		line, _, _ = strings.Cut(line, ":")
+		if strings.Contains(line, "%s") {
+			line, _, _ = strings.Cut(line, ":") // the commands and entities are named on their own
+		}
 		out = append(out, strings.TrimSuffix(line, "."))
 	}
 	return out
@@ -152,7 +163,11 @@ func addonsCapabilities(w http.ResponseWriter, v catalog.Version) {
 		if !slices.Contains(v.Capabilities, c) {
 			continue
 		}
-		fmt.Fprintf(w, `<li>%s</li>`, html.EscapeString(capabilityLine(c, v)))
+		line := html.EscapeString(capabilityLine(c, v))
+		if slices.Contains(boldCapabilities, c) {
+			line = "<strong>" + line + "</strong>"
+		}
+		fmt.Fprintf(w, `<li>%s</li>`, line)
 	}
 }
 
@@ -254,6 +269,7 @@ func addonsInstalled(w http.ResponseWriter, token string, f *addons.Feature, ins
 		if s.Firewall != "" {
 			fmt.Fprintf(w, `<p class="note bad">Its ports may not be reachable from the network: %s</p>`, html.EscapeString(s.Firewall))
 		}
+		addonTranscribing(w, s.ID, addonhost.Get())
 		if until, banned := addonhost.Get().Banned(s.ID); banned {
 			fmt.Fprintf(w, `<p class="note bad">It kept going past the add-on API's limits, so it is disconnected from it until %s.</p>`,
 				html.EscapeString(until.Local().Format("15:04:05")))
@@ -314,6 +330,26 @@ func addonsInstalled(w http.ResponseWriter, token string, f *addons.Feature, ins
 		  any account it was linked to); without this they are kept for installing it again</label></p>
 		 <p><button type="submit" class="danger">Remove %s</button></p></form>`, html.EscapeString(s.ID), html.EscapeString(s.Name))
 	}
+}
+
+// transcriber is the add-on API as an add-on's card asks it whether the add-on gets the words said
+// (addonhost.Host).
+type transcriber interface {
+	Transcribing(id string) bool
+	WordsSent() bool
+}
+
+// addonTranscribing says, in bold, that an add-on granted transcripts is connected and so gets the words
+// said to the device, or, with Send voice text off, that it gets none now. Nothing for any other add-on.
+func addonTranscribing(w http.ResponseWriter, id string, h transcriber) {
+	if !h.Transcribing(id) {
+		return
+	}
+	key := "addon_hears_words"
+	if !h.WordsSent() {
+		key = "addon_hears_no_words"
+	}
+	fmt.Fprintf(w, `<p class="note"><strong>%s</strong></p>`, html.EscapeString(locale.Text("en", key)))
 }
 
 // addonWrites is how much a running add-on writes to the device's storage, a day (feature/addons,

@@ -1153,6 +1153,13 @@ var uiEnglish = map[string]string{
 	"portal_online_note":    "The hotspot is off, and your phone goes back to its own Wi-Fi.",
 	"portal_failed":         "The hotspot couldn't start",
 	"portal_tap_network":    "No page? Tap this network in your phone's Wi-Fi settings.",
+
+	// The add-on API's voice: its two lines on the consent screen, and its card's line while an
+	// add-on granted transcripts is connected. Send voice text is Home Assistant's switch, by its name.
+	"addon_cap_voice_events":      "Knows when somebody talks to this device (listening, thinking, answering), never what is said.",
+	"addon_cap_voice_transcripts": "Gets the words of everything said to this device, and its answers, as text: what anyone near it says to it reaches this add-on's code.",
+	"addon_hears_words":           "Connected, and getting the words said to this device.",
+	"addon_hears_no_words":        "Connected; it gets no words while Send voice text is off.",
 }
 
 var uiTranslations = map[string]map[string]string{
@@ -2271,6 +2278,11 @@ var uiTranslations = map[string]map[string]string{
 		"portal_online_note":    "El punt d'accés s'ha apagat i el telèfon torna a la seva Wi-Fi.",
 		"portal_failed":         "No s'ha pogut iniciar el punt d'accés",
 		"portal_tap_network":    "Cap pàgina? Toca aquesta xarxa a la configuració Wi-Fi del telèfon.",
+
+		"addon_cap_voice_events":      "Sap quan algú parla amb aquest dispositiu (escolta, pensa, respon), mai què es diu.",
+		"addon_cap_voice_transcripts": "Rep les paraules de tot el que es diu a aquest dispositiu, i les seves respostes, com a text: el que hi digui qualsevol persona a prop arriba al codi d'aquest complement.",
+		"addon_hears_words":           "Connectat, i rep les paraules que es diuen a aquest dispositiu.",
+		"addon_hears_no_words":        "Connectat; no rep cap paraula mentre Send voice text estigui desactivat.",
 	},
 	"ca-valencia": {
 		// Valencian, as the Acadèmia Valenciana de la Llengua writes it (Catalan as it is written and
@@ -3387,6 +3399,11 @@ var uiTranslations = map[string]map[string]string{
 		"portal_online_note":    "El punt d'accés s'ha apagat i el telèfon torna a la seua Wi-Fi.",
 		"portal_failed":         "No s'ha pogut iniciar el punt d'accés",
 		"portal_tap_network":    "Cap pàgina? Toca esta xarxa en la configuració Wi-Fi del telèfon.",
+
+		"addon_cap_voice_events":      "Sap quan algú parla amb este dispositiu (escolta, pensa, respon), mai què es diu.",
+		"addon_cap_voice_transcripts": "Rep les paraules de tot el que es diu a este dispositiu, i les seues respostes, com a text: el que hi diga qualsevol persona a prop arriba al codi d'este complement.",
+		"addon_hears_words":           "Connectat, i rep les paraules que es diuen a este dispositiu.",
+		"addon_hears_no_words":        "Connectat; no rep cap paraula mentre Send voice text estiga desactivat.",
 	},
 	"es": {
 		// Words that were written into the drawing code and the features behind it: the calendar
@@ -4522,6 +4539,11 @@ var uiTranslations = map[string]map[string]string{
 		"portal_online_note":    "El punto de acceso se ha apagado y el teléfono vuelve a su propia Wi-Fi.",
 		"portal_failed":         "No se pudo iniciar el punto de acceso",
 		"portal_tap_network":    "¿No hay página? Toca esta red en los ajustes de Wi-Fi del teléfono.",
+
+		"addon_cap_voice_events":      "Sabe cuándo alguien habla con este dispositivo (escucha, piensa, responde), nunca lo que se dice.",
+		"addon_cap_voice_transcripts": "Recibe las palabras de todo lo que se le dice a este dispositivo, y sus respuestas, como texto: lo que cualquier persona cercana le diga llega al código de este complemento.",
+		"addon_hears_words":           "Conectado, y recibe las palabras que se le dicen a este dispositivo.",
+		"addon_hears_no_words":        "Conectado; no recibe ninguna palabra mientras Send voice text esté desactivado.",
 	},
 	"fr": {
 		// First run on the screen (feature/display/render_firstrun.go, firstrun_spot.go): its steps, buttons
@@ -5652,6 +5674,11 @@ var uiTranslations = map[string]map[string]string{
 		"portal_online_note":    "Le point d'accès est éteint et votre téléphone revient à son propre Wi-Fi.",
 		"portal_failed":         "Le point d'accès n'a pas pu démarrer",
 		"portal_tap_network":    "Aucune page ? Touchez ce réseau dans les réglages Wi-Fi du téléphone.",
+
+		"addon_cap_voice_events":      "Sait quand quelqu'un parle à cet appareil (écoute, réflexion, réponse), jamais ce qui est dit.",
+		"addon_cap_voice_transcripts": "Reçoit les mots de tout ce qui est dit à cet appareil, et ses réponses, sous forme de texte : ce que toute personne à proximité lui dit arrive dans le code de ce module.",
+		"addon_hears_words":           "Connecté, et reçoit les mots dits à cet appareil.",
+		"addon_hears_no_words":        "Connecté ; ne reçoit aucun mot tant que Send voice text est désactivé.",
 	},
 	"gl": {
 		// First run on the screen (feature/display/render_firstrun.go, firstrun_spot.go): its steps, buttons
@@ -6778,6 +6805,11 @@ var uiTranslations = map[string]map[string]string{
 		"portal_online_note":    "O punto de acceso apagouse e o teléfono volve á súa propia wifi.",
 		"portal_failed":         "Non se puido iniciar o punto de acceso",
 		"portal_tap_network":    "Non hai páxina? Toca esta rede nos axustes da wifi do teléfono.",
+
+		"addon_cap_voice_events":      "Sabe cando alguén fala con este dispositivo (escoita, pensa, responde), nunca o que se di.",
+		"addon_cap_voice_transcripts": "Recibe as palabras de todo o que se lle di a este dispositivo, e as súas respostas, como texto: o que lle diga calquera persoa próxima chega ao código deste complemento.",
+		"addon_hears_words":           "Conectado, e recibe as palabras que se lle din a este dispositivo.",
+		"addon_hears_no_words":        "Conectado; non recibe ningunha palabra mentres Send voice text estea desactivado.",
 	},
 	"it": {
 		// First run on the screen (feature/display/render_firstrun.go, firstrun_spot.go): its steps, buttons
@@ -7908,6 +7940,11 @@ var uiTranslations = map[string]map[string]string{
 		"portal_online_note":    "L'hotspot è spento e il telefono torna al suo Wi-Fi.",
 		"portal_failed":         "Impossibile avviare l'hotspot",
 		"portal_tap_network":    "Nessuna pagina? Tocca questa rete nelle impostazioni Wi-Fi del telefono.",
+
+		"addon_cap_voice_events":      "Sa quando qualcuno parla con questo dispositivo (ascolto, elaborazione, risposta), mai cosa viene detto.",
+		"addon_cap_voice_transcripts": "Riceve le parole di tutto ciò che viene detto a questo dispositivo, e le sue risposte, come testo: ciò che chiunque nelle vicinanze gli dice arriva al codice di questo componente aggiuntivo.",
+		"addon_hears_words":           "Connesso, e riceve le parole dette a questo dispositivo.",
+		"addon_hears_no_words":        "Connesso; non riceve alcuna parola finché Send voice text è disattivato.",
 	},
 	"nl": {
 		// First run on the screen (feature/display/render_firstrun.go, firstrun_spot.go): its steps, buttons
@@ -9785,6 +9822,11 @@ var uiTranslations = map[string]map[string]string{
 		// The hotspot couldn't start
 		"portal_failed":      "De hotspot kon niet starten",
 		"portal_tap_network": "Geen pagina? Tik op dit netwerk in de wifi-instellingen van je telefoon.",
+
+		"addon_cap_voice_events":      "Weet wanneer iemand tegen dit apparaat praat (luisteren, nadenken, antwoorden), nooit wat er gezegd wordt.",
+		"addon_cap_voice_transcripts": "Krijgt de woorden van alles wat tegen dit apparaat gezegd wordt, en de antwoorden, als tekst: wat iemand in de buurt ertegen zegt, komt in de code van deze add-on terecht.",
+		"addon_hears_words":           "Verbonden, en krijgt de woorden die tegen dit apparaat gezegd worden.",
+		"addon_hears_no_words":        "Verbonden; krijgt geen woorden zolang Send voice text uit staat.",
 	},
 	"ja": {
 		// First run on the screen (feature/display/render_firstrun.go, firstrun_spot.go): its steps, buttons
@@ -10915,6 +10957,11 @@ var uiTranslations = map[string]map[string]string{
 		"portal_online_note":    "アクセスポイントを停止しました。スマートフォンは元のWi-Fiに戻ります。",
 		"portal_failed":         "アクセスポイントを起動できませんでした",
 		"portal_tap_network":    "ページが開かない場合は、スマートフォンのWi-Fi設定でこのネットワークをタップしてください。",
+
+		"addon_cap_voice_events":      "このデバイスに誰かが話しかけていること（聞き取り中、考え中、応答中）を知ります。話した内容は知りません。",
+		"addon_cap_voice_transcripts": "このデバイスに話しかけられた言葉とその応答をテキストで受け取ります。近くにいる誰かがデバイスに話した内容が、このアドオンのコードに届きます。",
+		"addon_hears_words":           "接続中。このデバイスに話しかけられた言葉を受け取っています。",
+		"addon_hears_no_words":        "接続中。Send voice text がオフの間は言葉を受け取りません。",
 	},
 
 	// de is the German catalog. The English of every entry is above it, so a
@@ -12688,6 +12735,11 @@ var uiTranslations = map[string]map[string]string{
 		// The hotspot couldn't start
 		"portal_failed":      "Der Hotspot konnte nicht starten",
 		"portal_tap_network": "Keine Seite? Tippe in den WLAN-Einstellungen auf dieses Netzwerk.",
+
+		"addon_cap_voice_events":      "Weiß, wann jemand mit diesem Gerät spricht (zuhören, nachdenken, antworten), nie, was gesagt wird.",
+		"addon_cap_voice_transcripts": "Erhält die Worte von allem, was zu diesem Gerät gesagt wird, und seine Antworten als Text: Was jemand in der Nähe zum Gerät sagt, gelangt in den Code dieses Add-ons.",
+		"addon_hears_words":           "Verbunden und erhält die Worte, die zu diesem Gerät gesagt werden.",
+		"addon_hears_no_words":        "Verbunden; erhält keine Worte, solange Send voice text aus ist.",
 	},
 	"ro": {
 		// Romanian, with tu (the informal you, as Android and Home Assistant write it): "atinge" for the
@@ -13804,6 +13856,11 @@ var uiTranslations = map[string]map[string]string{
 		"portal_online_note":    "Hotspotul s-a oprit, iar telefonul revine la propria rețea Wi-Fi.",
 		"portal_failed":         "Hotspotul nu a putut porni",
 		"portal_tap_network":    "Nicio pagină? Atinge această rețea în setările Wi-Fi ale telefonului.",
+
+		"addon_cap_voice_events":      "Știe când cineva vorbește cu acest dispozitiv (ascultă, se gândește, răspunde), niciodată ce se spune.",
+		"addon_cap_voice_transcripts": "Primește cuvintele a tot ce i se spune acestui dispozitiv și răspunsurile lui, ca text: ce îi spune oricine din apropiere ajunge în codul acestui supliment.",
+		"addon_hears_words":           "Conectat și primește cuvintele spuse acestui dispozitiv.",
+		"addon_hears_no_words":        "Conectat; nu primește niciun cuvânt cât timp Send voice text este oprit.",
 	},
 	"tr": {
 		// First run on the screen (feature/display/render_firstrun.go, firstrun_spot.go): its steps, buttons
@@ -14935,6 +14992,11 @@ var uiTranslations = map[string]map[string]string{
 		"portal_online_note":    "Erişim noktası kapandı; telefonunuz kendi Wi-Fi ağına döner.",
 		"portal_failed":         "Erişim noktası başlatılamadı",
 		"portal_tap_network":    "Sayfa açılmazsa telefonunuzun Wi-Fi ayarlarında bu ağa dokunun.",
+
+		"addon_cap_voice_events":      "Birinin bu cihazla ne zaman konuştuğunu bilir (dinliyor, düşünüyor, yanıtlıyor), söyleneni asla bilmez.",
+		"addon_cap_voice_transcripts": "Bu cihaza söylenen her şeyin sözcüklerini ve cihazın yanıtlarını metin olarak alır: yakındaki herhangi birinin cihaza söyledikleri bu eklentinin koduna ulaşır.",
+		"addon_hears_words":           "Bağlı ve bu cihaza söylenen sözcükleri alıyor.",
+		"addon_hears_no_words":        "Bağlı; Send voice text kapalıyken hiçbir sözcük almaz.",
 	},
 	"pl": {
 		"popup_started":                 "Rozpoczęte",
@@ -16049,5 +16111,10 @@ var uiTranslations = map[string]map[string]string{
 		"portal_online_note":    "Hotspot jest wyłączony, a telefon wraca do swojej sieci Wi-Fi.",
 		"portal_failed":         "Nie udało się uruchomić hotspotu",
 		"portal_tap_network":    "Brak strony? Dotknij tej sieci w ustawieniach Wi-Fi telefonu.",
+
+		"addon_cap_voice_events":      "Wie, kiedy ktoś mówi do tego urządzenia (słucha, myśli, odpowiada), nigdy co zostało powiedziane.",
+		"addon_cap_voice_transcripts": "Otrzymuje słowa wszystkiego, co zostało powiedziane do tego urządzenia, oraz jego odpowiedzi jako tekst: to, co ktokolwiek w pobliżu powie do urządzenia, trafia do kodu tego dodatku.",
+		"addon_hears_words":           "Połączony i otrzymuje słowa wypowiadane do tego urządzenia.",
+		"addon_hears_no_words":        "Połączony; nie otrzymuje żadnych słów, dopóki Send voice text jest wyłączone.",
 	},
 }
