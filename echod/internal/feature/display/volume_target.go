@@ -26,16 +26,7 @@ type volumeTarget struct {
 // The ways the target is read and set; tests put their own in.
 var (
 	followVolumeNow = func() (home.FollowedVolume, bool) { return home.Get().FollowVolumeNow() }
-	setFollowVolume = func(level float64) bool { return home.Get().SetFollowVolume(level) }
 	deviceVolume    = func() (step int, muted bool) { return media.Get().Volume(), media.Get().Muted() }
-	// setDeviceVolume sets this device's level, unmuting it first when unmute says: somebody turning a
-	// muted speaker up wants to hear it, as a volume press does (media.Player.Adjust).
-	setDeviceVolume = func(step int, unmute bool) {
-		if unmute {
-			media.Get().Mute(false)
-		}
-		media.Get().Set(step)
-	}
 )
 
 // nowPlayingVolume is the volume a control on Now Playing sets now.

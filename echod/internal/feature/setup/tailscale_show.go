@@ -100,3 +100,10 @@ func statusTailnet(w http.ResponseWriter) {
 		}
 	}
 }
+
+// statusLine writes one line of the list: a dot (ok, bad, or plain for something that is neither), what
+// it is about, and what is so. said is trusted HTML, made here from escaped parts.
+func statusLine(w http.ResponseWriter, dot, about, said string) {
+	fmt.Fprintf(w, `<p class="st"><span class="dot %s"></span><span><strong>%s</strong> %s</span></p>`,
+		dot, html.EscapeString(about), said)
+}

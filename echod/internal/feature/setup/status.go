@@ -28,13 +28,6 @@ import (
 // statusHome is whether Home Assistant is connected to the device now; a variable for the tests.
 var statusHome = func() bool { return firstrun.HomeConnected() }
 
-// statusLine writes one line of the list: a dot (ok, bad, or plain for something that is neither), what
-// it is about, and what is so. said is trusted HTML, made here from escaped parts.
-func statusLine(w http.ResponseWriter, dot, about, said string) {
-	fmt.Fprintf(w, `<p class="st"><span class="dot %s"></span><span><strong>%s</strong> %s</span></p>`,
-		dot, html.EscapeString(about), said)
-}
-
 // statusSaid is statusLine for a line whose words are one sentence of the page's, what it is about in
 // its <strong> with the rest: said is trusted HTML, made here from escaped parts.
 func statusSaid(w http.ResponseWriter, dot, said string) {

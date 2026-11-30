@@ -8,6 +8,7 @@ import (
 	"image/color"
 	"time"
 
+	"github.com/HuskerMinion/techo5/echod/internal/feature/home"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/media"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/touch"
 )
@@ -268,3 +269,16 @@ func (r *renderer) volumeSlider(s scene) {
 	}
 	r.disc(track.Min.X+fill, (track.Min.Y+track.Max.Y)/2, r.s(18), knob)
 }
+
+// The ways the slider sets the target; tests put their own in.
+var (
+	setFollowVolume = func(level float64) bool { return home.Get().SetFollowVolume(level) }
+	// setDeviceVolume sets this device's level, unmuting it first when unmute says: somebody turning a
+	// muted speaker up wants to hear it, as a volume press does (media.Player.Adjust).
+	setDeviceVolume = func(step int, unmute bool) {
+		if unmute {
+			media.Get().Mute(false)
+		}
+		media.Get().Set(step)
+	}
+)
