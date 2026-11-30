@@ -505,7 +505,11 @@ class Install(unittest.TestCase):
         self.install('--name', 'Office')
         first = os.path.join(self.d, 'backups', 'thinksmart-' + SERIAL)
         self.assertEqual(it.backup_verified(first, self.gpt, SERIAL), '')
-        self.assertIn('another unit', it.backup_verified(first, self.gpt, 'TEST0002'))
+        other = it.backup_verified(first, self.gpt, 'TEST0002')
+        self.assertIn('another unit', other)
+        # Both serials are printed masked, as everywhere else.
+        self.assertIn('serial %s, and this one is %s' % (it.masked(SERIAL), it.masked('TEST0002')), other)
+        self.assertNotIn('TEST0002', other)
         # The second unit: stock again, the same table and disk id, another serial and speaker table.
         with open(self.disk, 'r+b') as f:
             f.write(self.first)

@@ -529,7 +529,8 @@ def backup_verified(folder, gpt, serial):
     except OSError:
         return 'no emmc.img in %s' % folder
     if theirs != serial:
-        return 'the backup in %s is of another unit (serial %s, and this one is %s)' % (folder, theirs, serial)
+        return 'the backup in %s is of another unit (serial %s, and this one is %s)' % (
+            folder, masked(theirs), masked(serial))
     return ''
 
 

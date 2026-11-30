@@ -8,12 +8,12 @@ system with TECHO5's own Linux, which talks to Home Assistant.
 The installer is one Python script. It works over the SoC's emergency download mode (EDL) from the
 unit's stock Android, and only on the partition table it knows.
 
-> **Read this first.** The installer has been run from stock on one unit, and the image on two (one
-> with each panel). It erases Android and everything on the unit, and it rewrites the eMMC's
-> partition table. The installer takes a full backup first and stops if anything is not as it
-> expects, but a unit can still end up not starting. Do it on a unit you can afford to lose, keep it
-> on its power adapter the whole time, and never unplug it while the install runs. This is a hobby
-> project, not a product.
+> **Read this first.** The installer has been run from stock on two units, one with each panel. It
+> erases Android and everything on the unit, and it rewrites the eMMC's partition table. The
+> installer takes a full backup first and stops if anything is not as it expects, but a unit can
+> still end up not starting. Do it on a unit you can afford to lose, keep it on its power adapter
+> the whole time, and never unplug it while the install runs. This is a hobby project, not a
+> product.
 
 No release carries this board's image yet, so for now you build it (below) and pass it in.
 
