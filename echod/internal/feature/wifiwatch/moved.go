@@ -17,6 +17,7 @@ func (w *Watch) moved(ctx context.Context) {
 		w.say("wifi: joined another network; renewing the lease")
 		w.renew()
 		w.bc.forget()
+		w.sign = "" // Home Assistant heard on the old network says nothing of this one
 	}
 	w.ssid = ssid
 }

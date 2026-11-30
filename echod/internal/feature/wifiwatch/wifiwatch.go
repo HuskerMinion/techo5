@@ -85,6 +85,7 @@ type Watch struct {
 	say          func(msg string, args ...any)
 	network      func(context.Context) (ssid string, joined bool)
 	renew        func()
+	held         func() bool // whether a setup or the hotspot holds the link (wifi.Held)
 	hasAddress   func() bool
 	restartDHCP  func()
 
@@ -131,6 +132,7 @@ func New() *Watch {
 			return st.SSID, st.Connected
 		},
 		renew:       wifi.RenewLease,
+		held:        wifi.Held,
 		hasAddress:  wifi.HasAddress,
 		restartDHCP: wifi.RestartDHCP,
 		wait:        firstWait,
@@ -171,6 +173,11 @@ func (w *Watch) Run(ctx context.Context) error {
 		case <-t.C:
 			w.moved(ctx)
 			w.lease(ctx)
+			if w.held != nil && w.held() {
+				// A setup or the sign-in hotspot holds the link: no watcher reassociates under it, which
+				// on a one-channel radio would take the hotspot down too, as the keeper's moves would.
+				continue
+			}
 			w.look(ctx)
 			if w.mc != nil {
 				w.mc.look(ctx)

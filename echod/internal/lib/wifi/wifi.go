@@ -438,6 +438,13 @@ var setupHolds = struct {
 	by map[string]bool
 }{by: map[string]bool{}}
 
+// Held is whether anyone holds SetupFlag now: a setup, or the sign-in hotspot.
+func Held() bool {
+	setupHolds.Lock()
+	defer setupHolds.Unlock()
+	return len(setupHolds.by) > 0
+}
+
 // Hold marks, or clears, one holder's part in SetupFlag: the file is there while anyone holds it.
 func Hold(who string, on bool) {
 	setupHolds.Lock()
