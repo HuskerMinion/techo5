@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"time"
 )
 
 // VendorDir is where the tuning lives on a device.
@@ -52,6 +53,19 @@ type Set struct {
 	IIR    string
 	VolEQ  []Bucket
 	Limits string
+
+	// FadeFrames and FadeFrame are the cross-fade the vendor's chain plays on a change of filter:
+	// FadeFrames steps of FadeFrame samples each (fir.go). Zero switches at once. Read out of the
+	// vendor's library for the Echo 2nd gen; the other sets keep switching at once until theirs is.
+	FadeFrames, FadeFrame int
+
+	// VendorDynamics runs the compressor and limiters as the vendor's library does (vendordyn.go),
+	// rather than mbcl.go's: established for the Echo 2nd gen only.
+	VendorDynamics bool
+
+	// UserEQ is the file of the listener's own EQ as the vendor's chain runs it (usereq.go), where it
+	// is established; the other sets keep TECHO5's own shelves (tone.go).
+	UserEQ string
 }
 
 // Bucket is one EQ file and the fraction of full volume it reaches up to.
@@ -139,9 +153,15 @@ var (
 			{0.8, "EQ_80.cfg"}, {1.0, "EQ_100.cfg"},
 		},
 		MBCL:   "MBCL.cfg",
+		UserEQ: "UserEQ.cfg",
 		Taps:   tapsRadar,
 		PEQ:    "ParametricEQ.cfg",
 		TrimDB: 3,
+
+		// The vendor's 50 steps of its 384-sample frame: 400 ms to move between filters.
+		FadeFrames:     50,
+		FadeFrame:      384,
+		VendorDynamics: true,
 	}
 
 	// Cannoli is the Echo Dot 5th gen: sixteen biquads for the driver, a volume EQ of four in front of
@@ -201,7 +221,9 @@ type Tuning struct {
 	filters [][]float32 // one filter per bucket, in Set.EQ order
 	peq     []peqFilter
 	mbcl    mbcl
-	dir     string // where its files are: AFE.cfg's volume table (VolumeTable) is read from there
+	user    *userEQ // the vendor's user EQ, where the set has one that loaded (usereq.go)
+	userErr error   // why a set's user EQ did not load, which leaves it on TECHO5's own shelves
+	dir     string  // where its files are: AFE.cfg's volume table (VolumeTable) is read from there
 
 	// An IIR set's (iir.go): the driver EQ and the file it came from, a volume EQ per bucket, and the
 	// limiters.
@@ -261,6 +283,11 @@ func LoadSet(dir string, set Set) (*Tuning, error) {
 		t.peq = p
 	}
 
+	if set.UserEQ != "" {
+		// Not loading is not fatal: the tuning plays, and the listener's control is TECHO5's own.
+		t.user, t.userErr = readUserEQ(filepath.Join(dir, set.UserEQ))
+	}
+
 	m, err := readMBCL(filepath.Join(dir, set.MBCL))
 	if err != nil {
 		return nil, err
@@ -268,6 +295,10 @@ func LoadSet(dir string, set Set) (*Tuning, error) {
 	t.mbcl = m
 	return t, nil
 }
+
+// UserEQ reports whether the listener's control is the vendor's own user EQ (usereq.go), and, where
+// the set has one that did not load, why not.
+func (t *Tuning) UserEQ() (bool, error) { return t.user != nil, t.userErr }
 
 // Name is which set this is: "dot", "show", "crown", "spot", "radar" or "cannoli".
 func (t *Tuning) Name() string { return t.set.Name }
@@ -297,6 +328,9 @@ type Chain struct {
 	volEQ  cascade
 	bucket int
 	driver cascade
+
+	// volume is the share of full volume the FIR's filter was last chosen for, -1 before the first.
+	volume float64
 }
 
 // dynamics is what holds the tuning's lift off the driver: the compressor on the FIR sets, the two
@@ -328,17 +362,28 @@ func (t *Tuning) Chain(block int) (*Chain, error) {
 		return nil, fmt.Errorf("asp: %s asks to be bypassed", t.set.MBCL)
 	}
 
-	comp, err := newMBCL(t.mbcl, Rate)
+	var (
+		comp dynamics
+		err  error
+	)
+	if t.set.VendorDynamics {
+		comp, err = newVendorMBCL(t.mbcl, Rate, block)
+	} else {
+		comp, err = newMBCL(t.mbcl, Rate)
+	}
 	if err != nil {
 		return nil, err
 	}
+	f := newFIR(t.filters, block)
+	f.fade(t.set.FadeFrames, t.set.FadeFrame)
 	return &Chain{
 		tuning: t,
 		tone:   newTone(Tone{}, Rate),
-		fir:    newFIR(t.filters, block),
+		fir:    f,
 		peq:    newPEQ(t.peq, Rate),
 		comp:   comp,
 		trim:   float32(dbToLinear(t.set.TrimDB)),
+		volume: -1,
 	}, nil
 }
 
@@ -358,7 +403,12 @@ func (c *Chain) Volume(of float64) {
 		}
 		return
 	}
-	c.fir.use(c.tuning.Bucket(of))
+	// Only a change of volume chooses again: on a set that fades (Set.FadeFrames), choosing starts a
+	// fade, and the write loop tells the chain the volume every period.
+	if of != c.volume {
+		c.volume = of
+		c.fir.use(c.tuning.Bucket(of))
+	}
 }
 
 // UltrasoundLevel is how loud, as a linear peak, a tone may go under what this tuning plays at a
@@ -385,13 +435,39 @@ func (c *Chain) Throttle(state int) {
 	}
 }
 
-// SetTone puts the listener's own shelves in front of the tuning, or takes them out. It is called
-// between blocks, from whoever owns the chain.
-func (c *Chain) SetTone(t Tone) { c.tone = newTone(t, Rate) }
+// SetTone puts the listener's own control in front of the tuning, or takes it out: the vendor's user
+// EQ where the tuning has one (usereq.go), TECHO5's shelves otherwise. It is called between blocks,
+// from whoever owns the chain. The vendor's user EQ is designed afresh and keeps no history across a
+// change, as its library does; TECHO5's shelves start again too.
+func (c *Chain) SetTone(t Tone) {
+	if u := c.tuning.user; u != nil {
+		c.tone = newUserTone(t, u, Rate)
+		return
+	}
+	c.tone = newTone(t, Rate)
+}
+
+// Delay is how long the chain holds the signal back, where it knows: the vendor's dynamics
+// (Set.VendorDynamics) count their look-aheads and their queue. The other sets report false.
+func (c *Chain) Delay() (time.Duration, bool) {
+	d, ok := c.comp.(*vendorMBCL)
+	if !ok {
+		return 0, false
+	}
+	return time.Duration(d.delay()) * time.Second / Rate, true
+}
 
 // Process applies the tuning to one block in place. Samples are full scale at ±1, which is what the
 // compressor's thresholds are in dB of.
 func (c *Chain) Process(x []float32) {
+	c.front(x)
+	c.comp.process(x)
+	c.trimOut(x)
+}
+
+// front is everything in front of the compressor: the listener's control, the FIR (or the IIR set's
+// volume and driver EQs) and the parametric EQ.
+func (c *Chain) front(x []float32) {
 	c.tone.process(x)
 	if c.fir != nil {
 		c.fir.process(x)
@@ -399,13 +475,37 @@ func (c *Chain) Process(x []float32) {
 		c.volEQ.process(x)
 		c.driver.process(x)
 	}
-	for _, f := range c.peq {
+	cascade64(c.peq, x)
+}
+
+// cascade64 runs sections one after another over x, each sample through all of them in double and
+// rounded to float32 once at the end, rather than once per section.
+func cascade64(fs []*biquad, x []float32) {
+	switch len(fs) {
+	case 0:
+	case 1:
+		f := fs[0]
 		for i, v := range x {
-			x[i] = f.step(v)
+			x[i] = float32(f.step64(float64(v)))
+		}
+	case 2:
+		f, g := fs[0], fs[1]
+		for i, v := range x {
+			x[i] = float32(g.step64(f.step64(float64(v))))
+		}
+	default:
+		for i, v := range x {
+			y := float64(v)
+			for _, f := range fs {
+				y = f.step64(y)
+			}
+			x[i] = float32(y)
 		}
 	}
-	c.comp.process(x)
+}
 
+// trimOut is the fixed gain after the compressor.
+func (c *Chain) trimOut(x []float32) {
 	// The trim comes after the limiter, so the Echo 2nd gen's 3 dB on a -3 dB ceiling reaches full
 	// scale, and a lookahead limiter's overshoot would then pass it. Full scale is the ceiling: past
 	// it the sample is the speaker's to clip (clamp16), and this keeps it from having to.

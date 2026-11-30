@@ -93,6 +93,14 @@ type biquad struct {
 	z1, z2             float64
 }
 
+// step64 is step without the trip through float32, for a cascade run in double from end to end.
+func (f *biquad) step64(in float64) float64 {
+	out := f.b0*in + f.z1
+	f.z1 = f.b1*in - f.a1*out + f.z2
+	f.z2 = f.b2*in - f.a2*out
+	return out
+}
+
 func (f *biquad) step(x float32) float32 {
 	in := float64(x)
 	out := f.b0*in + f.z1

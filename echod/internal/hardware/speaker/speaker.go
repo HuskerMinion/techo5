@@ -149,6 +149,9 @@ type Player struct {
 	// Mono uses the first lane; athena, which can play stereo, has a second lane and chain for its
 	// other driver, so stereo turns on and off while playing (SetStereo).
 	tuning *asp.Tuning
+	// chainDelay is how long the tuning holds the signal back where it says (lib/asp Chain.Delay, the
+	// Echo 2nd gen's), 0 where OutputExtra's estimate stands for it (outputExtra).
+	chainDelay time.Duration
 	// canStereo is a board with two internal drivers that can play stereo: athena. stereo is whether
 	// it does, which starts mono unless speaker.stereo is saved.
 	canStereo bool
@@ -317,6 +320,22 @@ type ringReading struct {
 // not measured; a room that still sits a few milliseconds off another is where to look first.
 const OutputExtra = 3 * time.Millisecond
 
+// afterChain is OutputExtra without the limiter: the AFE's FIFO and the codec's DAC filters, for a
+// tuning that says its own delay.
+const afterChain = time.Millisecond
+
+// outputExtra is the path after the ring as it stands now. A tuning that says its own delay counts
+// that while it is in the path, and OutputExtra stands for every other.
+func (p *Player) outputExtra() time.Duration {
+	if p.chainDelay == 0 || !p.on.Load() || p.sink.Load() != nil {
+		return OutputExtra
+	}
+	if out, _ := p.outNow.Load().(Output); out != OutputSpeaker && out != OutputBoth {
+		return OutputExtra
+	}
+	return p.chainDelay + afterChain
+}
+
 // DefaultLatency is Latency when the card will not say: a full ring, which is what the write loop
 // keeps it at, and the path after it.
 const DefaultLatency = time.Duration(period*periods)*time.Second/Rate + OutputExtra
@@ -346,10 +365,10 @@ func (p *Player) Latency() time.Duration {
 func (p *Player) Position() (written uint64, latency time.Duration) {
 	r := p.ring.Load()
 	if r == nil {
-		return p.written.Load(), DefaultLatency
+		return p.written.Load(), DefaultLatency - OutputExtra + p.outputExtra()
 	}
 	left := time.Duration(r.frames)*time.Second/Rate - time.Since(r.at)
-	return r.written, max(left, 0) + OutputExtra
+	return r.written, max(left, 0) + p.outputExtra()
 }
 
 // stereoInternalSpeakers permits stereo only on athena after explicit opt-in.
@@ -406,6 +425,16 @@ func New() *Player {
 		p.lanes = append(p.lanes, make([]float32, period))
 	}
 	p.tuning = t
+	if d, ok := p.chains[0].Delay(); ok {
+		p.chainDelay = d
+	}
+	// Bass and Treble go through the vendor's own user EQ where the tuning has one (lib/asp usereq.go,
+	// the Echo 2nd gen), through TECHO5's shelves otherwise; say which, and why not where it failed.
+	if own, err := t.UserEQ(); own {
+		slog.Info("speaker tone is the tuning's own user EQ", "tuning", t.Name())
+	} else if err != nil {
+		slog.Warn("speaker tone falls back to TECHO5's shelves", "tuning", t.Name(), "err", err)
+	}
 	curve, ok := firstCurves[t.Name()]
 	if table := t.VolumeTable(); ownVolumeTable() && len(table) == VolumeSteps+1 {
 		// The unit's own curve, where its AFE.cfg has one (the 2nd gen Shows): the one Fire OS turns
@@ -913,7 +942,7 @@ func (p *Player) Run(ctx context.Context) error {
 			p.ring.Store(&ringReading{written: w, frames: int64(d), at: at})
 			if softRef && echoref.InUse() {
 				// The period's last frame is the card's newest: heard once the ring ahead of it plays.
-				echoref.Push(sent, Rate, at.Add(time.Duration(d)*time.Second/Rate+OutputExtra))
+				echoref.Push(sent, Rate, at.Add(time.Duration(d)*time.Second/Rate+p.outputExtra()))
 			}
 		} else {
 			p.ring.Store(nil)
