@@ -287,6 +287,13 @@ A helper must support the actual MIC/REF layout, sample formats, rates and buffe
 platform on which it runs. A helper compatible with one Echo model is not automatically compatible with
 another.
 
+On the Echo Show 8 1st gen the native capture is representable, so the interface is there for a
+helper: one interleaved buffer at 16 kHz, S24_3LE, six channels, MIC 0 to 3 the four microphones and
+REF 0 and 1 the playback reference, left then right. The reference is the one TECHO5 makes in software
+from what the speaker was sent, written where the hardware loopback was: the board's own loopback folds
+everything above 8 kHz back down (#764) and cannot be canceled against. No helper made for this model is
+known; FrankenASP, above, is adapted and tested on the Echo Show 8 2nd gen and the Echo Spot only.
+
 The interface should not be taken as a claim of hardware-tested External ASP support across every TECHO5
 device. Hardware compatibility and testing must be established for each particular helper and platform.
 
