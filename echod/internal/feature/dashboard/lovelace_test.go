@@ -506,3 +506,39 @@ func TestATemplateCardsColorMayBeATemplate(t *testing.T) {
 		t.Errorf("after the reading changed: %v, want red", got)
 	}
 }
+
+// A card that hides its state (a tile's hide_state, a button's show_state: false) shows the name and
+// the icon only, the icon still lit by the state; one that doesn't keeps its value (#821).
+func TestHiddenState(t *testing.T) {
+	var cards []any
+	if err := json.Unmarshal([]byte(`[
+	  {"type": "tile", "entity": "light.hidden", "hide_state": true},
+	  {"type": "button", "entity": "light.button", "show_state": false},
+	  {"type": "tile", "entity": "light.shown"}
+	]`), &cards); err != nil {
+		t.Fatal(err)
+	}
+	c := &compiler{seen: map[string]bool{}, need: needs{graphs: map[string]int{}}}
+	l := &lovelaceSource{sects: [][]node{c.cards(cards)}}
+	on := func(id string) hass.LiveEntity {
+		return hass.LiveEntity{ID: id, State: "on", Attrs: map[string]any{"friendly_name": id}}
+	}
+	lk := look{states: map[string]hass.LiveEntity{"light.hidden": on("light.hidden"), "light.button": on("light.button"),
+		"light.shown": on("light.shown")}, width: 960}
+	got := map[string]Tile{}
+	for _, s := range l.sections(lk) {
+		for _, b := range s.Blocks {
+			for _, tl := range b.Tiles {
+				got[tl.Name] = tl
+			}
+		}
+	}
+	for _, id := range []string{"light.hidden", "light.button"} {
+		if tl, ok := got[id]; !ok || tl.Value != "" || !tl.On {
+			t.Errorf("%s: %+v, want no value and still on", id, tl)
+		}
+	}
+	if tl := got["light.shown"]; tl.Value == "" {
+		t.Errorf("light.shown lost its value: %+v", tl)
+	}
+}
