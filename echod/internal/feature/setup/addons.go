@@ -39,6 +39,7 @@ func init() {
 	saves["addon-update"] = saveAddonUpdate
 	saves["addon-start"] = saveAddonStart
 	saves["addon-stop"] = saveAddonStop
+	saves["addon-release"] = saveAddonRelease
 	saves["addon-remove"] = saveAddonRemove
 	saves["addon-check"] = saveAddonCheck
 	saves["addon-settings"] = saveAddonSettings
@@ -105,6 +106,7 @@ var capabilityLines = map[string]string{
 	addonapi.CapEntities:         "web_addon_cap_entities",
 	addonapi.CapMedia:            "web_addon_cap_media",
 	addonapi.CapScreen:           "web_addon_cap_screen",
+	addonapi.CapScreenHold:       "web_addon_cap_screen_hold",
 	addonapi.CapVoiceEvents:      "web_addon_cap_voice_events",
 	addonapi.CapVoiceTranscripts: "web_addon_cap_voice_transcripts",
 	addonapi.CapHARead:           "web_addon_cap_ha_read",
@@ -113,8 +115,8 @@ var capabilityLines = map[string]string{
 
 // boldCapabilities are the capabilities whose line is in bold, as running as root is: what they let an
 // add-on have reaches past the device (the words said to it, and the rest of the home through Home
-// Assistant), and the owner should not pass over it.
-var boldCapabilities = []string{addonapi.CapVoiceTranscripts, addonapi.CapHARead, addonapi.CapHACall}
+// Assistant) or locks the device's screen, and the owner should not pass over it.
+var boldCapabilities = []string{addonapi.CapScreenHold, addonapi.CapVoiceTranscripts, addonapi.CapHARead, addonapi.CapHACall}
 
 // capabilityLine is a capability's line, for a version that lists commands and entities as given.
 func capabilityLine(c string, v catalog.Version) string {
@@ -342,6 +344,7 @@ func addonsInstalled(w http.ResponseWriter, token string, f *addons.Feature, ins
 			fmt.Fprintf(w, `<p class="note bad">%s</p>`, trf("web_addons_firewall_s", html.EscapeString(s.Firewall)))
 		}
 		addonTranscribing(w, s.ID, addonhost.Get())
+		addonHoldingNote(w, s.ID, addonhost.Get())
 		if until, banned := addonhost.Get().Banned(s.ID); banned {
 			fmt.Fprintf(w, `<p class="note bad">%s</p>`, trf("web_addons_banned_until_s", html.EscapeString(until.Local().Format("15:04:05"))))
 		}
@@ -360,8 +363,10 @@ func addonsInstalled(w http.ResponseWriter, token string, f *addons.Feature, ins
 		}
 		fmt.Fprint(w, `<form method="post" action="/setup/save">`)
 		hidden(w, token, do)
-		fmt.Fprintf(w, `<input type="hidden" name="id" value="%s"><button type="submit" class="quiet">%s</button></form></div>`,
+		fmt.Fprintf(w, `<input type="hidden" name="id" value="%s"><button type="submit" class="quiet">%s</button></form>`,
 			html.EscapeString(s.ID), label)
+		addonReleaseForm(w, token, s.ID, addonhost.Get())
+		fmt.Fprint(w, `</div>`)
 
 		if u := s.Update; u != nil {
 			fmt.Fprintf(w, `<form method="post" action="/setup/save"%s>`, busy(busyInstall))
@@ -419,6 +424,32 @@ func addonTranscribing(w http.ResponseWriter, id string, h transcriber) {
 		key = "web_addon_hears_no_words"
 	}
 	fmt.Fprintf(w, `<p class="note"><strong>%s</strong></p>`, html.EscapeString(tr(key)))
+}
+
+// screenHolder is the add-on API as an add-on's card asks it whether the add-on holds the screen
+// (addonhost.Host).
+type screenHolder interface {
+	Holding() string
+}
+
+// addonHoldingNote says, in bold, that an add-on is holding the screen on its page now.
+func addonHoldingNote(w http.ResponseWriter, id string, h screenHolder) {
+	if h.Holding() != id {
+		return
+	}
+	fmt.Fprintf(w, `<p class="note"><strong>%s</strong></p>`, html.EscapeString(tr("web_addon_holding_screen")))
+}
+
+// addonReleaseForm is the button on an installed add-on's card that ends its hold on the screen and
+// puts its page away without stopping the add-on itself.
+func addonReleaseForm(w http.ResponseWriter, token, id string, h screenHolder) {
+	if h.Holding() != id {
+		return
+	}
+	fmt.Fprint(w, `<form method="post" action="/setup/save">`)
+	hidden(w, token, "addon-release")
+	fmt.Fprintf(w, `<input type="hidden" name="id" value="%s"><button type="submit" class="quiet">%s</button></form>`,
+		html.EscapeString(id), tr("web_addon_release_screen"))
 }
 
 // addonWrites is how much a running add-on writes to the device's storage, a day (feature/addons,
@@ -626,6 +657,17 @@ func saveAddonStop(r *http.Request) string {
 		return problem
 	}
 	return plainErr(addons.Get().Stop(id))
+}
+
+func saveAddonRelease(r *http.Request) string {
+	id, problem := addonID(r)
+	if problem != "" {
+		return problem
+	}
+	if addonhost.Get().ReleaseScreen(id) != "" {
+		slog.Info("setup page: ended an add-on's hold on the screen", "id", id)
+	}
+	return ""
 }
 
 func saveAddonRemove(r *http.Request) string {

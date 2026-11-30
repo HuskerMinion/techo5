@@ -184,6 +184,23 @@ func (d *Display) openAddon(id, name string) {
 	d.wake()
 }
 
+// holdAddon puts the add-on's page up on the round face with the screen held on it: the ring menu and
+// settings sheet go away so the held page takes the face at once.
+func (d *Display) holdAddon(id, name string) {
+	d.mu.Lock()
+	if d.addon.page != id {
+		d.addon.scrolls = [maxSceneLists]int{}
+	}
+	d.addon.page, d.addon.name, d.addon.touched = id, name, time.Now()
+	d.sheetOpen = false
+	if d.menuOpen {
+		d.closeMenu()
+	}
+	d.mu.Unlock()
+	slog.Info("add-on holding the screen", "addon", id)
+	d.wake()
+}
+
 // addonLiftNight takes the red night clock down for a page somebody asked for, as a touch does.
 func (d *Display) addonLiftNight() { d.liftNight() }
 
@@ -196,6 +213,9 @@ func (r *roundRenderer) addonPageSpot(s roundScene) {
 	pal := themePalette()
 	fillCanvas(r.dst, walnut)
 	bar, closeAt, content := r.addonPageRooms()
+	if v.held {
+		closeAt = image.Rectangle{}
+	}
 	var lay *sceneLayout
 	if v.has {
 		lay = r.laid(&r.addon.page, v.id, v.sc, v.local, content, false, v.images)
@@ -213,7 +233,8 @@ func (r *roundRenderer) addonPageSpot(s roundScene) {
 		r.volume(s)
 	}
 	r.zmu.Lock()
-	r.addon.pageAt.id, r.addon.pageAt.lay, r.addon.pageAt.scrolls, r.addon.pageAt.close = v.id, lay, v.scrolls, closeAt
+	r.addon.pageAt.id, r.addon.pageAt.lay, r.addon.pageAt.scrolls = v.id, lay, v.scrolls
+	r.addon.pageAt.close, r.addon.pageAt.held = closeAt, v.held
 	r.zmu.Unlock()
 }
 
@@ -281,12 +302,28 @@ func (d *Display) addonSceneSpot(s *roundScene) {
 	if h == nil {
 		return
 	}
+	if heldID := h.Holding(); heldID != "" {
+		s.pin = pinView{}
+		s.announceRecording, s.showReminder, s.showAnnouncement = false, false, false
+		if !s.notification.Critical {
+			s.showNotification = false
+		}
+		s.showAlert, s.sheetOpen, s.menuOpen, s.showCamera, s.btPairing = false, false, false, false, false
+		over := s.phase != "idle" || s.call.Phase != phone.Idle || s.ringing.any() || s.setupAsking ||
+			s.portal != nil || s.firstRunUp || s.nightClockFace() || (s.showNotification && s.notification.Critical)
+		if over {
+			return
+		}
+		s.addonPage = d.addonPageNow(h, heldID, addonName(heldID))
+		return
+	}
 	// The volume is not among them: it is drawn over the page, dimmed for it, and the page stays in view
 	// under it (addonPageSpot), as on the Show. A call is, whatever its phase: the call's screens are the
 	// device's.
-	over := s.phase != "idle" || s.call.Phase != phone.Idle || s.ringing.any() || s.pin.open || s.setupAsking || s.showVideoAsk ||
-		s.firstRunUp || s.announceRecording || s.showNotification || s.showReminder || s.showAnnouncement || s.showAlert ||
-		s.sheetOpen || s.menuOpen || s.showCamera || s.btPairing || s.showVideo || s.nightClockFace()
+	over := s.phase != "idle" || s.call.Phase != phone.Idle || s.ringing.any() || s.pin.open || s.setupAsking ||
+		s.portal != nil || s.showVideoAsk || s.firstRunUp || s.announceRecording || s.showNotification ||
+		s.showReminder || s.showAnnouncement || s.showAlert || s.sheetOpen || s.menuOpen || s.showCamera ||
+		s.btPairing || s.showVideo || s.nightClockFace()
 	d.mu.Lock()
 	id, name, touched := d.addon.page, d.addon.name, d.addon.touched
 	d.mu.Unlock()

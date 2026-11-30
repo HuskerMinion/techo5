@@ -27,6 +27,7 @@ func TestEveryCapabilityHasItsConsentLine(t *testing.T) {
 		"entities":          "Adds entities to Home Assistant: sensor.step.",
 		"media":             "Plays video and audio from the network on this device.",
 		"screen":            "Shows a page of its own under the Add-ons tab, and a small card over the clock, which may stay over the night clock, dimmed.",
+		"screen.hold":       "Holds the screen on its page when Home Assistant asks, with touches going only to its page and swipes nowhere; hold both volume buttons or use this page to end it.",
 		"voice.events":      "Knows when somebody talks to this device (listening, thinking, answering), never what is said.",
 		"voice.transcripts": "Gets the words of everything said to this device, and its answers, as text: what anyone near it says to it reaches this add-on's code.",
 		"ha.read":           "Reads these from Home Assistant, as they change: light.example, weather.example (its temperature).",
@@ -54,14 +55,14 @@ func TestEveryCapabilityHasItsConsentLine(t *testing.T) {
 			t.Errorf("the line %q is not above the warning:\n%s", line, body)
 		}
 	}
-	// The transcripts' line and what reaches into the rest of the home are in bold, as root is, and no
-	// other capability's line is.
-	for _, c := range []string{addonapi.CapVoiceTranscripts, addonapi.CapHARead, addonapi.CapHACall} {
+	// Holding the screen, the transcripts' line and what reaches into the rest of the home are in bold,
+	// as root is, and no other capability's line is.
+	for _, c := range []string{addonapi.CapScreenHold, addonapi.CapVoiceTranscripts, addonapi.CapHARead, addonapi.CapHACall} {
 		if !strings.Contains(body, "<li><strong>"+escaped(want[c])+"</strong></li>") {
 			t.Errorf("the %s line is not in bold:\n%s", c, body)
 		}
 	}
-	if n := strings.Count(body, "<li><strong>"); n != 3 {
+	if n := strings.Count(body, "<li><strong>"); n != 4 {
 		t.Errorf("%d lines in bold", n)
 	}
 	// A listing without the API says nothing of it.
@@ -146,5 +147,29 @@ func TestAnAddonGettingTheWordsSaysSo(t *testing.T) {
 		if got := w.Body.String(); (c.want == "" && got != "") || !strings.Contains(got, c.want) {
 			t.Errorf("%+v: %q", c.f, got)
 		}
+	}
+}
+
+type fakeHolder struct{ id string }
+
+func (f fakeHolder) Holding() string { return f.id }
+
+// While an add-on holds the screen, its card on the setup page says so in bold and offers a button to
+// release the screen without stopping the add-on.
+func TestAnAddonHoldingTheScreenShowsReleaseOnItsCard(t *testing.T) {
+	w := httptest.NewRecorder()
+	addonHoldingNote(w, "meals", fakeHolder{id: "meals"})
+	addonReleaseForm(w, "tok", "meals", fakeHolder{id: "meals"})
+	body := w.Body.String()
+	for _, want := range []string{"<strong>Holding the screen on its page.</strong>", `value="addon-release"`, ">Release the screen</button>"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("lacks %q:\n%s", want, body)
+		}
+	}
+	w = httptest.NewRecorder()
+	addonHoldingNote(w, "meals", fakeHolder{id: "other"})
+	addonReleaseForm(w, "tok", "meals", fakeHolder{id: "other"})
+	if w.Body.Len() != 0 {
+		t.Errorf("non-holding add-on rendered %q", w.Body.String())
 	}
 }

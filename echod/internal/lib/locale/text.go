@@ -3242,6 +3242,9 @@ var uiEnglish = map[string]string{
 	"web_addon_cap_ha_call":           "Asks Home Assistant to run these actions, on the entities it reads and no others: %s.",
 	"web_addon_hears_words":           "Connected, and getting the words said to this device.",
 	"web_addon_hears_no_words":        "Connected; it gets no words while Send voice text is off.",
+	"web_addon_cap_screen_hold":       "Holds the screen on its page when Home Assistant asks, with touches going only to its page and swipes nowhere; hold both volume buttons or use this page to end it.",
+	"web_addon_holding_screen":        "Holding the screen on its page.",
+	"web_addon_release_screen":        "Release the screen",
 }
 
 var uiTranslations = map[string]map[string]string{
@@ -6036,6 +6039,9 @@ var uiTranslations = map[string]map[string]string{
 		"web_addon_cap_ha_call":                  "Demana a Home Assistant que executi aquestes accions, sobre les entitats que llegeix i cap altra: %s.",
 		"web_addon_hears_words":                  "Connectat, i rep les paraules que es diuen a aquest dispositiu.",
 		"web_addon_hears_no_words":               "Connectat; no rep cap paraula mentre Send voice text estigui desactivat.",
+		"web_addon_cap_screen_hold":              "Manté la pantalla a la seva pàgina quan Home Assistant ho demana, de manera que els tocs només van a la seva pàgina i els lliscaments no fan res; mantén premuts tots dos botons de volum o fes servir aquesta pàgina per acabar-ho.",
+		"web_addon_holding_screen":               "Manté la pantalla a la seva pàgina.",
+		"web_addon_release_screen":               "Allibera la pantalla",
 	},
 	"ca-valencia": {
 		// Valencian, as the Acadèmia Valenciana de la Llengua writes it (Catalan as it is written and
@@ -8828,6 +8834,9 @@ var uiTranslations = map[string]map[string]string{
 		"web_addon_cap_ha_call":                  "Demana a Home Assistant que execute estes accions, sobre les entitats que llig i cap altra: %s.",
 		"web_addon_hears_words":                  "Connectat, i rep les paraules que es diuen a este dispositiu.",
 		"web_addon_hears_no_words":               "Connectat; no rep cap paraula mentre Send voice text estiga desactivat.",
+		"web_addon_cap_screen_hold":              "Manté la pantalla en la seua pàgina quan Home Assistant ho demana, de manera que els tocs només van a la seua pàgina i els lliscaments no fan res; mantín premuts els dos botons de volum o usa esta pàgina per a acabar-ho.",
+		"web_addon_holding_screen":               "Manté la pantalla en la seua pàgina.",
+		"web_addon_release_screen":               "Allibera la pantalla",
 	},
 	"es": {
 		// Words that were written into the drawing code and the features behind it: the calendar
@@ -11639,6 +11648,9 @@ var uiTranslations = map[string]map[string]string{
 		"web_addon_cap_ha_call":                  "Pide a Home Assistant que ejecute estas acciones, sobre las entidades que lee y ninguna otra: %s.",
 		"web_addon_hears_words":                  "Conectado, y recibe las palabras que se le dicen a este dispositivo.",
 		"web_addon_hears_no_words":               "Conectado; no recibe ninguna palabra mientras Send voice text esté desactivado.",
+		"web_addon_cap_screen_hold":              "Mantiene la pantalla en su página cuando Home Assistant lo pide, de modo que los toques van solo a su página y los deslizamientos no hacen nada; mantén pulsados ambos botones de volumen o usa esta página para terminarlo.",
+		"web_addon_holding_screen":               "Manteniendo la pantalla en su página.",
+		"web_addon_release_screen":               "Liberar la pantalla",
 	},
 	"fr": {
 		// First run on the screen (feature/display/render_firstrun.go, firstrun_spot.go): its steps, buttons
@@ -14445,6 +14457,9 @@ var uiTranslations = map[string]map[string]string{
 		"web_addon_cap_ha_call":                  "Demande à Home Assistant d'exécuter ces actions, sur les entités qu'il lit et aucune autre : %s.",
 		"web_addon_hears_words":                  "Connecté, et reçoit les mots dits à cet appareil.",
 		"web_addon_hears_no_words":               "Connecté ; ne reçoit aucun mot tant que Send voice text est désactivé.",
+		"web_addon_cap_screen_hold":              "Maintient l'écran sur sa page quand Home Assistant le demande, les appuis allant uniquement sur sa page et les glissements nulle part ; maintenez les deux boutons de volume enfoncés ou utilisez cette page pour y mettre fin.",
+		"web_addon_holding_screen":               "Maintient l'écran sur sa page.",
+		"web_addon_release_screen":               "Libérer l'écran",
 	},
 	"gl": {
 		// First run on the screen (feature/display/render_firstrun.go, firstrun_spot.go): its steps, buttons
@@ -17247,6 +17262,9 @@ var uiTranslations = map[string]map[string]string{
 		"web_addon_cap_ha_call":                  "Pide a Home Assistant que execute estas accións, sobre as entidades que le e ningunha outra: %s.",
 		"web_addon_hears_words":                  "Conectado, e recibe as palabras que se lle din a este dispositivo.",
 		"web_addon_hears_no_words":               "Conectado; non recibe ningunha palabra mentres Send voice text estea desactivado.",
+		"web_addon_cap_screen_hold":              "Mantén a pantalla na súa páxina cando Home Assistant o pide, de xeito que os toques van só á súa páxina e os desprazamentos a ningures; mantén premidos os dous botóns de volume ou usa esta páxina para rematalo.",
+		"web_addon_holding_screen":               "Mantendo a pantalla na súa páxina.",
+		"web_addon_release_screen":               "Liberar a pantalla",
 	},
 	"it": {
 		// First run on the screen (feature/display/render_firstrun.go, firstrun_spot.go): its steps, buttons
@@ -20053,6 +20071,9 @@ var uiTranslations = map[string]map[string]string{
 		"web_addon_cap_ha_call":                  "Chiede a Home Assistant di eseguire queste azioni, sulle entità che legge e su nessun'altra: %s.",
 		"web_addon_hears_words":                  "Connesso, e riceve le parole dette a questo dispositivo.",
 		"web_addon_hears_no_words":               "Connesso; non riceve alcuna parola finché Send voice text è disattivato.",
+		"web_addon_cap_screen_hold":              "Mantiene lo schermo sulla sua pagina quando Home Assistant lo chiede, con i tocchi diretti solo alla sua pagina e gli scorrimenti disattivati; tieni premuti entrambi i tasti del volume o usa questa pagina per terminarlo.",
+		"web_addon_holding_screen":               "Sta mantenendo lo schermo sulla sua pagina.",
+		"web_addon_release_screen":               "Rilascia lo schermo",
 	},
 	"nl": {
 		// First run on the screen (feature/display/render_firstrun.go, firstrun_spot.go): its steps, buttons
@@ -23606,6 +23627,9 @@ var uiTranslations = map[string]map[string]string{
 		"web_addon_cap_ha_call":                  "Vraagt Home Assistant deze acties uit te voeren, op de entiteiten die het leest en geen andere: %s.",
 		"web_addon_hears_words":                  "Verbonden, en krijgt de woorden die tegen dit apparaat gezegd worden.",
 		"web_addon_hears_no_words":               "Verbonden; krijgt geen woorden zolang Send voice text uit staat.",
+		"web_addon_cap_screen_hold":              "Houdt het scherm vast op zijn pagina wanneer Home Assistant daarom vraagt, waarbij aanrakingen alleen naar zijn pagina gaan en vegen nergens heen gaat; houd beide volumeknoppen ingedrukt of gebruik deze pagina om dit te beëindigen.",
+		"web_addon_holding_screen":               "Houdt het scherm vast op zijn pagina.",
+		"web_addon_release_screen":               "Scherm vrijgeven",
 	},
 	"ja": {
 		// First run on the screen (feature/display/render_firstrun.go, firstrun_spot.go): its steps, buttons
@@ -26412,6 +26436,9 @@ var uiTranslations = map[string]map[string]string{
 		"web_addon_cap_ha_call":                  "Home Assistantに次のアクションの実行を依頼します（読み取るエンティティに対してのみ）：%s。",
 		"web_addon_hears_words":                  "接続中。このデバイスに話しかけられた言葉を受け取っています。",
 		"web_addon_hears_no_words":               "接続中。Send voice text がオフの間は言葉を受け取りません。",
+		"web_addon_cap_screen_hold":              "Home Assistant の要求に応じて画面をこのアドオンのページに固定し、タッチはそのページのみに届きスワイプは無効になります。終了するには両方の音量ボタンを長押しするか、このページを使用してください。",
+		"web_addon_holding_screen":               "画面をこのアドオンのページに固定しています。",
+		"web_addon_release_screen":               "画面の固定を解除",
 	},
 
 	// de is the German catalog. The English of every entry is above it, so a
@@ -29861,6 +29888,9 @@ var uiTranslations = map[string]map[string]string{
 		"web_addon_cap_ha_call":                  "Bittet Home Assistant, diese Aktionen auszuführen, nur für die Entitäten, die es liest: %s.",
 		"web_addon_hears_words":                  "Verbunden und erhält die Worte, die zu diesem Gerät gesagt werden.",
 		"web_addon_hears_no_words":               "Verbunden; erhält keine Worte, solange Send voice text aus ist.",
+		"web_addon_cap_screen_hold":              "Hält den Bildschirm auf seiner Seite fest, wenn Home Assistant darum bittet, sodass Berührungen nur an seine Seite gehen und Wischen nichts bewirkt; halte beide Lautstärketasten gedrückt oder nutze diese Seite, um es zu beenden.",
+		"web_addon_holding_screen":               "Hält den Bildschirm auf seiner Seite fest.",
+		"web_addon_release_screen":               "Bildschirm freigeben",
 	},
 	"ro": {
 		// Romanian, with tu (the informal you, as Android and Home Assistant write it): "atinge" for the
@@ -32653,6 +32683,9 @@ var uiTranslations = map[string]map[string]string{
 		"web_addon_cap_ha_call":                  "Cere Home Assistant să execute aceste acțiuni, doar pe entitățile pe care le citește: %s.",
 		"web_addon_hears_words":                  "Conectat și primește cuvintele spuse acestui dispozitiv.",
 		"web_addon_hears_no_words":               "Conectat; nu primește niciun cuvânt cât timp Send voice text este oprit.",
+		"web_addon_cap_screen_hold":              "Menține ecranul pe pagina sa atunci când Home Assistant cere acest lucru, atingerile mergând doar la pagina sa și glisările nicăieri; ține apăsate ambele butoane de volum sau folosește această pagină pentru a încheia.",
+		"web_addon_holding_screen":               "Menține ecranul pe pagina sa.",
+		"web_addon_release_screen":               "Eliberează ecranul",
 	},
 	"tr": {
 		// First run on the screen (feature/display/render_firstrun.go, firstrun_spot.go): its steps, buttons
@@ -35460,6 +35493,9 @@ var uiTranslations = map[string]map[string]string{
 		"web_addon_cap_ha_call":                  "Home Assistant'tan bu eylemleri yalnızca okuduğu varlıklar üzerinde çalıştırmasını ister: %s.",
 		"web_addon_hears_words":                  "Bağlı ve bu cihaza söylenen sözcükleri alıyor.",
 		"web_addon_hears_no_words":               "Bağlı; Send voice text kapalıyken hiçbir sözcük almaz.",
+		"web_addon_cap_screen_hold":              "Home Assistant istediğinde ekranı kendi sayfasında tutar; dokunuşlar yalnızca kendi sayfasına gider ve kaydırmalar hiçbir şey yapmaz; bitirmek için her iki ses düğmesini basılı tutun veya bu sayfayı kullanın.",
+		"web_addon_holding_screen":               "Ekranı kendi sayfasında tutuyor.",
+		"web_addon_release_screen":               "Ekranı serbest bırak",
 	},
 	"pl": {
 		"popup_started":                 "Rozpoczęte",
@@ -38250,5 +38286,8 @@ var uiTranslations = map[string]map[string]string{
 		"web_addon_cap_ha_call":                  "Prosi Home Assistant o wykonanie tych akcji, tylko na encjach, które odczytuje: %s.",
 		"web_addon_hears_words":                  "Połączony i otrzymuje słowa wypowiadane do tego urządzenia.",
 		"web_addon_hears_no_words":               "Połączony; nie otrzymuje żadnych słów, dopóki Send voice text jest wyłączone.",
+		"web_addon_cap_screen_hold":              "Utrzymuje ekran na swojej stronie, gdy poprosi o to Home Assistant — dotknięcia trafiają tylko na jego stronę, a przeciągnięcia donikąd; przytrzymaj oba przyciski głośności lub użyj tej strony, aby to zakończyć.",
+		"web_addon_holding_screen":               "Utrzymuje ekran na swojej stronie.",
+		"web_addon_release_screen":               "Zwolnij ekran",
 	},
 }

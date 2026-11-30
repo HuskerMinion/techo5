@@ -40,7 +40,7 @@ var sectionFor = map[string]string{
 	"screenkey":      "screenpage",
 	"update-install": "updates", "update-check": "updates", "update-auto": "updates",
 	"addon-install": "addons", "addon-update": "addons", "addon-start": "addons", "addon-stop": "addons",
-	"addon-remove": "addons", "addon-check": "addons", "addon-settings": "addons",
+	"addon-release": "addons", "addon-remove": "addons", "addon-check": "addons", "addon-settings": "addons",
 	"sound-play": "sounds", "sound-remove": "sounds",
 	"wakeword-remove": "wakewords",
 	"wakeclips-test":  "wakeclips", "wakeclips-trust": "wakeclips", "wakeclips-keep": "wakeclips",

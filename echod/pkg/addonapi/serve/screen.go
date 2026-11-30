@@ -35,6 +35,13 @@ type Screen interface {
 	// waits behind whatever is more pressing (a ring, a call, a turn, the settings, any screen the
 	// device reserves), as the dashboard and Cast do: the display decides when, if at all.
 	Open(id string)
+	// Hold is the add-on bringing its page up and holding the screen on it (screen.hold), in answer to
+	// Home Assistant: touches go only to its page and swipes go nowhere, until Release, Close, Dropped,
+	// or the owner ending the hold with the volume buttons or on the setup page.
+	Hold(id string)
+	// Release is the add-on letting its hold on the screen go (screen.release), leaving its page up as
+	// an ordinary page.
+	Release(id string)
 	// Close is the add-on asking for its page to be put away (screen.close), or its page gone with it.
 	Close(id string)
 	// Dropped is everything of the add-on's gone, as its last connection closed or it stopped: its
@@ -50,6 +57,8 @@ type NopScreen struct{}
 func (NopScreen) PageChanged(string) {}
 func (NopScreen) CardChanged(string) {}
 func (NopScreen) Open(string)        {}
+func (NopScreen) Hold(string)        {}
+func (NopScreen) Release(string)     {}
 func (NopScreen) Close(string)       {}
 func (NopScreen) Dropped(string)     {}
 
@@ -76,10 +85,12 @@ type screenState struct {
 	rev        uint64
 	// pageShown and cardShown are what the display last said of each (Shown), whether or not there is a
 	// scene yet: a page brought up before the add-on set one is in view the moment it does. In view is
-	// that and a scene. pageTold is what the add-on was last told of its page (screen.state); of its card
-	// it is told nothing but that the owner swiped it away.
+	// that and a scene. held is whether the add-on holds the screen on its page (screen.hold). pageTold
+	// and heldTold are what the add-on was last told of its page (screen.state); of its card it is told
+	// nothing but that the owner swiped it away.
 	pageShown, cardShown bool
-	pageTold             bool
+	held                 bool
+	pageTold, heldTold   bool
 	// pageTaps and cardTaps are when each tappable block last changed, so a tap the display read off a
 	// layout older than that is not sent for what is there now.
 	pageTaps, cardTaps tapRevs
@@ -88,12 +99,15 @@ type screenState struct {
 	drawnAt              time.Time   // when the display was last told
 	timer                *time.Timer // the next telling, nil with none due
 
-	opens bucket // screen.open
+	opens bucket // screen.open and screen.hold
 	// askedAt is the last time a person asked something of the add-on (Asked): screen.open is allowed
-	// for addonapi.ScreenOpenWindow after it, once. A successful open uses it up, and so does the owner
-	// leaving the page (the way out, the back gesture), so one person's action brings the page up once
-	// and a page the owner just put away is not brought straight back.
-	askedAt time.Time
+	// for addonapi.ScreenOpenWindow after it, once. homeAskedAt is the last time Home Assistant called
+	// one of the add-on's commands or switches (homeAsked): screen.hold is allowed only for
+	// addonapi.ScreenOpenWindow after that, never from a tap on the screen or unprompted. A successful
+	// open or hold uses up what allowed it, and so does the owner leaving the page, so one action brings
+	// the page up once and a page the owner just put away is not brought straight back.
+	askedAt     time.Time
+	homeAskedAt time.Time
 }
 
 // tapRevs says, for a scene, from which revision on a tap on each of its blocks is a tap on what is
@@ -286,10 +300,80 @@ func (s *Server) screenOp(c *conn, req addonapi.Request) (any, error) {
 		sink.Open(a.grant.ID)
 		return nil, nil
 
+	case addonapi.OpScreenHold:
+		if err := args(req, &addonapi.None{}); err != nil {
+			return nil, err
+		}
+		type displaced struct {
+			id string
+			ev addonapi.ScreenStateEvent
+		}
+		var others []displaced
+		var tell *addonapi.ScreenStateEvent
+		s.mu.Lock()
+		now := s.Now()
+		has := a.screen.page != nil
+		asked := !a.screen.homeAskedAt.IsZero() && now.Sub(a.screen.homeAskedAt) <= addonapi.ScreenOpenWindow
+		ok := has && asked && a.screen.opens.take(now)
+		if ok {
+			a.screen.homeAskedAt, a.screen.askedAt = time.Time{}, time.Time{}
+			for oid, o := range s.addons {
+				if o != a && o.screen.held {
+					o.screen.held = false
+					o.screen.pageShown = false
+					o.screen.pageTold, o.screen.heldTold = false, false
+					others = append(others, displaced{id: oid, ev: addonapi.ScreenStateEvent{On: addonapi.OnPage, Shown: false}})
+				}
+			}
+			a.screen.held = true
+			if a.screen.pageShown {
+				tell = s.stateToldLocked(a)
+			}
+		}
+		s.mu.Unlock()
+		switch {
+		case !has:
+			return nil, bad("the add-on has no page to hold; scene.set sets one")
+		case !asked:
+			return nil, addonapi.Errorf(addonapi.CodeBusy,
+				"screen.hold is only in answer to Home Assistant: within %v of one of the add-on's commands or switches",
+				addonapi.ScreenOpenWindow)
+		case !ok:
+			s.strike(a)
+			return nil, addonapi.Errorf(addonapi.CodeRateLimited, "screen.hold %d at once, then once every %v",
+				addonapi.ScreenOpenBurst, addonapi.ScreenOpenEvery)
+		}
+		for _, d := range others {
+			s.Emit(d.id, addonapi.EventScreenState, d.ev)
+		}
+		s.tellState(a.grant.ID, tell)
+		sink.Hold(a.grant.ID)
+		return nil, nil
+
+	case addonapi.OpScreenRelease:
+		if err := args(req, &addonapi.None{}); err != nil {
+			return nil, err
+		}
+		s.mu.Lock()
+		was := a.screen.held
+		a.screen.held = false
+		tell := s.stateToldLocked(a)
+		s.mu.Unlock()
+		s.tellState(a.grant.ID, tell)
+		if was {
+			sink.Release(a.grant.ID)
+		}
+		return nil, nil
+
 	case addonapi.OpScreenClose:
 		if err := args(req, &addonapi.None{}); err != nil {
 			return nil, err
 		}
+		s.mu.Lock()
+		a.screen.held = false
+		tell := s.stateToldLocked(a)
+		s.mu.Unlock()
+		s.tellState(a.grant.ID, tell)
 		sink.Close(a.grant.ID)
 		return nil, nil
 
@@ -357,26 +441,28 @@ func (s *Server) keepSceneLocked(a *addon, on string, root addonapi.Block, patch
 	}
 	*cur = sc
 	s.screenDirtyLocked(a, on == addonapi.OnPage)
-	tell := s.pageToldLocked(a)
+	tell := s.stateToldLocked(a)
 	s.mu.Unlock()
-	s.tellPage(a.grant.ID, tell)
+	s.tellState(a.grant.ID, tell)
 }
 
-// pageToldLocked brings what the add-on was told of its page in line with whether it is in view, and
-// says what to tell it: nil for nothing. s.mu is held.
-func (s *Server) pageToldLocked(a *addon) *bool {
+// stateToldLocked brings what the add-on was told of its page and its hold in line with whether each
+// is now, and says what to tell it: nil for nothing. s.mu is held.
+func (s *Server) stateToldLocked(a *addon) *addonapi.ScreenStateEvent {
 	in := a.screen.pageShown && a.screen.page != nil
-	if in == a.screen.pageTold {
+	held := a.screen.held && a.screen.page != nil
+	if in == a.screen.pageTold && held == a.screen.heldTold {
 		return nil
 	}
-	a.screen.pageTold = in
-	return &in
+	a.screen.pageTold, a.screen.heldTold = in, held
+	return &addonapi.ScreenStateEvent{On: addonapi.OnPage, Shown: in, Held: held}
 }
 
-// tellPage tells the add-on its page came into view or went out of it, when there is something to tell.
-func (s *Server) tellPage(id string, shown *bool) {
-	if shown != nil {
-		s.Emit(id, addonapi.EventScreenState, addonapi.ScreenStateEvent{On: addonapi.OnPage, Shown: *shown})
+// tellState tells the add-on its page came into view or went out of it, or its hold changed, when
+// there is something to tell.
+func (s *Server) tellState(id string, ev *addonapi.ScreenStateEvent) {
+	if ev != nil {
+		s.Emit(id, addonapi.EventScreenState, *ev)
 	}
 }
 
@@ -422,11 +508,12 @@ func (s *Server) screenTell(a *addon) {
 func (s *Server) screenDrop(a *addon) {
 	s.mu.Lock()
 	sc := &a.screen
-	page, card := sc.page != nil, sc.card != nil
+	page, card := sc.page != nil || sc.held, sc.card != nil
 	// What the display shows (pageShown, cardShown) is the display's to say, and stays: a page left up
-	// while the add-on reconnects is in view again the moment it sets one. What the add-on was told
-	// goes with it, so it is told again.
-	sc.page, sc.card, sc.pageTold = nil, nil, false
+	// while the add-on reconnects is in view again the moment it sets one. Its hold does not stay: a
+	// broken or disconnected add-on never keeps the screen locked. What the add-on was told goes too.
+	sc.page, sc.card, sc.held, sc.pageTold, sc.heldTold = nil, nil, false, false, false
+	sc.askedAt, sc.homeAskedAt = time.Time{}, time.Time{}
 	sc.pageTaps, sc.cardTaps = tapRevs{}, tapRevs{}
 	// Its images with them: they are there for its scenes, and it puts them again after hello.
 	a.images.clear()
@@ -501,17 +588,17 @@ func (s *Server) Shown(id, on string, shown bool) {
 	}
 	s.mu.Lock()
 	a := s.addons[id]
-	var tell *bool
+	var tell *addonapi.ScreenStateEvent
 	if a != nil {
 		if on == addonapi.OnCard {
 			a.screen.cardShown = shown
 		} else {
 			a.screen.pageShown = shown
-			tell = s.pageToldLocked(a)
+			tell = s.stateToldLocked(a)
 		}
 	}
 	s.mu.Unlock()
-	s.tellPage(id, tell)
+	s.tellState(id, tell)
 }
 
 // DismissCard is the owner swiping the add-on's card away: it goes, and the add-on is told, until it
@@ -618,9 +705,9 @@ func (s *Server) Change(id, on, block string, rev uint64, value any) bool {
 	return true
 }
 
-// Asked is a person asking something of the add-on: one of its commands sent to it, or a tap on its tile,
-// its card or its page. For addonapi.ScreenOpenWindow after it, the add-on may bring its page up
-// (screen.open); at no other time.
+// Asked is a person asking something of the add-on: a tap on its tile, its card or its page. For
+// addonapi.ScreenOpenWindow after it, the add-on may bring its page up (screen.open), and never hold
+// the screen (screen.hold), which only Home Assistant allows (homeAsked).
 func (s *Server) Asked(id string) {
 	s.mu.Lock()
 	if a := s.addons[id]; a != nil {
@@ -629,24 +716,97 @@ func (s *Server) Asked(id string) {
 	s.mu.Unlock()
 }
 
-// Swipe is a swipe left or right across the add-on's page while it is in view.
+// homeAsked is Home Assistant calling one of the add-on's commands or switches: for
+// addonapi.ScreenOpenWindow after it, the add-on may bring its page up (screen.open) or hold the screen
+// on it (screen.hold).
+func (s *Server) homeAsked(id string) {
+	s.mu.Lock()
+	if a := s.addons[id]; a != nil {
+		now := s.Now()
+		a.screen.askedAt, a.screen.homeAskedAt = now, now
+	}
+	s.mu.Unlock()
+}
+
+// Holding is the id of the add-on holding the screen on its page now, or "" when none does.
+func (s *Server) Holding() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for id, a := range s.addons {
+		if a.screen.held && a.screen.page != nil {
+			return id
+		}
+	}
+	return ""
+}
+
+// ReleaseScreen ends an add-on's hold on the screen and puts its page away, without the add-on: when
+// the owner holds both volume buttons or ends the hold on the setup page. With id "" it ends whichever
+// add-on holds the screen; otherwise it ends id's hold when id holds it. It answers the id whose hold
+// ended, or "".
+func (s *Server) ReleaseScreen(id string) string {
+	s.mu.Lock()
+	var target *addon
+	var targetID string
+	if id != "" {
+		if a := s.addons[id]; a != nil && a.screen.held {
+			target, targetID = a, id
+		}
+	} else {
+		for aid, a := range s.addons {
+			if a.screen.held {
+				target, targetID = a, aid
+				break
+			}
+		}
+	}
+	var sink Screen
+	if target != nil {
+		target.screen.held = false
+		target.screen.askedAt, target.screen.homeAskedAt = time.Time{}, time.Time{}
+		target.screen.pageShown = false
+		target.screen.pageTold, target.screen.heldTold = false, false
+		sink = s.screen
+	}
+	s.mu.Unlock()
+	if targetID == "" {
+		return ""
+	}
+	s.Emit(targetID, addonapi.EventScreenState, addonapi.ScreenStateEvent{On: addonapi.OnPage, Shown: false})
+	if sink != nil {
+		sink.Close(targetID)
+	}
+	return targetID
+}
+
+// shownUnheldPage is whether id's page is in view and not holding the screen: swipes and the back
+// gesture go nowhere while the screen is held.
+func (s *Server) shownUnheldPage(id string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	a := s.addons[id]
+	return a != nil && a.screen.page != nil && a.screen.pageShown && !a.screen.held
+}
+
+// Swipe is a swipe left or right across the add-on's page while it is in view and not holding the
+// screen.
 func (s *Server) Swipe(id, direction string) bool {
 	if direction != addonapi.SwipeLeft && direction != addonapi.SwipeRight {
 		return false
 	}
-	if _, ok := s.shownWith(id, addonapi.OnPage); !ok {
+	if !s.shownUnheldPage(id) {
 		return false
 	}
 	s.Emit(id, addonapi.EventSwipe, addonapi.SwipeEvent{Direction: direction})
 	return true
 }
 
-// Back is the back gesture on the add-on's page while it is in view. What it does is the add-on's (a
-// step back within its page, or screen.close); the name bar's own way out is the daemon's and always
-// leaves. Somebody going back is not asking for the page: what an earlier tap allowed (screen.open) is
-// used up.
+// Back is the back gesture on the add-on's page while it is in view and not holding the screen. What it
+// does is the add-on's (a step back within its page, or screen.close); the name bar's own way out is
+// the daemon's and always leaves. Somebody going back is not asking for the page: what an earlier tap
+// allowed (screen.open) is used up.
 func (s *Server) Back(id string) bool {
-	if _, ok := s.shownWith(id, addonapi.OnPage); !ok {
+	if !s.shownUnheldPage(id) {
 		return false
 	}
 	s.Left(id)
@@ -655,12 +815,12 @@ func (s *Server) Back(id string) bool {
 }
 
 // Left is the owner putting the add-on's page away by the name bar's way out: what an earlier tap or
-// command allowed (screen.open) is used up, so the add-on cannot bring straight back a page somebody just
-// put away.
+// command allowed (screen.open, screen.hold) is used up, so the add-on cannot bring straight back a
+// page somebody just put away.
 func (s *Server) Left(id string) {
 	s.mu.Lock()
 	if a := s.addons[id]; a != nil {
-		a.screen.askedAt = time.Time{}
+		a.screen.askedAt, a.screen.homeAskedAt = time.Time{}, time.Time{}
 	}
 	s.mu.Unlock()
 }

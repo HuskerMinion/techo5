@@ -26,6 +26,8 @@ func (k *sink) note(s string)         { k.mu.Lock(); k.calls = append(k.calls, s
 func (k *sink) PageChanged(id string) { k.note("page " + id) }
 func (k *sink) CardChanged(id string) { k.note("card " + id) }
 func (k *sink) Open(id string)        { k.note("open " + id) }
+func (k *sink) Hold(id string)        { k.note("hold " + id) }
+func (k *sink) Release(id string)     { k.note("release " + id) }
 func (k *sink) Close(id string)       { k.note("close " + id) }
 func (k *sink) Dropped(id string)     { k.note("dropped " + id) }
 
@@ -762,5 +764,154 @@ func TestAToggleChanges(t *testing.T) {
 	nextScreen(t, ev)
 	if now, _ := r.s.Scene("meals", addonapi.OnPage); now.Root.Children[1].Selected {
 		t.Error("a tap selected the chip; that is the add-on's to do")
+	}
+}
+
+// screen.hold brings the page up and holds the screen only within ScreenOpenWindow of Home Assistant
+// calling one of the add-on's commands or switches — never unprompted, never from a tap on the screen,
+// and never from a button entity. While held, swipes and back go nowhere, touches still work, and
+// screen.release, screen.close, a dropped connection or the owner's ReleaseScreen always ends the hold.
+func TestScreenHold(t *testing.T) {
+	r := newRig(t, everything)
+	r.freeze()
+	k := &sink{}
+	r.s.SetScreen(k)
+	c := r.dial()
+	ev := c.WatchScreen()
+
+	// No page set yet: bad_request even after Home Assistant calls a command.
+	if _, err := r.s.Command(ctx(t), "meals", "next", nil, "button", false); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.HoldScreen(ctx(t)); code(err) != addonapi.CodeBadRequest {
+		t.Fatalf("hold with no page: %v", err)
+	}
+
+	if err := c.SetScene(ctx(t), addonapi.OnPage, page); err != nil {
+		t.Fatal(err)
+	}
+	// Unprompted on boot (previous command's window moved past): busy.
+	r.advance(addonapi.ScreenOpenWindow + time.Second)
+	if err := c.HoldScreen(ctx(t)); code(err) != addonapi.CodeBusy {
+		t.Fatalf("unprompted hold: %v", err)
+	}
+	// A screen tap (Asked) allows screen.open, never screen.hold.
+	r.s.Asked("meals")
+	if err := c.HoldScreen(ctx(t)); code(err) != addonapi.CodeBusy {
+		t.Fatalf("hold from a screen tap: %v", err)
+	}
+	// A button entity is not a switch: refused.
+	r.s.EntityCommand("meals", addonapi.EntityCommand{ID: "go", Press: true})
+	if err := c.HoldScreen(ctx(t)); code(err) != addonapi.CodeBusy {
+		t.Fatalf("hold from a button entity: %v", err)
+	}
+
+	// Home Assistant calls a command: hold succeeds once, brings the page up, and reports held=true.
+	if _, err := r.s.Command(ctx(t), "meals", "next", nil, "button", false); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.HoldScreen(ctx(t)); err != nil {
+		t.Fatalf("hold after command: %v", err)
+	}
+	if k.count("hold meals") != 1 || r.s.Holding() != "meals" {
+		t.Fatalf("sink=%v holding=%q", k.calls, r.s.Holding())
+	}
+	r.s.Shown("meals", addonapi.OnPage, true)
+	if e := nextScreen(t, ev); e.State != (addonapi.ScreenStateEvent{On: addonapi.OnPage, Shown: true, Held: true}) {
+		t.Fatalf("state when held: %+v", e)
+	}
+	// One command allows one hold.
+	if err := c.HoldScreen(ctx(t)); code(err) != addonapi.CodeBusy {
+		t.Fatalf("second hold on one command: %v", err)
+	}
+
+	// While held: swipes and back go nowhere, touches still reach the add-on.
+	if r.s.Swipe("meals", addonapi.SwipeLeft) || r.s.Back("meals") {
+		t.Error("swipe or back went through while held")
+	}
+	if !touch(r, "meals", addonapi.OnPage, "next") {
+		t.Error("a tap on the held page was refused")
+	}
+	if e := nextScreen(t, ev); e.Event != addonapi.EventTouch || e.Touch.ID != "next" {
+		t.Errorf("touch while held: %+v", e)
+	}
+
+	// Covered by a ring, the hold stays; when the ring ends, it comes back held.
+	r.s.Shown("meals", addonapi.OnPage, false)
+	if e := nextScreen(t, ev); e.State != (addonapi.ScreenStateEvent{On: addonapi.OnPage, Shown: false, Held: true}) {
+		t.Fatalf("state while covered: %+v", e)
+	}
+	r.s.Shown("meals", addonapi.OnPage, true)
+	if e := nextScreen(t, ev); e.State != (addonapi.ScreenStateEvent{On: addonapi.OnPage, Shown: true, Held: true}) {
+		t.Fatalf("state back in view: %+v", e)
+	}
+
+	// screen.release lets go without needing Home Assistant, leaving the page in view with held=false.
+	if err := c.ReleaseScreen(ctx(t)); err != nil {
+		t.Fatalf("release: %v", err)
+	}
+	if r.s.Holding() != "" || k.count("release meals") != 1 {
+		t.Fatalf("still holding=%q sink=%v", r.s.Holding(), k.calls)
+	}
+	if e := nextScreen(t, ev); e.State != (addonapi.ScreenStateEvent{On: addonapi.OnPage, Shown: true, Held: false}) {
+		t.Fatalf("state after release: %+v", e)
+	}
+	if !r.s.Swipe("meals", addonapi.SwipeRight) {
+		t.Error("swipe still blocked after release")
+	}
+	nextScreen(t, ev)
+
+	// A Home Assistant switch also allows screen.hold, even while the page is already up.
+	r.s.EntityCommand("meals", addonapi.EntityCommand{ID: "lock", State: true})
+	if err := c.HoldScreen(ctx(t)); err != nil {
+		t.Fatalf("hold after switch: %v", err)
+	}
+	if e := nextScreen(t, ev); e.State != (addonapi.ScreenStateEvent{On: addonapi.OnPage, Shown: true, Held: true}) {
+		t.Fatalf("state on re-hold: %+v", e)
+	}
+
+	// Owner escape (volume buttons or setup page) ends the hold, puts the page away, and tells the add-on,
+	// even if a ring was covering the page at that moment.
+	r.s.Shown("meals", addonapi.OnPage, false)
+	nextScreen(t, ev) // shown=false, held=true
+	if got := r.s.ReleaseScreen(""); got != "meals" || r.s.Holding() != "" {
+		t.Fatalf("ReleaseScreen=%q holding=%q", got, r.s.Holding())
+	}
+	if e := nextScreen(t, ev); e.State != (addonapi.ScreenStateEvent{On: addonapi.OnPage, Shown: false, Held: false}) {
+		t.Fatalf("state after owner escape: %+v", e)
+	}
+	if k.count("close meals") != 1 {
+		t.Errorf("owner escape did not close the page: %v", k.calls)
+	}
+
+	// Disconnecting drops any hold so a dead add-on never locks the screen.
+	r.s.EntityCommand("meals", addonapi.EntityCommand{ID: "lock", State: true})
+	if err := c.HoldScreen(ctx(t)); err != nil {
+		t.Fatal(err)
+	}
+	c.Close()
+	eventually(t, "the hold to end with the connection", func() bool { return r.s.Holding() == "" })
+}
+
+// Without the screen.hold capability, screen.hold and screen.release are denied even when screen is granted.
+func TestScreenHoldNeedsItsCapability(t *testing.T) {
+	r := newRig(t, func(dir string) Grant {
+		g := everything(dir)
+		g.Caps = slices.DeleteFunc(slices.Clone(g.Caps), func(s string) bool { return s == addonapi.CapScreenHold })
+		return g
+	})
+	r.s.SetScreen(&sink{})
+	c := r.dial()
+	if err := c.SetScene(ctx(t), addonapi.OnPage, page); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.s.Command(ctx(t), "meals", "next", nil, "button", false); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.HoldScreen(ctx(t)); code(err) != addonapi.CodeDenied {
+		t.Errorf("hold without screen.hold: %v", err)
+	}
+	if err := c.ReleaseScreen(ctx(t)); code(err) != addonapi.CodeDenied {
+		t.Errorf("release without screen.hold: %v", err)
 	}
 }

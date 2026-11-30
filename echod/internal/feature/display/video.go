@@ -29,14 +29,14 @@ func videoCovered(s scene) bool {
 	turn := s.phase == "listening" || s.phase == "thinking" || s.phase == "replying" || cueLit(s.cue) ||
 		(s.cue != "" && (cueWords(s.cue, s.heard, s.reply) != "" || s.failed != ""))
 	return s.call.Phase != phone.Idle || s.ring.any() || s.pin.open || s.setupAsking || s.showVideoAsk || s.bt.Pairing ||
-		s.showWifi || s.showCamera || s.showSheet || s.showCast || turn
+		s.showWifi || s.showCamera || s.showSheet || s.showCast || addonHoldingNow() || turn
 }
 
 // videoScene fills in the video's part of the scene, and tells the player whether it is covered.
 func (d *Display) videoScene(s *scene, now time.Time) {
 	st := video.Get().State()
 	s.video = st
-	if id, from, title, ok := video.Get().Asking(); ok {
+	if id, from, title, ok := video.Get().Asking(); ok && !addonHoldingNow() {
 		s.showVideoAsk, s.videoAsk = true, videoAsk{id: id, from: from, title: title}
 	}
 	// What draw() puts over the question (render.go) leaves it undrawn, and so unanswerable.

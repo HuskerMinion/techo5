@@ -423,3 +423,93 @@ func TestAVoiceVersion(t *testing.T) {
 		t.Errorf("a manifest with the voice: %v", err)
 	}
 }
+
+// Holding the screen requires hold1 alongside screen1 and api1, is skipped by older builds, is refused
+// on a Dot, and requires screen plus a command or a switch entity so Home Assistant can turn it on and off.
+func TestAScreenHoldVersion(t *testing.T) {
+	hold := func(v *Version) {
+		v.Capabilities = append(v.Capabilities, "screen", "screen.hold")
+		v.Requires = append(v.Requires, "screen1", "hold1")
+		v.MinTECHO5["spot"] = "v1.7.0"
+	}
+	c := valid()
+	a := meals()
+	hold(&a.Versions[0])
+	c.Addons = append(c.Addons, a)
+	b, _ := json.Marshal(c)
+	if _, err := ParseKnown(b); err != nil {
+		t.Fatalf("valid hold version: %v", err)
+	}
+	// A version with a switch entity and no commands is also accepted.
+	cSw := valid()
+	aSw := meals()
+	hold(&aSw.Versions[0])
+	aSw.Versions[0].Capabilities = []string{"entities", "screen", "screen.hold"}
+	aSw.Versions[0].Commands = nil
+	aSw.Versions[0].Entities = []string{"switch.locked"}
+	cSw.Addons = append(cSw.Addons, aSw)
+	bSw, _ := json.Marshal(cSw)
+	if _, err := ParseKnown(bSw); err != nil {
+		t.Fatalf("switch-controlled hold version: %v", err)
+	}
+	// A device before hold1 skips it rather than refusing the catalog.
+	was := Features
+	Features = []string{"files", "api1", "screen1", "voice1"}
+	got, err := Parse(b)
+	Features = was
+	if err != nil {
+		t.Fatalf("refused where hold1 is unknown: %v", err)
+	}
+	if a, _ := got.Find("meals"); !a.NeedsNewer() {
+		t.Errorf("read where hold1 is unknown as %+v", a)
+	}
+
+	for name, change := range map[string]func(v *Version){
+		"no hold1": func(v *Version) { v.Requires = []string{"api1", "screen1"} },
+		"hold1, no cap": func(v *Version) {
+			v.Capabilities = []string{"commands", "speak", "timers", "settings", "entities", "screen"}
+		},
+		"hold without screen": func(v *Version) {
+			v.Capabilities = []string{"commands", "screen.hold"}
+			v.Entities = nil
+			v.Requires = []string{"api1", "hold1"}
+		},
+		"dot": func(v *Version) { v.MinTECHO5["dot"] = "v1.7.0" },
+		"sensor only": func(v *Version) {
+			v.Capabilities = []string{"entities", "screen", "screen.hold"}
+			v.Commands = nil
+			v.Entities = []string{"sensor.step"}
+		},
+		"button only": func(v *Version) {
+			v.Capabilities = []string{"entities", "screen", "screen.hold"}
+			v.Commands = nil
+			v.Entities = []string{"button.arm"}
+		},
+	} {
+		c := valid()
+		a := meals()
+		hold(&a.Versions[0])
+		change(&a.Versions[0])
+		c.Addons = append(c.Addons, a)
+		b, _ := json.Marshal(c)
+		if _, err := ParseKnown(b); err == nil {
+			t.Errorf("%s: taken", name)
+		}
+	}
+
+	// Manifest checks match.
+	m := strings.Replace(mealsManifest, `"entities"],`, `"entities","screen.hold"],`, 1)
+	if _, err := ParseManifest([]byte(m)); err == nil || !strings.Contains(err.Error(), "screen") {
+		t.Errorf("manifest without screen: %v", err)
+	}
+	m = `{"id":"meals","version":"0.1.0","command":["meals"],"ports":[],"root":false,"memory_mb":20,
+	 "api":1,"capabilities":["entities","screen","screen.hold"],
+	 "entities":[{"domain":"sensor","id":"step","name":"Step","text":true}]}`
+	if _, err := ParseManifest([]byte(m)); err == nil || !strings.Contains(err.Error(), "switch") {
+		t.Errorf("manifest with sensor only: %v", err)
+	}
+	m = strings.Replace(mealsManifest, `"entities"],`, `"entities","screen","screen.hold"],`, 1)
+	if _, err := ParseManifest([]byte(m)); err != nil {
+		t.Errorf("valid hold manifest: %v", err)
+	}
+}

@@ -23,6 +23,13 @@ var AddonScreens = map[string]image.Point{"show5": {960, 480}, "show8": {1280, 8
 // Spot's colors come from a build with the spot tag.
 func RenderAddonScene(screen, name, on string, root addonapi.Block, images func(*addonapi.Block) ([]byte, string, bool),
 	timers func(string) (time.Duration, time.Duration, bool)) (*image.RGBA, error) {
+	return RenderAddonSceneHeld(screen, name, on, false, root, images, timers)
+}
+
+// RenderAddonSceneHeld is RenderAddonScene with held saying whether the add-on holds the screen on its
+// page (no way out on the name bar).
+func RenderAddonSceneHeld(screen, name, on string, held bool, root addonapi.Block, images func(*addonapi.Block) ([]byte, string, bool),
+	timers func(string) (time.Duration, time.Duration, bool)) (*image.RGBA, error) {
 	size, ok := AddonScreens[screen]
 	if !ok {
 		return nil, fmt.Errorf("display: no screen %q; there are show5, show8 and spot", screen)
@@ -52,6 +59,9 @@ func RenderAddonScene(screen, name, on string, root addonapi.Block, images func(
 		p.addonCardIn(v, box, inner, &drawn, timers, false, &buf)
 	} else {
 		bar, closeAt, content := p.addonPageRooms()
+		if held {
+			closeAt = image.Rectangle{}
+		}
 		lay := p.laid(&drawn.page, "addon", sc, 0, content, false, images)
 		p.drawScene(lay, nil, image.Point{}, pal, timers, picturesNow)
 		p.addonBar(name, "", bar, closeAt, pal, 0)

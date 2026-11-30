@@ -1229,7 +1229,7 @@ func (d *Display) gesture(g touch.Gesture) {
 			if held {
 				return // the touch only releases the notification: it is what the screen lights up to
 			}
-			if nightNow(time.Now()) && nightTapOpensDashboard() && !d.overNight() {
+			if nightNow(time.Now()) && nightTapOpensDashboard() && !addonHoldingNow() && !d.overNight() {
 				d.openNightDashboard() // a light to turn on in the night, say: as a tap on the clock would
 			}
 		}
@@ -1297,7 +1297,7 @@ func (d *Display) gesture(g touch.Gesture) {
 				d.liftNightLight("a tap")
 				return
 			}
-			if nightTapOpensDashboard() && !d.overNight() && d.openNightDashboard() {
+			if nightTapOpensDashboard() && !addonHoldingNow() && !d.overNight() && d.openNightDashboard() {
 				// A tap on the clock opens the dashboard by day, and so it does on the night light: to
 				// turn a light on in the night, say. It stays at the night light's level, and the night
 				// clock comes back when it closes.
@@ -1385,6 +1385,27 @@ func (d *Display) gesture(g touch.Gesture) {
 	// The sign-in page of a hotel's or guest network, the same way (portal_page.go); and the header's pill
 	// that brings its notice back.
 	if d.portalGesture(g) || d.portalPillGesture(g) {
+		return
+	}
+
+	// An add-on holding the screen takes every finger below a call, a ring, the setup page's let-in and a
+	// network sign-in, except a critical notification's card or a cue turn's captions over it.
+	if d.addonPageHeld() {
+		if held {
+			d.releaseNotice()
+			d.wake()
+			return
+		}
+		if n, up := notify.Get().Card(); up && n.Critical && g.Kind == touch.Tap && d.r != nil && image.Pt(g.X, g.Y).In(d.r.notifyBoxFor(n)) {
+			d.r.tapNotifyCard(n, image.Pt(g.X, g.Y))
+			d.wake()
+			return
+		}
+		if d.captionsTap(g) {
+			return
+		}
+		d.addonGesture(g)
+		d.wake()
 		return
 	}
 
@@ -3333,6 +3354,7 @@ func (d *Display) frame() (next time.Duration) {
 		s.reminderFrom = s.reminder.From
 	}
 	s.missed = missedNote(now, false)
+	d.addonHeldSuppress(&s)
 
 	if boring {
 		s.sunrise, s.sunriseFace = d.wakeLight(now), config.Get().Alarms.SunriseFace

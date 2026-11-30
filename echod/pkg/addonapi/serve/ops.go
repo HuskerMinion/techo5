@@ -42,6 +42,8 @@ var needs = map[string]string{
 	addonapi.OpSceneSet:      addonapi.CapScreen,
 	addonapi.OpScenePatch:    addonapi.CapScreen,
 	addonapi.OpScreenOpen:    addonapi.CapScreen,
+	addonapi.OpScreenHold:    addonapi.CapScreenHold,
+	addonapi.OpScreenRelease: addonapi.CapScreenHold,
 	addonapi.OpScreenClose:   addonapi.CapScreen,
 	addonapi.OpCardClear:     addonapi.CapScreen,
 	addonapi.OpImagePut:      addonapi.CapScreen,
@@ -329,7 +331,8 @@ func (s *Server) handle(c *conn, req addonapi.Request) (any, error) {
 		s.MediaChanged(g.ID)
 		return nil, nil
 
-	case addonapi.OpSceneSet, addonapi.OpScenePatch, addonapi.OpScreenOpen, addonapi.OpScreenClose, addonapi.OpCardClear:
+	case addonapi.OpSceneSet, addonapi.OpScenePatch, addonapi.OpScreenOpen, addonapi.OpScreenHold, addonapi.OpScreenRelease,
+		addonapi.OpScreenClose, addonapi.OpCardClear:
 		return s.screenOp(c, req)
 	case addonapi.OpImagePut, addonapi.OpImageDrop:
 		if s.screenSink() == nil {
@@ -705,8 +708,9 @@ func (s *Server) Command(ctx context.Context, id, name string, args map[string]a
 	if err := cmd.CheckArgs(args); err != nil {
 		return "", bad("%v", err)
 	}
-	// Somebody asked for something of the add-on: for a moment it may bring its page up (screen.open).
-	s.Asked(id)
+	// Home Assistant asked something of the add-on: for a moment it may bring its page up or hold the
+	// screen (screen.open, screen.hold).
+	s.homeAsked(id)
 	if !wait {
 		_, c := s.first(id)
 		if c == nil {
@@ -747,6 +751,20 @@ func (s *Server) Test(ctx context.Context, id string, values map[string]any) (bo
 		return false, "", err
 	}
 	return r.OK, r.Text, nil
+}
+
+// EntityCommand tells an add-on Home Assistant set one of its entities or pressed one of its buttons.
+// A switch turned on or off from Home Assistant is Home Assistant asking the add-on, so for a moment
+// it may bring its page up or hold the screen (screen.open, screen.hold), as a command allows.
+func (s *Server) EntityCommand(id string, ev addonapi.EntityCommand) {
+	if g, ok := s.Grant(id); ok {
+		if ent, found := addonapi.FindEntity(g.Entities, ev.ID); found && ent.Domain == addonapi.DomainSwitch {
+			if _, isBool := ev.State.(bool); isBool {
+				s.homeAsked(id)
+			}
+		}
+	}
+	s.Emit(id, addonapi.EventEntityCommand, ev)
 }
 
 // Emit sends an event to every connection of the add-on that has said hello.

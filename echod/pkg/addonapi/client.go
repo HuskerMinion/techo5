@@ -389,6 +389,20 @@ func (c *Client) OpenScreen(ctx context.Context) error {
 	return c.Call(ctx, OpScreenOpen, None{}, nil)
 }
 
+// HoldScreen brings the add-on's page up and holds the screen on it, in answer to Home Assistant
+// calling one of the add-on's commands or switches: touches go only to its page and swipes go nowhere,
+// until ReleaseScreen, CloseScreen, the add-on disconnecting, or the owner ending the hold with the
+// volume buttons or on the setup page.
+func (c *Client) HoldScreen(ctx context.Context) error {
+	return c.Call(ctx, OpScreenHold, None{}, nil)
+}
+
+// ReleaseScreen lets the add-on's hold on the screen go, leaving its page as an ordinary open page;
+// CloseScreen lets the hold go and puts the page away.
+func (c *Client) ReleaseScreen(ctx context.Context) error {
+	return c.Call(ctx, OpScreenRelease, None{}, nil)
+}
+
 // CloseScreen asks for the add-on's page to be put away.
 func (c *Client) CloseScreen(ctx context.Context) error {
 	return c.Call(ctx, OpScreenClose, None{}, nil)

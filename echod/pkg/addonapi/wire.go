@@ -36,6 +36,9 @@ const (
 	// LevelVoice1 is stage 3's: the voice (voice.events, voice.transcripts) and Home Assistant reads
 	// and calls (ha.read, ha.call).
 	LevelVoice1 = "voice1"
+	// LevelHold1 is holding the screen (screen.hold): an add-on keeping its page up, with touches
+	// going only to it and swipes nowhere, when Home Assistant asks.
+	LevelHold1 = "hold1"
 )
 
 // EnvSocket names the environment variable the daemon gives an add-on the socket's path in.
@@ -79,6 +82,11 @@ const (
 	// CapScreen is stage 2's ("screen1"): a page of the add-on's own under the Add-ons tab, and a small
 	// card over the clock.
 	CapScreen = "screen"
+	// CapScreenHold ("hold1") lets the add-on hold the screen on its page when Home Assistant asks,
+	// with touches going only to its page and swipes nowhere, until it lets go or the owner ends it
+	// with the volume buttons or on the setup page; it is in bold, and needs CapScreen and a command
+	// or a switch from Home Assistant.
+	CapScreenHold = "screen.hold"
 	// CapVoiceEvents is stage 3's ("voice1"): when somebody talks to the device, as the screen's cue
 	// follows it (voice events), never what is said. CapVoiceTranscripts adds the words heard and the
 	// reply to them; it is a line of its own, in bold, and needs CapVoiceEvents.
@@ -92,7 +100,7 @@ const (
 
 // Capabilities is every capability this level knows, in the order the consent screen lists them.
 var Capabilities = []string{CapCommands, CapEvents, CapSpeak, CapSound, CapTimers, CapKeepAwake, CapSettings,
-	CapEntities, CapMedia, CapScreen, CapVoiceEvents, CapVoiceTranscripts, CapHARead, CapHACall}
+	CapEntities, CapMedia, CapScreen, CapScreenHold, CapVoiceEvents, CapVoiceTranscripts, CapHARead, CapHACall}
 
 // Ops an add-on can ask for.
 const (
@@ -117,14 +125,16 @@ const (
 	OpMediaStop     = "media.stop"
 	OpMediaStatus   = "media.status"
 
-	// Stage 2, with the screen capability.
-	OpSceneSet    = "scene.set"
-	OpScenePatch  = "scene.patch"
-	OpScreenOpen  = "screen.open"
-	OpScreenClose = "screen.close"
-	OpCardClear   = "card.clear"
-	OpImagePut    = "image.put"
-	OpImageDrop   = "image.drop"
+	// Stage 2, with the screen capability (and screen.hold for hold/release).
+	OpSceneSet      = "scene.set"
+	OpScenePatch    = "scene.patch"
+	OpScreenOpen    = "screen.open"
+	OpScreenHold    = "screen.hold"
+	OpScreenRelease = "screen.release"
+	OpScreenClose   = "screen.close"
+	OpCardClear     = "card.clear"
+	OpImagePut      = "image.put"
+	OpImageDrop     = "image.drop"
 
 	// Stage 3, with the voice.events capability.
 	OpVoiceStatus = "voice.status"

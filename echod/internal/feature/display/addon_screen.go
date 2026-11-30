@@ -26,6 +26,9 @@ func (r *renderer) addonPage(s scene) {
 	v := s.addonPage
 	pal := themePalette()
 	bar, closeAt, content := r.addonPageRooms()
+	if v.held {
+		closeAt = image.Rectangle{}
+	}
 	fillCanvas(r.dst, walnut)
 	var lay *sceneLayout
 	if v.has {
@@ -38,7 +41,8 @@ func (r *renderer) addonPage(s scene) {
 	}
 	r.addonBar(v.name, v.icon, bar, closeAt, pal, r.addonPillAt(s).Min.X)
 	r.zmu.Lock()
-	r.addon.pageAt.id, r.addon.pageAt.lay, r.addon.pageAt.scrolls, r.addon.pageAt.close = v.id, lay, v.scrolls, closeAt
+	r.addon.pageAt.id, r.addon.pageAt.lay, r.addon.pageAt.scrolls = v.id, lay, v.scrolls
+	r.addon.pageAt.close, r.addon.pageAt.held = closeAt, v.held
 	r.zmu.Unlock()
 }
 
@@ -53,6 +57,9 @@ func (r *renderer) addonPillAt(s scene) image.Rectangle {
 	bar, closeAt, _ := r.addonPageRooms()
 	w, pad := r.width(r.tiny, line), r.s(14)
 	right := closeAt.Min.X - r.s(16)
+	if s.addonPage.held {
+		right = bar.Max.X - r.s(24)
+	}
 	top := bar.Min.Y + (bar.Dy()-r.s(28))/2
 	return image.Rect(right-w-2*pad, top, right, top+r.s(28))
 }
@@ -128,6 +135,21 @@ func (d *Display) openAddon(id, name string) {
 	d.wake()
 }
 
+// holdAddon puts the add-on's page up with the screen held on it: settings, the Wi-Fi page, the drawer
+// and the apps popup are closed so the held page takes the screen at once, under only a call, a ring, the
+// setup page's let-in, a network sign-in, a critical notification or a voice turn.
+func (d *Display) holdAddon(id, name string) {
+	d.mu.Lock()
+	if d.addon.page != id {
+		d.addon.scrolls = [maxSceneLists]int{}
+	}
+	d.addon.page, d.addon.name, d.addon.touched = id, name, time.Now()
+	d.sheet, d.wifiOpen, d.drawer, d.drawerPick, d.appsPop = false, false, false, "", false
+	d.mu.Unlock()
+	slog.Info("add-on holding the screen", "addon", id)
+	d.wake()
+}
+
 // addonScene fills in the add-on's page, when one is up and nothing that comes before it has the screen;
 // called before the deck, the custom screens and the dashboard, which it comes before.
 func (d *Display) addonScene(s *scene, now time.Time) {
@@ -135,10 +157,24 @@ func (d *Display) addonScene(s *scene, now time.Time) {
 	if h == nil {
 		return
 	}
+	if heldID := h.Holding(); heldID != "" {
+		s.pin = pinView{}
+		s.bt.Pairing = false
+		s.showWifi, s.qrscan, s.camtest = false, nil, nil
+		s.showSheet, s.showDrawer, s.appsPop = false, false, false
+		s.showCamera, s.showAlert, s.showCalendar = false, false, false
+		s.showWeather, s.showRadar, s.showCast, s.showCastAsk = false, false, false, false
+		over := s.callPageUp() || s.ring.any() || s.setupAsking || s.portal != nil || s.redClockFace() || s.phase != "idle"
+		if over {
+			return
+		}
+		s.addonPage = d.addonPageNow(h, heldID, addonName(heldID))
+		return
+	}
 	over := s.showSheet || s.showDrawer || s.showCamera || s.showWifi || s.showAlert || s.showCalendar ||
 		s.showWeather || s.showRadar || s.bt.Pairing || s.showCast || s.showVideo || s.showVideoAsk || s.setupAsking ||
-		s.pin.open || s.ring.any() || s.callPageUp() || s.camtest != nil || s.qrscan != nil || s.redClockFace() ||
-		s.phase != "idle"
+		s.portal != nil || s.pin.open || s.ring.any() || s.callPageUp() || s.camtest != nil || s.qrscan != nil ||
+		s.redClockFace() || s.phase != "idle"
 	d.mu.Lock()
 	id, name, touched := d.addon.page, d.addon.name, d.addon.touched
 	d.mu.Unlock()
@@ -178,15 +214,35 @@ func (d *Display) addonCardScene(s *scene, clock bool) {
 }
 
 // addonCovered takes the page out of a frame whose setup page's question or video turned out, once the
-// frame had looked further, to be over it.
+// frame had looked further, to be over it. When the add-on holds the screen, only the setup page's
+// question or a network sign-in covers it.
 func (d *Display) addonCovered(s *scene) {
-	if s.addonPage == nil || !(s.setupAsking || s.showVideo || s.showVideoAsk) {
+	if s.addonPage == nil {
+		return
+	}
+	if s.addonPage.held {
+		s.showVideo, s.showVideoAsk = false, false
+	}
+	if !(s.setupAsking || s.portal != nil || s.showVideo || s.showVideoAsk) {
 		return
 	}
 	s.addonPage = nil
 	d.mu.Lock()
 	d.addon.framePage = addonShown{}
 	d.mu.Unlock()
+}
+
+// addonHeldSuppress keeps non-critical cards, reminders, announcements and pop-ups off a held add-on
+// page; critical notifications stay over it so they can still be answered.
+func (d *Display) addonHeldSuppress(s *scene) {
+	if s.addonPage == nil || !s.addonPage.held {
+		return
+	}
+	s.announceRecording, s.showAnnouncement = false, false
+	s.showReminder, s.popup = false, nil
+	if !s.notification.Critical {
+		s.showNotification = false
+	}
 }
 
 // addonRows is the drawer's Add-ons tab: each running add-on that has a page, to open it.

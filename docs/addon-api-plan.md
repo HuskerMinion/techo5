@@ -939,3 +939,26 @@ the entity, so the owner sees the front door before agreeing to it.
 
 Storage, per day: nothing. States and calls live in RAM. Nothing is written per state or per call, and
 nothing is logged above Debug for either.
+
+## Hold the screen (`hold1`)
+
+Built for #824 so owners can write their own kids'-lock, kiosk or "security system armed" add-ons driven
+from Home Assistant without adding a device setting:
+
+- **Catalog level and capability.** `requires: ["api1", "screen1", "hold1"]`, capability `screen.hold`
+  beside `screen` and at least one command or `switch` entity (no Dot). Bold consent line: "Holds the
+  screen on its page when Home Assistant asks, with no close button or swipes out (hold both volume
+  buttons for 5 seconds, or use this page, to leave)."
+- **Gate.** `screen.hold` succeeds only within 5 seconds of Home Assistant calling one of the add-on's
+  commands (`command`) or toggling one of its `switch` entities (`entity.command`), sharing the
+  `screen.open` rate limit. Screen taps (`Asked`), non-switch entities, timers and startup cannot start
+  a hold. `screen.release` and `screen.close` are always allowed.
+- **On the screen.** The daemon keeps its name bar (mark and name) without the `×` close button (or the
+  Spot's bottom button), ignores swipes and the Spot's long-press ring menu, suppresses non-critical
+  pages and overlays, and yields only to calls, alarm and timer rings, setup let-in, network sign-in,
+  critical notifications and voice turns before returning straight to the held page.
+- **Owner escape hatches.** Holding **Volume Up and Volume Down together for 5 seconds** (which works on
+  every screen board, including Skylight Calendar 15 with no mute button and ThinkSmart View with a mute
+  slide switch, without tripping Amazon's hardware mute latch) or pressing **Release the screen** on the
+  setup page clears the hold and closes the page.
+- **Storage, per day: nothing.** Hold state lives in RAM only and clears on disconnect, stop or removal.

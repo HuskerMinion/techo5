@@ -586,6 +586,15 @@ func build() *Player {
 				return
 			}
 		}
+		if e.Kind == buttons.Repeat {
+			// Both volume keys held together (to end an add-on's screen hold, or on a reset) would otherwise
+			// fight each other five times a second.
+			up, _ := buttons.Get().Pressed(buttons.VolumeUp)
+			down, _ := buttons.Get().Pressed(buttons.VolumeDown)
+			if up && down {
+				return
+			}
+		}
 		if endRepeat(e, p.Volume()) {
 			return
 		}

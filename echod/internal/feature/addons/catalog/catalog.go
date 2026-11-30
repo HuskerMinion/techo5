@@ -50,11 +50,12 @@ const (
 
 // Features are what a format 2 version can require that this build knows: "files", the extra files a
 // version brings (Version.Files), "api1", the add-on API's first level (Version.API, pkg/addonapi),
-// "screen1", its screen (the screen capability), and "voice1", stage 3: its voice (the voice.events and
-// voice.transcripts capabilities) and Home Assistant reads and calls (ha.read and ha.call). A version that
+// "screen1", its screen (the screen capability), "voice1", stage 3: its voice (the voice.events and
+// voice.transcripts capabilities) and Home Assistant reads and calls (ha.read and ha.call), and
+// "hold1", holding the screen (screen.hold). A version that
 // requires anything else is for a newer TECHO5, and is skipped. Each feature here is a field a version may use only when it requires the
 // feature: a device before stage 2 does not know the screen capability, and would refuse the catalog.
-var Features = []string{"files", addonapi.LevelAPI1, addonapi.LevelScreen1, addonapi.LevelVoice1}
+var Features = []string{"files", addonapi.LevelAPI1, addonapi.LevelScreen1, addonapi.LevelVoice1, addonapi.LevelHold1}
 
 // Catalog is the whole file.
 type Catalog struct {
@@ -618,6 +619,9 @@ func (v Version) uses() []string {
 		len(v.HARead) > 0 || len(v.HACall) > 0 {
 		f = append(f, addonapi.LevelVoice1)
 	}
+	if slices.Contains(v.Capabilities, addonapi.CapScreenHold) {
+		f = append(f, addonapi.LevelHold1)
+	}
 	return f
 }
 
@@ -731,6 +735,11 @@ func (v Version) validAPI() error {
 		if !refPattern.MatchString(e) || !slices.Contains(addonapi.EntityDomains, domain) || slices.Contains(v.Entities[:i], e) {
 			return fmt.Errorf("the entity %q is not domain.id of a domain an add-on may have, or is listed twice", e)
 		}
+	}
+	if has(addonapi.CapScreenHold) && len(v.Commands) == 0 && !slices.ContainsFunc(v.Entities, func(e string) bool {
+		return strings.HasPrefix(e, addonapi.DomainSwitch+".")
+	}) {
+		return fmt.Errorf("%s needs a command or a switch entity, so Home Assistant can turn it on and off", addonapi.CapScreenHold)
 	}
 	return nil
 }

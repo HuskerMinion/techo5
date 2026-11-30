@@ -20,12 +20,13 @@ import (
 // fakeHost is the add-on host as the screen sees it, with add-ons and scenes a test gives it, and what the
 // screen told it.
 type fakeHost struct {
-	mu     sync.Mutex
-	tiles  []addonhost.ScreenTile
-	scenes map[string]hostScene // by id and where: "meals/page"
-	images map[string][]byte    // by name
-	calls  []string
-	revs   []uint64 // the revisions taps were sent with
+	mu      sync.Mutex
+	tiles   []addonhost.ScreenTile
+	scenes  map[string]hostScene // by id and where: "meals/page"
+	images  map[string][]byte    // by name
+	holding string
+	calls   []string
+	revs    []uint64 // the revisions taps were sent with
 }
 
 func (h *fakeHost) note(s string) { h.mu.Lock(); h.calls = append(h.calls, s); h.mu.Unlock() }
@@ -87,6 +88,16 @@ func (h *fakeHost) Swipe(id, direction string) bool {
 func (h *fakeHost) Back(id string) bool   { h.note("back " + id); return true }
 func (h *fakeHost) DismissCard(id string) { h.note("dismiss " + id) }
 func (h *fakeHost) Asked(id string)       { h.note("asked " + id) }
+func (h *fakeHost) Holding() string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.holding
+}
+func (h *fakeHost) setHolding(id string) {
+	h.mu.Lock()
+	h.holding = id
+	h.mu.Unlock()
+}
 
 func (h *fakeHost) Image(id string, b *addonapi.Block) ([]byte, string, bool) {
 	if len(b.Data) > 0 {
@@ -219,6 +230,22 @@ func cardScene() addonapi.Block {
 		addonapi.Chip("next", "Next", "mdi:arrow-right"))
 }
 
+func armedPage() addonapi.Block {
+	modes := addonapi.Row(
+		addonapi.Block{Type: addonapi.BlockChip, ID: "away", Label: "Away", Icon: "mdi:shield-lock", Selected: true},
+		addonapi.Chip("home", "Home", "mdi:home-lock"),
+	)
+	modes.Spacing = "small"
+	status := addonapi.Card("accent",
+		addonapi.Block{Type: addonapi.BlockText, Text: "Armed away", Size: addonapi.SizeTitle, Bold: true},
+		addonapi.Text("All doors and windows are locked."))
+	actions := addonapi.Row(
+		addonapi.Block{Type: addonapi.BlockText, Text: "Hold both volume buttons to leave", Size: addonapi.SizeSmall, Weight: 1},
+		addonapi.Button("chime", "Chime", "mdi:bell-outline"),
+	)
+	return addonapi.Column(modes, status, addonapi.Block{Type: addonapi.BlockSpacer, Weight: 1}, actions)
+}
+
 // controlsPage is the controls an add-on takes a choice or a number with: a row of tabs, one selected (the
 // add-on's to set), a stepper for the servings, toggles, and a list whose rows have a picture or an icon
 // at their start.
@@ -294,7 +321,7 @@ func sampleTimers() []timer.Countdown {
 // addonPageOf is h's page of id as a frame would draw it, its images decoded at once.
 func addonPageOf(h *fakeHost, id string) *addonPageView {
 	sc, ok := h.Scene(id, addonapi.OnPage)
-	return &addonPageView{id: id, name: addonNameIn(h, id), icon: addonIconIn(h, id), sc: sc, has: ok,
+	return &addonPageView{id: id, name: addonNameIn(h, id), icon: addonIconIn(h, id), sc: sc, has: ok, held: h.Holding() == id,
 		images: func(b *addonapi.Block) ([]byte, string, bool) { return h.Image(id, b) }, pics: picturesNow}
 }
 

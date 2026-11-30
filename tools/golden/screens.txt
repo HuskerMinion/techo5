@@ -367,3 +367,6 @@ show/nowplaying-modern-volume-show8.png
 show/clock-music-strip-volume-show8.png
 spot/nowplaying-volume.png
 spot/nowplaying-volume-device.png
+show/addon-held-show5.png
+show/addon-held-show8.png
+spot/addon-held.png

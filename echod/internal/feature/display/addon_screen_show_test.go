@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/HuskerMinion/techo5/echod/internal/config"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/notify"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/timer"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/touch"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/fonts"
@@ -94,6 +95,21 @@ func TestAddonPreviews(t *testing.T) {
 		h.set("meals", addonapi.OnPage, cookingPage(), addonNow)
 		frame("addon-icon-page", scene{addonPage: addonPageOf(h, "meals")})
 		frame("addon-icon-card", scene{weather: hassSunny(), addonCard: addonCardOf(h, "meals")})
+		withIcon(h, "")
+
+		// An add-on holding the screen on its page: its mark and name on the bar, with no way out.
+		withIcon(h, "mdi:shield-lock-outline")
+		h.mu.Lock()
+		h.tiles[0].Name = "House Lock"
+		h.mu.Unlock()
+		forgetTiles()
+		h.set("meals", addonapi.OnPage, armedPage(), addonNow)
+		h.setHolding("meals")
+		frame("addon-held", scene{addonPage: addonPageOf(h, "meals")})
+		h.setHolding("")
+		h.mu.Lock()
+		h.tiles[0].Name = "Meals"
+		h.mu.Unlock()
 		withIcon(h, "")
 
 		// Paper, a light theme.
@@ -211,6 +227,116 @@ func TestAddonPageFingers(t *testing.T) {
 	d.mu.Unlock()
 	if up != "" {
 		t.Error("the name bar's way out left the page up")
+	}
+}
+
+// An add-on holding the screen keeps its page up with no way out on the name bar, ignores swipes and the
+// idle wait, suppresses non-critical pages and overlays, and yields only to calls, rings, setup let-in,
+// network sign-in, critical notifications and voice turns before returning straight to the held page.
+func TestAddonHeldPage(t *testing.T) {
+	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	h := sampleHost(t, listPage())
+	h.setHolding("meals")
+	useHost(t, h)
+
+	img := image.NewRGBA(image.Rect(0, 0, show8Wide, show8High))
+	d := &Display{on: true, ceiling: 60, sheet: true, drawer: true, wifiOpen: true, appsPop: true, poke: make(chan struct{}, 1), r: newRenderer(img)}
+	addonSink{d}.Hold("meals")
+	d.mu.Lock()
+	if d.sheet || d.drawer || d.wifiOpen || d.appsPop || d.addon.page != "meals" {
+		t.Fatalf("holdAddon left sheets up: sheet=%v drawer=%v wifi=%v apps=%v page=%q", d.sheet, d.drawer, d.wifiOpen, d.appsPop, d.addon.page)
+	}
+	d.addon.touched = time.Now().Add(-time.Hour)
+	d.mu.Unlock()
+	if d.addonPageGone("meals", time.Now().Add(-time.Hour)) {
+		t.Fatal("a held page timed out while idle")
+	}
+
+	frame := func(s scene) scene {
+		s.now, s.phase = addonNow, cmpOr(s.phase, "idle")
+		d.addonFrameBegin()
+		d.addonScene(&s, addonNow)
+		d.addonCovered(&s)
+		d.addonHeldSuppress(&s)
+		d.addonSettle()
+		return s
+	}
+
+	// Non-critical pages and overlays are suppressed while the page is held.
+	suppressed := frame(scene{
+		showSheet: true, showDrawer: true, showCamera: true, showCast: true,
+		showCalendar: true, showWeather: true, showAlert: true, showWifi: true,
+		pin: pinView{open: true}, showVideo: true, showVideoAsk: true,
+		showReminder: true, showAnnouncement: true, announceRecording: true,
+		showNotification: true, muted: true,
+	})
+	if suppressed.addonPage == nil || !suppressed.addonPage.held {
+		t.Fatalf("held page did not stay over non-critical pages: %+v", suppressed.addonPage)
+	}
+	if suppressed.showReminder || suppressed.showAnnouncement || suppressed.announceRecording || suppressed.showNotification {
+		t.Errorf("non-critical overlays stayed over held page: rem=%v ann=%v rec=%v notif=%v",
+			suppressed.showReminder, suppressed.showAnnouncement, suppressed.announceRecording, suppressed.showNotification)
+	}
+
+	// A critical notification stays visible over the held page.
+	crit := frame(scene{showNotification: true, notification: notify.Notification{ID: "fire", Critical: true}})
+	if !crit.showNotification || crit.addonPage == nil {
+		t.Errorf("critical notification over held page: notif=%v page=%+v", crit.showNotification, crit.addonPage)
+	}
+
+	// Reserved device screens still take the display and return straight to the held page afterward.
+	for what, s := range map[string]scene{
+		"a ring":       {ring: ringState{timer: "Rice"}},
+		"a voice turn": {phase: "listening"},
+		"setup let-in": {setupAsking: true},
+		"portal":       {portal: &portalView{page: portalNotice}},
+	} {
+		h.calls = nil
+		if got := frame(s); got.addonPage != nil {
+			t.Errorf("held page drew over %s", what)
+		}
+		if !h.said("shown meals page off") {
+			t.Errorf("under %s the add-on was not told shown off: %v", what, h.calls)
+		}
+		h.calls = nil
+		if back := frame(scene{}); back.addonPage == nil || !back.addonPage.held || !h.said("shown meals page on") {
+			t.Errorf("after %s the held page did not return: %+v %v", what, back.addonPage, h.calls)
+		}
+	}
+
+	// Draw the held page: no close button on the bar, header pill fits at the right, swipes do nothing,
+	// and taps on blocks still reach the add-on.
+	suppressed.addonPage.pics = picturesNow
+	d.r.draw(suppressed)
+	bar, closeAt, _ := d.r.addonPageRooms()
+	pill := d.r.addonPillAt(suppressed)
+	if pill.Empty() || !pill.In(bar) {
+		t.Errorf("header pill on held bar: %v in %v", pill, bar)
+	}
+	d.r.zmu.Lock()
+	at := d.r.addon.pageAt
+	d.r.zmu.Unlock()
+	if !at.held || !at.close.Empty() || !d.addonPageHeld() {
+		t.Fatalf("held pageAt: held=%v close=%v pageHeld=%v", at.held, at.close, d.addonPageHeld())
+	}
+
+	var soup image.Rectangle
+	for i, b := range at.lay.boxes {
+		if b.tap == "soup" {
+			_, soup = at.lay.at(i, nil, image.Point{})
+		}
+	}
+	h.calls = nil
+	d.gesture(touch.Gesture{Kind: touch.Tap, X: closeAt.Min.X + 5, Y: closeAt.Min.Y + 5})
+	d.gesture(touch.Gesture{Kind: touch.SwipeUp, X: soup.Min.X + 10, Y: soup.Min.Y + 10})
+	d.gesture(touch.Gesture{Kind: touch.SwipeRight, X: 20, Y: 300})
+	d.gesture(touch.Gesture{Kind: touch.SwipeLeft, X: 600, Y: 300})
+	if d.addon.page != "meals" || d.addon.scrolls[0] != 0 || len(h.calls) != 0 {
+		t.Errorf("close tap or swipes acted on a held page: page=%q scroll=%d calls=%v", d.addon.page, d.addon.scrolls[0], h.calls)
+	}
+	d.gesture(touch.Gesture{Kind: touch.Tap, X: soup.Min.X + 10, Y: soup.Min.Y + 10})
+	if !h.said("touch meals page soup") {
+		t.Errorf("tap on block of held page did not reach add-on: %v", h.calls)
 	}
 }
 

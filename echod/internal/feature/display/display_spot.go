@@ -796,7 +796,7 @@ func (d *Display) gesture(g touch.Gesture) {
 			}
 			byNight := d.darkByNight()
 			d.apply(true, d.ceilingOrDefault(), true)
-			if byNight && g.Kind == touch.Hold && !held && !ringingNow(time.Now()).any() {
+			if byNight && g.Kind == touch.Hold && !held && !addonHoldingNow() && !ringingNow(time.Now()).any() {
 				d.mu.Lock()
 				d.openMenu(modeMain, itemTalk)
 				d.spinning, d.spinAngle = true, fingerAngle(g.X, g.Y)
@@ -838,7 +838,7 @@ func (d *Display) gesture(g touch.Gesture) {
 		case touch.Tap, touch.Hold, touch.SwipeUp, touch.SwipeDown, touch.SwipeLeft, touch.SwipeRight:
 			d.liftNight()
 		}
-		if g.Kind == touch.Hold {
+		if g.Kind == touch.Hold && !addonHoldingNow() {
 			d.mu.Lock()
 			d.openMenu(modeMain, itemTalk)
 			d.spinning, d.spinAngle = true, fingerAngle(g.X, g.Y)
@@ -920,7 +920,7 @@ func (d *Display) gesture(g touch.Gesture) {
 	// A critical notification takes the face over a reminder and an announcement (render_spot.go), and
 	// the taps with it, unless a camera view is over it: gated as the face is (gateCamera), so a view
 	// held back for the night does not take taps from the card that is showing.
-	if cam, camera := home.Get().Camera(); func() bool { _, up := d.gateCamera(cam, camera, nightNow(time.Now())); return !up }() {
+	if cam, camera := home.Get().Camera(); addonHoldingNow() || func() bool { _, up := d.gateCamera(cam, camera, nightNow(time.Now())); return !up }() {
 		if n, up := notify.Get().Card(); up && n.Critical {
 			if g.Kind == touch.Tap && d.r != nil {
 				d.r.tapNotifyFace(n, image.Pt(g.X, g.Y))
@@ -928,6 +928,24 @@ func (d *Display) gesture(g touch.Gesture) {
 			d.wake()
 			return
 		}
+	}
+	// An add-on holding the face takes every finger below a call, a ring, the setup page's let-in, a
+	// network sign-in, first run and a critical notification, including a long press that would otherwise
+	// open the ring menu.
+	if d.addonPageHeld() {
+		if held {
+			d.releaseHeld()
+			d.wake()
+			return
+		}
+		if d.captionsTap(g) {
+			return
+		}
+		if g.Kind != touch.Hold {
+			d.addonGesture(g)
+		}
+		d.wake()
+		return
 	}
 	// A reminder takes the face, over an announcement, and every gesture on it is its.
 	if _, showing := remind.Get().Showing(); showing {
@@ -1954,7 +1972,9 @@ func (d *Display) frame() (next time.Duration) {
 	d.dashSceneSpot(&s)
 	s.callButton = callButton.Load()
 	d.videoSceneSpot(&s, now)
-	if s.showVideo && s.addonPage != nil {
+	if s.addonPage != nil && s.addonPage.held {
+		s.showVideo, s.showVideoAsk = false, false
+	} else if s.showVideo && s.addonPage != nil {
 		s.addonPage = nil
 		d.mu.Lock()
 		d.addon.framePage = addonShown{}

@@ -142,6 +142,7 @@ type fake struct {
 	name   string
 	family string
 	draw   drawing
+	drawMu sync.Mutex
 	ha     *fakeHA
 
 	mu       sync.Mutex
@@ -501,7 +502,8 @@ const help = `the keyboard's commands:
   shown page|card on|off the page or the card comes into view, or goes (a ring covering it, say); the add-on
                         is told of its page, and of its card nothing
   dismiss               swipe the card away (the add-on is told dismissed)
-  close                 the name bar's way out: the page goes
+  close                 the name bar's way out: the page goes (absent while the add-on holds the screen)
+  unhold                end the add-on's hold on the screen, as both volume buttons or the setup page do
   scene [page|card]     print the page's (or the card's) scene as it is now
   ha ENTITY[:ATTR] VALUE Home Assistant sends a state (or an attribute) the add-on reads (ha.state)
   actions on|off        whether Home Assistant lets the device perform actions (ha.call); on to start
@@ -553,7 +555,7 @@ func (d *fake) keyboard(in io.Reader, m catalog.Manifest) error {
 					continue
 				}
 			}
-			d.srv.Emit(d.id, addonapi.EventEntityCommand, ev)
+			d.srv.EntityCommand(d.id, ev)
 		case "settings":
 			var v map[string]any
 			if err := json.Unmarshal([]byte(rest), &v); err != nil {
@@ -589,7 +591,7 @@ func (d *fake) keyboard(in io.Reader, m catalog.Manifest) error {
 			d.voiceKeys(rest)
 		case "ha", "actions", "calls":
 			d.ha.keys(verb, rest, m.HARead)
-		case "tile", "touch", "change", "swipe", "back", "shown", "dismiss", "close", "scene":
+		case "tile", "touch", "change", "swipe", "back", "shown", "dismiss", "close", "unhold", "scene":
 			d.screenKeys(verb, rest)
 		case "stop":
 			d.mu.Lock()

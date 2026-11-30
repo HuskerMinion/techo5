@@ -25,14 +25,14 @@ func videoCoveredSpot(s roundScene) bool {
 	turn := s.phase == "listening" || s.phase == "thinking" || s.phase == "replying" || cueLit(s.cue) ||
 		(s.cue != "" && (cueWords(s.cue, s.heard, s.reply) != "" || s.failed != ""))
 	return s.call.Phase != phone.Idle || s.ringing.any() || s.pin.open || s.setupAsking || s.portal != nil || s.showVideoAsk || s.btPairing ||
-		s.showCamera || s.sheetOpen || s.menuOpen || s.announceRecording || s.showReminder || s.showAnnouncement || turn
+		s.showCamera || s.sheetOpen || s.menuOpen || s.announceRecording || s.showReminder || s.showAnnouncement || addonHoldingNow() || turn
 }
 
 // videoSceneSpot fills in the video's part of the scene, and tells the player whether it is covered.
 func (d *Display) videoSceneSpot(s *roundScene, now time.Time) {
 	st := video.Get().State()
 	s.video = st
-	if id, from, title, ok := video.Get().Asking(); ok {
+	if id, from, title, ok := video.Get().Asking(); ok && !addonHoldingNow() {
 		s.showVideoAsk, s.videoAsk = true, videoAsk{id: id, from: from, title: title}
 	}
 	drawnAsk := uint64(0)

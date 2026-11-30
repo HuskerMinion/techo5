@@ -13,6 +13,7 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/config"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/addonhost"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/home"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/notify"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/phone"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/touch"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/hass"
@@ -110,6 +111,21 @@ func TestSpotAddonPreviews(t *testing.T) {
 	h.set("meals", addonapi.OnPage, spotCooking(), spotAddonNow)
 	spotFrame(t, dir, "addon-icon-page", roundScene{addonPage: addonPageOf(h, "meals")})
 	spotFrame(t, dir, "addon-icon-card", roundScene{addonCard: addonCardOf(h, "meals")})
+	withIcon(h, "")
+
+	// An add-on holding the round face on its page: its mark and name at the top, with no way out at the foot.
+	withIcon(h, "mdi:shield-lock-outline")
+	h.mu.Lock()
+	h.tiles[0].Name = "House Lock"
+	h.mu.Unlock()
+	forgetTiles()
+	h.set("meals", addonapi.OnPage, armedPage(), spotAddonNow)
+	h.setHolding("meals")
+	spotFrame(t, dir, "addon-held", roundScene{addonPage: addonPageOf(h, "meals")})
+	h.setHolding("")
+	h.mu.Lock()
+	h.tiles[0].Name = "Meals"
+	h.mu.Unlock()
 	withIcon(h, "")
 }
 
@@ -216,6 +232,89 @@ func TestSpotAddonPageFingers(t *testing.T) {
 	d.gesture(touch.Gesture{Kind: touch.Tap, X: center, Y: closeAt.Min.Y + 8})
 	if d.addon.page != "" || !h.said("left meals") {
 		t.Errorf("the way out left the page up, or did not say so: %v", h.calls)
+	}
+}
+
+// On the round face, an add-on holding the screen omits the way out at the foot, swallows a long press
+// before it can open the ring menu, suppresses non-critical faces, and still yields to calls, rings,
+// setup let-in, network sign-in, voice turns and critical notifications.
+func TestSpotAddonHeldFace(t *testing.T) {
+	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	h := sampleHost(t, spotCooking())
+	h.setHolding("meals")
+	useHost(t, h)
+
+	img := image.NewRGBA(image.Rect(0, 0, side, side))
+	d := &Display{on: true, ceiling: 60, menuOpen: true, sheetOpen: true, poke: make(chan struct{}, 1), r: newRoundRenderer(img)}
+	addonSink{d}.Hold("meals")
+	if d.menuOpen || d.sheetOpen || d.addon.page != "meals" {
+		t.Fatalf("holdAddon on Spot: menu=%v sheet=%v page=%q", d.menuOpen, d.sheetOpen, d.addon.page)
+	}
+
+	frame := func(s roundScene) roundScene {
+		s.now = spotAddonNow
+		if s.phase == "" {
+			s.phase = "idle"
+		}
+		d.addonFrameBegin()
+		d.addonSceneSpot(&s)
+		d.addonSettle()
+		return s
+	}
+
+	suppressed := frame(roundScene{
+		sheetOpen: true, menuOpen: true, showCamera: true, btPairing: true,
+		pin: pinView{open: true}, showReminder: true, showAnnouncement: true,
+		announceRecording: true, showNotification: true,
+	})
+	if suppressed.addonPage == nil || !suppressed.addonPage.held {
+		t.Fatalf("held face did not stay over non-critical faces: %+v", suppressed.addonPage)
+	}
+
+	for what, s := range map[string]roundScene{
+		"a ring":                {ringing: ringing{timer: "Rice", timerOn: true}},
+		"a voice turn":          {phase: "replying"},
+		"setup let-in":          {setupAsking: true},
+		"critical notification": {showNotification: true, notification: notify.Notification{ID: "fire", Critical: true}},
+	} {
+		h.calls = nil
+		if got := frame(s); got.addonPage != nil {
+			t.Errorf("held face drew over %s", what)
+		}
+		if !h.said("shown meals page off") {
+			t.Errorf("under %s the add-on was not told shown off: %v", what, h.calls)
+		}
+		h.calls = nil
+		if back := frame(roundScene{}); back.addonPage == nil || !back.addonPage.held || !h.said("shown meals page on") {
+			t.Errorf("after %s the held face did not return: %+v %v", what, back.addonPage, h.calls)
+		}
+	}
+
+	suppressed.addonPage.pics = picturesNow
+	d.r.draw(suppressed)
+	_, closeAt, _ := d.r.addonPageRooms()
+	d.r.zmu.Lock()
+	at := d.r.addon.pageAt
+	d.r.zmu.Unlock()
+	if !at.held || !at.close.Empty() || !d.addonPageHeld() {
+		t.Fatalf("Spot held pageAt: held=%v close=%v pageHeld=%v", at.held, at.close, d.addonPageHeld())
+	}
+	var next image.Rectangle
+	for i, b := range at.lay.boxes {
+		if b.tap == "next" {
+			_, next = at.lay.at(i, nil, image.Point{})
+		}
+	}
+	h.calls = nil
+	d.gesture(touch.Gesture{Kind: touch.Tap, X: center, Y: closeAt.Min.Y + 8})
+	d.gesture(touch.Gesture{Kind: touch.Hold, X: center, Y: center})
+	d.gesture(touch.Gesture{Kind: touch.SwipeRight, X: 40, Y: 240})
+	if d.addon.page != "meals" || d.menuOpen || len(h.calls) != 0 {
+		t.Errorf("close tap, long press or swipe acted on held Spot face: page=%q menu=%v calls=%v", d.addon.page, d.menuOpen, h.calls)
+	}
+	d.gesture(touch.Gesture{Kind: touch.Tap, X: next.Min.X + 6, Y: next.Min.Y + 6})
+	if !h.said("touch meals page next") {
+		t.Errorf("tap on button of held Spot face did not reach add-on: %v", h.calls)
 	}
 }
 

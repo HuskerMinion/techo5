@@ -3,8 +3,11 @@ package addonhost
 import (
 	"log/slog"
 	"strings"
+	"time"
 
 	"github.com/HuskerMinion/techo5/echod/internal/feature/addons"
+	"github.com/HuskerMinion/techo5/echod/internal/hardware/buttons"
+	"github.com/HuskerMinion/techo5/echod/internal/hardware/speaker"
 	"github.com/HuskerMinion/techo5/echod/pkg/addonapi"
 	"github.com/HuskerMinion/techo5/echod/pkg/addonapi/serve"
 )
@@ -106,3 +109,59 @@ func (h *Host) Asked(id string) { h.srv.Asked(id) }
 // decode and scale off its draw path; false while there are none yet (an address being fetched, a name
 // not put). See serve.Server.Image.
 func (h *Host) Image(id string, b *addonapi.Block) ([]byte, string, bool) { return h.srv.Image(id, b) }
+
+// Holding is the id of the add-on holding the screen on its page now, or "" when none does.
+func (h *Host) Holding() string { return h.srv.Holding() }
+
+// ReleaseScreen ends an add-on's hold on the screen and puts its page away, without the add-on: id ""
+// ends whichever add-on holds the screen; otherwise id's hold is ended when id holds it. It answers the
+// id whose hold ended, or "".
+func (h *Host) ReleaseScreen(id string) string { return h.srv.ReleaseScreen(id) }
+
+// volumeReleaseHold is how long Volume Up and Volume Down must be held together to end an add-on's
+// hold on the screen. Every screen device has both keys (including the Skylight and the ThinkSmart,
+// which have no holdable mute button), and holding a single key does not end the hold.
+const volumeReleaseHold = 5 * time.Second
+
+// Variables for tests of the volume-buttons escape.
+var (
+	volumePressed = func(n buttons.Name) (bool, time.Time) { return buttons.Get().Pressed(n) }
+	buttonNow     = time.Now
+	buttonChime   = func() { speaker.Sound().Chime(speaker.ButtonSound()) }
+)
+
+// buttonEvent watches Volume Up and Volume Down (both of which emit Repeat every 200 ms while held)
+// and ends an active screen hold once both have been down together for volumeReleaseHold.
+func (h *Host) buttonEvent(e buttons.Event) {
+	if e.Name != buttons.VolumeUp && e.Name != buttons.VolumeDown {
+		return
+	}
+	if h.Holding() == "" {
+		return
+	}
+	up, upAt := volumePressed(buttons.VolumeUp)
+	down, downAt := volumePressed(buttons.VolumeDown)
+	if !up || !down {
+		return
+	}
+	since := upAt
+	if downAt.After(since) {
+		since = downAt
+	}
+	if buttonNow().Sub(since) < volumeReleaseHold {
+		return
+	}
+	h.mu.Lock()
+	already := h.releasedCombo.Equal(since)
+	if !already {
+		h.releasedCombo = since
+	}
+	h.mu.Unlock()
+	if already {
+		return
+	}
+	if id := h.ReleaseScreen(""); id != "" {
+		slog.Info("addonhost: screen hold ended by holding both volume buttons", "addon", id)
+		buttonChime()
+	}
+}

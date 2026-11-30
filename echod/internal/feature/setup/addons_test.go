@@ -220,7 +220,7 @@ func TestAnInstallWithoutTheBoxIsRefused(t *testing.T) {
 
 // The card's forms come back to it, on System.
 func TestTheAddonFormsComeBackToTheCard(t *testing.T) {
-	for _, what := range []string{"addon-install", "addon-update", "addon-start", "addon-stop", "addon-remove", "addon-check"} {
+	for _, what := range []string{"addon-install", "addon-update", "addon-start", "addon-stop", "addon-release", "addon-remove", "addon-check"} {
 		if sectionOf(what) != "addons" || tabFor[what] != "system" {
 			t.Errorf("%s comes back to %s on %s", what, sectionOf(what), tabFor[what])
 		}

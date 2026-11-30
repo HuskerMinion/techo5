@@ -84,15 +84,16 @@ Each is one line on the consent screen, word for word:
 | `entities` | Adds entities to Home Assistant: *sensor.step*. | `entity.set` |
 | `media` | Plays video and audio from the network on this device. | `media.play`, `media.pause`, `media.resume`, `media.stop`, `media.status` |
 | `screen` | Shows a page of its own under the Add-ons tab, and a small card over the clock, which may stay over the night clock, dimmed. | `scene.set`, `scene.patch`, `screen.open`, `screen.close`, `card.clear`, `image.put`, `image.drop` (stage 2, requires `screen1`) |
+| `screen.hold` | **Holds the screen on its page when Home Assistant asks, with no close button or swipes out (hold both volume buttons for 5 seconds, or use this page, to leave).** | `screen.hold`, `screen.release` (requires `screen1` and `hold1`; only beside `screen` and a command or `switch` entity) |
 | `voice.events` | Knows when somebody talks to this device (listening, thinking, answering), never what is said. | `voice.status`; the `voice` event (stage 3, requires `voice1`) |
 | `voice.transcripts` | **Gets the words of everything said to this device, and its answers, as text: what anyone near it says to it reaches this add-on's code.** | the words in the `voice` event (stage 3, requires `voice1`; only beside `voice.events`) |
 | `ha.read` | **Reads these from Home Assistant, as they change: *light.example, weather.example (its temperature)*.** | `ha.get`; `ha.state` events (stage 3, requires `voice1`) |
 | `ha.call` | **Asks Home Assistant to run these actions, on the entities it reads and no others: *light.turn_on*.** | `ha.call` (stage 3, requires `voice1`) |
 
 `commands`, `settings` and `entities` are declared in `addon.json` exactly when their capability is
-listed, and so are `ha_read` and `ha_call` (below). The transcripts' line and the two Home Assistant
-lines are drawn in bold, as running as root is. `voice.transcripts`' line is in every screen language's
-catalog.
+listed, and so are `ha_read` and `ha_call` (below). The `screen.hold` line, the transcripts' line and
+the two Home Assistant lines are drawn in bold, as running as root is, and `screen.hold` and
+`voice.transcripts` are in every screen language's catalog.
 
 ### Commands
 
@@ -181,7 +182,7 @@ at all is answered with id 0.
 | `unknown_op` | no such op at this level |
 | `too_large` | a message, or a field, past its limit |
 | `rate_limited` | past a rate limit |
-| `busy` | a queue is full, a count is reached, or it is quiet hours; for `screen.open`, nobody asked for the page |
+| `busy` | a queue is full, a count is reached, or it is quiet hours; for `screen.open`, nobody asked for the page; for `screen.hold`, Home Assistant has not just called one of the add-on's commands or switches |
 | `unavailable` | Home Assistant is not connected, or what it needs isn't there; for `ha.call`, also that Home Assistant does not let the device perform actions |
 | `internal` | the device could not do it (the reason stays in the device's log) |
 
@@ -568,7 +569,7 @@ keep their place behind it.
 | Images kept | 8 MB an add-on, those put and those fetched together, each counted as its pixels at four bytes (or its bytes, when more); 64 put at once |
 | Drawing | the page at most 10 times a second; the card at most once a second, once in 5 seconds over the night clock |
 | Decoding | an add-on's images are decoded for the screen 8 at once, then 2 a second; the rest are drawn empty until their turn |
-| `screen.open` | one for each time a person asks; 3 at once, then one every 10 seconds |
+| `screen.open`, `screen.hold` | one for each time a person asks (`screen.hold`: only Home Assistant calling a command or switch); 3 at once, then one every 10 seconds |
 
 A scene past a size, a count, a depth or a length is answered `too_large`; any other fault, `bad_request`.
 Either way nothing changes. An add-on may set and patch as fast as its connection allows (20 a second):
@@ -606,7 +607,34 @@ page; and where the night turns the screen off (Screen at night set to off) it t
 the page, as a tap on the dark screen does. Either way the night takes the screen back by its usual
 rules, once the room has been quiet as long as after a touch. It still waits behind whatever is more pressing (a ring, a call, a turn, the settings, any
 screen the device reserves), as the dashboard and Cast do, and `screen.state` says when it is in view.
-`bad_request` with no page set. `screen.close` asks for it to be put away.
+`bad_request` with no page set. `screen.close` asks for it to be put away (and ends a `screen.hold` if
+the add-on was holding the screen).
+
+#### screen.hold, screen.release
+
+With `screen.hold` (which requires `hold1` beside `api1` and `screen1` in the catalog, `screen` in
+`capabilities`, and at least one command or `switch` entity so Home Assistant can trigger it),
+`screen.hold` brings the add-on's page up and holds the screen on it:
+
+- It is allowed only within 5 seconds of Home Assistant calling one of the add-on's commands
+  (`command`) or switching one of its `switch` entities (`entity.command`), and uses up that request as
+  `screen.open` does; at any other time — on boot, on a timer, or after a screen tap — it is answered
+  `busy`. `bad_request` with no page set.
+- While held, the daemon's name bar still shows the add-on's mark and name, with no `×` button (nor the
+  round way out at the foot on a Spot); swipes and the Spot's long press for the ring menu go nowhere;
+  taps on the add-on's blocks still send `touch` and `change`; and the page does not close on the idle
+  wait (night dimming still runs by its usual rules).
+- Settings, drawers, cameras, calendars, weather, reminders, announcements, non-critical notifications,
+  pop-ups, Cast, custom screens, the deck and video stay out of the way while the screen is held. Calls,
+  alarm and timer rings, the setup page's let-in, hotel or guest Wi-Fi sign-in, critical notifications
+  and voice turns still show as usual, and return straight to the held page when they finish.
+- `screen.release` lets the hold go and leaves the page up normally (with its close button and idle
+  wait back); `screen.close`, the add-on stopping, its last connection closing, or another add-on taking
+  a hold ends it too.
+- The owner can always end a hold without Home Assistant: hold **Volume Up and Volume Down together for
+  5 seconds** on the device, or press **Release the screen** on the add-on's card on the setup page
+  (where the card notes in bold: "Holding the screen on its page."). Both put the page away and send
+  `screen.state` `{"on": "page", "shown": false}`.
 
 #### image.put, image.drop
 
@@ -655,7 +683,8 @@ gesture on the page in view. What it does is the add-on's: a step back within it
 
 #### screen.state
 
-`{"on": "page", "shown": true}`: the add-on's page came into view, or went out of it (`false`), as when
+`{"on": "page", "shown": true}` (with `"held": true` while the add-on holds the screen): the add-on's
+page came into view, changed its hold while in view, or went out of it (`false`), as when
 the owner leaves it or a ring covers it. A page brought up before the add-on set one (its tile tapped as
 it starts) comes into view the moment it is set. `{"on": "card", "shown": false, "dismissed": true}`: the
 owner swiped the card away; it is gone until the next `scene.set` of the card. Of the card nothing else
@@ -863,8 +892,9 @@ and bytes; `scene page` or `scene card` prints one as it is now. The fake has no
 show, so `screen.open` brings the page up at once, when it may (within 5 seconds of a command or a
 tap, as on a device), and every card shows as it is set. From the keyboard, `tile` (a tap on the
 add-on's tile, which brings its page up), `touch ID [page|card]`, `swipe left|right`, `back`, `shown page|card on|off` (a ring covering the page,
-say; the add-on is told of its page, and nothing of its card), `change ID VALUE [page|card]` (a tap on a stepper, VALUE the number it makes it, or on a toggle, on or off), `dismiss` (the card swiped away) and
-`close` (the name bar's way out) do what the owner would. `tile` before the add-on has set its page
+say; the add-on is told of its page, and nothing of its card), `change ID VALUE [page|card]` (a tap on a stepper, VALUE the number it makes it, or on a toggle, on or off), `dismiss` (the card swiped away), `close` (the name bar's way out; refused while the add-on holds the
+screen) and `unhold` (ending a `screen.hold`, as holding both volume buttons or pressing Release the
+screen on the setup page does) do what the owner would. `tile` before the add-on has set its page
 brings the waiting page up, and the page is in view as soon as it is set, as on a device.
 
 Somebody talking to the device: `voice listening`, `thinking`, `replying` or `idle` moves the device's
@@ -895,7 +925,7 @@ event from `Events`.
 
 In Go, `Client.StartMedia` answers the media's id, `Client.MediaStatus` asks `media.status`, and
 `Client.WatchMedia` has `media.state` events arrive decoded on a channel of their own instead of on
-`Events`. `Client.SetScene`, `PatchScene`, `OpenScreen`, `CloseScreen`, `ClearCard`, `PutImage` and `DropImage` are the screen's
+`Events`. `Client.SetScene`, `PatchScene`, `OpenScreen`, `HoldScreen`, `ReleaseScreen`, `CloseScreen`, `ClearCard`, `PutImage` and `DropImage` are the screen's
 ops, `Client.WatchScreen` has its events arrive decoded on a channel of their own, and `Column`, `Row`,
 `Card`, `List`, `Text`, `Title`, `Button`, `Chip`, `Stepper`, `Toggle`, `Progress`, `Countdown`, `Image`, `ImageNamed`,
 `ImageData`, `Divider` and `Spacer` build blocks; a `change` event's `Number` and `Bool` read its value. `SetScene` checks a scene as the device does before sending it.

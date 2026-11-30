@@ -121,7 +121,7 @@ func (h *Host) build(g addons.APIGrant, name string) *addonEntities {
 		// A command from Home Assistant is the add-on's to carry out: it is told, and sets the state
 		// itself once it has, so the entity never says what did not happen.
 		tell := func(state any) {
-			h.srv.Emit(id, addonapi.EventEntityCommand, addonapi.EntityCommand{ID: eid, State: state})
+			h.srv.EntityCommand(id, addonapi.EntityCommand{ID: eid, State: state})
 		}
 		var ent esphome.Entity
 		switch e.Domain {
@@ -142,7 +142,7 @@ func (h *Host) build(g addons.APIGrant, name string) *addonEntities {
 				OnCommand: func(v float32) { tell(float64(v)) }}
 		case addonapi.DomainButton:
 			ent = &esphome.Button{Base: base(), OnPress: func() {
-				h.srv.Emit(id, addonapi.EventEntityCommand, addonapi.EntityCommand{ID: eid, Press: true})
+				h.srv.EntityCommand(id, addonapi.EntityCommand{ID: eid, Press: true})
 			}}
 		default:
 			continue
