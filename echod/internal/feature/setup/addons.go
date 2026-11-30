@@ -156,6 +156,7 @@ var moreAsks = []struct{ prefix, key string }{
 	{"a changed ", "web_addons_more_changed_file_s"},
 	{"the command ", "web_addons_more_command_s"},
 	{"the entity ", "web_addons_more_entity_s"},
+	{"the Home Assistant action ", "web_addons_more_ha_action_s"},
 }
 
 // moreWords is what an update asks for beyond the version installed, as the card says it: a new
@@ -189,6 +190,11 @@ func moreWords(more []string) []string {
 func moreAsk(m string) string {
 	if m == "to run as root" {
 		return tr("web_addons_more_root")
+	}
+	if rest, ok := strings.CutPrefix(m, "reading "); ok {
+		if what, ok := strings.CutSuffix(rest, " from Home Assistant"); ok && what != "" {
+			return trf("web_addons_more_ha_read_s", what)
+		}
 	}
 	for _, a := range moreAsks {
 		if rest, ok := strings.CutPrefix(m, a.prefix); ok && rest != "" {
