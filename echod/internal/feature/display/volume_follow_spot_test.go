@@ -65,3 +65,37 @@ func TestASwipeOnTheSpotsFollowedFaceIsThatPlayersVolume(t *testing.T) {
 		t.Errorf("on the clock: followed asked %v, this device stepped %v", *asked, *steps)
 	}
 }
+
+// The speaker beside the picture on the Spot's Now Playing turns the ring into a jog wheel for the
+// volume: the followed player's while the face follows one that takes a volume, this device's
+// otherwise; a tap goes back to the face (#825).
+func TestTheSpotsSpeakerOpensTheVolumeRing(t *testing.T) {
+	d, steps := spotFollowDisplay(t, true)
+	asked := followSteps(t, 0.5, true)
+	t.Cleanup(func() { touch.Get().SetFollow(false) })
+	d.gesture(touch.Gesture{Kind: touch.Tap, X: int(speakerX), Y: int(speakerY)})
+	if !d.menuOpen || d.menuMode != modeMusicVolume {
+		t.Fatalf("menu %v mode %v, want the volume ring", d.menuOpen, d.menuMode)
+	}
+	d.jogBy(modeMusicVolume, +2)
+	d.jogBy(modeMusicVolume, -1)
+	if len(*asked) != 2 || (*asked)[0] != 2 || (*asked)[1] != -1 || len(*steps) != 0 {
+		t.Errorf("followed steps %v and this device's %v, want [2 -1] and none", *asked, *steps)
+	}
+	if lv, top := musicVolumeShown(volumeTarget{followed: true, level: 0.43}); lv != 43 || top != 100 {
+		t.Errorf("a followed level shows %d of %d, want 43 of 100", lv, top)
+	}
+	if lv, top := musicVolumeShown(volumeTarget{level: 0.5}); lv != 15 || top != 30 {
+		t.Errorf("this device's level shows %d of %d, want 15 of 30", lv, top)
+	}
+	d.gesture(touch.Gesture{Kind: touch.Tap, X: center, Y: center})
+	if d.menuOpen {
+		t.Error("a tap did not put the ring away")
+	}
+
+	followSteps(t, 0, false)
+	d.jogBy(modeMusicVolume, +1)
+	if len(*steps) != 1 || (*steps)[0] != 1 {
+		t.Errorf("with no followed volume this device stepped %v, want [1]", *steps)
+	}
+}

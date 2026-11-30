@@ -144,7 +144,13 @@ func TestRoundScenesDraw(t *testing.T) {
 		"menu":          {now: at, phase: "idle", volume: 12, menuOpen: true, menuMode: modeMain, menuSel: 0, menuRot: restFor(0, len(mainItems))},
 		"menu-timers":   {now: at, phase: "idle", menuOpen: true, menuMode: modeMain, menuSel: 6, menuRot: restFor(6, len(mainItems)) + 0.3, timers: []timer.Countdown{{Left: 272 * time.Second, Total: 600 * time.Second, Active: true}}},
 		"jog-volume":    {now: at, phase: "idle", menuOpen: true, menuMode: modeVolume, volume: 14, maxVolume: 30},
-		"setup-ask":     {now: at, phase: "idle", setupAsking: true},
+		// Now Playing's volume ring, from the speaker beside the picture (#825): another room's player
+		// followed, named, its level a percentage; and this device's own, in its steps.
+		"nowplaying-volume": {now: at, phase: "idle", menuOpen: true, menuMode: modeMusicVolume, volume: 43, maxVolume: 100,
+			volTarget: volumeTarget{followed: true, name: "Kitchen", level: 0.43}},
+		"nowplaying-volume-device": {now: at, phase: "idle", menuOpen: true, menuMode: modeMusicVolume, volume: 14, maxVolume: 30,
+			volTarget: volumeTarget{level: 14.0 / 30}},
+		"setup-ask": {now: at, phase: "idle", setupAsking: true},
 		"house-word-ask": {now: at, phase: "idle", setupAsking: true,
 			join: houseword.Ask{ID: "1", From: "Kitchen", Address: "192.0.2.7", Code: "042 917"}},
 		// An offer whose sender is not where the device of that name is on the network.

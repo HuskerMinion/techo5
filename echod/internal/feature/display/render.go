@@ -79,6 +79,8 @@ type scene struct {
 	showVolume bool
 	// volumeOf is the top of volume: this device's steps, or 100 for a followed player's percentage.
 	volumeOf int
+	// volSlider is the volume slider over Now Playing (volume_slider_show.go).
+	volSlider volumeSliderView
 
 	// update is the native firmware update dialog, shown above the current page.
 	updateActive   bool
@@ -1043,6 +1045,9 @@ func (r *renderer) draw(s scene) {
 	}
 	if s.appsPop {
 		r.appsPopup(s)
+	}
+	if s.volSlider.open {
+		r.volumeSlider(s)
 	}
 	if s.showVolume {
 		r.volumeBar(s)

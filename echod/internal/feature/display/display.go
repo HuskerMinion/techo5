@@ -241,6 +241,8 @@ type Display struct {
 	// volFollowed is the level shown being the followed player's on Now Playing, a percentage, rather
 	// than this device's steps (volume_swipe.go).
 	volFollowed bool
+	// vslider is the volume slider over Now Playing (volume_slider_show.go).
+	vslider volumeSlider
 
 	// The dashboard page: asked for, when last touched, whether the last frame drew it, whether the
 	// touchscreen was put in follow mode for it, and a finger that started at its left edge.
@@ -1546,6 +1548,12 @@ func (d *Display) gesture(g touch.Gesture) {
 		d.closeAppsPop()
 	}
 
+	// The volume slider over Now Playing: every finger is its while it is up (volume_slider_show.go).
+	if d.volumeSliderUp() {
+		d.volumeSliderGesture(g)
+		return
+	}
+
 	// The cast page: nothing on it to press, and a swipe in from the left takes it away.
 	d.mu.Lock()
 	castUp := d.castShowing
@@ -1786,6 +1794,8 @@ func (d *Display) gesture(g touch.Gesture) {
 			switch {
 			case at.In(d.r.stripCloseHit()):
 				go d.endMusic()
+			case at.In(d.r.stripVolume(libraryWord != "")):
+				d.openVolumeSlider()
 			case libraryWord != "" && at.In(d.r.stripLibrary()):
 				d.reopenLibrary(false)
 			case spokenOn && at.In(back):
@@ -1820,6 +1830,8 @@ func (d *Display) gesture(g touch.Gesture) {
 				switch {
 				case at.In(d.r.buttonReach(d.r.doneButton())):
 					go d.endMusic()
+				case at.In(d.r.buttonReach(d.r.volumeButton(modernMusic, libraryWord))):
+					d.openVolumeSlider()
 				case at.In(d.r.buttonReach(fav)):
 					go d.favorite()
 				case libraryWord != "" && at.In(d.r.buttonReach(d.r.libraryButton(libraryWord, modernMusic))):
@@ -3192,6 +3204,8 @@ func (d *Display) frame() (next time.Duration) {
 		pos, _ := home.TrackPosition(s.radio)
 		musicRoute = musicSeekRoute(s.radio, s.paused, pos)
 	}
+	// What the volume slider sets, read before d.mu as the seek's way is.
+	volTarget := nowPlayingVolume()
 	d.mu.Lock()
 	s.musicAway = d.away
 	// Not under the sunrise light, which draws no strip: taps on a strip nobody can see would still act.
@@ -3224,7 +3238,11 @@ func (d *Display) frame() (next time.Duration) {
 	d.showingModernMusic = s.modernMusic
 	d.showingLibraryWord, d.showingQueue = s.libraryWord, s.queue
 	d.showingSpoken, d.showingSpeed, d.showingSeek = s.spoken, speedWord(s.speed), s.seek
+	unfollow := d.volumeSliderSceneLocked(&s, now, volTarget)
 	d.mu.Unlock()
+	if unfollow {
+		touch.Get().SetFollow(false)
+	}
 	if s.modernMusic {
 		cover, _ := d.r.modernMusicLayout()
 		s.radio.Thumb = d.musicCoverSized.of(s.radio.Thumb, cover.Dx(), cover.Dy())

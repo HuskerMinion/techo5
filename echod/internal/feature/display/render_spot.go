@@ -280,6 +280,9 @@ type roundScene struct {
 
 	// press is a finger on the face, shown on what it is on (press.go).
 	press pressView
+
+	// volTarget is what Now Playing's volume ring sets (modeMusicVolume, volume_spot.go).
+	volTarget volumeTarget
 }
 
 type roundRenderer struct {

@@ -1050,7 +1050,9 @@ func (d *Display) gesture(g touch.Gesture) {
 	if d.musicFaceUp() {
 		switch g.Kind {
 		case touch.Tap:
-			if onDone(g.X, g.Y) {
+			if onSpeaker(g.X, g.Y) {
+				d.locked(func() { d.openMenu(modeMusicVolume, "") })
+			} else if onDone(g.X, g.Y) {
 				go stopMusic()
 			} else if onStar(g.X, g.Y) {
 				go d.favoriteSpot()
@@ -1355,6 +1357,8 @@ func (d *Display) jogBy(mode menuMode, steps int) {
 	switch mode {
 	case modeVolume:
 		media.Get().Adjust(steps)
+	case modeMusicVolume:
+		musicVolumeBy(steps)
 	}
 }
 
@@ -1365,6 +1369,8 @@ func (d *Display) finishJog(mode menuMode) {
 	switch mode {
 	case modeVolume:
 		d.openMenu(modeMain, itemVolume)
+	case modeMusicVolume:
+		d.closeMenu() // back to the face it was opened from
 	}
 }
 
@@ -1746,6 +1752,10 @@ func (d *Display) frame() (next time.Duration) {
 	}
 	if !s.showVolume {
 		s.volume = media.Get().Volume()
+	}
+	if s.menuOpen && s.menuMode == modeMusicVolume {
+		s.volTarget = nowPlayingVolume()
+		s.volume, s.maxVolume = musicVolumeShown(s.volTarget)
 	}
 	for _, t := range timer.Get().List(now) {
 		if t.Active {

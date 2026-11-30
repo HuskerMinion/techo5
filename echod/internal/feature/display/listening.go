@@ -240,7 +240,7 @@ func (r *renderer) speedButton(word, libraryWord string, modern bool) image.Rect
 		right = r.libraryButton(libraryWord, false).Min.X - r.s(12)
 	}
 	b := image.Rect(right-w, done.Min.Y, right, done.Max.Y)
-	if _, _, next := r.transportButtons(); b.Min.X < next.Max.X+r.s(12) {
+	if vol := r.volumeButton(false, libraryWord); b.Min.X < vol.Max.X+r.s(12) {
 		lib := r.libraryButton(libraryWord, false)
 		b = image.Rect(lib.Max.X-w, done.Min.Y-done.Dy()-r.s(12), lib.Max.X, done.Min.Y-r.s(12))
 	}
