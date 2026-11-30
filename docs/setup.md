@@ -120,6 +120,12 @@ it's on (or a short list with it, if another of the device's pages is on too), s
 **Visit**, choose **Ask to be let in**, then press **Let in from Home Assistant**.
 **Done**, at the top of the page, lets go of that browser at once, without waiting for the page to close.
 
+The page is written in the screen's language (**Screen language**, Settings → General), with the same
+translations as the screen, and in English where a language has no words of its own yet or the screen is
+set to *Match all* or *English*. There is no separate language choice on the page, and the browser's
+language doesn't change it. Names and values stay as they are in every language: entity ids, Home
+Assistant's names for the device's entities, network, add-on and product names, file names and addresses.
+
 Passwords, keys and tokens all work one way on the page. A saved one is never shown: its field is
 empty, and the page says whether one is saved. Leave the field empty to keep it, type a new one to
 replace it, and tick **Show** to see what you are typing. Where one can be taken away on its own,
@@ -1162,8 +1168,8 @@ other Shows don't have the switches.
   Italian, Japanese, Romanian, Spanish, Turkish and Valencian translate the whole screen, settings included, and Dutch
   its labels and buttons. Dutch, Portuguese and Russian write the clock's day and date, the forecast's days, the weather's
   words and the alarm after the date; the rest stays in English, as with *Match all* or *English*.
-  Untranslated messages fall back to English ([how far each language is](translating.md)). It also
-  picks which words the screen listens for. It
+  Untranslated messages fall back to English ([how far each language is](translating.md)). The setup
+  page follows it too. It also picks which words the screen listens for. It
   doesn't change what the assistant understands or says, which is set by Home Assistant's pipeline.
   A device set to Valencian back when that was the only Catalan keeps it: the saved choice moves to
   Valencian's own key once, and the device says once that Catalan can be chosen now.
