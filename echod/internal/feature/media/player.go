@@ -586,6 +586,9 @@ func build() *Player {
 				return
 			}
 		}
+		if endRepeat(e, p.Volume()) {
+			return
+		}
 		switch e.Name {
 		case buttons.VolumeUp:
 			p.Adjust(1)
@@ -2065,6 +2068,18 @@ func (p *Player) Adjust(delta int) {
 func (p *Player) show(step int) {
 	frame := led.Volume(float64(step) / VolumeSteps)
 	led.Get().Claim(led.PriorityNotice).PaintFor(frame, volumeFlash)
+}
+
+// endRepeat is whether e is a held volume button repeating past the end of the range, where a step
+// changes nothing: it is let go by, so the hold goes quiet at the top or the bottom rather than chiming,
+// telling Home Assistant and flashing the ring five times a second until it lifts. The press itself
+// still chimes there once, as a tap does, so the end is heard. The settings screen's held + and − stop
+// the same way.
+func endRepeat(e buttons.Event, step int) bool {
+	if e.Kind != buttons.Repeat {
+		return false
+	}
+	return (e.Name == buttons.VolumeUp && step >= VolumeSteps) || (e.Name == buttons.VolumeDown && step <= 0)
 }
 
 // Volume is the current level in steps, 0..VolumeSteps.
