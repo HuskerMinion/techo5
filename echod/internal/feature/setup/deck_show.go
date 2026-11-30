@@ -183,7 +183,7 @@ func deckActionLabel(a config.DeckAction) string {
 	if key, ok := deckActionLabels[a]; ok {
 		return tr(key)
 	}
-	return a.Label()
+	return opt(a.Label())
 }
 
 // deckColorLabels are the keys of the colors' names in the color list; a color with none is named by

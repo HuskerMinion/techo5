@@ -98,3 +98,15 @@ func TestALanguageChangeShowsOnTheNextPage(t *testing.T) {
 		t.Errorf("the page did not follow the screen to French: %q", first(body))
 	}
 }
+
+// A share section's heading and a dashboard mode follow the page's language; a name no catalog has stays.
+func TestOptPageOnly(t *testing.T) {
+	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	_ = config.Set().Screen().Language("de")
+	if got := opt("Calls and cameras"); got != "Anrufe und Kameras" {
+		t.Errorf("heading = %q", got)
+	}
+	if got := opt("Tessera"); got != "Tessera" {
+		t.Errorf("name = %q", got)
+	}
+}

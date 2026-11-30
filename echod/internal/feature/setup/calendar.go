@@ -100,7 +100,7 @@ func calendarLookSection(w http.ResponseWriter, token string) {
 			c.Key, html.EscapeString(c.Label), c.Key, c.Key)
 		now := c.Now()
 		for i, o := range c.Options {
-			fmt.Fprintf(w, `<option value="%d"%s>%s</option>`, i, selected(i == now), html.EscapeString(o))
+			fmt.Fprintf(w, `<option value="%d"%s>%s</option>`, i, selected(i == now), html.EscapeString(opt(o)))
 		}
 		fmt.Fprintf(w, `</select><p class="note">%s</p>`, html.EscapeString(c.Note))
 	}

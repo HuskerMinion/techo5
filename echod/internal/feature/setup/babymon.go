@@ -73,7 +73,7 @@ func babyLightForm(w http.ResponseWriter, token, now string) {
 	hidden(w, token, "babylight")
 	fmt.Fprintf(w, `<label for="babylight">%s</label><select id="babylight" name="babylight">`, tr("web_babymon_light"))
 	for _, name := range babymon.LightNames() {
-		fmt.Fprintf(w, `<option%s>%s</option>`, selected(name == babymon.LightName(now)), html.EscapeString(name))
+		fmt.Fprintf(w, `<option value="%s"%s>%s</option>`, html.EscapeString(name), selected(name == babymon.LightName(now)), html.EscapeString(opt(name)))
 	}
 	fmt.Fprintf(w, `</select>
 	 <p class="note">%s</p>

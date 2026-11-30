@@ -54,7 +54,7 @@ func TestBabyLightSetting(t *testing.T) {
 	rec := httptest.NewRecorder()
 	babySection(rec, "tok")
 	if got := rec.Body.String(); !strings.Contains(got, `name="babylight"`) || !strings.Contains(got, "Warning:") ||
-		!strings.Contains(got, "<option selected>Normal</option>") {
+		!strings.Contains(got, `<option value="Normal" selected>Normal</option>`) {
 		t.Errorf("the section shows:\n%s", got)
 	}
 	post := func(v string) string {

@@ -91,27 +91,27 @@ func dashboardPanelSection(w http.ResponseWriter, token string) {
 	fmt.Fprintf(w, `<label for="dashmode">%s</label><select id="dashmode" name="mode">`, tr("web_dashboard_title"))
 	for _, m := range dashboard.Modes() {
 		// The mode in force, as the dashboard reads it: one this device does not have is Off here too.
-		fmt.Fprintf(w, `<option value="%s"%s>%s</option>`, m, selected(m == dashboard.Get().Mode()), html.EscapeString(m.Label()))
+		fmt.Fprintf(w, `<option value="%s"%s>%s</option>`, m, selected(m == dashboard.Get().Mode()), html.EscapeString(opt(m.Label())))
 	}
 	fmt.Fprint(w, `</select>`)
 	if dashboard.HasTiles() {
 		fmt.Fprintf(w, `<label for="dashtiles">%s</label><select id="dashtiles" name="tiles">`, tr("web_dashboard_tiles"))
 		now := dashboard.Tiles()
 		for _, l := range dashboard.TilesChoices() {
-			fmt.Fprintf(w, `<option%s>%s</option>`, selected(l == now), html.EscapeString(l))
+			fmt.Fprintf(w, `<option value="%s"%s>%s</option>`, html.EscapeString(l), selected(l == now), html.EscapeString(opt(l)))
 		}
 		fmt.Fprint(w, `</select>`)
 		fmt.Fprintf(w, `<label for="dashlayout">%s</label><select id="dashlayout" name="layout">`, tr("web_dashboard_tile_layout"))
 		layout := dashboard.Layout()
 		for _, l := range dashboard.LayoutChoices() {
-			fmt.Fprintf(w, `<option%s>%s</option>`, selected(l == layout), html.EscapeString(l))
+			fmt.Fprintf(w, `<option value="%s"%s>%s</option>`, html.EscapeString(l), selected(l == layout), html.EscapeString(opt(l)))
 		}
 		fmt.Fprint(w, `</select>`)
 	}
 	fmt.Fprintf(w, `<label for="dashback">%s</label><select id="dashback" name="back">`, tr("web_dashboard_back_after"))
 	now := dashboard.Back()
 	for _, l := range dashboard.BackChoices() {
-		fmt.Fprintf(w, `<option%s>%s</option>`, selected(l == now), html.EscapeString(l))
+		fmt.Fprintf(w, `<option value="%s"%s>%s</option>`, html.EscapeString(l), selected(l == now), html.EscapeString(opt(l)))
 	}
 	tesseraNote := ""
 	if slices.Contains(dashboard.Modes(), config.DashboardTessera) {
@@ -236,7 +236,7 @@ func dashboardPanelSummary(mode config.DashboardMode, idle bool) []string {
 	if mode == config.DashboardOff {
 		return []string{tr("web_off")}
 	}
-	out := []string{mode.Label()}
+	out := []string{opt(mode.Label())}
 	if idle {
 		out = append(out, tr("web_dashboard_sum_in_place_of_clock"))
 	}

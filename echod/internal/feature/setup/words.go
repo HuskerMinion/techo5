@@ -30,6 +30,32 @@ func htmlLang() string { return locale.HTMLLang(pageLang()) }
 func tr(key string) string { return locale.Text(pageLang(), key) }
 
 // trf is tr with its arguments filled in, in the order the English has them.
+// opt is an option's English label (config's and the features' tables) in the page's language, as the
+// screen shows it (locale.OptionLabel); a label no catalog has stays English.
+func opt(english string) string {
+	if key, ok := pageOnly[english]; ok {
+		return tr(key)
+	}
+	return locale.OptionLabel(pageLang(), english)
+}
+
+// pageOnly are labels only this page translates: the share sections' headings and the dashboard's modes.
+// The screen keeps some of the same words as names (its Dashboard clock style), so they are not in the
+// shared table.
+var pageOnly = map[string]string{
+	"Drawn on the device":     "option_drawn_on_device",
+	"Streamed":                "option_streamed",
+	"Voice: first wake word":  "option_voice_first_wake_word",
+	"Voice: second wake word": "option_voice_second_wake_word",
+	"Night":                   "option_night",
+	"Calls and cameras":       "option_calls_and_cameras",
+	"Alarms":                  "ui_alarms",
+	"Screen":                  "web_tabs_screen",
+	"Photos":                  "web_photos_photos",
+	"Calendar":                "ui_calendar",
+	"Dashboard":               "dashboard",
+}
+
 func trf(key string, a ...any) string { return fmt.Sprintf(tr(key), a...) }
 
 // trAttr is tr for an attribute's value (a placeholder, a title, a button's value): escaped, so a

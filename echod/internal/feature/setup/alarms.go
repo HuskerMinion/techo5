@@ -211,15 +211,15 @@ func prefsSection(w http.ResponseWriter, token string) {
 		trf("web_alarms_ring_volume_0_to_d", config.VolumeSteps), config.VolumeSteps, ring.Level())
 	fmt.Fprintf(w, `<div class="row"><div><label for="sound">%s</label><select id="sound" name="sound">`, tr("web_alarms_alarm_sound"))
 	for _, s := range speaker.AlarmSounds() {
-		fmt.Fprintf(w, `<option%s>%s</option>`, selected(s == alarm.Get().Sound()), html.EscapeString(s))
+		fmt.Fprintf(w, `<option value="%s"%s>%s</option>`, html.EscapeString(s), selected(s == alarm.Get().Sound()), html.EscapeString(opt(s)))
 	}
 	fmt.Fprintf(w, `</select></div><div><label for="say">%s</label><select id="say" name="say">`, tr("web_alarms_said_as_it_rings"))
 	for _, v := range config.AlarmSays() {
-		fmt.Fprintf(w, `<option value="%s"%s>%s</option>`, html.EscapeString(string(v)), selected(v == alarm.Get().Say()), html.EscapeString(v.Label()))
+		fmt.Fprintf(w, `<option value="%s"%s>%s</option>`, html.EscapeString(string(v)), selected(v == alarm.Get().Say()), html.EscapeString(opt(v.Label())))
 	}
 	fmt.Fprintf(w, `</select></div></div><div class="row"><div><label for="rise">%s</label><select id="rise" name="rise">`, tr("web_alarms_gets_louder"))
 	for _, v := range config.AlarmRises() {
-		fmt.Fprintf(w, `<option value="%s"%s>%s</option>`, html.EscapeString(string(v)), selected(v == alarm.Get().Rise()), html.EscapeString(v.Label()))
+		fmt.Fprintf(w, `<option value="%s"%s>%s</option>`, html.EscapeString(string(v)), selected(v == alarm.Get().Rise()), html.EscapeString(opt(v.Label())))
 	}
 	fmt.Fprintf(w, `</select></div><div><label for="sunrise">%s</label><select id="sunrise" name="sunrise">`, tr("web_alarms_wake_light_default"))
 	fmt.Fprintf(w, `<option value="0"%s>%s</option>`, selected(c.Alarms.SunriseMinutes <= 0), tr("web_off"))

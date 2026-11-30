@@ -111,7 +111,7 @@ func shareSection(w http.ResponseWriter, token string) {
 		}
 		for _, sec := range share.Sections() {
 			fmt.Fprintf(w, `<details><summary>%s</summary><div style="overflow-x:auto"><table class="share"><tr><th>%s</th><th>%s</th>`,
-				html.EscapeString(sec.Name), tr("web_share_setting"), tr("web_share_keep_mine"))
+				html.EscapeString(opt(sec.Name)), tr("web_share_setting"), tr("web_share_keep_mine"))
 			for _, d := range devices {
 				fmt.Fprintf(w, `<th>%s</th>`, html.EscapeString(d))
 			}
@@ -158,7 +158,7 @@ func shareSection(w http.ResponseWriter, token string) {
 		}
 		fmt.Fprint(w, `</p>`)
 		for _, sec := range share.Sections() {
-			fmt.Fprintf(w, `<details><summary>%s</summary>`, html.EscapeString(sec.Name))
+			fmt.Fprintf(w, `<details><summary>%s</summary>`, html.EscapeString(opt(sec.Name)))
 			for _, st := range sec.Settings {
 				fmt.Fprintf(w, `<label><input type="checkbox" name="copy" value="%s"> %s</label><br>`,
 					html.EscapeString(st.ID), html.EscapeString(st.Name))
