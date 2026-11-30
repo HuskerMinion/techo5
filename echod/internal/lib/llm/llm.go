@@ -18,11 +18,12 @@ import (
 
 // Message is one entry in the conversation.
 type Message struct {
-	Role       string     `json:"role"` // system, user, assistant, tool
-	Content    string     `json:"content"`
-	ToolCalls  []ToolCall `json:"tool_calls,omitempty"`
-	ToolCallID string     `json:"tool_call_id,omitempty"`
-	Name       string     `json:"name,omitempty"`
+	Role         string          `json:"role"` // system, user, assistant, tool
+	Content      string          `json:"content"`
+	ToolCalls    []ToolCall      `json:"tool_calls,omitempty"`
+	ToolCallID   string          `json:"tool_call_id,omitempty"`
+	Name         string          `json:"name,omitempty"`
+	ExtraContent json.RawMessage `json:"extra_content,omitempty"`
 }
 
 // ToolCall is the model asking for one of the tools.
@@ -33,6 +34,9 @@ type ToolCall struct {
 		Name      string `json:"name"`
 		Arguments string `json:"arguments"` // JSON, as the model wrote it
 	} `json:"function"`
+	// ExtraContent keeps provider metadata (such as Gemini's thought_signature) that must be sent
+	// back unchanged on subsequent tool-result turns.
+	ExtraContent json.RawMessage `json:"extra_content,omitempty"`
 }
 
 // Tool is something the model may call: a name, what it is for, and its arguments as JSON Schema.
