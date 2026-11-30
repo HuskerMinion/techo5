@@ -1259,7 +1259,7 @@ func (m *Manager) Update(ctx context.Context, id, shown string, agreed, fromHA b
 	}
 	m.mu.Lock()
 	rec = a.rec // as it is now, under the job: nothing else changes it from here
-	names := objectIDsOf(id, a.man)
+	names := listedOf(id, a.man)
 	m.mu.Unlock()
 	// However it ends, Home Assistant is given the add-on's entities as they are then, when they are not
 	// the ones it was given: an update that adds a command or an entity brings it, and one put back
@@ -1377,7 +1377,7 @@ func (m *Manager) Update(ctx context.Context, id, shown string, agreed, fromHA b
 // before's any more.
 func (m *Manager) relistIf(a *addon, before []string) {
 	m.mu.Lock()
-	now := objectIDsOf(a.rec.ID, a.man)
+	now := listedOf(a.rec.ID, a.man)
 	m.mu.Unlock()
 	if !slices.Equal(before, now) {
 		m.changed(true)
@@ -1424,7 +1424,7 @@ func merged(a, b catalog.Asks) catalog.Asks {
 	}
 	out := catalog.Asks{Ports: slices.Clone(a.Ports), Root: a.Root || b.Root, Files: slices.Clone(b.Files),
 		Capabilities: union(a.Capabilities, b.Capabilities), Commands: union(a.Commands, b.Commands),
-		Entities: union(a.Entities, b.Entities)}
+		Entities: union(a.Entities, b.Entities), HARead: union(a.HARead, b.HARead), HACall: union(a.HACall, b.HACall)}
 	for _, p := range b.Ports {
 		covered := false
 		for _, q := range out.Ports {

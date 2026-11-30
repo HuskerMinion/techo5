@@ -47,6 +47,8 @@ var needs = map[string]string{
 	addonapi.OpImagePut:      addonapi.CapScreen,
 	addonapi.OpImageDrop:     addonapi.CapScreen,
 	addonapi.OpVoiceStatus:   addonapi.CapVoiceEvents,
+	addonapi.OpHAGet:         addonapi.CapHARead,
+	addonapi.OpHACall:        addonapi.CapHACall,
 }
 
 func bad(format string, a ...any) error {
@@ -340,6 +342,8 @@ func (s *Server) handle(c *conn, req addonapi.Request) (any, error) {
 			return nil, err
 		}
 		return s.voiceStatus(), nil
+	case addonapi.OpHAGet, addonapi.OpHACall:
+		return s.haOp(c, req)
 	}
 	return nil, addonapi.Errorf(addonapi.CodeUnknownOp, "there is no op %q at API level %d", req.Op, addonapi.Version)
 }

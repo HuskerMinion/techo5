@@ -33,7 +33,9 @@ const Version = 1
 const (
 	LevelAPI1    = "api1"
 	LevelScreen1 = "screen1"
-	LevelVoice1  = "voice1"
+	// LevelVoice1 is stage 3's: the voice (voice.events, voice.transcripts) and Home Assistant reads
+	// and calls (ha.read, ha.call).
+	LevelVoice1 = "voice1"
 )
 
 // EnvSocket names the environment variable the daemon gives an add-on the socket's path in.
@@ -82,11 +84,15 @@ const (
 	// reply to them; it is a line of its own, in bold, and needs CapVoiceEvents.
 	CapVoiceEvents      = "voice.events"
 	CapVoiceTranscripts = "voice.transcripts"
+	// CapHARead and CapHACall are stage 3's ("voice1"): reading the Home Assistant entities the add-on
+	// lists, and asking Home Assistant to run the actions it lists (ha.go).
+	CapHARead = "ha.read"
+	CapHACall = "ha.call"
 )
 
 // Capabilities is every capability this level knows, in the order the consent screen lists them.
 var Capabilities = []string{CapCommands, CapEvents, CapSpeak, CapSound, CapTimers, CapKeepAwake, CapSettings,
-	CapEntities, CapMedia, CapScreen, CapVoiceEvents, CapVoiceTranscripts}
+	CapEntities, CapMedia, CapScreen, CapVoiceEvents, CapVoiceTranscripts, CapHARead, CapHACall}
 
 // Ops an add-on can ask for.
 const (
@@ -122,6 +128,9 @@ const (
 
 	// Stage 3, with the voice.events capability.
 	OpVoiceStatus = "voice.status"
+	// Stage 3, with ha.read and ha.call.
+	OpHAGet  = "ha.get"
+	OpHACall = "ha.call"
 )
 
 // Events the daemon sends.
@@ -142,6 +151,8 @@ const (
 
 	// Stage 3, with the voice.events capability.
 	EventVoice = "voice"
+	// Stage 3, with ha.read.
+	EventHAState = "ha.state"
 )
 
 // Error codes, a fixed set.

@@ -60,6 +60,7 @@ func (h *Host) Entities() []esphome.Entity {
 	}
 	names := h.names()
 	grants := h.grants()
+	h.follow(grants)
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	keep := map[string]bool{}

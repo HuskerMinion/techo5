@@ -175,7 +175,7 @@ func TestAnAPIManifest(t *testing.T) {
 		"no api":           strings.Replace(mealsManifest, `"api":1,`, ``, 1),
 		"api 2":            strings.Replace(mealsManifest, `"api":1`, `"api":2`, 1),
 		"root":             strings.Replace(mealsManifest, `"root":false`, `"root":true`, 1),
-		"unknown cap":      strings.Replace(mealsManifest, `"commands","speak"`, `"commands","ha.call"`, 1),
+		"unknown cap":      strings.Replace(mealsManifest, `"commands","speak"`, `"commands","telepathy"`, 1),
 		"settings, no cap": strings.Replace(mealsManifest, `"settings","entities"]`, `"entities"]`, 1),
 		"bad arg":          strings.Replace(mealsManifest, `"type":"string","max":64`, `"type":"list"`, 1),
 		"unknown key":      strings.Replace(mealsManifest, `"text":true`, `"text":true,"color":"red"`, 1),

@@ -29,10 +29,13 @@ func TestEveryCapabilityHasItsConsentLine(t *testing.T) {
 		"screen":            "Shows a page of its own under the Add-ons tab, and a small card over the clock, which may stay over the night clock, dimmed.",
 		"voice.events":      "Knows when somebody talks to this device (listening, thinking, answering), never what is said.",
 		"voice.transcripts": "Gets the words of everything said to this device, and its answers, as text: what anyone near it says to it reaches this add-on's code.",
+		"ha.read":           "Reads these from Home Assistant, as they change: light.example, weather.example (its temperature).",
+		"ha.call":           "Asks Home Assistant to run these actions, on the entities it reads and no others: light.turn_on, light.turn_off.",
 	}
 	l := plexListing(true, "", false)
 	l.Version.API, l.Version.Capabilities = 1, addonapi.Capabilities
 	l.Version.Commands, l.Version.Entities = []string{"next", "start_cooking"}, []string{"sensor.step"}
+	l.Version.HARead, l.Version.HACall = []string{"light.example", "weather.example:temperature"}, []string{"light.turn_on", "light.turn_off"}
 	for _, c := range addonapi.Capabilities {
 		if got := capabilityLine(c, l.Version); got != want[c] {
 			t.Errorf("%s says %q, not %q", c, got, want[c])
@@ -51,11 +54,14 @@ func TestEveryCapabilityHasItsConsentLine(t *testing.T) {
 			t.Errorf("the line %q is not above the warning:\n%s", line, body)
 		}
 	}
-	// The transcripts' line is in bold, and no other capability's is.
-	if !strings.Contains(body, "<li><strong>"+escaped(want["voice.transcripts"])+"</strong></li>") {
-		t.Errorf("the transcripts' line is not in bold:\n%s", body)
+	// The transcripts' line and what reaches into the rest of the home are in bold, as root is, and no
+	// other capability's line is.
+	for _, c := range []string{addonapi.CapVoiceTranscripts, addonapi.CapHARead, addonapi.CapHACall} {
+		if !strings.Contains(body, "<li><strong>"+escaped(want[c])+"</strong></li>") {
+			t.Errorf("the %s line is not in bold:\n%s", c, body)
+		}
 	}
-	if n := strings.Count(body, "<li><strong>"); n != 1 {
+	if n := strings.Count(body, "<li><strong>"); n != 3 {
 		t.Errorf("%d lines in bold", n)
 	}
 	// A listing without the API says nothing of it.

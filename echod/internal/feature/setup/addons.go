@@ -110,11 +110,14 @@ var capabilityLines = map[string]string{
 	// as the rest of this page is.
 	addonapi.CapVoiceEvents:      locale.Text("en", "addon_cap_voice_events"),
 	addonapi.CapVoiceTranscripts: locale.Text("en", "addon_cap_voice_transcripts"),
+	addonapi.CapHARead:           "Reads these from Home Assistant, as they change: %s.",
+	addonapi.CapHACall:           "Asks Home Assistant to run these actions, on the entities it reads and no others: %s.",
 }
 
 // boldCapabilities are the capabilities whose line is in bold, as running as root is: what they let an
-// add-on have reaches past the device, and the owner should not pass over it.
-var boldCapabilities = []string{addonapi.CapVoiceTranscripts}
+// add-on have reaches past the device (the words said to it, and the rest of the home through Home
+// Assistant), and the owner should not pass over it.
+var boldCapabilities = []string{addonapi.CapVoiceTranscripts, addonapi.CapHARead, addonapi.CapHACall}
 
 // capabilityLine is a capability's line, for a version that lists commands and entities as given.
 func capabilityLine(c string, v catalog.Version) string {
@@ -131,6 +134,17 @@ func capabilityLine(c string, v catalog.Version) string {
 		return fmt.Sprintf(line, strings.Join(words, ", "))
 	case addonapi.CapEntities:
 		return fmt.Sprintf(line, strings.Join(v.Entities, ", "))
+	case addonapi.CapHARead:
+		var words []string
+		for _, r := range v.HARead {
+			if entity, attribute, ok := strings.Cut(r, ":"); ok {
+				r = entity + " (its " + attribute + ")"
+			}
+			words = append(words, r)
+		}
+		return fmt.Sprintf(line, strings.Join(words, ", "))
+	case addonapi.CapHACall:
+		return fmt.Sprintf(line, strings.Join(v.HACall, ", "))
 	}
 	return line
 }

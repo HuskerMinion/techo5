@@ -3,8 +3,9 @@
 // peer check, the limits and every capability's refusal are the device's, and logs what each request
 // would have done instead of doing it. From the keyboard it sends the add-on what a device would: a
 // command from Home Assistant, a button press, a timer ringing, new settings, a settings test, what
-// the media it started is doing (media.state), taps, swipes and the back gesture on its page and
-// card, and somebody talking to the device (voice). Its scenes are checked as the device checks them, and said in the log.
+// the media it started is doing (media.state), taps, swipes and the back gesture on its page and card,
+// somebody talking to the device (voice), and the Home Assistant values it reads (ha.state), with its
+// Home Assistant calls logged. Its scenes are checked as the device checks them, and said in the log.
 //
 //	techo5-addon-fake -manifest addon.json [-settings values.json] [-socket path] [-- program args...]
 //
@@ -105,12 +106,14 @@ func run(manifest, values, socket, family string, program []string, in io.Reader
 		d.say("request %s %s: %s", req.Op, string(req.Args), result)
 	}
 	d.srv = s
+	d.ha = newFakeHA(d)
+	s.HA = d.ha
 	// A dot has no screen, and refuses the screen's ops as a device does.
 	if family != "dot" {
 		s.SetScreen(fakeScreen{d: d})
 	}
 	path, err := s.Open(serve.Grant{ID: m.ID, UID: uid, Caps: m.Capabilities, Commands: m.Commands, Entities: m.Entities,
-		Settings: m.Settings, Files: m.Files, BinDir: filepath.Dir(manifest)})
+		Settings: m.Settings, Files: m.Files, BinDir: filepath.Dir(manifest), HARead: m.HARead, HACall: m.HACall})
 	if err != nil {
 		return err
 	}
@@ -139,6 +142,7 @@ type fake struct {
 	name   string
 	family string
 	draw   drawing
+	ha     *fakeHA
 
 	mu       sync.Mutex
 	out      io.Writer
@@ -499,6 +503,9 @@ const help = `the keyboard's commands:
   dismiss               swipe the card away (the add-on is told dismissed)
   close                 the name bar's way out: the page goes
   scene [page|card]     print the page's (or the card's) scene as it is now
+  ha ENTITY[:ATTR] VALUE Home Assistant sends a state (or an attribute) the add-on reads (ha.state)
+  actions on|off        whether Home Assistant lets the device perform actions (ha.call); on to start
+  calls                 list every action the add-on asked Home Assistant to run
   quit                  stop serving`
 
 // keyboard reads what to send the add-on, a line at a time.
@@ -580,6 +587,8 @@ func (d *fake) keyboard(in io.Reader, m catalog.Manifest) error {
 			d.mediaKeys(rest)
 		case "voice":
 			d.voiceKeys(rest)
+		case "ha", "actions", "calls":
+			d.ha.keys(verb, rest, m.HARead)
 		case "tile", "touch", "change", "swipe", "back", "shown", "dismiss", "close", "scene":
 			d.screenKeys(verb, rest)
 		case "stop":
