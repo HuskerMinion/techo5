@@ -153,13 +153,15 @@ func (p plan) hostapdConfig() string {
 // supplicantConfig is the access point's wpa_supplicant configuration, where wpa_supplicant runs it
 // (apWay.supplicant): WPA2 with the session's password, on a 2.4 GHz channel, as hostapdConfig. Its
 // control socket is in a folder of root's alone; ap_scan=2 starts the network as it stands, with no
-// scan first. Only what was tried on a Dot 2 by hand: no station limit (the fence lets one phone past,
-// lockRules). The file is root's alone (0600): it holds the password, which is never on a command line.
+// scan first; ap_isolate keeps the phones from each other where the driver does it (a Dot reads the
+// password aloud, so another phone in the room may join). No station limit (the fence lets one phone
+// past, lockRules). The file is root's alone (0600): it holds the password, which is never on a command line.
 func (p plan) supplicantConfig() string {
 	return strings.Join([]string{
 		"# The sign-in hotspot (echod feature/portal). Removed when it stops.",
 		"ctrl_interface=" + apSupCtrl,
 		"ap_scan=2",
+		"ap_isolate=1",
 		"network={",
 		"\tssid=\"" + p.ssid + "\"",
 		"\tmode=2",

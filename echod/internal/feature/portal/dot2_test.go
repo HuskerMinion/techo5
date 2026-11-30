@@ -38,7 +38,7 @@ func TestDot2Hotspot(t *testing.T) {
 	if tp.f.modes[apSupConf] != 0o600 || tp.f.modes[apSupCtrl] != 0o700 {
 		t.Errorf("modes: config %o, control folder %o", tp.f.modes[apSupConf], tp.f.modes[apSupCtrl])
 	}
-	for _, want := range []string{"ctrl_interface=" + apSupCtrl, "ap_scan=2", `ssid="` + h.Name + `"`, "mode=2",
+	for _, want := range []string{"ctrl_interface=" + apSupCtrl, "ap_scan=2", "ap_isolate=1", `ssid="` + h.Name + `"`, "mode=2",
 		"frequency=2437", "key_mgmt=WPA-PSK", "proto=RSN", "pairwise=CCMP", "group=CCMP", `psk="` + h.Password + `"`} {
 		if !strings.Contains(conf, want) {
 			t.Errorf("the config has no %q:\n%s", want, conf)
