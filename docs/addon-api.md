@@ -124,8 +124,8 @@ At most 16 fields. With `"test": true` the card has a Test button.
 
 `ha_read` lists what the add-on reads from Home Assistant, at most 32. Each entry is an entity id
 (`light.example`) or one attribute of an entity (`weather.example:temperature`). Whole domains and
-wildcards are not allowed. `access_token` and `entity_picture` are never read, because they carry a
-token. `ha_call` lists the actions it may ask Home Assistant to run (`light.turn_on`), at most 16, with
+wildcards are not allowed. `access_token`, `entity_picture` and `entity_picture_local` are never read,
+because they carry a token. `ha_call` lists the actions it may ask Home Assistant to run (`light.turn_on`), at most 16, with
 no wildcard. The catalog entry repeats both, and an update that adds to either asks for the box again.
 
 ```json
@@ -776,8 +776,11 @@ or a notification, is called without `entity_id`. `data` holds at most 16 keys a
 value is a string of at most 256 characters with no control characters, a number, or true or false, and
 reaches Home Assistant as text, which its actions read as they read YAML. Data is never rendered as a
 template. A key that names a target is refused (`bad_request`): `entity_id`, `device_id`, `area_id`,
-`floor_id`, `label_id`, `target`, `entities` and `group_members`. Targets go in `entity_id`, held to
-what the add-on reads.
+`floor_id`, `label_id`, `target`, `entities`, `group_members`, `source_player`, `player`, `players`,
+and any key ending in `_entity_id`, `_device_id`, `_area_id`, `_floor_id`, `_label_id`, `_player` or
+`_players` (such as `tts.speak`'s `media_player_entity_id`). So is a value shaped as an entity id
+(`media_player.kitchen`), under any key, unless the add-on reads that entity. Targets go in
+`entity_id`, held to what the add-on reads.
 
 It answers once Home Assistant says the action ran (`{}`), at most 5 seconds later. If Home Assistant
 refused it (an unknown action, a value it does not take), the answer is `bad_request` with Home

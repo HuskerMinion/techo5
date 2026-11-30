@@ -867,12 +867,14 @@ ways, each for the reason given:
   plan keeps from add-ons. It would also hand an add-on every entity of a kind that the owner never saw
   named, such as every lock or every `device_tracker`. If domains are wanted later, the owner could pick
   entities in a setting of the add-on's (the `entity` setting type), which would also be a grant.
-- **Two attributes are never read.** `access_token` and `entity_picture` carry a token that Home
+- **Three attributes are never read.** `access_token`, `entity_picture` and `entity_picture_local` carry a token that Home
   Assistant gives a camera's, an image's or a media player's picture. With it an add-on could fetch what
   Home Assistant guards. The catalog and the manifest both refuse them.
 - **A call acts only on entities the add-on reads.** `ha.call` takes `action`, `entity_id` and `data`.
   Every entity id must be one the add-on lists in `ha_read`. The data may not hold `entity_id`,
-  `device_id`, `area_id`, `floor_id`, `label_id`, `target`, `entities` or `group_members`. Without this,
+  `device_id`, `area_id`, `floor_id`, `label_id`, `target`, `entities`, `group_members`, another
+  action's own name for a target (a key ending in `_entity_id`, `_player` and the like), or any value
+  shaped as an entity id the add-on does not read. Without this,
   a listed `light.turn_on` would act on every light in the house, which is a wildcard by another name.
   An action that takes no target, such as a script or a notification, is called without one. Data values
   are text, numbers or true/false, sent as text. They are never templates: the device sends only

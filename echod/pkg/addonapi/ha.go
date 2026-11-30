@@ -62,7 +62,7 @@ var (
 
 // haUnreadable are attributes never read: Home Assistant puts an access token in them (a camera's, an
 // image's, a media player's picture), which would let an add-on fetch what Home Assistant guards.
-var haUnreadable = []string{"access_token", "entity_picture"}
+var haUnreadable = []string{"access_token", "entity_picture", "entity_picture_local"}
 
 // haUncallable are the domains none of whose actions an add-on may call, whatever it lists: Home
 // Assistant itself and its add-ons, users and sign-ins, backups, logs and the recorder, actions that
@@ -85,7 +85,15 @@ var haUncallableActions = []string{"scene.apply", "scene.create", "scene.delete"
 // haTargetKeys are the data keys a call may not use: its targets are its entity ids, held to the ones the
 // add-on reads, and any other way of naming them would reach past that list.
 var haTargetKeys = []string{"entity_id", "device_id", "area_id", "floor_id", "label_id", "target", "entities",
-	"group_members"}
+	"group_members", "source_player", "player", "players"}
+
+// haTargetSuffixes end data keys that name a target as well, under another action's own name for it
+// (tts.speak's media_player_entity_id).
+var haTargetSuffixes = []string{"_entity_id", "_device_id", "_area_id", "_floor_id", "_label_id", "_player", "_players"}
+
+// haEntityValue is a value shaped as an entity id: whatever key it comes under, a call may name only the
+// entities the add-on reads, so a field Home Assistant adds later reaches no further than its list.
+var haEntityValue = regexp.MustCompile(`^[a-z][a-z0-9_]*\.[a-z0-9_]+$`)
 
 // ParseHARead is one entry of ha_read: an entity id, and an attribute's name after a colon when it reads
 // that attribute rather than the state.
@@ -220,8 +228,9 @@ type HACall struct {
 
 // HAData is a call's data as Home Assistant is sent it: text by key, numbers and true or false as their
 // text, which Home Assistant's actions read as it reads a YAML automation's. A value of another kind, a
-// key that names a target, one past the limits or one with a control character is refused.
-func HAData(data map[string]any) (map[string]string, error) {
+// key that names a target, an entity id the add-on does not read (readable, HAEntities of its ha_read), one
+// past the limits or one with a control character is refused.
+func HAData(data map[string]any, readable []string) (map[string]string, error) {
 	if len(data) > MaxHADataKeys {
 		return nil, fmt.Errorf("a call's data has at most %d keys", MaxHADataKeys)
 	}
@@ -233,7 +242,7 @@ func HAData(data map[string]any) (map[string]string, error) {
 		if !haPartPattern.MatchString(k) {
 			return nil, fmt.Errorf("the data key %q is not lowercase letters, digits and underscores", k)
 		}
-		if slices.Contains(haTargetKeys, k) {
+		if slices.Contains(haTargetKeys, k) || slices.ContainsFunc(haTargetSuffixes, func(x string) bool { return strings.HasSuffix(k, x) }) {
 			return nil, fmt.Errorf("the data may not name %s: a call's targets are its entity_id, among the entities the add-on reads", k)
 		}
 		var s string
@@ -249,6 +258,9 @@ func HAData(data map[string]any) (map[string]string, error) {
 			s = strconv.FormatBool(x)
 		default:
 			return nil, fmt.Errorf("%s is a string, a number or true or false", k)
+		}
+		if haEntityValue.MatchString(s) && !slices.Contains(readable, s) {
+			return nil, fmt.Errorf("%s names %s, which is not among the entities the add-on reads", k, s)
 		}
 		if utf8.RuneCountInString(s) > MaxHADataValue || strings.ContainsFunc(s, func(r rune) bool { return r < 0x20 || r == 0x7f }) {
 			return nil, fmt.Errorf("%s is at most %d characters, without control characters", k, MaxHADataValue)

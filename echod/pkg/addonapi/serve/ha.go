@@ -166,7 +166,7 @@ func (s *Server) haOp(c *conn, req addonapi.Request) (any, error) {
 				targets = append(targets, e)
 			}
 		}
-		data, err := addonapi.HAData(call.Data)
+		data, err := addonapi.HAData(call.Data, readable)
 		if err != nil {
 			return nil, bad("%v", err)
 		}

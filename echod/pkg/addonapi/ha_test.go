@@ -52,17 +52,20 @@ func TestHACallList(t *testing.T) {
 }
 
 func TestHAData(t *testing.T) {
-	got, err := HAData(map[string]any{"brightness_pct": 40.0, "transition": 0.5, "flash": false, "effect": "rainbow"})
+	got, err := HAData(map[string]any{"brightness_pct": 40.0, "transition": 0.5, "flash": false, "effect": "rainbow", "source": "media_player.den"}, []string{"media_player.den"})
 	if err != nil || got["brightness_pct"] != "40" || got["transition"] != "0.5" || got["flash"] != "false" || got["effect"] != "rainbow" {
 		t.Errorf("%v %v", got, err)
 	}
 	for _, bad := range []map[string]any{
 		{"entity_id": "light.other"}, {"device_id": "x"}, {"area_id": "x"}, {"floor_id": "x"}, {"label_id": "x"},
 		{"target": "x"}, {"entities": "x"}, {"group_members": "x"},
+		// Another action's own name for a target, and an entity named under any key, past what it reads.
+		{"media_player_entity_id": "media_player.den"}, {"source_player": "x"}, {"players": "x"},
+		{"message": "media_player.kitchen"},
 		{"a": map[string]any{}}, {"a": []any{}}, {"a": nil}, {"Key": "x"}, {"a": "line\nbreak"},
 		{"a": strings.Repeat("x", MaxHADataValue+1)},
 	} {
-		if _, err := HAData(bad); err == nil {
+		if _, err := HAData(bad, []string{"media_player.den"}); err == nil {
 			t.Errorf("%v was taken", bad)
 		}
 	}
@@ -70,7 +73,7 @@ func TestHAData(t *testing.T) {
 	for i := range MaxHADataKeys + 1 {
 		big[string(rune('a'+i))] = "x"
 	}
-	if _, err := HAData(big); err == nil {
+	if _, err := HAData(big, nil); err == nil {
 		t.Error("more than MaxHADataKeys was taken")
 	}
 }
