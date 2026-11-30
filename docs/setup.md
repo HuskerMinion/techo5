@@ -2760,7 +2760,8 @@ guest networks, open or with a password. The device has no browser, so it signs 
    A check that gets no answer waits longer each time, up to an hour. While Home Assistant is connected
    it doesn't check at all: the network clearly lets the device on. If the network wants a sign-in,
    the screen says **This network wants you to sign in on a web page**, and the pill at the top says
-   **Wi-Fi sign-in needed** until it's done. Tap the pill to see the notice again.
+   **Wi-Fi sign-in needed** until it's done. Tap the pill to see the notice again (on a Spot, tap the
+   clock).
 2. On an Echo Show, press **Sign in with your phone**. The Show opens a Wi-Fi network of its own,
    named `TECHO5-` and four characters, with a new password each time. Both are shown on the screen
    with a QR code that joins it.
@@ -2792,7 +2793,10 @@ What it can and can't reach:
 Which devices: the Echo Show 5 1st gen has been tried. The Echo Show 8 1st gen has the same Wi-Fi chip
 and should work. Others get the button only if their Wi-Fi has the second interface it needs (`ap0`);
 on a device where it won't start, the screen says so once and from then on shows only the notice. The
-Echo Spot shows **Wi-Fi sign-in needed** on its clock but has no button. The Echo Dot 3rd gen, the
+Echo Spot does the same on its round screen, with the code, the network's name and the password one
+above the other. Its network is on the same channel as the Spot's own Wi-Fi, so on a 5 GHz network the
+phone joins it on 5 GHz, and on one of the 5 GHz channels shared with weather radar it can't start (the
+screen says so). The Echo Dot 3rd gen, the
 Echo Input, the Echo Dot 2nd gen and the Echo 2nd gen sign in by voice (below); the Echo Dot 2nd gen
 and the Echo 2nd gen need a kernel from a TECHO5 release that has the Wi-Fi fix for it (on an older one,
 or the Echo 2nd gen's Linux 6.1, they only say a sign-in is wanted). The Echo Dot 5th gen says a sign-in
