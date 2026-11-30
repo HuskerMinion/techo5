@@ -15,10 +15,20 @@ import (
 // read these back to the letter.
 
 const (
-	// apIface is the access point the Wi-Fi driver keeps beside wlan0. A Show's MT7668 makes it from the
-	// start, on a phy that takes two interfaces on two channels at once (iw list:
-	// "#{ managed, AP, P2P-client, P2P-GO } <= 2, total <= 2, #channels <= 2").
-	apIface = "ap0"
+	// defaultAP is the access point the Wi-Fi driver keeps beside wlan0, where the hotspot runs unless
+	// the device says otherwise (apWay). A Show's MT7668 makes it from the start, on a phy that takes two
+	// interfaces on two channels at once (iw list: "#{ managed, AP, P2P-client, P2P-GO } <= 2, total <=
+	// 2, #channels <= 2").
+	defaultAP = "ap0"
+
+	// p2pAP is the Echo Dot 2nd gen's (and the Echo 2nd gen's) access point: the MT8163's p2p0, which its
+	// driver registers beside wlan0 once wmtWifi is told S (station and P2P), as Fire OS does, and which
+	// wpa_supplicant runs as an access point (mode=2).
+	p2pAP = "p2p0"
+
+	// wmtWifi is the MT8163's Wi-Fi control node: S on it registers p2p0 and leaves wlan0 associated.
+	// Written once a boot at most: the driver is not to be told one mode and then another.
+	wmtWifi = "/dev/wmtWifi"
 
 	// runDir holds all the hotspot writes: its config, the pid files and the leases. /run, so it is
 	// never on the flash and a restart starts without it.
@@ -32,6 +42,12 @@ const (
 	hostapdPid  = runDir + "/hostapd.pid"
 	dnsmasqPid  = runDir + "/dnsmasq.pid"
 	leaseFile   = runDir + "/leases"
+	// The access point's wpa_supplicant, where it is one (apWay.supplicant): its configuration, which
+	// holds the password and so is root's alone, its pid file and its control socket's folder, root's
+	// alone too.
+	apSupConf = runDir + "/ap-supplicant.conf"
+	apSupPid  = runDir + "/ap-supplicant.pid"
+	apSupCtrl = runDir + "/ap-supplicant"
 	// forwardWas is what ip_forward was before the hotspot turned it on, kept so that a daemon that
 	// died during a session can still put it back (cleanup).
 	forwardWas = runDir + "/ip_forward"
@@ -51,12 +67,26 @@ const (
 	madeAP = runDir + "/made-ap0"
 )
 
+// apWay is how a device opens its access point: on which interface, and whether by hostapd or by
+// wpa_supplicant in access point mode.
+type apWay struct {
+	iface string
+	// supplicant is wpa_supplicant (mode=2) in place of hostapd, on p2p0 after wmtWifi is told S: the
+	// Echo Dot 2nd gen's way (here_dot.go), proven by hand, which needs no hostapd.
+	supplicant bool
+}
+
 // plan is one hotspot's settings.
 type plan struct {
-	ssid     string
-	password string
-	channel  int // 1 to 11, or the link's own 5 GHz channel on a radio of one channel (band5)
-	band5    bool
+	// ap is the interface the hotspot runs on (apWay.iface), and supplicant whether wpa_supplicant runs
+	// it; wakeP2P is whether wmtWifi has to be told S first, for p2p0 to be there.
+	ap         string
+	supplicant bool
+	wakeP2P    bool
+	ssid       string
+	password   string
+	channel    int // 1 to 11, or the link's own 5 GHz channel on a radio of one channel (band5)
+	band5      bool
 	// makeAP is whether ap0 has to be made first, from the Wi-Fi link's phy, with apMAC as its address.
 	makeAP   bool
 	apMAC    string
@@ -101,7 +131,7 @@ func (p plan) host(n byte) string {
 func (p plan) hostapdConfig() string {
 	return strings.Join([]string{
 		"# The sign-in hotspot (echod feature/portal). Removed when it stops.",
-		"interface=" + apIface,
+		"interface=" + p.ap,
 		"driver=nl80211",
 		"ssid=" + p.ssid,
 		"hw_mode=" + map[bool]string{false: "g", true: "a"}[p.band5],
@@ -120,6 +150,30 @@ func (p plan) hostapdConfig() string {
 	}, "\n")
 }
 
+// supplicantConfig is the access point's wpa_supplicant configuration, where wpa_supplicant runs it
+// (apWay.supplicant): WPA2 with the session's password, on a 2.4 GHz channel, as hostapdConfig. Its
+// control socket is in a folder of root's alone; ap_scan=2 starts the network as it stands, with no
+// scan first. Only what was tried on a Dot 2 by hand: no station limit (the fence lets one phone past,
+// lockRules). The file is root's alone (0600): it holds the password, which is never on a command line.
+func (p plan) supplicantConfig() string {
+	return strings.Join([]string{
+		"# The sign-in hotspot (echod feature/portal). Removed when it stops.",
+		"ctrl_interface=" + apSupCtrl,
+		"ap_scan=2",
+		"network={",
+		"\tssid=\"" + p.ssid + "\"",
+		"\tmode=2",
+		"\tfrequency=" + strconv.Itoa(2407+5*p.channel),
+		"\tkey_mgmt=WPA-PSK",
+		"\tproto=RSN",
+		"\tpairwise=CCMP",
+		"\tgroup=CCMP",
+		"\tpsk=\"" + p.password + "\"",
+		"}",
+		"",
+	}, "\n")
+}
+
 // dnsmasqArgs is dnsmasq's command line: DHCP and DNS on the hotspot only, from the hotspot's address
 // only, names asked of the device's own name servers, leases in /run, no file of its own read (only the
 // session's empty dnsmasqConf), and nothing logged (not even DHCP, which would name the phones): what
@@ -131,7 +185,7 @@ func (p plan) dnsmasqArgs() []string {
 		"--keep-in-foreground",
 		"--conf-file=" + dnsmasqConf,
 		"--user=" + p.dnsUser, "--group=" + p.dnsGroup,
-		"--interface=" + apIface, "--except-interface=lo", "--bind-interfaces",
+		"--interface=" + p.ap, "--except-interface=lo", "--bind-interfaces",
 		"--listen-address=" + gw,
 		"--no-resolv", "--no-hosts", "--no-poll",
 	}
@@ -195,7 +249,7 @@ var privateNets = []string{"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169
 // IPv6 from or to ap0 is dropped: the hotspot is IPv4 only, and a phone's link-local address must not
 // reach the device's services over the back door.
 func (p plan) firewall() [][]string {
-	sub, gw, wan := p.subnet.String(), p.gateway(), p.wan
+	sub, gw, wan, ap := p.subnet.String(), p.gateway(), p.wan, p.ap
 	w := func(t string, args ...string) []string { return append([]string{t, "-w"}, args...) }
 	m := func(args ...string) []string { return append([]string{ipt, "-w", "-t", "mangle"}, args...) }
 	rules := [][]string{
@@ -205,18 +259,18 @@ func (p plan) firewall() [][]string {
 		w(ipt, "-A", chainIn, "-p", "udp", "--dport", "53", "-d", gw, "-j", "ACCEPT"),
 		w(ipt, "-A", chainIn, "-p", "tcp", "--dport", "53", "-d", gw, "-j", "ACCEPT"),
 		w(ipt, "-A", chainIn, "-j", "DROP"),
-		w(ipt, "-I", "INPUT", "1", "-i", apIface, "-j", chainIn),
+		w(ipt, "-I", "INPUT", "1", "-i", ap, "-j", chainIn),
 		// The hotspot's address is not one to reach from any other side: a neighbor routing to it over
 		// another interface would otherwise reach dnsmasq there (wlan0's own chain drops it anyway).
 		w(ipt, "-N", chainAddr),
 		w(ipt, "-A", chainAddr, "-d", gw, "-j", "DROP"),
-		w(ipt, "-I", "INPUT", "1", "!", "-i", apIface, "-j", chainAddr),
+		w(ipt, "-I", "INPUT", "1", "!", "-i", ap, "-j", chainAddr),
 		w(ipt, "-N", chainFwd),
 	}
 	if p.route {
 		rules = append(rules,
-			w(ipt, "-A", chainFwd, "-i", apIface, "-o", wan, "-s", sub, "-j", "ACCEPT"),
-			w(ipt, "-A", chainFwd, "-i", wan, "-o", apIface, "-d", sub, "-m", "state", "--state", "ESTABLISHED,RELATED", "-j", "ACCEPT"))
+			w(ipt, "-A", chainFwd, "-i", ap, "-o", wan, "-s", sub, "-j", "ACCEPT"),
+			w(ipt, "-A", chainFwd, "-i", wan, "-o", ap, "-d", sub, "-m", "state", "--state", "ESTABLISHED,RELATED", "-j", "ACCEPT"))
 	}
 	rules = append(rules,
 		w(ipt, "-A", chainFwd, "-j", "DROP"),
@@ -234,8 +288,8 @@ func (p plan) firewall() [][]string {
 	rules = append(rules, m("-N", chainGuard))
 	if p.route {
 		rules = append(rules,
-			m("-A", chainGuard, "-i", apIface, "-o", wan, "-s", sub, "-j", chainDst),
-			m("-A", chainGuard, "-i", wan, "-o", apIface, "-d", sub, "-m", "state", "--state", "ESTABLISHED,RELATED", "-j", "RETURN"))
+			m("-A", chainGuard, "-i", ap, "-o", wan, "-s", sub, "-j", chainDst),
+			m("-A", chainGuard, "-i", wan, "-o", ap, "-d", sub, "-m", "state", "--state", "ESTABLISHED,RELATED", "-j", "RETURN"))
 	}
 	rules = append(rules,
 		m("-A", chainGuard, "-j", "DROP"),
@@ -249,11 +303,11 @@ func (p plan) firewall() [][]string {
 	return append(rules,
 		w(ip6t, "-N", chainIn),
 		w(ip6t, "-A", chainIn, "-j", "DROP"),
-		w(ip6t, "-I", "INPUT", "1", "-i", apIface, "-j", chainIn),
+		w(ip6t, "-I", "INPUT", "1", "-i", ap, "-j", chainIn),
 		w(ip6t, "-N", chainFwd),
 		w(ip6t, "-A", chainFwd, "-j", "DROP"),
-		w(ip6t, "-I", "FORWARD", "1", "-i", apIface, "-j", chainFwd),
-		w(ip6t, "-I", "FORWARD", "1", "-o", apIface, "-j", chainFwd),
+		w(ip6t, "-I", "FORWARD", "1", "-i", ap, "-j", chainFwd),
+		w(ip6t, "-I", "FORWARD", "1", "-o", ap, "-j", chainFwd),
 	)
 }
 
@@ -305,11 +359,11 @@ func allowRule(ip string, port int) []string {
 // (read off the screen over a shoulder) is cut off from then on, whatever the driver does with
 // max_num_sta and ap_isolate. A station that set an address of its own before the first lease went out
 // is not told apart from a phone until then, and is fenced as one.
-func lockRules(mac, ip string) [][]string {
+func lockRules(ap, mac, ip string) [][]string {
 	return [][]string{
 		{ipt, "-w", "-I", chainIn, "1", "-m", "mac", "!", "--mac-source", mac, "-j", "DROP"},
-		{ipt, "-w", "-t", "mangle", "-I", chainGuard, "1", "-i", apIface, "-m", "mac", "!", "--mac-source", mac, "-j", "DROP"},
-		{ipt, "-w", "-t", "mangle", "-I", chainGuard, "1", "-i", apIface, "!", "-s", ip, "-j", "DROP"},
+		{ipt, "-w", "-t", "mangle", "-I", chainGuard, "1", "-i", ap, "-m", "mac", "!", "--mac-source", mac, "-j", "DROP"},
+		{ipt, "-w", "-t", "mangle", "-I", chainGuard, "1", "-i", ap, "!", "-s", ip, "-j", "DROP"},
 	}
 }
 
@@ -320,20 +374,25 @@ const (
 	maxPorts  = 4
 )
 
-// jumps are the rules that send packets to the hotspot's chains: deleted (each as often as it is there)
-// before the chains themselves can go. guard is whether a jump is the mangle fence's.
-var jumps = []struct {
+// jump is one rule that sends packets to the hotspot's chains. guard is whether it is the mangle fence's.
+type jump struct {
 	rule  []string
 	guard bool
-}{
-	{[]string{ipt, "-w", "-D", "INPUT", "-i", apIface, "-j", chainIn}, false},
-	{[]string{ipt, "-w", "-D", "INPUT", "!", "-i", apIface, "-j", chainAddr}, false},
-	{[]string{ipt, "-w", "-D", "FORWARD", "-j", chainFwd}, false},
-	{[]string{ipt, "-w", "-t", "mangle", "-D", "FORWARD", "-j", chainGuard}, true},
-	{[]string{ipt, "-w", "-t", "nat", "-D", "POSTROUTING", "-j", chainNat}, false},
-	{[]string{ip6t, "-w", "-D", "INPUT", "-i", apIface, "-j", chainIn}, false},
-	{[]string{ip6t, "-w", "-D", "FORWARD", "-i", apIface, "-j", chainFwd}, false},
-	{[]string{ip6t, "-w", "-D", "FORWARD", "-o", apIface, "-j", chainFwd}, false},
+}
+
+// jumps are the rules that send packets to the hotspot's chains on ap: deleted (each as often as it is
+// there) before the chains themselves can go.
+func jumps(ap string) []jump {
+	return []jump{
+		{[]string{ipt, "-w", "-D", "INPUT", "-i", ap, "-j", chainIn}, false},
+		{[]string{ipt, "-w", "-D", "INPUT", "!", "-i", ap, "-j", chainAddr}, false},
+		{[]string{ipt, "-w", "-D", "FORWARD", "-j", chainFwd}, false},
+		{[]string{ipt, "-w", "-t", "mangle", "-D", "FORWARD", "-j", chainGuard}, true},
+		{[]string{ipt, "-w", "-t", "nat", "-D", "POSTROUTING", "-j", chainNat}, false},
+		{[]string{ip6t, "-w", "-D", "INPUT", "-i", ap, "-j", chainIn}, false},
+		{[]string{ip6t, "-w", "-D", "FORWARD", "-i", ap, "-j", chainFwd}, false},
+		{[]string{ip6t, "-w", "-D", "FORWARD", "-o", ap, "-j", chainFwd}, false},
+	}
 }
 
 // chains are the hotspot's chains, by command and table, emptied and removed after the jumps; the
@@ -353,13 +412,13 @@ var chains = []struct {
 }
 
 // unfirewall is the rules that take the hotspot's chains away again. Every one is run whatever came
-// before it, and each jump as often as it might be there (up to a few), so what a failed start or a
+// before it, and each jump (on ap) as often as it might be there (up to a few), so what a failed start or a
 // daemon that died partway left behind goes too. keepGuard leaves the mangle fence where it is: for
 // forwarding that could not be turned back off, when the fence is all that keeps anything from being
 // forwarded anywhere.
-func unfirewall(keepGuard bool) [][]string {
+func unfirewall(ap string, keepGuard bool) [][]string {
 	var out [][]string
-	for _, j := range jumps {
+	for _, j := range jumps(ap) {
 		if j.guard && keepGuard {
 			continue
 		}
@@ -391,28 +450,35 @@ func leftChains(keepGuard bool) [][]string {
 	return out
 }
 
-// guardChecks are the jumps that must still be there while the hotspot runs: one gone (a firewall
+// guardChecks are the jumps on ap that must still be there while the hotspot runs: one gone (a firewall
 // script run again, say) ends the session rather than leave it unfenced.
-var guardChecks = [][]string{
-	{ipt, "-w", "-C", "INPUT", "-i", apIface, "-j", chainIn},
-	{ipt, "-w", "-C", "FORWARD", "-j", chainFwd},
-	{ipt, "-w", "-t", "mangle", "-C", "FORWARD", "-j", chainGuard},
-	{ip6t, "-w", "-C", "INPUT", "-i", apIface, "-j", chainIn},
-	{ip6t, "-w", "-C", "FORWARD", "-i", apIface, "-j", chainFwd},
-	{ip6t, "-w", "-C", "FORWARD", "-o", apIface, "-j", chainFwd},
+func guardChecks(ap string) [][]string {
+	return [][]string{
+		{ipt, "-w", "-C", "INPUT", "-i", ap, "-j", chainIn},
+		{ipt, "-w", "-C", "FORWARD", "-j", chainFwd},
+		{ipt, "-w", "-t", "mangle", "-C", "FORWARD", "-j", chainGuard},
+		{ip6t, "-w", "-C", "INPUT", "-i", ap, "-j", chainIn},
+		{ip6t, "-w", "-C", "FORWARD", "-i", ap, "-j", chainFwd},
+		{ip6t, "-w", "-C", "FORWARD", "-o", ap, "-j", chainFwd},
+	}
 }
 
-// tops are the built-in chains whose first rules must be the hotspot's jumps, so nothing put in above
-// them later decides first: by command, table, chain, and the jumps (as -S lists them, less "-A chain").
-var tops = []struct {
+// top is a built-in chain whose first rules must be the hotspot's jumps, so nothing put in above them
+// later decides first: by command, table, chain, and the jumps (as -S lists them, less "-A chain").
+type top struct {
 	cmd, table, chain string
 	ours              []string
-}{
-	{ipt, "filter", "INPUT", []string{"-i " + apIface + " -j " + chainIn}},
-	{ipt, "filter", "FORWARD", []string{"-j " + chainFwd}},
-	{ipt, "mangle", "FORWARD", []string{"-j " + chainGuard}},
-	{ip6t, "filter", "INPUT", []string{"-i " + apIface + " -j " + chainIn}},
-	{ip6t, "filter", "FORWARD", []string{"-o " + apIface + " -j " + chainFwd, "-i " + apIface + " -j " + chainFwd}},
+}
+
+// tops are those chains, for a hotspot on ap.
+func tops(ap string) []top {
+	return []top{
+		{ipt, "filter", "INPUT", []string{"-i " + ap + " -j " + chainIn}},
+		{ipt, "filter", "FORWARD", []string{"-j " + chainFwd}},
+		{ipt, "mangle", "FORWARD", []string{"-j " + chainGuard}},
+		{ip6t, "filter", "INPUT", []string{"-i " + ap + " -j " + chainIn}},
+		{ip6t, "filter", "FORWARD", []string{"-o " + ap + " -j " + chainFwd, "-i " + ap + " -j " + chainFwd}},
+	}
 }
 
 // ruleNumbers is where rule (as -S lists it, less "-A chain") stands in `-S chain`, by rule number (1

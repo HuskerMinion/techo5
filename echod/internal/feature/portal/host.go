@@ -33,8 +33,8 @@ type host interface {
 	exists(path string) bool
 	// have is whether a command is in the image.
 	have(name string) bool
-	// nets is the IPv4 networks on the device's interfaces, the hotspot's own left out.
-	nets() []*net.IPNet
+	// nets is the IPv4 networks on the device's interfaces, the hotspot's own (on ap) left out.
+	nets(ap string) []*net.IPNet
 	// endLeftover stops a process an earlier daemon started and could not stop (it died first): by the
 	// pid its pid file names, and only when that process is still comm, started from this package's
 	// files. Never by a name to match: pkill -f and ps | grep find themselves.
@@ -160,14 +160,14 @@ func (realHost) exists(path string) bool { _, err := os.Stat(path); return err =
 
 func (realHost) have(name string) bool { _, err := exec.LookPath(name); return err == nil }
 
-func (realHost) nets() []*net.IPNet {
+func (realHost) nets(ap string) []*net.IPNet {
 	ifs, err := net.Interfaces()
 	if err != nil {
 		return nil
 	}
 	var out []*net.IPNet
 	for _, i := range ifs {
-		if i.Name == apIface {
+		if i.Name == ap {
 			continue
 		}
 		addrs, _ := i.Addrs()

@@ -2,6 +2,7 @@ package portal
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net"
@@ -44,7 +45,8 @@ type session struct {
 }
 
 // openSession sets the hotspot up, in the order that keeps it fenced at every step: the firewall
-// first (so ap0 is closed before anything can join), then hostapd, the address, forwarding, and last
+// first (so the access point is closed before anything can join), then hostapd (or the access point's
+// wpa_supplicant, after p2p0 is made), the address, forwarding, and last
 // dnsmasq. Any step that fails takes everything back down (teardown) before the error is returned.
 func openSession(ctx context.Context, h host, pl plan) (*session, error) {
 	s := &session{h: h, pl: pl, ready: make(chan struct{}), joined: map[string]bool{}, allowed: map[string]map[int]bool{},
@@ -91,18 +93,20 @@ func (s *session) open(ctx context.Context) error {
 			return err
 		}
 		for _, c := range [][]string{
-			{"iw", "dev", pl.wan, "interface", "add", apIface, "type", "__ap"},
-			{"ip", "link", "set", apIface, "address", pl.apMAC},
+			{"iw", "dev", pl.wan, "interface", "add", pl.ap, "type", "__ap"},
+			{"ip", "link", "set", pl.ap, "address", pl.apMAC},
 		} {
 			if _, err := h.run(ctx, c[0], c[1:]...); err != nil {
 				return fmt.Errorf("portal: making the access point: %w", err)
 			}
 		}
 	}
-	if err := h.write(hostapdConf, []byte(pl.hostapdConfig()), 0o600); err != nil {
-		return err
+	if pl.wakeP2P {
+		if err := wakeP2P(h); err != nil {
+			return err
+		}
 	}
-	p, err := h.start("hostapd", []string{"-P", hostapdPid, hostapdConf}, s.hostapdLine)
+	p, err := s.startAP()
 	if err != nil {
 		return err
 	}
@@ -110,16 +114,16 @@ func (s *session) open(ctx context.Context) error {
 	select {
 	case <-s.ready:
 	case <-p.exited():
-		return fmt.Errorf("portal: hostapd stopped before the access point was up: %s", s.hostapdSaid())
+		return fmt.Errorf("portal: the access point's program stopped before it was up: %s", s.hostapdSaid())
 	case <-time.After(readyWithin):
 		return fmt.Errorf("portal: the access point did not come up: %s", s.hostapdSaid())
 	case <-ctx.Done():
 		return ctx.Err()
 	}
 	for _, c := range [][]string{
-		{"ip", "addr", "flush", "dev", apIface},
-		{"ip", "addr", "add", pl.gateway() + "/24", "dev", apIface},
-		{"ip", "link", "set", apIface, "up"},
+		{"ip", "addr", "flush", "dev", pl.ap},
+		{"ip", "addr", "add", pl.gateway() + "/24", "dev", pl.ap},
+		{"ip", "link", "set", pl.ap, "up"},
 	} {
 		if _, err := h.run(ctx, c[0], c[1:]...); err != nil {
 			return err
@@ -163,12 +167,55 @@ func (s *session) open(ctx context.Context) error {
 	return nil
 }
 
-// hostapdLine reads one line hostapd printed: the access point coming up, and a phone joining, which is
-// counted by its address and never written anywhere.
+// startAP starts what runs the access point: hostapd, or wpa_supplicant in access point mode
+// (apWay.supplicant), from a configuration of root's alone that holds the password, which is never on
+// its command line. What either prints is read (hostapdLine) and kept nowhere.
+func (s *session) startAP() (proc, error) {
+	h, pl := s.h, s.pl
+	if !pl.supplicant {
+		if err := h.write(hostapdConf, []byte(pl.hostapdConfig()), 0o600); err != nil {
+			return nil, err
+		}
+		return h.start("hostapd", []string{"-P", hostapdPid, hostapdConf}, s.hostapdLine)
+	}
+	// Its control socket's folder is made root's alone first: wpa_supplicant would make it open to
+	// root's group.
+	if err := h.mkdir(apSupCtrl, 0o700); err != nil {
+		return nil, err
+	}
+	if err := h.write(apSupConf, []byte(pl.supplicantConfig()), 0o600); err != nil {
+		return nil, err
+	}
+	// No -d, -K or -f: its default level prints the access point's events (AP-ENABLED, AP-STA-CONNECTED)
+	// and nothing of a key.
+	return h.start("wpa_supplicant", []string{"-i", pl.ap, "-D", "nl80211", "-c", apSupConf, "-P", apSupPid}, s.hostapdLine)
+}
+
+// p2pWithin is how long p2p0 has to appear after wmtWifi is told S.
+var p2pWithin = 5 * time.Second
+
+// wakeP2P tells the MT8163's driver S (station and P2P), as Fire OS does, which registers p2p0 beside
+// wlan0 and leaves wlan0 as it is, and waits for p2p0. Once: the plan asks for it only while there is no
+// p2p0, and it is never told anything else, nor told S again once p2p0 is there.
+func wakeP2P(h host) error {
+	if err := h.write(wmtWifi, []byte("S\n"), 0o200); err != nil {
+		return fmt.Errorf("portal: the Wi-Fi driver did not take station and P2P mode: %w", err)
+	}
+	for end := time.Now().Add(p2pWithin); time.Now().Before(end); time.Sleep(100 * time.Millisecond) {
+		if h.exists("/sys/class/net/" + p2pAP) {
+			return nil
+		}
+	}
+	return errors.New("portal: the Wi-Fi driver made no p2p0")
+}
+
+// hostapdLine reads one line the access point's program (hostapd, or wpa_supplicant) printed: the access
+// point coming up, and a phone joining, which is counted by its address and never written anywhere. A
+// line with the password in it, or anything of a key, is not kept even for the log of a failed start.
 func (s *session) hostapdLine(line string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if !s.isUp && !strings.Contains(line, s.pl.password) {
+	if !s.isUp && !strings.Contains(line, s.pl.password) && !strings.Contains(strings.ToLower(line), "psk") {
 		if s.said = append(s.said, strings.TrimSpace(line)); len(s.said) > 6 {
 			s.said = s.said[1:]
 		}
@@ -237,7 +284,7 @@ func (s *session) lockTo(ctx context.Context) error {
 		return nil
 	}
 	first := ls[0]
-	for _, r := range lockRules(first.mac, first.ip) {
+	for _, r := range lockRules(s.pl.ap, first.mac, first.ip) {
 		if _, err := s.h.run(ctx, r[0], r[1:]...); err != nil {
 			return fmt.Errorf("portal: the hotspot's firewall: %w", err)
 		}
@@ -323,12 +370,12 @@ func (s *session) gone() bool {
 // there when it is not, as tailscaled starting puts its own above it). A jump that is gone is an error,
 // and the session ends on it.
 func (s *session) guard(ctx context.Context) error {
-	for _, c := range guardChecks {
+	for _, c := range guardChecks(s.pl.ap) {
 		if _, err := s.h.run(ctx, c[0], c[1:]...); err != nil {
 			return fmt.Errorf("portal: the hotspot's firewall changed: %w", err)
 		}
 	}
-	for _, t := range tops {
+	for _, t := range tops(s.pl.ap) {
 		out, err := s.h.run(ctx, t.cmd, "-w", "-t", t.table, "-S", t.chain)
 		if err != nil {
 			return err
@@ -361,7 +408,8 @@ func (s *session) guard(ctx context.Context) error {
 }
 
 // teardown takes away everything the session set up, whatever state it got to, in the reverse order:
-// dnsmasq and hostapd stopped, forwarding put back, the address off ap0 and ap0 down, the firewall's
+// dnsmasq and hostapd (or the access point's wpa_supplicant) stopped, forwarding put back, the address off
+// the access point and ap0 down (p2p0 is left up, registered, as its driver wants it), the firewall's
 // chains out, the files in /run removed, and the keeper's flag let go. Every step runs whether or not
 // the one before it did. Once only.
 func (s *session) teardown() {
@@ -374,7 +422,7 @@ func (s *session) teardown() {
 		if s.forward != nil {
 			_ = s.h.write(ipForward, s.forward, 0o644)
 		}
-		undo(s.h, s.forward != nil && strings.TrimSpace(string(s.forward)) == "0")
+		undo(s.h, s.pl.ap, s.forward != nil && strings.TrimSpace(string(s.forward)) == "0")
 	})
 }
 
@@ -394,13 +442,16 @@ func step(h host, r []string) error {
 // and says so; wantOff is whether it was off before. Forwarding that was on before is somebody else's,
 // and the fence goes with the rest. The folder in /run goes only once every chain is gone, so a teardown that could not finish
 // is finished by the next start (cleanup); the password's file goes in any case.
-func undo(h host, wantOff bool) {
-	_ = step(h, []string{"ip", "addr", "flush", "dev", apIface})
-	_ = step(h, []string{"ip", "link", "set", apIface, "down"})
+func undo(h host, ap string, wantOff bool) {
+	_ = step(h, []string{"ip", "addr", "flush", "dev", ap})
+	if ap != p2pAP {
+		// p2p0 stays as its driver made it: it is told nothing again until a restart.
+		_ = step(h, []string{"ip", "link", "set", ap, "down"})
+	}
 	if h.exists(madeAP) {
 		// The mark stays while ap0 does, so the next start (cleanup) tries again rather than taking a
 		// made ap0 for the driver's own.
-		if step(h, []string{"iw", "dev", apIface, "del"}) == nil || !h.exists("/sys/class/net/"+apIface) {
+		if step(h, []string{"iw", "dev", ap, "del"}) == nil || !h.exists("/sys/class/net/"+ap) {
 			_ = h.removeAll(madeAP)
 		}
 	}
@@ -409,7 +460,7 @@ func undo(h host, wantOff bool) {
 		keepGuard = true
 		slog.Warn("portal: forwarding is still on after the hotspot; its fence stays in the firewall")
 	}
-	for _, r := range unfirewall(keepGuard) {
+	for _, r := range unfirewall(ap, keepGuard) {
 		_ = step(h, r)
 	}
 	whole := true
@@ -419,6 +470,8 @@ func undo(h host, wantOff bool) {
 		}
 	}
 	_ = h.removeAll(hostapdConf)
+	_ = h.removeAll(apSupConf)
+	_ = h.removeAll(apSupCtrl)
 	_ = h.removeAll(dnsmasqConf)
 	_ = h.removeAll(leaseFile)
 	if whole && !keepGuard && !h.exists(madeAP) {
@@ -433,16 +486,19 @@ func undo(h host, wantOff bool) {
 // down. Nothing is done where nothing was left (no runDir), so a start without one runs no commands.
 // ip_forward goes back to what the hotspot found, or off when that was not kept: the device forwards
 // nothing of its own.
-func cleanup(h host) {
+func cleanup(h host, ap string) {
 	if !h.exists(runDir) {
 		return
 	}
 	h.endLeftover(dnsmasqPid, "dnsmasq")
 	h.endLeftover(hostapdPid, "hostapd")
+	// Only the access point's: endLeftover ends a process whose command line names this package's
+	// files, never the station's wpa_supplicant.
+	h.endLeftover(apSupPid, "wpa_supplicant")
 	was, err := h.read(forwardWas)
 	if err != nil || len(strings.TrimSpace(string(was))) != 1 {
 		was = []byte("0\n")
 	}
 	_ = h.write(ipForward, was, 0o644)
-	undo(h, strings.TrimSpace(string(was)) == "0")
+	undo(h, ap, strings.TrimSpace(string(was)) == "0")
 }

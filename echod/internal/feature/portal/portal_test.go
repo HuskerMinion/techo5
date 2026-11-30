@@ -14,7 +14,7 @@ import (
 // testPlan is a made-up hotspot.
 func testPlan() plan {
 	_, sub, _ := net.ParseCIDR("10.213.47.0/24")
-	return plan{ssid: "TECHO5-AB12", password: "abcdefghjkmn", channel: 6, subnet: sub, wan: "wlan0",
+	return plan{ap: defaultAP, ssid: "TECHO5-AB12", password: "abcdefghjkmn", channel: 6, subnet: sub, wan: "wlan0",
 		upstream: []string{"192.0.2.53"}, wanGateway: "192.0.2.1", lan: []string{"192.0.2.0/24"},
 		signIn: []signInDest{{"192.0.2.30", []int{80, 443}}}, signInHost: "192.0.2.30", signInPort: 80, dnsUser: "techo5-dns", dnsGroup: "inet", route: true}
 }
@@ -259,7 +259,7 @@ func TestFirewallWithoutRouting(t *testing.T) {
 
 // Every jump the rules put in, and every chain they make, is taken out again by unfirewall.
 func TestUnfirewallUndoesEveryRule(t *testing.T) {
-	undo := strings.Join(lines(unfirewall(false)), "\n")
+	undo := strings.Join(lines(unfirewall(defaultAP, false)), "\n")
 	for _, r := range testPlan().firewall() {
 		s := strings.Join(r, " ")
 		switch {

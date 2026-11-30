@@ -4,7 +4,8 @@ package portal
 
 import "testing"
 
-// Every Dot has the notice; only the Dot 3's build has the hotspot's clips, every one the flow says.
+// Every Dot has the notice; the builds of the Dots that open the hotspot have its clips, every one the flow
+// says.
 func TestDotClips(t *testing.T) {
 	if _, ok := clipSamples(clipNotice); !ok {
 		t.Error("no notice")

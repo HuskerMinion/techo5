@@ -2792,12 +2792,14 @@ What it can and can't reach:
 Which devices: the Echo Show 5 1st gen has been tried. The Echo Show 8 1st gen has the same Wi-Fi chip
 and should work. Others get the button only if their Wi-Fi has the second interface it needs (`ap0`);
 on a device where it won't start, the screen says so once and from then on shows only the notice. The
-Echo Spot shows **Wi-Fi sign-in needed** on its clock but has no button. The Echo Dot 3rd gen and the
-Echo Input sign in by voice (below). The other Echo Dots and the Echo 2nd gen say a sign-in is wanted
-and how else to get on, without the hotspot. The tablets don't check.
+Echo Spot shows **Wi-Fi sign-in needed** on its clock but has no button. The Echo Dot 3rd gen, the
+Echo Input, the Echo Dot 2nd gen and the Echo 2nd gen sign in by voice (below); the Echo Dot 2nd gen
+and the Echo 2nd gen need a kernel from a TECHO5 release that has the Wi-Fi fix for it (on an older one,
+or the Echo 2nd gen's Linux 6.1, they only say a sign-in is wanted). The Echo Dot 5th gen says a sign-in
+is wanted and how else to get on, without the hotspot. The tablets don't check.
 
-On an Echo Dot 3rd gen or an Echo Input, which have no screen, the Dot speaks instead (the Echo Input
-through what is plugged into its line out):
+On those Dots, which have no screen, the Dot speaks instead (the Echo Input through what is plugged
+into its line out):
 
 1. When the network wants a sign-in, the Dot says so once, and to **hold the action button** for a
    second to sign in with your phone. In quiet hours it waits until they end.

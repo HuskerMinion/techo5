@@ -45,7 +45,8 @@ What the bench test showed (Show 5 1st gen, with a fake portal on a second Show)
 | Echo Show 8 2nd gen (mt7663s) | Unknown | Check `iw list` |
 | Skylight | Unknown (brcmfmac) | Check `iw list` |
 | Echo Dot 3rd gen, Echo Input | Yes (same MT7668 and driver as the Show 5) | Tried by hand (hostapd, dnsmasq, the fence, a phone online); the password is spoken |
-| Echo Dot 2nd gen, Echo 2nd gen | No (the driver hung) | Detection and a spoken notice only |
+| Echo Dot 2nd gen, Echo 2nd gen (3.18) | Yes: p2p0 after `S` to `/dev/wmtWifi`, run by wpa_supplicant (mode=2) | Tried by hand on a Dot 2; needs kernel patch 0050 (its marker, `/sys/module/wlan_mt/parameters/techo5_ap_ie_checked`); the Echo 2nd gen has the same driver, untried |
+| Echo 2nd gen on Linux 6.1 | Untried | Detection and a spoken notice only |
 | Echo Dot 5th gen | Untried | Detection and a spoken notice only |
 
 A device without a working hotspot gets only the detection and the message (step 1).
@@ -135,10 +136,25 @@ there to speak for it on such a network.
 - **Alarms:** while the hotspot runs, a press stops a ringing alarm or timer before it repeats anything.
 - **The press:** decided from what the portal last published (atomics), never under the portal's lock;
   the work goes to a goroutine of its own.
-- **Size:** the hotspot's clips are only in the `dot,donut` build; the other Dots carry the notice.
-- **Image:** `hostapd` and `dnsmasq` in techo5-dot's `packages-donut.txt` (Dot 3 and Input image only,
-  about 1.4 MB installed); `techo5-dns` (uid 90, in `inet`) made by its boot.sh. No `iw`: ap0 is there
-  from the start, and the link's frequency comes from the supplicant.
+- **Size:** the hotspot's clips (0.84 MB) are in the `dot` and `dot,donut` builds; the Dot 5th gen's
+  (`dot,cannoli`) carries only the notice.
+- **Image:** `hostapd` in techo5-dot's `packages-donut.txt` (Dot 3 and Input image only, about 1.15 MB
+  installed) and `dnsmasq` in its `packages-hotspot.txt` (0.27 MB); `techo5-dns` (uid 90, in `inet`)
+  made by its boot.sh. No `iw`: ap0 is there from the start, and the link's frequency comes from the
+  supplicant.
+
+### On an Echo Dot 2nd gen (and an Echo 2nd gen on 3.18)
+
+- **Access point:** `echo S > /dev/wmtWifi`, once a boot, registers p2p0 beside wlan0 and leaves wlan0
+  associated (Fire OS's way). The image's wpa_supplicant 2.11 runs p2p0 as the access point (`mode=2`,
+  `ap_scan=2`) from a 0600 file in /run, its control socket in a 0700 folder; the password is never on
+  its command line. No hostapd. Teardown stops it and takes the address off; p2p0 stays up and registered.
+- **Kernel:** a Wi-Fi 6 phone joining panicked the stock driver (an element with no checker called
+  through NULL). Patch 0050 fixes it and adds a read-only parameter that says so; without it, no hotspot.
+- **The plan's AP:** the interface (ap0 or p2p0) and the program (hostapd or wpa_supplicant) are the
+  plan's (`apWay`), so the firewall, dnsmasq and the teardown are the same code on both.
+- **Image:** dnsmasq in techo5-dot's `packages-hotspot.txt` (Dot 2, Echo 2nd gen, Dot 3, Input), with
+  `techo5-dns` made by both boot scripts; hostapd stays the Dot 3's.
 
 ## Where it goes in the code
 

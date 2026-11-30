@@ -30,8 +30,11 @@
 // whose Wi-Fi is Android's, do without it entirely.
 //
 // An Echo Dot 3rd gen and an Echo Input have the same ap0 and no screen: a hold of the action button
-// starts the hotspot there, and the Dot says its name and password aloud (device.go). The other Dots
-// look for a network that wants a sign-in and say so, without the hotspot (here_dot.go).
+// starts the hotspot there, and the Dot says its name and password aloud (device.go). An Echo Dot 2nd gen
+// and an Echo 2nd gen do the same on their MT8163's p2p0, run by the wpa_supplicant already in the image
+// in place of hostapd (apWay), on Amazon's 3.18 kernel with techo5-dot's fix for the panic a Wi-Fi 6 phone
+// joining set off (here_dot.go). The Echo Dot 5th gen looks for a network that wants a sign-in and says
+// so, without the hotspot.
 package portal
 
 import (
@@ -156,6 +159,7 @@ type link struct {
 // Portal is the component.
 type Portal struct {
 	h     host
+	ap    apWay // how this device opens its access point (deviceAP)
 	check func(context.Context) answer
 	link  func(context.Context) link
 	// home is whether Home Assistant is connected to the device now: a network it reaches the device
@@ -217,6 +221,7 @@ func Get() *Portal {
 func newPortal(h host) *Portal {
 	return &Portal{
 		h:     h,
+		ap:    deviceAP(),
 		check: newChecker(checkURL),
 		link: func(ctx context.Context) link {
 			st := wifi.Current(ctx)
@@ -258,11 +263,26 @@ func (p *Portal) capableLocked() bool {
 	if p.tools == 0 || (p.tools == -1 && p.now().Sub(p.toolsAt) >= relook) {
 		// Once when found: what is in the image does not change, and the screen asks every frame.
 		p.tools, p.toolsAt = -1, p.now()
-		if p.h.have("hostapd") && p.h.have("dnsmasq") && p.h.have(ipt) && p.h.have(ip6t) && p.tablesLocked() {
+		if p.h.have(p.apProgram()) && p.h.have("dnsmasq") && p.h.have(ipt) && p.h.have(ip6t) && p.tablesLocked() {
 			p.tools = 1
 		}
 	}
-	return p.tools == 1 && (p.h.exists("/sys/class/net/"+apIface) || p.radioLocked() > 0)
+	if p.tools != 1 {
+		return false
+	}
+	if p.ap.supplicant {
+		// p2p0, or the node that makes it.
+		return p.h.exists("/sys/class/net/"+p.ap.iface) || p.h.exists(wmtWifi)
+	}
+	return p.h.exists("/sys/class/net/"+p.ap.iface) || p.radioLocked() > 0
+}
+
+// apProgram is what runs the access point here: hostapd, or wpa_supplicant (apWay.supplicant).
+func (p *Portal) apProgram() string {
+	if p.ap.supplicant {
+		return "wpa_supplicant"
+	}
+	return "hostapd"
 }
 
 // tablesLocked is whether the kernel has the firewall tables the hotspot's fence and routing are built
@@ -381,7 +401,7 @@ func (p *Portal) poke() {
 func (p *Portal) Run(ctx context.Context) error {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
-	cleanup(p.h)
+	cleanup(p.h, p.ap.iface)
 	t := time.NewTicker(tick)
 	defer t.Stop()
 	for {
@@ -550,7 +570,7 @@ func (p *Portal) open(ctx context.Context, now time.Time, l link) {
 // plan is a new hotspot's settings, from the device as it is now.
 func (p *Portal) plan(ctx context.Context) (plan, error) {
 	wan := p.wan()
-	taken := p.h.nets()
+	taken := p.h.nets(p.ap.iface)
 	if out, err := p.h.run(ctx, "ip", "-4", "route", "show", "table", "all"); err == nil {
 		taken = append(taken, routes(out)...)
 	}
@@ -604,8 +624,12 @@ func (p *Portal) plan(ctx context.Context) (plan, error) {
 	}
 	pl := plan{signInHost: at, signInPort: port, ssid: ssidFor(p.mac()), password: pw, channel: ch, band5: band5, subnet: sub, wan: wan,
 		upstream: up, wanGateway: gw, lan: lan, signIn: p.signInAddrs(ctx, at, port, up),
-		dnsUser: dnsUser, dnsGroup: dnsGroup, route: true}
-	if !p.h.exists("/sys/class/net/" + apIface) {
+		dnsUser: dnsUser, dnsGroup: dnsGroup, route: true, ap: p.ap.iface, supplicant: p.ap.supplicant}
+	switch {
+	case p.h.exists("/sys/class/net/" + p.ap.iface):
+	case p.ap.supplicant:
+		pl.wakeP2P = true
+	default:
 		pl.makeAP, pl.apMAC = true, apMACFor(p.mac())
 		if pl.apMAC == "" {
 			return plan{}, errors.New("portal: no Wi-Fi address to make the access point's from")
@@ -659,7 +683,7 @@ func (p *Portal) signInAddrs(ctx context.Context, host string, port int, servers
 		defer cancel()
 		ips = p.resolve(ctx, host, servers)
 	}
-	own := p.h.nets()
+	own := p.h.nets(p.ap.iface)
 	var out []signInDest
 	for _, s := range ips {
 		if !signInAddr(s, own) {

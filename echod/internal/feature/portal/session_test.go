@@ -15,6 +15,12 @@ import (
 // a process not stopped, a jump not taken out.
 func left(t *testing.T, f *fakeHost) {
 	t.Helper()
+	leftOn(t, f, defaultAP)
+}
+
+// leftOn is left for a hotspot on ap: p2p0 has its address taken off and is left up.
+func leftOn(t *testing.T, f *fakeHost, ap string) {
+	t.Helper()
 	for p := range f.files {
 		if strings.HasPrefix(p, runDir) {
 			t.Errorf("left in /run: %s", p)
@@ -35,12 +41,16 @@ func left(t *testing.T, f *fakeHost) {
 	if len(f.chains) != 0 {
 		t.Errorf("chains left: %v", f.chains)
 	}
-	for _, u := range lines(unfirewall(false)) {
+	for _, u := range lines(unfirewall(ap, false)) {
 		if !slices.Contains(cmds, u) {
 			t.Errorf("not run on the way down: %s", u)
 		}
 	}
-	for _, c := range []string{"ip addr flush dev ap0", "ip link set ap0 down"} {
+	down := []string{"ip addr flush dev " + ap}
+	if ap != p2pAP {
+		down = append(down, "ip link set "+ap+" down")
+	}
+	for _, c := range down {
 		if !slices.Contains(cmds, c) {
 			t.Errorf("not run on the way down: %s", c)
 		}
@@ -169,15 +179,15 @@ func TestGuard(t *testing.T) {
 // back and takes the rest away. With nothing left, it runs nothing.
 func TestCleanup(t *testing.T) {
 	f := newFakeHost()
-	cleanup(f)
+	cleanup(f, defaultAP)
 	if len(f.commands()) != 0 || len(f.ended) != 0 {
 		t.Errorf("cleanup with nothing left ran %v", f.commands())
 	}
 	f.files[runDir] = nil
 	f.files[ipForward] = []byte("1\n") // and nothing kept of what it was: off, as the device has it
 	f.held = true
-	cleanup(f)
-	if !slices.Equal(f.ended, []string{"dnsmasq", "hostapd"}) {
+	cleanup(f, defaultAP)
+	if !slices.Equal(f.ended, []string{"dnsmasq", "hostapd", "wpa_supplicant"}) {
 		t.Errorf("leftovers stopped: %v", f.ended)
 	}
 	left(t, f)
@@ -201,6 +211,7 @@ func newTestPortal() *testPortal {
 	tp := &testPortal{f: newFakeHost(), at: time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC),
 		net: link{network: "Example Inn", address: "192.0.2.40"}}
 	p := newPortal(tp.f)
+	p.ap = apWay{iface: defaultAP} // a Show's, whatever the build; the Dot 2's has tests of its own
 	p.check = func(context.Context) answer {
 		tp.mu.Lock()
 		defer tp.mu.Unlock()
@@ -479,7 +490,7 @@ func TestOnlyTheFirstPhone(t *testing.T) {
 	_ = tp.f.write(leaseFile, []byte("1700000900 02:00:00:00:00:0b 10.213.47.11 * *\n1700000000 02:00:00:00:00:0a 10.213.47.10 phone *\n"), 0o600)
 	tp.after(tick)
 	cmds := tp.f.commands()
-	for _, r := range lines(lockRules("02:00:00:00:00:0a", "10.213.47.10")) {
+	for _, r := range lines(lockRules(defaultAP, "02:00:00:00:00:0a", "10.213.47.10")) {
 		if !slices.Contains(cmds, r) {
 			t.Errorf("not run: %s", r)
 		}
@@ -754,7 +765,7 @@ func TestGuardPutsJumpsBackOnTop(t *testing.T) {
 	}
 	for _, c := range []struct{ key, chain string }{{ipt + " mangle FORWARD", "FORWARD"}, {ip6t + " filter FORWARD", "FORWARD"}} {
 		var ours []string
-		for _, tp := range tops {
+		for _, tp := range tops(defaultAP) {
 			if tp.cmd+" "+tp.table+" "+tp.chain == c.key {
 				ours = tp.ours
 			}
@@ -1026,7 +1037,7 @@ func TestMadeAPThatStays(t *testing.T) {
 		t.Error("the mark went with ap0 still there")
 	}
 	f.failCmd = ""
-	cleanup(f)
+	cleanup(f, defaultAP)
 	if _, err := f.read(madeAP); err == nil {
 		t.Error("cleanup left the mark after ap0 went")
 	}

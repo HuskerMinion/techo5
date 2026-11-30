@@ -21,8 +21,8 @@ import (
 // The sign-in on a Dot (device.go): its clips on the speaker, its pulse on the ring and its action button.
 //
 // The clips (tools/make-dot-prompts.py) are 8-bit mu-law at 16 kHz, half the size of Improv's raw ones.
-// Every Dot carries the notice (sayFiles); only the Dot 3's build carries the hotspot's (hotspotFiles,
-// clips_donut.go).
+// Every Dot carries the notice (sayFiles); those that open the hotspot carry its own too (hotspotFiles,
+// clips_hotspot.go).
 //
 //go:embed say/*.ulaw
 var sayFiles embed.FS

@@ -14,3 +14,6 @@ var hotspotHere = func() bool { return layout.Donut() }
 
 // speaksPassword is whether the password is said rather than shown: a Dot has no screen.
 var speaksPassword = func() bool { return true }
+
+// deviceAP is the way this device opens its access point: hostapd on the ap0 its driver keeps (apWay).
+func deviceAP() apWay { return apWay{iface: defaultAP} }

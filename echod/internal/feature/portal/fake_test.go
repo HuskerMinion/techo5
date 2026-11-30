@@ -34,6 +34,8 @@ type fakeHost struct {
 	owners  map[string]string // who a file was given to (chown), "user:group"
 	keepX   bool              // -X never takes a chain out
 	stuck   bool              // ip_forward cannot be turned off
+	noP2P   bool              // wmtWifi takes S but no p2p0 comes
+	wmt     []string          // what was written to wmtWifi
 	checks  int
 }
 
@@ -122,7 +124,7 @@ func (f *fakeHost) run(_ context.Context, name string, args ...string) (string, 
 				if l, ok := f.tops[key]; ok {
 					return l, nil
 				}
-				for _, t := range tops {
+				for _, t := range tops(defaultAP) {
 					if t.cmd == name && t.table == table && t.chain == rest[1] {
 						out := "-P " + t.chain + " ACCEPT\n"
 						for _, o := range t.ours {
@@ -152,6 +154,15 @@ func (f *fakeHost) start(name string, args []string, line func(string)) (proc, e
 			line("ap0: AP-ENABLED")
 		}()
 	}
+	if name == "wpa_supplicant" && line != nil {
+		go func() {
+			line("Successfully initialized wpa_supplicant")
+			line("Failed to set TX queue parameters for queue 0.")
+			if !f.silent {
+				line("p2p0: AP-ENABLED")
+			}
+		}()
+	}
 	return p, nil
 }
 
@@ -169,6 +180,13 @@ func (f *fakeHost) write(path string, b []byte, mode os.FileMode) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if path == ipForward && f.stuck && strings.TrimSpace(string(b)) == "0" {
+		return nil
+	}
+	if path == wmtWifi {
+		f.wmt = append(f.wmt, string(b))
+		if !f.noP2P {
+			f.files["/sys/class/net/"+p2pAP] = nil
+		}
 		return nil
 	}
 	f.files[path] = append([]byte(nil), b...)
@@ -197,7 +215,7 @@ func (f *fakeHost) removeAll(path string) error {
 }
 
 func (f *fakeHost) exists(path string) bool {
-	if path == "/sys/class/net/"+apIface {
+	if path == "/sys/class/net/"+defaultAP {
 		return !f.noAP
 	}
 	_, err := f.read(path)
@@ -206,7 +224,7 @@ func (f *fakeHost) exists(path string) bool {
 
 func (f *fakeHost) have(string) bool { return true }
 
-func (f *fakeHost) nets() []*net.IPNet { return f.taken }
+func (f *fakeHost) nets(string) []*net.IPNet { return f.taken }
 
 func (f *fakeHost) endLeftover(pidFile, comm string) {
 	f.mu.Lock()

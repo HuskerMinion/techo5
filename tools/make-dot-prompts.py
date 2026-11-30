@@ -31,7 +31,8 @@ LINES = {
 # The sign-in's (feature/portal, device.go): what it says when a network wants a sign-in on a web page, and
 # the hotspot's name and password, a character at a time. The name is TECHO5- and four hex digits, so
 # the letters a to f are here too; the password is digits only. The notice goes in say/, which every Dot
-# carries; the rest in say/hotspot/, which only the Dot 3's build does (PORTAL_EVERY_DOT).
+# carries; the rest in say/hotspot/, which the builds of the Dots that open the hotspot do (all but the Dot
+# 5th gen's; PORTAL_EVERY_DOT).
 PORTAL_LINES = {
     'offer': ("This Wi-Fi network wants you to sign in on a web page. "
               "To sign in with your phone, hold my action button for a second."),
