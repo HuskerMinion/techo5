@@ -857,11 +857,17 @@ HTTP.
   the home_assistant action (address and token).
   On the Spot, a swipe across a followed player's page skips to the next or previous song. **Stop**
   on a followed page puts it away and leaves the other player playing.
-  A swipe up or down on a followed player's page (with **Swipe for volume** on) is that player's
-  volume, sent to Home Assistant as `media_player.volume_set`, and the level shown is its own, as a
-  percentage. A change made to it in Home Assistant or the speaker's own app shows on the page too.
-  A player that takes no volume from Home Assistant leaves the swipe this device's, as everywhere
-  else. The volume buttons, the clock and the Spot's menu always set this device's own speaker.
+  The speaker button on Now Playing (beside forward on the Show, and on the music strip; beside the
+  picture on the Spot) opens a volume control: on the Show a slider across the foot of the page,
+  which you tap or drag along; on the Spot the ring, turned as for the dial's Volume. On a followed
+  player's page it is that player's volume, named for it and shown as a percentage, sent to Home
+  Assistant as `media_player.volume_set` a few times a second at most while you drag, and the level
+  where you let go always goes. A change made in Home Assistant or the speaker's own app shows on it
+  as it happens, and turning a muted player up unmutes it. Otherwise it is this device's own volume.
+  It goes away after a few seconds untouched, and on the Show on a tap or a swipe off the slider, on
+  the Spot on a tap. A swipe up or down on a followed player's page (with **Swipe for volume** on)
+  also sets that player's volume. A player that takes no volume from Home Assistant leaves both to
+  this device's own, as everywhere else. The volume buttons, the clock and the Spot's menu always set this device's own speaker.
 - **Lyrics** (Show, also a switch in Home Assistant, off by default): the words of the song on Now
   Playing, the line being sung and the next one, in time with the music. They come from
   [LRCLIB](https://lrclib.net), a free lyrics database, so the song's title and artist are sent there.
