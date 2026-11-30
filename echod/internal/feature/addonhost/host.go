@@ -3,7 +3,8 @@
 // add-on from Home Assistant (the addon_command action and a button per command); its words are said
 // by Home Assistant's announce on this device, as a reminder's are; its timers are the device's own;
 // its keep-awake holds keep the screen in use; its settings are drawn on its card on the setup page;
-// its entities are made in Home Assistant under its id; and it can play a video or audio here.
+// its entities are made in Home Assistant under its id; it can play a video or audio here; and it can
+// be told when somebody talks to the device (and, granted transcripts, what was said).
 //
 // Nothing here is a device setting. What an add-on adds comes with it and goes with it.
 package addonhost
@@ -20,6 +21,7 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/config"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/addons"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/timer"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/voice"
 	"github.com/HuskerMinion/techo5/echod/pkg/addonapi"
 	"github.com/HuskerMinion/techo5/echod/pkg/addonapi/serve"
 )
@@ -79,6 +81,8 @@ func Get() *Host {
 			return out
 		}
 		f.SetAPI(shared)
+		// The device's voice, for the add-ons granted voice.events: once, for the one host that serves.
+		voice.Changed.Listen(shared.voiceChanged)
 	})
 	return shared
 }
