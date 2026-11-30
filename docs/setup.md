@@ -3260,6 +3260,9 @@ Some companions run beside Home Assistant rather than on the device, and aren't 
 tells the assistant, so "my calendar" means the person who asked. It works as a speech-to-text step in
 the Assist pipeline, for every TECHO5 device, Dots included, and installs as a Home Assistant app or a
 Docker container.
+[t5ks-bridge](https://github.com/kilroyma/t5ks-bridge), by kilroyma, lets TECHO5 devices and Kiosk
+Satellite devices in one house agree on which of them answers a wake word: it relays Nearest device's
+claims between the two. It runs as a Docker container beside Home Assistant.
 
 Every install shows this warning first, and you have to tick the box under it to go on:
 
