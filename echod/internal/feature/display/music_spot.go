@@ -170,6 +170,16 @@ func (d *Display) musicFaceUp() bool {
 	return !d.musicAway
 }
 
+// nowPlayingUp is whether the face is Now Playing, for a swipe's volume to be the followed player's.
+func (d *Display) nowPlayingUp() bool {
+	if !d.musicFaceUp() {
+		return false
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return pageIdle(d.view.Phase) && !d.menuOpen && !d.sheetOpen
+}
+
 // pickStation is a tap on the station list: stop, or play the row.
 func pickStation(sel int) {
 	rd := home.Get().Radio()

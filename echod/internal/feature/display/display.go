@@ -238,6 +238,9 @@ type Display struct {
 	viewAt time.Time
 	volume int
 	volAt  time.Time
+	// volFollowed is the level shown being the followed player's on Now Playing, a percentage, rather
+	// than this device's steps (volume_swipe.go).
+	volFollowed bool
 
 	// The dashboard page: asked for, when last touched, whether the last frame drew it, whether the
 	// touchscreen was put in follow mode for it, and a finger that started at its left edge.
@@ -646,6 +649,7 @@ func build() *Display {
 	voice.Changed.Listen(d.changed)
 	voice.SetShownHere(func(heard string) bool { return home.Get().MatchCamera(heard) != "" })
 	media.Get().OnVolume.Listen(d.volumeMoved)
+	home.Get().FollowVolume.Listen(d.followedVolumeHeard)
 	ambient.Get().Lux.Listen(d.lux)
 	touch.Get().Gestures.Listen(d.gesture)
 	touch.Get().Landed.Listen(d.fingerLanded)
@@ -1104,7 +1108,7 @@ func (d *Display) showPage(page string) bool {
 // volumeMoved is the level changing on purpose; the screen shows it for a moment.
 func (d *Display) volumeMoved(step int) {
 	d.mu.Lock()
-	d.volume, d.volAt = step, time.Now()
+	d.volume, d.volAt, d.volFollowed = step, time.Now(), false
 	d.mu.Unlock()
 	d.wake()
 }
@@ -1897,7 +1901,7 @@ func (d *Display) gesture(g touch.Gesture) {
 		if d.fromBottomEdge(g.Y) && d.onClock() && (d.openDeck() || d.openCustom("")) {
 			return
 		}
-		swipeVolume(+1)
+		d.pageSwipeVolume(+1)
 	case touch.SwipeDown:
 		// From the top edge it is the sheet; anywhere else it is the volume, while Swipe for volume is on.
 		if g.Y < topEdge {
@@ -1907,7 +1911,7 @@ func (d *Display) gesture(g touch.Gesture) {
 			d.askFirst(func() { d.showSheet(true) })
 			return
 		}
-		swipeVolume(-1)
+		d.pageSwipeVolume(-1)
 	case touch.SwipeRight:
 		// From the left edge it brings the dashboard up, the drawer's gesture mirrored; with no
 		// dashboard set up, the custom screens (custom_screens.go).
@@ -2050,6 +2054,14 @@ func (d *Display) quietAway(now time.Time, rd home.Radio, music, wants, playing 
 
 // ownPlaying is this player's own stream playing or paused (media's Playing); a variable for the tests.
 var ownPlaying = func() (playing, paused bool) { return media.Get().Playing() }
+
+// nowPlayingUp is whether the last screen painted was the Now Playing page, idle and with nothing
+// over it, for a swipe's volume to be the followed player's.
+func (d *Display) nowPlayingUp() bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.showingPlaying && !d.sheet && pageIdle(d.view.Phase)
+}
 
 // nowPlaying is whether the idle screen should be what is playing rather than the clock: something
 // on the speaker, and a name to put on the page.
@@ -2841,7 +2853,7 @@ func (d *Display) frame() (next time.Duration) {
 	d.videoPainting, d.vp.dark = false, false
 	d.mu.Lock()
 	on, view, at := d.on, d.view, d.viewAt
-	volume, volAt := d.volume, d.volAt
+	volume, volAt, volFollowed := d.volume, d.volAt, d.volFollowed
 	touched := d.touchedAt
 	d.mu.Unlock()
 
@@ -3055,7 +3067,7 @@ func (d *Display) frame() (next time.Duration) {
 	s.unlitMute = s.muted && mute.Get().UnlitMute()
 	s.linkDown = d.link.down(now)
 	if !volAt.IsZero() && now.Sub(volAt) < volumeShow {
-		s.volume, s.showVolume = volume, true
+		s.volume, s.showVolume, s.volumeOf = volume, true, followedVolumeOf(volFollowed)
 	}
 	s.bt = btaudio.Get().State()
 	d.mu.Lock()

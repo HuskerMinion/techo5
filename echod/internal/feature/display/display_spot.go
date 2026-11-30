@@ -230,6 +230,9 @@ type Display struct {
 	link          linkWatch // whether Home Assistant and the Wi-Fi are there, for the clock faces to say
 	volume        int
 	volAt         time.Time
+	// volFollowed is the level shown being the followed player's on Now Playing, a percentage, rather
+	// than this device's steps (volume_swipe.go).
+	volFollowed bool
 
 	// menuOpen is the ring menu on the screen, menuMode what it shows; menuSel the item at (or turning
 	// to) the top; menuRot the dial's rotation now and menuRest where it is heading; menuAt the last
@@ -463,6 +466,7 @@ func build() *Display {
 		d.wake()
 	})
 	media.Get().OnVolume.Listen(d.volumeMoved)
+	home.Get().FollowVolume.Listen(d.followedVolumeHeard)
 	ambient.Get().Lux.Listen(d.lux)
 	touch.Get().Gestures.Listen(d.gesture)
 	touch.Get().Landed.Listen(d.fingerLanded)
@@ -754,7 +758,7 @@ func (d *Display) changed(s voice.State) {
 
 func (d *Display) volumeMoved(step int) {
 	d.mu.Lock()
-	d.volume, d.volAt = step, time.Now()
+	d.volume, d.volAt, d.volFollowed = step, time.Now(), false
 	d.mu.Unlock()
 	d.wake()
 }
@@ -1111,9 +1115,9 @@ func (d *Display) gesture(g touch.Gesture) {
 		}
 		voice.Get().Action()
 	case touch.SwipeUp:
-		swipeVolume(+1)
+		d.pageSwipeVolume(+1)
 	case touch.SwipeDown:
-		swipeVolume(-1)
+		d.pageSwipeVolume(-1)
 	case touch.SwipeLeft, touch.SwipeRight:
 		// Over the screensaver, the next photo or the one before (#502).
 		dir := +1
@@ -1631,7 +1635,9 @@ func (d *Display) frame() (next time.Duration) {
 		sheetGrid: sheetGrid,
 	}
 	quiet := d.quiet
-	if !d.volAt.IsZero() && now.Sub(d.volAt) < volumeShow {
+	// A followed player's level is the page's: not over the ring menu, whose volume is this device's.
+	volFollowed := d.volFollowed && !d.menuOpen
+	if !d.volAt.IsZero() && now.Sub(d.volAt) < volumeShow && volFollowed == d.volFollowed {
 		s.volume, s.showVolume = d.volume, true
 	}
 	d.mu.Unlock()
@@ -1730,6 +1736,9 @@ func (d *Display) frame() (next time.Duration) {
 	// underneath it, is not the room's at all (see media.Player.Carried).
 	s.playing, s.paused = musicState()
 	s.maxVolume = config.VolumeSteps
+	if s.showVolume && volFollowed {
+		s.maxVolume = followedVolumeOf(true)
+	}
 	s.pin = pinNow(now)
 	relockOnClose(s.sheetOpen)
 	if s.sheetOpen {
