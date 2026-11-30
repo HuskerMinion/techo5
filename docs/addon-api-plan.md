@@ -801,3 +801,87 @@ line, and with the footer busy and the Call button up; it failed for the Sun and
 
 The page going with the add-on's last connection is as decided: the display puts it away, and it does
 not come back on its own when the add-on connects again; the docs now say so.
+
+## Stage 3 as built (Home Assistant)
+
+This is the Home Assistant half of stage 3: `ha.read` and `ha.call`, under `voice1`. Voice events are
+the other half. [addon-api.md](addon-api.md) says what was built. It differs from the plan in these
+ways, each for the reason given:
+
+- **Entity ids, not whole domains.** `ha_read` lists entity ids, or one attribute of an entity as
+  `entity:attribute`, at most 32. The plan let an add-on name a whole domain. The device follows Home
+  Assistant over its ESPHome link (`hastate`), and that link subscribes one entity at a time, with no
+  wildcard. Following a domain would take the Home Assistant token and its WebSocket API, which the
+  plan keeps from add-ons. It would also hand an add-on every entity of a kind that the owner never saw
+  named, such as every lock or every `device_tracker`. If domains are wanted later, the owner could pick
+  entities in a setting of the add-on's (the `entity` setting type), which would also be a grant.
+- **Two attributes are never read.** `access_token` and `entity_picture` carry a token that Home
+  Assistant gives a camera's, an image's or a media player's picture. With it an add-on could fetch what
+  Home Assistant guards. The catalog and the manifest both refuse them.
+- **A call acts only on entities the add-on reads.** `ha.call` takes `action`, `entity_id` and `data`.
+  Every entity id must be one the add-on lists in `ha_read`. The data may not hold `entity_id`,
+  `device_id`, `area_id`, `floor_id`, `label_id`, `target`, `entities` or `group_members`. Without this,
+  a listed `light.turn_on` would act on every light in the house, which is a wildcard by another name.
+  An action that takes no target, such as a script or a notification, is called without one. Data values
+  are text, numbers or true/false, sent as text. They are never templates: the device sends only
+  `data`, which Home Assistant does not render.
+- **Some actions can never be listed.** The decisions ruled out "nothing touching users, auth or the
+  device's own settings". The list in `pkg/addonapi/ha.go` spells that out. No add-on may call the
+  actions of these domains: `homeassistant` (its `turn_on` reaches every domain, and it can restart Home
+  Assistant), `hassio`, `backup`, `recorder`, `logger`, `system_log`, `auth`, `person`, `cloud`,
+  `shell_command`, `python_script`, `pyscript`, `command_line`, `downloader`, `file`, `mqtt`, `zha`,
+  `zwave_js`, `knx`, `modbus`, `matter`, `esphome`, `update`, `conversation`, `assist_satellite`,
+  `assist_pipeline` and `intent_script`. The `esphome` domain holds this device's actions too, including
+  its add-ons' own commands, which an add-on may not run itself. Eight single actions are refused too,
+  because they set entities named in their data or write a file on Home Assistant's host:
+  `scene.apply`, `scene.create`, `scene.delete`, `group.set`, `group.remove`, `camera.snapshot`,
+  `camera.record` and `media_player.join`. The catalog refuses a listing that names one. The daemon
+  checks again on every call.
+- **"Does Home Assistant let the device perform actions?" is asked through the call itself.** Home
+  Assistant tells a device nothing about the option. A call it refuses is a line in its own log and a
+  repair, and the device hears nothing back. So every add-on call carries a call id, which asks Home
+  Assistant to answer whether it ran (Home Assistant 2025.10 and later). Home Assistant answers only a
+  device it lets perform actions. If a call gets no answer within 5 seconds, on a connection where Home
+  Assistant has never answered one, the device takes it that the option is off. The add-on is told so
+  in words that name the option (`unavailable`). For the next minute its calls are refused without
+  being sent, so Home Assistant is not handed a repair for each one. A new connection tries again at
+  once, and turning the option on reloads the device's entry, which reconnects. A Home Assistant older
+  than 2025.10 never answers, so add-on calls are refused there. That is the safe way to be wrong.
+- **Home Assistant's answer is passed on, and its data is not.** A call that Home Assistant ran is
+  `ok`. One it refused (an unknown action, a bad value) is `bad_request` with Home Assistant's own
+  words, at most 200 characters on one line. The device never asks for an action's response data
+  (`wants_response`), so nothing more of Home Assistant reaches the add-on through a call.
+- **Limits.** `ha.call` is allowed 5 at once, then one a second (`rate_limited`, which counts toward
+  the disconnect for abuse). At most 4 calls of an add-on wait for Home Assistant at once (`busy`), and
+  each waits at most 5 seconds. A call whose connection closes is let go. `ha.state` is sent at most 5
+  times a second for each entity or attribute. A faster one's changes are gathered and the latest is
+  sent. A value longer than 4 KB (a long list in an attribute) is cut on a character's boundary and
+  marked `cut`.
+- **Following starts on a reconnect, as planned.** What the installed add-ons read is handed to
+  `hastate` while the entity list is read, which happens before Home Assistant connects. An install,
+  a removal, and an update that changes `ha_read` each ask for the reconnect that already brings an
+  add-on's entities.
+- **What is granted is the overlap.** An add-on reads and calls only what its manifest lists and the
+  owner agreed to, as with capabilities. An update that adds an entity or an action asks for the box
+  again, and the consent digest covers both lists.
+- **The consent lines are in bold and in English.** "Reads these from Home Assistant, as they change:
+  *list*." and "Asks Home Assistant to run these actions, on the entities it reads and no others:
+  *list*." They are bold as root is, since both reach past the add-on's own entities. The plan's
+  Languages section says consent lines are localized. As built, every consent line is on the setup page,
+  which is English throughout. None of the earlier lines is in the screen's catalogs
+  (`internal/lib/locale`), so these two were not added there either. Translating the setup page is a
+  separate job.
+- **Nothing is logged per call or per state.** The device's own action path logs each call it sends.
+  An add-on's call is marked quiet, so it is logged at Debug only. The not-connected line is skipped for
+  it as well. Refusals go through the server's once-a-minute rule, as every other op's do.
+
+Security: nothing of the link is handed over. The add-on talks to the daemon, the daemon talks to Home
+Assistant, and only values and answers pass between them. The device's Home Assistant token, when it has one, the
+ESPHome key and the link itself never reach an add-on. One thing to keep in mind: what is readable is
+whatever the owner agreed to. A `person`, `device_tracker` or `camera` entity's state (home or away, a
+zone) is readable once listed. The consent line names it, in bold, and the catalog's reviewer sees it.
+Locks and alarms can be called once listed too (`lock.unlock`). The consent line names the action and
+the entity, so the owner sees the front door before agreeing to it.
+
+Storage, per day: nothing. States and calls live in RAM. Nothing is written per state or per call, and
+nothing is logged above Debug for either.
