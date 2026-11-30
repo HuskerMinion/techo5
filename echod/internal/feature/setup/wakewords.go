@@ -29,9 +29,9 @@ var models = wake.Lib
 // takes a new one.
 func wakeWordsSection(w http.ResponseWriter, token string) {
 	ours := models().Ours()
-	sectionOpen(w, "wakewords", "Wake words of your own", wakeWordsSummary(ours)...)
+	sectionOpen(w, "wakewords", tr("web_wakewords_title"), wakeWordsSummary(ours)...)
 	if len(ours) == 0 {
-		fmt.Fprint(w, `<p style="margin-top:0">None on the device yet.</p>`)
+		fmt.Fprintf(w, `<p style="margin-top:0">%s</p>`, tr("web_wakewords_none_yet"))
 	}
 	for _, m := range ours {
 		fmt.Fprint(w, `<form method="post" action="/setup/save" style="margin:0">`)
@@ -39,35 +39,35 @@ func wakeWordsSection(w http.ResponseWriter, token string) {
 		fmt.Fprintf(w, `<input type="hidden" name="id" value="%s"><p style="margin:.3em 0"><strong>%s</strong>
 		 <span class="note">(%s)</span>`, html.EscapeString(m.ID), html.EscapeString(m.Phrase), html.EscapeString(m.ID))
 		if m.Uploaded {
-			fmt.Fprint(w, ` sent from this page <button type="submit" class="quiet danger" style="margin-left:.5em">Remove</button>`)
+			fmt.Fprintf(w, ` %s <button type="submit" class="quiet danger" style="margin-left:.5em">%s</button>`,
+				tr("web_wakewords_sent_from_page"), tr("web_remove"))
 		} else {
-			fmt.Fprint(w, ` <span class="note">came with the device or from Home Assistant</span>`)
+			fmt.Fprintf(w, ` <span class="note">%s</span>`, tr("web_wakewords_came_with_device"))
 		}
 		fmt.Fprint(w, `</p></form>`)
 	}
-	fmt.Fprintf(w, `<div class="row"><div><label for="wwjson">The model's .json</label>
+	fmt.Fprintf(w, `<div class="row"><div><label for="wwjson">%s</label>
 	 <input id="wwjson" type="file" accept=".json,application/json"></div>
-	 <div><label for="wwmodel">The model's .tflite</label>
+	 <div><label for="wwmodel">%s</label>
 	 <input id="wwmodel" type="file" accept=".tflite"></div></div>
-	 <p><button type="button" id="wwsend">Add wake word</button></p>
-	 <p id="wwsays" class="note">A microWakeWord model: the two files with the same name, for example
-	  <code>echo.json</code> and <code>echo.tflite</code>. The phrase in the .json is what it is called. It can be
-	  chosen above straight away. Home Assistant picks it up once the device is idle, usually within
-	  seconds, and then has it in the device's Wake word list.</p>
+	 <p><button type="button" id="wwsend">%s</button></p>
+	 <p id="wwsays" class="note">%s</p>
 	 <script>
 	 document.getElementById('wwsend').addEventListener('click', async () => {
 	   const say = document.getElementById('wwsays');
 	   const j = document.getElementById('wwjson').files[0], m = document.getElementById('wwmodel').files[0];
-	   if (!j || !m) { say.textContent = 'Choose both files first.'; return; }
-	   say.textContent = 'Sending...';
+	   if (!j || !m) { say.textContent = %s; return; }
+	   say.textContent = %s;
 	   const fd = new FormData(); fd.append('token', %q); fd.append('manifest', j, 'model.json'); fd.append('model', m, 'model.tflite');
 	   try {
 	     const r = await fetch('/setup/wakeword', {method: 'POST', body: fd});
-	     say.textContent = r.ok ? 'Kept: ' + await r.text() : await r.text();
+	     say.textContent = r.ok ? %s + await r.text() : await r.text();
 	     if (r.ok) setTimeout(() => location.reload(), 1500);
-	   } catch (e) { say.textContent = 'It could not be sent.'; }
+	   } catch (e) { say.textContent = %s; }
 	 });
-	 </script>`, token)
+	 </script>`, tr("web_wakewords_model_json"), tr("web_wakewords_model_tflite"), tr("web_wakewords_add"),
+		tr("web_wakewords_add_note"), trJS("web_wakewords_choose_both"), trJS("web_wakewords_sending"), token,
+		trJS("web_wakewords_kept_prefix"), trJS("web_wakewords_not_sent"))
 	sectionClose(w)
 }
 
@@ -82,7 +82,7 @@ func wakeWordsSummary(ours []wake.Model) []string {
 		names = append(names, name)
 	}
 	if len(names) == 0 {
-		return []string{"None added"}
+		return []string{tr("web_wakewords_none_added")}
 	}
 	return []string{strings.Join(names, ", ")}
 }
@@ -116,42 +116,41 @@ func listening(id string) bool {
 func (f *Feature) wakeWordUpload(w http.ResponseWriter, r *http.Request) {
 	token, in := f.session(r)
 	if !in {
-		http.Error(w, "not let in", http.StatusForbidden)
+		http.Error(w, tr("web_wakewords_not_let_in"), http.StatusForbidden)
 		return
 	}
 	if r.Method != http.MethodPost {
-		http.Error(w, "post a wake word", http.StatusMethodNotAllowed)
+		http.Error(w, tr("web_wakewords_post_a_wake_word"), http.StatusMethodNotAllowed)
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, wake.MaxOwnManifest+wake.MaxOwnModel+64<<10)
 	mr, err := r.MultipartReader()
 	if err != nil {
-		http.Error(w, "that was not a wake word sent from this page", http.StatusBadRequest)
+		http.Error(w, tr("web_wakewords_not_sent_from_page"), http.StatusBadRequest)
 		return
 	}
 	// The form carries the session it came from, as every save does, so another site's page cannot
 	// post a model here with a browser's cookie.
 	p, err := mr.NextPart()
 	if err != nil || p.FormName() != "token" {
-		http.Error(w, "that did not come from this page", http.StatusForbidden)
+		http.Error(w, tr("web_wakewords_not_from_page"), http.StatusForbidden)
 		return
 	}
 	got, err := io.ReadAll(io.LimitReader(p, 256))
 	if err != nil || !sameToken(string(got), token) {
-		http.Error(w, "that did not come from this page", http.StatusForbidden)
+		http.Error(w, tr("web_wakewords_not_from_page"), http.StatusForbidden)
 		return
 	}
 	// Past the most the request may be, the body stops with an error of its own, which is the files
 	// being too big rather than anything going wrong on the way.
-	tooBig := fmt.Sprintf("the files are too big: the most is %d KB for the .tflite and %d KB for the .json",
-		wake.MaxOwnModel>>10, wake.MaxOwnManifest>>10)
+	tooBig := trf("web_wakewords_too_big_d_d", wake.MaxOwnModel>>10, wake.MaxOwnManifest>>10)
 	p, err = mr.NextPart()
 	if tooLarge(err) {
 		http.Error(w, tooBig, http.StatusRequestEntityTooLarge)
 		return
 	}
 	if err != nil || p.FormName() != "manifest" {
-		http.Error(w, "no .json was sent", http.StatusBadRequest)
+		http.Error(w, tr("web_wakewords_no_json"), http.StatusBadRequest)
 		return
 	}
 	manifest, err := io.ReadAll(io.LimitReader(p, wake.MaxOwnManifest+1))
@@ -160,7 +159,7 @@ func (f *Feature) wakeWordUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		http.Error(w, "the .json did not arrive whole", http.StatusBadRequest)
+		http.Error(w, tr("web_wakewords_json_not_whole"), http.StatusBadRequest)
 		return
 	}
 	p, err = mr.NextPart()
@@ -169,7 +168,7 @@ func (f *Feature) wakeWordUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil || p.FormName() != "model" {
-		http.Error(w, "no .tflite was sent", http.StatusBadRequest)
+		http.Error(w, tr("web_wakewords_no_tflite"), http.StatusBadRequest)
 		return
 	}
 	model, err := io.ReadAll(io.LimitReader(p, wake.MaxOwnModel+1))
@@ -178,7 +177,7 @@ func (f *Feature) wakeWordUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		http.Error(w, "the .tflite did not arrive whole", http.StatusBadRequest)
+		http.Error(w, tr("web_wakewords_tflite_not_whole"), http.StatusBadRequest)
 		return
 	}
 	m, err := models().AddOwn(manifest, model, listening)

@@ -18,14 +18,14 @@ import (
 func TestSecretField(t *testing.T) {
 	saved := secretField("rtkey", "Key", "key", true, "nokey")
 	for _, want := range []string{`<label for="rtkey">Key</label>`, `id="rtkey" name="key" type="password" value="" autocomplete="new-password"`,
-		`<label class="show" hidden><input type="checkbox" data-show="rtkey"> Show</label>`, secretSaved,
+		`<label class="show" hidden><input type="checkbox" data-show="rtkey"> Show</label>`, tr(secretSaved),
 		`<input type="checkbox" name="nokey" value="yes"> Remove the saved one`} {
 		if !strings.Contains(saved, want) {
 			t.Errorf("a saved secret's field lacks %q:\n%s", want, saved)
 		}
 	}
 	none := secretField("rtkey", "Key", "key", false, "nokey")
-	if !strings.Contains(none, secretNone) || strings.Contains(none, secretSaved) || strings.Contains(none, "nokey") {
+	if !strings.Contains(none, tr(secretNone)) || strings.Contains(none, tr(secretSaved)) || strings.Contains(none, "nokey") {
 		t.Errorf("with none saved the field says:\n%s", none)
 	}
 	if kept := secretField("k", "Key", "key", true, ""); strings.Contains(kept, "Remove") {
@@ -143,10 +143,10 @@ func TestNoSectionShowsASavedSecret(t *testing.T) {
 			}
 			continue
 		}
-		if !strings.Contains(page, secretSaved) {
+		if !strings.Contains(page, tr(secretSaved)) {
 			t.Errorf("the %s section does not say a secret is saved", name)
 		}
-		if n := strings.Count(page, secretSaved); name == "realtime voice" && n != 2 {
+		if n := strings.Count(page, tr(secretSaved)); name == "realtime voice" && n != 2 {
 			t.Errorf("realtime voice says %d of its two secrets are saved", n)
 		}
 	}
@@ -220,7 +220,7 @@ func TestTheReolinkPasswordCanBeRemoved(t *testing.T) {
 	// With none saved there is nothing to offer, and the box does nothing.
 	w = httptest.NewRecorder()
 	reolinkSection(w, "tok")
-	if page := w.Body.String(); strings.Contains(page, "nopass") || !strings.Contains(page, secretNone) {
+	if page := w.Body.String(); strings.Contains(page, "nopass") || !strings.Contains(page, tr(secretNone)) {
 		t.Error("with no password saved the section still offers to remove one")
 	}
 	if p := saveReolink(form(url.Values{"nopass": {"yes"}})); p != "" {

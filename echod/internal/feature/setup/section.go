@@ -199,9 +199,9 @@ func count(n int, one, many string) string {
 // onOff is a switch as a summary says it.
 func onOff(on bool) string {
 	if on {
-		return "On"
+		return tr("web_on")
 	}
-	return "Off"
+	return tr("web_off")
 }
 
 // sectionClose ends what sectionOpen started.

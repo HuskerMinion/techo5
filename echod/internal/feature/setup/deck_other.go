@@ -9,7 +9,7 @@ import "net/http"
 
 func deckSection(http.ResponseWriter, string) {}
 
-func saveDeckOBS(*http.Request) string  { return "this device has no deck" }
-func saveDeckGrid(*http.Request) string { return "this device has no deck" }
-func saveDeckPage(*http.Request) string { return "this device has no deck" }
-func saveDeckPC(*http.Request) string   { return "this device has no deck" }
+func saveDeckOBS(*http.Request) string  { return tr("web_deck_no_deck") }
+func saveDeckGrid(*http.Request) string { return tr("web_deck_no_deck") }
+func saveDeckPage(*http.Request) string { return tr("web_deck_no_deck") }
+func saveDeckPC(*http.Request) string   { return tr("web_deck_no_deck") }

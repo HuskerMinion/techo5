@@ -40,7 +40,9 @@ func findShown(q string) string {
 	return q
 }
 
-// findStop are words a find says that would match nearly every card.
+// findStop are words a find says that would match nearly every card. They are English: the page in
+// another language is searched in its own words, as it is drawn, and these are left out of a find in
+// that language only where they are a word of it too, which does it no harm.
 var findStop = map[string]bool{"a": true, "an": true, "the": true, "to": true, "of": true, "for": true,
 	"on": true, "in": true, "my": true, "how": true, "do": true, "i": true, "is": true, "it": true, "and": true, "or": true}
 
@@ -70,6 +72,9 @@ func findWords(q string) []string {
 
 // findKeywords are words people look for that a card does not say, or not where a find would rank it.
 // Only cards a tab draws are found, so a word here for a card this device does not have finds nothing.
+// They stay English in every language the page is drawn in: most are names and terms typed the same
+// everywhere (wifi, ssh, ntp, vpn, airplay), and the rest are a way in for an English find besides the
+// card's own words, which are the page's language.
 var findKeywords = map[string][]string{
 	"now":         {"status", "connected", "version"},
 	"switchedon":  {"ssh", "status"},
@@ -185,7 +190,12 @@ func findScore(words []string, c card, text string) int {
 }
 
 // hasWord is whether w starts a word in text: "dim" finds "dimmed", "pin" does not find "spinning".
+// The page is in the screen's language (words.go), and Japanese puts no spaces between its words: a
+// find that starts in a script written so is found anywhere in the text.
 func hasWord(text, w string) bool {
+	if r, _ := utf8.DecodeRuneInString(w); unicode.In(r, unicode.Han, unicode.Hiragana, unicode.Katakana) {
+		return strings.Contains(text, w)
+	}
 	for from := 0; from <= len(text); {
 		i := strings.Index(text[from:], w)
 		if i < 0 {
@@ -249,8 +259,8 @@ func tabHead(w http.ResponseWriter, tab, shown, heading string) {
 	if tab != "" {
 		fmt.Fprintf(w, `<input type="hidden" name="tab" value="%s">`, html.EscapeString(tab))
 	}
-	fmt.Fprintf(w, `<label class="vh" for="find">Find a setting</label><input id="find" name="find" type="search" value="%s" maxlength="%d" placeholder="Find a setting" autocomplete="off" enterkeyhint="search"><button type="submit" class="quiet">Find</button></form><h2>%s</h2></div>`,
-		html.EscapeString(shown), maxFind, heading)
+	fmt.Fprintf(w, `<label class="vh" for="find">%s</label><input id="find" name="find" type="search" value="%s" maxlength="%d" placeholder="%s" autocomplete="off" enterkeyhint="search"><button type="submit" class="quiet">%s</button></form><h2>%s</h2></div>`,
+		tr("web_find_a_setting"), html.EscapeString(shown), maxFind, trAttr("web_find_a_setting"), tr("web_find_button"), heading)
 }
 
 // findPage is what a find found: the cards, best first, each under a line naming its tab with a link to
@@ -262,15 +272,16 @@ func (f *Feature) findPage(ctx context.Context, w http.ResponseWriter, token, sh
 	fmt.Fprint(w, `<div class="layout">`)
 	nav(w, "", nil)
 	fmt.Fprint(w, `<section>`)
-	tabHead(w, "", shown, "Find: “"+html.EscapeString(shown)+"”")
+	tabHead(w, "", shown, trf("web_find_heading_s", html.EscapeString(shown)))
 	if len(hits) == 0 {
-		fmt.Fprint(w, `<p class="sub">No setting matches that. Try other words or fewer of them, or look through
-		 <a href="/setup?tab=network">Network</a> or <a href="/setup?tab=system">System</a>.</p>`)
+		fmt.Fprintf(w, `<p class="sub">%s</p>`, trf("web_find_nothing_s_s",
+			`<a href="/setup?tab=network">`+html.EscapeString(tabTitle("network"))+`</a>`,
+			`<a href="/setup?tab=system">`+html.EscapeString(tabTitle("system"))+`</a>`))
 	} else {
-		fmt.Fprintf(w, `<p class="sub">%s</p><div class="found">`, count(len(hits), "setting found", "settings found"))
+		fmt.Fprintf(w, `<p class="sub">%s</p><div class="found">`, count(len(hits), tr("web_find_setting_found"), tr("web_find_settings_found")))
 		for _, h := range hits {
-			fmt.Fprintf(w, `<div class="hit"><p class="where">On <a href="/setup?tab=%s&amp;open=%s#sec-%s">%s</a></p>`,
-				h.tab.id, h.card.name, h.card.name, html.EscapeString(h.tab.title))
+			link := fmt.Sprintf(`<a href="/setup?tab=%s&amp;open=%s#sec-%s">%s</a>`, h.tab.id, h.card.name, h.card.name, html.EscapeString(h.tab.title()))
+			fmt.Fprintf(w, `<div class="hit"><p class="where">%s</p>`, trf("web_find_on_s", link))
 			_, _ = w.Write(h.html)
 			// What is coming up is found by "alarm", "timer" and "reminder", which people mostly look
 			// for to add one: the drawer that adds them, which is not a card, comes with it.

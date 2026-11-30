@@ -22,10 +22,9 @@ func doorbellSection(w http.ResponseWriter, token string) {
 		s := doorbell.Get().Status()
 		st = &s
 	}
-	sectionOpen(w, "doorbell", "Doorbell", doorbellSummary(r, c.Doorbell.Camera, st)...)
+	sectionOpen(w, "doorbell", tr("web_doorbell_title"), doorbellSummary(r, c.Doorbell.Camera, st)...)
 	if r.Base == "" {
-		fmt.Fprint(w, `<p class="note" style="margin:0">Set up a Reolink Home Hub or NVR above first: a press of a
-		 Reolink doorbell reaches the device through it.</p>`)
+		fmt.Fprintf(w, `<p class="note" style="margin:0">%s</p>`, tr("web_doorbell_set_up_recorder_first"))
 		sectionClose(w)
 		return
 	}
@@ -33,20 +32,21 @@ func doorbellSection(w http.ResponseWriter, token string) {
 	hidden(w, token, "doorbell")
 	if st != nil {
 		s := *st
-		state := "Starting."
+		state := tr("web_doorbell_starting")
 		switch {
 		case s.Camera != c.Doorbell.Camera: // just saved: the doorbell has not caught up yet
 		case s.Listening:
-			state = "Listening for the button."
+			state = tr("web_doorbell_listening_for_button")
 		case s.Problem != "":
-			state = "Not hearing the doorbell: " + html.EscapeString(s.Problem) + "."
+			state = trf("web_doorbell_not_hearing_s", html.EscapeString(s.Problem))
 		}
 		if !s.LastPress.IsZero() {
-			state += " Last pressed " + s.LastPress.Local().Format("Jan 2, 3:04 PM") + "."
+			state += " " + trf("web_doorbell_last_pressed_s", s.LastPress.Local().Format("Jan 2, 3:04 PM"))
 		}
 		fmt.Fprintf(w, `<p style="margin:0">%s</p>`, state)
 	}
-	fmt.Fprint(w, `<label for="dbcam">Doorbell camera</label><select id="dbcam" name="camera"><option value="">None</option>`)
+	fmt.Fprintf(w, `<label for="dbcam">%s</label><select id="dbcam" name="camera"><option value="">%s</option>`,
+		tr("web_doorbell_camera"), tr("web_doorbell_none"))
 	for _, cam := range r.Cameras {
 		sel := ""
 		if cam.Entity == c.Doorbell.Camera {
@@ -54,21 +54,18 @@ func doorbellSection(w http.ResponseWriter, token string) {
 		}
 		fmt.Fprintf(w, `<option value="%s"%s>%s</option>`, html.EscapeString(cam.Entity), sel, html.EscapeString(cam.Name))
 	}
-	does := "rings the device and shows the doorbell's camera for a minute"
+	note := tr("web_doorbell_note_screen")
 	if !hasScreen {
-		does = "rings the device" // a Dot has no screen to show the camera on
+		note = tr("web_doorbell_note_no_screen") // a Dot has no screen to show the camera on
 	}
 	fmt.Fprintf(w, `</select>
-	 <label for="dbport">The recorder's ONVIF port</label>
+	 <label for="dbport">%s</label>
 	 <input id="dbport" name="port" value="%d" inputmode="numeric" autocomplete="off">
-	 <p class="note">A press %s, at any hour. Turn
-	  on ONVIF for the Home Hub or NVR in the Reolink app (Settings > Network > Advanced > Server
-	  Settings), where its port is shown too. The doorbell itself has to be on the Hub or NVR: on its own, a
-	  Reolink battery doorbell does not report its button.</p>
-	 <p><button type="submit">Save</button></p></form>`, c.Doorbell.ONVIFPort(), does)
+	 <p class="note">%s</p>
+	 <p><button type="submit">%s</button></p></form>`, tr("web_doorbell_onvif_port"), c.Doorbell.ONVIFPort(), note, tr("web_save"))
 	fmt.Fprint(w, `<form method="post" action="/setup/save">`)
 	hidden(w, token, "doorbell-chime")
-	fmt.Fprint(w, `<p><button type="submit">Play the chime</button></p></form>`)
+	fmt.Fprintf(w, `<p><button type="submit">%s</button></p></form>`, tr("web_doorbell_play_chime"))
 	sectionClose(w)
 }
 
@@ -76,7 +73,7 @@ func doorbellSection(w http.ResponseWriter, token string) {
 // whether the device is hearing it (s, nil when there is none to ask about).
 func doorbellSummary(r config.Reolink, camera string, s *doorbell.Status) []string {
 	if r.Base == "" || camera == "" {
-		return []string{"Off"}
+		return []string{tr("web_off")}
 	}
 	name := camera
 	for _, cam := range r.Cameras {
@@ -88,9 +85,9 @@ func doorbellSummary(r config.Reolink, camera string, s *doorbell.Status) []stri
 	switch {
 	case s == nil || s.Camera != camera:
 	case s.Listening:
-		out = append(out, "listening")
+		out = append(out, tr("web_doorbell_listening"))
 	case s.Problem != "":
-		out = append(out, "not hearing it")
+		out = append(out, tr("web_doorbell_not_hearing_it"))
 	}
 	return out
 }
@@ -107,7 +104,7 @@ func saveDoorbell(r *http.Request) string {
 	if p := strings.TrimSpace(r.PostFormValue("port")); p != "" && camera != "" {
 		n, err := strconv.Atoi(p)
 		if err != nil || n < 1 || n > 65535 {
-			return "the ONVIF port is a number from 1 to 65535"
+			return tr("web_doorbell_port_range")
 		}
 		port = n
 	}
@@ -117,11 +114,11 @@ func saveDoorbell(r *http.Request) string {
 			listed = listed || cam.Entity == camera
 		}
 		if !listed {
-			return "that camera is not on the Reolink recorder"
+			return tr("web_doorbell_camera_not_on_recorder")
 		}
 	}
 	if err := config.Set().Doorbell().Save(camera, port); err != nil {
-		return "could not save the doorbell: " + err.Error()
+		return trf("web_doorbell_save_failed_s", err.Error())
 	}
 	doorbell.Get().Poke()
 	slog.Info("setup page: doorbell set", "camera", camera, "port", port)

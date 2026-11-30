@@ -6,6 +6,7 @@ import (
 	"html"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/HuskerMinion/techo5/echod/internal/feature/wakeword"
@@ -34,11 +35,11 @@ const shownEvents = 20
 // not keep the page open.
 func (f *Feature) scores(w http.ResponseWriter, r *http.Request) {
 	if _, in := f.session(r); !in {
-		http.Error(w, "not let in", http.StatusForbidden)
+		http.Error(w, tr("web_scores_not_let_in"), http.StatusForbidden)
 		return
 	}
 	if r.Method != http.MethodGet {
-		http.Error(w, "read the scores with GET", http.StatusMethodNotAllowed)
+		http.Error(w, tr("web_scores_read_with_get"), http.StatusMethodNotAllowed)
 		return
 	}
 	q := r.URL.Query()
@@ -55,12 +56,13 @@ func (f *Feature) scores(w http.ResponseWriter, r *http.Request) {
 // listened for now.
 func scoresSummary(sc wakeword.Scores) []string {
 	if sc.Muted {
-		return []string{"Microphones cut"}
+		return []string{tr("web_scores_microphones_cut")}
 	}
 	if len(sc.Rows) == 0 {
-		return []string{"Nothing listened for now"}
+		return []string{tr("web_scores_nothing_listened_for")}
 	}
-	return []string{count(len(sc.Rows), "word", "words") + " listened for"}
+	n := len(sc.Rows)
+	return []string{trf(plural(n, "web_scores_d_word_listened_for", "web_scores_d_words_listened_for"), n)}
 }
 
 // scoresSection is the words being listened for, their thresholds and what was last heard, drawn as a
@@ -68,7 +70,7 @@ func scoresSummary(sc wakeword.Scores) []string {
 // they come. Reading it for the table does not start the engine keeping the peaks: only watching does.
 func scoresSection(w http.ResponseWriter) {
 	sc := readScores(0, 0, false)
-	sectionOpen(w, "scores", "Wake word scores", scoresSummary(sc)...)
+	sectionOpen(w, "scores", tr("web_scores_title"), scoresSummary(sc)...)
 	fmt.Fprint(w, `<div id="scores">
 	 <style>
 	  table.scores{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
@@ -80,27 +82,20 @@ func scoresSection(w http.ResponseWriter) {
 	  .scbar i{position:absolute;top:0;bottom:0;width:2px;background:var(--text)}
 	  ul.scevents{padding-left:1.2rem;margin:.4rem 0;font-variant-numeric:tabular-nums}
 	 </style>
-	 <p style="margin-top:0" class="note">What each word the device listens for is scoring, so you can pick a threshold by watching
-	  instead of reading the device's log. Press <strong>Watch</strong> and say the word a few times from where people
-	  say it: the bar is its highest score in the last two seconds, and the line on it is what it has to reach right
-	  now. Real tries that peak just under the line mean the threshold can come down a step; something that isn't the
-	  word peaking over it means it should go up. The command words rest while nothing plays, so they show up here once
-	  music is playing. Scores just after a wake or an unmute, while the device holds detections back, don't count
-	  toward the bar. Thresholds are set in Home Assistant or on the device's screen.
-	  This is numbers only, never audio, kept only in memory: the last 64 things heard, and the scores from moment to
-	  moment only while you watch. Watching doesn't keep this page open.</p>`)
+	 <p style="margin-top:0" class="note">`+tr("web_scores_about")+`</p>`)
 
 	muted := " hidden"
 	if sc.Muted {
 		muted = ""
 	}
-	fmt.Fprintf(w, `<p class="bad" id="scmuted"%s>The microphones are cut, so nothing is being scored.</p>`, muted)
+	fmt.Fprintf(w, `<p class="bad" id="scmuted"%s>%s</p>`, muted, tr("web_scores_muted"))
 	if len(sc.Rows) == 0 {
-		fmt.Fprint(w, `<p id="scnone">Nothing is being listened for right now. The volume and next song words listen only
-		 while music plays, and the hang-up word only during a call.</p>`)
+		fmt.Fprintf(w, `<p id="scnone">%s</p>`, tr("web_scores_none"))
 	}
-	fmt.Fprint(w, `<div style="overflow-x:auto"><table class="scores"><thead><tr><th>Word</th><th>Model</th>
-	 <th>In the log</th><th>Threshold</th><th>Judged against</th><th>Lately</th></tr></thead><tbody id="scrows">`)
+	fmt.Fprintf(w, `<div style="overflow-x:auto"><table class="scores"><thead><tr><th>%s</th><th>%s</th>
+	 <th>%s</th><th>%s</th><th>%s</th><th>%s</th></tr></thead><tbody id="scrows">`, tr("web_scores_word"),
+		tr("web_scores_model"), tr("web_scores_in_the_log"), tr("web_scores_threshold"), tr("web_scores_judged_against"),
+		tr("web_scores_lately"))
 	for _, row := range sc.Rows {
 		scoreRow(w, row)
 	}
@@ -110,7 +105,8 @@ func scoresSection(w http.ResponseWriter) {
 	for _, ev := range sc.Events {
 		seen = max(seen, ev.Seq)
 	}
-	fmt.Fprintf(w, `<p style="margin-bottom:0"><strong>Last heard</strong></p><ul class="scevents" id="scevents" data-after="%d">`, seen)
+	fmt.Fprintf(w, `<p style="margin-bottom:0"><strong>%s</strong></p><ul class="scevents" id="scevents" data-after="%d">`,
+		tr("web_scores_last_heard"), seen)
 	events := sc.Events
 	if len(events) > shownEvents {
 		events = events[len(events)-shownEvents:]
@@ -119,13 +115,13 @@ func scoresSection(w http.ResponseWriter) {
 		fmt.Fprintf(w, `<li>%s</li>`, html.EscapeString(eventLine(events[i], sc.Rows)))
 	}
 	if len(events) == 0 {
-		fmt.Fprint(w, `<li id="scquiet" class="note">Nothing yet.</li>`)
+		fmt.Fprintf(w, `<li id="scquiet" class="note">%s</li>`, tr("web_scores_nothing_yet"))
 	}
 	// Refresh differs from the page's own address in more than its fragment, so following it reloads.
 	fmt.Fprintf(w, `</ul>
-	 <div class="btns"><button type="button" id="scwatch">Watch</button><a href="/setup?tab=voice&amp;scores=%d&amp;open=scores#sec-scores">Refresh</a>
-	  <span id="scsays" class="note"></span></div>`, time.Now().Unix())
-	fmt.Fprint(w, scoresScript)
+	 <div class="btns"><button type="button" id="scwatch">%s</button><a href="/setup?tab=voice&amp;scores=%d&amp;open=scores#sec-scores">%s</a>
+	  <span id="scsays" class="note"></span></div>`, tr("web_scores_watch"), time.Now().Unix(), tr("web_scores_refresh"))
+	fmt.Fprint(w, scoresScript())
 	fmt.Fprint(w, `</div>`)
 	sectionClose(w)
 }
@@ -135,11 +131,11 @@ func scoresSection(w http.ResponseWriter) {
 func scoreRow(w http.ResponseWriter, row wakeword.ScoreRow) {
 	ready := ""
 	if !row.Ready {
-		ready = ` <span class="note">(starting)</span>`
+		ready = ` <span class="note">` + tr("web_scores_starting") + `</span>`
 	}
 	judged := fmt.Sprintf("%.2f", row.Cutoff)
 	if row.Slack {
-		judged += ` <span class="note">(different while the speaker plays)</span>`
+		judged += ` <span class="note">` + tr("web_scores_slack") + `</span>`
 	}
 	fmt.Fprintf(w, `<tr data-slot="%d" data-id="%s"><td class="scname">%s%s</td><td class="scmodel">%s <span class="note">%s</span></td><td>slot=%d</td>
 	 <td class="scthr">%.2f</td><td class="sccut">%s</td><td class="sclate">%s</td></tr>`,
@@ -158,7 +154,7 @@ func lately(row wakeword.ScoreRow) string {
 		best = max(best, b)
 	}
 	if best <= 0 {
-		return "press Watch"
+		return tr("web_scores_press_watch")
 	}
 	return fmt.Sprintf("%.2f", best)
 }
@@ -174,16 +170,15 @@ func eventLine(ev wakeword.ScoreEvent, rows []wakeword.ScoreRow) string {
 	at := ev.At.Local().Format("15:04:05")
 	switch ev.What {
 	case "detected":
-		return fmt.Sprintf("%s %s: heard, peak %.2f, crossed %.2f against %.2f", at, who, ev.Peak, ev.Crossing, ev.Cutoff)
+		return trf("web_scores_ev_detected", at, who, ev.Peak, ev.Crossing, ev.Cutoff)
 	case "near miss":
-		return fmt.Sprintf("%s %s: near miss, peak %.2f against %.2f", at, who, ev.Peak, ev.Cutoff)
+		return trf("web_scores_ev_near_miss", at, who, ev.Peak, ev.Cutoff)
 	case "unsure":
-		return fmt.Sprintf("%s %s: unsure, peak %.2f, over the confirm threshold %.2f and under the %.2f that wakes", at,
-			who, ev.Peak, ev.AskedFrom, ev.Cutoff)
+		return trf("web_scores_ev_unsure", at, who, ev.Peak, ev.AskedFrom, ev.Cutoff)
 	case "ready":
-		return fmt.Sprintf("%s %s: %s ready", at, who, ev.ID)
+		return trf("web_scores_ev_ready", at, who, ev.ID)
 	case "dropped":
-		return fmt.Sprintf("%s %s: %s taken out, its model failed", at, who, ev.ID)
+		return trf("web_scores_ev_dropped", at, who, ev.ID)
 	}
 	return fmt.Sprintf("%s %s: %s", at, who, ev.What)
 }
@@ -191,8 +186,31 @@ func eventLine(ev wakeword.ScoreEvent, rows []wakeword.ScoreRow) string {
 // scoresScript polls while Watch is on and draws what comes back: each row's bar from the last two
 // seconds of peaks, and the events as they arrive. Everything that came from a model is put in as text.
 // Each Watch is a poll loop of its own, numbered, so a loop from before a Stop finds itself stale and
-// ends instead of running beside the new one.
-const scoresScript = `<script>
+// ends instead of running beside the new one. Its words are the page's, put in as string literals where
+// the {{...}} marks are; an event's line is filled in from the same words eventLine uses (put).
+func scoresScript() string {
+	return strings.NewReplacer(
+		"{{stopped}}", trJS("web_scores_stopped"),
+		"{{stopwatching}}", trJS("web_scores_stop_watching"),
+		"{{watching}}", trJS("web_scores_watching"),
+		"{{watch}}", trJS("web_scores_watch"),
+		"{{notletin}}", trJS("web_scores_no_longer_let_in"),
+		"{{closed}}", trJS("web_scores_page_closed"),
+		"{{noanswer}}", trJS("web_scores_stopped_answering"),
+		"{{tryagain}}", trJS("web_scores_could_not_read"),
+		"{{starting}}", trJS("web_scores_starting"),
+		"{{slack}}", trJS("web_scores_slack"),
+		"{{heldback}}", trJS("web_scores_held_back"),
+		"{{notnow}}", trJS("web_scores_not_listening_now"),
+		"{{detected}}", trJS("web_scores_ev_detected"),
+		"{{nearmiss}}", trJS("web_scores_ev_near_miss"),
+		"{{unsure}}", trJS("web_scores_ev_unsure"),
+		"{{ready}}", trJS("web_scores_ev_ready"),
+		"{{dropped}}", trJS("web_scores_ev_dropped"),
+	).Replace(scoresScriptText)
+}
+
+const scoresScriptText = `<script>
 (() => {
   const btn = document.getElementById('scwatch'), says = document.getElementById('scsays');
   const rowsEl = document.getElementById('scrows'), evEl = document.getElementById('scevents');
@@ -200,14 +218,15 @@ const scoresScript = `<script>
   let gen = 0, on = false, timer = null, failed = 0;
   let after = Number(evEl.dataset.after || 0), from = 0, peaks = {}, roles = {};
   const window2s = 8;
-  btn.addEventListener('click', () => { if (on) stop('Stopped.'); else start(); });
+  const put = (f, ...a) => { let i = 0; return f.replace(/%(?:\.2f|s|d)/g, () => String(a[i++])); };
+  btn.addEventListener('click', () => { if (on) stop({{stopped}}); else start(); });
   function start() {
-    on = true; failed = 0; btn.textContent = 'Stop watching'; says.textContent = 'Watching...';
+    on = true; failed = 0; btn.textContent = {{stopwatching}}; says.textContent = {{watching}};
     poll(++gen);
   }
   function stop(why) {
     on = false; gen++; if (timer) clearTimeout(timer); timer = null;
-    btn.textContent = 'Watch'; says.textContent = why;
+    btn.textContent = {{watch}}; says.textContent = why;
   }
   function again(g, ms) { if (on && g === gen) timer = setTimeout(() => poll(g), ms); }
   async function poll(g) {
@@ -215,21 +234,21 @@ const scoresScript = `<script>
     try {
       const r = await fetch('/setup/scores?after=' + after + '&from=' + from, {cache: 'no-store'});
       if (!on || g !== gen) return;
-      if (r.status === 403) { stop('This browser is no longer let in. Reload the page to ask again.'); return; }
-      if (r.status === 404) { stop('The setup page has closed.'); return; }
+      if (r.status === 403) { stop({{notletin}}); return; }
+      if (r.status === 404) { stop({{closed}}); return; }
       if (!r.ok) throw new Error(String(r.status));
       s = await r.json();
     } catch (e) {
       if (!on || g !== gen) return;
-      if (++failed >= 5) { stop('The device stopped answering. The setup page may have closed.'); return; }
-      says.textContent = 'Could not read the scores. Trying again.';
+      if (++failed >= 5) { stop({{noanswer}}); return; }
+      says.textContent = {{tryagain}};
       again(g, 2000);
       return;
     }
     if (!on || g !== gen) return;
     failed = 0;
     draw(s);
-    says.textContent = 'Watching...';
+    says.textContent = {{watching}};
     again(g, 500);
   }
   function cell(tr, cls) { return tr.querySelector('.' + cls); }
@@ -255,10 +274,10 @@ const scoresScript = `<script>
       roles[row.slot] = row.role;
       const tr = rowFor(row);
       if (tr.dataset.id !== row.id) { peaks[row.slot] = {}; tr.dataset.id = row.id; }
-      cell(tr, 'scname').textContent = row.role + (row.ready ? '' : ' (starting)');
+      cell(tr, 'scname').textContent = row.role + (row.ready ? '' : ' ' + {{starting}});
       cell(tr, 'scmodel').textContent = row.phrase + ' (' + row.id + ')';
       cell(tr, 'scthr').textContent = row.threshold.toFixed(2);
-      cell(tr, 'sccut').textContent = row.cutoff.toFixed(2) + (row.slack ? ' (different while the speaker plays)' : '');
+      cell(tr, 'sccut').textContent = row.cutoff.toFixed(2) + (row.slack ? ' ' + {{slack}} : '');
       const p = peaks[row.slot] || (peaks[row.slot] = {});
       (row.best || []).forEach((b, i) => { p[s.from + i] = {b: b, held: !!(row.settling || [])[i]}; });
       for (const k of Object.keys(p)) if (k < s.bucket - 120) delete p[k];
@@ -274,10 +293,10 @@ const scoresScript = `<script>
       if (best >= row.cutoff) fill.className = 'over';
       const line = document.createElement('i'); line.style.left = (row.cutoff * 100).toFixed(1) + '%';
       bar.append(fill, line);
-      late.append(bar, ' ' + best.toFixed(2) + (held > best ? ' (held back ' + held.toFixed(2) + ')' : ''));
+      late.append(bar, ' ' + best.toFixed(2) + (held > best ? ' ' + put({{heldback}}, held.toFixed(2)) : ''));
     }
     for (const tr of rowsEl.querySelectorAll('tr[data-slot]')) {
-      if (!seen.has(tr.dataset.slot)) { const late = cell(tr, 'sclate'); if (late) late.textContent = 'not listening now'; }
+      if (!seen.has(tr.dataset.slot)) { const late = cell(tr, 'sclate'); if (late) late.textContent = {{notnow}}; }
     }
     from = s.bucket;
     for (const ev of (s.events || [])) {
@@ -294,11 +313,11 @@ const scoresScript = `<script>
     const at = new Date(ev.at).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false});
     const n = (v) => (v || 0).toFixed(2);
     switch (ev.what) {
-      case 'detected': return at + ' ' + who + ': heard, peak ' + n(ev.peak) + ', crossed ' + n(ev.crossing) + ' against ' + n(ev.cutoff);
-      case 'near miss': return at + ' ' + who + ': near miss, peak ' + n(ev.peak) + ' against ' + n(ev.cutoff);
-      case 'unsure': return at + ' ' + who + ': unsure, peak ' + n(ev.peak) + ', over the confirm threshold ' + n(ev.asked_from) + ' and under the ' + n(ev.cutoff) + ' that wakes';
-      case 'ready': return at + ' ' + who + ': ' + ev.id + ' ready';
-      case 'dropped': return at + ' ' + who + ': ' + ev.id + ' taken out, its model failed';
+      case 'detected': return put({{detected}}, at, who, n(ev.peak), n(ev.crossing), n(ev.cutoff));
+      case 'near miss': return put({{nearmiss}}, at, who, n(ev.peak), n(ev.cutoff));
+      case 'unsure': return put({{unsure}}, at, who, n(ev.peak), n(ev.asked_from), n(ev.cutoff));
+      case 'ready': return put({{ready}}, at, who, ev.id);
+      case 'dropped': return put({{dropped}}, at, who, ev.id);
     }
     return at + ' ' + who + ': ' + ev.what;
   }

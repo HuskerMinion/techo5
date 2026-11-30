@@ -28,23 +28,19 @@ func cameraButtonsSection(w http.ResponseWriter, token string) {
 	for _, c := range cams {
 		names = append(names, html.EscapeString(c.Name)+" <code>"+html.EscapeString(c.Entity)+"</code>")
 	}
-	sectionOpen(w, "camerabuttons", "Camera buttons", cameraButtonsSummary(config.Get().Home.CameraButtons)...)
+	sectionOpen(w, "camerabuttons", tr("web_camerabuttons_title"), cameraButtonsSummary(config.Get().Home.CameraButtons)...)
 	fmt.Fprint(w, `<form method="post" action="/setup/save">`)
 	hidden(w, token, "camerabuttons")
-	fmt.Fprintf(w, `<label for="cambuttons">Buttons</label>
+	fmt.Fprintf(w, `<label for="cambuttons">%s</label>
 	 <textarea id="cambuttons" name="buttons" rows="%d" maxlength="4000" placeholder="camera.front_door: Open gate=script.open_gate, Unlock=lock.unlock:lock.front_door">%s</textarea>
 	 <input type="hidden" name="was_buttons" value="%s">
-	 <p class="note">Buttons on a camera's view that run a Home Assistant action, such as opening a gate. One
-	  camera a line: the camera's entity, a colon, then up to %d buttons split by commas, each
-	  <code>Label=domain.service</code>, or <code>Label=domain.service:domain.object</code> for an action
-	  on an entity. Every button asks for a second tap before it runs. Home Assistant runs them only with
-	  "Allow the device to perform Home Assistant actions" on in this device's ESPHome options. An empty
-	  box takes every button off.</p>`,
-		max(3, min(strings.Count(text, "\n")+2, 10)), html.EscapeString(text), html.EscapeString(text), home.CameraButtonsMax)
+	 <p class="note">%s</p>`,
+		tr("web_camerabuttons_buttons"), max(3, min(strings.Count(text, "\n")+2, 10)), html.EscapeString(text), html.EscapeString(text),
+		trf("web_camerabuttons_note_d", home.CameraButtonsMax))
 	if len(names) > 0 {
-		fmt.Fprintf(w, `<p class="note">The cameras: %s.</p>`, strings.Join(names, ", "))
+		fmt.Fprintf(w, `<p class="note">%s</p>`, trf("web_camerabuttons_cameras_s", strings.Join(names, ", ")))
 	}
-	fmt.Fprint(w, `<p><button type="submit">Save</button></p></form>`)
+	fmt.Fprintf(w, `<p><button type="submit">%s</button></p></form>`, tr("web_save"))
 	sectionClose(w)
 }
 
@@ -58,9 +54,11 @@ func cameraButtonsSummary(all map[string][]config.CameraButton) []string {
 		}
 	}
 	if buttons == 0 {
-		return []string{"None"}
+		return []string{tr("web_camerabuttons_none")}
 	}
-	return []string{count(buttons, "button", "buttons") + " on " + count(cams, "camera", "cameras")}
+	return []string{trf("web_camerabuttons_s_on_s",
+		trf(plural(buttons, "web_camerabuttons_d_button", "web_camerabuttons_d_buttons"), buttons),
+		trf(plural(cams, "web_camerabuttons_d_camera", "web_camerabuttons_d_cameras"), cams))}
 }
 
 // cameraButtonsText is every camera's buttons as the box shows them: the cameras in the list's order,
@@ -96,7 +94,7 @@ func saveCameraButtons(r *http.Request) string {
 		return problem
 	}
 	if err := home.SetAllCameraButtons(all); err != nil {
-		return "could not save the camera buttons: " + err.Error()
+		return trf("web_camerabuttons_save_failed_s", err.Error())
 	}
 	slog.Info("setup page: camera buttons set", "cameras", len(all))
 	return ""
@@ -117,10 +115,10 @@ func parseCameraButtonsText(text string) (map[string][]config.CameraButton, stri
 		}
 		entity, ok := strings.CutSuffix(word, ":")
 		if !ok || entity == "" {
-			return nil, fmt.Sprintf("%q: start the line with the camera's entity and a colon, as camera.front_door: Open gate=script.open_gate", l)
+			return nil, trf("web_camerabuttons_start_line_q", l)
 		}
 		if _, twice := all[entity]; twice {
-			return nil, fmt.Sprintf("%s is on two lines; put its buttons on one", entity)
+			return nil, trf("web_camerabuttons_two_lines_s", entity)
 		}
 		buttons, err := home.ParseCameraButtons(rest)
 		if err != nil {

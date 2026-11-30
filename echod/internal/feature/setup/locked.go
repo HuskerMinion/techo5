@@ -19,13 +19,14 @@ import (
 // to follow now. A device with a screen answers on it, with Allow on the card it puts up
 // (feature/display), and a Show or a Spot has no action button to press; a device with no screen has
 // only the button. The page told every one of them to press the action button.
-var letInBy, letInNow = letInWords(hasScreen)
+func letInBy() string  { by, _ := letInWords(hasScreen); return by }
+func letInNow() string { _, now := letInWords(hasScreen); return now }
 
 func letInWords(screen bool) (by, now string) {
 	if screen {
-		return "tap <strong>Allow</strong> on the device's screen", "Tap Allow on the device's screen now."
+		return tr("web_let_in_by_tap"), tr("web_let_in_now_tap")
 	}
-	return "press the action button on the device", "Press the action button on the device now."
+	return tr("web_let_in_by_press"), tr("web_let_in_now_press")
 }
 
 // onThisDevice is the words for a device with a screen or the words for one without, whichever this
@@ -39,22 +40,22 @@ func onThisDevice(screen, button string) string {
 }
 
 // reopenBy is how the page is put up again once it has closed, on this device.
-var reopenBy = reopenWords(hasScreen)
+func reopenBy() string { return reopenWords(hasScreen) }
 
 func reopenWords(screen bool) string {
 	if screen {
-		return "from the device's own settings screen, or with its Setup page switch in Home Assistant"
+		return tr("web_reopen_by_screen")
 	}
-	return "by holding the action button on the device, or with its Setup page switch in Home Assistant"
+	return tr("web_reopen_by_button")
 }
 
-// What the locked page says happened, above the way to ask again.
+// What the locked page says happened, above the way to ask again: the keys of its words.
 const (
-	saidNoAnswer = "This browser was not let in: nobody answered at the device in time, or the answer was no."
-	saidClosed   = "The page is closed. To change something else, ask to be let in again."
+	saidNoAnswer = "web_said_no_answer"
+	saidClosed   = "web_said_closed"
 )
 
-// lockedSaid is the line for what brought a browser to the locked page, from the address it came by.
+// lockedSaid is the key of the line for what brought a browser to the locked page, from the address it came by.
 // Only these lines are ever shown, whatever the address says, and one about a wait that ended is not
 // shown to a browser the device is still asking about: this browser, by its token, and not another
 // that started to wait as this one's minute ran out.
@@ -80,8 +81,8 @@ func refusalPage(w http.ResponseWriter, code int, what, why string) {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(code)
 	head(w)
-	fmt.Fprintf(w, `<div class="wrap"><h1>%s</h1><p class="sub">Setup</p><p>%s</p>
-	 <p><a href="/setup">Back to the setup page</a></p></div>`, html.EscapeString(what), html.EscapeString(why))
+	fmt.Fprintf(w, `<div class="wrap"><h1>%s</h1><p class="sub">%s</p><p>%s</p>
+	 <p><a href="/setup">%s</a></p></div>`, html.EscapeString(what), tr("web_setup"), html.EscapeString(why), tr("web_back_to_setup"))
 }
 
 // notLetIn is the refusal for a browser asking for something of the page's without having been let in:
@@ -89,14 +90,7 @@ func refusalPage(w http.ResponseWriter, code int, what, why string) {
 // a browser goes to; what a script on the page fetches is still refused in a line of text, which is
 // what the script shows.
 func notLetIn(w http.ResponseWriter) {
-	longest := fmt.Sprintf("%d minutes", int(life/time.Minute))
-	if life == time.Hour {
-		longest = "an hour"
-	}
-	refusalPage(w, http.StatusForbidden, "Not let in",
-		fmt.Sprintf("This browser is not let in to the setup page, or not any more: the page lets go of a "+
-			"browser when it is left alone for %d minutes, and after %s at most. Nothing was changed. Go back "+
-			"to the setup page and ask to be let in again.", int(idle/time.Minute), longest))
+	refusalPage(w, http.StatusForbidden, tr("web_not_let_in"), trf("web_not_let_in_why", int(idle/time.Minute), longest()))
 }
 
 // closedPage is what the web port answers with for the setup page's paths while the page is off
@@ -112,7 +106,13 @@ func (f *Feature) closedPage(w http.ResponseWriter, r *http.Request) {
 		web.Refuse(w, "404 page not found", http.StatusNotFound)
 		return
 	}
-	refusalPage(w, http.StatusNotFound, "The setup page is closed",
-		"It closes itself when it is left alone, and an hour after it was opened. Nothing was changed by "+
-			"what was just asked of it. Open it again "+reopenBy+", then come back here and ask to be let in.")
+	refusalPage(w, http.StatusNotFound, tr("web_closed_title"), trf("web_closed_why", reopenBy()))
+}
+
+// longest is the most a browser is let in for, as the page says it: "an hour", or so many minutes.
+func longest() string {
+	if life == time.Hour {
+		return tr("web_an_hour")
+	}
+	return trf("web_d_minutes", int(life/time.Minute))
 }

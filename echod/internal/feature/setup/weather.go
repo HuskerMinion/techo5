@@ -21,48 +21,47 @@ import (
 // where there is a Home Assistant; this is what a device without one goes by.
 func placeSection(w http.ResponseWriter, token string) {
 	h := config.Get().Home
-	sectionOpen(w, "place", "Where this device is", placeSummary(h)...)
+	sectionOpen(w, "place", tr("web_weather_title"), placeSummary(h)...)
 	fmt.Fprint(w, `<form method="post" action="/setup/save">`)
 	hidden(w, token, "place")
 	if h.Place.Set() {
-		fmt.Fprintf(w, `<p style="margin:0">Now: <strong>%s</strong> (%.3f, %.3f)</p>`,
-			html.EscapeString(h.Place.Name), h.Place.Lat, h.Place.Lon)
+		fmt.Fprintf(w, `<p style="margin:0">%s</p>`,
+			trf("web_weather_now_s_f_f", html.EscapeString(h.Place.Name), h.Place.Lat, h.Place.Lon))
 	} else {
-		fmt.Fprint(w, `<p style="margin:0">Not set. With Home Assistant, its home location is used.</p>`)
+		fmt.Fprintf(w, `<p style="margin:0">%s</p>`, tr("web_weather_not_set_note"))
 	}
 	units := func(u string) string { return selected(h.Units == u) }
-	fmt.Fprintf(w, `<label for="where">ZIP code or town</label>
-	 <input id="where" name="where" value="" placeholder="99501, or Anchorage, Alaska" autocomplete="off">
-	 <p><label><input type="checkbox" name="zone" value="yes" checked style="width:auto"> Set the time zone
-	  from it too</label></p>
-	 <p class="note">A new time zone restarts the device, which is back in about a minute, and this page
-	  with it.</p>
-	 <label for="units">Temperatures in</label>
+	fmt.Fprintf(w, `<label for="where">%s</label>
+	 <input id="where" name="where" value="" placeholder="%s" autocomplete="off">
+	 <p><label><input type="checkbox" name="zone" value="yes" checked style="width:auto"> %s</label></p>
+	 <p class="note">%s</p>
+	 <label for="units">%s</label>
 	 <select id="units" name="units">
-	  <option value=""%s>Fahrenheit in the U.S., Celsius elsewhere</option>
-	  <option value="F"%s>Fahrenheit</option>
-	  <option value="C"%s>Celsius</option>
+	  <option value=""%s>%s</option>
+	  <option value="F"%s>%s</option>
+	  <option value="C"%s>%s</option>
 	 </select>
-	 <p class="note">Used for the weather on the clock, the forecast page, weather alerts and the rain map
-	  when there is no Home Assistant to say where home is. The weather comes from Open-Meteo, free and
-	  without an account. Leave the box empty to change only the units.</p>
-	 <p><button type="submit">Save</button></p></form>`,
-		units(""), units(config.UnitsF), units(config.UnitsC))
+	 <p class="note">%s</p>
+	 <p><button type="submit">%s</button></p></form>`,
+		tr("web_weather_zip_or_town"), trAttr("web_weather_where_placeholder"), tr("web_weather_set_zone_too"),
+		tr("web_weather_zone_restarts"), tr("web_weather_temperatures_in"),
+		units(""), tr("web_weather_units_by_country"), units(config.UnitsF), tr("web_weather_fahrenheit"),
+		units(config.UnitsC), tr("web_weather_celsius"), tr("web_weather_note"), tr("web_save"))
 	sectionClose(w)
 }
 
 // placeSummary is the line on the shut card: the place, or Home Assistant's when there is none, and the
 // units when they were chosen.
 func placeSummary(h config.Home) []string {
-	out := []string{"Not set"}
+	out := []string{tr("web_weather_not_set")}
 	if h.Place.Set() {
 		out = []string{h.Place.Name}
 	}
 	switch h.Units {
 	case config.UnitsF:
-		out = append(out, "Fahrenheit")
+		out = append(out, tr("web_weather_fahrenheit"))
 	case config.UnitsC:
-		out = append(out, "Celsius")
+		out = append(out, tr("web_weather_celsius"))
 	}
 	return out
 }
@@ -72,10 +71,10 @@ func placeSummary(h config.Home) []string {
 func savePlace(r *http.Request) string {
 	units := strings.TrimSpace(r.PostFormValue("units"))
 	if units != "" && units != config.UnitsF && units != config.UnitsC {
-		return "that is not a unit this device knows"
+		return tr("web_weather_unknown_unit")
 	}
 	if err := config.Set().Home().Units(units); err != nil {
-		return "could not save the units: " + err.Error()
+		return trf("web_weather_could_not_save_units_s", err.Error())
 	}
 	where := strings.TrimSpace(r.PostFormValue("where"))
 	if where == "" {
@@ -90,21 +89,21 @@ func savePlace(r *http.Request) string {
 	defer cancel()
 	found, err := openmeteo.Find(ctx, where, country)
 	if err != nil {
-		return "could not look that up: " + err.Error()
+		return trf("web_weather_could_not_look_up_s", err.Error())
 	}
 	if len(found) == 0 {
-		return "no place called " + where + " was found; try a town and state"
+		return trf("web_weather_no_place_s", where)
 	}
 	p := found[0]
 	if err := config.Set().Home().Place(config.Place{Name: p.Name, Lat: p.Lat, Lon: p.Lon, Country: p.Country}); err != nil {
-		return "could not save the place: " + err.Error()
+		return trf("web_weather_could_not_save_place_s", err.Error())
 	}
 	slog.Info("setup page: the device's place was set", "place", p.Name, "country", p.Country)
 	// The same zone chosen again changes nothing, and would cost a restart.
 	same := timezone.Get().SetHere() && timezone.Get().Current() == p.Zone
 	if r.PostFormValue("zone") == "yes" && p.Zone != "" && !same {
 		if err := timezone.Get().Choose(p.Zone); err != nil {
-			return "the place was saved, but not its time zone (" + p.Zone + "): " + err.Error()
+			return trf("web_weather_zone_not_saved_s_s", p.Zone, err.Error())
 		}
 	}
 	home.Get().Poke()

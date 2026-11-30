@@ -1,32 +1,38 @@
 # Translating the screen
 
 The Show, the Spot and the Skylight can show their screen in another language: **Settings → General →
-Screen language**. This page says how complete each language is, what stays in English on purpose,
-and how to send a translation or a fix, without having to build anything.
+Screen language**. The device's web setup page follows the same setting, with the same catalog
+([#818](https://github.com/HuskerMinion/techo5/issues/818)). This page says how complete each language
+is, what stays in English on purpose, and how to send a translation or a fix, without having to build
+anything.
 
 ## How far each language is
 
 The counts come from the screen's catalog (`echod/internal/lib/locale/text.go`) and are checked by
-CI, so they're always current. *Translated by* and *Tried on a device* are kept by hand: a language
+CI, so they're always current. They include the setup page's strings, the keys that start with `web_`. *Translated by* and *Tried on a device* are kept by hand: a language
 can be complete and still never have been looked at on a real screen.
 
 <!-- status:begin -->
 | Language | Strings | Coverage | Translated by | Tried on a device |
 |---|---:|---:|---|---|
-| English | 1112 | source | | |
-| Catalan (ca) | 1112 | 100% | adocampo | Echo Show 5 1st gen, v1.6.46 (local build) |
-| Dutch (nl) | 1075 | 96% | christianschmidt (#365) | Echo Show 5 1st gen, v1.6.36 (local build) |
-| French (fr) | 1112 | 100% | royto (#346) | Not yet |
-| Galician (gl) | 1112 | 100% | Xocko12 (#368) | Echo Show 5 2nd gen, v1.6.17 |
-| German (de) | 1112 | 100% | christianschmidt (#322) | Echo Show 5 1st gen, v1.6.12 (#322) |
-| Italian (it) | 1112 | 100% | angelor87 (#310, #353) | Echo Show 5 1st gen (#353) |
-| Japanese (ja) | 1112 | 100% | lem0njuice0 (#270) | Echo Show 5 2nd gen (#270) |
-| Polish (pl) | 1112 | 100% | Szaman | Echo Show 8 1st gen, v1.6.50 |
-| Romanian (ro) | 1112 | 100% |  | Echo Show 5 1st gen, v1.6.48 (local build) |
-| Spanish (es) | 1112 | 100% | KOPYk4T (#327), mactron254 (#608) | Echo Show 5 2nd gen, v1.6.12 (#327) |
-| Turkish (tr) | 1112 | 100% | senolsun (#349) | Not yet |
-| Valencian (ca-valencia) | 1112 | 100% | rubenzori86 | Echo Show 5 2nd gen, v1.6.47 (local build) |
+| English | 2771 | source | | |
+| Catalan (ca) | 2771 | 100% | adocampo | Echo Show 5 1st gen, v1.6.46 (local build) |
+| Dutch (nl) | 2734 | 98% | christianschmidt (#365) | Echo Show 5 1st gen, v1.6.36 (local build) |
+| French (fr) | 2771 | 100% | royto (#346) | Not yet |
+| Galician (gl) | 2771 | 100% | Xocko12 (#368) | Echo Show 5 2nd gen, v1.6.17 |
+| German (de) | 2771 | 100% | christianschmidt (#322) | Echo Show 5 1st gen, v1.6.12 (#322) |
+| Italian (it) | 2771 | 100% | angelor87 (#310, #353) | Echo Show 5 1st gen (#353) |
+| Japanese (ja) | 2771 | 100% | lem0njuice0 (#270) | Echo Show 5 2nd gen (#270) |
+| Polish (pl) | 2771 | 100% | Szaman | Echo Show 8 1st gen, v1.6.50 |
+| Romanian (ro) | 2771 | 100% |  | Echo Show 5 1st gen, v1.6.48 (local build) |
+| Spanish (es) | 2771 | 100% | KOPYk4T (#327), mactron254 (#608) | Echo Show 5 2nd gen, v1.6.12 (#327) |
+| Turkish (tr) | 2771 | 100% | senolsun (#349) | Not yet |
+| Valencian (ca-valencia) | 2771 | 100% | rubenzori86 | Echo Show 5 2nd gen, v1.6.47 (local build) |
 <!-- status:end -->
+
+The setup page's strings (the `web_` keys, new in #818) are a first pass in every language that has not
+been read by a native speaker yet, so *Translated by* above is who translated the screen. Corrections are
+welcome, in the language's issue or in a new one: the same keys and the same way of sending them as below.
 
 Portuguese and Russian write the clock's day and date, the forecast and the weather's words;
 the rest of their screen is English, and neither has a catalog of its own yet. Dutch covers the whole
@@ -44,6 +50,11 @@ These are left as they are on purpose, so they aren't missing translations:
   ([#324](https://github.com/HuskerMinion/techo5/issues/324)).
 - **The Wi-Fi password keyboard**: its keys type the password, so they're the same everywhere.
 - **Error text** from the device's own checks (an address it can't use, a folder it can't open).
+- **On the setup page**: Home Assistant's names for the device's entities and switches (Home Assistant
+  shows them in English), entity ids, network, add-on and product names, file names, addresses and
+  examples, and the text of errors that come from the device's other parts, which the page passes on
+  as they are. The setup page's room names on first run are saved as Home Assistant areas, so they stay
+  in English as they do on the screen.
 - **The local camera's name** ("This Show"): it's saved and matched by voice, so it stays as it is
   until the name and its label are split.
 
@@ -69,6 +80,7 @@ What not to change:
 
 - the **keys**, and the English text in `uiEnglish`, which is the source,
 - **placeholders** like `%s` and `%d`: keep each one, in the same order,
+- **markup** in the setup page's strings (`<strong>`, `<code>`, a link): the same tags, in the same order,
 - settings values, names and anything in the list above.
 
 ## Keeping it short

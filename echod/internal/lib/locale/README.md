@@ -9,6 +9,13 @@ changes are needed. A partial catalog falls back to `uiEnglish`; empty translati
 also fall back. Unknown keys are returned verbatim. Keys are stable: changing the
 English wording must not rename a key. Preserve formatting arguments such as `%d`.
 
+The web setup page (`feature/setup`) uses the same catalog, in the same Screen language: its keys
+start with `web_`, and its `tr`, `trf`, `trAttr` and `trJS` (`feature/setup/words.go`) read them as the
+page is drawn. A `web_` string may hold the page's inline markup, which a translation keeps tag for tag;
+`HTMLLang` is the page's `lang` attribute, English for a language without a catalog. The tests check that
+every `web_` key the page names exists, that every catalog has them all, Dutch too, and that the markup
+and formatting arguments match the English.
+
 Existing date, weather, phrase and update APIs remain available. UI text, phrases
 and update dialogs share the same translation/fallback helper. Existing media
 catalogs remain in place to avoid changing the behavior of other languages.

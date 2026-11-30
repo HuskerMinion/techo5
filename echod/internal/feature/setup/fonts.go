@@ -29,50 +29,48 @@ func ownFontsSection(w http.ResponseWriter, token string) {
 		return
 	}
 	own := s.OwnFonts()
-	sectionOpen(w, "fonts", "Fonts of your own", fontsSummary(own)...)
-	fmt.Fprint(w, `<p class="note" style="margin-top:0">For characters the screen's fonts do not have, such as Korean, Chinese
-	  and Japanese: the screen draws any character its font and Go lack from these, in the order of their
-	  file names. They are never the font for everything; that is Font, above.</p>`)
+	sectionOpen(w, "fonts", tr("web_fonts_title"), fontsSummary(own)...)
+	fmt.Fprintf(w, `<p class="note" style="margin-top:0">%s</p>`, tr("web_fonts_note"))
 	if len(own) == 0 {
-		fmt.Fprint(w, `<p>None yet.</p>`)
+		fmt.Fprintf(w, `<p>%s</p>`, tr("web_fonts_none_yet"))
 	}
 	for _, o := range own {
 		about := o.Name
 		if o.Problem != "" {
-			about = "not used: " + o.Problem
+			about = trf("web_fonts_not_used_s", o.Problem)
 		}
 		fmt.Fprintf(w, `<form method="post" action="/setup/save" style="margin:0">`)
 		hidden(w, token, "font-remove")
 		fmt.Fprintf(w, `<input type="hidden" name="file" value="%s">
 		 <p style="margin:.3em 0"><strong>%s</strong>, %.1f MB<br><span class="note">%s</span>
-		 <button type="submit" class="quiet danger" style="margin-left:.5em">Remove</button></p></form>`,
-			html.EscapeString(o.File), html.EscapeString(o.File), float64(o.Size)/(1<<20), html.EscapeString(about))
+		 <button type="submit" class="quiet danger" style="margin-left:.5em">%s</button></p></form>`,
+			html.EscapeString(o.File), html.EscapeString(o.File), float64(o.Size)/(1<<20), html.EscapeString(about), tr("web_remove"))
 	}
-	fmt.Fprintf(w, `<label for="fontfile">Add a font</label>
+	fmt.Fprintf(w, `<label for="fontfile">%s</label>
 	 <input id="fontfile" type="file" accept=".ttf,.otf,.ttc">
-	 <p id="fontsays" class="note">A .ttf, .otf or .ttc file of at most %d MB. Noto Sans CJK, from Google Fonts, has
-	  all three languages.</p>
+	 <p id="fontsays" class="note">%s</p>
 	 <script>
 	 document.getElementById('fontfile').addEventListener('change', async (ev) => {
 	   const say = document.getElementById('fontsays');
 	   const f = ev.target.files[0];
 	   if (!f) return;
-	   say.textContent = 'Sending ' + f.name + '...';
+	   say.textContent = %s.replace('%%s', f.name);
 	   const fd = new FormData(); fd.append('token', %q); fd.append('font', f, f.name);
 	   try {
 	     const r = await fetch('/setup/font', {method: 'POST', body: fd});
-	     say.textContent = r.ok ? f.name + ' added.' : await r.text();
+	     say.textContent = r.ok ? %s.replace('%%s', f.name) : await r.text();
 	     if (r.ok) setTimeout(() => location.reload(), 1200);
-	   } catch (e) { say.textContent = 'It could not be sent.'; }
+	   } catch (e) { say.textContent = %s; }
 	 });
-	 </script>`, s.MaxFont>>20, token)
+	 </script>`, tr("web_fonts_add_a_font"), trf("web_fonts_file_note_d", s.MaxFont>>20), trJS("web_fonts_js_sending_s"), token,
+		trJS("web_fonts_js_added_s"), trJS("web_fonts_js_not_sent"))
 	sectionClose(w)
 }
 
 // fontsSummary is the line on the shut card: the fonts sent here, by file, and how many are not used.
 func fontsSummary(own []OwnFont) []string {
 	if len(own) == 0 {
-		return []string{"None added"}
+		return []string{tr("web_fonts_none_added")}
 	}
 	var files []string
 	unused := 0
@@ -84,7 +82,7 @@ func fontsSummary(own []OwnFont) []string {
 	}
 	out := []string{strings.Join(files, ", ")}
 	if unused > 0 {
-		out = append(out, fmt.Sprintf("%d not used", unused))
+		out = append(out, trf("web_fonts_d_not_used", unused))
 	}
 	return out
 }
@@ -94,39 +92,39 @@ func fontsSummary(own []OwnFont) []string {
 func (f *Feature) font(w http.ResponseWriter, r *http.Request) {
 	token, in := f.session(r)
 	if !in {
-		http.Error(w, "not let in", http.StatusForbidden)
+		http.Error(w, tr("web_fonts_not_let_in"), http.StatusForbidden)
 		return
 	}
 	if r.Method != http.MethodPost {
-		http.Error(w, "post a font", http.StatusMethodNotAllowed)
+		http.Error(w, tr("web_fonts_post_a_font"), http.StatusMethodNotAllowed)
 		return
 	}
 	s := screen.Load()
 	if s == nil || s.AddFont == nil {
-		http.Error(w, "this device has no screen", http.StatusNotFound)
+		http.Error(w, tr("web_fonts_no_screen"), http.StatusNotFound)
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, s.MaxFont+64<<10)
 	mr, err := r.MultipartReader()
 	if err != nil {
-		http.Error(w, "that was not a font sent from this page", http.StatusBadRequest)
+		http.Error(w, tr("web_fonts_not_sent_from_page"), http.StatusBadRequest)
 		return
 	}
 	// The form carries the session it came from, as every save does, so another site's page cannot
 	// post a font here with a browser's cookie.
 	p, err := mr.NextPart()
 	if err != nil || p.FormName() != "token" {
-		http.Error(w, "that did not come from this page", http.StatusForbidden)
+		http.Error(w, tr("web_fonts_not_from_page"), http.StatusForbidden)
 		return
 	}
 	got, err := io.ReadAll(io.LimitReader(p, 256))
 	if err != nil || !sameToken(string(got), token) {
-		http.Error(w, "that did not come from this page", http.StatusForbidden)
+		http.Error(w, tr("web_fonts_not_from_page"), http.StatusForbidden)
 		return
 	}
 	p, err = mr.NextPart()
 	if err != nil || p.FormName() != "font" {
-		http.Error(w, "no font was sent", http.StatusBadRequest)
+		http.Error(w, tr("web_fonts_no_font_sent"), http.StatusBadRequest)
 		return
 	}
 	if err := s.AddFont(p.FileName(), p); err != nil {
@@ -140,7 +138,7 @@ func (f *Feature) font(w http.ResponseWriter, r *http.Request) {
 func removeFont(r *http.Request) string {
 	s := screen.Load()
 	if s == nil || s.RemoveFont == nil {
-		return "this device has no screen"
+		return tr("web_fonts_no_screen")
 	}
 	file := r.PostFormValue("file")
 	if err := s.RemoveFont(file); err != nil {

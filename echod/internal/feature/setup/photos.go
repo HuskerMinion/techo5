@@ -19,19 +19,18 @@ const maxPhoto = 8 << 20
 
 func photosSection(w http.ResponseWriter, token string) {
 	n := home.LocalPhotoCount()
-	sectionOpen(w, "photos", "Photos on this device", photosSummary(n)...)
-	fmt.Fprintf(w, `<p style="margin:0"><strong>%d</strong> kept, of at most %d. The slideshow shows them when it has no Home
-	  Assistant photos to show; turn it on above, or on the device under Settings, Display, Slideshow.</p>
-	 <label for="pics">Add photos</label>
+	sectionOpen(w, "photos", tr("web_photos_title"), photosSummary(n)...)
+	fmt.Fprintf(w, `<p style="margin:0">%s</p>
+	 <label for="pics">%s</label>
 	 <input id="pics" type="file" accept="image/*" multiple>
-	 <p id="picsays" class="note">They are made screen-sized on this phone or computer before they are sent.</p>
+	 <p id="picsays" class="note">%s</p>
 	 <script>
 	 document.getElementById('pics').addEventListener('change', async (ev) => {
 	   const say = document.getElementById('picsays');
 	   const files = [...ev.target.files];
 	   let done = 0, failed = 0;
 	   for (const f of files) {
-	     say.textContent = 'Sending ' + (done + failed + 1) + ' of ' + files.length + '...';
+	     say.textContent = %s.replace('%%d', done + failed + 1).replace('%%d', files.length);
 	     try {
 	       const bmp = await createImageBitmap(f, {imageOrientation: 'from-image'});
 	       const scale = Math.min(1, 1600 / Math.max(bmp.width, bmp.height));
@@ -44,15 +43,16 @@ func photosSection(w http.ResponseWriter, token string) {
 	       if (r.ok) { done++; } else { failed++; say.textContent = await r.text(); }
 	     } catch (e) { failed++; }
 	   }
-	   say.textContent = done + ' added' + (failed ? ', ' + failed + ' could not be' : '') + '.';
+	   say.textContent = failed ? %s.replace('%%d', done).replace('%%d', failed) : %s.replace('%%d', done);
 	   setTimeout(() => location.reload(), 1500);
 	 });
-	 </script>`, n, home.MaxLocalPhotos, token)
+	 </script>`, trf("web_photos_kept_d_of_d", n, home.MaxLocalPhotos), tr("web_photos_add_photos"), tr("web_photos_made_screen_sized"),
+		trJS("web_photos_js_sending_d_of_d"), token, trJS("web_photos_js_d_added_d_failed"), trJS("web_photos_js_d_added"))
 	if n > 0 {
 		fmt.Fprint(w, `<form method="post" action="/setup/save">`)
 		hidden(w, token, "photos-remove")
-		fmt.Fprint(w, `<p><label><input type="checkbox" name="sure" value="yes" style="width:auto"> Yes, remove them all</label></p>
-		 <p><button type="submit" class="danger">Remove all photos</button></p></form>`)
+		fmt.Fprintf(w, `<p><label><input type="checkbox" name="sure" value="yes" style="width:auto"> %s</label></p>
+		 <p><button type="submit" class="danger">%s</button></p></form>`, tr("web_photos_yes_remove_all"), tr("web_photos_remove_all"))
 	}
 	sectionClose(w)
 }
@@ -60,42 +60,42 @@ func photosSection(w http.ResponseWriter, token string) {
 // photosSummary is the line on the shut card: how many photos are kept.
 func photosSummary(n int) []string {
 	if n == 0 {
-		return []string{"None kept"}
+		return []string{tr("web_photos_none_kept")}
 	}
-	return []string{count(n, "photo", "photos")}
+	return []string{count(n, tr("web_photos_photo"), tr("web_photos_photos"))}
 }
 
 // photo takes one picture from the page's script.
 func (f *Feature) photo(w http.ResponseWriter, r *http.Request) {
 	token, in := f.session(r)
 	if !in {
-		http.Error(w, "not let in", http.StatusForbidden)
+		http.Error(w, tr("web_photos_not_let_in"), http.StatusForbidden)
 		return
 	}
 	if r.Method != http.MethodPost {
-		http.Error(w, "post a photo", http.StatusMethodNotAllowed)
+		http.Error(w, tr("web_photos_post_a_photo"), http.StatusMethodNotAllowed)
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, maxPhoto+64<<10)
 	if err := r.ParseMultipartForm(maxPhoto); err != nil {
-		http.Error(w, "that photo was too big", http.StatusBadRequest)
+		http.Error(w, tr("web_photos_too_big"), http.StatusBadRequest)
 		return
 	}
 	// The form carries the session it came from, as every save does, so another site's page cannot
 	// post a picture here with a browser's cookie.
 	if !sameToken(r.FormValue("token"), token) {
-		http.Error(w, "that did not come from this page", http.StatusForbidden)
+		http.Error(w, tr("web_photos_not_from_page"), http.StatusForbidden)
 		return
 	}
 	file, _, err := r.FormFile("photo")
 	if err != nil {
-		http.Error(w, "no photo was sent", http.StatusBadRequest)
+		http.Error(w, tr("web_photos_no_photo_sent"), http.StatusBadRequest)
 		return
 	}
 	defer file.Close()
 	b, err := io.ReadAll(io.LimitReader(file, maxPhoto))
 	if err != nil {
-		http.Error(w, "the photo did not arrive whole", http.StatusBadRequest)
+		http.Error(w, tr("web_photos_not_whole"), http.StatusBadRequest)
 		return
 	}
 	if err := home.AddLocalPhoto(b); err != nil {
@@ -108,10 +108,10 @@ func (f *Feature) photo(w http.ResponseWriter, r *http.Request) {
 
 func removePhotos(r *http.Request) string {
 	if r.PostFormValue("sure") != "yes" {
-		return "tick the box to remove them all"
+		return tr("web_photos_tick_the_box")
 	}
 	if err := home.RemoveLocalPhotos(); err != nil {
-		return "could not remove them: " + err.Error()
+		return trf("web_photos_could_not_remove_s", err.Error())
 	}
 	slog.Info("setup page: the device's photos were removed")
 	return ""

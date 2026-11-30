@@ -23,23 +23,17 @@ func videoSection(w http.ResponseWriter, token string) {
 		}
 		return ""
 	}
-	sectionOpen(w, "video", "Video", videoSummary(c, video.Installed())...)
+	sectionOpen(w, "video", tr("web_video_title"), videoSummary(c, video.Installed())...)
 	fmt.Fprint(w, `<form method="post" action="/setup/save">`)
 	hidden(w, token, "video")
-	fmt.Fprint(w, `<p class="note" style="margin-top:0">Play a video full screen, with its sound, from an
-	  address on your network or the internet. Home Assistant sends one with the play_video action.
-	  H.264 at 720p or less plays best.</p>`)
+	fmt.Fprintf(w, `<p class="note" style="margin-top:0">%s</p>`, tr("web_video_note"))
 	if !video.Installed() {
-		fmt.Fprint(w, `<p class="note"><strong>This device's software has no video player yet.</strong> An
-		  update brings it.</p>`)
+		fmt.Fprintf(w, `<p class="note">%s</p>`, tr("web_video_no_player_note"))
 	}
 	fmt.Fprintf(w, `
-	 <p><label><input type="checkbox" name="on" value="yes" style="width:auto"%s> Play videos: from Home Assistant, and
-	  from DLNA when the next box is ticked too</label></p>
-	 <p><label><input type="checkbox" name="dlna" value="yes" style="width:auto"%s> DLNA video: from apps and media
-	  servers too (BubbleUPnP, Jellyfin, Windows Cast to device), while DLNA is on under Sound</label></p>
-	 <p class="note">Anyone on your network can send a DLNA video, so the first one from each address asks on
-	  the screen first.</p>`, checked(c.On), checked(c.DLNA))
+	 <p><label><input type="checkbox" name="on" value="yes" style="width:auto"%s> %s</label></p>
+	 <p><label><input type="checkbox" name="dlna" value="yes" style="width:auto"%s> %s</label></p>
+	 <p class="note">%s</p>`, checked(c.On), tr("web_video_play_videos"), checked(c.DLNA), tr("web_video_dlna"), tr("web_video_dlna_note"))
 	now := time.Now()
 	var live []config.AllowedAddr
 	for _, a := range c.Allowed {
@@ -48,14 +42,14 @@ func videoSection(w http.ResponseWriter, token string) {
 		}
 	}
 	if n := len(live); n > 0 {
-		fmt.Fprint(w, `<p class="note">Allowed to send videos, each for 30 days after it last sent one:</p><ul class="note">`)
+		fmt.Fprintf(w, `<p class="note">%s</p><ul class="note">`, tr("web_video_allowed"))
 		for i := len(live) - 1; i >= 0; i-- { // the most recent first
-			fmt.Fprintf(w, `<li>%s, last used %s</li>`, html.EscapeString(live[i].Addr), live[i].Used.Local().Format("Jan 2, 2006"))
+			fmt.Fprintf(w, `<li>%s</li>`, trf("web_video_s_last_used_s", html.EscapeString(live[i].Addr), live[i].Used.Local().Format("Jan 2, 2006")))
 		}
-		fmt.Fprintf(w, `</ul><p><label><input type="checkbox" name="forget" value="yes" style="width:auto"> Forget the %d %s
-		 allowed to send videos, so each asks again</label></p>`, n, plural(n, "address", "addresses"))
+		fmt.Fprintf(w, `</ul><p><label><input type="checkbox" name="forget" value="yes" style="width:auto"> %s</label></p>`,
+			trf(plural(n, "web_video_forget_d_address", "web_video_forget_d_addresses"), n))
 	}
-	fmt.Fprint(w, `<p><button type="submit">Save</button></p></form>`)
+	fmt.Fprintf(w, `<p><button type="submit">%s</button></p></form>`, tr("web_save"))
 	sectionClose(w)
 }
 
@@ -64,13 +58,13 @@ func videoSection(w http.ResponseWriter, token string) {
 func videoSummary(c config.Video, installed bool) []string {
 	switch {
 	case !installed:
-		return []string{"No video player yet"}
+		return []string{tr("web_video_no_player_yet")}
 	case !c.On:
-		return []string{"Off"}
+		return []string{tr("web_off")}
 	case c.DLNA:
-		return []string{"On", "DLNA video on"}
+		return []string{tr("web_on"), tr("web_video_dlna_on")}
 	}
-	return []string{"On"}
+	return []string{tr("web_on")}
 }
 
 func saveVideo(r *http.Request) string {
@@ -83,12 +77,12 @@ func saveVideo(r *http.Request) string {
 	}
 	if on("forget") {
 		if err := config.Set().Video().ForgetAllowed(); err != nil {
-			return "could not forget them"
+			return tr("web_video_forget_failed")
 		}
 	}
 	c := config.Get().Video
 	if c.On != on("on") || c.DLNA != on("dlna") {
-		return "could not save it"
+		return tr("web_video_save_failed")
 	}
 	slog.Info("setup page: video set", "on", c.On, "dlna", c.DLNA, "forgot", on("forget"))
 	return ""

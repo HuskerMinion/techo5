@@ -32,12 +32,11 @@ func addressSection(w http.ResponseWriter, token string) {
 // addressForm is the section for a setting, and why the last change was not kept if it was not: apart
 // from whether this device offers it, so it can be drawn where there is no Wi-Fi to ask.
 func addressForm(w http.ResponseWriter, token string, a wifi.Address, reason string) {
-	sectionOpen(w, "address", "Network address", addressSummary(a, reason)...)
+	sectionOpen(w, "address", tr("web_address_title"), addressSummary(a, reason)...)
 	fmt.Fprint(w, `<form method="post" action="/setup/save">`)
 	hidden(w, token, "address")
 	if reason != "" {
-		fmt.Fprintf(w, `<p class="bad">The last change was not kept: %s. The device kept the setting
-		 below.</p>`, html.EscapeString(reason))
+		fmt.Fprintf(w, `<p class="bad">%s</p>`, trf("web_address_not_kept_s", html.EscapeString(reason)))
 	}
 	checked := func(on bool) string {
 		if on {
@@ -51,38 +50,32 @@ func addressForm(w http.ResponseWriter, token string, a wifi.Address, reason str
 	}
 	// The address, gateway and DNS are for a fixed address: the page leaves them out while Automatic is
 	// chosen (.fixedonly, tabs.go). They are still sent, and saveAddress ignores them for Automatic.
-	fmt.Fprintf(w, `<label><input type="radio" name="mode" value="dhcp"%s> Automatic, from the router (DHCP)</label>
-	 <label><input type="radio" name="mode" value="fixed"%s> Fixed</label>
-	 <div class="fixedonly"><label for="address">Address</label>
+	fmt.Fprintf(w, `<label><input type="radio" name="mode" value="dhcp"%s> %s</label>
+	 <label><input type="radio" name="mode" value="fixed"%s> %s</label>
+	 <div class="fixedonly"><label for="address">%s</label>
 	 <input id="address" name="address" value="%s" autocomplete="off" placeholder="192.168.1.50/24">
-	 <label for="gateway">Gateway</label>
+	 <label for="gateway">%s</label>
 	 <input id="gateway" name="gateway" value="%s" autocomplete="off" placeholder="192.168.1.1">
 	 <label for="dns">DNS</label>
-	 <input id="dns" name="dns" value="%s" autocomplete="off" placeholder="the gateway">
-	 <p class="note">A fixed address can be one the router's DHCP does not hand out. Without a prefix it is
-	  /24. Up to three DNS servers, with commas between them; left empty, it asks the gateway.</p></div>
-	 <p class="note">Changing it moves this page to the new address, where the browser has to be let in
-	  again. A new fixed address is tried first: if another device has it, or the gateway does not answer
-	  from it, the device keeps the setting it had and says why here. Once kept, it is used as it is after
-	  every restart, on the Wi-Fi it was set on; on another network, or when its gateway stays silent for five
-	  minutes, the device takes an address from the router instead, and goes back to the fixed one by itself
-	  once it is on that Wi-Fi again and the gateway answers. Saving the same address again tries it again
-	  at once. Home Assistant follows the device to a new address by itself, about two minutes after the
-	  change.</p>
-	 <p><button type="submit">Save</button></p></form>`,
-		checked(!a.Fixed), checked(a.Fixed), html.EscapeString(a.CIDR()), html.EscapeString(ipString(a)), html.EscapeString(dns))
+	 <input id="dns" name="dns" value="%s" autocomplete="off" placeholder="%s">
+	 <p class="note">%s</p></div>
+	 <p class="note">%s</p>
+	 <p><button type="submit">%s</button></p></form>`,
+		checked(!a.Fixed), tr("web_address_automatic"), checked(a.Fixed), tr("web_address_fixed"), tr("web_address_address"),
+		html.EscapeString(a.CIDR()), tr("web_address_gateway"), html.EscapeString(ipString(a)), html.EscapeString(dns),
+		trAttr("web_address_dns_placeholder"), tr("web_address_fixed_note"), tr("web_address_change_note"), tr("web_save"))
 	sectionClose(w)
 }
 
 // addressSummary is the line on the shut card: automatic or fixed, with the fixed address, and when the
 // last change was not kept.
 func addressSummary(a wifi.Address, reason string) []string {
-	out := []string{"Automatic (DHCP)"}
+	out := []string{tr("web_address_sum_automatic")}
 	if a.Fixed {
-		out = []string{"Fixed", a.CIDR()}
+		out = []string{tr("web_address_sum_fixed"), a.CIDR()}
 	}
 	if reason != "" {
-		out = append(out, "last change not kept")
+		out = append(out, tr("web_address_sum_not_kept"))
 	}
 	return out
 }
@@ -111,10 +104,10 @@ func saveAddress(w http.ResponseWriter, r *http.Request) (problem string, handle
 		return err.Error(), false
 	}
 	if r.PostFormValue("mode") == "fixed" && !a.Fixed {
-		return "a fixed address needs the address itself, like 192.168.1.50/24", false
+		return trf("web_address_needs_address_s", "192.168.1.50/24"), false
 	}
 	if !wifi.AddressSupported() {
-		return "this device cannot set its network address", false
+		return tr("web_address_unsupported"), false
 	}
 	if wifi.AddressUnchanged(r.Context(), a) {
 		return "", false // the setting in use, and in place: nothing to try, nothing moves
@@ -140,18 +133,15 @@ func saveAddress(w http.ResponseWriter, r *http.Request) (problem string, handle
 		return "", false
 	}
 	head(w)
-	fmt.Fprintf(w, `<div class="wrap"><h1>%s</h1><p class="sub">Setup</p>`, html.EscapeString(deviceName()))
+	fmt.Fprintf(w, `<div class="wrap"><h1>%s</h1><p class="sub">%s</p>`, html.EscapeString(deviceName()), tr("web_setup"))
 	if a.Fixed {
 		next := "http://" + net.JoinHostPort(a.IP.String(), strconv.Itoa(web.Port)) + "/setup"
-		fmt.Fprintf(w, `<p><strong>Saved.</strong> In a moment the device moves to %s; Home Assistant
-		 finds it there by itself, within about two minutes.</p>
-		 <p><a href="%s">Open the setup page there</a> (let the browser in again on the device). If it is not
-		  found within a minute, the address did not work and the device kept the one it had: open the page
-		  there to see why.</p></div>`, html.EscapeString(a.IP.String()), html.EscapeString(next))
+		fmt.Fprintf(w, `<p>%s</p>
+		 <p>%s</p></div>`, trf("web_address_saved_moves_s", html.EscapeString(a.IP.String())),
+			trf("web_address_open_there_s", html.EscapeString(next)))
 	} else {
-		fmt.Fprint(w, `<p><strong>Saved.</strong> In a moment the device asks the router for an address.</p>
-		 <p>The setup page will be at that new address: the router's list of devices shows it, and so does the
-		  device's IP address sensor in Home Assistant.</p></div>`)
+		fmt.Fprintf(w, `<p>%s</p>
+		 <p>%s</p></div>`, tr("web_address_saved_dhcp"), tr("web_address_new_address_where"))
 	}
 	return "", true
 }

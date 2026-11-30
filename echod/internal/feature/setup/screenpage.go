@@ -21,30 +21,25 @@ func screenPageSection(w http.ResponseWriter, token string) {
 	}
 	s := config.Get().Security
 	// The key is never on the card's line: the address it makes is as good as a password.
-	sectionOpen(w, "screenpage", "Screen page", onOff(s.Screen && s.ScreenKey != ""))
+	sectionOpen(w, "screenpage", tr("web_screenpage_title"), onOff(s.Screen && s.ScreenKey != ""))
 	if !s.Screen || s.ScreenKey == "" {
-		fmt.Fprint(w, `<p style="margin:0">The screen page is off. Turn on <strong>Screen web access</strong> under
-		 Privacy &amp; Security, on the device's screen or in Home Assistant, and its address shows here.</p>`)
+		fmt.Fprintf(w, `<p style="margin:0">%s</p>`, tr("web_screenpage_off"))
 	} else {
 		k := html.EscapeString(s.ScreenKey)
-		fmt.Fprintf(w, `<p style="margin:0">The screen page is <strong>on</strong>. Its address, with its key:</p>
+		fmt.Fprintf(w, `<p style="margin:0">%s</p>
 		 <p><a id="screenlink" href="/screen.png?key=%s" style="word-break:break-all">/screen.png?key=%s</a></p>
 		 <script>var s=document.getElementById('screenlink');s.textContent=location.origin+s.getAttribute('href');</script>
-		 <form method="post" action="/setup/save">`, k, k)
+		 <form method="post" action="/setup/save">`, tr("web_screenpage_on"), k, k)
 		hidden(w, token, "screenkey")
-		fmt.Fprint(w, `<p><button type="submit" class="danger">New key</button></p></form>`)
+		fmt.Fprintf(w, `<p><button type="submit" class="danger">%s</button></p></form>`, tr("web_screenpage_new_key"))
 	}
-	fmt.Fprint(w, `<p class="note">In Home Assistant, a Generic Camera with this address as its still image URL shows
-	 the screen. Without the key the page answers nothing, so keep the address private, as you would a
-	 password: anyone on your home network who has it can see the screen, and the screen can show the camera.
-	 It is not encrypted on the way, as this page is not. A new key stops the old address working; give
-	 Home Assistant the new one.</p>`)
+	fmt.Fprintf(w, `<p class="note">%s</p>`, tr("web_screenpage_note"))
 	sectionClose(w)
 }
 
 func saveScreenKey(*http.Request) string {
 	if !config.Get().Security.Screen {
-		return "Screen web access is off"
+		return tr("web_screenpage_access_off")
 	}
 	if err := security.Get().ReplaceScreenKey(); err != nil {
 		return err.Error()

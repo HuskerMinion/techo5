@@ -98,7 +98,7 @@ func alsoOnRow(w http.ResponseWriter, token, what string) {
 	for i, id := range ids {
 		names[i] = shareName(id)
 	}
-	fmt.Fprint(w, `<fieldset class="also"><legend>Also on</legend>`)
+	fmt.Fprintf(w, `<fieldset class="also"><legend>%s</legend>`, tr("web_alsoon_legend"))
 	if len(devices) > 0 {
 		here, now := alsoOnHere(ids), alsoOnNow.drawn(w, devices)
 		fmt.Fprint(w, `<div class="also-devs">`)
@@ -107,14 +107,12 @@ func alsoOnRow(w http.ResponseWriter, token, what string) {
 				html.EscapeString(d), html.EscapeString(d), alsoOnNowNote(ids, here, now[d]), alsoOnLinkNote(config.Get().Share, ids, d))
 		}
 		fmt.Fprintf(w, `</div>
-	 <p><label><input type="checkbox" name="also_link" value="yes" style="width:auto"> Keep these in step from now on:
-	  a change on any of them reaches the others, once each device accepts on its own page</label></p>
-	 <p class="note">A save here also sends these to the devices ticked: %s. The rest of this card stays on this
-	  device. A device with sharing off, or one that keeps its own, says so below.</p>`,
-			html.EscapeString(strings.Join(names, ", ")))
+	 <p><label><input type="checkbox" name="also_link" value="yes" style="width:auto"> %s</label></p>
+	 <p class="note">%s</p>`,
+			tr("web_alsoon_keep_in_step"), trf("web_alsoon_note_s", html.EscapeString(strings.Join(names, ", "))))
 	}
 	if said != nil {
-		fmt.Fprintf(w, `<div class="also-said"><strong>After the save at %s</strong><ul>`, said.at.Format("3:04 PM"))
+		fmt.Fprintf(w, `<div class="also-said"><strong>%s</strong><ul>`, trf("web_alsoon_after_save_at_s", said.at.Format("3:04 PM")))
 		for _, l := range said.lines {
 			fmt.Fprintf(w, `<li>%s</li>`, html.EscapeString(l))
 		}
@@ -146,12 +144,12 @@ func alsoOnNowNote(ids []string, here, there map[string]string) string {
 	case asked == 0:
 		return ""
 	case len(differ) == 0:
-		return ` <small>same as here</small>`
+		return ` <small>` + tr("web_alsoon_same_as_here") + `</small>`
 	case len(differ) > alsoOnShown:
 		more := len(differ) - alsoOnShown
-		differ = append(differ[:alsoOnShown], fmt.Sprintf("%d more", more))
+		differ = append(differ[:alsoOnShown], trf("web_alsoon_d_more", more))
 	}
-	return ` <small>now: ` + html.EscapeString(strings.Join(differ, ", ")) + `</small>`
+	return ` <small>` + trf("web_alsoon_now_s", html.EscapeString(strings.Join(differ, ", "))) + `</small>`
 }
 
 // alsoOnShown is the most settings said beside a device that differ from here.
@@ -233,11 +231,11 @@ func alsoOnLinkNote(s config.Share, ids []string, d string) string {
 	}
 	switch {
 	case waiting > 0:
-		return ` <small>asked to keep in step, waiting for it to accept</small>`
+		return ` <small>` + tr("web_alsoon_waiting_to_accept") + `</small>`
 	case linked == len(ids):
-		return ` <small>kept in step</small>`
+		return ` <small>` + tr("web_alsoon_kept_in_step") + `</small>`
 	case linked > 0:
-		return fmt.Sprintf(` <small>%d of %d kept in step</small>`, linked, len(ids))
+		return ` <small>` + trf("web_alsoon_d_of_d_kept_in_step", linked, len(ids)) + `</small>`
 	}
 	return ""
 }
@@ -280,7 +278,7 @@ func alsoOnSave(r *http.Request, token, what string) {
 			got, err := alsoOnLink(ctx, id, want)
 			if err != nil {
 				slog.Warn("setup page: also on: a link was not made", "setting", id, "err", err)
-				notLinked = append(notLinked, fmt.Sprintf("%s not kept in step: %v", shareName(id), err))
+				notLinked = append(notLinked, trf("web_alsoon_s_not_kept_in_step_s", shareName(id), err.Error()))
 				continue
 			}
 			for d, outcome := range got {
@@ -335,27 +333,27 @@ func alsoOnLine(d string, copied, linked map[string]string) string {
 	}
 	switch {
 	case len(copied) == 0 || reach && took+same+kept == 0:
-		return d + ": could not be reached"
+		return trf("web_alsoon_s_not_reached", d)
 	case off && took+same+kept == 0:
-		return d + ": sharing is off there (System, Shared settings, on its own page)"
+		return trf("web_alsoon_s_sharing_off_there", d)
 	}
 	var parts []string
 	// Taken is said apart from already so: a device that had them already changed nothing, and "took it"
 	// would hide a save that sent what it had.
 	switch {
 	case took > 0 && kept == 0:
-		parts = append(parts, "took it")
+		parts = append(parts, tr("web_alsoon_took_it"))
 	case took > 0:
-		parts = append(parts, "took the rest")
+		parts = append(parts, tr("web_alsoon_took_the_rest"))
 	case same > 0:
-		parts = append(parts, "already had these")
+		parts = append(parts, tr("web_alsoon_already_had_these"))
 	}
 	if kept > 0 {
 		sort.Strings(keptNames)
-		parts = append([]string{"kept its own " + strings.ToLower(strings.Join(keptNames, ", ")) + " (Keep mine is on there)"}, parts...)
+		parts = append([]string{trf("web_alsoon_kept_its_own_s", strings.ToLower(strings.Join(keptNames, ", ")))}, parts...)
 	}
 	if missing > 0 {
-		parts = append(parts, count(missing, "setting", "settings")+" it does not have")
+		parts = append(parts, trf(plural(missing, "web_alsoon_d_setting_missing", "web_alsoon_d_settings_missing"), missing))
 	}
 	if len(linked) > 0 {
 		asked, inStep := 0, 0
@@ -369,15 +367,15 @@ func alsoOnLine(d string, copied, linked map[string]string) string {
 		}
 		switch {
 		case asked > 0:
-			parts = append(parts, "asked to keep them in step: accept on its own page, under System, Shared settings")
+			parts = append(parts, tr("web_alsoon_asked_to_keep_in_step"))
 		case inStep > 0:
-			parts = append(parts, "kept in step")
+			parts = append(parts, tr("web_alsoon_kept_in_step"))
 		}
 	}
 	if len(parts) == 0 {
-		parts = append(parts, "took none of them")
+		parts = append(parts, tr("web_alsoon_took_none"))
 	}
-	return d + ": " + strings.Join(parts, "; ")
+	return trf("web_alsoon_line_s_s", d, strings.Join(parts, "; "))
 }
 
 // alsoOnSaid is what the last save of each card sent, for the session that saved it, a short while.

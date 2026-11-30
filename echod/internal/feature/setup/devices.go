@@ -77,8 +77,8 @@ func devicesSection(w http.ResponseWriter, token string) {
 	by := alsoOnNow.drawn(w, devices)
 	if by == nil {
 		// Only for a find: nothing kept to show, and a find does not ask.
-		sectionOpen(w, "devices", "Your devices")
-		fmt.Fprint(w, `<p class="note">Your devices side by side: open the System tab to see them.</p>`)
+		sectionOpen(w, "devices", tr("web_devices_title"))
+		fmt.Fprintf(w, `<p class="note">%s</p>`, tr("web_devices_find_note"))
 		sectionClose(w)
 		return
 	}
@@ -98,35 +98,30 @@ func devicesSection(w http.ResponseWriter, token string) {
 	var summary []string
 	switch {
 	case len(answered) == 0:
-		summary = append(summary, "No device answered")
+		summary = append(summary, tr("web_devices_no_answer"))
 	case len(rows) == 0:
-		summary = append(summary, "All the same")
+		summary = append(summary, tr("web_devices_all_same"))
 	default:
-		summary = append(summary, count(len(rows), "setting differs", "settings differ"))
+		summary = append(summary, trf(plural(len(rows), "web_devices_d_setting_differs", "web_devices_d_settings_differ"), len(rows)))
 	}
 	if len(off) > 0 {
-		summary = append(summary, count(len(off), "device", "devices")+" with sharing off")
+		summary = append(summary, trf(plural(len(off), "web_devices_d_device_sharing_off", "web_devices_d_devices_sharing_off"), len(off)))
 	}
-	sectionOpen(w, "devices", "Your devices", summary...)
-	fmt.Fprint(w, `<p class="note">The devices of the house side by side: only the settings where one differs from this
-	 device are listed, and the values that differ are marked. Make all like this sends this device's value to every
-	 device, once; a device that keeps its own says so.</p>`)
+	sectionOpen(w, "devices", tr("web_devices_title"), summary...)
+	fmt.Fprintf(w, `<p class="note">%s</p>`, tr("web_devices_note"))
 	for _, d := range off {
 		if page := devicePage(d); page != "" {
-			fmt.Fprintf(w, `<p class="note"><strong>%s</strong> has sharing off. <a href="%s">Open its page</a> to turn it on, under System, Shared settings.</p>`,
-				html.EscapeString(d), html.EscapeString(page))
+			fmt.Fprintf(w, `<p class="note">%s</p>`, trf("web_devices_sharing_off_open_s_s", html.EscapeString(d), html.EscapeString(page)))
 		} else {
-			fmt.Fprintf(w, `<p class="note"><strong>%s</strong> has sharing off: turn it on on its own page, under System, Shared settings.</p>`,
-				html.EscapeString(d))
+			fmt.Fprintf(w, `<p class="note">%s</p>`, trf("web_devices_sharing_off_s", html.EscapeString(d)))
 		}
 	}
 	if len(silent) > 0 {
-		fmt.Fprintf(w, `<p class="note">Did not answer: %s. A device on a release from before this card is not asked.</p>`,
-			html.EscapeString(strings.Join(silent, ", ")))
+		fmt.Fprintf(w, `<p class="note">%s</p>`, trf("web_devices_did_not_answer_s", html.EscapeString(strings.Join(silent, ", "))))
 	}
 	if said := alsoOnSaid.get(token, "devices"); said != nil && len(said.lines) > 1 {
-		fmt.Fprintf(w, `<div class="also-said"><strong>%s, made like this device at %s</strong><ul>`,
-			html.EscapeString(said.lines[0]), said.at.Format("3:04 PM"))
+		fmt.Fprintf(w, `<div class="also-said"><strong>%s</strong><ul>`,
+			trf("web_devices_made_like_this_s_s", html.EscapeString(said.lines[0]), said.at.Format("3:04 PM")))
 		for _, l := range said.lines[1:] {
 			fmt.Fprintf(w, `<li>%s</li>`, html.EscapeString(l))
 		}
@@ -134,8 +129,8 @@ func devicesSection(w http.ResponseWriter, token string) {
 	}
 	if len(rows) > 0 {
 		fmt.Fprintf(w, `<form method="post" action="/setup/devices"><input type="hidden" name="token" value="%s">
-		 <div style="overflow-x:auto"><table class="devices"><tr><th>Setting</th><th>%s<small>this device</small></th>`,
-			html.EscapeString(token), html.EscapeString(deviceName()))
+		 <div style="overflow-x:auto"><table class="devices"><tr><th>%s</th><th>%s<small>%s</small></th>`,
+			html.EscapeString(token), tr("web_devices_setting"), html.EscapeString(deviceName()), tr("web_devices_this_device"))
 		for _, d := range answered {
 			fmt.Fprintf(w, `<th>%s</th>`, html.EscapeString(d))
 		}
@@ -153,15 +148,15 @@ func devicesSection(w http.ResponseWriter, token string) {
 					fmt.Fprintf(w, `<td>%s</td>`, html.EscapeString(v))
 				}
 			}
-			fmt.Fprintf(w, `<td><button type="submit" name="id" value="%s" aria-label="Make all like this: %s">Make all like this</button></td></tr>`,
-				html.EscapeString(row.id), html.EscapeString(row.name))
+			fmt.Fprintf(w, `<td><button type="submit" name="id" value="%s" aria-label="%s">%s</button></td></tr>`,
+				html.EscapeString(row.id), html.EscapeString(trf("web_devices_make_all_like_this_s", row.name)), tr("web_devices_make_all_like_this"))
 		}
 		fmt.Fprint(w, `</table></div></form>`)
-		fmt.Fprint(w, `<p class="note">A dash: that device keeps its own, or does not have the setting.</p>`)
+		fmt.Fprintf(w, `<p class="note">%s</p>`, tr("web_devices_dash_note"))
 	}
 	if same > 0 {
-		fmt.Fprintf(w, `<p class="note">%s the same on every device that answered.</p>`,
-			html.EscapeString(count(same, "more setting is", "more settings are")))
+		fmt.Fprintf(w, `<p class="note">%s</p>`,
+			trf(plural(same, "web_devices_d_more_setting_same", "web_devices_d_more_settings_same"), same))
 	}
 	sectionClose(w)
 }
@@ -176,15 +171,15 @@ func (f *Feature) devicesSame(w http.ResponseWriter, r *http.Request) {
 	id := r.PostFormValue("id")
 	switch {
 	case !config.Get().Share.On:
-		http.Redirect(w, r, back("devices", "problem", "turn settings sharing on first"), http.StatusSeeOther)
+		http.Redirect(w, r, back("devices", "problem", tr("web_devices_turn_sharing_on_first")), http.StatusSeeOther)
 		return
 	case !share.Shareable(id):
-		http.Redirect(w, r, back("devices", "problem", "that setting is not shared"), http.StatusSeeOther)
+		http.Redirect(w, r, back("devices", "problem", tr("web_devices_setting_not_shared")), http.StatusSeeOther)
 		return
 	}
 	devices := alsoOnDevices()
 	if len(devices) == 0 {
-		http.Redirect(w, r, back("devices", "problem", "no other device is on the network now"), http.StatusSeeOther)
+		http.Redirect(w, r, back("devices", "problem", tr("web_devices_no_other_device")), http.StatusSeeOther)
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), alsoOnWithin)

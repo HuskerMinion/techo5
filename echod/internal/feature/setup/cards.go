@@ -31,8 +31,8 @@ func toc(w io.Writer, tab string, cards []card) {
 // cardBar is the links that open every card on the tab, or shut them all and forget the ones this
 // browser kept open (open=none, which the script reads).
 func cardBar(w io.Writer, tab string) {
-	fmt.Fprintf(w, `<p class="cardbar"><a href="/setup?tab=%s&amp;open=all">Open all</a><a href="/setup?tab=%s&amp;open=none">Close all</a></p>`,
-		tab, tab)
+	fmt.Fprintf(w, `<p class="cardbar"><a href="/setup?tab=%s&amp;open=all">%s</a><a href="/setup?tab=%s&amp;open=none">%s</a></p>`,
+		tab, tr("web_cards_open_all"), tab, tr("web_cards_close_all"))
 }
 
 // cardScript keeps, in this browser only, which cards were opened or shut on the tab by hand, and opens

@@ -16,7 +16,7 @@ import (
 // The warning, word for word as it was agreed. Changing it is a decision, not an edit: this test is
 // where that shows.
 func TestTheAddonWarningIsTheAgreedText(t *testing.T) {
-	text := strings.Join(strings.Fields(addonWarning), " ")
+	text := strings.Join(strings.Fields(addonWarning()), " ")
 	want := "<p><strong>Add-ons run on this device with access to its microphones, speaker, network and your Home " +
 		"Assistant connection.</strong> They are made and kept by their authors, not by TECHO5. Being listed here means " +
 		"it was looked over when it was added. It doesn't mean it's safe, that it will keep working, or that later " +

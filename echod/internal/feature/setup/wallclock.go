@@ -37,41 +37,36 @@ func wallClockSection(w http.ResponseWriter, token string) {
 	fmt.Fprint(w, `<form method="post" action="/setup/save">`)
 	hidden(w, token, "wallclock")
 	fmt.Fprintf(w, `
-	 <p><label><input type="checkbox" name="on" value="yes" style="width:auto"%s> Show this device's timers
-	  on an Echo Wall Clock</label></p>
-	 <label for="wcaddr">Clock address</label>
-	 <input id="wcaddr" name="address" value="%s" placeholder="found by name when empty" autocomplete="off">
-	 <p class="note">The original wall clock, the round one with the LED ring. It must be unpaired from
-	  Alexa first. Choose <strong>Pair the clock</strong> first, then hold the clock's center button until the
-	  middle LED pulses amber: the device looks for it for two minutes. It stays paired to one controller, and while it is paired here its ring shows this
-	  device's timers. A timer that ends pulses the ring, and one that is canceled or paused puts its
-	  marker out. Leave the address empty to find the clock by the name it advertises.</p>`, checkedIf(wc.Enabled()),
-		html.EscapeString(wc.Address()))
+	 <p><label><input type="checkbox" name="on" value="yes" style="width:auto"%s> %s</label></p>
+	 <label for="wcaddr">%s</label>
+	 <input id="wcaddr" name="address" value="%s" placeholder="%s" autocomplete="off">
+	 <p class="note">%s</p>`, checkedIf(wc.Enabled()), tr("web_wallclock_show_timers"), tr("web_wallclock_clock_address"),
+		html.EscapeString(wc.Address()), trAttr("web_wallclock_address_placeholder"), tr("web_wallclock_note"))
 	if s := wc.Status(); s != "" {
-		fmt.Fprintf(w, `<p class="note">Now: %s</p>`, html.EscapeString(s))
+		fmt.Fprintf(w, `<p class="note">%s</p>`, trf("web_wallclock_now_s", html.EscapeString(s)))
 	}
-	fmt.Fprint(w, `
-	 <p><button type="submit">Save</button>
-	  <button type="submit" name="pair" value="yes" class="quiet">Pair the clock</button></p>
-	 </form>`)
+	fmt.Fprintf(w, `
+	 <p><button type="submit">%s</button>
+	  <button type="submit" name="pair" value="yes" class="quiet">%s</button></p>
+	 </form>`, tr("web_save"), tr("web_wallclock_pair_the_clock"))
 	sectionClose(w)
 }
 
 // wallClockSummary is the line on the shut card: on or off, and what the clock is doing when it is on.
 func wallClockSummary(on bool, status string) []string {
 	if !on {
-		return []string{"Off"}
+		return []string{tr("web_off")}
 	}
 	if status == "" {
-		return []string{"On"}
+		return []string{tr("web_on")}
 	}
-	return []string{"On", status}
+	return []string{tr("web_on"), status}
 }
 
 func saveWallClock(r *http.Request) string {
 	wc := wallClocks()
 	if !wc.Here() {
-		return "this device has no wall clock"
+		return tr("web_wallclock_no_wall_clock")
 	}
 	on := r.PostFormValue("on") == "yes"
 	address := strings.TrimSpace(r.PostFormValue("address"))
@@ -82,7 +77,7 @@ func saveWallClock(r *http.Request) string {
 		return ""
 	}
 	if !on {
-		return "turn the wall clock on, then pair"
+		return tr("web_wallclock_turn_on_then_pair")
 	}
 	if err := wc.Pair(); err != nil {
 		return err.Error()

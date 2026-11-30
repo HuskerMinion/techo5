@@ -29,16 +29,16 @@ func (f *Feature) historyClear(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Method != http.MethodPost {
-		http.Error(w, "clear the history with POST", http.StatusMethodNotAllowed)
+		http.Error(w, tr("web_history_clear_with_post"), http.StatusMethodNotAllowed)
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, maxBody)
 	if err := r.ParseForm(); err != nil || !sameToken(r.PostFormValue("token"), token) {
-		http.Error(w, "that did not come from this page", http.StatusForbidden)
+		http.Error(w, tr("web_history_not_from_page"), http.StatusForbidden)
 		return
 	}
 	if !layout.HasMicrophone() {
-		http.Error(w, "this device has no voice requests", http.StatusNotFound)
+		http.Error(w, tr("web_history_no_voice_requests"), http.StatusNotFound)
 		return
 	}
 	clearTurns()
@@ -51,20 +51,19 @@ func historySection(w http.ResponseWriter, token string) {
 		return
 	}
 	turns := pastTurns()
-	sectionOpen(w, "history", "Recent voice requests", historySummary(turns)...)
-	fmt.Fprint(w, `<p class="note" style="margin-top:0">The last 10 voice requests this device took, newest first: when, which
-	  assistant, the wake word's score, what was heard, the reply, how it ended and how long each part took. Kept
-	  in memory only: never saved, never in the diagnostics download, and gone when the device restarts. Like
-	  Send voice text, the words are left out while that is off.</p>`)
+	sectionOpen(w, "history", tr("web_history_title"), historySummary(turns)...)
+	fmt.Fprintf(w, `<p class="note" style="margin-top:0">%s</p>`, tr("web_history_note"))
 	if len(turns) == 0 {
-		fmt.Fprint(w, `<p class="note">Nothing yet.</p>`)
+		fmt.Fprintf(w, `<p class="note">%s</p>`, tr("web_history_nothing_yet_dot"))
 	} else {
-		fmt.Fprint(w, `<div style="overflow-x:auto"><table class="scores"><thead><tr><th>Time</th><th>Assistant</th>
-		 <th>Score</th><th>Heard</th><th>Reply</th><th>Ended</th><th>Took</th></tr></thead><tbody>`)
+		fmt.Fprintf(w, `<div style="overflow-x:auto"><table class="scores"><thead><tr><th>%s</th><th>%s</th>
+		 <th>%s</th><th>%s</th><th>%s</th><th>%s</th><th>%s</th></tr></thead><tbody>`,
+			tr("web_history_col_time"), tr("web_history_col_assistant"), tr("web_history_col_score"),
+			tr("web_history_col_heard"), tr("web_history_col_reply"), tr("web_history_col_ended"), tr("web_history_col_took"))
 		for _, t := range turns {
 			heard, reply := html.EscapeString(t.Heard), html.EscapeString(t.Reply)
 			if t.Withheld {
-				heard, reply = `<span class="note">(not kept: Send voice text is off)</span>`, ""
+				heard, reply = `<span class="note">`+tr("web_history_not_kept")+`</span>`, ""
 			}
 			score := t.Score
 			if score == "" {
@@ -78,8 +77,8 @@ func historySection(w http.ResponseWriter, token string) {
 	}
 	// Refresh differs from the page's own address in more than its fragment, so following it reloads.
 	fmt.Fprintf(w, `<form method="post" action="/setup/history/clear" class="btns"><input type="hidden" name="token" value="%s">
-	 <a href="/setup?tab=voice&amp;history=1&amp;open=history#sec-history">Refresh</a>
-	 <button type="submit">Clear</button></form>`, html.EscapeString(token))
+	 <a href="/setup?tab=voice&amp;history=1&amp;open=history#sec-history">%s</a>
+	 <button type="submit">%s</button></form>`, html.EscapeString(token), tr("web_history_refresh"), tr("web_history_clear"))
 	sectionClose(w)
 }
 
@@ -87,7 +86,7 @@ func historySection(w http.ResponseWriter, token string) {
 // Never what was said.
 func historySummary(turns []activity.Past) []string {
 	if len(turns) == 0 {
-		return []string{"Nothing yet"}
+		return []string{tr("web_history_nothing_yet")}
 	}
 	newest := turns[0].At
 	for _, t := range turns {
@@ -95,13 +94,16 @@ func historySummary(turns []activity.Past) []string {
 			newest = t.At
 		}
 	}
-	return []string{count(len(turns), "request", "requests"), "last " + newest.Local().Format("Jan 2, 3:04 PM")}
+	return []string{count(len(turns), tr("web_history_request"), tr("web_history_requests")),
+		trf("web_history_last_s", newest.Local().Format("Jan 2, 3:04 PM"))}
 }
 
 // took is the parts of a turn that have a time, in seconds.
 func took(t activity.Past) string {
 	out := ""
-	for _, p := range []struct{ name, ms string }{{"listen", t.ListenMS}, {"think", t.ThinkMS}, {"reply", t.ReplyMS}} {
+	for _, p := range []struct{ name, ms string }{
+		{tr("web_history_listen"), t.ListenMS}, {tr("web_history_think"), t.ThinkMS}, {tr("web_history_reply"), t.ReplyMS},
+	} {
 		ms, err := strconv.Atoi(p.ms)
 		if err != nil {
 			continue
@@ -109,7 +111,7 @@ func took(t activity.Past) string {
 		if out != "" {
 			out += ", "
 		}
-		out += fmt.Sprintf("%s %.1f seconds", p.name, float64(ms)/1000)
+		out += trf("web_history_s_f_seconds", p.name, float64(ms)/1000)
 	}
 	return out
 }

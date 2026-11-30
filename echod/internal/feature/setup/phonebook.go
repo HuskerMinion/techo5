@@ -25,21 +25,17 @@ func phoneBookSection(w http.ResponseWriter, token string) {
 	contacts := phone.Get().Contacts()
 	book := phone.FormatContacts(contacts)
 	byVoice := phone.CallByVoice()
-	sectionOpen(w, "phonebook", "Phone book", phoneBookSummary(len(contacts), byVoice)...)
+	sectionOpen(w, "phonebook", tr("web_phonebook_title"), phoneBookSummary(len(contacts), byVoice)...)
 	fmt.Fprint(w, `<form method="post" action="/setup/save">`)
 	hidden(w, token, "phonebook")
-	fmt.Fprintf(w, `<label for="contacts">Contacts, one to a line</label>
+	fmt.Fprintf(w, `<label for="contacts">%s</label>
 	 <textarea id="contacts" name="contacts" rows="6" autocomplete="off" spellcheck="false" placeholder="Mom|Mother = 15551234567">%s</textarea>
 	 <input type="hidden" name="was_contacts" value="%s">
-	 <p class="note">A name, an equals sign and the number: <code>Alex = 15551234567</code>. Other names for
-	  the same person go after the first, each after a <code>|</code>: <code>Mom|Mother = 15551234567</code>.
-	  The first name is the one the screen shows; voice can use any of them. Up to %d contacts, and a
-	  name only once. Home Assistant's <code>phone_contacts</code> action sets the same list.</p>
-	 <p><label><input type="checkbox" name="byvoice" value="yes" style="width:auto"%s> Call contacts by voice:
-	  "call Mom" said to this device calls Mom's number, after saying whom it is calling. The stop word or
-	  Hang up within a few seconds calls it off.</label><input type="hidden" name="was_byvoice" value="%t"></p>
-	 <p><button type="submit">Save</button></p></form>`,
-		html.EscapeString(book), html.EscapeString(book), phone.MaxContacts, checkedIf(byVoice), byVoice)
+	 <p class="note">%s</p>
+	 <p><label><input type="checkbox" name="byvoice" value="yes" style="width:auto"%s> %s</label><input type="hidden" name="was_byvoice" value="%t"></p>
+	 <p><button type="submit">%s</button></p></form>`,
+		tr("web_phonebook_contacts"), html.EscapeString(book), html.EscapeString(book), trf("web_phonebook_how_d", phone.MaxContacts),
+		checkedIf(byVoice), tr("web_phonebook_by_voice"), byVoice, tr("web_save"))
 	sectionClose(w)
 }
 
@@ -49,14 +45,14 @@ func phoneBookSummary(n int, byVoice bool) []string {
 	var out []string
 	switch n {
 	case 0:
-		out = append(out, "None added")
+		out = append(out, tr("web_phonebook_sum_none"))
 	case 1:
-		out = append(out, "1 contact")
+		out = append(out, tr("web_phonebook_sum_one"))
 	default:
-		out = append(out, fmt.Sprintf("%d contacts", n))
+		out = append(out, trf("web_phonebook_sum_d", n))
 	}
 	if byVoice && n > 0 {
-		out = append(out, "call by voice on")
+		out = append(out, tr("web_phonebook_sum_by_voice"))
 	}
 	return out
 }

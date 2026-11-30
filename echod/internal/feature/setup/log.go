@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -64,7 +65,7 @@ func (f *Feature) logPage(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	head(w)
-	fmt.Fprint(w, logPageHTML)
+	fmt.Fprint(w, logPageHTML())
 }
 
 // logStream is the log as server-sent events: the last lines first, then each as it comes. A browser that
@@ -72,21 +73,21 @@ func (f *Feature) logPage(w http.ResponseWriter, r *http.Request) {
 func (f *Feature) logStream(w http.ResponseWriter, r *http.Request) {
 	token, in := f.session(r)
 	if !in {
-		http.Error(w, "not let in", http.StatusForbidden)
+		http.Error(w, tr("web_log_not_let_in"), http.StatusForbidden)
 		return
 	}
 	if r.Method != http.MethodGet {
-		http.Error(w, "follow the log with GET", http.StatusMethodNotAllowed)
+		http.Error(w, tr("web_log_follow_with_get"), http.StatusMethodNotAllowed)
 		return
 	}
 	flush, ok := w.(http.Flusher)
 	if !ok {
-		http.Error(w, "this connection cannot stream", http.StatusInternalServerError)
+		http.Error(w, tr("web_log_cannot_stream"), http.StatusInternalServerError)
 		return
 	}
 	if logViewers.Add(1) > maxLogViewers {
 		logViewers.Add(-1)
-		http.Error(w, "the log is being followed twice already", http.StatusTooManyRequests)
+		http.Error(w, tr("web_log_followed_twice"), http.StatusTooManyRequests)
 		return
 	}
 	defer logViewers.Add(-1)
@@ -175,9 +176,33 @@ func (f *Feature) logStream(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// logPageHTML is the view. The script only ever sets textContent, so nothing in the log can become markup.
-const logPageHTML = `<div class="wrap"><h1>Log</h1>
-<p class="sub"><a href="/setup?tab=status">Back to setup</a></p>
+// logPageHTML is the view, in the page's words: put in where the {{...}} marks are, as text, as an
+// attribute's value, or as a string literal in the script. The script only ever sets textContent, so
+// nothing in the log can become markup.
+func logPageHTML() string {
+	return strings.NewReplacer(
+		"{{log}}", tr("web_log_title"),
+		"{{back}}", tr("web_log_back_to_setup"),
+		"{{pause}}", tr("web_log_pause"),
+		"{{show}}", tr("web_log_show"),
+		"{{info}}", tr("web_log_info_and_up"),
+		"{{warn}}", tr("web_log_warnings_and_up"),
+		"{{errors}}", tr("web_log_errors_only"),
+		"{{filter}}", trAttr("web_log_filter_text"),
+		"{{download}}", tr("web_log_download"),
+		"{{note}}", tr("web_log_note"),
+		"{{jspause}}", trJS("web_log_pause"),
+		"{{jsfollow}}", trJS("web_log_follow"),
+		"{{jsfollowing}}", trJS("web_log_following"),
+		"{{jsmissed}}", trJS("web_log_lines_missed"),
+		"{{jsended}}", trJS("web_log_stream_ended"),
+		"{{jsnotfollowing}}", trJS("web_log_not_following"),
+		"{{jsreconnecting}}", trJS("web_log_reconnecting"),
+	).Replace(logPageText)
+}
+
+const logPageText = `<div class="wrap"><h1>{{log}}</h1>
+<p class="sub"><a href="/setup?tab=status">{{back}}</a></p>
 <style>
  .logbar{display:flex;gap:.6rem;flex-wrap:wrap;align-items:center;margin:0 0 .6rem}
  .logbar select,.logbar input{width:auto}
@@ -188,18 +213,15 @@ const logPageHTML = `<div class="wrap"><h1>Log</h1>
  #logbox .W{color:var(--bad);opacity:.8} #logbox .E{color:var(--bad);font-weight:600}
 </style>
 <div class="logbar">
- <button type="button" id="logfollow" class="quiet">Pause</button>
- <label for="loglevel" class="note" style="margin:0">Show</label>
- <select id="loglevel"><option value="I">Info and up</option><option value="W">Warnings and up</option><option value="E">Errors only</option></select>
- <input id="logfind" type="search" placeholder="Filter text" aria-label="Filter text">
- <button type="button" id="logsave" class="quiet">Download</button>
+ <button type="button" id="logfollow" class="quiet">{{pause}}</button>
+ <label for="loglevel" class="note" style="margin:0">{{show}}</label>
+ <select id="loglevel"><option value="I">{{info}}</option><option value="W">{{warn}}</option><option value="E">{{errors}}</option></select>
+ <input id="logfind" type="search" placeholder="{{filter}}" aria-label="{{filter}}">
+ <button type="button" id="logsave" class="quiet">{{download}}</button>
  <span id="logstate" class="note"></span>
 </div>
 <div id="logbox" role="log" aria-live="off"></div>
-<p class="note">The last lines of the device's log, then each new one as it is written. Addresses, network names, keys and
- serial numbers are replaced before a line reaches this page, as in the diagnostics download. Names of rooms and
- devices can still show, so look before you share it. Download saves the lines shown, with the filter applied.
- This view needs script, and watching does not keep the page open.</p>
+<p class="note">{{note}}</p>
 <script>
 (()=>{
  const box=document.getElementById('logbox'),state=document.getElementById('logstate'),
@@ -221,7 +243,7 @@ const logPageHTML = `<div class="wrap"><h1>Log</h1>
   if(lines.length>keep){lines.shift();draw();return}
   if(shown(l)){box.appendChild(row(l));if(follow)box.scrollTop=box.scrollHeight}
  }
- btn.onclick=()=>{follow=!follow;btn.textContent=follow?'Pause':'Follow';if(follow){for(const l of held)add(l);held=[];box.scrollTop=box.scrollHeight}};
+ btn.onclick=()=>{follow=!follow;btn.textContent=follow?{{jspause}}:{{jsfollow}};if(follow){for(const l of held)add(l);held=[];box.scrollTop=box.scrollHeight}};
  lvl.onchange=find.oninput=draw;
  document.getElementById('logsave').onclick=()=>{
   const body=lines.filter(shown).map(text).join('\n')+'\n';
@@ -230,10 +252,10 @@ const logPageHTML = `<div class="wrap"><h1>Log</h1>
   a.download='techo5-log.txt';document.body.appendChild(a);a.click();a.remove();
  };
  const es=new EventSource('/setup/log/stream');
- es.onopen=()=>{state.textContent='Following'};
+ es.onopen=()=>{state.textContent={{jsfollowing}}};
  es.onmessage=e=>{try{const l=JSON.parse(e.data);if(follow)add(l);else{held.push(l);if(held.length>keep)held.shift()}}catch(x){}};
- es.addEventListener('lost',e=>{state.textContent=e.data+' lines were missed'});
- es.addEventListener('end',()=>{state.textContent='Stream ended; reload to follow again';es.close()});
- es.onerror=()=>{state.textContent=es.readyState===2?'Not following (locked or too many viewers)':'Reconnecting...'};
+ es.addEventListener('lost',e=>{state.textContent={{jsmissed}}.replace('%s',()=>e.data)});
+ es.addEventListener('end',()=>{state.textContent={{jsended}};es.close()});
+ es.onerror=()=>{state.textContent=es.readyState===2?{{jsnotfollowing}}:{{jsreconnecting}}};
 })();
 </script></div>`

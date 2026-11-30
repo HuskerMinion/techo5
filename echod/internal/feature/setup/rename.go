@@ -34,22 +34,22 @@ func rename(to string, acknowledged bool) string {
 	to = strings.TrimSpace(to)
 	switch {
 	case to == "":
-		return "the device needs a name"
+		return tr("web_rename_needs_name")
 	case !utf8.ValidString(to):
-		return "a name has to be UTF-8 text"
+		return tr("web_rename_utf8")
 	case utf8.RuneCountInString(to) > nameLimit:
-		return "a name is at most 31 characters"
+		return trf("web_rename_too_long_d", nameLimit)
 	case strings.ContainsAny(to, "\n\r\t"):
-		return "a name is one line"
+		return tr("web_rename_one_line")
 	case strings.IndexFunc(to, unseen.Rune) >= 0:
-		return "a name cannot hold control, text-direction or invisible characters"
+		return tr("web_rename_unseen")
 	case to == config.Get().Device.Name:
-		return "that is already its name"
+		return tr("web_rename_same")
 	case !acknowledged:
-		return "tick the box to say you know the entity ids in Home Assistant do not change with it"
+		return tr("web_rename_tick")
 	}
 	if err := os.WriteFile(layout.NamePath, []byte(to+"\n"), 0o644); err != nil {
-		return "could not write the name: " + err.Error()
+		return trf("web_rename_write_failed_s", err.Error())
 	}
 	slog.Warn("device renamed from the setup page; restarting to announce it",
 		"from", config.Get().Device.Name, "to", to)

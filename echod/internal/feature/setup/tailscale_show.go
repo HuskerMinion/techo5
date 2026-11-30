@@ -24,17 +24,16 @@ func tailscaleSection(w http.ResponseWriter, token string) {
 		return
 	}
 	st := tailscale.Get().State()
-	where := "Not on a tailnet."
+	where := tr("web_tailscale_not_on_tailnet")
 	switch {
 	case st.State == "Running" && st.Name != "" && st.Control != "":
-		where = "On the tailnet as <strong>" + html.EscapeString(st.Name) + "</strong> (" + html.EscapeString(st.IP) +
-			"), through the Headscale at " + html.EscapeString(st.Control) + "."
+		where = trf("web_tailscale_on_as_s_s_through_s", html.EscapeString(st.Name), html.EscapeString(st.IP), html.EscapeString(st.Control))
 	case st.State == "Running" && st.Name != "":
-		where = "On the tailnet as <strong>" + html.EscapeString(st.Name) + "</strong> (" + html.EscapeString(st.IP) + ")."
+		where = trf("web_tailscale_on_as_s_s", html.EscapeString(st.Name), html.EscapeString(st.IP))
 	case st.On && st.Problem != "":
 		where = html.EscapeString(st.Problem)
 	case st.On:
-		where = "Starting."
+		where = tr("web_tailscale_starting_sentence")
 	}
 	tailscaleForm(w, token, where, tailscaleSummary(st)...)
 }
@@ -44,13 +43,13 @@ func tailscaleSection(w http.ResponseWriter, token string) {
 func tailscaleSummary(st tailscale.Status) []string {
 	switch {
 	case st.State == "Running" && st.Name != "":
-		return []string{"On as " + st.Name}
+		return []string{trf("web_tailscale_on_as_s", st.Name)}
 	case st.On && st.Problem != "":
-		return []string{"On", "not connected"}
+		return []string{tr("web_on"), tr("web_tailscale_not_connected")}
 	case st.On:
-		return []string{"Starting"}
+		return []string{tr("web_tailscale_starting")}
 	}
-	return []string{"Off"}
+	return []string{tr("web_off")}
 }
 
 // tailscaleForm is the section's form, with where the device stands said above it (as HTML) and on its
@@ -62,16 +61,13 @@ func tailscaleForm(w http.ResponseWriter, token, where string, summary ...string
 	hidden(w, token, "tailscale")
 	fmt.Fprintf(w, `<p class="note">%s</p>
 	 %s
-	 <label for="tscontrol">Headscale server</label>
+	 <label for="tscontrol">%s</label>
 	 <input id="tscontrol" name="control" type="url" inputmode="url" autocomplete="off" maxlength="253" placeholder="https://headscale.example.com">
-	 <p class="note">An auth key from the Tailscale admin console, tagged <strong>tag:techo5</strong>. It joins
-	  the device to your tailnet once and is not kept; after that the device rejoins by itself. Over the
-	  tailnet, Home Assistant reaches the device on its encrypted link, and nothing else answers but the
-	  setup page while Remote setup is on.</p>
-	 <p class="note">With your own Headscale, give its address and a pre-auth key from it
-	  (<code>headscale preauthkeys create</code>); leave the server empty for Tailscale's.</p>
-	 <p><button type="submit">Join</button></p></form>`, where,
-		onceField("tskey", "Auth key", "key", `required placeholder="tskey-auth-..."`))
+	 <p class="note">%s</p>
+	 <p class="note">%s</p>
+	 <p><button type="submit">%s</button></p></form>`, where,
+		onceField("tskey", tr("web_tailscale_auth_key"), "key", `required placeholder="tskey-auth-..."`),
+		tr("web_tailscale_headscale_server"), tr("web_tailscale_key_note"), tr("web_tailscale_headscale_note"), tr("web_tailscale_join"))
 	sectionClose(w)
 }
 
@@ -79,12 +75,12 @@ func tailscaleForm(w http.ResponseWriter, token, where string, summary ...string
 func saveTailscale(r *http.Request) string {
 	key := strings.TrimSpace(r.PostFormValue("key"))
 	if key == "" {
-		return "type the auth key first"
+		return tr("web_tailscale_type_key_first")
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 	defer cancel()
 	if err := tailscale.Get().Login(ctx, key, r.PostFormValue("control")); err != nil {
-		return "could not join: " + err.Error()
+		return trf("web_tailscale_join_failed_s", err.Error())
 	}
 	return ""
 }
@@ -92,16 +88,15 @@ func saveTailscale(r *http.Request) string {
 // statusTailnet writes, for the Status tab, where the device stands on the tailnet when it is meant to
 // be on one; nothing when it is not turned on.
 func statusTailnet(w http.ResponseWriter) {
-	more := ` <a href="/setup?tab=network">Network</a> has it.`
 	if hasTailnet() {
 		st := tailscale.Get().State()
 		switch {
 		case st.State == "Running" && st.Name != "":
-			statusLine(w, "ok", "Tailscale", "on the tailnet as <strong>"+html.EscapeString(st.Name)+"</strong>.")
+			statusLine(w, "ok", "Tailscale", trf("web_tailscale_status_on_as_s", html.EscapeString(st.Name)))
 		case st.On && st.Problem != "":
-			statusLine(w, "bad", "Tailscale", "is not on the tailnet: "+html.EscapeString(st.Problem)+more)
+			statusLine(w, "bad", "Tailscale", trf("web_tailscale_status_problem_s", html.EscapeString(st.Problem))+" "+tr("web_tailscale_status_network_has_it"))
 		case st.On:
-			statusLine(w, "", "Tailscale", "is starting.")
+			statusLine(w, "", "Tailscale", tr("web_tailscale_status_starting"))
 		}
 	}
 }

@@ -29,12 +29,12 @@ type ThemeChoices struct {
 	Auto     bool
 }
 
-// themeModeChoices are the modes as the page names them, with what the config keeps. Home Assistant's
-// Theme mode names them Dark, Light and Auto (display/theme_mode.go).
+// themeModeChoices are the modes, by the keys of the page's words for them, with what the config
+// keeps. Home Assistant's Theme mode names them Dark, Light and Auto (display/theme_mode.go).
 var themeModeChoices = []struct{ label, value string }{
-	{"Dark", ""},
-	{"Light", config.ThemeModeLight},
-	{"Auto, by the room's light", config.ThemeModeAuto},
+	{"web_theme_dark", ""},
+	{"web_theme_light", config.ThemeModeLight},
+	{"web_theme_auto_by_room_light", config.ThemeModeAuto},
 }
 
 // modeChoices are the modes the section offers: Auto only where tc says.
@@ -45,9 +45,10 @@ func (tc *ThemeChoices) modeChoices() []struct{ label, value string } {
 	return themeModeChoices[:2]
 }
 
-// colorRoles are the five colors, as the form names them and as the page says them.
+// colorRoles are the five colors, as the form names them and by the keys of the page's words for them.
 var colorRoles = [5]struct{ key, label string }{
-	{"ground", "Ground"}, {"accent", "Accent"}, {"text", "Text"}, {"dim", "Dim text"}, {"rules", "Rules"},
+	{"ground", "web_theme_ground"}, {"accent", "web_theme_accent"}, {"text", "web_theme_text"},
+	{"dim", "web_theme_dim_text"}, {"rules", "web_theme_rules"},
 }
 
 // themeChoices are the screen's theme choices, or nil where the screen has no themes.
@@ -86,11 +87,11 @@ func themeSummary(sc config.Screen, auto bool) []string {
 	}
 	switch {
 	case sc.ThemeMode == config.ThemeModeLight:
-		return []string{"Light", light}
+		return []string{tr("web_theme_light"), light}
 	case sc.ThemeMode == config.ThemeModeAuto && auto:
-		return []string{"Auto", dark + " and " + light}
+		return []string{tr("web_theme_auto"), trf("web_theme_s_and_s", dark, light)}
 	}
-	return []string{"Dark", dark}
+	return []string{tr("web_theme_dark"), dark}
 }
 
 // themeOptions writes a select's options for the themes, the one named selected.
@@ -106,32 +107,28 @@ func themeSection(w http.ResponseWriter, token string) {
 		return
 	}
 	sc := config.Get().Screen
-	sectionOpen(w, "themes", "Themes", themeSummary(sc, tc.Auto)...)
+	sectionOpen(w, "themes", tr("web_theme_title"), themeSummary(sc, tc.Auto)...)
 	fmt.Fprint(w, `<form method="post" action="/setup/save">`)
 	hidden(w, token, "themes")
-	fmt.Fprint(w, `<label for="darktheme">Dark theme</label><select id="darktheme" name="dark">`)
+	fmt.Fprintf(w, `<label for="darktheme">%s</label><select id="darktheme" name="dark">`, tr("web_theme_dark_theme"))
 	themeOptions(w, themeNames(false), sc.ThemeFor(false))
-	fmt.Fprint(w, `</select><label for="lighttheme">Light theme</label><select id="lighttheme" name="light">`)
+	fmt.Fprintf(w, `</select><label for="lighttheme">%s</label><select id="lighttheme" name="light">`, tr("web_theme_light_theme"))
 	themeOptions(w, themeNames(true), sc.ThemeFor(true))
-	fmt.Fprint(w, `</select><label for="thememode">Theme mode</label><select id="thememode" name="mode">`)
+	fmt.Fprintf(w, `</select><label for="thememode">%s</label><select id="thememode" name="mode">`, tr("web_theme_theme_mode"))
 	for _, m := range tc.modeChoices() {
-		fmt.Fprintf(w, `<option value="%s"%s>%s</option>`, m.value, selected(m.value == sc.ThemeMode), m.label)
+		fmt.Fprintf(w, `<option value="%s"%s>%s</option>`, m.value, selected(m.value == sc.ThemeMode), tr(m.label))
 	}
-	fmt.Fprint(w, `</select>
-	 <p class="note">Dark wears the dark theme, as the screen always has.`)
+	fmt.Fprintf(w, `</select>
+	 <p class="note">%s`, tr("web_theme_dark_note"))
 	if tc.Auto {
-		fmt.Fprint(w, ` Auto wears the light theme in a lit
-	  room and the dark theme in a dim one, once the room has stayed that way about a minute, by the light
-	  sensor auto-brightness uses; until the sensor has a reading it stays dark.`)
+		fmt.Fprint(w, " "+tr("web_theme_auto_note"))
 	}
-	fmt.Fprint(w, ` The night clock keeps its own
-	  look. Also <strong>Theme mode</strong>, <strong>Theme</strong> (the dark theme) and <strong>Light
-	  theme</strong> in Home Assistant.</p>
-	 <p><button type="submit">Save</button></p></form>`)
+	fmt.Fprintf(w, ` %s</p>
+	 <p><button type="submit">%s</button></p></form>`, tr("web_theme_night_clock_note"), tr("web_save"))
 
 	start := pageColors()
 	forLight := tc.LightNow != nil && tc.LightNow()
-	fmt.Fprint(w, `<h3>Custom colors</h3><form method="post" action="/setup/save">`)
+	fmt.Fprintf(w, `<h3>%s</h3><form method="post" action="/setup/save">`, tr("web_theme_custom_colors"))
 	hidden(w, token, "theme-colors")
 	for i, c := range start.Hex() {
 		k := colorRoles[i].key
@@ -139,18 +136,16 @@ func themeSection(w http.ResponseWriter, token string) {
 		 <div style="display:flex;gap:.5rem;align-items:center"><input type="color" id="pick-%s" value="%s" aria-label="%s"
 		  style="width:3.2rem;height:2.6rem;padding:.15rem;flex:none"><input id="hex-%s" name="%s" value="%s" maxlength="7"
 		  pattern="#[0-9a-fA-F]{6}" spellcheck="false" autocomplete="off"></div>`,
-			k, colorRoles[i].label, k, c, colorRoles[i].label, k, k, c)
+			k, tr(colorRoles[i].label), k, c, trAttr(colorRoles[i].label), k, k, c)
 	}
-	fmt.Fprintf(w, `<label for="colorsfor">Use them for</label><select id="colorsfor" name="for">
-	 <option value="dark"%s>The dark theme</option><option value="light"%s>The light theme</option></select>
-	 <div class="btns"><button type="button" class="quiet" id="match">Match the accent</button>
-	  <button type="submit">Use these colors</button></div>
-	 <p id="matchsays" class="note">Pick a color, or type it as #rrggbb. They start from the theme the screen wears
-	  now. Match the accent fills in the other four from the accent's hue, dark or light for the theme they are
-	  for; change any of them after. Using them makes that theme Custom; each theme keeps a Custom of its
-	  own.</p></form>`,
-		selected(!forLight), selected(forLight))
-	fmt.Fprint(w, `<script>
+	fmt.Fprintf(w, `<label for="colorsfor">%s</label><select id="colorsfor" name="for">
+	 <option value="dark"%s>%s</option><option value="light"%s>%s</option></select>
+	 <div class="btns"><button type="button" class="quiet" id="match">%s</button>
+	  <button type="submit">%s</button></div>
+	 <p id="matchsays" class="note">%s</p></form>`,
+		tr("web_theme_use_them_for"), selected(!forLight), tr("web_theme_the_dark_theme"), selected(forLight), tr("web_theme_the_light_theme"),
+		tr("web_theme_match_accent"), tr("web_theme_use_these_colors"), tr("web_theme_colors_note"))
+	fmt.Fprintf(w, `<script>
 	 (() => {
 	   const keys = ['ground', 'accent', 'text', 'dim', 'rules'], hex = /^#[0-9a-fA-F]{6}$/;
 	   const el = (id) => document.getElementById(id);
@@ -163,7 +158,7 @@ func themeSection(w http.ResponseWriter, token string) {
 	   }
 	   el('match').addEventListener('click', async () => {
 	     const say = el('matchsays'), accent = el('hex-accent').value.trim();
-	     if (!hex.test(accent)) { say.textContent = 'The accent has to be a #rrggbb color first.'; return; }
+	     if (!hex.test(accent)) { say.textContent = %s; return; }
 	     const light = el('colorsfor').value === 'light' ? '1' : '';
 	     try {
 	       const r = await fetch('/setup/theme-match?accent=' + encodeURIComponent(accent) + '&light=' + light);
@@ -174,12 +169,13 @@ func themeSection(w http.ResponseWriter, token string) {
 	         if (hex.test(c[k] || '')) { el('hex-' + k).value = c[k]; el('pick-' + k).value = c[k]; }
 	       }
 	       say.textContent = deeper
-	         ? 'Filled in from the accent, which was made deeper so it can be read on a light ground. Use these colors to keep them.'
-	         : 'Filled in from the accent. Use these colors to keep them.';
-	     } catch (e) { say.textContent = 'The colors could not be worked out.'; }
+	         ? %s
+	         : %s;
+	     } catch (e) { say.textContent = %s; }
 	   });
 	 })();
-	 </script>`)
+	 </script>`, trJS("web_theme_js_accent_first"), trJS("web_theme_js_filled_deeper"), trJS("web_theme_js_filled"),
+		trJS("web_theme_js_not_worked_out"))
 	sectionClose(w)
 }
 
@@ -187,17 +183,17 @@ func themeSection(w http.ResponseWriter, token string) {
 func saveThemes(r *http.Request) string {
 	tc := themeChoices()
 	if tc == nil {
-		return "this device has no themes"
+		return tr("web_theme_no_themes")
 	}
 	dark, light, mode := r.PostFormValue("dark"), r.PostFormValue("light"), r.PostFormValue("mode")
 	if !slices.Contains(themeNames(false), dark) || !slices.Contains(themeNames(true), light) {
-		return "that is not a theme this device has"
+		return tr("web_theme_not_a_theme")
 	}
 	if !slices.ContainsFunc(tc.modeChoices(), func(m struct{ label, value string }) bool { return m.value == mode }) {
-		return "that is not a theme mode this device has"
+		return tr("web_theme_not_a_mode")
 	}
 	if err := config.Set().Screen().Themes(dark, light, mode); err != nil {
-		return "the themes could not be saved"
+		return tr("web_theme_not_saved")
 	}
 	if tc.Changed != nil {
 		tc.Changed()
@@ -211,7 +207,7 @@ func saveThemes(r *http.Request) string {
 func saveThemeColors(r *http.Request) string {
 	tc := themeChoices()
 	if tc == nil {
-		return "this device has no themes"
+		return tr("web_theme_no_themes")
 	}
 	var typed [5]string
 	for i, c := range colorRoles {
@@ -219,16 +215,16 @@ func saveThemeColors(r *http.Request) string {
 	}
 	p, ok := palette.FromHex("Custom", typed[:]...)
 	if !ok {
-		return "each color has to be a #rrggbb color, like #e9a23b"
+		return tr("web_theme_color_rrggbb")
 	}
 	which := r.PostFormValue("for")
 	if which != "dark" && which != "light" {
-		return "the colors have to be for the dark theme or the light one"
+		return tr("web_theme_colors_for")
 	}
 	hx := p.Hex()
 	saved := config.Palette{Ground: hx[0], Accent: hx[1], Text: hx[2], Dim: hx[3], Rules: hx[4]}
 	if err := config.Set().Screen().CustomFor(which == "light", saved); err != nil {
-		return "the colors could not be saved"
+		return tr("web_theme_colors_not_saved")
 	}
 	if tc.Changed != nil {
 		tc.Changed()
@@ -241,17 +237,17 @@ func saveThemeColors(r *http.Request) string {
 // dark theme or a light one, as JSON. It saves nothing; the page fills its fields in with them.
 func (f *Feature) themeMatch(w http.ResponseWriter, r *http.Request) {
 	if _, in := f.session(r); !in {
-		http.Error(w, "not let in", http.StatusForbidden)
+		http.Error(w, tr("web_theme_not_let_in"), http.StatusForbidden)
 		return
 	}
 	if themeChoices() == nil {
-		http.Error(w, "this device has no themes", http.StatusNotFound)
+		http.Error(w, tr("web_theme_no_themes"), http.StatusNotFound)
 		return
 	}
 	// FromHex reads five colors; the accent is checked as the first, the same way a saved one is.
 	accent, ok := palette.FromHex("", r.URL.Query().Get("accent"), "#000000", "#000000", "#000000", "#000000")
 	if !ok {
-		http.Error(w, "the accent has to be a #rrggbb color", http.StatusBadRequest)
+		http.Error(w, tr("web_theme_accent_rrggbb"), http.StatusBadRequest)
 		return
 	}
 	light, _ := strconv.ParseBool(r.URL.Query().Get("light"))

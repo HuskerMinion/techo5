@@ -13,6 +13,7 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/feature/firstrun"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/timer"
 	"github.com/HuskerMinion/techo5/echod/internal/layout"
+	"github.com/HuskerMinion/techo5/echod/internal/lib/locale"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/wifi"
 )
 
@@ -34,15 +35,19 @@ func statusLine(w http.ResponseWriter, dot, about, said string) {
 		dot, html.EscapeString(about), said)
 }
 
+// statusSaid is statusLine for a line whose words are one sentence of the page's, what it is about in
+// its <strong> with the rest: said is trusted HTML, made here from escaped parts.
+func statusSaid(w http.ResponseWriter, dot, said string) {
+	fmt.Fprintf(w, `<p class="st"><span class="dot %s"></span><span>%s</span></p>`, dot, said)
+}
+
 func statusSection(w http.ResponseWriter) {
-	sectionOpen(w, "now", "Now")
+	sectionOpen(w, "now", tr("web_status_title"))
 
 	if statusHome() {
-		statusLine(w, "ok", "Home Assistant", "is connected.")
+		statusSaid(w, "ok", tr("web_status_ha_connected"))
 	} else {
-		statusLine(w, "bad", "Home Assistant", `is not connected. Alarms, timers and what is set here keep
-		 working without it; voice, the dashboard and its controls wait for it.
-		 <a href="/setup?tab=network&amp;open=adopt#sec-adopt">Network</a> has how it is added.`)
+		statusSaid(w, "bad", tr("web_status_ha_not_connected"))
 	}
 
 	if wifi.Available() {
@@ -50,11 +55,9 @@ func statusSection(w http.ResponseWriter) {
 		st := wifi.Current(ctx)
 		cancel()
 		if st.Connected {
-			statusLine(w, "ok", "Wi-Fi", fmt.Sprintf(`on <strong>%s</strong>, at %s.`,
-				html.EscapeString(st.SSID), html.EscapeString(st.Address)))
+			statusSaid(w, "ok", trf("web_status_wifi_on_s_s", html.EscapeString(st.SSID), html.EscapeString(st.Address)))
 		} else {
-			statusLine(w, "bad", "Wi-Fi", fmt.Sprintf(`is not on a network (%s).
-			 <a href="/setup?tab=network&amp;open=wifi#sec-wifi">Network</a> has the networks.`, html.EscapeString(st.State)))
+			statusSaid(w, "bad", trf("web_status_wifi_off_s", html.EscapeString(st.State)))
 		}
 	}
 
@@ -62,27 +65,23 @@ func statusSection(w http.ResponseWriter) {
 	statusTailnet(w)
 
 	fw := firmware.Get()
-	running := fmt.Sprintf(`<strong>%s</strong>.`, html.EscapeString(layout.Version))
+	running := trf("web_status_software_s", html.EscapeString(layout.Version))
 	switch on, _ := fw.Installing(); {
 	case on:
-		statusLine(w, "", "Software", running+` An update is installing; the device restarts when it is done.`)
+		statusSaid(w, "", running+` `+tr("web_status_software_installing"))
 	case fw.Failed() != "":
-		statusLine(w, "bad", "Software", running+` The last update did not install.
-		 <a href="/setup?tab=system&amp;open=updates#sec-updates">System</a> says why.`)
+		statusSaid(w, "bad", running+` `+tr("web_status_software_failed"))
 	case fw.Offered() != "":
-		statusLine(w, "", "Software", running+fmt.Sprintf(` <strong>%s</strong> is ready to install, on
-		 <a href="/setup?tab=system&amp;open=updates#sec-updates">System</a>.`, html.EscapeString(fw.Offered())))
+		statusSaid(w, "", running+` `+trf("web_status_software_offered_s", html.EscapeString(fw.Offered())))
 	default:
-		statusLine(w, "ok", "Software", running+` Nothing newer is waiting.`)
+		statusSaid(w, "ok", running+` `+tr("web_status_software_nothing_newer"))
 	}
 
-	longest := fmt.Sprintf("%d minutes", int(life/time.Minute))
+	longest := trf("web_d_minutes", int(life/time.Minute))
 	if life == time.Hour {
-		longest = "an hour"
+		longest = tr("web_an_hour")
 	}
-	statusLine(w, "", "This page", fmt.Sprintf(`closes by itself when it is left alone for %d minutes, and
-	 after %s at most. To come back in, ask again and %s.`,
-		int(idle/time.Minute), longest, letInBy))
+	statusSaid(w, "", trf("web_status_page_closes_d_s_s", int(idle/time.Minute), longest, letInBy()))
 	sectionClose(w)
 }
 
@@ -98,38 +97,40 @@ func statusAlarms(w http.ResponseWriter, now time.Time) {
 	timers := ""
 	switch {
 	case running == 1:
-		timers = " A timer is running."
+		timers = " " + tr("web_status_a_timer_running")
 	case running > 1:
-		timers = fmt.Sprintf(" %d timers are running.", running)
+		timers = " " + trf("web_status_d_timers_running", running)
 	}
-	link := ` <a href="/setup?tab=alarms">Alarms &amp; Timers</a> has them.`
+	link := ` ` + tr("web_status_alarms_link")
 	v := alarm.Get().View(now)
 	switch {
 	case v.Ringing != nil:
-		statusLine(w, "", "Alarm", "is ringing now."+timers)
+		statusSaid(w, "", tr("web_status_alarm_ringing")+timers)
 	case config.Get().Alarms.AllOff:
-		statusLine(w, "", "Alarms", "are all turned off."+timers+link)
+		statusSaid(w, "", tr("web_status_alarms_all_off")+timers+link)
 	case v.Next != nil:
-		statusLine(w, "", "Next alarm", fmt.Sprintf("%s at %s%s.%s",
-			dayWord(v.Next.At, now), clockText(v.Next.At), labelSuffix(v.Next.Label), timers))
+		statusSaid(w, "", trf("web_status_next_alarm_s_s_s",
+			dayWord(v.Next.At, now), clockText(v.Next.At), labelSuffix(v.Next.Label))+timers)
 	case running > 0:
-		statusLine(w, "", "No alarm", "is set."+timers)
+		statusSaid(w, "", tr("web_status_no_alarm")+timers)
 	default:
-		statusLine(w, "", "No alarm", "is set."+link)
+		statusSaid(w, "", tr("web_status_no_alarm")+link)
 	}
 }
 
-// dayWord is the day of at as seen from now: today, tomorrow, the weekday within the week, or the date.
+// dayWord is the day of at as seen from now: today, tomorrow, the weekday within the week, or the date,
+// in the page's language as the screen's clock says them (lib/locale).
 func dayWord(at, now time.Time) string {
 	day := func(t time.Time) time.Time { y, m, d := t.Date(); return time.Date(y, m, d, 0, 0, 0, 0, t.Location()) }
 	days := int(day(at).Sub(day(now)).Hours()/24 + 0.5)
+	lang := pageLang()
 	switch {
 	case days <= 0:
-		return "Today"
+		return locale.Today(lang)
 	case days == 1:
-		return "Tomorrow"
+		return locale.Tomorrow(lang)
 	case days < 7:
-		return at.Weekday().String()
+		return locale.Weekday(at, lang)
 	}
-	return at.Format("Monday, January 2")
+	return locale.LongDate(at, lang)
 }

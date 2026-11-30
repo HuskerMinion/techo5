@@ -39,7 +39,7 @@ func TestFormsThatTakeAWhileAreMarked(t *testing.T) {
 	w := httptest.NewRecorder()
 	wifiJoinForm(context.Background(), w, c.Value, false)
 	join := w.Body.String()
-	if got := busyForms(t, join)["/setup/save"]; got != busyWifi || !strings.Contains(got, "up to a minute") {
+	if got := busyForms(t, join)["/setup/save"]; got != tr(busyWifi) || !strings.Contains(got, "up to a minute") {
 		t.Errorf("joining a network says %q", got)
 	}
 	for _, want := range []string{`<form method="post" action="/setup/save" data-busy=`, `name="what" value="wifi"`,
@@ -51,7 +51,7 @@ func TestFormsThatTakeAWhileAreMarked(t *testing.T) {
 
 	sound := get(f, "/setup?tab=sound", c).Body.String()
 	marks := busyForms(t, sound)
-	if marks["/setup/sound"] != busySound || marks["/setup/soundpack"] != busyPack {
+	if marks["/setup/sound"] != tr(busySound) || marks["/setup/soundpack"] != tr(busyPack) {
 		t.Errorf("the sound uploads say %q", marks)
 	}
 	if _, saves := marks["/setup/save"]; saves {
@@ -59,7 +59,7 @@ func TestFormsThatTakeAWhileAreMarked(t *testing.T) {
 	}
 
 	system := get(f, "/setup?tab=system", c).Body.String()
-	if got := busyForms(t, system)["/setup/save"]; got != busyCheck {
+	if got := busyForms(t, system)["/setup/save"]; got != tr(busyCheck) {
 		t.Errorf("looking for an update says %q", got)
 	}
 }
@@ -70,7 +70,7 @@ func TestJoiningATailnetIsMarked(t *testing.T) {
 		w := httptest.NewRecorder()
 		form.draw(w, "walnut-token", "Not on it.")
 		body := w.Body.String()
-		if got := busyForms(t, body)["/setup/save"]; got != form.says {
+		if got := busyForms(t, body)["/setup/save"]; got != tr(form.says) {
 			t.Errorf("joining %s says %q", what, got)
 		}
 		if !strings.Contains(body, `<button type="submit">Join</button>`) || !strings.Contains(body, `name="key"`) {
@@ -114,7 +114,7 @@ func TestTheSlowSavesAreMarked(t *testing.T) {
 		w := httptest.NewRecorder()
 		draw(w)
 		marks := busyForms(t, w.Body.String())
-		want := map[string]string{"Reolink": busyReolink, "Immich": busyImmich, "restore": busyLook}[name]
+		want := tr(map[string]string{"Reolink": busyReolink, "Immich": busyImmich, "restore": busyLook}[name])
 		got := marks["/setup/save"]
 		if name == "restore" {
 			got = marks["/setup/restore"]
@@ -129,7 +129,7 @@ func TestTheSlowSavesAreMarked(t *testing.T) {
 	w := httptest.NewRecorder()
 	f.serve(w, multipartPost("/setup/restore", [][2]string{{"token", c.Value}, {"file", file}}, map[string]bool{"file": true}, "s.json", c))
 	body := w.Body.String()
-	if got := busyForms(t, body)["/setup/restore"]; got != busyRestore {
+	if got := busyForms(t, body)["/setup/restore"]; got != tr(busyRestore) {
 		t.Errorf("restoring says %q", got)
 	}
 	if strings.Count(body, "getAttribute('data-busy')") != 1 {

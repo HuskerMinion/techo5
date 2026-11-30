@@ -368,3 +368,88 @@ func TestAMutedCallSaysTheMicrophone(t *testing.T) {
 		}
 	}
 }
+
+// The setup page's words (the web_ keys, #818): every key the page names is in uiEnglish, none is read
+// as the package starts (a change of the screen's language has to show on the next page), and every
+// catalog, the partial ones too, has them all, so a setup page in another language is all in it.
+func TestSetupPageKeys(t *testing.T) {
+	paths, err := filepath.Glob("../../feature/setup/*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	named := map[string]bool{}
+	for _, path := range paths {
+		if strings.HasSuffix(path, "_test.go") {
+			continue
+		}
+		f, err := parser.ParseFile(token.NewFileSet(), path, nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ast.Inspect(f, func(n ast.Node) bool {
+			if lit, ok := n.(*ast.BasicLit); ok && lit.Kind == token.STRING {
+				if s, err := strconv.Unquote(lit.Value); err == nil && strings.HasPrefix(s, "web_") {
+					named[s] = true
+					if _, ok := uiEnglish[s]; !ok {
+						t.Errorf("%s: unknown setup page key %q", path, s)
+					}
+				}
+			}
+			return true
+		})
+		for _, decl := range f.Decls {
+			declaration, ok := decl.(*ast.GenDecl)
+			if !ok {
+				continue
+			}
+			ast.Inspect(declaration, func(child ast.Node) bool {
+				if call, ok := child.(*ast.CallExpr); ok {
+					if name, ok := call.Fun.(*ast.Ident); ok && (name.Name == "tr" || name.Name == "trf" || name.Name == "trAttr" || name.Name == "trJS") {
+						t.Errorf("%s: the page's words must be read when it is drawn, not as the package starts", path)
+					}
+				}
+				return true
+			})
+		}
+	}
+	if len(named) == 0 {
+		t.Fatal("the setup page names no web_ key")
+	}
+	keys := Keys("web_")
+	for _, key := range keys {
+		if !named[key] {
+			t.Errorf("%s is in uiEnglish but the setup page never names it", key)
+		}
+	}
+	for lang, catalog := range uiTranslations {
+		var missing []string
+		for _, key := range keys {
+			if catalog[key] == "" {
+				missing = append(missing, key)
+			}
+		}
+		if len(missing) > 0 {
+			t.Errorf("%s: %d setup page keys not translated: %s", lang, len(missing), strings.Join(missing, " "))
+		}
+	}
+}
+
+// A translation of the setup page's words is written into the page as it is, so it has the English's
+// markup, tag for tag in the same order, and no other: a stray < or a lost </b> would break the page.
+func TestSetupPageTranslationsKeepTheMarkup(t *testing.T) {
+	tags := regexp.MustCompile(`<[^<>]*>`)
+	for lang, catalog := range uiTranslations {
+		for _, key := range Keys("web_") {
+			value, english := catalog[key], uiEnglish[key]
+			if value == "" {
+				continue
+			}
+			if !reflect.DeepEqual(tags.FindAllString(english, -1), tags.FindAllString(value, -1)) {
+				t.Errorf("%s/%s: the markup differs from the English: %q", lang, key, value)
+			}
+			if strings.Count(value, "<") != strings.Count(english, "<") || strings.Count(value, ">") != strings.Count(english, ">") {
+				t.Errorf("%s/%s: a < or > the English does not have: %q", lang, key, value)
+			}
+		}
+	}
+}

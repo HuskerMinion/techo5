@@ -9,4 +9,4 @@ import "net/http"
 
 func videoSection(http.ResponseWriter, string) {}
 
-func saveVideo(*http.Request) string { return "this device does not play videos" }
+func saveVideo(*http.Request) string { return tr("web_video_none_here") }

@@ -17,27 +17,26 @@ import (
 // addresses are secrets, so what is kept is listed by name only.
 func calendarLinksSection(w http.ResponseWriter, token string) {
 	links := config.Get().Calendar.Links
-	sectionOpen(w, "calendar", "Calendars from a link", calendarLinksSummary(links)...)
+	sectionOpen(w, "calendar", tr("web_calendar_links_title"), calendarLinksSummary(links)...)
 	if len(links) == 0 {
-		fmt.Fprint(w, `<p style="margin:0">None yet.</p>`)
+		fmt.Fprintf(w, `<p style="margin:0">%s</p>`, tr("web_calendar_none_yet"))
 	}
 	for _, l := range links {
 		fmt.Fprintf(w, `<form method="post" action="/setup/save" style="display:flex;gap:.5rem;align-items:center;margin:.3rem 0">`)
 		hidden(w, token, "calendar-remove")
 		fmt.Fprintf(w, `<input type="hidden" name="id" value="%s"><span style="flex:1">%s</span>
-		 <button type="submit" class="danger">Remove</button></form>`, html.EscapeString(l.ID), html.EscapeString(l.Name))
+		 <button type="submit" class="danger">%s</button></form>`, html.EscapeString(l.ID), html.EscapeString(l.Name), tr("web_remove"))
 	}
 	fmt.Fprint(w, `<form method="post" action="/setup/save">`)
 	hidden(w, token, "calendar")
-	fmt.Fprint(w, `<label for="calname">Name</label>
-	 <input id="calname" name="name" maxlength="40" placeholder="Family" autocomplete="off">
-	 <label for="calurl">The calendar's iCal address</label>
+	fmt.Fprintf(w, `<label for="calname">%s</label>
+	 <input id="calname" name="name" maxlength="40" placeholder="%s" autocomplete="off">
+	 <label for="calurl">%s</label>
 	 <input id="calurl" name="url" type="url" inputmode="url" required placeholder="https://calendar.google.com/calendar/ical/.../basic.ics" autocomplete="off">
-	 <p class="note">Google Calendar: Settings, the calendar, <strong>Secret address in iCal format</strong>.
-	  iCloud: share the calendar as a <strong>Public Calendar</strong> and copy the link. Outlook: Settings,
-	  Calendar, Shared calendars, <strong>Publish a calendar</strong>, the ICS link. Anyone with the address
-	  can read the calendar, so this page never shows it again. The device reads it every 15 minutes.</p>
-	 <p><button type="submit">Add</button></p></form>`)
+	 <p class="note">%s</p>
+	 <p><button type="submit">%s</button></p></form>`,
+		tr("web_calendar_name"), trAttr("web_calendar_name_placeholder"), tr("web_calendar_ical_address"),
+		tr("web_calendar_links_note"), tr("web_calendar_add"))
 	sectionClose(w)
 }
 
@@ -45,7 +44,7 @@ func calendarLinksSection(w http.ResponseWriter, token string) {
 // and are never on it.
 func calendarLinksSummary(links []config.CalendarLink) []string {
 	if len(links) == 0 {
-		return []string{"None added"}
+		return []string{tr("web_calendar_none_added")}
 	}
 	var names []string
 	for _, l := range links {
@@ -61,18 +60,18 @@ func saveCalendarLink(r *http.Request) string {
 		name = "Calendar"
 	}
 	if strings.ContainsAny(name+addr, "\r\n") {
-		return "the name and the address are one line each"
+		return tr("web_calendar_one_line_each")
 	}
 	u, err := url.Parse(addr)
 	if err != nil || u.Host == "" || (u.Scheme != "https" && u.Scheme != "http" && u.Scheme != "webcal") {
-		return "the calendar's iCal address is not one: it starts with https:// or webcal://"
+		return tr("web_calendar_not_ical_address")
 	}
 	n, err := home.CheckCalendarLink(addr)
 	if err != nil {
-		return "could not read that calendar: " + err.Error()
+		return trf("web_calendar_could_not_read_s", err.Error())
 	}
 	if err := home.Get().AddCalendarLink(name, addr); err != nil {
-		return "could not keep it: " + err.Error()
+		return trf("web_calendar_could_not_keep_s", err.Error())
 	}
 	slog.Info("setup page: a calendar link was added", "name", name, "host", u.Host, "events_this_month", n)
 	return ""
@@ -80,7 +79,7 @@ func saveCalendarLink(r *http.Request) string {
 
 func removeCalendarLink(r *http.Request) string {
 	if err := home.Get().RemoveCalendarLink(strings.TrimSpace(r.PostFormValue("id"))); err != nil {
-		return "could not remove it: " + err.Error()
+		return trf("web_calendar_could_not_remove_s", err.Error())
 	}
 	return ""
 }
@@ -93,7 +92,7 @@ func calendarLookSection(w http.ResponseWriter, token string) {
 	if s == nil || len(s.Calendar) == 0 {
 		return
 	}
-	sectionOpen(w, "calendar-look", "The calendar's look")
+	sectionOpen(w, "calendar-look", tr("web_calendar_look_title"))
 	fmt.Fprint(w, `<form method="post" action="/setup/save">`)
 	hidden(w, token, "calendar-look")
 	for _, c := range s.Calendar {
@@ -105,17 +104,16 @@ func calendarLookSection(w http.ResponseWriter, token string) {
 		}
 		fmt.Fprintf(w, `</select><p class="note">%s</p>`, html.EscapeString(c.Note))
 	}
-	fmt.Fprint(w, `<p class="note">Also on the screen, under Settings, Display, Calendar, and in Home Assistant.
-	 Which calendars show is chosen on the calendar page itself, with the chips over the month.</p>`)
+	fmt.Fprintf(w, `<p class="note">%s</p>`, tr("web_calendar_look_note"))
 	alsoOnRow(w, token, "calendar-look")
-	fmt.Fprint(w, `<p><button type="submit">Save</button></p></form>`)
+	fmt.Fprintf(w, `<p><button type="submit">%s</button></p></form>`, tr("web_save"))
 	sectionClose(w)
 }
 
 func saveCalendarLook(r *http.Request) string {
 	s := screen.Load()
 	if s == nil || len(s.Calendar) == 0 {
-		return "this device has no calendar page"
+		return tr("web_calendar_no_page")
 	}
 	pick := make([]int, len(s.Calendar))
 	for i, c := range s.Calendar {
@@ -126,7 +124,7 @@ func saveCalendarLook(r *http.Request) string {
 		}
 		n, err := strconv.Atoi(v)
 		if err != nil || n < 0 || n >= len(c.Options) {
-			return "that is not a choice " + strings.ToLower(c.Label) + " has"
+			return trf("web_calendar_not_a_choice_s", strings.ToLower(c.Label))
 		}
 		pick[i] = n
 	}
