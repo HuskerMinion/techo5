@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"image"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -69,12 +70,18 @@ type rawItem struct {
 	ParentTitle     string          `json:"parentTitle"`
 	Index           int             `json:"index"`
 	ParentIndex     int             `json:"parentIndex"`
+
+	// The channel fields are for the TV list (/api/tv/channels): a channel is
+	// played by its source and its id there, not by a ratingKey.
+	Number    int `json:"number"`
+	SrcID     int `json:"src_id"`
+	ChannelID int `json:"channel_id"`
 }
 
 // Item is one result as the screen is told about it: enough to draw a row and to name the target back
 // to the server when it is tapped.
 type Item struct {
-	Kind      string // movie, show or episode, as the server says it
+	Kind      string // movie, show, episode, or channel, as the server says it
 	Title     string
 	Year      string // as the library stored it, words or number; empty when it says none
 	Show      string // the series' name, for an episode
@@ -83,6 +90,13 @@ type Item struct {
 	LibraryID int
 	RatingKey string
 
+	// For a channel: its number on the remote, and where to ask for it. Now is
+	// what the guide says is on at this moment, empty when the guide is quiet.
+	Number    int
+	SrcID     int
+	ChannelID int
+	Now       string
+
 	// Thumb is the poster's path on the server, empty for a result with no picture.
 	Thumb string
 	// Poster is the picture once it has been fetched and decoded, nil until then.
@@ -90,14 +104,19 @@ type Item struct {
 }
 
 // playTarget is what a tap sends back: the server's kind of provider (everything it searches is a
-// media library), the library and the record.
+// media library), the library and the record. A channel names its source and its id there instead.
 type playTarget struct {
 	Kind      string `json:"kind"`
-	LibraryID int    `json:"lib_id"`
-	RatingKey string `json:"rating_key"`
+	LibraryID int    `json:"lib_id,omitempty"`
+	RatingKey string `json:"rating_key,omitempty"`
+	SrcID     int    `json:"src_id,omitempty"`
+	ChannelID int    `json:"channel_id,omitempty"`
 }
 
 func (it Item) target() playTarget {
+	if it.Kind == "channel" {
+		return playTarget{Kind: "channel", SrcID: it.SrcID, ChannelID: it.ChannelID}
+	}
 	return playTarget{Kind: "plex", LibraryID: it.LibraryID, RatingKey: it.RatingKey}
 }
 
@@ -131,6 +150,75 @@ func (s server) search(q string) ([]Item, error) {
 			Season: r.ParentIndex, Episode: r.Index, LibraryID: r.LibraryID, RatingKey: r.RatingKey,
 			Thumb: r.Thumb,
 		})
+	}
+	return out, nil
+}
+
+// tvPrefix on a search word is the TV list: not a media search at all, but
+// the channel list with what the guide says is on. «tv:» alone is every
+// channel; «tv:antena» is the ones that match.
+const tvPrefix = "tv:"
+
+// searchTV asks the server for the channel list and folds in the guide's
+// «now» for each channel, so a row can say what it is giving right now. The
+// guide is one cheap call per source (the server keeps it in its own DB);
+// when it does not answer the list still goes up, just without the line.
+func (s server) searchTV(q string) ([]Item, error) {
+	u := s.url + "/api/tv/channels?q=" + url.QueryEscape(q)
+	body, err := s.fetch(u, searchWait, "channels")
+	if err != nil {
+		return nil, err
+	}
+	var reply struct {
+		Items []rawItem `json:"items"`
+	}
+	if err := json.Unmarshal(body, &reply); err != nil {
+		return nil, fmt.Errorf("vapick: the channel answer is not what it should be: %w", err)
+	}
+
+	type slot struct {
+		Now *struct {
+			Title string `json:"title"`
+		} `json:"now"`
+	}
+	now := map[[2]int]string{}
+	asked := map[int]bool{}
+	for _, r := range reply.Items {
+		if r.SrcID != 0 && r.ChannelID != 0 && !asked[r.SrcID] {
+			asked[r.SrcID] = true
+			guide, err := s.fetch(fmt.Sprintf("%s/api/darr/%d/epg", s.url, r.SrcID), searchWait, "guide")
+			if err != nil {
+				slog.Debug("vapick: the guide is quiet", "src", r.SrcID, "err", err)
+				continue
+			}
+			var g struct {
+				Channels map[string]slot `json:"channels"`
+			}
+			if json.Unmarshal(guide, &g) != nil {
+				continue
+			}
+			for cid, sl := range g.Channels {
+				id, e := strconv.Atoi(cid)
+				if e == nil && sl.Now != nil && sl.Now.Title != "" {
+					now[[2]int{r.SrcID, id}] = sl.Now.Title
+				}
+			}
+		}
+	}
+
+	var out []Item
+	seen := map[[2]int]bool{}
+	for _, r := range reply.Items {
+		if r.Title == "" || r.SrcID == 0 || r.ChannelID == 0 {
+			continue
+		}
+		k := [2]int{r.SrcID, r.ChannelID}
+		if seen[k] {
+			continue // one channel, one row, however the server listed it
+		}
+		seen[k] = true
+		out = append(out, Item{Kind: "channel", Title: r.Title, Number: r.Number,
+			SrcID: r.SrcID, ChannelID: r.ChannelID, Now: now[k]})
 	}
 	return out, nil
 }

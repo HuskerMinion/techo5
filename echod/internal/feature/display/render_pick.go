@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"image"
 	"image/draw"
+	"strconv"
 
 	"github.com/HuskerMinion/techo5/echod/internal/feature/vapick"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/picscale"
@@ -16,6 +17,7 @@ import (
 
 const (
 	pickRowH    = 82
+	pickTVRowH  = 36 // a channel row is words, not a poster: they pack tighter
 	pickPosterW = 54
 	pickPosterH = 80
 	pickTop     = 140 // the first row's top, under the title and the words that were said
@@ -37,6 +39,15 @@ func (r *renderer) pickRows() int {
 	return 1
 }
 
+// pickTVRows is how many channel rows fit: a channel is words, not a poster,
+// so they pack tighter — the list is long and nobody should swipe much.
+func (r *renderer) pickTVRows() int {
+	if n := (r.h - r.s(pickTop) - r.s(pickFoot)) / r.s(pickTVRowH); n > 0 {
+		return n
+	}
+	return 1
+}
+
 // pickPage draws the list from pickFrom, and remembers where every row and the × ended up, for the
 // next tap.
 func (r *renderer) pickPage(s scene) {
@@ -52,6 +63,10 @@ func (r *renderer) pickPage(s scene) {
 	r.labelButton(closeBtn, "×", btnSecondary)
 
 	from, visible := s.pickFrom, r.pickRows()
+	rowH := r.s(pickRowH)
+	if len(d.Items) > 0 && d.Items[0].Kind == "channel" {
+		visible, rowH = r.pickTVRows(), r.s(pickTVRowH)
+	}
 	to := from + visible
 	if to > len(d.Items) {
 		to = len(d.Items)
@@ -61,10 +76,14 @@ func (r *renderer) pickPage(s scene) {
 	y := r.s(pickTop)
 	for i := from; i < to; i++ {
 		it := d.Items[i]
-		row := image.Rect(r.margin, y, r.w-r.margin, y+r.s(pickRowH)-r.s(6))
-		r.pickRow(row, it)
+		row := image.Rect(r.margin, y, r.w-r.margin, y+rowH-r.s(6))
+		if it.Kind == "channel" {
+			r.pickTVRow(row, it)
+		} else {
+			r.pickRow(row, it)
+		}
 		zones = append(zones, pickZone{r: row, row: i})
-		y += r.s(pickRowH)
+		y += rowH
 	}
 
 	r.zmu.Lock()
@@ -103,6 +122,23 @@ func (r *renderer) pickRow(b image.Rectangle, it vapick.Item) {
 	room := b.Max.X - tx
 	r.text(r.body, r.fit(r.body, it.Title, room), tx, b.Min.Y+r.s(12), cream)
 	r.text(r.small, r.fit(r.small, pickSub(it), room), tx, b.Min.Y+r.s(44), dim)
+}
+
+// pickTVRow draws one channel row: no poster — the number it has on the
+// remote, the name, and what the guide says is on at this minute.
+func (r *renderer) pickTVRow(b image.Rectangle, it vapick.Item) {
+	num := "—"
+	if it.Number > 0 {
+		num = strconv.Itoa(it.Number)
+	}
+	nw := r.width(r.small, "000")
+	r.text(r.small, num, b.Min.X+r.s(8), b.Min.Y+r.s(9), amber)
+	tx := b.Min.X + r.s(8) + nw + r.s(12)
+	room := b.Max.X - tx - r.s(8)
+	r.text(r.body, r.fit(r.body, it.Title, room), tx, b.Min.Y+r.s(1), cream)
+	if it.Now != "" {
+		r.text(r.tiny, r.fit(r.tiny, it.Now, room), tx, b.Min.Y+r.s(20), dim)
+	}
 }
 
 // pickSub is the row's second line: a film's year, an episode's place in its series, a series' word.

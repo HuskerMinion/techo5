@@ -37,6 +37,9 @@ func (d *Display) pickVisible() int {
 	if d.r == nil {
 		return 3
 	}
+	if st := vapick.Get().State(); len(st.Items) > 0 && st.Items[0].Kind == "channel" {
+		return d.r.pickTVRows()
+	}
 	return d.r.pickRows()
 }
 

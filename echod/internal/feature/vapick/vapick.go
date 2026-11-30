@@ -114,7 +114,23 @@ func (f *Feature) Show(q string) (int, error) {
 		// What gets tapped would be refused by the player: the list would only be a disappointment.
 		return 0, fmt.Errorf("vapick: videos are off on this device")
 	}
-	items, err := s.search(q)
+	// A tv: word is the channel list, not a media search; the header shows it
+	// as TV, with the filter word after it when there is one.
+	tv := strings.HasPrefix(q, tvPrefix)
+	var items []Item
+	var err error
+	disp := q
+	if tv {
+		word := strings.TrimSpace(strings.TrimPrefix(q, tvPrefix))
+		items, err = s.searchTV(word)
+		if word == "" {
+			disp = "TV"
+		} else {
+			disp = "TV · " + word
+		}
+	} else {
+		items, err = s.search(q)
+	}
 	if err != nil {
 		return 0, err
 	}
@@ -122,7 +138,7 @@ func (f *Feature) Show(q string) (int, error) {
 	f.stopLocked()
 	f.gen++
 	gen := f.gen
-	f.query, f.note = q, ""
+	f.query, f.note = disp, ""
 	f.items = items
 	f.show = len(items) > 0
 	if f.show {
