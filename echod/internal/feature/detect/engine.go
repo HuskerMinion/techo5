@@ -137,8 +137,9 @@ type Engine struct {
 	Load func() error
 	// lostSeen is the microphone's count of frames lost to this loop (mic.Source.Dropped) as of the
 	// frame before, and lostSaid when settling after a gap was last logged (settleGap).
-	lostSeen uint64
-	lostSaid time.Time
+	lostSeen   uint64
+	lostPrimed bool
+	lostSaid   time.Time
 }
 
 // slot is one wake word and how its scores are being read. The tracking is per slot: two wake words
@@ -588,7 +589,10 @@ func (e *Engine) score(frame []int16, source *mic.Source) {
 	if e.OnFrame != nil {
 		e.OnFrame(frame)
 	}
-	if lost := framesLost(source); lost != e.lostSeen {
+	if lost := framesLost(source); !e.lostPrimed {
+		// What the microphone lost before this engine's first frame is no hole in what it scores.
+		e.lostSeen, e.lostPrimed = lost, true
+	} else if lost != e.lostSeen {
 		if lost > e.lostSeen {
 			e.settleGap(lost-e.lostSeen, time.Now())
 		}
@@ -810,8 +814,9 @@ func (e *Engine) candidate(n int, s *slot, score, cutoff float64, now time.Time)
 // was heard in audio with no hole in it.
 const gapSettle = 1500 * time.Millisecond
 
-// framesLost is the microphone's count of frames this loop lost; a variable for the tests.
-var framesLost = func(s *mic.Source) uint64 { return s.Dropped() }
+// framesLost is the microphone's count of frames this loop lost, its own listener's and no other's; a
+// variable for the tests.
+var framesLost = func(s *mic.Source) uint64 { return s.DroppedBy("wake") }
 
 // settleGap holds every wake word but the stop word back for gapSettle after n frames were lost before
 // this one (mic.go's "listener behind"). The models' history has a hole in it then, and audio joined

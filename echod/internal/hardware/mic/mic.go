@@ -588,6 +588,23 @@ func (s *Source) Dropped() uint64 {
 	return s.dropped.Load()
 }
 
+// DroppedBy is how many frames the listeners of that name have missed, while they listen: another
+// listener falling behind (a baby monitor on a slow link) is no hole in this one's frames.
+func (s *Source) DroppedBy(name string) uint64 {
+	if s == nil {
+		return 0
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var n uint64
+	for _, l := range s.listeners {
+		if l.name == name {
+			n += l.dropped
+		}
+	}
+	return n
+}
+
 // Close lets the device go. The Source stays usable and its listeners stay subscribed: Start can take
 // the hardware again, which is how a restart works.
 func (s *Source) Close() error {
