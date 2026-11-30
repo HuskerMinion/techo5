@@ -525,8 +525,8 @@ func TestAnUpdateThatDoesNotStayUpIsPutBack(t *testing.T) {
 	if s.Version != "0.1.0" || s.RolledBack != "0.2.0" {
 		t.Errorf("after going back: %+v", s)
 	}
-	if st := entityState(s); !strings.Contains(st.ReleaseSummary, "did not stay up") {
-		t.Errorf("Home Assistant is not told: %q", st.ReleaseSummary)
+	if st := entityState(s); !strings.Contains(st.ReleaseSummary, "did not stay up") || st.Title != s.Name+": update rolled back" {
+		t.Errorf("Home Assistant is not told: title=%q summary=%q", st.Title, st.ReleaseSummary)
 	}
 }
 
@@ -544,11 +544,14 @@ func TestAnUpdateAskingForMoreAsksAgain(t *testing.T) {
 	if s.Update == nil || !slices.Equal(s.Update.More, []string{"port 32600/tcp"}) {
 		t.Fatalf("offered: %+v", s.Update)
 	}
-	if st := entityState(s); st.LatestVersion != "0.2.0" || !strings.Contains(st.ReleaseSummary, "setup page") {
+	if st := entityState(s); st.LatestVersion != "0.2.0" || st.Title != s.Name+": install from setup page" || !strings.Contains(st.ReleaseSummary, "setup page") {
 		t.Errorf("Home Assistant's entity: %+v", st)
 	}
 	if err := r.m.Update(context.Background(), "techo5-plex", r.offered("techo5-plex"), true, true); !errors.Is(err, ErrAsksMore) {
 		t.Errorf("from Home Assistant: %v", err)
+	}
+	if n, ok := updateNote(s, ErrAsksMore); !ok || n.Title != s.Name || !strings.Contains(n.Message, "0.2.0 asks for more: approve it on the setup page") {
+		t.Errorf("screen note for ErrAsksMore: %+v %v", n, ok)
 	}
 	if err := r.m.Update(context.Background(), "techo5-plex", r.offered("techo5-plex"), false, false); !errors.Is(err, ErrNotAgreed) {
 		t.Errorf("without the box: %v", err)
@@ -568,6 +571,17 @@ func TestAnUpdateAskingForMoreAsksAgain(t *testing.T) {
 	r.waitState("techo5-plex", StateRunning)
 	if got := r.tables.rules(tools[0], chain); !slices.Contains(got, "-p tcp --dport 32600 -j ACCEPT") {
 		t.Errorf("the new port is not open: %q", got)
+	}
+	if after := r.state("techo5-plex"); entityState(after).Title != after.Name {
+		t.Errorf("title did not return to plain name after install: %q", entityState(after).Title)
+	}
+	problemState := Status{Name: "Plex player", Version: "0.2.0", Update: &Offer{Version: "0.3.0", Problem: "it needs more memory"}}
+	if st := entityState(problemState); st.Title != "Plex player: cannot install here" || !strings.Contains(st.ReleaseSummary, "more memory") {
+		t.Errorf("problem offer entity state: %+v", st)
+	}
+	noOfferRolledBack := Status{Name: "Plex player", Version: "0.2.0", RolledBack: "0.3.0"}
+	if st := entityState(noOfferRolledBack); st.Title != "Plex player" || !strings.Contains(st.ReleaseSummary, "did not stay up") {
+		t.Errorf("rolled back with no offer left: %+v", st)
 	}
 }
 

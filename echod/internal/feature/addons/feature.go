@@ -12,6 +12,7 @@ package addons
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"strings"
 	"sync"
@@ -22,6 +23,7 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/component"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/addons/catalog"
 	"github.com/HuskerMinion/techo5/echod/internal/layout"
+	"github.com/HuskerMinion/techo5/echod/internal/lib/hook"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/peeruid"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/safe"
 	"github.com/HuskerMinion/techo5/echod/internal/service"
@@ -37,10 +39,20 @@ func init() {
 		component.Supervise(service.Restart(10*time.Second, 5*time.Minute)))
 }
 
+// ScreenNote is a short note for the device's screen when an update asked for from Home Assistant
+// cannot be installed from there.
+type ScreenNote struct {
+	Title, Message string
+}
+
 // Feature is the add-ons as a component of the device: the supervisor, and its Home Assistant
 // entities.
 type Feature struct {
 	*Manager
+
+	// Note fires when an update asked for from Home Assistant is refused or put back, so a device with a
+	// screen can say so instead of the press looking like nothing happened.
+	Note hook.Hook[ScreenNote]
 
 	mu       sync.Mutex
 	entities map[string]*esphome.Update // by add-on id
@@ -167,11 +179,12 @@ func (f *Feature) publish(entitiesChanged bool) {
 }
 
 // entityState is what an add-on's update entity says: the version installed and the newest the catalog
-// offers this device, and when that one cannot be installed from Home Assistant, why, in place of the
-// release summary.
+// offers this device, and when that one cannot be installed from Home Assistant, why, in the title and
+// in place of the release summary.
 func entityState(s Status) esphome.UpdateState {
 	st := esphome.UpdateState{CurrentVersion: s.Version, LatestVersion: s.Version, Title: s.Name,
 		ReleaseURL: s.Repo}
+	inProgress := s.Working != "" && s.Working != "removing"
 	switch {
 	case s.Withdrawn != "":
 		st.ReleaseSummary = "No longer listed in TECHO5's add-on catalog: " + s.Withdrawn +
@@ -180,10 +193,19 @@ func entityState(s Status) esphome.UpdateState {
 		st.LatestVersion = s.Update.Version
 		switch {
 		case s.RolledBack == s.Update.Version:
+			if !inProgress {
+				st.Title = s.Name + ": update rolled back"
+			}
 			st.ReleaseSummary = s.RolledBack + " did not stay up on this device, so " + s.Version + " was put back."
 		case s.Update.Problem != "":
+			if !inProgress {
+				st.Title = s.Name + ": cannot install here"
+			}
 			st.ReleaseSummary = "This update cannot be installed here: " + s.Update.Problem + "."
 		case len(s.Update.More) > 0:
+			if !inProgress {
+				st.Title = s.Name + ": install from setup page"
+			}
 			st.ReleaseSummary = "This update asks for more than the version installed (" + strings.Join(s.Update.More, ", ") +
 				"). Install it from the device's setup page, where its warning is shown."
 		}
@@ -193,13 +215,38 @@ func entityState(s Status) esphome.UpdateState {
 	// An update being installed shows as one, with its download's progress, whichever page asked for
 	// it: the card in Home Assistant otherwise sits on Install for the minute of the download and the
 	// minute of the trial.
-	if s.Working != "" && s.Working != "removing" {
+	if inProgress {
 		st.InProgress = true
 		if s.Working == "downloading" {
 			st.Progress = s.At * 100
 		}
 	}
 	return st
+}
+
+// updateNote is the screen note for a failed update asked for from Home Assistant.
+func updateNote(s Status, err error) (ScreenNote, bool) {
+	if err == nil {
+		return ScreenNote{}, false
+	}
+	switch {
+	case errors.Is(err, ErrAsksMore) && s.Update != nil:
+		return ScreenNote{
+			Title:   s.Name,
+			Message: s.Name + " " + s.Update.Version + " asks for more: approve it on the setup page.",
+		}, true
+	case s.Update != nil && s.Update.Problem != "":
+		return ScreenNote{
+			Title:   s.Name,
+			Message: s.Name + " " + s.Update.Version + " cannot be installed here: " + s.Update.Problem + ".",
+		}, true
+	case s.RolledBack != "":
+		return ScreenNote{
+			Title:   s.Name,
+			Message: s.RolledBack + " did not stay up on this device, so " + s.Version + " was put back.",
+		}, true
+	}
+	return ScreenNote{}, false
 }
 
 // command is Home Assistant asking to check or to install an add-on's update.
@@ -212,6 +259,14 @@ func (f *Feature) command(id string, cmd esphome.UpdateCommand) {
 			err := f.Update(context.Background(), id, "", false, true)
 			if err != nil {
 				slog.Warn("addons: an update asked for from Home Assistant was not installed", "id", id, "err", err)
+				for _, s := range f.Installed() {
+					if s.ID == id {
+						if n, ok := updateNote(s, err); ok {
+							f.Note.Emit(n)
+						}
+						break
+					}
+				}
 			}
 			f.publish(false)
 		})

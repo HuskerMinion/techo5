@@ -24,6 +24,7 @@ import (
 
 	"github.com/HuskerMinion/techo5/echod/internal/component"
 	"github.com/HuskerMinion/techo5/echod/internal/config"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/addons"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/home"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/remind"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/ring"
@@ -176,6 +177,15 @@ func Get() *Feature {
 					slog.Warn("notify: too many notes at once, one dropped")
 				}
 			})
+			if addons.Here {
+				addons.Get().Note.Listen(func(n addons.ScreenNote) {
+					select {
+					case notes <- home.Hint{Title: n.Title, Message: n.Message}:
+					default:
+						slog.Warn("notify: too many notes at once, one dropped")
+					}
+				})
+			}
 			safe.Go("notes", func() {
 				for h := range notes {
 					shared.Note(h.Title, h.Message)
