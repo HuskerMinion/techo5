@@ -556,11 +556,18 @@ func (p *Portal) open(ctx context.Context, now time.Time, l link) {
 	}
 	p.mu.Lock()
 	if err != nil {
-		p.failed = true
+		// The network's channel or its name servers are this network's, not the radio's: the next network
+		// may do. Only a hotspot that would not come up stops it being offered.
+		network := errors.Is(err, errChannel) || errors.Is(err, errNoNameServer)
+		p.failed = p.failed || !network
 		p.st.Hotspot = Hotspot{Phase: Failed}
 		p.shownTill = now.Add(failedFor)
 		p.mu.Unlock()
-		slog.Warn("portal: the hotspot could not start; it is not offered again until a restart", "err", err)
+		if network {
+			slog.Warn("portal: the hotspot could not start on this network", "err", err)
+		} else {
+			slog.Warn("portal: the hotspot could not start; it is not offered again until a restart", "err", err)
+		}
 		p.changed()
 		Stopped.Emit(StopFailed)
 		return
@@ -790,6 +797,10 @@ var errNoNameServer = errors.New("portal: the device has no name server to pass 
 func (p *Portal) keep(ctx context.Context, now time.Time, l link, canceled bool) {
 	p.mu.Lock()
 	s, until, sessNet := p.sess, p.st.Hotspot.Until, p.sessNet
+	if p.cancel {
+		// A Cancel since step looked: it cleared Until, so it is not the time running out.
+		canceled, p.cancel = true, false
+	}
 	if l.network != sessNet {
 		p.lost++
 	} else {
