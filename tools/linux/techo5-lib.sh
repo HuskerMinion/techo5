@@ -418,6 +418,9 @@ t5_wifi_up() {
 	done
 	if ! wpa_cli -p /run/wpa -i wlan0 status 2>/dev/null | grep -q '^wpa_state=COMPLETED'; then
 		log "wifi: not associated ($(wpa_cli -p /run/wpa -i wlan0 status 2>/dev/null | grep wpa_state))"
+		# The supplicant goes on joining; the lease client is started now so the join, when it comes, gets
+		# an address without waiting for the keeper. techo5-net stops it for a fixed address once joined.
+		pidof udhcpc >/dev/null || udhcpc -i wlan0 -B -b -R -p /run/udhcpc.pid -s "${UDHCPC_SCRIPT:-/usr/share/udhcpc/default.script}" > $(t5_tmp)/udhcpc.log 2>&1
 		return 1
 	fi
 	# A mainline kernel's radio starts on the world domain (country 00), where 5 GHz is passive scan only
