@@ -20,7 +20,7 @@ import (
 // on the same network and may take longer; they fill the list in as they come and nothing waits on
 // one.
 const (
-	searchWait = 8 * time.Second
+	searchWait = 15 * time.Second
 	posterWait = 12 * time.Second
 	playWait   = 12 * time.Second
 
@@ -51,7 +51,7 @@ var (
 // client is the http client the calls share. The server is one the owner typed on the setup page, on
 // their own network or wherever they put it: like the search server the assistant reads, it is asked
 // directly, and only the address it says is ever connected to.
-var client = &http.Client{Timeout: posterWait}
+var client = &http.Client{Timeout: 20 * time.Second}
 
 // rawItem is one search result as the server sends it: the media server's own record, with a few
 // fields of its own added. Only what the list and the play call need are read; year is kept loose
