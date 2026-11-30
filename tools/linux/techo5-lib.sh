@@ -285,7 +285,7 @@ t5_wifi_watch() {
 				log "wifi: $conf holds $want networks, the supplicant had $have; reconfigured"
 				# The lease client started with no network is still asking; one that gave up is
 				# started again.
-				pidof udhcpc >/dev/null || udhcpc -i wlan0 -b -R -p /run/udhcpc.pid \
+				pidof udhcpc >/dev/null || udhcpc -i wlan0 -B -b -R -p /run/udhcpc.pid \
 					-s "${UDHCPC_SCRIPT:-/usr/share/udhcpc/default.script}" > $(t5_tmp)/udhcpc.log 2>&1
 			else
 				log "wifi: reconfigure after a change to $conf failed"
@@ -355,7 +355,7 @@ t5_wifi_mac() {
 # t5_wifi_up <module.ko> <wpa.conf>: load the vendor driver if wlan0 is not
 # there yet, associate, and take a DHCP lease (udhcpc stays running to renew
 # it). Sets IP. The vendor driver's first full scan alone takes several
-# seconds; association is allowed WIFI_WAIT seconds (60).
+# seconds; association is allowed WIFI_WAIT seconds (60), and the lease WIFI_LEASE_WAIT (30).
 t5_wifi_up() {
 	mod=$1; conf=$2; IP=
 	# Loopback first: nothing brought it up before (the kernel leaves it down and no init script of
@@ -408,7 +408,7 @@ t5_wifi_up() {
 	# The lease client is started too, in the background: a network joined from the screen asks it for
 	# an address (lib/wifi renews it), and it keeps trying until there is one.
 	if ! grep -q '^network={' "$conf"; then
-		pidof udhcpc >/dev/null || udhcpc -i wlan0 -b -R -p /run/udhcpc.pid -s "${UDHCPC_SCRIPT:-/usr/share/udhcpc/default.script}" > $(t5_tmp)/udhcpc.log 2>&1
+		pidof udhcpc >/dev/null || udhcpc -i wlan0 -B -b -R -p /run/udhcpc.pid -s "${UDHCPC_SCRIPT:-/usr/share/udhcpc/default.script}" > $(t5_tmp)/udhcpc.log 2>&1
 		log "wifi: no network saved yet"
 		return 1
 	fi
@@ -429,9 +429,9 @@ t5_wifi_up() {
 	if [ -x /usr/local/sbin/techo5-net ]; then
 		/usr/local/sbin/techo5-net up
 	elif ! pidof udhcpc >/dev/null; then
-		udhcpc -i wlan0 -b -R -t 10 -p /run/udhcpc.pid -s "${UDHCPC_SCRIPT:-/usr/share/udhcpc/default.script}" > $(t5_tmp)/udhcpc.log 2>&1
+		udhcpc -i wlan0 -B -b -R -t 10 -p /run/udhcpc.pid -s "${UDHCPC_SCRIPT:-/usr/share/udhcpc/default.script}" > $(t5_tmp)/udhcpc.log 2>&1
 	fi
-	n=0; while [ $n -lt 30 ]; do
+	n=0; while [ $n -lt ${WIFI_LEASE_WAIT:-30} ]; do
 		IP=$(ip -4 addr show wlan0 2>/dev/null | sed -n 's/.*inet \([0-9.]*\).*/\1/p' | head -1)
 		[ -n "$IP" ] && break
 		sleep 1; n=$((n+1))

@@ -307,14 +307,25 @@ for m in ${WIFI_PRE_MODULES:-}; do
 	n=$(basename "$m" .ko | tr - _)
 	grep -q "^$n " /proc/modules || insmod "$m" 2>"$(t5_tmp)/insmod.err" || log "wifi: insmod $m failed: $(cat "$(t5_tmp)/insmod.err")"
 done
+# The screen is the daemon's, which starts only once this script ends, so the boot gives Wi-Fi a short
+# while here: 20 s to join, 10 for a lease. A network that takes longer is waited for by the supplicant
+# and the DHCP client, which go on in the background, and the keeper below sets the clock once the
+# address comes; the daemon takes an address that comes late as it takes one from a join on the screen.
+# The full 60 and 30 kept the logo up for a minute and a half when the router gave no lease at all.
+WIFI_WAIT=20 WIFI_LEASE_WAIT=10
 t5_wifi_up $WIFI_MODULE $LOGDIR/wpa_supplicant.conf
+unset WIFI_WAIT WIFI_LEASE_WAIT
 # Networks written into the file by hand reach a supplicant that started without any
 # (WIFI_CONF_WATCH, device.conf: athena).
 [ "${WIFI_CONF_WATCH:-}" = 1 ] && t5_wifi_watch $LOGDIR/wpa_supplicant.conf
 
 # SSH is echod's (feature/security): off unless switched on, and only with a key on userdata.
 if [ -n "$IP" ]; then
+	# 15 s, not the 40 later tries get: a network that wants a sign-in on a web page lets no time
+	# server through until somebody signs in, and the ntpd started next sets the clock when it can.
+	NTP_WAIT=15
 	t5_ntp
+	unset NTP_WAIT
 	ntpd -S /etc/techo5/ntp-event.sh $(t5_ntp_peers) > /dev/null 2>&1
 fi
 
@@ -345,7 +356,7 @@ t5_bt_up "$BT_MODULE" /var/log
 					/usr/local/sbin/techo5-net renew
 				else
 					killall udhcpc 2>/dev/null
-					udhcpc -i wlan0 -b -R -t 10 -p /run/udhcpc.pid -s "${UDHCPC_SCRIPT:-/usr/share/udhcpc/default.script}" > "$(t5_tmp)/udhcpc.log" 2>&1
+					udhcpc -i wlan0 -B -b -R -t 10 -p /run/udhcpc.pid -s "${UDHCPC_SCRIPT:-/usr/share/udhcpc/default.script}" > "$(t5_tmp)/udhcpc.log" 2>&1
 				fi
 			fi
 			# The clock is set once there is an address. When Wi-Fi takes longer than the boot
