@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"net/netip"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -49,7 +50,23 @@ func TestImageFetchRefuses(t *testing.T) {
 // it resolves to, so long as that is not the device itself.
 func TestImageFetchServes(t *testing.T) {
 	savedLAN, savedRefused, savedHA := imageLAN, netguard.Refused, haAddress
-	t.Cleanup(func() { imageLAN, netguard.Refused, haAddress = savedLAN, savedRefused, savedHA })
+	// The hooks go back only once no dial of this test is left: "localhost" is two addresses, and the one
+	// that lost the race may still be checking them after its fetch returned.
+	tr := imageTransport
+	savedDial := tr.DialContext
+	var dials sync.WaitGroup
+	tr.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		dials.Add(1)
+		defer dials.Done()
+		return savedDial(ctx, network, addr)
+	}
+	t.Cleanup(func() {
+		dials.Wait()
+		tr.CloseIdleConnections()
+		time.Sleep(200 * time.Millisecond)
+		tr.DialContext = savedDial
+		imageLAN, netguard.Refused, haAddress = savedLAN, savedRefused, savedHA
+	})
 	png := []byte("\x89PNG\r\n\x1a\n....")
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {

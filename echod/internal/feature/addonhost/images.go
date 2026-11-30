@@ -117,15 +117,18 @@ func imageDial(ctx context.Context, network, addr string) (net.Conn, error) {
 	return d.DialContext(ctx, network, addr)
 }
 
-// imageClient fetches add-ons' images: no proxy, imageDial, a few redirects within http and https.
+// imageTransport is imageClient's own connections: no proxy, imageDial.
+var imageTransport = &http.Transport{
+	DialContext:           imageDial,
+	TLSHandshakeTimeout:   imageDialWithin,
+	ResponseHeaderTimeout: imageHeaderWithin,
+	MaxIdleConns:          2,
+	IdleConnTimeout:       30 * time.Second,
+}
+
+// imageClient fetches add-ons' images: imageTransport, a few redirects within http and https.
 var imageClient = &http.Client{
-	Transport: useragent.Transport(&http.Transport{
-		DialContext:           imageDial,
-		TLSHandshakeTimeout:   imageDialWithin,
-		ResponseHeaderTimeout: imageHeaderWithin,
-		MaxIdleConns:          2,
-		IdleConnTimeout:       30 * time.Second,
-	}),
+	Transport: useragent.Transport(imageTransport),
 	CheckRedirect: func(req *http.Request, via []*http.Request) error {
 		if len(via) >= 3 {
 			return errors.New("too many redirects")
