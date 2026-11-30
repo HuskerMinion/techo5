@@ -90,6 +90,11 @@ type player struct {
 	volumeKnown bool
 	canVolume   bool
 	volumeHeld  time.Time
+
+	// muted is is_volume_muted, and canMute whether the player takes volume_mute (VOLUME_MUTE): a
+	// level moved up from here unmutes it, as a volume press unmutes this device's own speaker.
+	muted   bool
+	canMute bool
 }
 
 // followVolumeHold is how long a level set from here stands over the one Home Assistant says.
@@ -434,9 +439,14 @@ func (f *Feature) heard(entity string, e hass.LiveEntity) {
 	}
 	features, _ := e.Attrs["supported_features"].(float64)
 	p.canVolume = p.volumeKnown && int(features)&volumeSetFeature != 0
+	p.canMute = int(features)&volumeMuteFeature != 0
+	wasMuted := p.muted
+	if m, ok := e.Attrs["is_volume_muted"].(bool); ok && !time.Now().Before(p.volumeHeld) {
+		p.muted = m
+	}
 	// A level that moved, on the player the page shows, is shown as this device's own is; the first
 	// heard, at the start of a follow or after a reconnect, is no change.
-	volumeMoved := p.canVolume && wasKnown && p.volume != was && shownLocked() == p
+	volumeMoved := p.canVolume && wasKnown && (p.volume != was || p.muted != wasMuted) && shownLocked() == p
 	level := p.volume
 	pic := str("entity_picture")
 	if pic != p.picture {
@@ -461,9 +471,12 @@ func (f *Feature) heard(entity string, e hass.LiveEntity) {
 	f.Changed.Emit(struct{}{})
 }
 
-// volumeSetFeature is MediaPlayerEntityFeature.VOLUME_SET, the bit of a media player's
-// supported_features that says it takes volume_set.
-const volumeSetFeature = 4
+// volumeSetFeature and volumeMuteFeature are MediaPlayerEntityFeature.VOLUME_SET and VOLUME_MUTE, the
+// bits of a media player's supported_features that say it takes volume_set and volume_mute.
+const (
+	volumeSetFeature  = 4
+	volumeMuteFeature = 8
+)
 
 // playedToTheEnd is whether a player's song is at its end, by media_position and media_duration: within
 // a few seconds of it, for a position taken a moment before the last of it played.
@@ -689,45 +702,100 @@ var followCall = func(domain, service string, data map[string]any) error {
 	return hass.Get().Call(domain, service, data)
 }
 
-// FollowVolumeStep moves the volume of the followed player on Now Playing by steps of this device's own
-// volume (a swipe's), and reports the level it is set to. It is false, and sets nothing, when the page
-// is not showing a followed player or that player does not take a volume: the step is then this
-// device's, as it always was.
-func (f *Feature) FollowVolumeStep(steps int) (float64, bool) {
+// FollowedVolume is the volume of the followed player on Now Playing, for a control to show and set:
+// its entity, its name, its level from 0 to 1, and whether it is muted.
+type FollowedVolume struct {
+	Entity, Name string
+	Level        float64
+	Muted        bool
+}
+
+// FollowVolumeNow is the volume of the followed player on Now Playing, as last heard or set from here.
+// It is false when the page is not showing a followed player, or that player does not take a volume:
+// a volume control is then this device's, as it always was.
+func (f *Feature) FollowVolumeNow() (FollowedVolume, bool) {
 	if ownMusic() {
+		return FollowedVolume{}, false
+	}
+	followed.mu.Lock()
+	defer followed.mu.Unlock()
+	p := shownLocked()
+	if p == nil || !p.canVolume {
+		return FollowedVolume{}, false
+	}
+	name := p.name
+	if name == "" {
+		name = p.entity
+	}
+	return FollowedVolume{Entity: p.entity, Name: name, Level: p.volume, Muted: p.muted && p.canMute}, true
+}
+
+// FollowVolumeStep moves the volume of the followed player on Now Playing by steps of this device's own
+// volume (a swipe's, or a turn of the Spot's ring), and reports the level it is set to. It is false, and
+// sets nothing, as FollowVolumeNow is.
+func (f *Feature) FollowVolumeStep(steps int) (float64, bool) {
+	v, ok := f.FollowVolumeNow()
+	if !ok {
 		return 0, false
 	}
+	level := volumeLevel(v.Level + float64(steps)/media.VolumeSteps)
+	return level, f.SetFollowVolume(level)
+}
+
+// volumeLevel is a level as it is sent: between 0 and 1, to the hundredth.
+func volumeLevel(v float64) float64 { return math.Round(min(max(v, 0), 1)*100) / 100 }
+
+// SetFollowVolume sets the followed player on Now Playing to level, 0 to 1: kept here at once and sent
+// with media_player.volume_set (sendFollowVolume). A level moved up on a muted player that takes
+// volume_mute unmutes it too. It is false, and sets nothing, as FollowVolumeNow is.
+func (f *Feature) SetFollowVolume(level float64) bool {
+	if ownMusic() {
+		return false
+	}
+	level = volumeLevel(level)
 	followed.mu.Lock()
 	p := shownLocked()
 	if p == nil || !p.canVolume {
 		followed.mu.Unlock()
-		return 0, false
+		return false
 	}
-	level := p.volume + float64(steps)/media.VolumeSteps
-	level = math.Round(min(max(level, 0), 1)*100) / 100
+	unmute := p.muted && p.canMute && level > p.volume
+	if unmute {
+		p.muted = false
+	}
 	p.volume, p.volumeHeld = level, time.Now().Add(followVolumeHold)
 	entity := p.entity
 	followed.mu.Unlock()
-	sendFollowVolume(entity, level)
-	return level, true
+	sendFollowVolume(entity, level, unmute)
+	return true
 }
 
-// followVolumeSend is the level waiting to go to a followed player, and whether one is going now. A run
-// of swipes sends one level at a time, in order, and only the newest of those that waited: levels sent
-// side by side could land out of order and leave the player at an older one.
+// followVolumeSend is the level waiting to go to a followed player, whether it is to be unmuted, and
+// whether a send is going now. A run of steps or a finger on a slider sends one level at a time, in
+// order, and only the newest of those that waited: levels sent side by side could land out of order
+// and leave the player at an older one. Sends are followVolumeEvery apart at the least, so a slider
+// moving under a finger does not flood Home Assistant, and the last level always goes.
 var followVolumeSend struct {
 	sync.Mutex
 	entity  string
 	level   float64
+	unmute  bool
 	waiting bool
 	sending bool
 }
 
-// sendFollowVolume has a followed player set to level, with media_player.volume_set.
-func sendFollowVolume(entity string, level float64) {
+// followVolumeEvery is the least time between two levels sent to a followed player.
+var followVolumeEvery = 250 * time.Millisecond
+
+// sendFollowVolume has a followed player set to level with media_player.volume_set, unmuted first with
+// media_player.volume_mute when unmute says.
+func sendFollowVolume(entity string, level float64, unmute bool) {
 	s := &followVolumeSend
 	s.Lock()
-	s.entity, s.level, s.waiting = entity, level, true
+	if s.waiting && s.entity == entity {
+		unmute = unmute || s.unmute // an unmute waiting is not lost to the level after it
+	}
+	s.entity, s.level, s.unmute, s.waiting = entity, level, unmute, true
 	if s.sending {
 		s.Unlock()
 		return
@@ -735,16 +803,27 @@ func sendFollowVolume(entity string, level float64) {
 	s.sending = true
 	s.Unlock()
 	safe.Go("followed volume", func() {
+		var last time.Time
 		for {
+			if wait := followVolumeEvery - time.Since(last); !last.IsZero() && wait > 0 {
+				time.Sleep(wait)
+			}
 			s.Lock()
 			if !s.waiting {
 				s.sending = false
 				s.Unlock()
 				return
 			}
-			entity, level := s.entity, s.level
-			s.waiting = false
+			entity, level, unmute := s.entity, s.level, s.unmute
+			s.waiting, s.unmute = false, false
 			s.Unlock()
+			last = time.Now()
+			if unmute {
+				err := followCall("media_player", "volume_mute", map[string]any{"entity_id": entity, "is_volume_muted": false})
+				if err != nil {
+					slog.Warn("home: unmuting the followed player", "entity", entity, "err", err)
+				}
+			}
 			err := followCall("media_player", "volume_set", map[string]any{"entity_id": entity, "volume_level": level})
 			if err != nil {
 				slog.Warn("home: the followed player's volume", "entity", entity, "level", level, "err", err)
