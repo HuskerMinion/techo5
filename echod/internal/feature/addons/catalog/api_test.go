@@ -175,7 +175,7 @@ func TestAnAPIManifest(t *testing.T) {
 		"no api":           strings.Replace(mealsManifest, `"api":1,`, ``, 1),
 		"api 2":            strings.Replace(mealsManifest, `"api":1`, `"api":2`, 1),
 		"root":             strings.Replace(mealsManifest, `"root":false`, `"root":true`, 1),
-		"unknown cap":      strings.Replace(mealsManifest, `"commands","speak"`, `"commands","ha.call"`, 1),
+		"unknown cap":      strings.Replace(mealsManifest, `"commands","speak"`, `"commands","telepathy"`, 1),
 		"settings, no cap": strings.Replace(mealsManifest, `"settings","entities"]`, `"entities"]`, 1),
 		"bad arg":          strings.Replace(mealsManifest, `"type":"string","max":64`, `"type":"list"`, 1),
 		"unknown key":      strings.Replace(mealsManifest, `"text":true`, `"text":true,"color":"red"`, 1),
@@ -361,5 +361,65 @@ func TestANameIsPublishable(t *testing.T) {
 		if err := c.Publishable(); err == nil {
 			t.Errorf("%q is publishable", name)
 		}
+	}
+}
+
+// The voice is stage 3: a version with voice.events, or voice.transcripts beside it, requires voice1, so
+// a device before it skips the version; transcripts never come without the voice events; and a Dot,
+// which has a voice, may have it.
+func TestAVoiceVersion(t *testing.T) {
+	voice := func(caps ...string) func(v *Version) {
+		return func(v *Version) {
+			v.Capabilities = append(v.Capabilities, caps...)
+			v.Requires = append(v.Requires, "voice1")
+			v.MinTECHO5["dot"] = "v1.7.0"
+		}
+	}
+	for _, caps := range [][]string{{"voice.events"}, {"voice.events", "voice.transcripts"}} {
+		c := valid()
+		a := meals()
+		voice(caps...)(&a.Versions[0])
+		c.Addons = append(c.Addons, a)
+		b, _ := json.Marshal(c)
+		if _, err := ParseKnown(b); err != nil {
+			t.Fatalf("%v: %v", caps, err)
+		}
+		// A device before stage 3 skips it, rather than refusing the catalog.
+		was := Features
+		Features = []string{"files", "api1", "screen1"}
+		got, err := Parse(b)
+		Features = was
+		if err != nil {
+			t.Fatalf("%v: refused where voice1 is unknown: %v", caps, err)
+		}
+		if a, _ := got.Find("meals"); !a.NeedsNewer() {
+			t.Errorf("%v: read where voice1 is unknown as %+v", caps, a)
+		}
+	}
+	for name, change := range map[string]func(v *Version){
+		"no voice1":           func(v *Version) { v.Requires = []string{"api1"} },
+		"voice1, no voice":    func(v *Version) { v.Capabilities = v.Capabilities[:len(v.Capabilities)-1] },
+		"transcripts alone":   func(v *Version) { v.Capabilities[len(v.Capabilities)-1] = "voice.transcripts" },
+		"voice1 without api1": func(v *Version) { v.Requires = []string{"voice1"} },
+		"transcripts twice":   func(v *Version) { v.Capabilities = append(v.Capabilities, "voice.transcripts", "voice.transcripts") },
+	} {
+		c := valid()
+		a := meals()
+		voice("voice.events")(&a.Versions[0])
+		change(&a.Versions[0])
+		c.Addons = append(c.Addons, a)
+		b, _ := json.Marshal(c)
+		if _, err := ParseKnown(b); err == nil {
+			t.Errorf("%s: taken", name)
+		}
+	}
+	// A manifest is held to the same.
+	m := strings.Replace(mealsManifest, `"entities"],`, `"entities","voice.transcripts"],`, 1)
+	if _, err := ParseManifest([]byte(m)); err == nil || !strings.Contains(err.Error(), "voice.events") {
+		t.Errorf("a manifest with transcripts alone: %v", err)
+	}
+	m = strings.Replace(mealsManifest, `"entities"],`, `"entities","voice.events","voice.transcripts"],`, 1)
+	if _, err := ParseManifest([]byte(m)); err != nil {
+		t.Errorf("a manifest with the voice: %v", err)
 	}
 }

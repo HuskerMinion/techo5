@@ -49,11 +49,12 @@ const (
 )
 
 // Features are what a format 2 version can require that this build knows: "files", the extra files a
-// version brings (Version.Files), "api1", the add-on API's first level (Version.API, pkg/addonapi), and
-// "screen1", its screen (the screen capability). A version that requires anything else is for a newer
-// TECHO5, and is skipped. Each feature here is a field a version may use only when it requires the
+// version brings (Version.Files), "api1", the add-on API's first level (Version.API, pkg/addonapi),
+// "screen1", its screen (the screen capability), and "voice1", stage 3: its voice (the voice.events and
+// voice.transcripts capabilities) and Home Assistant reads and calls (ha.read and ha.call). A version that
+// requires anything else is for a newer TECHO5, and is skipped. Each feature here is a field a version may use only when it requires the
 // feature: a device before stage 2 does not know the screen capability, and would refuse the catalog.
-var Features = []string{"files", addonapi.LevelAPI1, addonapi.LevelScreen1}
+var Features = []string{"files", addonapi.LevelAPI1, addonapi.LevelScreen1, addonapi.LevelVoice1}
 
 // Catalog is the whole file.
 type Catalog struct {
@@ -149,6 +150,11 @@ type Version struct {
 	Capabilities []string `json:"capabilities,omitempty"`
 	Commands     []string `json:"commands,omitempty"`
 	Entities     []string `json:"entities,omitempty"`
+
+	// HARead and HACall are what it reads from Home Assistant and the actions it may call there, as its
+	// addon.json lists them (requires "voice1"), each named on the consent screen.
+	HARead []string `json:"ha_read,omitempty"`
+	HACall []string `json:"ha_call,omitempty"`
 
 	// Icon is the add-on's mark on the device's screen (its tile under the Add-ons tab, its item on the
 	// Spot's dial, its page's name bar and its card's label), a Material Design Icons name as Home
@@ -607,6 +613,11 @@ func (v Version) uses() []string {
 	if slices.Contains(v.Capabilities, addonapi.CapScreen) || v.Icon != "" {
 		f = append(f, addonapi.LevelScreen1)
 	}
+	if slices.Contains(v.Capabilities, addonapi.CapVoiceEvents) || slices.Contains(v.Capabilities, addonapi.CapVoiceTranscripts) ||
+		slices.Contains(v.Capabilities, addonapi.CapHARead) || slices.Contains(v.Capabilities, addonapi.CapHACall) ||
+		len(v.HARead) > 0 || len(v.HACall) > 0 {
+		f = append(f, addonapi.LevelVoice1)
+	}
 	return f
 }
 
@@ -675,7 +686,7 @@ var refPattern = regexp.MustCompile(`^[a-z_]+\.[a-z][a-z0-9_]{0,31}$`)
 // validAPI checks what a version lists of the add-on API, as its manifest's validAPI does: the level,
 // the capabilities, and the commands and entities there exactly when their capabilities are.
 func (v Version) validAPI() error {
-	declares := len(v.Capabilities) > 0 || len(v.Commands) > 0 || len(v.Entities) > 0
+	declares := len(v.Capabilities) > 0 || len(v.Commands) > 0 || len(v.Entities) > 0 || len(v.HARead) > 0 || len(v.HACall) > 0
 	switch {
 	case v.API == 0 && declares:
 		return errors.New("it lists capabilities, commands or entities without an api level")
@@ -699,6 +710,16 @@ func (v Version) validAPI() error {
 		return fmt.Errorf("it lists %d commands, more than %d", len(v.Commands), addonapi.MaxCommands)
 	case len(v.Entities) > addonapi.MaxEntities:
 		return fmt.Errorf("it lists %d entities, more than %d", len(v.Entities), addonapi.MaxEntities)
+	case has(addonapi.CapHARead) != (len(v.HARead) > 0):
+		return errors.New("ha_read is listed with the ha.read capability, and only with it")
+	case has(addonapi.CapHACall) != (len(v.HACall) > 0):
+		return errors.New("ha_call is listed with the ha.call capability, and only with it")
+	}
+	if err := addonapi.ValidHARead(v.HARead); err != nil {
+		return err
+	}
+	if err := addonapi.ValidHACall(v.HACall); err != nil {
+		return err
 	}
 	for i, c := range v.Commands {
 		if !addonapi.ValidName(c) || slices.Contains(v.Commands[:i], c) {
@@ -956,6 +977,8 @@ type Asks struct {
 	Capabilities []string  `json:"capabilities,omitempty"`
 	Commands     []string  `json:"commands,omitempty"`
 	Entities     []string  `json:"entities,omitempty"`
+	HARead       []string  `json:"ha_read,omitempty"`
+	HACall       []string  `json:"ha_call,omitempty"`
 }
 
 // FilePin is an extra file as it was agreed to.
@@ -967,7 +990,8 @@ type FilePin struct {
 // Asks is what this version asks of a device of the architecture arch.
 func (v Version) Asks(arch string) Asks {
 	a := Asks{Ports: slices.Clone(v.Ports), Root: v.Root, Capabilities: slices.Clone(v.Capabilities),
-		Commands: slices.Clone(v.Commands), Entities: slices.Clone(v.Entities)}
+		Commands: slices.Clone(v.Commands), Entities: slices.Clone(v.Entities),
+		HARead: slices.Clone(v.HARead), HACall: slices.Clone(v.HACall)}
 	for _, f := range v.FilesFor(arch) {
 		a.Files = append(a.Files, FilePin{Name: f.Name, SHA256: f.SHA256})
 	}
@@ -1016,6 +1040,16 @@ func (a Asks) More(before Asks) []string {
 	for _, e := range a.Entities {
 		if !slices.Contains(before.Entities, e) {
 			more = append(more, "the entity "+e)
+		}
+	}
+	for _, r := range a.HARead {
+		if !slices.Contains(before.HARead, r) {
+			more = append(more, "reading "+r+" from Home Assistant")
+		}
+	}
+	for _, c := range a.HACall {
+		if !slices.Contains(before.HACall, c) {
+			more = append(more, "the Home Assistant action "+c)
 		}
 	}
 	return more

@@ -95,17 +95,26 @@ func addonsAsk(w http.ResponseWriter, v catalog.Version, files []catalog.File, a
 // pkg/addonapi's to having one, and its key to having English words. A new capability is a line here
 // and its English in lib/locale/text.go.
 var capabilityLines = map[string]string{
-	addonapi.CapCommands:  "web_addon_cap_commands",
-	addonapi.CapEvents:    "web_addon_cap_events",
-	addonapi.CapSpeak:     "web_addon_cap_speak",
-	addonapi.CapSound:     "web_addon_cap_sound",
-	addonapi.CapTimers:    "web_addon_cap_timers",
-	addonapi.CapKeepAwake: "web_addon_cap_keepawake",
-	addonapi.CapSettings:  "web_addon_cap_settings",
-	addonapi.CapEntities:  "web_addon_cap_entities",
-	addonapi.CapMedia:     "web_addon_cap_media",
-	addonapi.CapScreen:    "web_addon_cap_screen",
+	addonapi.CapCommands:         "web_addon_cap_commands",
+	addonapi.CapEvents:           "web_addon_cap_events",
+	addonapi.CapSpeak:            "web_addon_cap_speak",
+	addonapi.CapSound:            "web_addon_cap_sound",
+	addonapi.CapTimers:           "web_addon_cap_timers",
+	addonapi.CapKeepAwake:        "web_addon_cap_keepawake",
+	addonapi.CapSettings:         "web_addon_cap_settings",
+	addonapi.CapEntities:         "web_addon_cap_entities",
+	addonapi.CapMedia:            "web_addon_cap_media",
+	addonapi.CapScreen:           "web_addon_cap_screen",
+	addonapi.CapVoiceEvents:      "web_addon_cap_voice_events",
+	addonapi.CapVoiceTranscripts: "web_addon_cap_voice_transcripts",
+	addonapi.CapHARead:           "web_addon_cap_ha_read",
+	addonapi.CapHACall:           "web_addon_cap_ha_call",
 }
+
+// boldCapabilities are the capabilities whose line is in bold, as running as root is: what they let an
+// add-on have reaches past the device (the words said to it, and the rest of the home through Home
+// Assistant), and the owner should not pass over it.
+var boldCapabilities = []string{addonapi.CapVoiceTranscripts, addonapi.CapHARead, addonapi.CapHACall}
 
 // capabilityLine is a capability's line, for a version that lists commands and entities as given.
 func capabilityLine(c string, v catalog.Version) string {
@@ -123,6 +132,17 @@ func capabilityLine(c string, v catalog.Version) string {
 		return fmt.Sprintf(line, strings.Join(words, ", "))
 	case addonapi.CapEntities:
 		return fmt.Sprintf(line, strings.Join(v.Entities, ", "))
+	case addonapi.CapHARead:
+		var words []string
+		for _, r := range v.HARead {
+			if entity, attribute, ok := strings.Cut(r, ":"); ok {
+				r = entity + " (its " + attribute + ")"
+			}
+			words = append(words, r)
+		}
+		return fmt.Sprintf(line, strings.Join(words, ", "))
+	case addonapi.CapHACall:
+		return fmt.Sprintf(line, strings.Join(v.HACall, ", "))
 	}
 	return line
 }
@@ -152,10 +172,13 @@ func moreWords(more []string) []string {
 			out = append(out, moreAsk(m))
 			continue
 		}
-		// The line up to its list, without its full stop: Japanese writes both full width.
+		// Only a line that names a list (commands, entities, reads, actions) is cut at its colon, and
+		// its full stop dropped: the transcripts' line has a colon that is part of what it says.
 		line := tr(key)
-		if i := strings.IndexAny(line, ":："); i >= 0 {
-			line = line[:i]
+		if strings.Contains(locale.Text("en", key), "%s") {
+			if i := strings.IndexAny(line, ":："); i >= 0 {
+				line = line[:i]
+			}
 		}
 		out = append(out, strings.TrimRight(strings.TrimSpace(line), ".。"))
 	}
@@ -182,7 +205,11 @@ func addonsCapabilities(w http.ResponseWriter, v catalog.Version) {
 		if !slices.Contains(v.Capabilities, c) {
 			continue
 		}
-		fmt.Fprintf(w, `<li>%s</li>`, html.EscapeString(capabilityLine(c, v)))
+		line := html.EscapeString(capabilityLine(c, v))
+		if slices.Contains(boldCapabilities, c) {
+			line = "<strong>" + line + "</strong>"
+		}
+		fmt.Fprintf(w, `<li>%s</li>`, line)
 	}
 }
 
@@ -308,6 +335,7 @@ func addonsInstalled(w http.ResponseWriter, token string, f *addons.Feature, ins
 		if s.Firewall != "" {
 			fmt.Fprintf(w, `<p class="note bad">%s</p>`, trf("web_addons_firewall_s", html.EscapeString(s.Firewall)))
 		}
+		addonTranscribing(w, s.ID, addonhost.Get())
 		if until, banned := addonhost.Get().Banned(s.ID); banned {
 			fmt.Fprintf(w, `<p class="note bad">%s</p>`, trf("web_addons_banned_until_s", html.EscapeString(until.Local().Format("15:04:05"))))
 		}
@@ -365,6 +393,26 @@ func addonsInstalled(w http.ResponseWriter, token string, f *addons.Feature, ins
 		 <p><button type="submit" class="danger">%s</button></p></form>`, html.EscapeString(s.ID), tr("web_addons_delete_state"),
 			trf("web_addons_remove_s", html.EscapeString(s.Name)))
 	}
+}
+
+// transcriber is the add-on API as an add-on's card asks it whether the add-on gets the words said
+// (addonhost.Host).
+type transcriber interface {
+	Transcribing(id string) bool
+	WordsSent() bool
+}
+
+// addonTranscribing says, in bold, that an add-on granted transcripts is connected and so gets the words
+// said to the device, or, with Send voice text off, that it gets none now. Nothing for any other add-on.
+func addonTranscribing(w http.ResponseWriter, id string, h transcriber) {
+	if !h.Transcribing(id) {
+		return
+	}
+	key := "web_addon_hears_words"
+	if !h.WordsSent() {
+		key = "web_addon_hears_no_words"
+	}
+	fmt.Fprintf(w, `<p class="note"><strong>%s</strong></p>`, html.EscapeString(tr(key)))
 }
 
 // addonWrites is how much a running add-on writes to the device's storage, a day (feature/addons,

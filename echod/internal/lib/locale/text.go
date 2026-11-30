@@ -3226,6 +3226,14 @@ var uiEnglish = map[string]string{
 	// The first %s is the port, the second the path of the camera's address. Frigate and go2rtc are names of programs.
 	"web_camstream_note_s_s": "With it on, a recorder (Frigate, go2rtc, an NVR) can record this device's camera at rtsp://<em>this device's address</em>:%s%s, with this login, over TCP. It never runs without a password; turning it off, a new login and the lens cover cut viewers off, and the mute button stops the picture. A Show shows a green dot while it is watched. Use a long password of its own. The picture is a series of JPEGs, not H.264: a recorder that wants H.264 re-encodes it.",
 	"web_camstream_waiting":  "waiting for a password",
+	// The add-on API's voice: its two lines on the consent screen, and its card's line while an
+	// add-on granted transcripts is connected. Send voice text is Home Assistant's switch, by its name.
+	"web_addon_cap_voice_events":      "Knows when somebody talks to this device (listening, thinking, answering), never what is said.",
+	"web_addon_cap_voice_transcripts": "Gets the words of everything said to this device, and its answers, as text: what anyone near it says to it reaches this add-on's code.",
+	"web_addon_cap_ha_read":           "Reads these from Home Assistant, as they change: %s.",
+	"web_addon_cap_ha_call":           "Asks Home Assistant to run these actions, on the entities it reads and no others: %s.",
+	"web_addon_hears_words":           "Connected, and getting the words said to this device.",
+	"web_addon_hears_no_words":        "Connected; it gets no words while Send voice text is off.",
 }
 
 var uiTranslations = map[string]map[string]string{
@@ -6006,6 +6014,12 @@ var uiTranslations = map[string]map[string]string{
 		"web_camstream_password_d":               "Contrasenya (almenys %d caràcters)",
 		"web_camstream_note_s_s":                 "Mentre està activada, un enregistrador (Frigate, go2rtc, un NVR) pot gravar la càmera d'aquest dispositiu a rtsp://<em>l'adreça d'aquest dispositiu</em>:%s%s, amb aquestes dades d'inici de sessió, per TCP. No funciona mai sense contrasenya; desactivar-la, un inici de sessió nou i la tapa de l'objectiu desconnecten els espectadors, i el botó de silenci atura la imatge. Un Show mostra un punt verd mentre algú la mira. Fes servir una contrasenya llarga i exclusiva. La imatge és una sèrie de JPEG, no H.264: un enregistrador que vulgui H.264 la torna a codificar.",
 		"web_camstream_waiting":                  "esperant una contrasenya",
+		"web_addon_cap_voice_events":             "Sap quan algú parla amb aquest dispositiu (escolta, pensa, respon), mai què es diu.",
+		"web_addon_cap_voice_transcripts":        "Rep les paraules de tot el que es diu a aquest dispositiu, i les seves respostes, com a text: el que hi digui qualsevol persona a prop arriba al codi d'aquest complement.",
+		"web_addon_cap_ha_read":                  "Llegeix això de Home Assistant, a mesura que canvia: %s.",
+		"web_addon_cap_ha_call":                  "Demana a Home Assistant que executi aquestes accions, sobre les entitats que llegeix i cap altra: %s.",
+		"web_addon_hears_words":                  "Connectat, i rep les paraules que es diuen a aquest dispositiu.",
+		"web_addon_hears_no_words":               "Connectat; no rep cap paraula mentre Send voice text estigui desactivat.",
 	},
 	"ca-valencia": {
 		// Valencian, as the Acadèmia Valenciana de la Llengua writes it (Catalan as it is written and
@@ -8784,6 +8798,12 @@ var uiTranslations = map[string]map[string]string{
 		"web_camstream_password_d":               "Contrasenya (almenys %d caràcters)",
 		"web_camstream_note_s_s":                 "Mentre està activada, un enregistrador (Frigate, go2rtc, un NVR) pot gravar la càmera d'este dispositiu en rtsp://<em>l'adreça d'este dispositiu</em>:%s%s, amb estes dades d'inici de sessió, per TCP. Mai no funciona sense contrasenya; desactivar-la, unes dades d'inici de sessió noves i la tapa de l'objectiu desconnecten els espectadors, i el botó de silenci para la imatge. Un Show mostra un punt verd mentre algú la mira. Usa una contrasenya llarga i només per a açò. La imatge és una sèrie de JPEG, no H.264: un enregistrador que vol H.264 la recodifica.",
 		"web_camstream_waiting":                  "esperant una contrasenya",
+		"web_addon_cap_voice_events":             "Sap quan algú parla amb este dispositiu (escolta, pensa, respon), mai què es diu.",
+		"web_addon_cap_voice_transcripts":        "Rep les paraules de tot el que es diu a este dispositiu, i les seues respostes, com a text: el que hi diga qualsevol persona a prop arriba al codi d'este complement.",
+		"web_addon_cap_ha_read":                  "Llig açò de Home Assistant, a mesura que canvia: %s.",
+		"web_addon_cap_ha_call":                  "Demana a Home Assistant que execute estes accions, sobre les entitats que llig i cap altra: %s.",
+		"web_addon_hears_words":                  "Connectat, i rep les paraules que es diuen a este dispositiu.",
+		"web_addon_hears_no_words":               "Connectat; no rep cap paraula mentre Send voice text estiga desactivat.",
 	},
 	"es": {
 		// Words that were written into the drawing code and the features behind it: the calendar
@@ -11581,6 +11601,12 @@ var uiTranslations = map[string]map[string]string{
 		"web_camstream_password_d":               "Contraseña (al menos %d caracteres)",
 		"web_camstream_note_s_s":                 "Con ella activada, un grabador (Frigate, go2rtc, un NVR) puede grabar la cámara de este dispositivo en rtsp://<em>la dirección de este dispositivo</em>:%s%s, con este inicio de sesión, por TCP. Nunca funciona sin contraseña; desactivarla, un inicio de sesión nuevo y la tapa del objetivo desconectan a quien esté mirando, y el botón de silencio detiene la imagen. Un Show muestra un punto verde mientras alguien la mira. Usa una contraseña larga y exclusiva. La imagen es una serie de JPEG, no H.264: un grabador que quiera H.264 la recodifica.",
 		"web_camstream_waiting":                  "esperando una contraseña",
+		"web_addon_cap_voice_events":             "Sabe cuándo alguien habla con este dispositivo (escucha, piensa, responde), nunca lo que se dice.",
+		"web_addon_cap_voice_transcripts":        "Recibe las palabras de todo lo que se le dice a este dispositivo, y sus respuestas, como texto: lo que cualquier persona cercana le diga llega al código de este complemento.",
+		"web_addon_cap_ha_read":                  "Lee esto de Home Assistant, a medida que cambia: %s.",
+		"web_addon_cap_ha_call":                  "Pide a Home Assistant que ejecute estas acciones, sobre las entidades que lee y ninguna otra: %s.",
+		"web_addon_hears_words":                  "Conectado, y recibe las palabras que se le dicen a este dispositivo.",
+		"web_addon_hears_no_words":               "Conectado; no recibe ninguna palabra mientras Send voice text esté desactivado.",
 	},
 	"fr": {
 		// First run on the screen (feature/display/render_firstrun.go, firstrun_spot.go): its steps, buttons
@@ -14373,6 +14399,12 @@ var uiTranslations = map[string]map[string]string{
 		"web_camstream_password_d":               "Mot de passe (au moins %d caractères)",
 		"web_camstream_note_s_s":                 "Activé, un enregistreur (Frigate, go2rtc, un NVR) peut enregistrer la caméra de cet appareil à rtsp://<em>adresse de cet appareil</em>:%s%s, avec ces identifiants, en TCP. Il ne fonctionne jamais sans mot de passe ; le désactiver, de nouveaux identifiants ou le cache de l'objectif coupent les spectateurs, et le bouton du micro coupe l'image. Un Show affiche un point vert tant qu'il est regardé. Utilisez un long mot de passe dédié. L'image est une suite de JPEG, pas du H.264 : un enregistreur qui veut du H.264 la réencode.",
 		"web_camstream_waiting":                  "en attente d'un mot de passe",
+		"web_addon_cap_voice_events":             "Sait quand quelqu'un parle à cet appareil (écoute, réflexion, réponse), jamais ce qui est dit.",
+		"web_addon_cap_voice_transcripts":        "Reçoit les mots de tout ce qui est dit à cet appareil, et ses réponses, sous forme de texte : ce que toute personne à proximité lui dit arrive dans le code de ce module.",
+		"web_addon_cap_ha_read":                  "Lit ceci depuis Home Assistant, à chaque changement : %s.",
+		"web_addon_cap_ha_call":                  "Demande à Home Assistant d'exécuter ces actions, sur les entités qu'il lit et aucune autre : %s.",
+		"web_addon_hears_words":                  "Connecté, et reçoit les mots dits à cet appareil.",
+		"web_addon_hears_no_words":               "Connecté ; ne reçoit aucun mot tant que Send voice text est désactivé.",
 	},
 	"gl": {
 		// First run on the screen (feature/display/render_firstrun.go, firstrun_spot.go): its steps, buttons
@@ -17161,6 +17193,12 @@ var uiTranslations = map[string]map[string]string{
 		"web_camstream_password_d":               "Contrasinal (polo menos %d caracteres)",
 		"web_camstream_note_s_s":                 "Con el activado, un gravador (Frigate, go2rtc, un NVR) pode gravar a cámara deste dispositivo en rtsp://<em>enderezo deste dispositivo</em>:%s%s, con estas credenciais, por TCP. Nunca funciona sen contrasinal; desactivalo, unhas credenciais novas e a tapa da lente desconectan os espectadores, e o botón de silencio detén a imaxe. Un Show amosa un punto verde mentres o están mirando. Usa un contrasinal longo e exclusivo. A imaxe é unha serie de JPEG, non H.264: un gravador que queira H.264 recodifícaa.",
 		"web_camstream_waiting":                  "agardando un contrasinal",
+		"web_addon_cap_voice_events":             "Sabe cando alguén fala con este dispositivo (escoita, pensa, responde), nunca o que se di.",
+		"web_addon_cap_voice_transcripts":        "Recibe as palabras de todo o que se lle di a este dispositivo, e as súas respostas, como texto: o que lle diga calquera persoa próxima chega ao código deste complemento.",
+		"web_addon_cap_ha_read":                  "Le isto de Home Assistant, a medida que cambia: %s.",
+		"web_addon_cap_ha_call":                  "Pide a Home Assistant que execute estas accións, sobre as entidades que le e ningunha outra: %s.",
+		"web_addon_hears_words":                  "Conectado, e recibe as palabras que se lle din a este dispositivo.",
+		"web_addon_hears_no_words":               "Conectado; non recibe ningunha palabra mentres Send voice text estea desactivado.",
 	},
 	"it": {
 		// First run on the screen (feature/display/render_firstrun.go, firstrun_spot.go): its steps, buttons
@@ -19953,6 +19991,12 @@ var uiTranslations = map[string]map[string]string{
 		"web_camstream_password_d":               "Password (almeno %d caratteri)",
 		"web_camstream_note_s_s":                 "Quando è attivo, un registratore (Frigate, go2rtc, un NVR) può registrare la telecamera di questo dispositivo all'indirizzo rtsp://<em>indirizzo del dispositivo</em>:%s%s, con queste credenziali, tramite TCP. Non funziona mai senza password; disattivarlo, nuove credenziali e il copriobiettivo interrompono la visione, e il tasto del microfono ferma l'immagine. Uno Show mostra un punto verde mentre viene guardato. Usa una password lunga e dedicata. L'immagine è una serie di JPEG, non H.264: un registratore che vuole H.264 la ricodifica.",
 		"web_camstream_waiting":                  "in attesa di una password",
+		"web_addon_cap_voice_events":             "Sa quando qualcuno parla con questo dispositivo (ascolto, elaborazione, risposta), mai cosa viene detto.",
+		"web_addon_cap_voice_transcripts":        "Riceve le parole di tutto ciò che viene detto a questo dispositivo, e le sue risposte, come testo: ciò che chiunque nelle vicinanze gli dice arriva al codice di questo componente aggiuntivo.",
+		"web_addon_cap_ha_read":                  "Legge questi dati da Home Assistant, man mano che cambiano: %s.",
+		"web_addon_cap_ha_call":                  "Chiede a Home Assistant di eseguire queste azioni, sulle entità che legge e su nessun'altra: %s.",
+		"web_addon_hears_words":                  "Connesso, e riceve le parole dette a questo dispositivo.",
+		"web_addon_hears_no_words":               "Connesso; non riceve alcuna parola finché Send voice text è disattivato.",
 	},
 	"nl": {
 		// First run on the screen (feature/display/render_firstrun.go, firstrun_spot.go): its steps, buttons
@@ -23492,6 +23536,12 @@ var uiTranslations = map[string]map[string]string{
 		"web_camstream_password_d":               "Wachtwoord (minstens %d tekens)",
 		"web_camstream_note_s_s":                 "Staat het aan, dan kan een recorder (Frigate, go2rtc, een NVR) de camera van dit apparaat opnemen op rtsp://<em>adres van dit apparaat</em>:%s%s, met deze aanmelding, via TCP. Het draait nooit zonder wachtwoord; uitzetten, een nieuwe aanmelding en de lensklep sluiten kijkers af, en de dempknop stopt het beeld. Een Show toont een groene stip zolang er wordt gekeken. Gebruik een lang, apart wachtwoord. Het beeld is een reeks JPEG's, geen H.264: een recorder die H.264 wil, codeert het opnieuw.",
 		"web_camstream_waiting":                  "wacht op een wachtwoord",
+		"web_addon_cap_voice_events":             "Weet wanneer iemand tegen dit apparaat praat (luisteren, nadenken, antwoorden), nooit wat er gezegd wordt.",
+		"web_addon_cap_voice_transcripts":        "Krijgt de woorden van alles wat tegen dit apparaat gezegd wordt, en de antwoorden, als tekst: wat iemand in de buurt ertegen zegt, komt in de code van deze add-on terecht.",
+		"web_addon_cap_ha_read":                  "Leest dit uit Home Assistant, zodra het verandert: %s.",
+		"web_addon_cap_ha_call":                  "Vraagt Home Assistant deze acties uit te voeren, op de entiteiten die het leest en geen andere: %s.",
+		"web_addon_hears_words":                  "Verbonden, en krijgt de woorden die tegen dit apparaat gezegd worden.",
+		"web_addon_hears_no_words":               "Verbonden; krijgt geen woorden zolang Send voice text uit staat.",
 	},
 	"ja": {
 		// First run on the screen (feature/display/render_firstrun.go, firstrun_spot.go): its steps, buttons
@@ -26284,6 +26334,12 @@ var uiTranslations = map[string]map[string]string{
 		"web_camstream_password_d":               "パスワード（%d文字以上）",
 		"web_camstream_note_s_s":                 "オンにすると、レコーダー（Frigate、go2rtc、NVR）が、rtsp://<em>このデバイスのアドレス</em>:%s%sから、このログイン情報で、TCP経由でこのデバイスのカメラを録画できます。パスワードなしでは動作しません。オフにする、ログイン情報を変える、レンズカバーを閉じると視聴者は切断され、ミュートボタンを押すと映像が止まります。Showでは視聴中に緑の点が表示されます。専用の長いパスワードを使ってください。映像はH.264ではなく連続したJPEGです。H.264が必要なレコーダーでは再エンコードされます。",
 		"web_camstream_waiting":                  "パスワード待ち",
+		"web_addon_cap_voice_events":             "このデバイスに誰かが話しかけていること（聞き取り中、考え中、応答中）を知ります。話した内容は知りません。",
+		"web_addon_cap_voice_transcripts":        "このデバイスに話しかけられた言葉とその応答をテキストで受け取ります。近くにいる誰かがデバイスに話した内容が、このアドオンのコードに届きます。",
+		"web_addon_cap_ha_read":                  "Home Assistantから次の内容を、変わるたびに読み取ります：%s。",
+		"web_addon_cap_ha_call":                  "Home Assistantに次のアクションの実行を依頼します（読み取るエンティティに対してのみ）：%s。",
+		"web_addon_hears_words":                  "接続中。このデバイスに話しかけられた言葉を受け取っています。",
+		"web_addon_hears_no_words":               "接続中。Send voice text がオフの間は言葉を受け取りません。",
 	},
 
 	// de is the German catalog. The English of every entry is above it, so a
@@ -29719,6 +29775,12 @@ var uiTranslations = map[string]map[string]string{
 		"web_camstream_password_d":               "Passwort (mindestens %d Zeichen)",
 		"web_camstream_note_s_s":                 "Ist es an, kann ein Rekorder (Frigate, go2rtc, ein NVR) die Kamera dieses Geräts unter rtsp://<em>adresse-dieses-geräts</em>:%s%s aufnehmen, mit dieser Anmeldung, über TCP. Es läuft nie ohne Passwort; Ausschalten, eine neue Anmeldung und die Objektivabdeckung trennen Zuschauer, und die Stummtaste stoppt das Bild. Ein Show zeigt einen grünen Punkt, solange zugeschaut wird. Nimm ein langes, eigenes Passwort. Das Bild ist eine Folge von JPEGs, nicht H.264: Ein Rekorder, der H.264 will, kodiert es neu.",
 		"web_camstream_waiting":                  "wartet auf ein Passwort",
+		"web_addon_cap_voice_events":             "Weiß, wann jemand mit diesem Gerät spricht (zuhören, nachdenken, antworten), nie, was gesagt wird.",
+		"web_addon_cap_voice_transcripts":        "Erhält die Worte von allem, was zu diesem Gerät gesagt wird, und seine Antworten als Text: Was jemand in der Nähe zum Gerät sagt, gelangt in den Code dieses Add-ons.",
+		"web_addon_cap_ha_read":                  "Liest dies aus Home Assistant, sobald es sich ändert: %s.",
+		"web_addon_cap_ha_call":                  "Bittet Home Assistant, diese Aktionen auszuführen, nur für die Entitäten, die es liest: %s.",
+		"web_addon_hears_words":                  "Verbunden und erhält die Worte, die zu diesem Gerät gesagt werden.",
+		"web_addon_hears_no_words":               "Verbunden; erhält keine Worte, solange Send voice text aus ist.",
 	},
 	"ro": {
 		// Romanian, with tu (the informal you, as Android and Home Assistant write it): "atinge" for the
@@ -32497,6 +32559,12 @@ var uiTranslations = map[string]map[string]string{
 		"web_camstream_password_d":               "Parolă (cel puțin %d caractere)",
 		"web_camstream_note_s_s":                 "Cât e pornit, un înregistrator (Frigate, go2rtc, un NVR) poate înregistra camera acestui dispozitiv la rtsp://<em>adresa acestui dispozitiv</em>:%s%s, cu aceste date de autentificare, prin TCP. Nu rulează niciodată fără parolă; oprirea, o nouă autentificare și capacul obiectivului îi deconectează pe cei care privesc, iar butonul de microfon oprește imaginea. Un Show arată un punct verde cât e urmărit. Folosește o parolă lungă, doar pentru asta. Imaginea este o serie de JPEG-uri, nu H.264: un înregistrator care vrea H.264 o recodează.",
 		"web_camstream_waiting":                  "așteaptă o parolă",
+		"web_addon_cap_voice_events":             "Știe când cineva vorbește cu acest dispozitiv (ascultă, se gândește, răspunde), niciodată ce se spune.",
+		"web_addon_cap_voice_transcripts":        "Primește cuvintele a tot ce i se spune acestui dispozitiv și răspunsurile lui, ca text: ce îi spune oricine din apropiere ajunge în codul acestui supliment.",
+		"web_addon_cap_ha_read":                  "Citește acestea din Home Assistant, pe măsură ce se schimbă: %s.",
+		"web_addon_cap_ha_call":                  "Cere Home Assistant să execute aceste acțiuni, doar pe entitățile pe care le citește: %s.",
+		"web_addon_hears_words":                  "Conectat și primește cuvintele spuse acestui dispozitiv.",
+		"web_addon_hears_no_words":               "Conectat; nu primește niciun cuvânt cât timp Send voice text este oprit.",
 	},
 	"tr": {
 		// First run on the screen (feature/display/render_firstrun.go, firstrun_spot.go): its steps, buttons
@@ -35290,6 +35358,12 @@ var uiTranslations = map[string]map[string]string{
 		"web_camstream_password_d":               "Şifre (en az %d karakter)",
 		"web_camstream_note_s_s":                 "Açıkken bir kaydedici (Frigate, go2rtc, bir NVR) bu cihazın kamerasını rtsp://<em>bu cihazın adresi</em>:%s%s adresinde, bu oturum bilgileriyle, TCP üzerinden kaydedebilir. Şifre olmadan asla çalışmaz; kapatmak, yeni oturum bilgileri ve lens kapağı izleyicilerin bağlantısını keser, sessiz düğmesi de görüntüyü durdurur. Bir Show, izlenirken yeşil bir nokta gösterir. Kendine ait uzun bir şifre kullanın. Görüntü H.264 değil, bir JPEG dizisidir: H.264 isteyen bir kaydedici onu yeniden kodlar.",
 		"web_camstream_waiting":                  "şifre bekleniyor",
+		"web_addon_cap_voice_events":             "Birinin bu cihazla ne zaman konuştuğunu bilir (dinliyor, düşünüyor, yanıtlıyor), söyleneni asla bilmez.",
+		"web_addon_cap_voice_transcripts":        "Bu cihaza söylenen her şeyin sözcüklerini ve cihazın yanıtlarını metin olarak alır: yakındaki herhangi birinin cihaza söyledikleri bu eklentinin koduna ulaşır.",
+		"web_addon_cap_ha_read":                  "Bunları Home Assistant'tan değiştikçe okur: %s.",
+		"web_addon_cap_ha_call":                  "Home Assistant'tan bu eylemleri yalnızca okuduğu varlıklar üzerinde çalıştırmasını ister: %s.",
+		"web_addon_hears_words":                  "Bağlı ve bu cihaza söylenen sözcükleri alıyor.",
+		"web_addon_hears_no_words":               "Bağlı; Send voice text kapalıyken hiçbir sözcük almaz.",
 	},
 	"pl": {
 		"popup_started":                 "Rozpoczęte",
@@ -38066,5 +38140,11 @@ var uiTranslations = map[string]map[string]string{
 		"web_camstream_password_d":               "Hasło (co najmniej %d znaków)",
 		"web_camstream_note_s_s":                 "Gdy jest włączone, rejestrator (Frigate, go2rtc, NVR) może nagrywać kamerę tego urządzenia pod adresem rtsp://<em>adres tego urządzenia</em>:%s%s, z tymi danymi logowania, przez TCP. Nigdy nie działa bez hasła; wyłączenie, nowe dane logowania i zasłonięcie obiektywu rozłączają widzów, a przycisk wyciszenia zatrzymuje obraz. Show pokazuje zieloną kropkę, gdy ktoś ogląda. Użyj długiego, osobnego hasła. Obraz to seria plików JPEG, nie H.264: rejestrator, który wymaga H.264, koduje go ponownie.",
 		"web_camstream_waiting":                  "czeka na hasło",
+		"web_addon_cap_voice_events":             "Wie, kiedy ktoś mówi do tego urządzenia (słucha, myśli, odpowiada), nigdy co zostało powiedziane.",
+		"web_addon_cap_voice_transcripts":        "Otrzymuje słowa wszystkiego, co zostało powiedziane do tego urządzenia, oraz jego odpowiedzi jako tekst: to, co ktokolwiek w pobliżu powie do urządzenia, trafia do kodu tego dodatku.",
+		"web_addon_cap_ha_read":                  "Odczytuje te dane z Home Assistant, gdy się zmieniają: %s.",
+		"web_addon_cap_ha_call":                  "Prosi Home Assistant o wykonanie tych akcji, tylko na encjach, które odczytuje: %s.",
+		"web_addon_hears_words":                  "Połączony i otrzymuje słowa wypowiadane do tego urządzenia.",
+		"web_addon_hears_no_words":               "Połączony; nie otrzymuje żadnych słów, dopóki Send voice text jest wyłączone.",
 	},
 }

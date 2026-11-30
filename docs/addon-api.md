@@ -5,7 +5,11 @@ Assistant and voice, say words, play short sounds, set timers that ring on the d
 on, have settings of its own on the setup page, add entities to Home Assistant, and play a video or
 audio. This is level 1 of the API (`api1`). Stage 2 (`screen1`) adds a page of the add-on's own and a
 card over the clock, drawn by the daemon from a scene the add-on sends: see
-[Stage 2: the screen](#stage-2-the-screen). The plan it was built from, and the stages after it, are in
+[Stage 2: the screen](#stage-2-the-screen). Stage 3 (`voice1`) tells an add-on when somebody talks to
+the device, and, only with a capability of its own, what was said (see
+[Stage 3: the voice](#stage-3-the-voice)); and it lets an add-on read the Home Assistant entities it
+lists and ask Home Assistant to run the actions it lists, through the device (see
+[Stage 3: Home Assistant](#stage-3-home-assistant)). The plan it was built from, and the stages after it, are in
 [addon-api-plan.md](addon-api-plan.md).
 
 Everything here is checked by the daemon on every request. An add-on gets only the capabilities its
@@ -80,9 +84,15 @@ Each is one line on the consent screen, word for word:
 | `entities` | Adds entities to Home Assistant: *sensor.step*. | `entity.set` |
 | `media` | Plays video and audio from the network on this device. | `media.play`, `media.pause`, `media.resume`, `media.stop`, `media.status` |
 | `screen` | Shows a page of its own under the Add-ons tab, and a small card over the clock, which may stay over the night clock, dimmed. | `scene.set`, `scene.patch`, `screen.open`, `screen.close`, `card.clear`, `image.put`, `image.drop` (stage 2, requires `screen1`) |
+| `voice.events` | Knows when somebody talks to this device (listening, thinking, answering), never what is said. | `voice.status`; the `voice` event (stage 3, requires `voice1`) |
+| `voice.transcripts` | **Gets the words of everything said to this device, and its answers, as text: what anyone near it says to it reaches this add-on's code.** | the words in the `voice` event (stage 3, requires `voice1`; only beside `voice.events`) |
+| `ha.read` | **Reads these from Home Assistant, as they change: *light.example, weather.example (its temperature)*.** | `ha.get`; `ha.state` events (stage 3, requires `voice1`) |
+| `ha.call` | **Asks Home Assistant to run these actions, on the entities it reads and no others: *light.turn_on*.** | `ha.call` (stage 3, requires `voice1`) |
 
 `commands`, `settings` and `entities` are declared in `addon.json` exactly when their capability is
-listed.
+listed, and so are `ha_read` and `ha_call` (below). The transcripts' line and the two Home Assistant
+lines are drawn in bold, as running as root is. `voice.transcripts`' line is in every screen language's
+catalog.
 
 ### Commands
 
@@ -109,6 +119,29 @@ At most 16 fields. With `"test": true` the card has a Test button.
 (with `options`), `button` and `number` (with `min`, `max`, `step`, `unit`), at most 16, each with an
 `id`, a `name` and an `icon` (`mdi:…`) if it likes. Their object ids in Home Assistant are
 `addon_<id>_<entity id>`, the add-on id's dashes as underscores, so `sensor.<device>_addon_meals_step`.
+
+### Home Assistant reads and calls
+
+`ha_read` lists what the add-on reads from Home Assistant, at most 32. Each entry is an entity id
+(`light.example`) or one attribute of an entity (`weather.example:temperature`). Whole domains and
+wildcards are not allowed. `access_token` and `entity_picture` are never read, because they carry a
+token. `ha_call` lists the actions it may ask Home Assistant to run (`light.turn_on`), at most 16, with
+no wildcard. The catalog entry repeats both, and an update that adds to either asks for the box again.
+
+```json
+"capabilities": ["ha.read", "ha.call"],
+"ha_read": ["light.example", "weather.example:temperature"],
+"ha_call": ["light.turn_on", "light.turn_off"]
+```
+
+Some actions can never be listed, whatever the owner would agree to: every action of `homeassistant`,
+`hassio`, `backup`, `recorder`, `logger`, `system_log`, `auth`, `person`, `cloud`, `shell_command`,
+`python_script`, `pyscript`, `command_line`, `downloader`, `file`, `mqtt`, `zha`, `zwave_js`, `knx`,
+`modbus`, `matter`, `esphome`, `update`, `conversation`, `assist_satellite`, `assist_pipeline` and
+`intent_script`, and also `scene.apply`, `scene.create`, `scene.delete`, `group.set`, `group.remove`,
+`camera.snapshot`, `camera.record` and `media_player.join`. These are Home Assistant itself, its users
+and sign-ins, code and raw device networks, files, this device's own ESPHome actions (and every other
+device's), and actions that act on entities named in their data.
 
 ## Connecting
 
@@ -149,7 +182,7 @@ at all is answered with id 0.
 | `too_large` | a message, or a field, past its limit |
 | `rate_limited` | past a rate limit |
 | `busy` | a queue is full, a count is reached, or it is quiet hours; for `screen.open`, nobody asked for the page |
-| `unavailable` | Home Assistant is not connected, or what it needs isn't there |
+| `unavailable` | Home Assistant is not connected, or what it needs isn't there; for `ha.call`, also that Home Assistant does not let the device perform actions |
 | `internal` | the device could not do it (the reason stays in the device's log) |
 
 ## Limits
@@ -642,6 +675,136 @@ again: the owner opens it again from its tile, or the add-on with `screen.open` 
 Only a page opened before the add-on had set one (drawn waiting for it) is in view the moment the add-on
 sets it. Its tile is under the Add-ons tab while it runs.
 
+## Stage 3: the voice
+
+With `voice.events` an add-on is told when somebody talks to the device: the `voice` event, each time
+the device's voice goes into another phase of a turn, as the screen's cue follows it. With
+`voice.transcripts` as well, a capability of its own whose line on the consent screen is in bold, the
+same events carry the words heard and the reply, as the device's `esphome.techo5_voice` event gives them
+to Home Assistant. Never audio, by any capability. A version that uses either requires `voice1` beside
+`api1`, so a device before stage 3 skips it; `voice.transcripts` is refused without `voice.events`. The
+voice is on every device, the Dot too.
+
+```json
+{"id": "kitchen", "api": 1, "capabilities": ["voice.events", "voice.transcripts"], "...": "the rest as for any add-on"}
+{"version": "0.2.0", "requires": ["api1", "voice1"], "api": 1, "capabilities": ["voice.events", "voice.transcripts"], "...": "..."}
+```
+
+### voice.status
+
+Answers the phase the device's voice is in now, `{"state": "idle"}` between turns, for an add-on that
+connects in the middle of one. It never carries words, with or without transcripts.
+
+### voice
+
+```json
+{"state": "listening"}
+{"state": "thinking", "heard": "turn on the kitchen light"}
+{"state": "replying", "heard": "turn on the kitchen light", "reply": "Turned on the light"}
+{"state": "idle"}
+```
+
+| Field | Means |
+| --- | --- |
+| `state` | `listening` (a turn opened: the wake word, the button, a follow-up, or a question from Home Assistant), `thinking` (Home Assistant has the words and is working on an answer), `replying` (the answer is being said, or a question Home Assistant asks is), `idle` (the turn is over, however it ended) |
+| `heard` | with `voice.transcripts`: the words heard in this turn, once they are known |
+| `reply` | with `voice.transcripts`: the answer, once it has come |
+
+The phases are the ones the screen's cue shows, in the order the device goes through them; a turn may
+skip one (a turn woken by mistake goes from `listening` to `idle`). An add-on with `voice.events` alone
+is told a phase when it changes, and nothing else. One with transcripts is told the turn's words so far
+with each phase, and again when new words come within a phase (realtime voice can hear more than once);
+`idle` carries none, as the turn is over. The words are those the screen shows, at most 1000 characters
+each. While the device's **Send voice text** switch is off, Home Assistant gets no words of a turn, and
+neither does any add-on: the phases still go.
+
+While an add-on granted transcripts is connected, its card on the setup page says so in bold:
+"Connected, and getting the words said to this device." (or, with Send voice text off, that it gets
+none now).
+
+The events go to every connection that has said hello, in order. The device's voice never waits for an
+add-on: it hands each state over and goes on, and the add-on's events are sent from a queue of their
+own; states that pile up there past 32 (only if the device is starved) let the oldest go, as each says
+the turn so far, and two in a row of the same phase are one, the latest words. Nothing of the voice is
+kept for an add-on, logged or written, so nothing is left behind when it goes.
+## Stage 3: Home Assistant
+
+With `ha.read` an add-on reads the entities and attributes its `ha_read` lists. The device follows them
+over its own ESPHome link, the way it follows the weather for the clock, and tells the add-on as each
+one changes. With `ha.call` it asks Home Assistant to run one of the actions its `ha_call` lists, on
+entities it reads. The call goes through the device's own action path, as a camera button's does. The
+add-on never gets the device's Home Assistant token, its ESPHome key or the link itself: values come
+in, and an answer goes out. A version that uses either requires `voice1` beside `api1` in the catalog.
+The API level stays 1. It works on every device, the Dot too.
+
+Home Assistant runs a device's actions only when **Allow the device to perform Home Assistant actions**
+is on in the device's ESPHome options. Otherwise it puts a line in its own log and a repair, and tells
+the device nothing. So each call asks Home Assistant to answer whether it ran, which Home Assistant
+2025.10 and later do for a device they let perform actions. A call with no answer within 5 seconds, on a
+connection where Home Assistant has never answered one, is taken as the option being off. That call is
+answered `unavailable` with words that name the option. For the next minute the add-on's calls are
+refused at once, without being sent. A new connection to Home Assistant tries again at once, and
+turning the option on reloads the device's entry, which reconnects it. A Home Assistant older than
+2025.10 never answers, so add-on calls are refused there.
+
+### ha.get
+
+`{"entity": "light.example"}`, or with `"attribute": "temperature"` for an attribute, answers the last
+value Home Assistant sent:
+
+```json
+{"entity": "light.example", "state": "on", "known": true}
+```
+
+The entity, or the entity and the attribute, must be listed exactly as `ha_read` lists them
+(`denied` otherwise). Reading a listed attribute does not make the entity's state readable. `known` is
+false, and `state` empty, while nothing has arrived since the device connected to Home Assistant. That
+includes the first minutes after an install, which follow only once Home Assistant reconnects. Values
+are always text, as Home Assistant keeps them: `"on"`, `"21.5"`, `"unavailable"`, and an attribute's
+list as Home Assistant writes it out (`['a', 'b']`). A value longer than 4 KB is cut on a character's
+boundary and carries `"cut": true`.
+
+### ha.call
+
+```json
+{"action": "light.turn_on", "entity_id": ["light.example"], "data": {"brightness_pct": 40, "transition": 2}}
+```
+
+`action` must be in `ha_call` (`denied` otherwise). Each `entity_id` must be an entity in `ha_read`,
+read by its state or an attribute (`denied` otherwise). An action that takes no target, such as a script
+or a notification, is called without `entity_id`. `data` holds at most 16 keys and 1 KB as JSON. Each
+value is a string of at most 256 characters with no control characters, a number, or true or false, and
+reaches Home Assistant as text, which its actions read as they read YAML. Data is never rendered as a
+template. A key that names a target is refused (`bad_request`): `entity_id`, `device_id`, `area_id`,
+`floor_id`, `label_id`, `target`, `entities` and `group_members`. Targets go in `entity_id`, held to
+what the add-on reads.
+
+It answers once Home Assistant says the action ran (`{}`), at most 5 seconds later. If Home Assistant
+refused it (an unknown action, a value it does not take), the answer is `bad_request` with Home
+Assistant's own words, at most 200 characters. The other answers are `unavailable` without Home
+Assistant, `unavailable` when Home Assistant does not let the device perform actions (above), and
+`unavailable` with "the action may still run" when Home Assistant, having answered before, takes longer
+than 5 seconds. A long script is better started with `script.turn_on`, which answers at once, than
+called by its own name, which answers when the script ends. An action's response data is never asked
+for, so nothing of Home Assistant comes back but whether the action ran.
+
+### ha.state
+
+`{"entity": "light.example", "state": "off", "known": true}`, or with `attribute`: one of the add-on's
+entities or attributes changed. It is sent to every connection that has said hello, and each value
+once when it first arrives after Home Assistant connects. Each entity or attribute is sent at most 5
+times a second. A faster one's changes are gathered, and the latest is sent within 200 ms. A connection made later asks `ha.get` for what it missed.
+
+### Limits
+
+| Limit | |
+| --- | --- |
+| `ha_read` | 32 entities and attributes; `ha_call` 16 actions |
+| `ha.call` | 5 at once, then one a second (`rate_limited`); 4 of an add-on's waiting for Home Assistant at once (`busy`); each waits at most 5 seconds, and is let go when its connection closes |
+| Data | 16 keys, 1 KB as JSON, 256 characters a value |
+| `ha.state` | 5 a second for each entity or attribute, the latest kept |
+| A value | 4 KB, cut on a character's boundary and marked `cut` |
+
 ## From Home Assistant
 
 The `addon_command` action (`esphome.<device>_addon_command`) calls a command:
@@ -672,9 +835,10 @@ and it calls `addon_command`.
 
 The daemon writes nothing per message, and logs nothing per message or connection. The socket is on
 `/run`, in RAM. An add-on's settings are written to `/data/techo5-addons/<id>/settings.json` (root's,
-`0600`) only when Save changes them. Its timers, queues, holds, entity states, scenes and what its
-media is doing are in memory only; nothing about `media.state` is logged above Debug, and nothing about
-a scene at all. Its images, put or fetched, are in memory only too, never written; a fetch that fails
+`0600`) only when Save changes them. Its timers, queues, holds, entity states, scenes, what its
+media is doing and the voice's events are in memory only; nothing about `media.state` is logged above
+Debug, and nothing about the voice or a scene at all. What it reads from Home Assistant, and its calls,
+are in memory only too, and logged at Debug at most. Its images, put or fetched, are in memory only too, never written; a fetch that fails
 is said in the log at most once a minute for each add-on.
 
 ## The fake daemon
@@ -700,6 +864,11 @@ say; the add-on is told of its page, and nothing of its card), `change ID VALUE 
 `close` (the name bar's way out) do what the owner would. `tile` before the add-on has set its page
 brings the waiting page up, and the page is in view as soon as it is set, as on a device.
 
+Somebody talking to the device: `voice listening`, `thinking`, `replying` or `idle` moves the device's
+voice to that phase, `voice heard WORDS` and `voice reply WORDS` give the open turn its words, and
+`voice turn WORDS` runs a whole turn. Each is told to the add-on as a device tells it, the words only to
+one granted `voice.transcripts`.
+
 `-png page.png` draws the page to `page.png` and the card to `page-card.png` each time they change,
 with the device's own layout code, fonts and theme, at the size `-size` names: `show5` (960 by 480),
 `show8` (1280 by 800, the default) or `spot` (480 by 480, the circle's outside black; the default with
@@ -714,9 +883,18 @@ does, and `media.state` is sent with the device's own timing. From the keyboard,
 SECONDS`, and an end, `media ended`, `media device`, `media replaced` or `media error`, say what it
 does next.
 
+Home Assistant is faked too. `ha ENTITY[:ATTRIBUTE] VALUE` is Home Assistant sending a value the add-on
+reads, which reaches it as `ha.state` and is what `ha.get` answers. Each call the add-on makes is written
+in the log as Home Assistant would get it, and `calls` lists them all. `actions off` makes the fake act as
+a device whose Home Assistant does not let it perform actions, and `actions on`, the default, lets it
+again. In Go, `Client.HAGet` and `Client.HACall` are the ops, and `addonapi.HAStateOf` reads a `ha.state`
+event from `Events`.
+
 In Go, `Client.StartMedia` answers the media's id, `Client.MediaStatus` asks `media.status`, and
 `Client.WatchMedia` has `media.state` events arrive decoded on a channel of their own instead of on
 `Events`. `Client.SetScene`, `PatchScene`, `OpenScreen`, `CloseScreen`, `ClearCard`, `PutImage` and `DropImage` are the screen's
 ops, `Client.WatchScreen` has its events arrive decoded on a channel of their own, and `Column`, `Row`,
 `Card`, `List`, `Text`, `Title`, `Button`, `Chip`, `Stepper`, `Toggle`, `Progress`, `Countdown`, `Image`, `ImageNamed`,
 `ImageData`, `Divider` and `Spacer` build blocks; a `change` event's `Number` and `Bool` read its value. `SetScene` checks a scene as the device does before sending it.
+`Client.WatchVoice` has `voice` events arrive decoded on a channel of their own, and `Client.VoiceStatus`
+asks `voice.status`.

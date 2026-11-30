@@ -17,20 +17,25 @@ import (
 // is a decision, and this test is where that shows.
 func TestEveryCapabilityHasItsConsentLine(t *testing.T) {
 	want := map[string]string{
-		"commands":  "Adds commands Home Assistant and voice can call: next, start cooking.",
-		"events":    "Sends events of its own to Home Assistant.",
-		"speak":     "Says words on this device.",
-		"sound":     "Plays short sounds on this device.",
-		"timers":    "Sets timers that ring on this device (silent in quiet hours).",
-		"keepawake": "Keeps the screen on while you use it.",
-		"settings":  "Has settings of its own on this page.",
-		"entities":  "Adds entities to Home Assistant: sensor.step.",
-		"media":     "Plays video and audio from the network on this device.",
-		"screen":    "Shows a page of its own under the Add-ons tab, and a small card over the clock, which may stay over the night clock, dimmed.",
+		"commands":          "Adds commands Home Assistant and voice can call: next, start cooking.",
+		"events":            "Sends events of its own to Home Assistant.",
+		"speak":             "Says words on this device.",
+		"sound":             "Plays short sounds on this device.",
+		"timers":            "Sets timers that ring on this device (silent in quiet hours).",
+		"keepawake":         "Keeps the screen on while you use it.",
+		"settings":          "Has settings of its own on this page.",
+		"entities":          "Adds entities to Home Assistant: sensor.step.",
+		"media":             "Plays video and audio from the network on this device.",
+		"screen":            "Shows a page of its own under the Add-ons tab, and a small card over the clock, which may stay over the night clock, dimmed.",
+		"voice.events":      "Knows when somebody talks to this device (listening, thinking, answering), never what is said.",
+		"voice.transcripts": "Gets the words of everything said to this device, and its answers, as text: what anyone near it says to it reaches this add-on's code.",
+		"ha.read":           "Reads these from Home Assistant, as they change: light.example, weather.example (its temperature).",
+		"ha.call":           "Asks Home Assistant to run these actions, on the entities it reads and no others: light.turn_on, light.turn_off.",
 	}
 	l := plexListing(true, "", false)
 	l.Version.API, l.Version.Capabilities = 1, addonapi.Capabilities
 	l.Version.Commands, l.Version.Entities = []string{"next", "start_cooking"}, []string{"sensor.step"}
+	l.Version.HARead, l.Version.HACall = []string{"light.example", "weather.example:temperature"}, []string{"light.turn_on", "light.turn_off"}
 	for _, c := range addonapi.Capabilities {
 		if got := capabilityLine(c, l.Version); got != want[c] {
 			t.Errorf("%s says %q, not %q", c, got, want[c])
@@ -48,6 +53,16 @@ func TestEveryCapabilityHasItsConsentLine(t *testing.T) {
 		if i < 0 || i > strings.Index(body, "Add-ons run on this device") {
 			t.Errorf("the line %q is not above the warning:\n%s", line, body)
 		}
+	}
+	// The transcripts' line and what reaches into the rest of the home are in bold, as root is, and no
+	// other capability's line is.
+	for _, c := range []string{addonapi.CapVoiceTranscripts, addonapi.CapHARead, addonapi.CapHACall} {
+		if !strings.Contains(body, "<li><strong>"+escaped(want[c])+"</strong></li>") {
+			t.Errorf("the %s line is not in bold:\n%s", c, body)
+		}
+	}
+	if n := strings.Count(body, "<li><strong>"); n != 3 {
+		t.Errorf("%d lines in bold", n)
 	}
 	// A listing without the API says nothing of it.
 	w = httptest.NewRecorder()
@@ -101,5 +116,35 @@ func TestAnUpdateSaysANewCapabilityAsItsLine(t *testing.T) {
 	want := []string{"Says words on this device", "Adds commands Home Assistant and voice can call", "the command back", "port 4000/tcp"}
 	if strings.Join(got, "|") != strings.Join(want, "|") {
 		t.Errorf("said %q", got)
+	}
+	// The transcripts' line is said whole: what follows its colon is the part that must not be lost.
+	got = moreWords([]string{"the voice.transcripts capability"})
+	want = []string{"Gets the words of everything said to this device, and its answers, as text: what anyone near it says to it reaches this add-on's code"}
+	if strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Errorf("said %q", got)
+	}
+}
+
+type fakeTranscriber struct{ on, words bool }
+
+func (f fakeTranscriber) Transcribing(string) bool { return f.on }
+func (f fakeTranscriber) WordsSent() bool          { return f.words }
+
+// An add-on granted transcripts says on its card, in bold, that it gets the words said to the device
+// while it is connected, or that it gets none while Send voice text is off; any other says nothing.
+func TestAnAddonGettingTheWordsSaysSo(t *testing.T) {
+	for _, c := range []struct {
+		f    fakeTranscriber
+		want string
+	}{
+		{fakeTranscriber{on: true, words: true}, "<strong>Connected, and getting the words said to this device.</strong>"},
+		{fakeTranscriber{on: true}, "<strong>Connected; it gets no words while Send voice text is off.</strong>"},
+		{fakeTranscriber{words: true}, ""},
+	} {
+		w := httptest.NewRecorder()
+		addonTranscribing(w, "meals", c.f)
+		if got := w.Body.String(); (c.want == "" && got != "") || !strings.Contains(got, c.want) {
+			t.Errorf("%+v: %q", c.f, got)
+		}
 	}
 }

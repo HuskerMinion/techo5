@@ -73,6 +73,10 @@ type Grant struct {
 	// it may play.
 	Files  []string
 	BinDir string
+	// HARead is what it reads from Home Assistant (entity ids, and entity:attribute), and HACall the
+	// actions it may ask Home Assistant to run, as its addon.json lists them and the owner agreed.
+	HARead []string
+	HACall []string
 }
 
 // Has is whether the grant includes the capability.
@@ -112,6 +116,7 @@ type Device interface {
 	// about the add-on's own media only, never what else plays. The device tells the server when it may
 	// have changed (MediaChanged) and when it ends (MediaEnded).
 	MediaStatus(id string) addonapi.MediaState
+	// The voice is not asked: the device tells the server each state of its voice as it changes (Voice).
 }
 
 // Server serves every running add-on's socket.
@@ -132,11 +137,15 @@ type Server struct {
 	// within ctx: the device's fetches only from the LAN and Home Assistant, through a dialer that
 	// refuses the device itself, loopback and link-local. nil shows no image by address.
 	FetchImage func(ctx context.Context, url string) ([]byte, error)
+	// HA is Home Assistant as add-ons with ha.read and ha.call reach it, through the device: nil answers
+	// their ops unavailable.
+	HA HA
 
 	mu     sync.Mutex
 	addons map[string]*addon
 	holds  int    // keep-awake holds alive, every add-on's
 	screen Screen // the display's side of the add-on screen; nil without one (SetScreen)
+	voice  voiceFeed
 
 	logs logLimit
 }
@@ -185,6 +194,8 @@ type addon struct {
 	screen  screenState
 	sceneMu sync.Mutex // held across reading a scene and keeping the next, so a patch cannot be lost
 	images  imageStore // under mu
+
+	ha haWatch // ha.state events waiting their turn, and calls waiting for Home Assistant; under mu
 }
 
 // pending is a call waiting for the add-on's reply: a command's, or a settings test's, which is
@@ -241,6 +252,7 @@ func (s *Server) Open(g Grant) (string, error) {
 		timerOp: bucket{rate: 1 / addonapi.TimerOpEvery.Seconds(), burst: addonapi.TimerOpBurst},
 		plays:   bucket{rate: 1 / addonapi.MediaPlayEvery.Seconds(), burst: addonapi.MediaPlayBurst},
 		screen:  screenState{opens: bucket{rate: 1 / addonapi.ScreenOpenEvery.Seconds(), burst: addonapi.ScreenOpenBurst}},
+		ha:      haWatch{calls: bucket{rate: 1 / addonapi.HACallEvery.Seconds(), burst: addonapi.HACallBurst}},
 		sets:    map[string]*bucket{}, shown: map[string]string{}, holds: map[string]*hold{}, calls: map[uint64]*pending{}}
 	s.mu.Lock()
 	if s.addons == nil {
@@ -278,6 +290,7 @@ func (s *Server) Close(id string) {
 	}
 	s.releaseAll(a)
 	s.screenDrop(a)
+	s.haClose(a)
 	_ = os.RemoveAll(a.dir)
 }
 

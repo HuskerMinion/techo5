@@ -49,6 +49,12 @@ type Manifest struct {
 	Commands     []addonapi.Command `json:"commands,omitempty"`
 	Settings     *addonapi.Settings `json:"settings,omitempty"`
 	Entities     []addonapi.Entity  `json:"entities,omitempty"`
+
+	// HARead is what it reads from Home Assistant with ha.read: entity ids, or an entity's attribute as
+	// entity:attribute. HACall is the actions it may ask Home Assistant to run with ha.call. Both are
+	// listed in its catalog entry too, and named on the consent screen.
+	HARead []string `json:"ha_read,omitempty"`
+	HACall []string `json:"ha_call,omitempty"`
 }
 
 // maxManifest is a sanity bound on addon.json: a few hundred bytes for most, a few kilobytes for one
@@ -150,6 +156,12 @@ func (m Manifest) Matches(id string, v Version, arch string) error {
 	case !sameSet(addonapi.EntityRefs(m.Entities), v.Entities):
 		return fmt.Errorf("addon.json declares other entities (%s) than the catalog lists (%s)",
 			listOrNone(addonapi.EntityRefs(m.Entities)), listOrNone(v.Entities))
+	case !sameSet(m.HARead, v.HARead):
+		return fmt.Errorf("addon.json reads other things from Home Assistant (%s) than the catalog lists (%s)",
+			listOrNone(m.HARead), listOrNone(v.HARead))
+	case !sameSet(m.HACall, v.HACall):
+		return fmt.Errorf("addon.json calls other Home Assistant actions (%s) than the catalog lists (%s)",
+			listOrNone(m.HACall), listOrNone(v.HACall))
 	}
 	names := slices.Sorted(slices.Values(m.Files))
 	if pinned := FileNames(v.FilesFor(arch)); !slices.Equal(names, pinned) {
@@ -189,7 +201,8 @@ func (m Manifest) PageFor(host string) string {
 // that name is. A declaration without its capability would be drawn or offered while every request for
 // it is refused; a capability without its declaration would be a consent line for nothing.
 func (m Manifest) validAPI() error {
-	declares := len(m.Capabilities) > 0 || len(m.Commands) > 0 || m.Settings != nil || len(m.Entities) > 0
+	declares := len(m.Capabilities) > 0 || len(m.Commands) > 0 || m.Settings != nil || len(m.Entities) > 0 ||
+		len(m.HARead) > 0 || len(m.HACall) > 0
 	switch {
 	case m.API == 0 && declares:
 		return errors.New("addon.json: it declares capabilities, commands, settings or entities without \"api\"")
@@ -212,6 +225,16 @@ func (m Manifest) validAPI() error {
 		return errors.New("addon.json: settings are declared with the settings capability, and only with it")
 	case has(addonapi.CapEntities) != (len(m.Entities) > 0):
 		return errors.New("addon.json: entities are declared with the entities capability, and only with it")
+	case has(addonapi.CapHARead) != (len(m.HARead) > 0):
+		return errors.New("addon.json: ha_read is listed with the ha.read capability, and only with it")
+	case has(addonapi.CapHACall) != (len(m.HACall) > 0):
+		return errors.New("addon.json: ha_call is listed with the ha.call capability, and only with it")
+	}
+	if err := addonapi.ValidHARead(m.HARead); err != nil {
+		return fmt.Errorf("addon.json: %w", err)
+	}
+	if err := addonapi.ValidHACall(m.HACall); err != nil {
+		return fmt.Errorf("addon.json: %w", err)
 	}
 	if err := addonapi.ValidCommands(m.Commands); err != nil {
 		return fmt.Errorf("addon.json: %w", err)
@@ -247,6 +270,10 @@ func ValidCapabilities(caps []string) error {
 		case slices.Contains(caps[:i], c):
 			return fmt.Errorf("the capability %s is named twice", c)
 		}
+	}
+	// The words said are given with the voice events, never on their own.
+	if slices.Contains(caps, addonapi.CapVoiceTranscripts) && !slices.Contains(caps, addonapi.CapVoiceEvents) {
+		return fmt.Errorf("the capability %s needs %s", addonapi.CapVoiceTranscripts, addonapi.CapVoiceEvents)
 	}
 	return nil
 }
