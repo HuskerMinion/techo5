@@ -40,6 +40,7 @@ const (
 	styleNixie     = "nixie"
 	styleStack     = "stack"
 	styleOverlap   = "overlap"
+	styleWeather   = "weather"
 )
 
 // clockStyles are the choices, as the screen and Home Assistant name them, with what the config keeps.
@@ -61,6 +62,7 @@ var clockStyles = []struct {
 	{"Nixie", styleNixie},
 	{"Stack", styleStack},
 	{"Overlap", styleOverlap},
+	{"Weather", styleWeather},
 }
 
 func clockStyleIndex() int {
@@ -119,6 +121,8 @@ func clockStyleName(i int) string {
 		return tr("clock_style_stack")
 	case styleOverlap:
 		return tr("clock_style_overlap")
+	case styleWeather:
+		return tr("weather")
 	}
 	return clockStyles[i].label
 }
@@ -253,6 +257,8 @@ func styleFactsFor(style string, now time.Time) (f styleFacts) {
 		f.next = upcomingEvents(now, 8)
 		events, _ := home.Get().EventsOn(now)
 		f.hadToday = slices.ContainsFunc(events, func(e hass.Event) bool { return !e.End.After(now) })
+	case styleWeather:
+		f.days = home.Get().Forecast() // today's high and low
 	case styleWorld:
 		f.places = worldPlaces(config.Get().Screen.WorldClocks)
 	}

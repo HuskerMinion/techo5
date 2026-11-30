@@ -1027,7 +1027,8 @@ other Shows don't have the switches.
   from the bottom), *World* (the time here and in other places), *Agenda* (the coming week's
   events beside the time, each day under its heading), *Glow* (soft colors drifting behind the
   time), *Nixie* (each figure glowing orange in a glass tube), *Stack* (the hours over the minutes,
-  large) and *Overlap* (very large figures, each laid a little over the next). Swipe left or right
+  large), *Overlap* (very large figures, each laid a little over the next) and *Weather* (the time
+  and date large on the left, today's weather as large on the right, readable across a room). Swipe left or right
   across the clock for the next style or the one before; its name shows for a moment, and a swipe
   the other way puts the last style back. The night clock keeps its own look. Also in Home Assistant
   and on the setup page's Screen tab.

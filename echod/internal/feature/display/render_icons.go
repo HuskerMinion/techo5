@@ -112,9 +112,27 @@ func (r *renderer) sun(cx, cy, rad int) {
 	r.disc(cx, cy, rad, sunInk())
 }
 
+// moon is a crescent: the disc with a second one, up and to the right, taken out of it. Taken out row
+// by row rather than painted over in the ground's color, so it is a crescent over a photo or a panel too.
 func (r *renderer) moon(cx, cy, rad int) {
-	r.disc(cx, cy, rad, moonInk())
-	r.disc(cx+rad/2, cy-rad/3, rad*4/5, walnut)
+	src := image.NewUniform(moonInk())
+	kx, ky, krad := cx+rad/2, cy-rad/3, rad*4/5
+	for y := -rad; y <= rad; y++ {
+		half := int(math.Sqrt(float64(rad*rad - y*y)))
+		a, b := cx-half, cx+half+1
+		ka, kb := b, b // the cut's span on this row, none by default
+		if dy := cy + y - ky; dy >= -krad && dy <= krad {
+			kh := int(math.Sqrt(float64(krad*krad - dy*dy)))
+			ka, kb = kx-kh, kx+kh+1
+		}
+		// (image.Rect would put a span that ends before it starts the other way round: drawn only if not.)
+		if e := min(b, ka); e > a {
+			draw.Draw(r.dst, image.Rect(a, cy+y, e, cy+y+1), src, image.Point{}, draw.Over)
+		}
+		if f := max(a, kb); b > f {
+			draw.Draw(r.dst, image.Rect(f, cy+y, b, cy+y+1), src, image.Point{}, draw.Over)
+		}
+	}
 }
 
 func (r *renderer) drops(cx, y, w int, c color.Color, n int) {

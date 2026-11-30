@@ -39,6 +39,7 @@ func init() {
 type Weather struct {
 	Condition string // Home Assistant's state: "partlycloudy", "rain"…
 	Temp      string // "75°" already formatted, empty when unknown
+	Humidity  string // "64%" from Home Assistant's weather entity, empty when it gives none
 }
 
 // Radio is what the radio page shows.
@@ -721,6 +722,12 @@ func (f *Feature) Weather() Weather {
 			temp = temp[:i]
 		}
 		w.Temp = temp + "°"
+		if h, ok := t.Value(entity, "humidity"); ok && h != "" && h != "None" {
+			if i := strings.IndexByte(h, '.'); i > 0 {
+				h = h[:i]
+			}
+			w.Humidity = h + "%"
+		}
 	}
 	w.Condition = f.SkyAt(w.Condition, time.Now())
 	return w

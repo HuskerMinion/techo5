@@ -154,6 +154,9 @@ func (r *renderer) styledClock(s scene, style string) {
 		r.stackStyle(s, box)
 	case styleOverlap:
 		r.overlapStyle(s, box)
+	case styleWeather:
+		r.weatherStyle(s, box)
+		corner = false
 	}
 	if glance {
 		r.glanceStrip(s.glance, s.callButton, s.strip)
@@ -781,7 +784,7 @@ func dashWhen(e hass.Event, now time.Time) (day, hhm string) {
 // Dashboard, the Agenda and World are pages of their own rather than a clock, and keep the whole
 // screen.
 func cornerStyle(style string) bool {
-	return style != styleDashboard && style != styleAgenda && style != styleWorld
+	return style != styleDashboard && style != styleAgenda && style != styleWorld && style != styleWeather
 }
 
 // cornerPct is the share of the width a style gets in a corner, the most of it the date may take.
