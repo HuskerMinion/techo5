@@ -29,12 +29,14 @@ type backend interface {
 
 // ha is Home Assistant's pipeline. watch opens a run at the wake word stage instead (hawake.go), and
 // ready stands in for the satellite's subscription where a test has none, as start does for the
-// request that opens a turn.
+// request that opens a turn. send carries a frame on two channels (Audio2); nil, as in a test's bare
+// one, sends the one channel through the satellite.
 type ha struct {
 	vs    *esphome.VoiceSatellite
 	watch func(phrase string) error
 	ready func() bool
 	start func(phrase string) error
+	send  func(data, data2 []byte) error
 }
 
 func (h ha) Ready() bool {
@@ -51,10 +53,25 @@ func (h ha) Start(phrase string) error {
 	return h.vs.StartTurn(phrase, audioSettings())
 }
 
-func (h ha) Audio(frame []byte) error { return h.vs.SendAudio(frame) }
-func (h ha) End() error               { return h.vs.EndAudio() }
-func (h ha) Stop() error              { return h.vs.StopTurn() }
-func (h ha) Name() string             { return "home assistant" }
+func (h ha) Audio(frame []byte) error {
+	if h.send != nil {
+		return h.send(frame, nil)
+	}
+	return h.vs.SendAudio(frame)
+}
+
+// Audio2 is one frame on both of the satellite's channels (assist.go): data is what speech-to-text gets
+// by default, data2 what it gets when it asks for audio nobody has processed.
+func (h ha) Audio2(data, data2 []byte) error {
+	if h.send == nil {
+		return h.vs.SendAudio(data)
+	}
+	return h.send(data, data2)
+}
+
+func (h ha) End() error   { return h.vs.EndAudio() }
+func (h ha) Stop() error  { return h.vs.StopTurn() }
+func (h ha) Name() string { return "home assistant" }
 
 // backendFor is which one a new turn runs against: the direct pipeline when it is chosen and set up,
 // Home Assistant otherwise.

@@ -41,12 +41,15 @@ func init() {
 }
 
 // Features is what the device claims it can do with a voice pipeline. Announce and
-// StartConversation go together and both need a media player, which this device has.
+// StartConversation go together and both need a media player, which this device has. Multichannel
+// audio is a turn's microphones on two channels, leveled and as heard, for Home Assistant to choose
+// between by what its speech-to-text prefers (assist.go).
 const Features = esphome.DefaultVoiceFeatures |
 	esphome.FeatureSpeaker |
 	esphome.FeatureAnnounce |
 	esphome.FeatureStartConversation |
-	esphome.FeatureTimers
+	esphome.FeatureTimers |
+	esphome.FeatureMultiChannelAudio
 
 // FeaturesFor is Features for a device whose replies play on another media player (elsewhere) or on
 // its own speaker.

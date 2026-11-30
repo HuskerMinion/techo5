@@ -1538,6 +1538,74 @@ a restart, are in a settings file, and are not shared between devices, since how
 depends on the room. Music stays on the volume itself. Alarms and
 timers keep their own **Ring volume**.
 
+### Microphone settings
+
+These are under the device's microphone settings in Home Assistant. They work in this order on what
+the microphones hear: the gain, the mixing, the echo cancellation, the noise reduction, then the
+leveling. The wake word, the request sent to Home Assistant, the clips and the sensors all hear the
+result, so a change here changes all of them.
+
+- **Microphone gain** (0 to 59 dB, 20 by default, which is where Amazon ran it): the analog gain on the
+  microphones' converters. Turning it up makes everything louder, the room as much as you, so it buys
+  level, not a cleaner signal, and it leaves less room before a loud voice up close clips. Leveling
+  (below) already brings speech up, so raise the gain only if the device misses you from across the
+  room with leveling on.
+- **Microphone mixing**: how the microphones are combined into the one channel everything hears. On
+  the Echo Show 8 1st gen there are three choices:
+  - **All microphones** (the default): the four averaged. No steering, so nothing to get wrong, and a
+    little less of whatever only one microphone hears, like a tap on the case.
+  - **Center mic**: one microphone alone. The Show 8 has no center microphone, so this is the first
+    of the four.
+  - **Delay and sum**: the four lined up toward whichever of six directions is loudest, then added.
+    Its delays are worked out for the Echo Dot's ring of seven, not for where the Show 8's four
+    microphones sit, and the difference across an array this small is under two samples, so on a
+    Show 8 it comes out close to **All microphones**.
+
+  **Beamformer** is offered only on the Echo Dot 2nd gen and the Echo 2nd gen, whose own Amazon
+  coefficients it reads, and **Superdirective beam** only on the Echo Dot 5th gen (see below).
+- **Microphone echo cancellation** (on by default) and **Microphone echo canceller** (**Built-in** by
+  default, or **WebRTC** where the image has it): take what the device itself plays out of what the
+  microphones hear, so a wake word or a request over music or a reply is heard.
+- **Microphone noise reduction** (off by default): takes out the steady part of the room, like a fan,
+  an air conditioner or a fridge. It learns the room's noise from the moments nobody is speaking and
+  turns each band down by up to 20 dB where it hears only that noise. Speech and anything as sudden
+  as speech go through. There is no strength setting. It cannot take out other voices or a television,
+  which are not steady.
+- **Microphone leveling** (on by default): the device's automatic gain. It brings speech toward
+  -23 dBFS, by at most 27 dB, follows only sound that stands well over the room's own noise, so a quiet
+  room is not raised, turns down quickly (about half a second) and up slowly (about five seconds), and
+  keeps peaks under -3 dBFS. It starts at 20 dB after a restart. Turning it off and on again makes it
+  start over.
+- **Room sensitivity** (4 to 20 dB, 8 by default): how far over the room's noise counts as something
+  happening, for what reacts to how loud the room is, like the light. It does not change what is sent
+  to Home Assistant.
+
+**What Home Assistant does with it.** The device asks Home Assistant for its own auto gain and noise
+suppression on every request, and Home Assistant applies them to what it receives before
+speech-to-text. On Home Assistant 2026.6 or later the device also sends each request on two channels:
+one exactly as described above, and one leveled again toward the level Home Assistant's auto gain aims
+for (-16 dBFS for the speech, with peaks kept under -1 dBFS, at most 24 dB more, never bringing the
+room's own noise to within 20 dB of the speech). The leveling is set from the wake word before the
+request is sent and carries over from one request to the next, so a short command is at that level
+from its first syllable. Home Assistant picks the channel from what your speech-to-text says it
+prefers: the leveled one for an engine that prefers auto gain (an engine that says nothing is taken
+to, and a Wyoming engine says what its server reports), and the other for one that prefers neither,
+such as Home Assistant Cloud's newer speech-to-text. There is no setting for it. Older Home Assistant gets
+the one channel, as before. Only the request is leveled this way; the wake word, wake word clips and
+calls are not.
+
+**Short commands.** The device takes you as finished once it has heard you speak for at least three
+tenths of a second and then heard nothing near your level for the **End of speech pause** (above). It
+measures you against the loudest thing in the request so far. Without a wake sound that is usually the
+end of the wake word, which reaches the request: a short command said much more softly than the wake
+word can count as the pause, and the request ends that long after the word. The log line **end of speech
+heard here** shows the loudest level (`peak`), the level counted as quiet (`off`), how many tenths of a
+second counted as speech (`speech`) and the pause it waited for (`quiet_needed`). With a wake sound the
+device starts measuring once the sound is over, so the wake word does not count. If short commands
+are cut, raise **End of speech pause**, or turn **End of speech on the device** off so Home Assistant
+alone decides, and set Home Assistant's **Finished speaking detection** as it suits you. If they lose
+their first syllable, see **Microphone pre-roll with wake sound** above.
+
 ### External microphone processing
 
 Home Assistant has two entities under the device's microphone settings:

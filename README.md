@@ -576,9 +576,11 @@ pipeline, so misheard words are mostly down to the speech to text you have set u
 mics. There's echo cancellation too, so it can hear you over its own music.
 
 You can tune a lot of it from Home Assistant: **Microphone gain**, **Microphone mixing** (all
-averaged, center mic only, delay and sum, or beamformer), **Microphone noise reduction**,
-**Microphone echo cancellation** and the **Wake word threshold**. The defaults are what worked best
-in my testing, but every room is different.
+averaged, center mic only, delay and sum, or beamformer), **Microphone leveling** (the automatic gain),
+**Microphone noise reduction**, **Microphone echo cancellation** and the **Wake word threshold**. The
+defaults are what worked best in my testing, but every room is different.
+[Microphone settings](docs/setup.md#microphone-settings) says what each one does, its range and its
+default.
 
 If the device's own models don't hear your voice well, Home Assistant's wake word engine
 (openWakeWord, say) can listen alongside it, or only check the wakes the device wasn't sure of:
