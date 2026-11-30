@@ -45,11 +45,14 @@ const (
 	modeRadio
 	modeCameras
 	modeContacts
+	// modeMusicVolume is the ring as a jog wheel for Now Playing's volume, from the speaker on its face
+	// (volume_spot.go): the followed player's when the face follows one that takes a volume.
+	modeMusicVolume
 )
 
 // jogging is whether the mode turns the ring into a jog wheel.
 func (m menuMode) jogging() bool {
-	return m == modeVolume
+	return m == modeVolume || m == modeMusicVolume
 }
 
 type itemID string
@@ -517,6 +520,15 @@ func (r *roundRenderer) jog(s roundScene) {
 	switch s.menuMode {
 	case modeVolume:
 		title, value, hint = upper(tr("volume")), fmt.Sprintf("%d", s.volume), tr("drawer_turn_the_ring_tap_when_done")
+		if s.maxVolume > 0 {
+			frac = float64(s.volume) / float64(s.maxVolume)
+		}
+	case modeMusicVolume:
+		title, value, hint = upper(tr("volume")), fmt.Sprintf("%d", s.volume), tr("drawer_turn_the_ring_tap_when_done")
+		if s.volTarget.followed {
+			// Another room's player: its name, and its level as Home Assistant has it, a percentage.
+			title, value = upper(clip(r.label, r, s.volTarget.name, 300)), fmt.Sprintf("%d%%", s.volume)
+		}
 		if s.maxVolume > 0 {
 			frac = float64(s.volume) / float64(s.maxVolume)
 		}

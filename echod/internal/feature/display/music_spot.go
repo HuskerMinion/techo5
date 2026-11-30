@@ -170,6 +170,16 @@ func (d *Display) musicFaceUp() bool {
 	return !d.musicAway
 }
 
+// nowPlayingUp is whether the face is Now Playing, for a swipe's volume to be the followed player's.
+func (d *Display) nowPlayingUp() bool {
+	if !d.musicFaceUp() {
+		return false
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return pageIdle(d.view.Phase) && !d.menuOpen && !d.sheetOpen
+}
+
 // pickStation is a tap on the station list: stop, or play the row.
 func pickStation(sel int) {
 	rd := home.Get().Radio()
@@ -245,6 +255,9 @@ func (r *roundRenderer) nowPlayingFace(s roundScene) {
 		starColor = colMusic
 	}
 	r.starMark(starX, starY, 14, starColor)
+	// The speaker beside the picture opens the ring for the volume (volume_spot.go).
+	r.discAt(speakerX, speakerY, speakerR, r.pressTinted(r.press.on && onSpeaker(at.X, at.Y), button, colText))
+	r.speakerMark(speakerX, speakerY, colText)
 	// Play or pause at the bottom; a tap anywhere else does the same.
 	const by = playY
 	r.discAt(center, by, 25, r.pressTinted(r.press.on && onPlay(at.X, at.Y), button, colText))

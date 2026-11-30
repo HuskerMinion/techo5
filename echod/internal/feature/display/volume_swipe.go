@@ -4,10 +4,13 @@ package display
 
 import (
 	"log/slog"
+	"math"
+	"time"
 
 	esphome "github.com/ygelfand/go-esphome-device"
 
 	"github.com/HuskerMinion/techo5/echod/internal/config"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/home"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/media"
 )
 
@@ -29,6 +32,56 @@ func swipeVolume(step int) {
 
 // adjustVolume moves the speaker's level; a test stands in for it.
 var adjustVolume = func(step int) { media.Get().Adjust(step) }
+
+// Now Playing following another player (home/follow.go): a swipe up or down on the page is that
+// player's volume, the level shown is its own, and the level Home Assistant says it moved to, from
+// there or the speaker's app, is shown as this device's is when it moves (#825). Only on the page:
+// the clock, the strip, the volume buttons and the Spot's ring menu are this device's speaker still.
+// A followed player that takes no volume, or says none, leaves the swipe this device's, as before.
+
+// pageSwipeVolume is a swipe's step of the volume on the clock or a page its swipes reach, while
+// Swipe for volume is on: the followed player's on Now Playing showing one, this device's otherwise.
+func (d *Display) pageSwipeVolume(step int) {
+	if !volumeSwipeOn() {
+		return
+	}
+	if d.nowPlayingUp() {
+		if level, ok := followVolumeStep(step); ok {
+			d.followedVolumeMoved(level)
+			return
+		}
+	}
+	adjustVolume(step)
+}
+
+// followVolumeStep moves the followed player's volume, reporting false when there is none to move; a
+// test stands in for it.
+var followVolumeStep = func(step int) (float64, bool) { return home.Get().FollowVolumeStep(step) }
+
+// followedVolumeHeard is Home Assistant saying the followed player's level moved: shown while the page
+// is up, as a level of this device's own moved from Home Assistant is.
+func (d *Display) followedVolumeHeard(level float64) {
+	if d.nowPlayingUp() {
+		d.followedVolumeMoved(level)
+	}
+}
+
+// followedVolumeMoved shows the followed player's level, 0 to 1, for a moment, as a percentage.
+func (d *Display) followedVolumeMoved(level float64) {
+	d.mu.Lock()
+	d.volume, d.volAt, d.volFollowed = int(math.Round(level*100)), time.Now(), true
+	d.mu.Unlock()
+	d.wake()
+}
+
+// followedVolumeOf is the top of the level shown: a followed player's percentage, or this device's
+// steps.
+func followedVolumeOf(followed bool) int {
+	if followed {
+		return 100
+	}
+	return media.VolumeSteps
+}
 
 // volumeSwipeSwitch is the Home Assistant switch for the setting.
 func volumeSwipeSwitch() *esphome.Switch {

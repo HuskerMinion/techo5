@@ -156,7 +156,41 @@ func (r *renderer) transportRow(s scene) {
 		r.transportButton(play, "pause", true)
 	}
 	r.transportButton(next, nextIcon, false)
+	r.volumeButtonDraw(s, false)
 	r.musicFooter(s)
+}
+
+// volumeButton is the speaker that opens the volume slider (volume_slider_show.go): one step on from
+// forward, round. On the page it is as tall as the three, smaller when Library's word leaves less room
+// before it; on the modern page, the size of the three in their row.
+func (r *renderer) volumeButton(modern bool, libraryWord string) image.Rectangle {
+	_, _, next := r.musicButtons(modern)
+	if modern {
+		gap := r.s(24)
+		return image.Rect(next.Max.X+gap, next.Min.Y, next.Max.X+gap+next.Dx(), next.Max.Y)
+	}
+	x := next.Max.X + r.s(14)
+	size := next.Dy()
+	if libraryWord != "" {
+		size = min(size, r.libraryButton(libraryWord, false).Min.X-r.s(12)-x)
+	}
+	size = max(size, r.s(36))
+	y := next.Min.Y + (next.Dy()-size)/2
+	return image.Rect(x, y, x+size, y+size)
+}
+
+// volumeButtonDraw draws the speaker, in the page's own look: the modern page's dark round button, or
+// the program's.
+func (r *renderer) volumeButtonDraw(s scene, modern bool) {
+	b := r.volumeButton(modern, s.libraryWord)
+	if modern {
+		surface, ink := color.RGBA{32, 42, 54, 255}, color.RGBA{242, 246, 250, 255}
+		r.roundRect(b, b.Dy()/2, r.pressFill(b, surface, ink))
+		r.iconIn(b, "volume-high", 28, ink)
+		return
+	}
+	col := r.buttonFace(b, float64(b.Dy())/2, btnSecondary)
+	r.iconIn(b, "volume-high", 28, col)
 }
 
 func (r *renderer) musicFooter(s scene) {

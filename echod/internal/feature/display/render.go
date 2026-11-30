@@ -77,6 +77,10 @@ type scene struct {
 	// volume is shown while it moves: the step out of media.VolumeSteps.
 	volume     int
 	showVolume bool
+	// volumeOf is the top of volume: this device's steps, or 100 for a followed player's percentage.
+	volumeOf int
+	// volSlider is the volume slider over Now Playing (volume_slider_show.go).
+	volSlider volumeSliderView
 
 	// update is the native firmware update dialog, shown above the current page.
 	updateActive   bool
@@ -1042,6 +1046,9 @@ func (r *renderer) draw(s scene) {
 	if s.appsPop {
 		r.appsPopup(s)
 	}
+	if s.volSlider.open {
+		r.volumeSlider(s)
+	}
 	if s.showVolume {
 		r.volumeBar(s)
 	}
@@ -1056,9 +1063,13 @@ func (r *renderer) volumeBar(s scene) {
 	full := r.w - 2*r.margin
 	y0, thick := top+r.s(56), r.s(14)
 	draw.Draw(r.dst, image.Rect(r.margin, y0, r.margin+full, y0+thick), image.NewUniform(ember), image.Point{}, draw.Src)
-	fill := full * min(max(s.volume, 0), media.VolumeSteps) / media.VolumeSteps
+	of := s.volumeOf
+	if of <= 0 {
+		of = media.VolumeSteps
+	}
+	fill := full * min(max(s.volume, 0), of) / of
 	draw.Draw(r.dst, image.Rect(r.margin, y0, r.margin+fill, y0+thick), image.NewUniform(amber), image.Point{}, draw.Src)
-	pct := fmt.Sprintf("%d%%", s.volume*100/media.VolumeSteps)
+	pct := fmt.Sprintf("%d%%", s.volume*100/of)
 	r.text(r.small, pct, r.w-r.margin-r.width(r.small, pct), top+r.s(38), cream)
 }
 

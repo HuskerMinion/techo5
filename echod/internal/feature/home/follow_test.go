@@ -1,7 +1,9 @@
 package home
 
 import (
+	"fmt"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -304,5 +306,232 @@ func TestTickingAnotherKeepsTheFollowedState(t *testing.T) {
 	followed.mu.Unlock()
 	if n != 2 {
 		t.Errorf("following %d players, want 2", n)
+	}
+}
+
+// volumeCalls stands in for Home Assistant's actions, keeping each volume_set sent.
+func volumeCalls(t *testing.T) <-chan map[string]any {
+	t.Helper()
+	sent := make(chan map[string]any, 10)
+	was := followCall
+	followCall = func(domain, service string, data map[string]any) error {
+		if domain == "media_player" && service == "volume_set" {
+			sent <- data
+		}
+		return nil
+	}
+	t.Cleanup(func() {
+		// What is still going out goes to this test's stand-in, not the next test's.
+		for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+			followVolumeSend.Lock()
+			busy := followVolumeSend.sending
+			followVolumeSend.Unlock()
+			if !busy {
+				break
+			}
+		}
+		followCall = was
+	})
+	return sent
+}
+
+// A swipe's step of the volume on a followed player's page is that player's: a volume_set for its
+// entity, a step of this device's own range from the level it said, kept between 0 and 1 (#825).
+func TestAVolumeStepReachesTheFollowedPlayer(t *testing.T) {
+	const kitchen = "media_player.kitchen"
+	setFollowed(t, kitchen)
+	sent := volumeCalls(t)
+	f := Get()
+	f.heard(kitchen, hass.LiveEntity{ID: kitchen, State: "playing", Attrs: map[string]any{
+		"media_title": "Song One", "volume_level": 0.4, "supported_features": float64(4 | 8 | 1024),
+	}})
+
+	level, ok := f.FollowVolumeStep(+3)
+	if !ok || level != 0.5 {
+		t.Fatalf("FollowVolumeStep(+3) = %v, %v; want 0.5, true", level, ok)
+	}
+	select {
+	case d := <-sent:
+		if d["entity_id"] != kitchen || d["volume_level"] != 0.5 {
+			t.Errorf("volume_set %v, want the kitchen at 0.5", d)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("no volume_set sent")
+	}
+
+	// The next step goes on from the level just set, not from the one Home Assistant said before it.
+	if level, _ := f.FollowVolumeStep(-1); level != 0.47 {
+		t.Errorf("a step down from 0.5 = %v, want 0.47", level)
+	}
+	<-sent
+	followed.mu.Lock()
+	followed.players[0].volume = 0.99
+	followed.mu.Unlock()
+	if level, _ := f.FollowVolumeStep(+2); level != 1 {
+		t.Errorf("a step past the top = %v, want 1", level)
+	}
+	<-sent
+}
+
+// The level shown follows the followed player's volume_level as Home Assistant says it changed, there
+// or in the speaker's own app; the first level heard is no change, and a level set from here is not put
+// back by a state sent before it (#825).
+func TestTheFollowedPlayersVolumeIsFollowed(t *testing.T) {
+	const kitchen = "media_player.kitchen"
+	setFollowed(t, kitchen)
+	volumeCalls(t)
+	f := Get()
+	var heard []float64
+	t.Cleanup(f.FollowVolume.Listen(func(v float64) { heard = append(heard, v) }))
+	state := func(vol float64) {
+		f.heard(kitchen, hass.LiveEntity{ID: kitchen, State: "playing", Attrs: map[string]any{
+			"media_title": "Song One", "volume_level": vol, "supported_features": float64(4),
+		}})
+	}
+
+	state(0.3)
+	if len(heard) != 0 {
+		t.Fatalf("the first level heard was shown: %v", heard)
+	}
+	state(0.3)
+	state(0.6)
+	if len(heard) != 1 || heard[0] != 0.6 {
+		t.Fatalf("levels shown %v, want [0.6]", heard)
+	}
+	if level, _ := f.FollowVolumeStep(+3); level != 0.7 {
+		t.Fatalf("a step up from 0.6 = %v, want 0.7", level)
+	}
+	state(0.6) // sent before the set reached the player
+	if level, _ := f.FollowVolumeStep(0); level != 0.7 {
+		t.Errorf("the level is %v after an older state, want 0.7 still", level)
+	}
+	was := followVolumeHold
+	followVolumeHold = 0
+	t.Cleanup(func() { followVolumeHold = was })
+	followed.mu.Lock()
+	followed.players[0].volumeHeld = time.Time{}
+	followed.mu.Unlock()
+	state(0.25)
+	if heard[len(heard)-1] != 0.25 {
+		t.Errorf("levels shown %v, want the last 0.25", heard)
+	}
+}
+
+// A followed player that does not take a volume, or says none, leaves the step to this device's own
+// speaker, as does a page with no followed player on it (#825).
+func TestAVolumeStepWithoutAFollowedVolumeIsThisDevices(t *testing.T) {
+	const kitchen = "media_player.kitchen"
+	setFollowed(t, kitchen)
+	sent := volumeCalls(t)
+	f := Get()
+	var heard []float64
+	t.Cleanup(f.FollowVolume.Listen(func(v float64) { heard = append(heard, v) }))
+
+	if _, ok := f.FollowVolumeStep(+1); ok {
+		t.Error("a step with nothing followed on the page went to the player")
+	}
+	for _, attrs := range []map[string]any{
+		{"media_title": "Song One", "volume_level": 0.4},                                          // no features
+		{"media_title": "Song One", "volume_level": 0.5, "supported_features": float64(1 | 1024)}, // pause, volume step
+		{"media_title": "Song One", "supported_features": float64(4)},                             // no level
+	} {
+		f.heard(kitchen, hass.LiveEntity{ID: kitchen, State: "playing", Attrs: attrs})
+		if _, ok := f.FollowVolumeStep(+1); ok {
+			t.Errorf("a step went to a player with %v", attrs)
+		}
+	}
+	if len(heard) != 0 {
+		t.Errorf("levels shown %v for a player that takes none", heard)
+	}
+	select {
+	case d := <-sent:
+		t.Errorf("volume_set %v sent", d)
+	case <-time.After(50 * time.Millisecond):
+	}
+}
+
+// A slider moving under a finger sends the followed player's level a few times a second at the most:
+// one at once, then only the newest of those that came meanwhile, and the last one always (#825).
+func TestAFollowedSliderDoesNotFloodHomeAssistant(t *testing.T) {
+	const kitchen = "media_player.kitchen"
+	setFollowed(t, kitchen)
+	was := followVolumeEvery
+	followVolumeEvery = 200 * time.Millisecond
+	t.Cleanup(func() { followVolumeEvery = was }) // after volumeCalls' cleanup has waited for the sends
+	sent := volumeCalls(t)
+	f := Get()
+	f.heard(kitchen, hass.LiveEntity{ID: kitchen, State: "playing", Attrs: map[string]any{
+		"media_title": "Song One", "volume_level": 0.2, "supported_features": float64(4),
+	}})
+
+	if !f.SetFollowVolume(0.3) {
+		t.Fatal("SetFollowVolume refused")
+	}
+	first := <-sent
+	start := time.Now()
+	for _, v := range []float64{0.35, 0.4, 0.45, 0.5} {
+		f.SetFollowVolume(v)
+	}
+	last := <-sent
+	if first["volume_level"] != 0.3 || last["volume_level"] != 0.5 {
+		t.Errorf("sent %v then %v, want 0.3 then the last, 0.5", first["volume_level"], last["volume_level"])
+	}
+	if took := time.Since(start); took < 150*time.Millisecond {
+		t.Errorf("the second level went %v after the first, want it held back", took)
+	}
+	select {
+	case d := <-sent:
+		t.Errorf("a level in between was sent too: %v", d)
+	case <-time.After(300 * time.Millisecond):
+	}
+	if v, ok := f.FollowVolumeNow(); !ok || v.Level != 0.5 {
+		t.Errorf("FollowVolumeNow = %+v, %v; want the level set, 0.5", v, ok)
+	}
+}
+
+// A level moved up on a muted followed player that takes volume_mute unmutes it first, as a volume
+// press unmutes this device's own speaker; a level moved down leaves it muted (#825).
+func TestMovingAFollowedVolumeUpUnmutesIt(t *testing.T) {
+	const kitchen = "media_player.kitchen"
+	setFollowed(t, kitchen)
+	var mu sync.Mutex
+	var calls []string
+	was := followCall
+	followCall = func(domain, service string, data map[string]any) error {
+		mu.Lock()
+		calls = append(calls, fmt.Sprint(service, " ", data["is_volume_muted"], data["volume_level"]))
+		mu.Unlock()
+		return nil
+	}
+	t.Cleanup(func() { followCall = was })
+	waitSent := func() {
+		for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+			followVolumeSend.Lock()
+			busy := followVolumeSend.sending
+			followVolumeSend.Unlock()
+			if !busy {
+				return
+			}
+		}
+	}
+	f := Get()
+	f.heard(kitchen, hass.LiveEntity{ID: kitchen, State: "playing", Attrs: map[string]any{
+		"media_title": "Song One", "volume_level": 0.4, "is_volume_muted": true, "supported_features": float64(4 | 8),
+	}})
+	if v, _ := f.FollowVolumeNow(); !v.Muted || v.Name != kitchen {
+		t.Errorf("FollowVolumeNow = %+v, want muted and named by its entity", v)
+	}
+	f.SetFollowVolume(0.3)
+	waitSent()
+	f.SetFollowVolume(0.5)
+	waitSent()
+	mu.Lock()
+	got := fmt.Sprint(calls)
+	mu.Unlock()
+	if want := "[volume_set <nil> 0.3 volume_mute false <nil> volume_set <nil> 0.5]"; got != want {
+		t.Errorf("calls %s, want %s", got, want)
+	}
+	if v, _ := f.FollowVolumeNow(); v.Muted {
+		t.Error("still muted after the level went up")
 	}
 }

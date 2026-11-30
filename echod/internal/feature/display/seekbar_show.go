@@ -27,7 +27,9 @@ const seekThick = 6
 
 // followWantedLocked is whether something besides a bar wants the touchscreen to follow every finger:
 // the dashboard and a custom screen that asks (custom_screens.go). Called with d.mu held.
-func (d *Display) followWantedLocked() bool { return d.dashFollow || d.customs.follow }
+func (d *Display) followWantedLocked() bool {
+	return d.dashFollow || d.customs.follow || d.vslider.follow
+}
 
 // seekTakesLocked is whether a finger on a bar is the bar's: not on a night light, where every touch
 // is the night light's (gesture), unless the video page is up, whose controls work at night as by day.

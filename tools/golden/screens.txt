@@ -361,3 +361,9 @@ show/portal-failed-show5.png
 show/portal-failed-show8.png
 show/portal-hotspot-skylight.png
 spot/portal-sign-in-spot.png
+show/nowplaying-volume.png
+show/nowplaying-volume-show8.png
+show/nowplaying-modern-volume-show8.png
+show/clock-music-strip-volume-show8.png
+spot/nowplaying-volume.png
+spot/nowplaying-volume-device.png

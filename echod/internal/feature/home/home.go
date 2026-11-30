@@ -87,6 +87,10 @@ type Feature struct {
 	Changed hook.Hook[struct{}]
 	// Hint fires with a note for the screen (hint.go); listeners must not block.
 	Hint hook.Hook[Hint]
+	// FollowVolume fires with the new volume_level (0 to 1) of the followed player on Now Playing when
+	// Home Assistant says it changed, as OnVolume does for this device's own (follow.go); listeners
+	// must not block.
+	FollowVolume hook.Hook[float64]
 
 	mu     sync.Mutex
 	chosen string

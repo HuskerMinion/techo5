@@ -82,6 +82,16 @@ func (r *renderer) stripLibrary() image.Rectangle {
 	return next.Add(image.Pt(r.s(86), 0))
 }
 
+// stripVolume is the strip's speaker, which opens the volume slider: one step on from Library when the
+// strip has it, else in Library's place.
+func (r *renderer) stripVolume(library bool) image.Rectangle {
+	_, _, next, _ := r.stripButtons()
+	if library {
+		return r.stripLibrary().Add(image.Pt(r.s(86), 0))
+	}
+	return next.Add(image.Pt(r.s(86), 0))
+}
+
 // stripSong is the strip's picture and words: a tap there brings the full page back.
 func (r *renderer) stripSong() image.Rectangle {
 	b := r.stripRect()
@@ -144,6 +154,7 @@ func (r *renderer) musicStrip(s scene) {
 	if s.libraryWord != "" {
 		r.transportButton(r.stripLibrary(), "bookshelf", false)
 	}
+	r.transportButton(r.stripVolume(s.libraryWord != ""), "volume-high", false)
 
 	// The cross is the icon font's too, so the strip's small way out is drawn the way every other
 	// control on the screen is.
