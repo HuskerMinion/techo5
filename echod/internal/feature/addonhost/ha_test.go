@@ -2,8 +2,10 @@ package addonhost
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -175,10 +177,13 @@ func TestHAGrant(t *testing.T) {
 // From Home Assistant's link to the add-on: a state that arrives for what it reads is a ha.state event
 // and ha.get's answer, and a call is answered as Home Assistant answers it.
 func TestHAThroughTheHost(t *testing.T) {
+	// hastate is the device's one follower, kept between runs (-count): an entity of this run's own, so a
+	// state the last run left behind is not taken for no change.
+	ent := fmt.Sprintf("light.example_addonhost_%d", haRun.Add(1))
 	r := newHostRig(t)
 	man := mealsManifest()
 	man.Capabilities = append(man.Capabilities, "ha.read", "ha.call")
-	man.HARead, man.HACall = []string{"light.example_addonhost"}, []string{"light.turn_on"}
+	man.HARead, man.HACall = []string{ent}, []string{"light.turn_on"}
 	r.g.Man = man
 	r.g.Agreed = catalog.Asks{Capabilities: man.Capabilities, HARead: man.HARead, HACall: man.HACall}
 	r.h.ha.connected = func() bool { return true }
@@ -197,7 +202,7 @@ func TestHAThroughTheHost(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer c.Close()
-	_ = hastate.Get().Handle(ctx, nil, &pb.HomeAssistantStateResponse{EntityId: "light.example_addonhost", State: "on"})
+	_ = hastate.Get().Handle(ctx, nil, &pb.HomeAssistantStateResponse{EntityId: ent, State: "on"})
 	_ = hastate.Get().Handle(ctx, nil, &pb.HomeAssistantStateResponse{EntityId: "light.other_addonhost", State: "on"})
 	for {
 		select {
@@ -206,7 +211,7 @@ func TestHAThroughTheHost(t *testing.T) {
 			if !ok {
 				continue
 			}
-			if st.Entity != "light.example_addonhost" || st.State != "on" {
+			if st.Entity != ent || st.State != "on" {
 				t.Errorf("event %+v", st)
 			}
 		case <-ctx.Done():
@@ -214,13 +219,16 @@ func TestHAThroughTheHost(t *testing.T) {
 		}
 		break
 	}
-	if st, err := c.HAGet(ctx, "light.example_addonhost", ""); err != nil || st.State != "on" || !st.Known {
+	if st, err := c.HAGet(ctx, ent, ""); err != nil || st.State != "on" || !st.Known {
 		t.Errorf("ha.get %+v %v", st, err)
 	}
 	if _, err := c.HAGet(ctx, "light.other_addonhost", ""); addonapi.CodeOf(err) != addonapi.CodeDenied {
 		t.Errorf("ha.get of one not read: %v", err)
 	}
-	if err := c.HACall(ctx, "light.turn_on", []string{"light.example_addonhost"}, nil); err != nil {
+	if err := c.HACall(ctx, "light.turn_on", []string{ent}, nil); err != nil {
 		t.Errorf("ha.call: %v", err)
 	}
 }
+
+// haRun numbers the runs of TestHAThroughTheHost in one process.
+var haRun atomic.Int64
