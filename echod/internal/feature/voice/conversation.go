@@ -25,6 +25,7 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/led"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/mic"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/speaker"
+	"github.com/HuskerMinion/techo5/echod/internal/lib/agc"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/endpoint"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/safe"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/triggers"
@@ -202,6 +203,10 @@ type conversation struct {
 	// conn is Home Assistant's connection, for the one request the satellite has no call for: a run
 	// that starts at the wake word stage (hawake.go).
 	conn atomic.Pointer[esphome.Conn]
+
+	// leveled is what the last turn's leveling for speech-to-text learned (assist.go), for the next
+	// turn to start from. Nil before the first.
+	leveled atomic.Pointer[agc.State]
 
 	// hears is Home Assistant listening for the first slot's wake word, so a candidate is not asked about.
 	hears atomic.Bool
@@ -461,7 +466,7 @@ func newConversation(vs *esphome.VoiceSatellite) *conversation {
 		out:     make(chan func() error, outDepth),
 		now:     time.Now,
 	}
-	c.ha = ha{vs: vs, watch: c.startWatch}
+	c.ha = ha{vs: vs, watch: c.startWatch, send: c.sendChannels}
 	c.direct = newDirect(c.post)
 	c.realtime = newRealtime(c.postSure)
 	c.be = c.ha
@@ -526,20 +531,27 @@ const historyWait = 120 * time.Millisecond
 // a queue sized for 64. The wait is one for the whole history, so the turn still reads its frames
 // in time; what found no room by then is counted once, and its length logged.
 func (c *conversation) sendHistory(ctx context.Context, be backend, b []byte) {
+	c.sendPieces(ctx, len(b), func(from, to int) func() error {
+		chunk := append([]byte(nil), b[from:to]...)
+		return func() error { return be.Audio(chunk) }
+	})
+}
+
+// sendPieces queues size bytes of history as sendHistory does, piece making the message for each.
+func (c *conversation) sendPieces(ctx context.Context, size int, piece func(from, to int) func() error) {
 	t := time.NewTimer(historyWait)
 	defer t.Stop()
-	for len(b) > 0 {
-		n := min(len(b), 2*confirmChunk)
-		chunk := append([]byte(nil), b[:n]...)
+	for at := 0; at < size; {
+		n := min(size-at, 2*confirmChunk)
 		select {
-		case c.out <- func() error { return be.Audio(chunk) }:
-			b = b[n:]
+		case c.out <- piece(at, at+n):
+			at += n
 			continue
 		case <-ctx.Done():
 		case <-t.C:
 		}
 		c.audioDropped.Add(1)
-		slog.Warn("a turn's history was not sent: the queue to home assistant stayed full", "ms", len(b)*1000/(2*mic.Rate))
+		slog.Warn("a turn's history was not sent: the queue to home assistant stayed full", "ms", (size-at)*1000/(2*mic.Rate))
 		return
 	}
 }
@@ -1833,13 +1845,15 @@ func (c *conversation) Cancel() { c.post(event{kind: evCancel}) }
 // Busy reports whether there is anything to cancel.
 func (c *conversation) Busy() bool { return c.Phase() != phaseIdle }
 
-// audioSettings asks Home Assistant to condition the microphone audio before recognition. The
-// array's analog gain already matches what the vendor's own recognizer ran with, and speech still
-// reaches the pipeline around -45 dBFS, which is some 20 dB below what a recognizer wants: the vendor
-// made that up in its DSP, and this is the equivalent handled by the far end.
+// audioSettings asks Home Assistant to condition the microphone audio before recognition: its audio
+// enhancer runs auto gain and noise suppression on what it receives, at these levels. The array's
+// analog gain matches what the vendor's own recognizer ran with, and the vendor made up the rest of
+// the level in its DSP; the device's leveler does some of that, and this is the rest, handled by the
+// far end.
 //
 // Auto gain is a ceiling on how much the far end may apply, not a fixed boost, so it costs nothing
-// when the talker is close and loud.
+// when the talker is close and loud. It also sets the level a turn's leveled channel aims for
+// (assist.go), so the two agree.
 func audioSettings() *api.VoiceAssistantAudioSettings {
 	return &api.VoiceAssistantAudioSettings{
 		NoiseSuppressionLevel: 2,
@@ -2054,6 +2068,19 @@ func (c *conversation) pump(ctx context.Context, be backend, slot int, followUp,
 	in := min(max(over, 0), len(pre))
 	rest := over - len(pre)
 
+	// What Home Assistant's speech-to-text gets leveled, beside what it gets as heard (assist.go), and
+	// set from the history as it was heard, wake word and all, before any of it is held back.
+	lv := c.assistLeveler(be)
+	if lv != nil {
+		lv.Prime(pre, mic.Rate)
+		defer func() {
+			s := lv.State()
+			c.leveled.Store(&s)
+		}()
+	}
+	var leveled []int16
+	var lbuf []byte
+
 	// Send what was already said before this turn began. The wake word can only be recognized after
 	// it has been spoken, and people run straight on into the request, so the opening words exist only
 	// in the microphone's history. History and subscription share one capture boundary.
@@ -2180,12 +2207,17 @@ func (c *conversation) pump(ctx context.Context, be backend, slot int, followUp,
 	droppedAt := c.audioDropped.Load()
 
 	if len(pre) > 0 {
-		for _, s := range pre {
-			buf = append(buf, byte(s), byte(s>>8))
-		}
+		buf = encode(buf, pre)
 		recording.Get().Frame(buf)
 
-		c.sendHistory(ctx, be, buf)
+		if lv != nil {
+			leveled = append(leveled[:0], pre...)
+			lv.Process(leveled)
+			lbuf = encode(lbuf[:0], leveled)
+			c.sendHistory2(ctx, be.(ha), lbuf, buf)
+		} else {
+			c.sendHistory(ctx, be, buf)
+		}
 		slog.Debug("sent audio history", "ms", len(pre)*1000/mic.Rate)
 	}
 
@@ -2223,6 +2255,10 @@ func (c *conversation) pump(ctx context.Context, be backend, slot int, followUp,
 			"rmsdbfs", math.Round(20*math.Log10(math.Max(rms, 1)/32768)*10)/10,
 			"gaindb", math.Round(c.source.Gain()*10)/10,
 			"clipped", c.source.Clipped())
+		if lv != nil {
+			// What channel 0 got on top, for a speech-to-text engine that asked for auto gain.
+			slog.Info("sent audio leveled as well", "slot", slot+1, "assist_gain_db", math.Round(lv.GainDB()*10)/10)
+		}
 	}()
 
 	for {
@@ -2252,7 +2288,14 @@ func (c *conversation) pump(ctx context.Context, be backend, slot int, followUp,
 			}
 			recording.Get().Frame(buf)
 
-			c.sendAudio(be, buf)
+			if lv != nil {
+				leveled = append(leveled[:0], frame...)
+				lv.Process(leveled)
+				lbuf = encode(lbuf[:0], leveled)
+				c.sendAudio2(be.(ha), lbuf, buf)
+			} else {
+				c.sendAudio(be, buf)
+			}
 			see(frame)
 		}
 	}
