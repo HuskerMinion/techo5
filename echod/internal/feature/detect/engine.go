@@ -135,6 +135,10 @@ type Engine struct {
 	// because an engine that came back empty would leave the device deaf while claiming otherwise.
 	// Which words those are depends on what the user last chose, which is not this package's business.
 	Load func() error
+	// lostSeen is the microphone's count of frames lost to this loop (mic.Source.Dropped) as of the
+	// frame before, and lostSaid when settling after a gap was last logged (settleGap).
+	lostSeen uint64
+	lostSaid time.Time
 }
 
 // slot is one wake word and how its scores are being read. The tracking is per slot: two wake words
@@ -584,6 +588,12 @@ func (e *Engine) score(frame []int16, source *mic.Source) {
 	if e.OnFrame != nil {
 		e.OnFrame(frame)
 	}
+	if lost := framesLost(source); lost != e.lostSeen {
+		if lost > e.lostSeen {
+			e.settleGap(lost-e.lostSeen, time.Now())
+		}
+		e.lostSeen = lost
+	}
 
 	// Always feed. These are streaming models: a gap in the input is a gap in their history, and the
 	// next utterance gets scored from a cold state. The refractory below suppresses reporting, not
@@ -792,6 +802,36 @@ func (e *Engine) candidate(n int, s *slot, score, cutoff float64, now time.Time)
 		Cutoff: cutoff})
 	if e.OnCandidate != nil {
 		safe.Go("wake candidate", func() { e.OnCandidate(n, peak) })
+	}
+}
+
+// gapSettle is how long the wake words hold their detections back after frames were lost to the loop:
+// as long as a microWakeWord model takes to hear the word whole again, so whatever crosses its threshold
+// was heard in audio with no hole in it.
+const gapSettle = 1500 * time.Millisecond
+
+// framesLost is the microphone's count of frames this loop lost; a variable for the tests.
+var framesLost = func(s *mic.Source) uint64 { return s.Dropped() }
+
+// settleGap holds every wake word but the stop word back for gapSettle after n frames were lost before
+// this one (mic.go's "listener behind"). The models' history has a hole in it then, and audio joined
+// across the hole is not what was said: on an Echo Dot 2nd gen or an Echo 2nd gen on Amazon's kernel,
+// scoring near its time budget, a gap of a few frames was followed by detections at 0.99 in a silent
+// room, which Home Assistant then answered (techo5-dot#72). Scoring goes on, so the models fill their
+// history again; the stop word stays free, since it has to stop a ring when told. Held with mu.
+func (e *Engine) settleGap(n uint64, now time.Time) {
+	until := now.Add(gapSettle)
+	for i := range e.slots {
+		if i == StopSlot || !e.slots[i].loaded {
+			continue
+		}
+		if e.slots[i].quiet.Before(until) {
+			e.slots[i].quiet = until
+		}
+	}
+	if now.Sub(e.lostSaid) >= time.Minute {
+		e.lostSaid = now
+		slog.Info("wake words settling after lost frames", "frames", n, "for", gapSettle)
 	}
 }
 
