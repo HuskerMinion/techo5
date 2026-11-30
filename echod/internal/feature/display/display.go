@@ -133,6 +133,9 @@ type Display struct {
 	// addon is the add-on screen between frames, under mu (addon_screen.go).
 	addon addonUI
 
+	// stepper is a stepper's − or + held down on the settings screen, repeating (stepper_hold.go).
+	stepper stepRepeat
+
 	// holdsMu makes reading whether holds are wanted and telling the touchscreen one step (applyHolds).
 	holdsMu sync.Mutex
 
@@ -1611,8 +1614,12 @@ func (d *Display) gesture(g touch.Gesture) {
 			d.mu.Lock()
 			d.openedBy = image.Point{-1, -1}
 			d.mu.Unlock()
-			d.nextTap(g.X, g.Y)
+			// A stepper held until it repeated has made its steps: the lift is not one more.
+			if !d.stepperTapped() {
+				d.nextTap(g.X, g.Y)
+			}
 		case g.Kind == touch.SwipeUp || g.Kind == touch.SwipeDown:
+			d.stepperStop()
 			d.sheetSwipe(g)
 		}
 		d.wake()

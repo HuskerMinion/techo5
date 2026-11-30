@@ -86,6 +86,11 @@ type Store struct {
 	// announceLang is what this Load's language move (screen.go) added to the menu, empty when
 	// nothing moved. Set while loading and read-only after, so it needs no lock.
 	announceLang string
+
+	// held is how many HoldWrites are open: while any is, Update changes memory only, and dirty says
+	// whether it did, for the last release to write.
+	held  int
+	dirty bool
 }
 
 // Load reads the file over the defaults, so a key the file does not mention keeps the value it was
@@ -165,7 +170,57 @@ func (st *Store) Update(f func(*Config)) error {
 	defer st.mu.Unlock()
 
 	f(&st.c)
+	if st.held > 0 {
+		st.dirty = true
+		return nil
+	}
 	return st.write()
+}
+
+// HoldWrites keeps what Update changes in memory, off the flash, until the release it returns is
+// called: for a burst of changes, such as a stepper held down on the screen, which is then written
+// once rather than once a step. Holds nest, and the last release writes what changed while any was
+// held. A change that has to be on disk to count (UpdateOrUndo, UpdateChecked) is still written at
+// once, and takes the held ones with it. Calling release more than once is harmless.
+func HoldWrites() (release func()) { return store().HoldWrites() }
+
+// Flush writes what HoldWrites is holding now, holds or not: for the daemon stopping while a stepper
+// is held, which would lose those changes otherwise. The holds stay open, and a change after it is
+// held again.
+func Flush() { store().Flush() }
+
+// Flush is the package's Flush for this store.
+func (st *Store) Flush() {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if !st.dirty {
+		return
+	}
+	if err := st.write(); err != nil {
+		slog.Warn("config: writing the held changes failed", "path", st.path, "err", err)
+	}
+}
+
+// HoldWrites is the package's HoldWrites for this store.
+func (st *Store) HoldWrites() (release func()) {
+	st.mu.Lock()
+	st.held++
+	st.mu.Unlock()
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			st.mu.Lock()
+			defer st.mu.Unlock()
+			st.held--
+			if st.held > 0 || !st.dirty {
+				return
+			}
+			st.dirty = false
+			if err := st.write(); err != nil {
+				slog.Warn("config: writing the held changes failed", "path", st.path, "err", err)
+			}
+		})
+	}
 }
 
 // UpdateOrUndo is Update for a setting that must not hold unless it was saved: one the file could not
@@ -283,6 +338,7 @@ func (st *Store) write() error {
 	if err := os.Rename(tmp, st.path); err != nil {
 		return err
 	}
+	st.dirty = false // what HoldWrites held is in the file now too
 
 	if runtime.GOOS == "windows" {
 		return nil // directories cannot be synced there, and the rename is already durable enough

@@ -42,6 +42,9 @@ type paint struct {
 	zmu              sync.Mutex
 	zones, pending   []zone
 	cardMax, pickMax int
+	// frames counts the settings screens drawn, under zmu, for a held stepper to tell a frame drawn
+	// since its step from one that was under way already (zoneFrameAt).
+	frames uint64
 
 	// fc is the text sizes, when a device sets its own; round is a round panel, whose scroll
 	// indicator follows the circle's edge.
@@ -428,6 +431,7 @@ type zone struct {
 	opt  int
 
 	label string // a row's name, for the PIN pad when the row is behind the settings lock
+	value string // a row's value as drawn, for a held stepper to see whether its step changed it
 }
 
 // pickerView is a list of choices open over the card: one is picked, or a tap elsewhere puts it away.
@@ -444,6 +448,14 @@ func (r *paint) zoneAt(x, y int) (zone, bool) {
 	r.zmu.Lock()
 	defer r.zmu.Unlock()
 	return zoneIn(r.zones, image.Pt(x, y), r.s(zoneSlop))
+}
+
+// zoneFrameAt is zoneAt, and how many settings screens had been drawn when it was.
+func (r *paint) zoneFrameAt(x, y int) (zone, uint64, bool) {
+	r.zmu.Lock()
+	defer r.zmu.Unlock()
+	z, ok := zoneIn(r.zones, image.Pt(x, y), r.s(zoneSlop))
+	return z, r.frames, ok
 }
 
 // zoneSlop is a finger's reach around a zone, in the Show 5's pixels: the same in millimeters on every
@@ -819,7 +831,7 @@ func (r *paint) settingRow(card image.Rectangle, top int, row settingRow) {
 	}
 	add := func(r0 image.Rectangle, p part) {
 		if row.id != "" {
-			r.addZone(zone{r: r0, kind: zoneRow, id: row.id, part: p, label: row.label})
+			r.addZone(zone{r: r0, kind: zoneRow, id: row.id, part: p, label: row.label, value: row.value})
 		}
 	}
 	switch row.kind {

@@ -42,7 +42,10 @@ func (d *Display) fingerLanded(p touch.Point) {
 	d.mu.Lock()
 	shown := d.pageShown
 	d.mu.Unlock()
-	if d.pressRefused(at, shown) {
+	refused := d.pressRefused(at, shown)
+	// A finger on a stepper's − or + of the settings screen repeats it while it stays (stepper_hold.go).
+	d.stepperLanded(at, shown, refused)
+	if refused {
 		return
 	}
 	now := time.Now()
@@ -75,6 +78,7 @@ func (d *Display) fingerDown(down bool) {
 		return
 	}
 	d.seekLifted()
+	d.stepperStop()
 	d.mu.Lock()
 	lifted := d.press.set && d.press.down
 	if lifted {

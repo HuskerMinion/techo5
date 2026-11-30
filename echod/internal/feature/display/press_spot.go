@@ -63,6 +63,11 @@ func (d *Display) pressUnshown(shown pressView, took bool) {
 // take the whole panel (a card, a reminder) draw no press of their own, so none is turned away here.
 func (d *Display) pressRefused(image.Point, pageID) bool { return false }
 
+// The round panel's settings take a finger their own way (sheet_spot.go): a stepper held there does not
+// repeat (stepper_hold.go is the Show's).
+func (d *Display) stepperLanded(image.Point, pageID, bool) {}
+func (d *Display) stepperStop()                            {}
+
 // pressHeld is a finger the round panel says is held (Hold). One that moved is dragging; one held still
 // is no tap any more, but on the dashboard, where its lift soon after is still the tile's tap
 // (dashGestureSpot). Either way the press is over, unless it is the dashboard's still finger.
