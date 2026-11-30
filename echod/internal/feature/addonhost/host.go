@@ -19,6 +19,7 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/component"
 	"github.com/HuskerMinion/techo5/echod/internal/config"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/addons"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/hastate"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/timer"
 	"github.com/HuskerMinion/techo5/echod/pkg/addonapi"
 	"github.com/HuskerMinion/techo5/echod/pkg/addonapi/serve"
@@ -39,6 +40,7 @@ type Host struct {
 	srv      *serve.Server
 	settings *settingsStore
 	dev      *device
+	ha       *haLink
 
 	// grants is the installed add-ons that speak the API (addons.Manager.APIGrants), names their
 	// names, for the entities, and icons the icons their catalog entries give them, for the screen
@@ -90,7 +92,11 @@ func newHost(dir string, root func() string, allowed func(uint32) bool, d *devic
 	d.host = h
 	h.srv = serve.New(dir, d, allowed)
 	h.srv.FetchImage = fetchImage
+	h.ha = newHALink()
+	h.srv.HA = h.ha
 	timer.Get().Owned.Listen(h.timerEvent)
+	hastate.Get().Changed.Listen(func(u hastate.Update) { h.srv.HAChanged(u.Entity, u.Attribute, u.Value) })
+	component.Subscribed.Listen(func(struct{}) { h.ha.subscribed() })
 	return h
 }
 
@@ -101,7 +107,8 @@ func (h *Host) Name() string { return "add-on API" }
 // Open makes an add-on's socket, granting it what its manifest uses and the owner agreed to.
 func (h *Host) Open(g addons.APIGrant) (string, error) {
 	return h.srv.Open(serve.Grant{ID: g.ID, UID: g.UID, Caps: g.Capabilities(), Commands: g.Man.Commands,
-		Entities: g.Man.Entities, Settings: g.Man.Settings, Files: g.Man.Files, BinDir: g.BinDir})
+		Entities: g.Man.Entities, Settings: g.Man.Settings, Files: g.Man.Files, BinDir: g.BinDir,
+		HARead: haReads(g), HACall: haCalls(g)})
 }
 
 // Close takes an add-on's socket away as it stops: its connections and keep-awake holds go with it.
