@@ -248,6 +248,10 @@ func ValidCapabilities(caps []string) error {
 			return fmt.Errorf("the capability %s is named twice", c)
 		}
 	}
+	// The words said are given with the voice events, never on their own.
+	if slices.Contains(caps, addonapi.CapVoiceTranscripts) && !slices.Contains(caps, addonapi.CapVoiceEvents) {
+		return fmt.Errorf("the capability %s needs %s", addonapi.CapVoiceTranscripts, addonapi.CapVoiceEvents)
+	}
 	return nil
 }
 

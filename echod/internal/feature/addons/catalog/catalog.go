@@ -49,11 +49,12 @@ const (
 )
 
 // Features are what a format 2 version can require that this build knows: "files", the extra files a
-// version brings (Version.Files), "api1", the add-on API's first level (Version.API, pkg/addonapi), and
-// "screen1", its screen (the screen capability). A version that requires anything else is for a newer
+// version brings (Version.Files), "api1", the add-on API's first level (Version.API, pkg/addonapi),
+// "screen1", its screen (the screen capability), and "voice1", its voice (the voice.events and
+// voice.transcripts capabilities). A version that requires anything else is for a newer
 // TECHO5, and is skipped. Each feature here is a field a version may use only when it requires the
 // feature: a device before stage 2 does not know the screen capability, and would refuse the catalog.
-var Features = []string{"files", addonapi.LevelAPI1, addonapi.LevelScreen1}
+var Features = []string{"files", addonapi.LevelAPI1, addonapi.LevelScreen1, addonapi.LevelVoice1}
 
 // Catalog is the whole file.
 type Catalog struct {
@@ -606,6 +607,9 @@ func (v Version) uses() []string {
 	}
 	if slices.Contains(v.Capabilities, addonapi.CapScreen) || v.Icon != "" {
 		f = append(f, addonapi.LevelScreen1)
+	}
+	if slices.Contains(v.Capabilities, addonapi.CapVoiceEvents) || slices.Contains(v.Capabilities, addonapi.CapVoiceTranscripts) {
+		f = append(f, addonapi.LevelVoice1)
 	}
 	return f
 }
