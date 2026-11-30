@@ -5,9 +5,11 @@ package setup
 import (
 	"net/http/httptest"
 	"net/url"
+	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/HuskerMinion/techo5/echod/internal/config"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/addons"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/addons/catalog"
 	"github.com/HuskerMinion/techo5/echod/internal/update"
@@ -225,5 +227,17 @@ func TestTheAddonFormsComeBackToTheCard(t *testing.T) {
 		if _, ok := saves[what]; !ok {
 			t.Errorf("%s has no save", what)
 		}
+	}
+}
+
+// What an update newly asks of Home Assistant is said in the page's language, its entity and action as
+// they are.
+func TestMoreAsksHomeAssistant(t *testing.T) {
+	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	_ = config.Set().Screen().Language("de")
+	got := moreWords([]string{"reading light.kitchen from Home Assistant", "the Home Assistant action light.turn_on"})
+	want := []string{"das Lesen von light.kitchen aus Home Assistant", "die Home-Assistant-Aktion light.turn_on"}
+	if strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Errorf("moreWords = %q, want %q", got, want)
 	}
 }
