@@ -2458,6 +2458,11 @@ device's score on every wake word. If the device that heard you best loses Home 
 wait, the others have already stood down: you hear that one's error, as you would with only one
 device, and say it again.
 
+A bridge to another system's satellites can take part too: it advertises itself as a device
+(`_techo5._tcp`) and answers `POST /nearest`. If its record carries the TXT entry `calls=0`, it takes
+part in Nearest device and nothing else: no device offers it for intercom calls, announcements or
+settings sharing, and the setup pages don't list it among the house's devices.
+
 ### Adding a device to the house
 
 Instead of typing the house word on every device, type it on one and hand it to the others from there.

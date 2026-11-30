@@ -65,6 +65,11 @@ type Peer struct {
 	// device says of itself, and anything on the network can say it: it decides what a setup page
 	// offers, never what is trusted.
 	NoWord bool
+	// NoCalls is something that takes part in Nearest device and nothing else, and says so in its record
+	// (callsKey): a bridge to another satellite system (kilroyma's t5ks-bridge) answers only /nearest.
+	// Peers leaves it out, so no call, announcement, share or list offers it; AllPeers, which Nearest
+	// device reads, keeps it. No TECHO5 device says it of itself.
+	NoCalls bool
 
 	// Addresses is every address its record carries that can be sent to; Address is the one used.
 	Addresses []string
@@ -91,6 +96,10 @@ const hearsKey = "hears="
 // join says nothing, so nothing on the network learns it would take a word.
 // out, as every release before it did.
 const wordKey = "word="
+
+// callsKey is the record's word for something that takes no calls, announcements or shares, only
+// Nearest device's claims: "calls=0" (Peer.NoCalls). TECHO5's own devices never say it.
+const callsKey = "calls="
 
 // OpenToJoin is whether this device has no house word and has been opened to join a house, at the
 // device, for a few minutes: only then does its record say "word=0". feature/houseword sets it.
@@ -125,6 +134,19 @@ var peers struct {
 
 // Peers is the other devices in the house.
 func Peers() []Peer {
+	all := AllPeers()
+	out := all[:0]
+	for _, p := range all {
+		if !p.NoCalls {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// AllPeers is Peers with what takes part in Nearest device alone ("calls=0", Peer.NoCalls) kept in:
+// Nearest device's list, and no other's.
+func AllPeers() []Peer {
 	peers.Lock()
 	defer peers.Unlock()
 
@@ -262,7 +284,7 @@ func (f *Feature) browse(ctx context.Context) {
 				continue // read on, so the look is not held up, but keep no more
 			}
 			heard = append(heard, Peer{Name: name, Address: addrs[0], Addresses: addrs, Port: e.Port,
-				NoMicrophone: !hearsOf(e), NoWord: !wordOf(e)})
+				NoMicrophone: !hearsOf(e), NoWord: !wordOf(e), NoCalls: !callsOf(e)})
 		}
 	}()
 
@@ -401,6 +423,17 @@ func nameOf(e *zeroconf.ServiceEntry) string {
 func hearsOf(e *zeroconf.ServiceEntry) bool {
 	for _, t := range e.Text {
 		if v, ok := strings.CutPrefix(t, hearsKey); ok {
+			return v != "0"
+		}
+	}
+	return true
+}
+
+// callsOf is whether the entry's device takes calls, announcements and shares: yes unless its record
+// says "calls=0".
+func callsOf(e *zeroconf.ServiceEntry) bool {
+	for _, t := range e.Text {
+		if v, ok := strings.CutPrefix(t, callsKey); ok {
 			return v != "0"
 		}
 	}

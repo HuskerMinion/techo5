@@ -288,3 +288,39 @@ func TestAMoveIsWithinOneKindOfAddress(t *testing.T) {
 		t.Fatalf("IPv4 to IPv4 not said as a move: %+v", got)
 	}
 }
+
+// A bridge that says "calls=0" takes part in Nearest device (AllPeers) and is in no list a call, an
+// announcement or a share is sent to (Peers); one that says nothing takes calls, as every release did.
+func TestABridgeTakesNoCalls(t *testing.T) {
+	for _, c := range []struct {
+		text []string
+		want bool
+	}{
+		{[]string{"name=Portal"}, true},
+		{[]string{"name=Portal", "calls=0"}, false},
+		{[]string{"calls=1", "name=Portal"}, true},
+		{nil, true},
+	} {
+		if got := callsOf(&zeroconf.ServiceEntry{Text: c.text}); got != c.want {
+			t.Errorf("%q: calls %v, want %v", c.text, got, c.want)
+		}
+	}
+	reset()
+	t.Cleanup(reset)
+	heard("Kitchen", 0)
+	peers.Lock()
+	peers.by["Portal"] = known{Peer: Peer{Name: "Portal", Address: "192.168.1.8", Port: 9000, NoCalls: true}, at: time.Now()}
+	peers.Unlock()
+	names := func(ps []Peer) (out []string) {
+		for _, p := range ps {
+			out = append(out, p.Name)
+		}
+		return out
+	}
+	if got := names(AllPeers()); !slices.Equal(got, []string{"Kitchen", "Portal"}) {
+		t.Errorf("AllPeers = %v, want the bridge too", got)
+	}
+	if got := names(Peers()); !slices.Equal(got, []string{"Kitchen"}) {
+		t.Errorf("Peers = %v, want the bridge left out", got)
+	}
+}

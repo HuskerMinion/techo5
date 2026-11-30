@@ -258,7 +258,7 @@ func build() *Nearest {
 		hears:        layout.HasMicrophone,
 		onCall:       func() bool { return phone.Get().Busy() && phone.Get().WakeAllowed() },
 		interrupting: func() bool { return voice.Get().Interruptible() },
-		peers:        announce.Peers,
+		peers:        announce.AllPeers, // a bridge that says calls=0 takes part here, and nowhere else
 		peersHeard:   announce.LastHeard,
 		now:          time.Now,
 		after: func(d time.Duration, f func()) {
