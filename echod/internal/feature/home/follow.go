@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"image"
 	"log/slog"
+	"math"
 	"regexp"
 	"slices"
 	"strings"
@@ -79,7 +80,20 @@ type player struct {
 
 	// idlePause is whether the pause is a Music Assistant player's idle taken as one (heard).
 	idlePause bool
+
+	// volume is the player's volume_level, 0 to 1, when it says one (volumeKnown), and canVolume
+	// whether it takes one too (supported_features has VOLUME_SET): only then does Now Playing's
+	// volume reach it. A level set from here is kept at once, ahead of Home Assistant saying so, and
+	// until volumeHeld the level Home Assistant says is not taken over it: a state sent before the
+	// set arrived would put the old level back, and the next swipe would step from there.
+	volume      float64
+	volumeKnown bool
+	canVolume   bool
+	volumeHeld  time.Time
 }
+
+// followVolumeHold is how long a level set from here stands over the one Home Assistant says.
+var followVolumeHold = 1500 * time.Millisecond
 
 // followedPlayer is the followed player for entity, or nil. Under followed.mu.
 func followedPlayer(entity string) *player {
@@ -412,6 +426,18 @@ func (f *Feature) heard(entity string, e hass.LiveEntity) {
 	p.name = str("friendly_name")
 	p.title, p.artist, p.album = str("media_title"), str("media_artist"), str("media_album_name")
 	p.pos, p.posSet = followedPosition(p.title, e)
+	was, wasKnown := p.volume, p.volumeKnown
+	vol, ok := e.Attrs["volume_level"].(float64)
+	p.volumeKnown = ok
+	if !ok || !wasKnown || !time.Now().Before(p.volumeHeld) {
+		p.volume = vol
+	}
+	features, _ := e.Attrs["supported_features"].(float64)
+	p.canVolume = p.volumeKnown && int(features)&volumeSetFeature != 0
+	// A level that moved, on the player the page shows, is shown as this device's own is; the first
+	// heard, at the start of a follow or after a reconnect, is no change.
+	volumeMoved := p.canVolume && wasKnown && p.volume != was && shownLocked() == p
+	level := p.volume
 	pic := str("entity_picture")
 	if pic != p.picture {
 		p.coverWait, p.coverAt = 0, time.Time{} // a new cover is tried at once
@@ -429,8 +455,15 @@ func (f *Feature) heard(entity string, e hass.LiveEntity) {
 	if fetch {
 		safe.Go("followed cover", func() { fetchFollowedArt(entity, pic) })
 	}
+	if volumeMoved && !ownMusic() {
+		f.FollowVolume.Emit(level)
+	}
 	f.Changed.Emit(struct{}{})
 }
+
+// volumeSetFeature is MediaPlayerEntityFeature.VOLUME_SET, the bit of a media player's
+// supported_features that says it takes volume_set.
+const volumeSetFeature = 4
 
 // playedToTheEnd is whether a player's song is at its end, by media_position and media_duration: within
 // a few seconds of it, for a position taken a moment before the last of it played.
@@ -646,9 +679,78 @@ func (f *Feature) FollowTransport(t media.Transport) {
 	default:
 		return
 	}
-	if err := hass.Get().Call("media_player", service, map[string]any{"entity_id": entity}); err != nil {
+	if err := followCall("media_player", service, map[string]any{"entity_id": entity}); err != nil {
 		slog.Warn("home: a button for the followed player", "entity", entity, "service", service, "err", err)
 	}
+}
+
+// followCall is an action for a followed player; a test stands in for it.
+var followCall = func(domain, service string, data map[string]any) error {
+	return hass.Get().Call(domain, service, data)
+}
+
+// FollowVolumeStep moves the volume of the followed player on Now Playing by steps of this device's own
+// volume (a swipe's), and reports the level it is set to. It is false, and sets nothing, when the page
+// is not showing a followed player or that player does not take a volume: the step is then this
+// device's, as it always was.
+func (f *Feature) FollowVolumeStep(steps int) (float64, bool) {
+	if ownMusic() {
+		return 0, false
+	}
+	followed.mu.Lock()
+	p := shownLocked()
+	if p == nil || !p.canVolume {
+		followed.mu.Unlock()
+		return 0, false
+	}
+	level := p.volume + float64(steps)/media.VolumeSteps
+	level = math.Round(min(max(level, 0), 1)*100) / 100
+	p.volume, p.volumeHeld = level, time.Now().Add(followVolumeHold)
+	entity := p.entity
+	followed.mu.Unlock()
+	sendFollowVolume(entity, level)
+	return level, true
+}
+
+// followVolumeSend is the level waiting to go to a followed player, and whether one is going now. A run
+// of swipes sends one level at a time, in order, and only the newest of those that waited: levels sent
+// side by side could land out of order and leave the player at an older one.
+var followVolumeSend struct {
+	sync.Mutex
+	entity  string
+	level   float64
+	waiting bool
+	sending bool
+}
+
+// sendFollowVolume has a followed player set to level, with media_player.volume_set.
+func sendFollowVolume(entity string, level float64) {
+	s := &followVolumeSend
+	s.Lock()
+	s.entity, s.level, s.waiting = entity, level, true
+	if s.sending {
+		s.Unlock()
+		return
+	}
+	s.sending = true
+	s.Unlock()
+	safe.Go("followed volume", func() {
+		for {
+			s.Lock()
+			if !s.waiting {
+				s.sending = false
+				s.Unlock()
+				return
+			}
+			entity, level := s.entity, s.level
+			s.waiting = false
+			s.Unlock()
+			err := followCall("media_player", "volume_set", map[string]any{"entity_id": entity, "volume_level": level})
+			if err != nil {
+				slog.Warn("home: the followed player's volume", "entity", entity, "level", level, "err", err)
+			}
+		}
+	})
 }
 
 // DismissFollowed puts the followed player on the page away until its next track, without touching the
