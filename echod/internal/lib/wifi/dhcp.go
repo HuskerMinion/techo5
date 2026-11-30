@@ -105,7 +105,11 @@ func startDHCP() bool {
 		}
 		script = dhcpOwn
 	}
-	if err := startDHC("-i", iface(), "-b", "-R", "-t", "10", "-p", dhcpPid, "-s", script); err != nil {
+	// -B asks for the answers broadcast. Sent to the device, an answer has to be resolved first to an
+	// address it does not have yet, and an Omada gateway that still had the device under another network
+	// never sent them at all; broadcast, they arrived at once (2026-11-30). Every udhcpc TECHO5 starts
+	// asks so (techo5-lib.sh, boot.sh, techo5-net).
+	if err := startDHC("-i", iface(), "-B", "-b", "-R", "-t", "10", "-p", dhcpPid, "-s", script); err != nil {
 		slog.Warn("wifi: starting the DHCP client failed", "err", err)
 		return false
 	}

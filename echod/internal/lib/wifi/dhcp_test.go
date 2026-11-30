@@ -25,7 +25,7 @@ func TestADHCPClientIsStartedWhenNoneRuns(t *testing.T) {
 	if !startDHCP() {
 		t.Fatal("no client was started with none running")
 	}
-	want := "-i wlan0 -b -R -t 10 -p " + dhcpPid + " -s " + dhcpOwn
+	want := "-i wlan0 -B -b -R -t 10 -p " + dhcpPid + " -s " + dhcpOwn
 	if strings.Join(ran, " ") != want {
 		t.Fatalf("started with %q, want %q", strings.Join(ran, " "), want)
 	}
