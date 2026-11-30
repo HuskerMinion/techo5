@@ -557,7 +557,19 @@ func (c *compiler) items(v any) []tileItem {
 func (c *compiler) item(m raw, entity string) tileItem {
 	wide, high := gridOf(m)
 	return tileItem{entity: entity, name: str(m, "name"), icon: str(m, "icon"), action: actionOf(m, entity), color: cardColorOf(m),
-		wide: wide, high: high}
+		wide: wide, high: high, hideState: stateHidden(m)}
+}
+
+// stateHidden is whether a card asks for its entity's state not to be shown: the tile card's
+// hide_state: true, or show_state: false on a button, glance or entity card (#821).
+func stateHidden(m raw) bool {
+	if v, ok := m["hide_state"].(bool); ok && v {
+		return true
+	}
+	if v, ok := m["show_state"].(bool); ok && !v {
+		return true
+	}
+	return false
 }
 
 // gridOf reads a card's grid_options. A section is 12 columns wide and a tile normally takes 6, so 12
@@ -716,6 +728,9 @@ type tileItem struct {
 	fixed                     bool       // not an entity's: drawn as given
 	wide                      bool       // spans the whole section (gridOf)
 	high                      int        // height in tiles; 0 and 1 both mean one (gridOf)
+	// hideState leaves the state out, as the card asks (stateHidden): the name and the icon only,
+	// the icon still colored by the state.
+	hideState bool
 }
 
 // listNode is tiles.
@@ -802,6 +817,9 @@ func (it tileItem) tile(l look, room string) Tile {
 	}
 	if it.icon != "" {
 		t.Icon = it.icon
+	}
+	if it.hideState {
+		t.Value = ""
 	}
 	if it.action != nil {
 		t.Tap = it.action
