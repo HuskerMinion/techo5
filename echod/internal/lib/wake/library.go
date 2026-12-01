@@ -11,6 +11,7 @@ import (
 
 	esphome "github.com/ygelfand/go-esphome-device"
 
+	"github.com/HuskerMinion/techo5/echod/internal/config"
 	"github.com/HuskerMinion/techo5/echod/internal/layout"
 
 	"github.com/HuskerMinion/techo5/echod/internal/lib/hook"
@@ -86,11 +87,28 @@ func NewLibrary(dir string) *Library {
 // Dir is where models are kept.
 func (l *Library) Dir() string { return l.dir }
 
-// Ours is what the device has.
+// Ours is what the device has, leaving out a retired image word unless this device already has it
+// chosen: a device using one keeps it until somebody picks another, and no other device is offered it.
 func (l *Library) Ours() []Model {
 	l.muOurs.Lock()
-	defer l.muOurs.Unlock()
-	return l.ours
+	ours := l.ours
+	l.muOurs.Unlock()
+
+	var wakeCfg config.Wake
+	var haveCfg bool
+	out := make([]Model, 0, len(ours))
+	for _, m := range ours {
+		if m.Retired {
+			if !haveCfg {
+				wakeCfg, haveCfg = config.Get().Wake, true
+			}
+			if !wakeCfg.Uses(m.ID) {
+				continue
+			}
+		}
+		out = append(out, m)
+	}
+	return out
 }
 
 // Reload re-reads the directory, and is called wherever what is on disk changes.

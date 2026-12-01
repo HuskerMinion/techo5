@@ -13,6 +13,8 @@ import (
 	"testing"
 
 	esphome "github.com/ygelfand/go-esphome-device"
+
+	"github.com/HuskerMinion/techo5/echod/internal/config"
 )
 
 // imageWord puts a stand-in for one of the image's words in dir, as the image installs it, counts it as
@@ -124,5 +126,84 @@ func TestShippedIsWhatTheImageCarries(t *testing.T) {
 		if !want[h] {
 			t.Errorf("%s is in shipped and not in the image", h)
 		}
+		if retired[h] {
+			t.Errorf("%s is in both shipped and retired", h)
+		}
+	}
+}
+
+// A retired image word left on userdata is hidden from Ours and Advertise on devices that do not use it,
+// stays working on one that already has it chosen until another word is picked, and never hides a word
+// uploaded from the setup page.
+func TestRetiredWordIsHiddenUnlessAlreadyChosen(t *testing.T) {
+	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	dir := t.TempDir()
+
+	okBytes := []byte("stands in for okay_nabu")
+	termBytes := []byte("stands in for retired terminator")
+	termSum := sha256.Sum256(termBytes)
+	termHash := hex.EncodeToString(termSum[:])
+	retired[termHash] = true
+	t.Cleanup(func() { delete(retired, termHash) })
+
+	if err := os.WriteFile(filepath.Join(dir, "okay_nabu.tflite"), okBytes, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "okay_nabu.json"), []byte(`{"wake_word":"Okay Nabu","model":"okay_nabu.tflite"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "terminator.tflite"), termBytes, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "terminator.json"), []byte(`{"wake_word":"Terminator","model":"terminator.tflite"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	l := NewLibrary(dir)
+	if !fromImage(termHash) {
+		t.Error("retired image word is no longer recognized by fromImage")
+	}
+	if _, ok := Find(l.Ours(), "terminator"); ok {
+		t.Fatal("retired word offered on a device that does not have it chosen")
+	}
+	words, _ := l.Advertise()
+	for _, w := range words {
+		if w.ID == "terminator" {
+			t.Fatal("retired word advertised to Home Assistant on a device that does not have it chosen")
+		}
+	}
+
+	// A device that already chose it keeps seeing and running it until another word is picked.
+	if err := config.Set().Wake(0).ID("terminator"); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := Find(l.Ours(), "terminator"); !ok {
+		t.Fatal("retired word missing on a device that already has it chosen")
+	}
+	words, _ = l.Advertise()
+	found := false
+	for _, w := range words {
+		found = found || w.ID == "terminator"
+	}
+	if !found {
+		t.Fatal("retired word missing from Advertise on a device that already has it chosen")
+	}
+
+	// Picking another word drops the retired one from the list at once.
+	if err := config.Set().Wake(0).ID("okay_nabu"); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := Find(l.Ours(), "terminator"); ok {
+		t.Fatal("retired word still offered after another word was chosen")
+	}
+
+	// An uploaded model is the owner's own and is never hidden as retired.
+	if err := os.WriteFile(filepath.Join(dir, "terminator.json"),
+		[]byte(`{"wake_word":"Terminator","model":"terminator.tflite","techo5_uploaded":true}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	l.Reload()
+	if _, ok := Find(l.Ours(), "terminator"); !ok {
+		t.Fatal("an uploaded model was hidden as retired")
 	}
 }

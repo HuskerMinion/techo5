@@ -1466,7 +1466,7 @@ Under Settings → **Sound**, or on the device's Assist satellite in Home Assist
 
 - **Wake word**: Okay Nabu, Hey Jarvis, Alexa and others. Choosing none is fine if you only want
   the screen and music. Okay Nabu, Hey Jarvis, Hey Mycroft and Alexa run on microWakeWord and cost
-  little. The other eight (Computer, Jarvis, Hey Friday, GLaDOS, HAL, Terminator, Marvin and Home
+  little. The other seven (Computer, Jarvis, Hey Friday, GLaDOS, HAL, Marvin and Home
   Assistant) run on openWakeWord, which takes about seven times the processor time: around three
   quarters of a core on an Echo Dot, Echo 2nd gen or Spot, against about a tenth. They work, with less
   headroom for everything else, so on those devices pick one of the first four if any of them suits.

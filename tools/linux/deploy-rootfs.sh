@@ -203,7 +203,9 @@ find "$STAGE/overlay" -type f -exec perl -pi -e 's/\r$//' {} +
 if [ -d "$INPUTS/models" ]; then
 	mkdir -p "$STAGE/overlay/usr/share/techo5/models"
 	cp "$INPUTS"/models/*.tflite "$INPUTS"/models/*.json "$STAGE/overlay/usr/share/techo5/models/"
+	rm -f "$STAGE/overlay/usr/share/techo5/models/terminator.tflite" "$STAGE/overlay/usr/share/techo5/models/terminator.json"
 	for m in "$INPUTS"/models/*.tflite; do
+		[ "$(basename "$m")" = terminator.tflite ] && continue
 		cmp -s "$m" "$STAGE/overlay/usr/share/techo5/models/$(basename "$m")" || { echo "model copy differs: $m" >&2; exit 1; }
 	done
 fi

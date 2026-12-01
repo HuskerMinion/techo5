@@ -25,11 +25,19 @@ var shipped = map[string]bool{
 	"eb127d82d884a1ef4167b455ec67682bf362b9de3e232c3f8d544a5e6ab4cb8b": true, // hey_friday
 	"7564b95e5deed29cecfd55fd34cac70da5307c0d86108a7f87bfc610c9724dec": true, // glados
 	"8ddbdc859eed8fbd648f4b5fe137f82e5e8480c1756fd12257e3ef5645275117": true, // hal
-	"7feb69397a56a6933d3248ecca3ca6aaca7b6bf2c36f5beb9b63bb3d17647686": true, // terminator
 	"ed91c4d83e28bcc0af1cdebe3ab4f2a4f2d4c9908101ad8476d2e1b9b77f4e0c": true, // marvin
 	"9f54305884abde30d484f18dbff582ed6e2f1a141b93d6fa5f7feb505a0c94aa": true, // home_assistant
 }
 
-// fromImage is whether a model with this sha256 is one the image carries. An offer that Have finds on
+// retired is the sha256 of a model an earlier image carried that is no longer offered for new choices:
+// left on userdata across updates, it keeps working on a device that already has it chosen and is left
+// out of the lists everywhere else until another word is chosen.
+var retired = map[string]bool{
+	"7feb69397a56a6933d3248ecca3ca6aaca7b6bf2c36f5beb9b63bb3d17647686": true, // terminator
+}
+
+// fromImage is whether a model with this sha256 is one an image carried. An offer that Have finds on
 // disk has the file's own hash, so asking with the offer's is asking about the file.
-func fromImage(hash string) bool { return shipped[hash] }
+func fromImage(hash string) bool { return shipped[hash] || retired[hash] }
+
+func isRetired(hash string) bool { return retired[hash] }

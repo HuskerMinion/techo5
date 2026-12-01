@@ -188,6 +188,28 @@ func (w Wake) CommandWords() []CommandWord {
 	return []CommandWord{w.VolumeDown, w.VolumeUp, w.NextSong}
 }
 
+// Uses reports whether id is chosen anywhere in Wake: a wake word slot, the stop word, the hang-up word
+// or one of the command words.
+func (w Wake) Uses(id string) bool {
+	if id == "" {
+		return false
+	}
+	for _, s := range w.Words {
+		if s.ID == id {
+			return true
+		}
+	}
+	if w.Stop.ModelID() == id || w.Hangup.ModelID() == id {
+		return true
+	}
+	for _, cw := range w.CommandWords() {
+		if cw.ID == id {
+			return true
+		}
+	}
+	return false
+}
+
 // ThresholdAt is the score the word has to reach.
 func (w CommandWord) ThresholdAt() float64 {
 	if w.Threshold <= 0 {

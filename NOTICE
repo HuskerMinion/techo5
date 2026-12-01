@@ -259,7 +259,7 @@ Wake word models (in the root filesystem, /usr/share/techo5/models)
   esphome/micro-wake-word-models, https://github.com/esphome/micro-wake-word-models, at commit
   05b65922cc433c9df13e98e32a7fe520758c837e. Fetched by tools/fetch-inputs.py.
 
-  computer, jarvis, hey_friday, glados, hal, terminator, marvin, home_assistant — MIT License
+  computer, jarvis, hey_friday, glados, hal, marvin, home_assistant — MIT License
   Copyright (c) 2023 Florian Wartner.
   fwartner/home-assistant-wakewords-collection,
   https://github.com/fwartner/home-assistant-wakewords-collection, at commit

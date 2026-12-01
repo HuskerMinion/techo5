@@ -11,7 +11,7 @@ What it fetches, over HTTPS from Alpine's CDN and GitHub:
   busybox.static                          from Alpine v3.24's busybox-static (armv7)
   apk.static                              apk-tools-static 2.14 (v3.22, x86_64), for the root filesystem build
   models/                                 okay_nabu, hey_jarvis, hey_mycroft, alexa, from esphome/micro-wake-word-models;
-                                           computer, jarvis, hey_friday, glados, hal, terminator, marvin,
+                                           computer, jarvis, hey_friday, glados, hal, marvin,
                                            home_assistant, from fwartner/home-assistant-wakewords-collection
                                            (both from a pinned commit, each file pinned to a sha256)
   show, spot: apks/, apks312/             tools/linux/packages.txt; the wpa_supplicant 2.9 set from Alpine v3.12
@@ -65,7 +65,6 @@ EXTRA_MODELS = {
     'hey_friday': ('en/hey_friday/hey_Friday!.tflite', 'Hey Friday'),
     'glados': ('en/glados/glados.tflite', 'GLaDOS'),
     'hal': ('en/hal/hal_v2.tflite', 'HAL'),
-    'terminator': ('en/terminator/Terminator.tflite', 'Terminator'),
     'marvin': ('en/marvin/marvin_v2.tflite', 'Marvin'),
     'home_assistant': ('en/home_assistant/Home_assistant.tflite', 'Home Assistant'),
 }
@@ -91,7 +90,6 @@ MODEL_SHA256 = {
     'hey_friday.tflite': 'eb127d82d884a1ef4167b455ec67682bf362b9de3e232c3f8d544a5e6ab4cb8b',
     'glados.tflite': '7564b95e5deed29cecfd55fd34cac70da5307c0d86108a7f87bfc610c9724dec',
     'hal.tflite': '8ddbdc859eed8fbd648f4b5fe137f82e5e8480c1756fd12257e3ef5645275117',
-    'terminator.tflite': '7feb69397a56a6933d3248ecca3ca6aaca7b6bf2c36f5beb9b63bb3d17647686',
     'marvin.tflite': 'ed91c4d83e28bcc0af1cdebe3ab4f2a4f2d4c9908101ad8476d2e1b9b77f4e0c',
     'home_assistant.tflite': '9f54305884abde30d484f18dbff582ed6e2f1a141b93d6fa5f7feb505a0c94aa',
 }
@@ -257,6 +255,10 @@ def main():
         if not os.path.exists(js):
             with open(js, 'w') as f:
                 json.dump({'wake_word': phrase, 'model': '%s.tflite' % m, 'trained_languages': ['en']}, f, indent=2)
+    keep_models = {'%s.%s' % (m, ext) for m in tuple(MODELS) + tuple(EXTRA_MODELS) for ext in ('tflite', 'json')}
+    for stale in os.listdir(os.path.join(out, 'models')):
+        if stale not in keep_models and stale.endswith(('.tflite', '.json')):
+            os.remove(os.path.join(out, 'models', stale))
     step('packages for the %s' % a.device)
     if a.device in ('show', 'spot'):
         get_list(os.path.join(repo_root(), 'tools', 'linux', 'packages.txt'), os.path.join(out, 'apks'), out)
