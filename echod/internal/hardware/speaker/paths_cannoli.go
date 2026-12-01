@@ -45,17 +45,25 @@ type kctl struct {
 //
 // The MAX98396 comes up in "Speaker Safe Mode", which takes about 30 dB off on the 2nd gen Show 5's
 // MAX98396 (paths_cronos.go): cleared at start where the control is there.
+//
+// Some boards have a TI TAS2764 at 3-003e instead (seen on one unit;
+// cannoli_hwfixup brings up whichever answers and points eTDM2 at it). Fire OS's mixer_paths.xml has a
+// path for each ("normal-playback speaker-ti" and "speaker-maxim"), so every amplifier control here is
+// written only where it is: the TAS2764's digital volume at its top (201, 0 dB) and its gain below.
 var initSequence = []kctl{
 	{name: "Speaker Safe Mode A", level: 0, ifPresent: true},
 	{name: "O04 I40 Switch", level: 1},
 	{name: "O05 I41 Switch", level: 1},
 	{name: "O04 I20 Switch", level: 0, ifPresent: true},
 	{name: "O05 I21 Switch", level: 0, ifPresent: true},
+	{name: tiVolume, level: tiVolumeTop, ifPresent: true},
 }
 
-// cannoliSpeaker is the one path: the amplifier's own gain at the Speaker gain setting.
+// cannoliSpeaker is the one path: the amplifier's own gain at the Speaker gain setting, whichever
+// amplifier the board has.
 var cannoliSpeaker = []kctl{
-	{name: ampLevel, level: ampUnity},
+	{name: ampLevel, level: ampUnity, ifPresent: true},
+	{name: tiLevel, level: tiUnity, ifPresent: true},
 }
 
 var pathSequence = map[Output][]kctl{
@@ -76,6 +84,17 @@ const (
 	ampMax   = 16
 )
 
+// tiLevel is the TAS2764's gain, 0 to 20 for +11 to +21 dB at 0.5 dB a step (the driver's TLV);
+// tiUnity is Fire OS's "normal-playback speaker-ti" (12, +17 dB) and tiMax the control's top, +4 dB
+// over it. tiVolume is its digital volume, inverted: 201 is 0 dB, where Fire OS leaves it.
+const (
+	tiLevel     = "Amp Gain Volume"
+	tiUnity     = 12
+	tiMax       = 20
+	tiVolume    = "Speaker Volume"
+	tiVolumeTop = 201
+)
+
 // gainOnPath is on: the Speaker gain setting is the amplifier's own level, raised from ampUnity.
 const gainOnPath = true
 
@@ -83,22 +102,35 @@ const gainOnPath = true
 func withSpeakerGain(seq []kctl, _ Output, db int) []kctl {
 	gained := slices.Clone(seq)
 	for i := range gained {
-		if gained[i].name == ampLevel {
+		switch gained[i].name {
+		case ampLevel:
 			gained[i].level = ampFor(db)
+		case tiLevel:
+			gained[i].level = tiFor(db)
 		}
 	}
 	return gained
 }
 
-// speakerGainControls is what a change of the Speaker gain writes while the speaker plays.
+// speakerGainControls is what a change of the Speaker gain writes while the speaker plays: the level
+// of whichever amplifier the board has.
 func speakerGainControls(db int) []kctl {
-	return []kctl{{name: ampLevel, level: ampFor(db)}}
+	return []kctl{
+		{name: ampLevel, level: ampFor(db), ifPresent: true},
+		{name: tiLevel, level: tiFor(db), ifPresent: true},
+	}
 }
 
 // ampFor is the amplifier's level for a Speaker gain of db dB, 1 dB a step.
 func ampFor(db int) int32 {
 	db = max(0, min(db, config.SpeakerGainMax))
 	return int32(min(ampUnity+db, ampMax))
+}
+
+// tiFor is the TAS2764's level for a Speaker gain of db dB, two steps a dB.
+func tiFor(db int) int32 {
+	db = max(0, min(db, config.SpeakerGainMax))
+	return int32(min(tiUnity+2*db, tiMax))
 }
 
 // jackPoll is how often the jack would be sampled; there is none (DetectOutput).
@@ -175,7 +207,7 @@ func formatFor(Output) cardFormat { return speakerFormat }
 // MediaService is the init service that owns the playback device on Fire OS: Amazon's mixer daemon.
 const MediaService = "mixer"
 
-// AmpSwitch is empty: the MAX98396 is powered with the stream by its driver.
+// AmpSwitch is empty: either amplifier is powered with the stream by its driver.
 const AmpSwitch = ""
 
 // MuteSwitch is empty: no separate amplifier mute.
@@ -184,7 +216,7 @@ const MuteSwitch = ""
 // idleGate is none: nothing on this card to put to sleep (idle.go).
 var idleGate *ampGate
 
-// mayHaveTAS5805M is false: the amplifier is a MAX98396 (the DT's alternative TI TAS2764 is disabled).
+// mayHaveTAS5805M is false: the amplifier is a MAX98396 or a TAS2764, never a TAS5805M.
 const mayHaveTAS5805M = false
 
 // OutputBoost is make-up gain on the output.
