@@ -254,6 +254,8 @@ var registered = []string{
 	"sendspin_state",
 	"settings_lock",
 	"settings_sharing",
+	"setup_asking",
+	"setup_let_in",
 	"setup_page",
 	"sleep_timer",
 	"slideshow_folder",

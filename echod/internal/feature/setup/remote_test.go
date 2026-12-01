@@ -306,3 +306,31 @@ func TestTheLetInNoticeIsInTheScreensLanguage(t *testing.T) {
 		t.Errorf("German, in the device's home: %q", message)
 	}
 }
+
+// Every device exposes Let in from Home Assistant and Setup page asking, even with no Tailscale to
+// offer Remote setup over.
+func TestAllDevicesExposeLetInFromHomeAssistant(t *testing.T) {
+	f, _ := remoteTest(t)
+	var ids []string
+	for _, e := range f.Entities() {
+		ids = append(ids, e.Object())
+	}
+	wantBtn, wantAsking := false, false
+	for _, id := range ids {
+		if id == "setup_let_in" {
+			wantBtn = true
+		}
+		if id == "setup_asking" {
+			wantAsking = true
+		}
+	}
+	if !wantBtn || !wantAsking {
+		t.Fatalf("Entities() = %v, want setup_let_in and setup_asking on every device", ids)
+	}
+	f.Open()
+	c := askFrom(t, f, "192.0.2.20:5000")
+	f.remote.btn.OnPress()
+	if !letIn(f, c) {
+		t.Fatal("setup_let_in button did not let in a browser in the device's home")
+	}
+}

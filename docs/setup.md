@@ -1525,7 +1525,7 @@ either, but it does not move when night volume turns the device down.
 
 ### Voice volume and call volume
 
-The device's **volume** is what the buttons and Home Assistant's media player move, and it is what music
+The device's **volume** is what the buttons, the **Volume** slider (`0` to `30`) on the device's Controls card, and Home Assistant's media player move, and it is what music
 plays at. Two more levels sit beside it, as steps from the volume (the same 30 steps), so a home can have
 quiet replies over loud music, or the other way round.
 

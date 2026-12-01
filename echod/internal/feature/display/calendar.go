@@ -310,11 +310,12 @@ func (d *Display) calendarGesture(g touch.Gesture) {
 			d.calScroll = d.calKept // back where the agenda was
 		}
 	case calMonthView:
-		if week {
-			d.calMonth = firstOfMonth(d.calDay)
-		} else {
-			d.calMonth = firstOfMonth(now)
+		// Today's month when today is in the week shown (or from the agenda or day), else that week's.
+		anchor := now
+		if week && (daysBetween(d.calDay, now) < 0 || daysBetween(d.calDay, now) >= 7) {
+			anchor = d.calDay
 		}
+		d.calMonth = firstOfMonth(anchor)
 		d.calAgenda, d.calWeek, d.calFromWeek, d.calDay, d.calScroll = false, false, false, time.Time{}, 0
 	case calViewWeek:
 		// The week holding today when today is in the month shown, else the month's first week.
