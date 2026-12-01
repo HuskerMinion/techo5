@@ -123,6 +123,7 @@ func (f *Feature) Show(q string) (int, error) {
 	// the same list asked as «what's on», drawn as a table.
 	tv := strings.HasPrefix(q, tvPrefix)
 	now := strings.HasPrefix(q, tvNowPrefix)
+	cont := strings.HasPrefix(q, contPrefix)
 	var items []Item
 	var err error
 	disp := q
@@ -143,6 +144,9 @@ func (f *Feature) Show(q string) (int, error) {
 		} else {
 			disp = "TV · " + word
 		}
+	case cont:
+		items, err = s.searchContinue()
+		disp = "Seguir viendo"
 	default:
 		items, err = s.search(q)
 	}
@@ -292,6 +296,7 @@ func (f *Feature) Tap(i int) {
 	}
 	gen := f.gen
 	t := f.items[i].target()
+	start := f.items[i].Start
 	c := config.Get().VideoPick
 	f.mu.Unlock()
 
@@ -300,7 +305,7 @@ func (f *Feature) Tap(i int) {
 	if !ok {
 		err = errNoServer
 	} else {
-		err = s.play(t)
+		err = s.play(t, start)
 	}
 
 	f.mu.Lock()

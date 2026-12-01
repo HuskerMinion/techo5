@@ -91,6 +91,10 @@ type Item struct {
 	LibraryID int
 	RatingKey string
 
+	// Start is where a continue-watching row was left off, in seconds; zero
+	// for anything else, which starts from the beginning.
+	Start int
+
 	// For a channel: its number on the remote, and where to ask for it. Now is
 	// what the guide says is on at this moment, empty when the guide is quiet,
 	// with the hours it runs beside it.
@@ -172,6 +176,9 @@ func (s server) search(q string) ([]Item, error) {
 const (
 	tvPrefix    = "tv:"
 	tvNowPrefix = "tvnow:"
+	// contPrefix is the continue-watching row: everything left half watched,
+	// newest first, each row carrying where it was left.
+	contPrefix = "cont:"
 )
 
 // searchTV asks the server for the channel list and folds in the guide's
@@ -244,6 +251,50 @@ func (s server) searchTV(q string) ([]Item, error) {
 	return out, nil
 }
 
+// searchContinue asks the server for its «continue watching» row: everything
+// left half watched, newest first. Each row plays on from where it was left,
+// which is why the position travels with it.
+func (s server) searchContinue() ([]Item, error) {
+	body, err := s.fetch(s.url+"/api/watch/resume", searchWait, "continue")
+	if err != nil {
+		return nil, err
+	}
+	var reply struct {
+		Items []struct {
+			Kind      string `json:"kind"`
+			Title     string `json:"title"`
+			Year      string `json:"year"`
+			Show      string `json:"show"`
+			Season    *int   `json:"season"`
+			Ep        *int   `json:"ep"`
+			LibID     *int   `json:"lib_id"`
+			RatingKey string `json:"rating_key"`
+			Thumb     string `json:"thumb"`
+			Position  int    `json:"position"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(body, &reply); err != nil {
+		return nil, fmt.Errorf("vapick: the continue answer is not what it should be: %w", err)
+	}
+	var out []Item
+	for _, r := range reply.Items {
+		if r.RatingKey == "" || r.LibID == nil || r.Title == "" {
+			continue // the server remembers it but this screen cannot play it
+		}
+		it := Item{Kind: r.Kind, Title: r.Title, Year: r.Year, Show: r.Show,
+			LibraryID: *r.LibID, RatingKey: r.RatingKey, Thumb: r.Thumb,
+			Start: r.Position}
+		if r.Season != nil {
+			it.Season = *r.Season
+		}
+		if r.Ep != nil {
+			it.Episode = *r.Ep
+		}
+		out = append(out, it)
+	}
+	return out, nil
+}
+
 // epoch reads one of the guide's ISO instants; zero when it says nothing.
 func epoch(iso string) int64 {
 	t, err := time.Parse(time.RFC3339, iso)
@@ -284,9 +335,10 @@ func (s server) logo(srcID, logoID int) ([]byte, error) {
 }
 
 // play tells the server a row was tapped: it resolves the stream for this device and sends it to the
-// ordinary play_video path, which is not this package's business.
-func (s server) play(t playTarget) error {
-	body, err := json.Marshal(map[string]any{"player_id": s.playerID, "target": t, "start": 0})
+// ordinary play_video path, which is not this package's business. Start is where to begin playing —
+// zero for a fresh pick, the saved position for a continue-watching row.
+func (s server) play(t playTarget, start int) error {
+	body, err := json.Marshal(map[string]any{"player_id": s.playerID, "target": t, "start": start})
 	if err != nil {
 		return err
 	}
