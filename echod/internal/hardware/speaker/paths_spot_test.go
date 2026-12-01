@@ -2,7 +2,11 @@
 
 package speaker
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/HuskerMinion/techo5/echod/internal/config"
+)
 
 // The Spot's jack is its line-out: the headphone path turns it on, the speaker path and headphoneOff off.
 func TestTheSpotJackOpensTheLineOut(t *testing.T) {
@@ -23,5 +27,48 @@ func TestTheSpotJackOpensTheLineOut(t *testing.T) {
 	}
 	if got := lineOut(headphoneOff); got != "Off" {
 		t.Errorf("headphoneOff: line-out %q, want Off", got)
+	}
+}
+
+func TestTheSpotSpeakerGainRaisesDriverGainOnSpeakerOnly(t *testing.T) {
+	if !GainAvailable() || !GainPossible() {
+		t.Fatal("Spot codec driver gain should always be available")
+	}
+	level := func(seq []kctl) int32 {
+		t.Helper()
+		got := int32(-1)
+		for _, k := range seq {
+			if k.name == driverGain {
+				if got >= 0 {
+					t.Fatalf("driverGain written twice in %v", seq)
+				}
+				got = k.level
+			}
+		}
+		return got
+	}
+	if got := level(pathSequence[OutputSpeaker]); got != 9 {
+		t.Fatalf("stock speaker driverGain = %d, want 9", got)
+	}
+	p := &Player{out: OutputSpeaker}
+	for db := 0; db <= config.SpeakerGainMax; db++ {
+		p.gainDB = db
+		if got, want := level(p.path(OutputSpeaker)), int32(9+db); got != want {
+			t.Errorf("speaker at +%d dB: driverGain = %d, want %d", db, got, want)
+		}
+		if got := level(p.path(OutputHeadphone)); got != 11 {
+			t.Errorf("headphone at +%d dB: driverGain = %d, want 11", db, got)
+		}
+	}
+	for db, want := range map[int]int32{-5: 9, 8: 15, 29: 15} {
+		if got := level(withSpeakerGain(pathSequence[OutputSpeaker], OutputSpeaker, db)); got != want {
+			t.Errorf("clamped %d dB: driverGain = %d, want %d", db, got, want)
+		}
+	}
+	if got := level(pathSequence[OutputSpeaker]); got != 9 {
+		t.Errorf("stock speaker path mutated to %d", got)
+	}
+	if c := speakerGainControls(4); len(c) != 1 || c[0].name != driverGain || c[0].level != 13 {
+		t.Errorf("speakerGainControls(4) = %v, want driverGain=13", c)
 	}
 }

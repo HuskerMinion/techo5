@@ -60,7 +60,7 @@ type Set struct {
 	FadeFrames, FadeFrame int
 
 	// VendorDynamics runs the compressor and limiters as the vendor's library does (vendordyn.go),
-	// rather than mbcl.go's: established for the Echo 2nd gen only.
+	// rather than mbcl.go's: established for the Echo 2nd gen and the Echo Spot.
 	VendorDynamics bool
 
 	// UserEQ is the file of the listener's own EQ as the vendor's chain runs it (usereq.go), where it
@@ -123,13 +123,17 @@ var (
 	}
 
 	// Spot ("Rook") is a third design again: one filter for every volume ("Volume Boundary": [100]),
-	// half the length of the others, and a compressor chosen by speaker power mode and by whether
-	// what is playing is audio or video. A mains-powered unit playing audio is MBCL_2W_Audio.cfg.
+	// half the length of the others, UserEQ in front of it, and the vendor's compressor and limiters
+	// chosen by speaker power mode and by whether what is playing is audio or video. A mains-powered
+	// unit playing audio is MBCL_2W_Audio.cfg, which bypasses the pre-filter and puts +10 dB and +6 dB
+	// of input gain on the two low bands where the Spot's FIR lifts only ~3 dB.
 	Spot = Set{
-		Name: "spot",
-		EQ:   []Bucket{{1.0, "EQ.cfg"}},
-		MBCL: "MBCL_2W_Audio.cfg",
-		Taps: tapsShort,
+		Name:           "spot",
+		EQ:             []Bucket{{1.0, "EQ.cfg"}},
+		MBCL:           "MBCL_2W_Audio.cfg",
+		UserEQ:         "UserEQ.cfg",
+		Taps:           tapsShort,
+		VendorDynamics: true,
 	}
 
 	// Radar is the Echo 2nd gen, whose chain has two stages none of the others do. Its AFE.cfg's

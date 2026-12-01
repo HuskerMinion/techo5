@@ -5,6 +5,7 @@ package speaker
 import (
 	"math"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -83,7 +84,7 @@ var pathSequence = map[Output][]kctl{
 	OutputSpeaker: {
 		{name: "Audio_LineOut_Setting", value: "Off"},
 		{name: "Right Channel Only", value: "On"},
-		{name: driverGain, level: 9},
+		{name: driverGain, level: speakerDriverUnity},
 		{name: "PCM Playback Volume", level: 127},
 		{name: "Amp Fault Enable", value: "On"},
 	},
@@ -108,6 +109,36 @@ var headphoneOff = []kctl{
 }
 
 const driverGain = "HP Driver Gain Volume"
+
+// speakerDriverUnity is driverGain's stock speaker level from Fire OS 5.5.6.9's audio_device.xml:
+// +3 dB on the TLV320AIC32x4's 0..35 (-6..+29 dB, 1 dB/step) scale. Speaker gain adds 0..+6 dB
+// (levels 9..15), leaving the headphone jack's 11 untouched; Ext_Amp_Gain is unwired on rook.
+const speakerDriverUnity = 9
+
+// gainOnPath exposes Speaker gain through the codec's driver gain on the speaker path, as on the Dot
+// (paths_dot.go). The echo reference is the digital loopback ahead of the codec (softRef is false).
+const gainOnPath = true
+
+// withSpeakerGain is seq, out's path, with Speaker gain applied on the speaker output only.
+func withSpeakerGain(seq []kctl, out Output, db int) []kctl {
+	db = max(0, min(db, config.SpeakerGainMax))
+	if out != OutputSpeaker || db == 0 {
+		return seq
+	}
+	gained := slices.Clone(seq)
+	for i := range gained {
+		if gained[i].name == driverGain {
+			gained[i].level = int32(speakerDriverUnity + db)
+		}
+	}
+	return gained
+}
+
+// speakerGainControls writes driverGain alone when Speaker gain changes while the speaker is active.
+func speakerGainControls(db int) []kctl {
+	db = max(0, min(db, config.SpeakerGainMax))
+	return []kctl{{name: driverGain, level: int32(speakerDriverUnity + db)}}
+}
 
 // jackState is the kernel's headphone jack switch: 1 while something is plugged in.
 const jackState = "/sys/class/switch/h2w/state"

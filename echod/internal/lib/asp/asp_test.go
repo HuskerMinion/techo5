@@ -322,6 +322,11 @@ func TestVendorMBCLIsTheOneWeBuiltFor(t *testing.T) {
 				v.set.Name, b.CompRatio, b.CompThresh)
 		}
 	}
+	if v.set.UserEQ != "" {
+		if ok, err := v.UserEQ(); !ok || err != nil {
+			t.Errorf("%s: UserEQ did not load: %v", v.set.Name, err)
+		}
+	}
 	if _, err := v.Chain(1024); err != nil {
 		t.Errorf("the real tuning does not build a chain: %v", err)
 	}
