@@ -15,7 +15,7 @@ import (
 
 // weatherStyle is the clock read from across the room (#813): the time very large with the whole date
 // large under it on the left two thirds, and on the right third the weather as large, its icon, the
-// reading, the sky's words, and the humidity and today's high and low small under them. Each half sits
+// reading, the sky's words, today's high and low, and the humidity under them. Each half sits
 // on a panel, dark and see-through over the weather art or a photo, a shade off the ground without
 // one. With no weather at all the time and the date take the whole width.
 func (r *renderer) weatherStyle(s scene, box image.Rectangle) {
@@ -71,32 +71,38 @@ func (r *renderer) weatherStyle(s scene, box image.Rectangle) {
 }
 
 // weatherPanel is the right third's weather, from the top of in down: the icon, the reading, the sky's
-// words, then the humidity and today's high and low, each line as large as fits the panel's width.
+// words, today's high and low, and the humidity, each line as large as fits the panel's width so the
+// whole panel reads from across the room.
 func (r *renderer) weatherPanel(s scene, in image.Rectangle) {
 	w := s.weather
 	sky := conditionWords(w.Condition)
-	var small []string
-	if w.Humidity != "" {
-		small = append(small, tr("weather_humidity")+" "+w.Humidity)
+	type detailLine struct {
+		text string
+		face font.Face
+		ink  color.RGBA
 	}
+	var details []detailLine
 	if d, ok := todayOf(s.style.days, s); ok {
-		small = append(small, weatherRange(d.High, d.Low))
+		hiLo := highLow(d)
+		details = append(details, detailLine{hiLo, r.fitFace(true, 40, hiLo, in.Dx()), cream})
 	}
-	sf := r.small
-	for _, l := range small {
-		if f := r.fitFace(false, 26, l, in.Dx()); capHeight(f) < capHeight(sf) {
-			sf = f
-		}
+	if w.Humidity != "" {
+		hum := tr("weather_humidity") + " " + w.Humidity
+		details = append(details, detailLine{hum, r.fitFace(false, 28, hum, in.Dx()), lerp(dim, cream, 0.7)})
 	}
 	cf := r.fitFace(false, 38, sky, in.Dx())
-	ch, sh := capHeight(cf)+cf.Metrics().Descent.Ceil(), capHeight(sf)+r.s(12)
+	ch := capHeight(cf) + cf.Metrics().Descent.Ceil()
+	detailsH := 0
+	for _, d := range details {
+		detailsH += capHeight(d.face) + d.face.Metrics().Descent.Ceil() + r.s(10)
+	}
 	// The icon gets what the words leave, at most most of the panel's width; while that is under a
 	// quarter of the panel's height the reading comes down a size.
 	var tf font.Face
 	var words, mark int
 	for size := 100; ; size -= 12 {
 		tf = r.fitFace(true, size, "-88°", in.Dx())
-		words = len(small) * sh
+		words = detailsH
 		if w.Temp != "" {
 			words += capHeight(tf) + r.s(22)
 		}
@@ -128,10 +134,11 @@ func (r *renderer) weatherPanel(s scene, in image.Rectangle) {
 		r.text(cf, sky, cx-r.width(cf, sky)/2, y, cream)
 		y += ch - capHeight(cf) + r.s(14)
 	}
-	for _, l := range small {
-		l = r.clipTo(sf, l, in.Dx())
-		y += sh
-		r.text(sf, l, cx-r.width(sf, l)/2, y, dim)
+	for _, d := range details {
+		txt := r.clipTo(d.face, d.text, in.Dx())
+		y += capHeight(d.face) + r.s(10)
+		r.text(d.face, txt, cx-r.width(d.face, txt)/2, y, d.ink)
+		y += d.face.Metrics().Descent.Ceil()
 	}
 	r.setWeatherAt(in.Inset(-r.s(18)))
 }
