@@ -39,8 +39,10 @@ func (d *Display) pickVisible() int {
 	}
 	st := vapick.Get().State()
 	switch {
-	case st.TVNow, st.Cont:
-		return d.r.pickNowRows()
+	case st.Cont:
+		return d.r.pickTableRows(pickContRowH)
+	case st.TVNow:
+		return d.r.pickTableRows(pickNowRowH)
 	case len(st.Items) > 0 && st.Items[0].Kind == "channel":
 		cols, rows := d.r.pickTVGrid()
 		return cols * rows

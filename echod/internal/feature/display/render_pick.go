@@ -36,6 +36,10 @@ const (
 	// two lines tall and both columns center against those two lines.
 	pickNowRowH  = 96
 	pickNowLogoW = 170
+
+	// Continue-watching wears the same suit but taller: the poster is the
+	// point, and two big ones beat four small ones on a Show 5.
+	pickContRowH = 145
 )
 
 // pickZone is one row as it was last drawn, and the row of the list it is.
@@ -89,10 +93,14 @@ func (r *renderer) pickPage(s scene) {
 	case d.TVNow, d.Cont:
 		// The table: logo (or poster) on the left, the program and its
 		// hours on the right, one channel per row. «Seguir viendo» wears
-		// the same suit: poster left, title and its line right, and a
-		// progress bar under the words.
-		visible = r.pickNowRows()
-		rowH = r.s(pickNowRowH)
+		// the same suit but taller rows: poster left, title and its line
+		// right, and a progress bar under the words.
+		h := pickNowRowH
+		if d.Cont {
+			h = pickContRowH
+		}
+		visible = r.pickTableRows(h)
+		rowH = r.s(h)
 		to = from + visible
 		if to > len(d.Items) {
 			to = len(d.Items)
@@ -206,10 +214,10 @@ func (r *renderer) drawFitted(box image.Rectangle, img *image.RGBA) {
 	picscale.CatmullRom.Scale(r.dst, image.Rect(x, y, x+w, y+h), img, ib, draw.Over)
 }
 
-// pickNowRows is how many «what's on» rows fit between the title and the
-// counter's line.
-func (r *renderer) pickNowRows() int {
-	if n := (r.h - r.s(pickTop) - r.s(pickFoot)) / r.s(pickNowRowH); n > 0 {
+// pickTableRows is how many table rows of the given height fit between the
+// title and the counter's line.
+func (r *renderer) pickTableRows(h int) int {
+	if n := (r.h - r.s(pickTop) - r.s(pickFoot)) / r.s(h); n > 0 {
 		return n
 	}
 	return 1
