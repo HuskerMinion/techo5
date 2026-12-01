@@ -230,8 +230,12 @@ func (r *renderer) pickTableRows(h int) int {
 // read as a table.
 func (r *renderer) pickNowRow(b image.Rectangle, it vapick.Item) {
 	box := image.Rect(b.Min.X, b.Min.Y, b.Min.X+r.s(pickNowLogoW), b.Max.Y)
-	if it.Logo != nil {
-		r.drawFitted(box, it.Logo)
+	pic := it.Logo
+	if pic == nil {
+		pic = it.Poster // continue rows carry a poster, not a channel logo
+	}
+	if pic != nil {
+		r.drawFitted(box, pic)
 	} else {
 		num := "—"
 		if it.Number > 0 {
