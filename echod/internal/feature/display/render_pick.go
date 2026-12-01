@@ -265,7 +265,7 @@ func (r *renderer) pickNowRow(b image.Rectangle, it vapick.Item) {
 	if it.Cont {
 		second = contExtra(it)
 	}
-	r.text(r.tiny, r.fit(r.tiny, second, room), tx, top+r.s(46), dim)
+	r.text(r.tiny, r.fit(r.tiny, second, room), tx, top+r.s(54), dim)
 	if it.Cont && it.Duration > 0 {
 		// the row's progress: a thin bar along its bottom, filled to where
 		// it was left, with the percentage at the right end
@@ -284,7 +284,7 @@ func (r *renderer) pickNowRow(b image.Rectangle, it vapick.Item) {
 			image.NewUniform(amber), image.Point{}, draw.Src)
 		pct := fmt.Sprintf("%d%%", int(frac*100+0.5))
 		w := r.width(r.micro, pct)
-		r.text(r.micro, pct, b.Max.X-w, top+r.s(46), amber)
+		r.text(r.micro, pct, b.Max.X-w, top+r.s(54), amber)
 	}
 	draw.Draw(r.dst, image.Rect(b.Min.X, b.Max.Y, b.Max.X, b.Max.Y+r.s(2)),
 		image.NewUniform(shift(walnut, 26)), image.Point{}, draw.Src)
