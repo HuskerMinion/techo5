@@ -18,6 +18,7 @@ import (
 	"sync"
 	"syscall"
 	"time"
+	"unicode"
 
 	"github.com/HuskerMinion/techo5/echod/internal/config"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/home"
@@ -55,10 +56,17 @@ type song struct {
 	// res): a controller that sends a film again from a place, as one continuous stream, says so,
 	// so the screen can show the film's own time. Positions and the length stay the stream's own.
 	start time.Duration
+	// source is what Now Playing and Home Assistant's now_playing_source sensor call the sender when
+	// the item (or res) carries startNS's source attribute (for example techo5:source="Plex"); empty
+	// keeps home.DLNAName, and home.DLNAName stays the receiver identity everywhere else.
+	source string
 }
 
-// startNS is the namespace of TECHO5's own DIDL-Lite attributes: start, on res.
+// startNS is the namespace of TECHO5's own DIDL-Lite attributes: start on res, source on item (or res).
 const startNS = "urn:techo5:dlna"
+
+// sourceMost bounds a techo5:source display name, in runes.
+const sourceMost = 32
 
 type renderer struct {
 	f *Feature
@@ -603,7 +611,7 @@ var pauseSpeaker = func() { media.Get().Pause() }
 // playOnSpeaker hands the song to the speaker as the renderer's received track; tests put their own in.
 var playOnSpeaker = func(src *source, s song) {
 	media.Get().PlayReceived(home.DLNAName, src, speaker.Rate, 2)
-	media.Get().SetReceivedTrack(home.DLNAName, s.title, s.artist, s.album)
+	media.Get().SetReceivedTrackAs(home.DLNAName, s.source, s.title, s.artist, s.album)
 }
 
 // publishPositionLocked tells what is shown with the music (the lyrics) where the song is, moving at
@@ -901,6 +909,13 @@ func parseSong(uri, meta string) song {
 		switch t := tok.(type) {
 		case xml.StartElement:
 			cur = t.Name.Local
+			if cur == "item" || cur == "res" {
+				for _, a := range t.Attr {
+					if a.Name.Local == "source" && a.Name.Space == startNS && s.source == "" {
+						s.source = cleanSource(a.Value)
+					}
+				}
+			}
 			if cur == "res" {
 				for _, a := range t.Attr {
 					switch a.Name.Local {
@@ -952,6 +967,24 @@ func parseSong(uri, meta string) song {
 		}
 	}
 	return s
+}
+
+// cleanSource trims v, drops non-printable runes (controls, newlines, bidi and format marks), and
+// caps it at sourceMost runes.
+func cleanSource(v string) string {
+	var b strings.Builder
+	n := 0
+	for _, r := range strings.TrimSpace(v) {
+		if !unicode.IsPrint(r) {
+			continue
+		}
+		if n == sourceMost {
+			break
+		}
+		b.WriteRune(r)
+		n++
+	}
+	return strings.TrimSpace(b.String())
 }
 
 // isVideo is whether a song is a video: what its description calls it, else its content type, else

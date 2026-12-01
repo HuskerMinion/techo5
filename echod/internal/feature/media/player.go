@@ -1930,14 +1930,36 @@ func (p *Player) Receiving() string { return p.stream.Receiving() }
 // the one loaded now (Stream.Heard).
 func (p *Player) Heard(name string) (time.Duration, bool) { return p.stream.Heard(name) }
 
-// receivedTrack is a receiver's song, and the received track it is about.
-type receivedTrack struct{ From, Title, Artist, Album string }
+// receivedTrack is a receiver's song, the display name for its source when it gave one (Source), and
+// the received track it is about (From).
+type receivedTrack struct{ From, Source, Title, Artist, Album string }
 
 // SetReceivedTrack takes what a receiver says it is playing, for the received track named from. An
 // empty title means it names nothing now.
 func (p *Player) SetReceivedTrack(from, title, artist, album string) {
-	p.recvTrack.Store(receivedTrack{From: from, Title: title, Artist: artist, Album: album})
+	p.SetReceivedTrackAs(from, "", title, artist, album)
+}
+
+// SetReceivedTrackAs is SetReceivedTrack with source naming what Now Playing and Home Assistant's
+// now_playing_source sensor call the sender (for example techo5:source="Plex" over DLNA), while
+// Receiving() keeps from as the receiver's identity.
+func (p *Player) SetReceivedTrackAs(from, source, title, artist, album string) {
+	p.recvTrack.Store(receivedTrack{From: from, Source: source, Title: title, Artist: artist, Album: album})
 	p.refresh()
+}
+
+// ReceivedSource is the display name the receiver playing now gave for its source, or from when none
+// was given; empty when nothing is being received.
+func (p *Player) ReceivedSource() string {
+	from := p.Receiving()
+	if from == "" {
+		return ""
+	}
+	t, _ := p.recvTrack.Load().(receivedTrack)
+	if t.From == from && t.Source != "" {
+		return t.Source
+	}
+	return from
 }
 
 // ReceivedTrack is what the receiver playing now said it is playing, if anything: only while its own

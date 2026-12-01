@@ -55,4 +55,15 @@ func TestAReceivedSongIsNamedOnlyWhileItsTrackPlays(t *testing.T) {
 	if from, title, _, _ := p.ReceivedTrack(); from != "" || title != "" {
 		t.Errorf("with nothing playing: %q %q, want nothing", from, title)
 	}
+
+	// A display source name (techo5:source over DLNA) overrides ReceivedSource without changing Receiving.
+	p.stream.track = &track{item: "DLNA", received: true}
+	p.SetReceivedTrackAs("DLNA", "Plex", "Africa", "Toto", "Toto IV")
+	if p.Receiving() != "DLNA" || p.ReceivedSource() != "Plex" {
+		t.Errorf("Receiving=%q ReceivedSource=%q, want DLNA and Plex", p.Receiving(), p.ReceivedSource())
+	}
+	p.SetReceivedTrack("DLNA", "Rosanna", "Toto", "Toto IV")
+	if p.ReceivedSource() != "DLNA" {
+		t.Errorf("without source override: ReceivedSource=%q, want DLNA", p.ReceivedSource())
+	}
 }

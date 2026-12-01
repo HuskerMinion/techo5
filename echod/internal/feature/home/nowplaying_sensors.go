@@ -33,13 +33,14 @@ var nothingPlaying = nowPlaying{state: nowStateIdle}
 // playingSnapshot is what the player, and the radio, say at one moment, as much of it as nowPlayingOf
 // and carried need.
 type playingSnapshot struct {
-	recvFrom, recvTitle, recvArtist, recvAlbum string
-	carried                                    bool
-	extTitle, extArtist, extAlbum              string
-	extLive                                    bool
-	held                                       bool
-	heldTitle, heldArtist, heldAlbum           string
-	heldLive                                   bool
+	recvFrom, recvSource             string
+	recvTitle, recvArtist, recvAlbum string
+	carried                          bool
+	extTitle, extArtist, extAlbum    string
+	extLive                          bool
+	held                             bool
+	heldTitle, heldArtist, heldAlbum string
+	heldLive                         bool
 
 	// ownPlaying and ownPaused are this player's own track (Player.Playing); screenPlaying and
 	// screenPaused are the room's music as a screen shows it (Player.ScreenState).
@@ -85,6 +86,9 @@ var takeSnapshot = func(f *Feature) playingSnapshot {
 func snapshotOf(p nowPlayer) playingSnapshot {
 	var s playingSnapshot
 	s.recvFrom, s.recvTitle, s.recvArtist, s.recvAlbum = p.ReceivedTrack()
+	if rs, ok := p.(interface{ ReceivedSource() string }); ok {
+		s.recvSource = rs.ReceivedSource()
+	}
 	s.carried = p.Carried()
 	s.extTitle, s.extArtist, s.extAlbum = p.Track()
 	s.extLive = p.TrackLive()
@@ -155,6 +159,15 @@ func titledSource(t media.Title, fallback string) string {
 	return fallback
 }
 
+// receivedSourceName is the display name for a receiver's track: what the sender named itself as (for
+// example techo5:source="Plex" over DLNA), else the receiver's own name.
+func receivedSourceName(s playingSnapshot) string {
+	if s.recvSource != "" {
+		return s.recvSource
+	}
+	return s.recvFrom
+}
+
 // bluetoothFrom is whether a received track's name is a phone's over Bluetooth (feature/btaudio).
 func bluetoothFrom(from string) bool { return strings.HasPrefix(from, media.BluetoothPrefix) }
 
@@ -171,7 +184,7 @@ func nowPlayingOf(s playingSnapshot) nowPlaying {
 	var n nowPlaying
 	switch whosePlaying(s, true) {
 	case playingReceived:
-		n = nowPlaying{source: s.recvFrom, title: s.recvTitle, artist: s.recvArtist, album: s.recvAlbum}
+		n = nowPlaying{source: receivedSourceName(s), title: s.recvTitle, artist: s.recvArtist, album: s.recvAlbum}
 	case playingCarried:
 		n = nowPlaying{source: maSourceName(s.maService), title: s.extTitle, artist: s.extArtist, album: s.extAlbum}
 	case playingHeld:

@@ -179,3 +179,29 @@ func TestNotFromItself(t *testing.T) {
 		t.Errorf("a host on the network was refused: %v", err)
 	}
 }
+
+func TestTecho5SourceAttribute(t *testing.T) {
+	onItem := `<DIDL-Lite xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:techo5="urn:techo5:dlna">` +
+		`<item id="1" parentID="0" restricted="1" techo5:source="Plex"><dc:title>Africa</dc:title>` +
+		`<res protocolInfo="http-get:*:audio/flac:*">http://192.0.2.10/song.flac</res></item></DIDL-Lite>`
+	if s := parseSong("http://192.0.2.10/song.flac", onItem); s.source != "Plex" {
+		t.Errorf("on item: source = %q, want Plex", s.source)
+	}
+	onRes := `<DIDL-Lite xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/" xmlns:techo5="urn:techo5:dlna">` +
+		`<item id="1" parentID="0" restricted="1"><res protocolInfo="http-get:*:audio/flac:*" techo5:source="  Plex&#x0a;\u202e Music  ">http://192.0.2.10/song.flac</res></item></DIDL-Lite>`
+	onRes = strings.ReplaceAll(onRes, `\u202e`, "\u202e")
+	if s := parseSong("http://192.0.2.10/song.flac", onRes); s.source != "Plex Music" {
+		t.Errorf("cleaned on res: source = %q, want %q", s.source, "Plex Music")
+	}
+	otherNS := `<DIDL-Lite xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/" xmlns:other="urn:other:dlna">` +
+		`<item id="1" parentID="0" restricted="1" other:source="Plex"><res protocolInfo="http-get:*:audio/flac:*">http://192.0.2.10/song.flac</res></item></DIDL-Lite>`
+	if s := parseSong("http://192.0.2.10/song.flac", otherNS); s.source != "" {
+		t.Errorf("wrong namespace: source = %q, want empty", s.source)
+	}
+	if got := cleanSource(strings.Repeat("P", 50)); len(got) != sourceMost {
+		t.Errorf("cleanSource length = %d, want %d", len(got), sourceMost)
+	}
+	if got := cleanSource(" \t\r\n\u200b\u202e "); got != "" {
+		t.Errorf("cleanSource non-printable = %q, want empty", got)
+	}
+}

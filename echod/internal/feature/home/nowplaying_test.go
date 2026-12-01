@@ -192,6 +192,15 @@ func TestWhatAReceiverPlaysIsNowPlaying(t *testing.T) {
 			t.Errorf("%s: %+v, want %+v", from, got, want)
 		}
 	}
+	// Over DLNA, a sender's techo5:source names the source on Now Playing and the HA sensor while keeping
+	// DLNAName as the receiver identity for Receiver() and cover art.
+	snap := playing(playingSnapshot{recvFrom: DLNAName, recvSource: "Plex", ownPlaying: true, recvTitle: "Africa", recvArtist: "Toto", recvAlbum: "Toto IV"})
+	if got, want := nowPlayingOf(snap), (nowPlaying{"Plex", "Africa", "Toto", "Toto IV", "playing"}); got != want {
+		t.Errorf("DLNA with techo5:source sensor: %+v, want %+v", got, want)
+	}
+	if rd := carriedFrom(Radio{Chosen: "Old Station"}, snap); rd.Now != "Plex" || rd.Title != "Africa" || !rd.Playing {
+		t.Errorf("DLNA with techo5:source page: %+v", rd)
+	}
 }
 
 func TestMusicAssistantIsNowPlayingWhileItCarries(t *testing.T) {

@@ -835,11 +835,12 @@ func carriedFrom(r Radio, s playingSnapshot) Radio {
 		r.Art, r.Thumb = nil, nil
 		r.Logo, r.Music = false, true
 	case playingReceived:
-		// A receiver this device runs (AirPlay, Spotify Connect: feature/streaming) is playing to it: the
-		// page names the app, and the song and its cover where it gave them.
+		// A receiver this device runs (AirPlay, Spotify Connect, DLNA) is playing to it: the page names
+		// the app (or what the sender named itself as over DLNA), and the song and its cover where it gave
+		// them.
 		r.Chosen = ""
 		r.Playing, r.Paused = s.ownPlaying, s.ownPaused
-		r.Now, r.Title, r.Artist, r.Album = s.recvFrom, s.recvTitle, s.recvArtist, s.recvAlbum
+		r.Now, r.Title, r.Artist, r.Album = receivedSourceName(s), s.recvTitle, s.recvArtist, s.recvAlbum
 		r.Art, r.Thumb = receivedArt(s.recvFrom)
 		r.Logo, r.Music = false, true
 	case playingHeld:
