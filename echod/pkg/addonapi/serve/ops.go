@@ -48,6 +48,8 @@ var needs = map[string]string{
 	addonapi.OpCardClear:     addonapi.CapScreen,
 	addonapi.OpImagePut:      addonapi.CapScreen,
 	addonapi.OpImageDrop:     addonapi.CapScreen,
+	addonapi.OpPanelTake:     addonapi.CapPanel,
+	addonapi.OpPanelRelease:  addonapi.CapPanel,
 	addonapi.OpVoiceStatus:   addonapi.CapVoiceEvents,
 	addonapi.OpHAGet:         addonapi.CapHARead,
 	addonapi.OpHACall:        addonapi.CapHACall,
@@ -339,6 +341,8 @@ func (s *Server) handle(c *conn, req addonapi.Request) (any, error) {
 			return nil, addonapi.Errorf(addonapi.CodeUnavailable, "this device has no screen for an add-on")
 		}
 		return s.imageOp(c.a, req)
+	case addonapi.OpPanelTake, addonapi.OpPanelRelease:
+		return s.panelOp(c, req)
 
 	case addonapi.OpVoiceStatus:
 		if err := args(req, &addonapi.None{}); err != nil {
@@ -533,12 +537,22 @@ func (s *Server) hold(c *conn, renew bool, h addonapi.AwakeHold) (any, error) {
 	ho.timer = s.expireAfter(a, handle, 0, d)
 	a.holds[handle] = ho
 	s.holds++
-	first := s.holds == 1
 	s.mu.Unlock()
-	if first {
-		s.Device.SetAwake(true)
-	}
+	s.syncAwake()
 	return addonapi.Awake{Handle: handle, Until: until}, nil
+}
+
+// syncAwake serializes SetAwake calls so concurrent hold/panel transitions never apply out of order.
+func (s *Server) syncAwake() {
+	s.awakeMu.Lock()
+	defer s.awakeMu.Unlock()
+	s.mu.Lock()
+	want := s.holds > 0
+	s.mu.Unlock()
+	if want != s.awakeSent {
+		s.awakeSent = want
+		s.Device.SetAwake(want)
+	}
 }
 
 // release ends one hold of the add-on's, and says whether there was one.
@@ -550,10 +564,9 @@ func (s *Server) release(a *addon, handle string) bool {
 		delete(a.holds, handle)
 		s.holds--
 	}
-	last := ok && s.holds == 0
 	s.mu.Unlock()
-	if last {
-		s.Device.SetAwake(false)
+	if ok {
+		s.syncAwake()
 	}
 	return ok
 }

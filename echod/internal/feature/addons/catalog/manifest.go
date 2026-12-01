@@ -289,6 +289,9 @@ func ValidCapabilities(caps []string) error {
 			return fmt.Errorf("the capability %s needs %s or %s", addonapi.CapScreenHold, addonapi.CapCommands, addonapi.CapEntities)
 		}
 	}
+	if slices.Contains(caps, addonapi.CapPanel) && !slices.Contains(caps, addonapi.CapScreen) {
+		return fmt.Errorf("the capability %s needs %s", addonapi.CapPanel, addonapi.CapScreen)
+	}
 	return nil
 }
 

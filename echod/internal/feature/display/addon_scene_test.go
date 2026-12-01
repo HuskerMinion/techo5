@@ -94,6 +94,16 @@ func (h *fakeHost) Holding() string {
 	defer h.mu.Unlock()
 	return h.holding
 }
+func (h *fakeHost) PanelOwner() string  { return "" }
+func (h *fakeHost) PanelTaking() string { return "" }
+func (h *fakeHost) ReleasePanel(id, reason string) string {
+	h.note("release-panel " + id + " " + reason)
+	return ""
+}
+func (h *fakeHost) PanelTouch(id, phase string, x, y int) bool {
+	h.note(fmt.Sprintf("panel-touch %s %s %d,%d", id, phase, x, y))
+	return true
+}
 func (h *fakeHost) setHolding(id string) {
 	h.mu.Lock()
 	h.holding = id

@@ -89,7 +89,24 @@ var (
 	mu      sync.Mutex
 	running *helper
 	failed  time.Time // when it last could not be started or died; it is not tried again for a while
+	yielded bool      // DRM panel handed to an add-on; ensure refuses until cleared
 )
+
+// SetYielded keeps techo5-gpu from starting or holding /dev/dri/card* while an add-on owns the
+// panel, and clears any failure backoff when the panel returns so Open restarts it at once.
+func SetYielded(on bool) {
+	mu.Lock()
+	defer mu.Unlock()
+	yielded = on
+	if on {
+		if running != nil {
+			running.stop()
+			running = nil
+		}
+	} else {
+		failed = time.Time{}
+	}
+}
 
 // RetryAfter is how long a helper that failed is left alone before it is started again. A variable
 // for tests.
@@ -136,6 +153,9 @@ func Name() string {
 }
 
 func ensure() (*helper, error) {
+	if yielded {
+		return nil, errors.New("gpu: yielded to add-on")
+	}
 	if running != nil {
 		return running, nil
 	}
@@ -224,7 +244,9 @@ func drop(err error) {
 	slog.Warn("gpu: helper dropped, back to the cores", "err", err)
 	running.stop()
 	running = nil
-	failed = time.Now()
+	if !yielded {
+		failed = time.Now()
+	}
 }
 
 // Stop ends the running helper, if there is one, for reason: the panel goes back to the kernel's

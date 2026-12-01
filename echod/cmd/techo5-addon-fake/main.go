@@ -111,6 +111,7 @@ func run(manifest, values, socket, family string, program []string, in io.Reader
 	// A dot has no screen, and refuses the screen's ops as a device does.
 	if family != "dot" {
 		s.SetScreen(fakeScreen{d: d})
+		s.SetPanel(serve.NopPanel{})
 	}
 	path, err := s.Open(serve.Grant{ID: m.ID, UID: uid, Caps: m.Capabilities, Commands: m.Commands, Entities: m.Entities,
 		Settings: m.Settings, Files: m.Files, BinDir: filepath.Dir(manifest), HARead: m.HARead, HACall: m.HACall})

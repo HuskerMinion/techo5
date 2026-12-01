@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/HuskerMinion/techo5/echod/internal/feature/phone"
 	"github.com/HuskerMinion/techo5/echod/pkg/addonapi"
 )
 
@@ -294,6 +295,15 @@ func (d *Display) addonTileTap(id string) {
 
 // addonLiftNight lifts the night light for a page somebody asked for, as a long press does.
 func (d *Display) addonLiftNight() { d.liftNightLight("an add-on's page somebody asked for") }
+
+func (d *Display) panelBusyNow(now time.Time) (string, bool) {
+	d.mu.Lock()
+	phase := d.view.Phase
+	upd := d.updateShown(now)
+	d.mu.Unlock()
+	inCall := phone.Get().State().Phase != phone.Idle
+	return phase, inCall || d.ringing(now).any() || coverClosed() || upd || d.firstRunActive()
+}
 
 // addonBackEdge is how near the left edge a swipe right starts to be the back gesture: where a swipe in
 // opens the dashboard from the clock.

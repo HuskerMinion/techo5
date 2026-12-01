@@ -1,0 +1,256 @@
+//go:build !dot && !panel
+
+package screen
+
+import (
+	"errors"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/HuskerMinion/techo5/echod/internal/hardware/gpu"
+	"github.com/HuskerMinion/techo5/echod/internal/layout"
+)
+
+// PanelInfo describes the display hardware handed over to an add-on by Yield.
+type PanelInfo struct {
+	Kind       string
+	Device     string
+	RenderNode string
+	Connector  string
+	Width      int
+	Height     int
+	Rotation   int
+}
+
+type savedNode struct {
+	path string
+	uid  int
+	gid  int
+	mode os.FileMode
+}
+
+var (
+	panelSysRoot = "/sys"
+	panelDevRoot = "/dev"
+)
+
+// grantNode hands path, if it is a character device node, to uid:uid mode 0600, returning what is
+// needed to put it back. A variable for tests, which do not run as root.
+var grantNode = func(path string, uid uint32) (savedNode, bool) {
+	real, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return savedNode{}, false
+	}
+	fi, err := os.Stat(real)
+	if err != nil || fi.Mode()&(os.ModeDevice|os.ModeCharDevice) != os.ModeDevice|os.ModeCharDevice {
+		return savedNode{}, false
+	}
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	if !ok {
+		return savedNode{}, false
+	}
+	prev := savedNode{path: real, uid: int(st.Uid), gid: int(st.Gid), mode: fi.Mode().Perm()}
+	if err := os.Chown(real, int(uid), int(uid)); err != nil {
+		slog.Warn("screen: could not hand a panel node to the add-on", "path", real, "err", err)
+		return savedNode{}, false
+	}
+	if err := os.Chmod(real, 0o600); err != nil {
+		_ = os.Chown(real, prev.uid, prev.gid)
+		slog.Warn("screen: could not set mode on a panel node", "path", real, "err", err)
+		return savedNode{}, false
+	}
+	return prev, true
+}
+
+var restoreNode = func(s savedNode) {
+	_ = os.Chown(s.path, s.uid, s.gid)
+	_ = os.Chmod(s.path, s.mode)
+}
+
+// Yield stops painting the panel, releases DRM master (techo5-gpu) when active, hands the DRM or
+// framebuffer nodes to uid, and returns the panel's geometry and rotation.
+func (d *Device) Yield(uid uint32) (PanelInfo, error) {
+	d.yieldMu.Lock()
+	defer d.yieldMu.Unlock()
+
+	_ = d.settle()
+	if !d.yielded {
+		gpu.SetYielded(true)
+		if d.gpu != nil {
+			d.gpuPath.disp.Release(errors.New("screen: yielded to add-on"))
+			if err := gpu.ResetColor(); err != nil {
+				slog.Warn("screen: could not reset panel color before handoff", "err", err)
+			}
+			d.gpu = nil
+			useLift(nil)
+			d.tintTable = tintTable(d.tint)
+		}
+		d.yielded = true
+	} else {
+		for _, g := range d.granted {
+			restoreNode(g)
+		}
+		d.granted = nil
+	}
+
+	info := d.detectPanel(panelSysRoot, panelDevRoot)
+
+	seen := map[string]bool{}
+	var candidates []string
+	cards, _ := filepath.Glob(filepath.Join(panelDevRoot, "dri", "card*"))
+	renders, _ := filepath.Glob(filepath.Join(panelDevRoot, "dri", "renderD*"))
+	candidates = append(candidates, cards...)
+	candidates = append(candidates, renders...)
+	candidates = append(candidates, filepath.Join(panelDevRoot, "fb0"), filepath.Join(panelDevRoot, "graphics", "fb0"))
+	for _, c := range candidates {
+		if real, err := filepath.EvalSymlinks(c); err == nil {
+			if seen[real] {
+				continue
+			}
+			seen[real] = true
+		}
+		if saved, ok := grantNode(c, uid); ok {
+			d.granted = append(d.granted, saved)
+		}
+	}
+	slog.Info("screen: yielded panel to add-on", "kind", info.Kind, "device", info.Device,
+		"size", [2]int{info.Width, info.Height}, "rotation", info.Rotation, "uid", uid)
+	return info, nil
+}
+
+// Reclaim restores ownership of every panel node, marks every framebuffer page stale so the next
+// frame writes all rows afresh, unblanks DRM fbdev emulation where needed, and starts techo5-gpu
+// again on boards that use it.
+func (d *Device) Reclaim() {
+	d.yieldMu.Lock()
+	defer d.yieldMu.Unlock()
+	if !d.yielded {
+		return
+	}
+	for _, g := range d.granted {
+		restoreNode(g)
+	}
+	d.granted = nil
+
+	d.shadow = nil
+	d.stale = make([]bool, max(d.pages, 1))
+	for i := range d.stale {
+		d.stale[i] = true
+	}
+	if d.f != nil {
+		d.v.Xoffset, d.v.Yoffset = 0, 0
+		if layout.AthenaMainline() || layout.Skylight() || layout.ThinkSmart() || unblankOnOpen {
+			_ = ioctl(d.f.Fd(), fbioBlank, nil)
+		}
+	}
+	gpu.SetYielded(false)
+	if d.gpuPath.disp != nil && !d.closing {
+		d.gpuPath.wait = 0
+		d.gpuPath.retryAt = time.Time{}
+		if err := d.enterGPU(); err != nil && !errors.Is(err, errPanelMode) {
+			// Should DRM master take a moment longer to clear, paint on the framebuffer now and
+			// retry the GPU in a second rather than waiting a full minute.
+			d.gpuPath.wait = time.Second
+			d.gpuPath.retryAt = time.Now().Add(time.Second)
+			slog.Warn("screen: GPU not ready right after panel reclaim; retrying shortly", "err", err)
+		}
+	}
+	d.yielded = false
+	slog.Info("screen: reclaimed panel from add-on")
+}
+
+// Yielded reports whether an add-on currently holds the panel.
+func (d *Device) Yielded() bool {
+	d.yieldMu.Lock()
+	defer d.yieldMu.Unlock()
+	return d.yielded
+}
+
+func (d *Device) detectPanel(sysRoot, devRoot string) PanelInfo {
+	if info, ok := detectDRMPanel(sysRoot, devRoot); ok {
+		return info
+	}
+	dev := filepath.Join(devRoot, "fb0")
+	if _, err := os.Stat(dev); err != nil {
+		dev = devPath
+	}
+	w, h := d.panelW, d.panelH
+	rot := 0
+	if (w == 800 && h == 1280) || (w == 480 && h == 960) {
+		rot = 90
+	}
+	return PanelInfo{Kind: "fbdev", Device: dev, Width: w, Height: h, Rotation: rot}
+}
+
+func detectDRMPanel(sysRoot, devRoot string) (PanelInfo, bool) {
+	cards, _ := filepath.Glob(filepath.Join(devRoot, "dri", "card*"))
+	if len(cards) == 0 {
+		return PanelInfo{}, false
+	}
+	conns, _ := filepath.Glob(filepath.Join(sysRoot, "class", "drm", "card*-*"))
+	sort.Strings(conns)
+	var renderNode string
+	if renders, _ := filepath.Glob(filepath.Join(devRoot, "dri", "renderD*")); len(renders) > 0 {
+		sort.Strings(renders)
+		renderNode = renders[0]
+	}
+	for _, c := range conns {
+		cardName, conn, ok := strings.Cut(filepath.Base(c), "-")
+		if !ok {
+			continue
+		}
+		b, err := os.ReadFile(filepath.Join(c, "status"))
+		if err != nil || strings.TrimSpace(string(b)) != "connected" {
+			continue
+		}
+		w, h, ok := firstDRMMode(filepath.Join(c, "modes"))
+		if !ok {
+			continue
+		}
+		dev := filepath.Join(devRoot, "dri", cardName)
+		if _, err := os.Stat(dev); err != nil {
+			continue
+		}
+		rot := 0
+		switch {
+		case layout.ThinkSmart() && w == 800 && h == 1280:
+			rot = 90
+		case w == 800 && h == 1280:
+			rot = 270
+		case w == 480 && h == 960:
+			rot = 90
+		}
+		return PanelInfo{
+			Kind:       "drm",
+			Device:     dev,
+			RenderNode: renderNode,
+			Connector:  conn,
+			Width:      w,
+			Height:     h,
+			Rotation:   rot,
+		}, true
+	}
+	return PanelInfo{}, false
+}
+
+func firstDRMMode(path string) (w, h int, ok bool) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return 0, 0, false
+	}
+	line, _, _ := strings.Cut(string(b), "\n")
+	line = strings.TrimRight(strings.TrimSpace(line), "ip")
+	ws, hs, found := strings.Cut(line, "x")
+	w, err1 := strconv.Atoi(ws)
+	h, err2 := strconv.Atoi(hs)
+	if !found || err1 != nil || err2 != nil || w <= 0 || h <= 0 {
+		return 0, 0, false
+	}
+	return w, h, true
+}

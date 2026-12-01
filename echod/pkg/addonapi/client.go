@@ -31,6 +31,8 @@ type Client struct {
 	media chan MediaState
 	// screen, once WatchScreen has made it, is where touch, swipe, back and screen.state go.
 	screen chan ScreenEvent
+	// panel, once WatchPanel has made it, is where panel.state, panel.touch and panel.key go.
+	panel chan PanelEvent
 	// voice, once WatchVoice has made it, is where voice events go.
 	voice chan VoiceEvent
 }
@@ -108,6 +110,9 @@ func (c *Client) read() {
 		if c.screen != nil {
 			close(c.screen)
 		}
+		if c.panel != nil {
+			close(c.panel)
+		}
 		if c.voice != nil {
 			close(c.voice)
 		}
@@ -127,7 +132,7 @@ func (c *Client) read() {
 		}
 		if f.Event != "" {
 			c.mu.Lock()
-			media, screen, voice := c.media, c.screen, c.voice
+			media, screen, panel, voice := c.media, c.screen, c.panel, c.voice
 			c.mu.Unlock()
 			if voice != nil && f.Event == EventVoice {
 				var v VoiceEvent
@@ -146,6 +151,12 @@ func (c *Client) read() {
 			if screen != nil {
 				if ev, ok := screenEvent(f.Event, f.Data); ok {
 					screen <- ev
+					continue
+				}
+			}
+			if panel != nil {
+				if ev, ok := panelEvent(f.Event, f.Data); ok {
+					panel <- ev
 					continue
 				}
 			}
@@ -480,6 +491,60 @@ func (c *Client) WatchScreen() <-chan ScreenEvent {
 		}
 	}
 	return c.screen
+}
+
+// PanelTake asks the daemon to yield the whole display panel (DRM master or framebuffer) to this
+// add-on, with calibrated touch, Back and 48 kHz stereo PCM audio while held.
+func (c *Client) PanelTake(ctx context.Context) (PanelLease, error) {
+	var out PanelLease
+	err := c.Call(ctx, OpPanelTake, None{}, &out)
+	return out, err
+}
+
+// PanelRelease gives the display panel back to the daemon after the add-on's display session has
+// closed the panel devices.
+func (c *Client) PanelRelease(ctx context.Context) error {
+	return c.Call(ctx, OpPanelRelease, None{}, nil)
+}
+
+// PanelEvent is one of the panel's events, decoded: Event says which, and the field of that name is
+// set (State for panel.state, Touch for panel.touch, Key for panel.key).
+type PanelEvent struct {
+	Event string
+	State PanelState
+	Touch PanelTouch
+	Key   PanelKey
+}
+
+func panelEvent(name string, data json.RawMessage) (PanelEvent, bool) {
+	ev := PanelEvent{Event: name}
+	var err error
+	switch name {
+	case EventPanelState:
+		err = json.Unmarshal(data, &ev.State)
+	case EventPanelTouch:
+		err = json.Unmarshal(data, &ev.Touch)
+	case EventPanelKey:
+		err = json.Unmarshal(data, &ev.Key)
+	default:
+		return ev, false
+	}
+	return ev, err == nil
+}
+
+// WatchPanel has panel.state, panel.touch and panel.key events arrive on the channel it returns rather
+// than on Events, decoded; it is closed when the connection ends. Asked again, it returns the same
+// channel.
+func (c *Client) WatchPanel() <-chan PanelEvent {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.panel == nil {
+		c.panel = make(chan PanelEvent, 64)
+		if c.err != nil {
+			close(c.panel)
+		}
+	}
+	return c.panel
 }
 
 // VoiceStatus is the phase the device's voice is in now (VoiceIdle between turns), with the voice.events

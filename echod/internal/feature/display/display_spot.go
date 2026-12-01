@@ -469,6 +469,7 @@ func build() *Display {
 	home.Get().FollowVolume.Listen(d.followedVolumeHeard)
 	ambient.Get().Lux.Listen(d.lux)
 	touch.Get().Gestures.Listen(d.gesture)
+	touch.Get().Contacts.Listen(d.panelContact)
 	touch.Get().Landed.Listen(d.fingerLanded)
 	touch.Get().Down.Listen(d.fingerDown)
 	timer.Get().Changed.Listen(func(struct{}) { d.ringLights() })
@@ -766,6 +767,9 @@ func (d *Display) volumeMoved(step int) {
 // gesture is a finger on the panel. It runs on the touch reader's goroutine: it records, acts and
 // wakes the loop, and never draws.
 func (d *Display) gesture(g touch.Gesture) {
+	if d.panelActive() {
+		return
+	}
 	d.mu.Lock()
 	on, open := d.on, d.menuOpen
 	d.touchedAt = time.Now()
@@ -1671,6 +1675,26 @@ func (d *Display) frame() (next time.Duration) {
 		s.volume, s.showVolume = d.volume, true
 	}
 	d.mu.Unlock()
+
+	if d.panelFrame(now, view.Phase, phone.Get().Busy() || ringingNow(now).any() || d.firstRunActive()) {
+		if video.Get().State().Active() {
+			video.Get().Covered(true)
+		}
+		for pending := true; pending; {
+			select {
+			case reply := <-d.shots:
+				var img *image.RGBA
+				if d.dev != nil && d.r != nil {
+					img = skinnedCopy(d.dev.Canvas(), false)
+					d.r.hideSecretsSpot(img)
+				}
+				reply <- img
+			default:
+				pending = false
+			}
+		}
+		return 250 * time.Millisecond
+	}
 
 	_, reminding := remind.Get().Showing()
 	vs := video.Get().State()

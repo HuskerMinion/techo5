@@ -478,9 +478,15 @@ var (
 )
 
 // storageMB is how much an add-on that says it uses diskMB may keep in its state folder before it is
-// stopped: a few times what it said, so one that grows a little is left alone, and one that fills the
-// storage the device's own settings and updates need is not.
-func storageMB(diskMB int) int64 { return int64(max(diskMB*4, 64)) }
+// stopped: a few times what it said for a small add-on, and at most storageSlackMB above what a large
+// one said, so one that grows a little is left alone and a large runtime cannot multiply across the
+// partition.
+const storageSlackMB = 256
+
+func storageMB(diskMB int) int64 {
+	d := int64(diskMB)
+	return max(min(d*4, d+storageSlackMB), 64)
+}
 
 // checkStorage stops an add-on whose state folder holds more than it may.
 func (m *Manager) checkStorage() {
@@ -640,8 +646,17 @@ func (m *Manager) keep(ctx context.Context, a *addon, done chan struct{}) {
 		Cred: c,
 		Out:  lf,
 	}
+	grant := APIGrant{ID: rec.ID, Name: rec.Name, UID: rec.UID, Man: man, Agreed: rec.Agreed,
+		BinDir: filepath.Join(dir, "bin")}
 	if c != nil {
-		sp.NProc, sp.AddressMB = nprocLimit, addressMB(man.MemoryMB, rec.Arch)
+		if slices.Contains(grant.Capabilities(), addonapi.CapPanel) {
+			// A browser and its compositor run dozens of threads across several processes, and 64-bit
+			// Chromium reserves tens of gigabytes of untouched PROT_NONE cages that ulimit -v counts;
+			// fits and oom_score_adj still hold it to physical memory.
+			sp.NProc, sp.AddressMB = nprocPanelLimit, 0
+		} else {
+			sp.NProc, sp.AddressMB = nprocLimit, addressMB(man.MemoryMB, rec.Arch)
+		}
 	}
 	// Its socket is made once, before the first start, and stays through its restarts: an add-on that
 	// crashes finds it where it was. It goes when the add-on stops. An add-on running as root is never
@@ -653,8 +668,7 @@ func (m *Manager) keep(ctx context.Context, a *addon, done chan struct{}) {
 	if man.API > 0 && api != nil {
 		if c == nil {
 			lf.Note("the add-on API is not served to an add-on running as root")
-		} else if path, err := api.Open(APIGrant{ID: rec.ID, Name: rec.Name, UID: rec.UID, Man: man, Agreed: rec.Agreed,
-			BinDir: filepath.Join(dir, "bin")}); err != nil {
+		} else if path, err := api.Open(grant); err != nil {
 			lf.Note("the add-on API could not be served: " + err.Error())
 			slog.Warn("addons: the add-on API could not be served", "id", rec.ID, "err", err)
 		} else {
@@ -941,9 +955,16 @@ func (m *Manager) clash(id string, ports []catalog.Port) error {
 	return nil
 }
 
-// room checks the disk for a version, with what the build for arch downloads on top: its binary and
-// its extra files.
-func (m *Manager) room(v catalog.Version, arch string) error {
+// storageReserveMB is the room left free on the storage partition when an add-on is installed or
+// updated, so a firmware rootfs download (up to ~120 MB on an arm64 Show) and the device's own
+// settings and logs always have space.
+const storageReserveMB = 160
+
+// room checks the disk for a version, with what the build for arch downloads on top (its binary and
+// its extra files) and storageReserveMB kept free for TECHO5 updates. Storage the add-on's state
+// folder already occupies on disk (during an update, or a reinstall over kept state) is not counted a
+// second time against free space.
+func (m *Manager) room(id string, v catalog.Version, arch string) error {
 	free, err := freeMB(m.root)
 	if err != nil {
 		return nil // not knowing is not a reason to refuse
@@ -952,8 +973,14 @@ func (m *Manager) room(v catalog.Version, arch string) error {
 	if !ok {
 		return errors.New("addons: its listing gives sizes that do not add up to an amount of storage")
 	}
+	if id != "" {
+		already := min(max(duMB(filepath.Join(m.dir(id), "state")), 0), int64(v.DiskMB))
+		need -= already
+	}
+	need += storageReserveMB
 	if free < need {
-		return fmt.Errorf("addons: it needs about %d MB of room on the device's storage, and %d MB is free", need, free)
+		return fmt.Errorf("addons: it needs about %d MB of room on the device's storage (%d MB of which TECHO5 keeps free for updates), and %d MB is free",
+			need, storageReserveMB, free)
 	}
 	return nil
 }
@@ -1134,7 +1161,7 @@ func (m *Manager) Install(ctx context.Context, id, version, shown string, agreed
 	if err := os.MkdirAll(m.root, 0o755); err != nil {
 		return err
 	}
-	if err := m.room(v, m.device().Arch); err != nil {
+	if err := m.room(id, v, m.device().Arch); err != nil {
 		return err
 	}
 
@@ -1276,7 +1303,7 @@ func (m *Manager) Update(ctx context.Context, id, shown string, agreed, fromHA b
 	if err := m.clash(id, v.Ports); err != nil {
 		return err
 	}
-	if err := m.room(v, m.device().Arch); err != nil {
+	if err := m.room(id, v, m.device().Arch); err != nil {
 		return err
 	}
 	m.mu.Lock()

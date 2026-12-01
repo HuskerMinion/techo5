@@ -141,11 +141,17 @@ type Server struct {
 	// their ops unavailable.
 	HA HA
 
-	mu     sync.Mutex
-	addons map[string]*addon
-	holds  int    // keep-awake holds alive, every add-on's
-	screen Screen // the display's side of the add-on screen; nil without one (SetScreen)
-	voice  voiceFeed
+	mu                sync.Mutex
+	addons            map[string]*addon
+	holds             int    // keep-awake holds alive, every add-on's
+	screen            Screen // the display's side of the add-on screen; nil without one (SetScreen)
+	panel             Panel  // direct panel handoff; nil without one (SetPanel)
+	panelTaking       string // add-on id currently inside Panel.Take
+	panelCancelReason string // preemption recorded while panelTaking was in flight
+	voice             voiceFeed
+
+	awakeMu   sync.Mutex
+	awakeSent bool
 
 	logs logLimit
 }
@@ -192,6 +198,7 @@ type addon struct {
 	media mediaWatch
 
 	screen  screenState
+	panel   panelState
 	sceneMu sync.Mutex // held across reading a scene and keeping the next, so a patch cannot be lost
 	images  imageStore // under mu
 
@@ -289,6 +296,7 @@ func (s *Server) Close(id string) {
 		c.close()
 	}
 	s.releaseAll(a)
+	s.panelDrop(a, true)
 	s.screenDrop(a)
 	s.haClose(a)
 	_ = os.RemoveAll(a.dir)
@@ -462,6 +470,7 @@ func (c *conn) close() {
 		c.s.mu.Unlock()
 		c.s.releaseConn(c)
 		if last {
+			c.s.panelDrop(c.a, false)
 			c.s.screenDrop(c.a)
 		}
 	})

@@ -1,0 +1,465 @@
+package addonhost
+
+import (
+	"bufio"
+	"context"
+	"encoding/binary"
+	"io"
+	"log/slog"
+	"math"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	"github.com/HuskerMinion/techo5/echod/internal/config"
+	"github.com/HuskerMinion/techo5/echod/internal/hardware/buttons"
+	"github.com/HuskerMinion/techo5/echod/internal/hardware/speaker"
+	"github.com/HuskerMinion/techo5/echod/pkg/addonapi"
+	"github.com/HuskerMinion/techo5/echod/pkg/addonapi/serve"
+)
+
+// PanelDisplay is what the display implements for direct panel handoff ("panel1").
+type PanelDisplay interface {
+	TakePanel(id string, uid uint32) (addonapi.PanelLease, error)
+	ReleasePanel(id string)
+}
+
+// SetPanel gives the host the display's side of direct panel handoff; on a device without a screen
+// (a Dot), panel ops stay unavailable.
+func (h *Host) SetPanel(pd PanelDisplay) {
+	if pd == nil {
+		h.srv.SetPanel(nil)
+		return
+	}
+	if !hasScreen() {
+		slog.Warn("addonhost: a panel was given to a device without a screen; add-ons are refused it")
+		h.srv.SetPanel(nil)
+		return
+	}
+	h.srv.SetPanel(&panelBridge{host: h, disp: pd})
+}
+
+// PanelOwner is the id of the add-on that currently owns the display panel (panel.take), or "".
+func (h *Host) PanelOwner() string { return h.srv.PanelOwner() }
+
+// PanelTaking is the id of the add-on currently midway through panel.take, or "".
+func (h *Host) PanelTaking() string { return h.srv.PanelTaking() }
+
+// Occupying is the id of the add-on holding the screen (screen.hold) or owning the panel (panel.take),
+// or "" when none does.
+func (h *Host) Occupying() string {
+	if id := h.srv.Holding(); id != "" {
+		return id
+	}
+	return h.srv.PanelOwner()
+}
+
+// ReleasePanel ends an add-on's panel lease from the device side (id "" ends whichever add-on owns
+// the panel), answering the id whose lease ended, or "".
+func (h *Host) ReleasePanel(id, reason string) string {
+	return h.srv.ReleasePanel(id, reason)
+}
+
+// PanelTouch forwards a calibrated touch contact in upright visible coordinates to id while it owns
+// the panel.
+func (h *Host) PanelTouch(id, phase string, x, y int) bool {
+	return h.srv.PanelTouch(id, phase, x, y)
+}
+
+// PanelKey forwards a mapped hardware button ("back") to id while it owns the panel.
+func (h *Host) PanelKey(id, key string) bool {
+	return h.srv.PanelKey(id, key)
+}
+
+// actionClaimed reports whether an Action button event is claimed for an add-on owning the panel:
+// a short tap becomes PanelKeyBack, while a hold stays the device's voice button.
+func (h *Host) actionClaimed(e buttons.Event) bool {
+	return e.Name == buttons.Action && e.Kind == buttons.Tap && h.PanelOwner() != ""
+}
+
+type panelBridge struct {
+	host *Host
+	disp PanelDisplay
+}
+
+var _ serve.Panel = (*panelBridge)(nil)
+
+func (b *panelBridge) Take(id string, uid uint32) (addonapi.PanelLease, error) {
+	return b.disp.TakePanel(id, uid)
+}
+
+var (
+	preemptGrace = 500 * time.Millisecond
+	preemptPoll  = 25 * time.Millisecond
+	drmWaitAfter = 200 * time.Millisecond
+	panelProcDir = "/proc"
+)
+
+func (b *panelBridge) Release(id string, uid uint32, preempted bool) {
+	if preempted && uid != 0 {
+		ensurePanelReleased(uid)
+	}
+	b.disp.ReleasePanel(id)
+}
+
+func (b *panelBridge) AudioStream(ctx context.Context, id string, r io.Reader) {
+	runPanelAudio(ctx, id, r, panelQuiet)
+}
+
+var panelQuiet = func() bool { return config.Quiet() }
+
+// ensurePanelReleased waits up to preemptGrace for uid's processes to close /dev/dri/card* and
+// /dev/fb* (and unmap any shared framebuffer mappings), and kills any process of uid still holding
+// one after that so neither DRM master nor a MAP_SHARED fbdev client survives preemption.
+func ensurePanelReleased(uid uint32) {
+	pids := panelHolderPIDs(uid)
+	if len(pids) == 0 {
+		return
+	}
+	deadline := time.Now().Add(preemptGrace)
+	for time.Now().Before(deadline) {
+		time.Sleep(preemptPoll)
+		pids = panelHolderPIDs(uid)
+		if len(pids) == 0 {
+			return
+		}
+	}
+	for _, pid := range pids {
+		if !procHasUID(filepath.Join(panelProcDir, strconv.Itoa(pid), "status"), uid) {
+			continue
+		}
+		slog.Warn("addonhost: killing process still holding panel device on preemption", "uid", uid, "pid", pid)
+		_ = syscall.Kill(pid, syscall.SIGKILL)
+	}
+	end := time.Now().Add(drmWaitAfter)
+	for time.Now().Before(end) && len(panelHolderPIDs(uid)) > 0 {
+		time.Sleep(preemptPoll)
+	}
+}
+
+func isPanelDeviceTarget(target string) bool {
+	return strings.HasPrefix(target, "/dev/dri/card") ||
+		strings.HasPrefix(target, "/dev/fb") ||
+		strings.HasPrefix(target, "/dev/graphics/fb")
+}
+
+func panelHolderPIDs(uid uint32) []int {
+	entries, err := os.ReadDir(panelProcDir)
+	if err != nil {
+		return nil
+	}
+	var out []int
+	for _, e := range entries {
+		pid, err := strconv.Atoi(e.Name())
+		if err != nil || pid <= 1 {
+			continue
+		}
+		dir := filepath.Join(panelProcDir, e.Name())
+		if !procHasUID(filepath.Join(dir, "status"), uid) {
+			continue
+		}
+		if procHoldsPanelFD(filepath.Join(dir, "fd")) || procMapsPanelDevice(filepath.Join(dir, "maps")) {
+			out = append(out, pid)
+		}
+	}
+	return out
+}
+
+func procHoldsPanelFD(fdDir string) bool {
+	fds, err := os.ReadDir(fdDir)
+	if err != nil {
+		return false
+	}
+	for _, fd := range fds {
+		target, err := os.Readlink(filepath.Join(fdDir, fd.Name()))
+		if err == nil && isPanelDeviceTarget(target) {
+			return true
+		}
+	}
+	return false
+}
+
+func procMapsPanelDevice(mapsPath string) bool {
+	f, err := os.Open(mapsPath)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	sc := bufio.NewScanner(f)
+	for sc.Scan() {
+		fields := strings.Fields(sc.Text())
+		if len(fields) >= 6 && isPanelDeviceTarget(fields[len(fields)-1]) {
+			return true
+		}
+	}
+	return false
+}
+
+func procHasUID(statusPath string, want uint32) bool {
+	f, err := os.Open(statusPath)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	sc := bufio.NewScanner(f)
+	for sc.Scan() {
+		k, v, ok := strings.Cut(sc.Text(), ":")
+		if !ok || k != "Uid" {
+			continue
+		}
+		for _, field := range strings.Fields(v) {
+			if n, err := strconv.ParseUint(field, 10, 32); err == nil && uint32(n) == want {
+				return true
+			}
+		}
+		return false
+	}
+	return false
+}
+
+// panelRingFrames is ~85 ms of 48 kHz stereo PCM (4096 stereo frames = 8192 int16 samples), keeping
+// A/V latency tight while absorbing scheduler jitter.
+const (
+	panelRingFrames  = 4096
+	panelRingSamples = panelRingFrames * speaker.Channels
+	panelChunkFrames = speaker.Rate / 50 // 20 ms = 960 stereo frames
+)
+
+type panelAudio struct {
+	quiet func() bool
+
+	mu         sync.Mutex
+	ring       [panelRingSamples]int16
+	rpos       int
+	count      int
+	held       bool
+	duckDB     int
+	lowerDB    int
+	gainVal    float32
+	lastRender time.Time
+	closed     bool
+
+	space chan struct{}
+}
+
+var (
+	_ speaker.Producer = (*panelAudio)(nil)
+	_ speaker.Lowerer  = (*panelAudio)(nil)
+	_ speaker.Source   = (*panelAudio)(nil)
+)
+
+var (
+	attachPanelAudio = func(pa *panelAudio) {
+		speaker.Sound().Backgrounds().Took(pa)
+		speaker.Get().Attach(pa)
+	}
+	detachPanelAudio = func(pa *panelAudio) {
+		speaker.Sound().Backgrounds().Gave(pa)
+		speaker.Get().Detach(pa)
+	}
+)
+
+func newPanelAudio(quiet func() bool) *panelAudio {
+	return &panelAudio{
+		quiet:   quiet,
+		gainVal: 1,
+		space:   make(chan struct{}, 1),
+	}
+}
+
+func runPanelAudio(ctx context.Context, _ string, r io.Reader, quiet func() bool) {
+	pa := newPanelAudio(quiet)
+	attachPanelAudio(pa)
+	defer func() {
+		pa.mu.Lock()
+		pa.closed = true
+		pa.mu.Unlock()
+		detachPanelAudio(pa)
+	}()
+
+	// If the speaker hardware loop is not running (e.g. in tests), drain at 48 kHz wall-clock pace
+	// so writers never stall indefinitely.
+	done := make(chan struct{})
+	defer close(done)
+	go func() {
+		tick := time.NewTicker(20 * time.Millisecond)
+		defer tick.Stop()
+		var discard [panelChunkFrames * speaker.Channels]int16
+		for {
+			select {
+			case <-done:
+				return
+			case <-ctx.Done():
+				return
+			case <-tick.C:
+				pa.mu.Lock()
+				idle := pa.lastRender.IsZero() || time.Since(pa.lastRender) > 60*time.Millisecond
+				pa.mu.Unlock()
+				if idle {
+					pa.drain(discard[:], true)
+				}
+			}
+		}
+	}()
+
+	raw := make([]byte, panelChunkFrames*speaker.Channels*2)
+	samples := make([]int16, panelChunkFrames*speaker.Channels)
+	for {
+		n, err := readPCMChunk(r, raw)
+		if n > 0 {
+			ns := n / 2
+			for i := range ns {
+				samples[i] = int16(binary.LittleEndian.Uint16(raw[2*i:]))
+			}
+			if !pa.writeSamples(ctx, samples[:ns]) {
+				return
+			}
+		}
+		if err != nil {
+			return
+		}
+	}
+}
+
+// readPCMChunk reads a whole multiple of 4 bytes (one stereo S16_LE frame) up to len(buf).
+func readPCMChunk(r io.Reader, buf []byte) (int, error) {
+	n, err := r.Read(buf)
+	rem := n % 4
+	if rem == 0 || err != nil {
+		return n - rem, err
+	}
+	need := 4 - rem
+	m, err2 := io.ReadFull(r, buf[n:n+need])
+	n += m
+	return n - (n % 4), err2
+}
+
+func (pa *panelAudio) writeSamples(ctx context.Context, samples []int16) bool {
+	for len(samples) > 0 {
+		pa.mu.Lock()
+		if pa.closed {
+			pa.mu.Unlock()
+			return false
+		}
+		free := panelRingSamples - pa.count
+		// Keep stereo pairs aligned.
+		free &^= 1
+		if free > 0 {
+			take := min(free, len(samples))
+			wpos := (pa.rpos + pa.count) % panelRingSamples
+			first := min(take, panelRingSamples-wpos)
+			copy(pa.ring[wpos:wpos+first], samples[:first])
+			if first < take {
+				copy(pa.ring[:take-first], samples[first:take])
+			}
+			pa.count += take
+			samples = samples[take:]
+			pa.mu.Unlock()
+			continue
+		}
+		pa.mu.Unlock()
+
+		select {
+		case <-ctx.Done():
+			return false
+		case <-pa.space:
+		}
+	}
+	return true
+}
+
+func (pa *panelAudio) Render(_ uint64, out []int16) {
+	pa.mu.Lock()
+	pa.lastRender = time.Now()
+	pa.mu.Unlock()
+	pa.drain(out, false)
+}
+
+func (pa *panelAudio) drain(out []int16, silentOnly bool) {
+	silent := silentOnly || (pa.quiet != nil && pa.quiet())
+	pa.mu.Lock()
+	if pa.held {
+		silent = true
+	}
+	gain := pa.gainVal
+	take := min(len(out)&^1, pa.count)
+	if take > 0 {
+		first := min(take, panelRingSamples-pa.rpos)
+		if !silent {
+			copyScaled(out[:first], pa.ring[pa.rpos:pa.rpos+first], gain)
+			if first < take {
+				copyScaled(out[first:take], pa.ring[:take-first], gain)
+			}
+		}
+		pa.rpos = (pa.rpos + take) % panelRingSamples
+		pa.count -= take
+	}
+	pa.mu.Unlock()
+
+	if silent {
+		clear(out)
+	} else if take < len(out) {
+		clear(out[take:])
+	}
+	if take > 0 {
+		select {
+		case pa.space <- struct{}{}:
+		default:
+		}
+	}
+}
+
+func copyScaled(dst, src []int16, gain float32) {
+	if gain == 1 {
+		copy(dst, src)
+		return
+	}
+	for i, s := range src {
+		dst[i] = int16(max(math.MinInt16, min(float64(s)*float64(gain), math.MaxInt16)))
+	}
+}
+
+func (pa *panelAudio) Suspend() {
+	pa.mu.Lock()
+	pa.held = true
+	pa.mu.Unlock()
+}
+
+func (pa *panelAudio) Resume() {
+	pa.mu.Lock()
+	pa.held = false
+	closed := pa.closed
+	pa.mu.Unlock()
+	if !closed {
+		speaker.Get().Attach(pa)
+	}
+}
+
+func (pa *panelAudio) Duck(db int) {
+	pa.mu.Lock()
+	pa.duckDB = min(db, 0)
+	pa.updateGainLocked()
+	pa.mu.Unlock()
+}
+
+func (pa *panelAudio) Lower(db int) {
+	pa.mu.Lock()
+	pa.lowerDB = min(db, 0)
+	pa.updateGainLocked()
+	pa.mu.Unlock()
+}
+
+func (pa *panelAudio) updateGainLocked() {
+	total := pa.duckDB + pa.lowerDB
+	if total >= 0 {
+		pa.gainVal = 1
+		return
+	}
+	pa.gainVal = float32(math.Pow(10, float64(total)/20))
+}
+
+func (pa *panelAudio) Requeue() {}

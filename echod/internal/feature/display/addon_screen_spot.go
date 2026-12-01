@@ -210,6 +210,13 @@ func (d *Display) holdAddon(id, name string) {
 // addonLiftNight takes the red night clock down for a page somebody asked for, as a touch does.
 func (d *Display) addonLiftNight() { d.liftNight() }
 
+func (d *Display) panelBusyNow(now time.Time) (string, bool) {
+	d.mu.Lock()
+	phase := d.view.Phase
+	d.mu.Unlock()
+	return phase, phone.Get().Busy() || ringingNow(now).any() || d.firstRunActive()
+}
+
 // addonBackEdge is how near the left edge of the circle a swipe right starts to be the back gesture.
 func (d *Display) addonBackEdge() int { return 70 }
 

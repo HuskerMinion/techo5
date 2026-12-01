@@ -87,7 +87,9 @@ func Get() *Host {
 		f.SetAPI(shared)
 		// The device's voice, for the add-ons granted voice.events: once, for the one host that serves.
 		voice.Changed.Listen(shared.voiceChanged)
-		// Both volume buttons held together end an add-on's hold on the screen.
+		// Both volume buttons held together end an add-on's hold on the screen, and a short tap on
+		// Action sends Back to an add-on that owns the panel.
+		buttons.Claim(shared.actionClaimed)
 		buttons.Get().Events.Listen(shared.buttonEvent)
 	})
 	return shared

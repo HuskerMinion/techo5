@@ -91,11 +91,32 @@ type Gesture struct {
 // Point is a place in the screen's frame.
 type Point struct{ X, Y int }
 
+// ContactPhase is one stage of a raw single-finger contact in the screen's upright frame.
+type ContactPhase string
+
+const (
+	ContactDown   ContactPhase = "down"
+	ContactMove   ContactPhase = "move"
+	ContactUp     ContactPhase = "up"
+	ContactCancel ContactPhase = "cancel"
+)
+
+// Contact is a calibrated finger event in the screen's upright frame (0..Width-1 by 0..Height-1),
+// for forwarding to an add-on while it owns the panel.
+type Contact struct {
+	Phase ContactPhase
+	X, Y  int
+}
+
 func (g Gesture) String() string { return fmt.Sprintf("%s at %d,%d", g.Kind, g.X, g.Y) }
 
 type Screen struct {
 	// Gestures fires as they happen, on the reader's goroutine: listeners must not block.
 	Gestures hook.Hook[Gesture]
+
+	// Contacts fires every calibrated down, move, up and cancel of the followed finger, on the
+	// reader's goroutine: listeners must not block.
+	Contacts hook.Hook[Contact]
 
 	// Down fires as the finger the screen follows lands (true) and lifts (false), on the reader's
 	// goroutine: listeners must not block. That is the first finger down, and a second one that lands
@@ -205,6 +226,7 @@ type finger struct {
 	unfollowed   bool        // handed back to swipes (Unfollow): follow mode does not take it again
 	holdTimer    *time.Timer // pending hold, stopped by movement or a lift
 	wandered     bool        // it went further than a tap moves (tapMove), so its lift is no tap
+	lastX, lastY int         // last landscape position emitted on Contacts
 }
 
 // axis is the direction a finger settled on.
@@ -268,6 +290,8 @@ func (s *Screen) track(ctx context.Context, path string, read func() (input.Even
 			// touch missed than one in the wrong place.
 			slots = map[int]*pos{}
 			if f != nil {
+				hadContact := f.sx >= 0
+				cx, cy := f.lastX, f.lastY
 				s.mu.Lock()
 				if f.holdTimer != nil {
 					f.holdTimer.Stop()
@@ -276,6 +300,9 @@ func (s *Screen) track(ctx context.Context, path string, read func() (input.Even
 				f = nil
 				s.following(nil)
 				s.setDown(false)
+				if hadContact {
+					s.Contacts.Emit(Contact{Phase: ContactCancel, X: cx, Y: cy})
+				}
 			}
 			dropping = true
 			continue
@@ -394,7 +421,15 @@ func (s *Screen) track(ctx context.Context, path string, read func() (input.Even
 			s.mu.Unlock()
 			if landed {
 				x, y := s.landscape(f.sx, f.sy)
+				f.lastX, f.lastY = x, y
 				s.Landed.Emit(Point{X: x, Y: y})
+				s.Contacts.Emit(Contact{Phase: ContactDown, X: x, Y: y})
+			} else if f.sx >= 0 {
+				x, y := s.landscape(f.x, f.y)
+				if x != f.lastX || y != f.lastY {
+					f.lastX, f.lastY = x, y
+					s.Contacts.Emit(Contact{Phase: ContactMove, X: x, Y: y})
+				}
 			}
 			if f.sx >= 0 {
 				s.moved(f)
@@ -511,6 +546,8 @@ func (s *Screen) lift(f *finger) {
 	if f.sx < 0 {
 		return
 	}
+	ux, uy := s.landscape(f.x, f.y)
+	s.Contacts.Emit(Contact{Phase: ContactUp, X: ux, Y: uy})
 	s.mu.Lock()
 	isHold := f.held
 	s.mu.Unlock()

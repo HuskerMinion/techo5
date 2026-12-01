@@ -139,6 +139,11 @@ type Device struct {
 
 	// out is the board's own way to the pages (output.go); nil on the framebuffer.
 	out output
+
+	// yieldMu serializes Yield, Reclaim, Present and PresentFrame when an add-on takes the panel.
+	yieldMu sync.Mutex
+	yielded bool
+	granted []savedNode
 }
 
 // SetFilter lays f over every row of the canvas on its way to the panel, a row of four-byte RGBA
@@ -264,6 +269,11 @@ func (d *Device) String() string {
 // drawn: the turn is a third of a frame on the Show 8, and a copy a tenth of it. The next Present (or
 // PresentFrame, or Close) waits for it first, and says if it failed.
 func (d *Device) Present() error {
+	d.yieldMu.Lock()
+	defer d.yieldMu.Unlock()
+	if d.yielded {
+		return nil
+	}
 	err := d.settle()
 	if d.presentGPU() {
 		return err

@@ -387,3 +387,62 @@ type VoiceEvent struct {
 	Heard string `json:"heard,omitempty"`
 	Reply string `json:"reply,omitempty"`
 }
+
+// Panel kinds, reasons, touch phases, and key names for direct panel handoff (panel.take).
+const (
+	PanelDRM   = "drm"
+	PanelFBDev = "fbdev"
+
+	PanelReasonAddon     = "addon"
+	PanelReasonGesture   = "gesture"
+	PanelReasonButtons   = "buttons"
+	PanelReasonVoice     = "voice"
+	PanelReasonPreempted = "preempted"
+	PanelReasonDevice    = "device"
+
+	PanelTouchDown   = "down"
+	PanelTouchMove   = "move"
+	PanelTouchUp     = "up"
+	PanelTouchCancel = "cancel"
+
+	PanelKeyBack = "back"
+
+	PanelAudioRate     = 48000
+	PanelAudioChannels = 2
+)
+
+// PanelLease is panel.take's answer: the panel the daemon handed over, its geometry and rotation into
+// the device's upright frame, and the Unix stream socket in the add-on's folder that takes 48 kHz
+// stereo S16_LE PCM through the device's speaker while the panel is held.
+type PanelLease struct {
+	Kind        string `json:"kind"`
+	Device      string `json:"device"`
+	RenderNode  string `json:"render_node,omitempty"`
+	Connector   string `json:"connector,omitempty"`
+	Width       int    `json:"width"`
+	Height      int    `json:"height"`
+	Rotation    int    `json:"rotation"`
+	AudioSocket string `json:"audio_socket,omitempty"`
+	AudioRate   int    `json:"audio_rate,omitempty"`
+	AudioCh     int    `json:"audio_channels,omitempty"`
+}
+
+// PanelState is panel.state: whether the add-on owns the panel now, and when false, why it ended.
+type PanelState struct {
+	Active bool   `json:"active"`
+	Reason string `json:"reason,omitempty"`
+}
+
+// PanelTouch is panel.touch: one finger's movement in the upright visible frame (0..VisibleW-1 by
+// 0..VisibleH-1) while the add-on owns the panel.
+type PanelTouch struct {
+	Phase string `json:"phase"`
+	X     int    `json:"x"`
+	Y     int    `json:"y"`
+}
+
+// PanelKey is panel.key: a hardware button mapped for the add-on while it owns the panel ("back" on a
+// short tap of the Action button).
+type PanelKey struct {
+	Key string `json:"key"`
+}

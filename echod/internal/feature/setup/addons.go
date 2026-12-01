@@ -107,6 +107,7 @@ var capabilityLines = map[string]string{
 	addonapi.CapMedia:            "web_addon_cap_media",
 	addonapi.CapScreen:           "web_addon_cap_screen",
 	addonapi.CapScreenHold:       "web_addon_cap_screen_hold",
+	addonapi.CapPanel:            "web_addon_cap_panel",
 	addonapi.CapVoiceEvents:      "web_addon_cap_voice_events",
 	addonapi.CapVoiceTranscripts: "web_addon_cap_voice_transcripts",
 	addonapi.CapHARead:           "web_addon_cap_ha_read",
@@ -116,7 +117,7 @@ var capabilityLines = map[string]string{
 // boldCapabilities are the capabilities whose line is in bold, as running as root is: what they let an
 // add-on have reaches past the device (the words said to it, and the rest of the home through Home
 // Assistant) or locks the device's screen, and the owner should not pass over it.
-var boldCapabilities = []string{addonapi.CapScreenHold, addonapi.CapVoiceTranscripts, addonapi.CapHARead, addonapi.CapHACall}
+var boldCapabilities = []string{addonapi.CapScreenHold, addonapi.CapPanel, addonapi.CapVoiceTranscripts, addonapi.CapHARead, addonapi.CapHACall}
 
 // capabilityLine is a capability's line, for a version that lists commands and entities as given.
 func capabilityLine(c string, v catalog.Version) string {
@@ -432,9 +433,23 @@ type screenHolder interface {
 	Holding() string
 }
 
+type panelHolder interface {
+	PanelOwner() string
+}
+
+func holdsScreenOrPanel(id string, h screenHolder) bool {
+	if h.Holding() == id {
+		return true
+	}
+	if p, ok := h.(panelHolder); ok && p.PanelOwner() == id {
+		return true
+	}
+	return false
+}
+
 // addonHoldingNote says, in bold, that an add-on is holding the screen on its page now.
 func addonHoldingNote(w http.ResponseWriter, id string, h screenHolder) {
-	if h.Holding() != id {
+	if !holdsScreenOrPanel(id, h) {
 		return
 	}
 	fmt.Fprintf(w, `<p class="note"><strong>%s</strong></p>`, html.EscapeString(tr("web_addon_holding_screen")))
@@ -443,7 +458,7 @@ func addonHoldingNote(w http.ResponseWriter, id string, h screenHolder) {
 // addonReleaseForm is the button on an installed add-on's card that ends its hold on the screen and
 // puts its page away without stopping the add-on itself.
 func addonReleaseForm(w http.ResponseWriter, token, id string, h screenHolder) {
-	if h.Holding() != id {
+	if !holdsScreenOrPanel(id, h) {
 		return
 	}
 	fmt.Fprint(w, `<form method="post" action="/setup/save">`)

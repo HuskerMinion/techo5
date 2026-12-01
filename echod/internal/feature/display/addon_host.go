@@ -28,6 +28,10 @@ type screenHost interface {
 	Asked(id string)
 	Image(id string, b *addonapi.Block) ([]byte, string, bool)
 	Holding() string
+	PanelOwner() string
+	PanelTaking() string
+	ReleasePanel(id, reason string) string
+	PanelTouch(id, phase string, x, y int) bool
 }
 
 // hostScene is an add-on's page or card as the host keeps it.

@@ -55,7 +55,7 @@ const (
 // "hold1", holding the screen (screen.hold). A version that
 // requires anything else is for a newer TECHO5, and is skipped. Each feature here is a field a version may use only when it requires the
 // feature: a device before stage 2 does not know the screen capability, and would refuse the catalog.
-var Features = []string{"files", addonapi.LevelAPI1, addonapi.LevelScreen1, addonapi.LevelVoice1, addonapi.LevelHold1}
+var Features = []string{"files", addonapi.LevelAPI1, addonapi.LevelScreen1, addonapi.LevelVoice1, addonapi.LevelHold1, addonapi.LevelPanel1}
 
 // Catalog is the whole file.
 type Catalog struct {
@@ -626,6 +626,9 @@ func (v Version) uses() []string {
 	}
 	if slices.Contains(v.Capabilities, addonapi.CapScreenHold) {
 		f = append(f, addonapi.LevelHold1)
+	}
+	if slices.Contains(v.Capabilities, addonapi.CapPanel) {
+		f = append(f, addonapi.LevelPanel1)
 	}
 	return f
 }

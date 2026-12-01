@@ -195,6 +195,7 @@ func (p *osProcess) Stop() {
 // kernel's out-of-memory killer, which takes it before the daemon (oom_score_adj).
 const (
 	nprocLimit       = 128
+	nprocPanelLimit  = 512
 	addressFactor    = 16
 	addressFloorMB   = 1536
 	addressFloor64MB = 4096

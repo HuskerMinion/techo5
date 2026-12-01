@@ -654,6 +654,7 @@ func build() *Display {
 	home.Get().FollowVolume.Listen(d.followedVolumeHeard)
 	ambient.Get().Lux.Listen(d.lux)
 	touch.Get().Gestures.Listen(d.gesture)
+	touch.Get().Contacts.Listen(d.panelContact)
 	touch.Get().Landed.Listen(d.fingerLanded)
 	touch.Get().Down.Listen(d.fingerDown)
 	d.listenPowerKey()
@@ -1175,6 +1176,9 @@ func (d *Display) liftNightLight(by string) {
 // gesture is a finger on the panel. A dark screen only lights up; otherwise a tap is the action
 // button and a vertical swipe the volume.
 func (d *Display) gesture(g touch.Gesture) {
+	if d.panelActive() {
+		return
+	}
 	now := time.Now()
 	// A ring or a call is never behind the update dialog: it is not drawn over them, and a tap has to
 	// be able to stop the ring or work the call. So they are looked for before the dialog takes a tap.
@@ -2899,11 +2903,19 @@ func (d *Display) frame() (next time.Duration) {
 
 	d.mu.Lock()
 	d.expireUpdateLocked(now)
+	upd := d.updateShown(now)
 	d.mu.Unlock()
 
 	d.popupTick(now)
 	ring := d.ringing(now)
 	call := phone.Get().State()
+	if d.panelFrame(now, view.Phase, call.Phase != phone.Idle || ring.any() || coverClosed() || upd || d.firstRunActive()) {
+		if video.Get().State().Active() {
+			video.Get().Covered(true)
+		}
+		d.answerShots()
+		return 250 * time.Millisecond
+	}
 	_, reminding := remind.Get().Showing()
 	night := nightNow(now)
 	if d.dev != nil {

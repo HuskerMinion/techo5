@@ -137,10 +137,16 @@ func (h *Host) Image(id string, b *addonapi.Block) ([]byte, string, bool) { retu
 // Holding is the id of the add-on holding the screen on its page now, or "" when none does.
 func (h *Host) Holding() string { return h.srv.Holding() }
 
-// ReleaseScreen ends an add-on's hold on the screen and puts its page away, without the add-on: id ""
-// ends whichever add-on holds the screen; otherwise id's hold is ended when id holds it. It answers the
-// id whose hold ended, or "".
-func (h *Host) ReleaseScreen(id string) string { return h.srv.ReleaseScreen(id) }
+// ReleaseScreen ends an add-on's hold on the screen or its direct panel lease and puts its page away,
+// without stopping the add-on: id "" ends whichever add-on holds the screen or panel; otherwise id's
+// hold or panel lease is ended when id holds it. It answers the id whose hold ended, or "".
+func (h *Host) ReleaseScreen(id string) string {
+	if got := h.srv.ReleasePanel(id, addonapi.PanelReasonDevice); got != "" {
+		_ = h.srv.ReleaseScreen(id)
+		return got
+	}
+	return h.srv.ReleaseScreen(id)
+}
 
 // volumeReleaseHold is how long Volume Up and Volume Down must be held together to end an add-on's
 // hold on the screen. Every Echo with a screen and the ThinkSmart View (gpio-keys Volume Up and
@@ -156,13 +162,20 @@ var (
 	buttonChime   = func() { speaker.Sound().Chime(speaker.ButtonSound()) }
 )
 
-// buttonEvent watches Volume Up and Volume Down (both of which emit Repeat every 200 ms while held)
-// and ends an active screen hold once both have been down together for volumeReleaseHold.
+// buttonEvent maps a short tap of Action to Back while an add-on owns the panel, and watches Volume
+// Up and Volume Down (both of which emit Repeat every 200 ms while held) to end an active screen hold
+// or panel lease once both have been down together for volumeReleaseHold.
 func (h *Host) buttonEvent(e buttons.Event) {
+	if e.Name == buttons.Action && e.Kind == buttons.Tap {
+		if id := h.PanelOwner(); id != "" {
+			h.srv.PanelKey(id, addonapi.PanelKeyBack)
+		}
+		return
+	}
 	if e.Name != buttons.VolumeUp && e.Name != buttons.VolumeDown {
 		return
 	}
-	if h.Holding() == "" {
+	if h.Occupying() == "" {
 		return
 	}
 	up, upAt := volumePressed(buttons.VolumeUp)
@@ -186,7 +199,13 @@ func (h *Host) buttonEvent(e buttons.Event) {
 	if already {
 		return
 	}
-	if id := h.ReleaseScreen(""); id != "" {
+	id := h.srv.ReleasePanel("", addonapi.PanelReasonButtons)
+	if id == "" {
+		id = h.srv.ReleaseScreen("")
+	} else {
+		_ = h.srv.ReleaseScreen(id)
+	}
+	if id != "" {
 		slog.Info("addonhost: screen hold ended by holding both volume buttons", "addon", id)
 		buttonChime()
 	}

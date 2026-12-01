@@ -1,0 +1,211 @@
+package addonhost
+
+import (
+	"bytes"
+	"context"
+	"encoding/binary"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/HuskerMinion/techo5/echod/internal/hardware/buttons"
+	"github.com/HuskerMinion/techo5/echod/pkg/addonapi"
+)
+
+type fakePanelDisplay struct {
+	mu       sync.Mutex
+	taken    []string
+	released []string
+}
+
+func (f *fakePanelDisplay) TakePanel(id string, _ uint32) (addonapi.PanelLease, error) {
+	f.mu.Lock()
+	f.taken = append(f.taken, id)
+	f.mu.Unlock()
+	return addonapi.PanelLease{Kind: addonapi.PanelFBDev, Device: "/dev/fb0", Width: 960, Height: 480, Rotation: 90}, nil
+}
+
+func (f *fakePanelDisplay) ReleasePanel(id string) {
+	f.mu.Lock()
+	f.released = append(f.released, id)
+	f.mu.Unlock()
+}
+
+func TestPanelButtonsActionBackAndVolumeEscape(t *testing.T) {
+	skipWithoutAddons(t)
+	r := newHostRig(t)
+	r.g.Man.Capabilities = append(r.g.Man.Capabilities, addonapi.CapScreen, addonapi.CapPanel)
+	r.g.Agreed.Capabilities = append(r.g.Agreed.Capabilities, addonapi.CapScreen, addonapi.CapPanel)
+	d := &display{}
+	pd := &fakePanelDisplay{}
+	r.h.SetScreen(d)
+	r.h.SetPanel(pd)
+
+	path, err := r.h.Open(r.g)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := addonapi.Dial(sctx(t), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { c.Close() })
+	ch := c.WatchPanel()
+
+	// Action is not claimed while no add-on owns the panel.
+	if r.h.actionClaimed(buttons.Event{Name: buttons.Action, Kind: buttons.Tap}) {
+		t.Fatal("Action tap claimed with no panel owner")
+	}
+
+	r.h.Asked("meals")
+	_, err = c.PanelTake(sctx(t))
+	if !hasScreen() {
+		if addonapi.CodeOf(err) != addonapi.CodeUnavailable {
+			t.Fatalf("PanelTake on dot: %v, want unavailable", err)
+		}
+		return
+	}
+	if err != nil {
+		t.Fatalf("PanelTake: %v", err)
+	}
+	<-ch // active: true
+
+	// Short tap of Action is claimed and delivered as Back; Hold is left for voice.
+	if !r.h.actionClaimed(buttons.Event{Name: buttons.Action, Kind: buttons.Tap}) {
+		t.Fatal("Action tap not claimed while panel owned")
+	}
+	if r.h.actionClaimed(buttons.Event{Name: buttons.Action, Kind: buttons.Hold}) {
+		t.Fatal("Action hold must not be claimed")
+	}
+	r.h.buttonEvent(buttons.Event{Name: buttons.Action, Kind: buttons.Tap})
+	ev := <-ch
+	if ev.Event != addonapi.EventPanelKey || ev.Key.Key != addonapi.PanelKeyBack {
+		t.Fatalf("Action tap event = %+v, want back", ev)
+	}
+
+	// Holding both Volume Up and Volume Down for 5s ends the panel lease with reason "buttons".
+	t0 := time.Now()
+	now := t0
+	oldPressed, oldNow, oldChime := volumePressed, buttonNow, buttonChime
+	t.Cleanup(func() { volumePressed, buttonNow, buttonChime = oldPressed, oldNow, oldChime })
+	chimed := 0
+	volumePressed = func(buttons.Name) (bool, time.Time) { return true, t0 }
+	buttonNow = func() time.Time { return now }
+	buttonChime = func() { chimed++ }
+
+	now = t0.Add(volumeReleaseHold)
+	r.h.buttonEvent(buttons.Event{Name: buttons.VolumeUp, Kind: buttons.Repeat})
+
+	ev = <-ch
+	if ev.Event != addonapi.EventPanelState || ev.State.Active || ev.State.Reason != addonapi.PanelReasonButtons {
+		t.Fatalf("volume escape event = %+v", ev)
+	}
+	if chimed != 1 || r.h.Occupying() != "" {
+		t.Fatalf("chimed=%d occupying=%q", chimed, r.h.Occupying())
+	}
+}
+
+func TestPanelAudioScalingDuckingAndQuietHours(t *testing.T) {
+	quiet := false
+	pa := newPanelAudio(func() bool { return quiet })
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	in := []int16{10000, -10000, 4000, -4000}
+	if !pa.writeSamples(ctx, in) {
+		t.Fatal("writeSamples failed")
+	}
+	out := make([]int16, 4)
+	pa.Render(0, out)
+	if out[0] != 10000 || out[1] != -10000 || out[2] != 4000 || out[3] != -4000 {
+		t.Fatalf("unity render = %v", out)
+	}
+
+	// Ducking attenuates (-6 dB ~ 0.501).
+	pa.Duck(-6)
+	if !pa.writeSamples(ctx, []int16{10000, -10000}) {
+		t.Fatal("writeSamples failed")
+	}
+	out = make([]int16, 2)
+	pa.Render(2, out)
+	if out[0] <= 4900 || out[0] >= 5100 || out[1] >= -4900 || out[1] <= -5100 {
+		t.Fatalf("ducked render = %v, want ~±5011", out)
+	}
+	pa.Duck(0)
+
+	// Quiet hours output silence while still draining the ring so writers never block.
+	quiet = true
+	if !pa.writeSamples(ctx, []int16{8000, -8000}) {
+		t.Fatal("writeSamples failed")
+	}
+	pa.Render(3, out)
+	if out[0] != 0 || out[1] != 0 {
+		t.Fatalf("quiet-hours render = %v, want silence", out)
+	}
+	pa.mu.Lock()
+	rem := pa.count
+	pa.mu.Unlock()
+	if rem != 0 {
+		t.Fatalf("ring count = %d, want 0 (drained during quiet hours)", rem)
+	}
+
+	// End-to-end runPanelAudio drains raw S16_LE bytes cleanly.
+	oldAttach, oldDetach := attachPanelAudio, detachPanelAudio
+	t.Cleanup(func() { attachPanelAudio, detachPanelAudio = oldAttach, oldDetach })
+	attached, detached := 0, 0
+	attachPanelAudio = func(*panelAudio) { attached++ }
+	detachPanelAudio = func(*panelAudio) { detached++ }
+
+	var pcm bytes.Buffer
+	for range 32 {
+		_ = binary.Write(&pcm, binary.LittleEndian, int16(1234))
+		_ = binary.Write(&pcm, binary.LittleEndian, int16(-1234))
+	}
+	runPanelAudio(ctx, "meals", &pcm, func() bool { return false })
+	if attached != 1 || detached != 1 {
+		t.Fatalf("attached=%d detached=%d", attached, detached)
+	}
+}
+
+func TestPanelHolderDetectionMatchesUIDCardAndFBDev(t *testing.T) {
+	proc := t.TempDir()
+	oldProc := panelProcDir
+	t.Cleanup(func() { panelProcDir = oldProc })
+	panelProcDir = proc
+
+	makeProc := func(pid int, uid uint32, target, maps string) {
+		dir := filepath.Join(proc, fmt.Sprint(pid))
+		if err := os.MkdirAll(filepath.Join(dir, "fd"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		status := fmt.Sprintf("Name:\tcage\nUid:\t%d\t%d\t%d\t%d\n", uid, uid, uid, uid)
+		if err := os.WriteFile(filepath.Join(dir, "status"), []byte(status), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(target, filepath.Join(dir, "fd", "3")); err != nil {
+			t.Fatal(err)
+		}
+		if maps != "" {
+			if err := os.WriteFile(filepath.Join(dir, "maps"), []byte(maps), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+
+	makeProc(101, 30005, "/dev/dri/card0", "")
+	makeProc(102, 30005, "/dev/dri/renderD128", "")
+	makeProc(103, 30006, "/dev/dri/card0", "")
+	makeProc(104, 30005, "/dev/null", "7f000000-7f400000 rw-s 00000000 00:05 42 /dev/fb0\n")
+	makeProc(105, 30005, "/dev/graphics/fb0", "")
+
+	got := panelHolderPIDs(30005)
+	slices.Sort(got)
+	want := []int{101, 104, 105}
+	if !slices.Equal(got, want) {
+		t.Fatalf("panelHolderPIDs(30005) = %v, want %v", got, want)
+	}
+}

@@ -85,6 +85,7 @@ Each is one line on the consent screen, word for word:
 | `media` | Plays video and audio from the network on this device. | `media.play`, `media.pause`, `media.resume`, `media.stop`, `media.status` |
 | `screen` | Shows a page of its own under the Add-ons tab, and a small card over the clock, which may stay over the night clock, dimmed. | `scene.set`, `scene.patch`, `screen.open`, `screen.close`, `card.clear`, `image.put`, `image.drop` (stage 2, requires `screen1`) |
 | `screen.hold` | **Holds the screen on its page when Home Assistant asks, with touches going only to its page and swipes nowhere; hold both volume buttons for 5 seconds or use this page to end it.** | `screen.hold`, `screen.release` (requires `screen1` and `hold1`; only beside `screen` and a command or `switch` entity; not on the Dots or the Skylight Calendar 15) |
+| `panel` | **Takes the whole screen to run its own display, receiving touches and playing audio through this device; swipe down from the top edge, hold both volume buttons for 5 seconds, or use this page to leave it.** | `panel.take`, `panel.release`; `panel.state`, `panel.touch`, `panel.key` events and `audio.sock` (requires `screen1` and `panel1`; only beside `screen`; not on the Dots) |
 | `voice.events` | Knows when somebody talks to this device (listening, thinking, answering), never what is said. | `voice.status`; the `voice` event (stage 3, requires `voice1`) |
 | `voice.transcripts` | **Gets the words of everything said to this device, and its answers, as text: what anyone near it says to it reaches this add-on's code.** | the words in the `voice` event (stage 3, requires `voice1`; only beside `voice.events`) |
 | `ha.read` | **Reads these from Home Assistant, as they change: *light.example, weather.example (its temperature)*.** | `ha.get`; `ha.state` events (stage 3, requires `voice1`) |
@@ -638,6 +639,24 @@ the screen on it:
   5 seconds** on the device, or press **Release the screen** on the add-on's card on the setup page
   (where the card notes in bold: "Holding the screen on its page."). Both put the page away and send
   `screen.state` `{"on": "page", "shown": false}`.
+
+#### panel.take, panel.release
+
+With `panel` (which requires `panel1` beside `api1` and `screen1` in the catalog and `screen` in
+`capabilities`; not available on the Dots, which have no screen), an add-on can run its own display
+server (such as `cage` on DRM/KMS or `Xorg` on `/dev/fb0`) full screen while TECHO5 mixes its sound
+and handles every way out:
+
+- `panel.take` (`{}`) is allowed within 5 seconds of a tap on the add-on's tile, card or page, or one
+  of its Home Assistant commands or `switch` entities, and uses up that request as `screen.open` does.
+  Before answering, the daemon stops painting, releases DRM master (`techo5-gpu`) or leaves `/dev/fb0`
+  idle, keeps the backlight lit and a keep-awake hold active, and hands `/dev/dri/card*`,
+  `/dev/dri/renderD*` and `/dev/fb0` (`0600`) to the add-on's user.
+- It answers `{"kind": "drm" | "fbdev", "device": "/dev/dri/card0", "render_node": "/dev/dri/renderD128", "connector": "DSI-1", "width": 800, "height": 1280, "rotation": 270, "audio_socket": "/run/techo5-addons/<id>/audio.sock", "audio_rate": 48000, "audio_channels": 2}` and sends `panel.state` `{"active": true}`.
+- While `active` is true, `/dev/input/event*` stays `0600 root:root` in the daemon; calibrated single-finger contacts in the upright visible frame (`0..VisibleW-1`, `0..VisibleH-1`) arrive as `panel.touch` `{"phase": "down" | "move" | "up" | "cancel", "x": 120, "y": 80}`, and a short tap of the Action button arrives as `panel.key` `{"key": "back"}`.
+- Connecting to `audio_socket` (`AF_UNIX`, `SOCK_STREAM`, checked by `SO_PEERCRED`) streams raw interleaved `S16_LE`, 48000 Hz, 2-channel PCM (`4` bytes per stereo frame) at unity gain through TECHO5's speaker player, following its volume steps, ducking, quiet hours, Bluetooth sink and wake-word echo reference at exact 48 kHz codec pace.
+- `panel.release` (`{}`) after closing the display nodes restores `0600 root:root`, resets the framebuffer and `techo5-gpu`, repaints TECHO5 and sends `panel.state` `{"active": false, "reason": "addon"}`.
+- Swiping down from the top edge (`y <= 20`, `dy >= 72`: `"gesture"`), holding **Volume Up and Volume Down together for 5 seconds** (`"buttons"`), pressing **Release the screen** on the setup page (`"device"`), starting a voice turn (`"voice"`), or any ringing alarm/timer, doorbell, call, PIN prompt, network sign-in or critical/let-in notice (`"preempted"`) reclaims the panel at once and sends `panel.state` `{"active": false, "reason": "…"}`.
 
 #### image.put, image.drop
 

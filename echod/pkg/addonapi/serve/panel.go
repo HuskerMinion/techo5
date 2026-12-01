@@ -1,0 +1,436 @@
+package serve
+
+import (
+	"context"
+	"io"
+	"net"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/HuskerMinion/techo5/echod/pkg/addonapi"
+)
+
+// AudioSocketName is the Unix stream socket in an add-on's folder that takes 48 kHz S16_LE stereo PCM
+// while the add-on owns the panel.
+const AudioSocketName = "audio.sock"
+
+// Panel is the display and speaker's side of direct panel handoff ("panel1"). Methods are called
+// outside the server's lock.
+type Panel interface {
+	// Take yields the device's panel to the add-on running as uid (id), returning the panel's
+	// geometry, device paths and rotation into the upright frame, or an error (such as CodeBusy when
+	// a ring, a call or a voice turn has the screen).
+	Take(id string, uid uint32) (addonapi.PanelLease, error)
+	// Release reclaims the panel from id. preempted is true when the device took the panel back
+	// rather than the add-on calling panel.release.
+	Release(id string, uid uint32, preempted bool)
+	// AudioStream plays raw 48 kHz interleaved S16_LE stereo PCM from r through the device's speaker
+	// while ctx is live, returning when r ends or ctx is canceled.
+	AudioStream(ctx context.Context, id string, r io.Reader)
+}
+
+// NopPanel stands in where there is no real panel hardware (techo5-addon-fake, unit tests): Take
+// returns a Show 8 DRM lease, and AudioStream drains PCM at 48 kHz wall-clock pace.
+type NopPanel struct{}
+
+func (NopPanel) Take(string, uint32) (addonapi.PanelLease, error) {
+	return addonapi.PanelLease{
+		Kind:       addonapi.PanelDRM,
+		Device:     "/dev/dri/card0",
+		RenderNode: "/dev/dri/renderD128",
+		Connector:  "DSI-1",
+		Width:      800,
+		Height:     1280,
+		Rotation:   270,
+	}, nil
+}
+
+func (NopPanel) Release(string, uint32, bool) {}
+
+func (NopPanel) AudioStream(ctx context.Context, _ string, r io.Reader) {
+	// 20 ms of 48 kHz S16_LE stereo = 960 frames = 3840 bytes.
+	const period = 20 * time.Millisecond
+	const chunk = addonapi.PanelAudioRate / 50 * addonapi.PanelAudioChannels * 2
+	buf := make([]byte, chunk)
+	tick := time.NewTicker(period)
+	defer tick.Stop()
+	for {
+		if _, err := io.ReadFull(r, buf); err != nil {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+	}
+}
+
+type panelState struct {
+	audioLn     net.Listener
+	active      bool
+	lease       addonapi.PanelLease
+	audioCancel context.CancelFunc
+	audioGen    uint64
+}
+
+// SetPanel gives the server the device's panel handoff implementation; nil refuses panel ops with
+// unavailable (as on a Dot).
+func (s *Server) SetPanel(p Panel) {
+	s.mu.Lock()
+	s.panel = p
+	s.mu.Unlock()
+}
+
+func (s *Server) panelSink() Panel {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.panel
+}
+
+// PanelOwner is the id of the add-on that owns the panel right now, or "" when none does.
+func (s *Server) PanelOwner() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.panelOwnerLocked()
+}
+
+// PanelTaking is the id of the add-on currently midway through Panel.Take, or "".
+func (s *Server) PanelTaking() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.panelTaking
+}
+
+func (s *Server) panelOwnerLocked() string {
+	for id, a := range s.addons {
+		if a.panel.active {
+			return id
+		}
+	}
+	return ""
+}
+
+func (s *Server) openPanelSocket(a *addon) (net.Listener, string, error) {
+	path := filepath.Join(a.dir, AudioSocketName)
+	_ = os.Remove(path)
+	ln, err := net.Listen("unix", path)
+	if err != nil {
+		return nil, "", err
+	}
+	err = os.Chmod(path, 0o600)
+	if err == nil {
+		err = s.Chown(path, int(a.grant.UID))
+	}
+	if err != nil {
+		ln.Close()
+		_ = os.Remove(path)
+		return nil, "", err
+	}
+	go s.acceptAudio(a, ln)
+	return ln, path, nil
+}
+
+func (s *Server) acceptAudio(a *addon, ln net.Listener) {
+	for {
+		nc, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		go s.serveAudio(a, nc)
+	}
+}
+
+func (s *Server) serveAudio(a *addon, nc net.Conn) {
+	defer nc.Close()
+	if u, ok := nc.(*net.UnixConn); ok {
+		_ = u.SetReadBuffer(16 << 10)
+	}
+	uid, err := s.PeerUID(nc)
+	if err != nil || uid == 0 || uid != a.grant.UID || (s.Allowed != nil && !s.Allowed(uid)) {
+		return
+	}
+	s.mu.Lock()
+	p := s.panel
+	if s.addons[a.grant.ID] != a || !a.panel.active || p == nil {
+		s.mu.Unlock()
+		return
+	}
+	if a.panel.audioCancel != nil {
+		a.panel.audioCancel()
+	}
+	ctx, cancel := context.WithCancel(a.ctx)
+	a.panel.audioGen++
+	gen := a.panel.audioGen
+	a.panel.audioCancel = func() {
+		cancel()
+		_ = nc.Close()
+	}
+	s.mu.Unlock()
+
+	defer func() {
+		cancel()
+		s.mu.Lock()
+		if a.panel.audioGen == gen {
+			a.panel.audioCancel = nil
+		}
+		s.mu.Unlock()
+	}()
+
+	p.AudioStream(ctx, a.grant.ID, nc)
+}
+
+func (s *Server) panelOp(c *conn, req addonapi.Request) (any, error) {
+	p := s.panelSink()
+	if p == nil {
+		return nil, addonapi.Errorf(addonapi.CodeUnavailable, "this device has no panel for an add-on")
+	}
+	a := c.a
+	switch req.Op {
+	case addonapi.OpPanelTake:
+		if err := args(req, &addonapi.None{}); err != nil {
+			return nil, err
+		}
+		s.mu.Lock()
+		if a.panel.active {
+			lease := a.panel.lease
+			s.mu.Unlock()
+			return lease, nil
+		}
+		now := s.Now()
+		asked := !a.screen.askedAt.IsZero() && now.Sub(a.screen.askedAt) <= addonapi.ScreenOpenWindow
+		holding := s.holdingLocked()
+		otherHolds := holding != "" && holding != a.grant.ID
+		owner := s.panelOwnerLocked()
+		otherPanel := (owner != "" && owner != a.grant.ID) || (s.panelTaking != "" && s.panelTaking != a.grant.ID)
+		busySame := s.panelTaking == a.grant.ID
+		rateOK := false
+		if asked && !otherHolds && !otherPanel && !busySame {
+			rateOK = a.screen.opens.take(now)
+			if rateOK {
+				a.screen.askedAt, a.screen.homeAskedAt = time.Time{}, time.Time{}
+				s.panelTaking = a.grant.ID
+				s.panelCancelReason = ""
+			}
+		}
+		s.mu.Unlock()
+
+		switch {
+		case !asked:
+			return nil, addonapi.Errorf(addonapi.CodeBusy,
+				"panel.take is only in answer to a person: within %v of one of the add-on's commands or switches, or a tap on its tile, its card or its page",
+				addonapi.ScreenOpenWindow)
+		case otherHolds, otherPanel, busySame:
+			return nil, addonapi.Errorf(addonapi.CodeBusy, "another add-on is holding the screen")
+		case !rateOK:
+			s.strike(a)
+			return nil, addonapi.Errorf(addonapi.CodeRateLimited, "panel.take %d at once, then once every %v",
+				addonapi.ScreenOpenBurst, addonapi.ScreenOpenEvery)
+		}
+
+		lease, err := p.Take(a.grant.ID, a.grant.UID)
+		var audioLn net.Listener
+		var audioPath string
+		if err == nil {
+			audioLn, audioPath, err = s.openPanelSocket(a)
+			if err != nil {
+				p.Release(a.grant.ID, a.grant.UID, true)
+				err = addonapi.Errorf(addonapi.CodeInternal, "making the audio socket: %v", err)
+			}
+		}
+
+		s.mu.Lock()
+		cancelReason := ""
+		if s.panelTaking == a.grant.ID {
+			cancelReason = s.panelCancelReason
+			s.panelTaking = ""
+			s.panelCancelReason = ""
+		}
+		if err != nil {
+			s.mu.Unlock()
+			return nil, err
+		}
+		if cancelReason != "" {
+			s.mu.Unlock()
+			if audioLn != nil {
+				_ = audioLn.Close()
+				_ = os.Remove(audioPath)
+			}
+			p.Release(a.grant.ID, a.grant.UID, true)
+			return nil, addonapi.Errorf(addonapi.CodeBusy, "the screen is busy (%s)", cancelReason)
+		}
+		if s.addons[a.grant.ID] != a || len(a.conns) == 0 {
+			s.mu.Unlock()
+			if audioLn != nil {
+				_ = audioLn.Close()
+				_ = os.Remove(audioPath)
+			}
+			p.Release(a.grant.ID, a.grant.UID, true)
+			return nil, addonapi.Errorf(addonapi.CodeUnavailable, "the add-on disconnected before panel.take finished")
+		}
+		var wasHeld bool
+		var tell *addonapi.ScreenStateEvent
+		var sink Screen
+		if a.screen.held {
+			wasHeld = true
+			a.screen.held = false
+			a.screen.pageShown = false
+			tell = s.stateToldLocked(a)
+			sink = s.screen
+		}
+		lease.AudioSocket = audioPath
+		lease.AudioRate = addonapi.PanelAudioRate
+		lease.AudioCh = addonapi.PanelAudioChannels
+		a.panel.audioLn = audioLn
+		a.panel.active = true
+		a.panel.lease = lease
+		s.holds++
+		s.mu.Unlock()
+
+		if wasHeld {
+			s.tellState(a.grant.ID, tell)
+			if sink != nil {
+				sink.Close(a.grant.ID)
+			}
+		}
+		s.syncAwake()
+		s.Emit(a.grant.ID, addonapi.EventPanelState, addonapi.PanelState{Active: true})
+		return lease, nil
+
+	case addonapi.OpPanelRelease:
+		if err := args(req, &addonapi.None{}); err != nil {
+			return nil, err
+		}
+		s.releasePanel(a.grant.ID, addonapi.PanelReasonAddon, false, true)
+		return nil, nil
+	}
+	return nil, addonapi.Errorf(addonapi.CodeUnknownOp, "no panel op %q", req.Op)
+}
+
+// ReleasePanel ends an add-on's panel lease from the device side (id "" ends whichever add-on owns the
+// panel) with reason (such as PanelReasonGesture, PanelReasonButtons, PanelReasonVoice,
+// PanelReasonPreempted or PanelReasonDevice), answering the id whose lease ended, or "".
+func (s *Server) ReleasePanel(id, reason string) string {
+	if reason == "" {
+		reason = addonapi.PanelReasonDevice
+	}
+	return s.releasePanel(id, reason, true, true)
+}
+
+func (s *Server) releasePanel(id, reason string, preempted, emit bool) string {
+	s.mu.Lock()
+	var target *addon
+	if id == "" {
+		for _, a := range s.addons {
+			if a.panel.active {
+				target = a
+				break
+			}
+		}
+	} else if a := s.addons[id]; a != nil && a.panel.active {
+		target = a
+	}
+	if target == nil {
+		if preempted && s.panelTaking != "" && (id == "" || id == s.panelTaking) {
+			taking := s.panelTaking
+			s.panelCancelReason = reason
+			s.mu.Unlock()
+			return taking
+		}
+		s.mu.Unlock()
+		return ""
+	}
+	targetID := target.grant.ID
+	uid := target.grant.UID
+	audioLn := target.panel.audioLn
+	audioPath := filepath.Join(target.dir, AudioSocketName)
+	target.panel.audioLn = nil
+	target.panel.active = false
+	target.panel.lease = addonapi.PanelLease{}
+	if target.panel.audioCancel != nil {
+		target.panel.audioCancel()
+		target.panel.audioCancel = nil
+	}
+	if preempted {
+		target.screen.askedAt, target.screen.homeAskedAt = time.Time{}, time.Time{}
+	}
+	s.holds--
+	p := s.panel
+	s.mu.Unlock()
+
+	if audioLn != nil {
+		_ = audioLn.Close()
+		_ = os.Remove(audioPath)
+	}
+	// Emit panel.state{active: false} BEFORE p.Release so the add-on can shut down its compositor
+	// during preemptGrace without stalling 500ms and getting SIGKILLed.
+	if emit {
+		s.Emit(targetID, addonapi.EventPanelState, addonapi.PanelState{Active: false, Reason: reason})
+	}
+	if p != nil {
+		p.Release(targetID, uid, preempted)
+	}
+	s.syncAwake()
+	return targetID
+}
+
+func (s *Server) panelDrop(a *addon, _ bool) {
+	// On Close, a has already been removed from s.addons, so release it directly if still active.
+	s.mu.Lock()
+	audioLn := a.panel.audioLn
+	a.panel.audioLn = nil
+	if !a.panel.active {
+		s.mu.Unlock()
+		if audioLn != nil {
+			_ = audioLn.Close()
+			_ = os.Remove(filepath.Join(a.dir, AudioSocketName))
+		}
+		return
+	}
+	uid := a.grant.UID
+	a.panel.active = false
+	a.panel.lease = addonapi.PanelLease{}
+	if a.panel.audioCancel != nil {
+		a.panel.audioCancel()
+		a.panel.audioCancel = nil
+	}
+	s.holds--
+	p := s.panel
+	s.mu.Unlock()
+
+	if audioLn != nil {
+		_ = audioLn.Close()
+		_ = os.Remove(filepath.Join(a.dir, AudioSocketName))
+	}
+	if p != nil {
+		p.Release(a.grant.ID, uid, true)
+	}
+	s.syncAwake()
+}
+
+// PanelTouch sends a calibrated touch event in upright visible pixels to id while it owns the panel.
+func (s *Server) PanelTouch(id, phase string, x, y int) bool {
+	s.mu.Lock()
+	a := s.addons[id]
+	ok := a != nil && a.panel.active
+	s.mu.Unlock()
+	if !ok {
+		return false
+	}
+	s.Emit(id, addonapi.EventPanelTouch, addonapi.PanelTouch{Phase: phase, X: x, Y: y})
+	return true
+}
+
+// PanelKey sends a mapped hardware key event ("back") to id while it owns the panel.
+func (s *Server) PanelKey(id, key string) bool {
+	s.mu.Lock()
+	a := s.addons[id]
+	ok := a != nil && a.panel.active
+	s.mu.Unlock()
+	if !ok {
+		return false
+	}
+	s.Emit(id, addonapi.EventPanelKey, addonapi.PanelKey{Key: key})
+	return true
+}

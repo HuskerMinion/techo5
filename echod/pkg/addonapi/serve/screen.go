@@ -280,7 +280,8 @@ func (s *Server) screenOp(c *conn, req addonapi.Request) (any, error) {
 		has := a.screen.page != nil
 		asked := !a.screen.askedAt.IsZero() && now.Sub(a.screen.askedAt) <= addonapi.ScreenOpenWindow
 		holding := s.holdingLocked()
-		otherHolds := holding != "" && holding != a.grant.ID
+		owner := s.panelOwnerLocked()
+		otherHolds := (holding != "" && holding != a.grant.ID) || (owner != "" && owner != a.grant.ID)
 		ok := has && asked && !otherHolds && a.screen.opens.take(now)
 		if ok {
 			// Used up: one person's action brings the page up once, and consumes any Home Assistant
@@ -314,6 +315,7 @@ func (s *Server) screenOp(c *conn, req addonapi.Request) (any, error) {
 			ev addonapi.ScreenStateEvent
 		}
 		var others []displaced
+		var displacedPanel string
 		var tell *addonapi.ScreenStateEvent
 		s.mu.Lock()
 		now := s.Now()
@@ -322,6 +324,9 @@ func (s *Server) screenOp(c *conn, req addonapi.Request) (any, error) {
 		ok := has && asked && a.screen.opens.take(now)
 		if ok {
 			a.screen.homeAskedAt, a.screen.askedAt = time.Time{}, time.Time{}
+			if owner := s.panelOwnerLocked(); owner != "" {
+				displacedPanel = owner
+			}
 			for oid, o := range s.addons {
 				if o != a && o.screen.held {
 					o.screen.held = false
@@ -347,6 +352,9 @@ func (s *Server) screenOp(c *conn, req addonapi.Request) (any, error) {
 			s.strike(a)
 			return nil, addonapi.Errorf(addonapi.CodeRateLimited, "screen.hold %d at once, then once every %v",
 				addonapi.ScreenOpenBurst, addonapi.ScreenOpenEvery)
+		}
+		if displacedPanel != "" {
+			s.ReleasePanel(displacedPanel, addonapi.PanelReasonPreempted)
 		}
 		for _, d := range others {
 			s.Emit(d.id, addonapi.EventScreenState, d.ev)

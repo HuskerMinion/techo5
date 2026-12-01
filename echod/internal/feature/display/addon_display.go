@@ -41,6 +41,7 @@ type addonUI struct {
 	// until the add-on's scene says otherwise; changedGen goes up with every change to it.
 	changed    map[addonChangedKey]addonChanged
 	changedGen uint64
+	panel      addonPanelUI
 }
 
 // addonChangedKey is one block of an add-on's page or card.
@@ -579,6 +580,7 @@ func (d *Display) addonStart() {
 	addonPics.changed = d.wake
 	addonPics.mu.Unlock()
 	addonhost.Get().SetScreen(addonSink{d})
+	d.panelStart()
 }
 
 // addonCardNow is the card a frame draws over the clock (night: the night clock): the newest

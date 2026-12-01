@@ -39,6 +39,10 @@ const (
 	// LevelHold1 is holding the screen (screen.hold): an add-on keeping its page up, with touches
 	// going only to it and swipes nowhere, when Home Assistant asks.
 	LevelHold1 = "hold1"
+	// LevelPanel1 is taking the whole panel (panel.take): an add-on drawing its own display server on
+	// DRM or the framebuffer, receiving calibrated touches and Back, and streaming 48 kHz PCM audio
+	// through the device's speaker.
+	LevelPanel1 = "panel1"
 )
 
 // EnvSocket names the environment variable the daemon gives an add-on the socket's path in.
@@ -87,6 +91,10 @@ const (
 	// with the volume buttons or on the setup page; it is in bold, and needs CapScreen and a command
 	// or a switch from Home Assistant.
 	CapScreenHold = "screen.hold"
+	// CapPanel ("panel1") lets the add-on take the whole display panel (DRM master or framebuffer) when
+	// asked, receive calibrated touch and Back events while it holds it, and play 48 kHz stereo PCM
+	// through the device's speaker; it is in bold, and needs CapScreen.
+	CapPanel = "panel"
 	// CapVoiceEvents is stage 3's ("voice1"): when somebody talks to the device, as the screen's cue
 	// follows it (voice events), never what is said. CapVoiceTranscripts adds the words heard and the
 	// reply to them; it is a line of its own, in bold, and needs CapVoiceEvents.
@@ -100,7 +108,7 @@ const (
 
 // Capabilities is every capability this level knows, in the order the consent screen lists them.
 var Capabilities = []string{CapCommands, CapEvents, CapSpeak, CapSound, CapTimers, CapKeepAwake, CapSettings,
-	CapEntities, CapMedia, CapScreen, CapScreenHold, CapVoiceEvents, CapVoiceTranscripts, CapHARead, CapHACall}
+	CapEntities, CapMedia, CapScreen, CapScreenHold, CapPanel, CapVoiceEvents, CapVoiceTranscripts, CapHARead, CapHACall}
 
 // Ops an add-on can ask for.
 const (
@@ -136,6 +144,10 @@ const (
 	OpImagePut      = "image.put"
 	OpImageDrop     = "image.drop"
 
+	// Direct panel handoff, with the panel capability.
+	OpPanelTake    = "panel.take"
+	OpPanelRelease = "panel.release"
+
 	// Stage 3, with the voice.events capability.
 	OpVoiceStatus = "voice.status"
 	// Stage 3, with ha.read and ha.call.
@@ -158,6 +170,11 @@ const (
 	EventBack        = "back"
 	EventScreenState = "screen.state"
 	EventChange      = "change"
+
+	// Direct panel handoff, with the panel capability.
+	EventPanelState = "panel.state"
+	EventPanelTouch = "panel.touch"
+	EventPanelKey   = "panel.key"
 
 	// Stage 3, with the voice.events capability.
 	EventVoice = "voice"

@@ -1,0 +1,112 @@
+//go:build !dot && !panel
+
+package screen
+
+import (
+	"image"
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func TestYieldAndReclaimDRMAndFBDev(t *testing.T) {
+	sysDir := t.TempDir()
+	devDir := t.TempDir()
+	oldSys, oldDev, oldGrant, oldRestore := panelSysRoot, panelDevRoot, grantNode, restoreNode
+	t.Cleanup(func() {
+		panelSysRoot, panelDevRoot, grantNode, restoreNode = oldSys, oldDev, oldGrant, oldRestore
+	})
+	panelSysRoot, panelDevRoot = sysDir, devDir
+
+	var granted []string
+	var restored []string
+	grantNode = func(path string, uid uint32) (savedNode, bool) {
+		if _, err := os.Stat(path); err != nil {
+			return savedNode{}, false
+		}
+		granted = append(granted, filepath.Base(path))
+		return savedNode{path: path, uid: 0, gid: 0, mode: 0o600}, true
+	}
+	restoreNode = func(s savedNode) {
+		restored = append(restored, filepath.Base(s.path))
+	}
+
+	// Without DRM connectors, Yield reports fbdev with Show 5 portrait->landscape 90° rotation.
+	fb0 := filepath.Join(devDir, "fb0")
+	if err := os.WriteFile(fb0, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	d := &Device{
+		panelW:    480,
+		panelH:    960,
+		line:      480 * 4,
+		pageBytes: 480 * 960 * 4,
+		pages:     2,
+		mem:       make([]byte, 2*480*960*4),
+		canvas:    image.NewRGBA(image.Rect(0, 0, 960, 480)),
+	}
+	info, err := d.Yield(30001)
+	if err != nil {
+		t.Fatalf("Yield fbdev: %v", err)
+	}
+	if info.Kind != "fbdev" || info.Width != 480 || info.Height != 960 || info.Rotation != 90 {
+		t.Fatalf("fbdev info = %+v", info)
+	}
+	if !d.Yielded() {
+		t.Fatal("Yielded() = false")
+	}
+
+	// While yielded, Present does not write to the framebuffer memory.
+	d.canvas.Pix[0] = 0xff
+	if err := d.Present(); err != nil {
+		t.Fatalf("Present while yielded: %v", err)
+	}
+	for i, b := range d.mem {
+		if b != 0 {
+			t.Fatalf("Present wrote byte %d=%#x while yielded", i, b)
+		}
+	}
+
+	d.Reclaim()
+	if d.Yielded() {
+		t.Fatal("Yielded() stayed true after Reclaim")
+	}
+	if len(restored) != len(granted) || len(restored) == 0 {
+		t.Fatalf("granted=%v restored=%v", granted, restored)
+	}
+	for i, st := range d.stale {
+		if !st {
+			t.Fatalf("page %d not marked stale after Reclaim", i)
+		}
+	}
+
+	// With a connected DRM DSI-1 800x1280 connector, Yield reports DRM with 270° rotation and render node.
+	if err := os.MkdirAll(filepath.Join(devDir, "dri"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range []string{"card0", "renderD128"} {
+		if err := os.WriteFile(filepath.Join(devDir, "dri", n), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	connDir := filepath.Join(sysDir, "class", "drm", "card0-DSI-1")
+	if err := os.MkdirAll(connDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(connDir, "status"), []byte("connected\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(connDir, "modes"), []byte("800x1280\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	drmInfo, err := d.Yield(30001)
+	if err != nil {
+		t.Fatalf("Yield drm: %v", err)
+	}
+	if drmInfo.Kind != "drm" || drmInfo.Connector != "DSI-1" || drmInfo.Rotation != 270 ||
+		filepath.Base(drmInfo.RenderNode) != "renderD128" {
+		t.Fatalf("drm info = %+v", drmInfo)
+	}
+	d.Reclaim()
+}

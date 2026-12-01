@@ -138,16 +138,17 @@ func TestAManifestNamingOtherFilesIsRefused(t *testing.T) {
 	}
 }
 
-// The room an install needs counts its extra files.
+// The room an install needs counts its extra files and keeps storageReserveMB free for updates.
 func TestTheDiskCheckCountsExtraFiles(t *testing.T) {
 	r, _ := filesRig(t, map[string]string{"netbird.tar.gz": strings.Repeat("x", 3<<20)})
-	// 12 MB it says it uses, a binary under a megabyte, one to spare, and three for the file.
-	freeMB = func(string) (int64, error) { return 15, nil }
+	// 12 MB it says it uses, a binary under a megabyte, one to spare, three for the file, plus storageReserveMB.
+	want := int64(16 + storageReserveMB)
+	freeMB = func(string) (int64, error) { return want - 1, nil }
 	err := r.m.Install(context.Background(), "techo5-plex", "0.1.0", r.shown("techo5-plex", "0.1.0"), true)
-	if err == nil || !strings.Contains(err.Error(), "16 MB") {
+	if err == nil || !strings.Contains(err.Error(), "176 MB") {
 		t.Fatalf("with room for all but the extra file: %v", err)
 	}
-	freeMB = func(string) (int64, error) { return 16, nil }
+	freeMB = func(string) (int64, error) { return want, nil }
 	if err := r.m.Install(context.Background(), "techo5-plex", "0.1.0", r.shown("techo5-plex", "0.1.0"), true); err != nil {
 		t.Fatalf("with room for it: %v", err)
 	}
@@ -296,8 +297,54 @@ func TestRoomRefusesSizesThatDoNotAddUp(t *testing.T) {
 			t.Errorf("%s: taken", name)
 		}
 		r := newRig(t)
-		if err := r.m.room(w, "arm"); err == nil {
+		if err := r.m.room("techo5-plex", w, "arm"); err == nil {
 			t.Errorf("%s: room found", name)
 		}
+	}
+}
+
+func TestLargeAddonStorageReserveUpdateAndCap(t *testing.T) {
+	if got := storageMB(12); got != 64 {
+		t.Fatalf("storageMB(12) = %d, want 64", got)
+	}
+	if got := storageMB(40); got != 160 {
+		t.Fatalf("storageMB(40) = %d, want 160", got)
+	}
+	if got := storageMB(800); got != 800+storageSlackMB {
+		t.Fatalf("storageMB(800) = %d, want %d", got, 800+storageSlackMB)
+	}
+
+	r := newRig(t)
+	v := catalog.Version{DiskMB: 760, Binaries: map[string]update.Binary{"arm": {Size: 8 << 20}}}
+	// Fresh install needs 760 + 8 + 1 + 160 = 929 MB.
+	freeMB = func(string) (int64, error) { return 928, nil }
+	if err := r.m.room("techo5-browser", v, "arm"); err == nil {
+		t.Fatal("fresh install accepted below reserve")
+	}
+	freeMB = func(string) (int64, error) { return 929, nil }
+	if err := r.m.room("techo5-browser", v, "arm"); err != nil {
+		t.Fatalf("fresh install refused at exact need: %v", err)
+	}
+
+	// Once state/ already holds 750 MB on disk, an update only needs (760-750) + 8 + 1 + 160 = 179 MB free.
+	state := filepath.Join(r.dir("techo5-browser"), "state")
+	if err := os.MkdirAll(state, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	oldDU := duMB
+	t.Cleanup(func() { duMB = oldDU })
+	duMB = func(p string) int64 {
+		if p == state {
+			return 750
+		}
+		return 0
+	}
+	freeMB = func(string) (int64, error) { return 178, nil }
+	if err := r.m.room("techo5-browser", v, "arm"); err == nil {
+		t.Fatal("update accepted below remaining need + reserve")
+	}
+	freeMB = func(string) (int64, error) { return 179, nil }
+	if err := r.m.room("techo5-browser", v, "arm"); err != nil {
+		t.Fatalf("update double-counted existing state/: %v", err)
 	}
 }

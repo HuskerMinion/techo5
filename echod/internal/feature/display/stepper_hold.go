@@ -116,7 +116,7 @@ func (d *Display) stepperLanded(at image.Point, shown pageID, refused bool) {
 // The touchscreen says nothing of a finger sliding sideways until it lifts, nor of a slow one up or
 // down until its first notch, so it is asked (Wandered).
 func (d *Display) stepperAt(at image.Point, id string, p part) (zone, uint64, bool) {
-	if d.r == nil || stepperWandered() || pinIsOpen() || rowLocked(id) {
+	if d.r == nil || d.panelActive() || stepperWandered() || pinIsOpen() || rowLocked(id) {
 		return zone{}, 0, false
 	}
 	d.mu.Lock()
