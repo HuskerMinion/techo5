@@ -8,6 +8,7 @@ import (
 	"image/draw"
 	"math"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/HuskerMinion/techo5/echod/internal/feature/vapick"
@@ -33,7 +34,7 @@ const (
 
 	// The «what's on» table: a logo column and a program column.
 	pickNowRowH  = 76
-	pickNowLogoW = 110
+	pickNowLogoW = 140
 )
 
 // pickZone is one row as it was last drawn, and the row of the list it is.
@@ -211,11 +212,13 @@ func (r *renderer) pickNowRows() int {
 	return 1
 }
 
-// pickNowRow draws one row of the «what's on» table: the channel's logo on
-// the left, and on the right the program it is showing with the channel's
-// name and the hours it runs under it.
+// pickNowRow draws one row of the «what's on» table: the logo on the left
+// spanning both lines and centered against them, the program it is airing
+// on the first line, and the channel, the episode when the guide has one
+// and the hours it runs on the second. A hairline under each row makes it
+// read as a table.
 func (r *renderer) pickNowRow(b image.Rectangle, it vapick.Item) {
-	box := image.Rect(b.Min.X, b.Min.Y+r.s(4), b.Min.X+r.s(pickNowLogoW), b.Max.Y-r.s(4))
+	box := image.Rect(b.Min.X, b.Min.Y, b.Min.X+r.s(pickNowLogoW), b.Max.Y)
 	if it.Logo != nil {
 		r.drawFitted(box, it.Logo)
 	} else {
@@ -224,20 +227,46 @@ func (r *renderer) pickNowRow(b image.Rectangle, it vapick.Item) {
 			num = strconv.Itoa(it.Number)
 		}
 		nw := r.width(r.body, num)
-		r.text(r.body, num, box.Min.X+(box.Dx()-nw)/2, box.Min.Y+(box.Dy()-r.s(26))/2, amber)
+		r.text(r.body, num, box.Min.X+(box.Dx()-nw)/2, b.Min.Y+(b.Dy()-r.s(26))/2, amber)
 	}
-	tx := box.Max.X + r.s(14)
+	tx := box.Max.X + r.s(16)
 	room := b.Max.X - tx
 	prog := it.Now
 	if prog == "" {
 		prog = "—"
 	}
-	r.text(r.body, r.fit(r.body, prog, room), tx, b.Min.Y+r.s(4), cream)
-	line := it.Title
-	if hrs := nowHours(it); hrs != "" {
-		line += " · " + hrs
+	r.text(r.body, r.fit(r.body, prog, room), tx, b.Min.Y+r.s(6), cream)
+	r.text(r.small, r.fit(r.small, nowExtra(it), room), tx, b.Min.Y+r.s(40), dim)
+	draw.Draw(r.dst, image.Rect(b.Min.X, b.Max.Y, b.Max.X, b.Max.Y+r.s(2)),
+		image.NewUniform(shift(walnut, 26)), image.Point{}, draw.Src)
+}
+
+// nowExtra is the row's second line: the channel, the episode when the
+// guide names one, and the hours the program runs.
+func nowExtra(it vapick.Item) string {
+	parts := []string{it.Title}
+	if sub := cleanSub(it.NowSub); sub != "" && !strings.EqualFold(sub, it.Now) {
+		parts = append(parts, sub)
 	}
-	r.text(r.small, r.fit(r.small, line, room), tx, b.Min.Y+r.s(38), dim)
+	if hrs := nowHours(it); hrs != "" {
+		parts = append(parts, hrs)
+	}
+	return strings.Join(parts, " · ")
+}
+
+// cleanSub is the episode's name out of the guide's sub_title, which packs
+// «episode | year | rating» into one string. What is left when the packing
+// is stripped: nothing counts as an episode name if only a year or a rating
+// was there.
+func cleanSub(s string) string {
+	s = strings.TrimSpace(strings.Split(s, "|")[0])
+	if s == "" || strings.ContainsAny(s, "★⑫⑯") {
+		return ""
+	}
+	if _, err := strconv.Atoi(s); err == nil {
+		return ""
+	}
+	return s
 }
 
 // nowHours is «18:30 – 20:15» for the program on, empty when the guide is quiet.

@@ -99,6 +99,7 @@ type Item struct {
 	ChannelID int
 	LogoID    int
 	Now       string
+	NowSub    string
 	NowStart  int64
 	NowEnd    int64
 
@@ -191,9 +192,10 @@ func (s server) searchTV(q string) ([]Item, error) {
 	}
 
 	type prog struct {
-		Title string `json:"title"`
-		Start string `json:"start"`
-		End   string `json:"end"`
+		Title    string `json:"title"`
+		SubTitle string `json:"sub_title"`
+		Start    string `json:"start"`
+		End      string `json:"end"`
 	}
 	type slot struct {
 		Now *prog `json:"now"`
@@ -236,7 +238,8 @@ func (s server) searchTV(q string) ([]Item, error) {
 		seen[k] = true
 		out = append(out, Item{Kind: "channel", Title: r.Title, Number: r.Number,
 			SrcID: r.SrcID, ChannelID: r.ChannelID, LogoID: r.LogoID,
-			Now: now[k].Title, NowStart: epoch(now[k].Start), NowEnd: epoch(now[k].End)})
+			Now: now[k].Title, NowSub: now[k].SubTitle,
+			NowStart: epoch(now[k].Start), NowEnd: epoch(now[k].End)})
 	}
 	return out, nil
 }
