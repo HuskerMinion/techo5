@@ -300,6 +300,29 @@ func (s server) searchContinue() ([]Item, error) {
 	return out, nil
 }
 
+// Progress is how far the row has run: where a continue-watching row was
+// left, or where an airing program stands between its hours on the guide.
+// false when the row has no clock to run against — a fresh search result,
+// a channel without EPG.
+func (it Item) Progress() (float64, bool) {
+	var frac float64
+	switch {
+	case it.Cont && it.Duration > 0:
+		frac = float64(it.Start) / float64(it.Duration)
+	case it.NowStart > 0 && it.NowEnd > it.NowStart:
+		frac = float64(time.Now().Unix()-it.NowStart) / float64(it.NowEnd-it.NowStart)
+	default:
+		return 0, false
+	}
+	if frac < 0 {
+		frac = 0
+	}
+	if frac > 1 {
+		frac = 1
+	}
+	return frac, true
+}
+
 // epoch reads one of the guide's ISO instants; zero when it says nothing.
 func epoch(iso string) int64 {
 	t, err := time.Parse(time.RFC3339, iso)

@@ -41,13 +41,11 @@ func (d *Display) pickVisible() int {
 	switch {
 	case st.Cont:
 		return d.r.pickTableRows(pickContRowH)
-	case st.TVNow:
-		return d.r.pickTableRows(pickNowRowH)
-	case len(st.Items) > 0 && st.Items[0].Kind == "channel":
+	case !st.TVNow && len(st.Items) > 0 && st.Items[0].Kind == "channel":
 		cols, rows := d.r.pickTVGrid()
 		return cols * rows
 	}
-	return d.r.pickRows()
+	return d.r.pickTableRows(pickNowRowH)
 }
 
 // pickStep is how far a swipe moves: a whole page in the channel grid, one

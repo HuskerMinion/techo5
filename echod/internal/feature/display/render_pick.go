@@ -19,12 +19,9 @@ import (
 // Show 5's pixels, as every page is; r.s scales them to the panel.
 
 const (
-	pickRowH    = 82
-	pickPosterW = 54
-	pickPosterH = 80
-	pickTop     = 140 // the first row's top, under the title and the words that were said
-	pickFoot    = 44  // the counter's line along the foot
-	pickClose   = 56  // the × 's side
+	pickTop   = 140 // the first row's top, under the title and the words that were said
+	pickFoot  = 44  // the counter's line along the foot
+	pickClose = 56  // the × 's side
 
 	// The channel grid: three across, big logos, one card per channel, a
 	// page at a time. Fewer per page is the price of a logo you can read.
@@ -46,14 +43,6 @@ const (
 type pickZone struct {
 	r   image.Rectangle
 	row int
-}
-
-// pickRows is how many rows fit between the top and the counter's line.
-func (r *renderer) pickRows() int {
-	if n := (r.h - r.s(pickTop) - r.s(pickFoot)) / r.s(pickRowH); n > 0 {
-		return n
-	}
-	return 1
 }
 
 // pickTVGrid is the channel grid: three across, as many rows as fit between
@@ -82,37 +71,13 @@ func (r *renderer) pickPage(s scene) {
 
 	from := s.pickFrom
 	var zones []pickZone
-	visible := r.pickRows()
-	rowH := r.s(pickRowH)
-	to := from + visible
-	if to > len(d.Items) {
-		to = len(d.Items)
-	}
-
+	// One row for every list — image left, name and details right, progress
+	// when there is a clock to run against — with one exception: the channel
+	// wall, which is a grid of logos. What changes between sources is the
+	// data, not the drawing.
+	var visible, to int
 	switch {
-	case d.TVNow, d.Cont:
-		// The table: logo (or poster) on the left, the program and its
-		// hours on the right, one channel per row. «Seguir viendo» wears
-		// the same suit but taller rows: poster left, title and its line
-		// right, and a progress bar under the words.
-		h := pickNowRowH
-		if d.Cont {
-			h = pickContRowH
-		}
-		visible = r.pickTableRows(h)
-		rowH = r.s(h)
-		to = from + visible
-		if to > len(d.Items) {
-			to = len(d.Items)
-		}
-		y := r.s(pickTop)
-		for i := from; i < to; i++ {
-			row := image.Rect(r.margin, y, r.w-r.margin, y+rowH-r.s(6))
-			r.pickNowRow(row, d.Items[i])
-			zones = append(zones, pickZone{r: row, row: i})
-			y += rowH
-		}
-	case len(d.Items) > 0 && d.Items[0].Kind == "channel":
+	case len(d.Items) > 0 && d.Items[0].Kind == "channel" && !d.TVNow && !d.Cont:
 		// The channel grid: three across, as many rows as fit, one card per
 		// channel. A page is the whole grid, and a swipe turns pages.
 		cols, rows := r.pickTVGrid()
@@ -132,11 +97,23 @@ func (r *renderer) pickPage(s scene) {
 			zones = append(zones, pickZone{r: cell, row: i})
 		}
 	default:
+		// The table: image left, the program or title and its line right,
+		// and a progress bar when the row has one. «Seguir viendo» wears it
+		// taller: there the poster is the point.
+		h := pickNowRowH
+		if d.Cont {
+			h = pickContRowH
+		}
+		visible = r.pickTableRows(h)
+		rowH := r.s(h)
+		to = from + visible
+		if to > len(d.Items) {
+			to = len(d.Items)
+		}
 		y := r.s(pickTop)
 		for i := from; i < to; i++ {
-			it := d.Items[i]
 			row := image.Rect(r.margin, y, r.w-r.margin, y+rowH-r.s(6))
-			r.pickRow(row, it)
+			r.pickNowRow(row, d.Items[i])
 			zones = append(zones, pickZone{r: row, row: i})
 			y += rowH
 		}
@@ -164,20 +141,6 @@ func pickNote(note string) string {
 		return tr("ui_pick_could_not_start")
 	}
 	return ""
-}
-
-// pickRow draws one row: the poster where it has come, the title and what it is beside it.
-func (r *renderer) pickRow(b image.Rectangle, it vapick.Item) {
-	poster := image.Rect(b.Min.X, b.Min.Y, b.Min.X+r.s(pickPosterW), b.Min.Y+r.s(pickPosterH))
-	if it.Poster != nil {
-		picscale.CatmullRom.Scale(r.dst, poster, it.Poster, coverPart(it.Poster.Bounds(), poster), draw.Src)
-	} else {
-		r.roundFill(poster, float64(r.s(8)), shift(walnut, 10), shift(walnut, 6))
-	}
-	tx := poster.Max.X + r.s(16)
-	room := b.Max.X - tx
-	r.text(r.body, r.fit(r.body, it.Title, room), tx, b.Min.Y+r.s(12), cream)
-	r.text(r.small, r.fit(r.small, pickSub(it), room), tx, b.Min.Y+r.s(44), dim)
 }
 
 // pickTVCell draws one grid card: the logo, big, alone — words over a logo
@@ -247,7 +210,7 @@ func (r *renderer) pickNowRow(b image.Rectangle, it vapick.Item) {
 	tx := box.Max.X + r.s(16)
 	room := b.Max.X - tx
 	prog := it.Now
-	if it.Cont {
+	if it.Cont || prog == "" {
 		prog = it.Title
 	}
 	if prog == "" {
@@ -261,21 +224,18 @@ func (r *renderer) pickNowRow(b image.Rectangle, it vapick.Item) {
 	// thought beside the logo's middle.
 	top := b.Min.Y + (b.Dy()-r.s(72))/2 + r.s(10)
 	r.text(r.body, r.fit(r.body, prog, room), tx, top+r.s(22), cream)
-	second := nowExtra(it)
-	if it.Cont {
+	second := pickSub(it)
+	switch {
+	case it.Cont:
 		second = contExtra(it)
+	case it.Now != "":
+		second = nowExtra(it)
 	}
 	r.text(r.tiny, r.fit(r.tiny, second, room), tx, top+r.s(54), dim)
-	if it.Cont && it.Duration > 0 {
+	if frac, ok := it.Progress(); ok {
 		// the row's progress: a thin bar along its bottom, filled to where
-		// it was left, with the percentage at the right end
-		frac := float64(it.Start) / float64(it.Duration)
-		if frac > 1 {
-			frac = 1
-		}
-		if frac < 0 {
-			frac = 0
-		}
+		// it got — where a continue row was left, or where an airing
+		// program stands between its hours — with the percentage at the end
 		bar := image.Rect(tx, b.Max.Y-r.s(10), b.Max.X, b.Max.Y-r.s(6))
 		draw.Draw(r.dst, bar, image.NewUniform(shift(walnut, 40)), image.Point{}, draw.Src)
 		filled := bar.Min
