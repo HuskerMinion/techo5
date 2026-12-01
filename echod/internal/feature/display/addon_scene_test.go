@@ -4,6 +4,7 @@ package display
 
 import (
 	"bytes"
+	"encoding/binary"
 	"fmt"
 	"image"
 	"image/color"
@@ -510,5 +511,96 @@ func TestAddonMarkIsTheIconOrTheInitials(t *testing.T) {
 	}
 	if c := addonNewestCard(h); c == nil || c.icon != "mdi:chef-hat" {
 		t.Errorf("the card %+v", c)
+	}
+}
+
+// webpSolid is a lossless WebP of w by h pixels filled with col.
+func webpSolid(w, h int, col color.RGBA) []byte {
+	var vp8l bytes.Buffer
+	vp8l.WriteByte(0x2f)
+	_ = binary.Write(&vp8l, binary.LittleEndian, uint32(w-1)|uint32(h-1)<<14)
+	var bits uint64
+	var n uint
+	put := func(v uint64, k uint) {
+		bits |= v << n
+		n += k
+		for n >= 8 {
+			vp8l.WriteByte(byte(bits))
+			bits >>= 8
+			n -= 8
+		}
+	}
+	put(0, 3)
+	for _, sym := range []uint64{uint64(col.G), uint64(col.R), uint64(col.B), uint64(col.A), 0} {
+		put(0b101, 3)
+		put(sym, 8)
+	}
+	if n > 0 {
+		vp8l.WriteByte(byte(bits))
+	}
+	payload := vp8l.Bytes()
+	pad := len(payload) & 1
+	var b bytes.Buffer
+	b.WriteString("RIFF")
+	_ = binary.Write(&b, binary.LittleEndian, uint32(4+8+len(payload)+pad))
+	b.WriteString("WEBP")
+	b.WriteString("VP8L")
+	_ = binary.Write(&b, binary.LittleEndian, uint32(len(payload)))
+	b.Write(payload)
+	if pad == 1 {
+		b.WriteByte(0)
+	}
+	return b.Bytes()
+}
+
+// WebP images decode and scale on every screen build, and list section headings draw in the six named
+// colors kept at 4.5:1 contrast or better on both dark and light themes.
+func TestAddonWebPAndSectionColors(t *testing.T) {
+	want := color.RGBA{40, 150, 210, 255}
+	data := webpSolid(64, 48, want)
+	scaled, err := scaledPicture(data, 32, 24, false)
+	if err != nil {
+		t.Fatalf("scaledPicture WebP: %v", err)
+	}
+	if got := scaled.RGBAAt(16, 12); got != want {
+		t.Errorf("WebP pixel = %v, want %v", got, want)
+	}
+
+	sc := addonapi.Column(
+		addonapi.ImageData(data),
+		addonapi.List(
+			addonapi.Section{Heading: "Produce", Color: "green", Items: []addonapi.Block{addonapi.Text("Spinach")}},
+			addonapi.Section{Heading: "Bakery", Color: "amber", Items: []addonapi.Block{addonapi.Text("Sourdough")}},
+		),
+	)
+	for _, screen := range []string{"show5", "spot"} {
+		if _, err := RenderAddonScene(screen, "Meals", addonapi.OnPage, sc, nil, nil); err != nil {
+			t.Errorf("RenderAddonScene(%s): %v", screen, err)
+		}
+	}
+
+	for _, ground := range []color.RGBA{
+		{24, 20, 18, 255},    // dark
+		{246, 241, 233, 255}, // light
+		{118, 118, 118, 255}, // mid-gray
+	} {
+		pal := scenePalette{ground: ground, accent: color.RGBA{224, 164, 72, 255}, dim: color.RGBA{140, 134, 128, 255}}
+		seen := map[color.RGBA]string{}
+		for _, name := range []string{"amber", "sky", "green", "rose", "violet", "teal"} {
+			got := pal.sectionColor(name)
+			if cr := colorContrast(got, ground); cr < 4.5 {
+				t.Errorf("%s on %v: contrast %.2f < 4.5 (%v)", name, ground, cr, got)
+			}
+			if prev, dup := seen[got]; dup {
+				t.Errorf("%s and %s collapsed to %v on %v", prev, name, got, ground)
+			}
+			seen[got] = name
+		}
+		if pal.sectionColor("") != pal.accent || pal.sectionColor("accent") != pal.accent {
+			t.Error("default or accent section color did not use pal.accent")
+		}
+		if pal.sectionColor("dim") != pal.dim {
+			t.Error("dim section color did not use pal.dim")
+		}
 	}
 }

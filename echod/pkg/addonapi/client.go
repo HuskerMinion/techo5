@@ -413,7 +413,7 @@ func (c *Client) ClearCard(ctx context.Context) error {
 	return c.Call(ctx, OpCardClear, None{}, nil)
 }
 
-// PutImage keeps a JPEG or a PNG on the device under name, for an image block of that name
+// PutImage keeps a JPEG, a PNG or a WebP on the device under name, for an image block of that name
 // (ImageNamed) to show; its header is checked here first as the device checks it. It answers how much
 // of the add-on's MaxImageBudget its images take now. A put that would take more than the budget is
 // refused (too_large): drop one first (DropImage).
@@ -560,7 +560,7 @@ func Countdown(timer string) Block { return Block{Type: BlockProgress, Timer: ti
 // Image is an image fetched from an http(s) address on the LAN or Home Assistant.
 func Image(url string) Block { return Block{Type: BlockImage, URL: url} }
 
-// ImageData is an image of these bytes, a JPEG or a PNG.
+// ImageData is an image of these bytes, a JPEG, a PNG or a WebP.
 func ImageData(b []byte) Block { return Block{Type: BlockImage, Data: b} }
 
 // ImageNamed is the image the add-on put under name (PutImage).

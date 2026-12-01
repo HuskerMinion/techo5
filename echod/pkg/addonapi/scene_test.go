@@ -2,6 +2,7 @@ package addonapi
 
 import (
 	"bytes"
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"image"
@@ -712,5 +713,101 @@ func TestPatched(t *testing.T) {
 	}
 	if got := page.Timers(); !slices.Equal(got, []string{"local:abc"}) {
 		t.Errorf("timers %v", got)
+	}
+}
+
+// webpVP8L is a valid lossless WebP header (and 1-symbol Huffman trees) of w by h pixels.
+func webpVP8L(w, h int) []byte {
+	var vp8l bytes.Buffer
+	vp8l.WriteByte(0x2f)
+	_ = binary.Write(&vp8l, binary.LittleEndian, uint32(w-1)|uint32(h-1)<<14)
+	// 3 zero bits (transforms, color cache, meta codes), then five 1-symbol trees (0b101 + 8 bits each).
+	var bits uint64
+	var n uint
+	put := func(v uint64, k uint) {
+		bits |= v << n
+		n += k
+		for n >= 8 {
+			vp8l.WriteByte(byte(bits))
+			bits >>= 8
+			n -= 8
+		}
+	}
+	put(0, 3)
+	for _, sym := range []uint64{0, 0, 0, 255, 0} {
+		put(0b101, 3)
+		put(sym, 8)
+	}
+	if n > 0 {
+		vp8l.WriteByte(byte(bits))
+	}
+	return riffWebP("VP8L", vp8l.Bytes())
+}
+
+func riffWebP(fourCC string, payload []byte) []byte {
+	pad := len(payload) & 1
+	var b bytes.Buffer
+	b.WriteString("RIFF")
+	_ = binary.Write(&b, binary.LittleEndian, uint32(4+8+len(payload)+pad))
+	b.WriteString("WEBP")
+	b.WriteString(fourCC)
+	_ = binary.Write(&b, binary.LittleEndian, uint32(len(payload)))
+	b.Write(payload)
+	if pad == 1 {
+		b.WriteByte(0)
+	}
+	return b.Bytes()
+}
+
+func TestWebPImages(t *testing.T) {
+	vp8 := riffWebP("VP8 ", []byte{0x10, 0x00, 0x00, 0x9d, 0x01, 0x2a, 64, 0, 48, 0})
+	if w, h, err := ImageDimensions(vp8); err != nil || w != 64 || h != 48 {
+		t.Fatalf("lossy WebP: %dx%d %v", w, h, err)
+	}
+	lossless := webpVP8L(120, 90)
+	if w, h, err := ImageDimensions(lossless); err != nil || w != 120 || h != 90 {
+		t.Fatalf("lossless WebP: %dx%d %v", w, h, err)
+	}
+	if err := ValidScene(OnPage, ImageData(lossless), nil); err != nil {
+		t.Errorf("WebP in a scene: %v", err)
+	}
+	// Extended WebP (VP8X + VP8L) with matching canvas dimensions.
+	vp8x := []byte{'V', 'P', '8', 'X', 10, 0, 0, 0, 0, 0, 0, 0, 119, 0, 0, 89, 0, 0}
+	inner := lossless[12:]
+	var ext bytes.Buffer
+	ext.WriteString("RIFF")
+	_ = binary.Write(&ext, binary.LittleEndian, uint32(4+len(vp8x)+len(inner)))
+	ext.WriteString("WEBP")
+	ext.Write(vp8x)
+	ext.Write(inner)
+	if w, h, err := ImageDimensions(ext.Bytes()); err != nil || w != 120 || h != 90 {
+		t.Fatalf("extended WebP: %dx%d %v", w, h, err)
+	}
+
+	// Oversized WebP is too_large; animated, mismatched, or truncated WebP is bad_request.
+	refuses(t, "a WebP too wide", OnPage, ImageData(webpVP8L(MaxImageLong+1, 32)), CodeTooLarge)
+	anim := slices.Clone(ext.Bytes())
+	anim[20] = 0x02 // VP8X animation bit
+	refuses(t, "an animated WebP", OnPage, ImageData(anim), CodeBadRequest)
+	mismatch := slices.Clone(ext.Bytes())
+	mismatch[24] = 10 // VP8X width-1 = 10 != 119
+	refuses(t, "a VP8X mismatch", OnPage, ImageData(mismatch), CodeBadRequest)
+	refuses(t, "a VP8X with no frame", OnPage, ImageData(riffWebP("VP8X", []byte{0, 0, 0, 0, 9, 0, 0, 9, 0, 0})), CodeBadRequest)
+	refuses(t, "a truncated RIFF WEBP", OnPage, ImageData([]byte("RIFF\xff\x00\x00\x00WEBP")), CodeBadRequest)
+}
+
+func TestSectionColors(t *testing.T) {
+	for _, c := range append([]string{""}, SectionColors...) {
+		sc := List(Section{Heading: "Produce", Color: c, Items: []Block{Text("Spinach")}})
+		if err := ValidScene(OnPage, sc, nil); err != nil {
+			t.Errorf("section color %q: %v", c, err)
+		}
+		if cp := sc.Clone(); cp.Sections[0].Color != c {
+			t.Errorf("Clone dropped section color %q: got %q", c, cp.Sections[0].Color)
+		}
+	}
+	for _, bad := range []string{"red", "accept", "#2e7d32", "rules", "Amber"} {
+		sc := List(Section{Heading: "Produce", Color: bad, Items: []Block{Text("Spinach")}})
+		refuses(t, "section color "+bad, OnPage, sc, CodeBadRequest)
 	}
 }

@@ -153,7 +153,7 @@ func fetchImage(ctx context.Context, u string) ([]byte, error) {
 	if err := haURLProblem(req.URL); err != nil {
 		return nil, err
 	}
-	req.Header.Set("Accept", "image/png, image/jpeg")
+	req.Header.Set("Accept", "image/png, image/jpeg, image/webp")
 	resp, err := imageClient.Do(req)
 	if err != nil {
 		return nil, err

@@ -297,9 +297,9 @@ type ScenePatch struct {
 	Block Block  `json:"block"`
 }
 
-// ImagePut is image.put: a JPEG or a PNG under a name, which a scene's image block shows by that name
-// (Block.Name). It is kept in RAM only, counted toward the add-on's MaxImageBudget, until image.drop,
-// another put of the name, or the add-on's last connection closing.
+// ImagePut is image.put: a JPEG, a PNG or a WebP under a name, which a scene's image block shows by that
+// name (Block.Name). It is kept in RAM only, counted toward the add-on's MaxImageBudget, until
+// image.drop, another put of the name, or the add-on's last connection closing.
 type ImagePut struct {
 	Name string `json:"name"`
 	Data []byte `json:"data"`

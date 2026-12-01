@@ -69,6 +69,9 @@ func TestImageFetchServes(t *testing.T) {
 	})
 	png := []byte("\x89PNG\r\n\x1a\n....")
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if got := r.Header.Get("Accept"); !strings.Contains(got, "image/webp") {
+			t.Errorf("Accept = %q, want image/webp", got)
+		}
 		switch r.URL.Path {
 		case "/big.png":
 			w.Write(make([]byte, addonapi.MaxImage+1))

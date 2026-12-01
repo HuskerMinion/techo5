@@ -450,8 +450,9 @@ daemon's and cannot be hidden or covered: not even by the device's own pill (the
 connection), which over a page sits in the name bar beside the way out, the name kept clear of it. The mark is the icon the catalog's reviewer chose for the
 version (below), or without one the add-on's initials; never an icon the add-on picks, which could pass
 for one of the device's own (a padlock, a phone). Nothing in a block names a color, a position or a size in
-pixels: a card is marked with one of the theme's own colors by name, and there is no accept or decline
-color. The PIN pad and everything behind the settings lock, the settings sheet, the setup page's and
+pixels: a card is marked with one of the theme's own colors by name, a list section's heading with one of
+six named colors kept readable on the theme, and there is no accept or decline color on anything that can
+be pressed. The PIN pad and everything behind the settings lock, the settings sheet, the setup page's and
 DLNA video's questions, Cast's Accept or Decline, alarm and timer ring screens, the call screens, the
 camera's live view and first-run are the device's: while one is up, an add-on's page and card are not
 drawn and get no touches. That is what keeps a page from passing for a question the device asks.
@@ -466,7 +467,7 @@ unknown key is.
 | Block | Fields | Notes |
 | --- | --- | --- |
 | `column`, `row` | `children`, `spacing` | top to bottom, start to end |
-| `list` | `sections`: each `{"heading": "…", "items": [blocks]}` | scrolls, which is the daemon's; no list inside a list; a `row` that is an item may have a picture or an icon at its start (below) |
+| `list` | `sections`: each `{"heading": "…", "color": "…", "items": [blocks]}` | scrolls, which is the daemon's; `color` on a heading is one of `amber`, `sky`, `green`, `rose`, `violet`, `teal`, `accent` (the default) or `dim`, kept readable on the theme; no list inside a list; a `row` that is an item may have a picture or an icon at its start (below) |
 | `card` | `children`, `spacing`, `accent` | `accent` is one of the theme's: `accent`, `dim`, `rules` |
 | `text` | `text`, `size`, `bold`, `align`, `max_lines` | `size`: `small`, `body` (the default), `title`, `huge`; `align`: `start`, `center`, `end`; line breaks kept |
 | `image` | `url`, `name` or `data`, `fit` | one of the three; `fit`: `contain` (the default) or `cover` |
@@ -516,7 +517,7 @@ An image is one of three:
   loopback, link-local or multicast; only the host Home Assistant was given as may be another address.
   The device's Home Assistant sign-in is never sent with it. It may take 10 seconds and 256 KB; one
   that fails is tried again after a minute, and its place is drawn empty meanwhile.
-- `data`: a JPEG or a PNG's bytes (base64 in JSON), which count toward the scene's 64 KB, so bytes suit
+- `data`: a JPEG, a PNG or a WebP's bytes (base64 in JSON), which count toward the scene's 64 KB, so bytes suit
   an icon; the header is checked when the scene is set.
 
 Each is at most 256 KB and 1280 by 800 pixels, either way up, and the device decodes it away from
@@ -638,7 +639,7 @@ With `screen.hold` (which requires `hold1` beside `api1` and `screen1` in the ca
 
 #### image.put, image.drop
 
-`{"name": "photo_1", "data": "…"}` keeps a JPEG or a PNG (base64, at most 256 KB and 1280 by 800
+`{"name": "photo_1", "data": "…"}` keeps a JPEG, a PNG or a WebP (base64, at most 256 KB and 1280 by 800
 pixels either way up, its header checked) on the device under the name, for image blocks of that
 `name` to show; a put of the name again replaces it, and every scene that shows it is drawn again.
 `{"name": "photo_1"}` to `image.drop` lets it go. Both answer `{"used": 2000000, "budget": 8388608}`:

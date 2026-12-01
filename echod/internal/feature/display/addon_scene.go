@@ -18,6 +18,7 @@ import (
 	"unicode/utf8"
 
 	"golang.org/x/image/font"
+	_ "golang.org/x/image/webp" // and WebPs
 
 	"github.com/HuskerMinion/techo5/echod/internal/lib/mdi"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/picscale"
@@ -124,22 +125,23 @@ func sceneFace(k fontKey, px int, bold bool) font.Face {
 // sceneBox is one block where the layout put it. A box in a list has its place in the list's content,
 // from the top of the list's view, which is scrolled by the list's offset when it is drawn.
 type sceneBox struct {
-	b     *addonapi.Block
-	r     image.Rectangle
-	list  int // 1 and up: the list it is in; 0 for none
-	item  bool
-	lines []string // a text's lines, a button's or a chip's one
-	face  font.Face
-	tap   string          // what a tap on it sends: a button's or a chip's id, or a list item's
-	step  int             // a stepper's − (-1) or + (1): a tap on it changes the stepper's number
-	pic   scenePic        // an image's
-	head  bool            // a list's section heading
-	rule  bool            // a rule between a list's items
-	label image.Rectangle // a progress tied to a timer: where its time is written; a stepper's number
-	clip  image.Rectangle // the room it was laid out in, which nothing of it is drawn outside
-	lead  bool            // a list row's icon at its start
-	whole bool            // a list row's picture at its start: shown, in a scroll, only whole
-	in    image.Rectangle // in a list, the item it belongs to, in the list's content: shown with it, whole
+	b         *addonapi.Block
+	r         image.Rectangle
+	list      int // 1 and up: the list it is in; 0 for none
+	item      bool
+	lines     []string // a text's lines, a button's or a chip's one
+	face      font.Face
+	tap       string          // what a tap on it sends: a button's or a chip's id, or a list item's
+	step      int             // a stepper's − (-1) or + (1): a tap on it changes the stepper's number
+	pic       scenePic        // an image's
+	head      bool            // a list's section heading
+	headColor string          // a list section heading's named color (addonapi.SectionColors)
+	rule      bool            // a rule between a list's items
+	label     image.Rectangle // a progress tied to a timer: where its time is written; a stepper's number
+	clip      image.Rectangle // the room it was laid out in, which nothing of it is drawn outside
+	lead      bool            // a list row's icon at its start
+	whole     bool            // a list row's picture at its start: shown, in a scroll, only whole
+	in        image.Rectangle // in a list, the item it belongs to, in the list's content: shown with it, whole
 }
 
 // scenePic is an image's bytes and the key that names them, and the size it was laid out at.
@@ -839,7 +841,7 @@ func (l *sceneLayouter) placeList(b *addonapi.Block, r image.Rectangle) {
 		s := &b.Sections[si]
 		if s.Heading != "" {
 			hb := image.Rect(r.Min.X, y, r.Max.X, y+lineH(head))
-			l.add(sceneBox{b: b, r: hb, lines: []string{l.p.fit(head, upper(s.Heading), r.Dx())}, face: head, head: true})
+			l.add(sceneBox{b: b, r: hb, lines: []string{l.p.fit(head, upper(s.Heading), r.Dx())}, face: head, head: true, headColor: s.Color})
 			y = hb.Max.Y + m.gap[2]
 		}
 		for i := range s.Items {
@@ -975,6 +977,44 @@ func themePalette() scenePalette {
 	return scenePalette{ground: walnut, text: cream, dim: dim, accent: amber, rules: ember, onAccent: onAccent(), surface: surface}
 }
 
+// sectionHues are the six named colors a list section's heading may ask for (addonapi.SectionColors),
+// the same hues the calendar uses (calendarColors).
+var sectionHues = map[string]color.RGBA{
+	"amber":  {224, 164, 72, 255},
+	"sky":    {88, 160, 214, 255},
+	"green":  {118, 186, 112, 255},
+	"rose":   {214, 108, 112, 255},
+	"violet": {168, 128, 210, 255},
+	"teal":   {92, 190, 178, 255},
+}
+
+// sectionColor is the ink for a list section's heading: the theme's accent when none is named, its dim
+// for "dim", or the named hue moved toward white or black only as far as it needs to read at 4.5:1 on
+// the theme's ground.
+func (pal scenePalette) sectionColor(name string) color.RGBA {
+	if name == "dim" {
+		return pal.dim
+	}
+	c, ok := sectionHues[name]
+	if !ok {
+		return pal.accent
+	}
+	if colorContrast(c, pal.ground) >= 4.5 {
+		return c
+	}
+	toward := color.RGBA{255, 255, 255, 255}
+	if colorContrast(color.RGBA{0, 0, 0, 255}, pal.ground) > colorContrast(toward, pal.ground) {
+		toward = color.RGBA{0, 0, 0, 255}
+	}
+	const steps = 40
+	for step := 1; step <= steps; step++ {
+		if try := lerp(c, toward, float64(step)/steps); colorContrast(try, pal.ground) >= 4.5 {
+			return try
+		}
+	}
+	return toward
+}
+
 // sceneTimers answers one of the add-on's timers by its id: how much is left of how much.
 type sceneTimers func(id string) (left, total time.Duration, ok bool)
 
@@ -1041,7 +1081,7 @@ func (p *paint) drawBox(box *sceneBox, r image.Rectangle, m sceneMetrics, pal sc
 		}
 		return
 	case box.head:
-		p.text(box.face, box.lines[0], r.Min.X, r.Min.Y+box.face.Metrics().Ascent.Ceil(), pal.accent)
+		p.text(box.face, box.lines[0], r.Min.X, r.Min.Y+box.face.Metrics().Ascent.Ceil(), pal.sectionColor(box.headColor))
 		return
 	case box.item:
 		return // the item's own blocks are drawn as they come

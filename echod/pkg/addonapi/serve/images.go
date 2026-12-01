@@ -1,11 +1,9 @@
 package serve
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"image"
 	"slices"
 	"time"
 
@@ -166,11 +164,11 @@ func (s *Server) imageOp(a *addon, req addonapi.Request) (any, error) {
 		if !addonapi.ValidName(p.Name) {
 			return nil, bad("an image's name %q is not a name (lowercase letters, digits and underscores, starting with a letter)", p.Name)
 		}
-		if err := addonapi.ImageBytes(p.Data); err != nil {
+		w, h, err := addonapi.ImageDimensions(p.Data)
+		if err != nil {
 			return nil, err
 		}
-		cfg, _, _ := image.DecodeConfig(bytes.NewReader(p.Data))
-		cost := addonapi.ImageCost(cfg.Width, cfg.Height, len(p.Data))
+		cost := addonapi.ImageCost(w, h, len(p.Data))
 		s.mu.Lock()
 		st := &a.images
 		st.init()
@@ -356,9 +354,9 @@ func (s *Server) fetchImage(ctx context.Context, a *addon, u string, epoch uint6
 	cancel()
 	cost := 0
 	if err == nil {
-		if err = addonapi.ImageBytes(b); err == nil {
-			cfg, _, _ := image.DecodeConfig(bytes.NewReader(b))
-			cost = addonapi.ImageCost(cfg.Width, cfg.Height, len(b))
+		var w, h int
+		if w, h, err = addonapi.ImageDimensions(b); err == nil {
+			cost = addonapi.ImageCost(w, h, len(b))
 		}
 	}
 	s.mu.Lock()

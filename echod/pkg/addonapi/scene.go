@@ -2,6 +2,7 @@ package addonapi
 
 import (
 	"bytes"
+	"encoding/binary"
 	"fmt"
 	"image"
 	_ "image/jpeg" // DecodeConfig reads a JPEG's size
@@ -87,6 +88,12 @@ var Fits = []string{"contain", "cover"}
 // green and red of the device's own Answer and Decline are not among them, nor any color by value, so
 // no two blocks of a scene can be an accept and a decline pair.
 var Accents = []string{"accent", "dim", "rules"}
+
+// SectionColors are the colors a list section's heading may be drawn in: six named hues kept readable
+// against whichever theme is in force, the theme's accent (the default), and its dim. Only a list's
+// section heading takes one, never a button, a chip or a card, so nothing pressable can make an accept
+// and decline pair.
+var SectionColors = []string{"amber", "sky", "green", "rose", "violet", "teal", "accent", "dim"}
 
 // Swipe directions.
 const (
@@ -205,8 +212,8 @@ type Block struct {
 	MaxLines int    `json:"max_lines,omitempty"`
 
 	// URL is where an image is fetched from, an http or https address on the LAN or Home Assistant; Data
-	// its bytes instead, a JPEG or a PNG (base64 in JSON); Name one the add-on put (image.put) under that
-	// name. Exactly one of the three. Fit is how it fills its room (Fits).
+	// its bytes instead, a JPEG, a PNG or a WebP (base64 in JSON); Name one the add-on put (image.put) under
+	// that name. Exactly one of the three. Fit is how it fills its room (Fits).
 	URL  string `json:"url,omitempty"`
 	Data []byte `json:"data,omitempty"`
 	Name string `json:"name,omitempty"`
@@ -236,9 +243,11 @@ type Block struct {
 	On bool `json:"on,omitempty"`
 }
 
-// Section is one part of a list: a heading, if it likes, and its items.
+// Section is one part of a list: a heading, if it likes, a color from SectionColors for that heading,
+// and its items.
 type Section struct {
 	Heading string  `json:"heading,omitempty"`
+	Color   string  `json:"color,omitempty"`
 	Items   []Block `json:"items"`
 }
 
@@ -427,6 +436,9 @@ func (c *sceneCheck) block(b *Block, depth int, parent string) error {
 		for _, s := range b.Sections {
 			if err := words(what+"'s heading", s.Heading, MaxLabel, false); err != nil {
 				return err
+			}
+			if s.Color != "" && !slices.Contains(SectionColors, s.Color) {
+				return badScene("%s's heading color is one of %s", what, strings.Join(SectionColors, ", "))
 			}
 			for i := range s.Items {
 				// A list in a list would be a scroll inside a scroll.
@@ -801,21 +813,116 @@ var (
 	jpegMagic = []byte{0xff, 0xd8, 0xff}
 )
 
-// ImageBytes checks an image's bytes: a JPEG or a PNG, at most MaxImage bytes and MaxImageLong by
-// MaxImageShort pixels either way up, as its header says. Only the header is read; the daemon decodes
-// the rest when it draws it, and refuses one whose pixels are not what its header said.
-func ImageBytes(b []byte) error {
+// isWebP is whether b begins with a RIFF WEBP header.
+func isWebP(b []byte) bool {
+	return len(b) >= 12 && string(b[:4]) == "RIFF" && string(b[8:12]) == "WEBP"
+}
+
+// webpSize reads a still WebP image's width and height from its RIFF chunks (VP8, VP8L or VP8X), using
+// only the standard library so addonapi keeps no dependency outside it. Animated WebP (VP8X's animation
+// bit) is refused, and a VP8X canvas must match the VP8 or VP8L frame inside it.
+func webpSize(b []byte) (int, int, bool) {
+	if !isWebP(b) {
+		return 0, 0, false
+	}
+	riffLen := binary.LittleEndian.Uint32(b[4:8])
+	if riffLen < 4 || uint64(8)+uint64(riffLen) > uint64(len(b)) {
+		return 0, 0, false
+	}
+	rest := b[12 : 8+int(riffLen)]
+	var seenVP8X bool
+	var xw, xh int
+	for len(rest) >= 8 {
+		fourCC := string(rest[:4])
+		chunkLen := binary.LittleEndian.Uint32(rest[4:8])
+		rest = rest[8:]
+		if uint64(chunkLen) > uint64(len(rest)) {
+			return 0, 0, false
+		}
+		chunk := rest[:chunkLen]
+		switch fourCC {
+		case "VP8 ":
+			if len(chunk) < 10 || chunk[0]&1 != 0 || chunk[3] != 0x9d || chunk[4] != 0x01 || chunk[5] != 0x2a {
+				return 0, 0, false
+			}
+			w := int(chunk[7]&0x3f)<<8 | int(chunk[6])
+			h := int(chunk[9]&0x3f)<<8 | int(chunk[8])
+			if w <= 0 || h <= 0 || (seenVP8X && (w != xw || h != xh)) {
+				return 0, 0, false
+			}
+			return w, h, true
+		case "VP8L":
+			if len(chunk) < 5 || chunk[0] != 0x2f {
+				return 0, 0, false
+			}
+			bits := binary.LittleEndian.Uint32(chunk[1:5])
+			if bits>>29 != 0 {
+				return 0, 0, false
+			}
+			w, h := int(bits&0x3fff)+1, int((bits>>14)&0x3fff)+1
+			if seenVP8X && (w != xw || h != xh) {
+				return 0, 0, false
+			}
+			return w, h, true
+		case "VP8X":
+			if seenVP8X || len(chunk) != 10 || chunk[0]&0x02 != 0 {
+				return 0, 0, false
+			}
+			w := int(uint32(chunk[4])|uint32(chunk[5])<<8|uint32(chunk[6])<<16) + 1
+			h := int(uint32(chunk[7])|uint32(chunk[8])<<8|uint32(chunk[9])<<16) + 1
+			if uint64(w)*uint64(h) > 1<<31-1 {
+				return 0, 0, false
+			}
+			seenVP8X, xw, xh = true, w, h
+		}
+		adv := int(chunkLen)
+		if adv&1 == 1 {
+			if adv == len(rest) {
+				return 0, 0, false
+			}
+			adv++
+		}
+		rest = rest[adv:]
+	}
+	return 0, 0, false
+}
+
+// ImageDimensions checks an image's bytes and returns its header's width and height: a JPEG, a PNG or a
+// WebP, at most MaxImage bytes and MaxImageLong by MaxImageShort pixels either way up. Only the header
+// is read; the daemon decodes the rest when it draws it, and refuses one whose pixels are not what its
+// header said.
+func ImageDimensions(b []byte) (int, int, error) {
 	if len(b) > MaxImage {
-		return tooLarge("an image is at most %d bytes", MaxImage)
+		return 0, 0, tooLarge("an image is at most %d bytes", MaxImage)
+	}
+	if isWebP(b) {
+		w, h, ok := webpSize(b)
+		if !ok {
+			return 0, 0, badScene("the image does not read as a JPEG, a PNG or a WebP")
+		}
+		if err := ImageSize(w, h); err != nil {
+			return 0, 0, err
+		}
+		return w, h, nil
 	}
 	if !bytes.HasPrefix(b, pngMagic) && !bytes.HasPrefix(b, jpegMagic) {
-		return badScene("an image is a JPEG or a PNG")
+		return 0, 0, badScene("an image is a JPEG, a PNG or a WebP")
 	}
 	cfg, format, err := image.DecodeConfig(bytes.NewReader(b))
 	if err != nil || (format != "png" && format != "jpeg") {
-		return badScene("the image does not read as a JPEG or a PNG")
+		return 0, 0, badScene("the image does not read as a JPEG, a PNG or a WebP")
 	}
-	return ImageSize(cfg.Width, cfg.Height)
+	if err := ImageSize(cfg.Width, cfg.Height); err != nil {
+		return 0, 0, err
+	}
+	return cfg.Width, cfg.Height, nil
+}
+
+// ImageBytes checks an image's bytes: a JPEG, a PNG or a WebP, at most MaxImage bytes and MaxImageLong
+// by MaxImageShort pixels either way up, as its header says.
+func ImageBytes(b []byte) error {
+	_, _, err := ImageDimensions(b)
+	return err
 }
 
 // ImageSize checks an image's pixels: MaxImageLong on its longer side and MaxImageShort on its
@@ -862,7 +969,7 @@ func (b Block) Clone() Block {
 	if b.Sections != nil {
 		ss := make([]Section, len(b.Sections))
 		for i, s := range b.Sections {
-			ss[i] = Section{Heading: s.Heading, Items: make([]Block, len(s.Items))}
+			ss[i] = Section{Heading: s.Heading, Color: s.Color, Items: make([]Block, len(s.Items))}
 			for j := range s.Items {
 				ss[i].Items[j] = s.Items[j].Clone()
 			}
