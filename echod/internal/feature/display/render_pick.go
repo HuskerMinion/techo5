@@ -243,7 +243,7 @@ func (r *renderer) pickNowRow(b image.Rectangle, it vapick.Item) {
 	// within the block, close under it the info line: the pair reads as one
 	// thought beside the logo's middle.
 	top := b.Min.Y + (b.Dy()-r.s(72))/2 + r.s(10)
-	r.text(r.body, r.fit(r.body, prog, room), tx, top+r.s(12), cream)
+	r.text(r.body, r.fit(r.body, prog, room), tx, top+r.s(22), cream)
 	r.text(r.tiny, r.fit(r.tiny, nowExtra(it), room), tx, top+r.s(46), dim)
 	draw.Draw(r.dst, image.Rect(b.Min.X, b.Max.Y, b.Max.X, b.Max.Y+r.s(2)),
 		image.NewUniform(shift(walnut, 26)), image.Point{}, draw.Src)
