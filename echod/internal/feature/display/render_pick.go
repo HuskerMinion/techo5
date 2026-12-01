@@ -32,9 +32,10 @@ const (
 	pickTVCellH = 200
 	pickTVGap   = 12
 
-	// The «what's on» table: a logo column and a program column.
-	pickNowRowH  = 76
-	pickNowLogoW = 140
+	// The «what's on» table: a logo column and a program column. The row is
+	// two lines tall and both columns center against those two lines.
+	pickNowRowH  = 96
+	pickNowLogoW = 170
 )
 
 // pickZone is one row as it was last drawn, and the row of the list it is.
@@ -235,8 +236,11 @@ func (r *renderer) pickNowRow(b image.Rectangle, it vapick.Item) {
 	if prog == "" {
 		prog = "—"
 	}
-	r.text(r.body, r.fit(r.body, prog, room), tx, b.Min.Y+r.s(6), cream)
-	r.text(r.small, r.fit(r.small, nowExtra(it), room), tx, b.Min.Y+r.s(40), dim)
+	// the two lines as one block, centered against the row — and so against
+	// the logo, which fills the row's whole height
+	top := b.Min.Y + (b.Dy()-r.s(56))/2
+	r.text(r.body, r.fit(r.body, prog, room), tx, top, cream)
+	r.text(r.small, r.fit(r.small, nowExtra(it), room), tx, top+r.s(34), dim)
 	draw.Draw(r.dst, image.Rect(b.Min.X, b.Max.Y, b.Max.X, b.Max.Y+r.s(2)),
 		image.NewUniform(shift(walnut, 26)), image.Point{}, draw.Src)
 }
