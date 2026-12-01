@@ -76,6 +76,7 @@ type rawItem struct {
 	Number    int `json:"number"`
 	SrcID     int `json:"src_id"`
 	ChannelID int `json:"channel_id"`
+	LogoID    int `json:"logo_id"`
 }
 
 // Item is one result as the screen is told about it: enough to draw a row and to name the target back
@@ -91,16 +92,22 @@ type Item struct {
 	RatingKey string
 
 	// For a channel: its number on the remote, and where to ask for it. Now is
-	// what the guide says is on at this moment, empty when the guide is quiet.
+	// what the guide says is on at this moment, empty when the guide is quiet,
+	// with the hours it runs beside it.
 	Number    int
 	SrcID     int
 	ChannelID int
+	LogoID    int
 	Now       string
+	NowStart  int64
+	NowEnd    int64
 
 	// Thumb is the poster's path on the server, empty for a result with no picture.
 	Thumb string
 	// Poster is the picture once it has been fetched and decoded, nil until then.
 	Poster *image.RGBA
+	// Logo is a channel's picture, fetched where a film's poster would be.
+	Logo *image.RGBA
 }
 
 // playTarget is what a tap sends back: the server's kind of provider (everything it searches is a
@@ -115,7 +122,9 @@ type playTarget struct {
 
 func (it Item) target() playTarget {
 	if it.Kind == "channel" {
-		return playTarget{Kind: "channel", SrcID: it.SrcID, ChannelID: it.ChannelID}
+		// The server's name for a live channel target is darr, after the
+		// source it streams from; the row's kind is what the list calls it.
+		return playTarget{Kind: "darr", SrcID: it.SrcID, ChannelID: it.ChannelID}
 	}
 	return playTarget{Kind: "plex", LibraryID: it.LibraryID, RatingKey: it.RatingKey}
 }
@@ -156,8 +165,13 @@ func (s server) search(q string) ([]Item, error) {
 
 // tvPrefix on a search word is the TV list: not a media search at all, but
 // the channel list with what the guide says is on. «tv:» alone is every
-// channel; «tv:antena» is the ones that match.
-const tvPrefix = "tv:"
+// channel; «tv:antena» is the ones that match. tvNowPrefix is the same list
+// asked as «what's on»: the screen draws it as a table, logo left, program
+// and its hours right.
+const (
+	tvPrefix    = "tv:"
+	tvNowPrefix = "tvnow:"
+)
 
 // searchTV asks the server for the channel list and folds in the guide's
 // «now» for each channel, so a row can say what it is giving right now. The
@@ -176,12 +190,15 @@ func (s server) searchTV(q string) ([]Item, error) {
 		return nil, fmt.Errorf("vapick: the channel answer is not what it should be: %w", err)
 	}
 
-	type slot struct {
-		Now *struct {
-			Title string `json:"title"`
-		} `json:"now"`
+	type prog struct {
+		Title string `json:"title"`
+		Start string `json:"start"`
+		End   string `json:"end"`
 	}
-	now := map[[2]int]string{}
+	type slot struct {
+		Now *prog `json:"now"`
+	}
+	now := map[[2]int]prog{}
 	asked := map[int]bool{}
 	for _, r := range reply.Items {
 		if r.SrcID != 0 && r.ChannelID != 0 && !asked[r.SrcID] {
@@ -200,7 +217,7 @@ func (s server) searchTV(q string) ([]Item, error) {
 			for cid, sl := range g.Channels {
 				id, e := strconv.Atoi(cid)
 				if e == nil && sl.Now != nil && sl.Now.Title != "" {
-					now[[2]int{r.SrcID, id}] = sl.Now.Title
+					now[[2]int{r.SrcID, id}] = *sl.Now
 				}
 			}
 		}
@@ -218,9 +235,19 @@ func (s server) searchTV(q string) ([]Item, error) {
 		}
 		seen[k] = true
 		out = append(out, Item{Kind: "channel", Title: r.Title, Number: r.Number,
-			SrcID: r.SrcID, ChannelID: r.ChannelID, Now: now[k]})
+			SrcID: r.SrcID, ChannelID: r.ChannelID, LogoID: r.LogoID,
+			Now: now[k].Title, NowStart: epoch(now[k].Start), NowEnd: epoch(now[k].End)})
 	}
 	return out, nil
+}
+
+// epoch reads one of the guide's ISO instants; zero when it says nothing.
+func epoch(iso string) int64 {
+	t, err := time.Parse(time.RFC3339, iso)
+	if err != nil {
+		return 0
+	}
+	return t.Unix()
 }
 
 // yearText is a year as the library stored it: a number in some, words in others, and nothing in
@@ -245,6 +272,12 @@ func yearText(raw json.RawMessage) string {
 func (s server) poster(libraryID int, path string) ([]byte, error) {
 	u := fmt.Sprintf("%s/api/plex/image/%d?path=%s", s.url, libraryID, url.QueryEscape(path))
 	return s.fetch(u, posterWait, "poster")
+}
+
+// logo fetches a channel's picture through the server's Dispatcharr proxy.
+func (s server) logo(srcID, logoID int) ([]byte, error) {
+	u := fmt.Sprintf("%s/api/darr/%d/logo/%d", s.url, srcID, logoID)
+	return s.fetch(u, posterWait, "logo")
 }
 
 // play tells the server a row was tapped: it resolves the stream for this device and sends it to the

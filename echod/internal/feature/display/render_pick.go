@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"image"
 	"image/draw"
+	"math"
 	"strconv"
+	"time"
 
 	"github.com/HuskerMinion/techo5/echod/internal/feature/vapick"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/picscale"
@@ -17,12 +19,21 @@ import (
 
 const (
 	pickRowH    = 82
-	pickTVRowH  = 36 // a channel row is words, not a poster: they pack tighter
 	pickPosterW = 54
 	pickPosterH = 80
 	pickTop     = 140 // the first row's top, under the title and the words that were said
 	pickFoot    = 44  // the counter's line along the foot
 	pickClose   = 56  // the × 's side
+
+	// The channel grid: three across, big logos, one card per channel, a
+	// page at a time. Fewer per page is the price of a logo you can read.
+	pickTVCols  = 3
+	pickTVCellH = 200
+	pickTVGap   = 12
+
+	// The «what's on» table: a logo column and a program column.
+	pickNowRowH  = 76
+	pickNowLogoW = 110
 )
 
 // pickZone is one row as it was last drawn, and the row of the list it is.
@@ -39,13 +50,14 @@ func (r *renderer) pickRows() int {
 	return 1
 }
 
-// pickTVRows is how many channel rows fit: a channel is words, not a poster,
-// so they pack tighter — the list is long and nobody should swipe much.
-func (r *renderer) pickTVRows() int {
-	if n := (r.h - r.s(pickTop) - r.s(pickFoot)) / r.s(pickTVRowH); n > 0 {
-		return n
+// pickTVGrid is the channel grid: three across, as many rows as fit between
+// the title and the counter's line. One swipe turns one whole page of it.
+func (r *renderer) pickTVGrid() (cols, rows int) {
+	rows = (r.h - r.s(pickTop) - r.s(pickFoot)) / r.s(pickTVCellH)
+	if rows < 1 {
+		rows = 1
 	}
-	return 1
+	return pickTVCols, rows
 }
 
 // pickPage draws the list from pickFrom, and remembers where every row and the × ended up, for the
@@ -62,28 +74,60 @@ func (r *renderer) pickPage(s scene) {
 	closeBtn := image.Rect(r.w-r.margin-r.s(pickClose), r.s(64), r.w-r.margin, r.s(64)+r.s(pickClose))
 	r.labelButton(closeBtn, "×", btnSecondary)
 
-	from, visible := s.pickFrom, r.pickRows()
+	from := s.pickFrom
+	var zones []pickZone
+	visible := r.pickRows()
 	rowH := r.s(pickRowH)
-	if len(d.Items) > 0 && d.Items[0].Kind == "channel" {
-		visible, rowH = r.pickTVRows(), r.s(pickTVRowH)
-	}
 	to := from + visible
 	if to > len(d.Items) {
 		to = len(d.Items)
 	}
 
-	var zones []pickZone
-	y := r.s(pickTop)
-	for i := from; i < to; i++ {
-		it := d.Items[i]
-		row := image.Rect(r.margin, y, r.w-r.margin, y+rowH-r.s(6))
-		if it.Kind == "channel" {
-			r.pickTVRow(row, it)
-		} else {
-			r.pickRow(row, it)
+	switch {
+	case d.TVNow:
+		// The «what's on» table: logo on the left, the program and its
+		// hours on the right, one channel per row.
+		visible = r.pickNowRows()
+		rowH = r.s(pickNowRowH)
+		to = from + visible
+		if to > len(d.Items) {
+			to = len(d.Items)
 		}
-		zones = append(zones, pickZone{r: row, row: i})
-		y += rowH
+		y := r.s(pickTop)
+		for i := from; i < to; i++ {
+			row := image.Rect(r.margin, y, r.w-r.margin, y+rowH-r.s(6))
+			r.pickNowRow(row, d.Items[i])
+			zones = append(zones, pickZone{r: row, row: i})
+			y += rowH
+		}
+	case len(d.Items) > 0 && d.Items[0].Kind == "channel":
+		// The channel grid: three across, as many rows as fit, one card per
+		// channel. A page is the whole grid, and a swipe turns pages.
+		cols, rows := r.pickTVGrid()
+		visible = cols * rows
+		to = from + visible
+		if to > len(d.Items) {
+			to = len(d.Items)
+		}
+		cw := (r.w - 2*r.margin - (cols-1)*r.s(pickTVGap)) / cols
+		ch := r.s(pickTVCellH)
+		for i := from; i < to; i++ {
+			c, rw := (i-from)%cols, (i-from)/cols
+			x := r.margin + c*(cw+r.s(pickTVGap))
+			y := r.s(pickTop) + rw*(ch+r.s(pickTVGap))
+			cell := image.Rect(x, y, x+cw, y+ch)
+			r.pickTVCell(cell, d.Items[i])
+			zones = append(zones, pickZone{r: cell, row: i})
+		}
+	default:
+		y := r.s(pickTop)
+		for i := from; i < to; i++ {
+			it := d.Items[i]
+			row := image.Rect(r.margin, y, r.w-r.margin, y+rowH-r.s(6))
+			r.pickRow(row, it)
+			zones = append(zones, pickZone{r: row, row: i})
+			y += rowH
+		}
 	}
 
 	r.zmu.Lock()
@@ -124,21 +168,84 @@ func (r *renderer) pickRow(b image.Rectangle, it vapick.Item) {
 	r.text(r.small, r.fit(r.small, pickSub(it), room), tx, b.Min.Y+r.s(44), dim)
 }
 
-// pickTVRow draws one channel row: no poster — the number it has on the
-// remote, the name, and what the guide says is on at this minute.
-func (r *renderer) pickTVRow(b image.Rectangle, it vapick.Item) {
-	num := "—"
+// pickTVCell draws one grid card: the logo, big, alone — words over a logo
+// only muddy it. A channel without a logo wears its name instead, centered,
+// so every card says something.
+func (r *renderer) pickTVCell(b image.Rectangle, it vapick.Item) {
+	r.roundFill(b, float64(r.s(12)), shift(walnut, 10), shift(walnut, 6))
+	inner := b.Inset(r.s(16))
+	if it.Logo != nil {
+		r.drawFitted(inner, it.Logo)
+		return
+	}
+	name := it.Title
 	if it.Number > 0 {
-		num = strconv.Itoa(it.Number)
+		name = strconv.Itoa(it.Number) + " · " + it.Title
 	}
-	nw := r.width(r.small, "000")
-	r.text(r.small, num, b.Min.X+r.s(8), b.Min.Y+r.s(9), amber)
-	tx := b.Min.X + r.s(8) + nw + r.s(12)
-	room := b.Max.X - tx - r.s(8)
-	r.text(r.body, r.fit(r.body, it.Title, room), tx, b.Min.Y+r.s(1), cream)
-	if it.Now != "" {
-		r.text(r.tiny, r.fit(r.tiny, it.Now, room), tx, b.Min.Y+r.s(20), dim)
+	name = r.fit(r.body, name, inner.Dx())
+	nw := r.width(r.body, name)
+	r.text(r.body, name, inner.Min.X+(inner.Dx()-nw)/2, inner.Min.Y+(inner.Dy()-r.s(26))/2, cream)
+}
+
+// drawFitted puts a picture inside a box at its own shape, centered: a logo
+// is never cropped, whatever the channel drew for it.
+func (r *renderer) drawFitted(box image.Rectangle, img *image.RGBA) {
+	ib := img.Bounds()
+	if ib.Empty() || box.Dx() <= 0 || box.Dy() <= 0 {
+		return
 	}
+	sc := math.Min(float64(box.Dx())/float64(ib.Dx()), float64(box.Dy())/float64(ib.Dy()))
+	w := max(1, int(float64(ib.Dx())*sc+0.5))
+	h := max(1, int(float64(ib.Dy())*sc+0.5))
+	x := box.Min.X + (box.Dx()-w)/2
+	y := box.Min.Y + (box.Dy()-h)/2
+	picscale.CatmullRom.Scale(r.dst, image.Rect(x, y, x+w, y+h), img, ib, draw.Over)
+}
+
+// pickNowRows is how many «what's on» rows fit between the title and the
+// counter's line.
+func (r *renderer) pickNowRows() int {
+	if n := (r.h - r.s(pickTop) - r.s(pickFoot)) / r.s(pickNowRowH); n > 0 {
+		return n
+	}
+	return 1
+}
+
+// pickNowRow draws one row of the «what's on» table: the channel's logo on
+// the left, and on the right the program it is showing with the channel's
+// name and the hours it runs under it.
+func (r *renderer) pickNowRow(b image.Rectangle, it vapick.Item) {
+	box := image.Rect(b.Min.X, b.Min.Y+r.s(4), b.Min.X+r.s(pickNowLogoW), b.Max.Y-r.s(4))
+	if it.Logo != nil {
+		r.drawFitted(box, it.Logo)
+	} else {
+		num := "—"
+		if it.Number > 0 {
+			num = strconv.Itoa(it.Number)
+		}
+		nw := r.width(r.body, num)
+		r.text(r.body, num, box.Min.X+(box.Dx()-nw)/2, box.Min.Y+(box.Dy()-r.s(26))/2, amber)
+	}
+	tx := box.Max.X + r.s(14)
+	room := b.Max.X - tx
+	prog := it.Now
+	if prog == "" {
+		prog = "—"
+	}
+	r.text(r.body, r.fit(r.body, prog, room), tx, b.Min.Y+r.s(4), cream)
+	line := it.Title
+	if hrs := nowHours(it); hrs != "" {
+		line += " · " + hrs
+	}
+	r.text(r.small, r.fit(r.small, line, room), tx, b.Min.Y+r.s(38), dim)
+}
+
+// nowHours is «18:30 – 20:15» for the program on, empty when the guide is quiet.
+func nowHours(it vapick.Item) string {
+	if it.NowStart == 0 || it.NowEnd == 0 {
+		return ""
+	}
+	return time.Unix(it.NowStart, 0).Format("15:04") + " – " + time.Unix(it.NowEnd, 0).Format("15:04")
 }
 
 // pickSub is the row's second line: a film's year, an episode's place in its series, a series' word.

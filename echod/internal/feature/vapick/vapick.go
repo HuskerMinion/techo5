@@ -48,6 +48,9 @@ type State struct {
 	// Note is a locale key for something that went wrong since the list went up, empty for none.
 	Note  string
 	Items []Item
+	// TVNow says the channel list is the «what's on» table: logo left, the
+	// program and its hours right.
+	TVNow bool
 	// Gen numbers the list: every search is a new one, so the screen can light for each list once,
 	// the way it lights once for each video.
 	Gen int
@@ -61,6 +64,7 @@ type Feature struct {
 	note   string
 	items  []Item
 	show   bool
+	tvnow  bool // the list is the «what's on» table, not the logo wall
 	deadln time.Time
 	timer  *time.Timer
 
@@ -115,12 +119,23 @@ func (f *Feature) Show(q string) (int, error) {
 		return 0, fmt.Errorf("vapick: videos are off on this device")
 	}
 	// A tv: word is the channel list, not a media search; the header shows it
-	// as TV, with the filter word after it when there is one.
+	// as TV, with the filter word after it when there is one. A tvnow: word is
+	// the same list asked as «what's on», drawn as a table.
 	tv := strings.HasPrefix(q, tvPrefix)
+	now := strings.HasPrefix(q, tvNowPrefix)
 	var items []Item
 	var err error
 	disp := q
-	if tv {
+	switch {
+	case now:
+		word := strings.TrimSpace(strings.TrimPrefix(q, tvNowPrefix))
+		items, err = s.searchTV(word)
+		if word == "" {
+			disp = "Ahora en la tele"
+		} else {
+			disp = "Ahora · " + word
+		}
+	case tv:
 		word := strings.TrimSpace(strings.TrimPrefix(q, tvPrefix))
 		items, err = s.searchTV(word)
 		if word == "" {
@@ -128,7 +143,7 @@ func (f *Feature) Show(q string) (int, error) {
 		} else {
 			disp = "TV · " + word
 		}
-	} else {
+	default:
 		items, err = s.search(q)
 	}
 	if err != nil {
@@ -139,6 +154,7 @@ func (f *Feature) Show(q string) (int, error) {
 	f.gen++
 	gen := f.gen
 	f.query, f.note = disp, ""
+	f.tvnow = now
 	f.items = items
 	f.show = len(items) > 0
 	if f.show {
@@ -156,22 +172,34 @@ func (f *Feature) Show(q string) (int, error) {
 }
 
 // posters fills the list's pictures in, one at a time, until the list is gone or replaced. A poster
-// that will not come is left out: the row shows its words alone.
+// that will not come is left out: the row shows its words alone. A channel's logo travels the same
+// road through its own door on the server.
 func (f *Feature) posters(s server, gen, n int) {
 	for i := 0; i < n; i++ {
 		f.mu.Lock()
 		stale, thumb, lib := gen != f.gen || !f.show, "", 0
+		logo := [2]int{} // source and logo of a channel's picture, zero for not-one
 		if !stale && i < len(f.items) {
-			thumb, lib = f.items[i].Thumb, f.items[i].LibraryID
+			it := f.items[i]
+			thumb, lib = it.Thumb, it.LibraryID
+			if it.Kind == "channel" && it.LogoID > 0 {
+				logo = [2]int{it.SrcID, it.LogoID}
+			}
 		}
 		f.mu.Unlock()
 		if stale {
 			return
 		}
-		if thumb == "" {
-			continue
+		var b []byte
+		var err error
+		switch {
+		case logo[0] != 0:
+			b, err = s.logo(logo[0], logo[1])
+		case thumb != "":
+			b, err = s.poster(lib, thumb)
+		default:
+			continue // nothing to fetch for this row
 		}
-		b, err := s.poster(lib, thumb)
 		if err != nil {
 			slog.Debug("vapick: poster", "err", err)
 			continue
@@ -182,9 +210,17 @@ func (f *Feature) posters(s server, gen, n int) {
 			continue
 		}
 		f.mu.Lock()
-		fresh := gen == f.gen && i < len(f.items) && f.items[i].Poster == nil
-		if fresh {
-			f.items[i].Poster = img
+		fresh := gen == f.gen && i < len(f.items)
+		if fresh && logo[0] != 0 {
+			fresh = f.items[i].Logo == nil
+			if fresh {
+				f.items[i].Logo = img
+			}
+		} else if fresh {
+			fresh = f.items[i].Poster == nil
+			if fresh {
+				f.items[i].Poster = img
+			}
 		}
 		f.mu.Unlock()
 		if fresh {
@@ -299,7 +335,7 @@ func (f *Feature) closeLocked() {
 	f.stopLocked()
 	f.show = false
 	f.items = nil
-	f.query, f.note = "", ""
+	f.query, f.note, f.tvnow = "", "", false
 }
 
 func (f *Feature) stopLocked() {
@@ -320,7 +356,7 @@ func (f *Feature) Showing() bool {
 func (f *Feature) State() State {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	st := State{Showing: f.show, Query: f.query, Note: f.note, Gen: f.gen}
+	st := State{Showing: f.show, Query: f.query, Note: f.note, Gen: f.gen, TVNow: f.tvnow}
 	if f.show {
 		st.Items = slices.Clone(f.items)
 	}

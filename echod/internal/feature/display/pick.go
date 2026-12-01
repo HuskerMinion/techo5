@@ -37,10 +37,26 @@ func (d *Display) pickVisible() int {
 	if d.r == nil {
 		return 3
 	}
-	if st := vapick.Get().State(); len(st.Items) > 0 && st.Items[0].Kind == "channel" {
-		return d.r.pickTVRows()
+	st := vapick.Get().State()
+	switch {
+	case st.TVNow:
+		return d.r.pickNowRows()
+	case len(st.Items) > 0 && st.Items[0].Kind == "channel":
+		cols, rows := d.r.pickTVGrid()
+		return cols * rows
 	}
 	return d.r.pickRows()
+}
+
+// pickStep is how far a swipe moves: a whole page in the channel grid, one
+// row everywhere else — ninety-odd channels turn two rows at a time in the
+// grid, and the «what's on» table reads row by row.
+func (d *Display) pickStep() int {
+	st := vapick.Get().State()
+	if !st.TVNow && len(st.Items) > 0 && st.Items[0].Kind == "channel" {
+		return d.pickVisible()
+	}
+	return 1
 }
 
 // pickGesture is a finger on the picker: a row plays that one, the × closes the list, and a swipe
@@ -57,9 +73,9 @@ func (d *Display) pickGesture(g touch.Gesture) {
 			go vapick.Get().Tap(row)
 		}
 	case touch.SwipeUp:
-		d.scrollPick(1)
+		d.scrollPick(d.pickStep())
 	case touch.SwipeDown:
-		d.scrollPick(-1)
+		d.scrollPick(-d.pickStep())
 	}
 }
 
