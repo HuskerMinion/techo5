@@ -53,6 +53,26 @@ func (a *addonEntities) set(id string, state any) error {
 	return nil
 }
 
+// ensureEntities makes g's entities before its socket opens, so an entity.set sent right after hello
+// lands on the entities Home Assistant is about to list rather than failing before Entities runs.
+func (h *Host) ensureEntities(g addons.APIGrant) {
+	if !addons.Supported() {
+		return
+	}
+	name := g.Name
+	if name == "" {
+		name = h.names()[g.ID]
+	}
+	if name == "" {
+		name = g.ID
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if ae := h.entities[g.ID]; ae == nil || ae.version != g.Man.Version {
+		h.entities[g.ID] = h.build(g, name)
+	}
+}
+
 // Entities is every installed add-on's that speaks the API and was granted them.
 func (h *Host) Entities() []esphome.Entity {
 	if !addons.Supported() {
@@ -69,7 +89,10 @@ func (h *Host) Entities() []esphome.Entity {
 		keep[g.ID] = true
 		ae := h.entities[g.ID]
 		if ae == nil || ae.version != g.Man.Version {
-			name := names[g.ID]
+			name := g.Name
+			if name == "" {
+				name = names[g.ID]
+			}
 			if name == "" {
 				name = g.ID
 			}

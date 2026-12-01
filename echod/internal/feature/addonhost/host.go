@@ -112,8 +112,11 @@ func (h *Host) Name() string { return "add-on API" }
 
 // The supervisor's half (addons.API).
 
-// Open makes an add-on's socket, granting it what its manifest uses and the owner agreed to.
+// Open makes an add-on's socket, granting it what its manifest uses and the owner agreed to, and
+// prepares its entities first so an entity.set sent right after hello lands on them before Home
+// Assistant reconnects to list them.
 func (h *Host) Open(g addons.APIGrant) (string, error) {
+	h.ensureEntities(g)
 	return h.srv.Open(serve.Grant{ID: g.ID, UID: g.UID, Caps: g.Capabilities(), Commands: g.Man.Commands,
 		Entities: g.Man.Entities, Settings: g.Man.Settings, Files: g.Man.Files, BinDir: g.BinDir,
 		HARead: haReads(g), HACall: haCalls(g)})

@@ -3,6 +3,7 @@ package addons
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -196,11 +197,42 @@ func TestAnUpdateWithNewNamesRelists(t *testing.T) {
 	go func() { done <- r.m.Update(context.Background(), "meals", r.offered("meals"), true, false) }()
 	eventually(t, "the new version to start", func() bool { return r.procs.count() == 2 })
 	r.clock.waitPending(t, 1, trialFor)
+	if count() != before+1 {
+		t.Fatalf("relisted %d times at start of trial, want 1 at once", count()-before)
+	}
 	r.clock.Advance(trialFor)
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
 	if count() != before+1 {
-		t.Errorf("relisted %d times for an update that added a command", count()-before)
+		t.Errorf("relisted %d times after keeping update, want 1", count()-before)
+	}
+
+	// An update that adds another command and fails its trial relists when it starts, and relists back
+	// when the previous version is restored.
+	v3 := r.version("meals", "0.3.0", []byte("{}"))
+	v3.Requires, v3.API = []string{"api1"}, 1
+	v3.Capabilities, v3.Commands = []string{"commands", "speak", "settings"}, []string{"back", "next", "stop"}
+	b3, _ := json.Marshal(catalog.Manifest{ID: "meals", Version: "0.3.0", Command: []string{"meals"}, Ports: v3.Ports, MemoryMB: v3.MemoryMB,
+		API: 1, Capabilities: v3.Capabilities, Commands: []addonapi.Command{{Name: "next"}, {Name: "back"}, {Name: "stop"}},
+		Settings: &addonapi.Settings{Fields: []addonapi.Setting{{Key: "token", Label: "Token", Type: addonapi.TypeSecret}}}})
+	m3 := r.assets.put("/meals/0.3.0/addon.json", b3)
+	v3.Manifest = &m3
+	r.serve(catalog.Catalog{Format: 2, Serial: 3, Addons: []catalog.Addon{entry("meals", v1, v2, v3)}})
+	if err := r.m.Refresh(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	beforeRollback := count()
+	done3 := make(chan error, 1)
+	go func() { done3 <- r.m.Update(context.Background(), "meals", r.offered("meals"), true, false) }()
+	eventually(t, "0.3.0 to start", func() bool { return r.procs.count() == 3 })
+	eventually(t, "0.3.0 to relist at start", func() bool { return count() == beforeRollback+1 })
+	r.waitState("meals", StateRunning)
+	r.procs.last().exit(errors.New("exit status 1"))
+	if err := <-done3; err == nil {
+		t.Fatal("broken 0.3.0 stayed up")
+	}
+	if count() != beforeRollback+2 {
+		t.Errorf("relisted %d times across rolled-back update, want 2 (in and back)", count()-beforeRollback)
 	}
 }

@@ -285,11 +285,12 @@ func TestEndToEnd(t *testing.T) {
 		t.Error("the hold did not reach the screen")
 	}
 
-	// Its entity's state reaches Home Assistant's.
-	r.h.Entities()
+	// Its entity's state reaches Home Assistant's even before Home Assistant has reconnected to list them
+	// (Open prepared them before the socket accepted hello), and Entities() hands those same entities out.
 	if err := c.SetEntity(ctx, "step", "Chop the onions"); err != nil {
 		t.Fatal(err)
 	}
+	r.h.Entities()
 	if ts := r.h.entitiesOf("meals").byID["step"].(*esphome.TextSensor); ts.Get() != "Chop the onions" {
 		t.Errorf("the sensor says %q", ts.Get())
 	}
@@ -371,6 +372,46 @@ func TestAddonSoundsAreCapped(t *testing.T) {
 	quiet := []int16{100, -200}
 	if got := capPeak(quiet, maxPeak); got[1] != -200 {
 		t.Error("a quiet sound was changed")
+	}
+}
+
+// An updated add-on whose manifest adds a new entity can set its initial state right after hello, before
+// Home Assistant has reconnected and called Entities() for the new version.
+func TestUpdatedAddonSetsNewEntityBeforeRelist(t *testing.T) {
+	skipWithoutAddons(t)
+	r := newHostRig(t)
+	r.h.Entities() // 0.1.0's entities cached
+
+	r.mu.Lock()
+	r.g.Man.Version = "0.2.0"
+	r.g.Man.Entities = append(slices.Clone(r.g.Man.Entities),
+		addonapi.Entity{Domain: addonapi.DomainBinarySensor, ID: "paused", Name: "Paused"})
+	g2 := r.g
+	r.mu.Unlock()
+
+	path, err := r.h.Open(g2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	c, err := addonapi.Dial(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	if err := c.SetEntity(ctx, "paused", true); err != nil {
+		t.Fatalf("setting new entity before Entities() relist: %v", err)
+	}
+	ents := r.h.Entities()
+	var found *esphome.BinarySensor
+	for _, e := range ents {
+		if e.Object() == "addon_meals_paused" {
+			found = e.(*esphome.BinarySensor)
+		}
+	}
+	if found == nil || !found.Get() {
+		t.Fatalf("new entity after relist: %+v", found)
 	}
 }
 

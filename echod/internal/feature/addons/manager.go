@@ -134,6 +134,7 @@ type API interface {
 // to, of which it is granted the capabilities that are in both.
 type APIGrant struct {
 	ID     string
+	Name   string
 	UID    uint32
 	Man    catalog.Manifest
 	Agreed catalog.Asks
@@ -168,7 +169,7 @@ func (m *Manager) APIGrantOf(id string) (APIGrant, bool) {
 	if !ok || a.man.API == 0 {
 		return APIGrant{}, false
 	}
-	return APIGrant{ID: id, UID: a.rec.UID, Man: a.man, Agreed: a.rec.Agreed, BinDir: filepath.Join(m.dir(id), "bin")}, true
+	return APIGrant{ID: id, Name: a.rec.Name, UID: a.rec.UID, Man: a.man, Agreed: a.rec.Agreed, BinDir: filepath.Join(m.dir(id), "bin")}, true
 }
 
 // APIGrants is every installed add-on's that speaks the API, by id.
@@ -636,7 +637,7 @@ func (m *Manager) keep(ctx context.Context, a *addon, done chan struct{}) {
 	if man.API > 0 && api != nil {
 		if c == nil {
 			lf.Note("the add-on API is not served to an add-on running as root")
-		} else if path, err := api.Open(APIGrant{ID: rec.ID, UID: rec.UID, Man: man, Agreed: rec.Agreed,
+		} else if path, err := api.Open(APIGrant{ID: rec.ID, Name: rec.Name, UID: rec.UID, Man: man, Agreed: rec.Agreed,
 			BinDir: filepath.Join(dir, "bin")}); err != nil {
 			lf.Note("the add-on API could not be served: " + err.Error())
 			slog.Warn("addons: the add-on API could not be served", "id", rec.ID, "err", err)
@@ -1259,12 +1260,21 @@ func (m *Manager) Update(ctx context.Context, id, shown string, agreed, fromHA b
 	}
 	m.mu.Lock()
 	rec = a.rec // as it is now, under the job: nothing else changes it from here
-	names := listedOf(id, a.man)
+	listed := listedOf(id, a.man)
 	m.mu.Unlock()
-	// However it ends, Home Assistant is given the add-on's entities as they are then, when they are not
-	// the ones it was given: an update that adds a command or an entity brings it, and one put back
-	// takes it away again.
-	defer m.relistIf(a, names)
+	// Home Assistant is given the add-on's entities as soon as the new version switches in, so its
+	// commands, entities and Home Assistant reads are there during its trial rather than a minute later,
+	// and again at the end if the trial puts the version before it back.
+	relist := func() {
+		m.mu.Lock()
+		now := listedOf(a.rec.ID, a.man)
+		m.mu.Unlock()
+		if !slices.Equal(listed, now) {
+			listed = now
+			m.changed(true)
+		}
+	}
+	defer relist()
 
 	dir := m.dir(id)
 	stage, old := filepath.Join(dir, ".new"), filepath.Join(dir, ".old")
@@ -1319,6 +1329,7 @@ func (m *Manager) Update(ctx context.Context, id, shown string, agreed, fromHA b
 		m.mu.Lock()
 		a.rec, a.man = next, man
 		m.mu.Unlock()
+		relist()
 		if err := m.writeRecord(dir, next); err != nil {
 			return err
 		}
@@ -1335,6 +1346,7 @@ func (m *Manager) Update(ctx context.Context, id, shown string, agreed, fromHA b
 	m.startLocked(a)
 	exits := a.exits
 	m.mu.Unlock()
+	relist()
 	m.phase("trying")
 
 	select {
@@ -1371,17 +1383,6 @@ func (m *Manager) Update(ctx context.Context, id, shown string, agreed, fromHA b
 	_ = os.RemoveAll(old)
 	slog.Info("addons: updated", "id", id, "from", rec.Version, "to", v.Version)
 	return nil
-}
-
-// relistIf asks Home Assistant to read the entities again when the add-on's names there are not
-// before's any more.
-func (m *Manager) relistIf(a *addon, before []string) {
-	m.mu.Lock()
-	now := listedOf(a.rec.ID, a.man)
-	m.mu.Unlock()
-	if !slices.Equal(before, now) {
-		m.changed(true)
-	}
 }
 
 // putBack moves the version in old back over whatever is in dir, name by name, deleting a name in dir
