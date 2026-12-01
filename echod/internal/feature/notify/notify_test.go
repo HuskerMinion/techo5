@@ -1021,3 +1021,43 @@ func TestATapMidwayThroughAReplaceComesAfterItsShown(t *testing.T) {
 		t.Errorf("events %v, want %v", got, want)
 	}
 }
+
+// The setup page's let-in notice is Own + LetInTag, cannot be cleared from Home Assistant or forged via
+// Notify, refuses picture replacements while up, and parks ordinary notifications behind it until it
+// ends.
+func TestLetInStaysUpAgainstClearAndOrdinaryNotifications(t *testing.T) {
+	r := newRig(t, true)
+	_ = r.f.Notify("spoofed", "Setup page", "", "off", "", LetInTag, 60)
+	if n, up := r.f.Showing(); !up || n.IsLetIn() {
+		t.Fatalf("Notify with LetInTag produced IsLetIn=%v (up=%v)", n.IsLetIn(), up)
+	}
+
+	r.f.LetIn("Home Assistant let 100.64.0.7 in.", "Setup page")
+	n, up := r.f.Showing()
+	if !up || !n.IsLetIn() {
+		t.Fatalf("LetIn showing=%+v up=%v", n, up)
+	}
+	if r.f.Clear("") || r.f.Clear(LetInTag) {
+		t.Fatal("Clear took down the setup let-in notice")
+	}
+	if err := r.f.NotifyPicture("m", "", "camera.front_door", "off", "", "", "", 30); err == nil {
+		t.Fatal("NotifyPicture replaced a live setup let-in notice")
+	}
+	_ = r.f.Notify("Washer done", "", "", "off", "", "", 60)
+	if cur, up := r.f.Showing(); !up || !cur.IsLetIn() {
+		t.Fatalf("ordinary Notify overwrote LetIn: %+v up=%v", cur, up)
+	}
+	r.f.Note("", "")
+	if cur, up := r.f.Showing(); !up || !cur.IsLetIn() {
+		t.Fatalf("empty Note cleared LetIn: %+v up=%v", cur, up)
+	}
+	r.f.Note("Add-on", "transient note")
+	if cur, up := r.f.Showing(); !up || !cur.IsLetIn() {
+		t.Fatalf("Note overwrote LetIn: %+v up=%v", cur, up)
+	}
+	r.f.Dismiss()
+	waitFor(t, "parked notification after LetIn dismissed", func() bool {
+		cur, up := r.f.Showing()
+		return up && cur.Message == "Washer done"
+	})
+}

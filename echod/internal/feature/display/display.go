@@ -1285,7 +1285,7 @@ func (d *Display) gesture(g touch.Gesture) {
 			// comes back; without this it stayed until the notification ended. A text card only by its
 			// own box; a camera view (a picture notification's, or one somebody asked for) as by day, where
 			// Talk and the sound's control keep the view up and anywhere else takes it down.
-			if n, up := notify.Get().Card(); up && (!holding || n.Critical) && d.r != nil && image.Pt(g.X, g.Y).In(d.r.notifyBoxFor(n)) {
+			if n, up := notify.Get().Card(); up && (!holding || keptOverHeld(n)) && d.r != nil && image.Pt(g.X, g.Y).In(d.r.notifyBoxFor(n)) {
 				d.r.tapNotifyCard(n, image.Pt(g.X, g.Y))
 				d.wake()
 				return
@@ -1393,14 +1393,14 @@ func (d *Display) gesture(g touch.Gesture) {
 	}
 
 	// An add-on holding the screen takes every finger below a call, a ring, the setup page's let-in and a
-	// network sign-in, except a critical notification's card or a cue turn's captions over it.
+	// network sign-in, except a notification kept over it (keptOverHeld) or a cue turn's captions.
 	if d.addonPageHeld() {
 		if held {
 			d.releaseNotice()
 			d.wake()
 			return
 		}
-		if n, up := notify.Get().Card(); up && n.Critical && g.Kind == touch.Tap && d.r != nil && image.Pt(g.X, g.Y).In(d.r.notifyBoxFor(n)) {
+		if n, up := notify.Get().Card(); up && keptOverHeld(n) && g.Kind == touch.Tap && d.r != nil && image.Pt(g.X, g.Y).In(d.r.notifyBoxFor(n)) {
 			d.r.tapNotifyCard(n, image.Pt(g.X, g.Y))
 			d.wake()
 			return

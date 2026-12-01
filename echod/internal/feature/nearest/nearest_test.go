@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/HuskerMinion/techo5/echod/internal/config"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/announce"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/web"
 )
 
 const word = "lantern"
@@ -821,5 +823,35 @@ func TestAnOlderDevicesUnsureClaimKeepsTheOrder(t *testing.T) {
 	}
 	if len(winners) != 1 || winners[0] != "A, before U's confirmed claim" {
 		t.Fatalf("devices that answer: %v, want only A", winners)
+	}
+}
+
+// Claims signed with the house word stay on the local network: tailnet and upstream CGNAT addresses are
+// refused before connecting, while a home LAN numbered in 100.64.0.0/10 is still let through.
+func TestClaimsRefuseTailnetAndCGNATPeers(t *testing.T) {
+	wasNets := web.LocalNets
+	t.Cleanup(func() { web.LocalNets = wasNets })
+	web.LocalNets = func() (bool, []netip.Prefix) {
+		return true, []netip.Prefix{netip.MustParsePrefix("192.0.2.0/24")}
+	}
+	for _, bad := range []string{"100.64.0.20:8181", "[fd7a:115c:a1e0::5]:8181", "[::ffff:100.64.0.20]:8181"} {
+		if err := claimControl("tcp", bad, nil); err == nil {
+			t.Errorf("claimControl(%q) = nil, want refused", bad)
+		}
+	}
+	for _, ok := range []string{"192.0.2.10:8181", "127.0.0.1:8181"} {
+		if err := claimControl("tcp", ok, nil); err != nil {
+			t.Errorf("claimControl(%q) = %v, want nil", ok, err)
+		}
+	}
+
+	web.LocalNets = func() (bool, []netip.Prefix) {
+		return true, []netip.Prefix{netip.MustParsePrefix("100.64.1.0/24")}
+	}
+	if err := claimControl("tcp", "100.64.1.41:8181", nil); err != nil {
+		t.Errorf("claimControl on a 100.64.1.0/24 home LAN = %v, want nil", err)
+	}
+	if err := claimControl("tcp", "100.64.0.20:8181", nil); err == nil {
+		t.Error("claimControl allowed a tailnet address outside the 100.64.1.0/24 home LAN")
 	}
 }

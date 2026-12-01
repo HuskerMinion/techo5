@@ -334,3 +334,19 @@ func TestAllDevicesExposeLetInFromHomeAssistant(t *testing.T) {
 		t.Fatal("setup_let_in button did not let in a browser in the device's home")
 	}
 }
+
+// The notice that Home Assistant let a browser in goes through notify.LetIn so it carries Own +
+// LetInTag and stays over a held add-on page without notify_clear or ordinary notifications wiping it.
+func TestTheLetInNoticeUsesNotifyLetIn(t *testing.T) {
+	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	wasLetIn := notifyLetIn
+	t.Cleanup(func() { notifyLetIn = wasLetIn })
+	var gotMessage, gotTitle string
+	notifyLetIn = func(message, title string) {
+		gotMessage, gotTitle = message, title
+	}
+	letInNotice("100.64.0.7", true)
+	if gotTitle == "" || !strings.Contains(gotMessage, "100.64.0.7") {
+		t.Fatalf("letInNotice sent title=%q message=%q", gotTitle, gotMessage)
+	}
+}

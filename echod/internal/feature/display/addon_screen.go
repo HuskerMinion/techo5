@@ -243,7 +243,7 @@ func (d *Display) addonCovered(s *scene) {
 // addonHeldSuppress keeps non-critical cards, reminders, announcements and pop-ups off the screen
 // whenever an add-on holds it (including over the red night clock, where s.addonPage was left nil and an
 // unsuppressed reminder or announcement would otherwise knock redClockFace off and fall through to the
-// unheld day clock); critical notifications stay over it so they can still be answered.
+// unheld day clock); critical notifications and the setup let-in notice stay over it.
 func (d *Display) addonHeldSuppress(s *scene) {
 	h := addonHost()
 	heldID := ""
@@ -255,7 +255,7 @@ func (d *Display) addonHeldSuppress(s *scene) {
 	}
 	s.announceRecording, s.showAnnouncement = false, false
 	s.showReminder, s.popup = false, nil
-	if !s.notification.Critical {
+	if !keptOverHeld(s.notification) {
 		s.showNotification = false
 	}
 	if s.addonPage == nil && heldID != "" {

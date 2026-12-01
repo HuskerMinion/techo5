@@ -46,13 +46,14 @@ func (d *Display) noticeLights(on, night bool) bool {
 // view is up, otherwise the card's. A camera view somebody asked for is on top of a card and owns the
 // touches, so with one up there is nothing a touch could release.
 func noticeID() string {
-	if v, up := home.Get().Camera(); up {
+	holding := addonHoldingNow()
+	if v, up := home.Get().Camera(); up && !holding {
 		if v.Caption != nil && !v.OverPlain {
 			return v.Caption.ID
 		}
 		return "" // a camera, or a notification's picture over one that was up anyway, is not held back
 	}
-	if n, up := notify.Get().Showing(); up {
+	if n, up := notify.Get().Showing(); up && (!holding || keptOverHeld(n)) {
 		return n.ID
 	}
 	return ""

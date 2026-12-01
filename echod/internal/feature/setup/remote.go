@@ -67,12 +67,16 @@ var keyed = func() bool {
 	return err == nil && !k.IsZero()
 }
 
+// notifyLetIn sends the let-in notice to the notification feature; a variable for tests so tests need not
+// start notify's singleton goroutines while swapping config.Use.
+var notifyLetIn = func(message, title string) {
+	notify.Get().LetIn(message, title)
+}
+
 // letInNotice puts up on the screen that Home Assistant let a browser in; a variable for tests.
 var letInNotice = func(from string, away bool) {
 	message, title := letInText(from, away)
-	if err := notify.Get().Notify(message, title, "mdi:tools", "", "", "", 60); err != nil {
-		slog.Warn("setup page: the notice of a browser let in was not shown", "err", err)
-	}
+	notifyLetIn(message, title)
 }
 
 // letInText is the notice's message and title in the screen's language, read when it goes up: away

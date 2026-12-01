@@ -60,3 +60,10 @@ func (d *Display) gateCamera(v home.CameraView, up, night bool) (home.CameraView
 // countdown, so it is redrawn as a static page is, once a second, rather than at a camera's pace. A
 // still with no time stays up to twelve hours.
 func stillOnly(v home.CameraView) bool { return v.Caption != nil && !home.PictureIsLive(v.Entity) }
+
+// keptOverHeld is whether a notification stays on the screen even while an add-on holds it: a critical
+// notification, which rings until answered, or the setup page's own notice that Home Assistant let a
+// browser in, so a browser let in from away leaves a trace on the device.
+func keptOverHeld(n notify.Notification) bool {
+	return n.Critical || n.IsLetIn()
+}

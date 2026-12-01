@@ -482,6 +482,25 @@ class MdevConfParity(unittest.TestCase):
             with open(os.path.join(here, *builder), encoding='utf-8') as f:
                 self.assertIn('mdev.conf', f.read(), builder)
 
+    def test_builders_clear_dev_after_apk(self):
+        here = os.path.dirname(os.path.abspath(__file__))
+        for store in (('linux', 'athena', 'mkstore.sh'), ('linux', 'skylight', 'mkstore.sh'),
+                      ('linux', 'thinksmart', 'mkstore.sh')):
+            with open(os.path.join(here, *store), encoding='utf-8') as f:
+                src = f.read()
+            apk_at = src.rfind('"$APK"')
+            clear_at = src.find('rm -rf "$R/dev" && install -d "$R/dev"')
+            mkfs_at = src.find('\nmke2fs ')
+            self.assertGreater(apk_at, 0, store)
+            self.assertGreater(clear_at, apk_at, store)
+            self.assertGreater(mkfs_at, clear_at, store)
+        with open(os.path.join(here, 'linux', 'mkrootfs.sh'), encoding='utf-8') as f:
+            src = f.read()
+        apk_at = src.rfind('$APK')
+        clear_at = src.find('rm -rf "$R/dev"\nmkdir -p "$R/store"')
+        self.assertGreater(apk_at, 0)
+        self.assertGreater(clear_at, apk_at)
+
     def test_fetch_inputs_prunes_stale_apks(self):
         import importlib.util
         here = os.path.dirname(os.path.abspath(__file__))

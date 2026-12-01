@@ -250,12 +250,25 @@ func (f *Feature) CriticalUp() bool {
 }
 
 // holdsBack is whether old, the notification up, keeps a new one n from taking its place: a critical one
-// does while it rings. Quieted, by a button, the stop word or Stop, or rung out, it is a card like any
-// other, so a picture or words that come later replace it rather than being refused or kept waiting for
-// up to the card's twelve hours. Held with f.mu.
+// does while it rings, and the setup let-in notice does until it is dismissed or its minute runs out so
+// an ordinary notification cannot wipe its trace. Quieted, by a button, the stop word or Stop, or rung
+// out, a critical one is a card like any other, so a picture or words that come later replace it rather
+// than being refused or kept waiting for up to the card's twelve hours. Held with f.mu.
 func (f *Feature) holdsBack(old *Notification, n Notification) bool {
-	return old != nil && old.Critical && !n.Critical && f.now().Before(old.Until) &&
-		f.ringing != nil && f.ringing.id == old.ID
+	if old == nil || !f.now().Before(old.Until) {
+		return false
+	}
+	if old.Critical && !n.Critical && f.ringing != nil && f.ringing.id == old.ID {
+		return true
+	}
+	return old.IsLetIn() && !n.Critical && !n.IsLetIn()
+}
+
+// letInUp is whether the setup let-in notice is up now.
+func (f *Feature) letInUp() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.up != nil && f.up.IsLetIn() && f.now().Before(f.up.Until)
 }
 
 // criticalRinging is whether a critical notification is up and still ringing.
@@ -400,7 +413,7 @@ func (f *Feature) leftUp(n Notification) {
 		f.ringing = nil
 		r.stop()
 	}
-	if n.Critical && f.waiting != nil {
+	if (n.Critical || n.IsLetIn()) && f.waiting != nil {
 		safe.Go("notification waiting", f.unpark)
 	}
 }

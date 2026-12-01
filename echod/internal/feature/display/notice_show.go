@@ -41,12 +41,14 @@ func (d *Display) noticeLights(on, night bool) bool {
 // noticeID is the id of the notification a touch may be waiting on: the card's, or the picture's caption.
 func noticeID() string {
 	id := ""
+	holding := addonHoldingNow()
 	// A picture's is its view's, below: one waiting for a camera somebody is watching to end is not on
-	// the screen yet, and a touch on that camera is not for it.
-	if n, up := notify.Get().Showing(); up && n.Kind == notify.Text {
+	// the screen yet, and a touch on that camera is not for it. While an add-on holds the screen, camera
+	// views and ordinary notifications are suppressed, so only a keptOverHeld card can wait for a touch.
+	if n, up := notify.Get().Showing(); up && n.Kind == notify.Text && (!holding || keptOverHeld(n)) {
 		id = n.ID
 	}
-	if v, up := home.Get().Camera(); up && v.Caption != nil && v.Caption.ID != "" {
+	if v, up := home.Get().Camera(); up && !holding && v.Caption != nil && v.Caption.ID != "" {
 		id = v.Caption.ID
 		if v.OverPlain {
 			id = "" // over a camera that was up anyway: not held back (gateCamera), so not waiting for a touch

@@ -313,12 +313,12 @@ func (d *Display) addonSceneSpot(s *roundScene) {
 			s.pin = pinView{}
 		}
 		s.announceRecording, s.showReminder, s.showAnnouncement = false, false, false
-		if !s.notification.Critical {
+		if !keptOverHeld(s.notification) {
 			s.showNotification = false
 		}
 		s.showAlert, s.sheetOpen, s.menuOpen, s.showCamera, s.btPairing = false, false, false, false, false
 		over := s.phase != "idle" || s.call.Phase != phone.Idle || s.ringing.any() || s.pin.open || s.setupAsking ||
-			s.portal != nil || s.firstRunUp || s.nightClockFace() || (s.showNotification && s.notification.Critical)
+			s.portal != nil || s.firstRunUp || s.nightClockFace() || (s.showNotification && keptOverHeld(s.notification))
 		if over {
 			return
 		}

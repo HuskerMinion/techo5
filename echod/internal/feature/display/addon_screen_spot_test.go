@@ -273,11 +273,16 @@ func TestSpotAddonHeldFace(t *testing.T) {
 		t.Fatalf("held face did not stay over non-critical faces: %+v", suppressed.addonPage)
 	}
 
+	if spoofed := frame(roundScene{showNotification: true, notification: notify.Notification{ID: "spoof", Tag: notify.LetInTag}}); spoofed.showNotification || spoofed.addonPage == nil {
+		t.Errorf("Spot non-Own LetInTag notification over held face: notif=%v page=%+v", spoofed.showNotification, spoofed.addonPage)
+	}
+
 	for what, s := range map[string]roundScene{
 		"a ring":                {ringing: ringing{timer: "Rice", timerOn: true}},
 		"a voice turn":          {phase: "replying"},
 		"setup let-in":          {setupAsking: true},
 		"critical notification": {showNotification: true, notification: notify.Notification{ID: "fire", Critical: true}},
+		"setup let-in notice":   {showNotification: true, notification: notify.Notification{ID: "letin", Tag: notify.LetInTag, Own: true}},
 	} {
 		h.calls = nil
 		if got := frame(s); got.addonPage != nil {

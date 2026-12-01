@@ -48,7 +48,9 @@ import (
 	"math"
 	"net"
 	"net/http"
+	"net/netip"
 	"sync"
+	"syscall"
 	"time"
 
 	esphome "github.com/ygelfand/go-esphome-device"
@@ -973,12 +975,38 @@ func warn(now time.Time, msg string, args ...any) {
 	}
 }
 
+// claimControl keeps claims in the house: announce's IsGlobalUnicast lets 100.64.0.0/10 and
+// fd7a:115c:a1e0::/48 through (including from a bridge record), and a claim signed with the house word
+// must not go out over a tailnet or to an upstream CGNAT peer. A home network numbered in 100.64.0.0/10
+// on one of this device's own non-tailnet interfaces is still let through, as web.Away lets it through.
+func claimControl(_, address string, _ syscall.RawConn) error {
+	if !web.FromTailnet(address) {
+		return nil
+	}
+	host, _, err := net.SplitHostPort(address)
+	if err != nil {
+		return err
+	}
+	ip, err := netip.ParseAddr(host)
+	if err != nil {
+		return err
+	}
+	ip = ip.Unmap()
+	_, nets := web.LocalNets()
+	for _, n := range nets {
+		if n.Contains(ip) {
+			return nil
+		}
+	}
+	return fmt.Errorf("nearest device: %s is a tailnet or CGNAT address, not on this network", host)
+}
+
 // client sends claims. Connections are kept between wakes, so the next claim does not wait on a new
 // one; the timeout is the longest window, after which a claim is of no use to anybody.
 var client = &http.Client{
 	Timeout: time.Duration(config.MaxNearestWindowMs) * time.Millisecond,
 	Transport: &http.Transport{
-		DialContext:         (&net.Dialer{Timeout: time.Duration(config.MaxNearestWindowMs) * time.Millisecond}).DialContext,
+		DialContext:         (&net.Dialer{Timeout: time.Duration(config.MaxNearestWindowMs) * time.Millisecond, Control: claimControl}).DialContext,
 		MaxIdleConnsPerHost: 1,
 		IdleConnTimeout:     10 * time.Minute,
 	},

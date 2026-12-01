@@ -826,7 +826,7 @@ func (d *Display) gesture(g touch.Gesture) {
 			d.wake()
 			return
 		}
-		if n, up := notify.Get().Card(); up && (!addonHoldingNow() || n.Critical) && g.Kind == touch.Tap && nightInfoOn() {
+		if n, up := notify.Get().Card(); up && (!addonHoldingNow() || keptOverHeld(n)) && g.Kind == touch.Tap && nightInfoOn() {
 			// Night clock shows Next up and notifications: the card on the night clock is tapped away,
 			// and the night light stays. One with buttons is not drawn there (gateNotice), so this is a
 			// tap on the card alone.
@@ -892,9 +892,15 @@ func (d *Display) gesture(g touch.Gesture) {
 	}
 	// A critical notification takes the face over a reminder and an announcement (render_spot.go), and
 	// the taps with it, unless a camera view is over it: gated as the face is (gateCamera), so a view
-	// held back for the night does not take taps from the card that is showing.
+	// held back for the night does not take taps from the card that is showing. With an add-on holding
+	// the face, a notice kept over it (keptOverHeld) takes the face the same way once released.
 	if cam, camera := home.Get().Camera(); addonHoldingNow() || func() bool { _, up := d.gateCamera(cam, camera, nightNow(time.Now())); return !up }() {
-		if n, up := notify.Get().Card(); up && n.Critical {
+		if n, up := notify.Get().Card(); up && (n.Critical || (addonHoldingNow() && keptOverHeld(n))) {
+			if held {
+				d.releaseHeld()
+				d.wake()
+				return
+			}
 			if g.Kind == touch.Tap && d.r != nil {
 				d.r.tapNotifyFace(n, image.Pt(g.X, g.Y))
 			}

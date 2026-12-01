@@ -235,6 +235,9 @@ rm -f "$R/etc/localtime" "$R/etc/timezone"
 ln -s /data/misc/techo5/localtime "$R/etc/localtime"
 ln -s /data/misc/techo5/timezone "$R/etc/timezone"
 
+# A package script or trigger that apk ran in $R without /dev mounted leaves a regular file at
+# $R/dev/null; clear /dev so the archive carries an empty directory.
+rm -rf "$R/dev"
 mkdir -p "$R/store" "$R/data" "$R/run" "$R/proc" "$R/sys" "$R/dev" "$R/tmp" "$R/newroot"
 chmod 1777 "$R/tmp"
 # The daemon's own version line comes from running it, which on a host goes through QEMU.

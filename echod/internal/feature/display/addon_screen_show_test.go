@@ -279,10 +279,19 @@ func TestAddonHeldPage(t *testing.T) {
 			suppressed.showReminder, suppressed.showAnnouncement, suppressed.announceRecording, suppressed.showNotification)
 	}
 
-	// A critical notification stays visible over the held page.
+	// A critical notification and the setup let-in notice stay visible over the held page, while a
+	// spoofed non-Own notification carrying LetInTag is still suppressed.
 	crit := frame(scene{showNotification: true, notification: notify.Notification{ID: "fire", Critical: true}})
 	if !crit.showNotification || crit.addonPage == nil {
 		t.Errorf("critical notification over held page: notif=%v page=%+v", crit.showNotification, crit.addonPage)
+	}
+	letIn := frame(scene{showNotification: true, notification: notify.Notification{ID: "letin", Tag: notify.LetInTag, Own: true}})
+	if !letIn.showNotification || letIn.addonPage == nil {
+		t.Errorf("setup let-in notice over held page: notif=%v page=%+v", letIn.showNotification, letIn.addonPage)
+	}
+	spoofed := frame(scene{showNotification: true, notification: notify.Notification{ID: "spoof", Tag: notify.LetInTag}})
+	if spoofed.showNotification {
+		t.Errorf("non-Own notification with LetInTag stayed over held page")
 	}
 
 	// Reserved device screens still take the display and return straight to the held page afterward.
