@@ -28,11 +28,13 @@ webrtc-audio-processing-1
 shairport-sync
 # AirPlay 2 (tools/linux/build-shairport-sync.sh, bin/techo5-shairport-sync and bin/techo5-nqptp): what its
 # receiver links to beyond what the classic one brings (libgcrypt brings libgpg-error). Its FFmpeg is built
-# in; nqptp is static.
+# in; nqptp is static. glib (glib and gio, for its D-Bus remote control) comes with bluez and bluez-alsa
+# already, and is named for it all the same.
 libplist
 libsodium
 libgcrypt
 libuuid
+glib
 # The Wi-Fi firewall (usr/local/sbin/techo5-firewall): the kernel has iptables, not nftables.
 iptables          # the extensions (/usr/lib/xtables), which the legacy tools load too
 iptables-legacy
