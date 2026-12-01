@@ -18,6 +18,46 @@ knows. For drawn mode, build a dashboard for the screen out of those cards. Don'
 like a dashboard built for a browser. If you want your dashboard exactly as you made it, use
 Streamed.
 
+## Quick start
+
+Three ways, each a few steps. If you're not sure, start with the first: it needs nothing installed.
+Every setting named here is on the device's page in Home Assistant (**Settings → Devices &
+services → Devices →** your device, **Configuration** card).
+
+**Drawn on the device** (Show and Spot)
+
+1. Connect the device to Home Assistant: on its setup page, **Network** tab, **Connect to Home
+   Assistant**, and sign in. Skip this if photos, cameras or the forecast already work on it.
+2. Make a dashboard for the screen: **Settings → Dashboards → Add dashboard → New dashboard from
+   scratch**. Put a few tile cards on it: lights, switches, covers, thermostats, fans, players.
+3. Set **Dashboard** to *Drawn on the device* and **Dashboard to show** to the dashboard you made.
+
+**Streamed**, your dashboard exactly as Home Assistant draws it, custom cards too (Show and Spot)
+
+1. Run dashcast in Docker on a computer next to Home Assistant
+   ([`dashcast/README.md`](../dashcast/README.md)). Note its address and the key you gave it.
+2. On the device's setup page, **Screen** tab, **Dashboard server**: enter `address:9555` and the key,
+   and save. It says whether it connected.
+3. Set **Dashboard** to *Streamed* and **Dashboard to show** to any dashboard.
+
+**Tessera**, pages of tiles you lay out in an editor (Show, Skylight and Panel; a preview)
+
+1. Install the [Tessera](https://github.com/MaxGramser/homeassistant_espscreen) add-on in Home
+   Assistant.
+2. Turn on **Tessera screen**. The device restarts, and a second device, "*name* tessera", appears.
+3. In the device's ESPHome integration options, turn on **Allow the device to perform Home Assistant
+   actions**.
+4. In Tessera, lay out tiles for the device and save. **Tile settings** on the tessera device says
+   *Synced*.
+5. Set **Dashboard** to *Tessera*.
+
+**Then open it:** on a Show, swipe in from the left edge of the clock; on a Spot, hold a finger on the
+screen and pick **Dashboard** from the ring menu. To make it the main screen, turn on **Dashboard when
+idle** (it shows in place of the clock), or set **Tap on the clock** to *Dashboard*. **Dashboard
+returns to the clock after** sets how long one you opened stays up.
+
+The rest of this page has the details.
+
 ## Drawn: the Home Assistant token
 
 A drawn dashboard needs no server, but the device reads your dashboards from Home Assistant itself,
