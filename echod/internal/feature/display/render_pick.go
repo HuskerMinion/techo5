@@ -237,10 +237,11 @@ func (r *renderer) pickNowRow(b image.Rectangle, it vapick.Item) {
 		prog = "—"
 	}
 	// the two lines as one block, centered against the row — and so against
-	// the logo, which fills the row's whole height
-	top := b.Min.Y + (b.Dy()-r.s(56))/2
+	// the logo, which fills the row's whole height. The block is the body's
+	// 42 px, a small gap, and the small face's 34: 80 px of real text.
+	top := b.Min.Y + (b.Dy()-r.s(80))/2
 	r.text(r.body, r.fit(r.body, prog, room), tx, top, cream)
-	r.text(r.small, r.fit(r.small, nowExtra(it), room), tx, top+r.s(34), dim)
+	r.text(r.small, r.fit(r.small, nowExtra(it), room), tx, top+r.s(46), dim)
 	draw.Draw(r.dst, image.Rect(b.Min.X, b.Max.Y, b.Max.X, b.Max.Y+r.s(2)),
 		image.NewUniform(shift(walnut, 26)), image.Point{}, draw.Src)
 }
