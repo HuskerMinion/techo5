@@ -58,6 +58,7 @@ const (
 
 type Player struct {
 	mp     *esphome.MediaPlayer
+	vol    *esphome.Number
 	jack   *esphome.BinarySensor
 	output *esphome.Select
 	stream *Stream
@@ -288,6 +289,14 @@ func build() *Player {
 			SupportsPause:    true,
 			SupportedFormats: Formats,
 		},
+		// Master volume as a number slider on the main device's Controls card: Home Assistant hides a
+		// media_player's volume slider while it is idle, whereas this slider is always reachable and stays
+		// in step with buttons, swipes, Night volume and every media source.
+		vol: &esphome.Number{
+			Base: esphome.Base{ObjectID: "volume", Name: "Volume", Icon: "mdi:volume-high"},
+			Min:  0, Max: VolumeSteps, Step: 1,
+			Mode: esphome.NumberSlider,
+		},
 		jack: &esphome.BinarySensor{
 			Base: esphome.Base{
 				ObjectID: "headphones",
@@ -450,6 +459,7 @@ func build() *Player {
 	}
 
 	p.mp.OnCommand = p.command
+	p.vol.OnCommand = func(v float32) { p.Set(int(math.Round(float64(v)))) }
 	p.output.OnCommand = func(v string) {
 		var mode config.OutputMode
 
@@ -702,7 +712,7 @@ func (p *Player) SetLouderSpeech(on bool) {
 }
 
 func (p *Player) Entities() []esphome.Entity {
-	out := []esphome.Entity{p.mp, p.jack, p.resampling, p.onTurn, p.duck, p.asp, p.bass, p.treble,
+	out := []esphome.Entity{p.mp, p.vol, p.jack, p.resampling, p.onTurn, p.duck, p.asp, p.bass, p.treble,
 		p.quiet, p.night, p.voiceVol, p.callVol, p.nearMiss, p.haSounds, p.louder, p.clearer, p.sleep.sel,
 		p.nextTrack, p.previousTrack}
 	// Asked as the entities are listed (once, as the API starts): the mixer if it opens by then,
@@ -1997,6 +2007,9 @@ func (p *Player) apply(step int, tell bool) int {
 	p.step.Store(int32(step))
 
 	p.mp.SetVolume(float32(step) / VolumeSteps)
+	if p.vol != nil {
+		p.vol.Set(float32(step))
+	}
 	// Muted, the level moves but the speaker stays silent: Home Assistant still says muted, and only
 	// an unmute makes it audible again, at whatever level it has reached by then.
 	p.toSpeaker()

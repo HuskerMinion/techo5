@@ -301,6 +301,7 @@ var registered = []string{
 	"update_status",
 	"voice_resampling",
 	"voice_volume",
+	"volume",
 	"volume_down_word",
 	"volume_down_word_threshold",
 	"volume_up_word",

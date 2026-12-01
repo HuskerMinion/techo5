@@ -69,3 +69,28 @@ func TestVoiceAndCallVolumeEntities(t *testing.T) {
 		t.Error("the command did not save")
 	}
 }
+
+// The master Volume slider sits on the main device's Controls card (0..VolumeSteps) and stays in step
+// with Set, Adjust and Restore even while the media player is idle.
+func TestMasterVolumeEntityStaysInStep(t *testing.T) {
+	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	p := Get()
+	if p.vol.ObjectID != "volume" || p.vol.DeviceID != 0 || p.vol.Category != esphome.CategoryNone {
+		t.Fatalf("volume entity = id %q device %d category %v", p.vol.ObjectID, p.vol.DeviceID, p.vol.Category)
+	}
+	if p.vol.Min != 0 || p.vol.Max != VolumeSteps || p.vol.Step != 1 || p.vol.Mode != esphome.NumberSlider {
+		t.Fatalf("volume entity spec = min %v max %v step %v mode %v", p.vol.Min, p.vol.Max, p.vol.Step, p.vol.Mode)
+	}
+	p.Set(12)
+	if p.vol.Get() != 12 || config.Get().Speaker.Volume != 12 {
+		t.Fatalf("after Set(12): entity=%v saved=%d", p.vol.Get(), config.Get().Speaker.Volume)
+	}
+	p.vol.OnCommand(19)
+	if p.Volume() != 19 || p.vol.Get() != 19 || config.Get().Speaker.Volume != 19 {
+		t.Fatalf("after OnCommand(19): vol=%d entity=%v saved=%d", p.Volume(), p.vol.Get(), config.Get().Speaker.Volume)
+	}
+	p.Adjust(-4)
+	if p.vol.Get() != 15 {
+		t.Fatalf("after Adjust(-4): entity=%v, want 15", p.vol.Get())
+	}
+}
