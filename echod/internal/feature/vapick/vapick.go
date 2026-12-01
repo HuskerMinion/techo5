@@ -51,6 +51,9 @@ type State struct {
 	// TVNow says the channel list is the «what's on» table: logo left, the
 	// program and its hours right.
 	TVNow bool
+	// Cont says the list is «Seguir viendo»: the same table, with each row
+	// showing how far it got instead of the hours.
+	Cont bool
 	// Gen numbers the list: every search is a new one, so the screen can light for each list once,
 	// the way it lights once for each video.
 	Gen int
@@ -65,6 +68,7 @@ type Feature struct {
 	items  []Item
 	show   bool
 	tvnow  bool // the list is the «what's on» table, not the logo wall
+	cont   bool // the list is «Seguir viendo», drawn as the same table
 	deadln time.Time
 	timer  *time.Timer
 
@@ -158,7 +162,7 @@ func (f *Feature) Show(q string) (int, error) {
 	f.gen++
 	gen := f.gen
 	f.query, f.note = disp, ""
-	f.tvnow = now
+	f.tvnow, f.cont = now, cont
 	f.items = items
 	f.show = len(items) > 0
 	if f.show {
@@ -340,7 +344,7 @@ func (f *Feature) closeLocked() {
 	f.stopLocked()
 	f.show = false
 	f.items = nil
-	f.query, f.note, f.tvnow = "", "", false
+	f.query, f.note, f.tvnow, f.cont = "", "", false, false
 }
 
 func (f *Feature) stopLocked() {
@@ -361,7 +365,8 @@ func (f *Feature) Showing() bool {
 func (f *Feature) State() State {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	st := State{Showing: f.show, Query: f.query, Note: f.note, Gen: f.gen, TVNow: f.tvnow}
+	st := State{Showing: f.show, Query: f.query, Note: f.note, Gen: f.gen,
+		TVNow: f.tvnow, Cont: f.cont}
 	if f.show {
 		st.Items = slices.Clone(f.items)
 	}

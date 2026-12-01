@@ -86,9 +86,11 @@ func (r *renderer) pickPage(s scene) {
 	}
 
 	switch {
-	case d.TVNow:
-		// The «what's on» table: logo on the left, the program and its
-		// hours on the right, one channel per row.
+	case d.TVNow, d.Cont:
+		// The table: logo (or poster) on the left, the program and its
+		// hours on the right, one channel per row. «Seguir viendo» wears
+		// the same suit: poster left, title and its line right, and a
+		// progress bar under the words.
 		visible = r.pickNowRows()
 		rowH = r.s(pickNowRowH)
 		to = from + visible
@@ -233,6 +235,9 @@ func (r *renderer) pickNowRow(b image.Rectangle, it vapick.Item) {
 	tx := box.Max.X + r.s(16)
 	room := b.Max.X - tx
 	prog := it.Now
+	if it.Cont {
+		prog = it.Title
+	}
 	if prog == "" {
 		prog = "—"
 	}
@@ -244,9 +249,53 @@ func (r *renderer) pickNowRow(b image.Rectangle, it vapick.Item) {
 	// thought beside the logo's middle.
 	top := b.Min.Y + (b.Dy()-r.s(72))/2 + r.s(10)
 	r.text(r.body, r.fit(r.body, prog, room), tx, top+r.s(22), cream)
-	r.text(r.tiny, r.fit(r.tiny, nowExtra(it), room), tx, top+r.s(46), dim)
+	second := nowExtra(it)
+	if it.Cont {
+		second = contExtra(it)
+	}
+	r.text(r.tiny, r.fit(r.tiny, second, room), tx, top+r.s(46), dim)
+	if it.Cont && it.Duration > 0 {
+		// the row's progress: a thin bar along its bottom, filled to where
+		// it was left, with the percentage at the right end
+		frac := float64(it.Start) / float64(it.Duration)
+		if frac > 1 {
+			frac = 1
+		}
+		if frac < 0 {
+			frac = 0
+		}
+		bar := image.Rect(tx, b.Max.Y-r.s(10), b.Max.X, b.Max.Y-r.s(6))
+		draw.Draw(r.dst, bar, image.NewUniform(shift(walnut, 40)), image.Point{}, draw.Src)
+		filled := bar.Min
+		filled.X = bar.Min.X + int(frac*float64(bar.Dx()))
+		draw.Draw(r.dst, image.Rect(bar.Min.X, bar.Min.Y, filled.X, bar.Max.Y),
+			image.NewUniform(amber), image.Point{}, draw.Src)
+		pct := fmt.Sprintf("%d%%", int(frac*100+0.5))
+		w := r.width(r.micro, pct)
+		r.text(r.micro, pct, b.Max.X-w, top+r.s(46), amber)
+	}
 	draw.Draw(r.dst, image.Rect(b.Min.X, b.Max.Y, b.Max.X, b.Max.Y+r.s(2)),
 		image.NewUniform(shift(walnut, 26)), image.Point{}, draw.Src)
+}
+
+// contExtra is a continue-watching row's second line: the series it belongs
+// to with its season and episode, and the minutes watched over the total.
+func contExtra(it vapick.Item) string {
+	var parts []string
+	if it.Kind == "episode" {
+		said := fmt.Sprintf("T%02d·E%02d", it.Season, it.Episode)
+		if it.Show != "" {
+			said = it.Show + " " + said
+		}
+		parts = append(parts, said)
+	} else if it.Show != "" {
+		parts = append(parts, it.Show)
+	}
+	if it.Duration > 0 {
+		parts = append(parts, fmt.Sprintf("%d de %d min",
+			it.Start/60, (it.Duration+30)/60))
+	}
+	return strings.Join(parts, " · ")
 }
 
 // nowExtra is the row's second line: the channel, the episode when the

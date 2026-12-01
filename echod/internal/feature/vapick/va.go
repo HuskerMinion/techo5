@@ -92,8 +92,12 @@ type Item struct {
 	RatingKey string
 
 	// Start is where a continue-watching row was left off, in seconds; zero
-	// for anything else, which starts from the beginning.
-	Start int
+	// for anything else, which starts from the beginning. Duration is how
+	// long the whole thing is, so the row can show how far it got. Cont
+	// marks the row as one of those, which changes what its lines say.
+	Start    int
+	Duration int
+	Cont     bool
 
 	// For a channel: its number on the remote, and where to ask for it. Now is
 	// what the guide says is on at this moment, empty when the guide is quiet,
@@ -271,6 +275,7 @@ func (s server) searchContinue() ([]Item, error) {
 			RatingKey string `json:"rating_key"`
 			Thumb     string `json:"thumb"`
 			Position  int    `json:"position"`
+			Duration  int    `json:"duration"`
 		} `json:"items"`
 	}
 	if err := json.Unmarshal(body, &reply); err != nil {
@@ -283,7 +288,7 @@ func (s server) searchContinue() ([]Item, error) {
 		}
 		it := Item{Kind: r.Kind, Title: r.Title, Year: r.Year, Show: r.Show,
 			LibraryID: *r.LibID, RatingKey: r.RatingKey, Thumb: r.Thumb,
-			Start: r.Position}
+			Start: r.Position, Duration: r.Duration, Cont: true}
 		if r.Season != nil {
 			it.Season = *r.Season
 		}
