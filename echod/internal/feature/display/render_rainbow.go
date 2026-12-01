@@ -58,6 +58,9 @@ type rainbowPageKey struct {
 	second                                                     int64
 	dash, sheet, weather, drawer, calendar, deck, alert, strip bool
 	tess                                                       int
+	addonID                                                    string
+	addonHeld                                                  bool
+	addonRev                                                   uint64
 }
 
 func rainbowKeyOf(s scene) (rainbowPageKey, bool) {
@@ -66,10 +69,14 @@ func rainbowKeyOf(s scene) (rainbowPageKey, bool) {
 	// a button, a line or a card from a frame that is no longer on the screen (skipCacheable).
 	// Nor a page with a finger's press on it, which is gone a moment later.
 	quiet := !s.showCamera && !s.showRadar && !s.showVolume && skipCacheable(s) && !s.press.on
-	return rainbowPageKey{
+	k := rainbowPageKey{
 		second: s.now.Unix(), dash: s.showDash, sheet: s.showSheet, weather: s.showWeather, drawer: s.showDrawer,
 		calendar: s.showCalendar, deck: s.showDeck, alert: s.showAlert, strip: s.strip, tess: s.tessPage,
-	}, quiet
+	}
+	if s.addonPage != nil {
+		k.addonID, k.addonHeld, k.addonRev = s.addonPage.id, s.addonPage.held, s.addonPage.sc.Rev
+	}
+	return k, quiet
 }
 
 // rainbowKept puts the page kept under Rainbow back on the screen, if it is still the page s shows,

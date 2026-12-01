@@ -583,6 +583,21 @@ func TestAnUpdateAskingForMoreAsksAgain(t *testing.T) {
 	if st := entityState(noOfferRolledBack); st.Title != "Plex player" || !strings.Contains(st.ReleaseSummary, "did not stay up") {
 		t.Errorf("rolled back with no offer left: %+v", st)
 	}
+	// updateNote shows a rollback or cannot-install screen note only when Update returned that exact
+	// sentinel, never when an unrelated error (ErrBusy, ErrExpired, a download failure) happens on an
+	// add-on that still carries an older RolledBack or Update.Problem.
+	stale := Status{Name: "Plex player", Version: "0.1.0", RolledBack: "0.2.0", Update: &Offer{Version: "0.3.0", Problem: "it needs more memory"}}
+	for _, unrelated := range []error{ErrBusy, ErrExpired, errors.New("addons: downloading it: connection reset")} {
+		if n, ok := updateNote(stale, unrelated); ok {
+			t.Errorf("updateNote(%v) emitted stale note %+v", unrelated, n)
+		}
+	}
+	if n, ok := updateNote(stale, ErrCannotInstall); !ok || !strings.Contains(n.Message, "cannot be installed here") {
+		t.Errorf("updateNote(ErrCannotInstall): %+v %v", n, ok)
+	}
+	if n, ok := updateNote(Status{Name: "Plex player", Version: "0.1.0", RolledBack: "0.2.0"}, ErrRolledBack); !ok || !strings.Contains(n.Message, "did not stay up") {
+		t.Errorf("updateNote(ErrRolledBack): %+v %v", n, ok)
+	}
 }
 
 // A withdrawn listing is said on the card and in Home Assistant, offers nothing, and the add-on is not

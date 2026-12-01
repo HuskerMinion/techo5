@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/HuskerMinion/techo5/echod/internal/update"
+	"github.com/HuskerMinion/techo5/echod/pkg/addonapi"
 )
 
 func bin(name string) update.Binary {
@@ -127,6 +128,14 @@ func TestABadEntryRefusesTheCatalog(t *testing.T) {
 		"asked twice": func(c *Catalog) {
 			c.Addons[0].Versions[0].Ports = append(c.Addons[0].Versions[0].Ports, Port{Proto: "udp", Port: 32412, Why: "x"})
 		},
+		"screen.hold naming skylight": func(c *Catalog) {
+			v := &c.Addons[0].Versions[0]
+			v.Requires = []string{addonapi.LevelAPI1, addonapi.LevelScreen1, addonapi.LevelHold1}
+			v.API = 1
+			v.Capabilities = []string{addonapi.CapCommands, addonapi.CapScreen, addonapi.CapScreenHold}
+			v.Commands = []string{"lock"}
+			v.Boards = []string{"cronos", "skylight"}
+		},
 	}
 	for name, spoil := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -179,6 +188,15 @@ func TestRunsOn(t *testing.T) {
 	w.Manifest = nil
 	if ok, why := w.RunsOn(show); ok || !strings.Contains(why, "manifest") {
 		t.Errorf("no manifest: %v, %q", ok, why)
+	}
+	// A version that holds the screen runs on a Show with volume buttons, never on the Skylight.
+	hold := v
+	hold.Capabilities = []string{addonapi.CapCommands, addonapi.CapScreen, addonapi.CapScreenHold}
+	if ok, why := hold.RunsOn(show); !ok {
+		t.Errorf("screen.hold on cronos: %s", why)
+	}
+	if ok, why := hold.RunsOn(Device{Family: "show", Board: "skylight", Running: "v1.6.60", Arch: "arm64"}); ok || !strings.Contains(why, "volume buttons") {
+		t.Errorf("screen.hold on skylight: %v, %q", ok, why)
 	}
 }
 

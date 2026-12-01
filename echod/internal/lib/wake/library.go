@@ -232,8 +232,9 @@ func (l *Library) Ensure(ids []string) []Model {
 		}
 		o := l.offer(id)
 		// One adopted before Adopt marked what it fetched is adopted again, which marks it. One the image
-		// carries is never marked, so a copy of it in custom_wake_words has nothing to adopt (image.go).
-		if o.URL == "" || (Have(l.dir, o) && (l.adopted(id) || fromImage(o.Hash))) || l.uploaded(id) {
+		// carries (or a retired one this device still uses) is never marked, so a copy of it in
+		// custom_wake_words has nothing to adopt (image.go).
+		if o.URL == "" || (Have(l.dir, o) && (l.adopted(id) || activeFromImage(id, o.Hash))) || l.uploaded(id) {
 			continue
 		}
 		l.fetch(o)
@@ -282,7 +283,7 @@ func (l *Library) Stale() []string {
 		// One adopted before Adopt marked what it fetched counts too: adopting it again marks it, and
 		// loading it again puts it on the exact front end. Not one the image carries, which stays where it
 		// is however many times Home Assistant offers the same file.
-		if m, ok := Find(l.Ours(), id); !ok || m.Uploaded || (Have(l.dir, o) && (m.FromHomeAssistant || fromImage(o.Hash))) || l.failedAs(id) == o.Hash {
+		if m, ok := Find(l.Ours(), id); !ok || m.Uploaded || (Have(l.dir, o) && (m.FromHomeAssistant || activeFromImage(id, o.Hash))) || l.failedAs(id) == o.Hash {
 			continue
 		}
 		stale = append(stale, id)

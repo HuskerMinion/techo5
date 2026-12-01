@@ -132,7 +132,7 @@ func commonName(name string) bool {
 // shared settings are linked with, asked about or came from.
 func otherDevices(c config.Config) []string {
 	var names []string
-	for _, p := range announce.Peers() {
+	for _, p := range announce.AllPeers() {
 		names = append(names, p.Name)
 	}
 	s := c.Share

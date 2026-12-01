@@ -14,6 +14,7 @@ import (
 
 	"github.com/HuskerMinion/techo5/echod/internal/config"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/notify"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/security"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/timer"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/touch"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/fonts"
@@ -835,5 +836,96 @@ func TestAddonCardOverTheSun(t *testing.T) {
 	box.Min.Y = r.addonCardTop(s)
 	if p, ok := inked(img, box, walnut); ok {
 		t.Errorf("the Sun draws at %v, under the card %v", p, box)
+	}
+}
+
+// During a screen hold on Show, holdAddon closes any settings PIN and blocks askFirst, while tapping Allow
+// on setup let-in with Settings Lock enabled shows and accepts the PIN keypad over the hold.
+func TestAddonHeldPINPadAndNightSuppress(t *testing.T) {
+	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	if err := security.Get().SetPIN("2468"); err != nil {
+		t.Fatal(err)
+	}
+	if err := security.Get().SetLockToOpen(true); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		pinPress("cancel")
+		_ = security.Get().SetPIN("")
+	})
+
+	h := sampleHost(t, listPage())
+	useHost(t, h)
+	img := image.NewRGBA(image.Rect(0, 0, show8Wide, show8High))
+	d := &Display{on: true, ceiling: 60, poke: make(chan struct{}, 1), r: newRenderer(img)}
+
+	// Open a settings PIN before the hold starts; holdAddon closes it and askFirst cannot reopen one.
+	openPIN("SSH", func() {})
+	if !pinNow(time.Now()).open {
+		t.Fatal("settings PIN did not open before hold")
+	}
+	h.setHolding("meals")
+	addonSink{d}.Hold("meals")
+	if pinNow(time.Now()).open {
+		t.Fatal("holdAddon left a settings PIN open")
+	}
+	openedSheet := false
+	d.askFirst(func() { openedSheet = true })
+	if openedSheet || pinNow(time.Now()).open {
+		t.Fatalf("askFirst opened settings or PIN during hold: sheet=%v pin=%+v", openedSheet, pinNow(time.Now()))
+	}
+
+	// Setup let-in Allow opens a reserved PIN pad (forAsk=true), which stays visible and tappable over the hold.
+	answerSetup(true, "tok-1")
+	p := pinNow(time.Now())
+	if !p.open || !p.forAsk {
+		t.Fatalf("answerSetup with Settings Lock: %+v, want open forAsk PIN", p)
+	}
+	s := scene{now: addonNow, phase: "idle", pin: p}
+	d.addonScene(&s, addonNow)
+	if s.addonPage != nil || !s.pin.open {
+		t.Fatalf("reserved PIN pad was wiped or covered by held page: page=%+v pin=%+v", s.addonPage, s.pin)
+	}
+	d.r.draw(s)
+	keys := d.r.pinKeyRects()
+	// Tap digits 2, 4, 6, 8 and OK on the drawn PIN pad.
+	for _, idx := range []int{1, 3, 5, 7, 11} {
+		k := keys[idx]
+		if !d.pinGesture(touch.Gesture{Kind: touch.Tap, X: k.Min.X + k.Dx()/2, Y: k.Min.Y + k.Dy()/2}) {
+			t.Fatalf("pinGesture ignored key %d during hold", idx)
+		}
+	}
+	if pinNow(time.Now()).open {
+		t.Fatal("PIN pad stayed open after entering valid PIN")
+	}
+
+	// Night red clock with reminder/announcement arriving while held: addonHeldSuppress keeps redClockFace
+	// intact and never falls through to the unheld clock with reminders exposed.
+	nightScene := scene{now: addonNow, phase: "idle", redClock: true}
+	d.addonScene(&nightScene, addonNow)
+	if nightScene.addonPage != nil {
+		t.Fatal("addonScene drew over redClockFace")
+	}
+	nightScene.showReminder = true
+	nightScene.showAnnouncement = true
+	d.addonHeldSuppress(&nightScene)
+	if nightScene.showReminder || nightScene.showAnnouncement || !nightScene.redClockFace() {
+		t.Fatalf("reminder/announcement broke night hold: rem=%v ann=%v redFace=%v",
+			nightScene.showReminder, nightScene.showAnnouncement, nightScene.redClockFace())
+	}
+
+	// openAddon for another add-on is ignored while meals holds; Release keeps meals' page up even if
+	// d.addon.page had been cleared.
+	d.openAddon("plex", "Plex Remote")
+	if d.addon.page != "meals" {
+		t.Fatalf("openAddon replaced held page with %q", d.addon.page)
+	}
+	d.mu.Lock()
+	d.addon.page = ""
+	d.mu.Unlock()
+	h.setHolding("")
+	addonSink{d}.Release("meals")
+	if d.addon.page != "meals" {
+		t.Fatalf("Release did not leave meals' page up: %q", d.addon.page)
 	}
 }

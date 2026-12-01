@@ -86,6 +86,11 @@ var (
 	ErrChanged = errors.New("addons: the catalog changed since the page was shown; look at it again before you install")
 	// ErrExpired is an install or update from a catalog past its expiry.
 	ErrExpired = errors.New("addons: the catalog this device has is out of date, so nothing is installed from it until a fresh one is fetched")
+	// ErrCannotInstall is an update whose offer already has a device problem (such as memory or board
+	// capabilities) keeping it from installing here.
+	ErrCannotInstall = errors.New("addons: cannot install")
+	// ErrRolledBack is an update that stopped during its trial, so the version it replaced was put back.
+	ErrRolledBack = errors.New("addons: update rolled back")
 )
 
 // record is installed.json.
@@ -147,11 +152,22 @@ type APIGrant struct {
 func (g APIGrant) Capabilities() []string {
 	var out []string
 	for _, c := range g.Man.Capabilities {
+		if c == addonapi.CapScreenHold && layout.Skylight() {
+			continue
+		}
 		if slices.Contains(g.Agreed.Capabilities, c) {
 			out = append(out, c)
 		}
 	}
 	return out
+}
+
+// capProblem reports why caps cannot be granted on this device, or "" when every capability is supported.
+func (m *Manager) capProblem(caps []string) string {
+	if (layout.Skylight() || m.device().Board == "skylight") && slices.Contains(caps, addonapi.CapScreenHold) {
+		return "holds the screen, and the Skylight Calendar 15 has no volume buttons to release it"
+	}
+	return ""
 }
 
 // SetAPI gives the supervisor the add-on API's server.
@@ -1109,6 +1125,9 @@ func (m *Manager) Install(ctx context.Context, id, version, shown string, agreed
 	if ok, why := fits(v.MemoryMB); !ok {
 		return errors.New("addons: it " + why)
 	}
+	if why := m.capProblem(v.Capabilities); why != "" {
+		return errors.New("addons: it " + why)
+	}
 	if err := m.clash(id, v.Ports); err != nil {
 		return err
 	}
@@ -1195,6 +1214,8 @@ func (m *Manager) offer(rec record) (catalog.Addon, catalog.Version, *Offer) {
 	o := &Offer{Version: v.Version, More: v.Asks(m.device().Arch).More(rec.Agreed), Shown: catalog.Shown(entry, v)}
 	if ok, why := fits(v.MemoryMB); !ok {
 		o.Problem = "it " + why
+	} else if why := m.capProblem(v.Capabilities); why != "" {
+		o.Problem = "it " + why
 	}
 	return entry, v, o
 }
@@ -1233,7 +1254,7 @@ func (m *Manager) Update(ctx context.Context, id, shown string, agreed, fromHA b
 		return fmt.Errorf("addons: there is no newer %s to install", rec.Name)
 	}
 	if o.Problem != "" {
-		return errors.New("addons: " + o.Problem)
+		return fmt.Errorf("%w: %s", ErrCannotInstall, o.Problem)
 	}
 	if !fromHA && shown != o.Shown {
 		return ErrChanged
@@ -1260,14 +1281,14 @@ func (m *Manager) Update(ctx context.Context, id, shown string, agreed, fromHA b
 	}
 	m.mu.Lock()
 	rec = a.rec // as it is now, under the job: nothing else changes it from here
-	listed := listedOf(id, a.man)
+	listed := listedOf(a.rec, a.man)
 	m.mu.Unlock()
 	// Home Assistant is given the add-on's entities as soon as the new version switches in, so its
 	// commands, entities and Home Assistant reads are there during its trial rather than a minute later,
 	// and again at the end if the trial puts the version before it back.
 	relist := func() {
 		m.mu.Lock()
-		now := listedOf(a.rec.ID, a.man)
+		now := listedOf(a.rec, a.man)
 		m.mu.Unlock()
 		if !slices.Equal(listed, now) {
 			listed = now
@@ -1365,7 +1386,7 @@ func (m *Manager) Update(ctx context.Context, id, shown string, agreed, fromHA b
 		m.mu.Unlock()
 		_ = m.writeRecord(dir, rec)
 		m.restart(a, wasOn)
-		return fmt.Errorf("addons: %s %s did not stay up for %v, so %s is back", rec.Name, v.Version, trialFor, rec.Version)
+		return fmt.Errorf("%w: %s %s did not stay up for %v, so %s is back", ErrRolledBack, rec.Name, v.Version, trialFor, rec.Version)
 	case <-m.clock.After(trialFor):
 	case <-ctx.Done():
 		// The daemon is stopping before the trial was over: the record still names the version in
@@ -1619,6 +1640,8 @@ func (m *Manager) Available() []Listing {
 		if v, ok := a.Newest(d); ok {
 			l.Version, l.Runs = v, true
 			if ok, why := fits(v.MemoryMB); !ok {
+				l.Runs, l.Why = false, why
+			} else if why := m.capProblem(v.Capabilities); why != "" {
 				l.Runs, l.Why = false, why
 			}
 		} else if v, ok := a.Latest(); ok {

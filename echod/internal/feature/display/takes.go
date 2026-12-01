@@ -63,7 +63,7 @@ func answerJoin(allow bool, id string) {
 	case !allow:
 		houseword.Get().Decline(id)
 	case security.Locked():
-		openPIN(tr("ui_house_word"), func() {
+		openPINAsk(tr("ui_house_word"), func() {
 			houseword.Get().Allow(id)
 			security.Relock()
 		})
@@ -96,7 +96,7 @@ func answerTakes(start bool, id uint64) {
 		return
 	}
 	if security.Locked() {
-		openPIN(tr("record_takes_of_a_word"), func() {
+		openPINAsk(tr("record_takes_of_a_word"), func() {
 			takes.Get().Begin(id)
 			security.Relock()
 		})

@@ -122,8 +122,13 @@ func (r *renderer) addonClear(s scene) {
 }
 
 // openAddon puts the add-on's page up: the drawer goes, and the page is drawn once nothing more pressing
-// is up.
+// is up. Ignored while another add-on holds the screen.
 func (d *Display) openAddon(id, name string) {
+	if h := addonHost(); h != nil {
+		if held := h.Holding(); held != "" && held != id {
+			return
+		}
+	}
 	d.mu.Lock()
 	if d.addon.page != id {
 		d.addon.scrolls = [maxSceneLists]int{}
@@ -135,10 +140,11 @@ func (d *Display) openAddon(id, name string) {
 	d.wake()
 }
 
-// holdAddon puts the add-on's page up with the screen held on it: settings, the Wi-Fi page, the drawer
-// and the apps popup are closed so the held page takes the screen at once, under only a call, a ring, the
-// setup page's let-in, a network sign-in, a critical notification or a voice turn.
+// holdAddon puts the add-on's page up with the screen held on it: settings, any settings PIN pad, the
+// Wi-Fi page, the drawer and the apps popup are closed so the held page takes the screen at once, under
+// only a call, a ring, the setup page's let-in, a network sign-in, a critical notification or a voice turn.
 func (d *Display) holdAddon(id, name string) {
+	closePIN()
 	d.mu.Lock()
 	if d.addon.page != id {
 		d.addon.scrolls = [maxSceneLists]int{}
@@ -158,13 +164,15 @@ func (d *Display) addonScene(s *scene, now time.Time) {
 		return
 	}
 	if heldID := h.Holding(); heldID != "" {
-		s.pin = pinView{}
+		if !s.pin.forAsk {
+			s.pin = pinView{}
+		}
 		s.bt.Pairing = false
 		s.showWifi, s.qrscan, s.camtest = false, nil, nil
 		s.showSheet, s.showDrawer, s.appsPop = false, false, false
 		s.showCamera, s.showAlert, s.showCalendar = false, false, false
 		s.showWeather, s.showRadar, s.showCast, s.showCastAsk = false, false, false, false
-		over := s.callPageUp() || s.ring.any() || s.setupAsking || s.portal != nil || s.redClockFace() || s.phase != "idle"
+		over := s.callPageUp() || s.ring.any() || s.pin.open || s.setupAsking || s.portal != nil || s.redClockFace() || s.phase != "idle"
 		if over {
 			return
 		}
@@ -232,16 +240,29 @@ func (d *Display) addonCovered(s *scene) {
 	d.mu.Unlock()
 }
 
-// addonHeldSuppress keeps non-critical cards, reminders, announcements and pop-ups off a held add-on
-// page; critical notifications stay over it so they can still be answered.
+// addonHeldSuppress keeps non-critical cards, reminders, announcements and pop-ups off the screen
+// whenever an add-on holds it (including over the red night clock, where s.addonPage was left nil and an
+// unsuppressed reminder or announcement would otherwise knock redClockFace off and fall through to the
+// unheld day clock); critical notifications stay over it so they can still be answered.
 func (d *Display) addonHeldSuppress(s *scene) {
-	if s.addonPage == nil || !s.addonPage.held {
+	h := addonHost()
+	heldID := ""
+	if h != nil {
+		heldID = h.Holding()
+	}
+	if (s.addonPage == nil || !s.addonPage.held) && heldID == "" {
 		return
 	}
 	s.announceRecording, s.showAnnouncement = false, false
 	s.showReminder, s.popup = false, nil
 	if !s.notification.Critical {
 		s.showNotification = false
+	}
+	if s.addonPage == nil && heldID != "" {
+		over := s.callPageUp() || s.ring.any() || s.pin.open || s.setupAsking || s.portal != nil || s.redClockFace() || s.phase != "idle"
+		if !over {
+			s.addonPage = d.addonPageNow(h, heldID, addonName(heldID))
+		}
 	}
 }
 

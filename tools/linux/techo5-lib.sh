@@ -95,7 +95,10 @@ t5_usb_acm() {
 	else
 		log "usb: no UDC; gadget not started"
 	fi
-	[ -e /dev/ttyGS0 ] || mdev -s
+	[ -e /dev/ttyGS0 ] || {
+		mdev -s
+		chmod 666 /dev/null /dev/zero /dev/full /dev/random /dev/urandom /dev/tty /dev/ptmx 2>/dev/null
+	}
 }
 
 # t5_usb_net: when USB_RNDIS is set (device.conf; the address, e.g. 172.16.42.1), give the RNDIS

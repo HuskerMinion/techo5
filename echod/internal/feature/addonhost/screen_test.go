@@ -191,3 +191,40 @@ func TestBothVolumeButtonsEndAScreenHold(t *testing.T) {
 		t.Fatalf("after 5s: holding=%q calls=%v chimed=%d", r.h.Holding(), d.calls, chimed)
 	}
 }
+
+// The Skylight Calendar 15 has no volume buttons in TECHO5's device tree, so screen.hold is stripped from
+// the grant and refused even if an add-on's manifest and record list it.
+func TestSkylightRefusesScreenHold(t *testing.T) {
+	skipWithoutAddons(t)
+	if !hasScreen() {
+		t.Skip("no screen on a " + addons.Family())
+	}
+	was := isSkylight
+	isSkylight = func() bool { return true }
+	t.Cleanup(func() { isSkylight = was })
+
+	r, _, c := screenHost(t)
+	for _, cap := range c.Welcome().Capabilities {
+		if cap == addonapi.CapScreenHold {
+			t.Fatalf("Skylight welcome granted %s: %v", addonapi.CapScreenHold, c.Welcome().Capabilities)
+		}
+	}
+	if err := c.SetScene(sctx(t), addonapi.OnPage, addonapi.Text("Page")); err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		ev := <-c.Events()
+		var cmd addonapi.CommandEvent
+		_ = ev.Decode(&cmd)
+		_ = c.ReplyCommand(context.Background(), cmd.Call, true, "")
+	}()
+	if _, err := r.h.Command("meals", "next", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.HoldScreen(sctx(t)); addonapi.CodeOf(err) != addonapi.CodeDenied {
+		t.Fatalf("HoldScreen on Skylight: %v, want denied", err)
+	}
+	if r.h.Holding() != "" {
+		t.Fatalf("Holding() = %q on Skylight", r.h.Holding())
+	}
+}

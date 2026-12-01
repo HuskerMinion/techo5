@@ -369,9 +369,14 @@ class Adb:
     def __init__(self, serial, exe='adb'):
         self.serial = serial
         self.cmd = tool(exe) + ['-s', serial]
+        # What adb is started with: its stdin, and anything else Popen takes. Set while a write must not be
+        # cut short by a Ctrl-C (install-cannoli.py's uninterrupted): no terminal to read it from, and on
+        # Windows a process group of its own, out of the console's Ctrl-C.
+        self.stdin, self.spawn = None, {}
 
     def run(self, *args):
-        return subprocess.run(self.cmd + list(args), stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        return subprocess.run(self.cmd + list(args), stdin=self.stdin, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                              **self.spawn)
 
     def state(self):
         r = self.run('get-state')
@@ -390,6 +395,10 @@ class Adb:
             r = self.run('push', local, remote)
             if r.returncode == 0:
                 return
+            said = (r.stderr or r.stdout).decode('utf-8', 'replace')
+            if 'No space left on device' in said:
+                # Not a dropped push: trying again only fills the same room.
+                fail('adb push %s: the unit has no room for it at %s (%s)' % (local, remote, said.strip()))
             if attempt < tries:
                 note('adb push %s dropped (try %d of %d); waiting and trying again' % (os.path.basename(local), attempt, tries))
                 time.sleep(10)
@@ -933,6 +942,13 @@ def list_consoles(ids):
 _ESCAPES = re.compile(r'\x1b\[[0-9;?]*[A-Za-z]')
 
 
+def at_continuation(raw):
+    """Whether what a console printed after a newline ends at the shell's continuation prompt (PS2,
+    "> "): a line left open, a quote or a block, that the next command would only add to."""
+    text = _ESCAPES.sub('', (raw or b'').decode('utf-8', 'replace')).replace('\r', '')
+    return text.split('\n')[-1] == '> '
+
+
 def console_exchange(port, command, wait):
     """Runs one command on a console and returns what it printed, or None when no answer came. The
     markers are printed from variables and matched as whole lines, so the shell echoing the typed line
@@ -941,7 +957,15 @@ def console_exchange(port, command, wait):
     try:
         sp.write(b'\n')
         time.sleep(0.4)
-        sp.read()
+        if at_continuation(sp.read()):
+            # A run cut short (Ctrl-C in the installer) can leave its command half typed and the shell at
+            # its continuation prompt, where every later command is lost (D#610): ^C ends that line. Only
+            # then, so a command still running is never interrupted by the next one. On the Echo Dot 5th
+            # gen's rescue console (setsid, so ^C is a SIGINT) it would be: what runs on a console has
+            # to stay safe to stop, never a write.
+            sp.write(b'\x03\n')
+            time.sleep(0.4)
+            sp.read()
         tag = secrets.token_hex(4)
         begin, end = '__T5BEGIN%s__' % tag, '__T5END%s__' % tag
         sp.write(('b=%s; m=%s; echo $b; %s; echo $m\n' % (begin, end, command)).encode('utf-8'))

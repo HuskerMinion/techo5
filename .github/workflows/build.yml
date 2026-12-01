@@ -93,7 +93,7 @@ jobs:
       # install's paths are the ones least often run on a real unit (#257).
       - name: Installer rehearsals
         working-directory: tools
-        run: python3 -m unittest test_install_show test_install_athena test_install_skylight
+        run: python3 -m unittest test_install_show test_install_athena test_install_skylight test_install_thinksmart test_thinksmart_firmware test_lk2nd_ab
 
       - name: Build
         working-directory: echod

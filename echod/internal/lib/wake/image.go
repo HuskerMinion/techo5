@@ -1,5 +1,7 @@
 package wake
 
+import "github.com/HuskerMinion/techo5/echod/internal/config"
+
 // The wake words the image carries are copied into the model directory beside everything else (the
 // Linux images at boot, from /usr/share/techo5/models; the Fire OS installer when it provisions a
 // device), so where a model sits says nothing about where it came from. Their bytes do: every image
@@ -39,5 +41,13 @@ var retired = map[string]bool{
 // fromImage is whether a model with this sha256 is one an image carried. An offer that Have finds on
 // disk has the file's own hash, so asking with the offer's is asking about the file.
 func fromImage(hash string) bool { return shipped[hash] || retired[hash] }
+
+// activeFromImage is whether an offered file on disk is a live image word for id: a shipped model, or a
+// retired one this device still has chosen. Once a device is not using a retired word, an offer of the
+// same file from Home Assistant's custom_wake_words is adopted as Home Assistant's so selecting it marks
+// FromHomeAssistant and returns it in Ours().
+func activeFromImage(id, hash string) bool {
+	return shipped[hash] || (retired[hash] && config.Get().Wake.Uses(id))
+}
 
 func isRetired(hash string) bool { return retired[hash] }

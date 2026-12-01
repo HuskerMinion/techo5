@@ -309,7 +309,7 @@ func TestABridgeTakesNoCalls(t *testing.T) {
 	t.Cleanup(reset)
 	heard("Kitchen", 0)
 	peers.Lock()
-	peers.by["Portal"] = known{Peer: Peer{Name: "Portal", Address: "192.168.1.8", Port: 9000, NoCalls: true}, at: time.Now()}
+	peers.by["Portal"] = known{Peer: Peer{Name: "Portal", Address: "192.0.2.8", Port: 9000, NoCalls: true}, at: time.Now()}
 	peers.Unlock()
 	names := func(ps []Peer) (out []string) {
 		for _, p := range ps {

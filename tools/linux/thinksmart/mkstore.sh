@@ -122,6 +122,7 @@ lf "$HERE/thinksmart-firmware" "$R/usr/local/sbin/thinksmart-firmware" 755
 install -d "$R/boot"
 printf '%s\n' "# The A/B record: a file on system1 (tools/linux/thinksmart/lk2nd-ab)." "BOOTCTL_MISC=/boot/techo5-ab" > "$R/etc/bootctl.conf"
 lf "$LINUX/techo5-lib.sh" "$R/lib/techo5-lib.sh" 644
+lf "$LINUX/rootfs/etc/mdev.conf" "$R/etc/mdev.conf" 644
 lf "$HERE/rescue-profile.sh" "$R/etc/profile.d/techo5-rescue.sh" 644
 lf "$HERE/overlay/usr/local/sbin/thinksmart-drivers" "$R/usr/local/sbin/thinksmart-drivers" 755
 lf "$HERE/overlay/usr/local/sbin/thinksmart-console" "$R/usr/local/sbin/thinksmart-console" 755

@@ -75,7 +75,7 @@ import zlib
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from techo5lib import (CONSOLE_TECHO5, LET_ADD_HELP, LET_ADD_MARKER, Release, ask_name, ask_wifi,  # noqa: E402
                        check_gift, check_let_add, check_let_add_release, confirm, default_dir,
-                       fail, let_add_done, list_consoles, need, new_api_key, note, run_main, step, tool,
+                       fail, let_add_done, list_consoles, need, new_api_key, note, repo_root, run_main, step, tool,
                        valid_api_key, wifi_conf, write_private)
 
 REPO = 'HuskerMinion/techo5'
@@ -401,23 +401,39 @@ def check_system_image(path):
 
 
 def unpack_system(path, work):
-    """A raw system image: the one given, or a .gz unpacked into the work folder."""
+    """A raw system image: the one given, or a .gz unpacked into the work folder. A kept copy is reused
+    only when both the .gz and the unpacked image match the hashes recorded when it was unpacked."""
     if not path.endswith('.gz'):
         return path
     out = os.path.join(work, os.path.basename(path)[:-3])
-    if os.path.exists(out) and os.path.getsize(out) == SYSTEM_SECTORS * SECTOR and \
-            os.path.getmtime(out) >= os.path.getmtime(path):
-        return out
+    stamp = out + '.sha256'
+    gz_sha = sha256_file(path)
+    if os.path.exists(out) and os.path.getsize(out) == SYSTEM_SECTORS * SECTOR and os.path.exists(stamp):
+        try:
+            recorded = read_file(stamp).decode('ascii').split()
+        except (OSError, UnicodeDecodeError):
+            recorded = []
+        if len(recorded) == 2 and recorded[0] == gz_sha and sha256_file(out) == recorded[1]:
+            return out
     note('unpacking %s' % os.path.basename(path))
+    h = hashlib.sha256()
     with gzip.open(path, 'rb') as src, open(out + '.partial', 'wb') as dst:
-        shutil.copyfileobj(src, dst, 4 << 20)
+        while True:
+            chunk = src.read(4 << 20)
+            if not chunk:
+                break
+            h.update(chunk)
+            dst.write(chunk)
     os.replace(out + '.partial', out)
+    write_bytes(stamp, '%s %s\n' % (gz_sha, h.hexdigest()))
     return out
 
 
 def boot_image_end(data):
     """Where an Android boot image (header version 0, lk2nd's) ends: the header page, then the kernel,
     ramdisk, second stage and QCDT, each padded to the page size."""
+    if len(data) < 48:
+        fail('boot image header is truncated (%d bytes)' % len(data))
     kernel, _, ramdisk, _, second, _, _, page, dt = struct.unpack_from('<9I', data, 8)
     if page not in (2048, 4096):
         return None
@@ -430,7 +446,7 @@ def check_lk2nd(path):
     signed boot image (any key) without an appended QCDT. lk2nd's release images are neither, and the
     stock bootloader then crashes to a black screen. tools/linux/thinksmart/lk2nd/build.sh builds one."""
     data = read_file(path)
-    if data[:8] != b'ANDROID!' or b'lk2nd' not in data:
+    if len(data) < 48 or data[:8] != b'ANDROID!' or b'lk2nd' not in data:
         fail('%s is not an lk2nd boot image' % path)
     if b'lenovo,cd-18781y' not in data:
         fail('%s does not know this board (lenovo,cd-18781y): an lk2nd for msm8953 from 20.0 on does' % path)
@@ -530,18 +546,39 @@ def backup_verified(folder, gpt, serial):
         return 'no emmc.img in %s' % folder
     if theirs != serial:
         return 'the backup in %s is of another unit (serial %s, and this one is %s)' % (
-            folder, masked(theirs), masked(serial))
+            folder, masked(theirs) if theirs else 'none', masked(serial))
     return ''
 
 
+def inside(path, root):
+    path, root = os.path.normcase(os.path.abspath(path)), os.path.normcase(os.path.abspath(root))
+    return path == root or path.startswith(root.rstrip(os.sep) + os.sep)
+
+
+def check_firmware_place(folder, work):
+    """The unit's backup and firmware stay in its backup folder: never in a release download, the work
+    folder the release files are kept in, or the repository's tracked tree."""
+    fw = os.path.join(folder, 'firmware')
+    if inside(fw, work):
+        fail('the backup folder %s is inside the work folder %s, where release files are kept; the unit\'s\n'
+             '   firmware must not go there. Pass --backups somewhere else.' % (folder, work))
+    root = repo_root()
+    if inside(fw, root) and not inside(fw, os.path.join(root, 'backups')):
+        fail('the backup folder %s is inside the repository but not under backups/ (which git ignores);\n'
+             '   the unit\'s firmware must never be committed. Pass --backups somewhere else.' % folder)
+
+
 def make_backup(edl, gpt, first, last, folder):
-    os.makedirs(folder, exist_ok=True)
+    os.makedirs(folder, mode=0o700, exist_ok=True)
+    if os.name != 'nt':
+        os.chmod(folder, 0o700)
     size = gpt.total * SECTOR
     free = shutil.disk_usage(folder).free
     if free < size + (1 << 30):
         # edl's rf stops short, without an error, when the disk fills.
         fail('the backup needs %d MiB free in %s, and there are %d MiB' % ((size >> 20) + 1024, folder, free >> 20))
     img = os.path.join(folder, 'emmc.img')
+    os.close(os.open(img + '.partial', os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600))
     note('reading the whole eMMC (%d MiB) over USB; edl shows no progress here, and it takes several minutes'
          % (size >> 20))
     edl.dump(img + '.partial')
@@ -556,6 +593,8 @@ def make_backup(edl, gpt, first, last, folder):
     if head != first or tail != last:
         fail("the backup's partition table is not the one the unit showed a moment ago; run this again")
     os.replace(img + '.partial', img)
+    if os.name != 'nt':
+        os.chmod(img, 0o600)
     note('hashing the backup')
     whole = sha256_file(img)
     write_bytes(os.path.join(folder, 'SHA256SUMS'), '%s  emmc.img\n' % whole)
@@ -628,8 +667,13 @@ def restore_text(gpt, lk2nd_there=False):
 
 # ------------------------------------------------------------------------------------------ speaker
 
+KERNEL_MAX_BYTES = 64 << 20
+
+
 def boot_kernel(img):
     """The kernel inside an Android boot image (header v0 to v2), decompressed."""
+    if len(img) < 48:
+        fail('boot image header is truncated (%d bytes)' % len(img))
     if img[:8] != b'ANDROID!':
         return None
     ksize, page = struct.unpack_from('<I', img, 8)[0], struct.unpack_from('<I', img, 36)[0]
@@ -638,9 +682,13 @@ def boot_kernel(img):
     if i < 0:
         return k
     try:
-        return zlib.decompressobj(31).decompress(k[i:])
+        d = zlib.decompressobj(31)
+        out = d.decompress(k[i:], KERNEL_MAX_BYTES)
     except zlib.error:
         return None
+    if d.unconsumed_tail:
+        fail('the compressed kernel in the boot image decompresses to more than %d MiB' % (KERNEL_MAX_BYTES >> 20))
+    return out
 
 
 def find_dsp_table(kernel, regs_sha=None):
@@ -802,6 +850,7 @@ def main(argv=None):
     serial, model = unit_serial(edl, gpt, a.work)
     note('unit: %s, serial %s' % (model, masked(serial)))
     folder = os.path.abspath(a.backup or os.path.join(a.backups, backup_name(serial)))
+    check_firmware_place(folder, os.path.abspath(a.work))
     key_file = a.key_file or os.path.join(folder, 'home-assistant.key')
     wifi = None
     if a.wifi:
@@ -829,6 +878,10 @@ def main(argv=None):
     else:
         rel = Release(REPO, a.release, a.work)
         version = rel.version
+        if not rel.signed(system_name(version)) or (not a.lk2nd and not rel.signed(lk2nd_name(version))):
+            fail('release %s does not include prebuilt ThinkSmart View images yet (%s).\n'
+                 '   Build them following docs/install-thinksmart.md and pass --system and --lk2nd.'
+                 % (rel.name(), system_name(version)))
         check_let_add_release(a, version)
         system = unpack_system(rel.asset(system_name(version)), a.work)
     check_system_image(system)

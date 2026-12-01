@@ -279,10 +279,13 @@ func (s *Server) screenOp(c *conn, req addonapi.Request) (any, error) {
 		now := s.Now()
 		has := a.screen.page != nil
 		asked := !a.screen.askedAt.IsZero() && now.Sub(a.screen.askedAt) <= addonapi.ScreenOpenWindow
-		ok := has && asked && a.screen.opens.take(now)
+		holding := s.holdingLocked()
+		otherHolds := holding != "" && holding != a.grant.ID
+		ok := has && asked && !otherHolds && a.screen.opens.take(now)
 		if ok {
-			// Used up: one person's action brings the page up once.
-			a.screen.askedAt = time.Time{}
+			// Used up: one person's action brings the page up once, and consumes any Home Assistant
+			// ask with it so one command cannot run screen.open and screen.hold too.
+			a.screen.askedAt, a.screen.homeAskedAt = time.Time{}, time.Time{}
 		}
 		s.mu.Unlock()
 		switch {
@@ -292,6 +295,8 @@ func (s *Server) screenOp(c *conn, req addonapi.Request) (any, error) {
 			return nil, addonapi.Errorf(addonapi.CodeBusy,
 				"screen.open is only in answer to a person: within %v of one of the add-on's commands, or a tap on its tile, its card or its page",
 				addonapi.ScreenOpenWindow)
+		case otherHolds:
+			return nil, addonapi.Errorf(addonapi.CodeBusy, "another add-on is holding the screen")
 		case !ok:
 			s.strike(a)
 			return nil, addonapi.Errorf(addonapi.CodeRateLimited, "screen.open %d at once, then once every %v",
@@ -732,6 +737,10 @@ func (s *Server) homeAsked(id string) {
 func (s *Server) Holding() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.holdingLocked()
+}
+
+func (s *Server) holdingLocked() string {
 	for id, a := range s.addons {
 		if a.screen.held && a.screen.page != nil {
 			return id

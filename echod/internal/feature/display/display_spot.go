@@ -826,7 +826,7 @@ func (d *Display) gesture(g touch.Gesture) {
 			d.wake()
 			return
 		}
-		if n, up := notify.Get().Card(); up && g.Kind == touch.Tap && nightInfoOn() {
+		if n, up := notify.Get().Card(); up && (!addonHoldingNow() || n.Critical) && g.Kind == touch.Tap && nightInfoOn() {
 			// Night clock shows Next up and notifications: the card on the night clock is tapped away,
 			// and the night light stays. One with buttons is not drawn there (gateNotice), so this is a
 			// tap on the card alone.
@@ -883,38 +883,11 @@ func (d *Display) gesture(g touch.Gesture) {
 	if d.portalGestureSpot(g) {
 		return
 	}
-	// A DLNA video asking to be shown, the same way; then the video face, which takes every finger.
-	if _, _, _, asking := video.Get().Asking(); asking {
-		if id, ok := d.vask.answerable(time.Now()); ok && g.Kind == touch.Tap {
-			if allow, answered := askTapSpot(g.Y); answered {
-				go video.Get().Answer(id, allow)
-			}
-		}
-		d.wake()
-		return
-	}
-	if d.videoUpSpot() {
-		d.videoGestureSpot(g)
-		return
-	}
 	// First run still to do takes every finger, as the face it draws is all there is.
 	if d.firstRunActive() {
 		if g.Kind == touch.Tap {
 			d.firstRunTapSpot(g.X, g.Y)
 		}
-		return
-	}
-	// The microphone open for an announcement: its face takes every gesture, because a face nobody
-	// can leave is one you have to wait out. A tap is "that is all of it" and sends what was said; a
-	// hold throws it away.
-	if announce.Get().Recording() {
-		switch g.Kind {
-		case touch.Tap:
-			go announce.Get().Finish()
-		case touch.Hold:
-			go announce.Get().Cancel()
-		}
-		d.wake()
 		return
 	}
 	// A critical notification takes the face over a reminder and an announcement (render_spot.go), and
@@ -943,6 +916,33 @@ func (d *Display) gesture(g touch.Gesture) {
 		}
 		if g.Kind != touch.Hold {
 			d.addonGesture(g)
+		}
+		d.wake()
+		return
+	}
+	// A DLNA video asking to be shown, the same way; then the video face, which takes every finger.
+	if _, _, _, asking := video.Get().Asking(); asking {
+		if id, ok := d.vask.answerable(time.Now()); ok && g.Kind == touch.Tap {
+			if allow, answered := askTapSpot(g.Y); answered {
+				go video.Get().Answer(id, allow)
+			}
+		}
+		d.wake()
+		return
+	}
+	if d.videoUpSpot() {
+		d.videoGestureSpot(g)
+		return
+	}
+	// The microphone open for an announcement: its face takes every gesture, because a face nobody
+	// can leave is one you have to wait out. A tap is "that is all of it" and sends what was said; a
+	// hold throws it away.
+	if announce.Get().Recording() {
+		switch g.Kind {
+		case touch.Tap:
+			go announce.Get().Finish()
+		case touch.Hold:
+			go announce.Get().Cancel()
 		}
 		d.wake()
 		return

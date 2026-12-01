@@ -169,8 +169,13 @@ func (d *Display) addonTileTap(id string) {
 }
 
 // openAddon puts the add-on's page up: the menu goes, and the page is drawn once nothing more pressing
-// is up.
+// is up. Ignored while another add-on holds the screen.
 func (d *Display) openAddon(id, name string) {
+	if h := addonHost(); h != nil {
+		if held := h.Holding(); held != "" && held != id {
+			return
+		}
+	}
 	d.mu.Lock()
 	if d.addon.page != id {
 		d.addon.scrolls = [maxSceneLists]int{}
@@ -184,9 +189,10 @@ func (d *Display) openAddon(id, name string) {
 	d.wake()
 }
 
-// holdAddon puts the add-on's page up on the round face with the screen held on it: the ring menu and
-// settings sheet go away so the held page takes the face at once.
+// holdAddon puts the add-on's page up on the round face with the screen held on it: any settings PIN
+// pad, the ring menu and settings sheet go away so the held page takes the face at once.
 func (d *Display) holdAddon(id, name string) {
+	closePIN()
 	d.mu.Lock()
 	if d.addon.page != id {
 		d.addon.scrolls = [maxSceneLists]int{}
@@ -303,13 +309,15 @@ func (d *Display) addonSceneSpot(s *roundScene) {
 		return
 	}
 	if heldID := h.Holding(); heldID != "" {
-		s.pin = pinView{}
+		if !s.pin.forAsk {
+			s.pin = pinView{}
+		}
 		s.announceRecording, s.showReminder, s.showAnnouncement = false, false, false
 		if !s.notification.Critical {
 			s.showNotification = false
 		}
 		s.showAlert, s.sheetOpen, s.menuOpen, s.showCamera, s.btPairing = false, false, false, false, false
-		over := s.phase != "idle" || s.call.Phase != phone.Idle || s.ringing.any() || s.setupAsking ||
+		over := s.phase != "idle" || s.call.Phase != phone.Idle || s.ringing.any() || s.pin.open || s.setupAsking ||
 			s.portal != nil || s.firstRunUp || s.nightClockFace() || (s.showNotification && s.notification.Critical)
 		if over {
 			return

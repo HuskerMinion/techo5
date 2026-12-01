@@ -27,6 +27,7 @@ var pinKeys = []string{"1", "2", "3", "4", "5", "6", "7", "8", "9", "back", "0",
 
 type pinView struct {
 	open   bool
+	forAsk bool   // opened from a reserved prompt (setup let-in, house word, or takes) rather than settings
 	digits int    // how many have been typed; the pad shows dots, never the digits
 	msg    string // what went wrong last, or empty
 	title  string // what the pad is asking for
@@ -34,13 +35,14 @@ type pinView struct {
 }
 
 var pinPad struct {
-	mu    sync.Mutex
-	open  bool
-	entry string
-	msg   string
-	at    time.Time
-	after func() // what opens once the PIN is right
-	what  string // the setting it is for, shown on the pad
+	mu     sync.Mutex
+	open   bool
+	forAsk bool
+	entry  string
+	msg    string
+	at     time.Time
+	after  func() // what opens once the PIN is right
+	what   string // the setting it is for, shown on the pad
 
 	// setting is a new PIN being chosen rather than one being asked for: typed, then typed again, with
 	// first the first of the two.
@@ -52,8 +54,21 @@ var pinPad struct {
 // person at the device decides what the PIN is for. what names it on the pad, so whoever types the
 // PIN can see what it will change, since that may not be what they think it is for.
 func openPIN(what string, after func()) {
+	if addonHoldingNow() {
+		return
+	}
 	pinPad.mu.Lock()
-	pinPad.open, pinPad.entry, pinPad.msg, pinPad.at, pinPad.after = true, "", "", time.Now(), after
+	pinPad.open, pinPad.forAsk, pinPad.entry, pinPad.msg, pinPad.at, pinPad.after = true, false, "", "", time.Now(), after
+	pinPad.what = what
+	pinPad.setting, pinPad.first = false, ""
+	pinPad.mu.Unlock()
+}
+
+// openPINAsk puts the pad up for a reserved device prompt (letting a browser into the setup page,
+// accepting the house word, or starting takes), which stays above an add-on's screen hold.
+func openPINAsk(what string, after func()) {
+	pinPad.mu.Lock()
+	pinPad.open, pinPad.forAsk, pinPad.entry, pinPad.msg, pinPad.at, pinPad.after = true, true, "", "", time.Now(), after
 	pinPad.what = what
 	pinPad.setting, pinPad.first = false, ""
 	pinPad.mu.Unlock()
@@ -61,10 +76,23 @@ func openPIN(what string, after func()) {
 
 // openPINSet puts the pad up for a new PIN, from the settings' own row.
 func openPINSet() {
+	if addonHoldingNow() {
+		return
+	}
 	pinPad.mu.Lock()
-	pinPad.open, pinPad.entry, pinPad.msg, pinPad.at, pinPad.after = true, "", "", time.Now(), nil
+	pinPad.open, pinPad.forAsk, pinPad.entry, pinPad.msg, pinPad.at, pinPad.after = true, false, "", "", time.Now(), nil
 	pinPad.what = ""
 	pinPad.setting, pinPad.first = true, ""
+	pinPad.mu.Unlock()
+}
+
+// closePIN puts a settings PIN pad away, leaving a reserved prompt's PIN untouched.
+func closePIN() {
+	pinPad.mu.Lock()
+	if !pinPad.forAsk {
+		pinPad.open, pinPad.entry, pinPad.msg, pinPad.after = false, "", "", nil
+		pinPad.setting, pinPad.first = false, ""
+	}
 	pinPad.mu.Unlock()
 }
 
@@ -73,7 +101,7 @@ func pinNow(now time.Time) pinView {
 	pinPad.mu.Lock()
 	defer pinPad.mu.Unlock()
 	if pinPad.open && now.Sub(pinPad.at) > pinIdle {
-		pinPad.open, pinPad.entry, pinPad.msg, pinPad.after = false, "", "", nil
+		pinPad.open, pinPad.forAsk, pinPad.entry, pinPad.msg, pinPad.after = false, false, "", "", nil
 	}
 	title := tr("pin_enter")
 	switch {
@@ -82,10 +110,13 @@ func pinNow(now time.Time) pinView {
 	case pinPad.setting:
 		title = tr("pin_again")
 	}
-	return pinView{open: pinPad.open, digits: len(pinPad.entry), msg: pinPad.msg, title: title, what: pinPad.what}
+	return pinView{open: pinPad.open, forAsk: pinPad.forAsk, digits: len(pinPad.entry), msg: pinPad.msg, title: title, what: pinPad.what}
 }
 
-func pinIsOpen() bool { return pinNow(time.Now()).open }
+func pinIsOpen() bool {
+	v := pinNow(time.Now())
+	return v.open && (!addonHoldingNow() || v.forAsk)
+}
 
 // everyday is whether the settings row id is part of using the device rather than setting it up, and
 // so open to everyone while the lock is on. The line: how the device looks, sounds and is used here is
@@ -177,6 +208,9 @@ func gate(id, what string, up func() bool, tap func()) {
 // the settings from Home Assistant or by voice does not take it over, or the PIN typed for that would
 // open the settings in its place and lose what it was typed for.
 func (d *Display) askFirst(open func()) {
+	if addonHoldingNow() {
+		return
+	}
 	if !security.AskToOpen() {
 		open()
 		return
@@ -200,6 +234,9 @@ var alarmsOnly atomic.Bool
 
 // askFirstFor is askFirst for the settings opened on one tab: the alarms open as they are.
 func (d *Display) askFirstFor(cat category, open func()) {
+	if addonHoldingNow() {
+		return
+	}
 	// Settings already open past the PIN stay open past it: the alarms asked for over them are no
 	// reason to ask again for the rest.
 	past := sheetWasOpen.Load() && !alarmsOnly.Load()
@@ -252,7 +289,7 @@ func answerSetup(allow bool, asking string) {
 	case !allow:
 		setup.Get().Answer(false)
 	case security.Locked():
-		openPIN(tr("ui_setup_page"), func() {
+		openPINAsk(tr("ui_setup_page"), func() {
 			setup.Get().AllowAsking(asking)
 			security.Relock()
 		})
@@ -271,7 +308,7 @@ func pinPress(key string) {
 	pinPad.at = time.Now()
 	switch key {
 	case "cancel":
-		pinPad.open, pinPad.entry, pinPad.msg, pinPad.after = false, "", "", nil
+		pinPad.open, pinPad.forAsk, pinPad.entry, pinPad.msg, pinPad.after = false, false, "", "", nil
 		pinPad.mu.Unlock()
 		return
 	case "back":
@@ -315,7 +352,7 @@ func pinPress(key string) {
 		return
 	}
 	after := pinPad.after
-	pinPad.open, pinPad.msg, pinPad.after = false, "", nil
+	pinPad.open, pinPad.forAsk, pinPad.msg, pinPad.after = false, false, "", nil
 	pinPad.mu.Unlock()
 	if after != nil {
 		after()

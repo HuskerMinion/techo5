@@ -205,7 +205,28 @@ def get_apk(filename, dest, branch='v3.24', arch='armv7'):
     fail('%s is in neither main nor community of Alpine %s' % (name, branch))
 
 
-def get_list(path, dest, out_root):
+def keep_apk(keep, path):
+    keep.setdefault(os.path.abspath(os.path.dirname(path)), set()).add(os.path.basename(path))
+    return path
+
+
+def prune_apks(keep):
+    """Remove any .apk in a destination directory that is not in the set fetched for it: an older build
+    of a package left beside a newer one would otherwise be unpacked with it."""
+    for d, want in sorted(keep.items()):
+        if not os.path.isdir(d):
+            continue
+        for f in sorted(os.listdir(d)):
+            if f.endswith('.apk') and f not in want:
+                os.remove(os.path.join(d, f))
+                note('removed stale %s from %s' % (f, os.path.basename(d)))
+
+
+def get_list(path, dest, out_root, keep=None):
+    own = keep is None
+    if own:
+        keep = {}
+    keep.setdefault(os.path.abspath(dest), set())
     with open(path) as f:
         for line in f:
             a = line.split('#', 1)[0].strip()
@@ -213,9 +234,11 @@ def get_list(path, dest, out_root):
                 continue
             # The Wi-Fi drivers need wpa_supplicant 2.9, which lives in Alpine 3.12 with its libraries.
             if re.match(r'^(wpa_supplicant-2\.9|libssl1\.1|libcrypto1\.1|libnl3-3\.5)', a):
-                get_apk(a, os.path.join(out_root, 'apks312'), 'v3.12')
+                keep_apk(keep, get_apk(a, os.path.join(out_root, 'apks312'), 'v3.12'))
             else:
-                get_apk(a, dest)
+                keep_apk(keep, get_apk(a, dest))
+    if own:
+        prune_apks(keep)
 
 
 def from_apk(apk, member, out):
@@ -260,24 +283,26 @@ def main():
         if stale not in keep_models and stale.endswith(('.tflite', '.json')):
             os.remove(os.path.join(out, 'models', stale))
     step('packages for the %s' % a.device)
+    keep = {}
     if a.device in ('show', 'spot'):
-        get_list(os.path.join(repo_root(), 'tools', 'linux', 'packages.txt'), os.path.join(out, 'apks'), out)
+        get_list(os.path.join(repo_root(), 'tools', 'linux', 'packages.txt'), os.path.join(out, 'apks'), out, keep)
     if a.device == 'spot':
-        get_apk('libgcc-15.2.0-r5.apk', os.path.join(out, 'apks'))
+        keep_apk(keep, get_apk('libgcc-15.2.0-r5.apk', os.path.join(out, 'apks')))
     if a.device == 'dot':
         lists = os.path.join(a.dot, 'tools', 'linux')
         if not os.path.exists(os.path.join(lists, 'packages-rescue.txt')):
             fail('no techo5-dot checkout at %s: pass --dot' % a.dot)
-        get_list(os.path.join(lists, 'packages-rescue.txt'), os.path.join(out, 'apks-dot'), out)
-        get_list(os.path.join(lists, 'packages-bt.txt'), os.path.join(out, 'apks-bt-dot'), out)
+        get_list(os.path.join(lists, 'packages-rescue.txt'), os.path.join(out, 'apks-dot'), out, keep)
+        get_list(os.path.join(lists, 'packages-bt.txt'), os.path.join(out, 'apks-bt-dot'), out, keep)
         # Kept apart from apks-dot: the rescue initramfs unpacks everything in that directory and is
         # flashed to a partition of a fixed size, so what only the running system needs goes here.
-        get_list(os.path.join(lists, 'packages-rootfs.txt'), os.path.join(out, 'apks-rootfs-dot'), out)
+        get_list(os.path.join(lists, 'packages-rootfs.txt'), os.path.join(out, 'apks-rootfs-dot'), out, keep)
         # The sign-in hotspot's, in a checkout that has them: dnsmasq for the Dots that open one, and the
         # Echo Dot 3rd gen's and the Echo Input's hostapd.
         for lst, d in (('packages-hotspot.txt', 'apks-hotspot-dot'), ('packages-donut.txt', 'apks-donut-dot')):
             if os.path.exists(os.path.join(lists, lst)):
-                get_list(os.path.join(lists, lst), os.path.join(out, d), out)
+                get_list(os.path.join(lists, lst), os.path.join(out, d), out, keep)
+    prune_apks(keep)
     for f in os.listdir(tmp):
         os.remove(os.path.join(tmp, f))
     os.rmdir(tmp)

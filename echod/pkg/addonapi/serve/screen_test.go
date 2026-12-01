@@ -915,3 +915,59 @@ func TestScreenHoldNeedsItsCapability(t *testing.T) {
 		t.Errorf("release without screen.hold: %v", err)
 	}
 }
+
+// While one add-on holds the screen, another add-on's screen.open is refused as busy; and a successful
+// screen.open consumes homeAskedAt as well as askedAt so one Home Assistant command cannot both open and
+// hold the screen.
+func TestScreenOpenVsScreenHold(t *testing.T) {
+	r := newRig(t, everything)
+	r.freeze()
+	k := &sink{}
+	r.s.SetScreen(k)
+	meals := r.dial()
+
+	otherGrant := everything(r.dir)
+	otherGrant.ID = "kiosk"
+	otherPath, err := r.s.Open(otherGrant)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { r.s.Close("kiosk") })
+	kiosk, err := addonapi.Dial(ctx(t), otherPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { kiosk.Close() })
+
+	if err := meals.SetScene(ctx(t), addonapi.OnPage, page); err != nil {
+		t.Fatal(err)
+	}
+	if err := kiosk.SetScene(ctx(t), addonapi.OnPage, page); err != nil {
+		t.Fatal(err)
+	}
+
+	// One HA command used by screen.open cannot also be used by screen.hold.
+	if _, err := r.s.Command(ctx(t), "meals", "next", nil, "button", false); err != nil {
+		t.Fatal(err)
+	}
+	if err := meals.OpenScreen(ctx(t)); err != nil {
+		t.Fatalf("OpenScreen after command: %v", err)
+	}
+	if err := meals.HoldScreen(ctx(t)); code(err) != addonapi.CodeBusy {
+		t.Fatalf("HoldScreen after OpenScreen consumed the same HA command: %v", err)
+	}
+
+	// Kiosk holds the screen; meals' screen.open is refused with CodeBusy even after a fresh command.
+	if _, err := r.s.Command(ctx(t), "kiosk", "next", nil, "button", false); err != nil {
+		t.Fatal(err)
+	}
+	if err := kiosk.HoldScreen(ctx(t)); err != nil {
+		t.Fatalf("kiosk HoldScreen: %v", err)
+	}
+	if _, err := r.s.Command(ctx(t), "meals", "next", nil, "button", false); err != nil {
+		t.Fatal(err)
+	}
+	if err := meals.OpenScreen(ctx(t)); code(err) != addonapi.CodeBusy {
+		t.Fatalf("meals OpenScreen while kiosk holds: %v", err)
+	}
+}

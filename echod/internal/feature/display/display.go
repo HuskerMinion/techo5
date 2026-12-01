@@ -1239,24 +1239,28 @@ func (d *Display) gesture(g touch.Gesture) {
 	// asleep or just waking wants, and a hand in the dark is more likely a knock than a request. A long
 	// press is the way to the full screen, as the first touch used to be; nothing else on a night
 	// light does anything, since nobody can see what they are pressing on a screen this dim.
+	holding := addonHoldingNow()
 	d.mu.Lock()
 	_, _, _, asking := video.Get().Asking()
+	if holding {
+		asking = false
+	}
 	// Not on the video page either: its controls work at night as by day (the night light's rule is
 	// the clock's, a hand in the dark more likely a knock than a request).
 	// Nor on a phone waiting to be accepted: the night light is lit for the question (castLights), and a
 	// tap on Accept is the answer, not a request to lift the night light.
-	glowing := d.nightGlow && !d.wifiOpen && !asksAtDevice() && !asking && !d.videoOnScreen && cast.Get().Asking() == ""
+	glowing := d.nightGlow && !d.wifiOpen && !asksAtDevice() && !asking && !d.videoOnScreen && (holding || cast.Get().Asking() == "")
 	// A dashboard a tap on the night light opened is used as by day, at the night light's level. Only
 	// that one: a dashboard left up from the day, or put up by Home Assistant, stays under the night.
 	// And only while it is what is drawn: the settings or the drawer opened from it are not shown over
 	// the night clock, so a tap on what looks like the clock must not reach them either.
-	dashAtNight := glowing && d.dash && d.dashNight && d.dashShowing
+	dashAtNight := glowing && !holding && d.dash && d.dashNight && d.dashShowing
 	// So is a page Home Assistant asked for at night (askedAtNight): the forecast's Radar button and a
 	// tap to put it away, at the night light's level. Only its taps: a swipe still opens nothing over
 	// the night and a long press still lifts the night light. The calendar takes every finger, as by
 	// day (calendarUp, which this holds mu for).
 	calUp := time.Now().Before(d.calUntil) && pageIdle(d.view.Phase)
-	askedAtNight := glowing && d.askedUp(time.Now()) && (g.Kind == touch.Tap || calUp)
+	askedAtNight := glowing && !holding && d.askedUp(time.Now()) && (g.Kind == touch.Tap || calUp)
 	d.mu.Unlock()
 	if glowing && !dashAtNight && !askedAtNight {
 		if g.Kind == touch.Tap {
@@ -1281,12 +1285,12 @@ func (d *Display) gesture(g touch.Gesture) {
 			// comes back; without this it stayed until the notification ended. A text card only by its
 			// own box; a camera view (a picture notification's, or one somebody asked for) as by day, where
 			// Talk and the sound's control keep the view up and anywhere else takes it down.
-			if n, up := notify.Get().Card(); up && d.r != nil && image.Pt(g.X, g.Y).In(d.r.notifyBoxFor(n)) {
+			if n, up := notify.Get().Card(); up && (!holding || n.Critical) && d.r != nil && image.Pt(g.X, g.Y).In(d.r.notifyBoxFor(n)) {
 				d.r.tapNotifyCard(n, image.Pt(g.X, g.Y))
 				d.wake()
 				return
 			}
-			if v, up := home.Get().Camera(); up {
+			if v, up := home.Get().Camera(); up && !holding {
 				d.cameraTap(g, v) // Talk and Mute first, as by day
 				d.wake()
 				return
@@ -3179,10 +3183,13 @@ func (d *Display) frame() (next time.Duration) {
 	}
 	s.appsPop = d.appsPop
 	d.mu.Unlock()
+	holdingNow := addonHoldingNow()
 	d.mu.Lock()
 	s.demo = now.Before(d.demoUntil)
-	// A page Home Assistant asked for at night is shown on the night light, not under the red clock.
-	s.redClock = d.nightGlow && config.Get().Screen.NightRed && !d.askedUp(now)
+	// A page Home Assistant asked for at night is shown on the night light, not under the red clock,
+	// unless an add-on holds the screen.
+	askedNight := !holdingNow && d.askedUp(now)
+	s.redClock = d.nightGlow && config.Get().Screen.NightRed && !askedNight
 	s.redStyle = config.Get().Screen.NightClockStyle
 	s.nightInfo = s.redClock && config.Get().Screen.NightInfo
 	s.nightAlarm = s.redClock && nightAlarmHere() && !config.Get().Screen.NoNightAlarm
@@ -3355,6 +3362,9 @@ func (d *Display) frame() (next time.Duration) {
 	}
 	s.missed = missedNote(now, false)
 	d.addonHeldSuppress(&s)
+	if s.addonPage != nil {
+		boring = false
+	}
 
 	if boring {
 		s.sunrise, s.sunriseFace = d.wakeLight(now), config.Get().Alarms.SunriseFace

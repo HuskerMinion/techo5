@@ -206,4 +206,28 @@ func TestRetiredWordIsHiddenUnlessAlreadyChosen(t *testing.T) {
 	if _, ok := Find(l.Ours(), "terminator"); !ok {
 		t.Fatal("an uploaded model was hidden as retired")
 	}
+
+	// On an upgraded device not using terminator, selecting an external terminator offered from Home
+	// Assistant's custom_wake_words adopts the dormant file on userdata as Home Assistant's (Retired=false)
+	// and returns it in Ours().
+	if err := os.WriteFile(filepath.Join(dir, "terminator.json"),
+		[]byte(`{"wake_word":"Terminator","model":"terminator.tflite"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	l.Reload()
+	if _, ok := Find(l.Ours(), "terminator"); ok {
+		t.Fatal("dormant retired terminator appeared before Home Assistant offered it")
+	}
+	l.Offered([]esphome.ExternalWakeWord{{
+		ID:     "terminator",
+		Phrase: "Terminator",
+		URL:    "http://192.0.2.10:8123/api/esphome/wake_words/terminator.json",
+		Hash:   termHash,
+		Size:   uint32(len(termBytes)),
+	}})
+	ensured := l.Ensure([]string{"terminator"})
+	m, ok := Find(ensured, "terminator")
+	if !ok || !m.FromHomeAssistant || m.Retired {
+		t.Fatalf("Ensure(terminator) on unused retired file: ok=%v model=%+v", ok, m)
+	}
 }

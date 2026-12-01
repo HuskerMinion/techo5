@@ -185,7 +185,7 @@ echo /sbin/mdev > /proc/sys/kernel/hotplug
 mdev -s
 # mdev, with no rules, makes every node root's alone (0660), these too, which every program may use
 # (the video decoder's user among them).
-chmod 666 /dev/null /dev/zero /dev/full /dev/random /dev/urandom /dev/tty 2>/dev/null
+chmod 666 /dev/null /dev/zero /dev/full /dev/random /dev/urandom /dev/tty /dev/ptmx 2>/dev/null
 mkdir -p /dev/graphics
 [ -e /dev/fb0 ] && ln -sf /dev/fb0 /dev/graphics/fb0
 # The 2nd gen Show 5 on mainline (mtk-cpufreq, schedutil): let schedutil change the CPU frequency at

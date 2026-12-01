@@ -15,6 +15,8 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/feature/home"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/notify"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/phone"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/security"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/video"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/touch"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/hass"
 	"github.com/HuskerMinion/techo5/echod/pkg/addonapi"
@@ -407,5 +409,81 @@ func TestSpotAddonCardOverEveryStyle(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// On the Spot, holdAddon closes a settings PIN while keeping a setup let-in PIN pad visible and tappable
+// over the hold, openAddon for another add-on is ignored while held, and taps on the held face precede
+// suppressed video faces.
+func TestSpotAddonHeldPINAndGestureOrder(t *testing.T) {
+	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	if err := security.Get().SetPIN("2468"); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		pinPress("cancel")
+		_ = security.Get().SetPIN("")
+		video.Get().Stop()
+	})
+
+	h := sampleHost(t, spotCooking())
+	useHost(t, h)
+	img := image.NewRGBA(image.Rect(0, 0, side, side))
+	d := &Display{on: true, ceiling: 60, poke: make(chan struct{}, 1), r: newRoundRenderer(img)}
+
+	openPIN("SSH", func() {})
+	h.setHolding("meals")
+	addonSink{d}.Hold("meals")
+	if pinNow(time.Now()).open {
+		t.Fatal("Spot holdAddon left a settings PIN open")
+	}
+	d.openAddon("plex", "Plex")
+	if d.addon.page != "meals" {
+		t.Fatalf("Spot openAddon replaced held page with %q", d.addon.page)
+	}
+
+	// Setup let-in Allow opens the reserved PIN pad over the held Spot face.
+	answerSetup(true, "tok-spot")
+	p := pinNow(time.Now())
+	if !p.open || !p.forAsk {
+		t.Fatalf("Spot answerSetup PIN: %+v", p)
+	}
+	s := roundScene{now: spotAddonNow, phase: "idle", pin: p}
+	d.addonSceneSpot(&s)
+	if s.addonPage != nil || !s.pin.open {
+		t.Fatalf("Spot reserved PIN pad covered by held page: page=%+v pin=%+v", s.addonPage, s.pin)
+	}
+	for _, idx := range []int{1, 3, 5, 7, 11} {
+		kx, ky := pinKeyCenter(idx)
+		if !d.pinGesture(touch.Gesture{Kind: touch.Tap, X: int(kx), Y: int(ky)}) {
+			t.Fatalf("Spot pinGesture ignored key %d during hold", idx)
+		}
+	}
+	if pinNow(time.Now()).open {
+		t.Fatal("Spot PIN pad stayed open after valid PIN")
+	}
+
+	// Draw the held face and verify taps still reach the held add-on even if d.videoOnScreen is true from
+	// an earlier frame.
+	heldScene := roundScene{now: spotAddonNow, phase: "idle", timers: sampleTimers()}
+	d.addonSceneSpot(&heldScene)
+	heldScene.addonPage.pics = picturesNow
+	d.r.draw(heldScene)
+	d.mu.Lock()
+	d.videoOnScreen = true
+	d.mu.Unlock()
+	d.r.zmu.Lock()
+	lay := d.r.addon.pageAt.lay
+	d.r.zmu.Unlock()
+	var next image.Rectangle
+	for i, b := range lay.boxes {
+		if b.tap == "next" {
+			_, next = lay.at(i, nil, image.Point{})
+		}
+	}
+	h.calls = nil
+	d.gesture(touch.Gesture{Kind: touch.Tap, X: next.Min.X + 6, Y: next.Min.Y + 6})
+	if !h.said("touch meals page next") {
+		t.Fatalf("Spot held tap swallowed by videoUpSpot: calls=%v", h.calls)
 	}
 }

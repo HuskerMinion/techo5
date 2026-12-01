@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"slices"
 	"strconv"
+	"strings"
 
 	esphome "github.com/ygelfand/go-esphome-device"
 )
@@ -61,7 +62,7 @@ var readOnly = []string{
 // Writable is whether the API may change e. Exported for the test that walks every entity the device has.
 func Writable(e esphome.Entity) bool {
 	b := base(e)
-	if b == nil || b.Category == esphome.CategoryDiagnostic || slices.Contains(readOnly, b.ObjectID) {
+	if b == nil || b.Category == esphome.CategoryDiagnostic || strings.HasPrefix(b.ObjectID, "addon_") || slices.Contains(readOnly, b.ObjectID) {
 		return false
 	}
 	switch e.(type) {

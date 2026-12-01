@@ -77,6 +77,7 @@ key=(--copy "$I/techo5_ed25519.pub=/root/.ssh/authorized_keys"); [ -n "$NOKEY" ]
 	--rootfs "$(W "$mini")" \
 	"${apks[@]}" \
 	--init "$R/tools/linux/init" \
+	--copy "$R/tools/linux/rootfs/etc/mdev.conf=/etc/mdev.conf" \
 	--add "$I/busybox.static=/bin/busybox.static" \
 	--add "$R/bin/fbprobe-arm=/usr/local/bin/fbprobe" \
 	--add "$R/bin/audioprobe-arm=/usr/local/bin/audioprobe" \

@@ -465,5 +465,53 @@ class LetHomeAssistantAdd(unittest.TestCase):
         lib.check_let_add_release(on, None)       # images of one's own: a note, not a stop
         lib.check_let_add_release(off, older)     # without the switch any release will do
 
+
+class MdevConfParity(unittest.TestCase):
+    def test_mdev_conf_and_shared_devices(self):
+        here = os.path.dirname(os.path.abspath(__file__))
+        with open(os.path.join(here, 'linux', 'rootfs', 'etc', 'mdev.conf'), encoding='utf-8') as f:
+            rules = {line.split()[0]: line.split()[1:] for line in f if line.strip() and not line.startswith('#')}
+        for dev in ('null', 'zero', 'full', 'random', 'urandom', 'tty', 'ptmx'):
+            self.assertEqual(rules.get(dev), ['0:0', '666'], dev)
+        for script in (('linux', 'rootfs', 'etc', 'techo5', 'boot.sh'), ('linux', 'techo5-lib.sh')):
+            with open(os.path.join(here, *script), encoding='utf-8') as f:
+                self.assertIn('chmod 666 /dev/null /dev/zero /dev/full /dev/random /dev/urandom /dev/tty /dev/ptmx',
+                              f.read())
+        for builder in (('linux', 'build-image.sh'), ('linux', 'athena', 'mkstore.sh'),
+                        ('linux', 'skylight', 'mkstore.sh'), ('linux', 'thinksmart', 'mkstore.sh')):
+            with open(os.path.join(here, *builder), encoding='utf-8') as f:
+                self.assertIn('mdev.conf', f.read(), builder)
+
+    def test_fetch_inputs_prunes_stale_apks(self):
+        import importlib.util
+        here = os.path.dirname(os.path.abspath(__file__))
+        spec = importlib.util.spec_from_file_location('fetch_inputs', os.path.join(here, 'fetch-inputs.py'))
+        fi = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(fi)
+        with tempfile.TemporaryDirectory() as d:
+            apks = os.path.join(d, 'apks')
+            apks312 = os.path.join(d, 'apks312')
+            os.makedirs(apks)
+            os.makedirs(apks312)
+            for p in (os.path.join(apks, 'stale-1.0-r0.apk'), os.path.join(apks312, 'old-1.0-r0.apk')):
+                open(p, 'wb').close()
+            lst = os.path.join(d, 'packages.txt')
+            with open(lst, 'w') as f:
+                f.write('dropbear-2026.91-r0.apk\nwpa_supplicant-2.9-r8.apk\n')
+
+            def fake_get_apk(filename, dest, branch='v3.24', arch='armv7'):
+                os.makedirs(dest, exist_ok=True)
+                out = os.path.join(dest, filename)
+                open(out, 'wb').close()
+                return out
+
+            fi.get_apk = fake_get_apk
+            keep = {}
+            fi.get_list(lst, apks, d, keep)
+            fi.keep_apk(keep, fi.get_apk('libgcc-15.2.0-r5.apk', apks))
+            fi.prune_apks(keep)
+            self.assertEqual(sorted(os.listdir(apks)), ['dropbear-2026.91-r0.apk', 'libgcc-15.2.0-r5.apk'])
+            self.assertEqual(sorted(os.listdir(apks312)), ['wpa_supplicant-2.9-r8.apk'])
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)

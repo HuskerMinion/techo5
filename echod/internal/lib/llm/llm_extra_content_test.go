@@ -96,3 +96,44 @@ func TestExtraContentOmittedWhenAbsent(t *testing.T) {
 		t.Errorf("unexpected extra_content on tool_call: %v", tc)
 	}
 }
+
+// Servers that serialize extra_content as JSON null have it cleared to nil so omitempty leaves it out on
+// the next turn instead of sending extra_content: null back.
+func TestExtraContentOmittedWhenNull(t *testing.T) {
+	var round int
+	var secondRaw map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		round++
+		if round == 1 {
+			w.Write([]byte(`{"choices":[{"message":{"role":"assistant","content":"","extra_content": null ,"tool_calls":[{"id":"c1","type":"function","function":{"name":"set_timer","arguments":"{\"seconds\":60}"},"extra_content":null}]}}]}`))
+			return
+		}
+		json.NewDecoder(r.Body).Decode(&secondRaw)
+		w.Write([]byte(answer))
+	}))
+	defer srv.Close()
+
+	c := &Client{Base: srv.URL + "/v1"}
+	msgs := []Message{{Role: "user", Content: "set a timer"}}
+	m, err := c.Chat(context.Background(), msgs, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.ExtraContent != nil || m.ToolCalls[0].ExtraContent != nil {
+		t.Fatalf("null ExtraContent kept: msg=%q tc=%q", m.ExtraContent, m.ToolCalls[0].ExtraContent)
+	}
+	msgs = append(msgs, m, Message{Role: "tool", ToolCallID: "c1", Name: "set_timer", Content: "ok"})
+	if _, err := c.Chat(context.Background(), msgs, nil); err != nil {
+		t.Fatal(err)
+	}
+	rawMsgs, _ := secondRaw["messages"].([]any)
+	asst, _ := rawMsgs[1].(map[string]any)
+	if _, ok := asst["extra_content"]; ok {
+		t.Errorf("unexpected null extra_content on message: %v", asst)
+	}
+	tcs, _ := asst["tool_calls"].([]any)
+	tc, _ := tcs[0].(map[string]any)
+	if _, ok := tc["extra_content"]; ok {
+		t.Errorf("unexpected null extra_content on tool_call: %v", tc)
+	}
+}

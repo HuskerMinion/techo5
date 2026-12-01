@@ -18,8 +18,8 @@ func TestShowMuteCodes(t *testing.T) {
 }
 
 // Devices that declare the mute's code but are not the mute button: the FocalTech touchscreen's
-// gestures, the 2nd gen Show 8's PMIC power key on mainline and the Skylight's RK809 power key. The
-// real buttons, the Skylight's adc-keys among them, are read.
+// gestures, the 2nd gen Show 8's PMIC power key on mainline and the Skylight's RK809 power key. Real
+// button devices, such as gpio-keys and gpio-privacy-button, are read.
 func TestShowNotButtons(t *testing.T) {
 	for name, want := range map[string]bool{
 		"fts_ts": true, "mtk-pmic-keys": true, "rk805 pwrkey": true,

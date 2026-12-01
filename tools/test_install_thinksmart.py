@@ -256,6 +256,36 @@ class Speaker(unittest.TestCase):
         table, regs = dsp_table()
         img = boot_image(stock_kernel(table))
         self.assertEqual(it.find_dsp_table(it.boot_kernel(img), regs), table)
+        # Appended DTB bytes after the gzipped kernel (Image.gz-dtb) leave unconsumed_tail empty.
+        img_dtb = boot_image(stock_kernel(table))
+        hdr = bytearray(img_dtb[:2048])
+        gz_dtb = img_dtb[2048:] + b'\xd0\x0d\xfe\xed' + bytes(124)
+        struct.pack_into('<I', hdr, 8, len(gz_dtb))
+        self.assertEqual(it.find_dsp_table(it.boot_kernel(bytes(hdr) + gz_dtb), regs), table)
+
+    def test_short_headers_and_oversized_gunzip_fail_cleanly(self):
+        for short in (b'', b'ANDROID!', b'ANDROID!lk2nd lenovo,cd-18781y'):
+            with self.assertRaises(Fail):
+                it.boot_image_end(short)
+            with self.assertRaises(Fail):
+                it.boot_kernel(short)
+        d = tempfile.mkdtemp(prefix='ts-short-')
+        try:
+            p = os.path.join(d, 'short-lk2nd.img')
+            with open(p, 'wb') as f:
+                f.write(b'ANDROID!lk2nd lenovo,cd-18781y')
+            with self.assertRaises(Fail):
+                it.check_lk2nd(p)
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+        saved = it.KERNEL_MAX_BYTES
+        it.KERNEL_MAX_BYTES = 1024
+        try:
+            big = boot_image(b'K' * 4096)
+            with self.assertRaisesRegex(Fail, 'decompresses to more than'):
+                it.boot_kernel(big)
+        finally:
+            it.KERNEL_MAX_BYTES = saved
 
 
 class Settings(unittest.TestCase):
@@ -594,6 +624,91 @@ class Install(unittest.TestCase):
         self.assertIn("boot already holds lk2nd", out)
         with open(os.path.join(self.d, 'backups', 'thinksmart-' + SERIAL, 'restore', 'RESTORE.txt')) as f:
             self.assertIn('already held lk2nd', f.read())
+
+    def test_backup_permissions_and_missing_serial_in_backup(self):
+        pre = os.path.join(self.d, 'backups', 'thinksmart-' + SERIAL)
+        os.makedirs(pre, mode=0o755, exist_ok=True)
+        if os.name != 'nt':
+            os.chmod(pre, 0o755)
+        self.install('--name', 'Office')
+        if os.name != 'nt':
+            self.assertEqual(os.stat(pre).st_mode & 0o777, 0o700)
+            self.assertEqual(os.stat(os.path.join(pre, 'emmc.img')).st_mode & 0o777, 0o600)
+        # A backup whose devinfo holds no serial says 'none' rather than crashing in masked().
+        with open(os.path.join(pre, 'emmc.img'), 'r+b') as f:
+            f.seek(self.gpt.named('devinfo').first * S)
+            f.write(bytes(S))
+        why = it.backup_verified(pre, self.gpt, SERIAL)
+        self.assertIn('serial none, and this one is %s' % it.masked(SERIAL), why)
+
+    def test_backup_place_refuses_work_and_tracked_tree(self):
+        work = os.path.join(self.d, 'work')
+        with self.assertRaisesRegex(Fail, 'inside the work folder'):
+            it.check_firmware_place(os.path.join(work, 'thinksmart-' + SERIAL), work)
+        root = it.repo_root()
+        with self.assertRaisesRegex(Fail, 'inside the repository'):
+            it.check_firmware_place(os.path.join(root, 'tools', 'thinksmart-' + SERIAL), work)
+        it.check_firmware_place(os.path.join(root, 'backups', 'thinksmart-' + SERIAL), work)
+
+    def test_unpack_system_checks_both_hashes(self):
+        saved = it.SYSTEM_SECTORS
+        it.SYSTEM_SECTORS = 8
+        try:
+            gz = os.path.join(self.d, 'sys.img.gz')
+            work = os.path.join(self.d, 'uwork')
+            os.makedirs(work, exist_ok=True)
+            img1 = b'A' * (8 * S)
+            img2 = b'B' * (8 * S)
+            with gzip.open(gz, 'wb') as f:
+                f.write(img1)
+            out = it.unpack_system(gz, work)
+            self.assertEqual(it.read_file(out), img1)
+            # Corrupting the unpacked file on disk forces a fresh unpack even with a newer mtime.
+            with open(out, 'wb') as f:
+                f.write(b'X' * (8 * S))
+            os.utime(out, (os.path.getmtime(gz) + 100, os.path.getmtime(gz) + 100))
+            out = it.unpack_system(gz, work)
+            self.assertEqual(it.read_file(out), img1)
+            # Replacing the .gz with different contents of the same unpacked size forces a fresh unpack
+            # even when the old unpacked file has a newer mtime.
+            with gzip.open(gz, 'wb') as f:
+                f.write(img2)
+            os.utime(out, (os.path.getmtime(gz) + 100, os.path.getmtime(gz) + 100))
+            out = it.unpack_system(gz, work)
+            self.assertEqual(it.read_file(out), img2)
+        finally:
+            it.SYSTEM_SECTORS = saved
+
+    def test_release_without_thinksmart_images_says_how_to_build(self):
+        class FakeRelease:
+            version = 'v1.6.57'
+
+            def __init__(self, repo, tag, workdir):
+                pass
+
+            def name(self):
+                return 'HuskerMinion/techo5 latest (v1.6.57)'
+
+            def signed(self, name):
+                return None
+
+            def asset(self, name):
+                raise AssertionError('asset() should not be called when signed() is None')
+
+        saved = it.Release
+        it.Release = FakeRelease
+        try:
+            with self.assertRaisesRegex(Fail, r'(?s)does not include prebuilt ThinkSmart View images yet.*docs/install-thinksmart\.md'):
+                old = dict(os.environ)
+                os.environ.update(self.env)
+                try:
+                    it.main(['--edl', self.edl, '--name', 'Office', '--dry-run',
+                             '--backups', os.path.join(self.d, 'backups'), '--work', os.path.join(self.d, 'work')])
+                finally:
+                    os.environ.clear()
+                    os.environ.update(old)
+        finally:
+            it.Release = saved
 
 
 if __name__ == '__main__':

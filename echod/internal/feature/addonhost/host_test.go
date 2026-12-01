@@ -171,6 +171,61 @@ func TestEntitiesAreTheAddonsOwn(t *testing.T) {
 	}
 }
 
+// A routine version bump (0.1.0 -> 0.2.0) whose entity and command declarations are unchanged keeps the
+// exact *esphome.Entity pointers Home Assistant already holds, so entity.set lands on the live entity
+// without Entities() re-running; changing entity metadata rebuilds them.
+func TestEntitiesStayLiveAcrossAnUnchangedVersionBump(t *testing.T) {
+	skipWithoutAddons(t)
+	r := newHostRig(t)
+	first := r.h.Entities()
+	if len(first) != 4 {
+		t.Fatalf("initial entities: %d", len(first))
+	}
+	liveStep := first[1].(*esphome.TextSensor)
+
+	// Bump to 0.2.0 with identical entity/command spec and re-open without calling Entities() again.
+	r.mu.Lock()
+	r.g.Man.Version = "0.2.0"
+	g2 := r.g
+	r.mu.Unlock()
+	path, err := r.h.Open(g2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	c, err := addonapi.Dial(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	if err := c.SetEntity(ctx, "step", "Simmer for 10 min"); err != nil {
+		t.Fatal(err)
+	}
+	if liveStep.Get() != "Simmer for 10 min" {
+		t.Fatalf("live TextSensor held by Home Assistant got %q, want updated state", liveStep.Get())
+	}
+	after := r.h.Entities()
+	for i := range first {
+		if after[i] != first[i] {
+			t.Errorf("entity %d pointer changed across identical version bump", i)
+		}
+	}
+
+	// Changing entity metadata (servings Max 12 -> 24) rebuilds that entity on the next Open/Entities.
+	r.mu.Lock()
+	r.g.Man.Version = "0.3.0"
+	r.g.Man.Entities = slices.Clone(r.g.Man.Entities)
+	r.g.Man.Entities[2].Max = 24
+	g3 := r.g
+	r.mu.Unlock()
+	r.h.ensureEntities(g3)
+	rebuilt := r.h.Entities()
+	if rebuilt[3] == first[3] || rebuilt[3].(*esphome.Number).Max != 24 {
+		t.Errorf("changed metadata kept stale pointer or Max: same=%v max=%v", rebuilt[3] == first[3], rebuilt[3].(*esphome.Number).Max)
+	}
+}
+
 func TestFireKeepsWhoseEventItIs(t *testing.T) {
 	var got []component.Event
 	stop := component.Fire.Listen(func(e component.Event) { got = append(got, e) })

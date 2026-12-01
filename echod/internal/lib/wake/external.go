@@ -52,9 +52,9 @@ func Adopt(ctx context.Context, dir string, o esphome.ExternalWakeWord) (Model, 
 		return Model{}, fmt.Errorf("wake: %q is not a name a model can be kept under", o.ID)
 	}
 	if Have(dir, o) {
-		// One the image carries is the image's, even when Home Assistant hosts the same file: it stays
-		// on the approximate front end with the rest of them (image.go).
-		if fromImage(o.Hash) {
+		// One the image carries (or a retired one this device still uses) stays the image's, even when
+		// Home Assistant hosts the same file: it stays on the approximate front end (image.go).
+		if activeFromImage(o.ID, o.Hash) {
 			return load(dir, o.ID), nil
 		}
 		if err := markFromHomeAssistant(dir, o); err != nil {

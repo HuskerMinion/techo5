@@ -429,7 +429,7 @@ U-Boot, https://u-boot.org (GPL-2.0-or-later), with the boot layer of u-boot-ama
 BusyBox, https://busybox.net (GPL-2.0)
   The Skylight's installer and bench images carry it as bin/busybox, and the Skylight and athena
   stores as /bin/busybox.static (PID 1's interpreter): Alpine Linux's busybox-static package (armv7,
-  busybox-static-1.37.0-r31 from Alpine v3.24), unmodified. Its source is
+  busybox-static-1.37.0-r32 from Alpine v3.24), unmodified. Its source is
   https://busybox.net/downloads/busybox-1.37.0.tar.bz2 with Alpine's build files and patches,
   https://gitlab.alpinelinux.org/alpine/aports/-/tree/3.24-stable/main/busybox. The Skylight's
   installer and bench images say so in a SOURCES file beside it.

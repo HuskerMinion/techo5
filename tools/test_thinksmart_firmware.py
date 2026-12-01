@@ -129,6 +129,8 @@ class Firmware(unittest.TestCase):
         self.run_it()
         st, listing = h.sh('ls -a %s | grep thinksmart-firmware' % self.f)
         self.assertEqual(listing.strip(), '')
+        with open(SCRIPT, encoding='utf-8') as f:
+            self.assertIn('mktemp -d "${TMPDIR:-/tmp}/thinksmart-firmware.XXXXXX"', f.read())
 
 
 if __name__ == '__main__':

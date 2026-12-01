@@ -30,7 +30,6 @@ VENDOR=${3:-}
 FIRMWARE=${FIRMWARE:-/lib/firmware}
 DSP=${DSP:-/data/techo5-linux/firmware/tas5728m_dsp_lenovo_cd-18781y.bin}
 TIMESTAMP=${TIMESTAMP:-0}
-TMP=${TMPDIR:-/tmp}/thinksmart-firmware.$$
 IMG=$MODEM/image
 
 # The board's name, as ath10k asks for it: the SDIO ids of the QCA9379 and the calibration variant in
@@ -44,7 +43,7 @@ FEATURES='\300\020'
 WMI_TLV=4
 HTT_TLV=3
 
-mkdir -p "$TMP" || exit 1
+TMP=$(mktemp -d "${TMPDIR:-/tmp}/thinksmart-firmware.XXXXXX") || exit 1
 trap 'rm -rf "$TMP"' EXIT
 
 # A file the store has, or one already in <target> (the modem's links), is not made again.

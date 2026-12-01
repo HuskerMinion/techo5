@@ -8,6 +8,7 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/feature/addons"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/buttons"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/speaker"
+	"github.com/HuskerMinion/techo5/echod/internal/layout"
 	"github.com/HuskerMinion/techo5/echod/pkg/addonapi"
 	"github.com/HuskerMinion/techo5/echod/pkg/addonapi/serve"
 )
@@ -32,6 +33,29 @@ type NopScreen = serve.NopScreen
 // its screen ops are refused (unavailable) whatever is set, and the catalog keeps a version with the
 // screen capability from naming the Dot at all.
 func hasScreen() bool { return addons.Family() != "dot" }
+
+// isSkylight reports whether this device is the Skylight Calendar 15; a variable for tests across build tags.
+var isSkylight = layout.Skylight
+
+// canHoldScreen is whether this device allows an add-on to hold the screen on its page (screen.hold):
+// every screen device with both volume buttons, and never a Dot or the Skylight Calendar 15, which has
+// no volume buttons in TECHO5's device tree to release a held screen if Home Assistant is down while the
+// setup page is off.
+func canHoldScreen() bool { return hasScreen() && !isSkylight() }
+
+// screenCaps strips screen.hold on a device that cannot release a held screen from its buttons.
+func screenCaps(caps []string) []string {
+	if canHoldScreen() {
+		return caps
+	}
+	var out []string
+	for _, c := range caps {
+		if c != addonapi.CapScreenHold {
+			out = append(out, c)
+		}
+	}
+	return out
+}
 
 // SetScreen gives the host the display's side of the add-on screen, which the display does as it
 // starts; until it has, and on a device without a screen, the screen's ops answer unavailable.
@@ -119,8 +143,10 @@ func (h *Host) Holding() string { return h.srv.Holding() }
 func (h *Host) ReleaseScreen(id string) string { return h.srv.ReleaseScreen(id) }
 
 // volumeReleaseHold is how long Volume Up and Volume Down must be held together to end an add-on's
-// hold on the screen. Every screen device has both keys (including the Skylight and the ThinkSmart,
-// which have no holdable mute button), and holding a single key does not end the hold.
+// hold on the screen. Every Echo with a screen and the ThinkSmart View (gpio-keys Volume Up and
+// pm8941_resin Volume Down, with a mute slide switch rather than a holdable mute button) have both
+// keys, whereas the Skylight Calendar 15 has no volume keys in TECHO5's device tree and is refused
+// screen.hold. Holding a single key does not end the hold.
 const volumeReleaseHold = 5 * time.Second
 
 // Variables for tests of the volume-buttons escape.

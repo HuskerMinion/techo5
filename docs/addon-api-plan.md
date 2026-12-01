@@ -946,9 +946,10 @@ Built for #824 so owners can write their own kids'-lock, kiosk or "security syst
 from Home Assistant without adding a device setting:
 
 - **Catalog level and capability.** `requires: ["api1", "screen1", "hold1"]`, capability `screen.hold`
-  beside `screen` and at least one command or `switch` entity (no Dot). Bold consent line: "Holds the
-  screen on its page when Home Assistant asks, with no close button or swipes out (hold both volume
-  buttons for 5 seconds, or use this page, to leave)."
+  beside `screen` and at least one command or `switch` entity (not available on the Dots or on the
+  Skylight Calendar 15, which has no volume buttons in TECHO5's device tree). Bold consent line: "Holds
+  the screen on its page when Home Assistant asks, with touches going only to its page and swipes
+  nowhere; hold both volume buttons for 5 seconds or use this page to end it."
 - **Gate.** `screen.hold` succeeds only within 5 seconds of Home Assistant calling one of the add-on's
   commands (`command`) or toggling one of its `switch` entities (`entity.command`), sharing the
   `screen.open` rate limit. Screen taps (`Asked`), non-switch entities, timers and startup cannot start
@@ -958,7 +959,7 @@ from Home Assistant without adding a device setting:
   pages and overlays, and yields only to calls, alarm and timer rings, setup let-in, network sign-in,
   critical notifications and voice turns before returning straight to the held page.
 - **Owner escape hatches.** Holding **Volume Up and Volume Down together for 5 seconds** (which works on
-  every screen board, including Skylight Calendar 15 with no mute button and ThinkSmart View with a mute
-  slide switch, without tripping Amazon's hardware mute latch) or pressing **Release the screen** on the
-  setup page clears the hold and closes the page.
+  every supported screen board, including the ThinkSmart View with Volume Up on `gpio-keys`, Volume Down
+  on `pm8941_resin`, and a mute slide switch, without tripping Amazon's hardware mute latch) or pressing
+  **Release the screen** on the setup page clears the hold and closes the page.
 - **Storage, per day: nothing.** Hold state lives in RAM only and clears on disconnect, stop or removal.

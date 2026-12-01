@@ -236,3 +236,113 @@ func TestAnUpdateWithNewNamesRelists(t *testing.T) {
 		t.Errorf("relisted %d times across rolled-back update, want 2 (in and back)", count()-beforeRollback)
 	}
 }
+
+// A routine update whose entities and buttons are unchanged does not relist, whereas an update that
+// changes entity metadata (such as a select's options or a sensor's unit) under the same entity ids
+// relists so Home Assistant gets the new entity definition.
+func TestAnUpdateRelistsWhenEntityMetadataChanges(t *testing.T) {
+	r := newRig(t)
+	r.m.SetAPI(&fakeAPI{})
+	var mu sync.Mutex
+	relists := 0
+	r.m.changed = func(entities bool) {
+		if entities {
+			mu.Lock()
+			relists++
+			mu.Unlock()
+		}
+	}
+	count := func() int { mu.Lock(); defer mu.Unlock(); return relists }
+
+	makeVer := func(ver string, opts []string, unit string) catalog.Version {
+		v := r.version("meals", ver, []byte("{}"))
+		v.Requires, v.API = []string{"api1"}, 1
+		v.Capabilities = []string{"commands", "entities"}
+		v.Commands = []string{"next"}
+		v.Entities = []string{"select.mode", "sensor.temp"}
+		b, _ := json.Marshal(catalog.Manifest{
+			ID: "meals", Version: ver, Command: []string{"meals"}, Ports: v.Ports, MemoryMB: v.MemoryMB,
+			API: 1, Capabilities: v.Capabilities,
+			Commands: []addonapi.Command{{Name: "next"}},
+			Entities: []addonapi.Entity{
+				{Domain: addonapi.DomainSelect, ID: "mode", Name: "Mode", Options: opts},
+				{Domain: addonapi.DomainSensor, ID: "temp", Name: "Temp", Unit: unit},
+			},
+		})
+		m := r.assets.put("/meals/"+ver+"/addon.json", b)
+		v.Manifest = &m
+		return v
+	}
+
+	v1 := makeVer("0.1.0", []string{"prep", "cook"}, "C")
+	v2 := makeVer("0.2.0", []string{"prep", "cook"}, "C")
+	r.serve(catalog.Catalog{Format: 2, Serial: 1, Addons: []catalog.Addon{entry("meals", v1, v2)}})
+	r.run()
+	if err := r.m.Install(context.Background(), "meals", "0.1.0", r.shown("meals", "0.1.0"), true); err != nil {
+		t.Fatal(err)
+	}
+	r.waitState("meals", StateRunning)
+	before := count()
+
+	// 0.1.0 -> 0.2.0 with identical entity metadata: no relist.
+	done := make(chan error, 1)
+	go func() { done <- r.m.Update(context.Background(), "meals", "", false, true) }()
+	eventually(t, "0.2.0 to start", func() bool { return r.procs.count() == 2 })
+	r.clock.waitPending(t, 1, trialFor)
+	r.clock.Advance(trialFor)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if count() != before {
+		t.Fatalf("identical entity update relisted %d times, want 0", count()-before)
+	}
+
+	// 0.2.0 -> 0.3.0 changing Options and Unit on the same entities: relists once.
+	v3 := makeVer("0.3.0", []string{"prep", "cook", "rest"}, "°C")
+	r.serve(catalog.Catalog{Format: 2, Serial: 2, Addons: []catalog.Addon{entry("meals", v1, v2, v3)}})
+	if err := r.m.Refresh(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	done3 := make(chan error, 1)
+	go func() { done3 <- r.m.Update(context.Background(), "meals", "", false, true) }()
+	eventually(t, "0.3.0 to start", func() bool { return r.procs.count() == 3 })
+	r.clock.waitPending(t, 1, trialFor)
+	r.clock.Advance(trialFor)
+	if err := <-done3; err != nil {
+		t.Fatal(err)
+	}
+	if count() != before+1 {
+		t.Fatalf("entity metadata change relisted %d times, want 1", count()-before)
+	}
+}
+
+// On the Skylight Calendar 15, an add-on asking for screen.hold is refused in Available and Install with a
+// plain reason about missing volume buttons.
+func TestSkylightManagerRefusesScreenHold(t *testing.T) {
+	r := newRig(t)
+	r.m.SetAPI(&fakeAPI{})
+	r.m.device = func() catalog.Device {
+		return catalog.Device{Family: "show", Board: "skylight", Running: "v1.6.60", Arch: "arm"}
+	}
+	v := r.version("kiosk", "0.1.0", []byte("{}"))
+	v.Requires, v.API = []string{"api1", "screen1", "hold1"}, 1
+	v.Capabilities = []string{"commands", "screen", "screen.hold"}
+	v.Commands = []string{"lock"}
+	b, _ := json.Marshal(catalog.Manifest{
+		ID: "kiosk", Version: "0.1.0", Command: []string{"kiosk"}, Ports: v.Ports, MemoryMB: v.MemoryMB,
+		API: 1, Capabilities: v.Capabilities, Commands: []addonapi.Command{{Name: "lock"}},
+	})
+	m := r.assets.put("/kiosk/0.1.0/addon.json", b)
+	v.Manifest = &m
+	r.serve(catalog.Catalog{Format: 2, Serial: 1, Addons: []catalog.Addon{entry("kiosk", v)}})
+	r.run()
+
+	avail := r.m.Available()
+	if len(avail) != 1 || avail[0].Runs || !strings.Contains(avail[0].Why, "volume buttons") {
+		t.Fatalf("Available on Skylight: %+v", avail)
+	}
+	err := r.m.Install(context.Background(), "kiosk", "0.1.0", avail[0].Shown, true)
+	if err == nil || !strings.Contains(err.Error(), "volume buttons") {
+		t.Fatalf("Install on Skylight: %v", err)
+	}
+}

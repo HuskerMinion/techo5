@@ -12,8 +12,10 @@ package addons
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -27,6 +29,7 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/lib/peeruid"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/safe"
 	"github.com/HuskerMinion/techo5/echod/internal/service"
+	"github.com/HuskerMinion/techo5/echod/pkg/addonapi"
 )
 
 func init() {
@@ -110,13 +113,43 @@ func objectIDsOf(id string, man catalog.Manifest) []string {
 	return out
 }
 
-// listedOf is what Home Assistant is given of an add-on at the start of a connection: its object ids,
-// and what it reads from Home Assistant (feature/hastate), so that an update changing either asks for
-// the reconnect that brings it.
-func listedOf(id string, man catalog.Manifest) []string {
-	out := objectIDsOf(id, man)
-	for _, r := range man.HARead {
-		out = append(out, "ha_read:"+r)
+// listedOf is what Home Assistant is given of an add-on at the start of a connection: its update entity,
+// its granted capabilities, its no-argument command buttons, its declared entities with all of their
+// metadata, and what it is granted to read from Home Assistant (feature/hastate), so that an update
+// changing any of them asks for the relist and reconnect that brings it.
+func listedOf(rec record, man catalog.Manifest) []string {
+	name := rec.Name
+	if name == "" {
+		name = rec.ID
+	}
+	out := []string{"update:" + objectID(rec.ID) + ":" + name}
+	if man.API == 0 {
+		return out
+	}
+	g := APIGrant{ID: rec.ID, Name: rec.Name, UID: rec.UID, Man: man, Agreed: rec.Agreed}
+	caps := g.Capabilities()
+	for _, c := range caps {
+		out = append(out, "cap:"+c)
+	}
+	if slices.Contains(caps, addonapi.CapCommands) {
+		for _, c := range man.Commands {
+			if c.NeedsNothing() {
+				out = append(out, "cmd:"+ObjectPrefix(rec.ID)+c.Name+":"+name)
+			}
+		}
+	}
+	if slices.Contains(caps, addonapi.CapEntities) {
+		for _, e := range man.Entities {
+			b, _ := json.Marshal(e)
+			out = append(out, "entity:"+name+":"+string(b))
+		}
+	}
+	if slices.Contains(caps, addonapi.CapHARead) {
+		for _, r := range man.HARead {
+			if slices.Contains(rec.Agreed.HARead, r) {
+				out = append(out, "ha_read:"+r)
+			}
+		}
 	}
 	return out
 }
@@ -235,12 +268,12 @@ func updateNote(s Status, err error) (ScreenNote, bool) {
 			Title:   s.Name,
 			Message: s.Name + " " + s.Update.Version + " asks for more: approve it on the setup page.",
 		}, true
-	case s.Update != nil && s.Update.Problem != "":
+	case errors.Is(err, ErrCannotInstall) && s.Update != nil && s.Update.Problem != "":
 		return ScreenNote{
 			Title:   s.Name,
 			Message: s.Name + " " + s.Update.Version + " cannot be installed here: " + s.Update.Problem + ".",
 		}, true
-	case s.RolledBack != "":
+	case errors.Is(err, ErrRolledBack) && s.RolledBack != "":
 		return ScreenNote{
 			Title:   s.Name,
 			Message: s.RolledBack + " did not stay up on this device, so " + s.Version + " was put back.",

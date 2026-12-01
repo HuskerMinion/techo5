@@ -84,7 +84,7 @@ Each is one line on the consent screen, word for word:
 | `entities` | Adds entities to Home Assistant: *sensor.step*. | `entity.set` |
 | `media` | Plays video and audio from the network on this device. | `media.play`, `media.pause`, `media.resume`, `media.stop`, `media.status` |
 | `screen` | Shows a page of its own under the Add-ons tab, and a small card over the clock, which may stay over the night clock, dimmed. | `scene.set`, `scene.patch`, `screen.open`, `screen.close`, `card.clear`, `image.put`, `image.drop` (stage 2, requires `screen1`) |
-| `screen.hold` | **Holds the screen on its page when Home Assistant asks, with no close button or swipes out (hold both volume buttons for 5 seconds, or use this page, to leave).** | `screen.hold`, `screen.release` (requires `screen1` and `hold1`; only beside `screen` and a command or `switch` entity) |
+| `screen.hold` | **Holds the screen on its page when Home Assistant asks, with touches going only to its page and swipes nowhere; hold both volume buttons for 5 seconds or use this page to end it.** | `screen.hold`, `screen.release` (requires `screen1` and `hold1`; only beside `screen` and a command or `switch` entity; not on the Dots or the Skylight Calendar 15) |
 | `voice.events` | Knows when somebody talks to this device (listening, thinking, answering), never what is said. | `voice.status`; the `voice` event (stage 3, requires `voice1`) |
 | `voice.transcripts` | **Gets the words of everything said to this device, and its answers, as text: what anyone near it says to it reaches this add-on's code.** | the words in the `voice` event (stage 3, requires `voice1`; only beside `voice.events`) |
 | `ha.read` | **Reads these from Home Assistant, as they change: *light.example, weather.example (its temperature)*.** | `ha.get`; `ha.state` events (stage 3, requires `voice1`) |
@@ -182,7 +182,7 @@ at all is answered with id 0.
 | `unknown_op` | no such op at this level |
 | `too_large` | a message, or a field, past its limit |
 | `rate_limited` | past a rate limit |
-| `busy` | a queue is full, a count is reached, or it is quiet hours; for `screen.open`, nobody asked for the page; for `screen.hold`, Home Assistant has not just called one of the add-on's commands or switches |
+| `busy` | a queue is full, a count is reached, or it is quiet hours; for `screen.open`, nobody asked for the page, or another add-on holds the screen; for `screen.hold`, Home Assistant has not just called one of the add-on's commands or switches |
 | `unavailable` | Home Assistant is not connected, or what it needs isn't there; for `ha.call`, also that Home Assistant does not let the device perform actions |
 | `internal` | the device could not do it (the reason stays in the device's log) |
 
@@ -614,8 +614,10 @@ the add-on was holding the screen).
 #### screen.hold, screen.release
 
 With `screen.hold` (which requires `hold1` beside `api1` and `screen1` in the catalog, `screen` in
-`capabilities`, and at least one command or `switch` entity so Home Assistant can trigger it),
-`screen.hold` brings the add-on's page up and holds the screen on it:
+`capabilities`, and at least one command or `switch` entity so Home Assistant can trigger it; not
+available on the Dots, which have no screen, or on the Skylight Calendar 15, which has no volume buttons
+in TECHO5's device tree to release a held screen), `screen.hold` brings the add-on's page up and holds
+the screen on it:
 
 - It is allowed only within 5 seconds of Home Assistant calling one of the add-on's commands
   (`command`) or switching one of its `switch` entities (`entity.command`), and uses up that request as

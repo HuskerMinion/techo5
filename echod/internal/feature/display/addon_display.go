@@ -454,15 +454,14 @@ func (k addonSink) Hold(id string) {
 
 func (k addonSink) Release(id string) {
 	d := k.d
+	name := addonName(id)
 	d.mu.Lock()
-	up := d.addon.page == id
-	if up {
-		d.addon.touched = time.Now()
+	if d.addon.page != id {
+		d.addon.scrolls = [maxSceneLists]int{}
 	}
+	d.addon.page, d.addon.name, d.addon.touched = id, name, time.Now()
 	d.mu.Unlock()
-	if up {
-		d.wake()
-	}
+	d.wake()
 }
 
 func (k addonSink) bringUp(id string, hold bool) {
@@ -470,6 +469,11 @@ func (k addonSink) bringUp(id string, hold bool) {
 	if hold {
 		d.holdAddon(id, addonName(id))
 	} else {
+		if h := addonHost(); h != nil {
+			if held := h.Holding(); held != "" && held != id {
+				return
+			}
+		}
 		d.openAddon(id, addonName(id))
 	}
 	d.mu.Lock()

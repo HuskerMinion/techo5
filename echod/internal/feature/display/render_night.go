@@ -37,7 +37,7 @@ var nightInk = clockInk{nightRed, nightGhost, flipTop, flipLower, flipHinge, fli
 // nothing over it that has to be seen. Its red is the point, so a skin's filter is off for it
 // (unskinned).
 func (s scene) redClockFace() bool {
-	return s.redClock && s.phase == "idle" && s.call.Phase == phone.Idle && !s.setupAsking && !s.showVideoAsk &&
+	return s.redClock && s.phase == "idle" && s.call.Phase == phone.Idle && !s.pin.open && !s.setupAsking && !s.showVideoAsk &&
 		!s.showWifi && !s.bt.Pairing && !s.showCamera && !s.showAnnouncement && !s.showReminder && !s.showCast &&
 		!(s.showDash && s.dashAsked) && (s.portal == nil || s.portal.page == portalNotice)
 }

@@ -46,6 +46,7 @@ def skip(reason):
 
 def setUpModule():
     global RUN, TMP
+    RUN = TMP = None
     if shutil.which('docker'):
         r = subprocess.run(['docker', 'run', '-d', '--rm', IMAGE, 'sleep', '1800'], capture_output=True, text=True)
         if r.returncode == 0:
@@ -66,11 +67,13 @@ def setUpModule():
 
 
 def tearDownModule():
+    global RUN, TMP
     if RUN and RUN[0] == 'docker':
         subprocess.run(['docker', 'rm', '-f', RUN[1]], capture_output=True)
     elif RUN:
         shutil.rmtree(RUN[1], ignore_errors=True)
         shutil.rmtree(TMP, ignore_errors=True)
+    RUN = TMP = None
 
 
 def sh3(script):
