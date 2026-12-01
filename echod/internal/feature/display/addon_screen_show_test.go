@@ -914,6 +914,24 @@ func TestAddonHeldPINPadAndNightSuppress(t *testing.T) {
 			nightScene.showReminder, nightScene.showAnnouncement, nightScene.redClockFace())
 	}
 
+	// A night dashboard opened earlier does not knock off redClockFace while an add-on holds the screen.
+	_ = config.Set().Dashboard().Mode(config.DashboardDrawn)
+	d.mu.Lock()
+	d.dash, d.dashNight = true, true
+	d.mu.Unlock()
+	dashNightScene := scene{now: addonNow, phase: "idle", redClock: true}
+	d.addonScene(&dashNightScene, addonNow)
+	d.dashScene(&dashNightScene, false)
+	d.addonHeldSuppress(&dashNightScene)
+	if dashNightScene.showDash || dashNightScene.dashAsked || !dashNightScene.redClockFace() || dashNightScene.addonPage != nil {
+		t.Fatalf("dashNight bypassed redClockFace during hold: showDash=%v dashAsked=%v redFace=%v addonPage=%+v",
+			dashNightScene.showDash, dashNightScene.dashAsked, dashNightScene.redClockFace(), dashNightScene.addonPage)
+	}
+	addonSink{d}.Hold("meals")
+	if d.dashNight {
+		t.Fatal("holdAddon left dashNight set")
+	}
+
 	// openAddon for another add-on is ignored while meals holds; Release keeps meals' page up even if
 	// d.addon.page had been cleared.
 	d.openAddon("plex", "Plex Remote")

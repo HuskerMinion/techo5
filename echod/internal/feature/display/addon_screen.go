@@ -150,7 +150,7 @@ func (d *Display) holdAddon(id, name string) {
 		d.addon.scrolls = [maxSceneLists]int{}
 	}
 	d.addon.page, d.addon.name, d.addon.touched = id, name, time.Now()
-	d.sheet, d.wifiOpen, d.drawer, d.drawerPick, d.appsPop = false, false, false, "", false
+	d.sheet, d.wifiOpen, d.drawer, d.drawerPick, d.appsPop, d.dashNight = false, false, false, "", false, false
 	d.mu.Unlock()
 	slog.Info("add-on holding the screen", "addon", id)
 	d.wake()

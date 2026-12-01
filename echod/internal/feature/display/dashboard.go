@@ -136,6 +136,7 @@ func (d *Display) dashboardAsked(up bool) {
 func (d *Display) dashScene(s *scene, sheetOrDrawer bool) {
 	f := dashboard.Get()
 	mode := f.Mode()
+	holding := addonHoldingNow()
 	d.mu.Lock()
 	if d.dash && !d.dashHeld && dashForgotten(d.dashTouched) {
 		d.dash = false
@@ -143,7 +144,7 @@ func (d *Display) dashScene(s *scene, sheetOrDrawer bool) {
 	if !d.dash {
 		d.dashNight = false
 	}
-	asked, overNight := d.dash, d.dash && d.dashNight
+	asked, overNight := d.dash, !holding && d.dash && d.dashNight
 	// Under the red night clock a dashboard is not seen: one not opened from the night screen is put
 	// by rather than fetched and redrawn all night for nobody.
 	hidden := s.redClock && !overNight
@@ -152,7 +153,7 @@ func (d *Display) dashScene(s *scene, sheetOrDrawer bool) {
 
 	want := mode != config.DashboardOff && s.phase == "idle" && !sheetOrDrawer && !hidden &&
 		!s.showCamera && !s.showWeather && !s.showRadar && !s.showCalendar && !s.showDeck && s.custom.name == "" && !s.showWifi && !s.bt.Pairing &&
-		s.addonPage == nil &&
+		s.addonPage == nil && !holding &&
 		(asked || (f.Idle() && !away && !s.nowPlaying))
 	s.showDash, s.dashMode, s.dashAsked = want, mode, want && overNight
 	s.dashHide = config.Get().Dashboard.HideHandle

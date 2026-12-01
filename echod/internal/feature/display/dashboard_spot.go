@@ -90,6 +90,7 @@ func (d *Display) dashboardAsked(up bool) {
 func (d *Display) dashSceneSpot(s *roundScene) {
 	f := dashboard.Get()
 	mode := f.Mode()
+	holding := addonHoldingNow()
 	d.mu.Lock()
 	if d.dash && !d.dashHeld && spotDashForgotten(d.dashTouched) {
 		d.dash = false
@@ -98,6 +99,7 @@ func (d *Display) dashSceneSpot(s *roundScene) {
 	d.mu.Unlock()
 
 	want := mode != config.DashboardOff && s.phase == "idle" && !s.sheetOpen && !s.showCamera &&
+		s.addonPage == nil && !holding &&
 		(asked || (f.Idle() && !away && !s.nowPlaying))
 	s.showDash, s.dashMode = want, mode
 

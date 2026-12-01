@@ -486,4 +486,17 @@ func TestSpotAddonHeldPINAndGestureOrder(t *testing.T) {
 	if !h.said("touch meals page next") {
 		t.Fatalf("Spot held tap swallowed by videoUpSpot: calls=%v", h.calls)
 	}
+
+	// Spot dashSceneSpot neither runs under an add-on page nor knocks off redClock during a hold.
+	_ = config.Set().Dashboard().Mode(config.DashboardDrawn)
+	d.mu.Lock()
+	d.dash, d.dashHeld = true, true
+	d.mu.Unlock()
+	spotNight := roundScene{now: spotAddonNow, phase: "idle", redClock: true}
+	d.addonSceneSpot(&spotNight)
+	d.dashSceneSpot(&spotNight)
+	if spotNight.showDash || d.dashShowing || d.dashFollow || !spotNight.nightClockFace() {
+		t.Fatalf("Spot dashSceneSpot ran during hold: showDash=%v showing=%v follow=%v nightFace=%v",
+			spotNight.showDash, d.dashShowing, d.dashFollow, spotNight.nightClockFace())
+	}
 }

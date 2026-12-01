@@ -1981,8 +1981,9 @@ func (d *Display) frame() (next time.Duration) {
 		d.mu.Unlock()
 	}
 	d.addonCardSceneSpot(&s)
+	holding := addonHoldingNow()
 	d.mu.Lock()
-	if s.showDash && d.dashHeld {
+	if !holding && s.showDash && d.dashHeld {
 		// A dashboard Home Assistant put up is shown over the night, as on the Show: somebody set it up
 		// to be seen.
 		s.redClock = false
