@@ -7,6 +7,7 @@ import (
 )
 
 // said is a SaidTime as one line, its empty parts left out, in the order the language says them.
+// A part ending in an elision ("d'") eats the space: "un quart d'una".
 func said(s SaidTime) string {
 	parts := []string{s.Intro, s.Count, s.Link, s.Hour, s.Period}
 	if s.HourFirst {
@@ -14,7 +15,12 @@ func said(s SaidTime) string {
 	}
 	var out []string
 	for _, p := range parts {
-		if p != "" {
+		if p == "" {
+			continue
+		}
+		if n := len(out); n > 0 && strings.HasSuffix(out[n-1], "'") {
+			out[n-1] += p
+		} else {
 			out = append(out, p)
 		}
 	}
@@ -216,6 +222,91 @@ func TestSayTimeSpanishBySun(t *testing.T) {
 		rise := c.sun.Rise // each city's sun on its own day, so the clock's day and the sun's agree
 		tt := time.Date(rise.Year(), rise.Month(), rise.Day(), c.h, c.m, 0, 0, time.Local)
 		got := said(SayTimeSun(tt, "es", c.sun))
+		if got != c.want {
+			t.Errorf("%02d:%02d = %q, want %q", c.h, c.m, got, c.want)
+		}
+	}
+}
+
+// Catalan says the time by quarters counting toward the next hour, joins up to ten minutes to the
+// quarter that has struck, and counts the last four down to the next one.
+func TestSayTimeCatalan(t *testing.T) {
+	checkSaid(t, "ca", []struct {
+		h, m int
+		want string
+	}{
+		{9, 0, "són les nou en punt del matí"},
+		{1, 0, "és la una en punt de la matinada"},
+		{13, 15, "és un quart de dues de la tarda"}, // not "les una i quart"
+		{13, 16, "és un quart i un minut de dues de la tarda"},
+		{13, 20, "és un quart i cinc de dues de la tarda"},
+		{13, 25, "és un quart i deu de dues de la tarda"},
+		{13, 26, "falten quatre minuts per dos quarts de dues de la tarda"}, // not "un quart i onze"
+		{13, 29, "falta un minut per dos quarts de dues de la tarda"},
+		{15, 30, "són dos quarts de quatre de la tarda"},
+		{13, 31, "són dos quarts i un minut de dues de la tarda"},
+		{15, 45, "són tres quarts de quatre de la tarda"},
+		{13, 46, "són tres quarts i un minut de dues de la tarda"},
+		{13, 55, "són tres quarts i deu de dues de la tarda"},
+		{13, 56, "falten quatre minuts per les dues de la tarda"},
+		{13, 59, "falta un minut per les dues de la tarda"},
+		{0, 1, "passa un minut de les dotze de la matinada"},
+		{1, 1, "passa un minut de la una de la matinada"},
+		{19, 30, "són dos quarts de vuit del vespre"},
+		{20, 5, "passen cinc minuts de les vuit del vespre"},
+		{20, 59, "falta un minut per les nou del vespre"},
+		{21, 0, "són les nou en punt de la nit"},
+		{5, 30, "són dos quarts de sis de la matinada"},
+		{12, 15, "és un quart d'una"}, // between twelve and one the hour needs no part of the day
+		{0, 15, "és un quart d'una de la matinada"},
+		{12, 59, "falta un minut per la una"},
+		{12, 0, "és migdia"}, // the exact hour only, with the verb, and no part of the day
+		{0, 0, "és mitjanit"},
+		{6, 0, "són les sis en punt del matí"},
+		{23, 59, "falta un minut per les dotze de la nit"},
+	})
+}
+
+// Catalan counts its parts of the day by the sun where home's place is known, like Spanish, but the
+// sun only moves them so far: the morning starts when it rises, never later than six, and the
+// afternoon ends when it sets, never before seven nor later than eight; the vespre then holds until
+// nine, the cap the nit never comes before.
+func TestSayTimeCatalanBySun(t *testing.T) {
+	barcelonaDecember := Sun{ // the sun up at four past eight, down at twenty to six
+		Rise: time.Date(2026, 12, 21, 8, 4, 0, 0, time.Local),
+		Set:  time.Date(2026, 12, 21, 17, 43, 0, 0, time.Local),
+		OK:   true,
+	}
+	barcelonaJune := Sun{ // up at twenty past six, down at twenty-two past nine
+		Rise: time.Date(2026, 6, 21, 6, 21, 0, 0, time.Local),
+		Set:  time.Date(2026, 6, 21, 21, 22, 0, 0, time.Local),
+		OK:   true,
+	}
+	barcelonaMarch := Sun{ // down at twelve past seven: the vespre starts with it, there and then
+		Rise: time.Date(2026, 3, 20, 7, 4, 0, 0, time.Local),
+		Set:  time.Date(2026, 3, 20, 19, 12, 0, 0, time.Local),
+		OK:   true,
+	}
+	for _, c := range []struct {
+		sun  Sun
+		h, m int
+		want string
+	}{
+		{barcelonaDecember, 5, 30, "són dos quarts de sis de la matinada"},
+		{barcelonaDecember, 6, 0, "són les sis en punt del matí"},        // six is the cap; the sun sleeps
+		{barcelonaDecember, 8, 15, "és un quart de nou del matí"},        // the December dark is the morning's
+		{barcelonaDecember, 18, 30, "són dos quarts de set de la tarda"}, // and the December night is the afternoon's
+		{barcelonaDecember, 19, 30, "són dos quarts de vuit del vespre"}, // seven is the floor; the sun set at twenty to six
+		{barcelonaJune, 6, 15, "és un quart de set del matí"},            // six is the cap; the sun has not risen
+		{barcelonaJune, 19, 30, "són dos quarts de vuit de la tarda"},    // eight is the ceiling; the sun is up till twenty-two past nine
+		{barcelonaJune, 20, 30, "són dos quarts de nou del vespre"},
+		{barcelonaJune, 21, 30, "són dos quarts de deu de la nit"}, // nine is the cap, sunset or no sunset
+		{barcelonaMarch, 19, 0, "són les set en punt de la tarda"}, // the sun has yet to set
+		{barcelonaMarch, 19, 30, "són dos quarts de vuit del vespre"},
+	} {
+		rise := c.sun.Rise // each city's sun on its own day, so the clock's day and the sun's agree
+		tt := time.Date(rise.Year(), rise.Month(), rise.Day(), c.h, c.m, 0, 0, time.Local)
+		got := said(SayTimeSun(tt, "ca", c.sun))
 		if got != c.want {
 			t.Errorf("%02d:%02d = %q, want %q", c.h, c.m, got, c.want)
 		}
