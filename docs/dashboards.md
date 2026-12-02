@@ -475,8 +475,8 @@ Home Assistant actions** turned on in its ESPHome integration options.
 On the page:
 
 - The top bar has the page's title, its items from Tessera, and the time.
-- Swipe left or right to go to the next page. The dots along the foot show where you are. A detail
-  page has a back arrow at the top left.
+- Tap the arrows beside the page dots along the foot, tap a dot, or swipe left or right to go to
+  another page. A detail page has a back arrow at the top left.
 - Tap a tile to do what it's for: lights, switches, fans, input booleans, automations and remotes turn on or
   off; a cover opens, closes or stops; a scene or script runs; a button is pressed; a media player
   plays or pauses (on Music Assistant's player when it is the one playing, as its play/pause key does).

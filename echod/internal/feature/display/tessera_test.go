@@ -48,7 +48,9 @@ func TestTesseraZones(t *testing.T) {
 		r.draw(scene{now: time.Now(), phase: "idle", showDash: true, dashMode: config.DashboardTessera, tessera: v, tessOn: true})
 		zones, _ := r.dash()
 		var tiles, dots []int
-		for _, z := range zones {
+		var prevZone, nextZone *dashTile
+		for i := range zones {
+			z := &zones[i]
 			if z.tess > 0 {
 				tiles = append(tiles, z.tess-1)
 				if z.tess == 1 && (z.adjust == nil || z.adjust.Entity != "light.kitchen") {
@@ -58,8 +60,14 @@ func TestTesseraZones(t *testing.T) {
 					t.Errorf("%v: tile %d at %v, off the grid", size, z.tess-1, z.r)
 				}
 			}
-			if z.page > 0 {
+			if z.page > 0 && z.ctl == "" {
 				dots = append(dots, z.page-1)
+			}
+			switch z.ctl {
+			case "page-prev":
+				prevZone = z
+			case "page-next":
+				nextZone = z
 			}
 		}
 		if len(tiles) != 1 || tiles[0] != 0 {
@@ -67,6 +75,17 @@ func TestTesseraZones(t *testing.T) {
 		}
 		if len(dots) != 2 || dots[0] != 0 || dots[1] != 1 {
 			t.Errorf("%v: dots for pages %v, want 0 and 1 (not the detail page)", size, dots)
+		}
+		if prevZone == nil || nextZone == nil {
+			t.Fatalf("%v: missing page arrows (%v, %v)", size, prevZone, nextZone)
+		}
+		if prevZone.page != 1 || nextZone.page != 2 {
+			t.Errorf("%v: arrow targets (%d, %d), want (1, 2) on page 0", size, prevZone.page, nextZone.page)
+		}
+		for _, z := range zones {
+			if z.ctl == "" && (z.r.Overlaps(prevZone.r) || z.r.Overlaps(nextZone.r)) {
+				t.Errorf("%v: zone %+v overlaps page arrow (%v / %v)", size, z, prevZone.r, nextZone.r)
+			}
 		}
 
 		r.draw(scene{now: time.Now(), phase: "idle", showDash: true, dashMode: config.DashboardTessera, tessera: v, tessOn: true, tessPage: 2})
@@ -464,5 +483,59 @@ func TestTesseraTapBesideTheTilesTalks(t *testing.T) {
 	d.tessTap(empty.X, empty.Y)
 	if turns != 1 {
 		t.Error("a tap beside the tiles started a voice turn with Tap on the clock set to nothing")
+	}
+}
+
+func TestTesseraPageArrowsTurnPagesWithoutStartingAssist(t *testing.T) {
+	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	if err := config.Set().Dashboard().Mode(config.DashboardTessera); err != nil {
+		t.Fatal(err)
+	}
+	tessera.Preview(tessLayout(), 4, 2)
+	t.Cleanup(func() { tessera.Preview(nil, 0, 0) })
+	turns := 0
+	prev := tessAssist
+	tessAssist = func() { turns++ }
+	t.Cleanup(func() { tessAssist = prev })
+	tessCalls(t)
+
+	r := newRenderer(image.NewRGBA(image.Rect(0, 0, show8Wide, show8High)))
+	v, _ := tessera.Current()
+	d := &Display{r: r, poke: make(chan struct{}, 1)}
+	drawAt := func() (prevPt, nextPt image.Point) {
+		r.draw(scene{now: time.Now(), phase: "idle", showDash: true, dashMode: config.DashboardTessera, tessera: v, tessOn: true, tessPage: d.tessPage})
+		zones, _ := r.dash()
+		for _, z := range zones {
+			mid := image.Pt((z.r.Min.X+z.r.Max.X)/2, (z.r.Min.Y+z.r.Max.Y)/2)
+			switch z.ctl {
+			case "page-prev":
+				prevPt = mid
+			case "page-next":
+				nextPt = mid
+			}
+		}
+		return prevPt, nextPt
+	}
+
+	prevPt, nextPt := drawAt()
+	// At page 0, the dimmed left arrow stays on page 0 and does not start a voice turn.
+	d.tessTap(prevPt.X, prevPt.Y)
+	if d.tessPage != 0 || turns != 0 {
+		t.Fatalf("after tapping dimmed prev at page 0: page=%d turns=%d", d.tessPage, turns)
+	}
+	// Tapping next advances to page 1.
+	d.tessTap(nextPt.X, nextPt.Y)
+	if d.tessPage != 1 {
+		t.Fatalf("after tapping next: page=%d, want 1", d.tessPage)
+	}
+	prevPt, nextPt = drawAt()
+	// At page 1 (last non-excluded page), dimmed next stays on 1 and prev returns to 0.
+	d.tessTap(nextPt.X, nextPt.Y)
+	if d.tessPage != 1 || turns != 0 {
+		t.Fatalf("after tapping dimmed next at page 1: page=%d turns=%d", d.tessPage, turns)
+	}
+	d.tessTap(prevPt.X, prevPt.Y)
+	if d.tessPage != 0 {
+		t.Fatalf("after tapping prev at page 1: page=%d, want 0", d.tessPage)
 	}
 }

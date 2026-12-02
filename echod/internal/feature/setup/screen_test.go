@@ -323,3 +323,51 @@ func TestTheSunEntitiesSave(t *testing.T) {
 		t.Errorf("emptied, they are %q and %q", h.SunriseEntity, h.SunsetEntity)
 	}
 }
+
+// Night light brightness (1 to 10) sits on the Screen tab for every screen device (#840), saves only when
+// changed from was_nightglow so an open browser tab does not overwrite a change made on the screen, and
+// rejects out-of-range values.
+func TestTheScreenSectionSavesNightLightBrightness(t *testing.T) {
+	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	glow := 6
+	SetScreen(&ScreenChoices{
+		Styles: []string{"Classic"}, Current: func() int { return 0 }, Choose: func(int) {},
+		GlowNow: func() int { return glow }, SetGlow: func(v int) { glow = v },
+	})
+	t.Cleanup(func() { SetScreen(nil) })
+
+	w := httptest.NewRecorder()
+	screenSection(w, "tok")
+	body := w.Body.String()
+	for _, want := range []string{`id="nightglow" name="nightglow" type="number" min="1" max="10" step="1" value="6"`, `name="was_nightglow" value="6"`} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("missing %q in %s", want, body)
+		}
+	}
+
+	v := screenForm("0", "", false)
+	v.Set("nightglow", "2")
+	v.Set("was_nightglow", "6")
+	if p := saveScreen(form(v)); p != "" || glow != 2 {
+		t.Fatalf("saving nightglow=2: glow=%d err=%q", glow, p)
+	}
+
+	// Simulate the device changing glow to 8 while an old browser tab still had 6/was_6: saving another
+	// setting must leave glow at 8.
+	glow = 8
+	v = screenForm("0", "", false)
+	v.Set("nightglow", "6")
+	v.Set("was_nightglow", "6")
+	if p := saveScreen(form(v)); p != "" || glow != 8 {
+		t.Fatalf("unchanged nightglow clobbered external change: glow=%d err=%q", glow, p)
+	}
+
+	for _, bad := range []string{"0", "11", "-1", "abc", ""} {
+		v = screenForm("0", "", false)
+		v.Set("nightglow", bad)
+		v.Set("was_nightglow", "8")
+		if p := saveScreen(form(v)); p == "" || glow != 8 {
+			t.Errorf("bad nightglow=%q accepted (glow=%d, err=%q)", bad, glow, p)
+		}
+	}
+}

@@ -120,10 +120,16 @@ func categoryRows(sv sheetView) (rows []settingRow, note string) {
 			if nightClockOn() {
 				rows = append(rows, settingRow{id: "nightstyle", label: tr("night_clock"), sub: tr("how_the_night_clock_looks"),
 					kind: ctlChoice, value: nightStyleLabel()})
-				if hasGlowRow {
-					rows = append(rows, settingRow{id: "nightglow", label: tr("night_clock_brightness"), sub: tr("shown_as_you_change_it_at_night"),
-						kind: ctlStepper, value: fmt.Sprintf(tr("level_of"), glowLevelSet(), len(glowSteps))})
+			}
+			if config.Get().Screen.NightLight {
+				label := tr("night_light_brightness")
+				if nightClockOn() {
+					label = tr("night_clock_brightness")
 				}
+				rows = append(rows, settingRow{id: "nightglow", label: label, sub: tr("shown_as_you_change_it_at_night"),
+					kind: ctlStepper, value: fmt.Sprintf(tr("level_of"), glowLevelSet(), len(glowSteps))})
+			}
+			if nightClockOn() {
 				rows = append(rows, settingRow{id: "nightinfo", label: tr("night_clock_next_up_and_alerts"),
 					sub: tr("dim_red_and_no_brighter"), kind: ctlToggle, on: config.Get().Screen.NightInfo})
 				if nightAlarmHere() {

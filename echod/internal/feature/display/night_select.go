@@ -476,6 +476,43 @@ func (d *Display) nightHoursChanged() {
 	}
 }
 
+// glowPreview is how long a step of the brightness row shows itself on the backlight at night, the
+// settings still open, before the sheet's own light comes back (#840).
+const glowPreview = 3 * time.Second
+
+// glowStepsCount is the top of the 1..10 night light brightness scale on every screen.
+const glowStepsCount = 10
+
+// setGlow saves a 1..10 night light brightness, updates Home Assistant's number, and relights at once
+// (holding the level on the backlight for glowPreview at night when preview is set, for the sheet's row).
+func (d *Display) setGlow(v int, preview bool) {
+	v = min(max(v, 1), glowStepsCount)
+	if err := config.Set().Screen().NightLightLevel(v); err != nil {
+		slog.Error("saving the night light brightness failed", "err", err)
+		return
+	}
+	if d.glowLevel != nil {
+		d.glowLevel.Set(float32(d.glowSetting()))
+	}
+	if preview && nightNow(time.Now()) {
+		d.mu.Lock()
+		d.glowUntil = time.Now().Add(glowPreview)
+		if d.glowTimer == nil {
+			d.glowTimer = time.AfterFunc(glowPreview, func() { d.relight(true) })
+		} else {
+			d.glowTimer.Reset(glowPreview)
+		}
+		d.mu.Unlock()
+	}
+	d.relight(true)
+	d.wake()
+}
+
+// stepGlow moves the night light's brightness a step from the settings sheet (#840).
+func (d *Display) stepGlow(delta int) {
+	d.setGlow(glowLevelSet()+delta, true)
+}
+
 func glowNumber(d *Display) *esphome.Number {
 	n := &esphome.Number{
 		Base: esphome.Base{
@@ -484,16 +521,10 @@ func glowNumber(d *Display) *esphome.Number {
 			Icon:     "mdi:lightbulb-night",
 			Category: esphome.CategoryConfig,
 		},
-		Min: 1, Max: 10, Step: 1,
+		Min: 1, Max: glowStepsCount, Step: 1,
 	}
 	n.OnCommand = func(v float32) {
-		if err := config.Set().Screen().NightLightLevel(int(v)); err != nil {
-			slog.Error("saving the night light brightness failed", "err", err)
-			return
-		}
-		n.Set(float32(d.glowSetting()))
-		// Seen at once, so it can be set while looking at it in the dark.
-		d.relight(true)
+		d.setGlow(int(v), false)
 	}
 	return n
 }

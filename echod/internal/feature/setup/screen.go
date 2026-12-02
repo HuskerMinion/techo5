@@ -29,8 +29,9 @@ type ScreenChoices struct {
 	Choose  func(int)
 
 	// Fonts are the fonts the screen's words can be drawn in, with the one in force and how to choose
-	// one (which tells Home Assistant too).
-	Fonts      []string
+	// one (which tells Home Assistant too). Evaluated on each render and save so newly uploaded fonts of
+	// the owner's own appear right away (#839).
+	Fonts      func() []string
 	FontNow    func() int
 	ChooseFont func(int)
 
@@ -58,6 +59,11 @@ type ScreenChoices struct {
 	// IgnoreRoomLights sets Screen ignores room light commands, telling Home Assistant (#179); nil
 	// leaves the box off the page.
 	IgnoreRoomLights func(bool)
+
+	// GlowNow is the night light's brightness, 1 to 10 (the one set, or this panel's default), and
+	// SetGlow saves one and tells Home Assistant; nil leaves the field off the page (#840).
+	GlowNow func() int
+	SetGlow func(int)
 	// Calendar is how the calendar page looks, where the screen has one of its own (the Show): on the
 	// Screen tab, by the clock's other looks.
 	Calendar []CalendarChoice
@@ -86,6 +92,9 @@ const worldStyle = "World"
 
 // maxWorldPlaces is how many World places the page takes: the most any screen shows.
 const maxWorldPlaces = 3
+
+// maxNightGlow is the top of the 1..10 night light brightness scale (#840).
+const maxNightGlow = 10
 
 // fewerPlaces says so when this screen shows fewer World places than the page takes.
 func fewerPlaces(n int) string {
@@ -145,10 +154,14 @@ func screenSection(w http.ResponseWriter, token string) {
 		fmt.Fprintf(w, `<option value="%d"%s%s>%s</option>`, i, world, selected(i == cur), html.EscapeString(l))
 	}
 	fmt.Fprint(w, `</select>`)
-	if len(s.Fonts) > 0 {
+	var fontList []string
+	if s.Fonts != nil {
+		fontList = s.Fonts()
+	}
+	if len(fontList) > 0 {
 		fmt.Fprintf(w, `<label for="font">%s</label><select id="font" name="font">`, tr("web_screen_font"))
 		now := s.FontNow()
-		for i, l := range s.Fonts {
+		for i, l := range fontList {
 			fmt.Fprintf(w, `<option value="%d"%s>%s</option>`, i, selected(i == now), html.EscapeString(l))
 		}
 		fmt.Fprintf(w, `</select>
@@ -191,6 +204,12 @@ func screenSection(w http.ResponseWriter, token string) {
 		}
 		fmt.Fprintf(w, `<p><label><input type="checkbox" name="roomlights" value="yes" style="width:auto"%s> %s</label></p>
 	 <p class="note">%s</p>`, room, tr("web_screen_ignore_room_lights"), tr("web_screen_ignore_room_lights_note"))
+	}
+	if s.GlowNow != nil && s.SetGlow != nil {
+		glow := s.GlowNow()
+		fmt.Fprintf(w, `<label for="nightglow">%s</label>
+	 <input id="nightglow" name="nightglow" type="number" min="1" max="%d" step="1" value="%d"><input type="hidden" name="was_nightglow" value="%d">`,
+			trf("web_screen_night_light_d", maxNightGlow), maxNightGlow, glow, glow)
 	}
 	fmt.Fprintf(w, `<label for="slideshow">%s</label><select id="slideshow" name="slideshow">`, tr("web_screen_slideshow"))
 	mode := home.Get().SlideshowMode()
@@ -295,9 +314,13 @@ func saveScreen(r *http.Request) string {
 		}
 	}
 	fnt := -1
-	if len(s.Fonts) > 0 {
+	var fontList []string
+	if s.Fonts != nil {
+		fontList = s.Fonts()
+	}
+	if len(fontList) > 0 {
 		f, err := strconv.Atoi(r.PostFormValue("font"))
-		if err != nil || f < 0 || f >= len(s.Fonts) {
+		if err != nil || f < 0 || f >= len(fontList) {
 			return tr("web_screen_not_a_font")
 		}
 		fnt = f
@@ -309,6 +332,16 @@ func saveScreen(r *http.Request) string {
 			return tr("web_screen_not_a_tap")
 		}
 		tap = t
+	}
+	glow := -1
+	if glowVals, sent := r.PostForm["nightglow"]; sent && s.GlowNow != nil && s.SetGlow != nil {
+		g, err := strconv.Atoi(strings.TrimSpace(glowVals[0]))
+		if err != nil || g < 1 || g > maxNightGlow {
+			return trf("web_screen_bad_night_light_d", maxNightGlow)
+		}
+		if was, ok := r.PostForm["was_nightglow"]; !ok || strconv.Itoa(g) != strings.TrimSpace(was[0]) {
+			glow = g
+		}
 	}
 	world, has := r.PostForm["world"]
 	var places []string
@@ -364,6 +397,9 @@ func saveScreen(r *http.Request) string {
 		if on := r.PostFormValue("roomlights") == "yes"; on != config.Get().Screen.IgnoreRoomLights {
 			s.IgnoreRoomLights(on)
 		}
+	}
+	if glow > 0 && glow != s.GlowNow() {
+		s.SetGlow(glow)
 	}
 	if has && !slices.Equal(places, config.Get().Screen.WorldClocks) {
 		if err := config.Set().Screen().WorldClocks(places); err != nil {

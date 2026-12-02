@@ -308,7 +308,7 @@ func emptied(b addonapi.Block) bool {
 }
 
 // addonBarH is the name bar's height on the Show, before scaling.
-const addonBarH = 76
+const addonBarH = 60
 
 // addonPageRooms is where a page's parts go: its name bar, its way out, and its content. On the Show the
 // bar runs along the top with the way out at its end; on the round face the bar is a band across the
@@ -319,9 +319,9 @@ func (p *paint) addonPageRooms() (bar, close, content image.Rectangle) {
 		return image.Rect(0, 0, p.w, 96), image.Rect(c-26, p.h-62, c+26, p.h-10), image.Rect(70, 106, p.w-70, p.h-74)
 	}
 	bar = image.Rect(0, 0, p.w, p.s(addonBarH))
-	side := p.s(52)
-	close = image.Rect(p.w-p.s(24)-side, (bar.Dy()-side)/2, p.w-p.s(24), (bar.Dy()+side)/2)
-	content = image.Rect(p.s(28), bar.Max.Y+p.s(18), p.w-p.s(28), p.h-p.s(18))
+	in, side := p.s(cardInBase), p.s(44)
+	close = image.Rect(p.w-in-side, (bar.Dy()-side)/2, p.w-in, (bar.Dy()+side)/2)
+	content = image.Rect(in, bar.Max.Y+in, p.w-in, p.h-in)
 	return bar, close, content
 }
 
@@ -338,27 +338,28 @@ func (r *paint) addonBar(name, icon string, bar, closeAt image.Rectangle, pal sc
 		r.blendAt(x, bar.Max.Y-1, pal.rules, 1)
 	}
 	m := r.sceneMetrics()
-	f := sceneFace(r.faceKey(), m.text[2], true)
-	rad := r.s(22)
-	cx, cy := bar.Min.X+r.s(28)+rad, bar.Min.Y+bar.Dy()/2
-	room := bar.Max.X - (cx + rad + r.s(16)) - r.s(28)
+	f := sceneFace(r.faceKey(), m.text[1], true)
+	in, rad := r.s(cardInBase), r.s(18)
+	cx, cy := bar.Min.X+in+rad, bar.Min.Y+bar.Dy()/2
+	room := bar.Max.X - (cx + rad + r.s(14)) - in
 	if !closeAt.Empty() {
-		room = closeAt.Min.X - (cx + rad + r.s(16)) - r.s(16)
+		room = closeAt.Min.X - (cx + rad + r.s(14)) - r.s(14)
 	}
 	if end > 0 {
-		room = min(room, end-(cx+rad+r.s(16))-r.s(16))
+		room = min(room, end-(cx+rad+r.s(14))-r.s(14))
 	}
+	markPx := r.s(18)
 	if r.round {
 		// On the round face the bar is a band across the top of the circle, its mark and name in the
 		// middle of it, where the circle is wide enough; the way out is at the foot (addonPageRoomsSpot).
-		rad = 18
+		rad, markPx = 18, m.text[0]
 		room = bar.Dx() - 2*rad - 12 - 2*100
 		name := r.fit(f, name, room)
 		w := 2*rad + 12 + r.width(f, name)
 		cx, cy = (bar.Min.X+bar.Max.X-w)/2+rad, bar.Max.Y-rad-12
 	}
-	r.addonMark(name, icon, cx, cy, rad, pal, sceneFace(r.faceKey(), m.text[0], true))
-	x := cx + rad + r.s(16)
+	r.addonMark(name, icon, cx, cy, rad, pal, sceneFace(r.faceKey(), markPx, true))
+	x := cx + rad + r.s(14)
 	if r.round {
 		x = cx + rad + 12
 	}
@@ -367,7 +368,7 @@ func (r *paint) addonBar(name, icon string, bar, closeAt image.Rectangle, pal sc
 		crad := float64(closeAt.Dy()) / 2
 		r.roundFill(closeAt, crad, pal.surface(7), pal.surface(5))
 		ccx, ccy := float64(closeAt.Min.X)+float64(closeAt.Dx())/2, float64(closeAt.Min.Y)+float64(closeAt.Dy())/2
-		arm, pen := r.sf(8), r.sf(28)/10
+		arm, pen := r.sf(7), r.sf(26)/10
 		r.aaLine(ccx-arm, ccy-arm, ccx+arm, ccy+arm, pen, pal.text)
 		r.aaLine(ccx-arm, ccy+arm, ccx+arm, ccy-arm, pen, pal.text)
 	}

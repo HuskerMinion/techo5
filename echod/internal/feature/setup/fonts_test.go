@@ -18,15 +18,19 @@ import (
 
 // fontChoices is a screen offering three fonts and a fonts folder, recording what it is asked.
 type fontChoices struct {
+	fonts   []string
 	font    int
 	added   map[string]string
 	removed []string
 }
 
 func (fc *fontChoices) screen() *ScreenChoices {
+	if fc.fonts == nil {
+		fc.fonts = []string{"Go", "Inter", "Comic Neue"}
+	}
 	return &ScreenChoices{
 		Styles: []string{"Classic"}, Current: func() int { return 0 }, Choose: func(int) {},
-		Fonts: []string{"Go", "Inter", "Comic Neue"}, FontNow: func() int { return fc.font }, ChooseFont: func(i int) { fc.font = i },
+		Fonts: func() []string { return fc.fonts }, FontNow: func() int { return fc.font }, ChooseFont: func(i int) { fc.font = i },
 		OwnFonts: func() []OwnFont {
 			return []OwnFont{{File: "a<b>.ttf", Size: 3 << 20, Name: "Noto Sans CJK KR"}, {File: "bad.otf", Problem: "it is not a font"}}
 		},
@@ -77,6 +81,18 @@ func TestTheScreenSectionSavesTheFont(t *testing.T) {
 		if !strings.Contains(body, want) {
 			t.Errorf("the page has no %q", want)
 		}
+	}
+
+	// Newly uploaded custom fonts appear in the Screen font dropdown right away (#839).
+	fc.fonts = append(fc.fonts, "Seurat Pro")
+	v.Set("font", "3")
+	if p := saveScreen(form(v)); p != "" || fc.font != 3 {
+		t.Errorf("custom font %d (%s)", fc.font, p)
+	}
+	w = httptest.NewRecorder()
+	screenSection(w, "tok")
+	if !strings.Contains(w.Body.String(), `<option value="3" selected>Seurat Pro</option>`) {
+		t.Errorf("the page did not offer the newly uploaded font: %s", w.Body.String())
 	}
 	if strings.Contains(body, "a<b>.ttf") {
 		t.Error("a file's name was not escaped")

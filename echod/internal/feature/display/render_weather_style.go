@@ -3,9 +3,11 @@
 package display
 
 import (
+	"fmt"
 	"image"
 	"image/color"
 	"math"
+	"strings"
 
 	"golang.org/x/image/font"
 
@@ -13,144 +15,264 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/lib/locale"
 )
 
-// weatherStyle is the clock read from across the room (#813): the time very large with the whole date
-// large under it on the left two thirds, and on the right third the weather as large, its icon, the
-// reading, the sky's words, today's high and low, and the humidity under them. Each half sits
-// on a panel, dark and see-through over the weather art or a photo, a shade off the ground without
-// one. With no weather at all the time and the date take the whole width.
+// weatherStyle is the clock read from across the room (#813): the time with a large bold day and date on
+// the left three fifths, and on the right two fifths the current reading at the top, a larger icon with
+// wrapped sky words beside it, and translated Max / Min labels over large high and low numbers at the foot.
+// Over weather art or a photo the panels stay light and see-through; with no weather at all the time and
+// date take the whole width.
 func (r *renderer) weatherStyle(s scene, box image.Rectangle) {
+	if box.Dx() <= 0 || box.Dy() <= 0 {
+		return
+	}
 	ink := lerp(walnut, cream, 0.07)
 	if s.slideshow != nil {
-		ink = color.RGBA{0, 0, 0, 120}
+		ink = color.RGBA{0, 0, 0, 60}
 	}
 	// The weather corner is not drawn, so the panels reach up into its row; the badges' row stays clear.
 	box.Min.Y -= r.s(24)
 	gap, rad := r.s(16), r.s(22)
 	left := box
 	if w := s.weather; w.Temp != "" || conditionWords(w.Condition) != "" {
-		right := image.Rect(box.Max.X-box.Dx()/3+gap/2, box.Min.Y, box.Max.X, box.Max.Y)
+		right := image.Rect(box.Max.X-box.Dx()*2/5+gap/2, box.Min.Y, box.Max.X, box.Max.Y)
 		left.Max.X = right.Min.X - gap
 		r.roundRect(right, rad, ink)
-		r.weatherPanel(s, right.Inset(r.s(18)))
+		r.weatherPanel(s, right.Inset(min(r.s(18), right.Dy()/6)))
+		r.setWeatherAt(right)
 	}
 	r.roundRect(left, rad, ink)
-	in := left.Inset(r.s(22))
-
-	// The date on two lines, the day over the day of the month, both in one face that fits them.
-	day, date := locale.Weekday(s.now, screenLang()), locale.MonthDay(s.now, screenLang())+alarmSuffix(s)
-	df := r.fitFace(false, 50, day, in.Dx())
-	if f := r.fitFace(false, 50, date, in.Dx()); capHeight(f) < capHeight(df) {
-		df = f
+	in := left.Inset(min(r.s(22), left.Dy()/6))
+	if in.Dx() <= 0 || in.Dy() <= 0 {
+		return
 	}
-	lh := capHeight(df) * 16 / 10
-	under := lh + capHeight(df) + df.Metrics().Descent.Ceil() + r.s(28)
+
+	// The date on two lines, the day over the day of the month, both bold in one face that fits them.
+	day, date := locale.Weekday(s.now, screenLang()), locale.MonthDay(s.now, screenLang())+alarmSuffix(s)
+	dfPx := r.fitPx(true, 64, day, in.Dx())
+	if px := r.fitPx(true, 64, date, in.Dx()); px < dfPx {
+		dfPx = px
+	}
+	df := r.pxFace(true, dfPx)
+	clockGap := min(r.s(24), max(in.Dy()/8, 4))
+	lh := capHeight(df) * 15 / 10
+	under := lh + capHeight(df) + df.Metrics().Descent.Ceil() + clockGap
+	if maxUnder := in.Dy() * 55 / 100; under > maxUnder && under > 0 {
+		dfPx = max(dfPx*maxUnder/under/4*4, 8)
+		df = r.pxFace(true, dfPx)
+		lh = capHeight(df) * 15 / 10
+		clockGap = min(clockGap, max(maxUnder-(lh+capHeight(df)+df.Metrics().Descent.Ceil()), 2))
+		under = lh + capHeight(df) + df.Metrics().Descent.Ceil() + clockGap
+	}
 
 	hm, ampm := clockHM(s.now), clockSuffix(s.now)
+	apFace := r.ampm
 	aw := 0
 	if ampm != "" {
-		aw = r.width(r.ampm, ampm) + r.s(14)
+		if avail := max(in.Dy()-under, 8); capHeight(apFace) > avail/2 {
+			apFace = r.pxFace(false, max(avail/2, 8))
+		}
+		aw = r.width(apFace, ampm) + r.s(14)
 	}
 	ref := r.atTextSize(r.s(400)) / 4 * 4
 	f := r.pxFace(true, ref)
-	k := math.Min(float64(in.Dx()-aw)*0.97/float64(r.width(f, hm)), float64(in.Dy()-under)*0.95/float64(capHeight(f)))
-	f = r.pxFace(true, int(float64(ref)*k))
+	k := math.Min(
+		float64(max(in.Dx()-aw, 8))*0.97/float64(max(r.width(f, hm), 1)),
+		float64(max(in.Dy()-under, 8))*0.95/float64(max(capHeight(f), 1)),
+	)
+	f = r.pxFace(true, max(int(float64(ref)*k), 8))
 	w, h := r.width(f, hm), capHeight(f)
-	top := in.Min.Y + (in.Dy()-h-under)/2
+	top := in.Min.Y + max(in.Dy()-h-under, 0)/2
 	x := in.Min.X + (in.Dx()-w-aw)/2
 	r.text(f, hm, x, top+h, cream)
 	if ampm != "" {
-		r.text(r.ampm, ampm, x+w+r.s(14), top+capHeight(r.ampm), r.ampmInk())
+		r.text(apFace, ampm, x+w+r.s(14), top+capHeight(apFace), r.ampmInk())
 	}
-	y := top + h + r.s(28) + capHeight(df)
+	y := top + h + clockGap + capHeight(df)
 	cx := in.Min.X + in.Dx()/2
-	r.text(df, day, cx-r.width(df, day)/2, y, dateColor(amber))
-	date = r.clipTo(df, date, in.Dx())
-	r.text(df, date, cx-r.width(df, date)/2, y+lh, dateColor(amber))
+	dayFit := r.clipTo(df, day, in.Dx())
+	dateFit := r.clipTo(df, date, in.Dx())
+	r.text(df, dayFit, cx-r.width(df, dayFit)/2, y, dateColor(amber))
+	r.text(df, dateFit, cx-r.width(df, dateFit)/2, y+lh, dateColor(amber))
 	// The whole panel opens the calendar, as the date does under the classic face.
 	r.setDateAt(left)
 }
 
-// weatherPanel is the right third's weather, from the top of in down: the icon, the reading, the sky's
-// words, today's high and low, and the humidity, each line as large as fits the panel's width so the
-// whole panel reads from across the room.
-func (r *renderer) weatherPanel(s scene, in image.Rectangle) {
-	w := s.weather
-	sky := conditionWords(w.Condition)
-	type detailLine struct {
-		text string
-		face font.Face
-		ink  color.RGBA
+// weatherPanel draws the right two fifths: the current reading large at the top, the sky icon with up to
+// two lines of condition words beside it, and Max / Min labels over large high and low numbers at the foot.
+func (r *renderer) weatherPanel(s scene, wi image.Rectangle) {
+	if wi.Dx() <= 0 || wi.Dy() <= 0 {
+		return
 	}
-	var details []detailLine
-	if d, ok := todayOf(s.style.days, s); ok {
-		hiLo := highLow(d)
-		details = append(details, detailLine{hiLo, r.fitFace(true, 40, hiLo, in.Dx()), cream})
+	wx := s.weather
+	sky := conditionWords(wx.Condition)
+	hasTemp := wx.Temp != ""
+	hasIcon := wx.Condition != ""
+	hasSkyRow := hasIcon || sky != ""
+	today, hasHiLo := todayOf(s.style.days, s)
+
+	cx := wi.Min.X + wi.Dx()/2
+	tfPx := r.fitPx(true, 150, wx.Temp, wi.Dx()*9/10)
+	baseIcon := wi.Dy() * 26 / 100
+	if !hasIcon {
+		baseIcon = 0
 	}
-	if w.Humidity != "" {
-		hum := tr("weather_humidity") + " " + w.Humidity
-		details = append(details, detailLine{hum, r.fitFace(false, 28, hum, in.Dx()), lerp(dim, cream, 0.7)})
+	iconGap := 0
+	if hasIcon && sky != "" {
+		iconGap = r.s(14)
 	}
-	cf := r.fitFace(false, 38, sky, in.Dx())
-	ch := capHeight(cf) + cf.Metrics().Descent.Ceil()
-	detailsH := 0
-	for _, d := range details {
-		detailsH += capHeight(d.face) + d.face.Metrics().Descent.Ceil() + r.s(10)
-	}
-	// The icon gets what the words leave, at most most of the panel's width; while that is under a
-	// quarter of the panel's height the reading comes down a size.
-	var tf font.Face
-	var words, mark int
-	for size := 100; ; size -= 12 {
-		tf = r.fitFace(true, size, "-88°", in.Dx())
-		words = detailsH
-		if w.Temp != "" {
-			words += capHeight(tf) + r.s(22)
+	tw := max(wi.Dx()-baseIcon-iconGap, 8)
+	lines := twoLines(r, sky, tw, 34)
+	skyRef := r.pxFace(false, r.atTextSize(r.s(34))/4*4)
+	cfPx := r.fitPx(false, 34, widest(r, skyRef, lines), tw)
+
+	maxLab, minLab := tr("weather_max"), tr("weather_min")
+	hiStr, loStr := fmt.Sprintf("%.0f°", today.High), fmt.Sprintf("%.0f°", today.Low)
+	colW := max(wi.Dx()/2-r.s(16), 8)
+	labPx := min(r.fitPx(false, 24, maxLab, colW), r.fitPx(false, 24, minLab, colW))
+	numPx := min(r.fitPx(true, 84, "-88°", colW), r.fitPx(true, 84, hiStr, colW), r.fitPx(true, 84, loStr, colW))
+
+	build := func(scale float64, curNumPx int) (tf, cf, labF, numF font.Face, rowIcon, lineH, skyH, secGap, hlGap, total int) {
+		tf = r.pxFace(true, max(int(float64(tfPx)*scale)/4*4, 8))
+		cf = r.pxFace(false, max(int(float64(cfPx)*scale)/4*4, 8))
+		labF = r.pxFace(false, max(int(float64(labPx)*scale)/4*4, 8))
+		numF = r.pxFace(true, max(int(float64(curNumPx)*scale)/4*4, 8))
+		secGap = max(int(float64(r.s(18))*scale), 4)
+		hlGap = max(int(float64(r.s(10))*scale), 2)
+		lineH = capHeight(cf) * 15 / 10
+		if len(lines) > 0 {
+			skyH = lineH*(len(lines)-1) + capHeight(cf)
 		}
-		if sky != "" {
-			words += ch + r.s(14)
+		rowIcon = max(int(float64(baseIcon)*scale), skyH)
+		blocks := 0
+		if hasTemp {
+			total += capHeight(tf)
+			blocks++
 		}
-		mark = min(in.Dx()*6/10, in.Dy()-words-r.s(14))
-		if mark >= in.Dy()/4 || size <= 52 {
-			break
+		if hasSkyRow {
+			total += rowIcon
+			blocks++
 		}
+		if hasHiLo {
+			total += capHeight(labF) + hlGap + capHeight(numF) + numF.Metrics().Descent.Ceil()
+			blocks++
+		}
+		if blocks > 1 {
+			total += (blocks - 1) * secGap
+		}
+		return
 	}
-	if w.Condition == "" || mark < r.s(24) {
-		mark = 0
+
+	tf, cf, labF, numF, rowIcon, lineH, skyH, secGap, hlGap, partsH := build(1, numPx)
+	if over := partsH - wi.Dy(); over > 0 && hasHiLo {
+		shrunk := max(r.s(30), numPx-over*13/10) / 4 * 4
+		tf, cf, labF, numF, rowIcon, lineH, skyH, secGap, hlGap, partsH = build(1, shrunk)
+		numPx = shrunk
 	}
-	y := in.Min.Y + (in.Dy()-words-mark-r.s(14)*min(mark, 1))/2
-	cx := in.Min.X + in.Dx()/2
-	if mark > 0 {
-		r.weatherIcon(w.Condition, cx, y+mark/2, mark)
-		y += mark + r.s(14)
+	if partsH > wi.Dy() && partsH > 0 {
+		tf, cf, labF, numF, rowIcon, lineH, skyH, secGap, hlGap, partsH = build(float64(wi.Dy())/float64(partsH), numPx)
 	}
-	if w.Temp != "" {
+
+	y := wi.Min.Y + max(wi.Dy()-partsH, 0)/2
+	if hasTemp {
 		y += capHeight(tf)
-		r.text(tf, w.Temp, cx-r.width(tf, w.Temp)/2, y, cream)
-		y += r.s(22)
+		tempFit := r.clipTo(tf, wx.Temp, wi.Dx())
+		r.text(tf, tempFit, cx-r.width(tf, tempFit)/2, y, cream)
+		if hasSkyRow || hasHiLo {
+			y += secGap
+		}
 	}
-	if sky != "" {
-		sky = r.clipTo(cf, sky, in.Dx())
-		y += capHeight(cf)
-		r.text(cf, sky, cx-r.width(cf, sky)/2, y, cream)
-		y += ch - capHeight(cf) + r.s(14)
+	if hasSkyRow {
+		iconDraw := 0
+		if hasIcon {
+			iconDraw = min(rowIcon, max(wi.Dx()/2, 8))
+			ix := wi.Min.X + iconDraw/2 + r.s(4)
+			r.weatherIcon(wx.Condition, ix, y+rowIcon/2, iconDraw)
+		}
+		if len(lines) > 0 {
+			tx := wi.Min.X
+			lineMaxW := wi.Dx()
+			if hasIcon {
+				tx = wi.Min.X + iconDraw + iconGap
+				lineMaxW = max(wi.Max.X-tx, 8)
+			}
+			ty := y + (rowIcon-skyH)/2 + capHeight(cf)
+			for i, l := range lines {
+				fit := r.clipTo(cf, l, lineMaxW)
+				lx := tx
+				if !hasIcon {
+					lx = cx - r.width(cf, fit)/2
+				}
+				r.text(cf, fit, lx, ty+i*lineH, cream)
+			}
+		}
+		y += rowIcon
+		if hasHiLo {
+			y += secGap
+		}
 	}
-	for _, d := range details {
-		txt := r.clipTo(d.face, d.text, in.Dx())
-		y += capHeight(d.face) + r.s(10)
-		r.text(d.face, txt, cx-r.width(d.face, txt)/2, y, d.ink)
-		y += d.face.Metrics().Descent.Ceil()
+	if hasHiLo {
+		cols := [2]struct{ lab, num string }{{maxLab, hiStr}, {minLab, loStr}}
+		labInk := lerp(dim, cream, 0.7)
+		for i, c := range cols {
+			ccx := wi.Min.X + wi.Dx()/4 + i*wi.Dx()/2
+			labFit := r.clipTo(labF, c.lab, colW)
+			numFit := r.clipTo(numF, c.num, colW)
+			r.text(labF, labFit, ccx-r.width(labF, labFit)/2, y+capHeight(labF), labInk)
+			r.text(numF, numFit, ccx-r.width(numF, numFit)/2, y+capHeight(labF)+hlGap+capHeight(numF), cream)
+		}
 	}
-	r.setWeatherAt(in.Inset(-r.s(18)))
+}
+
+// fitPx is the pixel size for a style face at size, made smaller until line fits w.
+func (r *renderer) fitPx(bold bool, size int, line string, w int) int {
+	px := max(r.atTextSize(r.s(size))/4*4, 8)
+	if line == "" || w <= 0 {
+		return px
+	}
+	f := r.pxFace(bold, px)
+	if tw := r.width(f, line); tw > w && tw > 0 {
+		px = max(px*w/tw/4*4, 8)
+	}
+	return px
 }
 
 // fitFace is a style face at size (styleFace), made smaller until line fits w.
 func (r *renderer) fitFace(bold bool, size int, line string, w int) font.Face {
-	px := r.atTextSize(r.s(size)) / 4 * 4
-	f := r.pxFace(bold, px)
-	if tw := r.width(f, line); tw > w && tw > 0 {
-		f = r.pxFace(bold, px*w/tw)
+	return r.pxFace(bold, r.fitPx(bold, size, line, w))
+}
+
+func widest(r *renderer, f font.Face, ls []string) string {
+	var best string
+	bestW := -1
+	for _, l := range ls {
+		if w := r.width(f, l); w > bestW {
+			best, bestW = l, w
+		}
 	}
-	return f
+	return best
+}
+
+// twoLines breaks words into at most two visually balanced lines when they do not fit w on one line.
+func twoLines(r *renderer, words string, w, size int) []string {
+	if words == "" {
+		return nil
+	}
+	f := r.fitFace(false, size, words, 1<<20)
+	if r.width(f, words) <= w {
+		return []string{words}
+	}
+	parts := strings.Fields(words)
+	if len(parts) <= 1 {
+		return []string{words}
+	}
+	best := []string{words}
+	bestW := 1 << 30
+	for i := 1; i < len(parts); i++ {
+		a, b := strings.Join(parts[:i], " "), strings.Join(parts[i:], " ")
+		if m := max(r.width(f, a), r.width(f, b)); m < bestW {
+			bestW, best = m, []string{a, b}
+		}
+	}
+	return best
 }
 
 // todayOf is today's forecast, the first day of the forecast that is not a night and not already past.

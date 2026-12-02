@@ -151,7 +151,9 @@ type Display struct {
 	// idleScreenSel is Idle screen, the clock or a custom screen in its place (custom_screens.go).
 	idleScreenSel *esphome.Select
 	// fontSel is Screen font, the font of every word the screen draws (font.go).
-	fontSel *esphome.Select
+	fontSel    *esphome.Select
+	fontOpts   *component.Options
+	fontsReady atomic.Bool
 	// textSizeSel is Screen text size, how large those words are drawn (text_size.go).
 	textSizeSel *esphome.Select
 	// styleNamed is the clock style a swipe turned to, said on the clock until styleNamedUntil; or the
@@ -340,6 +342,8 @@ type Display struct {
 	// nightStyle is the red night clock's look.
 	nightStyle *esphome.Select
 	glowLevel  *esphome.Number
+	glowUntil  time.Time
+	glowTimer  *time.Timer
 	// warmthSw is Night warmth (night_warmth.go).
 	warmthSw *esphome.Switch
 	// micOffSw is Show Microphone off (mic_off_pill.go), offered only where a mute light says it.
@@ -603,14 +607,15 @@ func build() *Display {
 	firstrun.OnClock(func(on bool) { setClockFormat(d.clock, on, config.Get().Screen.NoAMPM); d.wake() })
 	d.clockStyleSel = clockStyleSelect(d)
 	d.idleScreenSel = idleScreenSelect(d)
-	d.fontSel = fontSelect(d)
+	d.fontSel, d.fontOpts = fontSelect(d)
+	fonts.Changed.Listen(func(struct{}) { d.syncFonts(); d.wake() })
 	d.textSizeSel = textSizeSelect(d)
 	setup.SetScreen(&setup.ScreenChoices{Todo: true, Styles: clockStyleOptions(), Current: clockStyleIndex, Choose: d.setClockStyle,
-		Fonts: fonts.Names(), FontNow: fontIndex, ChooseFont: d.setFont,
+		Fonts: fonts.Names, FontNow: fontIndex, ChooseFont: d.setFont,
 		OwnFonts: ownFonts, AddFont: d.addOwnFont, RemoveFont: d.removeOwnFont, MaxFont: fonts.MaxOwnFile,
 		Taps: clockTapOptions(), TapNow: clockTapIndex, ChooseTap: func(i int) { setClockTap(d.clockTap, i) }, Places: maxWorld,
 		Swipe: func(on bool) { setStyleSwipe(d.styleSwipeSw, on) }, VolumeSwipe: func(on bool) { setVolumeSwipe(d.volumeSwipeSw, on) },
-		IgnoreRoomLights: d.setRoomLightsIgnored, Calendar: d.lookChoices(),
+		IgnoreRoomLights: d.setRoomLightsIgnored, GlowNow: d.glowSetting, SetGlow: func(v int) { d.setGlow(v, false) }, Calendar: d.lookChoices(),
 		Themes: &setup.ThemeChoices{LightNow: lightThemeShown, Changed: d.themesChanged, Auto: hasLightSensor()}})
 	d.camTime = cameraTimeSelect()
 	cameraFitSel, cameraBandsSel, cameraShadeSel = cameraFitSelect(), cameraBandsSelect(), cameraShadeSelect()
@@ -782,7 +787,7 @@ func (d *Display) Restore(c config.Config) {
 	d.describeScreen()
 	d.clockStyleSel.Set(clockStyles[clockStyleIndex()].label)
 	d.idleScreenSel.Set(idleScreenOptions()[idleScreenIndex()])
-	d.fontSel.Set(fonts.Names()[fontIndex()])
+	d.restoreFonts()
 	d.textSizeSel.Set(textSizeOptions()[textSizeIndex()])
 	d.camTime.Set(cameraTimes[cameraTimeIndex()].label)
 	cameraFitSel.Set(cameraFits[cameraFitIndex()].label)
@@ -909,7 +914,11 @@ func (d *Display) relight(jump bool) {
 		if d.idleDimmed {
 			target = idleDimLevel(target, d.ceiling)
 		}
-		if d.nightGlow {
+		if nightNow(time.Now()) && time.Now().Before(d.glowUntil) {
+			// A step of the night light's brightness in the settings sheet shows itself on the backlight
+			// for glowPreview, then relight puts the sheet's own light back (#840).
+			target = float64(d.glowBacklight())
+		} else if d.nightGlow {
 			// The night light turns the screen down, never up: a dark room can already have auto-brightness
 			// under it (#335).
 			target = math.Min(target, float64(d.glowBacklight())) // relight holds mu
@@ -2784,6 +2793,9 @@ func (d *Display) Start(context.Context) error {
 	// The calendar's two switches that go by the panel's size are shown for this one from now on.
 	panelWide.Store(wideScreen(w, h))
 	d.lookChanged()
+	if d.glowLevel != nil {
+		d.glowLevel.Set(float32(d.glowSetting()))
+	}
 	d.logo = newSplash(w, h)
 	fw, fh := dev.FrameSize()
 	video.Get().UseScreen(video.Screen{W: w, H: h, Rotated: dev.Rotated(), PixFmt: dev.PixFmt()}, fw, fh)

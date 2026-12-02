@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/HuskerMinion/techo5/echod/internal/component"
 	"github.com/HuskerMinion/techo5/echod/internal/config"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/fonts"
 )
@@ -16,7 +17,7 @@ import (
 func TestChoosingTheFont(t *testing.T) {
 	config.Use(filepath.Join(t.TempDir(), "state.json"))
 	d := &Display{}
-	d.fontSel = fontSelect(d)
+	d.fontSel, d.fontOpts = fontSelect(d)
 	if screenFont() != fonts.Go || fontRow().value != "Go" {
 		t.Fatalf("a new device draws in %q (%q)", screenFont(), fontRow().value)
 	}
@@ -120,4 +121,87 @@ func TestTileFacesOfAnOldFontGo(t *testing.T) {
 		}
 		return true
 	})
+}
+
+// Uploaded fonts of the owner's own appear in Screen font across the screen, setup page and Home
+// Assistant, persist across restarts, relist when added or removed, and fall back to Go if deleted (#839).
+func TestOwnFontOfferedRestoredAndRemoved(t *testing.T) {
+	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	oldDir := fonts.Dir
+	fonts.Dir = filepath.Join(t.TempDir(), "fonts")
+	t.Cleanup(func() { fonts.Dir = oldDir; fonts.Rescan() })
+	if err := os.MkdirAll(fonts.Dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	// Simulate an already-uploaded font on /data/fonts and saved in state.json before reboot/Restore.
+	raw, err := os.ReadFile(filepath.Join("..", "..", "lib", "fonts", "files", "comicneue", "Regular.ttf"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(fonts.Dir, "custom.ttf"), raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(fonts.Dir, "zz-noto-emoji.ttf"), raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	wantVal := fonts.OwnValue("custom.ttf")
+	if err := config.Set().Screen().Font(wantVal); err != nil {
+		t.Fatal(err)
+	}
+
+	var relists int
+	t.Cleanup(component.Relist.Listen(func(struct{}) { relists++ }))
+
+	d := &Display{}
+	d.fontSel, d.fontOpts = fontSelect(d)
+	d.restoreFonts()
+
+	if got := screenFont(); got != wantVal {
+		t.Fatalf("after restore, screenFont() = %q, want %q", got, wantVal)
+	}
+	if relists != 0 {
+		t.Fatalf("restore triggered %d relists, want 0", relists)
+	}
+	for _, fam := range fonts.Families() {
+		if fam.Value == fonts.OwnValue("zz-noto-emoji.ttf") {
+			t.Fatal("auto-fetched helper font was offered in Screen font")
+		}
+	}
+
+	// Uploading another font after startup updates options and triggers Relist.
+	openRaw, err := os.Open(filepath.Join("..", "..", "lib", "fonts", "files", "opensans", "Regular.ttf"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer openRaw.Close()
+	if err := d.addOwnFont("second.ttf", openRaw); err != nil {
+		t.Fatal(err)
+	}
+	if relists == 0 {
+		t.Fatal("adding a custom font after startup did not trigger component.Relist")
+	}
+	secondName := fonts.Names()[fonts.Index(fonts.OwnValue("second.ttf"))]
+	d.fontSel.OnCommand(secondName)
+	if got := screenFont(); got != fonts.OwnValue("second.ttf") {
+		t.Fatalf("selecting uploaded font from HA left %q", got)
+	}
+	if f := fontFace(screenFont(), true, 28); f == nil {
+		t.Fatal("bold face for single-cut uploaded font returned nil")
+	}
+
+	// Removing the active custom font resets Screen.Font cleanly to Go.
+	relists = 0
+	if err := d.removeOwnFont("second.ttf"); err != nil {
+		t.Fatal(err)
+	}
+	if got := config.Get().Screen.Font; got != fonts.Go {
+		t.Fatalf("removing active custom font left Screen.Font = %q, want Go", got)
+	}
+	if screenFont() != fonts.Go || fontRow().value != "Go" {
+		t.Fatalf("after removing active custom font: screenFont=%q row=%q", screenFont(), fontRow().value)
+	}
+	if relists == 0 {
+		t.Fatal("removing a custom font did not trigger component.Relist")
+	}
 }

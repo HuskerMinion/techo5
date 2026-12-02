@@ -10,6 +10,7 @@ import (
 	esphome "github.com/ygelfand/go-esphome-device"
 	"golang.org/x/image/font"
 
+	"github.com/HuskerMinion/techo5/echod/internal/component"
 	"github.com/HuskerMinion/techo5/echod/internal/config"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/setup"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/fonts"
@@ -80,7 +81,7 @@ func (d *Display) setFont(i int) {
 }
 
 // fontSelect is Screen font in Home Assistant.
-func fontSelect(d *Display) *esphome.Select {
+func fontSelect(d *Display) (*esphome.Select, *component.Options) {
 	s := &esphome.Select{
 		Base: esphome.Base{
 			ObjectID: "screen_font",
@@ -90,6 +91,7 @@ func fontSelect(d *Display) *esphome.Select {
 		},
 		Options: fonts.Names(),
 	}
+	opts := component.NewOptions(s)
 	s.OnCommand = func(v string) {
 		for i, n := range fonts.Names() {
 			if n == v {
@@ -98,7 +100,34 @@ func fontSelect(d *Display) *esphome.Select {
 			}
 		}
 	}
-	return s
+	return s, opts
+}
+
+// restoreFonts scans the fonts folder at startup before publishing options and state, so a saved custom
+// font is offered and stays selected across restarts and updates (#839).
+func (d *Display) restoreFonts() {
+	fonts.Rescan()
+	names := fonts.Names()
+	if d.fontOpts != nil {
+		d.fontOpts.Restore(names)
+	}
+	if d.fontSel != nil {
+		d.fontSel.Set(names[fontIndex()])
+	}
+	d.fontsReady.Store(true)
+}
+
+// syncFonts updates Home Assistant's Screen font select when the fonts folder changes, asking the API
+// server to relist when the option list changed after startup (#839).
+func (d *Display) syncFonts() {
+	names := fonts.Names()
+	changed := d.fontOpts != nil && d.fontOpts.Set(names)
+	if d.fontSel != nil {
+		d.fontSel.Set(names[fontIndex()])
+	}
+	if changed && d.fontsReady.Load() {
+		component.Relist.Emit(struct{}{})
+	}
 }
 
 // ownFonts is the fonts folder as the setup page lists it.
@@ -110,20 +139,28 @@ func ownFonts() []setup.OwnFont {
 	return out
 }
 
-// addOwnFont keeps a font file sent from the setup page and draws with it at once.
+// addOwnFont keeps a font file sent from the setup page and offers it at once.
 func (d *Display) addOwnFont(name string, r io.Reader) error {
 	if err := fonts.AddOwn(name, r); err != nil {
 		return err
 	}
+	d.syncFonts()
 	d.wake()
 	return nil
 }
 
-// removeOwnFont deletes one and draws without it at once.
+// removeOwnFont deletes one, resetting Screen.Font to Go if it was the active primary font (#839), and
+// draws without it at once.
 func (d *Display) removeOwnFont(file string) error {
 	if err := fonts.RemoveOwn(file); err != nil {
 		return err
 	}
+	if config.Get().Screen.Font == fonts.OwnValue(file) {
+		if err := config.Set().Screen().Font(fonts.Go); err != nil {
+			slog.Error("resetting removed screen font failed", "err", err)
+		}
+	}
+	d.syncFonts()
 	d.wake()
 	return nil
 }

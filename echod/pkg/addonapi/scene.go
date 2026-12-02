@@ -73,8 +73,8 @@ const (
 // TextSizes are the sizes a text block may be; body when it names none.
 var TextSizes = []string{SizeSmall, SizeBody, SizeTitle, SizeHuge}
 
-// Spacings are the room a column, a row or a card leaves between its children; normal when it names
-// none.
+// Spacings are the room a column, a row or a card leaves between its children, or a list around each
+// item; normal when it names none.
 var Spacings = []string{"none", "small", "normal", "large"}
 
 // Aligns are where a text block's words sit across its room; start when it names none.
@@ -195,7 +195,8 @@ type Block struct {
 
 	// Children are a column's, a row's or a card's, top to bottom or start to end.
 	Children []Block `json:"children,omitempty"`
-	// Spacing is the room between a column's, a row's or a card's children (Spacings).
+	// Spacing is the room between a column's, a row's or a card's children, or around a list's items
+	// (Spacings).
 	Spacing string `json:"spacing,omitempty"`
 	// Sections are a list's, which scrolls: the daemon's to scroll, never the add-on's.
 	Sections []Section `json:"sections,omitempty"`
@@ -257,7 +258,7 @@ type Section struct {
 var blockFields = map[string][]string{
 	BlockColumn:   {"children", "spacing"},
 	BlockRow:      {"children", "spacing", "icon", "name", "url"},
-	BlockList:     {"sections"},
+	BlockList:     {"sections", "spacing"},
 	BlockCard:     {"children", "spacing", "accent"},
 	BlockText:     {"text", "size", "bold", "align", "max_lines"},
 	BlockImage:    {"url", "data", "name", "fit"},

@@ -38,7 +38,7 @@ import (
 // Sizes, in the Show 5's pixels as the rest of the package's are.
 const (
 	tessBarH  = 64 // the top bar
-	tessDotsH = 30 // the strip of page dots
+	tessDotsH = 44 // the strip of page dots and arrows
 	tessDot   = 10 // a dot's size
 )
 
@@ -271,7 +271,7 @@ func (r *paint) tesseraPage(v tessera.View, on bool, page int, adj dashAdjusting
 		dot, gap := r.s(tessDot), r.s(14)
 		w := len(shown)*dot + (len(shown)-1)*gap
 		dx := (r.w - w) / 2
-		cy := r.h - foot/2 - r.s(2)
+		cy := r.h - foot/2 + r.s(2)
 		for k, i := range shown {
 			c := lerp(pal.bg, pal.sub, 0.55)
 			if i == page {
@@ -281,6 +281,23 @@ func (r *paint) tesseraPage(v tessera.View, on bool, page int, adj dashAdjusting
 			r.roundFill(at, float64(dot)/2, c, c)
 			zones = append(zones, dashTile{r: at.Inset(-gap / 2).Union(image.Rect(at.Min.X-gap/2, r.h-foot, at.Max.X+gap/2, r.h)), page: i + 1})
 		}
+		btnW, btnH, arrowGap := r.s(48), r.s(32), r.s(18)
+		drawArrow := func(pill, hit image.Rectangle, icon, ctl string, step int) {
+			target, ok := turnPage(v, page, step)
+			fill, ink := lerp(pal.bg, pal.card, 0.45), lerp(pal.bg, pal.sub, 0.5)
+			if ok {
+				fill, ink = r.pressFill(hit, pal.card, pal.text), pal.text
+			} else {
+				target = page
+			}
+			r.roundFill(pill, float64(pill.Dy())/2, fill, fill)
+			r.mdiIconIn(icon, pill, 24, ink)
+			zones = append(zones, dashTile{r: hit, page: target + 1, ctl: ctl})
+		}
+		prevPill := image.Rect(dx-arrowGap-btnW, cy-btnH/2, dx-arrowGap, cy+btnH/2)
+		nextPill := image.Rect(dx+w+arrowGap, cy-btnH/2, dx+w+arrowGap+btnW, cy+btnH/2)
+		drawArrow(prevPill, image.Rect(prevPill.Min.X-r.s(10), r.h-foot, prevPill.Max.X+r.s(8), r.h), "chevron-left", "page-prev", -1)
+		drawArrow(nextPill, image.Rect(nextPill.Min.X-r.s(8), r.h-foot, nextPill.Max.X+r.s(10), r.h), "chevron-right", "page-next", 1)
 	}
 
 	// The grid: the cells share what is between the bar and the foot.

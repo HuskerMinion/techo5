@@ -615,3 +615,56 @@ func TestAddonWebPAndSectionColors(t *testing.T) {
 		}
 	}
 }
+
+func TestListSpacingAndCompactLeadIcons(t *testing.T) {
+	p := &paint{dst: image.NewRGBA(image.Rect(0, 0, 1280, 800)), w: 1280, h: 800, sNum: 1280, sDen: 960}
+	room := image.Rect(0, 0, 600, 700)
+	iconItem := addonapi.Block{
+		Type:     addonapi.BlockRow,
+		ID:       "milk",
+		Icon:     "check_box_outline_blank",
+		Spacing:  "small",
+		Children: []addonapi.Block{{Type: addonapi.BlockText, Text: "Whole milk", MaxLines: 1, Weight: 1}},
+	}
+	thumbItem := addonapi.Block{
+		Type:     addonapi.BlockRow,
+		ID:       "soup",
+		Name:     "soup",
+		Spacing:  "small",
+		Children: []addonapi.Block{{Type: addonapi.BlockText, Text: "Tomato soup", MaxLines: 1, Weight: 1}},
+	}
+	normalList := addonapi.Block{
+		Type:     addonapi.BlockList,
+		Sections: []addonapi.Section{{Heading: "Dairy", Items: []addonapi.Block{iconItem}}},
+	}
+	smallList := addonapi.Block{
+		Type:     addonapi.BlockList,
+		Spacing:  "small",
+		Sections: []addonapi.Section{{Heading: "Dairy", Items: []addonapi.Block{iconItem}}},
+	}
+	noneTappable := addonapi.Block{
+		Type:     addonapi.BlockList,
+		Spacing:  "none",
+		Sections: []addonapi.Section{{Items: []addonapi.Block{{Type: addonapi.BlockText, ID: "tap", Text: "Salt", Size: addonapi.SizeSmall}}}},
+	}
+	photoList := addonapi.Block{
+		Type:     addonapi.BlockList,
+		Spacing:  "small",
+		Sections: []addonapi.Section{{Heading: "Dairy", Items: []addonapi.Block{thumbItem}}},
+	}
+
+	layNorm := p.layoutScene(&normalList, room, false, nil)
+	laySmall := p.layoutScene(&smallList, room, false, nil)
+	if laySmall.lists[0].content >= layNorm.lists[0].content {
+		t.Fatalf("small list height %d not tighter than normal %d", laySmall.lists[0].content, layNorm.lists[0].content)
+	}
+	layPhoto := p.layoutScene(&photoList, room, false, nil)
+	if laySmall.lists[0].content >= layPhoto.lists[0].content {
+		t.Fatalf("icon row height %d should be shorter than thumbnail row %d", laySmall.lists[0].content, layPhoto.lists[0].content)
+	}
+	layTap := p.layoutScene(&noneTappable, room, false, nil)
+	m := p.sceneMetrics()
+	if layTap.lists[0].content < m.chip {
+		t.Fatalf("tappable item with spacing none shrunk to %d < chip %d", layTap.lists[0].content, m.chip)
+	}
+}

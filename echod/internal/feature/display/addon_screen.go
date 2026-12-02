@@ -57,9 +57,9 @@ func (r *renderer) addonPillAt(s scene) image.Rectangle {
 	}
 	bar, closeAt, _ := r.addonPageRooms()
 	w, pad := r.width(r.tiny, line), r.s(14)
-	right := closeAt.Min.X - r.s(16)
+	right := closeAt.Min.X - r.s(14)
 	if s.addonPage.held {
-		right = bar.Max.X - r.s(24)
+		right = bar.Max.X - r.s(cardInBase)
 	}
 	top := bar.Min.Y + (bar.Dy()-r.s(28))/2
 	return image.Rect(right-w-2*pad, top, right, top+r.s(28))

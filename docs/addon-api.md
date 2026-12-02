@@ -468,7 +468,7 @@ unknown key is.
 | Block | Fields | Notes |
 | --- | --- | --- |
 | `column`, `row` | `children`, `spacing` | top to bottom, start to end |
-| `list` | `sections`: each `{"heading": "…", "color": "…", "items": [blocks]}` | scrolls, which is the daemon's; `color` on a heading is one of `amber`, `sky`, `green`, `rose`, `violet`, `teal`, `accent` (the default) or `dim`, kept readable on the theme; no list inside a list; a `row` that is an item may have a picture or an icon at its start (below) |
+| `list` | `sections`: each `{"heading": "…", "color": "…", "items": [blocks]}`, `spacing` | scrolls, which is the daemon's; `spacing` sets the padding around each item (`normal` when omitted); `color` on a heading is one of `amber`, `sky`, `green`, `rose`, `violet`, `teal`, `accent` (the default) or `dim`, kept readable on the theme; no list inside a list; a `row` that is an item may have a picture or an icon at its start (below) |
 | `card` | `children`, `spacing`, `accent` | `accent` is one of the theme's: `accent`, `dim`, `rules` |
 | `text` | `text`, `size`, `bold`, `align`, `max_lines` | `size`: `small`, `body` (the default), `title`, `huge`; `align`: `start`, `center`, `end`; line breaks kept |
 | `image` | `url`, `name` or `data`, `fit` | one of the three; `fit`: `contain` (the default) or `cover` |

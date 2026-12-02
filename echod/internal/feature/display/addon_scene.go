@@ -358,9 +358,10 @@ func (l *sceneLayouter) size(b *addonapi.Block, w int) image.Point {
 	case addonapi.BlockImage:
 		return l.imageSize(b, w)
 	case addonapi.BlockList:
+		pad := m.sceneGap(b.Spacing)
 		h := 0
 		for si := range b.Sections {
-			h += l.sectionHeight(&b.Sections[si], w)
+			h += l.sectionHeight(&b.Sections[si], pad, w)
 		}
 		return image.Pt(w, h)
 	case addonapi.BlockCard:
@@ -373,8 +374,8 @@ func (l *sceneLayouter) size(b *addonapi.Block, w int) image.Point {
 		for _, x := range widths {
 			total += x
 		}
-		if lead > 0 {
-			h = max(h, l.m.button)
+		if side := l.leadSide(b); side > 0 {
+			h = max(h, side)
 		}
 		return image.Pt(min(w, total+m.sceneGap(b.Spacing)*max(len(widths)-1, 0)), h)
 	case addonapi.BlockColumn:
@@ -386,13 +387,29 @@ func (l *sceneLayouter) size(b *addonapi.Block, w int) image.Point {
 // toggleW is how wide a toggle's switch is.
 func (l *sceneLayouter) toggleW() int { return l.m.chip * 7 / 4 }
 
+// leadSide is the side of a list row's picture or icon square: button-sized for a thumbnail, icon-sized
+// for an MDI glyph so checkbox or status rows stay compact; 0 when the row has neither.
+func (l *sceneLayouter) leadSide(b *addonapi.Block) int {
+	if b.Type != addonapi.BlockRow {
+		return 0
+	}
+	if _, ok := b.Thumb(); ok {
+		return l.m.button
+	}
+	if b.Icon != "" {
+		return l.m.icon
+	}
+	return 0
+}
+
 // leadW is the room a list row's picture or icon takes at its start, gap and all; 0 for a row with
 // neither.
 func (l *sceneLayouter) leadW(b *addonapi.Block) int {
-	if b.Type != addonapi.BlockRow || (b.Icon == "" && b.Name == "" && b.URL == "") {
+	side := l.leadSide(b)
+	if side == 0 {
 		return 0
 	}
-	return l.m.button + l.m.sceneGap(b.Spacing)
+	return side + l.m.sceneGap(b.Spacing)
 }
 
 // stepperControls is how wide a stepper's − number unit + is: two round buttons and, between them, room
@@ -438,14 +455,24 @@ func (l *sceneLayouter) columnSize(children []addonapi.Block, spacing string, w 
 	return out
 }
 
+// listItemHeight is a list item's height, padding included: tappable items are at least as tall as a
+// chip so spacing "none" or "small" still leaves room for a finger.
+func (l *sceneLayouter) listItemHeight(it *addonapi.Block, h, pad int) int {
+	ih := h + 2*pad
+	if it.ID != "" {
+		ih = max(ih, l.m.chip)
+	}
+	return ih
+}
+
 // sectionHeight is a list's section: its heading, and its items with a rule between each two.
-func (l *sceneLayouter) sectionHeight(s *addonapi.Section, w int) int {
+func (l *sceneLayouter) sectionHeight(s *addonapi.Section, pad, w int) int {
 	h := 0
 	if s.Heading != "" {
-		h += lineH(l.face(addonapi.SizeSmall, true)) + l.m.gap[2]
+		h += lineH(l.face(addonapi.SizeSmall, true)) + max(pad, l.m.gap[1])
 	}
 	for i := range s.Items {
-		h += l.size(&s.Items[i], w).Y + 2*l.m.gap[2] + 1
+		h += l.listItemHeight(&s.Items[i], l.size(&s.Items[i], w).Y, pad) + 1
 	}
 	return h
 }
@@ -651,7 +678,7 @@ func (l *sceneLayouter) place(b *addonapi.Block, r image.Rectangle) {
 	case addonapi.BlockRow:
 		if lead := l.leadW(b); lead > 0 {
 			// A list row's picture or icon, a small square at its start, and the rest after it.
-			side := min(m.button, r.Dy())
+			side := min(l.leadSide(b), r.Dy())
 			sq := image.Rect(r.Min.X, r.Min.Y+(r.Dy()-side)/2, r.Min.X+side, r.Min.Y+(r.Dy()-side)/2+side)
 			if thumb, ok := b.Thumb(); ok {
 				t := &thumb
@@ -835,6 +862,7 @@ func (l *sceneLayouter) placeList(b *addonapi.Block, r image.Rectangle) {
 	l.list, l.clip = len(l.out.lists), unbounded
 	defer func() { l.list, l.clip = was, wasClip }()
 	m := l.m
+	pad := m.sceneGap(b.Spacing)
 	y := 0
 	head := l.face(addonapi.SizeSmall, true)
 	for si := range b.Sections {
@@ -842,21 +870,23 @@ func (l *sceneLayouter) placeList(b *addonapi.Block, r image.Rectangle) {
 		if s.Heading != "" {
 			hb := image.Rect(r.Min.X, y, r.Max.X, y+lineH(head))
 			l.add(sceneBox{b: b, r: hb, lines: []string{l.p.fit(head, upper(s.Heading), r.Dx())}, face: head, head: true, headColor: s.Color})
-			y = hb.Max.Y + m.gap[2]
+			y = hb.Max.Y + max(pad, m.gap[1])
 		}
 		for i := range s.Items {
 			it := &s.Items[i]
 			h := l.size(it, r.Dx()).Y
-			ib := image.Rect(r.Min.X, y, r.Max.X, y+h+2*m.gap[2])
+			ih := l.listItemHeight(it, h, pad)
+			ib := image.Rect(r.Min.X, y, r.Max.X, y+ih)
+			top := y + (ih-h)/2
+			whole := image.Rect(r.Min.X, top, r.Max.X, top+h)
 			if it.ID != "" {
 				// Taken by a finger only while the item is shown, as its blocks are (shown).
-				l.add(sceneBox{b: it, r: ib, tap: it.ID, item: true, in: image.Rect(r.Min.X, y+m.gap[2], r.Max.X, y+m.gap[2]+h)})
+				l.add(sceneBox{b: it, r: ib, tap: it.ID, item: true, in: whole})
 			}
 			n := len(l.out.boxes)
-			l.place(it, image.Rect(r.Min.X, y+m.gap[2], r.Max.X, y+m.gap[2]+h))
+			l.place(it, whole)
 			// What the item holds is in the list's content as it is, and is shown as the item is: all of it
 			// or none, so a row's words never show without its picture or icon.
-			whole := image.Rect(r.Min.X, y+m.gap[2], r.Max.X, y+m.gap[2]+h)
 			for j := n; j < len(l.out.boxes); j++ {
 				l.out.boxes[j].list = l.list
 				l.out.boxes[j].in = whole
@@ -1088,7 +1118,7 @@ func (p *paint) drawBox(box *sceneBox, r image.Rectangle, m sceneMetrics, pal sc
 	case box.lead:
 		// A list row's icon, in the theme's accent; one this build has no glyph for is drawn as nothing.
 		if addonHasIcon(b.Icon) {
-			side := min(r.Dx(), r.Dy()) * 3 / 4
+			side := min(r.Dx(), r.Dy())
 			c := image.Pt(r.Min.X+r.Dx()/2, r.Min.Y+r.Dy()/2)
 			p.mdiIconIn(b.Icon, image.Rect(c.X-side/2, c.Y-side/2, c.X+side/2, c.Y+side/2), p.unscaled(side), pal.accent)
 		}

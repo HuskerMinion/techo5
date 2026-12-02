@@ -19,12 +19,13 @@ import (
 	"golang.org/x/image/math/fixed"
 
 	"github.com/HuskerMinion/techo5/echod/internal/layout"
+	"github.com/HuskerMinion/techo5/echod/internal/lib/hook"
 )
 
-// Fonts of the owner's own (#122): font files put in the device's fonts folder, by hand or from the
-// setup page, used only for characters neither the chosen font nor Go has a glyph for - Korean,
-// Chinese and Japanese, say, which none of the fonts on offer draw. Never the font the screen's words
-// are drawn in. Tried in the order of their file names.
+// Fonts of the owner's own (#122, #839): font files put in the device's fonts folder, by hand or from
+// the setup page. Each working file uploaded by the owner is offered in the screen's Font choice to draw
+// the whole screen (#839), and all of them (including automatic CJK/emoji helpers) remain fallback layers
+// in file-name order for characters neither the chosen font nor Go has a glyph for.
 //
 // A font of that kind is big (5 to 20 MB), and the device has little memory, so a file is never read
 // into memory whole: it is kept open and its tables are read from it as glyphs are drawn, so what it
@@ -62,6 +63,7 @@ type OwnFont struct {
 // ownEntry is one in use: its file, as it was when opened, kept open, and the font read from it.
 type ownEntry struct {
 	file string
+	name string
 	size int64
 	mod  time.Time
 	fh   *os.File
@@ -106,6 +108,40 @@ var gen atomic.Uint64
 
 // Generation is a number that changes whenever the fonts of the owner's own do.
 func Generation() uint64 { return gen.Load() }
+
+// Changed fires whenever the fonts in use change, so the screen and Home Assistant's font select can
+// refresh their offered choices (#839).
+var Changed hook.Hook[struct{}]
+
+const ownPrefix = "own:"
+
+// OwnValue is the Screen.Font config value for an uploaded font file in Dir (#839).
+func OwnValue(file string) string { return ownPrefix + file }
+
+// userOwnFonts returns the owner's working uploaded fonts (excluding auto-fetched CJK/emoji helpers).
+func userOwnFonts() []ownEntry {
+	all := ownFonts()
+	out := all[:0]
+	for _, e := range all {
+		if !fetched(e.file) {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
+func ownByValue(value string) (ownEntry, bool) {
+	if !strings.HasPrefix(value, ownPrefix) {
+		return ownEntry{}, false
+	}
+	want := strings.TrimPrefix(value, ownPrefix)
+	for _, e := range userOwnFonts() {
+		if e.file == want {
+			return e, true
+		}
+	}
+	return ownEntry{}, false
+}
 
 // refreshEvery is how often Refresh looks at the folder for a change made by hand.
 const refreshEvery = 10 * time.Second
@@ -256,12 +292,16 @@ func load(files []fileSig) {
 		default:
 			path := filepath.Join(Dir, sig.name)
 			if i := slices.IndexFunc(prev, func(e ownEntry) bool { return e.sig().same(sig) && sameFile(path, e.fh) }); i >= 0 {
-				o.Name = safeFontName(prev[i].font)
+				entry := prev[i]
+				if entry.name == "" {
+					entry.name = safeFontName(entry.font)
+				}
+				o.Name = entry.name
 				if mine {
 					total += o.Size
 					owners++
 				}
-				inUse = append(inUse, prev[i])
+				inUse = append(inUse, entry)
 				break
 			}
 			fh, f, name, err := openFont(path)
@@ -279,7 +319,7 @@ func load(files []fileSig) {
 				// Its glyphs are still drawn, each as its own outline, in the text's color.
 				slog.Warn("fonts: a font of your own's colors cannot be read", "file", o.File, "err", err)
 			}
-			inUse = append(inUse, ownEntry{file: sig.name, size: sig.size, mod: sig.mod, fh: fh, font: f, color: c})
+			inUse = append(inUse, ownEntry{file: sig.name, name: name, size: sig.size, mod: sig.mod, fh: fh, font: f, color: c})
 		}
 		if o.Problem != "" {
 			slog.Warn("fonts: a font of your own is not used", "file", o.File, "why", o.Problem)
@@ -288,16 +328,19 @@ func load(files []fileSig) {
 	}
 
 	own.mu.Lock()
-	defer own.mu.Unlock()
 	listed, inUse = dropBad(listed, inUse)
 	changed := len(inUse) != len(own.inUse)
 	for i := 0; !changed && i < len(inUse); i++ {
-		changed = inUse[i].font != own.inUse[i].font
+		changed = inUse[i].font != own.inUse[i].font || inUse[i].file != own.inUse[i].file
 	}
 	own.listed, own.inUse, own.seen = listed, inUse, files
 	if changed {
 		gen.Add(1)
+	}
+	own.mu.Unlock()
+	if changed {
 		slog.Info("fonts: fonts of your own", "in use", len(inUse))
+		Changed.Emit(struct{}{})
 	}
 }
 
@@ -348,9 +391,9 @@ func dropBad(listed []OwnFont, inUse []ownEntry) ([]OwnFont, []ownEntry) {
 // font is tried again, and dropped again should it break again.
 func markBad(f *sfnt.Font, why string) {
 	own.mu.Lock()
-	defer own.mu.Unlock()
 	i := slices.IndexFunc(own.inUse, func(e ownEntry) bool { return e.font == f })
 	if i < 0 {
+		own.mu.Unlock()
 		return // dropped already
 	}
 	e := own.inUse[i]
@@ -361,6 +404,8 @@ func markBad(f *sfnt.Font, why string) {
 	own.bad[e.file] = e.sig()
 	own.listed, own.inUse = dropBad(slices.Clone(own.listed), slices.Clone(own.inUse))
 	gen.Add(1)
+	own.mu.Unlock()
+	Changed.Emit(struct{}{})
 }
 
 // openFont opens a font file and checks it is one the screen can draw from (readFont), with the name

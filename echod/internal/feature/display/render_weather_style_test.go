@@ -38,10 +38,18 @@ func TestWeatherStyleDraws(t *testing.T) {
 	for _, v := range []struct {
 		name, lang string
 		weather    home.Weather
+		facts      styleFacts
 		sizes      []int
 		at         time.Time
-	}{{"", "", sky, []int{100, 125, 150}, at}, {"-noweather", "", home.Weather{}, []int{100, 125}, at}, {"-de", "de", sky, []int{100, 125}, at},
-		{"-night", "", home.Weather{Condition: "clear-night", Temp: "45°", Humidity: "80%"}, []int{125}, at.Add(6*time.Hour + 48*time.Minute)}} {
+	}{
+		{"", "", sky, facts, []int{100, 125, 150}, at},
+		{"-noweather", "", home.Weather{}, facts, []int{100, 125}, at},
+		{"-noforecast", "", sky, styleFacts{}, []int{100, 125}, at},
+		{"-notemp", "", home.Weather{Condition: "rainy"}, facts, []int{100}, at},
+		{"-de", "de", sky, facts, []int{100, 125}, at},
+		{"-it", "it", sky, facts, []int{100, 125}, at},
+		{"-night", "", home.Weather{Condition: "clear-night", Temp: "45°", Humidity: "80%"}, facts, []int{125}, at.Add(6*time.Hour + 48*time.Minute)},
+	} {
 		at := v.at
 		if err := config.Set().Screen().Language(v.lang); err != nil {
 			t.Fatal(err)
@@ -59,7 +67,7 @@ func TestWeatherStyleDraws(t *testing.T) {
 				}
 				img := image.NewRGBA(image.Rect(0, 0, panel.wide, panel.high))
 				r := newRenderer(img)
-				s := scene{now: at, phase: "idle", weather: v.weather, style: facts}
+				s := scene{now: at, phase: "idle", weather: v.weather, style: v.facts}
 				// The art's landscape drawn here and now, which the screen draws off its own goroutine.
 				k := artKey{artCondFor(v.weather.Condition), artTimeFor(at, rise, set, true), panel.wide, panel.high, artSeed()}
 				arts.mu.Lock()
@@ -72,6 +80,9 @@ func TestWeatherStyleDraws(t *testing.T) {
 					t.Fatal("no weather art")
 				}
 				r.draw(s)
+				if !r.dateTapped(image.Pt(panel.wide/4, panel.high/2)) {
+					t.Errorf("%s%s at %d%%: a tap on the time panel does not open the calendar", panel.name, v.name, size)
+				}
 				if v.weather.Temp != "" && !r.weatherTapped(image.Pt(panel.wide*5/6, panel.high/2)) {
 					t.Errorf("%s%s at %d%%: a tap on the weather panel does not open the forecast", panel.name, v.name, size)
 				}

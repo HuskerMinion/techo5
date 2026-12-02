@@ -12,6 +12,8 @@ import (
 	"errors"
 	"fmt"
 	"path"
+	"path/filepath"
+	"strings"
 	"sync"
 
 	"golang.org/x/image/font"
@@ -71,9 +73,39 @@ const Antonio = "antonio"
 // C64 is the Commodore 64 skins' 8 by 8 pixel font.
 const C64 = "c64"
 
+// allFamilies returns the built-in families followed by the owner's working uploaded fonts (#839),
+// disambiguating duplicate names so Home Assistant's select options remain unique.
+func allFamilies() []Family {
+	own := userOwnFonts()
+	if len(own) == 0 {
+		return families
+	}
+	out := make([]Family, 0, len(families)+len(own))
+	seen := make(map[string]bool, len(families)+len(own))
+	for _, f := range families {
+		out = append(out, f)
+		seen[f.Name] = true
+	}
+	for _, e := range own {
+		name := strings.TrimSpace(e.name)
+		if name == "" {
+			name = strings.TrimSuffix(e.file, filepath.Ext(e.file))
+		}
+		if name == "" {
+			name = e.file
+		}
+		if seen[name] {
+			name = fmt.Sprintf("%s (%s)", name, e.file)
+		}
+		seen[name] = true
+		out = append(out, Family{Name: name, Value: OwnValue(e.file), scale: 1})
+	}
+	return out
+}
+
 // family is the family saved as value, on offer or a skin's, and whether there is one.
 func family(value string) (Family, bool) {
-	for _, list := range [][]Family{families, skinFonts} {
+	for _, list := range [][]Family{allFamilies(), skinFonts} {
 		for _, f := range list {
 			if f.Value == value {
 				return f, true
@@ -86,22 +118,23 @@ func family(value string) (Family, bool) {
 // GoMono is Go's own monospaced cut, the terminal look; built in, like Go.
 const GoMono = "gomono"
 
-// Families are the fonts on offer, Go first.
-func Families() []Family { return families }
+// Families are the fonts on offer, Go first, followed by the owner's uploaded fonts (#839).
+func Families() []Family { return allFamilies() }
 
 // Names are the fonts' names, in the order Families has them.
 func Names() []string {
-	out := make([]string, len(families))
-	for i, f := range families {
+	all := allFamilies()
+	out := make([]string, len(all))
+	for i, f := range all {
 		out[i] = f.Name
 	}
 	return out
 }
 
 // Index is the place among Families of the font saved as value; one not on offer (from a newer build,
-// or a typo in the file) is Go's, 0.
+// removed from the fonts folder, or a typo in the file) is Go's, 0.
 func Index(value string) int {
-	for i, f := range families {
+	for i, f := range allFamilies() {
 		if f.Value == value {
 			return i
 		}
@@ -111,7 +144,7 @@ func Index(value string) int {
 
 // Known is whether value is a font on offer.
 func Known(value string) bool {
-	for _, f := range families {
+	for _, f := range allFamilies() {
 		if f.Value == value {
 			return true
 		}
@@ -168,6 +201,9 @@ func fontsOf(value string) ([2]*sfnt.Font, error) {
 // Font is the font saved as value, regular or bold, as it is drawn without the fallback: for checking
 // which characters it has.
 func Font(value string, bold bool) (*sfnt.Font, error) {
+	if e, ok := ownByValue(value); ok {
+		return e.font, nil
+	}
 	f, err := fontsOf(value)
 	if err != nil {
 		return nil, err
@@ -198,12 +234,16 @@ func Face(value string, bold bool, size float64) (font.Face, error) {
 	if err != nil {
 		return nil, err
 	}
-	fam, ok := family(value)
-	if !ok {
-		fam = families[0]
-	}
 	var layers []Layer
-	if fam.Value != Go {
+	var primaryOwn string
+	if e, ok := ownByValue(value); ok {
+		if face, err := ownFace(e.font, size); err == nil {
+			f := e.font
+			primaryOwn = e.file
+			layers = append(layers, Layer{Face: face, Font: f, Broke: func(why string) { markBad(f, why) },
+				shaper: shaperFor(e), color: e.color})
+		}
+	} else if fam, ok := family(value); ok && fam.Value != Go {
 		f, err := fontsOf(fam.Value)
 		if err != nil {
 			return nil, err
@@ -216,6 +256,9 @@ func Face(value string, bold bool, size float64) (font.Face, error) {
 	}
 	layers = append(layers, Layer{Face: goFace, Font: goFonts[w]})
 	for _, e := range ownFonts() {
+		if e.file == primaryOwn {
+			continue
+		}
 		// One weight each: a font of that kind is too big to keep two of.
 		face, err := ownFace(e.font, size)
 		if err != nil {

@@ -57,39 +57,6 @@ func glowLevelSet() int {
 	return glowDefault
 }
 
-// hasGlowRow: the Spot sets the night clock's brightness in its own settings too, under Display.
-const hasGlowRow = true
-
-// glowPreview is how long a step of the brightness row shows itself on the backlight at night, the
-// settings still open, before the sheet's own dimmed light comes back.
-const glowPreview = 3 * time.Second
-
-// stepGlow moves the night clock's brightness a step from the settings sheet, keeps Home Assistant's
-// number with it, and at night shows the new level on the backlight at once (glowPreview), so it can
-// be set in the dark while looking at it.
-func (d *Display) stepGlow(delta int) {
-	v := min(max(glowLevelSet()+delta, 1), len(glowSteps))
-	if err := config.Set().Screen().NightLightLevel(v); err != nil {
-		slog.Error("saving the night light brightness failed", "err", err)
-		return
-	}
-	if d.glowLevel != nil {
-		d.glowLevel.Set(float32(v))
-	}
-	if nightNow(time.Now()) {
-		d.mu.Lock()
-		d.glowUntil = time.Now().Add(glowPreview)
-		if d.glowTimer == nil {
-			d.glowTimer = time.AfterFunc(glowPreview, func() { d.relight(true) })
-		} else {
-			d.glowTimer.Reset(glowPreview)
-		}
-		d.mu.Unlock()
-	}
-	d.relight(true)
-	d.wake()
-}
-
 // glowBacklight is the backlight the night clock shows at.
 func (d *Display) glowBacklight() int {
 	return glowSteps[min(max(d.glowSetting(), 1), len(glowSteps))-1]

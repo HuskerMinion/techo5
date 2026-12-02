@@ -220,3 +220,78 @@ func TestTheVideoPageTakesTapsAtNight(t *testing.T) {
 		t.Error("the night light took the tap meant for the video page")
 	}
 }
+
+// On a Show, Skylight or Panel (#840), Display settings offers the nightglow stepper for both Night light
+// and Night clock, defaults by panel size (6 on Show 5, 3 on Show 8), and stepGlow clamps to 1..10 while
+// syncing Home Assistant's number.
+func TestTheShowNightLightBrightnessRow(t *testing.T) {
+	config.Use(filepath.Join(t.TempDir(), "config.json"))
+	oldWide := panelWide.Load()
+	t.Cleanup(func() { panelWide.Store(oldWide) })
+
+	panelWide.Store(false)
+	if got := glowLevelSet(); got != 6 {
+		t.Fatalf("Show 5 default glowLevelSet() = %d, want 6", got)
+	}
+	panelWide.Store(true)
+	if got := glowLevelSet(); got != 3 {
+		t.Fatalf("Show 8 default glowLevelSet() = %d, want 3", got)
+	}
+
+	if err := config.Set().Screen().Night("22-7"); err != nil {
+		t.Fatal(err)
+	}
+	d := &Display{
+		poke: make(chan struct{}, 1),
+		light: &esphome.Light{
+			Base:                esphome.Base{ObjectID: "screen", Name: "Screen", Icon: "mdi:monitor"},
+			SupportedColorModes: []esphome.ColorMode{esphome.ColorModeBrightness},
+		},
+		on: true, ceiling: 60, wide: true,
+	}
+	d.glowLevel = glowNumber(d)
+	t.Cleanup(func() {
+		d.mu.Lock()
+		if d.glowTimer != nil {
+			d.glowTimer.Stop()
+		}
+		d.mu.Unlock()
+	})
+
+	findGlowRow := func() (settingRow, bool) {
+		rows, _ := categoryRows(sheetView{st: settings{cat: catDisplay, night: "22-7"}})
+		for _, r := range rows {
+			if r.id == "nightglow" {
+				return r, true
+			}
+		}
+		return settingRow{}, false
+	}
+
+	// Screen off -> no nightglow row.
+	d.setAtNight(0)
+	if _, ok := findGlowRow(); ok {
+		t.Fatal("nightglow row shown when Screen at night is Screen off")
+	}
+
+	// Night light -> "Night light brightness".
+	d.setAtNight(1)
+	if r, ok := findGlowRow(); !ok || r.label != tr("night_light_brightness") {
+		t.Fatalf("Night light row = %+v (ok=%v), want %q", r, ok, tr("night_light_brightness"))
+	}
+
+	// Night clock -> "Night clock brightness".
+	d.setAtNight(2)
+	if r, ok := findGlowRow(); !ok || r.label != tr("night_clock_brightness") {
+		t.Fatalf("Night clock row = %+v (ok=%v), want %q", r, ok, tr("night_clock_brightness"))
+	}
+
+	d.stepGlow(-10)
+	if got := config.Get().Screen.NightLightLevel; got != 1 || d.glowLevel.Get() != 1 {
+		t.Fatalf("stepGlow(-10): config=%d entity=%v, want 1", got, d.glowLevel.Get())
+	}
+	d.stepGlow(20)
+	if got := config.Get().Screen.NightLightLevel; got != 10 || d.glowLevel.Get() != 10 {
+		t.Fatalf("stepGlow(+20): config=%d entity=%v, want 10", got, d.glowLevel.Get())
+	}
+}
