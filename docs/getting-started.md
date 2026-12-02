@@ -98,14 +98,18 @@ board is called out — `checkers`, `cronos`, `crown`.
    (amonet branch `mt8163-crown`).
    *Check:* the Show boots into TWRP.
 
-   **Shortcut: straight from TWRP.** Steps 2 to 4 can be skipped. Download the LineageOS zip from step
-   2's thread, and with the Show still in TWRP and connected by USB, get the installer and run it with it:
+   **Shortcut: straight from TWRP.** Steps 2 to 4 can be skipped. Download the **2026-09-04** LineageOS zip
+   from step 2 (`lineage-18.1-20260904-UNOFFICIAL-cronos.zip` on a Show 5 2nd gen,
+   `lineage-18.1-20260904-UNOFFICIAL-checkers.zip` on a Show 5 1st gen, or
+   `lineage-18.1-20260904-UNOFFICIAL-crown.zip` on a Show 8 1st gen), and with the Show still in TWRP and
+   connected by USB, get the installer and run it:
    ```
    git clone https://github.com/HuskerMinion/techo5
    cd techo5
-   python3 tools/install-show.py --lineage-zip lineage-18.1-XXXXXXXX-UNOFFICIAL-cronos.zip --wifi "MyNetwork"
+   python3 tools/install-show.py --lineage-zip ~/Downloads/lineage-18.1-20260904-UNOFFICIAL-cronos.zip --wifi "<wifi-name>"
    ```
-   It installs LineageOS only for its drivers, without starting it, and gives TECHO5 your Wi-Fi (it asks
+   Replace `<wifi-name>` with your Wi-Fi network's name, and swap the zip's file name on a 1st gen Show 5 or Show 8
+   (if the zip is in your `Downloads` folder or the parent folder, just the file name works too). It installs LineageOS only for its drivers, without starting it, and gives TECHO5 your Wi-Fi (it asks
    for the passphrase). It checks that the zip is for this board before erasing anything, and that its
    Wi-Fi driver matches TECHO5's kernel right after installing it; a wrong zip stops it there, with the
    Show still in TWRP to run again with the right one. Tested on the Show 5 2nd gen; the 1st gen and the Show 8 take the same command

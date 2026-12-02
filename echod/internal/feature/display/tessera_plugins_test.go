@@ -38,6 +38,24 @@ func TestWorldClockPlaces(t *testing.T) {
 			t.Errorf("%v %d days: %q, want %q", c.diff, c.days, got, c.want)
 		}
 	}
+
+	config.Use(filepath.Join(t.TempDir(), "lang.json"))
+	t.Cleanup(func() { _ = config.Set().Screen().Language("") })
+	if err := config.Set().Screen().Language("de"); err != nil {
+		t.Fatal(err)
+	}
+	if p := wcPlaces(map[string]any{}); len(p) != 3 || p[1].name != "Hier" {
+		t.Fatalf("de defaults %+v", p)
+	}
+	if got := wcAway(0, 0); got != "Gleiche Zeit" {
+		t.Errorf("de same: %q, want Gleiche Zeit", got)
+	}
+	if got := wcAway(8*time.Hour, 1); got != "Morgen · +8 h" {
+		t.Errorf("de tomorrow: %q, want Morgen · +8 h", got)
+	}
+	if got := wcAway(-10*time.Hour, -1); got != "Gestern · -10 h" {
+		t.Errorf("de yesterday: %q, want Gestern · -10 h", got)
+	}
 }
 
 // A world clock's tile draws its clocks, dials or, after a tap, digits; a tap takes nothing to Home

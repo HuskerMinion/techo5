@@ -15,6 +15,7 @@ import (
 	"golang.org/x/image/font"
 
 	"github.com/HuskerMinion/techo5/echod/internal/feature/tessera"
+	"github.com/HuskerMinion/techo5/echod/internal/lib/locale"
 )
 
 // A Tessera plugin's tile: on a Tessera board the plugin is code built into the firmware that draws it; here
@@ -125,7 +126,11 @@ func wcPlaces(o map[string]any) []wcPlace {
 		}
 		p.name, _ = o[fmt.Sprintf("name_%d", i+1)].(string)
 		if p.name = strings.TrimSpace(p.name); p.name == "" {
-			p.name = wcWords[wcZoneKey(id)]
+			if p.here {
+				p.name = locale.Here(screenLang())
+			} else {
+				p.name = wcWords[wcZoneKey(id)]
+			}
 		}
 		if p.name == "" {
 			p.name = id
@@ -138,7 +143,8 @@ func wcPlaces(o map[string]any) []wcPlace {
 // wcAway is how far a place is from the screen's time: "-6 h", "+5:30 h", "Same time", and with
 // days "Tomorrow · +8 h".
 func wcAway(diff time.Duration, days int) string {
-	text := wcWords["same"]
+	lang := screenLang()
+	text := tr("wc_same_time")
 	if diff != 0 {
 		sign, m := "+", int(diff.Abs()/time.Minute)
 		if diff < 0 {
@@ -152,9 +158,9 @@ func wcAway(diff time.Duration, days int) string {
 	}
 	switch {
 	case days > 0:
-		return wcWords["tomorrow"] + " · " + text
+		return locale.Tomorrow(lang) + " · " + text
 	case days < 0:
-		return wcWords["yesterday"] + " · " + text
+		return locale.Yesterday(lang) + " · " + text
 	}
 	return text
 }

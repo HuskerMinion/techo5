@@ -532,5 +532,232 @@ class MdevConfParity(unittest.TestCase):
             self.assertEqual(sorted(os.listdir(apks)), ['dropbear-2026.91-r0.apk', 'libgcc-15.2.0-r5.apk'])
             self.assertEqual(sorted(os.listdir(apks312)), ['wpa_supplicant-2.9-r8.apk'])
 
+
+class ResolveLineageZip(unittest.TestCase):
+    def test_expands_tilde_and_direct_path(self):
+        with tempfile.TemporaryDirectory() as d:
+            z = os.path.join(d, 'lineage-18.1-20260904-UNOFFICIAL-cronos.zip')
+            open(z, 'wb').close()
+            old_home = os.environ.get('HOME')
+            os.environ['HOME'] = d
+            try:
+                self.assertEqual(inst.resolve_lineage_zip('~/lineage-18.1-20260904-UNOFFICIAL-cronos.zip', search_dirs=[]), z)
+            finally:
+                if old_home is None:
+                    os.environ.pop('HOME', None)
+                else:
+                    os.environ['HOME'] = old_home
+
+    def test_bare_filename_single_match_in_downloads_or_parent(self):
+        with tempfile.TemporaryDirectory() as d:
+            dl = os.path.join(d, 'Downloads')
+            parent = os.path.join(d, 'parent')
+            os.makedirs(dl)
+            os.makedirs(parent)
+            name = 'lineage-18.1-20260904-UNOFFICIAL-cronos.zip'
+            target = os.path.join(dl, name)
+            open(target, 'wb').close()
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                got = inst.resolve_lineage_zip(name, search_dirs=[dl, parent])
+            self.assertEqual(got, target)
+            self.assertIn('found ' + name, out.getvalue())
+
+    def test_bare_filename_ambiguous_matches_stops(self):
+        with tempfile.TemporaryDirectory() as d:
+            dl = os.path.join(d, 'Downloads')
+            parent = os.path.join(d, 'parent')
+            os.makedirs(dl)
+            os.makedirs(parent)
+            name = 'lineage-18.1-20260904-UNOFFICIAL-cronos.zip'
+            open(os.path.join(dl, name), 'wb').close()
+            open(os.path.join(parent, name), 'wb').close()
+            with self.assertRaises(lib.Fail) as ctx:
+                inst.resolve_lineage_zip(name, search_dirs=[dl, parent])
+            self.assertIn('more than one', str(ctx.exception))
+            self.assertIn('--lineage-zip', str(ctx.exception))
+
+    def test_missing_placeholder_hints_found_20260904_and_warns_20261014(self):
+        with tempfile.TemporaryDirectory() as d:
+            dl = os.path.join(d, 'Downloads')
+            os.makedirs(dl)
+            good = os.path.join(dl, 'lineage-18.1-20260904-UNOFFICIAL-cronos.zip')
+            newer = os.path.join(dl, 'lineage-18.1-20261014-UNOFFICIAL-cronos.zip')
+            open(good, 'wb').close()
+            open(newer, 'wb').close()
+            with self.assertRaises(lib.Fail) as ctx:
+                inst.resolve_lineage_zip('lineage-18.1-XXXXXXXX-UNOFFICIAL-cronos.zip', search_dirs=[dl])
+            msg = str(ctx.exception)
+            self.assertIn('--lineage-zip', msg)
+            self.assertIn(good, msg)
+            self.assertIn('20261014 build (too new', msg)
+            self.assertIn('lineage-18.1-cronos-v0.4', msg)
+
+
+class BootLogoMultiEntryAndRestore(unittest.TestCase):
+    def _make_kaeru(self, length=8192, offset=1024, fill=b'\x11'):
+        with open(inst.LOGO_FILE, 'rb') as f:
+            logo = f.read()
+        stock = bytearray(fill * length)
+        stock[offset:offset + len(logo)] = b'\x22' * len(logo)
+        patched = bytearray(stock)
+        patched[offset:offset + len(logo)] = logo
+        entry = dict(offset=offset, length=length,
+                     stock=hashlib.sha256(bytes(stock)).hexdigest(),
+                     logo=hashlib.sha256(bytes(patched)).hexdigest())
+        return bytes(stock), bytes(patched), entry
+
+    def test_put_logo_matches_second_entry_and_verifies_flash(self):
+        stock1, _, e1 = self._make_kaeru(fill=b'\x33')
+        stock2, patched2, e2 = self._make_kaeru(fill=b'\x44')
+        expdb = bytearray(stock2 + b'\x00' * 4096)
+
+        class MemAdb:
+            def __init__(self):
+                self.flash = bytearray(expdb)
+                self.files = {}
+
+            def sh(self, cmd):
+                if 'PARTNAME=expdb' in cmd:
+                    return '/sys/class/block/mmcblk0p7/uevent'
+                if cmd.startswith('test -d /data/local/tmp'):
+                    return 'yes'
+                if cmd.startswith('sha256sum /dev/block/mmcblk0p7'):
+                    return hashlib.sha256(bytes(self.flash)).hexdigest() + '  /dev/block/mmcblk0p7'
+                if cmd.startswith('sha256sum /data/local/tmp/techo5-logo.bin'):
+                    return hashlib.sha256(self.files['/data/local/tmp/techo5-logo.bin']).hexdigest() + '  logo'
+                if 'conv=notrunc' in cmd:
+                    logo = self.files.pop('/data/local/tmp/techo5-logo.bin')
+                    self.flash[e2['offset']:e2['offset'] + len(logo)] = logo
+                    return ''
+                return ''
+
+            def push(self, src, dst):
+                with open(src, 'rb') as f:
+                    self.files[dst] = f.read()
+
+            def exec_out_to_file(self, cmd, out):
+                assert 'drop_caches' in cmd
+                with open(out, 'wb') as f:
+                    f.write(bytes(self.flash[:8192]))
+
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, 'p7-expdb.img'), 'wb') as f:
+                f.write(bytes(expdb))
+            old = inst.LOGO_KAERU.get('cronos')
+            inst.LOGO_KAERU['cronos'] = (e1, e2)
+            try:
+                adb = MemAdb()
+                res = inst.put_logo(adb, d, 'cronos')
+                self.assertIn('written into expdb (p7) and read back', res)
+                self.assertEqual(bytes(adb.flash[:e2['length']]), patched2)
+            finally:
+                inst.LOGO_KAERU['cronos'] = old
+
+    def test_put_logo_restores_saved_expdb_on_bad_readback(self):
+        stock, _, e = self._make_kaeru(fill=b'\x55')
+        expdb = bytearray(stock + b'\x00' * 4096)
+
+        class BadWriteAdb:
+            def __init__(self):
+                self.flash = bytearray(expdb)
+                self.files = {}
+                self.restored = False
+
+            def sh(self, cmd):
+                if 'PARTNAME=expdb' in cmd:
+                    return '/sys/class/block/mmcblk0p7/uevent'
+                if cmd.startswith('test -d /data/local/tmp'):
+                    return ''
+                if cmd.startswith('sha256sum /dev/block/mmcblk0p7'):
+                    return hashlib.sha256(bytes(self.flash)).hexdigest() + '  /dev/block/mmcblk0p7'
+                if cmd.startswith('sha256sum /tmp/techo5-logo.bin'):
+                    return hashlib.sha256(self.files['/tmp/techo5-logo.bin']).hexdigest() + '  logo'
+                if 'conv=notrunc' in cmd:
+                    self.flash[e['offset']] ^= 0xff  # corrupt flash write
+                    return ''
+                if 'if=/tmp/expdb.img' in cmd:
+                    self.flash[:] = self.files.pop('/tmp/expdb.img')
+                    self.restored = True
+                    return ''
+                return ''
+
+            def push(self, src, dst):
+                with open(src, 'rb') as f:
+                    self.files[dst] = f.read()
+
+            def exec_out_to_file(self, cmd, out):
+                with open(out, 'wb') as f:
+                    f.write(bytes(self.flash[:8192]))
+
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, 'p7-expdb.img'), 'wb') as f:
+                f.write(bytes(expdb))
+            old = inst.LOGO_KAERU.get('cronos')
+            inst.LOGO_KAERU['cronos'] = (e,)
+            try:
+                adb = BadWriteAdb()
+                res = inst.put_logo(adb, d, 'cronos')
+                self.assertIn('saved expdb was put back', res)
+                self.assertTrue(adb.restored)
+                self.assertEqual(bytes(adb.flash), bytes(expdb))
+            finally:
+                inst.LOGO_KAERU['cronos'] = old
+
+    def test_put_logo_console_writes_and_restores_safely(self):
+        stock, patched, e = self._make_kaeru(fill=b'\x66')
+
+        class MemConsole:
+            def __init__(self, corrupt=False):
+                self.flash = bytearray(stock + b'\x00' * 4096)
+                self.backup = None
+                self.b64 = ''
+                self.logo = b''
+                self.corrupt = corrupt
+
+            def run(self, cmd, timeout=10):
+                if 'PARTNAME=expdb' in cmd:
+                    return '/sys/class/block/mmcblk0p7/uevent'
+                if cmd.startswith('dd if=/dev/mmcblk0p7') and 'head -c' in cmd:
+                    return hashlib.sha256(bytes(self.flash[:e['length']])).hexdigest() + '  -'
+                if 'EXPDB-SAVED' in cmd:
+                    self.backup = bytearray(self.flash)
+                    return 'EXPDB-SAVED'
+                if cmd.startswith('rm -f /tmp/techo5-logo.b64'):
+                    self.b64 = ''
+                    return ''
+                if cmd.startswith("printf '%s' '"):
+                    chunk = cmd.split("'")[3]
+                    self.b64 += chunk
+                    return ''
+                if cmd.startswith('base64 -d /tmp/techo5-logo.b64'):
+                    import base64
+                    self.logo = base64.b64decode(self.b64)
+                    return hashlib.sha256(self.logo).hexdigest() + '  /tmp/techo5-logo.bin'
+                if 'conv=notrunc' in cmd:
+                    assert 'drop_caches' in cmd
+                    if self.corrupt:
+                        self.flash[e['offset']] ^= 0xff
+                    else:
+                        self.flash[e['offset']:e['offset'] + len(self.logo)] = self.logo
+                    return hashlib.sha256(bytes(self.flash[:e['length']])).hexdigest() + '  -'
+                if 'of=/dev/mmcblk0p7 bs=4096' in cmd:
+                    self.flash[:] = self.backup
+                    return hashlib.sha256(bytes(self.flash[:e['length']])).hexdigest() + '  -'
+                return ''
+
+        old = inst.LOGO_KAERU.get('cronos')
+        inst.LOGO_KAERU['cronos'] = (e,)
+        try:
+            ok_con = MemConsole(corrupt=False)
+            self.assertIn('written into expdb (p7) and read back', inst.put_logo_console(ok_con, 'cronos'))
+            self.assertEqual(bytes(ok_con.flash[:e['length']]), patched)
+
+            bad_con = MemConsole(corrupt=True)
+            self.assertIn('saved expdb was put back', inst.put_logo_console(bad_con, 'cronos'))
+            self.assertEqual(bytes(bad_con.flash[:e['length']]), stock)
+        finally:
+            inst.LOGO_KAERU['cronos'] = old
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)

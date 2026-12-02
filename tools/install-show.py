@@ -11,7 +11,7 @@ the release, since the kernel configuration and the device trees differ.
     python3 tools/install-show.py --serial <serial> --name Kitchen --dry-run
     python3 tools/install-show.py --serial <serial> --name Kitchen --force
     python3 tools/install-show.py --serial <serial> --for-someone-else
-    python3 tools/install-show.py --lineage-zip lineage-18.1-...-cronos.zip --wifi MyNetwork
+    python3 tools/install-show.py --lineage-zip ~/Downloads/lineage-18.1-20260904-UNOFFICIAL-cronos.zip --wifi "<wifi-name>"
 
 From TWRP (--lineage-zip), a unit fresh from its unlock never has to start LineageOS: the installer
 formats userdata, installs the LineageOS zip from TWRP only for the drivers on its system partition, and
@@ -55,6 +55,7 @@ before that name) and reused on a later run, so Home Assistant keeps the device.
 recovery; flash the LineageOS zip and the LineageOS boot image.
 """
 import argparse
+import base64
 import glob
 import hashlib
 import os
@@ -116,15 +117,32 @@ SMALL_PARTITIONS = (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 14, 15)
 LOGO_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'boot-logo', 'cronos-wordmark.bin')
 LOGO_SHA = '1354914c8a2498a7f69a8ebc4a23782ff3369f9e4f980de04f7b9b77734c3403'
 LOGO_SIZE = 6105
-# Per board: where the slot is in kaeru, kaeru's length, and kaeru's sha256 without and with the logo.
+# Per board: known kaeru bootloaders in expdb, each with where the slot is in kaeru, kaeru's length,
+# and kaeru's sha256 without and with the logo. A tuple per board so several tested unlock builds fit.
 LOGO_KAERU = {
-    'cronos': dict(offset=335736, length=399440,  # amonet-cronos v2.0.1
-                   stock='a9fb5acb08ee99ab5562da612b329249157f96dabc5702fad6e14ec6cf5a415b',
-                   logo='8f062790f7d150928bfcf4967039e38926739f10f22325c5f64a471b29e765cd'),
-    'crown': dict(offset=288716, length=481792,  # amonet-crown
-                  stock='6a717f0f8bd3502df2e2a811f1a90a2ec83e58f151874e11c2920a9a63dc4fa1',
-                  logo='926bc8449b1a9e0ce894c0df1bc66f549c2b294247bc73da9e8998b5e9344f64'),
+    'cronos': (
+        dict(offset=335736, length=399440,  # amonet-cronos v2.0.1 (kaeru 2.0.0 / 2.0.0-g7b11500)
+             stock='a9fb5acb08ee99ab5562da612b329249157f96dabc5702fad6e14ec6cf5a415b',
+             logo='8f062790f7d150928bfcf4967039e38926739f10f22325c5f64a471b29e765cd'),
+    ),
+    'crown': (
+        dict(offset=288716, length=481792,  # amonet-crown (kaeru 2.0.0-g7b11500)
+             stock='6a717f0f8bd3502df2e2a811f1a90a2ec83e58f151874e11c2920a9a63dc4fa1',
+             logo='926bc8449b1a9e0ce894c0df1bc66f549c2b294247bc73da9e8998b5e9344f64'),
+    ),
 }
+# Extracted from amonet-checkers v2.0.1 (checkers-kaeru.bin, identical 315x170 wordmark slot at 335308);
+# kept separate until cold-boot verified on Show 5 1st gen hardware:
+CHECKERS_KAERU = (
+    dict(offset=335308, length=393688,
+         stock='8107a24d3a667450a22f8c51ff49fe31b92e214d7c2a26857d33da47d94520bf',
+         logo='50914ceb89f279662788dec94895f695505a68d88dcbc65c81f6aa86ecdc3778'),
+)
+
+
+def kaeru_entries(board):
+    entries = LOGO_KAERU.get(board, ())
+    return (entries,) if isinstance(entries, dict) else tuple(entries)
 
 
 def lineage_zip_date(zip_path):
@@ -197,11 +215,38 @@ def expdb_partition(adb):
     return int(nums[0]) if len(nums) == 1 else 0
 
 
+def save_expdb(adb, folder):
+    """Save expdb alone (for the LineageOS install path when adb is root) into folder/p<N>-expdb.img,
+    checked against its size and sha256, so put_logo has a verified host backup."""
+    n = expdb_partition(adb)
+    if not n:
+        return None
+    os.makedirs(folder, exist_ok=True)
+    out = os.path.join(folder, 'p%d-expdb.img' % n)
+    if os.path.exists(out):
+        return out
+    size = int(adb.sh('cat /sys/class/block/mmcblk0p%d/size' % n) or 0) * 512
+    adb.exec_out_to_file('dd if=/dev/block/mmcblk0p%d bs=4096 2>/dev/null' % n, out + '.partial')
+    if not size or os.path.getsize(out + '.partial') != size:
+        if os.path.exists(out + '.partial'):
+            os.remove(out + '.partial')
+        return None
+    with open(out + '.partial', 'rb') as f:
+        got = sha256(f.read())
+    if adb.sh('sha256sum /dev/block/mmcblk0p%d' % n).split(' ')[0] != got:
+        os.remove(out + '.partial')
+        return None
+    os.replace(out + '.partial', out)
+    return out
+
+
 def put_logo(adb, parts, board):
-    """The TECHO5 logo into kaeru's wordmark slot (see LOGO_FILE), from TWRP, and read back from the
+    """The TECHO5 logo into kaeru's wordmark slot (see LOGO_FILE), over adb, and read back from the
     flash. What it did, as a line for the log; a unit it does not fit keeps Amazon's logo. A read back
     that is wrong puts the saved expdb back at once, before anything restarts the unit."""
-    k = LOGO_KAERU[board]
+    entries = kaeru_entries(board)
+    if not entries:
+        return "kept Amazon's boot logo: no tested kaeru entry for %s" % board
     n = expdb_partition(adb)
     if not n:
         return "kept Amazon's boot logo: no single partition named expdb"
@@ -213,18 +258,21 @@ def put_logo(adb, parts, board):
         saved = f.read()
     with open(LOGO_FILE, 'rb') as f:
         logo = f.read()
-    kaeru = saved[:k['length']]
-    if sha256(kaeru) == k['logo']:
-        return 'the TECHO5 boot logo is already there'
+    for e in entries:
+        if sha256(saved[:e['length']]) == e['logo']:
+            return 'the TECHO5 boot logo is already there'
     if sha256(logo) != LOGO_SHA or len(logo) != LOGO_SIZE:
         return "kept Amazon's boot logo: %s is not the one this installer knows" % LOGO_FILE
-    if sha256(kaeru) != k['stock']:
+    k = next((e for e in entries if sha256(saved[:e['length']]) == e['stock']), None)
+    if k is None:
         return "kept Amazon's boot logo: this unit's bootloader (kaeru, in expdb) is not the one the logo was made for"
+    kaeru = saved[:k['length']]
     at = k['offset']
     if sha256(kaeru[:at] + logo + kaeru[at + LOGO_SIZE:]) != k['logo']:
         return "kept Amazon's boot logo: the patched bootloader would not be the one that has been run"
     # The copy on this computer is the one that goes back if anything reads back wrong: it has to be
-    # what the unit holds now.
+    # what the unit holds now (TWRP uses /tmp; rooted LineageOS uses /data/local/tmp).
+    scratch = '/data/local/tmp' if adb.sh('test -d /data/local/tmp && echo yes') == 'yes' else '/tmp'
     if adb.sh('sha256sum %s' % part).split(' ')[0] != sha256(saved):
         return "kept Amazon's boot logo: expdb on the unit is not the copy saved in %s" % expdb_backup
 
@@ -238,25 +286,97 @@ def put_logo(adb, parts, board):
         os.remove(path)
         return sha256(got)
 
-    adb.push(LOGO_FILE, '/tmp/techo5-logo.bin')
-    if adb.sh('sha256sum /tmp/techo5-logo.bin').split(' ')[0] != LOGO_SHA:
-        adb.sh('rm -f /tmp/techo5-logo.bin')
+    remote_logo = scratch + '/techo5-logo.bin'
+    adb.push(LOGO_FILE, remote_logo)
+    if adb.sh('sha256sum %s' % remote_logo).split(' ')[0] != LOGO_SHA:
+        adb.sh('rm -f %s' % remote_logo)
         return "kept Amazon's boot logo: the logo changed on its way to the unit"
-    adb.sh('dd if=/tmp/techo5-logo.bin of=%s bs=1 seek=%d count=%d conv=notrunc 2>/dev/null; sync; '
-           'rm -f /tmp/techo5-logo.bin' % (part, at, LOGO_SIZE))
+    adb.sh('dd if=%s of=%s bs=1 seek=%d count=%d conv=notrunc 2>/dev/null; sync; '
+           'rm -f %s' % (remote_logo, part, at, LOGO_SIZE, remote_logo))
     if flash_kaeru() == k['logo']:
         return 'the TECHO5 boot logo written into expdb (p%d) and read back from the flash' % n
 
-    # Wrong on the flash: the saved copy goes back whole, now, while TWRP still runs from RAM.
-    adb.push(expdb_backup, '/tmp/expdb.img')
-    adb.sh('dd if=/tmp/expdb.img of=%s bs=4096 2>/dev/null; sync; rm -f /tmp/expdb.img' % part)
+    # Wrong on the flash: the saved copy goes back whole, now, before anything restarts the unit.
+    remote_expdb = scratch + '/expdb.img'
+    adb.push(expdb_backup, remote_expdb)
+    adb.sh('dd if=%s of=%s bs=4096 2>/dev/null; sync; rm -f %s' % (remote_expdb, part, remote_expdb))
     if flash_kaeru() == k['stock']:
         return "kept Amazon's boot logo: writing the logo did not read back right, so the saved expdb was put back"
     fail('expdb (p%d) did not read back right after the boot logo, nor after putting the saved copy back.\n'
-         '   Do not restart the unit. Write the saved copy again from TWRP:\n'
-         '     adb push %s /tmp/expdb.img\n'
-         '     adb shell "dd if=/tmp/expdb.img of=%s bs=4096; sync"\n'
-         '   and check it with: adb shell sha256sum %s' % (n, expdb_backup, part, part))
+         '   Do not restart the unit. Write the saved copy again:\n'
+         '     adb push %s %s\n'
+         '     adb shell "dd if=%s of=%s bs=4096; sync"\n'
+         '   and check it with: adb shell sha256sum %s' % (n, expdb_backup, remote_expdb, remote_expdb, part, part))
+
+
+def put_logo_console(console, board):
+    """The TECHO5 logo into kaeru's wordmark slot from the rescue USB console (for installs from
+    LineageOS where Rooted debugging was off), keeping a verified full copy of expdb on /data first,
+    checking the flash after drop_caches, and restoring the saved expdb at once if read-back differs."""
+    entries = kaeru_entries(board)
+    if not entries:
+        return "kept Amazon's boot logo: no tested kaeru entry for %s" % board
+    with open(LOGO_FILE, 'rb') as f:
+        logo = f.read()
+    if sha256(logo) != LOGO_SHA or len(logo) != LOGO_SIZE:
+        return "kept Amazon's boot logo: %s is not the one this installer knows" % LOGO_FILE
+    found = console.run('for f in /sys/class/block/mmcblk0p*/uevent; do grep -qx PARTNAME=expdb "$f" && echo "$f"; done', 10) or ''
+    nums = re.findall(r'mmcblk0p(\d+)/uevent', found)
+    if len(nums) != 1:
+        return "kept Amazon's boot logo: no single partition named expdb"
+    n = int(nums[0])
+    part = '/dev/mmcblk0p%d' % n
+    k = None
+    for e in entries:
+        blocks = (e['length'] + 4095) // 4096
+        h = (console.run('dd if=%s bs=4096 count=%d 2>/dev/null | head -c %d | sha256sum' % (part, blocks, e['length']), 15) or '').split(' ')[0]
+        if h == e['logo']:
+            return 'the TECHO5 boot logo is already there'
+        if h == e['stock']:
+            k = e
+            break
+    if k is None:
+        return "kept Amazon's boot logo: this unit's bootloader (kaeru, in expdb) is not the one the logo was made for"
+    saved_on_unit = '/data/techo5-linux/expdb-pre-logo.img'
+    prep = console.run(
+        'mkdir -p /data/techo5-linux && rm -f %s && dd if=%s of=%s bs=4096 2>/dev/null && sync && '
+        'p=$(sha256sum %s | cut -d" " -f1) && b=$(sha256sum %s | cut -d" " -f1) && '
+        '[ -n "$p" ] && [ "$p" = "$b" ] && echo EXPDB-SAVED'
+        % (saved_on_unit, part, saved_on_unit, part, saved_on_unit), 60) or ''
+    if 'EXPDB-SAVED' not in prep:
+        console.run('rm -f %s' % saved_on_unit, 5)
+        return "kept Amazon's boot logo: could not save a verified backup of expdb on /data"
+    b64 = base64.b64encode(logo).decode('ascii')
+    console.run('rm -f /tmp/techo5-logo.b64 /tmp/techo5-logo.bin', 5)
+    for i in range(0, len(b64), 512):
+        console.run("printf '%%s' '%s' >> /tmp/techo5-logo.b64" % b64[i:i + 512], 5)
+    up = console.run('base64 -d /tmp/techo5-logo.b64 > /tmp/techo5-logo.bin 2>/dev/null; rm -f /tmp/techo5-logo.b64; '
+                     'sha256sum /tmp/techo5-logo.bin', 10) or ''
+    if up.split(' ')[0] != LOGO_SHA:
+        console.run('rm -f /tmp/techo5-logo.bin %s' % saved_on_unit, 5)
+        return "kept Amazon's boot logo: the logo changed on its way to the unit"
+    blocks = (k['length'] + 4095) // 4096
+    at = k['offset']
+    got = (console.run(
+        'dd if=/tmp/techo5-logo.bin of=%s bs=1 seek=%d count=%d conv=notrunc 2>/dev/null; sync; '
+        'rm -f /tmp/techo5-logo.bin; echo 3 > /proc/sys/vm/drop_caches; '
+        'dd if=%s bs=4096 count=%d 2>/dev/null | head -c %d | sha256sum'
+        % (part, at, LOGO_SIZE, part, blocks, k['length']), 20) or '').split(' ')[0]
+    if got == k['logo']:
+        console.run('rm -f %s' % saved_on_unit, 5)
+        return 'the TECHO5 boot logo written into expdb (p%d) and read back from the flash' % n
+    restored = (console.run(
+        'dd if=%s of=%s bs=4096 2>/dev/null; sync; echo 3 > /proc/sys/vm/drop_caches; '
+        'dd if=%s bs=4096 count=%d 2>/dev/null | head -c %d | sha256sum'
+        % (saved_on_unit, part, part, blocks, k['length']), 60) or '').split(' ')[0]
+    if restored == k['stock']:
+        console.run('rm -f %s' % saved_on_unit, 5)
+        return "kept Amazon's boot logo: writing the logo did not read back right, so the saved expdb was put back"
+    fail('expdb (p%d) did not read back right after the boot logo, nor after putting %s back.\n'
+         '   Do not restart the unit. On the rescue console run:\n'
+         '     dd if=%s of=%s bs=4096 && sync\n'
+         '   and check sha256sum %s matches sha256sum %s'
+         % (n, saved_on_unit, saved_on_unit, part, part, saved_on_unit))
 
 
 def install_lineage(adb, zip_path):
@@ -289,6 +409,64 @@ def lineage_hint(board):
             'supported yet. Get it from https://github.com/amazon-oss/releases/releases/tag/%s and run '
             'this again from TWRP with --lineage-zip %s, or install it in TWRP and start it once'
             % (tag.rsplit('-', 1)[1], LINEAGE_ZIP % board, tag, LINEAGE_ZIP % board))
+
+
+def resolve_lineage_zip(zip_arg, search_dirs=None):
+    """Expand ~ on --lineage-zip and, if a bare file name is not in the current folder, look in
+    ~/Downloads and the parent folder. Uses a fallback only on an exact single match; otherwise stops
+    with the exact --lineage-zip hint and explains if a newer 20261014-style zip was found."""
+    path = os.path.expanduser(zip_arg)
+    if os.path.isfile(path):
+        return path
+    dirs = list(search_dirs) if search_dirs is not None else [os.path.expanduser('~/Downloads'), os.path.abspath('..')]
+    if os.path.basename(path) == path:
+        matches = []
+        seen = set()
+        for d in dirs:
+            if not d:
+                continue
+            cand = os.path.join(d, path)
+            real = os.path.realpath(cand)
+            if os.path.isfile(cand) and real not in seen:
+                seen.add(real)
+                matches.append(cand)
+        if len(matches) == 1:
+            note('found %s at %s' % (path, matches[0]))
+            return matches[0]
+        if len(matches) > 1:
+            fail('more than one %s found (%s); pass the exact path:\n   --lineage-zip %s'
+                 % (path, ', '.join(matches), quote(matches[0])))
+    scan_dirs = [os.path.abspath('.')] + [d for d in dirs if d]
+    found_good, found_other = [], []
+    seen = set()
+    for d in scan_dirs:
+        if not os.path.isdir(d):
+            continue
+        for c in sorted(glob.glob(os.path.join(d, 'lineage-18.1-*-UNOFFICIAL-*.zip'))):
+            real = os.path.realpath(c)
+            if not os.path.isfile(c) or real in seen:
+                continue
+            seen.add(real)
+            if lineage_zip_date(c) == LINEAGE_DATE:
+                found_good.append(c)
+            else:
+                found_other.append(c)
+    lines = ['no file at %s' % zip_arg]
+    if found_good:
+        lines.append('   Found the %s LineageOS zip; run this again with:' % LINEAGE_DATE)
+        for c in found_good:
+            lines.append('     --lineage-zip %s' % quote(c))
+    for c in found_other:
+        zdate = lineage_zip_date(c) or 'another'
+        m = re.search(r'-UNOFFICIAL-([A-Za-z0-9_]+)\.zip$', os.path.basename(c))
+        b = m.group(1) if m and m.group(1) in BOARDS else 'cronos'
+        lines.append('   Found %s, which is the %s build (too new for TECHO5\'s kernel).' % (c, zdate))
+        lines.append('   ' + lineage_hint(b))
+    if not found_good and not found_other:
+        m = re.search(r'-UNOFFICIAL-([A-Za-z0-9_]+)\.zip$', os.path.basename(path))
+        b = m.group(1) if m and m.group(1) in BOARDS else 'cronos'
+        lines.append('   ' + lineage_hint(b))
+    fail('\n'.join(lines))
 
 
 def check_lineage_driver(adb, board):
@@ -658,7 +836,7 @@ def main():
     ap.add_argument('--wifi', help="a Wi-Fi network to join (its passphrase is asked for); otherwise LineageOS's saved one, or the Show's screen")
     ap.add_argument('--wifi-passphrase-file', help='a file holding the --wifi passphrase, for running from a script')
     ap.add_argument('--amazon-logo', action='store_true',
-                    help="from TWRP on a Show 5 2nd gen or a Show 8: keep Amazon's logo at boot rather than put TECHO5's in")
+                    help="on a Show 5 2nd gen or a Show 8: keep Amazon's logo at boot rather than put TECHO5's in")
     ap.add_argument('--for-someone-else', action='store_true',
                     help='a gift install: no Wi-Fi, name or key is asked for or written; the Show starts its own setup when next powered on')
     ap.add_argument('--let-home-assistant-add', action='store_true', help=LET_ADD_HELP)
@@ -682,9 +860,17 @@ def main():
     step('checks')
     need(a.adb, 'install the Android platform tools (adb and fastboot)')
     need(a.fastboot, 'install the Android platform tools (adb and fastboot)')
+    if a.boot:
+        a.boot = os.path.expanduser(a.boot)
+    if a.rootfs:
+        a.rootfs = os.path.expanduser(a.rootfs)
+    if a.key_file:
+        a.key_file = os.path.expanduser(a.key_file)
+    if a.wifi_passphrase_file:
+        a.wifi_passphrase_file = os.path.expanduser(a.wifi_passphrase_file)
     twrp = bool(a.lineage_zip)
-    if twrp and not os.path.exists(a.lineage_zip):
-        fail('no file at %s' % a.lineage_zip)
+    if twrp:
+        a.lineage_zip = resolve_lineage_zip(a.lineage_zip)
     a.serial = pick_unit(a.serial, a.adb, ('recovery',) if twrp else ('device',), 'Echo Show', consoles=(CONSOLE_TECHO5,))
     backup = os.path.join(a.backups, a.serial)
     key_file = a.key_file or default_key_file(backup)
@@ -751,6 +937,7 @@ def main():
     os.makedirs(a.work, exist_ok=True)
     los_boot = os.path.join(backup, 'boot-lineage.img')
     parts = os.path.join(backup, 'partitions')
+    los_rooted = False
     if twrp:
         if os.path.exists(os.path.join(parts, 'SHA256SUMS')):
             note('partitions already saved: %s' % parts)
@@ -758,29 +945,39 @@ def main():
             note('dry run: the partitions are saved by the real run')
         else:
             note('%d partitions saved, each checked against its size: %s' % (save_partitions(adb, parts), parts))
-    elif os.path.exists(los_boot):
-        note('LineageOS boot image already kept: %s' % los_boot)
     elif a.dry_run:
-        # A dry run changes nothing: not adb's mode on the unit (adb root restarts adbd) and not this
-        # computer's backups. The real run takes the backup.
-        note('dry run: the LineageOS boot image backup is taken by the real run')
+        if os.path.exists(los_boot):
+            note('LineageOS boot image already kept: %s' % los_boot)
+        else:
+            # A dry run changes nothing: not adb's mode on the unit (adb root restarts adbd) and not this
+            # computer's backups. The real run takes the backup.
+            note('dry run: the LineageOS boot image backup is taken by the real run')
     else:
         os.makedirs(backup, exist_ok=True)
         adb.root()
         if adb.sh('id').startswith('uid=0'):
-            if not adb.pull('/dev/block/mmcblk0p9', los_boot + '.partial'):
-                fail('reading the LineageOS boot partition failed')
-            want = adb.sh('md5sum /dev/block/mmcblk0p9').split(' ')[0]
-            if md5(los_boot + '.partial') != want:
-                fail('LineageOS boot image md5 mismatch')
-            os.replace(los_boot + '.partial', los_boot)
-            note('LineageOS boot image: %s' % los_boot)
+            los_rooted = True
+            if os.path.exists(los_boot):
+                note('LineageOS boot image already kept: %s' % los_boot)
+            else:
+                if not adb.pull('/dev/block/mmcblk0p9', los_boot + '.partial'):
+                    fail('reading the LineageOS boot partition failed')
+                want = adb.sh('md5sum /dev/block/mmcblk0p9').split(' ')[0]
+                if md5(los_boot + '.partial') != want:
+                    fail('LineageOS boot image md5 mismatch')
+                os.replace(los_boot + '.partial', los_boot)
+                note('LineageOS boot image: %s' % los_boot)
+            if dev in LOGO_KAERU and not a.amazon_logo:
+                save_expdb(adb, parts)
             saved = adb.sh('grep -c SSID /data/misc/apexdata/com.android.wifi/WifiConfigStore.xml 2>/dev/null')
             if saved in ('', '0') and not wifi and not gift:
                 fail('LineageOS has no saved Wi-Fi network: join one first (TECHO5 uses it), or give one with --wifi')
             note('a saved Wi-Fi network' if saved not in ('', '0') else 'no saved Wi-Fi network; --wifi is used')
         else:
-            note('adb is not root (Rooted debugging off): no boot image backup; the LineageOS zip has one')
+            if os.path.exists(los_boot):
+                note('LineageOS boot image already kept: %s' % los_boot)
+            else:
+                note('adb is not root (Rooted debugging off): no boot image backup; the LineageOS zip has one')
             note('make sure LineageOS is on your Wi-Fi: TECHO5 joins the network it saved')
 
     # ------------------------------------------------------------------------------------ 3. release
@@ -871,6 +1068,12 @@ def main():
             "This flashes TECHO5's boot image, then erases LineageOS's system partition (mmcblk0p12) to",
             'make the slot store. The way back is in docs/install.md.',
         ])
+        if dev not in LOGO_KAERU:
+            note("boot logo: Amazon's is kept (TECHO5's is made for the Show 5 2nd gen and the Show 8)")
+        elif a.amazon_logo:
+            note("boot logo: Amazon's is kept (--amazon-logo)")
+        elif los_rooted:
+            note('boot logo: ' + put_logo(adb, parts, dev))
     step('flash the boot image')
     adb.reboot('bootloader')
     wait_for('fastboot', 90, fastboot.present, 3)
@@ -953,6 +1156,8 @@ def main():
     for line in o.split('\n'):
         if line.startswith('slot a'):
             note(line)
+    if not twrp and not los_rooted and dev in LOGO_KAERU and not a.amazon_logo:
+        note('boot logo: ' + put_logo_console(console, dev))
     prov = provision_command(gift, a.name, psk, pub, wifi, let_add)
     o = console.run(prov + ' && sync && echo PROV-OK', 15)
     if 'PROV-OK' not in (o or ''):

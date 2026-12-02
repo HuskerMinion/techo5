@@ -380,10 +380,11 @@ func (r *renderer) calendarAgenda(v calendarView) {
 	}
 	// More than fits: a swipe up or down moves through them, and the corners say there are more.
 	if first > 0 {
-		r.text(r.tiny, "▲ more", r.w-r.margin-r.s(130), top-r.s(8), amber)
+		label := "▲ " + tr("ui_cal_more")
+		r.text(r.tiny, label, min(r.w-r.margin-r.s(130), r.w-r.margin-r.width(r.tiny, label)), top-r.s(8), amber)
 	}
 	if last < len(rows) {
-		label := "▼ more"
+		label := "▼ " + tr("ui_cal_more")
 		r.text(r.tiny, label, r.w-r.margin-r.width(r.tiny, label), r.h-r.s(4), amber)
 	}
 }

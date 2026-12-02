@@ -295,7 +295,7 @@ func cameraTestRows() []settingRow {
 	if !camTestAvailable() {
 		return nil
 	}
-	return []settingRow{{id: "camtest", label: tr("camera_test_setting"), sub: "Frame rate, picture and how the board makes it", kind: ctlButton, button: "Open"}}
+	return []settingRow{{id: "camtest", label: tr("camera_test_setting"), sub: tr("camera_test_setting_sub"), kind: ctlButton, button: tr("ui_open")}}
 }
 
 // The page's parts, in the Show 5's units: the picture on the left with Back under it, the words on

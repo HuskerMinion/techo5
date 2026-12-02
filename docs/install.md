@@ -5,7 +5,8 @@ Step by step, from an Echo Show running LineageOS to one running TECHO5. The 1st
 where a board differs, this says so, and the installer picks each one's own boot image out of the
 release. Written from a first install on a second unit (2026-09-16), with the Show 8's names taken
 from the crown release and `tools/install-show.py`; placeholders: `<serial>` is the unit's
-adb/fastboot serial, `<address>` its IP address on your network, `<version>` a release such as `v0.2.7`.
+adb/fastboot serial, `<address>` its IP address on your network, `<wifi-name>` your Wi-Fi network's
+name (SSID), `<version>` a release such as `v0.2.7`.
 
 **This erases Android.** LineageOS on the `system` partition is replaced by the TECHO5 slot store.
 The one part of LineageOS TECHO5 keeps is its `vendor` tree (the Wi-Fi and Bluetooth drivers and
@@ -95,20 +96,25 @@ waits, and it can be fixed in another terminal without stopping the install.
 
 A unit fresh from its unlock sits in TWRP, and it doesn't have to start LineageOS at all. LineageOS is
 only needed for the Wi-Fi and Bluetooth drivers on its system partition, which TWRP can install without
-booting it. Download the 2026-09-04 LineageOS zip the getting started guide links (`cronos` v0.4,
-`checkers` v0.7, `crown` v0.5; a newer one is not supported yet), then, with the unit in TWRP:
+booting it. Download the **2026-09-04** LineageOS zip the getting started guide links
+(`lineage-18.1-20260904-UNOFFICIAL-cronos.zip` for `cronos` v0.4,
+`lineage-18.1-20260904-UNOFFICIAL-checkers.zip` for `checkers` v0.7, or
+`lineage-18.1-20260904-UNOFFICIAL-crown.zip` for `crown` v0.5; a newer one is not supported yet), then,
+with the unit in TWRP:
 
 ```
-python3 tools/install-show.py --lineage-zip lineage-18.1-XXXXXXXX-UNOFFICIAL-cronos.zip --wifi "MyNetwork"
+python3 tools/install-show.py --lineage-zip ~/Downloads/lineage-18.1-20260904-UNOFFICIAL-cronos.zip --wifi "<wifi-name>"
 ```
 
-Before the one question it saves the unit's small partitions (bootloader chain, logo and the rest) into
+Replace `<wifi-name>` with your Wi-Fi network's name, and use `checkers` or `crown`'s zip file name on
+those models (if you pass just the file name, the installer also checks `~/Downloads` and the parent
+folder). Before the one question it saves the unit's small partitions (bootloader chain, logo and the rest) into
 `backups/<serial>/partitions/`, each checked against its size. After it, it formats userdata (Fire OS's
 data), installs the zip from TWRP, checks that its Wi-Fi driver is built for the kernel TECHO5 uses, and
 goes on as above. `--wifi` asks for the network's passphrase and sends the unit only the WPA key made
 from it. Without `--wifi`, the Show opens its Wi-Fi page by itself a little after it starts.
 
-On a Show 5 2nd gen or a Show 8 it also puts the TECHO5 logo in place of Amazon's at boot. The logo lives in the
+On a Show 5 2nd gen or a Show 8 (both from TWRP and from LineageOS) it also puts the TECHO5 logo in place of Amazon's at boot. The logo lives in the
 unlock's bootloader (kaeru, in `expdb`), so it is only written over the kaeru it was made for, and read
 back from the flash; if the read back is wrong, the saved `expdb` goes straight back. Any other unit
 keeps Amazon's logo. `--amazon-logo` keeps it too. See [Boot logo](hardware.md#boot-logo-lk).
@@ -117,7 +123,7 @@ A Show that has no network it can join, or one in a house whose Wi-Fi it doesn't
 given one over its USB cable while it runs TECHO5:
 
 ```
-python3 tools/show-wifi.py "MyNetwork"
+python3 tools/show-wifi.py "<wifi-name>"
 ```
 
 It asks for the passphrase, saves the network on the unit, restarts it, and says whether it joined.

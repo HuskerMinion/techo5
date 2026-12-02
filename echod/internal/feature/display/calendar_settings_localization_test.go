@@ -194,25 +194,28 @@ func TestCameraTestLocalizesOnlyItsSettingsLabel(t *testing.T) {
 	camTestAvailable = func() bool { return true }
 	t.Cleanup(func() { camTestAvailable = wasAvailable })
 	var englishPage []byte
-	for _, lang := range []string{"en", "ja", "pt"} {
-		_ = config.Set().Screen().Language(lang)
+	for _, c := range []struct {
+		lang, label, sub, button string
+	}{
+		{"en", "Camera test", "Frame rate, picture and how the board makes it", "Open"},
+		{"de", "Kameratest", "Bildrate, Bild und wie das Board es erzeugt", "Öffnen"},
+		{"ja", "カメラテスト", "フレームレート、映像、基板の処理方式", "開く"},
+		{"pt", "Camera test", "Frame rate, picture and how the board makes it", "Open"},
+	} {
+		_ = config.Set().Screen().Language(c.lang)
 		rows := cameraTestRows()
-		want := "Camera test"
-		if lang == "ja" {
-			want = "カメラテスト"
-		}
-		if len(rows) != 1 || rows[0].id != "camtest" || rows[0].label != want || rows[0].sub != "Frame rate, picture and how the board makes it" || rows[0].button != "Open" {
-			t.Fatalf("%s: camera test row %+v", lang, rows)
+		if len(rows) != 1 || rows[0].id != "camtest" || rows[0].label != c.label || rows[0].sub != c.sub || rows[0].button != c.button {
+			t.Fatalf("%s: camera test row %+v", c.lang, rows)
 		}
 		r := testRenderer()
 		v := &camTestView{left: 90 * time.Second, started: true, sensorFPS: 29.8, shownFPS: 3.1, w: 640, h: 480,
 			preview: image.NewRGBA(image.Rect(0, 0, 640, 480)), board: "Echo Show 5 2nd gen (cronos)",
 			path: []string{"Sensor → ISP → JPEG", "Pages: authenticated RTSP"}, user: "frontdoor", address: "192.0.2.50", network: true}
 		r.cameraTestPage(scene{now: time.Date(2026, 10, 27, 9, 41, 0, 0, time.UTC), camtest: v})
-		if lang == "en" {
+		if c.lang == "en" {
 			englishPage = bytes.Clone(r.dst.Pix)
 		} else if !bytes.Equal(englishPage, r.dst.Pix) {
-			t.Fatalf("%s changed the English camera test page", lang)
+			t.Fatalf("%s changed the English camera test page", c.lang)
 		}
 	}
 }
