@@ -320,13 +320,9 @@ func saveScreen(r *http.Request) string {
 	}
 	if len(fontList) > 0 {
 		f, err := strconv.Atoi(r.PostFormValue("font"))
-		if cnt, ok := r.PostForm["font_count"]; ok {
-			if n, errCnt := strconv.Atoi(cnt[0]); errCnt == nil && n != len(fontList) {
-				if was, okWas := r.PostForm["was_font"]; okWas && strconv.Itoa(f) == was[0] {
-					f = s.FontNow()
-					err = nil
-				}
-			}
+		if was, okWas := r.PostForm["was_font"]; okWas && strconv.Itoa(f) == was[0] {
+			f = s.FontNow()
+			err = nil
 		}
 		if err != nil || f < 0 || f >= len(fontList) {
 			return tr("web_screen_not_a_font")

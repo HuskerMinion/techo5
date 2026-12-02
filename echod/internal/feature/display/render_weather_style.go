@@ -108,7 +108,7 @@ func (r *renderer) weatherPanel(s scene, wi image.Rectangle) {
 	hasIcon := wx.Condition != ""
 	hasSkyRow := hasIcon || sky != ""
 	today, hasHiLo := todayOf(s.style.days, s)
-	hasHiLo = hasHiLo && today.HasHigh == today.HasLow
+	hasHiLo = hasHiLo && today.HasHigh && today.HasLow
 
 	cx := wi.Min.X + wi.Dx()/2
 	tfPx := r.fitPx(true, 150, wx.Temp, wi.Dx()*9/10)

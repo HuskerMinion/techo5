@@ -32,7 +32,7 @@ func TestWeatherStyleDraws(t *testing.T) {
 	}
 	at := time.Date(2026, 9, 16, 14, 7, 38, 0, time.Local) // a Wednesday: the longest day names
 	rise, set := time.Date(2026, 9, 16, 6, 48, 0, 0, time.Local), time.Date(2026, 9, 16, 19, 5, 0, 0, time.Local)
-	facts := styleFacts{days: []hass.Day{{When: at, Condition: "partlycloudy", High: 74, Low: 55}}}
+	facts := styleFacts{days: []hass.Day{{When: at, Condition: "partlycloudy", High: 74, Low: 55, HasHigh: true, HasLow: true}}}
 	sky := home.Weather{Condition: "partlycloudy", Temp: "72°", Humidity: "64%"}
 	dir := os.Getenv("SHOW_PREVIEW")
 	for _, v := range []struct {

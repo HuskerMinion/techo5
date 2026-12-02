@@ -1158,10 +1158,9 @@ func (c *conversation) start(n nextTurn) (started bool) {
 	if d := c.deciding; c.phase == phaseIdle && d != nil {
 		slog.Info("a turn asked for while the devices decide on a confirmed wake", "slot", slot+1)
 		c.deciding = nil
+		n.afterWatch = true
 		if d.continued {
 			c.closeRun()
-		} else {
-			n.afterWatch = true
 		}
 	}
 

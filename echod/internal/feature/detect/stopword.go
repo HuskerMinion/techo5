@@ -41,6 +41,7 @@ func newStopWord(d *Detect) *stopWord {
 		},
 		Options: s.options(),
 	}
+	component.NewOptions(s.word)
 	s.word.OnCommand = s.choose
 	// A word added or removed changes what is offered, and a chosen one removed has the built-in word
 	// listen in its place. Changed's listeners must not block, and a load reads a model off disk.
@@ -142,12 +143,12 @@ var builtInStop = stopModel
 // refreshOptions offers the select's options again and shows what listens: after a word is added or
 // removed (the library's Changed), and after the wake words are chosen again (loadFrom).
 func (s *stopWord) refreshOptions() {
-	s.word.SetOptions(s.options())
+	component.SetOptionsOf(s.word, s.options())
 	s.word.Set(s.phraseFor(config.Get().Wake.Stop.ID))
 }
 
 func (s *stopWord) restore(c config.Stop) {
-	s.word.SetOptions(s.options())
+	component.SetOptionsOf(s.word, s.options())
 	s.word.Set(s.phraseFor(c.ID))
 	slog.Info("restored", "what", s.word.ObjectID, "using", s.phraseFor(c.ID))
 }

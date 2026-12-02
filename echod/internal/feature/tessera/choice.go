@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"strings"
 
+	"github.com/HuskerMinion/techo5/echod/internal/component"
 	"github.com/HuskerMinion/techo5/echod/internal/config"
 )
 
@@ -60,7 +61,7 @@ func offered(base grid, choice string) bool {
 // one in force.
 func (t *Tessera) showGrid(base grid, choice string) {
 	auto := fmt.Sprintf("%s (%dx%d)", gridAuto, base.columns, base.rows)
-	t.gridSel.Options = append([]string{auto}, gridChoices(base)...)
+	component.SetOptionsOf(t.gridSel, append([]string{auto}, gridChoices(base)...))
 	if offered(base, choice) {
 		t.gridSel.Set(choice)
 		return

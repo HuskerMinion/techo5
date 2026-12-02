@@ -20,7 +20,7 @@ import (
 func advertiseMDNS(cfg mdns.Config) (interface{ Close() error }, error) {
 	ifaces := metrics.MulticastInterfaces()
 	if runtime.GOOS == "android" && len(ifaces) == 0 {
-		return noopCloser{}, nil
+		return nil, fmt.Errorf("mdns: no multicast interfaces")
 	}
 	ips := make([]string, 0, len(cfg.IPs))
 	for _, ip := range cfg.IPs {
@@ -33,10 +33,6 @@ func advertiseMDNS(cfg mdns.Config) (interface{ Close() error }, error) {
 	}
 	return server{srv}, nil
 }
-
-type noopCloser struct{}
-
-func (noopCloser) Close() error { return nil }
 
 type server struct{ *zeroconf.Server }
 

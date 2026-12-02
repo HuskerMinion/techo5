@@ -1517,7 +1517,7 @@ func (d *Display) gesture(g touch.Gesture) {
 			st := bt.State()
 			switch row := d.r.btRowAt(g.Y); {
 			case row == btRows:
-				bt.SetPairing(false)
+				safe.Go("bt-unpair", func() { bt.SetPairing(false) })
 			case row >= 0 && row < len(st.Devices) && !st.Devices[row].Busy:
 				bt.Choose(st.Devices[row].Address)
 			}
@@ -1526,7 +1526,7 @@ func (d *Display) gesture(g touch.Gesture) {
 		case touch.SwipeDown:
 			swipeVolume(-1)
 		case touch.SwipeRight:
-			bt.SetPairing(false)
+			safe.Go("bt-unpair", func() { bt.SetPairing(false) })
 		}
 		d.wake()
 		return
@@ -2809,12 +2809,6 @@ func (d *Display) Start(context.Context) error {
 }
 
 func (d *Display) Close() error {
-	if d.dev == nil {
-		return nil
-	}
-	// The last frame goes black (#560), unless it is an update's own screen saying it is restarting or
-	// rebooting, which is what somebody looking needs to see for the next minute: a few seconds of it
-	// do not mark the glass.
 	d.mu.Lock()
 	if d.glowTimer != nil {
 		d.glowTimer.Stop()
@@ -2823,6 +2817,12 @@ func (d *Display) Close() error {
 	d.glowUntil = time.Time{}
 	restarting := d.updateActive && updateBarSpins(d.updatePhase)
 	d.mu.Unlock()
+	if d.dev == nil {
+		return nil
+	}
+	// The last frame goes black (#560), unless it is an update's own screen saying it is restarting or
+	// rebooting, which is what somebody looking needs to see for the next minute: a few seconds of it
+	// do not mark the glass.
 	if !restarting {
 		d.dev.Blank()
 	}

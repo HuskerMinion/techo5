@@ -43,6 +43,18 @@ func OptionsOf(sel *esphome.Select) []string {
 	return sel.Options
 }
 
+// SetOptionsOf updates sel's offered options through its Options wrapper, registering one if needed.
+func SetOptionsOf(sel *esphome.Select, opts []string) {
+	if sel == nil {
+		return
+	}
+	v, ok := dynamicOptions.Load(sel)
+	if !ok {
+		v, _ = dynamicOptions.LoadOrStore(sel, &Options{sel: sel, now: sel.Options})
+	}
+	v.(*Options).Restore(opts)
+}
+
 // Get is the options offered now. The slice is shared: it is not to be changed.
 func (o *Options) Get() []string {
 	o.mu.Lock()

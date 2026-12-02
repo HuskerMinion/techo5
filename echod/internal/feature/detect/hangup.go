@@ -100,6 +100,7 @@ func newHangup(d *Detect) *hangup {
 		},
 		Options: h.options(),
 	}
+	component.NewOptions(h.word)
 	h.word.OnCommand = func(v string) {
 		id, ok := h.idFor(v)
 		if !ok {
@@ -209,12 +210,12 @@ func (h *hangup) phraseFor(id string) string {
 // now, and shows what is chosen: after a word is added or removed (the library's Changed), and after the
 // wake words are chosen again (loadLocked).
 func (h *hangup) refreshOptions() {
-	h.word.SetOptions(h.options())
+	component.SetOptionsOf(h.word, h.options())
 	h.word.Set(h.phraseFor(config.Get().Wake.Hangup.ID))
 }
 
 func (h *hangup) restore(c config.Hangup) {
-	h.word.SetOptions(h.options())
+	component.SetOptionsOf(h.word, h.options())
 	h.word.Set(h.phraseFor(c.ID))
 	h.threshold.Set(float32(c.ThresholdAt()))
 	slog.Info("restored", "what", h.word.ObjectID, "using", h.phraseFor(c.ID))

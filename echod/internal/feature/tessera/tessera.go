@@ -118,6 +118,7 @@ func build() *Tessera {
 		ObjectID: "tessera_grid", Name: "Tessera grid", Icon: "mdi:grid-large",
 		Category: esphome.CategoryConfig,
 	}}
+	component.NewOptions(t.gridSel)
 	t.gridSel.OnCommand = t.chooseGrid
 	component.Offer(component.Offered{ID: component.DeviceTessera, Suffix: " tessera", Wanted: t.enabled.Load})
 	return t
