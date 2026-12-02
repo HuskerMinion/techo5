@@ -83,16 +83,18 @@ export TZ=UTC # the build date in the version string, without the builder's zone
 export ARCH=arm64 CROSS_COMPILE
 mkdir -p "$KOUT"
 make -s O="$KOUT" "$DEFCONFIG"
-# Bluetooth core + BR/EDR + LE, RFCOMM (serial profiles), the virtual HCI
-# driver btbridge feeds, and HCI UART/H4 as the alternative transport.
+# Bluetooth core + BR/EDR + LE, RFCOMM (serial profiles), HIDP + UHID +
+# Nintendo controllers (Bluetooth gamepads), the virtual HCI driver btbridge
+# feeds, and HCI UART/H4 as the alternative transport.
 scripts/config --file "$KOUT/.config" \
-	-e BT -e BT_BREDR -e BT_LE -e BT_RFCOMM -e BT_RFCOMM_TTY \
+	-e BT -e BT_BREDR -e BT_LE -e BT_RFCOMM -e BT_RFCOMM_TTY -e BT_HIDP \
+	-e UHID -e HID_NINTENDO -e INPUT_FF_MEMLESS \
 	-e BT_HCIVHCI -e BT_HCIUART -e BT_HCIUART_H4 -d BT_DEBUGFS
 if [ -n "${KPATCHED:-}" ]; then
 	scripts/config --file "$KOUT/.config" -d LOCALVERSION_AUTO --set-str LOCALVERSION "-g$KCOMMIT"
 fi
 make -s O="$KOUT" olddefconfig
-grep -E "^CONFIG_(BT|BT_HCIVHCI|LOCALVERSION_AUTO)=" "$KOUT/.config"
+grep -E "^CONFIG_(BT|BT_HCIVHCI|BT_HIDP|UHID|HID_NINTENDO|LOCALVERSION_AUTO)=" "$KOUT/.config"
 make -j"$(nproc)" O="$KOUT" Image.gz-dtb
 echo "release: $(cat "$KOUT/include/config/kernel.release")"
 ls -la "$KOUT/arch/arm64/boot/Image.gz-dtb"
