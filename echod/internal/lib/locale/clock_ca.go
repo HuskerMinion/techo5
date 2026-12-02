@@ -72,12 +72,11 @@ func sayCatalan(t time.Time, sun Sun) SaidTime {
 		s.Count, s.Link, s.Hour = caQuarters[q-1], caDe(next), caHours[next]
 	case r <= 10 && q == 0:
 		// The minutes past the hour itself, with their verb: "passen cinc minuts
-		// de les nou", "passen un minut de la una".
-		s.Intro = "passen"
+		// de les nou", "passa un minut de la una".
 		if r == 1 {
-			s.Count = "un minut"
+			s.Intro, s.Count = "passa", "un minut"
 		} else {
-			s.Count = caNumbers[r] + " minuts"
+			s.Intro, s.Count = "passen", caNumbers[r] + " minuts"
 		}
 		if said == 1 {
 			s.Link = "de la"
