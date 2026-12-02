@@ -34,4 +34,14 @@ func TestArabicLineAlignment(t *testing.T) {
 			t.Errorf("alignment for %q: got %d, want %d", tc.text, got, want)
 		}
 	}
+	// A wrapped LTR continuation line inside an RTL paragraph stays aligned to the right margin.
+	para := "درجة الحرارة في الغرفة على Home Assistant."
+	cont := "Home Assistant."
+	if !isRTLText(para) {
+		t.Fatal("expected Arabic paragraph to be RTL")
+	}
+	wantCont := r.w - r.margin - r.width(f, cont)
+	if got := r.lineStartXDir(f, cont, isRTLText(para)); got != wantCont {
+		t.Errorf("wrapped RTL continuation alignment: got %d, want %d", got, wantCont)
+	}
 }

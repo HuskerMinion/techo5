@@ -294,7 +294,11 @@ func (s *Server) handle(c *conn, req addonapi.Request) (any, error) {
 			return nil, bad("media plays from an http or https address of at most %d characters", addonapi.MaxURL)
 		case utf8.RuneCountInString(m.Title) > addonapi.MaxTitle || strings.ContainsFunc(m.Title, control):
 			return nil, bad("a title is at most %d characters", addonapi.MaxTitle)
-		case s.Device.Quiet():
+		case m.StartMs < 0 || m.StartMs > addonapi.MaxMediaStartMs:
+			return nil, bad("start_ms is between 0 and %d", addonapi.MaxMediaStartMs)
+		case m.StartMs > 0 && m.Kind != addonapi.MediaVideo:
+			return nil, bad("start_ms is only for %q", addonapi.MediaVideo)
+		case s.Device.Quiet() && !s.consumeTapForMedia(c.a):
 			return nil, addonapi.Errorf(addonapi.CodeBusy, "it is quiet hours on this device")
 		}
 		s.mu.Lock()
@@ -322,9 +326,9 @@ func (s *Server) handle(c *conn, req addonapi.Request) (any, error) {
 		if err := args(req, &addonapi.None{}); err != nil {
 			return nil, err
 		}
-		// Carrying on is making a sound again, which quiet hours do not allow; pausing and stopping are
-		// not.
-		if req.Op == addonapi.OpMediaResume && s.Device.Quiet() {
+		// Carrying on is making a sound again, which quiet hours do not allow unless someone just tapped
+		// the add-on on this device's screen; pausing and stopping are allowed anytime.
+		if req.Op == addonapi.OpMediaResume && s.Device.Quiet() && !s.consumeTapForMedia(c.a) {
 			return nil, addonapi.Errorf(addonapi.CodeBusy, "it is quiet hours on this device")
 		}
 		if _, err := s.Device.Media(g.ID, req.Op, addonapi.MediaPlay{}); err != nil {

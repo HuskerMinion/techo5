@@ -329,10 +329,27 @@ func (c *Client) PlayMedia(ctx context.Context, kind, url, title string) error {
 	return err
 }
 
+// PlayMediaAt plays a video starting at start into it (zero starts at the beginning).
+func (c *Client) PlayMediaAt(ctx context.Context, kind, url, title string, start time.Duration) error {
+	_, err := c.StartMediaAt(ctx, kind, url, title, start)
+	return err
+}
+
 // StartMedia is PlayMedia, answering the id the media.state events of what it started carry.
 func (c *Client) StartMedia(ctx context.Context, kind, url, title string) (string, error) {
+	return c.StartMediaAt(ctx, kind, url, title, 0)
+}
+
+// StartMediaAt is StartMedia starting at start into a video (zero starts at the beginning).
+func (c *Client) StartMediaAt(ctx context.Context, kind, url, title string, start time.Duration) (string, error) {
+	var startMs int64
+	if start < 0 {
+		startMs = -1
+	} else {
+		startMs = start.Milliseconds()
+	}
 	var m MediaStarted
-	err := c.Call(ctx, OpMediaPlay, MediaPlay{URL: url, Kind: kind, Title: title}, &m)
+	err := c.Call(ctx, OpMediaPlay, MediaPlay{URL: url, Kind: kind, Title: title, StartMs: startMs}, &m)
 	return m.Media, err
 }
 

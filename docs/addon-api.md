@@ -284,13 +284,16 @@ already costs nothing and is not sent on. States are not saved: set them again a
 
 ### media.play, media.pause, media.resume, media.stop
 
-`media.play` `{"url": "https://…", "kind": "video", "title": "Step 3"}` plays a video full screen (not
-on a Dot: `unavailable`), or with `"kind": "audio"` audio on the speaker, from an http or https
-address, never from the device itself, loopback or link-local, whatever the name resolves to. At most
-3 at once, then one every 30 seconds. It answers `{"media": "7"}`, the id the `media.state` events of
-what it started carry. `media.pause`, `media.resume` and `media.stop` act on what the add-on started,
-while it is still what plays, and on nothing else (`bad_request`). `media.play` and `media.resume` are
-`busy` in quiet hours.
+`media.play` `{"url": "https://…", "kind": "video", "title": "Step 3", "start_ms": 754000}` plays a
+video full screen (not on a Dot: `unavailable`), or with `"kind": "audio"` audio on the speaker, from
+an http or https address, never from the device itself, loopback or link-local, whatever the name
+resolves to. Optional `"start_ms"` (`0` to `86400000`, `"video"` only) begins a seekable video that
+many milliseconds in; a live stream with no length starts where it is. At most 3 at once, then one
+every 30 seconds. It answers `{"media": "7"}`, the id the `media.state` events of what it started
+carry. `media.pause`, `media.resume` and `media.stop` act on what the add-on started, while it is
+still what plays, and on nothing else (`bad_request`). `media.play` and `media.resume` are `busy` in
+quiet hours, unless called once within 5 seconds of a tap on the add-on's tile, card or page on this
+device's own screen.
 
 ### media.status
 

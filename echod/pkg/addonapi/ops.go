@@ -43,9 +43,10 @@ const (
 	// MediaPlayEvery.
 	MediaPlayBurst = 3
 	MediaPlayEvery = 30 * time.Second
-	// MaxURL and MaxTitle bound a media.play.
-	MaxURL   = 2048
-	MaxTitle = 100
+	// MaxURL, MaxTitle and MaxMediaStartMs bound a media.play.
+	MaxURL          = 2048
+	MaxTitle        = 100
+	MaxMediaStartMs = int64((24 * time.Hour) / time.Millisecond)
 	// MediaPositionEvery is the most often a media.state event says only that the position moved:
 	// a change of state is said at once (within MediaCoalesce), a playing track's position at most this
 	// often.
@@ -164,10 +165,12 @@ const (
 )
 
 // MediaPlay is media.play: a video full screen, or audio on the speaker, from an http(s) address.
+// StartMs, for a video with a length, begins playback that many milliseconds in (0..MaxMediaStartMs).
 type MediaPlay struct {
-	URL   string `json:"url"`
-	Kind  string `json:"kind"`
-	Title string `json:"title,omitempty"`
+	URL     string `json:"url"`
+	Kind    string `json:"kind"`
+	Title   string `json:"title,omitempty"`
+	StartMs int64  `json:"start_ms,omitempty"`
 }
 
 // MediaStarted is media.play's answer: the id the media.state events of what it started carry.

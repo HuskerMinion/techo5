@@ -22,6 +22,7 @@ type fakePlayers struct {
 	heard  bool
 	at     time.Duration
 
+	vidReq         video.Request
 	ended          func(media.NamedEnd)
 	audioCh, vidCh func()
 }
@@ -44,9 +45,10 @@ func (f *fakePlayers) fire(audio bool) {
 	}
 }
 
-func (f *fakePlayers) playVideo(video.Request) (uint64, error) {
+func (f *fakePlayers) playVideo(req video.Request) (uint64, error) {
 	f.mu.Lock()
 	f.seq++
+	f.vidReq = req
 	f.vid = video.State{Phase: video.Loading, ID: f.seq, Ended: f.vid.Ended, Failed: f.vid.Failed}
 	id := f.seq
 	f.mu.Unlock()
@@ -306,4 +308,17 @@ func TestAddonVideoState(t *testing.T) {
 	}
 	fp.setVideo(video.Playing, time.Second, time.Hour)
 	quiet(t, states)
+}
+
+func TestAddonVideoStartMs(t *testing.T) {
+	fp, c, _ := mediaRig(t)
+	if _, err := c.StartMediaAt(mctx(t), addonapi.MediaVideo, "http://192.0.2.1/film.mp4", "Film", 754*time.Second); err != nil {
+		t.Fatalf("StartMediaAt: %v", err)
+	}
+	fp.mu.Lock()
+	gotStart := fp.vidReq.Start
+	fp.mu.Unlock()
+	if gotStart != 754*time.Second {
+		t.Errorf("video Start = %v, want 754s", gotStart)
+	}
 }

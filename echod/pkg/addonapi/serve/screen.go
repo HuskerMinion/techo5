@@ -103,19 +103,22 @@ type screenState struct {
 	// askedAt is the last time a person asked something of the add-on (Asked): screen.open is allowed
 	// for addonapi.ScreenOpenWindow after it, once. homeAskedAt is the last time Home Assistant called
 	// one of the add-on's commands or switches (homeAsked): screen.hold is allowed only for
-	// addonapi.ScreenOpenWindow after that, never from a tap on the screen or unprompted. When homeAsked
-	// arrives during an active voice turn (askedInVoice), the 5s window stays open across the spoken
-	// reply (bounded by maxVoiceAskHold) and restarts when VoiceIdle arrives so panel.take can succeed
-	// as soon as the turn finishes.
+	// addonapi.ScreenOpenWindow after that, never from a tap on the screen or unprompted. tappedAt is
+	// the last time a person tapped the add-on on this device's own screen (Asked): for
+	// addonapi.ScreenOpenWindow after that, media.play or media.resume may answer that tap once even
+	// during quiet hours. When homeAsked arrives during an active voice turn (askedInVoice), the 5s
+	// window stays open across the spoken reply (bounded by maxVoiceAskHold) and restarts when
+	// VoiceIdle arrives so panel.take can succeed as soon as the turn finishes.
 	askedAt      time.Time
 	homeAskedAt  time.Time
+	tappedAt     time.Time
 	askedInVoice bool
 }
 
 const maxVoiceAskHold = 30 * time.Second
 
 func (sc *screenState) clearAsked() {
-	sc.askedAt, sc.homeAskedAt, sc.askedInVoice = time.Time{}, time.Time{}, false
+	sc.askedAt, sc.homeAskedAt, sc.tappedAt, sc.askedInVoice = time.Time{}, time.Time{}, time.Time{}, false
 }
 
 func (sc *screenState) askedOpen(now time.Time, inVoice bool) bool {
@@ -314,8 +317,9 @@ func (s *Server) screenOp(c *conn, req addonapi.Request) (any, error) {
 		ok := has && asked && !otherHolds && a.screen.opens.take(now)
 		if ok {
 			// Used up: one person's action brings the page up once, and consumes any Home Assistant
-			// ask with it so one command cannot run screen.open and screen.hold too.
-			a.screen.clearAsked()
+			// ask with it so one command cannot run screen.open and screen.hold too; tappedAt stays
+			// so a card tap that opens the page and starts media can still answer both.
+			a.screen.askedAt, a.screen.homeAskedAt, a.screen.askedInVoice = time.Time{}, time.Time{}, false
 		}
 		s.mu.Unlock()
 		switch {
@@ -752,15 +756,30 @@ func (s *Server) Change(id, on, block string, rev uint64, value any) bool {
 }
 
 // Asked is a person asking something of the add-on: a tap on its tile, its card or its page. For
-// addonapi.ScreenOpenWindow after it, the add-on may bring its page up (screen.open), and never hold
-// the screen (screen.hold), which only Home Assistant allows (homeAsked).
+// addonapi.ScreenOpenWindow after it, the add-on may bring its page up (screen.open) and play or resume
+// media once even during quiet hours, and never hold the screen (screen.hold), which only Home
+// Assistant allows (homeAsked).
 func (s *Server) Asked(id string) {
 	s.mu.Lock()
 	if a := s.addons[id]; a != nil {
-		a.screen.askedAt = s.Now()
-		a.screen.askedInVoice = false
+		now := s.Now()
+		a.screen.askedAt, a.screen.tappedAt, a.screen.askedInVoice = now, now, false
 	}
 	s.mu.Unlock()
+}
+
+// consumeTapForMedia consumes an active on-device tap window (Asked) so a tap on the add-on's screen
+// can start or resume media once during quiet hours without letting unprompted or Home Assistant
+// background calls wake the room.
+func (s *Server) consumeTapForMedia(a *addon) bool {
+	now := s.Now()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if a.screen.tappedAt.IsZero() || now.Sub(a.screen.tappedAt) > addonapi.ScreenOpenWindow {
+		return false
+	}
+	a.screen.tappedAt = time.Time{}
+	return true
 }
 
 // homeAsked is Home Assistant calling one of the add-on's commands or switches: for
@@ -772,7 +791,7 @@ func (s *Server) homeAsked(id string) {
 	s.mu.Lock()
 	if a := s.addons[id]; a != nil {
 		now := s.Now()
-		a.screen.askedAt, a.screen.homeAskedAt, a.screen.askedInVoice = now, now, inVoice
+		a.screen.askedAt, a.screen.homeAskedAt, a.screen.tappedAt, a.screen.askedInVoice = now, now, time.Time{}, inVoice
 	}
 	s.mu.Unlock()
 }

@@ -76,7 +76,7 @@ func sayCatalan(t time.Time, sun Sun) SaidTime {
 		if r == 1 {
 			s.Intro, s.Count = "passa", "un minut"
 		} else {
-			s.Intro, s.Count = "passen", caNumbers[r] + " minuts"
+			s.Intro, s.Count = "passen", caNumbers[r]+" minuts"
 		}
 		if said == 1 {
 			s.Link = "de la"

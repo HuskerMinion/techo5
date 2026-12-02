@@ -184,10 +184,11 @@ func (r *renderer) captions(s scene, text string, ink color.RGBA) {
 	draw.Draw(r.dst, strip, image.NewUniform(under), image.Point{}, draw.Over)
 	r.setCaptionsAt(strip)
 	onPhoto(func() {
+		rtl := isRTLText(text)
 		c := cueColor(s, ink)
 		y := top + r.s(36)
 		for _, l := range lines {
-			r.text(r.small, l, r.lineStartX(r.small, l), y, c)
+			r.text(r.small, l, r.lineStartXDir(r.small, l, rtl), y, c)
 			y += lineH
 		}
 	})

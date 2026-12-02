@@ -1515,11 +1515,12 @@ func (r *renderer) wordsIn(heard, reply string, said float64, top int, ink color
 	maxW := r.w - 2*r.margin
 	bottom := r.h - r.s(70)
 	if heard != "" {
+		heardRTL := isRTLText(heard)
 		for _, line := range r.wrap(r.small, "“"+heard+"”", maxW) {
 			if y+r.s(40) > bottom {
 				break
 			}
-			r.text(r.small, line, r.lineStartX(r.small, line), y+r.s(30), dim)
+			r.text(r.small, line, r.lineStartXDir(r.small, line, heardRTL), y+r.s(30), dim)
 			y += r.s(42)
 		}
 		y += r.s(18)
@@ -1527,6 +1528,7 @@ func (r *renderer) wordsIn(heard, reply string, said float64, top int, ink color
 	if reply == "" {
 		return
 	}
+	replyRTL := isRTLText(reply)
 	face, lineH := r.body, r.s(52)
 	lines := r.wrap(face, reply, maxW)
 	if len(lines)*lineH > bottom-y {
@@ -1539,7 +1541,7 @@ func (r *renderer) wordsIn(heard, reply string, said float64, top int, ink color
 		lines = r.wrap(face, reply, maxW-r.width(face, " …"))
 	}
 	for _, line := range replyPage(lines, fit, said) {
-		r.text(face, line, r.lineStartX(face, line), y+lineH-r.s(12), ink)
+		r.text(face, line, r.lineStartXDir(face, line, replyRTL), y+lineH-r.s(12), ink)
 		y += lineH
 	}
 }

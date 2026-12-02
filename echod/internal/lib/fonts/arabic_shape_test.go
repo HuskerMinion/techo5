@@ -33,7 +33,7 @@ func TestArabicShaping(t *testing.T) {
 	if !joined {
 		t.Fatal("Arabic contextual shaping not detected")
 	}
-	if sh.glyphs[0].ClusterIndex <= sh.glyphs[len(sh.glyphs)-1].ClusterIndex {
+	if sh.glyphs[0].TextIndex() <= sh.glyphs[len(sh.glyphs)-1].TextIndex() {
 		t.Error("Arabic glyph order is not RTL")
 	}
 	b, adv := BoundString(face, word)
@@ -92,10 +92,10 @@ func TestArabicDigitRendering(t *testing.T) {
 			if r.shape != nil {
 				last := -1
 				for _, g := range r.shape.glyphs {
-					if g.ClusterIndex < last {
+					if g.TextIndex() < last {
 						t.Errorf("reversed digits in %q", digits)
 					}
-					last = g.ClusterIndex
+					last = g.TextIndex()
 				}
 			}
 		}

@@ -130,7 +130,7 @@ have; `cmd` is the Command key.
 To keep the agent in the menu bar rather than a Terminal window,
 [TECHO5 Deck for macOS](https://github.com/aptonline/Techo5-Deck-Menu) is a community app (MIT
 licensed, not made by this project) that downloads the agent from this project's releases, checks
-it, and starts it with the Mac.
+it, starts it with the Mac, and includes a native Deck page and button editor over the remote API.
 
 ### Linux
 
