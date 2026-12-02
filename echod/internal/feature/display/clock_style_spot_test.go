@@ -107,6 +107,38 @@ func TestSpotClockWordsSpanishPreview(t *testing.T) {
 	f.Close()
 }
 
+// The Catalan quarter clock down the round face, at a long count-down that makes the lead shrink;
+// with SPOT_PREVIEW set, it is written there.
+func TestSpotClockWordsCatalanPreview(t *testing.T) {
+	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	previewFont(t)
+	t.Cleanup(func() {
+		_ = config.Set().Screen().ClockStyle("")
+		_ = config.Set().Screen().Language("")
+	})
+	if err := config.Set().Screen().ClockStyle("words"); err != nil {
+		t.Fatal(err)
+	}
+	if err := config.Set().Screen().Language("ca"); err != nil {
+		t.Fatal(err)
+	}
+	s := roundScene{now: time.Date(2026, 9, 16, 13, 26, 0, 0, time.Local), phase: "idle"}
+	img := image.NewRGBA(image.Rect(0, 0, side, side))
+	newRoundRenderer(img).draw(s)
+	dir := os.Getenv("SPOT_PREVIEW")
+	if dir == "" {
+		return
+	}
+	f, err := os.Create(filepath.Join(dir, "style-Words-ca.png"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := png.Encode(f, img); err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+}
+
 // The Sun style's rim is drawn every frame the face is up: one pass over the ring.
 func BenchmarkSunRim(b *testing.B) {
 	at := time.Date(2026, 9, 16, 14, 7, 38, 0, time.Local)

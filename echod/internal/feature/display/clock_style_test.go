@@ -112,6 +112,7 @@ func TestClockWordsFollowTheScreen(t *testing.T) {
 		{"", "it's twenty-eight past six in the evening"},
 		{"de", "es ist kurz vor halb sieben abends"},
 		{"es", "son las seis y veintiocho de la tarde"},
+		{"ca", "falten dos minuts per dos quarts de set de la tarda"},
 		{"ja", "it's twenty-eight past six in the evening"},
 	} {
 		if err := config.Set().Screen().Language(c.lang); err != nil {
@@ -152,6 +153,32 @@ func TestShowClockWordsSpanishPreview(t *testing.T) {
 		img := image.NewRGBA(image.Rect(0, 0, panel.wide, panel.high))
 		newRenderer(img).draw(s)
 		goldenSave(t, "style-Words-es"+panel.name, img)
+	}
+}
+
+// The Catalan quarter clock down the panel - "falten quatre minuts / per dos quarts de / dues de la
+// tarda" - a long lead that makes it shrink; with SHOW_PREVIEW set, each panel's is written there.
+func TestShowClockWordsCatalanPreview(t *testing.T) {
+	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	previewFont(t)
+	t.Cleanup(func() {
+		_ = config.Set().Screen().ClockStyle("")
+		_ = config.Set().Screen().Language("")
+	})
+	if err := config.Set().Screen().ClockStyle("words"); err != nil {
+		t.Fatal(err)
+	}
+	if err := config.Set().Screen().Language("ca"); err != nil {
+		t.Fatal(err)
+	}
+	s := scene{now: time.Date(2026, 9, 16, 13, 26, 0, 0, time.Local), phase: "idle"}
+	for _, panel := range []struct {
+		name       string
+		wide, high int
+	}{{"", showWide, showHigh}, {"-show8", show8Wide, show8High}} {
+		img := image.NewRGBA(image.Rect(0, 0, panel.wide, panel.high))
+		newRenderer(img).draw(s)
+		goldenSave(t, "style-Words-ca"+panel.name, img)
 	}
 }
 

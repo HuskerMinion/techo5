@@ -27,18 +27,20 @@ type Sun struct {
 }
 
 // sayers are the languages that say the time their own way, each with its rules in its own file
-// (clock_de.go, clock_es.go). Any other language says it in English.
+// (clock_de.go, clock_es.go, clock_ca.go). Any other language says it in English.
 var sayers = map[string]func(time.Time, Sun) SaidTime{
-	"de": sayGerman,
-	"es": saySpanish,
+	"de":          sayGerman,
+	"es":          saySpanish,
+	"ca":          sayCatalan,
+	"ca-valencia": sayCatalan,
 }
 
 // SayTime is the time t as it is said in lang, with no sun to go by.
 func SayTime(t time.Time, lang string) SaidTime { return SayTimeSun(t, lang, Sun{}) }
 
 // NeedsSun is whether lang counts its parts of the day by the sun, so a screen looks home's place
-// up for it only where it changes the saying (clock_es.go).
-func NeedsSun(lang string) bool { return lang == "es" }
+// up for it only where it changes the saying (clock_es.go, clock_ca.go).
+func NeedsSun(lang string) bool { return lang == "es" || lang == "ca" || lang == "ca-valencia" }
 
 // SayTimeSun is the time t as it is said in lang, with today's sun at home.
 func SayTimeSun(t time.Time, lang string, sun Sun) SaidTime {
