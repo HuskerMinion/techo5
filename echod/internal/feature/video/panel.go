@@ -27,7 +27,8 @@ import (
 // back up it. The app is the one source of truth about what it is showing: this side only mirrors.
 //
 // On the control line (panelctl), echod says "video play <id> <url> <title>" ("" for no title),
-// "video pause", "video resume" and "video stop"; the app answers "video state <id> <phase>",
+// "video pause", "video resume", "video seek <id> <pos_s>" and "video stop"; the app answers
+// "video state <id> <phase>",
 // "video pos <id> <pos_s> <dur_s>", "video error <id> <text>" and "video ended <id>", and repeats
 // the state of whatever it is showing whenever echod reconnects. An app from before these lines
 // answers nothing, which is what the watchdog below is for.
@@ -285,6 +286,56 @@ func (f *Feature) StopID(id uint64) {
 func (f *Feature) Pause()  { panelctl.Tell("video pause") }
 func (f *Feature) Resume() { panelctl.Tell("video resume") }
 
+// Seek asks the app to jump to a point in the video: the app is the one decoding, so the app is
+// the one that moves. It answers with the new pos, which is what carries the seek home.
+func (f *Feature) Seek(id uint64, to time.Duration) error {
+	f.mu.Lock()
+	cur := f.cur
+	f.mu.Unlock()
+	if cur == nil || cur.ID != id || cur.Dur <= 0 {
+		return ErrNotSeekable
+	}
+	panelctl.Tell("video seek " + strconv.FormatUint(id, 10) + " " + strconv.FormatInt(int64(to.Seconds()), 10))
+	return nil
+}
+
+// Seekable is whether video id can be moved through, and whether that is known yet. Android's
+// player moves anything with a length, so the length is the whole question: while the app has not
+// reported a position there is nothing to say (not known), and a stream that says no length is a
+// live one, which cannot be moved.
+func (f *Feature) Seekable(id uint64) (ok, known bool) {
+	f.mu.Lock()
+	cur := f.cur
+	f.mu.Unlock()
+	if cur == nil || cur.ID != id {
+		return false, true
+	}
+	switch {
+	case cur.Dur > 0:
+		return true, true
+	case cur.Phase == Loading:
+		return false, false
+	default:
+		return false, true
+	}
+}
+
+// Running is whether a video is up, paused or not: the voice asks this to know whether the screen
+// is busy with a picture.
+func (f *Feature) Running() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.cur != nil
+}
+
+// Refit and Refittable: the way the picture takes the screen is the app's business here — Android
+// letterboxes and that is that. (A fill mode, if it ever comes, will be the app's own line, not a
+// restart like the Show's; see the panel-fill brief on the Video Assistant side.)
+func (f *Feature) Refit(uint64) (Aspect, error) { return AspectFit, ErrNotSeekable }
+func (f *Feature) Refittable(uint64) (ok, known bool) {
+	return false, true
+}
+
 // Toggle pauses or resumes, whichever the video is not doing.
 func (f *Feature) Toggle() {
 	if st := f.State(); st.Phase == Paused {
@@ -436,6 +487,11 @@ func Stop()                            { Get().Stop() }
 func StopID(id uint64)                 { Get().StopID(id) }
 func Pause()                           { Get().Pause() }
 func Resume()                          { Get().Resume() }
+func Seek(id uint64, to time.Duration) error { return Get().Seek(id, to) }
+func Seekable(id uint64) (ok, known bool)    { return Get().Seekable(id) }
+func Refit(id uint64) (Aspect, error)        { return Get().Refit(id) }
+func Refittable(id uint64) (ok, known bool)  { return Get().Refittable(id) }
+func Running() bool                          { return Get().Running() }
 func Current() State                   { return Get().State() }
 func SetOn(on bool)                    { Get().SetOn(on) }
 func SetDLNA(on bool)                  { Get().SetDLNA(on) }
