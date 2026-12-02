@@ -445,7 +445,7 @@ func (s *Server) panelDrop(a *addon, _ bool) {
 }
 
 // PanelTouch sends a calibrated touch event in upright visible pixels to id while it owns the panel.
-func (s *Server) PanelTouch(id, phase string, x, y int) bool {
+func (s *Server) PanelTouch(id string, finger int, phase string, x, y int) bool {
 	s.mu.Lock()
 	a := s.addons[id]
 	ok := a != nil && a.panel.active
@@ -453,7 +453,7 @@ func (s *Server) PanelTouch(id, phase string, x, y int) bool {
 	if !ok {
 		return false
 	}
-	s.Emit(id, addonapi.EventPanelTouch, addonapi.PanelTouch{Phase: phase, X: x, Y: y})
+	s.Emit(id, addonapi.EventPanelTouch, addonapi.PanelTouch{ID: finger, Phase: phase, X: x, Y: y})
 	return true
 }
 
@@ -467,5 +467,22 @@ func (s *Server) PanelKey(id, key string) bool {
 		return false
 	}
 	s.Emit(id, addonapi.EventPanelKey, addonapi.PanelKey{Key: key})
+	return true
+}
+
+// PanelInput sends the current list of lent controller/keyboard event nodes to id while it owns the
+// panel.
+func (s *Server) PanelInput(id string, inputs []addonapi.PanelInput) bool {
+	s.mu.Lock()
+	a := s.addons[id]
+	ok := a != nil && a.panel.active
+	s.mu.Unlock()
+	if !ok {
+		return false
+	}
+	if inputs == nil {
+		inputs = []addonapi.PanelInput{}
+	}
+	s.Emit(id, addonapi.EventPanelInput, addonapi.PanelInputs{Inputs: inputs})
 	return true
 }

@@ -233,10 +233,11 @@ func TestPanelHolderDetectionMatchesUIDCardAndFBDev(t *testing.T) {
 	makeProc(103, 30006, "/dev/dri/card0", "")
 	makeProc(104, 30005, "/dev/null", "7f000000-7f400000 rw-s 00000000 00:05 42 /dev/fb0\n")
 	makeProc(105, 30005, "/dev/graphics/fb0", "")
+	makeProc(106, 30005, "/dev/input/event2", "")
 
 	got := panelHolderPIDs(30005)
 	slices.Sort(got)
-	want := []int{101, 104, 105}
+	want := []int{101, 104, 105, 106}
 	if !slices.Equal(got, want) {
 		t.Fatalf("panelHolderPIDs(30005) = %v, want %v", got, want)
 	}

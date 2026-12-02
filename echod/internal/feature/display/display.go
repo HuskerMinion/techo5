@@ -29,6 +29,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	esphome "github.com/ygelfand/go-esphome-device"
 
@@ -2491,7 +2492,7 @@ func (d *Display) wifiTap(x, y int) {
 func (d *Display) wifiKey(k string) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if d.wifi.busy != "" {
+	if d.wifi.busy != "" || d.wifi.pick == nil {
 		return
 	}
 	switch k {
@@ -2501,13 +2502,15 @@ func (d *Display) wifiKey(k string) {
 	case "symbols":
 		d.wifi.symbols = !d.wifi.symbols
 	case "space":
+		d.wifi.err = ""
 		d.wifi.text += " "
 	case "backspace":
-		if n := len(d.wifi.text); n > 0 {
-			d.wifi.text = d.wifi.text[:n-1]
+		d.wifi.err = ""
+		if _, size := utf8.DecodeLastRuneInString(d.wifi.text); size > 0 {
+			d.wifi.text = d.wifi.text[:len(d.wifi.text)-size]
 		}
 	case "cancel":
-		d.wifi.pick, d.wifi.text, d.wifi.login = nil, "", wifi.Login{}
+		d.wifi.pick, d.wifi.text, d.wifi.err, d.wifi.login = nil, "", "", wifi.Login{}
 	case "join":
 		n := *d.wifi.pick
 		text := d.wifi.text
@@ -2540,6 +2543,7 @@ func (d *Display) wifiKey(k string) {
 		d.wifiJoin(n, text)
 		d.mu.Lock()
 	default:
+		d.wifi.err = ""
 		if d.wifi.shift && !d.wifi.symbols {
 			k = strings.ToUpper(k)
 			d.wifi.shift = false
@@ -2834,6 +2838,16 @@ func (d *Display) Close() error {
 // Run redraws the screen until ctx is canceled: on the second while idle, faster while a turn is
 // on or the volume is showing, and at once when something changes.
 func (d *Display) Run(ctx context.Context) error {
+	btCtx, stopBT := context.WithCancel(ctx)
+	btDone := make(chan struct{})
+	go func() {
+		defer close(btDone)
+		d.watchBTInputs(btCtx)
+	}()
+	defer func() {
+		stopBT()
+		<-btDone
+	}()
 	go d.settle(ctx)
 	go d.watchCalendarLists(ctx)
 	defer func() {

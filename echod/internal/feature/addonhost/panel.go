@@ -71,13 +71,18 @@ func (h *Host) ReleasePanel(id, reason string) string {
 
 // PanelTouch forwards a calibrated touch contact in upright visible coordinates to id while it owns
 // the panel.
-func (h *Host) PanelTouch(id, phase string, x, y int) bool {
-	return h.srv.PanelTouch(id, phase, x, y)
+func (h *Host) PanelTouch(id string, finger int, phase string, x, y int) bool {
+	return h.srv.PanelTouch(id, finger, phase, x, y)
 }
 
 // PanelKey forwards a mapped hardware button ("back") to id while it owns the panel.
 func (h *Host) PanelKey(id, key string) bool {
 	return h.srv.PanelKey(id, key)
+}
+
+// PanelInput forwards the updated list of lent Bluetooth HID event nodes to id while it owns the panel.
+func (h *Host) PanelInput(id string, inputs []addonapi.PanelInput) bool {
+	return h.srv.PanelInput(id, inputs)
 }
 
 // actionClaimed reports whether an Action button event is claimed for an add-on owning the panel:
@@ -159,7 +164,8 @@ func ensurePanelReleased(uid uint32) {
 func isPanelDeviceTarget(target string) bool {
 	return strings.HasPrefix(target, "/dev/dri/card") ||
 		strings.HasPrefix(target, "/dev/fb") ||
-		strings.HasPrefix(target, "/dev/graphics/fb")
+		strings.HasPrefix(target, "/dev/graphics/fb") ||
+		strings.HasPrefix(target, "/dev/input/event")
 }
 
 func panelHolderPIDs(uid uint32) []int {

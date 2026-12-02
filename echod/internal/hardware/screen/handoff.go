@@ -15,6 +15,8 @@ import (
 
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/gpu"
 	"github.com/HuskerMinion/techo5/echod/internal/layout"
+	"github.com/HuskerMinion/techo5/echod/internal/lib/input"
+	"github.com/HuskerMinion/techo5/echod/pkg/addonapi"
 )
 
 // PanelInfo describes the display hardware handed over to an add-on by Yield.
@@ -26,13 +28,19 @@ type PanelInfo struct {
 	Width      int
 	Height     int
 	Rotation   int
+	Inputs     []addonapi.PanelInput
 }
 
+// AllowInputAddress filters which Bluetooth peer MACs may have their /dev/input/event* nodes lent to
+// an add-on owning the panel; set by feature/display from btaudio.IsAllowedInputAddress.
+var AllowInputAddress = func(string) bool { return false }
+
 type savedNode struct {
-	path string
-	uid  int
-	gid  int
-	mode os.FileMode
+	path  string
+	uid   int
+	gid   int
+	mode  os.FileMode
+	input bool
 }
 
 const (
@@ -93,6 +101,7 @@ func (d *Device) Yield(uid uint32) (PanelInfo, error) {
 	defer d.yieldMu.Unlock()
 
 	_ = d.settle()
+	d.revoked = false
 	if !d.yielded {
 		gpu.SetYielded(true)
 		if d.gpu != nil {
@@ -132,9 +141,75 @@ func (d *Device) Yield(uid uint32) (PanelInfo, error) {
 			d.granted = append(d.granted, saved)
 		}
 	}
+	info.Inputs = d.grantInputsLocked(uid, seen)
 	slog.Info("screen: yielded panel to add-on", "kind", info.Kind, "device", info.Device,
-		"size", [2]int{info.Width, info.Height}, "rotation", info.Rotation, "uid", uid)
+		"size", [2]int{info.Width, info.Height}, "rotation", info.Rotation, "inputs", len(info.Inputs), "uid", uid)
 	return info, nil
+}
+
+func (d *Device) grantInputsLocked(uid uint32, seen map[string]bool) []addonapi.PanelInput {
+	nodes := input.BluetoothHID(panelSysRoot, panelDevRoot, AllowInputAddress)
+	active := map[string]bool{}
+	var out []addonapi.PanelInput
+	for _, n := range nodes {
+		real, err := filepath.EvalSymlinks(n.Path)
+		if err != nil {
+			real = n.Path
+		}
+		if seen[real] {
+			continue
+		}
+		inGranted := false
+		for _, g := range d.granted {
+			if g.path == real || g.path == n.Path {
+				inGranted = true
+				break
+			}
+		}
+		if !inGranted {
+			saved, ok := grantNode(n.Path, uid)
+			if !ok {
+				continue
+			}
+			saved.input = true
+			d.granted = append(d.granted, saved)
+			active[saved.path] = true
+		} else if fi, err := os.Stat(real); err == nil && fi.Mode()&(os.ModeDevice|os.ModeCharDevice) == os.ModeDevice|os.ModeCharDevice {
+			if st, ok := fi.Sys().(*syscall.Stat_t); ok && (st.Uid != uid || fi.Mode().Perm() != 0o600) {
+				if _, ok := grantNode(n.Path, uid); !ok {
+					continue
+				}
+			}
+		}
+		seen[real] = true
+		active[real] = true
+		active[n.Path] = true
+		out = append(out, addonapi.PanelInput{Path: n.Path, Name: n.Name, Kind: n.Kind})
+	}
+	kept := d.granted[:0]
+	for _, g := range d.granted {
+		if g.input && !active[g.path] {
+			restoreNode(g)
+			continue
+		}
+		kept = append(kept, g)
+	}
+	d.granted = kept
+	return out
+}
+
+// SyncInputs checks connected Bluetooth HID event nodes while uid holds the panel, lending any newly
+// connected controller or keyboard node to uid and returning the current list.
+func (d *Device) SyncInputs(uid uint32) []addonapi.PanelInput {
+	if !isAddonUID(uid) {
+		return nil
+	}
+	d.yieldMu.Lock()
+	defer d.yieldMu.Unlock()
+	if !d.yielded || d.revoked {
+		return nil
+	}
+	return d.grantInputsLocked(uid, map[string]bool{})
 }
 
 // Revoke restores root ownership and mode on every panel node Yield handed out so an add-on cannot
@@ -142,6 +217,7 @@ func (d *Device) Yield(uid uint32) (PanelInfo, error) {
 func (d *Device) Revoke() {
 	d.yieldMu.Lock()
 	defer d.yieldMu.Unlock()
+	d.revoked = true
 	for _, g := range d.granted {
 		restoreNode(g)
 	}
@@ -154,6 +230,7 @@ func (d *Device) Revoke() {
 func (d *Device) Reclaim() {
 	d.yieldMu.Lock()
 	defer d.yieldMu.Unlock()
+	d.revoked = false
 	if !d.yielded {
 		return
 	}

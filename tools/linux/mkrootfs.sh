@@ -137,6 +137,14 @@ else
 	printf '[General]\nClass = 0x000414\n' >> "$bc"
 fi
 grep -q '^Class = 0x000414$' "$bc" || { echo "mkrootfs: could not set the class in $bc" >&2; exit 1; }
+if grep -Eq '^#?[[:space:]]*PairableTimeout[[:space:]]*=' "$bc"; then
+	:
+fi
+if grep -Eq '^#?[[:space:]]*AlwaysPairable[[:space:]]*=' "$bc"; then
+	sed -i -E 's/^#?[[:space:]]*AlwaysPairable[[:space:]]*=.*/AlwaysPairable = false/' "$bc"
+else
+	sed -i 's/^Class = 0x000414$/Class = 0x000414\nAlwaysPairable = false/' "$bc"
+fi
 
 # Vendor tree: Wi-Fi/BT modules, firmware (firmware_class.path=/vendor/firmware on
 # the kernel command line), the audio tuning the daemon reads. It is Amazon's and the chip makers',

@@ -858,13 +858,16 @@ t5_bt_stack() {
 		fi
 	fi
 	bd=$(command -v bluetoothd || echo /usr/lib/bluetooth/bluetoothd)
-	# Only what audio needs, as on the Dot: no HID or HID over GATT (a paired device could otherwise
-	# present itself as a keyboard), no PAN networking, no SIM access.
-	[ -x "$bd" ] && "$bd" -n --noplugin=input,hog,network,sap >> "$logdir/bluetoothd.log" 2>&1 &
+	# Audio plus input and hog for controllers and keyboards explicitly paired on this device (the
+	# daemon's BlueZ agent refuses HID profiles for phones and unapproved peers); no PAN networking,
+	# no SIM access.
+	[ -x "$bd" ] && "$bd" -n --noplugin=network,sap >> "$logdir/bluetoothd.log" 2>&1 &
 	# Seen on the bench: after the first power-on the controller answers commands but never
 	# reports an inquiry result or an advertisement until it has been powered off and on once.
 	n=0; while [ $n -lt 10 ] && ! t5_btmgmt 3 info 2>/dev/null | grep -q "current settings: powered"; do sleep 1; n=$((n+1)); done
 	t5_btmgmt 5 power off >/dev/null 2>&1; sleep 1; t5_btmgmt 5 power on >/dev/null 2>&1
+	t5_btmgmt 5 pairable off >/dev/null 2>&1
+	t5_btmgmt 5 discov off >/dev/null 2>&1
 	# BT_SC=off (device.conf: athena on mainline): no Secure Connections on BR/EDR, so a phone pairs
 	# with a P-192 key. It does what btbridge's -p192-keys does on the other Shows (#105), without a
 	# bridge to rewrite the key on its way: a MediaTek controller that makes a P-256 key but encrypts
@@ -926,10 +929,12 @@ t5_bt_again_pass() {
 		sleep 5
 		n=$((n+1))
 	done
+	t5_btmgmt 5 pairable off >/dev/null 2>&1
 	t5_btmgmt 5 discov off >/dev/null 2>&1
 	sleep 5
 	[ "$(cat /run/techo5-bt-again 2>/dev/null)" = "$g" ] || return 0
 	t5_bt_class
+	t5_btmgmt 5 pairable off >/dev/null 2>&1
 	t5_btmgmt 5 discov off >/dev/null 2>&1
 }
 

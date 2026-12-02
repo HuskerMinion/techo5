@@ -94,9 +94,11 @@ func (d *Display) dashKey(k string) {
 	var typed, key string
 	d.mu.Lock()
 	n := &d.dashKbd
-	if n.up {
-		d.dashKeyboardTouched()
+	if !n.up {
+		d.mu.Unlock()
+		return
 	}
+	d.dashKeyboardTouched()
 	switch k {
 	case "":
 	case "shift":
@@ -112,6 +114,16 @@ func (d *Display) dashKey(k string) {
 	case "cancel":
 		n.up = false
 		key = "done"
+	case "enter":
+		if n.kind == "textarea" {
+			if utf8.RuneCountInString(n.text) < dashKeyboardMax {
+				n.text += "\n"
+				key = "Enter"
+			}
+		} else {
+			n.up = false
+			key = "Enter"
+		}
 	case "join":
 		n.up = false
 		key = "Enter"
@@ -131,12 +143,13 @@ func (d *Display) dashKey(k string) {
 			typed = k
 		}
 	}
+	doneAfterEnter := !n.up && key == "Enter"
 	d.mu.Unlock()
 	f.Type(typed)
 	if key != "" {
 		f.Key(key)
 	}
-	if key == "Enter" {
+	if doneAfterEnter {
 		f.Key("done") // put away here, so the page's field is let go of too
 	}
 	d.wake()
@@ -146,7 +159,7 @@ func (d *Display) dashKey(k string) {
 // password as stars), and the keys, the last one Done.
 func (r *renderer) dashKeyboardPage(k dashKeyboard) {
 	fillCanvas(r.dst, walnut)
-	shown := k.text
+	shown := strings.ReplaceAll(k.text, "\n", " ")
 	if k.kind == "password" {
 		shown = strings.Repeat("*", utf8.RuneCountInString(k.text))
 	}

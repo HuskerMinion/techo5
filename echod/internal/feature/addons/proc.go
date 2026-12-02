@@ -17,6 +17,8 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/HuskerMinion/techo5/echod/internal/feature/addons/catalog"
 )
 
 // Running an add-on's program: as its own user, in its own process group, with nothing of the daemon's
@@ -264,6 +266,15 @@ var chown = func(path string, c *cred) {
 // would go on running with the add-on's ports closed and its folder deleted, and be there still for
 // whatever runs as the user next. A user of the add-on range runs nothing but its add-on, so every one
 // of its processes is the add-on's. Its processes are bounded (nprocLimit), so this ends.
+// KillUID kills every process of an unprivileged add-on user id (30000..30999), refusing any id
+// outside that range.
+func KillUID(uid uint32) error {
+	if !IsAddonUID(uid) {
+		return fmt.Errorf("addons: uid %d is not in the add-on range", uid)
+	}
+	return killUID(uid)
+}
+
 func killUID(uid uint32) error {
 	for round := 0; round < 100; round++ {
 		pids := pidsOf(uid)
@@ -390,6 +401,117 @@ func sweepUID(uid uint32) {
 				}
 			}
 		}
+	}
+}
+
+func isRealDir(path string) bool {
+	st, err := os.Lstat(path)
+	return err == nil && st.Mode()&os.ModeSymlink == 0 && st.IsDir()
+}
+
+// mountTmp mounts a dedicated, size-capped tmpfs at <runDir>/<id>/tmp for an add-on that sets tmp_mb,
+// owned 0700 by the add-on's user with nosuid, nodev and noexec. When not running as root (tests), it
+// creates a plain directory instead.
+var mountTmp = func(runDir, id string, mb int, c *cred) (string, error) {
+	if c == nil || mb <= 0 {
+		return "", nil
+	}
+	if !catalog.ValidID(id) {
+		return "", fmt.Errorf("addons: invalid add-on id %q for scratch mount", id)
+	}
+	if err := os.MkdirAll(runDir, 0o755); err != nil {
+		return "", err
+	}
+	if !isRealDir(runDir) {
+		return "", fmt.Errorf("addons: %s is not a directory", runDir)
+	}
+	_ = os.Chmod(runDir, 0o755)
+	parent := filepath.Join(runDir, id)
+	if err := os.MkdirAll(parent, 0o711); err != nil {
+		return "", err
+	}
+	if !isRealDir(parent) {
+		return "", fmt.Errorf("addons: %s is not a directory", parent)
+	}
+	_ = os.Chmod(parent, 0o711)
+	tmp := filepath.Join(parent, "tmp")
+	if !canDrop() {
+		_ = os.RemoveAll(tmp)
+		if err := os.MkdirAll(tmp, 0o700); err != nil {
+			return "", err
+		}
+		return tmp, nil
+	}
+	_ = unix.Unmount(tmp, unix.MNT_DETACH)
+	_ = os.Remove(tmp)
+	if err := os.Mkdir(tmp, 0o700); err != nil {
+		return "", err
+	}
+	if !isRealDir(tmp) {
+		return "", fmt.Errorf("addons: %s is not a directory", tmp)
+	}
+	inodes := max(mb*1024, 4096)
+	opts := fmt.Sprintf("size=%dm,nr_inodes=%d,mode=0700,uid=%d,gid=%d", mb, inodes, c.UID, c.GID)
+	flags := uintptr(unix.MS_NOSUID | unix.MS_NODEV | unix.MS_NOEXEC)
+	if err := unix.Mount("tmpfs", tmp, "tmpfs", flags, opts); err != nil {
+		_ = os.Remove(tmp)
+		_ = os.Remove(parent)
+		return "", fmt.Errorf("mounting scratch tmpfs: %w", err)
+	}
+	return tmp, nil
+}
+
+// unmountTmp detaches and removes <runDir>/<id>/tmp, freeing its tmpfs pages, and removes <runDir>/<id>
+// if nothing else (such as api.sock) is in it.
+var unmountTmp = func(runDir, id string) {
+	if !catalog.ValidID(id) {
+		return
+	}
+	parent := filepath.Join(runDir, id)
+	tmp := filepath.Join(parent, "tmp")
+	if canDrop() {
+		_ = unix.Unmount(tmp, unix.MNT_DETACH)
+		_ = os.Remove(tmp)
+	} else {
+		_ = os.RemoveAll(tmp)
+	}
+	_ = os.Remove(parent)
+}
+
+// mountsFile is /proc/mounts; a variable, for tests.
+var mountsFile = "/proc/mounts"
+
+var mountUnescape = strings.NewReplacer(`\040`, " ", `\011`, "\t", `\012`, "\n", `\134`, `\`)
+
+// unmountStaleTmps detaches any leftover <runDir>/<id>/tmp tmpfs mounts from a previous daemon run.
+func unmountStaleTmps(runDir string) {
+	b, err := os.ReadFile(mountsFile)
+	if err != nil {
+		return
+	}
+	cleanRun := filepath.Clean(runDir)
+	prefix := cleanRun + "/"
+	for _, line := range strings.Split(string(b), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 3 || fields[2] != "tmpfs" {
+			continue
+		}
+		mp := mountUnescape.Replace(fields[1])
+		if !strings.HasPrefix(mp, prefix) || !strings.HasSuffix(mp, "/tmp") {
+			continue
+		}
+		id := strings.TrimSuffix(strings.TrimPrefix(mp, prefix), "/tmp")
+		if !catalog.ValidID(id) || mp != filepath.Join(cleanRun, id, "tmp") {
+			continue
+		}
+		slog.Warn("addons: unmounting leftover scratch tmpfs before starting", "path", mp)
+		if canDrop() {
+			_ = unix.Unmount(mp, unix.MNT_DETACH)
+			_ = os.Remove(mp)
+		} else {
+			_ = os.RemoveAll(mp)
+		}
+		_ = os.Remove(filepath.Dir(mp))
 	}
 }
 

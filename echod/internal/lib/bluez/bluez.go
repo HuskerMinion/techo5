@@ -42,6 +42,9 @@ const (
 	AudioSink = "0000110b-0000-1000-8000-00805f9b34fb"
 	// AudioSource is the A2DP source service class: something that sends audio, a phone.
 	AudioSource = "0000110a-0000-1000-8000-00805f9b34fb"
+	// HIDClassic and HIDOverGATT are the classic Bluetooth HID and BLE HOGP service classes.
+	HIDClassic  = "00001124-0000-1000-8000-00805f9b34fb"
+	HIDOverGATT = "00001812-0000-1000-8000-00805f9b34fb"
 )
 
 // SystemBus is where bluetoothd is. Set from the environment if it is somewhere else.
@@ -69,6 +72,7 @@ type Device struct {
 	Trusted     bool
 	Connected   bool
 	AudioSink   bool // offers A2DP sink: earbuds, a speaker
+	HID         bool // offers classic HID or BLE HOGP: a game controller or keyboard
 
 	// What the last advertisement carried, for the proxy.
 	UUIDs            []string
@@ -244,6 +248,7 @@ func (d *Device) update(props map[string]dbus.Variant) {
 			}
 		case "Icon":
 			d.Icon, _ = v.Value().(string)
+			d.refreshHID()
 		case "RSSI":
 			d.RSSI, _ = v.Value().(int16)
 		case "Paired":
@@ -261,9 +266,33 @@ func (d *Device) update(props map[string]dbus.Variant) {
 						d.AudioSink = true
 					}
 				}
+				d.refreshHID()
 			}
 		}
 	}
+}
+
+func (d *Device) refreshHID() {
+	switch d.Icon {
+	case "input-gaming", "input-keyboard", "input-tablet":
+		d.HID = true
+		return
+	}
+	for _, u := range d.UUIDs {
+		if strings.EqualFold(u, HIDClassic) || strings.EqualFold(u, HIDOverGATT) {
+			d.HID = true
+			return
+		}
+	}
+	d.HID = false
+}
+
+// InputKind classifies an HID device as "keyboard" or "gamepad".
+func (d Device) InputKind() string {
+	if d.Icon == "input-keyboard" {
+		return "keyboard"
+	}
+	return "gamepad"
 }
 
 // watch follows device changes so Devices stays current without polling.
@@ -855,6 +884,29 @@ func (a *Adapter) RegisterAgent(pairing func() bool, paired func(path string), c
 	return nil
 }
 
+// SetHIDAgent configures which remote D-Bus paths may authorize HID profiles (controllers and
+// keyboards explicitly paired on this device, never phones), gates incoming pairing requests against
+// unchosen HID devices, and receives any passkey or PIN that must be typed on a pairing keyboard.
+func (a *Adapter) SetHIDAgent(hidAllowed, incomingAllowed func(path string) bool, typeCode func(path, code string)) {
+	if a.agent != nil {
+		a.agent.mu.Lock()
+		a.agent.hidAllowed = hidAllowed
+		a.agent.incomingAllowed = incomingAllowed
+		a.agent.typeCode = typeCode
+		a.agent.mu.Unlock()
+	}
+}
+
+// DisconnectProfile drops a single Bluetooth profile UUID on address (for example disconnecting an
+// unauthorized HID profile from a paired phone while leaving audio alone).
+func (a *Adapter) DisconnectProfile(address, uuid string) error {
+	d, ok := a.Device(address)
+	if !ok {
+		return nil
+	}
+	return a.conn.Object(service, d.Path).Call(deviceIfc+".DisconnectProfile", 0, uuid).Err
+}
+
 // proxied is the devices Home Assistant has asked the Bluetooth proxy to pair, by object path. The
 // agent says yes to their pairing even outside pairing mode: it was asked for, from Home Assistant.
 var proxied = struct {
@@ -914,9 +966,19 @@ func AllowPairing(path dbus.ObjectPath) (done func()) {
 
 // agent is org.bluez.Agent1. Methods return *dbus.Error; nil is yes.
 type agent struct {
-	pairing func() bool
-	paired  func(path string)
-	code    func(path, code string)
+	mu              sync.Mutex
+	pairing         func() bool
+	paired          func(path string)
+	code            func(path, code string)
+	hidAllowed      func(path string) bool
+	incomingAllowed func(path string) bool
+	typeCode        func(path, code string)
+}
+
+func (g *agent) callbacks() (hidAllowed, incomingAllowed func(string) bool, typeCode func(string, string)) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.hidAllowed, g.incomingAllowed, g.typeCode
 }
 
 // audioProfiles are the service classes a connection may be authorized for: A2DP source and sink,
@@ -932,12 +994,22 @@ var audioProfiles = map[string]bool{
 	"00000019-0000-1000-8000-00805f9b34fb": true, // AVDTP
 }
 
+// hidProfiles are the input and companion device-info/battery UUIDs allowed only for remotes
+// explicitly approved via hidAllowed.
+var hidProfiles = map[string]bool{
+	"00001124-0000-1000-8000-00805f9b34fb": true, // Classic HID
+	"00001812-0000-1000-8000-00805f9b34fb": true, // BLE HID over GATT (HOGP)
+	"0000180f-0000-1000-8000-00805f9b34fb": true, // Battery Service
+	"0000180a-0000-1000-8000-00805f9b34fb": true, // Device Information
+	"00001200-0000-1000-8000-00805f9b34fb": true, // PnP Information
+}
+
 func rejected(what string) *dbus.Error {
 	return dbus.NewError("org.bluez.Error.Rejected", []any{what})
 }
 
 // open is whether a pairing may go ahead now.
-func (g agent) open(path dbus.ObjectPath, what string) *dbus.Error {
+func (g *agent) open(path dbus.ObjectPath, what string) *dbus.Error {
 	if pairingAllowed(path) {
 		return nil
 	}
@@ -945,6 +1017,11 @@ func (g agent) open(path dbus.ObjectPath, what string) *dbus.Error {
 		return nil
 	}
 	if g.pairing != nil && g.pairing() {
+		_, incomingAllowed, _ := g.callbacks()
+		if incomingAllowed != nil && !incomingAllowed(string(path)) {
+			slog.Warn("bluetooth: refused incoming pairing from unchosen HID device", "device", string(path), "request", what)
+			return rejected("input device must be chosen on the device or setup page")
+		}
 		if g.paired != nil {
 			g.paired(string(path))
 		}
@@ -954,27 +1031,54 @@ func (g agent) open(path dbus.ObjectPath, what string) *dbus.Error {
 	return rejected("not in pairing mode")
 }
 
-func (agent) Release() *dbus.Error { return nil }
+func (*agent) Release() *dbus.Error { return nil }
 
-func (g agent) RequestPinCode(path dbus.ObjectPath) (string, *dbus.Error) {
+func (g *agent) RequestPinCode(path dbus.ObjectPath) (string, *dbus.Error) {
 	if err := g.open(path, "pin"); err != nil {
 		return "", err
 	}
 	return pinFor(path), nil
 }
 
-func (agent) DisplayPinCode(dbus.ObjectPath, string) *dbus.Error { return nil }
+func (g *agent) DisplayPinCode(path dbus.ObjectPath, pincode string) *dbus.Error {
+	if err := g.open(path, "display-pin"); err != nil {
+		return err
+	}
+	hidAllowed, _, typeCode := g.callbacks()
+	if hidAllowed == nil || !hidAllowed(string(path)) {
+		slog.Warn("bluetooth: refused PIN display for unapproved HID device", "device", string(path))
+		return rejected("input device not chosen for pairing")
+	}
+	slog.Info("bluetooth keyboard PIN displayed", "device", string(path))
+	if typeCode != nil {
+		typeCode(string(path), pincode)
+	}
+	return nil
+}
 
-func (g agent) RequestPasskey(path dbus.ObjectPath) (uint32, *dbus.Error) {
+func (g *agent) RequestPasskey(path dbus.ObjectPath) (uint32, *dbus.Error) {
 	if err := g.open(path, "passkey"); err != nil {
 		return 0, err
 	}
 	return 0, nil
 }
 
-func (agent) DisplayPasskey(dbus.ObjectPath, uint32, uint16) *dbus.Error { return nil }
+func (g *agent) DisplayPasskey(path dbus.ObjectPath, passkey uint32, entered uint16) *dbus.Error {
+	if err := g.open(path, "display-passkey"); err != nil {
+		return err
+	}
+	hidAllowed, _, typeCode := g.callbacks()
+	if hidAllowed == nil || !hidAllowed(string(path)) {
+		slog.Warn("bluetooth: refused passkey display for unapproved HID device", "device", string(path))
+		return rejected("input device not chosen for pairing")
+	}
+	if entered == 0 && typeCode != nil {
+		typeCode(string(path), fmt.Sprintf("%06d", passkey))
+	}
+	return nil
+}
 
-func (g agent) RequestConfirmation(path dbus.ObjectPath, passkey uint32) *dbus.Error {
+func (g *agent) RequestConfirmation(path dbus.ObjectPath, passkey uint32) *dbus.Error {
 	if err := g.open(path, "confirmation"); err != nil {
 		return err
 	}
@@ -986,16 +1090,21 @@ func (g agent) RequestConfirmation(path dbus.ObjectPath, passkey uint32) *dbus.E
 	return nil
 }
 
-func (g agent) RequestAuthorization(path dbus.ObjectPath) *dbus.Error {
+func (g *agent) RequestAuthorization(path dbus.ObjectPath) *dbus.Error {
 	return g.open(path, "authorization")
 }
 
-func (agent) AuthorizeService(path dbus.ObjectPath, uuid string) *dbus.Error {
-	if audioProfiles[strings.ToLower(uuid)] {
+func (g *agent) AuthorizeService(path dbus.ObjectPath, uuid string) *dbus.Error {
+	u := strings.ToLower(uuid)
+	if audioProfiles[u] {
 		return nil
 	}
-	slog.Warn("bluetooth: refused a connection for a profile other than audio", "device", string(path), "uuid", uuid)
-	return rejected("only audio profiles are allowed")
+	hidAllowed, _, _ := g.callbacks()
+	if hidProfiles[u] && hidAllowed != nil && hidAllowed(string(path)) {
+		return nil
+	}
+	slog.Warn("bluetooth: refused a connection for an unauthorized profile", "device", string(path), "uuid", uuid)
+	return rejected("profile not authorized")
 }
 
-func (agent) Cancel() *dbus.Error { return nil }
+func (*agent) Cancel() *dbus.Error { return nil }

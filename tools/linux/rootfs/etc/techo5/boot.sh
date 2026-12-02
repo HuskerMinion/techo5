@@ -61,6 +61,9 @@ for k in protected_symlinks:1 protected_hardlinks:1 protected_fifos:2 protected_
 	[ -w "$f" ] && echo "${k##*:}" > "$f" 2>/dev/null
 done
 [ -w /proc/sys/kernel/dmesg_restrict ] && echo 1 > /proc/sys/kernel/dmesg_restrict
+# Paired Bluetooth keyboards must never trigger a VT Ctrl+Alt+Del reboot or Magic SysRq.
+[ -w /proc/sys/kernel/ctrl-alt-del ] && echo 0 > /proc/sys/kernel/ctrl-alt-del
+[ -w /proc/sys/kernel/sysrq ] && echo 0 > /proc/sys/kernel/sysrq
 mountpoint -q /sys || mount -t sysfs sysfs /sys
 if ! mountpoint -q /dev; then
 	mount -t tmpfs -o mode=0755 tmpfs /dev

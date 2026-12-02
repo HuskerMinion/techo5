@@ -287,6 +287,10 @@ func (d *Display) addressTap(x, y int) {
 func (d *Display) saveAddress() {
 	d.mu.Lock()
 	f := d.wifi.addr
+	if f == nil || f.busy != "" {
+		d.mu.Unlock()
+		return
+	}
 	in := ""
 	if f.fixed {
 		in = f.vals[addrFieldAddress]

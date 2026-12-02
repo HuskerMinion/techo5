@@ -33,7 +33,11 @@ const (
 	absMTPositionY  = 0x36
 	absMTTrackingID = 0x39
 	synReport       = 0
+	synMTReport     = 2 // multitouch protocol A per-contact delimiter (Echo Spot mtk-tpd)
 	synDropped      = 3 // the kernel's event buffer overflowed and events were lost
+
+	// MaxContacts is the most simultaneous fingers tracked on Contacts (ID 0..MaxContacts-1).
+	MaxContacts = 10
 
 	// tapHold is how long a tap may stay down; how far it may wander is the device's tapMove.
 	tapHold = 500 * time.Millisecond
@@ -102,8 +106,10 @@ const (
 )
 
 // Contact is a calibrated finger event in the screen's upright frame (0..Width-1 by 0..Height-1),
-// for forwarding to an add-on while it owns the panel.
+// for forwarding to an add-on while it owns the panel. ID (0..MaxContacts-1) identifies each
+// simultaneous finger from ContactDown through ContactUp or ContactCancel (0 for a single finger).
 type Contact struct {
+	ID    int
 	Phase ContactPhase
 	X, Y  int
 }
@@ -214,6 +220,7 @@ func (s *Screen) Touched() bool {
 // finger is the one contact being followed: the first slot that went down, until it lifts.
 type finger struct {
 	slot         int
+	contactID    int
 	id           int32
 	x, y         int // raw, current
 	sx, sy       int // raw, where it started
@@ -226,7 +233,6 @@ type finger struct {
 	unfollowed   bool        // handed back to swipes (Unfollow): follow mode does not take it again
 	holdTimer    *time.Timer // pending hold, stopped by movement or a lift
 	wandered     bool        // it went further than a tap moves (tapMove), so its lift is no tap
-	lastX, lastY int         // last landscape position emitted on Contacts
 }
 
 // axis is the direction a finger settled on.
@@ -260,6 +266,7 @@ func settle(f *finger, dx, dy int) {
 func (s *Screen) track(ctx context.Context, path string, read func() (input.Event, error)) error {
 	slot := 0
 	var f *finger
+	chorded := false
 	// Per-slot positions arrive before the slot's tracking id is known to be ours, so keep them all.
 	// They are also where a new finger starts: the kernel leaves out a slot's X or Y when it has not
 	// changed since the last contact there, so a finger put down exactly where the last one lifted
@@ -269,6 +276,92 @@ func (s *Screen) track(ctx context.Context, path string, read func() (input.Even
 		seenX, seenY bool
 	}
 	slots := map[int]*pos{}
+
+	type mtContact struct {
+		active, emitted, seenX, seenY bool
+		slot                          int
+		track                         int32
+		rx, ry, lastX, lastY          int
+	}
+	var contacts [MaxContacts]mtContact
+	slotID := map[int]int{}
+
+	activeCount := func() int {
+		n := 0
+		for i := range contacts {
+			if contacts[i].active {
+				n++
+			}
+		}
+		return n
+	}
+	allocID := func(preferred int) int {
+		if preferred >= 0 && preferred < MaxContacts && !contacts[preferred].active {
+			return preferred
+		}
+		for i := range contacts {
+			if !contacts[i].active {
+				return i
+			}
+		}
+		return -1
+	}
+	startFollow := func(sl int, track int32, cid int, rx int, seenX bool, ry int, seenY bool) {
+		f = &finger{slot: sl, contactID: cid, id: track, at: time.Now(), sx: -1, x: rx, seenX: seenX, y: ry, seenY: seenY}
+		s.following(f)
+		if s.holding() {
+			nf := f
+			s.mu.Lock()
+			nf.holdTimer = time.AfterFunc(holdAfter, func() { s.holdFired(nf) })
+			s.mu.Unlock()
+		}
+	}
+	stopFollow := func(emitGesture bool) {
+		if f == nil {
+			return
+		}
+		s.mu.Lock()
+		if s.cur == f {
+			s.cur = nil
+		}
+		if f.holdTimer != nil {
+			f.holdTimer.Stop()
+		}
+		s.mu.Unlock()
+		if emitGesture {
+			s.lift(f)
+		}
+		f = nil
+	}
+	liftSlot := func(sl int) {
+		if cid, ok := slotID[sl]; ok {
+			delete(slotID, sl)
+			c := contacts[cid]
+			contacts[cid] = mtContact{}
+			if c.emitted {
+				ux, uy := s.landscape(c.rx, c.ry)
+				s.Contacts.Emit(Contact{ID: cid, Phase: ContactUp, X: ux, Y: uy})
+			}
+		}
+		if f != nil && f.slot == sl {
+			stopFollow(true)
+		}
+		if activeCount() == 0 && f == nil {
+			chorded = false
+			s.setDown(false)
+		}
+	}
+
+	// Multitouch protocol A staging (Echo Spot mtk-tpd emits SYN_MT_REPORT per active finger).
+	type paPoint struct {
+		track int32
+		x, y  int
+	}
+	seenSynMT := false
+	paTrack := int32(-1)
+	var paX, paY int
+	var paSeenX, paSeenY bool
+	var paPoints []paPoint
 
 	// dropping is the time after the kernel said it lost events, until the report that ends the
 	// damaged frame: what arrives in between is part of a frame that is not whole, and is skipped,
@@ -286,23 +379,25 @@ func (s *Screen) track(ctx context.Context, path string, read func() (input.Even
 		if e.Type == input.EvSyn && e.Code == synDropped {
 			// Lost events leave the remembered positions out of step with the kernel's, and a finger
 			// seeded from them could land somewhere it never was, or swipe where it never moved. So
-			// they are forgotten, and a finger that is down is let go without acting on it: better a
+			// they are forgotten, and any finger that is down is let go without acting on it: better a
 			// touch missed than one in the wrong place.
 			slots = map[int]*pos{}
-			if f != nil {
-				hadContact := f.sx >= 0
-				cx, cy := f.lastX, f.lastY
-				s.mu.Lock()
-				if f.holdTimer != nil {
-					f.holdTimer.Stop()
+			slotID = map[int]int{}
+			paPoints = paPoints[:0]
+			paTrack = -1
+			paSeenX, paSeenY = false, false
+			var cancels []Contact
+			for i := range contacts {
+				if contacts[i].active && contacts[i].emitted {
+					cancels = append(cancels, Contact{ID: i, Phase: ContactCancel, X: contacts[i].lastX, Y: contacts[i].lastY})
 				}
-				s.mu.Unlock()
-				f = nil
-				s.following(nil)
-				s.setDown(false)
-				if hadContact {
-					s.Contacts.Emit(Contact{Phase: ContactCancel, X: cx, Y: cy})
-				}
+				contacts[i] = mtContact{}
+			}
+			stopFollow(false)
+			chorded = false
+			s.setDown(false)
+			for _, cc := range cancels {
+				s.Contacts.Emit(cc)
 			}
 			dropping = true
 			continue
@@ -315,6 +410,17 @@ func (s *Screen) track(ctx context.Context, path string, read func() (input.Even
 		}
 		switch e.Type {
 		case input.EvAbs:
+			switch e.Code {
+			case absMTPositionX:
+				paX, paSeenX = int(e.Value), true
+			case absMTPositionY:
+				paY, paSeenY = int(e.Value), true
+			case absMTTrackingID:
+				paTrack = e.Value
+			}
+			if seenSynMT {
+				continue
+			}
 			p := slots[slot]
 			if p == nil {
 				p = &pos{}
@@ -325,6 +431,9 @@ func (s *Screen) track(ctx context.Context, path string, read func() (input.Even
 				slot = int(e.Value)
 			case absMTPositionX:
 				p.x, p.seenX = e.Value, true
+				if cid, ok := slotID[slot]; ok {
+					contacts[cid].rx, contacts[cid].seenX = int(e.Value), true
+				}
 				if f != nil && f.slot == slot {
 					s.mu.Lock()
 					f.x, f.seenX = int(e.Value), true
@@ -332,6 +441,9 @@ func (s *Screen) track(ctx context.Context, path string, read func() (input.Even
 				}
 			case absMTPositionY:
 				p.y, p.seenY = e.Value, true
+				if cid, ok := slotID[slot]; ok {
+					contacts[cid].ry, contacts[cid].seenY = int(e.Value), true
+				}
 				if f != nil && f.slot == slot {
 					s.mu.Lock()
 					f.y, f.seenY = int(e.Value), true
@@ -339,30 +451,62 @@ func (s *Screen) track(ctx context.Context, path string, read func() (input.Even
 				}
 			case absMTTrackingID:
 				switch {
-				case e.Value >= 0 && f == nil:
-					f = &finger{slot: slot, id: e.Value, at: time.Now(), sx: -1}
-					s.following(f)
+				case e.Value >= 0:
+					placeholder := -1
+					for i := range contacts {
+						if contacts[i].active && contacts[i].track < 0 && !contacts[i].emitted {
+							placeholder = i
+							break
+						}
+					}
+					if placeholder >= 0 {
+						if prev, had := slotID[slot]; had && prev != placeholder {
+							liftSlot(slot)
+						}
+						delete(slotID, contacts[placeholder].slot)
+						var rx, ry int
+						var sx, sy bool
+						if q := slots[slot]; q != nil {
+							rx, sx = int(q.x), q.seenX
+							ry, sy = int(q.y), q.seenY
+						}
+						contacts[placeholder] = mtContact{active: true, slot: slot, track: e.Value, rx: rx, seenX: sx, ry: ry, seenY: sy}
+						slotID[slot] = placeholder
+						if f != nil && f.contactID == placeholder {
+							f.slot = slot
+							f.id = e.Value
+							s.mu.Lock()
+							f.x, f.seenX = rx, sx
+							f.y, f.seenY = ry, sy
+							s.mu.Unlock()
+						}
+						break
+					}
+					if _, had := slotID[slot]; had {
+						liftSlot(slot)
+					}
+					wasEmpty := activeCount() == 0 && f == nil
+					cid := allocID(0)
+					var rx, ry int
+					var sx, sy bool
 					if q := slots[slot]; q != nil {
-						f.x, f.seenX = int(q.x), q.seenX
-						f.y, f.seenY = int(q.y), q.seenY
+						rx, sx = int(q.x), q.seenX
+						ry, sy = int(q.y), q.seenY
 					}
-					s.setDown(true)
-					if s.holding() {
-						nf := f
-						s.mu.Lock()
-						nf.holdTimer = time.AfterFunc(holdAfter, func() { s.holdFired(nf) })
-						s.mu.Unlock()
+					if cid >= 0 {
+						contacts[cid] = mtContact{active: true, slot: slot, track: e.Value, rx: rx, seenX: sx, ry: ry, seenY: sy}
+						slotID[slot] = cid
 					}
-				case e.Value < 0 && f != nil && f.slot == slot:
-					s.mu.Lock()
-					if f.holdTimer != nil {
-						f.holdTimer.Stop()
+					if wasEmpty {
+						s.setDown(true)
 					}
-					s.mu.Unlock()
-					s.lift(f)
-					f = nil
-					s.following(nil)
-					s.setDown(false)
+					if f == nil && !chorded {
+						startFollow(slot, e.Value, cid, rx, sx, ry, sy)
+					} else {
+						chorded = true
+					}
+				case e.Value < 0:
+					liftSlot(slot)
 				}
 			}
 		case input.EvKey:
@@ -373,66 +517,189 @@ func (s *Screen) track(ctx context.Context, path string, read func() (input.Even
 				continue
 			}
 			switch {
-			case e.Value == 1 && f == nil:
-				f = &finger{slot: slot, at: time.Now(), sx: -1}
-				s.following(f)
-				// Seeded as the tracking id's finger is, for a controller that says BTN_TOUCH first.
-				if q := slots[slot]; q != nil {
-					f.x, f.seenX = int(q.x), q.seenX
-					f.y, f.seenY = int(q.y), q.seenY
+			case e.Value == 1:
+				if !seenSynMT && activeCount() == 0 && f == nil {
+					cid := allocID(0)
+					var rx, ry int
+					var sx, sy bool
+					if q := slots[slot]; q != nil {
+						rx, sx = int(q.x), q.seenX
+						ry, sy = int(q.y), q.seenY
+					}
+					if cid >= 0 {
+						contacts[cid] = mtContact{active: true, slot: slot, track: -1, rx: rx, seenX: sx, ry: ry, seenY: sy}
+						slotID[slot] = cid
+					}
+					s.setDown(true)
+					startFollow(slot, -1, cid, rx, sx, ry, sy)
 				}
-				s.setDown(true)
-				if s.holding() {
-					nf := f
-					s.mu.Lock()
-					nf.holdTimer = time.AfterFunc(holdAfter, func() { s.holdFired(nf) })
-					s.mu.Unlock()
+			case e.Value == 0:
+				slotID = map[int]int{}
+				paPoints = paPoints[:0]
+				paTrack = -1
+				paSeenX, paSeenY = false, false
+				for i := range contacts {
+					if contacts[i].active {
+						c := contacts[i]
+						contacts[i] = mtContact{}
+						if c.emitted {
+							ux, uy := s.landscape(c.rx, c.ry)
+							s.Contacts.Emit(Contact{ID: i, Phase: ContactUp, X: ux, Y: uy})
+						}
+					}
 				}
-			case e.Value == 0 && f != nil:
-				s.mu.Lock()
-				if f.holdTimer != nil {
-					f.holdTimer.Stop()
-				}
-				s.mu.Unlock()
-				s.lift(f)
-				f = nil
-				s.following(nil)
+				stopFollow(true)
+				chorded = false
 				s.setDown(false)
 			}
 		case input.EvSyn:
-			if e.Code != synReport || f == nil {
+			if e.Code == synMTReport {
+				if !seenSynMT {
+					seenSynMT = true
+					slotID = map[int]int{}
+					contacts = [MaxContacts]mtContact{}
+					stopFollow(false)
+					chorded = false
+				}
+				if paSeenX && paSeenY {
+					t := paTrack
+					if t < 0 {
+						t = int32(len(paPoints))
+					}
+					paPoints = append(paPoints, paPoint{track: t, x: paX, y: paY})
+				}
+				paTrack = -1
+				paSeenX, paSeenY = false, false
 				continue
 			}
-			s.mu.Lock()
-			// Evdev only sends coordinates that changed. A new contact may reuse
-			// either axis from the slot's previous contact.
-			if p := slots[f.slot]; p != nil {
-				if !f.seenX && p.seenX {
-					f.x, f.seenX = int(p.x), true
+			if e.Code != synReport {
+				continue
+			}
+			if seenSynMT {
+				present := [MaxContacts]bool{}
+				for _, pt := range paPoints {
+					matched := -1
+					for i := range contacts {
+						if contacts[i].active && contacts[i].track == pt.track && !present[i] {
+							matched = i
+							break
+						}
+					}
+					if matched >= 0 {
+						present[matched] = true
+						c := &contacts[matched]
+						c.rx, c.ry = pt.x, pt.y
+						x, y := s.landscape(pt.x, pt.y)
+						if x != c.lastX || y != c.lastY {
+							c.lastX, c.lastY = x, y
+							s.Contacts.Emit(Contact{ID: matched, Phase: ContactMove, X: x, Y: y})
+						}
+						if f != nil && f.contactID == matched {
+							s.mu.Lock()
+							f.x, f.y = pt.x, pt.y
+							s.mu.Unlock()
+						}
+						continue
+					}
+					wasEmpty := activeCount() == 0 && f == nil
+					cid := allocID(0)
+					if cid < 0 {
+						continue
+					}
+					present[cid] = true
+					x, y := s.landscape(pt.x, pt.y)
+					contacts[cid] = mtContact{active: true, emitted: true, seenX: true, seenY: true, track: pt.track, rx: pt.x, ry: pt.y, lastX: x, lastY: y}
+					if wasEmpty {
+						s.setDown(true)
+					}
+					if f == nil && !chorded {
+						startFollow(0, pt.track, cid, pt.x, true, pt.y, true)
+						s.mu.Lock()
+						f.sx, f.sy = pt.x, pt.y
+						s.mu.Unlock()
+						s.Landed.Emit(Point{X: x, Y: y})
+					} else {
+						chorded = true
+					}
+					s.Contacts.Emit(Contact{ID: cid, Phase: ContactDown, X: x, Y: y})
 				}
-				if !f.seenY && p.seenY {
-					f.y, f.seenY = int(p.y), true
+				for i := range contacts {
+					if contacts[i].active && !present[i] {
+						c := contacts[i]
+						contacts[i] = mtContact{}
+						if c.emitted {
+							s.Contacts.Emit(Contact{ID: i, Phase: ContactUp, X: c.lastX, Y: c.lastY})
+						}
+						if f != nil && f.contactID == i {
+							stopFollow(true)
+						}
+					}
+				}
+				if f != nil && f.sx >= 0 {
+					s.moved(f)
+				}
+				if activeCount() == 0 && f == nil {
+					chorded = false
+					s.setDown(false)
+				}
+				paPoints = paPoints[:0]
+				continue
+			}
+			// Protocol B frame report.
+			if activeCount() == 0 && f == nil {
+				continue
+			}
+			for i := range contacts {
+				c := &contacts[i]
+				if !c.active {
+					continue
+				}
+				if p := slots[c.slot]; p != nil {
+					if !c.seenX && p.seenX {
+						c.rx, c.seenX = int(p.x), true
+					}
+					if !c.seenY && p.seenY {
+						c.ry, c.seenY = int(p.y), true
+					}
+				}
+				if !c.emitted && c.seenX && c.seenY {
+					x, y := s.landscape(c.rx, c.ry)
+					c.emitted, c.lastX, c.lastY = true, x, y
+					if f != nil && f.contactID == i && f.sx < 0 {
+						s.mu.Lock()
+						f.x, f.y = c.rx, c.ry
+						f.sx, f.sy = c.rx, c.ry
+						f.seenX, f.seenY = true, true
+						s.mu.Unlock()
+						s.Landed.Emit(Point{X: x, Y: y})
+					}
+					s.Contacts.Emit(Contact{ID: i, Phase: ContactDown, X: x, Y: y})
+				} else if c.emitted {
+					x, y := s.landscape(c.rx, c.ry)
+					if x != c.lastX || y != c.lastY {
+						c.lastX, c.lastY = x, y
+						s.Contacts.Emit(Contact{ID: i, Phase: ContactMove, X: x, Y: y})
+					}
 				}
 			}
-			landed := f.sx < 0 && f.seenX && f.seenY
-			if landed {
-				f.sx, f.sy = f.x, f.y
-			}
-			s.mu.Unlock()
-			if landed {
-				x, y := s.landscape(f.sx, f.sy)
-				f.lastX, f.lastY = x, y
-				s.Landed.Emit(Point{X: x, Y: y})
-				s.Contacts.Emit(Contact{Phase: ContactDown, X: x, Y: y})
-			} else if f.sx >= 0 {
-				x, y := s.landscape(f.x, f.y)
-				if x != f.lastX || y != f.lastY {
-					f.lastX, f.lastY = x, y
-					s.Contacts.Emit(Contact{Phase: ContactMove, X: x, Y: y})
+			if f != nil {
+				s.mu.Lock()
+				if p := slots[f.slot]; p != nil {
+					if !f.seenX && p.seenX {
+						f.x, f.seenX = int(p.x), true
+					}
+					if !f.seenY && p.seenY {
+						f.y, f.seenY = int(p.y), true
+					}
 				}
-			}
-			if f.sx >= 0 {
-				s.moved(f)
+				if f.sx < 0 && f.seenX && f.seenY {
+					f.sx, f.sy = f.x, f.y
+				}
+				ready := f.sx >= 0
+				s.mu.Unlock()
+				if ready {
+					s.moved(f)
+				}
 			}
 		}
 	}
@@ -465,7 +732,7 @@ func (s *Screen) landscape(rx, ry int) (x, y int) {
 // moved or swiped.
 func (s *Screen) holdFired(f *finger) {
 	s.mu.Lock()
-	if !s.down || f.sx < 0 || f.swiped || f.held || f.unfollowed {
+	if s.cur != f || !s.down || f.sx < 0 || f.swiped || f.held || f.unfollowed {
 		s.mu.Unlock()
 		return
 	}
@@ -546,8 +813,6 @@ func (s *Screen) lift(f *finger) {
 	if f.sx < 0 {
 		return
 	}
-	ux, uy := s.landscape(f.x, f.y)
-	s.Contacts.Emit(Contact{Phase: ContactUp, X: ux, Y: uy})
 	s.mu.Lock()
 	isHold := f.held
 	s.mu.Unlock()

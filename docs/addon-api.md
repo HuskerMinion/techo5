@@ -68,6 +68,17 @@ device would.
 An add-on that runs as root cannot use the API: the daemon refuses root on the socket, so a root shell
 can't pose as an add-on. The catalog refuses a listing that asks for both.
 
+### Scratch memory (`tmp_mb`)
+
+An unprivileged add-on (`"root": false`) that needs memory-only scratch space larger than or separate
+from the shared `/tmp` (for example browser caches, unpacked archives or shader caches that should
+never touch eMMC) may set `"tmp_mb"` (`1` to `256`) in both `addon.json` and its catalog entry (which
+must include `"tmp1"` in `requires`). While the add-on runs, the daemon mounts a dedicated `tmpfs`
+(`mode=0700,nosuid,nodev,noexec`, owned by the add-on's user and capped at `tmp_mb` MB) at
+`/run/techo5-addons/<id>/tmp`, passes that path in `TECHO5_ADDON_TMP`, counts `memory_mb + tmp_mb`
+against available RAM (and caps simultaneous scratch mounts across running add-ons to a third of
+device RAM), and unmounts and empties the folder whenever the add-on stops.
+
 ### Capabilities
 
 Each is one line on the consent screen, word for word:
@@ -85,7 +96,7 @@ Each is one line on the consent screen, word for word:
 | `media` | Plays video and audio from the network on this device. | `media.play`, `media.pause`, `media.resume`, `media.stop`, `media.status` |
 | `screen` | Shows a page of its own under the Add-ons tab, and a small card over the clock, which may stay over the night clock, dimmed. | `scene.set`, `scene.patch`, `screen.open`, `screen.close`, `card.clear`, `image.put`, `image.drop` (stage 2, requires `screen1`) |
 | `screen.hold` | **Holds the screen on its page when Home Assistant asks, with touches going only to its page and swipes nowhere; hold both volume buttons for 5 seconds or use this page to end it.** | `screen.hold`, `screen.release` (requires `screen1` and `hold1`; only beside `screen` and a command or `switch` entity; not on the Dots or the Skylight Calendar 15) |
-| `panel` | **Takes the whole screen to run its own display, receiving touches and playing audio through this device; swipe down from the top edge, hold both volume buttons for 5 seconds, or use this page to leave it.** | `panel.take`, `panel.release`; `panel.state`, `panel.touch`, `panel.key` events and `audio.sock` (requires `screen1` and `panel1`; only beside `screen`; not on the Dots) |
+| `panel` | **Takes the whole screen to run its own display, receiving touches and playing audio through this device; swipe down from the top edge, hold both volume buttons for 5 seconds, or use this page to leave it.** | `panel.take`, `panel.release`; `panel.state`, `panel.touch`, `panel.key`, `panel.input` events and `audio.sock` (requires `screen1` and `panel1`; only beside `screen`; not on the Dots) |
 | `voice.events` | Knows when somebody talks to this device (listening, thinking, answering), never what is said. | `voice.status`; the `voice` event (stage 3, requires `voice1`) |
 | `voice.transcripts` | **Gets the words of everything said to this device, and its answers, as text: what anyone near it says to it reaches this add-on's code.** | the words in the `voice` event (stage 3, requires `voice1`; only beside `voice.events`) |
 | `ha.read` | **Reads these from Home Assistant, as they change: *light.example, weather.example (its temperature)*.** | `ha.get`; `ha.state` events (stage 3, requires `voice1`) |
@@ -659,8 +670,8 @@ and handles every way out:
   Before answering, the daemon stops painting, releases DRM master (`techo5-gpu`) or leaves `/dev/fb0`
   idle, keeps the backlight lit and a keep-awake hold active, and hands `/dev/dri/card*`,
   `/dev/dri/renderD*` and `/dev/fb0` (`0600`) to the add-on's user.
-- It answers `{"kind": "drm" | "fbdev", "device": "/dev/dri/card0", "render_node": "/dev/dri/renderD128", "connector": "DSI-1", "width": 800, "height": 1280, "rotation": 270, "audio_socket": "/run/techo5-addons/<id>/audio.sock", "audio_rate": 48000, "audio_channels": 2}` and sends `panel.state` `{"active": true}`. On `"drm"`, `rotation` is the Wayland `wl_output` transform (`270` on portrait Echo Show 5 and 8, `90` on Lenovo ThinkSmart View, `0` on landscape panels); on `"fbdev"`, `rotation` is the clockwise rotation in degrees (`90` for Xorg `Rotate "CW"` on portrait Echo Show 5 and 8, `0` on Echo Spot).
-- While `active` is true, `/dev/input/event*` stays `0600 root:root` in the daemon; calibrated single-finger contacts in the upright visible frame (`0..VisibleW-1`, `0..VisibleH-1`) arrive as `panel.touch` `{"phase": "down" | "move" | "up" | "cancel", "x": 120, "y": 80}`, and a short tap of the Action button arrives as `panel.key` `{"key": "back"}`.
+- It answers `{"kind": "drm" | "fbdev", "device": "/dev/dri/card0", "render_node": "/dev/dri/renderD128", "connector": "DSI-1", "width": 800, "height": 1280, "rotation": 270, "audio_socket": "/run/techo5-addons/<id>/audio.sock", "audio_rate": 48000, "audio_channels": 2, "inputs": [{"path": "/dev/input/event7", "name": "8BitDo Pro 2", "kind": "gamepad"}]}` and sends `panel.state` `{"active": true}`. On `"drm"`, `rotation` is the Wayland `wl_output` transform (`270` on portrait Echo Show 5 and 8, `90` on Lenovo ThinkSmart View, `0` on landscape panels); on `"fbdev"`, `rotation` is the clockwise rotation in degrees (`90` for Xorg `Rotate "CW"` on portrait Echo Show 5 and 8, `0` on Echo Spot).
+- Built-in touchscreen and button `/dev/input/event*` nodes stay `0600 root:root` in the daemon; calibrated contacts in the upright visible frame (`0..VisibleW-1`, `0..VisibleH-1`) arrive as `panel.touch` `{"id": 0, "phase": "down" | "move" | "up" | "cancel", "x": 120, "y": 80}` (`id` `0..9` identifies each simultaneous finger from `"down"` through `"up"` or `"cancel"`, `0` for a single finger), and a short tap of the Action button arrives as `panel.key` `{"key": "back"}`. Any Bluetooth game controllers or keyboards explicitly paired on the device have their `/dev/input/event*` nodes lent (`0600`) to the add-on's user while `active` is true (`inputs` on `panel.take`, and `panel.input` `{"inputs": […]}` whenever one connects or disconnects mid-session) and reclaimed on release.
 - Connecting to `audio_socket` (`AF_UNIX`, `SOCK_STREAM`, checked by `SO_PEERCRED`) streams raw interleaved `S16_LE`, 48000 Hz, 2-channel PCM (`4` bytes per stereo frame) at unity gain through TECHO5's speaker player, following its volume steps, ducking, quiet hours, Bluetooth sink and wake-word echo reference at exact 48 kHz codec pace.
 - `panel.release` (`{}`) after closing the display nodes restores `0600 root:root`, resets the framebuffer and `techo5-gpu`, repaints TECHO5 and sends `panel.state` `{"active": false, "reason": "addon"}`.
 - Swiping down from the top edge (`y <= 20`, `dy >= 72`: `"gesture"`), holding **Volume Up and Volume Down together for 5 seconds** (`"buttons"`), pressing **Release the screen** on the setup page (`"device"`), starting a voice turn (`"voice"`), or any ringing alarm/timer, doorbell, call, PIN prompt, network sign-in or critical/let-in notice (`"preempted"`) reclaims the panel at once and sends `panel.state` `{"active": false, "reason": "…"}`.

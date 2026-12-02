@@ -209,7 +209,7 @@ func (c *Controller) Start(context.Context) error {
 	}
 	kept := devices[:0]
 	for _, d := range devices {
-		if notButtons[d.Name] {
+		if notButtons[d.Name] || input.IsExternal(d.Path) {
 			_ = d.Close()
 			continue
 		}

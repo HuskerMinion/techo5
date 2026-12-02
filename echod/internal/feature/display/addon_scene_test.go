@@ -101,8 +101,16 @@ func (h *fakeHost) ReleasePanel(id, reason string) string {
 	h.note("release-panel " + id + " " + reason)
 	return ""
 }
-func (h *fakeHost) PanelTouch(id, phase string, x, y int) bool {
-	h.note(fmt.Sprintf("panel-touch %s %s %d,%d", id, phase, x, y))
+func (h *fakeHost) PanelTouch(id string, finger int, phase string, x, y int) bool {
+	if finger == 0 {
+		h.note(fmt.Sprintf("panel-touch %s %s %d,%d", id, phase, x, y))
+	} else {
+		h.note(fmt.Sprintf("panel-touch %s#%d %s %d,%d", id, finger, phase, x, y))
+	}
+	return true
+}
+func (h *fakeHost) PanelInput(id string, inputs []addonapi.PanelInput) bool {
+	h.note(fmt.Sprintf("panel-input %s %d", id, len(inputs)))
 	return true
 }
 func (h *fakeHost) setHolding(id string) {

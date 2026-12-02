@@ -4,11 +4,13 @@ package display
 
 import (
 	"log/slog"
+	"slices"
 	"sync"
 	"time"
 
 	"github.com/HuskerMinion/techo5/echod/internal/feature/addonhost"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/addons"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/btaudio"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/doorbell"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/home"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/notify"
@@ -16,6 +18,7 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/screen"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/speaker"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/touch"
+	"github.com/HuskerMinion/techo5/echod/internal/lib/input"
 	"github.com/HuskerMinion/techo5/echod/pkg/addonapi"
 )
 
@@ -64,19 +67,45 @@ var (
 	}
 )
 
-type addonPanelUI struct {
-	mu         sync.Mutex
-	owner      string
+type panelFinger struct {
+	down       bool
+	forwarded  bool
 	edgeActive bool
-	swallowing bool
-	wakingDark bool
+	seq        uint64
 	x0, y0     int
 	lastX      int
 	lastY      int
 	edgeTimer  *time.Timer
 }
 
+type addonPanelUI struct {
+	emitMu     sync.Mutex
+	mu         sync.Mutex
+	btOnce     sync.Once
+	owner      string
+	uid        uint32
+	lastUID    uint32
+	edgeSeq    uint64
+	inputs     []addonapi.PanelInput
+	grabbed    map[string]*input.Device
+	btWake     chan struct{}
+	swallowing bool
+	wakingDark bool
+	fingers    [touch.MaxContacts]panelFinger
+}
+
+func (d *Display) panelInitBT() {
+	d.addon.panel.btOnce.Do(func() {
+		screen.AllowInputAddress = btaudio.IsAllowedInputAddress
+		d.addon.panel.mu.Lock()
+		d.addon.panel.btWake = make(chan struct{}, 1)
+		d.addon.panel.mu.Unlock()
+		btaudio.Get().Changed.Listen(func(btaudio.State) { d.pokeBTInputs() })
+	})
+}
+
 func (d *Display) panelStart() {
+	d.panelInitBT()
 	if !addons.Here {
 		return
 	}
@@ -129,19 +158,28 @@ func (d *Display) takePanel(id string, uid uint32) (addonapi.PanelLease, error) 
 	}
 	d.addonClearIdleDim(now)
 
+	d.mu.Lock()
+	dev := d.dev
+	d.mu.Unlock()
+
 	d.addon.panel.mu.Lock()
-	info, err := panelYield(d.dev, uid)
+	d.addon.panel.closeGrabbedLocked()
+	info, err := panelYield(dev, uid)
 	if err != nil {
 		d.addon.panel.mu.Unlock()
+		d.pokeBTInputs()
 		return addonapi.PanelLease{}, addonapi.Errorf(addonapi.CodeUnavailable, "%v", err)
 	}
 	d.addon.panel.owner = id
+	d.addon.panel.uid = uid
+	d.addon.panel.lastUID = uid
+	d.addon.panel.inputs = slices.Clone(info.Inputs)
 	d.addon.panel.swallowing = false
 	d.addon.panel.wakingDark = false
 	d.addon.panel.resetEdgeLocked()
 	d.addon.panel.mu.Unlock()
 
-	slog.Info("display: yielded panel to add-on", "addon", id, "kind", info.Kind, "device", info.Device)
+	slog.Info("display: yielded panel to add-on", "addon", id, "kind", info.Kind, "device", info.Device, "inputs", len(info.Inputs))
 	return addonapi.PanelLease{
 		Kind:       info.Kind,
 		Device:     info.Device,
@@ -150,24 +188,41 @@ func (d *Display) takePanel(id string, uid uint32) (addonapi.PanelLease, error) 
 		Width:      info.Width,
 		Height:     info.Height,
 		Rotation:   info.Rotation,
+		Inputs:     info.Inputs,
 	}, nil
 }
 
 func (d *Display) revokePanel(_ string) {
+	d.mu.Lock()
+	dev := d.dev
+	d.mu.Unlock()
 	d.addon.panel.mu.Lock()
-	panelRevoke(d.dev)
+	if d.addon.panel.uid != 0 {
+		d.addon.panel.lastUID = d.addon.panel.uid
+		d.addon.panel.uid = 0
+	}
+	panelRevoke(dev)
 	d.addon.panel.mu.Unlock()
 }
 
 func (d *Display) releasePanel(id string) {
+	d.mu.Lock()
+	dev := d.dev
+	d.mu.Unlock()
 	d.addon.panel.mu.Lock()
+	prevUID := max(d.addon.panel.uid, d.addon.panel.lastUID)
 	if d.addon.panel.owner != "" && (id == "" || d.addon.panel.owner == id) {
 		d.addon.panel.owner = ""
+		d.addon.panel.uid = 0
+		d.addon.panel.lastUID = 0
+		d.addon.panel.inputs = nil
 	}
 	d.addon.panel.wakingDark = false
 	d.addon.panel.resetEdgeLocked()
-	panelReclaim(d.dev)
+	panelReclaim(dev)
 	d.addon.panel.mu.Unlock()
+	d.regrabBTInputsAfterRelease(prevUID)
+	d.pokeBTInputs()
 
 	d.mu.Lock()
 	d.touchedAt = time.Now()
@@ -175,11 +230,19 @@ func (d *Display) releasePanel(id string) {
 	d.wake()
 }
 
+func (p *addonPanelUI) resetFingerEdgeLocked(id int) {
+	pf := &p.fingers[id]
+	pf.edgeActive = false
+	if pf.edgeTimer != nil {
+		pf.edgeTimer.Stop()
+		pf.edgeTimer = nil
+	}
+}
+
 func (p *addonPanelUI) resetEdgeLocked() {
-	p.edgeActive = false
-	if p.edgeTimer != nil {
-		p.edgeTimer.Stop()
-		p.edgeTimer = nil
+	for i := range p.fingers {
+		p.resetFingerEdgeLocked(i)
+		p.fingers[i] = panelFinger{}
 	}
 }
 
@@ -244,11 +307,16 @@ func (d *Display) panelFrame(now time.Time, voicePhase string, boardBusy bool) b
 		was := d.addon.panel.owner
 		if was != "" {
 			d.addon.panel.owner = ""
+			d.addon.panel.uid = 0
+			d.addon.panel.inputs = nil
 			d.addon.panel.wakingDark = false
 			d.addon.panel.resetEdgeLocked()
 			panelReclaim(d.dev)
 		}
 		d.addon.panel.mu.Unlock()
+		if was != "" {
+			d.pokeBTInputs()
+		}
 		return false
 	}
 	if reason := panelPreemptReason(now, voicePhase, boardBusy); reason != "" {
@@ -260,8 +328,12 @@ func (d *Display) panelFrame(now time.Time, voicePhase string, boardBusy bool) b
 }
 
 // panelContact routes calibrated touchscreen contacts while an add-on owns the panel, intercepting a
-// downward swipe from the top bezel (y0 <= 20, dy >= 72) as an unbreakable exit back to TECHO5.
+// downward swipe from the top bezel (y0 <= 20, dy >= 72) on any finger as an unbreakable exit back to
+// TECHO5.
 func (d *Display) panelContact(c touch.Contact) {
+	if c.ID < 0 || c.ID >= touch.MaxContacts {
+		return
+	}
 	p := &d.addon.panel
 	p.mu.Lock()
 	if p.swallowing {
@@ -272,8 +344,18 @@ func (d *Display) panelContact(c touch.Contact) {
 			return
 		}
 		if c.Phase == touch.ContactCancel {
-			p.swallowing = false
-			p.wakingDark = false
+			p.fingers[c.ID] = panelFinger{}
+			anyDown := false
+			for i := range p.fingers {
+				if p.fingers[i].down {
+					anyDown = true
+					break
+				}
+			}
+			if !anyDown {
+				p.swallowing = false
+				p.wakingDark = false
+			}
 		}
 		p.mu.Unlock()
 		return
@@ -293,6 +375,7 @@ func (d *Display) panelContact(c touch.Contact) {
 	d.touchedAt = time.Now()
 	d.mu.Unlock()
 
+	p.emitMu.Lock()
 	p.mu.Lock()
 	if !on {
 		p.resetEdgeLocked()
@@ -304,45 +387,68 @@ func (d *Display) panelContact(c touch.Contact) {
 			p.swallowing = false
 		}
 		p.mu.Unlock()
+		p.emitMu.Unlock()
 		return
 	}
 
-	if c.Phase == touch.ContactDown && c.Y <= panelTopEdge {
-		p.resetEdgeLocked()
-		p.edgeActive = true
-		p.x0, p.y0 = c.X, c.Y
-		p.lastX, p.lastY = c.X, c.Y
-		p.edgeTimer = time.AfterFunc(panelEdgeHold, func() {
-			p.mu.Lock()
-			if !p.edgeActive {
+	id := c.ID
+	pf := &p.fingers[id]
+	if c.Phase == touch.ContactDown {
+		p.resetFingerEdgeLocked(id)
+		p.edgeSeq++
+		seq := p.edgeSeq
+		*pf = panelFinger{down: true, seq: seq, x0: c.X, y0: c.Y, lastX: c.X, lastY: c.Y}
+		if c.Y <= panelTopEdge {
+			pf.edgeActive = true
+			pf.edgeTimer = time.AfterFunc(panelEdgeHold, func() {
+				p.emitMu.Lock()
+				defer p.emitMu.Unlock()
+				p.mu.Lock()
+				f := &p.fingers[id]
+				if p.owner != owner || !f.down || !f.edgeActive || f.seq != seq {
+					p.mu.Unlock()
+					return
+				}
+				x0, y0, lx, ly := f.x0, f.y0, f.lastX, f.lastY
+				p.resetFingerEdgeLocked(id)
+				f.forwarded = true
 				p.mu.Unlock()
-				return
-			}
-			x0, y0, lx, ly := p.x0, p.y0, p.lastX, p.lastY
-			p.resetEdgeLocked()
+				cur := h.PanelOwner()
+				if cur != owner || cur == "" {
+					return
+				}
+				h.PanelTouch(cur, id, addonapi.PanelTouchDown, x0, y0)
+				if lx != x0 || ly != y0 {
+					h.PanelTouch(cur, id, addonapi.PanelTouchMove, lx, ly)
+				}
+			})
 			p.mu.Unlock()
-			cur := h.PanelOwner()
-			if cur == "" {
-				return
-			}
-			h.PanelTouch(cur, addonapi.PanelTouchDown, x0, y0)
-			if lx != x0 || ly != y0 {
-				h.PanelTouch(cur, addonapi.PanelTouchMove, lx, ly)
-			}
-		})
+			p.emitMu.Unlock()
+			return
+		}
+		pf.forwarded = true
 		p.mu.Unlock()
+		h.PanelTouch(owner, id, addonapi.PanelTouchDown, c.X, c.Y)
+		p.emitMu.Unlock()
 		return
 	}
 
-	if p.edgeActive {
-		p.lastX, p.lastY = c.X, c.Y
-		dx, dy := c.X-p.x0, c.Y-p.y0
+	if !pf.down {
+		p.mu.Unlock()
+		p.emitMu.Unlock()
+		return
+	}
+
+	if pf.edgeActive {
+		pf.lastX, pf.lastY = c.X, c.Y
+		dx, dy := c.X-pf.x0, c.Y-pf.y0
 		switch c.Phase {
 		case touch.ContactMove:
 			if dy >= panelSwipeExit && dy > iabs(dx) {
 				p.resetEdgeLocked()
 				p.swallowing = true
 				p.mu.Unlock()
+				p.emitMu.Unlock()
 				slog.Info("display: panel lease ended by top-edge swipe", "addon", owner)
 				if h.ReleasePanel(owner, addonapi.PanelReasonGesture) != "" {
 					panelExitChime()
@@ -350,21 +456,27 @@ func (d *Display) panelContact(c touch.Contact) {
 				return
 			}
 			if iabs(dx) > panelTapDrift || dy < -panelTapDrift {
-				x0, y0 := p.x0, p.y0
-				p.resetEdgeLocked()
+				x0, y0 := pf.x0, pf.y0
+				p.resetFingerEdgeLocked(id)
+				pf.forwarded = true
 				p.mu.Unlock()
-				h.PanelTouch(owner, addonapi.PanelTouchDown, x0, y0)
-				h.PanelTouch(owner, addonapi.PanelTouchMove, c.X, c.Y)
+				h.PanelTouch(owner, id, addonapi.PanelTouchDown, x0, y0)
+				h.PanelTouch(owner, id, addonapi.PanelTouchMove, c.X, c.Y)
+				p.emitMu.Unlock()
 				return
 			}
 			p.mu.Unlock()
+			p.emitMu.Unlock()
 			return
 		case touch.ContactUp:
-			x0, y0 := p.x0, p.y0
-			p.resetEdgeLocked()
+			x0, y0 := pf.x0, pf.y0
+			p.resetFingerEdgeLocked(id)
+			*pf = panelFinger{}
 			if dy >= panelSwipeExit && dy > iabs(dx) {
+				p.resetEdgeLocked()
 				p.swallowing = true
 				p.mu.Unlock()
+				p.emitMu.Unlock()
 				slog.Info("display: panel lease ended by top-edge swipe", "addon", owner)
 				if h.ReleasePanel(owner, addonapi.PanelReasonGesture) != "" {
 					panelExitChime()
@@ -372,21 +484,31 @@ func (d *Display) panelContact(c touch.Contact) {
 				return
 			}
 			p.mu.Unlock()
-			h.PanelTouch(owner, addonapi.PanelTouchDown, x0, y0)
+			h.PanelTouch(owner, id, addonapi.PanelTouchDown, x0, y0)
 			if c.X != x0 || c.Y != y0 {
-				h.PanelTouch(owner, addonapi.PanelTouchMove, c.X, c.Y)
+				h.PanelTouch(owner, id, addonapi.PanelTouchMove, c.X, c.Y)
 			}
-			h.PanelTouch(owner, addonapi.PanelTouchUp, c.X, c.Y)
+			h.PanelTouch(owner, id, addonapi.PanelTouchUp, c.X, c.Y)
+			p.emitMu.Unlock()
 			return
 		case touch.ContactCancel:
-			p.resetEdgeLocked()
+			p.resetFingerEdgeLocked(id)
+			*pf = panelFinger{}
 			p.mu.Unlock()
+			p.emitMu.Unlock()
 			return
 		}
 	}
-	p.mu.Unlock()
 
-	h.PanelTouch(owner, string(c.Phase), c.X, c.Y)
+	forwarded := pf.forwarded
+	if c.Phase == touch.ContactUp || c.Phase == touch.ContactCancel {
+		*pf = panelFinger{}
+	}
+	p.mu.Unlock()
+	if forwarded {
+		h.PanelTouch(owner, id, string(c.Phase), c.X, c.Y)
+	}
+	p.emitMu.Unlock()
 }
 
 func iabs(v int) int {

@@ -574,6 +574,7 @@ func (d *Display) addonSettle() {
 // addonStart gives the add-on host the screen, as the display opens: until then, and on a device where
 // add-ons do not run, an add-on's screen ops are refused.
 func (d *Display) addonStart() {
+	d.panelInitBT()
 	if !addons.Here {
 		return
 	}

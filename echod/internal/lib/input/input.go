@@ -233,14 +233,17 @@ func (d *Device) Switch(code uint16) (bool, error) {
 	return state[code/8]&(1<<(code%8)) != 0, nil
 }
 
-// FindPrefix opens the first event node whose reported name starts with prefix, for a driver that
-// puts a per-unit suffix in the name (mainline edt-ft5x06: "generic ft5x06 (3e)", the module id).
+// FindPrefix opens the first built-in event node whose reported name starts with prefix, for a driver
+// that puts a per-unit suffix in the name (mainline edt-ft5x06: "generic ft5x06 (3e)", the module id).
 func FindPrefix(prefix string) (*Device, error) {
 	paths, err := filepath.Glob("/dev/input/event*")
 	if err != nil {
 		return nil, err
 	}
 	for _, p := range paths {
+		if IsExternal(p) {
+			continue
+		}
 		if strings.HasPrefix(nameFor(p), prefix) {
 			return Open(p)
 		}
@@ -248,17 +251,181 @@ func FindPrefix(prefix string) (*Device, error) {
 	return nil, fmt.Errorf("input: no device named %q or starting with it", prefix)
 }
 
-// Find opens the one event node whose reported name matches, leaving every other node closed.
+// Find opens the one built-in event node whose reported name matches, leaving every other node closed.
 func Find(name string) (*Device, error) {
 	paths, err := filepath.Glob("/dev/input/event*")
 	if err != nil {
 		return nil, err
 	}
 	for _, p := range paths {
+		if IsExternal(p) {
+			continue
+		}
 		if nameFor(p) != name {
 			continue
 		}
 		return Open(p)
 	}
 	return nil, fmt.Errorf("input: no device named %q", name)
+}
+
+// Grab takes or releases exclusive evdev delivery (EVIOCGRAB) on d so neither the kernel VT keyboard
+// handler nor any other open descriptor receives events while grabbed.
+func (d *Device) Grab(on bool) error {
+	const eviocGrab = uintptr(0x40044590) // _IOW('E', 0x90, int)
+	arg := uintptr(0)
+	if on {
+		arg = 1
+	}
+	rc, err := d.f.SyscallConn()
+	if err != nil {
+		return fmt.Errorf("input: %s: %w", d.Path, err)
+	}
+	var errno syscall.Errno
+	if err := rc.Control(func(fd uintptr) {
+		_, _, errno = syscall.Syscall(syscall.SYS_IOCTL, fd, eviocGrab, arg)
+	}); err != nil {
+		return fmt.Errorf("input: %s: %w", d.Path, err)
+	}
+	if errno != 0 {
+		return fmt.Errorf("input: EVIOCGRAB(%v) on %s: %w", on, d.Path, errno)
+	}
+	return nil
+}
+
+const (
+	BusUSB       = 0x03
+	BusBluetooth = 0x05
+)
+
+// IsExternal reports whether path's sysfs bustype is an external USB or Bluetooth peripheral rather
+// than a built-in board button or sensor.
+func IsExternal(path string) bool {
+	return IsExternalAt("/sys", path)
+}
+
+// IsExternalAt reports whether path is an external USB or Bluetooth input device under sysRoot.
+func IsExternalAt(sysRoot, path string) bool {
+	bus := busTypeAt(sysRoot, filepath.Base(path))
+	return bus == BusBluetooth || bus == BusUSB
+}
+
+func busTypeAt(sysRoot, base string) uint16 {
+	b, err := os.ReadFile(filepath.Join(sysRoot, "class", "input", base, "device", "id", "bustype"))
+	if err != nil {
+		return 0
+	}
+	v, err := strconv.ParseUint(strings.TrimSpace(string(b)), 16, 16)
+	if err != nil {
+		return 0
+	}
+	return uint16(v)
+}
+
+// HIDNode describes a connected external Bluetooth HID event node (a game controller or keyboard).
+type HIDNode struct {
+	Path    string
+	Name    string
+	Address string // lowercase peer MAC from sysfs uniq, when reported
+	Kind    string // "gamepad" or "keyboard"
+	HasKeys bool   // reports standard alphanumeric keyboard keys
+}
+
+// BluetoothHID discovers connected external Bluetooth HID event nodes (uhid or hidp), excluding
+// virtual uinput AVRCP nodes, and keeping only nodes whose peer MAC satisfies allowAddr when non-nil.
+func BluetoothHID(sysRoot, devRoot string, allowAddr func(addr string) bool) []HIDNode {
+	paths, err := filepath.Glob(filepath.Join(devRoot, "input", "event*"))
+	if err != nil {
+		return nil
+	}
+	// Linux's input_bits_to_string checks in_compat_syscall(), so 32-bit userspace on a 64-bit
+	// kernel receives 32-bit hex words matching strconv.IntSize.
+	wordBits := strconv.IntSize
+	var out []HIDNode
+	for _, devPath := range paths {
+		base := filepath.Base(devPath)
+		sysEvent := filepath.Join(sysRoot, "class", "input", base)
+		if busTypeAt(sysRoot, base) != BusBluetooth {
+			continue
+		}
+		// Require a real uhid or bluetooth sysfs lineage, excluding BlueZ's virtual uinput AVRCP
+		// media-key nodes (/sys/devices/virtual/input/inputN/eventM) and any unresolvable link.
+		realSys, err := filepath.EvalSymlinks(sysEvent)
+		if err != nil {
+			continue
+		}
+		norm := filepath.ToSlash(realSys)
+		if strings.Contains(norm, "/devices/virtual/input/") ||
+			(!strings.Contains(norm, "/uhid/") && !strings.Contains(norm, "/bluetooth/")) {
+			continue
+		}
+		uniqBytes, _ := os.ReadFile(filepath.Join(sysEvent, "device", "uniq"))
+		addr := strings.ToLower(strings.TrimSpace(string(uniqBytes)))
+		if addr == "" {
+			addr = hidUniqFromUevent(filepath.Join(sysEvent, "device", "device", "uevent"))
+		}
+		if allowAddr != nil && !allowAddr(addr) {
+			continue
+		}
+		nameBytes, _ := os.ReadFile(filepath.Join(sysEvent, "device", "name"))
+		name := strings.TrimSpace(string(nameBytes))
+		if name == "" {
+			name = "Bluetooth Input"
+		}
+		keyMask, _ := os.ReadFile(filepath.Join(sysEvent, "device", "capabilities", "key"))
+		absMask, _ := os.ReadFile(filepath.Join(sysEvent, "device", "capabilities", "abs"))
+		hasGamepad := capBitSet(string(keyMask), 0x130, wordBits) || // BTN_SOUTH / BTN_GAMEPAD
+			capBitSet(string(keyMask), 0x120, wordBits) || // BTN_JOYSTICK
+			capBitSet(string(keyMask), 0x220, wordBits) || // BTN_DPAD_UP
+			(capBitSet(string(absMask), 0x00, wordBits) && !capBitSet(string(absMask), 0x35, wordBits))
+		hasKeys := capBitSet(string(keyMask), 30, wordBits) && capBitSet(string(keyMask), 28, wordBits) // KEY_A && KEY_ENTER
+		kind := "gamepad"
+		if hasKeys && !hasGamepad {
+			kind = "keyboard"
+		}
+		out = append(out, HIDNode{
+			Path:    devPath,
+			Name:    name,
+			Address: addr,
+			Kind:    kind,
+			HasKeys: hasKeys,
+		})
+	}
+	return out
+}
+
+func hidUniqFromUevent(path string) string {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return ""
+	}
+	for _, line := range strings.Split(string(b), "\n") {
+		if rest, ok := strings.CutPrefix(strings.TrimSpace(line), "HID_UNIQ="); ok {
+			return strings.ToLower(strings.TrimSpace(rest))
+		}
+	}
+	return ""
+}
+
+func capBitSet(raw string, bit int, defaultWordBits int) bool {
+	words := strings.Fields(raw)
+	if len(words) == 0 || bit < 0 {
+		return false
+	}
+	wb := defaultWordBits
+	for _, w := range words {
+		if len(w) > 8 {
+			wb = 64
+			break
+		}
+	}
+	wordIdx := bit / wb
+	if wordIdx >= len(words) {
+		return false
+	}
+	v, err := strconv.ParseUint(words[len(words)-1-wordIdx], 16, 64)
+	if err != nil {
+		return false
+	}
+	return v&(1<<uint(bit%wb)) != 0
 }

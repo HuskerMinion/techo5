@@ -132,15 +132,22 @@ func TestPanelTakeReleaseInputAndAudio(t *testing.T) {
 	}
 
 	// Touch and Back events stream while the panel is owned.
-	if !r.s.PanelTouch("meals", addonapi.PanelTouchDown, 120, 80) {
+	if !r.s.PanelTouch("meals", 0, addonapi.PanelTouchDown, 120, 80) {
 		t.Fatal("PanelTouch refused while active")
+	}
+	if !r.s.PanelTouch("meals", 1, addonapi.PanelTouchDown, 300, 200) {
+		t.Fatal("second-finger PanelTouch refused while active")
 	}
 	if !r.s.PanelKey("meals", addonapi.PanelKeyBack) {
 		t.Fatal("PanelKey refused while active")
 	}
 	ev = <-ch
-	if ev.Event != addonapi.EventPanelTouch || ev.Touch.Phase != addonapi.PanelTouchDown || ev.Touch.X != 120 || ev.Touch.Y != 80 {
+	if ev.Event != addonapi.EventPanelTouch || ev.Touch.ID != 0 || ev.Touch.Phase != addonapi.PanelTouchDown || ev.Touch.X != 120 || ev.Touch.Y != 80 {
 		t.Fatalf("touch event = %+v", ev)
+	}
+	ev = <-ch
+	if ev.Event != addonapi.EventPanelTouch || ev.Touch.ID != 1 || ev.Touch.Phase != addonapi.PanelTouchDown || ev.Touch.X != 300 || ev.Touch.Y != 200 {
+		t.Fatalf("second touch event = %+v", ev)
 	}
 	ev = <-ch
 	if ev.Event != addonapi.EventPanelKey || ev.Key.Key != addonapi.PanelKeyBack {
@@ -176,7 +183,7 @@ func TestPanelTakeReleaseInputAndAudio(t *testing.T) {
 	if awake, _ := r.d.awakeNow(); awake {
 		t.Fatal("keep-awake stayed on after PanelRelease")
 	}
-	if r.s.PanelTouch("meals", addonapi.PanelTouchDown, 10, 10) {
+	if r.s.PanelTouch("meals", 0, addonapi.PanelTouchDown, 10, 10) {
 		t.Fatal("PanelTouch succeeded after release")
 	}
 }

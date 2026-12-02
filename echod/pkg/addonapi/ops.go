@@ -427,10 +427,25 @@ type PanelLease struct {
 	// Rotation into the upright visible frame: for "drm", the Wayland wl_output transform (270 on
 	// portrait Echo Show 5/8, 90 on Lenovo ThinkSmart View, 0 on landscape panels); for "fbdev", the
 	// clockwise rotation in degrees (90 for Xorg Rotate "CW" on portrait Echo Show 5/8, 0 on Spot).
-	Rotation    int    `json:"rotation"`
-	AudioSocket string `json:"audio_socket,omitempty"`
-	AudioRate   int    `json:"audio_rate,omitempty"`
-	AudioCh     int    `json:"audio_channels,omitempty"`
+	Rotation    int          `json:"rotation"`
+	AudioSocket string       `json:"audio_socket,omitempty"`
+	AudioRate   int          `json:"audio_rate,omitempty"`
+	AudioCh     int          `json:"audio_channels,omitempty"`
+	Inputs      []PanelInput `json:"inputs,omitempty"`
+}
+
+// PanelInput is a paired Bluetooth controller or keyboard event node lent to the add-on while it owns
+// the panel.
+type PanelInput struct {
+	Path string `json:"path"`
+	Name string `json:"name,omitempty"`
+	Kind string `json:"kind,omitempty"`
+}
+
+// PanelInputs is panel.input: the full list of external input nodes currently lent to the add-on
+// whenever a paired controller or keyboard connects or disconnects while the panel is held.
+type PanelInputs struct {
+	Inputs []PanelInput `json:"inputs"`
 }
 
 // PanelState is panel.state: whether the add-on owns the panel now, and when false, why it ended.
@@ -440,8 +455,10 @@ type PanelState struct {
 }
 
 // PanelTouch is panel.touch: one finger's movement in the upright visible frame (0..VisibleW-1 by
-// 0..VisibleH-1) while the add-on owns the panel.
+// 0..VisibleH-1) while the add-on owns the panel. ID (0..9) identifies each simultaneous finger from
+// "down" through "up" or "cancel" (0 for a single finger).
 type PanelTouch struct {
+	ID    int    `json:"id"`
 	Phase string `json:"phase"`
 	X     int    `json:"x"`
 	Y     int    `json:"y"`

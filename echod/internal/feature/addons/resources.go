@@ -15,8 +15,17 @@ import (
 // up, so a 40 MB add-on fits there with plenty to spare and a 400 MB one does not.
 const headroomMB = 100
 
+// memTotalMB is MemTotal from /proc/meminfo, in megabytes; a variable, for tests.
+var memTotalMB = func() (int, error) {
+	return meminfoFieldMB("MemTotal")
+}
+
 // memAvailableMB is MemAvailable from /proc/meminfo, in megabytes; a variable, for tests.
 var memAvailableMB = func() (int, error) {
+	return meminfoFieldMB("MemAvailable")
+}
+
+func meminfoFieldMB(field string) (int, error) {
 	f, err := os.Open("/proc/meminfo")
 	if err != nil {
 		return 0, err
@@ -25,7 +34,7 @@ var memAvailableMB = func() (int, error) {
 	s := bufio.NewScanner(f)
 	for s.Scan() {
 		k, v, ok := strings.Cut(s.Text(), ":")
-		if !ok || k != "MemAvailable" {
+		if !ok || k != field {
 			continue
 		}
 		kb, err := strconv.Atoi(strings.TrimSuffix(strings.TrimSpace(v), " kB"))
@@ -34,7 +43,18 @@ var memAvailableMB = func() (int, error) {
 		}
 		return kb / 1024, nil
 	}
-	return 0, errors.New("no MemAvailable in /proc/meminfo")
+	return 0, errors.New("no " + field + " in /proc/meminfo")
+}
+
+// tmpCapMB is the most scratch memory (tmp_mb) all running add-ons may keep mounted at once on this
+// device: a third of MemTotal (at least 64 MB), since files in tmpfs are unswappable RAM not freed
+// until the add-on stops.
+func tmpCapMB() int {
+	total, err := memTotalMB()
+	if err != nil || total <= 0 {
+		return 256
+	}
+	return max(total/3, 64)
 }
 
 // freeMB is the room left on the filesystem holding path, in megabytes; a variable, for tests.

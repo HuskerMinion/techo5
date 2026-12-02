@@ -55,7 +55,7 @@ const (
 // "hold1", holding the screen (screen.hold). A version that
 // requires anything else is for a newer TECHO5, and is skipped. Each feature here is a field a version may use only when it requires the
 // feature: a device before stage 2 does not know the screen capability, and would refuse the catalog.
-var Features = []string{"files", addonapi.LevelAPI1, addonapi.LevelScreen1, addonapi.LevelVoice1, addonapi.LevelHold1, addonapi.LevelPanel1}
+var Features = []string{"files", addonapi.LevelAPI1, addonapi.LevelScreen1, addonapi.LevelVoice1, addonapi.LevelHold1, addonapi.LevelPanel1, addonapi.LevelTmp1}
 
 // Catalog is the whole file.
 type Catalog struct {
@@ -141,6 +141,7 @@ type Version struct {
 	Ports    []Port `json:"ports"`
 	Root     bool   `json:"root"`
 	MemoryMB int    `json:"memory_mb"`
+	TmpMB    int    `json:"tmp_mb,omitempty"`
 	DiskMB   int    `json:"disk_mb"`
 
 	// API is the add-on API level the version speaks, as its addon.json says (requires "api1"), and
@@ -188,6 +189,7 @@ type File struct {
 const (
 	MaxFiles   = 8
 	MaxFilesMB = 128
+	MaxTmpMB   = 256
 )
 
 // fileNamePattern is an extra file's name: a plain file name of letters, digits, dots, dashes,
@@ -601,6 +603,10 @@ func (v Version) valid(id string, format int) error {
 	switch {
 	case v.MemoryMB <= 0:
 		return fmt.Errorf("catalog: %s gives no memory use", what)
+	case v.TmpMB < 0 || v.TmpMB > MaxTmpMB:
+		return fmt.Errorf("catalog: %s gives tmp_mb %d, not between 0 and %d", what, v.TmpMB, MaxTmpMB)
+	case v.TmpMB > 0 && v.Root:
+		return fmt.Errorf("catalog: %s runs as root and sets tmp_mb", what)
 	case v.DiskMB <= 0:
 		return fmt.Errorf("catalog: %s gives no disk use", what)
 	}
@@ -629,6 +635,9 @@ func (v Version) uses() []string {
 	}
 	if slices.Contains(v.Capabilities, addonapi.CapPanel) {
 		f = append(f, addonapi.LevelPanel1)
+	}
+	if v.TmpMB > 0 {
+		f = append(f, addonapi.LevelTmp1)
 	}
 	return f
 }

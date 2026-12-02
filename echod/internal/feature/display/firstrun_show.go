@@ -149,6 +149,10 @@ func (d *Display) firstRunType(what, now string) {
 func (d *Display) firstRunKey(k string) {
 	d.mu.Lock()
 	fr := &d.firstRun
+	if fr.typing == "" {
+		d.mu.Unlock()
+		return
+	}
 	what, text := fr.typing, fr.text
 	if k != "" {
 		fr.typeErr = ""

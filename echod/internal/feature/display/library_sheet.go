@@ -1633,6 +1633,9 @@ func libQueueShuffle(target string, on bool) bool {
 func (d *Display) libraryKey(k string) {
 	var search int64
 	d.editLibrary(func(n *librarySheet) {
+		if !n.typing {
+			return
+		}
 		switch k {
 		case "":
 		case "shift":

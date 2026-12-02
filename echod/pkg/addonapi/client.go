@@ -525,12 +525,13 @@ func (c *Client) PanelRelease(ctx context.Context) error {
 }
 
 // PanelEvent is one of the panel's events, decoded: Event says which, and the field of that name is
-// set (State for panel.state, Touch for panel.touch, Key for panel.key).
+// set (State for panel.state, Touch for panel.touch, Key for panel.key, Inputs for panel.input).
 type PanelEvent struct {
-	Event string
-	State PanelState
-	Touch PanelTouch
-	Key   PanelKey
+	Event  string
+	State  PanelState
+	Touch  PanelTouch
+	Key    PanelKey
+	Inputs PanelInputs
 }
 
 func panelEvent(name string, data json.RawMessage) (PanelEvent, bool) {
@@ -543,6 +544,8 @@ func panelEvent(name string, data json.RawMessage) (PanelEvent, bool) {
 		err = json.Unmarshal(data, &ev.Touch)
 	case EventPanelKey:
 		err = json.Unmarshal(data, &ev.Key)
+	case EventPanelInput:
+		err = json.Unmarshal(data, &ev.Inputs)
 	default:
 		return ev, false
 	}

@@ -43,10 +43,18 @@ const (
 	// DRM or the framebuffer, receiving calibrated touches and Back, and streaming 48 kHz PCM audio
 	// through the device's speaker.
 	LevelPanel1 = "panel1"
+	// LevelTmp1 is per-add-on memory scratch space (tmp_mb): a dedicated tmpfs mounted at
+	// /run/techo5-addons/<id>/tmp (named in TECHO5_ADDON_TMP) while the add-on runs and unmounted when
+	// it stops.
+	LevelTmp1 = "tmp1"
 )
 
 // EnvSocket names the environment variable the daemon gives an add-on the socket's path in.
 const EnvSocket = "TECHO5_ADDON_API"
+
+// EnvTmp names the environment variable the daemon gives an add-on its tmpfs scratch folder in when
+// addon.json sets tmp_mb.
+const EnvTmp = "TECHO5_ADDON_TMP"
 
 // Limits, the same on both ends. Past one a request is answered too_large or rate_limited; an add-on
 // that keeps on is disconnected for a minute.
@@ -175,6 +183,7 @@ const (
 	EventPanelState = "panel.state"
 	EventPanelTouch = "panel.touch"
 	EventPanelKey   = "panel.key"
+	EventPanelInput = "panel.input"
 
 	// Stage 3, with the voice.events capability.
 	EventVoice = "voice"

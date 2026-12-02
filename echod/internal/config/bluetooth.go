@@ -22,6 +22,18 @@ type Bluetooth struct {
 	// sensor through the device whenever it has the best signal, and many BLE devices take one
 	// connection only.
 	ProxyConnections bool `json:"proxy_connections,omitempty"`
+
+	// Inputs are the Bluetooth game controllers and keyboards explicitly paired on this device,
+	// separate from Audio so pairing a controller or keyboard never replaces the remembered speaker or
+	// earbuds, and phones paired for audio are never authorized for HID profiles.
+	Inputs []BluetoothInput `json:"inputs,omitempty"`
+}
+
+// BluetoothInput is a paired Bluetooth controller or keyboard allowed to connect HID profiles.
+type BluetoothInput struct {
+	Address string `json:"address"`
+	Name    string `json:"name,omitempty"`
+	Kind    string `json:"kind,omitempty"`
 }
 
 // Off unless asked for: it keeps a radio scanning that shares an antenna with wifi.
@@ -50,4 +62,62 @@ func (w BluetoothWriter) SecureConnections(on bool) error {
 // Audio remembers the audio device; empty forgets it.
 func (w BluetoothWriter) Audio(address, name string) error {
 	return w.st.Update(func(c *Config) { c.Bluetooth.Audio, c.Bluetooth.AudioName = address, name })
+}
+
+// AddInput records or updates an explicitly paired Bluetooth controller or keyboard.
+func (w BluetoothWriter) AddInput(address, name, kind string) error {
+	if address == "" {
+		return nil
+	}
+	return w.st.Update(func(c *Config) {
+		for i := range c.Bluetooth.Inputs {
+			if equalFoldAddr(c.Bluetooth.Inputs[i].Address, address) {
+				c.Bluetooth.Inputs[i].Address = address
+				if name != "" {
+					c.Bluetooth.Inputs[i].Name = name
+				}
+				if kind != "" {
+					c.Bluetooth.Inputs[i].Kind = kind
+				}
+				return
+			}
+		}
+		c.Bluetooth.Inputs = append(c.Bluetooth.Inputs, BluetoothInput{Address: address, Name: name, Kind: kind})
+	})
+}
+
+// RemoveInput forgets an explicitly paired Bluetooth controller or keyboard by address.
+func (w BluetoothWriter) RemoveInput(address string) error {
+	return w.st.Update(func(c *Config) {
+		kept := c.Bluetooth.Inputs[:0]
+		for _, in := range c.Bluetooth.Inputs {
+			if !equalFoldAddr(in.Address, address) {
+				kept = append(kept, in)
+			}
+		}
+		if len(kept) == 0 {
+			c.Bluetooth.Inputs = nil
+		} else {
+			c.Bluetooth.Inputs = kept
+		}
+	})
+}
+
+func equalFoldAddr(a, b string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := 0; i < len(a); i++ {
+		ca, cb := a[i], b[i]
+		if ca >= 'A' && ca <= 'Z' {
+			ca += 'a' - 'A'
+		}
+		if cb >= 'A' && cb <= 'Z' {
+			cb += 'a' - 'A'
+		}
+		if ca != cb {
+			return false
+		}
+	}
+	return true
 }

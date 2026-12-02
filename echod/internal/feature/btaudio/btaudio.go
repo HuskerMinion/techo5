@@ -103,24 +103,27 @@ type Device struct {
 	RSSI      int
 	Paired    bool
 	Connected bool
-	Busy      bool // being paired or connected right now
+	Busy      bool   // being paired or connected right now
+	HID       bool   // game controller or keyboard rather than audio sink
+	Kind      string // "gamepad" or "keyboard" when HID is true
 }
 
 // State is what the screen shows.
 type State struct {
 	Available  bool // bluetoothd is there
 	Pairing    bool
-	Phone      bool     // phone pairing is on
-	Devices    []Device // while pairing: what the scan found that could play audio
-	Connected  string   // the connected audio device's name, empty for none
-	Remembered string   // the last device's name, for "waiting for …"
-	Status     string   // one line: what just happened
+	Phone      bool          // phone pairing is on
+	Devices    []Device      // while pairing: what the scan found that could play audio or pair as input
+	Inputs     []InputDevice // explicitly paired controllers and keyboards
+	Connected  string        // the connected audio device's name, empty for none
+	Remembered string        // the last device's name, for "waiting for …"
+	Status     string        // one line: what just happened
 }
 
 func sameState(a, b State) bool {
 	return a.Available == b.Available && a.Pairing == b.Pairing && a.Phone == b.Phone &&
 		a.Connected == b.Connected && a.Remembered == b.Remembered && a.Status == b.Status &&
-		slices.Equal(a.Devices, b.Devices)
+		slices.Equal(a.Devices, b.Devices) && slices.Equal(a.Inputs, b.Inputs)
 }
 
 type Feature struct {
@@ -155,16 +158,18 @@ type Feature struct {
 	songQueue     []bluez.PlayerTrack
 	songFollowing bool
 
-	mu      sync.Mutex
-	adapter *bluez.Adapter
-	mode    modeAdapter // nil outside tests, which have no bluetoothd
-	alsa    *bluealsa.Client
-	stream  *bluealsa.Stream
-	state   State
-	shown   State // the last State sent on Changed
-	busy    map[string]bool
-	pairOff *time.Timer
-	pairGen int
+	mu           sync.Mutex
+	adapter      *bluez.Adapter
+	mode         modeAdapter // nil outside tests, which have no bluetoothd
+	alsa         *bluealsa.Client
+	stream       *bluealsa.Stream
+	state        State
+	shown        State // the last State sent on Changed
+	busy         map[string]bool
+	chosenInputs map[string]bool // input addresses deliberately chosen via Choose
+	hidDropped   map[string]bool // connected peers already sent DisconnectProfile for unapproved HID
+	pairOff      *time.Timer
+	pairGen      int
 	// modes serializes turning pairing mode or phone pairing on and off, so both are never on.
 	// proxyRelease lets the Bluetooth proxy run again once neither mode is open; owned by modes.
 	modes        sync.Mutex
@@ -359,6 +364,7 @@ func (f *Feature) State() State {
 	defer f.mu.Unlock()
 	s := f.state
 	s.Devices = append([]Device(nil), f.state.Devices...)
+	s.Inputs = append([]InputDevice(nil), f.state.Inputs...)
 	return s
 }
 
@@ -390,6 +396,8 @@ func (f *Feature) open(ctx context.Context) error {
 		a.Close()
 		return err
 	}
+	a.SetHIDAgent(f.hidAllowed, f.incomingAllowed, f.typingCode)
+	untrustNonHID(a)
 	al, err := bluealsa.Open(ctx)
 	if err != nil {
 		a.Close()
@@ -777,29 +785,68 @@ func (f *Feature) refresh() {
 			st.Connected = displayName(d)
 		}
 	}
+	st.Inputs = currentInputs(devices)
 	st.Devices = st.Devices[:0]
 	if st.Pairing {
 		for _, d := range devices {
-			if !d.AudioSink && d.Icon != "audio-headset" && d.Icon != "audio-headphones" && d.Icon != "audio-card" {
+			isAudio := d.AudioSink || d.Icon == "audio-headset" || d.Icon == "audio-headphones" || d.Icon == "audio-card"
+			isHID := inputsHere && d.HID && !isAudio
+			if !isAudio && !isHID {
 				continue
 			}
 			if d.Name == "" {
 				continue
 			}
+			var kind string
+			if isHID {
+				kind = d.InputKind()
+			}
 			st.Devices = append(st.Devices, Device{
 				Address: d.Address, Name: displayName(d), RSSI: int(d.RSSI),
 				Paired: d.Paired, Connected: d.Connected, Busy: f.busy[strings.ToLower(d.Address)],
+				HID: isHID, Kind: kind,
 			})
 		}
 		sort.SliceStable(st.Devices, func(i, j int) bool { return st.Devices[i].RSSI > st.Devices[j].RSSI })
 	}
 	// The guess answered: a remote paired with the device and has connected, so pairing mode has done
-	// its job. It is trusted so it can come back on its own.
+	// its job. Audio profiles are authorized by the agent without setting BlueZ Trusted, keeping HID
+	// gated on explicit input pairing.
 	joined := ""
+	var unapprovedHID []string
 	if st.Pairing && f.incoming != "" {
 		if d, ok := byPath[f.incoming]; ok && d.Paired && d.Connected {
-			joined = d.Address
+			if isPureHID(d) && !IsAllowedInputAddress(d.Address) && !f.isInputChosenLocked(d.Address) {
+				unapprovedHID = append(unapprovedHID, d.Address)
+			} else {
+				joined = d.Address
+			}
 			f.incoming = ""
+		}
+	}
+	if f.hidDropped == nil {
+		f.hidDropped = map[string]bool{}
+	}
+	var dropHID []string
+	seenConnected := map[string]bool{}
+	for _, d := range devices {
+		key := strings.ToLower(strings.TrimSpace(d.Address))
+		if !d.Connected || key == "" {
+			continue
+		}
+		seenConnected[key] = true
+		if d.HID && !IsAllowedInputAddress(d.Address) && !f.isInputChosenLocked(d.Address) {
+			if !f.hidDropped[key] {
+				f.hidDropped[key] = true
+				dropHID = append(dropHID, d.Address)
+			}
+		} else {
+			delete(f.hidDropped, key)
+		}
+	}
+	for key := range f.hidDropped {
+		if !seenConnected[key] {
+			delete(f.hidDropped, key)
 		}
 	}
 	// Phone pairing has done its job once a phone can play to the device: its audio has come up (its
@@ -819,9 +866,9 @@ func (f *Feature) refresh() {
 		f.hangingUp = false // the phones turned off have gone
 	}
 	pick := ""
-	if autoPick && st.Pairing && f.incoming == "" && joined == "" && st.Connected == "" && !f.picking && time.Since(f.pairingSince) >= pickAfter {
+	if autoPick && st.Pairing && f.incoming == "" && joined == "" && st.Connected == "" && !f.picking && len(f.busy) == 0 && time.Since(f.pairingSince) >= pickAfter {
 		for _, d := range st.Devices {
-			if !f.tried[strings.ToLower(d.Address)] && !d.Busy {
+			if !d.HID && !f.tried[strings.ToLower(d.Address)] && !d.Busy {
 				pick = d.Address
 				f.tried[strings.ToLower(pick)] = true
 				f.picking = true
@@ -838,6 +885,7 @@ func (f *Feature) refresh() {
 	}
 	snapshot := *st
 	snapshot.Devices = append([]Device(nil), st.Devices...)
+	snapshot.Inputs = append([]InputDevice(nil), st.Inputs...)
 	// A refresh runs on every Bluetooth signal and every few seconds besides; most change nothing,
 	// and each Changed redraws a screen.
 	fresh := !sameState(snapshot, f.shown)
@@ -860,11 +908,21 @@ func (f *Feature) refresh() {
 		f.Changed.Emit(snapshot)
 	}
 
+	for _, addr := range unapprovedHID {
+		slog.Warn("bluetooth: removing unchosen incoming HID bond", "address", addr)
+		_ = a.Remove(addr)
+	}
+	for _, addr := range f.unapprovedLiveHIDAddrs() {
+		if !slices.ContainsFunc(dropHID, func(x string) bool { return strings.EqualFold(x, addr) }) {
+			dropHID = append(dropHID, addr)
+		}
+	}
+	for _, addr := range dropHID {
+		_ = a.DisconnectProfile(addr, bluez.HIDClassic)
+		_ = a.DisconnectProfile(addr, bluez.HIDOverGATT)
+	}
 	if joined != "" {
 		slog.Info("bluetooth pairing: a device paired with this one and connected; pairing mode ends", "address", joined)
-		if err := a.Trust(joined, true); err != nil {
-			slog.Warn("bluetooth trust", "address", joined, "err", err)
-		}
 		safe.Go("bluetooth pairing done", func() {
 			f.SetPairing(false)
 			onPaired()
@@ -874,9 +932,6 @@ func (f *Feature) refresh() {
 	f.letGoKept(media.Get().Receiving())
 	if phoneJoined != "" {
 		slog.Info("bluetooth phone pairing: a phone connected; phone pairing ends", "address", phoneJoined)
-		if err := a.Trust(phoneJoined, true); err != nil {
-			slog.Warn("bluetooth trust", "address", phoneJoined, "err", err)
-		}
 		safe.Go("bluetooth phone pairing done", func() {
 			// The window the phone joined in, not one opened since.
 			f.modes.Lock()
@@ -1475,7 +1530,9 @@ func (f *Feature) setPairing(on bool, gen int, keepWindow bool) {
 			f.setPairing(false, pairGen, false)
 		})
 		f.state.Status = "Put your earbuds in pairing mode"
-	} else if strings.HasPrefix(f.state.Status, "Pairing code") && !keepWindow {
+	} else if !keepWindow && (strings.HasPrefix(f.state.Status, "Pairing code") ||
+		strings.HasPrefix(f.state.Status, "Type ") ||
+		f.state.Status == "Put your earbuds in pairing mode") {
 		f.state.Status = "" // a question about a pairing that is over, which nothing else would replace
 	}
 	f.mu.Unlock()
@@ -1637,7 +1694,7 @@ func (f *Feature) ReconnectPhone() {
 		}
 	}
 	for _, d := range devices {
-		if !d.Trusted || !isPhone(d, speaker) {
+		if !d.Paired || !isPhone(d, speaker) {
 			continue
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), connectTimeout)
@@ -1722,11 +1779,11 @@ func lookAtPhones(devices []bluez.Device, speaker string, audioUp, was map[strin
 // than earbuds or a speaker it plays to: it sends audio (A2DP source) or says it is a phone, and is
 // neither the remembered speaker nor one pairing mode lists for its icon without an A2DP sink.
 func isPhone(d bluez.Device, speaker string) bool {
-	if !d.Paired || d.AudioSink || strings.EqualFold(d.Address, speaker) {
+	if !d.Paired || d.AudioSink || strings.EqualFold(d.Address, speaker) || IsAllowedInputAddress(d.Address) {
 		return false
 	}
 	switch d.Icon {
-	case "audio-headset", "audio-headphones", "audio-card":
+	case "audio-headset", "audio-headphones", "audio-card", "input-gaming", "input-keyboard", "input-tablet":
 		return false
 	case "phone":
 		return true
@@ -1794,6 +1851,15 @@ func (f *Feature) connect(ctx context.Context, address string, pair bool) {
 	f.setBusy(address, true)
 	defer f.setBusy(address, false)
 
+	isAudio := d.AudioSink || d.Icon == "audio-headset" || d.Icon == "audio-headphones" || d.Icon == "audio-card"
+	isHID := inputsHere && d.HID && !isAudio
+	if isHID {
+		f.setInputChosen(d.Address, true)
+		defer f.setInputChosen(d.Address, false)
+		doneAllow := allowDevicePairing(a, d.Address)
+		defer doneAllow()
+	}
+
 	if pair && !d.Paired {
 		f.note("Pairing " + name + "…")
 		if err := a.Pair(ctx, address); err != nil {
@@ -1801,8 +1867,13 @@ func (f *Feature) connect(ctx context.Context, address string, pair bool) {
 			f.note("Pairing " + name + " failed")
 			return
 		}
+	}
+	if isHID {
 		if err := a.Trust(address, true); err != nil {
 			slog.Warn("bluetooth trust", "device", name, "err", err)
+		}
+		if err := config.Set().Bluetooth().AddInput(d.Address, name, d.InputKind()); err != nil {
+			slog.Error("saving the bluetooth input device failed", "err", err)
 		}
 	}
 	f.note("Connecting " + name + "…")
@@ -1811,19 +1882,28 @@ func (f *Feature) connect(ctx context.Context, address string, pair bool) {
 	if err := a.Connect(cctx, address); err != nil {
 		if strings.Contains(err.Error(), "Already Connected") {
 			err = nil
-		} else {
+		} else if isHID {
+			if latest, ok := a.Device(address); ok && latest.Connected {
+				err = nil
+			}
+		}
+		if err != nil {
 			slog.Warn("bluetooth connect", "device", name, "err", err)
 			f.note("Could not connect " + name)
 			return
 		}
 	}
-	if err := config.Set().Bluetooth().Audio(address, name); err != nil {
-		slog.Error("saving the bluetooth device failed", "err", err)
+	if isHID {
+		f.note("")
+	} else {
+		if err := config.Set().Bluetooth().Audio(address, name); err != nil {
+			slog.Error("saving the bluetooth device failed", "err", err)
+		}
+		f.mu.Lock()
+		f.state.Remembered = name
+		f.mu.Unlock()
 	}
-	f.mu.Lock()
-	f.state.Remembered = name
-	f.mu.Unlock()
-	slog.Info("bluetooth connected", "device", name)
+	slog.Info("bluetooth connected", "device", name, "hid", isHID)
 	if pair {
 		f.SetPairing(false)
 		onPaired()
@@ -1844,7 +1924,7 @@ func (f *Feature) Reconnect() {
 	f.connect(ctx, addr, false)
 }
 
-// Disconnect drops the connected audio device; it stays paired and trusted.
+// Disconnect drops the connected audio device; it stays paired and remembered.
 func (f *Feature) Disconnect() {
 	f.mu.Lock()
 	a := f.adapter
@@ -1904,7 +1984,14 @@ func (f *Feature) PairedNames() []string {
 	if a != nil {
 		devices = a.Devices()
 	}
-	return pairedNames(devices, config.Get().Bluetooth.AudioName)
+	bt := config.Get().Bluetooth
+	out := pairedNames(devices, bt.AudioName)
+	for _, in := range bt.Inputs {
+		if in.Name != "" && !slices.Contains(out, in.Name) {
+			out = append(out, in.Name)
+		}
+	}
+	return out
 }
 
 // pairedNames is the names of the paired devices among devices, and remembered's.

@@ -43,45 +43,49 @@ type sheetCtl struct {
 	// checking is an update check asked for from the screen, still out; colors the custom colors
 	// editor open on the Display card; folder the slideshow's folder list, as far as it has been
 	// opened; draft the alarm open in the Alarms card's editor.
-	checking bool
-	colors   bool
-	folder   folderView
-	draft    *alarmDraft
+	checking     bool       // an update check asked for from the screen, still out
+	colors       bool       // the custom colors editor open on the Display card
+	folder       folderView // the slideshow's folder list, as far as it has been opened
+	draft        *alarmDraft
+	forgetInAddr string
+	forgetInArm  time.Time
 }
 
 // settings is what the settings screen shows, gathered by the display each frame.
 type settings struct {
-	cat         category
-	picker      string // the row whose list of choices is open, or empty
-	cardScroll  int    // how far the card is scrolled, in pixels
-	pickScroll  int    // how far an open list is scrolled
-	brightness  int    // ceiling, percent
-	auto        bool
-	muted       bool
-	wakeWord    string
-	weather     string // the weather source's name
-	volume      int    // step out of media.VolumeSteps
-	night       string
-	wifi        string
-	wifiName    string // the network joined, or what the Wi-Fi is doing
-	wifiOK      bool   // Wi-Fi is managed here, so it can be changed
-	addressSet  string // how the address is set, for its row; empty where the screen cannot change it
-	btProxy     bool
-	btSCOff     bool       // the controller's Secure Connections turned off (btaudio secureconn.go)
-	btSCFixed   bool       // and not this device's to change: athena on mainline has them off for good
-	checking    bool       // an update check from the screen is out
-	colors      bool       // the custom colors editor is open
-	demo        bool       // placeholders for the owner's details, for published screenshots
-	folder      folderView // the slideshow folder list, while it is open
-	name        string
-	version     string
-	slot        string
-	address     string
-	sendspin    bool
-	insecureTLS bool
-	restartArm  time.Time // set after a first tap on Restart
-	forgetArm   time.Time // set after a first tap on Forget, where there is one
-	now         time.Time
+	cat          category
+	picker       string // the row whose list of choices is open, or empty
+	cardScroll   int    // how far the card is scrolled, in pixels
+	pickScroll   int    // how far an open list is scrolled
+	brightness   int    // ceiling, percent
+	auto         bool
+	muted        bool
+	wakeWord     string
+	weather      string // the weather source's name
+	volume       int    // step out of media.VolumeSteps
+	night        string
+	wifi         string
+	wifiName     string // the network joined, or what the Wi-Fi is doing
+	wifiOK       bool   // Wi-Fi is managed here, so it can be changed
+	addressSet   string // how the address is set, for its row; empty where the screen cannot change it
+	btProxy      bool
+	btSCOff      bool       // the controller's Secure Connections turned off (btaudio secureconn.go)
+	btSCFixed    bool       // and not this device's to change: athena on mainline has them off for good
+	checking     bool       // an update check from the screen is out
+	colors       bool       // the custom colors editor is open
+	demo         bool       // placeholders for the owner's details, for published screenshots
+	folder       folderView // the slideshow folder list, while it is open
+	name         string
+	version      string
+	slot         string
+	address      string
+	sendspin     bool
+	insecureTLS  bool
+	restartArm   time.Time // set after a first tap on Restart
+	forgetArm    time.Time // set after a first tap on Forget, where there is one
+	forgetInAddr string
+	forgetInArm  time.Time
+	now          time.Time
 }
 
 // sheetView is everything a settings card is made from: the gathered settings and the features'

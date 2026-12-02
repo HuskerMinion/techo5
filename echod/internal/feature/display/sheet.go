@@ -468,6 +468,18 @@ func forgetRow(sv sheetView, name string) settingRow {
 	return row
 }
 
+func forgetInputRow(sv sheetView, in btaudio.InputDevice) settingRow {
+	sub := tr("not_connected")
+	if in.Connected {
+		sub = tr("ui_bt_connected")
+	}
+	row := settingRow{id: "btinforget:" + in.Address, label: fmt.Sprintf(tr("forget_device"), in.Name), sub: sub, kind: ctlDanger, button: tr("ui_forget")}
+	if strings.EqualFold(sv.st.forgetInAddr, in.Address) && !sv.st.forgetInArm.IsZero() && sv.now.Sub(sv.st.forgetInArm) < restartWindow {
+		row.sub, row.button = tr("ui_tap_again_to_forget_it"), tr("ui_confirm")
+	}
+	return row
+}
+
 // connectionRows are the Connections card's: Wi-Fi, Bluetooth audio, Secure Connections, and the
 // Bluetooth proxy.
 func connectionRows(sv sheetView) []settingRow {
@@ -502,6 +514,9 @@ func connectionRows(sv sheetView) []settingRow {
 		rows = append(rows, forgetRow(sv, name))
 	}
 	if bt.Available {
+		for _, in := range bt.Inputs {
+			rows = append(rows, forgetInputRow(sv, in))
+		}
 		rows = append(rows, settingRow{id: "pair", label: tr("pair_a_new_device"), sub: tr("put_it_in_pairing_mode_first"), kind: ctlButton, button: tr("ui_pair")})
 	}
 	// Off for a phone that pairs and is dropped a second or two later (#183). Changing it powers the
@@ -1483,6 +1498,19 @@ func (d *Display) rowTap(id string, p part, opt int) {
 	case "night", "atnight", "nightstyle", "clock", "clockstyle", "font", "textsize", "skin", "clockpos", "weatherpos", "datecolor", "glancesize", "glancemusic", "camtime", "camfit", "cambands", "camshade", "answertime", "idledim", "callring", "turnstyle", "timerstyle", "radarsrc", "calendars", "calpopwhen", "calpopallday", "calpopcals", "musicstrip", "follow", "awayoff", "slideshow", "photoevery", "screenlang", "newtimer", "sleep", "sunrise",
 		"timezone", "wakeword", "waketone", "ttsvoice", "quiet", "output", "clocktap", "callscreen", "musiclayout":
 		d.openPicker(id)
+	default:
+		if addr, ok := strings.CutPrefix(id, "btinforget:"); ok && addr != "" {
+			d.mu.Lock()
+			armed := strings.EqualFold(d.forgetInAddr, addr) && !d.forgetInArm.IsZero() && time.Since(d.forgetInArm) < restartWindow
+			d.forgetInAddr, d.forgetInArm = "", time.Time{}
+			if !armed {
+				d.forgetInAddr, d.forgetInArm = addr, time.Now()
+			}
+			d.mu.Unlock()
+			if armed {
+				safe.Go("bluetooth forget input from the screen", func() { btaudio.Get().ForgetInput(addr) })
+			}
+		}
 	}
 }
 

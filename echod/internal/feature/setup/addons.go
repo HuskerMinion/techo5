@@ -85,7 +85,7 @@ func addonsAsk(w http.ResponseWriter, v catalog.Version, files []catalog.File, a
 		fmt.Fprintf(w, `<li>%s</li>`, trf("web_addons_downloads_s", strings.Join(fs, ", ")))
 	}
 	addonsCapabilities(w, v)
-	fmt.Fprintf(w, `<li>%s</li></ul>`, trf("web_addons_uses_d_d", v.MemoryMB, v.DiskMB))
+	fmt.Fprintf(w, `<li>%s</li></ul>`, trf("web_addons_uses_d_d", v.MemoryMB+v.TmpMB, v.DiskMB))
 }
 
 // capabilityLines are the keys of what each capability of the add-on API says on the consent screen,

@@ -3,10 +3,14 @@
 package btaudio
 
 import (
+	"path/filepath"
 	"slices"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/HuskerMinion/techo5/echod/internal/config"
+	"github.com/HuskerMinion/techo5/echod/internal/lib/bluez"
 )
 
 type fakeModeAdapter struct {
@@ -150,5 +154,50 @@ func TestNoAdapterDoesNotHoldTheProxy(t *testing.T) {
 	f.SetPairing(true)
 	if *held != 0 || len(*steps) != 0 {
 		t.Fatalf("without adapter: held=%d steps=%v", *held, *steps)
+	}
+}
+
+func TestHIDInputGatesAndAndroidDualUUIDPhoneClassification(t *testing.T) {
+	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	if IsAllowedInputAddress("") {
+		t.Fatal("empty address must never satisfy IsAllowedInputAddress")
+	}
+	_ = config.Set().Bluetooth().AddInput("E4:17:D8:AA:BB:CC", "8BitDo Pro 2", "gamepad")
+	if IsAllowedInputAddress("") {
+		t.Fatal("empty address must still fail IsAllowedInputAddress when inputs are saved")
+	}
+	if inputsHere && !IsAllowedInputAddress("e4:17:d8:aa:bb:cc") {
+		t.Fatal("saved input MAC rejected on screen build")
+	}
+
+	// Stock Android 9+ phone advertising both AudioSource (0x110a) and HID (0x1124) is NOT pure HID,
+	// whereas a keyboard or gamepad with HID=true and no audio UUIDs IS pure HID.
+	androidPhone := bluez.Device{
+		Address: "AA:BB:CC:00:11:22",
+		Icon:    "phone",
+		HID:     true,
+		UUIDs:   []string{bluez.AudioSource, bluez.HIDClassic},
+	}
+	if isPureHID(androidPhone) {
+		t.Fatal("Android phone with HidDeviceService (0x1124 + AudioSource) misclassified as pure HID")
+	}
+	pureKeyboard := bluez.Device{
+		Address: "AA:BB:CC:33:44:55",
+		Icon:    "input-keyboard",
+		HID:     true,
+		UUIDs:   []string{bluez.HIDClassic},
+	}
+	if !isPureHID(pureKeyboard) {
+		t.Fatal("Bluetooth keyboard not classified as pure HID")
+	}
+
+	// Verify setInputChosen + isInputChosenLocked under f.mu without deadlock.
+	f := &Feature{}
+	f.setInputChosen("AA:BB:CC:33:44:55", true)
+	f.mu.Lock()
+	chosen := f.isInputChosenLocked("aa:bb:cc:33:44:55")
+	f.mu.Unlock()
+	if !chosen {
+		t.Fatal("isInputChosenLocked did not match chosen input")
 	}
 }

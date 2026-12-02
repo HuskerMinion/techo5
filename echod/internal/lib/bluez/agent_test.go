@@ -79,3 +79,36 @@ func TestAgentAllowsOneDevicePairing(t *testing.T) {
 	}
 	done() // idempotent: a caller may both defer it and call it early
 }
+
+func TestAgentAuthorizesHIDOnlyForApprovedInputDevices(t *testing.T) {
+	approved := map[string]bool{"/org/bluez/hci0/dev_E4_17_D8_AA_BB_CC": true}
+	pairing := true
+	var typedCode string
+	g := agent{
+		pairing:    func() bool { return pairing },
+		hidAllowed: func(path string) bool { return approved[path] },
+		typeCode:   func(_, code string) { typedCode = code },
+	}
+
+	// Unapproved phone or rogue keyboard cannot authorize HID or HOGP even during pairing mode.
+	for _, uuid := range []string{HIDClassic, HIDOverGATT} {
+		if g.AuthorizeService("/org/bluez/hci0/dev_11_22_33_44_55_66", uuid) == nil {
+			t.Fatalf("unapproved device authorized %s", uuid)
+		}
+		if g.AuthorizeService("/org/bluez/hci0/dev_E4_17_D8_AA_BB_CC", uuid) != nil {
+			t.Fatalf("approved input device refused %s", uuid)
+		}
+	}
+	if g.DisplayPasskey("/org/bluez/hci0/dev_11_22_33_44_55_66", 42007, 0) == nil {
+		t.Fatal("DisplayPasskey accepted unapproved HID device")
+	}
+	if g.DisplayPasskey("/org/bluez/hci0/dev_E4_17_D8_AA_BB_CC", 42007, 0) != nil || typedCode != "042007" {
+		t.Fatalf("DisplayPasskey approved: typedCode=%q, want 042007", typedCode)
+	}
+
+	// Outside pairing mode, DisplayPasskey is refused even for a known path.
+	pairing = false
+	if g.DisplayPasskey("/org/bluez/hci0/dev_E4_17_D8_AA_BB_CC", 999999, 0) == nil {
+		t.Fatal("DisplayPasskey accepted outside pairing mode")
+	}
+}

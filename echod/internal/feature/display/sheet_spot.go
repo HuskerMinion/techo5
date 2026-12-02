@@ -483,7 +483,7 @@ func (d *Display) sheetGesture(g touch.Gesture) {
 func (d *Display) sheetView(now time.Time) sheetView {
 	d.mu.Lock()
 	st := settings{cat: d.cat, picker: d.picker, cardScroll: d.cardScroll, pickScroll: d.pickScroll,
-		brightness: d.ceiling, auto: d.autoOn, now: now, restartArm: d.restartArm, forgetArm: d.forgetArm, checking: d.checking,
+		brightness: d.ceiling, auto: d.autoOn, now: now, restartArm: d.restartArm, forgetArm: d.forgetArm, forgetInAddr: d.forgetInAddr, forgetInArm: d.forgetInArm, checking: d.checking,
 		folder: d.folder, demo: now.Before(d.demoUntil)}
 	var draft *alarmDraft
 	if d.draft != nil {

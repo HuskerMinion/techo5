@@ -44,6 +44,10 @@ import (
 // through it to its add-on.
 var Root = "/data/techo5-addons"
 
+// RunDir is where per-add-on runtime sockets and scratch tmpfs folders (/run/techo5-addons/<id>/tmp)
+// live in RAM.
+var RunDir = "/run/techo5-addons"
+
 // Restarting: soon after an add-on that ran a while stops, then backing off to a minute for one that
 // keeps stopping at once, and giving up after giveUpAfter of those in a row; Start tries again.
 var (
@@ -120,6 +124,8 @@ type addon struct {
 	firewall       string // why its ports may not be open, when they may not
 
 	writes writeMeter // how much it writes to storage (writes.go)
+
+	tmpMounted int // MB of scratch tmpfs currently mounted for it
 
 	cancel context.CancelFunc
 	done   chan struct{} // closed when its supervising loop has ended
@@ -430,6 +436,7 @@ func (m *Manager) Run(ctx context.Context) error {
 	m.fw.reset()
 	if canDrop() {
 		killStrays()
+		unmountStaleTmps(RunDir)
 	}
 	m.mu.Lock()
 	m.ctx = ctx
@@ -677,16 +684,36 @@ func (m *Manager) keep(ctx context.Context, a *addon, done chan struct{}) {
 		}
 	}
 
+	if man.TmpMB > 0 && c != nil {
+		sp.Env = append(sp.Env, addonapi.EnvTmp+"="+filepath.Join(RunDir, rec.ID, "tmp"))
+	}
+
 	wait, quick := restartFirst, 0
 	for {
 		// A device short of memory now may not be in a minute: this is a failure to start like any
 		// other, tried again after the backoff and given up on with the rest.
-		if ok, why := fits(man.MemoryMB); !ok {
+		if ok, why := fits(man.MemoryMB + man.TmpMB); !ok {
 			lf.Note("not started: " + why)
 			m.set(a, StateNoMemory, why)
 			exited(a)
 			quick++
+		} else if ok, why := m.reserveTmp(a, man.TmpMB, c != nil); !ok {
+			lf.Note("not started: " + why)
+			m.set(a, StateNoMemory, why)
+			exited(a)
+			quick++
+		} else if _, err := mountTmp(RunDir, rec.ID, man.TmpMB, c); err != nil {
+			m.releaseTmp(a)
+			lf.Note("could not start: " + err.Error())
+			slog.Warn("addons: mounting scratch tmpfs", "id", rec.ID, "err", err)
+			m.set(a, StateFailed, err.Error())
+			exited(a)
+			quick++
 		} else if p, err := spawn(sp); err != nil {
+			if man.TmpMB > 0 && c != nil {
+				unmountTmp(RunDir, rec.ID)
+				m.releaseTmp(a)
+			}
 			lf.Note("could not start: " + err.Error())
 			slog.Warn("addons: an add-on could not start", "id", rec.ID, "err", err)
 			m.set(a, StateFailed, err.Error())
@@ -721,6 +748,10 @@ func (m *Manager) keep(ctx context.Context, a *addon, done chan struct{}) {
 				m.wroteLast(a, p)
 				m.fw.closeFor(rec.ID)
 				cleanUp(c, rec.ID)
+				if man.TmpMB > 0 && c != nil {
+					unmountTmp(RunDir, rec.ID)
+					m.releaseTmp(a)
+				}
 				lf.Note("stopped")
 				m.set(a, StateStopped, "")
 				return
@@ -729,6 +760,10 @@ func (m *Manager) keep(ctx context.Context, a *addon, done chan struct{}) {
 			m.wroteLast(a, p)
 			m.fw.closeFor(rec.ID)
 			cleanUp(c, rec.ID)
+			if man.TmpMB > 0 && c != nil {
+				unmountTmp(RunDir, rec.ID)
+				m.releaseTmp(a)
+			}
 			ran := m.clock.Now().Sub(start)
 			why := "exited"
 			if err != nil {
@@ -772,6 +807,33 @@ func (m *Manager) keep(ctx context.Context, a *addon, done chan struct{}) {
 			wait = min(wait*2, restartMost)
 		}
 	}
+}
+
+// reserveTmp reserves mb of simultaneous scratch tmpfs budget for a when unprivileged.
+func (m *Manager) reserveTmp(a *addon, mb int, unpriv bool) (bool, string) {
+	if mb <= 0 || !unpriv {
+		return true, ""
+	}
+	capMB := tmpCapMB()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	used := 0
+	for _, other := range m.addons {
+		if other != a {
+			used += other.tmpMounted
+		}
+	}
+	if used+mb > capMB {
+		return false, fmt.Sprintf("needs %d MB of scratch memory, and running add-ons already hold %d of %d MB", mb, used, capMB)
+	}
+	a.tmpMounted = mb
+	return true, ""
+}
+
+func (m *Manager) releaseTmp(a *addon) {
+	m.mu.Lock()
+	a.tmpMounted = 0
+	m.mu.Unlock()
 }
 
 // wroteLast counts the last of what an add-on's program wrote, once it has exited.
@@ -1149,8 +1211,11 @@ func (m *Manager) Install(ctx context.Context, id, version, shown string, agreed
 	if shown != catalog.Shown(entry, v) {
 		return ErrChanged
 	}
-	if ok, why := fits(v.MemoryMB); !ok {
+	if ok, why := fits(v.MemoryMB + v.TmpMB); !ok {
 		return errors.New("addons: it " + why)
+	}
+	if v.TmpMB > tmpCapMB() {
+		return fmt.Errorf("addons: it needs %d MB of scratch memory, and this device allows at most %d MB", v.TmpMB, tmpCapMB())
 	}
 	if why := m.capProblem(v.Capabilities); why != "" {
 		return errors.New("addons: it " + why)
@@ -1239,8 +1304,19 @@ func (m *Manager) offer(rec record) (catalog.Addon, catalog.Version, *Offer) {
 		return entry, v, nil
 	}
 	o := &Offer{Version: v.Version, More: v.Asks(m.device().Arch).More(rec.Agreed), Shown: catalog.Shown(entry, v)}
-	if ok, why := fits(v.MemoryMB); !ok {
+	m.mu.Lock()
+	heldMB := 0
+	if cur := m.addons[rec.ID]; cur != nil {
+		heldMB = cur.tmpMounted
+		if cur.cancel != nil {
+			heldMB += cur.man.MemoryMB
+		}
+	}
+	m.mu.Unlock()
+	if ok, why := fits(max((v.MemoryMB+v.TmpMB)-heldMB, 0)); !ok {
 		o.Problem = "it " + why
+	} else if v.TmpMB > tmpCapMB() {
+		o.Problem = fmt.Sprintf("it needs %d MB of scratch memory, and this device allows at most %d MB", v.TmpMB, tmpCapMB())
 	} else if why := m.capProblem(v.Capabilities); why != "" {
 		o.Problem = "it " + why
 	}
@@ -1508,6 +1584,7 @@ func (m *Manager) Remove(id string, keepState bool) (err error) {
 	}
 	defer func() { end(err) }()
 	m.stop(a)
+	unmountTmp(RunDir, id)
 	m.fw.closeFor(id)
 	m.mu.Lock()
 	rec, man := a.rec, a.man
@@ -1666,8 +1743,10 @@ func (m *Manager) Available() []Listing {
 		l := Listing{Addon: a, Installed: installed[a.ID]}
 		if v, ok := a.Newest(d); ok {
 			l.Version, l.Runs = v, true
-			if ok, why := fits(v.MemoryMB); !ok {
+			if ok, why := fits(v.MemoryMB + v.TmpMB); !ok {
 				l.Runs, l.Why = false, why
+			} else if v.TmpMB > tmpCapMB() {
+				l.Runs, l.Why = false, fmt.Sprintf("needs %d MB of scratch memory, and this device allows at most %d MB", v.TmpMB, tmpCapMB())
 			} else if why := m.capProblem(v.Capabilities); why != "" {
 				l.Runs, l.Why = false, why
 			}

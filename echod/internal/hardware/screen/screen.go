@@ -143,6 +143,7 @@ type Device struct {
 	// yieldMu serializes Yield, Reclaim, Present and PresentFrame when an add-on takes the panel.
 	yieldMu sync.Mutex
 	yielded bool
+	revoked bool
 	granted []savedNode
 }
 

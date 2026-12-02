@@ -229,17 +229,18 @@ func (s *Server) Open(g Grant) (string, error) {
 	}
 	_ = os.Chmod(s.Dir, 0o755)
 	dir := filepath.Join(s.Dir, g.ID)
-	_ = os.RemoveAll(dir)
-	// The folder stays root's, 0711: the add-on can reach its socket through it and can put nothing in
-	// it, so it cannot fill /run, which is RAM and has no quota of its own.
-	if err := os.Mkdir(dir, 0o711); err != nil {
+	// The folder stays root's, 0711: the add-on can reach its socket (and its tmpfs at tmp/, when
+	// mounted) through it and can put nothing in dir itself, so it cannot fill /run.
+	if err := os.MkdirAll(dir, 0o711); err != nil {
 		return "", err
 	}
 	_ = os.Chmod(dir, 0o711)
 	path := filepath.Join(dir, SocketName)
+	_ = os.Remove(path)
+	_ = os.Remove(filepath.Join(dir, AudioSocketName))
 	ln, err := net.Listen("unix", path)
 	if err != nil {
-		_ = os.RemoveAll(dir)
+		_ = os.Remove(dir)
 		return "", err
 	}
 	// The socket is the add-on's user's alone, mode 0600: nobody else but root can connect to it, and
@@ -250,7 +251,8 @@ func (s *Server) Open(g Grant) (string, error) {
 	}
 	if err != nil {
 		ln.Close()
-		_ = os.RemoveAll(dir)
+		_ = os.Remove(path)
+		_ = os.Remove(dir)
 		return "", fmt.Errorf("serve: giving the socket to the add-on's user: %w", err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -300,7 +302,9 @@ func (s *Server) Close(id string) {
 	s.panelDrop(a, true)
 	s.screenDrop(a)
 	s.haClose(a)
-	_ = os.RemoveAll(a.dir)
+	_ = os.Remove(filepath.Join(a.dir, SocketName))
+	_ = os.Remove(filepath.Join(a.dir, AudioSocketName))
+	_ = os.Remove(a.dir)
 }
 
 // Grant is what an open add-on was granted.

@@ -51,8 +51,9 @@ export KBUILD_BUILD_USER=techo5 KBUILD_BUILD_HOST=athena-build
 # v1.2.24's, 2026-10-20 12:00 the echo reference and panic on an RCU stall, 2026-10-23 12:00 the
 # 0x35 panel on Amazon's DSI link (#187), 2026-10-26 12:00 the GPU on panfrost (#306), 2026-10-26
 # 18:00 the JPEG encoder, 2026-11-29 12:00 nat, mangle and the mac match for the sign-in hotspot,
-# 2026-12-02 12:00 BT_HIDP, UHID and HID_NINTENDO for Bluetooth game controllers.
-export KBUILD_BUILD_TIMESTAMP="2026-12-02 12:00:00 UTC" KBUILD_BUILD_VERSION=1
+# 2026-12-02 12:00 BT_HIDP, UHID and HID_NINTENDO for Bluetooth game controllers, 2026-12-02 21:00
+# USB_CONFIGFS_F_HID (#838).
+export KBUILD_BUILD_TIMESTAMP="2026-12-02 21:00:00 UTC" KBUILD_BUILD_VERSION=1
 export LC_ALL=C TZ=UTC
 
 mkdir -p "$WORK/cache" "$OUT"
@@ -136,7 +137,8 @@ for want in 'CONFIG_SND_SOC_MT8183_ATHENA=y' 'CONFIG_SND_SOC_TAS5805M=y' 'CONFIG
 		'CONFIG_THERMAL_DEFAULT_GOV_POWER_ALLOCATOR=y' 'CONFIG_MEDIA_SUPPORT=y' 'CONFIG_VIDEO_DEV=y' \
 		'CONFIG_MTK_SENINF30=y' 'CONFIG_MTK_CAMSV=y' 'CONFIG_PHY_MTK_MIPI_CSI_0_5=y' 'CONFIG_VIDEO_OV13855=y' \
 		'CONFIG_DRM_PANFROST=y' 'CONFIG_PM_DEVFREQ=y' 'CONFIG_DEVFREQ_GOV_SIMPLE_ONDEMAND=y' 'CONFIG_DEVFREQ_THERMAL=y' \
-		'CONFIG_VIDEO_MEDIATEK_JPEG=y' 'CONFIG_BT_HIDP=y' 'CONFIG_UHID=y' 'CONFIG_HID_NINTENDO=y' 'CONFIG_NINTENDO_FF=y'; do
+		'CONFIG_VIDEO_MEDIATEK_JPEG=y' 'CONFIG_BT_HIDP=y' 'CONFIG_UHID=y' 'CONFIG_HID_NINTENDO=y' 'CONFIG_NINTENDO_FF=y' \
+		'CONFIG_USB_CONFIGFS_F_HID=y'; do
 	grep -qxF "$want" .config || { echo "config check failed: $want" >&2; exit 1; }
 done
 # The Wi-Fi firewall (rootfs usr/local/sbin/techo5-firewall), the video decoder's fence

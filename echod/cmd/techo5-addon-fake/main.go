@@ -119,12 +119,24 @@ func run(manifest, values, socket, family string, program []string, in io.Reader
 		return err
 	}
 	defer s.Close(m.ID)
+	var tmpDir string
+	if m.TmpMB > 0 {
+		dir, err := os.MkdirTemp("", "techo5-addon-tmp")
+		if err != nil {
+			return err
+		}
+		defer os.RemoveAll(dir)
+		tmpDir = dir
+	}
 	// The name bar says the name the add-on's catalog entry gives it; the fake has only its id.
 	d.id, d.name = m.ID, m.ID
 	fmt.Fprintf(out, "serving %s on %s\n", m.ID, path)
 	if len(program) > 0 {
 		cmd := exec.Command(program[0], program[1:]...)
 		cmd.Env = append(os.Environ(), addonapi.EnvSocket+"="+path)
+		if tmpDir != "" {
+			cmd.Env = append(cmd.Env, addonapi.EnvTmp+"="+tmpDir)
+		}
 		cmd.Stdout, cmd.Stderr = out, out
 		if err := cmd.Start(); err != nil {
 			return err
@@ -132,6 +144,9 @@ func run(manifest, values, socket, family string, program []string, in io.Reader
 		defer func() { _ = cmd.Process.Kill(); _ = cmd.Wait() }()
 	} else {
 		fmt.Fprintf(out, "run the add-on with:\n  export %s=%s\n", addonapi.EnvSocket, path)
+		if tmpDir != "" {
+			fmt.Fprintf(out, "  export %s=%s\n", addonapi.EnvTmp, tmpDir)
+		}
 	}
 	return d.keyboard(in, m)
 }
@@ -295,7 +310,7 @@ func (d *fake) Media(id, op string, p addonapi.MediaPlay) (string, error) {
 		prev := d.endLocked(addonapi.MediaReplaced)
 		d.mediaSeq++
 		media := fmt.Sprint(d.mediaSeq)
-		d.media, d.pos, d.posAt = addonapi.MediaState{Media: media, Kind: p.Kind, State: addonapi.MediaBuffering}, 0, time.Now()
+		d.media, d.pos, d.posAt = addonapi.MediaState{Media: media, Kind: p.Kind, State: addonapi.MediaBuffering}, time.Duration(p.StartMs)*time.Millisecond, time.Now()
 		d.mu.Unlock()
 		if prev != nil {
 			d.srv.MediaEnded(d.id, *prev)

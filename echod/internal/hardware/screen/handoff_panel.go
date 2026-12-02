@@ -2,7 +2,11 @@
 
 package screen
 
-import "errors"
+import (
+	"errors"
+
+	"github.com/HuskerMinion/techo5/echod/pkg/addonapi"
+)
 
 // PanelInfo is for the same calls as on an Echo's panel (handoff.go); add-ons do not run on an
 // Android Panel.
@@ -14,11 +18,16 @@ type PanelInfo struct {
 	Width      int
 	Height     int
 	Rotation   int
+	Inputs     []addonapi.PanelInput
 }
+
+var AllowInputAddress = func(string) bool { return false }
 
 func (d *Device) Yield(uint32) (PanelInfo, error) {
 	return PanelInfo{}, errors.New("screen: panel app surface cannot be yielded")
 }
+
+func (d *Device) SyncInputs(uint32) []addonapi.PanelInput { return nil }
 
 func (d *Device) Revoke() {}
 

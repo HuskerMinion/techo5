@@ -227,3 +227,61 @@ func TestPanelTouchesTopSwipeExitAndPreemption(t *testing.T) {
 		t.Fatalf("let-in preemption calls=%v", h.calls)
 	}
 }
+
+func TestPanelMultiTouchHoldJumpAndTopEdgeExit(t *testing.T) {
+	h := &panelTestHost{owner: "games"}
+	oldHost, oldChime, oldYield, oldRevoke, oldReclaim := addonHost, panelExitChime, panelYield, panelRevoke, panelReclaim
+	t.Cleanup(func() {
+		addonHost, panelExitChime, panelYield, panelRevoke, panelReclaim = oldHost, oldChime, oldYield, oldRevoke, oldReclaim
+	})
+	addonHost = func() screenHost { return h }
+	panelExitChime = func() {}
+	panelYield = func(*screen.Device, uint32) (screen.PanelInfo, error) {
+		return screen.PanelInfo{
+			Kind:   addonapi.PanelDRM,
+			Device: "/dev/dri/card0",
+			Width:  800, Height: 1280, Rotation: 270,
+			Inputs: []addonapi.PanelInput{{Path: "/dev/input/event7", Name: "8BitDo Pro 2", Kind: "gamepad"}},
+		}, nil
+	}
+	panelRevoke = func(*screen.Device) {}
+	panelReclaim = func(*screen.Device) {}
+
+	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	d := &Display{on: true, poke: make(chan struct{}, 1), light: &esphome.Light{}}
+	h.d = d
+	lease, err := d.takePanel("games", 30003)
+	if err != nil || len(lease.Inputs) != 1 || lease.Inputs[0].Path != "/dev/input/event7" {
+		t.Fatalf("takePanel lease = %+v, %v", lease, err)
+	}
+
+	// Finger 0 holds D-pad Right while Finger 1 taps Jump, then Finger 1 swipes down from the top bezel to exit.
+	d.panelContact(touch.Contact{ID: 0, Phase: touch.ContactDown, X: 140, Y: 360})
+	d.panelContact(touch.Contact{ID: 1, Phase: touch.ContactDown, X: 780, Y: 360})
+	d.panelContact(touch.Contact{ID: 1, Phase: touch.ContactUp, X: 780, Y: 360})
+	d.panelContact(touch.Contact{ID: 1, Phase: touch.ContactDown, X: 480, Y: 8})
+	d.panelContact(touch.Contact{ID: 1, Phase: touch.ContactMove, X: 482, Y: 92})
+	if h.PanelOwner() != "" {
+		t.Fatal("top-edge swipe on second finger did not end panel lease while first finger held D-pad")
+	}
+	// Remaining lifts from both fingers are swallowed until fingerDown(false).
+	d.panelContact(touch.Contact{ID: 1, Phase: touch.ContactUp, X: 482, Y: 95})
+	d.panelContact(touch.Contact{ID: 0, Phase: touch.ContactUp, X: 140, Y: 360})
+	if !d.panelActive() {
+		t.Fatal("panelActive() went false before fingerDown(false)")
+	}
+	d.fingerDown(false)
+	if d.panelActive() {
+		t.Fatal("panelActive() stayed true after fingerDown(false)")
+	}
+
+	want := []string{
+		"panel-touch games down 140,360",
+		"panel-touch games#1 down 780,360",
+		"panel-touch games#1 up 780,360",
+		"release-panel games gesture",
+	}
+	if !slices.Equal(h.calls, want) {
+		t.Fatalf("multi-touch calls =\n%v\nwant:\n%v", h.calls, want)
+	}
+}
