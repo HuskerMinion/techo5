@@ -56,10 +56,10 @@ var wcDigits atomic.Bool
 // world_clock.cpp draws it: up to three places side by side, each its name, its clock (a dial, classic or
 // calm, or the time in digits) and how far it is from the screen's time. The clock takes the largest
 // size its column leaves; the offset line stays only where it costs the clock nothing, else the offset
-// follows the name. Its words are its translations' (English: the plugin has no Spanish).
+// follows the name. Day and offset words follow the screen's language; city names follow the plugin's table.
 var wcWords = map[string]string{
-	"offset": "%s h", "same": "Same time", "tomorrow": "Tomorrow", "yesterday": "Yesterday",
-	"z_local": "Here", "z_pacific_honolulu": "Honolulu", "z_america_anchorage": "Anchorage",
+	"offset":             "%s h",
+	"z_pacific_honolulu": "Honolulu", "z_america_anchorage": "Anchorage",
 	"z_america_los_angeles": "Los Angeles", "z_america_denver": "Denver", "z_america_chicago": "Chicago",
 	"z_america_mexico_city": "Mexico City", "z_america_new_york": "New York", "z_america_toronto": "Toronto",
 	"z_america_bogota": "Bogotá", "z_america_lima": "Lima", "z_america_santiago": "Santiago",

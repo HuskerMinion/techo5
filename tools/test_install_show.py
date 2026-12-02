@@ -636,7 +636,7 @@ class BootLogoMultiEntryAndRestore(unittest.TestCase):
                     self.files[dst] = f.read()
 
             def exec_out_to_file(self, cmd, out):
-                assert 'drop_caches' in cmd
+                assert 'drop_caches' not in cmd
                 with open(out, 'wb') as f:
                     f.write(bytes(self.flash[:8192]))
 
@@ -672,6 +672,8 @@ class BootLogoMultiEntryAndRestore(unittest.TestCase):
                     return hashlib.sha256(bytes(self.flash)).hexdigest() + '  /dev/block/mmcblk0p7'
                 if cmd.startswith('sha256sum /tmp/techo5-logo.bin'):
                     return hashlib.sha256(self.files['/tmp/techo5-logo.bin']).hexdigest() + '  logo'
+                if cmd.startswith('sha256sum /tmp/expdb.img'):
+                    return hashlib.sha256(self.files['/tmp/expdb.img']).hexdigest() + '  expdb'
                 if 'conv=notrunc' in cmd:
                     self.flash[e['offset']] ^= 0xff  # corrupt flash write
                     return ''

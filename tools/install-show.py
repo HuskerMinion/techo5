@@ -270,21 +270,27 @@ def put_logo(adb, parts, board):
     at = k['offset']
     if sha256(kaeru[:at] + logo + kaeru[at + LOGO_SIZE:]) != k['logo']:
         return "kept Amazon's boot logo: the patched bootloader would not be the one that has been run"
-    # The copy on this computer is the one that goes back if anything reads back wrong: it has to be
-    # what the unit holds now (TWRP uses /tmp; rooted LineageOS uses /data/local/tmp).
-    scratch = '/data/local/tmp' if adb.sh('test -d /data/local/tmp && echo yes') == 'yes' else '/tmp'
-    if adb.sh('sha256sum %s' % part).split(' ')[0] != sha256(saved):
-        return "kept Amazon's boot logo: expdb on the unit is not the copy saved in %s" % expdb_backup
-
-    def flash_kaeru():
+    def flash_kaeru(length):
         # From the flash rather than the page cache, which would only give back what was just written.
+        # Run drop_caches through adb.sh first so any SELinux stderr on enforcing LineageOS never merges
+        # into exec-out's binary stream.
+        adb.sh('sync; echo 3 > /proc/sys/vm/drop_caches 2>/dev/null')
         path = expdb_backup + '.readback'
-        adb.exec_out_to_file('sync; echo 3 > /proc/sys/vm/drop_caches; dd if=%s bs=4096 count=%d 2>/dev/null'
-                             % (part, (k['length'] + 4095) // 4096), path)
+        adb.exec_out_to_file('dd if=%s bs=4096 count=%d 2>/dev/null' % (part, (length + 4095) // 4096), path)
         with open(path, 'rb') as f:
-            got = f.read()[:k['length']]
+            got = f.read()[:length]
         os.remove(path)
         return sha256(got)
+
+    # The copy on this computer is the one that goes back if anything reads back wrong: it has to be
+    # what the unit holds now (TWRP uses /tmp; rooted LineageOS uses /data/local/tmp). On a re-run after
+    # put_logo already wrote TECHO5's logo, the backup still holds stock while the flash holds logo.
+    scratch = '/data/local/tmp' if adb.sh('test -d /data/local/tmp && echo yes') == 'yes' else '/tmp'
+    if adb.sh('sha256sum %s' % part).split(' ')[0] != sha256(saved):
+        for e in entries:
+            if flash_kaeru(e['length']) == e['logo']:
+                return 'the TECHO5 boot logo is already there'
+        return "kept Amazon's boot logo: expdb on the unit is not the copy saved in %s" % expdb_backup
 
     remote_logo = scratch + '/techo5-logo.bin'
     adb.push(LOGO_FILE, remote_logo)
@@ -293,15 +299,18 @@ def put_logo(adb, parts, board):
         return "kept Amazon's boot logo: the logo changed on its way to the unit"
     adb.sh('dd if=%s of=%s bs=1 seek=%d count=%d conv=notrunc 2>/dev/null; sync; '
            'rm -f %s' % (remote_logo, part, at, LOGO_SIZE, remote_logo))
-    if flash_kaeru() == k['logo']:
+    if flash_kaeru(k['length']) == k['logo']:
         return 'the TECHO5 boot logo written into expdb (p%d) and read back from the flash' % n
 
-    # Wrong on the flash: the saved copy goes back whole, now, before anything restarts the unit.
+    # Wrong on the flash: verify the pushed backup matches saved before writing it back whole.
     remote_expdb = scratch + '/expdb.img'
     adb.push(expdb_backup, remote_expdb)
-    adb.sh('dd if=%s of=%s bs=4096 2>/dev/null; sync; rm -f %s' % (remote_expdb, part, remote_expdb))
-    if flash_kaeru() == k['stock']:
-        return "kept Amazon's boot logo: writing the logo did not read back right, so the saved expdb was put back"
+    if adb.sh('sha256sum %s' % remote_expdb).split(' ')[0] == sha256(saved):
+        adb.sh('dd if=%s of=%s bs=4096 2>/dev/null; sync; rm -f %s' % (remote_expdb, part, remote_expdb))
+        if flash_kaeru(k['length']) == k['stock']:
+            return "kept Amazon's boot logo: writing the logo did not read back right, so the saved expdb was put back"
+    else:
+        adb.sh('rm -f %s' % remote_expdb)
     fail('expdb (p%d) did not read back right after the boot logo, nor after putting the saved copy back.\n'
          '   Do not restart the unit. Write the saved copy again:\n'
          '     adb push %s %s\n'
@@ -339,7 +348,7 @@ def put_logo_console(console, board):
         return "kept Amazon's boot logo: this unit's bootloader (kaeru, in expdb) is not the one the logo was made for"
     saved_on_unit = '/data/techo5-linux/expdb-pre-logo.img'
     prep = console.run(
-        'mkdir -p /data/techo5-linux && rm -f %s && dd if=%s of=%s bs=4096 2>/dev/null && sync && '
+        'mountpoint -q /data && mkdir -p /data/techo5-linux && rm -f %s && dd if=%s of=%s bs=4096 2>/dev/null && sync && '
         'p=$(sha256sum %s | cut -d" " -f1) && b=$(sha256sum %s | cut -d" " -f1) && '
         '[ -n "$p" ] && [ "$p" = "$b" ] && echo EXPDB-SAVED'
         % (saved_on_unit, part, saved_on_unit, part, saved_on_unit), 60) or ''
@@ -350,26 +359,26 @@ def put_logo_console(console, board):
     console.run('rm -f /tmp/techo5-logo.b64 /tmp/techo5-logo.bin', 5)
     for i in range(0, len(b64), 512):
         console.run("printf '%%s' '%s' >> /tmp/techo5-logo.b64" % b64[i:i + 512], 5)
-    up = console.run('base64 -d /tmp/techo5-logo.b64 > /tmp/techo5-logo.bin 2>/dev/null; rm -f /tmp/techo5-logo.b64; '
-                     'sha256sum /tmp/techo5-logo.bin', 10) or ''
-    if up.split(' ')[0] != LOGO_SHA:
+    up = (console.run('base64 -d /tmp/techo5-logo.b64 > /tmp/techo5-logo.bin 2>/dev/null; rm -f /tmp/techo5-logo.b64; '
+                      'sha256sum /tmp/techo5-logo.bin', 10) or '').strip().splitlines()
+    if not up or up[-1].split(' ')[0] != LOGO_SHA:
         console.run('rm -f /tmp/techo5-logo.bin %s' % saved_on_unit, 5)
         return "kept Amazon's boot logo: the logo changed on its way to the unit"
     blocks = (k['length'] + 4095) // 4096
     at = k['offset']
-    got = (console.run(
+    got_lines = (console.run(
         'dd if=/tmp/techo5-logo.bin of=%s bs=1 seek=%d count=%d conv=notrunc 2>/dev/null; sync; '
-        'rm -f /tmp/techo5-logo.bin; echo 3 > /proc/sys/vm/drop_caches; '
+        'rm -f /tmp/techo5-logo.bin; (echo 3 > /proc/sys/vm/drop_caches) 2>/dev/null; '
         'dd if=%s bs=4096 count=%d 2>/dev/null | head -c %d | sha256sum'
-        % (part, at, LOGO_SIZE, part, blocks, k['length']), 20) or '').split(' ')[0]
-    if got == k['logo']:
+        % (part, at, LOGO_SIZE, part, blocks, k['length']), 20) or '').strip().splitlines()
+    if got_lines and got_lines[-1].split(' ')[0] == k['logo']:
         console.run('rm -f %s' % saved_on_unit, 5)
         return 'the TECHO5 boot logo written into expdb (p%d) and read back from the flash' % n
-    restored = (console.run(
-        'dd if=%s of=%s bs=4096 2>/dev/null; sync; echo 3 > /proc/sys/vm/drop_caches; '
+    res_lines = (console.run(
+        'dd if=%s of=%s bs=4096 2>/dev/null; sync; (echo 3 > /proc/sys/vm/drop_caches) 2>/dev/null; '
         'dd if=%s bs=4096 count=%d 2>/dev/null | head -c %d | sha256sum'
-        % (saved_on_unit, part, part, blocks, k['length']), 60) or '').split(' ')[0]
-    if restored == k['stock']:
+        % (saved_on_unit, part, part, blocks, k['length']), 60) or '').strip().splitlines()
+    if res_lines and res_lines[-1].split(' ')[0] == k['stock']:
         console.run('rm -f %s' % saved_on_unit, 5)
         return "kept Amazon's boot logo: writing the logo did not read back right, so the saved expdb was put back"
     fail('expdb (p%d) did not read back right after the boot logo, nor after putting %s back.\n'
