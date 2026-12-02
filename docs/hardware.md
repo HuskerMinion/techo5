@@ -187,11 +187,12 @@ control never touched the stream and why the ring geometry is what it is.
 
 The bit-identical ch 1 was the **driver**: with the device-tree property
 `amzn,mic-downmix` present, `amzn-mt-spi-pcm.c` replaces ch 0 and ch 1 of
-every frame with their average (`(s0 + s1) / 2`). The LineageOS device trees
-(all eleven appended to the kernel) carry it, so Amazon's own build shipped
-the Show 5 downmixed too. Deleting the property with
+every frame with their average (`(s0 + s1) / 2`). Stock Fire OS (`boot.img` on
+both 1st and 2nd gen Show 5) does not set `amzn,mic-downmix`, so Amazon's own
+front end received the two microphones separately; only the LineageOS 18.1
+device trees (all eleven appended to its kernel) added it. Deleting the property with
 `tools/linux/patch-dtb.py` — no kernel rebuild — makes the driver probe with
-`mic_downmix=0` and the stream carries the two microphones separately
+`mic_downmix=0` and the stream carries the two microphones separately, matching stock Fire OS
 (verified: correlation 0.95, difference −66 dBFS RMS, no longer identical).
 The bench unit boots `techo5-linux-boot-nodownmix.img` since 2026-09-15.
 - Host-side analysis: `go run ./tools/wavstats file.wav`.

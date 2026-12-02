@@ -55,7 +55,16 @@ Do this while the device is still at home, where you can stand at it.
    Devices & services → ESPHome**, add the device with its tailnet name (`kitchen`, or
    `kitchen.your-tailnet.ts.net`) and the same encryption key. Remove the old entry that used its
    home address.
-5. **Take it where it goes,** and set up the Wi-Fi there on the device's own Wi-Fi page. That's all
+5. **Point the device's own Home Assistant address at the tailnet too.** Step 4 lets Home Assistant
+   reach the device (port 6053: entities, actions, voice and camera), while features the device
+   fetches from Home Assistant itself (photos, wallpapers, weather forecasts, calendars and Home
+   Assistant cameras) go the other way, using the Home Assistant URL stored on the device. If that
+   URL is still a home LAN address (`http://192.168.x.y:8123` or `http://homeassistant.local:8123`),
+   it won't resolve once the device is away. Set it to Home Assistant's tailnet address or MagicDNS
+   name (`http://100.x.y.z:8123` or `http://homeassistant.your-tailnet.ts.net:8123`) using
+   **Connect to Home Assistant** on the setup page or the [`home_assistant` action](actions.md), and
+   allow `tag:techo5` to reach `tag:homeassistant` on `tcp:8123` in your [access rules](#access-rules).
+6. **Take it where it goes,** and set up the Wi-Fi there on the device's own Wi-Fi page. That's all
    anyone there has to do: it rejoins the tailnet by itself.
 
 The **Tailscale** switch, in Home Assistant and on the screen, stops it and starts it again; stopped,
@@ -123,8 +132,9 @@ nothing. Then adjust to taste:
     "tag:homeassistant": ["autogroup:admin"]
   },
   "grants": [
-    {"src": ["tag:homeassistant"], "dst": ["tag:techo5"], "ip": ["tcp:6053"]},
-    {"src": ["autogroup:admin"],   "dst": ["tag:techo5"], "ip": ["tcp:8181", "tcp:22"]}
+    {"src": ["tag:homeassistant"], "dst": ["tag:techo5"],        "ip": ["tcp:6053"]},
+    {"src": ["tag:techo5"],        "dst": ["tag:homeassistant"], "ip": ["tcp:8123"]},
+    {"src": ["autogroup:admin"],   "dst": ["tag:techo5"],        "ip": ["tcp:8181", "tcp:22"]}
   ]
 }
 ```
