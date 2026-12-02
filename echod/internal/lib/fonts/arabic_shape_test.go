@@ -2,19 +2,19 @@ package fonts
 
 import (
 	"bytes"
+	"os"
+	"testing"
+
 	ttf "github.com/go-text/typesetting/font"
 	"golang.org/x/image/font"
 	"golang.org/x/image/font/opentype"
 	"golang.org/x/image/font/sfnt"
-	"os"
-	"testing"
 )
 
 func TestArabicShaping(t *testing.T) {
 	face := arabicFace(t, 48)
-	st := face
 	word := "\u0645\u0631\u062d\u0628\u0627"
-	sh := st.shape(word)
+	sh := face.shape(word)
 	if sh == nil || len(sh.glyphs) == 0 {
 		t.Fatal("Arabic shaping unavailable")
 	}
@@ -29,7 +29,6 @@ func TestArabicShaping(t *testing.T) {
 		if !naive[sfnt.GlyphIndex(g.GlyphID)] {
 			joined = true
 		}
-		t.Logf("glyph=%d cluster=%d advance=%v", g.GlyphID, g.ClusterIndex, g.XAdvance)
 	}
 	if !joined {
 		t.Fatal("Arabic contextual shaping not detected")
@@ -80,28 +79,53 @@ func arabicFace(t *testing.T, size float64) *Stack {
 	return st
 }
 
-func TestArabicGlyphCoverage(t *testing.T) {
-	st := arabicFace(t, 42)
-	for i, layer := range st.layers {
-		var buf sfnt.Buffer
-		for _, r := range []rune{0x0028, 0x0029, 0x061F, 0x0645} {
-			g, err := layer.Font.GlyphIndex(&buf, r)
-			t.Logf("layer=%d rune=U+%04X glyph=%d err=%v", i, r, g, err)
+func TestArabicDigitRendering(t *testing.T) {
+	face := arabicFace(t, 42)
+	for _, digits := range []string{"123", "\u0661\u0662\u0663", "\u06f1\u06f2\u06f3"} {
+		_, rr := displayRuns(face, "\u0645\u0631\u062d\u0628\u0627 "+digits)
+		found := false
+		for _, r := range rr {
+			if r.text != digits {
+				continue
+			}
+			found = true
+			if r.shape != nil {
+				last := -1
+				for _, g := range r.shape.glyphs {
+					if g.ClusterIndex < last {
+						t.Errorf("reversed digits in %q", digits)
+					}
+					last = g.ClusterIndex
+				}
+			}
+		}
+		if !found {
+			t.Errorf("digit run not found for %q", digits)
 		}
 	}
 }
 
-func TestArabicMissingGlyphs(t *testing.T) {
+func TestArabicFontFallback(t *testing.T) {
 	face := arabicFace(t, 42)
-	_, rr := displayRuns(face, "\u0645\u0631\u062d\u0628\u0627 (\u0628\u0643\u0645)")
-	for _, r := range rr {
-		if r.shape == nil {
-			continue
-		}
-		for _, g := range r.shape.glyphs {
-			if g.GlyphID == 0 {
-				t.Errorf("missing glyph in shaped run %q at cluster %d", r.text, g.ClusterIndex)
+	for _, text := range []string{"(\u0645\u0631\u062d\u0628\u0627)", "\u0645\u0631\u062d\u0628\u0627 (\u0628\u0643\u0645)", " \u0645\u0631\u062d\u0628\u0627", "\u0645\u0631\u062d\u0628\u0627 Home Assistant"} {
+		_, rr := displayRuns(face, text)
+		shapedAny := false
+		for _, r := range rr {
+			if r.shape == nil {
+				continue
 			}
+			shapedAny = true
+			if r.shape.font != face.layers[1].Font {
+				t.Errorf("incorrect shaping font for %q", r.text)
+			}
+			for _, g := range r.shape.glyphs {
+				if g.GlyphID == 0 {
+					t.Errorf("missing glyph in %q", r.text)
+				}
+			}
+		}
+		if !shapedAny {
+			t.Errorf("no Arabic shaping for %q", text)
 		}
 	}
 }

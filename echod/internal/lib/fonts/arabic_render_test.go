@@ -1,13 +1,14 @@
 package fonts
 
 import (
-	"golang.org/x/image/math/fixed"
 	"image"
 	"image/color"
 	"image/draw"
 	"image/png"
 	"os"
 	"testing"
+
+	"golang.org/x/image/math/fixed"
 )
 
 func TestArabicRendering(t *testing.T) {

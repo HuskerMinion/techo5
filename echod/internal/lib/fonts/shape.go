@@ -37,9 +37,9 @@ import (
 	"golang.org/x/text/unicode/bidi"
 )
 
-// shapedScripts are the scripts drawn by shaping rather than a character at a time: those whose
-// clusters reorder, stack or substitute, and run left to right (right-to-left scripts need the
-// bidirectional algorithm first, which this does not do).
+// shapedScripts are the scripts drawn by shaping rather than a character at a time:
+// their clusters reorder, stack or substitute. Arabic directional runs are prepared
+// by displayRuns before shaping.
 var shapedScripts = map[language.Script]bool{
 	language.Arabic:      true,
 	language.Khmer:       true,
@@ -228,6 +228,14 @@ type shapeKey struct {
 // nil when that layer is not a font of one's own that go-text can read.
 func (s *Stack) shape(text string) (out *shaped) {
 	first := []rune(text)[0]
+	if lineIsRTL(text) {
+		for _, ch := range text {
+			if unicode.Is(unicode.Arabic, ch) && unicode.IsLetter(ch) {
+				first = ch
+				break
+			}
+		}
+	}
 	s.mu.Lock()
 	i := s.pick(first)
 	var l Layer
@@ -258,7 +266,7 @@ func (s *Stack) shape(text string) (out *shaped) {
 	runes := []rune(text)
 	ppem := fixed.Int26_6(s.size * 64)
 	direction := di.DirectionLTR
-	if language.LookupScript(first) == language.Arabic {
+	if language.LookupScript(first) == language.Arabic && lineIsRTL(text) {
 		direction = di.DirectionRTL
 	}
 	o := shapeCache.shaper.Shape(shaping.Input{
@@ -495,7 +503,11 @@ func displayRuns(face font.Face, s string) (string, []run) {
 				out = append(out, run{text: b.String()})
 			}
 		} else {
-			out = append(out, run{text: text})
+			if rs := runs(face, text); rs != nil {
+				out = append(out, rs...)
+			} else {
+				out = append(out, run{text: text})
+			}
 		}
 	}
 	return s, out

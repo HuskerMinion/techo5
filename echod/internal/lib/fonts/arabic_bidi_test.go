@@ -1,9 +1,10 @@
 package fonts
 
 import (
-	"golang.org/x/text/unicode/bidi"
 	"strings"
 	"testing"
+
+	"golang.org/x/text/unicode/bidi"
 )
 
 func TestArabicDirectionalRuns(t *testing.T) {
