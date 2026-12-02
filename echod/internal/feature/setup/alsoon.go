@@ -263,7 +263,13 @@ func alsoOnSave(r *http.Request, token, what string) {
 	// Not the browser's: a tab closed while the devices answer does not stop it half way.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), alsoOnWithin)
 	defer cancel()
-	copied := alsoOnCopy(ctx, ids, devices)
+	copyIDs := ids
+	if what == "screen" && config.Get().Screen.NightLightLevel == 0 {
+		// An unset night light brightness uses this panel's own default (3 on Show 8, 6 on Show 5, 10 on
+		// Skylight): do not overwrite another model's calibrated default when copying other Screen choices.
+		copyIDs = slices.DeleteFunc(slices.Clone(ids), func(id string) bool { return id == "screen_night_light_level" })
+	}
+	copied := alsoOnCopy(ctx, copyIDs, devices)
 	var linked map[string]map[string]string
 	var notLinked []string // a link refused here, before any device was asked: said under the devices
 	if r.PostFormValue("also_link") == "yes" {

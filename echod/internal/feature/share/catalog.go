@@ -175,7 +175,7 @@ func apply(e esphome.Entity, value string) error {
 		}
 		return nil
 	case *esphome.Select:
-		if !slices.Contains(v.Options, value) {
+		if !slices.Contains(component.OptionsOf(v), value) {
 			return errValue
 		}
 		if v.OnCommand != nil {

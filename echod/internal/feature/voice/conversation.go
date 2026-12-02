@@ -1152,6 +1152,19 @@ func (c *conversation) start(n nextTurn) (started bool) {
 		return false
 	}
 
+	// A wake Home Assistant confirmed is waiting on the devices' decision: a turn asked for here
+	// meanwhile, by a button or the device's own engine, takes over before we wait on any closing
+	// watch run so a late contest decision cannot overwrite pending (#832).
+	if d := c.deciding; c.phase == phaseIdle && d != nil {
+		slog.Info("a turn asked for while the devices decide on a confirmed wake", "slot", slot+1)
+		c.deciding = nil
+		if d.continued {
+			c.closeRun()
+		} else {
+			n.afterWatch = true
+		}
+	}
+
 	// A run is open at Home Assistant's wake word stage: it is stopped, and the turn waits for it to
 	// close, as one that interrupts a turn does.
 	if c.phase == phaseIdle && c.watch != nil {
@@ -1165,16 +1178,6 @@ func (c *conversation) start(n nextTurn) (started bool) {
 			c.grace = time.NewTimer(graceStart)
 		}
 		return false
-	}
-
-	// A wake Home Assistant confirmed is waiting on the devices' decision: a turn asked for here
-	// meanwhile, by a button or the device's own engine, takes over, and waits for that run to close.
-	if d := c.deciding; c.phase == phaseIdle && d != nil {
-		slog.Info("a turn asked for while the devices decide on a confirmed wake", "slot", slot+1)
-		c.deciding = nil
-		if d.continued {
-			c.closeRun()
-		}
 	}
 
 	// A turn ended as a mistake is still being closed by Home Assistant (draining): this one waits for
@@ -1783,9 +1786,12 @@ func (c *conversation) trouble() {
 	feedback.Failure()
 }
 
-// quietSince is the latest time this device finished speaking a reply, an announcement, or a failure
-// tone, zero if none has sounded yet (#832).
+// quietSince is the latest time this device finished (or was still playing) a reply, an announcement,
+// or a failure tone, zero if none has sounded yet (#832).
 func (c *conversation) quietSince() time.Time {
+	if c.announcing.Load() > 0 || c.sound != nil && c.sound.Busy() {
+		return c.now()
+	}
 	t := c.quietAt
 	if ns := c.soundEnded.Load(); ns != 0 {
 		t = later(t, time.Unix(0, ns))

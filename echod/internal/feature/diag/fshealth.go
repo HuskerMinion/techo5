@@ -3,10 +3,12 @@ package diag
 import (
 	"bufio"
 	"errors"
+	"flag"
 	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -21,14 +23,15 @@ import (
 
 // Variables for unit tests.
 var (
-	fsMountsPath = "/proc/mounts"
-	fsExt4SysDir = "/sys/fs/ext4"
-	fsLinuxDir   = "/data/techo5-linux"
-	fsStatusPath = "/run/techo5/fsck-status"
-	fsOnAndroid  = layout.OnAndroid
-	fsInstalling = update.Installing
-	fsReboot     = rebootForFSCheck
-	fsRebootWait = 500 * time.Millisecond
+	fsMountsPath  = "/proc/mounts"
+	fsExt4SysDir  = "/sys/fs/ext4"
+	fsLinuxDir    = "/data/techo5-linux"
+	fsStatusPath  = "/run/techo5/fsck-status"
+	fsCapablePath = "/run/techo5/fsck-capable"
+	fsOnAndroid   = layout.OnAndroid
+	fsInstalling  = update.Installing
+	fsReboot      = rebootForFSCheck
+	fsRebootWait  = 500 * time.Millisecond
 )
 
 const (
@@ -62,6 +65,9 @@ type fsHealth struct {
 
 func newFSHealth() *fsHealth {
 	h := &fsHealth{}
+	if runtime.GOOS == "android" || flag.Lookup("test.v") != nil && fsMountsPath == "/proc/mounts" {
+		return h
+	}
 	bdev, errs, ok := dataExt4Errors()
 	if !ok {
 		return h
@@ -248,10 +254,14 @@ func CheckFilesystemAfter(wait time.Duration) error {
 }
 
 func canScheduleFSCheck() bool {
-	if fsOnAndroid() {
+	if runtime.GOOS == "android" || fsOnAndroid() {
 		return false
 	}
 	if _, _, ok := dataExt4Errors(); !ok {
+		return false
+	}
+	capInfo, err := os.Lstat(fsCapablePath)
+	if err != nil || !capInfo.Mode().IsRegular() {
 		return false
 	}
 	fi, err := os.Lstat(fsLinuxDir)

@@ -28,6 +28,15 @@ func init() {
 				return true
 			}
 		}
+		if runtime.GOOS == "android" && ip != nil {
+			if c, err := net.DialUDP("udp", nil, &net.UDPAddr{IP: ip, Port: 80}); err == nil {
+				local, _ := c.LocalAddr().(*net.UDPAddr)
+				_ = c.Close()
+				if local != nil && local.IP.Equal(ip) {
+					return true
+				}
+			}
+		}
 		return false
 	}
 }

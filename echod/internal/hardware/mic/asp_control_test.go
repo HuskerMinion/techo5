@@ -498,7 +498,7 @@ func TestSwitchCancelsBlockedPCM(t *testing.T) {
 	}
 }
 
-func TestPCMFailureFallbackAndManualOnlyRetry(t *testing.T) {
+func TestPCMFailureImmediateFramesStayOnFallbackBeforeBackoff(t *testing.T) {
 	var starts atomic.Int32
 	s := aspTestSource(t, func(context.Context, asp.Descriptor) (aspProcess, error) {
 		starts.Add(1)
@@ -518,7 +518,7 @@ func TestPCMFailureFallbackAndManualOnlyRetry(t *testing.T) {
 		s.captureNative(aspTestBlock())
 	}
 	if starts.Load() != 1 {
-		t.Fatal("automatic retry after PCM failure")
+		t.Fatal("retried before 10s backoff elapsed")
 	}
 	s.SetASP(config.ASPBuiltin)
 	s.SetASP(config.ASPExternal)

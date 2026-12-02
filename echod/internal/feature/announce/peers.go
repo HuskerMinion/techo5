@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"net"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -237,8 +238,15 @@ func (f *Feature) advertise(ctx context.Context) {
 		label := layout.CutName(name, layout.LabelMax)
 		joining := OpenToJoin()
 		text := recordText(name, layout.HasMicrophone(), joining)
+		ifaces := metrics.MulticastInterfaces()
+		if runtime.GOOS == "android" && len(ifaces) == 0 {
+			if !pause(ctx, advertiseRetry) {
+				return
+			}
+			continue
+		}
 		srv, err := zeroconf.RegisterProxy(label, service, domain, web.Port, label, addrs,
-			text, metrics.MulticastInterfaces())
+			text, ifaces)
 		if err != nil {
 			slog.Debug("announce: advertising failed", "err", err)
 			if !pause(ctx, advertiseRetry) {
@@ -298,7 +306,7 @@ func (f *Feature) browse(ctx context.Context) {
 	var opts []zeroconf.ClientOption
 	if ifaces := metrics.MulticastInterfaces(); len(ifaces) > 0 {
 		opts = append(opts, zeroconf.SelectIfaces(ifaces))
-	} else if layout.OnAndroid() {
+	} else if runtime.GOOS == "android" {
 		closeQuietly(found)
 		<-done
 		return

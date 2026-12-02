@@ -17,11 +17,11 @@ import (
 func withFakeFS(t *testing.T, mounts, bdev, errCount, bootStatus string, android bool) string {
 	t.Helper()
 	oldMounts, oldSys, oldLinux := fsMountsPath, fsExt4SysDir, fsLinuxDir
-	oldStatus, oldAndroid, oldInst := fsStatusPath, fsOnAndroid, fsInstalling
+	oldStatus, oldCapable, oldAndroid, oldInst := fsStatusPath, fsCapablePath, fsOnAndroid, fsInstalling
 	oldReboot, oldWait := fsReboot, fsRebootWait
 	t.Cleanup(func() {
 		fsMountsPath, fsExt4SysDir, fsLinuxDir = oldMounts, oldSys, oldLinux
-		fsStatusPath, fsOnAndroid, fsInstalling = oldStatus, oldAndroid, oldInst
+		fsStatusPath, fsCapablePath, fsOnAndroid, fsInstalling = oldStatus, oldCapable, oldAndroid, oldInst
 		fsReboot, fsRebootWait = oldReboot, oldWait
 	})
 
@@ -41,8 +41,12 @@ func withFakeFS(t *testing.T, mounts, bdev, errCount, bootStatus string, android
 		}
 	}
 	fsLinuxDir = filepath.Join(root, "techo5-linux")
+	fsCapablePath = filepath.Join(root, "fsck-capable")
 	if !android {
 		if err := os.MkdirAll(fsLinuxDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(fsCapablePath, nil, 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}

@@ -87,15 +87,19 @@ func allFamilies() []Family {
 		seen[f.Name] = true
 	}
 	for _, e := range own {
-		name := strings.TrimSpace(e.name)
-		if name == "" {
-			name = strings.TrimSuffix(e.file, filepath.Ext(e.file))
+		base := cleanFontName(e.name)
+		if base == "" {
+			base = strings.TrimSuffix(e.file, filepath.Ext(e.file))
 		}
-		if name == "" {
-			name = e.file
+		if base == "" {
+			base = e.file
 		}
+		name := base
 		if seen[name] {
-			name = fmt.Sprintf("%s (%s)", name, e.file)
+			name = fmt.Sprintf("%s (%s)", base, e.file)
+		}
+		for n := 2; seen[name]; n++ {
+			name = fmt.Sprintf("%s (%s #%d)", base, e.file, n)
 		}
 		seen[name] = true
 		out = append(out, Family{Name: name, Value: OwnValue(e.file), scale: 1})

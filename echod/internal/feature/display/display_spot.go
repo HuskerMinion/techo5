@@ -1566,6 +1566,13 @@ func (d *Display) Start(context.Context) error {
 }
 
 func (d *Display) Close() error {
+	d.mu.Lock()
+	if d.glowTimer != nil {
+		d.glowTimer.Stop()
+		d.glowTimer = nil
+	}
+	d.glowUntil = time.Time{}
+	d.mu.Unlock()
 	if d.dev == nil {
 		return nil
 	}

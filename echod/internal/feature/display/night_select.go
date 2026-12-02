@@ -438,8 +438,12 @@ func (d *Display) setAtNight(i int) {
 		// Back to going dark, or on the Spot to dimming: a glow still up would otherwise stay for the
 		// rest of the night.
 		d.mu.Lock()
-		glowing := d.nightGlow
+		glowing := d.nightGlow || !d.glowUntil.IsZero()
 		d.nightGlow = false
+		d.glowUntil = time.Time{}
+		if d.glowTimer != nil {
+			d.glowTimer.Stop()
+		}
 		d.mu.Unlock()
 		if glowing {
 			d.relight(true)

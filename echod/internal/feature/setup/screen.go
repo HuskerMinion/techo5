@@ -164,8 +164,8 @@ func screenSection(w http.ResponseWriter, token string) {
 		for i, l := range fontList {
 			fmt.Fprintf(w, `<option value="%d"%s>%s</option>`, i, selected(i == now), html.EscapeString(l))
 		}
-		fmt.Fprintf(w, `</select>
-	 <p class="note">%s</p>`, tr("web_screen_font_note"))
+		fmt.Fprintf(w, `</select><input type="hidden" name="was_font" value="%d"><input type="hidden" name="font_count" value="%d">
+	 <p class="note">%s</p>`, now, len(fontList), tr("web_screen_font_note"))
 	}
 	places := strings.Join(config.Get().Screen.WorldClocks, ", ")
 	fmt.Fprintf(w, `<div class="worldonly"><label for="world">%s</label>
@@ -320,6 +320,14 @@ func saveScreen(r *http.Request) string {
 	}
 	if len(fontList) > 0 {
 		f, err := strconv.Atoi(r.PostFormValue("font"))
+		if cnt, ok := r.PostForm["font_count"]; ok {
+			if n, errCnt := strconv.Atoi(cnt[0]); errCnt == nil && n != len(fontList) {
+				if was, okWas := r.PostForm["was_font"]; okWas && strconv.Itoa(f) == was[0] {
+					f = s.FontNow()
+					err = nil
+				}
+			}
+		}
 		if err != nil || f < 0 || f >= len(fontList) {
 			return tr("web_screen_not_a_font")
 		}

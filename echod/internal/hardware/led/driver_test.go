@@ -403,12 +403,21 @@ func TestQuietHoursDimStatusClaimsAndPreserveLightAndAlarms(t *testing.T) {
 
 	// PriorityTurn dims visibly (> 0, <= ~15% of 255) during quiet hours and restores when quiet ends.
 	turn := d.Claim(PriorityTurn)
-	turn.Paint(solid(Color{R: 200, G: 100, B: 0}))
+	turnColor := Color{R: 200, G: 100, B: 0}
+	turn.Paint(solid(turnColor))
 	settle()
 	dimmed := shown(t, d.ring)
 	if dimmed == (Color{}) || dimmed.R == 0 || dimmed.R > 35 {
 		t.Fatalf("PriorityTurn in quiet hours showed %+v, want soft non-zero glow", dimmed)
 	}
+	quiet.Store(false)
+	time.Sleep(70 * time.Millisecond)
+	if got := shown(t, d.ring); got != turnColor {
+		t.Fatalf("PriorityTurn after quiet hours ended showed %+v, want %+v", got, turnColor)
+	}
+	quiet.Store(true)
+	time.Sleep(70 * time.Millisecond)
+	turn.Release()
 
 	// PriorityAlarm overrides at full brightness even in quiet hours.
 	alarm := d.Claim(PriorityAlarm)

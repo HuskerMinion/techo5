@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/netip"
 	"os"
+	"runtime"
 	"strings"
 )
 
@@ -63,6 +64,9 @@ func meshIface(name string) bool {
 // LocalNets is this device's networks: whether it has a Tailscale interface, and the prefixes of its
 // other interfaces. A variable, for tests.
 var LocalNets = func() (tailscale bool, nets []netip.Prefix) {
+	if runtime.GOOS == "android" {
+		return false, nil // Android blocks netlink_route_socket; TECHO5 runs no tailscaled inside the Panel app
+	}
 	ifaces, err := net.Interfaces()
 	if err != nil {
 		return true, nil // not known: a tailnet address is taken for one from away
@@ -118,6 +122,9 @@ func Away(remote string) bool {
 // TailnetAddrs are this device's own addresses on the tailnet: those of its Tailscale interface. A
 // variable, for tests.
 var TailnetAddrs = func() []netip.Addr {
+	if runtime.GOOS == "android" {
+		return nil
+	}
 	ifaces, err := net.Interfaces()
 	if err != nil {
 		return nil

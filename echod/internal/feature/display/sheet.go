@@ -1452,7 +1452,7 @@ func (d *Display) rowTap(id string, p part, opt int) {
 		d.castRowTap(id)
 	case "pair":
 		d.closeSheet()
-		btaudio.Get().SetPairing(true)
+		safe.Go("bluetooth pairing from the screen", func() { btaudio.Get().SetPairing(true) })
 	case "btproxy":
 		p := bluetooth.Get()
 		safe.Go("bluetooth proxy from the screen", func() { p.SetEnabled(!p.Enabled()) })

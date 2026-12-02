@@ -226,14 +226,14 @@ func TestTheVideoPageTakesTapsAtNight(t *testing.T) {
 // syncing Home Assistant's number.
 func TestTheShowNightLightBrightnessRow(t *testing.T) {
 	config.Use(filepath.Join(t.TempDir(), "config.json"))
-	oldWide := panelWide.Load()
-	t.Cleanup(func() { panelWide.Store(oldWide) })
+	oldWide := glowWide.Load()
+	t.Cleanup(func() { glowWide.Store(oldWide) })
 
-	panelWide.Store(false)
+	glowWide.Store(false)
 	if got := glowLevelSet(); got != 6 {
 		t.Fatalf("Show 5 default glowLevelSet() = %d, want 6", got)
 	}
-	panelWide.Store(true)
+	glowWide.Store(true)
 	if got := glowLevelSet(); got != 3 {
 		t.Fatalf("Show 8 default glowLevelSet() = %d, want 3", got)
 	}

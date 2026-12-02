@@ -86,7 +86,9 @@ func storageSection(w http.ResponseWriter, token string) {
 func storageSummary(st diag.FilesystemState) []string {
 	var out []string
 	switch {
-	case st.Errors > 0:
+	case st.Errors == 1:
+		out = append(out, tr("web_storage_sum_error_one"))
+	case st.Errors > 1:
 		out = append(out, trf("web_storage_sum_errors_d", st.Errors))
 	case st.BootStatus == "repaired":
 		out = append(out, tr("web_storage_sum_repaired"))
@@ -101,7 +103,11 @@ func storageSummary(st diag.FilesystemState) []string {
 
 func statusStorage(w http.ResponseWriter) {
 	st := storageState()
-	if !st.Supported || st.Errors <= 0 {
+	if !st.CanCheck || st.Errors <= 0 {
+		return
+	}
+	if st.Errors == 1 {
+		statusSaid(w, "bad", tr("web_status_storage_error_one"))
 		return
 	}
 	statusSaid(w, "bad", trf("web_status_storage_errors_d", st.Errors))

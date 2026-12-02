@@ -108,31 +108,37 @@ func (r *renderer) weatherPanel(s scene, wi image.Rectangle) {
 	hasIcon := wx.Condition != ""
 	hasSkyRow := hasIcon || sky != ""
 	today, hasHiLo := todayOf(s.style.days, s)
+	hasHiLo = hasHiLo && today.HasHigh == today.HasLow
 
 	cx := wi.Min.X + wi.Dx()/2
 	tfPx := r.fitPx(true, 150, wx.Temp, wi.Dx()*9/10)
 	baseIcon := wi.Dy() * 26 / 100
+	iconXPad := 0
 	if !hasIcon {
 		baseIcon = 0
+	} else {
+		iconXPad = r.s(4)
 	}
 	iconGap := 0
 	if hasIcon && sky != "" {
 		iconGap = r.s(14)
 	}
-	tw := max(wi.Dx()-baseIcon-iconGap, 8)
+	tw := max(wi.Dx()-iconXPad-baseIcon-iconGap, 8)
 	lines := twoLines(r, sky, tw, 34)
 	skyRef := r.pxFace(false, r.atTextSize(r.s(34))/4*4)
 	cfPx := r.fitPx(false, 34, widest(r, skyRef, lines), tw)
 
 	maxLab, minLab := tr("weather_max"), tr("weather_min")
-	hiStr, loStr := fmt.Sprintf("%.0f°", today.High), fmt.Sprintf("%.0f°", today.Low)
+	hiStr := fmt.Sprintf("%.0f°", math.Round(today.High)+0)
+	loStr := fmt.Sprintf("%.0f°", math.Round(today.Low)+0)
 	colW := max(wi.Dx()/2-r.s(16), 8)
 	labPx := min(r.fitPx(false, 24, maxLab, colW), r.fitPx(false, 24, minLab, colW))
 	numPx := min(r.fitPx(true, 84, "-88°", colW), r.fitPx(true, 84, hiStr, colW), r.fitPx(true, 84, loStr, colW))
 
 	build := func(scale float64, curNumPx int) (tf, cf, labF, numF font.Face, rowIcon, lineH, skyH, secGap, hlGap, total int) {
 		tf = r.pxFace(true, max(int(float64(tfPx)*scale)/4*4, 8))
-		cf = r.pxFace(false, max(int(float64(cfPx)*scale)/4*4, 8))
+		cfSz := max(int(float64(cfPx)*scale)/4*4, 8)
+		cf = r.pxFace(false, cfSz)
 		labF = r.pxFace(false, max(int(float64(labPx)*scale)/4*4, 8))
 		numF = r.pxFace(true, max(int(float64(curNumPx)*scale)/4*4, 8))
 		secGap = max(int(float64(r.s(18))*scale), 4)
@@ -142,6 +148,20 @@ func (r *renderer) weatherPanel(s scene, wi image.Rectangle) {
 			skyH = lineH*(len(lines)-1) + capHeight(cf)
 		}
 		rowIcon = max(int(float64(baseIcon)*scale), skyH)
+		if hasIcon && len(lines) > 0 {
+			iconDraw := min(rowIcon, max(wi.Dx()/2, 8))
+			lineMaxW := max(wi.Dx()-iconXPad-iconDraw-iconGap, 8)
+			wide := widest(r, cf, lines)
+			for cfSz > 8 && r.width(cf, wide) > lineMaxW {
+				cfSz = max(cfSz-4, 8)
+				cf = r.pxFace(false, cfSz)
+				lineH = capHeight(cf) * 15 / 10
+				skyH = lineH*(len(lines)-1) + capHeight(cf)
+				rowIcon = max(int(float64(baseIcon)*scale), skyH)
+				iconDraw = min(rowIcon, max(wi.Dx()/2, 8))
+				lineMaxW = max(wi.Dx()-iconXPad-iconDraw-iconGap, 8)
+			}
+		}
 		blocks := 0
 		if hasTemp {
 			total += capHeight(tf)
@@ -184,14 +204,17 @@ func (r *renderer) weatherPanel(s scene, wi image.Rectangle) {
 		iconDraw := 0
 		if hasIcon {
 			iconDraw = min(rowIcon, max(wi.Dx()/2, 8))
-			ix := wi.Min.X + iconDraw/2 + r.s(4)
+			ix := cx
+			if len(lines) > 0 {
+				ix = wi.Min.X + iconXPad + iconDraw/2
+			}
 			r.weatherIcon(wx.Condition, ix, y+rowIcon/2, iconDraw)
 		}
 		if len(lines) > 0 {
 			tx := wi.Min.X
 			lineMaxW := wi.Dx()
 			if hasIcon {
-				tx = wi.Min.X + iconDraw + iconGap
+				tx = wi.Min.X + iconXPad + iconDraw + iconGap
 				lineMaxW = max(wi.Max.X-tx, 8)
 			}
 			ty := y + (rowIcon-skyH)/2 + capHeight(cf)
@@ -231,6 +254,9 @@ func (r *renderer) fitPx(bold bool, size int, line string, w int) int {
 	f := r.pxFace(bold, px)
 	if tw := r.width(f, line); tw > w && tw > 0 {
 		px = max(px*w/tw/4*4, 8)
+	}
+	for px > 8 && r.width(r.pxFace(bold, px), line) > w {
+		px = max(px-4, 8)
 	}
 	return px
 }

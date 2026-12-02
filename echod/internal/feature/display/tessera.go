@@ -286,7 +286,7 @@ func (r *paint) tesseraPage(v tessera.View, on bool, page int, adj dashAdjusting
 			target, ok := turnPage(v, page, step)
 			fill, ink := lerp(pal.bg, pal.card, 0.45), lerp(pal.bg, pal.sub, 0.5)
 			if ok {
-				fill, ink = r.pressFill(hit, pal.card, pal.text), pal.text
+				fill, ink = r.pressTinted(r.press.on && r.press.at.In(hit), pal.card, pal.text), pal.text
 			} else {
 				target = page
 			}

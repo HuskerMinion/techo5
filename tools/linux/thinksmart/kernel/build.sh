@@ -143,7 +143,8 @@ for want in 'CONFIG_LOCALVERSION="-techo5-thinksmart"' '# CONFIG_LOCALVERSION_AU
 		'CONFIG_MMC_SDHCI_MSM=y' 'CONFIG_MMC_BLOCK=y' 'CONFIG_EFI_PARTITION=y' 'CONFIG_EXT4_FS=y' \
 		'CONFIG_BLK_DEV_DM=y' 'CONFIG_DM_INIT=y' 'CONFIG_DEVTMPFS_MOUNT=y' 'CONFIG_BINFMT_SCRIPT=y' \
 		'CONFIG_COMPAT=y' 'CONFIG_SND_SOC_TAS5782M=y' 'CONFIG_VIDEO_S5KC505A=y' \
-		'CONFIG_VIDEO_QCOM_CAMSS=y' 'CONFIG_VCNL4000=y' 'CONFIG_ATH10K_SDIO=y' 'CONFIG_BT_HCIUART_QCA=y'; do
+		'CONFIG_VIDEO_QCOM_CAMSS=y' 'CONFIG_VCNL4000=y' 'CONFIG_ATH10K_SDIO=y' 'CONFIG_BT_HCIUART_QCA=y' \
+		'CONFIG_BT_HIDP=y' 'CONFIG_UHID=y' 'CONFIG_HID_NINTENDO=y' 'CONFIG_NINTENDO_FF=y'; do
 	grep -qxF "$want" .config || { echo "config check failed: $want" >&2; exit 1; }
 done
 # techo5-firewall and the video decoder's fence use the legacy iptables tools (32-bit, so through

@@ -5,6 +5,7 @@ package display
 import (
 	"errors"
 	"log/slog"
+	"sync/atomic"
 	"time"
 
 	esphome "github.com/ygelfand/go-esphome-device"
@@ -163,8 +164,11 @@ func glowFor(wide bool) int {
 	return 6
 }
 
+// glowWide mirrors d.wide (> 1000 px) once Open runs so glowLevelSet agrees with glowSetting (#840).
+var glowWide atomic.Bool
+
 // glowLevelSet is glowSetting for the settings sheet's rows, using the panel size once known (#840).
-func glowLevelSet() int { return glowFor(panelWide.Load()) }
+func glowLevelSet() int { return glowFor(glowWide.Load()) }
 
 // nightClockSoon: the Show takes its night light up once nothing has happened for nightIdle, Night
 // light chosen or not.

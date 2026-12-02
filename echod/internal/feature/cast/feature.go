@@ -9,6 +9,7 @@ import (
 	"image/draw"
 	"log/slog"
 	"net"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -479,11 +480,18 @@ func advertise(ctx context.Context, name string) {
 	for {
 		ips := metrics.Addresses()
 		if len(ips) > 0 {
+			ifaces := metrics.MulticastInterfaces()
+			if runtime.GOOS == "android" && len(ifaces) == 0 {
+				if !sleep(ctx, 3*time.Second) {
+					return
+				}
+				continue
+			}
 			addrs := make([]string, 0, len(ips))
 			for _, ip := range ips {
 				addrs = append(addrs, ip.String())
 			}
-			srv, err := zeroconf.RegisterProxy(name, Service, "local.", Port, name, addrs, []string{"name=" + name, "v=1"}, nil)
+			srv, err := zeroconf.RegisterProxy(name, Service, "local.", Port, name, addrs, []string{"name=" + name, "v=1"}, ifaces)
 			if err == nil {
 				for metrics.AddressKey(metrics.Addresses()) == metrics.AddressKey(ips) {
 					if !sleep(ctx, 3*time.Second) {

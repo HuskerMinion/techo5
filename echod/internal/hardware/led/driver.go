@@ -315,14 +315,39 @@ func (d *Driver) show(ctx context.Context, p Priority, c Content, under Frame) {
 		}
 
 	default:
+		wasQuiet := dim && d.isQuiet()
 		frame := c.Frame
-		if dim && d.isQuiet() {
+		if wasQuiet {
 			frame = dimSegments(frame)
 		}
 		if err := d.ring.SetSegments(frame); err != nil {
 			slog.Error("ring write failed", "err", err)
 		}
-		<-ctx.Done()
+		if !dim {
+			<-ctx.Done()
+			return
+		}
+		tick := time.NewTicker(40 * time.Millisecond)
+		defer tick.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-tick.C:
+				nowQuiet := d.isQuiet()
+				if nowQuiet == wasQuiet {
+					continue
+				}
+				wasQuiet = nowQuiet
+				next := c.Frame
+				if nowQuiet {
+					next = dimSegments(next)
+				}
+				if err := d.ring.SetSegments(next); err != nil {
+					slog.Error("ring write failed", "err", err)
+				}
+			}
+		}
 	}
 }
 

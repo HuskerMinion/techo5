@@ -488,15 +488,36 @@ func checkFont(f *sfnt.Font) error {
 	return nil
 }
 
-// fontName is the name a font gives itself, its full name or else its family's.
+// fontName is the name a font gives itself, its full name or else its family's, stripped of control
+// characters and bounded so a crafted SFNT name table cannot exceed Home Assistant's state limit.
 func fontName(f *sfnt.Font) string {
 	var b sfnt.Buffer
 	for _, id := range []sfnt.NameID{sfnt.NameIDFull, sfnt.NameIDFamily} {
-		if s, err := f.Name(&b, id); err == nil && s != "" {
-			return s
+		if s, err := f.Name(&b, id); err == nil {
+			if clean := cleanFontName(s); clean != "" {
+				return clean
+			}
 		}
 	}
 	return ""
+}
+
+const maxFontDisplayRunes = 80
+
+func cleanFontName(s string) string {
+	var out strings.Builder
+	n := 0
+	for _, r := range s {
+		if r < 0x20 || r == 0x7f {
+			continue
+		}
+		if n >= maxFontDisplayRunes {
+			break
+		}
+		out.WriteRune(r)
+		n++
+	}
+	return strings.TrimSpace(out.String())
 }
 
 // AddOwn keeps a font file sent from the setup page as name, if it is one: the name made safe, the

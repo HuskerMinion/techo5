@@ -114,6 +114,11 @@ func sceneFace(k fontKey, px int, bold bool) font.Face {
 	if len(sceneFaces.m) > 48 {
 		sceneFaces.m = nil // another font or text size: the faces of the last go
 	}
+	for old := range sceneFaces.m {
+		if old.k.gen != k.gen {
+			delete(sceneFaces.m, old)
+		}
+	}
 	if sceneFaces.m == nil {
 		sceneFaces.m = map[sceneFaceKey]font.Face{}
 	}
@@ -455,12 +460,12 @@ func (l *sceneLayouter) columnSize(children []addonapi.Block, spacing string, w 
 	return out
 }
 
-// listItemHeight is a list item's height, padding included: tappable items are at least as tall as a
-// chip so spacing "none" or "small" still leaves room for a finger.
+// listItemHeight is a list item's height, padding included: tappable items are at least 48 px tall (and
+// at least as tall as a chip) so spacing "none" or "small" still leaves room for a finger (#720).
 func (l *sceneLayouter) listItemHeight(it *addonapi.Block, h, pad int) int {
 	ih := h + 2*pad
 	if it.ID != "" {
-		ih = max(ih, l.m.chip)
+		ih = max(ih, l.m.chip, 48)
 	}
 	return ih
 }
@@ -974,6 +979,9 @@ func (s *sceneLayout) tapStepAt(pt image.Point, slop int, scrolls []int, off ima
 		}
 		reach := seen.Inset(-slop)
 		if l := s.boxes[i].list; l > 0 {
+			if s.boxes[i].step == 0 && seen.Dy() >= 48 {
+				reach.Min.Y, reach.Max.Y = seen.Min.Y, seen.Max.Y
+			}
 			reach = reach.Intersect(s.lists[l-1].view.Add(off))
 		}
 		if pt.In(reach) {

@@ -504,6 +504,7 @@ func (n *Nearest) PeerWake(slot int, from time.Time) (active, confirmed bool) {
 		return false, false
 	}
 	want := unsurePrefix + word
+	window := config.Get().Nearest.Window()
 	now := n.now()
 	n.mu.Lock()
 	defer n.mu.Unlock()
@@ -511,20 +512,20 @@ func (n *Nearest) PeerWake(slot int, from time.Time) (active, confirmed bool) {
 		if a.at.Before(from) {
 			continue
 		}
-		if a.Word == word && a.Confirmed {
+		if a.Word == word && a.Confirmed && !a.Withdrawn && now.Sub(a.at) < 2*window {
 			return true, true
 		}
 		if a.Word != want || a.Withdrawn || now.Sub(a.at) >= unsureFor {
 			continue
 		}
-		withdrawn := false
+		settled := false
 		for _, b := range n.others[i+1:] {
-			if b.From == a.From && b.Word == want && b.Withdrawn && b.Turn == a.Turn {
-				withdrawn = true
+			if b.From == a.From && (b.Word == word || b.Word == want && b.Withdrawn && b.Turn == a.Turn) {
+				settled = true
 				break
 			}
 		}
-		if !withdrawn {
+		if !settled {
 			active = true
 		}
 	}
@@ -945,7 +946,7 @@ func (n *Nearest) took(c claim) (answeredHere bool) {
 			}
 		}
 		n.others = append(fresh, arrived{claim: c, at: now})
-		if c.Confirmed && c.Word != "" {
+		if c.Confirmed && !c.Withdrawn && c.Word != "" {
 			notify = n.peerConfirmed
 		}
 		mine := n.mine

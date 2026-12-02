@@ -399,7 +399,7 @@ func (d *Display) tileHeld() {
 	d.mu.Lock()
 	dr := &d.dashDrag
 	t := dr.tile
-	held := dr.down && !dr.moved && !dr.sliding && !dr.scrolling && t != nil
+	held := dr.down && !dr.moved && !dr.sliding && !dr.scrolling && t != nil && t.page == 0
 	dr.held = held
 	d.mu.Unlock()
 	if !held {

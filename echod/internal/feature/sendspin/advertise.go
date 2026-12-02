@@ -3,6 +3,7 @@ package sendspin
 import (
 	"context"
 	"log/slog"
+	"runtime"
 	"time"
 
 	"github.com/libp2p/zeroconf/v2"
@@ -43,12 +44,19 @@ func advertise(ctx context.Context, name string, port int) {
 			addrs = append(addrs, ip.String())
 		}
 
+		ifaces := metrics.MulticastInterfaces()
+		if runtime.GOOS == "android" && len(ifaces) == 0 {
+			if !pause(ctx, retry) {
+				return
+			}
+			continue
+		}
 		// The instance and host are each one DNS label; the name in full goes in the TXT record.
 		label := layout.CutName(name, layout.LabelMax)
 		srv, err := zeroconf.RegisterProxy(
 			label, service, domain, port, label, addrs,
 			[]string{"path=" + path, "name=" + name},
-			metrics.MulticastInterfaces(),
+			ifaces,
 		)
 		if err != nil {
 			// Only the first failure is worth a warning: after that it is the expected state of a

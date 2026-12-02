@@ -622,7 +622,7 @@ func TestListSpacingAndCompactLeadIcons(t *testing.T) {
 	iconItem := addonapi.Block{
 		Type:     addonapi.BlockRow,
 		ID:       "milk",
-		Icon:     "check_box_outline_blank",
+		Icon:     "mdi:checkbox-blank-outline",
 		Spacing:  "small",
 		Children: []addonapi.Block{{Type: addonapi.BlockText, Text: "Whole milk", MaxLines: 1, Weight: 1}},
 	}

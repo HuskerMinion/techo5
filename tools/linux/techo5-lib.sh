@@ -1022,12 +1022,13 @@ t5_fsck_dev() {
 	esac
 	printf '%s\n' "$_t5_st" > "$_t5_run/fsck-status"
 	: > "$_t5_run/fsck-ran"
+	: > "$_t5_run/fsck-capable"
 	if [ "$_t5_keep" = 1 ]; then
 		_t5_up=$(cut -d' ' -f1 /proc/uptime 2>/dev/null || echo 0)
 		{
 			printf '=== boot fsck %s: %s%s (rc=%d, uptime=%ss) ===\n' \
 				"$_t5_d" "$_t5_st" "${_t5_why:+, $_t5_why}" "$_t5_rc" "$_t5_up"
-			cat "$_t5_body" 2>/dev/null
+			tail -c 32768 "$_t5_body" 2>/dev/null
 		} >> "$_t5_run/fsck.out"
 		log "data: fsck $_t5_d: $_t5_st${_t5_why:+ ($_t5_why)} (rc=$_t5_rc)"
 	fi
@@ -1082,6 +1083,9 @@ t5_data_fsck() {
 			mount -t ext4 -o noatime "$DATA_DEV" /data || true
 	fi
 	mountpoint -q /data || return 0
+	if command -v e2fsck >/dev/null 2>&1; then
+		: > "$_t5_run/fsck-capable"
+	fi
 	t5_fsck_flush_log "$_t5_ld"
 	if [ -L "$_t5_ld/fsck-next-boot" ]; then
 		rm -f "$_t5_ld/fsck-next-boot"
@@ -1109,9 +1113,6 @@ t5_data_fsck() {
 		return 0
 	fi
 	_t5_uo=$(awk -v d="$_t5_dev" '$1 == d && $2 == "/store/userdata" && $3 == "ext4" { o = $4 } END { print o }' "$_t5_mounts" 2>/dev/null)
-	if [ -n "$_t5_asked" ]; then
-		rm -f "$_t5_ld/fsck-next-boot"
-	fi
 	sync
 	if ! umount /data 2>/dev/null; then
 		log "data: could not unmount /data for fsck (errors=$_t5_errs)"
@@ -1138,6 +1139,9 @@ t5_data_fsck() {
 			mount -t ext4 -o "rw${_t5_df:+,${_t5_df%,}}" "$_t5_dev" /data || true
 	fi
 	if mountpoint -q /data; then
+		if [ -n "$_t5_asked" ]; then
+			rm -f "$_t5_ld/fsck-next-boot" 2>/dev/null || true
+		fi
 		t5_fsck_flush_log "$_t5_ld"
 	fi
 }

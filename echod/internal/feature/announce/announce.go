@@ -279,8 +279,9 @@ var chimeAnnounce = func(p *speaker.Player) { p.Chime(chimeLevel, speaker.Announ
 // playVoiceClip plays a recorded voice clip on p (a variable for tests).
 var playVoiceClip = func(p *speaker.Player, voice []int16) { p.PlayVoice(voice) }
 
-// sound is the chime and then the voice, under one claim on the speaker so that stopping an
-// announcement stops all of it, and so that whatever was playing is put back afterwards.
+// sound plays the chime and any recorded voice clip under one claim on the speaker so stopping an
+// announcement stops all of it and whatever was playing is put back afterwards; text-only announcements
+// hand off to Home Assistant's assist_satellite.announce right after the chime (#835 follow-up).
 func (f *Feature) sound(m Message) {
 	claim := speaker.Sound().ClaimSpeech("announcement", func(ctx context.Context, p *speaker.Player) error {
 		chimeAnnounce(p)

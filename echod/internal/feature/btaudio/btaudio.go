@@ -319,15 +319,17 @@ func build() *Feature {
 	f.setsVolume.Set(f.SetsVolume())
 	f.setsVolume.OnCommand = func(on bool) { _ = f.SetSetsVolume(on) }
 	safe.Go("bluetooth secure connections", f.sc.loop)
-	f.pairing.OnCommand = func(on bool) { f.SetPairing(on) }
+	f.pairing.OnCommand = func(on bool) { safe.Go("bluetooth pairing command", func() { f.SetPairing(on) }) }
 	f.phonePair.OnCommand = func(on bool) {
-		f.mu.Lock()
-		f.hangingUp = !on
-		f.mu.Unlock()
-		f.SetPhonePairing(on)
-		if !on {
-			safe.Go("bluetooth phone disconnect", f.disconnectPhones)
-		}
+		safe.Go("bluetooth phone pairing command", func() {
+			f.mu.Lock()
+			f.hangingUp = !on
+			f.mu.Unlock()
+			f.SetPhonePairing(on)
+			if !on {
+				f.disconnectPhones()
+			}
+		})
 	}
 	f.reconnect.OnPress = func() { safe.Go("bluetooth reconnect", f.Reconnect) }
 	f.disconnect.OnPress = func() { safe.Go("bluetooth disconnect", f.Disconnect) }

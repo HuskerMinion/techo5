@@ -76,7 +76,7 @@ crumb "thinksmart init started, kernel $($BB uname -r) $($BB uname -m), store $S
 
 $BB mkdir -p /dev/pts
 $BB grep -q ' /dev/pts ' /proc/mounts || $BB mount -t devpts devpts /dev/pts
-$BB grep -q ' /run ' /proc/mounts || $BB mount -t tmpfs tmpfs /run
+$BB grep -q ' /run ' /proc/mounts || $BB mount -t tmpfs -o mode=0755 tmpfs /run
 $BB mount -t tmpfs tmpfs /tmp
 echo 7 4 1 7 > /proc/sys/kernel/printk
 crumb "dev populated: $($BB ls /dev | $BB wc -l) nodes"

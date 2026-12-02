@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -17,6 +18,7 @@ import (
 	"github.com/libp2p/zeroconf/v2"
 
 	"github.com/HuskerMinion/techo5/echod/internal/config"
+	"github.com/HuskerMinion/techo5/echod/internal/hardware/metrics"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/deckwire"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/dnstext"
 )
@@ -221,8 +223,16 @@ func FindComputers(ctx context.Context) []Found {
 	}()
 	look, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
+	var opts []zeroconf.ClientOption
+	if ifaces := metrics.MulticastInterfaces(); len(ifaces) > 0 {
+		opts = append(opts, zeroconf.SelectIfaces(ifaces))
+	} else if runtime.GOOS == "android" {
+		closeQuietly(entries)
+		<-done
+		return out
+	}
 	// Browse closes entries when it returns, however it ends (see announce/peers.go).
-	if err := zeroconf.Browse(look, deckwire.Service, "local.", entries); err != nil {
+	if err := zeroconf.Browse(look, deckwire.Service, "local.", entries, opts...); err != nil {
 		slog.Info("deck: looking for computers failed", "err", err)
 		closeQuietly(entries)
 	}

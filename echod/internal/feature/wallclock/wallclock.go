@@ -418,8 +418,7 @@ func holdRadio() (func(), bool) {
 		return func() {}, true
 	}
 	b := bluetooth.Get()
-	// Ask before holding: Hold waits for a lent radio to stop and it never does, so a search would
-	// stall for that wait only to refuse anyway.
+	// Ask before holding: a lent radio cannot scan for the clock anyway.
 	if b.Offering() {
 		return func() {}, false
 	}

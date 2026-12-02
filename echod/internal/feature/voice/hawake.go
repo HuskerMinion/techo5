@@ -538,7 +538,7 @@ func (c *conversation) heardOnHA() {
 	}
 	slog.Info("home assistant heard the wake word", "slot", w.slot+1, "mode", w.mode, "local_peak", w.peak)
 	if w.mode == watchConfirm {
-		c.confirmGap, c.unheard = 0, 0
+		c.confirmGap, c.nextConfirm, c.unheard = 0, time.Time{}, 0
 	}
 
 	if w.mode == watchConfirm && !w.faint && c.contestConfirmed(w, settled, true) {
@@ -586,7 +586,7 @@ func (c *conversation) peerHeardOnHA(word string) {
 	settled := w.settled
 	w.settled = nil
 	c.closeWatch()
-	c.confirmGap, c.unheard = 0, 0
+	c.confirmGap, c.nextConfirm, c.unheard = 0, time.Time{}, 0
 	slog.Info("another device's wake was confirmed by home assistant, joining the decision",
 		"slot", w.slot+1, "local_peak", w.peak)
 	c.contestConfirmed(w, settled, false)
@@ -609,7 +609,7 @@ func (c *conversation) promoteCandidateOnDuplicate(w *watching) bool {
 	settled := w.settled
 	w.settled = nil
 	c.endWatch()
-	c.confirmGap, c.unheard = 0, 0
+	c.confirmGap, c.nextConfirm, c.unheard = 0, time.Time{}, 0
 	slog.Info("home assistant already heard this wake on another device, joining the decision",
 		"slot", w.slot+1, "local_peak", w.peak)
 	return c.contestConfirmed(w, settled, false)
@@ -703,24 +703,19 @@ func (c *conversation) confirm(slot int, peak float64) {
 		c.confirmGap = confirmGapMin
 	}
 	now := c.now()
-	since := now
 	if e := c.early; e != nil && e.slot == slot {
-		since = e.at
-	}
-	if _, peerConf := c.peerWakeState(slot, since.Add(-3*time.Second)); peerConf && confirmedContest.Load() != nil {
-		w := &watching{mode: watchConfirm, slot: slot, peak: peak, at: now, from: now, mean: math.NaN()}
-		var settled func(bool)
-		if e := c.early; e != nil && e.slot == slot {
+		if _, peerConf := c.peerWakeState(slot, e.at.Add(-600*time.Millisecond)); peerConf && confirmedContest.Load() != nil {
 			c.early = nil
-			w.clarity, w.mean, w.heard, settled = e.clarity, e.mean, e.at, e.settled
-		} else if c.source != nil {
-			w.clarity, w.mean = c.source.Standout(claimSpan), c.source.StandoutMean(claimSpan)
+			w := &watching{
+				mode: watchConfirm, slot: slot, peak: peak, at: now, from: now,
+				clarity: e.clarity, mean: e.mean, heard: e.at,
+			}
+			c.confirmGap, c.nextConfirm, c.unheard = 0, time.Time{}, 0
+			slog.Info("another device's wake was already confirmed by home assistant, joining the decision",
+				"slot", slot+1, "local_peak", peak)
+			c.contestConfirmed(w, e.settled, false)
+			return
 		}
-		c.confirmGap, c.unheard = 0, 0
-		slog.Info("another device's wake was already confirmed by home assistant, joining the decision",
-			"slot", slot+1, "local_peak", peak)
-		c.contestConfirmed(w, settled, false)
-		return
 	}
 	c.nextConfirm = now.Add(c.confirmGap)
 	c.openWatch(watchConfirm, slot, peak)

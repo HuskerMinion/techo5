@@ -2784,6 +2784,7 @@ func (d *Display) Start(context.Context) error {
 	w, h := dev.Size()
 	d.mu.Lock()
 	d.wide = w > 1000 || h > 1000
+	glowWide.Store(d.wide)
 	d.mu.Unlock()
 	// A panel's canvas is only known now: photos and the rest are made at it from here on.
 	home.SetPanelSize(w, h)
@@ -2815,6 +2816,11 @@ func (d *Display) Close() error {
 	// rebooting, which is what somebody looking needs to see for the next minute: a few seconds of it
 	// do not mark the glass.
 	d.mu.Lock()
+	if d.glowTimer != nil {
+		d.glowTimer.Stop()
+		d.glowTimer = nil
+	}
+	d.glowUntil = time.Time{}
 	restarting := d.updateActive && updateBarSpins(d.updatePhase)
 	d.mu.Unlock()
 	if !restarting {
