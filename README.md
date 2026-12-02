@@ -39,8 +39,10 @@ generations of each. It replaces Fire OS and Alexa with a small Alpine Linux ima
 turning the Show into a fast, private Home Assistant voice satellite with a touch screen of its own.
 It started on the Show 5, which is where the name comes from.
 
-**Every Echo that can be unlocked now runs it.** The bootloader exploit these devices are opened with,
-[amonet](https://github.com/R0rt1z2/amonet), opens most of these Echos, and saiyaku-athena unlocks the Show 8 2nd gen. All of them run the same daemon:
+**Every Echo with a public unlock now runs it.** [amonet](https://github.com/R0rt1z2/amonet) and
+kamakiri open the 2016–2021 MediaTek Echos, saiyaku-athena opens the Show 8 2nd gen, and
+[firebreak](https://github.com/Gamer92000/firebreak) opens the 2022 Echo Dot 5th gen. All of them run
+the same daemon:
 
 | Device | Model | Repository | Status |
 |---|---|---|---|
@@ -53,9 +55,10 @@ It started on the Show 5, which is where the name comes from.
 | <img src="docs/images/badges/radar.png" alt="" width="36" align="absmiddle"> **Echo, 2nd gen** (2017, `radar`) | XC56PY | [TECHO5 Dot](https://github.com/HuskerMinion/techo5-dot#echo-2nd-gen), same release and daemon | Working on one unit |
 | <img src="docs/images/badges/donut.png" alt="" width="36" align="absmiddle"> **Echo Dot, 3rd gen** (2018, `donut`) | D9N29T | [TECHO5 Dot](https://github.com/HuskerMinion/techo5-dot#echo-dot-3rd-gen), same release, its own daemon build | Working on two units |
 | <img src="docs/images/badges/cupcake.png" alt="" width="36" align="absmiddle"> **Echo Input** (2018, `cupcake`) | C1125P | [TECHO5 Dot](https://github.com/HuskerMinion/techo5-dot#echo-input), the Echo Dot 3rd gen's release and daemon build | Working on one unit |
+| <img src="docs/images/badges/cannoli.png" alt="" width="36" align="absmiddle"> **Echo Dot, 5th gen** (2022, `cannoli`) | C2N6L4 | [TECHO5 Dot](https://github.com/HuskerMinion/techo5-dot#echo-dot-5th-gen), its own daemon build, built per unit from its backup | In daily use on several units |
 | **Android tablets and the Meta Portal**, no unlock | Android 8.0 or later, ARM | [TECHO5 Panel](https://github.com/HuskerMinion/techo5-panel), an app with the same daemon inside ([docs/panel.md](docs/panel.md)) | Tested on a Fire HD 8 (10th gen), a Galaxy Tab S6 Lite and a Meta Portal (2nd gen); other tablets may work |
 
-Every other device amonet opens is a Fire tablet. No Echo made after 2021 has a public unlock.
+Every other device amonet opens is a Fire tablet.
 
 Beyond the Echos and the Panel's tablets, the **Skylight Calendar 15** (150-CAL) runs it too, a wall
 calendar with a 1920x1080 touch screen. TECHO5 puts its own 64-bit mainline kernel and the same daemon on it,
