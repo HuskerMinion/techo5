@@ -240,3 +240,95 @@ func TestATurnRefusedBeforeItsRunStartsLeavesTheNextTurnHearing(t *testing.T) {
 		t.Fatalf("the direct turn's reply text was dropped (phase %s, lateRun %v)", c.phase, c.lateRun)
 	}
 }
+
+// Home Assistant's chat_session follow-up waits on VoiceAssistantAnnounceFinished once a reply finishes
+// playing (#830): leaving phaseReplying sends true when spoken out, false when cut short, never on a turn
+// that did not speak, and never when a Home Assistant announcement preempted the reply and sends its own.
+func TestLeavingPhaseReplyingSendsAnnounceFinished(t *testing.T) {
+	drainOut := func(c *conversation) {
+		for {
+			select {
+			case fn := <-c.out:
+				_ = fn()
+			default:
+				return
+			}
+		}
+	}
+
+	t.Run("spoken", func(t *testing.T) {
+		got := told(t)
+		c := playingReply(t, got)
+		var finished []bool
+		c.ha.finished = func(ok bool) error { finished = append(finished, ok); return nil }
+		c.be = c.ha
+		c.handle(next(t, c, evPlayed))
+		drainOut(c)
+		if len(finished) != 1 || !finished[0] {
+			t.Fatalf("spoken reply sent ReplyFinished %v, want [true]", finished)
+		}
+	})
+
+	t.Run("canceled", func(t *testing.T) {
+		got := told(t)
+		c := playingReply(t, got)
+		var finished []bool
+		c.ha.finished = func(ok bool) error { finished = append(finished, ok); return nil }
+		c.be = c.ha
+		c.handle(event{kind: evCancel})
+		drainOut(c)
+		if len(finished) != 1 || finished[0] {
+			t.Fatalf("canceled reply sent ReplyFinished %v, want [false]", finished)
+		}
+	})
+
+	t.Run("thinking", func(t *testing.T) {
+		c := thinkingTurn(t)
+		var finished []bool
+		c.ha.finished = func(ok bool) error { finished = append(finished, ok); return nil }
+		c.be = c.ha
+		c.handle(event{kind: evCancel})
+		drainOut(c)
+		if len(finished) != 0 {
+			t.Fatalf("thinking turn sent ReplyFinished %v, want none", finished)
+		}
+	})
+
+	t.Run("preempted_by_ha_announce", func(t *testing.T) {
+		got := told(t)
+		c := playingReply(t, got)
+		doneAnnounce := make(chan bool, 4)
+		c.ha.finished = func(ok bool) error {
+			doneAnnounce <- ok
+			return nil
+		}
+		c.be = c.ha
+		news, release := heldSpeech(t)
+		c.announce(esphome.Announce{MediaID: news})
+		end := time.Now().Add(5 * time.Second)
+		for c.phase != phaseIdle && time.Now().Before(end) {
+			settle(c, 10*time.Millisecond)
+			drainOut(c)
+		}
+		select {
+		case ok := <-doneAnnounce:
+			t.Fatalf("preempted reply sent ReplyFinished(%v) while announcement was still playing", ok)
+		default:
+		}
+		close(release)
+		select {
+		case ok := <-doneAnnounce:
+			if !ok {
+				t.Fatalf("announcement sent AnnounceFinished(false), want true")
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("announcement never sent AnnounceFinished")
+		}
+		drainOut(c)
+		select {
+		case extra := <-doneAnnounce:
+			t.Fatalf("extra AnnounceFinished(%v) sent after announcement", extra)
+		default:
+		}
+	})
+}

@@ -19,13 +19,21 @@ const History = 250 * time.Millisecond
 // score the word at all.
 const Confirming = 2 * time.Second
 
+// ConfirmHistory is how far before the device's own candidate score a turn confirmed by Home Assistant
+// reaches (#832): a wake word heard faintly enough to stay under the device's threshold can peak on Home
+// Assistant's engine late in the two seconds openWatch sent it, after the first words of the request
+// ("turn off...") were already spoken, and 250 ms before the local ask left those words in the wake word
+// stage instead of speech-to-text. Kept inside Confirming, and clamped to when the device last made a
+// sound or lent the microphones out.
+const ConfirmHistory = 1750 * time.Millisecond
+
 // Held is how far back a turn can reach after a wake word held back while another device asked Home
-// Assistant about one it was not sure of (feature/nearest, #685): the word, the wait, and the request
-// said straight after the word.
-const Held = 3 * time.Second
+// Assistant about one it was not sure of (feature/nearest, #685, #832): the pre-ask audio, the word, the
+// wait, and the request said straight after the word.
+const Held = 4 * time.Second
 
 // The ring holds the longest of these, whatever is being sent of it.
-const historySamples = 3 * Rate
+const historySamples = 4 * Rate
 
 // history is a ring of the most recently captured mono samples.
 type history struct {

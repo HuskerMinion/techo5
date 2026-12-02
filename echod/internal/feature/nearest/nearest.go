@@ -116,6 +116,7 @@ type claim struct {
 	Word      string  `json:"word,omitempty"`
 	Score     float64 `json:"score"`
 	Withdrawn bool    `json:"withdrawn,omitempty"`
+	Confirmed bool    `json:"confirmed,omitempty"`
 
 	// Mean is how far the word stood over this device's floor on average, in dB, which breaks a near-tie
 	// in score (better). An older device does not send it, and nor does a word that is not a wake word.
@@ -142,8 +143,10 @@ type pending struct {
 	// doesn't make every wake faint, or none.
 	clarity float64
 
-	// answered is set once the turn opened here; elsewhere when a device that already answered said so.
+	// answered is set once the turn opened here; answeredAt when it did; elsewhere when a device that
+	// already answered said so.
 	answered, elsewhere bool
+	answeredAt          time.Time
 
 	// held is when this claim began waiting on an unsure one that beat it, zero while it has not.
 	held time.Time
@@ -193,11 +196,12 @@ type Nearest struct {
 	peers        func() []announce.Peer
 	// peersHeard is when any other device was last heard on the network (announce.LastHeard), for the
 	// line a wake word with nobody to ask writes.
-	peersHeard func() time.Time
-	fanout     func(peers []announce.Peer, mine *pending)
-	tell       func(peers []announce.Peer, c claim) // an unsure claim, or its withdrawal: nothing comes back
-	now        func() time.Time
-	after      func(d time.Duration, f func())
+	peersHeard    func() time.Time
+	fanout        func(peers []announce.Peer, mine *pending)
+	tell          func(peers []announce.Peer, c claim) // an unsure claim, or its withdrawal: nothing comes back
+	peerConfirmed func(word string)                    // another device's wake confirmed by Home Assistant (#832)
+	now           func() time.Time
+	after         func(d time.Duration, f func())
 
 	mu      sync.Mutex
 	enabled bool
@@ -305,9 +309,11 @@ func build() *Nearest {
 			safe.Go("nearest unsure claim", func() { post(p, c) })
 		}
 	}
+	n.peerConfirmed = func(word string) { voice.Get().PeerConfirmed(word) }
 	web.Handle(path, "", n.open, n.receive)
 	voice.SetConfirmedContest(n.Confirmed)
 	voice.SetAskingClaim(n.Asking)
+	voice.SetPeerWake(n.PeerWake)
 	return n
 }
 
@@ -470,7 +476,7 @@ func (n *Nearest) wonOver(over bool, slot int, at time.Time, score float64, chim
 // confirmed it, so a faint one is not asked about again (#503). claimed says the answer came of a claim,
 // clarity weighed against the others: only then is it the turn's to report (#727).
 func (n *Nearest) Confirmed(slot int, at time.Time, clarity, mean float64, settled func(confirmed bool), decide func(answer, claimed bool)) {
-	n.contendHeard(n.wakeWord(slot), at, clarity, finite(mean), true,
+	n.contendHeard(n.wakeWord(slot), at, clarity, finite(mean), true, true,
 		func() bool { return n.canAnswer(slot) },
 		func(time.Time, float64, time.Time) { decide(true, true) },
 		func() {
@@ -482,6 +488,47 @@ func (n *Nearest) Confirmed(slot int, at time.Time, clarity, mean float64, settl
 			decide(true, false)
 		},
 		func() { decide(false, true) }, nil)
+}
+
+// PeerWake reports whether another device in the house has an active unsure claim or a Home Assistant-
+// confirmed claim for slot's wake word since from (#832). When Home Assistant confirms the first device to
+// ask, a second device that heard the same word clearly better may still be asking (or hit Home Assistant's
+// duplicate check): knowing the wake was a house peer's lets it join the nearest-device decision instead of
+// standing down on the order the questions reached Home Assistant.
+func (n *Nearest) PeerWake(slot int, from time.Time) (active, confirmed bool) {
+	if !n.open() {
+		return false, false
+	}
+	word := n.wakeWord(slot)
+	if word == "" {
+		return false, false
+	}
+	want := unsurePrefix + word
+	now := n.now()
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	for i, a := range n.others {
+		if a.at.Before(from) {
+			continue
+		}
+		if a.Word == word && a.Confirmed {
+			return true, true
+		}
+		if a.Word != want || a.Withdrawn || now.Sub(a.at) >= unsureFor {
+			continue
+		}
+		withdrawn := false
+		for _, b := range n.others[i+1:] {
+			if b.From == a.From && b.Word == want && b.Withdrawn && b.Turn == a.Turn {
+				withdrawn = true
+				break
+			}
+		}
+		if !withdrawn {
+			active = true
+		}
+	}
+	return active, false
 }
 
 // Asking is a wake this device was not sure of, being asked about now (#685), heard with clarity and
@@ -531,7 +578,7 @@ func (n *Nearest) contend(word string, at time.Time, wake bool, can func() bool,
 		now()
 		return
 	}
-	n.contendHeard(word, at, n.score(), n.measured(wake), wake, can, open, now, lost, early)
+	n.contendHeard(word, at, n.score(), n.measured(wake), wake, false, can, open, now, lost, early)
 }
 
 // measured is this device's mean standout for a wake word's claim, or nil for any other word or when it is
@@ -622,9 +669,9 @@ func (n *Nearest) claimsOver(wake bool) bool {
 }
 
 // contendHeard is contend with how clearly this device heard the word already measured, and its mean
-// standout, nil when it was not measured; lost, if not nil, runs when another device
-// has it instead, and early, if not nil, chimes as the word is claimed.
-func (n *Nearest) contendHeard(word string, at time.Time, clarity float64, mean *float64, wake bool, can func() bool, open func(time.Time, float64, time.Time), now, lost func(), early func(clarity float64) time.Time) {
+// standout, nil when it was not measured; confirmed marks a wake Home Assistant confirmed (#832); lost, if
+// not nil, runs when another device has it instead, and early, if not nil, chimes as the word is claimed.
+func (n *Nearest) contendHeard(word string, at time.Time, clarity float64, mean *float64, wake, confirmed bool, can func() bool, open func(time.Time, float64, time.Time), now, lost func(), early func(clarity float64) time.Time) {
 	if n.passes(wake, can) {
 		now()
 		return
@@ -646,7 +693,7 @@ func (n *Nearest) contendHeard(word string, at time.Time, clarity float64, mean 
 	c := config.Get()
 	window := c.Nearest.Window()
 	mine := &pending{
-		claim: claim{From: c.Device.Name, Turn: newTurn(), Word: word,
+		claim: claim{From: c.Device.Name, Turn: newTurn(), Word: word, Confirmed: confirmed,
 			Score: clarity + float64(c.Nearest.Offset) + n.lead(wake), Mean: mean},
 		at:      at,
 		window:  window,
@@ -730,6 +777,9 @@ func (n *Nearest) decide(word string, mine *pending, can func() bool, open func(
 			}
 		}
 		mine.answered = !beaten && !elsewhere && able && !hold
+		if mine.answered && mine.answeredAt.IsZero() {
+			mine.answeredAt = now
+		}
 	}()
 	if current && hold {
 		if first {
@@ -884,21 +934,35 @@ func (n *Nearest) answeredElsewhere(mine *pending, by string) {
 func (n *Nearest) took(c claim) (answeredHere bool) {
 	busy := n.busy()
 	now := n.now()
-	n.mu.Lock()
-	defer n.mu.Unlock()
-	fresh := n.others[:0]
-	for _, a := range n.others {
-		if now.Sub(a.at) < kept {
-			fresh = append(fresh, a)
+	var notify func(string)
+	func() {
+		n.mu.Lock()
+		defer n.mu.Unlock()
+		fresh := n.others[:0]
+		for _, a := range n.others {
+			if now.Sub(a.at) < kept {
+				fresh = append(fresh, a)
+			}
 		}
+		n.others = append(fresh, arrived{claim: c, at: now})
+		if c.Confirmed && c.Word != "" {
+			notify = n.peerConfirmed
+		}
+		mine := n.mine
+		if mine == nil || !mine.answered || mine.Word != c.Word {
+			return
+		}
+		at := mine.answeredAt
+		if at.IsZero() {
+			at = mine.at
+		}
+		since := now.Sub(at)
+		answeredHere = since <= 2*mine.window || busy && now.Sub(mine.at) < kept
+	}()
+	if notify != nil && !answeredHere {
+		notify(c.Word)
 	}
-	n.others = append(fresh, arrived{claim: c, at: now})
-	mine := n.mine
-	if mine == nil || !mine.answered || mine.Word != c.Word {
-		return false
-	}
-	since := now.Sub(mine.at)
-	return since <= 2*mine.window || busy && since < kept
+	return answeredHere
 }
 
 func round(v float64) float64 { return float64(int(v*10+0.5)) / 10 }

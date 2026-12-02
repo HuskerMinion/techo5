@@ -89,7 +89,7 @@ func turnTo(t *testing.T, client string, pre []int16, frames [][]int16) *channel
 		in <- f
 	}
 	close(in)
-	c.pump(context.Background(), ch.backend(), 0, false, false, false, "turn", -1, pre, in)
+	c.pump(context.Background(), ch.backend(), 0, false, false, false, "turn", -1, 0, pre, in)
 	for len(c.out) > 0 {
 		_ = (<-c.out)()
 	}

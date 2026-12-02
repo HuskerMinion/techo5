@@ -4,6 +4,8 @@ import (
 	"math"
 	"testing"
 	"time"
+
+	"github.com/HuskerMinion/techo5/echod/internal/feature/announce"
 )
 
 // A wake Home Assistant confirmed (#685) is claimed at the time it was heard, with the clarity measured
@@ -121,5 +123,76 @@ func TestAConfirmedWakeSendsItsMean(t *testing.T) {
 	h.n.Confirmed(0, h.now, 11, math.NaN(), nil, func(bool, bool) {})
 	if len(h.sent) != 1 || h.sent[0].Mean != nil {
 		t.Fatalf("claims sent: %+v, want one with no mean", h.sent)
+	}
+}
+
+// Two devices both hear a candidate under their wake thresholds (#832): the fainter one (3.4) gets Home
+// Assistant's confirmation first, holds on the clearer device's early unsure claim (16.5), and notifies the
+// clearer device via Confirmed=true so 16.5 enters Confirmed and beats 3.4.
+func TestConfirmedCandidatesContestByClarityNotAskOrder(t *testing.T) {
+	faint := newHouse(t)
+	clear := newHouse(t)
+
+	var clearNotified string
+	clear.n.peerConfirmed = func(w string) { clearNotified = w }
+
+	heard := faint.now
+	// Both devices cross ConfirmAt and tell each other their unsure claims (clear: 16.5, faint: 3.4).
+	clear.n.tell = func(_ []announce.Peer, c claim) { c.From = "Kitchen"; faint.n.took(c) }
+	faint.n.tell = func(_ []announce.Peer, c claim) { c.From = "Living"; clear.n.took(c) }
+	clearSettled := clear.n.Asking(0, 16.5, 12.0)
+	faintSettled := faint.n.Asking(0, 3.4, 2.0)
+
+	// Clear sees faint's active unsure claim.
+	if active, conf := clear.n.PeerWake(0, heard.Add(-time.Second)); !active || conf {
+		t.Fatalf("before HA answers: PeerWake=(%v,%v), want (true,false)", active, conf)
+	}
+
+	// Faint's question finishes first on Home Assistant (650 ms later) and sends its Confirmed claim.
+	faint.now = heard.Add(650 * time.Millisecond)
+	clear.now = faint.now
+	faint.n.fanout = func(_ []announce.Peer, mine *pending) {
+		c := mine.claim
+		c.From = "Living"
+		faint.sent = append(faint.sent, c)
+		clear.n.took(c)
+	}
+	clear.n.fanout = func(_ []announce.Peer, mine *pending) {
+		c := mine.claim
+		c.From = "Kitchen"
+		clear.sent = append(clear.sent, c)
+		faint.n.took(c)
+	}
+
+	var faintAnswer, clearAnswer *bool
+	faint.n.Confirmed(0, heard, 3.4, 2.0, faintSettled, func(a, _ bool) { faintAnswer = &a })
+	if len(faint.sent) != 1 || !faint.sent[0].Confirmed {
+		t.Fatalf("faint sent %+v, want Confirmed=true", faint.sent)
+	}
+	if clearNotified != "okay_nabu" {
+		t.Fatalf("clear peerConfirmed=%q, want okay_nabu", clearNotified)
+	}
+	if active, conf := clear.n.PeerWake(0, heard.Add(-time.Second)); !active || !conf {
+		t.Fatalf("after faint confirmed: PeerWake=(%v,%v), want (true,true)", active, conf)
+	}
+
+	// Faint's initial 300 ms window ends, but it holds on clear's unsure claim (16.5 > 3.4) rather than
+	// answering prematurely.
+	faint.until(300 * time.Millisecond)
+	if faintAnswer != nil {
+		t.Fatalf("faint answered %v while clear's unsure claim was still pending", *faintAnswer)
+	}
+
+	// Clear promotes into Confirmed (16.5); clear wins after its window and faint stands down on next poll.
+	clear.now = faint.now
+	clear.n.Confirmed(0, heard, 16.5, 12.0, clearSettled, func(a, _ bool) { clearAnswer = &a })
+	faint.until(heldPoll)
+	clear.until(300 * time.Millisecond)
+
+	if faintAnswer == nil || *faintAnswer {
+		t.Fatalf("faint answer=%v, want false (beaten by 16.5)", faintAnswer)
+	}
+	if clearAnswer == nil || !*clearAnswer {
+		t.Fatalf("clear answer=%v, want true (16.5 beat 3.4)", clearAnswer)
 	}
 }

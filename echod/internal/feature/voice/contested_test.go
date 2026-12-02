@@ -285,3 +285,70 @@ func TestAConfirmedWakeIsClaimedFromItsEarlyClaim(t *testing.T) {
 		t.Errorf("the turn opened at %v, want the question's %v", w.conversation.opened, asked)
 	}
 }
+
+// When a fainter device's candidate reaches Home Assistant first (#832), the clearer device's candidate is
+// either still asking when the peer's confirmed claim arrives (evPeerConfirmed) or refused by Home Assistant
+// with duplicate_wake_up_detected while the peer's unsure/confirmed claim is active. Either way it joins the
+// nearest-device decision and opens a fresh STT run with no wake phrase so Home Assistant serves it.
+func TestACandidatePromotesOnPeerConfirmationOrDuplicateAndOpensFreshRun(t *testing.T) {
+	for _, mode := range []string{"peer_during_watch", "duplicate_during_watch", "peer_before_ask"} {
+		t.Run(mode, func(t *testing.T) {
+			settled := withAsking(t)
+			ct := withContest(t)
+			peerConf := mode == "peer_before_ask"
+			SetPeerWake(func(int, time.Time) (bool, bool) { return true, peerConf })
+			t.Cleanup(func() { peerWake.Store(nil) })
+
+			w := newWatcher(t, config.OnHA{Confirm: true})
+			var started []string
+			w.ha.start = func(phrase string) error {
+				started = append(started, phrase)
+				return nil
+			}
+			early := w.at
+			w.handle(event{kind: evCandidateStart, slot: 0})
+			w.at = w.at.Add(300 * time.Millisecond)
+			asked := w.at
+			w.handle(event{kind: evCandidate, slot: 0, peak: 0.71})
+
+			if mode != "peer_before_ask" {
+				if w.watch == nil || w.watch.mode != watchConfirm {
+					t.Fatalf("candidate was not asked about")
+				}
+				w.at = w.at.Add(250 * time.Millisecond)
+				if mode == "duplicate_during_watch" {
+					w.handle(event{kind: evError, code: errDuplicate, msg: "duplicate"})
+				} else {
+					peerConf = true
+					w.handle(event{kind: evPeerConfirmed, text: "alexa"})
+				}
+			}
+			if w.deciding == nil || w.deciding.continued {
+				t.Fatalf("deciding %+v, want non-continued contest", w.deciding)
+			}
+			if len(*settled) != 0 {
+				t.Fatalf("unsure claim was withdrawn (%v) instead of standing in for the contest", *settled)
+			}
+
+			if mode != "peer_before_ask" {
+				// The stopped watch run closes on Home Assistant while the devices decide; deciding stays alive.
+				w.handle(event{kind: evRunEnd})
+				if w.deciding == nil {
+					t.Fatalf("closing watch's RUN_END killed the nearest-device contest")
+				}
+			}
+
+			w.decision(ct, true)
+			w.flush()
+			if !ct.at.Equal(early) {
+				t.Errorf("claimed at %v, want early claim %v", ct.at, early)
+			}
+			if w.phase != phaseListening || !w.conversation.opened.Equal(asked) {
+				t.Fatalf("phase %s, opened %v, want listening from %v", w.phase, w.conversation.opened, asked)
+			}
+			if len(started) != 1 || started[0] != "" {
+				t.Fatalf("started runs %q, want one fresh run with empty phrase", started)
+			}
+		})
+	}
+}

@@ -32,11 +32,12 @@ type backend interface {
 // request that opens a turn. send carries a frame on two channels (Audio2); nil, as in a test's bare
 // one, sends the one channel through the satellite.
 type ha struct {
-	vs    *esphome.VoiceSatellite
-	watch func(phrase string) error
-	ready func() bool
-	start func(phrase string) error
-	send  func(data, data2 []byte) error
+	vs       *esphome.VoiceSatellite
+	watch    func(phrase string) error
+	ready    func() bool
+	start    func(phrase string) error
+	send     func(data, data2 []byte) error
+	finished func(ok bool) error
 }
 
 func (h ha) Ready() bool {
@@ -72,6 +73,13 @@ func (h ha) Audio2(data, data2 []byte) error {
 func (h ha) End() error   { return h.vs.EndAudio() }
 func (h ha) Stop() error  { return h.vs.StopTurn() }
 func (h ha) Name() string { return "home assistant" }
+
+func (h ha) ReplyFinished(ok bool) error {
+	if h.finished != nil {
+		return h.finished(ok)
+	}
+	return h.vs.AnnounceFinished(ok)
+}
 
 // backendFor is which one a new turn runs against: the direct pipeline when it is chosen and set up,
 // Home Assistant otherwise.

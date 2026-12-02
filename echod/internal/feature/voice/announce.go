@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"sync"
 	"time"
 
 	esphome "github.com/ygelfand/go-esphome-device"
@@ -27,6 +28,13 @@ func (t *conversation) announce(a esphome.Announce) {
 	// One claim covers both urls, so silencing an announcement stops the whole thing rather than
 	// letting the second one start once the first has been drained.
 	t.player.Sounding(true)
+	t.announcing.Add(1)
+	if id := t.replyingID.Load(); id != 0 {
+		t.preemptedReply.Store(id)
+	}
+	var settled sync.Once
+	doneAnnouncing := func() { settled.Do(func() { t.announcing.Add(-1) }) }
+
 	claim := t.sound.ClaimSpeech("announce", func(ctx context.Context, _ *speaker.Player) error {
 		for _, url := range []string{a.PreannounceMediaID, a.MediaID} {
 			if url == "" {
@@ -40,15 +48,18 @@ func (t *conversation) announce(a esphome.Announce) {
 	})
 
 	safe.Go("announce", func() {
+		defer doneAnnouncing()
 		<-claim.Done()
+		t.soundEnded.Store(t.now().UnixNano())
 		t.player.Sounding(false)
 
 		if err := claim.Err(); err != nil && !errors.Is(err, context.Canceled) {
 			slog.Error("playing the announcement failed", "err", err) // a stop is not a failure
 		}
-		if err := t.vs.AnnounceFinished(claim.Err() == nil && !claim.Stopped()); err != nil {
+		if err := t.ha.ReplyFinished(claim.Err() == nil && !claim.Stopped()); err != nil {
 			slog.Error("reporting the announcement failed", "err", err)
 		}
+		doneAnnouncing()
 
 		// Home Assistant uses this to open a conversation without a wake word. An announcement that
 		// was cut off was cut off on purpose, so nothing follows it.
