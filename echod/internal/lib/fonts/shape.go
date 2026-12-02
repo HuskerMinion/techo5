@@ -22,6 +22,7 @@ import (
 	"image/draw"
 	"io"
 	"log/slog"
+	"strings"
 	"sync"
 	"unicode"
 
@@ -33,12 +34,14 @@ import (
 	"golang.org/x/image/font/sfnt"
 	"golang.org/x/image/math/fixed"
 	"golang.org/x/image/vector"
+	"golang.org/x/text/unicode/bidi"
 )
 
-// shapedScripts are the scripts drawn by shaping rather than a character at a time: those whose
-// clusters reorder, stack or substitute, and run left to right (right-to-left scripts need the
-// bidirectional algorithm first, which this does not do).
+// shapedScripts are the scripts drawn by shaping rather than a character at a time:
+// their clusters reorder, stack or substitute. Arabic directional runs are prepared
+// by displayRuns before shaping.
 var shapedScripts = map[language.Script]bool{
+	language.Arabic:      true,
 	language.Khmer:       true,
 	language.Thai:        true,
 	language.Lao:         true,
@@ -156,7 +159,7 @@ func complexRune(r rune) (complex, mark bool) {
 // every other string on the old path.
 func needsShaping(s string) bool {
 	for _, r := range s {
-		if r >= 0x0900 { // nothing below Devanagari is shaped here
+		if r >= 0x0600 { // Arabic is the first shaped script
 			if c, _ := complexRune(r); c {
 				return true
 			}
@@ -225,6 +228,14 @@ type shapeKey struct {
 // nil when that layer is not a font of one's own that go-text can read.
 func (s *Stack) shape(text string) (out *shaped) {
 	first := []rune(text)[0]
+	if lineIsRTL(text) {
+		for _, ch := range text {
+			if unicode.Is(unicode.Arabic, ch) && unicode.IsLetter(ch) {
+				first = ch
+				break
+			}
+		}
+	}
 	s.mu.Lock()
 	i := s.pick(first)
 	var l Layer
@@ -254,11 +265,15 @@ func (s *Stack) shape(text string) (out *shaped) {
 	}
 	runes := []rune(text)
 	ppem := fixed.Int26_6(s.size * 64)
+	direction := di.DirectionLTR
+	if language.LookupScript(first) == language.Arabic && lineIsRTL(text) {
+		direction = di.DirectionRTL
+	}
 	o := shapeCache.shaper.Shape(shaping.Input{
 		Text:      runes,
 		RunStart:  0,
 		RunEnd:    len(runes),
-		Direction: di.DirectionLTR,
+		Direction: direction,
 		Face:      gt,
 		Size:      ppem,
 		Script:    language.LookupScript(first),
@@ -388,8 +403,7 @@ func DrawStringTinted(dst draw.Image, src image.Image, face font.Face, dot fixed
 }
 
 func drawString(dst draw.Image, src image.Image, face font.Face, dot fixed.Point26_6, s string, inColor bool) fixed.Point26_6 {
-	s = hebrewVisualOrder(s)
-	rs := runs(face, s)
+	s, rs := displayRuns(face, s)
 	if rs == nil {
 		return drawRun(dst, src, face, dot, s, inColor)
 	}
@@ -409,8 +423,7 @@ func drawString(dst draw.Image, src image.Image, face font.Face, dot fixed.Point
 // MeasureString is how far s advances in face, as font.MeasureString, with complex-script runs
 // shaped.
 func MeasureString(face font.Face, s string) fixed.Int26_6 {
-	s = hebrewVisualOrder(s)
-	rs := runs(face, s)
+	s, rs := displayRuns(face, s)
 	if rs == nil {
 		return font.MeasureString(face, s)
 	}
@@ -428,8 +441,7 @@ func MeasureString(face font.Face, s string) fixed.Int26_6 {
 // BoundString is the bounds of s drawn in face from the origin, and its advance, as
 // font.BoundString, with complex-script runs shaped.
 func BoundString(face font.Face, s string) (bounds fixed.Rectangle26_6, advance fixed.Int26_6) {
-	s = hebrewVisualOrder(s)
-	rs := runs(face, s)
+	s, rs := displayRuns(face, s)
 	if rs == nil {
 		return font.BoundString(face, s)
 	}
@@ -457,4 +469,96 @@ func BoundString(face font.Face, s string) (bounds fixed.Rectangle26_6, advance 
 		dot.X += r.shape.advance
 	}
 	return bounds, dot.X
+}
+
+// displayRuns prepares text consistently for drawing and measurement.
+func displayRuns(face font.Face, s string) (string, []run) {
+	st, ok := face.(*Stack)
+	if !ok || st.size <= 0 || strings.IndexFunc(s, func(r rune) bool { return unicode.Is(unicode.Arabic, r) }) < 0 {
+		s = hebrewVisualOrder(s)
+		return s, runs(face, s)
+	}
+	parts, ok := visualDirectionalRuns(s)
+	if !ok {
+		return s, runs(face, s)
+	}
+	var out []run
+	for _, part := range parts {
+		text := part.String()
+		if part.Direction() == bidi.RightToLeft {
+			middle := strings.TrimFunc(text, unicode.IsSpace)
+			leading := strings.TrimLeftFunc(text, unicode.IsSpace)
+			trailing := strings.TrimRightFunc(text, unicode.IsSpace)
+			if middle != "" && strings.IndexFunc(middle, func(r rune) bool { return unicode.Is(unicode.Arabic, r) && unicode.IsLetter(r) }) >= 0 {
+				if len(trailing) < len(text) {
+					out = append(out, run{text: text[len(trailing):]})
+				}
+				out = append(out, shapeArabicRTL(st, middle)...)
+				if len(leading) < len(text) {
+					out = append(out, run{text: text[:len(text)-len(leading)]})
+				}
+			} else {
+				var b strings.Builder
+				writeReversedGraphemes(&b, text)
+				out = append(out, run{text: b.String()})
+			}
+		} else {
+			if rs := runs(face, text); rs != nil {
+				out = append(out, rs...)
+			} else {
+				out = append(out, run{text: text})
+			}
+		}
+	}
+	return s, out
+}
+
+// shapeArabicRTL preserves font fallback for characters outside the Arabic font.
+func shapeArabicRTL(st *Stack, text string) []run {
+	var buf sfnt.Buffer
+	var f *sfnt.Font
+	for _, ch := range text {
+		if unicode.Is(unicode.Arabic, ch) && unicode.IsLetter(ch) {
+			st.mu.Lock()
+			i := st.pick(ch)
+			if i >= 0 {
+				f = st.layers[i].Font
+			}
+			st.mu.Unlock()
+			break
+		}
+	}
+	if f == nil {
+		var b strings.Builder
+		writeReversedGraphemes(&b, text)
+		return []run{{text: b.String()}}
+	}
+	type piece struct {
+		text      string
+		supported bool
+	}
+	var pieces []piece
+	for _, ch := range text {
+		g, err := f.GlyphIndex(&buf, ch)
+		supported := err == nil && g != 0
+		if n := len(pieces); n > 0 && pieces[n-1].supported == supported {
+			pieces[n-1].text += string(ch)
+		} else {
+			pieces = append(pieces, piece{string(ch), supported})
+		}
+	}
+	var out []run
+	for i := len(pieces) - 1; i >= 0; i-- {
+		p := pieces[i]
+		if p.supported {
+			if sh := st.shape(p.text); sh != nil {
+				out = append(out, run{text: p.text, shape: sh})
+				continue
+			}
+		}
+		var b strings.Builder
+		writeReversedGraphemes(&b, p.text)
+		out = append(out, run{text: b.String()})
+	}
+	return out
 }

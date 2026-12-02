@@ -12,7 +12,7 @@ import (
 // draws from left to right, so RTL runs are reversed by grapheme and LTR runs
 // such as room names and numbers retain their internal order.
 func hebrewVisualOrder(s string) string {
-	if strings.IndexFunc(s, func(r rune) bool { return unicode.Is(unicode.Hebrew, r) }) < 0 || !hebrewLineIsRTL(s) {
+	if strings.IndexFunc(s, func(r rune) bool { return unicode.Is(unicode.Hebrew, r) }) < 0 || !lineIsRTL(s) {
 		return s
 	}
 
@@ -38,7 +38,7 @@ func hebrewVisualOrder(s string) string {
 	return visual.String()
 }
 
-func hebrewLineIsRTL(s string) bool {
+func lineIsRTL(s string) bool {
 	for _, r := range s {
 		prop, _ := bidi.LookupRune(r)
 		switch prop.Class() {
@@ -64,4 +64,27 @@ func writeReversedGraphemes(dst *strings.Builder, text string) {
 		dst.WriteString(bidi.ReverseString(string(cluster[:1])))
 		dst.WriteString(string(cluster[1:]))
 	}
+}
+
+// visualDirectionalRuns returns directional runs in display order, keeping their text in logical order.
+func visualDirectionalRuns(s string) ([]bidi.Run, bool) {
+	var p bidi.Paragraph
+	if n, err := p.SetString(s); err != nil || n != len(s) {
+		return nil, false
+	}
+	order, err := p.Order()
+	if err != nil || order.NumRuns() == 0 {
+		return nil, false
+	}
+	result := make([]bidi.Run, 0, order.NumRuns())
+	if lineIsRTL(s) {
+		for i := order.NumRuns() - 1; i >= 0; i-- {
+			result = append(result, order.Run(i))
+		}
+	} else {
+		for i := 0; i < order.NumRuns(); i++ {
+			result = append(result, order.Run(i))
+		}
+	}
+	return result, true
 }
