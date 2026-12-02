@@ -102,6 +102,7 @@ func init() {
 	// on a Dot, which has no screen to ask for it, nothing else would call it until a reminder of its
 	// own came due. One sent to it before then went nowhere, without a sound or a log line.
 	Get()
+	announce.SetSay(sayThroughHA)
 
 	// The Stop alarm or timer button, and anything else that means "stop", takes a reminder down too.
 	ring.Silences(func() bool { return Get().Stop() })

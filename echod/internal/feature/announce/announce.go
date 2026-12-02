@@ -273,11 +273,17 @@ func (f *Feature) show(m Message) {
 	safe.Go("announcement", func() { f.sound(m) })
 }
 
+// chimeAnnounce plays the announcement tone on p (a variable for tests, where no hardware drains p).
+var chimeAnnounce = func(p *speaker.Player) { p.Chime(chimeLevel, speaker.AnnounceSound()...) }
+
+// playVoiceClip plays a recorded voice clip on p (a variable for tests).
+var playVoiceClip = func(p *speaker.Player, voice []int16) { p.PlayVoice(voice) }
+
 // sound is the chime and then the voice, under one claim on the speaker so that stopping an
 // announcement stops all of it, and so that whatever was playing is put back afterwards.
 func (f *Feature) sound(m Message) {
 	claim := speaker.Sound().ClaimSpeech("announcement", func(ctx context.Context, p *speaker.Player) error {
-		p.Chime(chimeLevel, speaker.AnnounceSound()...)
+		chimeAnnounce(p)
 		if len(m.Voice) == 0 {
 			return nil
 		}
@@ -287,12 +293,28 @@ func (f *Feature) sound(m Message) {
 			return ctx.Err()
 		case <-time.After(chimeTail):
 		}
-		p.PlayVoice(m.Voice)
+		playVoiceClip(p, m.Voice)
 		return nil
 	})
 	<-claim.Done()
 	if err := claim.Err(); err != nil {
 		slog.Warn("playing an announcement failed", "from", m.From, "err", err)
+		return
+	}
+	if !claim.Stopped() && len(m.Voice) == 0 && m.Text != "" {
+		sayWords(m.Text)
+	}
+}
+
+// sayWords asks Home Assistant to read a text-only announcement aloud on this device (wired by
+// feature/remind). Without Home Assistant, or with service calls off, the chime and the screen are all
+// there is.
+var sayWords = func(string) {}
+
+// SetSay wires how a text-only announcement is spoken aloud on this device.
+func SetSay(fn func(string)) {
+	if fn != nil {
+		sayWords = fn
 	}
 }
 
@@ -309,9 +331,8 @@ func seconds(voice []int16) float64 {
 }
 
 // Say tells every other device in the house, and shows it here as well so the room it was sent from
-// can see that it went. Text with no voice is an automation talking; the screens show it and the
-// Dots chime and say nothing, which is the honest result of sending words to a device that cannot
-// read them aloud.
+// can see that it went. Text with no voice is an automation talking: the screens show it, and each
+// device chimes and asks Home Assistant to say the words aloud on its speaker.
 func (f *Feature) Say(text string) { f.send(Message{Text: clip(strings.TrimSpace(text), maxText)}) }
 
 // Speak records whoever is standing at this device and sends that, which is the announcement people
