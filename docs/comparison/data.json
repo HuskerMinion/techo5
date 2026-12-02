@@ -7734,7 +7734,7 @@
     ],
     "echo-spot-1": [
      "lineage",
-     "User reports and a maintainer comment, not in its docs: run on LineageOS (issues 736, 952)",
+     "User reports and a maintainer comment, not in its docs: run on LineageOS (issues 736, 952); also a third-party Kiosk Satellite LineageOS image fork by jfarcher (jfarcher/lineageos-echo-kiosk-satellite, releases rook-2026.11.5 and rook-2026.12.1)",
      "https://github.com/jxlarrea/kiosk-satellite/issues/952#issuecomment-6108639736"
     ],
     "fire-tablet": [
