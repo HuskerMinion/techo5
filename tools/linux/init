@@ -61,11 +61,14 @@ export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 . /lib/techo5-lib.sh
 
 # --- Userdata: persistent log, daemon state, Wi-Fi credentials.
-# commit=60 to spare the eMMC (techo5-lib.sh, t5_data_commit), and the old options if it is refused.
+# Check before mounting (techo5-lib.sh, t5_fsck_dev), and mount with commit=60 to spare the eMMC
+# (t5_data_commit), falling back to the old options if commit=60 is refused.
+t5_fsck_dev "$DATA_DEV"
 if mount -t ext4 -o noatime,commit=60 $DATA_DEV /data 2>/dev/null ||
 	mount -t ext4 -o noatime $DATA_DEV /data 2>/dev/null; then
 	mkdir -p /data/techo5-linux
 	LOGDIR=/data/techo5-linux
+	t5_fsck_flush_log "$LOGDIR"
 	crumb "userdata mounted"
 else
 	LOGDIR=/tmp

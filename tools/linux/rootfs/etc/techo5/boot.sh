@@ -83,9 +83,10 @@ mount -o remount,size=32m,mode=1777 /tmp 2>/dev/null || log "tmp: could not boun
 # devtmpfs make no /dev/shm, and without it the daemon keeps the classic receiver.
 mkdir -p /dev/shm
 mountpoint -q /dev/shm || mount -t tmpfs -o mode=1777,size=1m tmpfs /dev/shm
-# commit=60 to spare the eMMC (techo5-lib.sh, t5_data_commit), and the old options if it is refused.
-mountpoint -q /data || mount -t ext4 -o noatime,commit=60 $DATA_DEV /data 2>/dev/null ||
-	mount -t ext4 -o noatime $DATA_DEV /data
+# Check userdata before mounting (or unmount and repair an already-mounted /data when ext4 recorded
+# errors or a next-boot check was asked for: techo5-lib.sh, t5_data_fsck), and mount with commit=60 to
+# spare the eMMC (t5_data_commit), falling back to the old options if commit=60 is refused.
+t5_data_fsck "$LOGDIR"
 t5_data_commit
 # A board with no store (STORE_DEV=none: the Surface RT) skips it: mounting a name that is no block
 # device leaves "Can't lookup blockdev" in the kernel log.

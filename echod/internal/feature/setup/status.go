@@ -69,6 +69,7 @@ func statusSection(w http.ResponseWriter) {
 	default:
 		statusSaid(w, "ok", running+` `+tr("web_status_software_nothing_newer"))
 	}
+	statusStorage(w)
 
 	longest := trf("web_d_minutes", int(life/time.Minute))
 	if life == time.Hour {

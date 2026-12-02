@@ -471,6 +471,8 @@ var doneSaid = map[string]string{
 	"reached":    "web_page_done_reached",
 	"trusted":    "web_page_done_trusted",
 	"tested":     "web_page_done_tested",
+	"scheduled":  "web_storage_done_scheduled",
+	"restarting": "web_storage_done_restarting",
 }
 
 // doneWords is what the page says for a redirect's code; anything else is a save.
@@ -505,8 +507,12 @@ func doneCode(what string, r *http.Request) string {
 		return "offered"
 	case "house-send":
 		return "handed"
-	case "house-cancel", "house-decline", "house-join-stop":
+	case "house-cancel", "house-decline", "house-join-stop", "fsck-cancel":
 		return "canceled"
+	case "fsck-next":
+		return "scheduled"
+	case "fsck-reboot":
+		return "restarting"
 	case "house-join":
 		return "joining"
 	case "font-remove", "sound-remove", "wakeword-remove":
@@ -716,6 +722,7 @@ func (f *Feature) drawTab(ctx context.Context, w http.ResponseWriter, token, tab
 		timezoneSection(w, token)
 		calendarLinksSection(w, token)
 		updatesSection(w, token)
+		storageSection(w, token)
 		addonsSection(w, token)
 		if led.HasRing {
 			ringWaitSection(w, token)

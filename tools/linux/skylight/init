@@ -80,7 +80,9 @@ export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 . /lib/techo5-lib.sh
 
 # --- techo5-data: TECHO5's own directory on it, as /data.
-# commit=60 to spare the eMMC (techo5-lib.sh, t5_data_commit), and the old options if it is refused.
+# Check before mounting (techo5-lib.sh, t5_fsck_dev), and mount with commit=60 to spare the eMMC
+# (t5_data_commit), falling back to the old options if commit=60 is refused.
+[ -n "$DATA_DEV" ] && t5_fsck_dev "$DATA_DEV"
 if [ -n "$DATA_DEV" ] && { mount -t ext4 -o noatime,nosuid,nodev,commit=60 $DATA_DEV /userdata 2>/dev/null ||
 	mount -t ext4 -o noatime,nosuid,nodev $DATA_DEV /userdata 2>/dev/null; } &&
 	mkdir -p /userdata/techo5 && mount --bind /userdata/techo5 /data; then
@@ -91,6 +93,7 @@ else
 fi
 mkdir -p /data/techo5-linux
 LOGDIR=/data/techo5-linux
+grep -q " /userdata " /proc/mounts && t5_fsck_flush_log "$LOGDIR"
 
 # techo5-data is written small (the installer's is 64 MiB) and grown here, online, to fill its
 # partition. Once it does, resize2fs has nothing to do. A failure leaves it as it was.

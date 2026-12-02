@@ -138,7 +138,9 @@ if [ -n "$DATA_DEV" ] && [ -e /format-data ] && ! mount -t ext4 -o ro $DATA_DEV 
 fi
 umount /userdata 2>/dev/null
 [ -e /format-data ] && { store_rw && rm -f /format-data; store_ro; }
-if [ -n "$DATA_DEV" ] && mount -t ext4 -o noatime,nosuid,nodev $DATA_DEV /userdata 2>/dev/null &&
+[ -n "$DATA_DEV" ] && [ -z "$INSTALLED" ] && t5_fsck_dev "$DATA_DEV"
+if [ -n "$DATA_DEV" ] && { mount -t ext4 -o noatime,nosuid,nodev,commit=60 $DATA_DEV /userdata 2>/dev/null ||
+	mount -t ext4 -o noatime,nosuid,nodev $DATA_DEV /userdata 2>/dev/null; } &&
 	mkdir -p /userdata/techo5 && mount --bind /userdata/techo5 /data; then
 	crumb "techo5-data mounted; /data is its techo5 directory"
 else
@@ -147,6 +149,7 @@ else
 fi
 mkdir -p /data/techo5-linux
 LOGDIR=/data/techo5-linux
+grep -q " /userdata " /proc/mounts && t5_fsck_flush_log "$LOGDIR"
 CRUMBS=$LOGDIR/init.log
 # A bench image may carry a network (mkstore.sh -W), for a unit that has none saved yet.
 if [ -s /root/wpa_supplicant.conf ] && ! grep -q '^network={' $LOGDIR/wpa_supplicant.conf 2>/dev/null; then

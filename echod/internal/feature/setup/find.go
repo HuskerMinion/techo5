@@ -120,6 +120,7 @@ var findKeywords = map[string][]string{
 	"timezone":     {"zone", "timezone", "time", "clock", "dst"},
 	"calendar":     {"calendar", "ical", "ics"},
 	"updates":      {"update", "upgrade", "firmware", "version", "software"},
+	"storage":      {"fsck", "e2fsck", "filesystem", "disk", "ext4", "corrupt", "repair"},
 	"settingsfile": {"backup", "restore", "export", "import"},
 	"giftreset":    {"reset", "factory", "wipe"},
 	"ringwait":     {"led", "light"},

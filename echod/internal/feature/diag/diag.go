@@ -58,6 +58,8 @@ type Diag struct {
 	purge  *esphome.Button
 	// flash is the eMMC's own report of its wear and what has been written to it since boot.
 	flash *flash
+	// fs is userdata's ext4 error count and next-boot check button, where /data is ext4.
+	fs *fsHealth
 	// house is whether a house word is set, and nothing more about it.
 	house *houseWord
 
@@ -164,6 +166,7 @@ func (d *Diag) Entities() []esphome.Entity {
 		out = append(out, d.bootImage)
 	}
 	out = append(out, d.flash.entities()...)
+	out = append(out, d.fs.entities()...)
 	out = append(out, d.house.sensor)
 	// An app on a tablet may not read /proc/stat; a sensor that could never have a value is left out.
 	if _, _, ok := (metrics.Reader{}).CPUTime(); ok {
@@ -538,6 +541,7 @@ func (d *Diag) storage() {
 	}
 
 	d.flash = newFlash(metrics.Reader{})
+	d.fs = newFSHealth()
 }
 
 // radio builds what the wireless side reports: the link, what it carries, and what the Bluetooth
@@ -824,6 +828,7 @@ func (d *Diag) Sample() {
 	d.wireless()
 	d.room()
 	d.flash.sample(time.Now())
+	d.fs.sample()
 	d.house.follow(config.Get().Home.HouseWord, false)
 }
 

@@ -11,8 +11,9 @@ type log >/dev/null 2>&1 || log() { echo "<14>techo5: $*" > /dev/kmsg; }
 # writes over. boot.sh turns the kernel's protection against that on as well (protected_symlinks); this
 # does not lean on it, since the initramfs and older kernels run these functions too.
 t5_tmp() {
-	[ -d /run/techo5 ] || mkdir -p -m 0700 /run/techo5 2>/dev/null
-	echo /run/techo5
+	_t5_r=${T5_RUN:-/run/techo5}
+	[ -d "$_t5_r" ] || mkdir -p -m 0700 "$_t5_r" 2>/dev/null
+	echo "$_t5_r"
 }
 
 # t5_private_logs dir name...: the named logs in dir, made root's alone (0600) before anything is
@@ -930,6 +931,215 @@ t5_bt_again_pass() {
 	[ "$(cat /run/techo5-bt-again 2>/dev/null)" = "$g" ] || return 0
 	t5_bt_class
 	t5_btmgmt 5 discov off >/dev/null 2>&1
+}
+
+# t5_ext4_sb_errors <dev>: whether an unmounted ext4 superblock on <dev> already records errors
+# (EXT2_ERROR_FS in s_state at offset 58, or a non-zero s_error_count at offset 404). e2fsck -p skips
+# a filesystem whose state bit is clean even when s_error_count > 0, which would leave errors_count
+# non-zero on every mount; reading the superblock sector directly needs neither dumpe2fs nor tune2fs.
+t5_ext4_sb_errors() {
+	_t5_sb="$(t5_tmp)/ext4.sb"
+	dd if="$1" bs=512 skip=2 count=1 of="$_t5_sb" 2>/dev/null || { rm -f "$_t5_sb"; return 1; }
+	set -- $(od -An -tu1 -j 56 -N 3 "$_t5_sb" 2>/dev/null)
+	if [ $# -ne 3 ] || [ "$1" != 83 ] || [ "$2" != 239 ]; then
+		rm -f "$_t5_sb"
+		return 1
+	fi
+	if [ $(( $3 & 2 )) -ne 0 ]; then
+		rm -f "$_t5_sb"
+		return 0
+	fi
+	set -- $(od -An -tu1 -j 404 -N 4 "$_t5_sb" 2>/dev/null)
+	rm -f "$_t5_sb"
+	[ $# -eq 4 ] && [ "$1$2$3$4" != "0000" ]
+}
+
+# _t5_e2fsck <args...>: e2fsck bounded to T5_FSCK_TIMEOUT seconds (default 90, inside the boot layer's
+# 120 s kernel watchdog window) where timeout is available.
+_t5_e2fsck() {
+	if command -v timeout >/dev/null 2>&1; then
+		timeout "${T5_FSCK_TIMEOUT:-90}" e2fsck "$@"
+	else
+		e2fsck "$@"
+	fi
+}
+
+# t5_fsck_dev <dev> [force]: check an unmounted ext4 userdata device before mounting it. A clean
+# superblock gets e2fsck -p (superblock read only, no flash writes); a superblock with errors, a
+# scheduled full check ("force"), or uncorrected errors under -p (exit bit 4: deleted inode, bogus
+# i_mode) gets e2fsck -fy. Output is staged in /run/techo5/fsck.out only when something was repaired,
+# forced or failed, so routine clean boots write nothing to flash.
+t5_fsck_dev() {
+	[ -n "${1:-}" ] || return 0
+	[ -b "$1" ] || { [ -n "${T5_FSCK_ALLOW_FILE:-}" ] && [ -f "$1" ]; } || return 0
+	command -v e2fsck >/dev/null 2>&1 || return 0
+	_t5_d=$1
+	_t5_force=${2:-}
+	_t5_run=$(t5_tmp)
+	_t5_body="$_t5_run/fsck.body"
+	_t5_why=
+	_t5_keep=0
+	_t5_rc=0
+	if [ "$_t5_force" = force ]; then
+		_t5_why="scheduled check"
+		_t5_keep=1
+		_t5_e2fsck -fy "$_t5_d" > "$_t5_body" 2>&1 || _t5_rc=$?
+	elif [ "$_t5_force" = errors ]; then
+		_t5_why="mounted with errors"
+		_t5_keep=1
+		_t5_e2fsck -fy "$_t5_d" > "$_t5_body" 2>&1 || _t5_rc=$?
+	elif t5_ext4_sb_errors "$_t5_d"; then
+		_t5_why="superblock has errors"
+		_t5_keep=1
+		_t5_e2fsck -fy "$_t5_d" > "$_t5_body" 2>&1 || _t5_rc=$?
+	else
+		_t5_e2fsck -p "$_t5_d" > "$_t5_body" 2>&1 || _t5_rc=$?
+		if [ $_t5_rc -ne 0 ]; then
+			_t5_keep=1
+		fi
+		if [ $_t5_rc -lt 64 ] && [ $(( $_t5_rc & 8 )) -eq 0 ] && [ $(( $_t5_rc & 4 )) -ne 0 ]; then
+			_t5_why="preen left uncorrected errors (rc=$_t5_rc)"
+			_t5_keep=1
+			_t5_rc=0
+			_t5_e2fsck -fy "$_t5_d" >> "$_t5_body" 2>&1 || _t5_rc=$?
+		fi
+	fi
+	case $_t5_rc in
+	0)
+		case $_t5_why in
+		"superblock has errors"|"mounted with errors") _t5_st=repaired ;;
+		*) if [ "$_t5_keep" = 1 ]; then _t5_st=checked; else _t5_st=clean; fi ;;
+		esac
+		;;
+	1|2|3)
+		_t5_st=repaired
+		_t5_keep=1
+		;;
+	*)
+		_t5_st="failed (rc=$_t5_rc)"
+		_t5_keep=1
+		;;
+	esac
+	printf '%s\n' "$_t5_st" > "$_t5_run/fsck-status"
+	: > "$_t5_run/fsck-ran"
+	if [ "$_t5_keep" = 1 ]; then
+		_t5_up=$(cut -d' ' -f1 /proc/uptime 2>/dev/null || echo 0)
+		{
+			printf '=== boot fsck %s: %s%s (rc=%d, uptime=%ss) ===\n' \
+				"$_t5_d" "$_t5_st" "${_t5_why:+, $_t5_why}" "$_t5_rc" "$_t5_up"
+			cat "$_t5_body" 2>/dev/null
+		} >> "$_t5_run/fsck.out"
+		log "data: fsck $_t5_d: $_t5_st${_t5_why:+ ($_t5_why)} (rc=$_t5_rc)"
+	fi
+	rm -f "$_t5_body"
+	case $_t5_rc in 0|1|2|3) return 0 ;; *) return 1 ;; esac
+}
+
+# t5_fsck_flush_log [<logdir>]: append any staged /run/techo5/fsck.out to <logdir>/fsck.log (root-only
+# 0600, rotating past 64 KiB to fsck.log.1, never following symlinks).
+t5_fsck_flush_log() {
+	_t5_ld=${1:-/data/techo5-linux}
+	_t5_run=$(t5_tmp)
+	[ -s "$_t5_run/fsck.out" ] || return 0
+	if [ -L "$_t5_ld" ]; then
+		return 0
+	fi
+	mkdir -p -m 0700 "$_t5_ld" 2>/dev/null || return 0
+	for _t5_f in "$_t5_ld/fsck.log" "$_t5_ld/fsck.log.1"; do
+		if [ -L "$_t5_f" ]; then
+			rm -f "$_t5_f"
+		fi
+	done
+	if [ -f "$_t5_ld/fsck.log" ]; then
+		_t5_sz=$(wc -c < "$_t5_ld/fsck.log" 2>/dev/null | tr -d ' ')
+		if [ "${_t5_sz:-0}" -gt 65536 ] 2>/dev/null; then
+			mv -f "$_t5_ld/fsck.log" "$_t5_ld/fsck.log.1" 2>/dev/null || true
+		fi
+	fi
+	if (umask 077; cat "$_t5_run/fsck.out" >> "$_t5_ld/fsck.log" 2>/dev/null); then
+		rm -f "$_t5_run/fsck.out"
+	fi
+	chmod 600 "$_t5_ld/fsck.log" 2>/dev/null || true
+	if [ -f "$_t5_ld/fsck.log.1" ]; then
+		chmod 600 "$_t5_ld/fsck.log.1" 2>/dev/null || true
+	fi
+}
+
+# t5_data_fsck [<logdir>]: check userdata and ensure /data is mounted. When /data is not mounted yet,
+# t5_fsck_dev runs before mounting. When an older boot image or store init already mounted /data before
+# handing over to the slot, nothing holds files open on /data yet at the start of boot.sh: if ext4
+# reports errors in /sys/fs/ext4/<bdev>/errors_count or <logdir>/fsck-next-boot asks for a check, /data
+# (and /store/userdata on boards that bind /data from it) is unmounted, repaired with e2fsck -fy, and
+# mounted back with its flags preserved. Clean boots without a marker touch nothing.
+t5_data_fsck() {
+	_t5_ld=${1:-/data/techo5-linux}
+	_t5_mounts=${T5_MOUNTS:-/proc/mounts}
+	_t5_sys=${T5_EXT4_SYS:-/sys/fs/ext4}
+	_t5_run=$(t5_tmp)
+	if ! mountpoint -q /data && [ -n "${DATA_DEV:-}" ]; then
+		t5_fsck_dev "$DATA_DEV" || true
+		mount -t ext4 -o noatime,commit=60 "$DATA_DEV" /data 2>/dev/null ||
+			mount -t ext4 -o noatime "$DATA_DEV" /data || true
+	fi
+	mountpoint -q /data || return 0
+	t5_fsck_flush_log "$_t5_ld"
+	if [ -L "$_t5_ld/fsck-next-boot" ]; then
+		rm -f "$_t5_ld/fsck-next-boot"
+	fi
+	_t5_asked=
+	if [ -f "$_t5_ld/fsck-next-boot" ]; then
+		_t5_asked=1
+	fi
+	_t5_line=$(awk '$2 == "/data" && $3 == "ext4" { d = $1; o = $4 } END { if (d != "") print d " " o }' "$_t5_mounts" 2>/dev/null)
+	[ -n "$_t5_line" ] || return 0
+	_t5_dev=${_t5_line%% *}
+	_t5_do=${_t5_line#* }
+	_t5_real=$(readlink -f "$_t5_dev" 2>/dev/null || true)
+	[ -n "$_t5_real" ] || _t5_real=$_t5_dev
+	_t5_bdev=${_t5_real##*/}
+	_t5_errs=$(cat "$_t5_sys/$_t5_bdev/errors_count" 2>/dev/null | tr -d ' \n')
+	case $_t5_errs in ''|*[!0-9]*) _t5_errs=0 ;; esac
+	if [ -z "$_t5_asked" ]; then
+		[ "$_t5_errs" -gt 0 ] 2>/dev/null || return 0
+		[ ! -e "$_t5_run/fsck-ran" ] || return 0
+	fi
+	command -v e2fsck >/dev/null 2>&1 || return 0
+	if ! awk -v d="$_t5_dev" '$1 == d && $2 != "/data" && $2 != "/store/userdata" { bad = 1 } END { exit bad }' "$_t5_mounts" 2>/dev/null; then
+		log "data: $_t5_dev is mounted outside /data; skipping live unmount fsck"
+		return 0
+	fi
+	_t5_uo=$(awk -v d="$_t5_dev" '$1 == d && $2 == "/store/userdata" && $3 == "ext4" { o = $4 } END { print o }' "$_t5_mounts" 2>/dev/null)
+	if [ -n "$_t5_asked" ]; then
+		rm -f "$_t5_ld/fsck-next-boot"
+	fi
+	sync
+	if ! umount /data 2>/dev/null; then
+		log "data: could not unmount /data for fsck (errors=$_t5_errs)"
+		return 0
+	fi
+	if [ -n "$_t5_uo" ] && ! umount /store/userdata 2>/dev/null; then
+		mount --bind /store/userdata/techo5 /data 2>/dev/null || true
+		log "data: could not unmount /store/userdata for fsck (errors=$_t5_errs)"
+		return 0
+	fi
+	_t5_mode=errors
+	if [ -n "$_t5_asked" ]; then
+		_t5_mode=force
+	fi
+	t5_fsck_dev "$_t5_dev" "$_t5_mode" || true
+	if [ -n "$_t5_uo" ]; then
+		_t5_uf=$(echo "$_t5_uo" | tr , '\n' | grep -xE 'noatime|nodiratime|relatime|nosuid|nodev|noexec' | tr '\n' , || true)
+		{ mount -t ext4 -o "rw,${_t5_uf}commit=60" "$_t5_dev" /store/userdata 2>/dev/null ||
+			mount -t ext4 -o "rw${_t5_uf:+,${_t5_uf%,}}" "$_t5_dev" /store/userdata; } &&
+			mkdir -p /store/userdata/techo5 && mount --bind /store/userdata/techo5 /data || true
+	else
+		_t5_df=$(echo "$_t5_do" | tr , '\n' | grep -xE 'noatime|nodiratime|relatime|nosuid|nodev|noexec' | tr '\n' , || true)
+		mount -t ext4 -o "rw,${_t5_df}commit=60" "$_t5_dev" /data 2>/dev/null ||
+			mount -t ext4 -o "rw${_t5_df:+,${_t5_df%,}}" "$_t5_dev" /data || true
+	fi
+	if mountpoint -q /data; then
+		t5_fsck_flush_log "$_t5_ld"
+	fi
 }
 
 # Userdata is mounted with commit=60: ext4 commits its journal every 60 s rather than every 5 s. eMMC

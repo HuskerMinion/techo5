@@ -677,7 +677,7 @@ class CommandLine(unittest.TestCase):
     def test_the_scripts_parse_under_busybox(self):
         for f in ('bootctl', 'slotctl', 'techo5-lib.sh', 'boot.sh'):
             self.assertEqual(sh('sh -n /src/' + f), (0, ''), f)
-        for f in ('init', os.path.join('athena', 'init')):
+        for f in ('init', os.path.join('athena', 'init'), os.path.join('skylight', 'init'), os.path.join('thinksmart', 'init')):
             with open(os.path.join(LINUX, f), 'rb') as fh:
                 put('/src/init.check', fh.read().replace(b'\r\n', b'\n'))
             self.assertEqual(sh('sh -n /src/init.check'), (0, ''), f)

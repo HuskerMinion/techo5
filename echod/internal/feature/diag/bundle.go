@@ -227,6 +227,12 @@ func Bundle() string {
 	if layout.BootLog != "" {
 		section("boot log", tail(layout.BootLog, 120))
 	}
+	if fs := fsBundleSummary(); fs != "" {
+		section("userdata filesystem", fs)
+	}
+	if fsLog := fsBundleLog(); fsLog != "" {
+		section("userdata filesystem check log", fsLog)
+	}
 	section("kernel crash records", crashList())
 	section("kernel messages", tail("", 0))
 
