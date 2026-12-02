@@ -36,8 +36,8 @@ func caDe(next int) string {
 }
 
 // sayCatalan says the time by its quarters: "dos quarts de quatre de la tarda", "un quart i dos
-// minuts de cinc del matí", "dos quarts de vuit del vespre", "falten tres minuts per les nou en
-// punt de la nit", "és migdia".
+// minuts de cinc del matí", "dos quarts de vuit del vespre", "falten tres minuts per les nou de la
+// nit", "és migdia".
 func sayCatalan(t time.Time, sun Sun) SaidTime {
 	h, m := t.Hour(), t.Minute()
 	switch {
@@ -100,7 +100,7 @@ func sayCatalan(t time.Time, sun Sun) SaidTime {
 	default:
 		// The last minutes before the next quarter, counted down to it: "falten quatre minuts
 		// per dos quarts de dues"; when the next quarter is the hour itself, "falten dos minuts
-		// per les nou en punt".
+		// per les nou" - "en punt" is the struck hour's alone, a countdown never takes it.
 		left := 15 - r
 		if left == 1 {
 			s.Intro, s.Count = "falta", "un minut"
@@ -109,9 +109,9 @@ func sayCatalan(t time.Time, sun Sun) SaidTime {
 		}
 		if q == 3 {
 			if next == 1 {
-				s.Link, s.Hour = "per la", "una en punt"
+				s.Link, s.Hour = "per la", "una"
 			} else {
-				s.Link, s.Hour = "per les", caHours[next]+" en punt"
+				s.Link, s.Hour = "per les", caHours[next]
 			}
 		} else {
 			s.Link = "per " + caQuarters[q] + " " + caDe(next)

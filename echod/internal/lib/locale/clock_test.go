@@ -248,22 +248,22 @@ func TestSayTimeCatalan(t *testing.T) {
 		{15, 45, "són tres quarts de quatre de la tarda"},
 		{13, 46, "són tres quarts i un minut de dues de la tarda"},
 		{13, 55, "són tres quarts i deu de dues de la tarda"},
-		{13, 56, "falten quatre minuts per les dues en punt de la tarda"},
-		{13, 59, "falta un minut per les dues en punt de la tarda"},
+		{13, 56, "falten quatre minuts per les dues de la tarda"},
+		{13, 59, "falta un minut per les dues de la tarda"},
 		{0, 1, "passa un minut de les dotze de la matinada"},
 		{1, 1, "passa un minut de la una de la matinada"},
 		{19, 30, "són dos quarts de vuit del vespre"},
 		{20, 5, "passen cinc minuts de les vuit del vespre"},
-		{20, 59, "falta un minut per les nou en punt del vespre"},
+		{20, 59, "falta un minut per les nou del vespre"},
 		{21, 0, "són les nou en punt de la nit"},
 		{5, 30, "són dos quarts de sis de la matinada"},
 		{12, 15, "és un quart d'una"}, // between twelve and one the hour needs no part of the day
 		{0, 15, "és un quart d'una de la matinada"},
-		{12, 59, "falta un minut per la una en punt"},
+		{12, 59, "falta un minut per la una"},
 		{12, 0, "és migdia"}, // the exact hour only, with the verb, and no part of the day
 		{0, 0, "és mitjanit"},
 		{6, 0, "són les sis en punt del matí"},
-		{23, 59, "falta un minut per les dotze en punt de la nit"},
+		{23, 59, "falta un minut per les dotze de la nit"},
 	})
 }
 
