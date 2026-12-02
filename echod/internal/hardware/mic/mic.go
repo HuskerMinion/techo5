@@ -61,6 +61,9 @@ type Source struct {
 	aspSelected      config.ASPMode
 	aspActive        config.ASPMode
 	aspLaunchWanted  bool
+	aspRetries       int
+	aspRetryAfter    time.Time
+	aspNow           func() time.Time
 	aspStopped       bool
 	aspJobs          sync.WaitGroup
 	aspOpen          func(context.Context, asp.Descriptor) (aspProcess, error)
@@ -398,7 +401,7 @@ func (s *Source) Run(ctx context.Context) error {
 		// Startup itself is asynchronous: stock frames continue while READY waits.
 		s.mu.Lock()
 		wantNative := !s.aspStopped && s.aspSelected == config.ASPExternal &&
-			(s.aspLaunchWanted || s.aspCurrent != nil)
+			(s.aspCurrent != nil || (s.aspLaunchWanted && !s.aspClock().Before(s.aspRetryAfter)))
 		s.mu.Unlock()
 		var external *aspResponse
 		var visit func(NativeBlock)

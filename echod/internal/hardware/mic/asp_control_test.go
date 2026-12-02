@@ -23,6 +23,7 @@ type aspTestProcess struct {
 	value       int16
 	entered     chan struct{}
 	fail        error
+	failFn      func() error
 	honorCancel bool
 }
 
@@ -34,6 +35,11 @@ func (p *aspTestProcess) Exchange(ctx context.Context, bufs [][]byte) ([]byte, e
 		select {
 		case p.entered <- struct{}{}:
 		default:
+		}
+	}
+	if p.failFn != nil {
+		if err := p.failFn(); err != nil {
+			return nil, err
 		}
 	}
 	if p.fail != nil {
@@ -520,6 +526,99 @@ func TestPCMFailureFallbackAndManualOnlyRetry(t *testing.T) {
 	aspTestAwait(t, func() bool { return aspTestReady(s) })
 	if starts.Load() != 2 {
 		t.Fatal("manual retry did not launch fresh session")
+	}
+}
+
+func TestRuntimeFallbackBackoffScheduleCapAndHealthyReset(t *testing.T) {
+	now := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
+	var starts atomic.Int32
+	var shouldFail atomic.Bool
+	stock := make([]int16, FrameSamples)
+
+	s := aspTestSource(t, func(context.Context, asp.Descriptor) (aspProcess, error) {
+		starts.Add(1)
+		p := aspTestFake(42)
+		p.failFn = func() error {
+			if shouldFail.Load() {
+				return errors.New("External ASP processing debt exceeded")
+			}
+			return nil
+		}
+		return p, nil
+	})
+	s.mu.Lock()
+	s.aspNow = func() time.Time { return now }
+	s.mu.Unlock()
+
+	// 1. Initial session launches, reaches READY, and publishes a healthy frame.
+	s.captureNative(aspTestBlock())
+	aspTestAwait(t, func() bool { return aspTestReady(s) })
+	r := s.captureNative(aspTestBlock())
+	s.mu.Lock()
+	s.aspFrameLocked(r, stock)
+	s.mu.Unlock()
+	if starts.Load() != 1 || s.ActiveASP() != config.ASPExternal {
+		t.Fatalf("initial: starts=%d active=%q", starts.Load(), s.ActiveASP())
+	}
+
+	// 2. Runtime failure schedules retries at 10s, 60s, and 5m, then caps at 3 retries.
+	shouldFail.Store(true)
+	if r := s.captureNative(aspTestBlock()); r != nil {
+		t.Fatal("failed exchange returned response")
+	}
+	for i, wait := range []time.Duration{10 * time.Second, 60 * time.Second, 5 * time.Minute} {
+		s.mu.Lock()
+		now = now.Add(wait - time.Millisecond)
+		s.mu.Unlock()
+		s.captureNative(aspTestBlock())
+		if got := int(starts.Load()); got != i+1 {
+			t.Fatalf("before backoff %d (%v): starts=%d, want %d", i+1, wait, got, i+1)
+		}
+		s.mu.Lock()
+		now = now.Add(time.Millisecond)
+		s.mu.Unlock()
+		s.captureNative(aspTestBlock())
+		aspTestAwait(t, func() bool { return aspTestReady(s) })
+		if got := int(starts.Load()); got != i+2 {
+			t.Fatalf("at backoff %d (%v): starts=%d, want %d", i+1, wait, got, i+2)
+		}
+		// First Exchange on the relaunched helper fails -> schedules next backoff or hits cap.
+		if r := s.captureNative(aspTestBlock()); r != nil {
+			t.Fatal("expected failure on retry")
+		}
+	}
+
+	// After 3 retries (4 total launches), stays on Built-in even hours later until reselected.
+	s.mu.Lock()
+	now = now.Add(6 * time.Hour)
+	s.mu.Unlock()
+	s.captureNative(aspTestBlock())
+	if starts.Load() != 4 {
+		t.Fatalf("exceeded retry cap: starts=%d, want 4", starts.Load())
+	}
+
+	// 3. Reselecting External resets the cap; after >= 10 minutes healthy, retry counter resets to 10s.
+	shouldFail.Store(false)
+	s.SetASP(config.ASPBuiltin)
+	s.SetASP(config.ASPExternal)
+	s.captureNative(aspTestBlock())
+	aspTestAwait(t, func() bool { return aspTestReady(s) })
+	r = s.captureNative(aspTestBlock())
+	s.mu.Lock()
+	s.aspFrameLocked(r, stock)
+	now = now.Add(11 * time.Minute)
+	s.mu.Unlock()
+
+	shouldFail.Store(true)
+	s.captureNative(aspTestBlock()) // runtime failure after 11m healthy -> schedules 10s retry #1
+	shouldFail.Store(false)
+	s.mu.Lock()
+	now = now.Add(10 * time.Second)
+	s.mu.Unlock()
+	s.captureNative(aspTestBlock())
+	aspTestAwait(t, func() bool { return aspTestReady(s) })
+	if starts.Load() != 6 {
+		t.Fatalf("healthy session did not reset backoff to 10s: starts=%d, want 6", starts.Load())
 	}
 }
 

@@ -7,10 +7,22 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
+	"time"
 
 	"github.com/HuskerMinion/techo5/echod/internal/asp"
 	"github.com/HuskerMinion/techo5/echod/internal/config"
 )
+
+// Runtime External ASP fallbacks (processing debt or PCM exchange deadline on a busy board, #841) retry a
+// handful of times with growing waits before giving up; launch, READY, geometry and descriptor failures
+// stay one-shot.
+var defaultASPBackoffs = []time.Duration{
+	10 * time.Second,
+	60 * time.Second,
+	5 * time.Minute,
+}
+
+const defaultASPHealthyReset = 10 * time.Minute
 
 // Only the PCM-only ASP session is used in production. Tests substitute
 // this narrow interface without ever invoking a privileged device launcher.
@@ -21,10 +33,11 @@ type aspProcess interface {
 }
 
 type aspAttempt struct {
-	ctx      context.Context
-	cancel   context.CancelFunc
-	process  aspProcess     // published only after READY, protected by Source.mu
-	geometry asp.Descriptor // immutable PCM snapshot for this resident child
+	ctx          context.Context
+	cancel       context.CancelFunc
+	process      aspProcess     // published only after READY, protected by Source.mu
+	geometry     asp.Descriptor // immutable PCM snapshot for this resident child
+	healthySince time.Time
 }
 type aspResponse struct {
 	attempt *aspAttempt
@@ -93,9 +106,16 @@ func (s *Source) notifyASPActive(kick <-chan struct{}) {
 	}
 }
 
+func (s *Source) aspClock() time.Time {
+	if s.aspNow != nil {
+		return s.aspNow()
+	}
+	return time.Now()
+}
+
 // SetASP changes only Selected; HA persists it immediately, independently of
-// launching, READY and the first PCM. A failed selection cannot self-retry:
-// only a new Built-in -> External transition can reserve another attempt.
+// launching, READY and the first PCM. Launch/READY failures stay one-shot;
+// runtime PCM exchange fallbacks retry with backoff up to defaultASPBackoffs (#841).
 func (s *Source) SetASP(v config.ASPMode) config.ASPMode {
 	if v != config.ASPExternal {
 		v = config.ASPBuiltin
@@ -109,6 +129,8 @@ func (s *Source) SetASP(v config.ASPMode) config.ASPMode {
 	old := s.aspCurrent
 	s.aspCurrent = nil
 	s.aspSelected = v
+	s.aspRetries = 0
+	s.aspRetryAfter = time.Time{}
 	s.aspLaunchWanted = v == config.ASPExternal
 	s.activeASPLocked(config.ASPBuiltin)
 	if old != nil {
@@ -136,20 +158,45 @@ func (s *Source) endASPLocked(a *aspAttempt) {
 	}()
 }
 
-func (s *Source) failASPLocked(a *aspAttempt, err error) {
+func (s *Source) failASPLocked(a *aspAttempt, err error, retryable bool) {
 	if s.aspCurrent != a || s.aspSelected != config.ASPExternal || s.aspStopped || a.ctx.Err() != nil {
 		return
 	}
 	s.aspCurrent = nil
+	now := s.aspClock()
+	if retryable {
+		if !a.healthySince.IsZero() && now.Sub(a.healthySince) >= defaultASPHealthyReset {
+			s.aspRetries = 0
+		}
+		if s.aspRetries < len(defaultASPBackoffs) {
+			delay := defaultASPBackoffs[s.aspRetries]
+			s.aspRetries++
+			s.aspRetryAfter = now.Add(delay)
+			s.aspLaunchWanted = true
+			s.activeASPLocked(config.ASPBuiltin)
+			s.endASPLocked(a)
+			slog.Warn("external ASP fallback; relaunch scheduled",
+				"reason", err, "retry", s.aspRetries, "max_retries", len(defaultASPBackoffs), "after", delay)
+			return
+		}
+		s.aspLaunchWanted = false
+		s.aspRetryAfter = time.Time{}
+		s.activeASPLocked(config.ASPBuiltin)
+		s.endASPLocked(a)
+		slog.Warn("external ASP fallback; retry limit reached, staying on Built-in until reselected",
+			"reason", err, "retries", s.aspRetries)
+		return
+	}
 	s.aspLaunchWanted = false
+	s.aspRetryAfter = time.Time{}
 	s.activeASPLocked(config.ASPBuiltin)
 	s.endASPLocked(a)
 	slog.Warn("external ASP fallback", "reason", err)
 }
 
-func (s *Source) failASP(a *aspAttempt, err error) {
+func (s *Source) failASP(a *aspAttempt, err error, retryable bool) {
 	s.mu.Lock()
-	s.failASPLocked(a, err)
+	s.failASPLocked(a, err, retryable)
 	s.mu.Unlock()
 }
 
@@ -162,8 +209,9 @@ func (s *Source) captureNative(block NativeBlock) *aspResponse {
 		s.mu.Unlock()
 		return nil
 	}
-	if s.aspCurrent == nil && s.aspLaunchWanted {
+	if s.aspCurrent == nil && s.aspLaunchWanted && !s.aspClock().Before(s.aspRetryAfter) {
 		s.aspLaunchWanted = false
+		s.aspRetryAfter = time.Time{}
 		ctx, cancel := context.WithCancel(s.aspParent)
 		a := &aspAttempt{ctx: ctx, cancel: cancel}
 		s.aspCurrent = a
@@ -179,7 +227,7 @@ func (s *Source) captureNative(block NativeBlock) *aspResponse {
 			slog.Info("external ASP launch")
 			p, err := opener(ctx, d)
 			if err != nil {
-				s.failASP(a, fmt.Errorf("launch/READY: %w", err))
+				s.failASP(a, fmt.Errorf("launch/READY: %w", err), false)
 				return
 			}
 			s.mu.Lock()
@@ -199,7 +247,7 @@ func (s *Source) captureNative(block NativeBlock) *aspResponse {
 	// Never send PCM under the descriptor pinned at an earlier READY.
 	if a != nil && (!slices.Equal(a.geometry.Buffers, block.Geometry.Buffers) ||
 		!slices.Equal(a.geometry.Channels, block.Geometry.Channels)) {
-		s.failASPLocked(a, errors.New("native PCM geometry changed"))
+		s.failASPLocked(a, errors.New("native PCM geometry changed"), false)
 		s.mu.Unlock()
 		return nil
 	}
@@ -212,11 +260,11 @@ func (s *Source) captureNative(block NativeBlock) *aspResponse {
 
 	pcm, err := p.Exchange(a.ctx, block.Buffers)
 	if err != nil {
-		s.failASP(a, fmt.Errorf("PCM exchange: %w", err))
+		s.failASP(a, fmt.Errorf("PCM exchange: %w", err), true)
 		return nil
 	}
 	if len(pcm) != asp.OutputBytes {
-		s.failASP(a, errors.New("short External PCM frame"))
+		s.failASP(a, errors.New("short External PCM frame"), true)
 		return nil
 	}
 	return &aspResponse{attempt: a, pcm: pcm}
@@ -230,6 +278,9 @@ func (s *Source) aspFrameLocked(r *aspResponse, stock []int16) []int16 {
 		s.aspCurrent != r.attempt ||
 		r.attempt.ctx.Err() != nil || len(r.pcm) != asp.OutputBytes {
 		return stock
+	}
+	if r.attempt.healthySince.IsZero() {
+		r.attempt.healthySince = s.aspClock()
 	}
 	out := make([]int16, asp.OutputBytes/2)
 	for i := range out {
@@ -246,6 +297,7 @@ func (s *Source) StopASP() {
 	if !s.aspStopped {
 		s.aspStopped = true
 		s.aspLaunchWanted = false
+		s.aspRetryAfter = time.Time{}
 		if s.aspCurrent != nil {
 			s.endASPLocked(s.aspCurrent)
 			s.aspCurrent = nil
@@ -268,6 +320,7 @@ func (s *Source) failNative(err error) {
 	s.mu.Lock()
 	if s.aspSelected == config.ASPExternal && !s.aspStopped && (s.aspLaunchWanted || s.aspCurrent != nil) {
 		s.aspLaunchWanted = false
+		s.aspRetryAfter = time.Time{}
 		if a := s.aspCurrent; a != nil {
 			s.aspCurrent = nil
 			s.endASPLocked(a)
