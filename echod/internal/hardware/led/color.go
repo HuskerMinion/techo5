@@ -17,6 +17,48 @@ func Solid(c Color) []Color {
 	return out
 }
 
+const (
+	// quietScale is the linear PWM factor applied to status animations during quiet hours (techo5-dot#83):
+	// soft enough for a dark bedroom without lighting the walls, bright enough to see the Dot heard you.
+	quietScale = 0.15
+
+	// quietMinPeak matches babymon's Dimmest {10, 5, 0}: frames already at or below this peak are left as
+	// they are, and dimmed status animations never drop a lit frame's peak below it.
+	quietMinPeak = 10
+)
+
+// dimSegments scales a ring frame down for quiet hours while keeping dark segments dark, preserving hue
+// ratios across segments, and leaving already-minimal indicators at or below quietMinPeak untouched.
+func dimSegments(in []Color) []Color {
+	var peak uint8
+	for _, c := range in {
+		peak = max(peak, c.R, c.G, c.B)
+	}
+	if peak <= quietMinPeak {
+		return in
+	}
+	f := max(float64(quietMinPeak), float64(peak)*quietScale) / float64(peak)
+	out := make([]Color, len(in))
+	for i, c := range in {
+		if c == (Color{}) {
+			continue
+		}
+		d := scale(c, f)
+		if d == (Color{}) {
+			switch {
+			case c.R >= c.G && c.R >= c.B:
+				d.R = 1
+			case c.G >= c.B:
+				d.G = 1
+			default:
+				d.B = 1
+			}
+		}
+		out[i] = d
+	}
+	return out
+}
+
 // Arc lights a clockwise fraction of the ring, from 0 to 1, dimming the leading segment by
 // whatever is left over. Twelve segments cannot show thirty volume steps, so the partial
 // segment is what makes each step visible — the same trick Amazon's firmware used.

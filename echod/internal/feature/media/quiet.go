@@ -14,9 +14,10 @@ import (
 // the Dot, which has none, is the device most likely to be in a bedroom.
 //
 // What they silence is the noise the device makes about itself: the wake tone, the tones for a turn
-// that failed or was dropped, an announcement arriving from another device in the house. Never an
-// alarm, a timer, a call, a reply, or anything Home Assistant was told to say, and never anything on
-// the ring or the screen. The list lives in config/quiet.go, where the code that reads it is.
+// that failed or was dropped, an announcement arriving from another device in the house, while dimming
+// status animations on the LED ring (techo5-dot#83). Never an alarm, a timer, a call, a reply, or
+// anything Home Assistant was told to say. The list lives in config/quiet.go, where the code that reads
+// it is.
 
 // quietOff is the first choice, and how the setting is cleared.
 const quietOff = "Off"

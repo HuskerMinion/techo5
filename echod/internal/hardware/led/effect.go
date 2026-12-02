@@ -288,6 +288,32 @@ func RunEffectReversed(ctx context.Context, r *Ring, name string, base Color, ro
 	return play(ctx, r, 0, through(frame, under))
 }
 
+func quietFrame(frame Frame, quiet func() bool) Frame {
+	if quiet == nil {
+		return frame
+	}
+	return func(elapsed time.Duration) []Color {
+		out := frame(elapsed)
+		if quiet() {
+			return dimSegments(out)
+		}
+		return out
+	}
+}
+
+func runDriverEffect(ctx context.Context, r *Ring, c Content, under Frame, quiet func() bool) error {
+	frame, err := effect(c.Effect, c.Base, c.Room)
+	if err != nil {
+		return err
+	}
+	if c.Reverse {
+		if e := byName[c.Effect]; !e.Placed && e.Senses == nil {
+			frame = reverse(frame)
+		}
+	}
+	return play(ctx, r, 0, through(quietFrame(frame, quiet), under))
+}
+
 // reverse mirrors a frame around the ring, turning clockwise motion into anticlockwise without an
 // effect having to know anything about it. Segment 0 stays put so the reversal is a change of
 // direction rather than a jump to somewhere else.

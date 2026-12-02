@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/HuskerMinion/techo5/echod/internal/component"
+	"github.com/HuskerMinion/techo5/echod/internal/config"
 	"github.com/HuskerMinion/techo5/echod/internal/service"
 )
 
@@ -97,6 +98,9 @@ type Driver struct {
 	// the driver can say so without taking a claim of its own and competing with the others.
 	busy *Busy
 
+	// quiet reports whether quiet hours are active (config.Quiet), dimming status indications at night.
+	quiet func() bool
+
 	mu     sync.Mutex
 	claims []*Claim
 	seq    uint64
@@ -111,12 +115,27 @@ type Driver struct {
 }
 
 func NewDriver(r *Ring) *Driver {
-	d := &Driver{ring: r, changed: make(chan struct{}, 1)}
+	d := &Driver{ring: r, quiet: config.Quiet, changed: make(chan struct{}, 1)}
 
 	// Built here rather than on first use: a claim with nothing to show costs nothing, and this way
 	// there is one of them without anybody having to arrange it.
 	d.busy = &Busy{claim: d.Claim(PriorityBusy)}
 	return d
+}
+
+func (d *Driver) isQuiet() bool {
+	return d.quiet != nil && d.quiet()
+}
+
+// dimsInQuiet reports whether p is a status indication that dims during quiet hours (techo5-dot#83).
+// Explicit light brightness (PriorityBase), timer/sunrise wake lights (PriorityTimer), ringing alarms
+// or calls (PriorityAlarm), and boot confirmation (PriorityBoot) keep full brightness.
+func dimsInQuiet(p Priority) bool {
+	switch p {
+	case PriorityRoom, PriorityMute, PriorityBusy, PriorityTurn, PriorityNotice, PriorityTrouble:
+		return true
+	}
+	return false
 }
 
 var (
@@ -273,10 +292,11 @@ func (d *Driver) render(ctx context.Context, top *Claim, rev uint64) {
 		<-rctx.Done()
 		return
 	}
-	d.show(rctx, top.get(), d.beneath(under))
+	d.show(rctx, top.priority, top.get(), d.beneath(under))
 }
 
-func (d *Driver) show(ctx context.Context, c Content, under Frame) {
+func (d *Driver) show(ctx context.Context, p Priority, c Content, under Frame) {
+	dim := dimsInQuiet(p)
 	switch {
 	case c.Animate != nil:
 		if err := c.Animate(ctx, d.ring); err != nil && ctx.Err() == nil {
@@ -286,19 +306,20 @@ func (d *Driver) show(ctx context.Context, c Content, under Frame) {
 		<-ctx.Done()
 
 	case c.Effect != "":
-		var err error
-		if c.Reverse {
-			err = RunEffectReversed(ctx, d.ring, c.Effect, c.Base, c.Room, under)
-		} else {
-			err = RunEffect(ctx, d.ring, c.Effect, c.Base, c.Room, under)
-		}
+		err := runDriverEffect(ctx, d.ring, c, under, func() bool {
+			return dim && d.isQuiet()
+		})
 		if err != nil && ctx.Err() == nil {
 			slog.Error("ring effect failed", "effect", c.Effect, "err", err)
 			<-ctx.Done()
 		}
 
 	default:
-		if err := d.ring.SetSegments(c.Frame); err != nil {
+		frame := c.Frame
+		if dim && d.isQuiet() {
+			frame = dimSegments(frame)
+		}
+		if err := d.ring.SetSegments(frame); err != nil {
 			slog.Error("ring write failed", "err", err)
 		}
 		<-ctx.Done()
@@ -381,10 +402,21 @@ func (d *Driver) beneath(c *Claim) Frame {
 		if err != nil {
 			return nil
 		}
+		if dimsInQuiet(c.priority) {
+			frame = quietFrame(frame, d.isQuiet)
+		}
 		return frame
 
 	case len(under.Frame) == Segments:
 		still := under.Frame
+		if dimsInQuiet(c.priority) {
+			return func(time.Duration) []Color {
+				if d.isQuiet() {
+					return dimSegments(still)
+				}
+				return still
+			}
+		}
 		return func(time.Duration) []Color { return still }
 	}
 	return nil

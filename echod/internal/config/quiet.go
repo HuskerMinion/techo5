@@ -15,8 +15,9 @@ import "time"
 // volume beep, a pairing chime. That is a person being told what they just did, not the device
 // talking to a room that is trying to sleep.
 //
-// Nothing visual goes with it: the ring still shows the effect it would have shown, and a failure
-// still flashes. A quiet house is never a device that says nothing happened.
+// Status animations on the LED ring dim during quiet hours so a bedroom Dot does not light the walls
+// while listening or answering, without ever turning off; the ring's own light entity, timers/sunrise
+// wake lights, and ringing alarms keep their full brightness (techo5-dot#83).
 
 // QuietHours is the window, as "22-7" — from ten at night to seven in the morning — or "22:30-06:45",
 // or empty for never. The same shape as the screen's night hours, and usually the same hours.
