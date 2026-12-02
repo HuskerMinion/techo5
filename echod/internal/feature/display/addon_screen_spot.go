@@ -210,6 +210,8 @@ func (d *Display) holdAddon(id, name string) {
 // addonLiftNight takes the red night clock down for a page somebody asked for, as a touch does.
 func (d *Display) addonLiftNight() { d.liftNight() }
 
+func (d *Display) addonClearIdleDim(time.Time) {}
+
 func (d *Display) panelBusyNow(now time.Time) (string, bool) {
 	d.mu.Lock()
 	phase := d.view.Phase

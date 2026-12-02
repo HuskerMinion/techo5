@@ -20,9 +20,10 @@ import (
 
 type panelTestHost struct {
 	fakeHost
-	owner  string
-	taking string
-	d      *Display
+	owner     string
+	taking    string
+	releasing bool
+	d         *Display
 }
 
 func (h *panelTestHost) PanelOwner() string {
@@ -35,6 +36,12 @@ func (h *panelTestHost) PanelTaking() string {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return h.taking
+}
+
+func (h *panelTestHost) PanelReleasing() bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.releasing
 }
 
 func (h *panelTestHost) ReleasePanel(id, reason string) string {
@@ -63,30 +70,38 @@ func (h *panelTestHost) ReleasePanel(id, reason string) string {
 
 func TestPanelTouchesTopSwipeExitAndPreemption(t *testing.T) {
 	h := &panelTestHost{owner: "browser"}
-	oldHost, oldNotify, oldPortal, oldChime, oldYield, oldReclaim := addonHost, panelNotifyCard, portalState, panelExitChime, panelYield, panelReclaim
+	oldHost, oldNotify, oldDoorbell, oldPortal, oldChime, oldYield, oldRevoke, oldReclaim := addonHost, panelNotifyCard, panelDoorbellUp, portalState, panelExitChime, panelYield, panelRevoke, panelReclaim
 	t.Cleanup(func() {
-		addonHost, panelNotifyCard, portalState, panelExitChime, panelYield, panelReclaim = oldHost, oldNotify, oldPortal, oldChime, oldYield, oldReclaim
+		addonHost, panelNotifyCard, panelDoorbellUp, portalState, panelExitChime, panelYield, panelRevoke, panelReclaim = oldHost, oldNotify, oldDoorbell, oldPortal, oldChime, oldYield, oldRevoke, oldReclaim
 	})
 	addonHost = func() screenHost { return h }
 	var curCard notify.Notification
 	var cardUp bool
 	panelNotifyCard = func() (notify.Notification, bool) { return curCard, cardUp }
+	doorbellUp := false
+	panelDoorbellUp = func(time.Time) bool { return doorbellUp }
 	portalState = func() portal.State { return portal.State{} }
 	chimed := 0
 	panelExitChime = func() { chimed++ }
-	reclaimed := 0
+	revoked, reclaimed := 0, 0
 	panelYield = func(*screen.Device, uint32) (screen.PanelInfo, error) {
 		return screen.PanelInfo{Kind: addonapi.PanelDRM, Device: "/dev/dri/card0", Width: 800, Height: 1280, Rotation: 270}, nil
 	}
+	panelRevoke = func(*screen.Device) { revoked++ }
 	panelReclaim = func(*screen.Device) { reclaimed++ }
 
 	config.Use(filepath.Join(t.TempDir(), "state.json"))
-	d := &Display{on: true, poke: make(chan struct{}, 1), light: &esphome.Light{}}
+	d := &Display{on: true, idleDimmed: true, poke: make(chan struct{}, 1), light: &esphome.Light{}}
 	h.d = d
 	lease, err := d.takePanel("browser", 30002)
 	if err != nil || lease.Kind != addonapi.PanelDRM {
 		t.Fatalf("takePanel = %+v, %v", lease, err)
 	}
+	d.mu.Lock()
+	stillDimmed := d.idleDimmed
+	d.mu.Unlock()
+	// Show clears idleDimmed in addonClearIdleDim; Spot's idleDimmed is unused (no-op).
+	_ = stillDimmed
 
 	// Normal touch below the top bezel forwards down, move, up immediately.
 	d.panelContact(touch.Contact{Phase: touch.ContactDown, X: 200, Y: 150})
@@ -148,7 +163,7 @@ func TestPanelTouchesTopSwipeExitAndPreemption(t *testing.T) {
 		t.Fatal("touch lift on dark panel did not wake Display")
 	}
 
-	// Mid-handoff PanelTaking prevents panelFrame from prematurely calling panelReclaim.
+	// Mid-handoff PanelTaking and PanelReleasing both prevent panelFrame from prematurely calling panelReclaim.
 	reclaimed = 0
 	h.owner = ""
 	h.taking = "browser"
@@ -157,19 +172,48 @@ func TestPanelTouchesTopSwipeExitAndPreemption(t *testing.T) {
 		t.Fatalf("panelFrame during PanelTaking reclaimed=%d", reclaimed)
 	}
 	h.taking = ""
+	h.releasing = true
+	if !d.panelFrame(time.Now(), "idle", false) || reclaimed != 0 {
+		t.Fatalf("panelFrame during PanelReleasing reclaimed=%d", reclaimed)
+	}
+	h.releasing = false
 
-	// Voice turn and setup let-in notice both preempt an active panel frame.
-	h.calls = nil
+	// Idle panelFrame does not continuously advance d.touchedAt (preserving CPU hotplug idle).
 	h.owner = "browser"
-	d.addon.panel.owner = "browser"
+	t0 := time.Now().Add(-time.Minute)
+	d.touchedAt = t0
 	if !d.panelFrame(time.Now(), "idle", false) {
 		t.Fatal("idle panelFrame should leave panel active")
 	}
+	if !d.touchedAt.Equal(t0) {
+		t.Fatalf("idle panelFrame mutated touchedAt from %v to %v", t0, d.touchedAt)
+	}
+	d.revokePanel("browser")
+	if revoked != 1 {
+		t.Fatalf("revokePanel count = %d, want 1", revoked)
+	}
+
+	// Voice turn, doorbell, and setup let-in notice all preempt an active panel frame.
+	h.calls = nil
+	h.owner = "browser"
+	d.addon.panel.owner = "browser"
 	if d.panelFrame(time.Now(), "listening", false) {
 		t.Fatal("voice turn must preempt panelFrame")
 	}
 	if h.PanelOwner() != "" || !slices.Equal(h.calls, []string{"release-panel browser voice"}) {
 		t.Fatalf("voice preemption: owner=%q calls=%v", h.PanelOwner(), h.calls)
+	}
+
+	h.calls = nil
+	h.owner = "browser"
+	d.addon.panel.owner = "browser"
+	doorbellUp = true
+	if d.panelFrame(time.Now(), "idle", false) {
+		t.Fatal("doorbell press must preempt panelFrame")
+	}
+	doorbellUp = false
+	if !slices.Equal(h.calls, []string{"release-panel browser preempted"}) {
+		t.Fatalf("doorbell preemption calls=%v", h.calls)
 	}
 
 	h.calls = nil

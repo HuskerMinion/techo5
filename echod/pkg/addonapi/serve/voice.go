@@ -61,9 +61,19 @@ func (s *Server) Voice(st addonapi.VoiceEvent) {
 	start := !f.running
 	f.running = true
 	f.mu.Unlock()
+	if st.State == addonapi.VoiceIdle {
+		s.finishVoiceAsks()
+	}
 	if start {
 		go s.voiceRun()
 	}
+}
+
+func (s *Server) voiceActive() bool {
+	f := &s.voice
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.now != "" && f.now != addonapi.VoiceIdle
 }
 
 // voiceRun sends the queued states one after another, and ends when there are none.

@@ -147,6 +147,7 @@ type Server struct {
 	screen            Screen // the display's side of the add-on screen; nil without one (SetScreen)
 	panel             Panel  // direct panel handoff; nil without one (SetPanel)
 	panelTaking       string // add-on id currently inside Panel.Take
+	panelReleasing    int    // count of Panel.Release calls currently in flight
 	panelCancelReason string // preemption recorded while panelTaking was in flight
 	voice             voiceFeed
 
@@ -649,4 +650,10 @@ func (b *bucket) take(now time.Time) bool {
 	}
 	b.tokens--
 	return true
+}
+
+func (b *bucket) give() {
+	if b.started {
+		b.tokens = min(b.burst, b.tokens+1)
+	}
 }

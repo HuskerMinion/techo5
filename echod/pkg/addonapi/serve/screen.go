@@ -103,11 +103,39 @@ type screenState struct {
 	// askedAt is the last time a person asked something of the add-on (Asked): screen.open is allowed
 	// for addonapi.ScreenOpenWindow after it, once. homeAskedAt is the last time Home Assistant called
 	// one of the add-on's commands or switches (homeAsked): screen.hold is allowed only for
-	// addonapi.ScreenOpenWindow after that, never from a tap on the screen or unprompted. A successful
-	// open or hold uses up what allowed it, and so does the owner leaving the page, so one action brings
-	// the page up once and a page the owner just put away is not brought straight back.
-	askedAt     time.Time
-	homeAskedAt time.Time
+	// addonapi.ScreenOpenWindow after that, never from a tap on the screen or unprompted. When homeAsked
+	// arrives during an active voice turn (askedInVoice), the 5s window stays open across the spoken
+	// reply (bounded by maxVoiceAskHold) and restarts when VoiceIdle arrives so panel.take can succeed
+	// as soon as the turn finishes.
+	askedAt      time.Time
+	homeAskedAt  time.Time
+	askedInVoice bool
+}
+
+const maxVoiceAskHold = 30 * time.Second
+
+func (sc *screenState) clearAsked() {
+	sc.askedAt, sc.homeAskedAt, sc.askedInVoice = time.Time{}, time.Time{}, false
+}
+
+func (sc *screenState) askedOpen(now time.Time, inVoice bool) bool {
+	if sc.askedAt.IsZero() {
+		return false
+	}
+	if now.Sub(sc.askedAt) <= addonapi.ScreenOpenWindow {
+		return true
+	}
+	return sc.askedInVoice && inVoice && now.Sub(sc.askedAt) <= maxVoiceAskHold
+}
+
+func (sc *screenState) homeAskedOpen(now time.Time, inVoice bool) bool {
+	if sc.homeAskedAt.IsZero() {
+		return false
+	}
+	if now.Sub(sc.homeAskedAt) <= addonapi.ScreenOpenWindow {
+		return true
+	}
+	return sc.askedInVoice && inVoice && now.Sub(sc.homeAskedAt) <= maxVoiceAskHold
 }
 
 // tapRevs says, for a scene, from which revision on a tap on each of its blocks is a tap on what is
@@ -275,18 +303,19 @@ func (s *Server) screenOp(c *conn, req addonapi.Request) (any, error) {
 		if err := args(req, &addonapi.None{}); err != nil {
 			return nil, err
 		}
+		inVoice := s.voiceActive()
 		s.mu.Lock()
 		now := s.Now()
 		has := a.screen.page != nil
-		asked := !a.screen.askedAt.IsZero() && now.Sub(a.screen.askedAt) <= addonapi.ScreenOpenWindow
+		asked := a.screen.askedOpen(now, inVoice)
 		holding := s.holdingLocked()
 		owner := s.panelOwnerLocked()
-		otherHolds := (holding != "" && holding != a.grant.ID) || (owner != "" && owner != a.grant.ID)
+		otherHolds := (holding != "" && holding != a.grant.ID) || (owner != "" && owner != a.grant.ID) || s.panelTaking != ""
 		ok := has && asked && !otherHolds && a.screen.opens.take(now)
 		if ok {
 			// Used up: one person's action brings the page up once, and consumes any Home Assistant
 			// ask with it so one command cannot run screen.open and screen.hold too.
-			a.screen.askedAt, a.screen.homeAskedAt = time.Time{}, time.Time{}
+			a.screen.clearAsked()
 		}
 		s.mu.Unlock()
 		switch {
@@ -317,13 +346,15 @@ func (s *Server) screenOp(c *conn, req addonapi.Request) (any, error) {
 		var others []displaced
 		var displacedPanel string
 		var tell *addonapi.ScreenStateEvent
+		inVoice := s.voiceActive()
 		s.mu.Lock()
 		now := s.Now()
 		has := a.screen.page != nil
-		asked := !a.screen.homeAskedAt.IsZero() && now.Sub(a.screen.homeAskedAt) <= addonapi.ScreenOpenWindow
-		ok := has && asked && a.screen.opens.take(now)
+		asked := a.screen.homeAskedOpen(now, inVoice)
+		busyTake := s.panelTaking != ""
+		ok := has && asked && !busyTake && a.screen.opens.take(now)
 		if ok {
-			a.screen.homeAskedAt, a.screen.askedAt = time.Time{}, time.Time{}
+			a.screen.clearAsked()
 			if owner := s.panelOwnerLocked(); owner != "" {
 				displacedPanel = owner
 			}
@@ -348,6 +379,8 @@ func (s *Server) screenOp(c *conn, req addonapi.Request) (any, error) {
 			return nil, addonapi.Errorf(addonapi.CodeBusy,
 				"screen.hold is only in answer to Home Assistant: within %v of one of the add-on's commands or switches",
 				addonapi.ScreenOpenWindow)
+		case busyTake:
+			return nil, addonapi.Errorf(addonapi.CodeBusy, "a panel handoff is in progress")
 		case !ok:
 			s.strike(a)
 			return nil, addonapi.Errorf(addonapi.CodeRateLimited, "screen.hold %d at once, then once every %v",
@@ -526,7 +559,7 @@ func (s *Server) screenDrop(a *addon) {
 	// while the add-on reconnects is in view again the moment it sets one. Its hold does not stay: a
 	// broken or disconnected add-on never keeps the screen locked. What the add-on was told goes too.
 	sc.page, sc.card, sc.held, sc.pageTold, sc.heldTold = nil, nil, false, false, false
-	sc.askedAt, sc.homeAskedAt = time.Time{}, time.Time{}
+	sc.clearAsked()
 	sc.pageTaps, sc.cardTaps = tapRevs{}, tapRevs{}
 	// Its images with them: they are there for its scenes, and it puts them again after hello.
 	a.images.clear()
@@ -725,18 +758,39 @@ func (s *Server) Asked(id string) {
 	s.mu.Lock()
 	if a := s.addons[id]; a != nil {
 		a.screen.askedAt = s.Now()
+		a.screen.askedInVoice = false
 	}
 	s.mu.Unlock()
 }
 
 // homeAsked is Home Assistant calling one of the add-on's commands or switches: for
 // addonapi.ScreenOpenWindow after it, the add-on may bring its page up (screen.open) or hold the screen
-// on it (screen.hold).
+// on it (screen.hold). When the command arrives during an active voice turn on this device, the 5s
+// window also restarts when the turn returns to idle so panel.take can succeed after the spoken reply.
 func (s *Server) homeAsked(id string) {
+	inVoice := s.voiceActive()
 	s.mu.Lock()
 	if a := s.addons[id]; a != nil {
 		now := s.Now()
-		a.screen.askedAt, a.screen.homeAskedAt = now, now
+		a.screen.askedAt, a.screen.homeAskedAt, a.screen.askedInVoice = now, now, inVoice
+	}
+	s.mu.Unlock()
+}
+
+func (s *Server) finishVoiceAsks() {
+	s.mu.Lock()
+	now := s.Now()
+	for _, a := range s.addons {
+		if !a.screen.askedInVoice {
+			continue
+		}
+		if !a.screen.askedAt.IsZero() && now.Sub(a.screen.askedAt) <= maxVoiceAskHold {
+			a.screen.askedAt = now
+			if !a.screen.homeAskedAt.IsZero() {
+				a.screen.homeAskedAt = now
+			}
+		}
+		a.screen.askedInVoice = false
 	}
 	s.mu.Unlock()
 }
@@ -780,7 +834,7 @@ func (s *Server) ReleaseScreen(id string) string {
 	var sink Screen
 	if target != nil {
 		target.screen.held = false
-		target.screen.askedAt, target.screen.homeAskedAt = time.Time{}, time.Time{}
+		target.screen.clearAsked()
 		target.screen.pageShown = false
 		target.screen.pageTold, target.screen.heldTold = false, false
 		sink = s.screen
@@ -837,7 +891,7 @@ func (s *Server) Back(id string) bool {
 func (s *Server) Left(id string) {
 	s.mu.Lock()
 	if a := s.addons[id]; a != nil {
-		a.screen.askedAt, a.screen.homeAskedAt = time.Time{}, time.Time{}
+		a.screen.clearAsked()
 	}
 	s.mu.Unlock()
 }

@@ -35,6 +35,13 @@ type savedNode struct {
 	mode os.FileMode
 }
 
+const (
+	firstAddonUID = 30000
+	lastAddonUID  = 30999
+)
+
+func isAddonUID(uid uint32) bool { return uid >= firstAddonUID && uid <= lastAddonUID }
+
 var (
 	panelSysRoot = "/sys"
 	panelDevRoot = "/dev"
@@ -43,6 +50,9 @@ var (
 // grantNode hands path, if it is a character device node, to uid:uid mode 0600, returning what is
 // needed to put it back. A variable for tests, which do not run as root.
 var grantNode = func(path string, uid uint32) (savedNode, bool) {
+	if !isAddonUID(uid) {
+		return savedNode{}, false
+	}
 	real, err := filepath.EvalSymlinks(path)
 	if err != nil {
 		return savedNode{}, false
@@ -76,6 +86,9 @@ var restoreNode = func(s savedNode) {
 // Yield stops painting the panel, releases DRM master (techo5-gpu) when active, hands the DRM or
 // framebuffer nodes to uid, and returns the panel's geometry and rotation.
 func (d *Device) Yield(uid uint32) (PanelInfo, error) {
+	if !isAddonUID(uid) {
+		return PanelInfo{}, errors.New("screen: panel handoff requires an add-on user id")
+	}
 	d.yieldMu.Lock()
 	defer d.yieldMu.Unlock()
 
@@ -124,6 +137,17 @@ func (d *Device) Yield(uid uint32) (PanelInfo, error) {
 	return info, nil
 }
 
+// Revoke restores root ownership and mode on every panel node Yield handed out so an add-on cannot
+// reopen /dev/dri/card* or /dev/fb* while its remaining descriptors are being closed.
+func (d *Device) Revoke() {
+	d.yieldMu.Lock()
+	defer d.yieldMu.Unlock()
+	for _, g := range d.granted {
+		restoreNode(g)
+	}
+	d.granted = nil
+}
+
 // Reclaim restores ownership of every panel node, marks every framebuffer page stale so the next
 // frame writes all rows afresh, unblanks DRM fbdev emulation where needed, and starts techo5-gpu
 // again on boards that use it.
@@ -145,7 +169,7 @@ func (d *Device) Reclaim() {
 	}
 	if d.f != nil {
 		d.v.Xoffset, d.v.Yoffset = 0, 0
-		if layout.AthenaMainline() || layout.Skylight() || layout.ThinkSmart() || unblankOnOpen {
+		if layout.AthenaMainline() || layout.CronosMainline() || layout.Skylight() || layout.ThinkSmart() || unblankOnOpen {
 			_ = ioctl(d.f.Fd(), fbioBlank, nil)
 		}
 	}
@@ -221,10 +245,8 @@ func detectDRMPanel(sysRoot, devRoot string) (PanelInfo, bool) {
 		switch {
 		case layout.ThinkSmart() && w == 800 && h == 1280:
 			rot = 90
-		case w == 800 && h == 1280:
+		case (w == 800 && h == 1280) || (w == 480 && h == 960):
 			rot = 270
-		case w == 480 && h == 960:
-			rot = 90
 		}
 		return PanelInfo{
 			Kind:       "drm",

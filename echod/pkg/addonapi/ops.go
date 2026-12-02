@@ -415,12 +415,15 @@ const (
 // the device's upright frame, and the Unix stream socket in the add-on's folder that takes 48 kHz
 // stereo S16_LE PCM through the device's speaker while the panel is held.
 type PanelLease struct {
-	Kind        string `json:"kind"`
-	Device      string `json:"device"`
-	RenderNode  string `json:"render_node,omitempty"`
-	Connector   string `json:"connector,omitempty"`
-	Width       int    `json:"width"`
-	Height      int    `json:"height"`
+	Kind       string `json:"kind"`
+	Device     string `json:"device"`
+	RenderNode string `json:"render_node,omitempty"`
+	Connector  string `json:"connector,omitempty"`
+	Width      int    `json:"width"`
+	Height     int    `json:"height"`
+	// Rotation into the upright visible frame: for "drm", the Wayland wl_output transform (270 on
+	// portrait Echo Show 5/8, 90 on Lenovo ThinkSmart View, 0 on landscape panels); for "fbdev", the
+	// clockwise rotation in degrees (90 for Xorg Rotate "CW" on portrait Echo Show 5/8, 0 on Spot).
 	Rotation    int    `json:"rotation"`
 	AudioSocket string `json:"audio_socket,omitempty"`
 	AudioRate   int    `json:"audio_rate,omitempty"`

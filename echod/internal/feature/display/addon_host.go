@@ -30,6 +30,7 @@ type screenHost interface {
 	Holding() string
 	PanelOwner() string
 	PanelTaking() string
+	PanelReleasing() bool
 	ReleasePanel(id, reason string) string
 	PanelTouch(id, phase string, x, y int) bool
 }

@@ -9,6 +9,8 @@ import (
 
 	"github.com/HuskerMinion/techo5/echod/internal/feature/addonhost"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/addons"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/doorbell"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/home"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/notify"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/portal"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/screen"
@@ -20,8 +22,8 @@ import (
 // Direct panel handoff ("panel1"): an add-on takes the whole display (DRM master or framebuffer)
 // while the daemon stops painting, keeps the backlight lit, forwards calibrated touches and maps a
 // swipe down from the top bezel back to TECHO5, and reclaims the panel at once whenever a voice
-// turn, a ring, a call, a PIN prompt, a setup let-in, a network sign-in or a critical notice needs
-// the screen.
+// turn, a ring, a doorbell, a call, a PIN prompt, a setup let-in, a network sign-in or a critical
+// notice needs the screen.
 
 const (
 	panelTopEdge   = 20
@@ -32,12 +34,28 @@ const (
 
 var (
 	panelNotifyCard = func() (notify.Notification, bool) { return notify.Get().Card() }
-	panelExitChime  = func() { speaker.Sound().Chime(speaker.ButtonSound()) }
-	panelYield      = func(dev *screen.Device, uid uint32) (screen.PanelInfo, error) {
+	panelDoorbellUp = func(now time.Time) bool {
+		st := doorbell.Get().Status()
+		if st.Camera == "" || st.LastPress.IsZero() || now.Sub(st.LastPress) >= time.Minute {
+			return false
+		}
+		if now.Sub(st.LastPress) < 2*time.Second {
+			return true
+		}
+		v, ok := home.Get().Camera()
+		return ok && v.Entity == st.Camera
+	}
+	panelExitChime = func() { speaker.Sound().Chime(speaker.ButtonSound()) }
+	panelYield     = func(dev *screen.Device, uid uint32) (screen.PanelInfo, error) {
 		if dev == nil {
 			return screen.PanelInfo{Kind: addonapi.PanelFBDev, Device: "/dev/fb0", Width: 960, Height: 480}, nil
 		}
 		return dev.Yield(uid)
+	}
+	panelRevoke = func(dev *screen.Device) {
+		if dev != nil {
+			dev.Revoke()
+		}
 	}
 	panelReclaim = func(dev *screen.Device) {
 		if dev != nil {
@@ -71,6 +89,10 @@ func (k addonPanelSink) TakePanel(id string, uid uint32) (addonapi.PanelLease, e
 	return k.d.takePanel(id, uid)
 }
 
+func (k addonPanelSink) RevokePanel(id string) {
+	k.d.revokePanel(id)
+}
+
 func (k addonPanelSink) ReleasePanel(id string) {
 	k.d.releasePanel(id)
 }
@@ -78,7 +100,7 @@ func (k addonPanelSink) ReleasePanel(id string) {
 func (d *Display) takePanel(id string, uid uint32) (addonapi.PanelLease, error) {
 	now := time.Now()
 	phase, boardBusy := d.panelBusyNow(now)
-	if reason := panelPreemptReason(phase, boardBusy); reason != "" {
+	if reason := panelPreemptReason(now, phase, boardBusy); reason != "" {
 		return addonapi.PanelLease{}, addonapi.Errorf(addonapi.CodeBusy, "the screen is busy (%s)", reason)
 	}
 	closePIN()
@@ -105,6 +127,7 @@ func (d *Display) takePanel(id string, uid uint32) (addonapi.PanelLease, error) 
 	case off:
 		d.apply(true, d.ceilingOrDefault(), false)
 	}
+	d.addonClearIdleDim(now)
 
 	d.addon.panel.mu.Lock()
 	info, err := panelYield(d.dev, uid)
@@ -128,6 +151,12 @@ func (d *Display) takePanel(id string, uid uint32) (addonapi.PanelLease, error) 
 		Height:     info.Height,
 		Rotation:   info.Rotation,
 	}, nil
+}
+
+func (d *Display) revokePanel(_ string) {
+	d.addon.panel.mu.Lock()
+	panelRevoke(d.dev)
+	d.addon.panel.mu.Unlock()
 }
 
 func (d *Display) releasePanel(id string) {
@@ -171,15 +200,15 @@ func (d *Display) panelActive() bool {
 		return true
 	}
 	h := addonHost()
-	return h != nil && (h.PanelOwner() != "" || h.PanelTaking() != "")
+	return h != nil && (h.PanelOwner() != "" || h.PanelTaking() != "" || h.PanelReleasing())
 }
 
-func panelPreemptReason(voicePhase string, boardBusy bool) string {
+func panelPreemptReason(now time.Time, voicePhase string, boardBusy bool) string {
 	if voicePhase != "" && voicePhase != "idle" {
 		return addonapi.PanelReasonVoice
 	}
 	st := portalState()
-	if boardBusy || asksAtDevice() || pinIsOpen() || st.Detected || st.Hotspot.Phase != portal.Off {
+	if boardBusy || panelDoorbellUp(now) || asksAtDevice() || pinIsOpen() || st.Detected || st.Hotspot.Phase != portal.Off {
 		return addonapi.PanelReasonPreempted
 	}
 	if n, up := panelNotifyCard(); up && keptOverHeld(n) {
@@ -202,13 +231,13 @@ func (d *Display) panelFrame(now time.Time, voicePhase string, boardBusy bool) b
 	}
 	if owner == "" {
 		if taking != "" {
-			if reason := panelPreemptReason(voicePhase, boardBusy); reason != "" {
+			if reason := panelPreemptReason(now, voicePhase, boardBusy); reason != "" {
 				slog.Info("display: canceling in-flight panel handoff", "addon", taking, "reason", reason)
 				h.ReleasePanel(taking, reason)
 			}
-			d.mu.Lock()
-			d.touchedAt = now
-			d.mu.Unlock()
+			return true
+		}
+		if h != nil && h.PanelReleasing() {
 			return true
 		}
 		d.addon.panel.mu.Lock()
@@ -222,15 +251,11 @@ func (d *Display) panelFrame(now time.Time, voicePhase string, boardBusy bool) b
 		d.addon.panel.mu.Unlock()
 		return false
 	}
-	if reason := panelPreemptReason(voicePhase, boardBusy); reason != "" {
+	if reason := panelPreemptReason(now, voicePhase, boardBusy); reason != "" {
 		slog.Info("display: reclaiming panel from add-on", "addon", owner, "reason", reason)
 		h.ReleasePanel(owner, reason)
 		return false
 	}
-	// Keep night dimming from putting the backlight out while the add-on owns the panel.
-	d.mu.Lock()
-	d.touchedAt = now
-	d.mu.Unlock()
 	return true
 }
 

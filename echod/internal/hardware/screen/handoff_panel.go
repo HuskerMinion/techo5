@@ -20,6 +20,8 @@ func (d *Device) Yield(uint32) (PanelInfo, error) {
 	return PanelInfo{}, errors.New("screen: panel app surface cannot be yielded")
 }
 
+func (d *Device) Revoke() {}
+
 func (d *Device) Reclaim() {}
 
 func (d *Device) Yielded() bool { return false }

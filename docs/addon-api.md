@@ -648,11 +648,15 @@ server (such as `cage` on DRM/KMS or `Xorg` on `/dev/fb0`) full screen while TEC
 and handles every way out:
 
 - `panel.take` (`{}`) is allowed within 5 seconds of a tap on the add-on's tile, card or page, or one
-  of its Home Assistant commands or `switch` entities, and uses up that request as `screen.open` does.
+  of its Home Assistant commands or `switch` entities, and uses up that request once `panel.take`
+  succeeds. When a command arrives during a voice turn on the device, answer the command first so the
+  device can speak its reply; a `panel.take` answered `busy` (`voice`) while the turn is still active
+  does not use up the 5-second window or a rate-limit token, and the 5-second window restarts when the
+  voice turn returns to `idle`.
   Before answering, the daemon stops painting, releases DRM master (`techo5-gpu`) or leaves `/dev/fb0`
   idle, keeps the backlight lit and a keep-awake hold active, and hands `/dev/dri/card*`,
   `/dev/dri/renderD*` and `/dev/fb0` (`0600`) to the add-on's user.
-- It answers `{"kind": "drm" | "fbdev", "device": "/dev/dri/card0", "render_node": "/dev/dri/renderD128", "connector": "DSI-1", "width": 800, "height": 1280, "rotation": 270, "audio_socket": "/run/techo5-addons/<id>/audio.sock", "audio_rate": 48000, "audio_channels": 2}` and sends `panel.state` `{"active": true}`.
+- It answers `{"kind": "drm" | "fbdev", "device": "/dev/dri/card0", "render_node": "/dev/dri/renderD128", "connector": "DSI-1", "width": 800, "height": 1280, "rotation": 270, "audio_socket": "/run/techo5-addons/<id>/audio.sock", "audio_rate": 48000, "audio_channels": 2}` and sends `panel.state` `{"active": true}`. On `"drm"`, `rotation` is the Wayland `wl_output` transform (`270` on portrait Echo Show 5 and 8, `90` on Lenovo ThinkSmart View, `0` on landscape panels); on `"fbdev"`, `rotation` is the clockwise rotation in degrees (`90` for Xorg `Rotate "CW"` on portrait Echo Show 5 and 8, `0` on Echo Spot).
 - While `active` is true, `/dev/input/event*` stays `0600 root:root` in the daemon; calibrated single-finger contacts in the upright visible frame (`0..VisibleW-1`, `0..VisibleH-1`) arrive as `panel.touch` `{"phase": "down" | "move" | "up" | "cancel", "x": 120, "y": 80}`, and a short tap of the Action button arrives as `panel.key` `{"key": "back"}`.
 - Connecting to `audio_socket` (`AF_UNIX`, `SOCK_STREAM`, checked by `SO_PEERCRED`) streams raw interleaved `S16_LE`, 48000 Hz, 2-channel PCM (`4` bytes per stereo frame) at unity gain through TECHO5's speaker player, following its volume steps, ducking, quiet hours, Bluetooth sink and wake-word echo reference at exact 48 kHz codec pace.
 - `panel.release` (`{}`) after closing the display nodes restores `0600 root:root`, resets the framebuffer and `techo5-gpu`, repaints TECHO5 and sends `panel.state` `{"active": false, "reason": "addon"}`.

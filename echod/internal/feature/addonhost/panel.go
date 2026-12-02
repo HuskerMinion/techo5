@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/HuskerMinion/techo5/echod/internal/config"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/addons"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/buttons"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/speaker"
 	"github.com/HuskerMinion/techo5/echod/pkg/addonapi"
@@ -25,6 +26,7 @@ import (
 // PanelDisplay is what the display implements for direct panel handoff ("panel1").
 type PanelDisplay interface {
 	TakePanel(id string, uid uint32) (addonapi.PanelLease, error)
+	RevokePanel(id string)
 	ReleasePanel(id string)
 }
 
@@ -48,6 +50,9 @@ func (h *Host) PanelOwner() string { return h.srv.PanelOwner() }
 
 // PanelTaking is the id of the add-on currently midway through panel.take, or "".
 func (h *Host) PanelTaking() string { return h.srv.PanelTaking() }
+
+// PanelReleasing reports whether a panel release is currently in flight.
+func (h *Host) PanelReleasing() bool { return h.srv.PanelReleasing() }
 
 // Occupying is the id of the add-on holding the screen (screen.hold) or owning the panel (panel.take),
 // or "" when none does.
@@ -89,6 +94,9 @@ type panelBridge struct {
 var _ serve.Panel = (*panelBridge)(nil)
 
 func (b *panelBridge) Take(id string, uid uint32) (addonapi.PanelLease, error) {
+	if !addons.IsAddonUID(uid) {
+		return addonapi.PanelLease{}, addonapi.Errorf(addonapi.CodeDenied, "panel.take requires an unprivileged add-on user")
+	}
 	return b.disp.TakePanel(id, uid)
 }
 
@@ -99,8 +107,12 @@ var (
 	panelProcDir = "/proc"
 )
 
-func (b *panelBridge) Release(id string, uid uint32, preempted bool) {
-	if preempted && uid != 0 {
+func (b *panelBridge) Release(id string, uid uint32, _ bool) {
+	// Restore root ownership on /dev/dri/* and /dev/fb* before closing/killing any lingering descriptors
+	// so a child loop cannot reopen a panel node mid-cleanup, and enforce descriptor release on voluntary
+	// panel.release as well as preemption.
+	b.disp.RevokePanel(id)
+	if addons.IsAddonUID(uid) {
 		ensurePanelReleased(uid)
 	}
 	b.disp.ReleasePanel(id)
@@ -114,8 +126,11 @@ var panelQuiet = func() bool { return config.Quiet() }
 
 // ensurePanelReleased waits up to preemptGrace for uid's processes to close /dev/dri/card* and
 // /dev/fb* (and unmap any shared framebuffer mappings), and kills any process of uid still holding
-// one after that so neither DRM master nor a MAP_SHARED fbdev client survives preemption.
+// one after that so neither DRM master nor a MAP_SHARED fbdev client survives release.
 func ensurePanelReleased(uid uint32) {
+	if !addons.IsAddonUID(uid) {
+		return
+	}
 	pids := panelHolderPIDs(uid)
 	if len(pids) == 0 {
 		return
@@ -148,6 +163,9 @@ func isPanelDeviceTarget(target string) bool {
 }
 
 func panelHolderPIDs(uid uint32) []int {
+	if !addons.IsAddonUID(uid) {
+		return nil
+	}
 	entries, err := os.ReadDir(panelProcDir)
 	if err != nil {
 		return nil
@@ -255,11 +273,16 @@ var (
 var (
 	attachPanelAudio = func(pa *panelAudio) {
 		speaker.Sound().Backgrounds().Took(pa)
-		speaker.Get().Attach(pa)
+		pa.mu.Lock()
+		held := pa.held || pa.closed
+		pa.mu.Unlock()
+		if !held {
+			speaker.Get().Attach(pa)
+		}
 	}
 	detachPanelAudio = func(pa *panelAudio) {
-		speaker.Sound().Backgrounds().Gave(pa)
 		speaker.Get().Detach(pa)
+		speaker.Sound().Backgrounds().Gave(pa)
 	}
 )
 
@@ -273,44 +296,53 @@ func newPanelAudio(quiet func() bool) *panelAudio {
 
 func runPanelAudio(ctx context.Context, _ string, r io.Reader, quiet func() bool) {
 	pa := newPanelAudio(quiet)
-	attachPanelAudio(pa)
+	attached := false
+	done := make(chan struct{})
 	defer func() {
+		close(done)
 		pa.mu.Lock()
 		pa.closed = true
 		pa.mu.Unlock()
-		detachPanelAudio(pa)
-	}()
-
-	// If the speaker hardware loop is not running (e.g. in tests), drain at 48 kHz wall-clock pace
-	// so writers never stall indefinitely.
-	done := make(chan struct{})
-	defer close(done)
-	go func() {
-		tick := time.NewTicker(20 * time.Millisecond)
-		defer tick.Stop()
-		var discard [panelChunkFrames * speaker.Channels]int16
-		for {
-			select {
-			case <-done:
-				return
-			case <-ctx.Done():
-				return
-			case <-tick.C:
-				pa.mu.Lock()
-				idle := pa.lastRender.IsZero() || time.Since(pa.lastRender) > 60*time.Millisecond
-				pa.mu.Unlock()
-				if idle {
-					pa.drain(discard[:], true)
-				}
-			}
+		if attached {
+			detachPanelAudio(pa)
 		}
 	}()
+
+	startFallbackDrain := func() {
+		// If the speaker hardware loop is not running (e.g. in tests), drain at 48 kHz wall-clock pace
+		// so writers never stall indefinitely.
+		go func() {
+			tick := time.NewTicker(20 * time.Millisecond)
+			defer tick.Stop()
+			var discard [panelChunkFrames * speaker.Channels]int16
+			for {
+				select {
+				case <-done:
+					return
+				case <-ctx.Done():
+					return
+				case <-tick.C:
+					pa.mu.Lock()
+					idle := pa.lastRender.IsZero() || time.Since(pa.lastRender) > 60*time.Millisecond
+					pa.mu.Unlock()
+					if idle {
+						pa.drain(discard[:], true)
+					}
+				}
+			}
+		}()
+	}
 
 	raw := make([]byte, panelChunkFrames*speaker.Channels*2)
 	samples := make([]int16, panelChunkFrames*speaker.Channels)
 	for {
 		n, err := readPCMChunk(r, raw)
 		if n > 0 {
+			if !attached {
+				attached = true
+				attachPanelAudio(pa)
+				startFallbackDrain()
+			}
 			ns := n / 2
 			for i := range ns {
 				samples[i] = int16(binary.LittleEndian.Uint16(raw[2*i:]))

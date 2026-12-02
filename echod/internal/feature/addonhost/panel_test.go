@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/binary"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"slices"
@@ -18,26 +19,44 @@ import (
 
 type fakePanelDisplay struct {
 	mu       sync.Mutex
+	events   []string
 	taken    []string
+	revoked  []string
 	released []string
 }
 
 func (f *fakePanelDisplay) TakePanel(id string, _ uint32) (addonapi.PanelLease, error) {
 	f.mu.Lock()
 	f.taken = append(f.taken, id)
+	f.events = append(f.events, "take:"+id)
 	f.mu.Unlock()
 	return addonapi.PanelLease{Kind: addonapi.PanelFBDev, Device: "/dev/fb0", Width: 960, Height: 480, Rotation: 90}, nil
+}
+
+func (f *fakePanelDisplay) RevokePanel(id string) {
+	f.mu.Lock()
+	f.revoked = append(f.revoked, id)
+	f.events = append(f.events, "revoke:"+id)
+	f.mu.Unlock()
 }
 
 func (f *fakePanelDisplay) ReleasePanel(id string) {
 	f.mu.Lock()
 	f.released = append(f.released, id)
+	f.events = append(f.events, "release:"+id)
 	f.mu.Unlock()
 }
 
 func TestPanelButtonsActionBackAndVolumeEscape(t *testing.T) {
 	skipWithoutAddons(t)
+	proc := t.TempDir()
+	oldProc := panelProcDir
+	t.Cleanup(func() { panelProcDir = oldProc })
+	panelProcDir = proc
+
 	r := newHostRig(t)
+	r.g.UID = 30001
+	r.h.srv.PeerUID = func(net.Conn) (uint32, error) { return 30001, nil }
 	r.g.Man.Capabilities = append(r.g.Man.Capabilities, addonapi.CapScreen, addonapi.CapPanel)
 	r.g.Agreed.Capabilities = append(r.g.Agreed.Capabilities, addonapi.CapScreen, addonapi.CapPanel)
 	d := &display{}
@@ -107,6 +126,12 @@ func TestPanelButtonsActionBackAndVolumeEscape(t *testing.T) {
 	if chimed != 1 || r.h.Occupying() != "" {
 		t.Fatalf("chimed=%d occupying=%q", chimed, r.h.Occupying())
 	}
+	pd.mu.Lock()
+	evs := slices.Clone(pd.events)
+	pd.mu.Unlock()
+	if !slices.Equal(evs, []string{"take:meals", "revoke:meals", "release:meals"}) {
+		t.Fatalf("panel events = %v, want take -> revoke -> release", evs)
+	}
 }
 
 func TestPanelAudioScalingDuckingAndQuietHours(t *testing.T) {
@@ -160,6 +185,13 @@ func TestPanelAudioScalingDuckingAndQuietHours(t *testing.T) {
 	attachPanelAudio = func(*panelAudio) { attached++ }
 	detachPanelAudio = func(*panelAudio) { detached++ }
 
+	// Opening audio.sock without sending PCM does not attach or interrupt active background audio.
+	var empty bytes.Buffer
+	runPanelAudio(ctx, "meals", &empty, func() bool { return false })
+	if attached != 0 || detached != 0 {
+		t.Fatalf("idle audio stream attached=%d detached=%d, want 0/0", attached, detached)
+	}
+
 	var pcm bytes.Buffer
 	for range 32 {
 		_ = binary.Write(&pcm, binary.LittleEndian, int16(1234))
@@ -207,5 +239,11 @@ func TestPanelHolderDetectionMatchesUIDCardAndFBDev(t *testing.T) {
 	want := []int{101, 104, 105}
 	if !slices.Equal(got, want) {
 		t.Fatalf("panelHolderPIDs(30005) = %v, want %v", got, want)
+	}
+	if bad := panelHolderPIDs(0); len(bad) != 0 {
+		t.Fatalf("panelHolderPIDs(0) = %v, want empty", bad)
+	}
+	if bad := panelHolderPIDs(1000); len(bad) != 0 {
+		t.Fatalf("panelHolderPIDs(1000) = %v, want empty", bad)
 	}
 }

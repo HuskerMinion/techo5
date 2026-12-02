@@ -223,6 +223,9 @@ const (
 	lastUID  = 30999
 )
 
+// IsAddonUID reports whether uid is in the dedicated unprivileged add-on user range (30000..30999).
+func IsAddonUID(uid uint32) bool { return uid >= firstUID && uid <= lastUID }
+
 // aidInet is the group these Android kernels give a network socket to (Android's AID_INET, whatever
 // the image calls it): without it an add-on could not listen on its ports.
 const aidInet = 3003

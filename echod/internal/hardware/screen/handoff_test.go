@@ -45,6 +45,12 @@ func TestYieldAndReclaimDRMAndFBDev(t *testing.T) {
 		mem:       make([]byte, 2*480*960*4),
 		canvas:    image.NewRGBA(image.Rect(0, 0, 960, 480)),
 	}
+	if _, err := d.Yield(0); err == nil {
+		t.Fatal("Yield(0) succeeded; must reject non-add-on UID")
+	}
+	if _, err := d.Yield(1000); err == nil {
+		t.Fatal("Yield(1000) succeeded; must reject non-add-on UID")
+	}
 	info, err := d.Yield(30001)
 	if err != nil {
 		t.Fatalf("Yield fbdev: %v", err)
@@ -67,12 +73,21 @@ func TestYieldAndReclaimDRMAndFBDev(t *testing.T) {
 		}
 	}
 
+	// Revoke restores device node permissions immediately while keeping Yielded() true until Reclaim.
+	d.Revoke()
+	if !d.Yielded() {
+		t.Fatal("Yielded() went false on Revoke before Reclaim")
+	}
+	if len(restored) != len(granted) || len(restored) == 0 {
+		t.Fatalf("after Revoke: granted=%v restored=%v", granted, restored)
+	}
+
 	d.Reclaim()
 	if d.Yielded() {
 		t.Fatal("Yielded() stayed true after Reclaim")
 	}
-	if len(restored) != len(granted) || len(restored) == 0 {
-		t.Fatalf("granted=%v restored=%v", granted, restored)
+	if len(restored) != len(granted) {
+		t.Fatalf("after Reclaim: granted=%v restored=%v", granted, restored)
 	}
 	for i, st := range d.stale {
 		if !st {
@@ -80,7 +95,8 @@ func TestYieldAndReclaimDRMAndFBDev(t *testing.T) {
 		}
 	}
 
-	// With a connected DRM DSI-1 800x1280 connector, Yield reports DRM with 270° rotation and render node.
+	// With a connected DRM DSI-1 800x1280 or 480x960 connector, Yield reports DRM with 270° wl_output
+	// transform and render node.
 	if err := os.MkdirAll(filepath.Join(devDir, "dri"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -96,17 +112,19 @@ func TestYieldAndReclaimDRMAndFBDev(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(connDir, "status"), []byte("connected\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(connDir, "modes"), []byte("800x1280\n"), 0o644); err != nil {
-		t.Fatal(err)
+	for _, mode := range []string{"800x1280\n", "480x960\n"} {
+		if err := os.WriteFile(filepath.Join(connDir, "modes"), []byte(mode), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		drmInfo, err := d.Yield(30001)
+		if err != nil {
+			t.Fatalf("Yield drm (%q): %v", mode, err)
+		}
+		if drmInfo.Kind != "drm" || drmInfo.Connector != "DSI-1" || drmInfo.Rotation != 270 ||
+			filepath.Base(drmInfo.RenderNode) != "renderD128" {
+			t.Fatalf("drm info (%q) = %+v", mode, drmInfo)
+		}
+		d.Revoke()
+		d.Reclaim()
 	}
-
-	drmInfo, err := d.Yield(30001)
-	if err != nil {
-		t.Fatalf("Yield drm: %v", err)
-	}
-	if drmInfo.Kind != "drm" || drmInfo.Connector != "DSI-1" || drmInfo.Rotation != 270 ||
-		filepath.Base(drmInfo.RenderNode) != "renderD128" {
-		t.Fatalf("drm info = %+v", drmInfo)
-	}
-	d.Reclaim()
 }

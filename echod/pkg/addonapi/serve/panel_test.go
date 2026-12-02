@@ -18,6 +18,7 @@ type fakePanel struct {
 	takes       []string
 	releases    []string
 	preempted   []bool
+	takeErr     error
 	onTake      func()
 	waitRelease <-chan struct{}
 	inRelease   chan struct{}
@@ -29,9 +30,13 @@ func (p *fakePanel) Take(id string, _ uint32) (addonapi.PanelLease, error) {
 	p.mu.Lock()
 	p.takes = append(p.takes, id)
 	hook := p.onTake
+	err := p.takeErr
 	p.mu.Unlock()
 	if hook != nil {
 		hook()
+	}
+	if err != nil {
+		return addonapi.PanelLease{}, err
 	}
 	return addonapi.PanelLease{
 		Kind:       addonapi.PanelDRM,
@@ -221,11 +226,11 @@ func TestPanelCapabilityPreemptionAndDisconnectCleanup(t *testing.T) {
 	_ = c.Close()
 
 	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) && r.s.PanelOwner() != "" {
+	for time.Now().Before(deadline) && (r.s.PanelOwner() != "" || r.s.PanelReleasing()) {
 		time.Sleep(10 * time.Millisecond)
 	}
-	if r.s.PanelOwner() != "" {
-		t.Fatal("panel stayed owned after last connection closed")
+	if r.s.PanelOwner() != "" || r.s.PanelReleasing() {
+		t.Fatal("panel stayed owned or releasing after last connection closed")
 	}
 	p.mu.Lock()
 	rels := len(p.releases)
@@ -330,5 +335,57 @@ func TestPanelEmitBeforeReleaseMidTakeCancelAndHoldExclusion(t *testing.T) {
 	ev := <-ch
 	if ev.State.Active || r.s.PanelOwner() != "" || r.s.Holding() != "meals" {
 		t.Fatalf("after HoldScreen: ev=%+v panelOwner=%q holding=%q", ev, r.s.PanelOwner(), r.s.Holding())
+	}
+}
+
+func TestPanelTakeFromVoiceCommandRetriesCleanlyAfterTurnEnds(t *testing.T) {
+	r := newRig(t, everything)
+	r.freeze()
+	p := &fakePanel{takeErr: addonapi.Errorf(addonapi.CodeBusy, "the screen is busy (voice)")}
+	r.s.SetScreen(&sink{})
+	r.s.SetPanel(p)
+	c := r.dial()
+	ch := c.WatchPanel()
+
+	// Voice turn is thinking when Home Assistant triggers an add-on command ("open YouTube").
+	r.s.Voice(addonapi.VoiceEvent{State: addonapi.VoiceThinking})
+	if _, err := r.s.Command(ctx(t), "meals", "next", nil, "voice", false); err != nil {
+		t.Fatal(err)
+	}
+	r.s.Voice(addonapi.VoiceEvent{State: addonapi.VoiceReplying, Reply: "Opening YouTube."})
+
+	// Retrying panel.take every 800 ms across an 8s spoken reply (> 5s ScreenOpenWindow and > 3 burst)
+	// returns CodeBusy each time without consuming the ask window, spending rate tokens, or striking.
+	for i := range 10 {
+		if _, err := c.PanelTake(ctx(t)); addonapi.CodeOf(err) != addonapi.CodeBusy {
+			t.Fatalf("retry %d during voice turn: err = %v, want busy", i, err)
+		}
+		r.advance(800 * time.Millisecond)
+	}
+
+	// Once the voice turn returns to idle, a fresh 5s window opens from idle and the next retry succeeds.
+	p.mu.Lock()
+	p.takeErr = nil
+	p.mu.Unlock()
+	r.s.Voice(addonapi.VoiceEvent{State: addonapi.VoiceIdle})
+	r.advance(300 * time.Millisecond)
+
+	lease, err := c.PanelTake(ctx(t))
+	if err != nil || lease.Kind != addonapi.PanelDRM {
+		t.Fatalf("PanelTake after VoiceIdle: lease=%+v err=%v", lease, err)
+	}
+	ev := <-ch
+	if !ev.State.Active {
+		t.Fatalf("expected active panel.state, got %+v", ev)
+	}
+
+	// Releasing and trying again without a new ask is refused: the successful take consumed askedAt.
+	if err := c.PanelRelease(ctx(t)); err != nil {
+		t.Fatalf("PanelRelease: %v", err)
+	}
+	<-ch // active: false
+	r.advance(addonapi.ScreenOpenEvery)
+	if _, err := c.PanelTake(ctx(t)); addonapi.CodeOf(err) != addonapi.CodeBusy {
+		t.Fatalf("second PanelTake without new ask: err = %v, want busy", err)
 	}
 }

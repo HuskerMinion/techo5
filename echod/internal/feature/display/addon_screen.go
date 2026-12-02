@@ -296,6 +296,22 @@ func (d *Display) addonTileTap(id string) {
 // addonLiftNight lifts the night light for a page somebody asked for, as a long press does.
 func (d *Display) addonLiftNight() { d.liftNightLight("an add-on's page somebody asked for") }
 
+func (d *Display) addonClearIdleDim(now time.Time) {
+	d.mu.Lock()
+	was := d.idleDimmed
+	d.idleDimmed = false
+	d.dimAskedAt = time.Time{}
+	d.usedAt = now
+	d.mu.Unlock()
+	if !was {
+		return
+	}
+	if d.dimSensor != nil {
+		d.dimSensor.Set(false)
+	}
+	d.relight(true)
+}
+
 func (d *Display) panelBusyNow(now time.Time) (string, bool) {
 	d.mu.Lock()
 	phase := d.view.Phase

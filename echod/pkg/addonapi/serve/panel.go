@@ -103,6 +103,13 @@ func (s *Server) PanelTaking() string {
 	return s.panelTaking
 }
 
+// PanelReleasing reports whether a Panel.Release call is currently in flight.
+func (s *Server) PanelReleasing() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.panelReleasing > 0
+}
+
 func (s *Server) panelOwnerLocked() string {
 	for id, a := range s.addons {
 		if a.panel.active {
@@ -192,6 +199,7 @@ func (s *Server) panelOp(c *conn, req addonapi.Request) (any, error) {
 		if err := args(req, &addonapi.None{}); err != nil {
 			return nil, err
 		}
+		inVoice := s.voiceActive()
 		s.mu.Lock()
 		if a.panel.active {
 			lease := a.panel.lease
@@ -199,17 +207,16 @@ func (s *Server) panelOp(c *conn, req addonapi.Request) (any, error) {
 			return lease, nil
 		}
 		now := s.Now()
-		asked := !a.screen.askedAt.IsZero() && now.Sub(a.screen.askedAt) <= addonapi.ScreenOpenWindow
+		asked := a.screen.askedOpen(now, inVoice)
 		holding := s.holdingLocked()
 		otherHolds := holding != "" && holding != a.grant.ID
 		owner := s.panelOwnerLocked()
 		otherPanel := (owner != "" && owner != a.grant.ID) || (s.panelTaking != "" && s.panelTaking != a.grant.ID)
-		busySame := s.panelTaking == a.grant.ID
+		busySame := s.panelTaking == a.grant.ID || s.panelReleasing > 0
 		rateOK := false
 		if asked && !otherHolds && !otherPanel && !busySame {
 			rateOK = a.screen.opens.take(now)
 			if rateOK {
-				a.screen.askedAt, a.screen.homeAskedAt = time.Time{}, time.Time{}
 				s.panelTaking = a.grant.ID
 				s.panelCancelReason = ""
 			}
@@ -248,27 +255,43 @@ func (s *Server) panelOp(c *conn, req addonapi.Request) (any, error) {
 			s.panelCancelReason = ""
 		}
 		if err != nil {
+			a.screen.opens.give()
 			s.mu.Unlock()
 			return nil, err
 		}
 		if cancelReason != "" {
+			a.screen.opens.give()
+			if !(cancelReason == addonapi.PanelReasonVoice && a.screen.askedInVoice) {
+				a.screen.clearAsked()
+			}
+			s.panelReleasing++
 			s.mu.Unlock()
 			if audioLn != nil {
 				_ = audioLn.Close()
 				_ = os.Remove(audioPath)
 			}
 			p.Release(a.grant.ID, a.grant.UID, true)
+			s.mu.Lock()
+			s.panelReleasing--
+			s.mu.Unlock()
 			return nil, addonapi.Errorf(addonapi.CodeBusy, "the screen is busy (%s)", cancelReason)
 		}
 		if s.addons[a.grant.ID] != a || len(a.conns) == 0 {
+			a.screen.opens.give()
+			a.screen.clearAsked()
+			s.panelReleasing++
 			s.mu.Unlock()
 			if audioLn != nil {
 				_ = audioLn.Close()
 				_ = os.Remove(audioPath)
 			}
 			p.Release(a.grant.ID, a.grant.UID, true)
+			s.mu.Lock()
+			s.panelReleasing--
+			s.mu.Unlock()
 			return nil, addonapi.Errorf(addonapi.CodeUnavailable, "the add-on disconnected before panel.take finished")
 		}
+		a.screen.clearAsked()
 		var wasHeld bool
 		var tell *addonapi.ScreenStateEvent
 		var sink Screen
@@ -353,10 +376,13 @@ func (s *Server) releasePanel(id, reason string, preempted, emit bool) string {
 		target.panel.audioCancel = nil
 	}
 	if preempted {
-		target.screen.askedAt, target.screen.homeAskedAt = time.Time{}, time.Time{}
+		target.screen.clearAsked()
 	}
 	s.holds--
 	p := s.panel
+	if p != nil {
+		s.panelReleasing++
+	}
 	s.mu.Unlock()
 
 	if audioLn != nil {
@@ -370,6 +396,9 @@ func (s *Server) releasePanel(id, reason string, preempted, emit bool) string {
 	}
 	if p != nil {
 		p.Release(targetID, uid, preempted)
+		s.mu.Lock()
+		s.panelReleasing--
+		s.mu.Unlock()
 	}
 	s.syncAwake()
 	return targetID
@@ -397,6 +426,9 @@ func (s *Server) panelDrop(a *addon, _ bool) {
 	}
 	s.holds--
 	p := s.panel
+	if p != nil {
+		s.panelReleasing++
+	}
 	s.mu.Unlock()
 
 	if audioLn != nil {
@@ -405,6 +437,9 @@ func (s *Server) panelDrop(a *addon, _ bool) {
 	}
 	if p != nil {
 		p.Release(a.grant.ID, uid, true)
+		s.mu.Lock()
+		s.panelReleasing--
+		s.mu.Unlock()
 	}
 	s.syncAwake()
 }

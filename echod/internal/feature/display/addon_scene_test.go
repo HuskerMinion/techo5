@@ -94,8 +94,9 @@ func (h *fakeHost) Holding() string {
 	defer h.mu.Unlock()
 	return h.holding
 }
-func (h *fakeHost) PanelOwner() string  { return "" }
-func (h *fakeHost) PanelTaking() string { return "" }
+func (h *fakeHost) PanelOwner() string   { return "" }
+func (h *fakeHost) PanelTaking() string  { return "" }
+func (h *fakeHost) PanelReleasing() bool { return false }
 func (h *fakeHost) ReleasePanel(id, reason string) string {
 	h.note("release-panel " + id + " " + reason)
 	return ""
