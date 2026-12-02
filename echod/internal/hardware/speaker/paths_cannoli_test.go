@@ -23,8 +23,14 @@ func TestTheDot5SpeakerGainIsTheAmplifiers(t *testing.T) {
 		t.Errorf("a negative gain is level %d", got)
 	}
 	seq := withSpeakerGain(pathSequence[OutputSpeaker], OutputSpeaker, 2)
-	if len(seq) != 1 || seq[0].name != ampLevel || seq[0].level != ampUnity+2 {
+	if len(seq) != 2 || seq[0].name != ampLevel || seq[0].level != ampUnity+2 ||
+		seq[1].name != tiLevel || seq[1].level != tiUnity+4 {
 		t.Errorf("the speaker's path with 2 dB: %+v", seq)
+	}
+	for _, c := range append(seq, speakerGainControls(2)...) {
+		if !c.ifPresent {
+			t.Errorf("%s is written on a board without its amplifier", c.name)
+		}
 	}
 	if pathSequence[OutputSpeaker][0].level != ampUnity {
 		t.Error("withSpeakerGain changed the path it was given")
@@ -51,5 +57,27 @@ func TestTheDot5PlaysAtTheAmplifiersRate(t *testing.T) {
 	}
 	if gainForStep(OutputSpeaker, 0) != 0 || gainForStep(OutputSpeaker, VolumeSteps) != 1 {
 		t.Error("the volume curve does not run from silence to unity")
+	}
+}
+
+// A TAS2764 board's gain: Fire OS's +17 dB at 0 dB, half a dB a step, held to the control's top.
+func TestTheDot5TAS2764GainIsItsOwn(t *testing.T) {
+	if got := tiFor(0); got != tiUnity {
+		t.Errorf("0 dB is level %d, not %d", got, tiUnity)
+	}
+	if got := tiFor(3); got != tiUnity+6 {
+		t.Errorf("3 dB is level %d", got)
+	}
+	if got := tiFor(config.SpeakerGainMax); got != tiMax {
+		t.Errorf("the most gain is level %d, not %d", got, tiMax)
+	}
+	var volume bool
+	for _, c := range initSequence {
+		if c.name == tiVolume {
+			volume = c.level == tiVolumeTop && c.ifPresent
+		}
+	}
+	if !volume {
+		t.Error("the TAS2764's digital volume is not set to 0 dB where it is there")
 	}
 }

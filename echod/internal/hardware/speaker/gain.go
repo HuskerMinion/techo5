@@ -247,6 +247,9 @@ func (p *Player) setPathGain(db int) error {
 	if m := heldPathMixer(p); m != nil && p.out == OutputSpeaker && !p.draining {
 		for _, c := range speakerGainControls(db) {
 			if err := m.SetInt(c.name, uint32(c.level)); err != nil {
+				if c.ifPresent {
+					continue // a control another board's amplifier has
+				}
 				slog.Warn("speaker gain: writing it now failed; it goes on with the next path", "db", db, "err", err)
 				break
 			}
