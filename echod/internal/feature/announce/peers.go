@@ -298,6 +298,10 @@ func (f *Feature) browse(ctx context.Context) {
 	var opts []zeroconf.ClientOption
 	if ifaces := metrics.MulticastInterfaces(); len(ifaces) > 0 {
 		opts = append(opts, zeroconf.SelectIfaces(ifaces))
+	} else if layout.OnAndroid() {
+		closeQuietly(found)
+		<-done
+		return
 	}
 	if err := zeroconf.Browse(look, service, domain, found, opts...); err != nil {
 		slog.Warn("announce: looking for the other devices failed", "err", err)

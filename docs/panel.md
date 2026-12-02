@@ -81,6 +81,10 @@ Android does for the app instead:
   another app). When the app has heard nothing but silence for 20 seconds, Home Assistant shows a
   Microphone silenced problem, which clears as soon as there's sound again. Home Assistant's mute
   switch is a separate software cut, which cannot override a physical cut.
+- **Allwinner background restriction.** Some Allwinner tablets (A133, A523 and similar) ship a vendor
+  background manager (`awbms`) that blocks the panel service on first launch, leaving nothing listening
+  on port `6053`. Expand Android's restriction notification for TECHO5 Panel, tap **Remove restriction**,
+  then force-stop and reopen the app.
 
 ## The panel build
 

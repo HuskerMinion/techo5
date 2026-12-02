@@ -70,6 +70,11 @@ func (d *Display) gather(s scene, restartArm time.Time) settings {
 	st.address = address()
 	if !wifi.Available() {
 		st.wifi = st.address
+		if st.address != "" && st.address != "-" {
+			st.wifiName = tr("wifi_connected")
+		} else {
+			st.wifiName = tr("not_connected")
+		}
 	}
 	st.sendspin = sendspin.Get().Enabled()
 	st.insecureTLS = c.Diag.InsecureTLS

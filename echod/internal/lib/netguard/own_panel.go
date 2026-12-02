@@ -4,6 +4,7 @@ package netguard
 
 import (
 	"net"
+	"runtime"
 
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/metrics"
 )
@@ -11,13 +12,15 @@ import (
 // On a panel the device's own addresses are the ones the app reports: Android 11 and later refuse an app
 // the netlink request net.InterfaceAddrs makes (metrics/addresses_panel.go). Every interface it
 // reports counts, USB tethering's too, which is left out only of what mDNS advertises. Before the app
-// has said, it is the network stack's answer as elsewhere, which on Android is an error and so every
-// address.
+// has said, fail safe without asking netlink on Android.
 func init() {
 	stack := OwnIP
 	OwnIP = func(ip net.IP) bool {
 		own := metrics.OwnAddresses()
 		if len(own) == 0 {
+			if runtime.GOOS == "android" {
+				return true
+			}
 			return stack(ip)
 		}
 		for _, a := range own {

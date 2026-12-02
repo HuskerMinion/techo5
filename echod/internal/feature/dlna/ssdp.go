@@ -13,6 +13,7 @@ import (
 
 	"github.com/HuskerMinion/techo5/echod/internal/feature/web"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/metrics"
+	"github.com/HuskerMinion/techo5/echod/internal/layout"
 	"golang.org/x/net/ipv4"
 )
 
@@ -155,6 +156,9 @@ func rejoin(pc *ipv4.PacketConn, group *net.UDPAddr) {
 // multicastInterfaces is the networks the device announces on: those up, able to multicast, and
 // holding one of the device's own IPv4 addresses.
 func multicastInterfaces() []net.Interface {
+	if layout.OnAndroid() {
+		return metrics.MulticastInterfaces()
+	}
 	own := metrics.Addresses()
 	ifs, err := net.Interfaces()
 	if err != nil {
