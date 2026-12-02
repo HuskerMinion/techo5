@@ -4,6 +4,7 @@ import (
 	"errors"
 	"path/filepath"
 	"testing"
+	"time"
 
 	esphome "github.com/ygelfand/go-esphome-device"
 
@@ -119,6 +120,16 @@ func TestAHeldRadioIsLentUntilGivenBack(t *testing.T) {
 		t.Fatalf("not advertising the service while lent: %+v", radio)
 	}
 
+	// A second hold while lent must return promptly without waiting out holdWait, and keep the radio held
+	// until both holds are released (#836).
+	holdWait = time.Second
+	t0 := time.Now()
+	second := b.Hold()
+	if elapsed := time.Since(t0); elapsed >= 500*time.Millisecond {
+		t.Fatalf("Hold() waited %v while radio was lent", elapsed)
+	}
+	holdWait = 0
+
 	done()
 	done()
 	if b.Offering() {
@@ -128,6 +139,11 @@ func TestAHeldRadioIsLentUntilGivenBack(t *testing.T) {
 		t.Fatal("still running once given back")
 	}
 	release()
+	b.tune(beacon)
+	if radio.running {
+		t.Fatalf("started before second hold was released: %+v", radio)
+	}
+	second()
 	b.tune(beacon)
 	if !radio.running || !radio.scanning || radio.advertisement == nil {
 		t.Fatalf("not back as it was: %+v", radio)

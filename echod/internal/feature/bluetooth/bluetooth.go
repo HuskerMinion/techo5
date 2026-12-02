@@ -313,10 +313,10 @@ func (b *Proxy) Hold() (release func()) {
 	b.held++
 	b.mu.Unlock()
 	b.apply()
-	for deadline := time.Now().Add(holdWait); b.radio.Running() && time.Now().Before(deadline); {
+	for deadline := time.Now().Add(holdWait); b.radio.Running() && !b.isLent() && time.Now().Before(deadline); {
 		time.Sleep(50 * time.Millisecond)
 	}
-	if b.radio.Running() {
+	if b.radio.Running() && !b.isLent() {
 		slog.Warn("ble: still running after being held")
 	} else {
 		slog.Info("ble: held")

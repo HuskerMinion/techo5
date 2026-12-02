@@ -39,6 +39,7 @@ import (
 
 	"github.com/HuskerMinion/techo5/echod/internal/component"
 	"github.com/HuskerMinion/techo5/echod/internal/config"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/bluetooth"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/media"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/speaker"
 	"github.com/HuskerMinion/techo5/echod/internal/layout"
@@ -73,6 +74,27 @@ const (
 // onPaired is told when pairing mode has done its job: a phone paired with the device and connected,
 // or a device it paired out to connected. A screen shows that; the Echo Dot sounds it (button_dot.go).
 var onPaired = func() {}
+
+// modeAdapter is the part of bluetoothd's adapter that pairing mode and phone pairing turn on and off;
+// a test stands in for it.
+type modeAdapter interface {
+	Pairing(on bool) error
+	Discover(on bool) error
+}
+
+// holdProxy turns the Bluetooth proxy's scan and beacon off until the returned release is called. A
+// pairing or phone-pairing window turns inquiry scan and page scan on together, and with the proxy's
+// passive LE scan on top an Echo 2nd gen controller stops answering pages (#836); on a Show or a Spot
+// the proxy's LE discovery shares bluetoothd's adapter with pairing's own discovery. A variable for tests.
+var holdProxy = func() func() {
+	if !bluetooth.Here {
+		return func() {}
+	}
+	return bluetooth.Get().Hold()
+}
+
+// windowAfter arms a pairing or phone-pairing window's timeout; a test stands in for it.
+var windowAfter = time.AfterFunc
 
 // Device is one entry on the screen's list.
 type Device struct {
@@ -135,14 +157,18 @@ type Feature struct {
 
 	mu      sync.Mutex
 	adapter *bluez.Adapter
+	mode    modeAdapter // nil outside tests, which have no bluetoothd
 	alsa    *bluealsa.Client
 	stream  *bluealsa.Stream
 	state   State
 	shown   State // the last State sent on Changed
 	busy    map[string]bool
 	pairOff *time.Timer
+	pairGen int
 	// modes serializes turning pairing mode or phone pairing on and off, so both are never on.
-	modes sync.Mutex
+	// proxyRelease lets the Bluetooth proxy run again once neither mode is open; owned by modes.
+	modes        sync.Mutex
+	proxyRelease func()
 	// phone is phone pairing: findable and pairable like pairing mode, with no scan and no pick.
 	phone    bool
 	phoneOff *time.Timer
@@ -404,15 +430,48 @@ func (f *Feature) open(ctx context.Context) error {
 }
 
 func (f *Feature) Close() error {
+	f.modes.Lock()
 	f.mu.Lock()
-	a, al := f.adapter, f.alsa
-	f.adapter, f.alsa = nil, nil
+	a, al, ma := f.adapter, f.alsa, f.modeAdapterLocked()
+	f.adapter, f.alsa, f.mode = nil, nil, nil
 	f.state.Available = false
+	wasPairing, wasPhone := f.state.Pairing, f.state.Phone
+	f.state.Pairing, f.phone, f.state.Phone = false, false, false
+	f.pairGen++
+	f.phoneGen++
+	if f.pairOff != nil {
+		f.pairOff.Stop()
+		f.pairOff = nil
+	}
+	if f.phoneOff != nil {
+		f.phoneOff.Stop()
+		f.phoneOff = nil
+	}
 	streams := f.streams
 	f.streams = map[string]*inStream{}
 	clear(f.received)
 	clear(f.unopened)
 	f.mu.Unlock()
+	if ma != nil {
+		if wasPairing || wasPhone {
+			_ = ma.Pairing(false)
+		}
+		if wasPairing {
+			_ = ma.Discover(false)
+		}
+	}
+	if f.proxyRelease != nil {
+		release := f.proxyRelease
+		f.proxyRelease = nil
+		release()
+	}
+	f.modes.Unlock()
+	if wasPairing && f.pairing != nil {
+		f.pairing.Set(false)
+	}
+	if wasPhone && f.phonePair != nil {
+		f.showPhone()
+	}
 	for _, s := range streams {
 		s.stop()
 	}
@@ -1340,25 +1399,63 @@ func (f *Feature) note(s string) {
 	f.mu.Unlock()
 }
 
+func (f *Feature) modeAdapterLocked() modeAdapter {
+	if f.mode != nil {
+		return f.mode
+	}
+	if f.adapter != nil {
+		return f.adapter
+	}
+	return nil
+}
+
+// holdProxyNow takes the Bluetooth proxy off the radio if neither mode holds it yet. Called with modes held.
+func (f *Feature) holdProxyNow() {
+	if f.proxyRelease == nil {
+		f.proxyRelease = holdProxy()
+	}
+}
+
+// releaseProxyIfIdle lets the Bluetooth proxy run again once neither pairing mode nor phone pairing is
+// open. Called with modes held.
+func (f *Feature) releaseProxyIfIdle() {
+	f.mu.Lock()
+	open := f.state.Pairing || f.state.Phone
+	f.mu.Unlock()
+	if !open && f.proxyRelease != nil {
+		release := f.proxyRelease
+		f.proxyRelease = nil
+		release()
+	}
+}
+
 // SetPairing turns pairing mode on or off: discoverable, pairable and scanning while on, and off
 // again on its own after a while.
 func (f *Feature) SetPairing(on bool) {
 	f.modes.Lock()
 	defer f.modes.Unlock()
-	f.setPairing(on)
+	f.setPairing(on, -1, false)
 }
 
-// setPairing is SetPairing, with modes held.
-func (f *Feature) setPairing(on bool) {
+// setPairing is SetPairing, with modes held. A gen of 0 or more is the window a pairOff was set for:
+// if another has been opened or closed since, it does nothing. keepWindow is setPhonePairing ending
+// pairing mode on its way to opening phone pairing, so the adapter stays findable and the proxy stays
+// held across the switch.
+func (f *Feature) setPairing(on bool, gen int, keepWindow bool) {
 	f.mu.Lock()
-	a := f.adapter
+	if gen >= 0 && gen != f.pairGen {
+		f.mu.Unlock()
+		return
+	}
+	a := f.modeAdapterLocked()
 	if f.pairOff != nil {
 		f.pairOff.Stop()
 		f.pairOff = nil
 	}
+	f.pairGen++
 	f.state.Pairing = on && a != nil
 	f.pairingSince, f.tried, f.incoming = time.Now(), map[string]bool{}, ""
-	endPhone := on && f.phone
+	endPhone := on && (f.phone || f.state.Phone)
 	if endPhone {
 		f.phone, f.state.Phone = false, false
 		f.phoneGen++
@@ -1367,29 +1464,43 @@ func (f *Feature) setPairing(on bool) {
 			f.phoneOff = nil
 		}
 	}
-	phone := f.phone
+	phone := f.state.Phone
 	if on && a != nil {
-		f.pairOff = time.AfterFunc(pairingFor, func() { f.SetPairing(false) })
+		pairGen := f.pairGen
+		f.pairOff = windowAfter(pairingFor, func() {
+			f.modes.Lock()
+			defer f.modes.Unlock()
+			f.setPairing(false, pairGen, false)
+		})
 		f.state.Status = "Put your earbuds in pairing mode"
-	} else if strings.HasPrefix(f.state.Status, "Pairing code") {
+	} else if strings.HasPrefix(f.state.Status, "Pairing code") && !keepWindow {
 		f.state.Status = "" // a question about a pairing that is over, which nothing else would replace
 	}
 	f.mu.Unlock()
-	f.pairing.Set(on && a != nil)
-	if endPhone {
+	if f.pairing != nil {
+		f.pairing.Set(on && a != nil)
+	}
+	if endPhone && f.phonePair != nil {
 		f.showPhone() // on still if a phone is connected; through showPhone, so it never flicks
 	}
 	if a == nil {
 		slog.Warn("bluetooth pairing asked for, no adapter")
+		f.releaseProxyIfIdle()
 		return
 	}
-	if on || !phone { // phone pairing still wants the adapter findable
+	if on {
+		f.holdProxyNow()
+	}
+	if on || (!phone && !keepWindow) { // phone pairing still wants the adapter findable
 		if err := a.Pairing(on); err != nil {
 			slog.Warn("bluetooth pairing mode", "on", on, "err", err)
 		}
 	}
 	if err := a.Discover(on); err != nil {
 		slog.Warn("bluetooth discovery", "on", on, "err", err)
+	}
+	if !keepWindow {
+		f.releaseProxyIfIdle()
 	}
 	slog.Info("bluetooth pairing mode", "on", on)
 	f.wake()
@@ -1410,15 +1521,16 @@ func (f *Feature) setPhonePairing(on bool, gen int) {
 	f.mu.Lock()
 	stale := gen >= 0 && gen != f.phoneGen
 	pairing := f.state.Pairing
+	hasAdapter := f.modeAdapterLocked() != nil
 	f.mu.Unlock()
 	if stale {
 		return
 	}
 	if on && pairing {
-		f.setPairing(false)
+		f.setPairing(false, -1, hasAdapter)
 	}
 	f.mu.Lock()
-	a := f.adapter
+	a := f.modeAdapterLocked()
 	if f.phoneOff != nil {
 		f.phoneOff.Stop()
 		f.phoneOff = nil
@@ -1427,28 +1539,35 @@ func (f *Feature) setPhonePairing(on bool, gen int) {
 	f.phone = on && a != nil
 	f.state.Phone = f.phone
 	if f.phone {
-		gen := f.phoneGen
-		f.phoneOff = time.AfterFunc(phoneFor, func() {
+		phoneGen := f.phoneGen
+		f.phoneOff = windowAfter(phoneFor, func() {
 			f.modes.Lock()
 			defer f.modes.Unlock()
-			f.setPhonePairing(false, gen)
+			f.setPhonePairing(false, phoneGen)
 		})
 	} else if strings.HasPrefix(f.state.Status, "Pairing code") && !f.state.Pairing {
 		f.state.Status = "" // as when pairing mode ends
 	}
 	pairing = f.state.Pairing
 	f.mu.Unlock()
-	f.showPhone()
+	if f.phonePair != nil {
+		f.showPhone()
+	}
 	if a == nil {
 		slog.Warn("bluetooth phone pairing asked for, no adapter")
+		f.releaseProxyIfIdle()
 		return
 	}
 	if !on && pairing {
 		return // pairing mode still wants the adapter findable
 	}
+	if on {
+		f.holdProxyNow()
+	}
 	if err := a.Pairing(on); err != nil {
 		slog.Warn("bluetooth phone pairing", "on", on, "err", err)
 	}
+	f.releaseProxyIfIdle()
 	slog.Info("bluetooth phone pairing", "on", on)
 	f.wake()
 }
