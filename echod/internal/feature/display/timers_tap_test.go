@@ -9,7 +9,9 @@ import (
 	"time"
 
 	"github.com/HuskerMinion/techo5/echod/internal/config"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/home"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/timer"
+	"github.com/HuskerMinion/techo5/echod/internal/lib/hass"
 )
 
 // The running timers on the clock are a tap that opens Alarms & Timers, in every timer style, where they
@@ -51,6 +53,38 @@ func TestTheClocksTimersAreATap(t *testing.T) {
 			r.draw(scene{now: at, phase: "idle"})
 			if r.timersTapped(mid) {
 				t.Error("with no timer running, the timers' place is still a tap")
+			}
+		})
+	}
+}
+
+// The page-like clock styles draw the running timers too, and make them the same tap: the Dashboard with
+// its row of coming days up (a Show 8 has room for both) and the Weather clock with its panels. A
+// framebuffer read on a DRM Show once looked as if the Dashboard drew none; the frame it read was an old
+// one, not what the screen showed.
+func TestPageStylesDrawTheTimers(t *testing.T) {
+	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	previewFont(t)
+	at := time.Date(2026, 9, 16, 14, 7, 38, 0, time.Local)
+	run := []timer.Countdown{{Name: "pasta", Left: 272 * time.Second, Total: 10 * time.Minute, Active: true}}
+	var days []hass.Day
+	for i := range 5 {
+		days = append(days, hass.Day{When: at.AddDate(0, 0, i), Condition: "sunny", High: 70, Low: 50, HasHigh: true, HasLow: true})
+	}
+	sky := home.Weather{Condition: "partlycloudy", Temp: "72°"}
+	for _, style := range []string{styleDashboard, styleWeather} {
+		t.Run(style, func(t *testing.T) {
+			img := image.NewRGBA(image.Rect(0, 0, show8Wide, show8High))
+			r := newRenderer(img)
+			r.draw(scene{now: at, phase: "idle", timers: run, weather: sky, style: styleFacts{kind: style, chosen: true, days: days}})
+			r.weatherMu.Lock()
+			zone := r.timersAt
+			r.weatherMu.Unlock()
+			if zone.Empty() {
+				t.Fatal("the style drew no timers")
+			}
+			if !r.timersTapped(image.Pt((zone.Min.X+zone.Max.X)/2, (zone.Min.Y+zone.Max.Y)/2)) {
+				t.Errorf("a tap at the middle of the timers %v did not land on them", zone)
 			}
 		})
 	}
