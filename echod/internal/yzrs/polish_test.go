@@ -40,8 +40,9 @@ func TestPolishCountAndRemainingRing(t *testing.T) {
 				t.Fatal("tile edge not tappable")
 			}
 		}
-		if _, ok := ModeAt(b.Max.X, b.Min.Y); ok {
-			t.Fatal("gap activated navigation")
+		// The gap between tiles belongs to the nearer tile, never to none.
+		if m, ok := ModeAt(b.Max.X+3, b.Min.Y); !ok || m != i {
+			t.Fatal("gap next to a tile is not its touch area")
 		}
 	}
 }

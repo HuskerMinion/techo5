@@ -251,6 +251,30 @@ func TestPhase2TouchTargets(t *testing.T) {
 	if _, ok := ScrollAt(railArea.Min.X+50, railArea.Min.Y+50); ok {
 		t.Fatal("a card is a scroll target")
 	}
+	// Taps that missed on the device (2026-12-03) now reach the nearest target.
+	for _, tc := range []struct {
+		x, y, mode int
+	}{{306, 472, ModeClock}, {603, 425, ModeVoice}, {353, 400, ModeMuse}, {352, 400, ModeClock}} {
+		if m, ok := ModeAt(tc.x, tc.y); !ok || m != tc.mode {
+			t.Fatalf("tap %d,%d gave %d %v, want %d", tc.x, tc.y, m, ok, tc.mode)
+		}
+	}
+	if d, ok := ScrollAt(785, 470); !ok || d != -1 {
+		t.Fatal("tap beside the newer button missed")
+	}
+	if d, ok := ScrollAt(950, 405); !ok || d != 1 {
+		t.Fatal("tap beside the older button missed")
+	}
+	// Touch areas never overlap each other, the timeline cards or SETUP.
+	for y := 0; y < 480; y++ {
+		for x := 0; x < 960; x++ {
+			_, tab := ModeAt(x, y)
+			_, scroll := ScrollAt(x, y)
+			if tab && scroll || (tab || scroll) && (image.Pt(x, y).In(railArea) || image.Pt(x, y).In(image.Rect(846, 0, 960, 60))) {
+				t.Fatalf("touch areas overlap at %d,%d", x, y)
+			}
+		}
+	}
 }
 
 func mustJSON(t *testing.T, v any) []byte {

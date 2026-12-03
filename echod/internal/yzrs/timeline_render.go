@@ -277,9 +277,20 @@ func ScrollBounds(dir int) image.Rectangle {
 	return image.Rect(960-164, 410, 960-16, 466)
 }
 
+// scrollHit is where a scroll button answers a touch: the button plus the space
+// around it, split halfway between the two buttons, down to the bottom edge.
+func scrollHit(dir int) image.Rectangle {
+	mid := (ScrollBounds(-1).Max.X + ScrollBounds(1).Min.X) / 2
+	top := max(ScrollBounds(dir).Min.Y-8, railArea.Max.Y)
+	if dir < 0 {
+		return image.Rect(railLeft, top, mid, 480)
+	}
+	return image.Rect(mid, top, 960, 480)
+}
+
 func ScrollAt(x, y int) (int, bool) {
 	for _, dir := range []int{-1, 1} {
-		if image.Pt(x, y).In(ScrollBounds(dir)) {
+		if image.Pt(x, y).In(scrollHit(dir)) {
 			return dir, true
 		}
 	}

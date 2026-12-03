@@ -344,12 +344,28 @@ func (r *Renderer) Draw(dst draw.Image, f Frame) {
 	}
 }
 
-// One rectangle authority keeps visible tiles and touch targets identical. The
+// NavBounds is the drawn tile; its touch area (navHit) is a little larger. The
 // three tabs stay inside the clock zone so they never cover the timeline.
 func NavBounds(mode int) image.Rectangle { return image.Rect(236+mode*124, 380, 346+mode*124, 466) }
+
+// navHit is where a tab answers a touch: the tile plus half of each gap, down to
+// the bottom edge of the screen, and for the last tab up to the rail. Taps just
+// outside a tile's edge were missed on the device (2026-12-03).
+func navHit(mode int) image.Rectangle {
+	b := NavBounds(mode)
+	left, right := b.Min.X-7, b.Max.X+7
+	if mode == 0 {
+		left = b.Min.X - 14
+	}
+	if mode == len(Modes)-1 {
+		right = railLeft
+	}
+	return image.Rect(left, b.Min.Y-8, right, 480)
+}
+
 func ModeAt(x, y int) (int, bool) {
 	for i := range Modes {
-		if image.Pt(x, y).In(NavBounds(i)) {
+		if image.Pt(x, y).In(navHit(i)) {
 			return i, true
 		}
 	}
