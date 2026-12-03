@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/HuskerMinion/techo5/echod/internal/config"
+	"github.com/HuskerMinion/techo5/echod/internal/lib/asp"
 )
 
 // An answer and a track sound together: the track's lane is summed with the queue as it goes out, so
@@ -94,5 +95,27 @@ func TestAnAnswerPlaysOverTheTrackUnlessMusicPauses(t *testing.T) {
 	if track.suspends != 2 || track.resumes != 2 {
 		t.Errorf("an answer with music set to pause did not stand the track down: %d suspends, %d resumes",
 			track.suspends, track.resumes)
+	}
+}
+
+// Where the tuning says so, words and rings play with the listener's control flat, and Clearer
+// speech still cuts under words; elsewhere the control stays as set.
+func TestWordsAndRingsPlayTheToneFlat(t *testing.T) {
+	set := asp.Tone{Bass: 4, Treble: 3}
+	for _, c := range []struct {
+		name                          string
+		flat, words, ringing, clearer bool
+		want                          asp.Tone
+	}{
+		{"music", true, false, false, true, set},
+		{"words", true, true, false, false, asp.Tone{}},
+		{"words, clearer", true, true, false, true, asp.Tone{Speech: asp.SpeechCut}},
+		{"a ring", true, false, true, true, asp.Tone{}},
+		{"words where the tuning keeps the tone", false, true, false, true,
+			asp.Tone{Bass: 4, Treble: 3, Speech: asp.SpeechCut}},
+	} {
+		if got := toneFor(set, c.flat, c.words, c.ringing, c.clearer); got != c.want {
+			t.Errorf("%s: %+v, want %+v", c.name, got, c.want)
+		}
 	}
 }
