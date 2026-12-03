@@ -169,3 +169,60 @@ func TestSilenceSkippedExactly(t *testing.T) {
 		t.Fatal("the upsampler's output changed with silence skipped")
 	}
 }
+
+// Mono stereo (L == R) takes the shared-window fast path and matches full stereo bit-for-bit,
+// including transition into and out of stereo and clip counting.
+func TestUpsamplerMonoFastPathIsBitExact(t *testing.T) {
+	u := NewUpsampler(2, 48, 2, 1.2)
+	ref := NewUpsampler(2, 48, 2, 1.2)
+	var in []byte
+	for i := range 4000 {
+		l := int16(30000 * math.Sin(float64(i)*0.09))
+		r := l
+		if i >= 1500 && i < 2000 {
+			r = int16(25000 * math.Cos(float64(i)*0.13))
+		}
+		in = binary.LittleEndian.AppendUint16(in, uint16(l))
+		in = binary.LittleEndian.AppendUint16(in, uint16(r))
+	}
+	got := u.S16LE(in, nil)
+	ref.same = -1 << 30
+	want := ref.S16LE(in, nil)
+	if !bytes.Equal(got, want) {
+		t.Fatal("mono fast path differed from stereo")
+	}
+	if u.Clipped() != ref.Clipped() {
+		t.Fatalf("clipped %d, want %d", u.Clipped(), ref.Clipped())
+	}
+}
+
+func BenchmarkUpsampler48to96Mono768(b *testing.B) {
+	u := NewUpsampler(2, 48, 2, 1)
+	in := make([]byte, 0, 4*768)
+	for i := range 768 {
+		v := uint16(int16(12000 * math.Sin(float64(i)*0.11)))
+		in = binary.LittleEndian.AppendUint16(in, v)
+		in = binary.LittleEndian.AppendUint16(in, v)
+	}
+	out := make([]byte, 0, 2*len(in))
+	b.ResetTimer()
+	for range b.N {
+		out = u.S16LE(in, out[:0])
+	}
+}
+
+func BenchmarkUpsampler48to96Stereo768(b *testing.B) {
+	u := NewUpsampler(2, 48, 2, 1)
+	in := make([]byte, 0, 4*768)
+	for i := range 768 {
+		l := uint16(int16(12000 * math.Sin(float64(i)*0.11)))
+		r := uint16(int16(12000 * math.Cos(float64(i)*0.13)))
+		in = binary.LittleEndian.AppendUint16(in, l)
+		in = binary.LittleEndian.AppendUint16(in, r)
+	}
+	out := make([]byte, 0, 2*len(in))
+	b.ResetTimer()
+	for range b.N {
+		out = u.S16LE(in, out[:0])
+	}
+}
