@@ -857,13 +857,14 @@ t5_bt_stack() {
 			fi
 		fi
 	fi
-	# On a 4.9 kernel (Echo Show 5, Echo Show 8 1st gen, Echo Spot) hid-core keeps a DualShock 4, and
+	# On the 4.9 Shows (Echo Show 5, Echo Show 8 1st gen) hid-core keeps a DualShock 4, and
 	# pads that say they are one (an 8BitDo Pro 2 in A mode), for the Sony driver, which first asks the
 	# pad for its calibration; a third-party pad never answers ("HIDP GET_REPORT request timed out") and
 	# got no input. Newer kernels have no such list and hand the pad to hid-generic, as this does. It
 	# counts when a device is added, so it is set before bluetoothd can hand a pad over. Keyboards and
-	# mice with drivers of their own (Apple, Logitech) then run as plain HID devices here too.
-	case "$(uname -r)" in 4.9.*) echo 1 > /sys/module/hid/parameters/ignore_special_drivers 2>/dev/null ;; esac
+	# mice with drivers of their own (Apple, Logitech) then run as plain HID devices here too. Not on the
+	# Echo Spot (no board here; game controllers are not offered there).
+	case $(t5_board) in checkers | crown | cronos) echo 1 > /sys/module/hid/parameters/ignore_special_drivers 2>/dev/null ;; esac
 	bd=$(command -v bluetoothd || echo /usr/lib/bluetooth/bluetoothd)
 	# Audio plus input and hog for controllers and keyboards explicitly paired on this device (the
 	# daemon's BlueZ agent refuses HID profiles for phones and unapproved peers); no PAN networking,
