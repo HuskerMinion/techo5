@@ -88,14 +88,20 @@ func (m *Manager) snapshotConfigLocked() configFile {
 // saveConfig writes cfg to m.configPath whole through a temporary file renamed into place, mode
 // 0600, skipping the write when the file already holds the same bytes.
 func (m *Manager) saveConfig(cfg configFile) error {
+	m.fileMu.Lock()
+	defer m.fileMu.Unlock()
+	// Two changes can reach here out of order: whichever writes, writes the state as it is now, so
+	// an older snapshot never lands over a newer one. cfg is what the caller saw, kept for the
+	// callers' rollbacks.
+	m.mu.Lock()
+	cfg = m.snapshotConfigLocked()
+	m.mu.Unlock()
 	b, err := json.MarshalIndent(cfg, "", "  ")
 	if err != nil {
 		return err
 	}
 	b = append(b, '\n')
 
-	m.fileMu.Lock()
-	defer m.fileMu.Unlock()
 	if old, err := os.ReadFile(m.configPath); err == nil && bytes.Equal(old, b) {
 		return nil
 	}
@@ -253,7 +259,7 @@ func (m *Manager) Edit(ctx context.Context, lib Library) (View, error) {
 		m.mu.Unlock()
 		return View{}, err
 	}
-	if lib.Host != old.Host || lib.Share != old.Share || lib.Folder != old.Folder {
+	if lib.Host != old.Host || lib.Share != old.Share || lib.Folder != old.Folder || lib.User != old.User {
 		// Kept files and their view links came from the old place: a narrower folder must not
 		// leave files from outside it readable.
 		_ = m.cache.removeLibrary(lib.ID)
@@ -299,9 +305,9 @@ func (m *Manager) Remove(id string) error {
 	cacheErr := m.cache.removeLibrary(id)
 
 	slog.Info("libraries: removed", "id", lib.ID)
-	if m.onStateChange != nil {
+	if notify := m.stateNotifier(); notify != nil {
 		for _, item := range affected {
-			m.onStateChange(item.addonID, addonapi.LibraryStatus{
+			notify(item.addonID, addonapi.LibraryStatus{
 				Use:   item.use,
 				State: addonapi.LibraryNone,
 			})
@@ -404,8 +410,8 @@ func (m *Manager) Assign(addonID, use, libraryID, folder string) error {
 		_ = m.cache.dropUseViews(addonID, use)
 	}
 	slog.Info("libraries: assigned", "addon", addonID, "use", use, "id", lib.ID)
-	if m.onStateChange != nil {
-		m.onStateChange(addonID, addonapi.LibraryStatus{
+	if notify := m.stateNotifier(); notify != nil {
+		notify(addonID, addonapi.LibraryStatus{
 			Use:   use,
 			State: state,
 			Name:  lib.Name,
@@ -439,8 +445,8 @@ func (m *Manager) Unassign(addonID, use string) error {
 		_ = m.cache.dropUseViews(addonID, use)
 	}
 	slog.Info("libraries: unassigned", "addon", addonID, "use", use)
-	if m.onStateChange != nil {
-		m.onStateChange(addonID, addonapi.LibraryStatus{
+	if notify := m.stateNotifier(); notify != nil {
+		notify(addonID, addonapi.LibraryStatus{
 			Use:   use,
 			State: addonapi.LibraryNone,
 		})
@@ -491,4 +497,11 @@ func (m *Manager) Assignments(addonID string) map[string]UseAssignment {
 		out[k] = v
 	}
 	return out
+}
+
+// stateNotifier is the current state-change callback, read under m.mu (SetOnStateChange writes it).
+func (m *Manager) stateNotifier() func(string, addonapi.LibraryStatus) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.onStateChange
 }
