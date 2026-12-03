@@ -19,7 +19,9 @@ import (
 //     is then designed afresh at GaindB = level x BiquadGainScaling (one when the file gives none), at
 //     once and keeping the filter's history: no fade, no smoothing. The file's own GaindB is what the
 //     filter is before any level is set.
-//   - The designs are the parametric EQ's (peq.go): Zölzer's, with the shelves taking no Q.
+//   - The designs are the parametric EQ's (peq.go): Zölzer's, with the shelves taking no Q. The
+//     _CB types (the Echo Dot 5th gen's file) are the RBJ Audio EQ Cookbook's peak and shelves, with
+//     the file's Q: checked against the library's own design routine to float32 precision.
 //   - A file may carry a headroom curve, a gain the stage takes off by volume when the listener's
 //     lift would otherwise clip. How it is applied is not read out yet, so a file with one is refused
 //     and the board keeps TECHO5's own tone shelves (tone.go). The Echo 2nd gen's has none.
@@ -94,6 +96,10 @@ func readUserEQ(path string) (*userEQ, error) {
 	for i, b := range u.filters[:owned] {
 		switch b.FilterType {
 		case "BYPASS", "LOW_SHELF", "HIGH_SHELF", "PEAK":
+		case "PEAK_CB", "LOW_SHELF_CB", "HIGH_SHELF_CB":
+			if b.Q <= 0 {
+				return nil, fmt.Errorf("%s: user EQ biquad %d, a %s, has Q %g", path, i+1, b.FilterType, b.Q)
+			}
 		default:
 			return nil, fmt.Errorf("%s: user EQ biquad %d is a %s, which is not one we know the vendor's design of",
 				path, i+1, b.FilterType)
@@ -111,10 +117,16 @@ func (u *userEQ) level(db float64) int {
 	return max(u.lo, min(u.hi, int(math.Round(db))))
 }
 
-// filtersFor designs the stage for one level per band, band order. A biquad at no gain is left out:
-// each of the vendor's designs is the identity there.
-func (u *userEQ) filtersFor(levels []int, rate int) []*biquad {
-	var out []*biquad
+// sections is how many biquads the bands own that are not BYPASS: the stage's sections.
+func (u *userEQ) sections() int {
+	n := 0
+	u.design(make([]int, len(u.perBand)), Rate, func(*biquad, bool) { n++ })
+	return n
+}
+
+// design designs the stage for one level per band, band order, and hands each section to to: flat
+// where it is at no gain, which each of the vendor's designs is the identity at.
+func (u *userEQ) design(levels []int, rate int, to func(f *biquad, flat bool)) {
 	k := 0
 	for b, n := range u.perBand {
 		lvl := 0
@@ -125,13 +137,12 @@ func (u *userEQ) filtersFor(levels []int, rate int) []*biquad {
 			// A file whose scaling is above one would widen the listener's control past its range.
 			f, g := u.filters[k], math.Max(-ToneRange, math.Min(ToneRange, float64(lvl)*u.scaling[k]))
 			k++
-			if f.FilterType == "BYPASS" || g == 0 {
+			if f.FilterType == "BYPASS" {
 				continue
 			}
-			out = append(out, vendorBiquad(f.FilterType, f.Fc, f.Q, g, rate))
+			to(vendorBiquad(f.FilterType, f.Fc, f.Q, g, rate), g == 0)
 		}
 	}
-	return out
 }
 
 // vendorBiquad is the vendor's design of one of the user EQ's filter types.
@@ -141,6 +152,8 @@ func vendorBiquad(kind string, fc, q, gainDB float64, rate int) *biquad {
 		return newVendorLowShelf(fc, gainDB, rate)
 	case "HIGH_SHELF":
 		return newVendorHighShelf(fc, gainDB, rate)
+	case "LOW_SHELF_CB", "HIGH_SHELF_CB", "PEAK_CB":
+		return newCookbook(kind, fc, q, gainDB, rate)
 	default:
 		return newVendorPeak(fc, gainDB, q, rate)
 	}
@@ -171,4 +184,35 @@ func newVendorHighShelf(fc, gainDB float64, rate int) *biquad {
 		a1: 2 * (k2 - v) * n,
 		a2: (v - sv*k + k2) * n,
 	}
+}
+
+// newCookbook is the RBJ Audio EQ Cookbook's peak, low shelf or high shelf, as the vendor's _CB types:
+// A = 10^(gain/40), alpha = sin(w0) / 2Q, in double and normalized to a0.
+func newCookbook(kind string, fc, q, gainDB float64, rate int) *biquad {
+	a := math.Pow(10, gainDB/40)
+	w := 2 * math.Pi * fc / float64(rate)
+	cw, sw := math.Cos(w), math.Sin(w)
+	al := sw / (2 * q)
+	ra := 2 * math.Sqrt(a) * al
+	var b0, b1, b2, a0, a1, a2 float64
+	switch kind {
+	case "LOW_SHELF_CB":
+		b0 = a * ((a + 1) - (a-1)*cw + ra)
+		b1 = 2 * a * ((a - 1) - (a+1)*cw)
+		b2 = a * ((a + 1) - (a-1)*cw - ra)
+		a0 = (a + 1) + (a-1)*cw + ra
+		a1 = -2 * ((a - 1) + (a+1)*cw)
+		a2 = (a + 1) + (a-1)*cw - ra
+	case "HIGH_SHELF_CB":
+		b0 = a * ((a + 1) + (a-1)*cw + ra)
+		b1 = -2 * a * ((a - 1) + (a+1)*cw)
+		b2 = a * ((a + 1) + (a-1)*cw - ra)
+		a0 = (a + 1) - (a-1)*cw + ra
+		a1 = 2 * ((a - 1) - (a+1)*cw)
+		a2 = (a + 1) - (a-1)*cw - ra
+	default: // PEAK_CB
+		b0, b1, b2 = 1+al*a, -2*cw, 1-al*a
+		a0, a1, a2 = 1+al/a, -2*cw, 1-al/a
+	}
+	return &biquad{b0: b0 / a0, b1: b1 / a0, b2: b2 / a0, a1: a1 / a0, a2: a2 / a0}
 }

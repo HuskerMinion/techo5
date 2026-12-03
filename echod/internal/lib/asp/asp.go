@@ -10,9 +10,9 @@ package asp
 
 import (
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
-	"time"
 )
 
 // VendorDir is where the tuning lives on a device.
@@ -66,6 +66,16 @@ type Set struct {
 	// UserEQ is the file of the listener's own EQ as the vendor's chain runs it (usereq.go), where it
 	// is established; the other sets keep TECHO5's own shelves (tone.go).
 	UserEQ string
+
+	// FlatAlerts is a set whose vendor chain sets the listener's control flat while speech or an alarm
+	// plays (the Echo Dot 5th gen's).
+	FlatAlerts bool
+
+	// MixAfter is a set whose vendor chain runs the stereo source through the tuning as two linked
+	// channels and only then mixes them for a single driver (the Echo Dot 5th gen's ChannelMapper:
+	// 0.5 L + 0.5 R after the limiters), so wide stereo is held down by its louder side. Elsewhere a
+	// mono driver's tuning gets the mix.
+	MixAfter bool
 }
 
 // Bucket is one EQ file and the fraction of full volume it reaches up to.
@@ -179,7 +189,11 @@ var (
 			{0.5, "VolEQ_50.cfg"}, {0.6, "VolEQ_60.cfg"}, {0.7, "VolEQ_70.cfg"}, {0.8, "VolEQ_80.cfg"},
 			{0.9, "VolEQ_90.cfg"}, {1.0, "VolEQ_100.cfg"},
 		},
-		Limits: "AFE.cfg",
+		Limits:         "AFE.cfg",
+		UserEQ:         "UserEQ.cfg",
+		VendorDynamics: true,
+		MixAfter:       true,
+		FlatAlerts:     true,
 	}
 )
 
@@ -265,6 +279,10 @@ func VendorSet(dir, name string) (*Tuning, error) {
 // not say which they are.
 func LoadSet(dir string, set Set) (*Tuning, error) {
 	t := &Tuning{set: set, dir: dir}
+	if set.UserEQ != "" {
+		// Not loading is not fatal: the tuning plays, and the listener's control is TECHO5's own.
+		t.user, t.userErr = readUserEQ(filepath.Join(dir, set.UserEQ))
+	}
 	if set.IIR != "" {
 		if err := t.loadCannoli(dir); err != nil {
 			return nil, err
@@ -287,11 +305,6 @@ func LoadSet(dir string, set Set) (*Tuning, error) {
 		t.peq = p
 	}
 
-	if set.UserEQ != "" {
-		// Not loading is not fatal: the tuning plays, and the listener's control is TECHO5's own.
-		t.user, t.userErr = readUserEQ(filepath.Join(dir, set.UserEQ))
-	}
-
 	m, err := readMBCL(filepath.Join(dir, set.MBCL))
 	if err != nil {
 		return nil, err
@@ -303,6 +316,13 @@ func LoadSet(dir string, set Set) (*Tuning, error) {
 // UserEQ reports whether the listener's control is the vendor's own user EQ (usereq.go), and, where
 // the set has one that did not load, why not.
 func (t *Tuning) UserEQ() (bool, error) { return t.user != nil, t.userErr }
+
+// FlatAlerts reports whether the listener's control goes flat while speech or an alarm plays
+// (Set.FlatAlerts).
+func (t *Tuning) FlatAlerts() bool { return t.set.FlatAlerts }
+
+// MixAfter reports whether the vendor mixes a single driver's channels after the tuning (Set.MixAfter).
+func (t *Tuning) MixAfter() bool { return t.set.MixAfter }
 
 // Name is which set this is: "dot", "show", "crown", "spot", "radar" or "cannoli".
 func (t *Tuning) Name() string { return t.set.Name }
@@ -335,6 +355,8 @@ type Chain struct {
 
 	// volume is the share of full volume the FIR's filter was last chosen for, -1 before the first.
 	volume float64
+
+	block int
 }
 
 // dynamics is what holds the tuning's lift off the driver: the compressor on the FIR sets, the two
@@ -342,6 +364,8 @@ type Chain struct {
 type dynamics interface {
 	process(x []float32)
 	reset()
+	// delay is how many samples late it lets a stream of blocks of block samples out.
+	delay(block int) int
 }
 
 // Chain builds the processing state for a stream of the given block size. Every call to Process must
@@ -354,12 +378,13 @@ func (t *Tuning) Chain(block int) (*Chain, error) {
 		top := len(t.volEQ) - 1
 		return &Chain{
 			tuning: t,
-			tone:   newTone(Tone{}, Rate),
+			tone:   t.newTone(),
 			volEQ:  newCascade(t.volEQ[top]),
 			bucket: top,
 			driver: newCascade(t.driver),
-			comp:   newLimited(t.limits, Rate),
+			comp:   t.iirDynamics(block, 1),
 			trim:   1,
+			block:  block,
 		}, nil
 	}
 	if t.mbcl.Bypass {
@@ -382,13 +407,33 @@ func (t *Tuning) Chain(block int) (*Chain, error) {
 	f.fade(t.set.FadeFrames, t.set.FadeFrame)
 	return &Chain{
 		tuning: t,
-		tone:   newTone(Tone{}, Rate),
+		tone:   t.newTone(),
 		fir:    f,
 		peq:    newPEQ(t.peq, Rate),
 		comp:   comp,
 		trim:   float32(dbToLinear(t.set.TrimDB)),
 		volume: -1,
+		block:  block,
 	}, nil
+}
+
+// Delay is how many samples late the chain lets its input out: the look-ahead of its dynamics, their
+// re-framing where the block is not a multiple of their frame, and a FIR's main tap. A sound placed in
+// time leads by it.
+func (c *Chain) Delay() int { return c.comp.delay(c.block) + c.tuning.firPeak() }
+
+// firPeak is where the loudest bucket's filter peaks, 0 for an IIR set.
+func (t *Tuning) firPeak() int {
+	if len(t.filters) == 0 {
+		return 0
+	}
+	h, at := t.filters[len(t.filters)-1], 0
+	for i, v := range h {
+		if math.Abs(float64(v)) > math.Abs(float64(h[at])) {
+			at = i
+		}
+	}
+	return at
 }
 
 // Volume tells the chain what fraction of full volume is playing, so it uses the filter the vendor
@@ -402,7 +447,7 @@ func (c *Chain) Volume(of float64) {
 			c.bucket = b
 		}
 		// The Echo Dot 5th gen's full-band ceiling goes by the same steps (limits, iir.go).
-		if l, ok := c.comp.(*limited); ok {
+		if l, ok := c.comp.(ceilinged); ok {
 			l.volume(c.bucket)
 		}
 		return
@@ -434,32 +479,41 @@ func (t *Tuning) UltrasoundLevel(of float64) (float64, bool) {
 // sets have no table for it, and nothing changes. It is called between blocks, from whoever owns the
 // chain.
 func (c *Chain) Throttle(state int) {
-	if l, ok := c.comp.(*limited); ok {
+	if l, ok := c.comp.(ceilinged); ok {
 		l.throttle(state)
 	}
 }
 
-// SetTone puts the listener's own control in front of the tuning, or takes it out: the vendor's user
-// EQ where the tuning has one (usereq.go), TECHO5's shelves otherwise. It is called between blocks,
-// from whoever owns the chain. The vendor's user EQ is designed afresh and keeps no history across a
-// change, as its library does; TECHO5's shelves start again too.
-func (c *Chain) SetTone(t Tone) {
-	if u := c.tuning.user; u != nil {
-		c.tone = newUserTone(t, u, Rate)
-		return
-	}
-	c.tone = newTone(t, Rate)
+// ceilinged is dynamics whose ceilings the volume and the temperature lower: the Echo Dot 5th gen's
+// two limiters, ours (limited) or the vendor's (blockDyn).
+type ceilinged interface {
+	volume(level int)
+	throttle(state int)
 }
 
-// Delay is how long the chain holds the signal back, where it knows: the vendor's dynamics
-// (Set.VendorDynamics) count their look-aheads and their queue. The other sets report false.
-func (c *Chain) Delay() (time.Duration, bool) {
-	d, ok := c.comp.(*vendorMBCL)
-	if !ok {
-		return 0, false
+// iirDynamics is an IIR set's limiters for a stream of the given block size over channels that share
+// them: the vendor's block limiters where the set has them (Set.VendorDynamics), ours otherwise, which
+// only run one channel.
+func (t *Tuning) iirDynamics(block, channels int) dynamics {
+	if t.set.VendorDynamics {
+		return newBlockDyn(t.limits, Rate, channels, block)
 	}
-	return time.Duration(d.delay()) * time.Second / Rate, true
+	return newLimited(t.limits, Rate)
 }
+
+// newTone is the listener's control for a chain: the vendor's user EQ where the tuning has one
+// (usereq.go), TECHO5's shelves otherwise, flat.
+func (t *Tuning) newTone() *tone {
+	if t.user != nil {
+		return newUserTone(Tone{}, t.user, Rate)
+	}
+	return newTone(Tone{}, Rate)
+}
+
+// SetTone sets the listener's own control in front of the tuning. It is called between blocks, from
+// whoever owns the chain. Its filters are designed again in place and keep their history, as the
+// vendor's user EQ does, so a change moves the sound without a click.
+func (c *Chain) SetTone(t Tone) { c.tone.set(t) }
 
 // Process applies the tuning to one block in place. Samples are full scale at ±1, which is what the
 // compressor's thresholds are in dB of.
