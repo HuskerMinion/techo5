@@ -195,8 +195,8 @@ func TestNativeJapaneseRenderer(t *testing.T) {
 	for i := range Modes {
 		dst := image.NewRGBA(image.Rect(0, 0, 960, 480))
 		r.Draw(dst, Frame{Now: fixtureTime, Mode: i, Data: View{Snapshot: s, Status: "LIVE"}})
-		if dst.RGBAAt(0, 0) != r.background.RGBAAt(0, 0) {
-			t.Fatal("reference background was not drawn")
+		if dst.RGBAAt(0, 479) != paper || dst.RGBAAt(959, 479) != paper {
+			t.Fatal("kinari ground was not drawn")
 		}
 	}
 	for i := range Modes {

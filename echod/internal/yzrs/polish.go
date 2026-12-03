@@ -43,11 +43,11 @@ func drawRing(dst draw.Image, cx, cy, radius, thickness int, remaining *float64,
 				continue
 			}
 			angle := math.Mod(math.Atan2(dy, dx)+math.Pi/2+2*math.Pi, 2*math.Pi)
-			ink := color.Color(color.RGBA{34, 53, 78, 255})
+			paint := color.Color(rule)
 			if valid && angle < 2*math.Pi*(*remaining)/100 {
-				ink = c
+				paint = c
 			}
-			dst.Set(x, y, ink)
+			dst.Set(x, y, paint)
 		}
 	}
 }
@@ -71,7 +71,8 @@ func abs(v int) int {
 	return v
 }
 
-func drawNavIcon(dst draw.Image, mode, cx, cy int, c color.Color) {
+// bg is the tile fill, used to cut the inner panel out of the TODAY/AI icons.
+func drawNavIcon(dst draw.Image, mode, cx, cy int, c, bg color.Color) {
 	switch mode {
 	case 0:
 		full := 100.0
@@ -80,13 +81,13 @@ func drawNavIcon(dst draw.Image, mode, cx, cy int, c color.Color) {
 		line(dst, cx, cy, cx+8, cy+4, c)
 	case 1:
 		roundedRect(dst, image.Rect(cx-15, cy-15, cx+16, cy+16), 4, c)
-		roundedRect(dst, image.Rect(cx-13, cy-8, cx+14, cy+14), 2, navy)
+		roundedRect(dst, image.Rect(cx-13, cy-8, cx+14, cy+14), 2, bg)
 		for _, dy := range []int{-2, 5, 11} {
 			line(dst, cx-8, cy+dy, cx+8, cy+dy, c)
 		}
 	case 2:
 		roundedRect(dst, image.Rect(cx-11, cy-11, cx+12, cy+12), 3, c)
-		roundedRect(dst, image.Rect(cx-9, cy-9, cx+10, cy+10), 2, navy)
+		roundedRect(dst, image.Rect(cx-9, cy-9, cx+10, cy+10), 2, bg)
 		for _, d := range []int{-7, 0, 7} {
 			line(dst, cx+d, cy-17, cx+d, cy-12, c)
 			line(dst, cx+d, cy+12, cx+d, cy+17, c)
@@ -160,7 +161,7 @@ func weatherLabel(condition string) string {
 func (r *Renderer) drawWeather(dst draw.Image, w Weather, now time.Time) {
 	label := weatherLabel(w.Condition)
 	if label == "天気情報なし" || w.Temp == "" || (!w.Updated.IsZero() && (now.Sub(w.Updated) > 3*time.Hour || w.Updated.After(now.Add(5*time.Minute)))) {
-		r.center(dst, 250, 319, 676, "天気情報を取得できません", r.normal, muted)
+		r.center(dst, 0, weatherBaseline, 960, "天気情報を取得できません", r.normal, muted)
 		return
 	}
 	text := w.Temp + "  " + label
@@ -168,32 +169,32 @@ func (r *Renderer) drawWeather(dst draw.Image, w Weather, now time.Time) {
 		text += fmt.Sprintf(" / %d分前", int(now.Sub(w.Updated).Minutes()))
 	}
 	width := font.MeasureString(r.normal, text).Ceil() + 58
-	x := 250 + (676-width)/2
+	x := (960 - width) / 2
 	// Small native weather mark, without depending on symbol-font coverage.
-	cx, cy := x+18, 310
+	cx, cy := x+18, weatherBaseline-9
 	if w.Condition == "clear-night" {
 		for y := cy - 13; y <= cy+13; y++ {
 			for x := cx - 13; x <= cx+13; x++ {
 				if (x-cx)*(x-cx)+(y-cy)*(y-cy) <= 169 && (x-cx-6)*(x-cx-6)+(y-cy+4)*(y-cy+4) > 144 {
-					dst.Set(x, y, cyan)
+					dst.Set(x, y, rust)
 				}
 			}
 		}
 	} else if w.Condition == "sunny" {
 		full := 100.0
-		drawRing(dst, cx, cy, 9, 2, &full, cyan)
+		drawRing(dst, cx, cy, 9, 2, &full, rust)
 		for i := 0; i < 8; i++ {
 			a := float64(i) * math.Pi / 4
-			line(dst, cx+int(13*math.Cos(a)), cy+int(13*math.Sin(a)), cx+int(17*math.Cos(a)), cy+int(17*math.Sin(a)), cyan)
+			line(dst, cx+int(13*math.Cos(a)), cy+int(13*math.Sin(a)), cx+int(17*math.Cos(a)), cy+int(17*math.Sin(a)), rust)
 		}
 	} else {
-		roundedRect(dst, image.Rect(cx-17, cy-4, cx+18, cy+9), 6, cyan)
-		roundedRect(dst, image.Rect(cx-10, cy-12, cx+9, cy+9), 8, cyan)
+		roundedRect(dst, image.Rect(cx-17, cy-4, cx+18, cy+9), 6, rust)
+		roundedRect(dst, image.Rect(cx-10, cy-12, cx+9, cy+9), 8, rust)
 		if strings.Contains(w.Condition, "rain") || w.Condition == "pouring" {
 			for _, dx := range []int{-10, 0, 10} {
-				line(dst, cx+dx, cy+13, cx+dx-3, cy+18, cyan)
+				line(dst, cx+dx, cy+13, cx+dx-3, cy+18, rust)
 			}
 		}
 	}
-	r.text(dst, x+48, 319, 600, text, r.normal, white)
+	r.text(dst, x+48, weatherBaseline, 600, text, r.normal, ink)
 }

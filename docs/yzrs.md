@@ -1,5 +1,7 @@
 # YZRS TECHO5 日本語 Dashboard / Windows PTT
 
+> 2026-12 フェーズ1：左 HUD（Claude 利用枠・YZRS Times）は表示を廃止した（データ経路＝lane の受信・検証・LKG 保存・PC 側スクリプトは存続、Claude は AI タブにだけ表示）。
+
 対象は Echo Show 5 第1世代 `checkers`、960×480、TECHO5 v1.1.0。
 上流基準は `32b47682bfbf08f6410f547ea76275535f18de2d`。
 この変更は実装・PC検証済みの配備候補であり、実機受入完了ではない。
