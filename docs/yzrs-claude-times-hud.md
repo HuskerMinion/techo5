@@ -1,5 +1,7 @@
 # YZRS 左HUD Claude / YZRS Times と日本語STT強化
 
+> 2026-12 フェーズ1：左 HUD（Claude 利用枠・YZRS Times）は表示を廃止した（データ経路＝lane の受信・検証・LKG 保存・PC 側スクリプトは存続、Claude は AI タブにだけ表示）。
+
 2026-10-25。左HUDのCodex表示（TOKENS TODAY / LIMIT REMAINING / CODEX TEMP / COMMITS / NOTES / HOST時刻 / AI STALE）を撤去し、上段にClaude Codeの利用枠、下段にYZRS Timesのトップ記事を置く。背景・時計・天気・TODAY・AI・VOICE・PTT操作は変更しない。
 
 ## 表示

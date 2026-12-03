@@ -22,15 +22,15 @@ func TestPolishCountAndRemainingRing(t *testing.T) {
 	}
 	for _, v := range []float64{0, 25, 100} {
 		img := image.NewRGBA(image.Rect(0, 0, 100, 100))
-		drawRing(img, 50, 50, 40, 5, &v, cyan)
+		drawRing(img, 50, 50, 40, 5, &v, rust)
 		// Clockwise remaining arc: right edge filled at 100%, left empty at 25%.
-		if v == 0 && img.RGBAAt(90, 50) == cyan {
+		if v == 0 && img.RGBAAt(90, 50) == rust {
 			t.Fatal("zero remaining painted full")
 		}
-		if v == 100 && img.RGBAAt(10, 50) != cyan {
+		if v == 100 && img.RGBAAt(10, 50) != rust {
 			t.Fatal("full remaining arc missing")
 		}
-		if v == 25 && img.RGBAAt(10, 50) == cyan {
+		if v == 25 && img.RGBAAt(10, 50) == rust {
 			t.Fatal("consumed portion painted as remaining")
 		}
 	}

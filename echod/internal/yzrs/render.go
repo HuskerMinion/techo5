@@ -1,30 +1,51 @@
 package yzrs
 
 import (
+	"bytes"
 	"embed"
 	"fmt"
 	"image"
 	"image/color"
 	"image/draw"
-	"math"
-	"math/rand"
+	"image/png"
 	"strings"
 	"time"
 
+	xdraw "golang.org/x/image/draw"
 	"golang.org/x/image/font"
 	"golang.org/x/image/font/opentype"
 	"golang.org/x/image/math/fixed"
 )
 
-//go:embed assets/MPLUS1p-Regular.ttf assets/Inter-SemiBold.ttf assets/Inter-Medium.ttf
+//go:embed assets/MPLUS1p-Regular.ttf assets/Inter-SemiBold.ttf assets/Inter-Medium.ttf assets/bird-techo5.png
 var assets embed.FS
 var Modes = [4]string{"CLOCK", "TODAY", "AI", "VOICE"}
 
+// hudLeft/hudWidth now only bound the bottom-left Vault status block. The left
+// Claude/Times rail was removed from the display in phase 1 (2026-12); the
+// claude and times lanes are still received, validated and stored.
 const hudLeft, hudWidth = 36, 176
+
+// Tab content spans the full width now that the left rail is gone.
+const contentLeft, contentWidth = 48, 864
+
+// clockSize makes the digit glyph about 140px tall (Inter SemiBold "0").
+const clockSize = 190
+
+// clockBaseline, dateBaseline and weatherBaseline lay out the CLOCK tab.
+const clockBaseline, dateBaseline, weatherBaseline = 232, 284, 334
+
+// birdFrame is the outer size of the bird's square frame on screen. The source
+// image (109x108, frame about 77px) is only ever scaled down, never enlarged.
+const birdFrame, birdSourceFrame = 64, 77
+
+// birdOrigin places the scaled bird so its frame sits in the top-left corner,
+// beak pointing right towards the clock.
+var birdOrigin = image.Pt(14, -9)
 
 type Renderer struct {
 	normal, small, large, latin, latinSmall font.Face
-	background                              *image.RGBA
+	bird                                    *image.RGBA
 }
 
 func NewRenderer() (*Renderer, error) {
@@ -52,13 +73,17 @@ func NewRenderer() (*Renderer, error) {
 	if e != nil {
 		return nil, e
 	}
-	r := &Renderer{background: newBackground()}
+	bird, e := loadBird()
+	if e != nil {
+		return nil, e
+	}
+	r := &Renderer{bird: bird}
 	for _, spec := range []struct {
 		source *opentype.Font
 		size   float64
 		target *font.Face
 	}{
-		{f, 24, &r.normal}, {f, 16, &r.small}, {clockFont, 112, &r.large}, {labelFont, 24, &r.latin}, {labelFont, 16, &r.latinSmall},
+		{f, 24, &r.normal}, {f, 16, &r.small}, {clockFont, clockSize, &r.large}, {labelFont, 24, &r.latin}, {labelFont, 16, &r.latinSmall},
 	} {
 		face, err := opentype.NewFace(spec.source, &opentype.FaceOptions{Size: spec.size, DPI: 72, Hinting: font.HintingFull})
 		if err != nil {
@@ -75,6 +100,25 @@ func (r *Renderer) Close() {
 			face.Close()
 		}
 	}
+}
+
+// loadBird decodes the techo5 bird mark (navy on transparent, cut from the
+// official logo sheet) and scales it once so its frame is birdFrame pixels.
+func loadBird() (*image.RGBA, error) {
+	raw, e := assets.ReadFile("assets/bird-techo5.png")
+	if e != nil {
+		return nil, e
+	}
+	src, e := png.Decode(bytes.NewReader(raw))
+	if e != nil {
+		return nil, e
+	}
+	b := src.Bounds()
+	w := (b.Dx()*birdFrame + birdSourceFrame/2) / birdSourceFrame
+	h := (b.Dy()*birdFrame + birdSourceFrame/2) / birdSourceFrame
+	dst := image.NewRGBA(image.Rect(0, 0, w, h))
+	xdraw.CatmullRom.Scale(dst, dst.Bounds(), src, b, xdraw.Src, nil)
+	return dst, nil
 }
 
 // Keep complete mixed/Japanese strings on the accepted Japanese face.
@@ -94,11 +138,16 @@ func (r *Renderer) faceFor(text string, face font.Face) font.Face {
 }
 func (r *Renderer) HasGlyph(ch rune) bool { _, _, ok := r.normal.GlyphBounds(ch); return ok }
 
-var navy = color.RGBA{8, 16, 35, 255}
-var indigo = color.RGBA{23, 20, 61, 255}
-var cyan = color.RGBA{82, 207, 244, 255}
-var white = color.RGBA{223, 237, 255, 255}
-var muted = color.RGBA{131, 157, 185, 255}
+// Yajirushi palette B (owner decision 2026-12-01). Every other colour below is
+// a tint of sumi ink over kinari paper, so no new hue is introduced. Shu
+// (#b5451b) and the reversed navy ground are not used in phase 1.
+var paper = color.RGBA{0xf0, 0xeb, 0xe3, 255} // kinari ground
+var navy = color.RGBA{0x1b, 0x25, 0x30, 255}  // clock, headings, active tab, status
+var rust = color.RGBA{0xa6, 0x5f, 0x3f, 255}  // terracotta accent and selection
+var ink = color.RGBA{0x1c, 0x1a, 0x16, 255}   // sumi body text
+var muted = blendColor(ink, paper, 35)        // secondary text
+var rule = blendColor(ink, paper, 80)         // tile borders, empty ring track
+var tile = blendColor(ink, paper, 95)         // tile and button fill
 
 func blendColor(a, b color.RGBA, weight int) color.RGBA {
 	return color.RGBA{
@@ -107,173 +156,6 @@ func blendColor(a, b color.RGBA, weight int) color.RGBA {
 		B: uint8((int(a.B)*(100-weight) + int(b.B)*weight + 50) / 100),
 		A: 255,
 	}
-}
-
-func hashNoise(x, y int) float64 {
-	n := uint32(x)*0x1f123bb5 ^ uint32(y)*0x5f356495 ^ 0x6c8e9cf5
-	n ^= n >> 16
-	n *= 0x7feb352d
-	n ^= n >> 15
-	n *= 0x846ca68b
-	n ^= n >> 16
-	return float64(n) / float64(^uint32(0))
-}
-
-func smoothNoise(x, y float64) float64 {
-	x0, y0 := int(math.Floor(x)), int(math.Floor(y))
-	tx, ty := x-float64(x0), y-float64(y0)
-	tx = tx * tx * (3 - 2*tx)
-	ty = ty * ty * (3 - 2*ty)
-	lerp := func(a, b, t float64) float64 { return a + (b-a)*t }
-	a := lerp(hashNoise(x0, y0), hashNoise(x0+1, y0), tx)
-	b := lerp(hashNoise(x0, y0+1), hashNoise(x0+1, y0+1), tx)
-	return lerp(a, b, ty)
-}
-
-func overPixel(dst color.RGBA, src color.RGBA, alpha float64) color.RGBA {
-	if alpha <= 0 {
-		return dst
-	}
-	if alpha > 1 {
-		alpha = 1
-	}
-	keep := 1 - alpha
-	return color.RGBA{
-		R: uint8(float64(dst.R)*keep + float64(src.R)*alpha + 0.5),
-		G: uint8(float64(dst.G)*keep + float64(src.G)*alpha + 0.5),
-		B: uint8(float64(dst.B)*keep + float64(src.B)*alpha + 0.5),
-		A: 255,
-	}
-}
-
-func paintGlow(dst *image.RGBA, cx, cy, radius int, c color.RGBA, strength float64) {
-	for y := max(0, cy-radius); y <= min(dst.Bounds().Max.Y-1, cy+radius); y++ {
-		for x := max(0, cx-radius); x <= min(dst.Bounds().Max.X-1, cx+radius); x++ {
-			dx, dy := float64(x-cx), float64(y-cy)
-			d := (dx*dx + dy*dy) / float64(radius*radius)
-			if d < 1 {
-				p := dst.RGBAAt(x, y)
-				dst.SetRGBA(x, y, overPixel(p, c, strength*math.Exp(-5*d)))
-			}
-		}
-	}
-}
-
-// newBackground recreates only the reference's Midnight Navy starfield, blue
-// nebula, and perimeter circuitry. All dashboard content remains native text.
-func newBackground() *image.RGBA {
-	const width, height = 960, 480
-	background := image.NewRGBA(image.Rect(0, 0, width, height))
-	for y := 0; y < height; y++ {
-		for x := 0; x < width; x++ {
-			u, v := float64(x)/float64(width), float64(y)/float64(height)
-			weight := int(5 + 12*u + 9*v)
-			base := blendColor(navy, indigo, weight)
-
-			// A broken diagonal cloud runs through the center-right, leaving the
-			// native HUD and text legible over a dark, low-contrast field.
-			lineY := 400 - 0.37*float64(x) + 13*math.Sin(float64(x)/43) + 7*math.Sin(float64(x)/19)
-			cross := (float64(y) - lineY) / 77
-			longitudinal := math.Exp(-math.Pow((float64(x)-650)/390, 4))
-			broad := math.Exp(-0.5 * cross * cross)
-			noise := 0.52*smoothNoise(float64(x)/88, float64(y)/70) +
-				0.31*smoothNoise(float64(x)/31, float64(y)/27) +
-				0.17*smoothNoise(float64(x)/11, float64(y)/9)
-			filaments := 0.20 + 0.80*noise
-			alpha := broad * longitudinal * filaments * 0.62
-			base = overPixel(base, color.RGBA{R: 34, G: 86, B: 196, A: 255}, alpha)
-			inner := math.Exp(-0.5*math.Pow(cross/0.39, 2)) * longitudinal
-			base = overPixel(base, color.RGBA{R: 67, G: 137, B: 255, A: 255}, inner*noise*0.34)
-
-			// A faint blue-violet halo adds depth without introducing any labels
-			// or values from the complete mockup.
-			dx, dy := (float64(x)-654)/202, (float64(y)-225)/119
-			halo := math.Exp(-0.5 * (dx*dx + dy*dy))
-			base = overPixel(base, color.RGBA{R: 44, G: 52, B: 139, A: 255}, halo*0.14)
-
-			// Keep the extreme corners dark so the circuit traces frame the UI.
-			edge := math.Max(math.Abs(u-0.5)*2, math.Abs(v-0.5)*2)
-			vignette := math.Max(0, (edge-0.62)/0.38) * 0.24
-			base = overPixel(base, color.RGBA{R: 2, G: 6, B: 17, A: 255}, vignette)
-			background.SetRGBA(x, y, base)
-		}
-	}
-
-	// Fine stars are deterministic so the device background does not shimmer
-	// or change between frames.
-	rng := rand.New(rand.NewSource(0x5a17f13))
-	for i := 0; i < 510; i++ {
-		x, y := rng.Intn(width), rng.Intn(height)
-		alpha := 0.18 + rng.Float64()*0.40
-		star := color.RGBA{R: 126, G: 174, B: 255, A: 255}
-		if i%11 == 0 {
-			star = color.RGBA{R: 204, G: 229, B: 255, A: 255}
-			paintGlow(background, x, y, 3, star, alpha*0.38)
-		}
-		p := background.RGBAAt(x, y)
-		background.SetRGBA(x, y, overPixel(p, star, alpha))
-	}
-
-	trace := image.NewUniform(color.NRGBA{R: 38, G: 152, B: 255, A: 94})
-	node := image.NewUniform(color.NRGBA{R: 91, G: 204, B: 255, A: 160})
-	paint := func(box image.Rectangle, brush image.Image) {
-		draw.Draw(background, box, brush, image.Point{}, draw.Over)
-	}
-	// Layered orthogonal runs and glowing vias frame the outer perimeter.
-	for _, x := range []int{31, 57, 83, 112, 143} {
-		y := 10 + (x%4)*4
-		paint(image.Rect(x, 0, x+2, y+12), trace)
-		paint(image.Rect(x, y+10, x+34, y+12), trace)
-		paint(image.Rect(x+32, y+10, x+34, y+26), trace)
-		paint(image.Rect(x+32, y+24, x+51, y+26), trace)
-		paint(image.Rect(x+48, y+21, x+54, y+27), node)
-	}
-	for _, x := range []int{686, 728, 774, 821} {
-		y := 7 + (x%3)*5
-		paint(image.Rect(x, 0, x+2, y+18), trace)
-		paint(image.Rect(x, y+16, x+24, y+18), trace)
-		paint(image.Rect(x+22, y+16, x+24, y+33), trace)
-		paint(image.Rect(x+21, y+31, x+41, y+33), trace)
-		paint(image.Rect(x+38, y+28, x+44, y+34), node)
-	}
-	// Outer side runs stay in the margins; short branches stop before labels.
-	for _, x := range []int{8, 16, 24, 936, 944, 952} {
-		paint(image.Rect(x, 0, x+1, height), trace)
-	}
-	for _, y := range []int{58, 117, 174, 236, 296, 357, 418} {
-		paint(image.Rect(0, y, 17+(y%3)*5, y+1), trace)
-		paint(image.Rect(943, y, 960, y+1), trace)
-		paint(image.Rect(12, y-3, 18, y+3), node)
-		paint(image.Rect(940, y-3, 946, y+3), node)
-	}
-	// Fine horizontal runs occupy the bottom border below the touch targets.
-	for _, x := range []int{34, 83, 146, 196, 742, 802, 868} {
-		y := 472 - (x%3)*3
-		paint(image.Rect(x, y, x+2, height), trace)
-		paint(image.Rect(x, y, x+25, y+2), trace)
-		paint(image.Rect(x+23, y-13, x+25, y+2), trace)
-		paint(image.Rect(x+22, y-15, x+28, y-9), node)
-	}
-	// Quiet inner rails echo the reference's circuit-panel framing.
-	paint(image.Rect(221, 48, 223, 405), trace)
-	for y := 88; y <= 376; y += 96 {
-		paint(image.Rect(221, y, 240, y+2), trace)
-		paint(image.Rect(237, y-2, 241, y+4), node)
-	}
-	paint(image.Rect(929, 68, 931, 392), trace)
-	for y := 112; y <= 352; y += 80 {
-		paint(image.Rect(929, y, 945, y+2), trace)
-		paint(image.Rect(927, y-2, 933, y+4), node)
-	}
-	// Soften only the content strip once, retaining perimeter PCB and the main starfield.
-	for y := 22; y < 470; y++ {
-		for x := 28; x < 220; x++ {
-			edge := min(x-28, 219-x, y-22, 469-y)
-			alpha := 0.66 * math.Min(1, float64(edge)/12)
-			background.SetRGBA(x, y, overPixel(background.RGBAAt(x, y), navy, alpha))
-		}
-	}
-	return background
 }
 
 func rect(dst draw.Image, box image.Rectangle, c color.Color) {
@@ -367,95 +249,100 @@ type Frame struct {
 // Draw uses the same native raster path in the daemon and the PC screenshot tool.
 // Target dimensions are deliberately fixed: the accepted Show 5 design is 960 × 480.
 func (r *Renderer) Draw(dst draw.Image, f Frame) {
-	draw.Draw(dst, image.Rect(0, 0, 960, 480), r.background, image.Point{}, draw.Src)
+	rect(dst, image.Rect(0, 0, 960, 480), paper)
 	now := f.Now.In(JST)
-	r.text(dst, hudLeft, 40, hudWidth, "YZRS / TECHO5", r.small, cyan)
-	r.text(dst, 256, 42, 430, "PERSONAL DASHBOARD", r.small, muted)
-	roundedRect(dst, RefreshBounds(), 8, color.RGBA{17, 63, 86, 255})
-	label := "更新"
-	if f.Refresh == "更新中" {
-		label = "更新中"
-	}
-	r.center(dst, 710, 40, 118, label, r.small, cyan)
-	r.text(dst, 580, 72, 350, f.Refresh, r.small, muted)
-	r.text(dst, 856, 42, 86, "SETUP", r.small, muted)
-	var claude *Claude
-	var times *Times
-	if s := f.Data.Snapshot; s != nil {
-		claude, times = s.Claude, s.Times
-	}
-	r.drawClaudeHUD(dst, claude, f.Now)
-	r.drawTimesHUD(dst, times)
-	r.text(dst, hudLeft, 422, hudWidth, vaultHUDStatus(f.Data.Status), r.small, cyan)
-	if f.Data.Snapshot != nil {
-		r.text(dst, hudLeft, 445, hudWidth, snapshotLabel(f.Data.Snapshot), r.small, muted)
-	}
 	mode := f.Mode
 	if mode < 0 || mode > 3 {
 		mode = 0
 	}
+	if mode == 0 {
+		// The bird is the face of the CLOCK screen; the name moves beside it.
+		draw.Draw(dst, r.bird.Bounds().Add(birdOrigin), r.bird, image.Point{}, draw.Over)
+		r.text(dst, 108, 42, 140, "YZRS / TECHO5", r.small, navy)
+	} else {
+		r.text(dst, hudLeft, 40, hudWidth, "YZRS / TECHO5", r.small, navy)
+	}
+	r.text(dst, 256, 42, 430, "PERSONAL DASHBOARD", r.small, muted)
+	button := RefreshBounds()
+	roundedRect(dst, button, 8, rust)
+	roundedRect(dst, button.Inset(2), 6, tile)
+	label := "更新"
+	if f.Refresh == "更新中" {
+		label = "更新中"
+	}
+	r.center(dst, 710, 40, 118, label, r.small, rust)
+	r.text(dst, 580, 72, 350, f.Refresh, r.small, muted)
+	r.text(dst, 856, 42, 86, "SETUP", r.small, muted)
+	var claude *Claude
+	if s := f.Data.Snapshot; s != nil {
+		claude = s.Claude
+	}
+	r.text(dst, hudLeft, 422, hudWidth, vaultHUDStatus(f.Data.Status), r.small, navy)
+	if f.Data.Snapshot != nil {
+		r.text(dst, hudLeft, 445, hudWidth, snapshotLabel(f.Data.Snapshot), r.small, muted)
+	}
 	switch mode {
 	case 0:
-		r.center(dst, 250, 218, 676, now.Format("15:04"), r.large, white)
-		r.center(dst, 250, 269, 676, now.Format("2006年01月02日")+"  "+[]string{"日", "月", "火", "水", "木", "金", "土"}[now.Weekday()]+"曜日", r.normal, muted)
+		r.center(dst, 0, clockBaseline, 960, now.Format("15:04"), r.large, navy)
+		r.center(dst, 0, dateBaseline, 960, now.Format("2006年01月02日")+"  "+[]string{"日", "月", "火", "水", "木", "金", "土"}[now.Weekday()]+"曜日", r.normal, muted)
 		r.drawWeather(dst, f.Weather, now)
 	case 1:
 		s := f.Data.Snapshot
-		r.text(dst, 256, 100, 670, todayHeading(s), r.normal, cyan)
+		r.text(dst, contentLeft, 100, contentWidth, todayHeading(s), r.normal, navy)
 		if s == nil {
-			r.text(dst, 256, 157, 665, "データがありません。更新をタップしてください。", r.normal, muted)
+			r.text(dst, contentLeft, 157, contentWidth, "データがありません。更新をタップしてください。", r.normal, muted)
 		} else {
-			r.text(dst, 256, 145, 665, "NOTES +"+Count(s.Today.NewNotes)+"   COMMITS "+Count(s.Today.Commits), r.normal, white)
+			r.text(dst, contentLeft, 145, contentWidth, "NOTES +"+Count(s.Today.NewNotes)+"   COMMITS "+Count(s.Today.Commits), r.normal, ink)
 			if len(s.Activity) == 0 {
-				r.text(dst, 256, 195, 665, "この日の活動はありません。", r.normal, muted)
+				r.text(dst, contentLeft, 195, contentWidth, "この日の活動はありません。", r.normal, muted)
 			}
 			for i, a := range s.Activity {
 				if i >= 3 {
 					break
 				}
 				y := 190 + i*56
-				r.text(dst, 256, y, 72, a.At.In(JST).Format("15:04"), r.small, cyan)
-				lines := wrapTitle(a.Title, r.normal, 582)
+				r.text(dst, contentLeft, y, 72, a.At.In(JST).Format("15:04"), r.small, rust)
+				lines := wrapTitle(a.Title, r.normal, contentWidth-83)
 				for j, line := range lines {
-					r.text(dst, 339, y+j*26, 582, line, r.normal, white)
+					r.text(dst, contentLeft+83, y+j*26, contentWidth-83, line, r.normal, ink)
 				}
 			}
 			if len(s.Activity) > 3 {
-				r.text(dst, 256, 364, 665, fmt.Sprintf("ほか %d 件", len(s.Activity)-3), r.small, muted)
+				r.text(dst, contentLeft, 364, contentWidth, fmt.Sprintf("ほか %d 件", len(s.Activity)-3), r.small, muted)
 			}
 		}
 	case 2:
 		r.drawClaudeTab(dst, claude, f.Now)
 	case 3:
-		r.text(dst, 256, 100, 665, "VOICE / WINDOWS PTT", r.normal, cyan)
+		r.text(dst, contentLeft, 100, contentWidth, "VOICE / WINDOWS PTT", r.normal, navy)
 		phase := f.Voice.Phase
 		if phase == "" {
 			phase = "IDLE"
 		}
-		r.text(dst, 256, 165, 665, phase, r.normal, white)
+		r.text(dst, contentLeft, 165, contentWidth, phase, r.normal, ink)
 		status := "PC CLIENT UNAVAILABLE"
 		if f.Voice.Connected {
 			status = "PC CLIENT ACTIVE"
 		}
-		r.text(dst, 256, 215, 665, status, r.normal, muted)
-		r.text(dst, 256, 260, 665, "F8 を押して話す / 離して文字起こし", r.normal, white)
-		r.text(dst, 256, 310, 665, "VOICE は Windows クライアントを起動します。", r.normal, muted)
+		r.text(dst, contentLeft, 215, contentWidth, status, r.normal, muted)
+		r.text(dst, contentLeft, 260, contentWidth, "F8 を押して話す / 離して文字起こし", r.normal, ink)
+		r.text(dst, contentLeft, 310, contentWidth, "VOICE は Windows クライアントを起動します。", r.normal, muted)
 	}
 	for i, name := range Modes {
 		box := NavBounds(i)
-		border := color.RGBA{34, 58, 88, 255}
+		border, fill, iconColor := rule, tile, muted
 		if i == mode {
-			roundedRect(dst, box.Inset(-2), 14, color.RGBA{17, 63, 86, 255})
-			border = cyan
+			roundedRect(dst, box.Inset(-2), 14, rust)
+			border, fill, iconColor = rust, paper, navy
 		}
 		roundedRect(dst, box, 12, border)
-		roundedRect(dst, box.Inset(1), 11, color.RGBA{13, 24, 46, 255})
-		iconColor := muted
+		roundedRect(dst, box.Inset(1), 11, fill)
+		drawNavIcon(dst, i, (box.Min.X+box.Max.X)/2, box.Min.Y+29, iconColor, fill)
+		labelColor := ink
 		if i == mode {
-			iconColor = cyan
+			labelColor = navy
 		}
-		drawNavIcon(dst, i, (box.Min.X+box.Max.X)/2, box.Min.Y+29, iconColor)
-		r.center(dst, box.Min.X, box.Min.Y+69, box.Dx(), name, r.small, white)
+		r.center(dst, box.Min.X, box.Min.Y+69, box.Dx(), name, r.small, labelColor)
 	}
 }
 

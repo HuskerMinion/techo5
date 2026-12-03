@@ -8,11 +8,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
-
-	"golang.org/x/image/font"
 )
 
 func claudeFixture(captured time.Time, five float64) *Claude {
@@ -109,20 +106,9 @@ func TestClaudeTimesHUD(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer r.Close()
-	lines := wrapText(r.faceFor(timesFixture(1).Title, r.small), timesFixture(1).Title, hudWidth, 4)
-	if len(lines) < 2 || len(lines) > 4 {
-		t.Fatalf("unexpected wrap %q", lines)
-	}
-	for _, line := range lines {
-		if strings.HasPrefix(line, "ML") || strings.HasSuffix(line, "HT") {
-			t.Fatalf("Latin word split across lines: %q", lines)
-		}
-	}
-	for _, line := range lines[:len(lines)-1] {
-		if w := font.MeasureString(r.faceFor(line, r.small), line).Ceil(); w > hudWidth {
-			t.Fatalf("wrapped line overflows: %q", line)
-		}
-	}
+	// Phase 1 (2026-12) removed the left Claude/Times rail from the display. The
+	// lanes are still received and stored, but only the AI tab shows Claude and
+	// no tab shows Times.
 	s, _ := Parse(fixture(t), fixtureTime)
 	frame := Frame{Now: fixtureTime, Data: View{Snapshot: s, Status: "LIVE"}}
 	for mode := range Modes {
@@ -138,17 +124,21 @@ func TestClaudeTimesHUD(t *testing.T) {
 			for x := 0; x < 960; x++ {
 				if before.RGBAAt(x, y) != after.RGBAAt(x, y) {
 					changed = true
-					inHUD := x >= hudLeft && x < hudLeft+hudWidth+4 && y >= 60 && y <= 400
-					// The AI tab shows Claude in the content area; other tabs must not change.
-					inAITab := mode == 2 && x >= 250 && y >= 60 && y <= 375
-					if !inHUD && !inAITab {
-						t.Fatalf("pixel outside Claude/Times areas changed: %d,%d mode=%d", x, y, mode)
+					inAITab := mode == 2 && x >= contentLeft-4 && y >= 60 && y <= 375
+					if !inAITab {
+						t.Fatalf("pixel outside the AI tab content changed: %d,%d mode=%d", x, y, mode)
 					}
 				}
 			}
 		}
-		if !changed {
-			t.Fatal("Claude/Times not rendered")
+		if changed != (mode == 2) {
+			t.Fatalf("Claude shown=%v on mode %d", changed, mode)
+		}
+		s.Times = nil
+		withoutTimes := image.NewRGBA(before.Bounds())
+		r.Draw(withoutTimes, frame)
+		if !bytes.Equal(after.Pix, withoutTimes.Pix) {
+			t.Fatalf("Times still drawn on mode %d", mode)
 		}
 	}
 }
