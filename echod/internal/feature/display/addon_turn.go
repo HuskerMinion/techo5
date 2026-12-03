@@ -180,7 +180,7 @@ func (d *Display) addonTurnStart(sel *component.Options) {
 	}
 	// Add-ons may have loaded before the select was handed over here: bring it up to date now.
 	if sel != nil {
-		addonTurnStyles()
+		refreshAddonTurnStyles()
 		syncTurnSelect(sel)
 	}
 }

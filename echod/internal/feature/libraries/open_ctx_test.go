@@ -351,3 +351,29 @@ func TestUseFolderFollowsLibraryEdits(t *testing.T) {
 		t.Fatal("another account did not count as another folder")
 	}
 }
+
+// A fit that is impossible even with every other file evicted (fetches in progress hold the room)
+// throws nothing away.
+func TestMakeRoomKeepsCacheWhenFitImpossible(t *testing.T) {
+	m, _ := ctxTestManager(t, &ctxConnector{})
+	f, err := m.Open(context.Background(), "emu", "roms", "a.bin", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+	c := m.cache
+	c.mu.Lock()
+	before := len(c.entries)
+	c.reserved = c.limit
+	c.mu.Unlock()
+	if err := c.makeRoom("other", 10); !errors.Is(err, errCacheSkip) {
+		t.Fatalf("makeRoom err = %v, want errCacheSkip", err)
+	}
+	c.mu.Lock()
+	after := len(c.entries)
+	c.reserved = 0
+	c.mu.Unlock()
+	if before != 1 || after != before {
+		t.Fatalf("entries before %d after %d: the cache was emptied for a fit it could not make", before, after)
+	}
+}

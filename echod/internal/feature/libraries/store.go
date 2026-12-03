@@ -236,6 +236,12 @@ func (m *Manager) Edit(ctx context.Context, lib Library) (View, error) {
 		return View{}, err
 	}
 
+	moved := lib.Host != old.Host || lib.Share != old.Share || lib.Folder != old.Folder || lib.User != old.User
+	if moved {
+		// Before the new settings are seen: an open under them must not find a file kept from the
+		// old place (and again below, for any an old open kept in between).
+		_ = m.cache.removeLibrary(lib.ID)
+	}
 	m.mu.Lock()
 	if _, stillThere := m.libs[lib.ID]; !stillThere {
 		m.mu.Unlock()
@@ -249,7 +255,6 @@ func (m *Manager) Edit(ctx context.Context, lib Library) (View, error) {
 	// Only after the new settings are in: a connection dialed with the old ones in between is
 	// dropped here, not pooled.
 	m.pool.drop(lib.ID)
-	moved := lib.Host != old.Host || lib.Share != old.Share || lib.Folder != old.Folder || lib.User != old.User
 	if moved {
 		// Kept files and their view links came from the old place: a narrower folder must not
 		// leave files from outside it readable. Before the save, so no open in between finds them.

@@ -65,15 +65,6 @@ func (p *connPool) setState(libID, state string) {
 // acquire returns the pooled connection for lib, dialing one when none is open. Concurrent callers
 // waiting for the same library share a single dial attempt.
 func (p *connPool) acquire(ctx context.Context, lib Library) (*poolEntry, error) {
-	if p.current != nil {
-		// Dial with the library as it is now, not as the caller read it: a request that started
-		// before an edit must not pool a connection to the old server or sign-in.
-		cur, ok := p.current(lib.ID)
-		if !ok {
-			return nil, errLibraryChanged
-		}
-		lib = cur
-	}
 	for {
 		p.mu.Lock()
 		if p.closed {
@@ -109,7 +100,22 @@ func (p *connPool) acquire(ctx context.Context, lib Library) (*poolEntry, error)
 		gen := p.gens[lib.ID]
 		p.mu.Unlock()
 
-		sh, err := p.connector.Connect(ctx, lib)
+		dialLib := lib
+		var err error
+		if p.current != nil {
+			// Dial with the library as it is now, not as the caller read it, read only after gen: an
+			// edit that lands after this read bumps gen (drop), so what this dial makes is not pooled.
+			cur, ok := p.current(lib.ID)
+			if ok {
+				dialLib = cur
+			} else {
+				err = errLibraryChanged
+			}
+		}
+		var sh Share
+		if err == nil {
+			sh, err = p.connector.Connect(ctx, dialLib)
+		}
 
 		p.mu.Lock()
 		delete(p.dialing, lib.ID)
