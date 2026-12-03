@@ -864,7 +864,8 @@ t5_bt_stack() {
 	# counts when a device is added, so it is set before bluetoothd can hand a pad over. Keyboards and
 	# mice with drivers of their own (Apple, Logitech) then run as plain HID devices here too. Not on the
 	# Echo Spot (no board here; game controllers are not offered there).
-	case $(t5_board) in checkers | crown | cronos) echo 1 > /sys/module/hid/parameters/ignore_special_drivers 2>/dev/null ;; esac
+	_t5_hsd=/sys/module/hid/parameters/ignore_special_drivers
+	case $(t5_board) in checkers | crown | cronos) [ -w "$_t5_hsd" ] && echo 1 > "$_t5_hsd" ;; esac
 	bd=$(command -v bluetoothd || echo /usr/lib/bluetooth/bluetoothd)
 	# Audio plus input and hog for controllers and keyboards explicitly paired on this device (the
 	# daemon's BlueZ agent refuses HID profiles for phones and unapproved peers); no PAN networking,
