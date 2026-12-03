@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/ygelfand/go-esphome-device/api"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/HuskerMinion/techo5/echod/internal/component"
 )
@@ -97,5 +98,81 @@ func TestOnlyATemplateAsksForAResponse(t *testing.T) {
 	numbered(req, 4, "{{ x }}")
 	if !req.GetWantsResponse() || req.GetResponseTemplate() != "{{ x }}" {
 		t.Errorf("create_timer asked without its response: %+v", req)
+	}
+}
+
+// fakePeer is a connection to a Home Assistant of some version, which records what it is sent.
+type fakePeer struct {
+	info string
+	sent []*api.HomeassistantActionRequest
+}
+
+func (p *fakePeer) StatesSubscribed() bool { return true }
+func (p *fakePeer) ClientInfo() string     { return p.info }
+func (p *fakePeer) Send(m proto.Message) error {
+	p.sent = append(p.sent, m.(*api.HomeassistantActionRequest))
+	return nil
+}
+
+// asked sends one question through r, left to wait for its answer.
+func asked(t *testing.T, r *replies) {
+	t.Helper()
+	r.ask(component.Call{Service: "timer_list.pause_timer", MinVersion: "2026.12", Reply: func(json.RawMessage, error) {}},
+		&api.HomeassistantActionRequest{Service: "timer_list.pause_timer"})
+}
+
+// With two Home Assistants new enough connected, questions stay with the one that answered, however
+// often the other is heard from: only it knows the timers it was asked to create by their ids.
+func TestQuestionsStayWithTheHomeAssistantThatAnswered(t *testing.T) {
+	r := newReplies()
+	a, b := &fakePeer{info: "Home Assistant 2026.12.0"}, &fakePeer{info: "Home Assistant 2026.12.0"}
+	_ = r.heard(b, &api.PingRequest{})
+	_ = r.heard(a, &api.PingRequest{})
+
+	asked(t, r) // to a, heard from last
+	if len(a.sent) != 1 {
+		t.Fatalf("first question went to a %d times, b %d times; want a once", len(a.sent), len(b.sent))
+	}
+	_ = r.heard(a, &api.HomeassistantActionResponse{CallId: a.sent[0].GetCallId(), Success: true})
+	_ = r.heard(b, &api.PingRequest{})
+
+	asked(t, r)
+	if len(a.sent) != 2 || len(b.sent) != 0 {
+		t.Errorf("after b was heard from, a question went to a %d and b %d times; want it to stay with a", len(a.sent), len(b.sent))
+	}
+}
+
+// A Home Assistant that never answered is not held on to: one with actions off says nothing.
+func TestAHomeAssistantThatDidNotAnswerIsNotKept(t *testing.T) {
+	r := newReplies()
+	a, b := &fakePeer{info: "Home Assistant 2026.12.0"}, &fakePeer{info: "Home Assistant 2026.12.0"}
+	_ = r.heard(a, &api.PingRequest{})
+	asked(t, r) // to a, which never answers
+	_ = r.heard(b, &api.PingRequest{})
+
+	asked(t, r)
+	if len(b.sent) != 1 {
+		t.Errorf("the second question went to b %d times; want once, a never answered", len(b.sent))
+	}
+}
+
+// When the one that answered goes, the next question goes to the one heard from last; and one too old to
+// ask is never picked, held on to or not.
+func TestTheHomeAssistantThatAnsweredGoes(t *testing.T) {
+	r := newReplies()
+	a, b, old := &fakePeer{info: "Home Assistant 2026.12.0"}, &fakePeer{info: "Home Assistant 2026.12.1"}, &fakePeer{info: "Home Assistant 2026.11.3"}
+	_ = r.heard(b, &api.PingRequest{})
+	_ = r.heard(a, &api.PingRequest{})
+	asked(t, r)
+	_ = r.heard(a, &api.HomeassistantActionResponse{CallId: a.sent[0].GetCallId(), Success: true})
+	r.closed(a)
+	_ = r.heard(old, &api.PingRequest{})
+
+	asked(t, r)
+	if len(b.sent) != 1 || len(old.sent) != 0 {
+		t.Errorf("after a went, b was asked %d and the older one %d times; want b once", len(b.sent), len(old.sent))
+	}
+	if r.answered != nil {
+		t.Errorf("a closed connection is still the one that answered")
 	}
 }

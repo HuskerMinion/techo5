@@ -33,17 +33,33 @@ type replies struct {
 	waiting map[uint32]func(json.RawMessage, error)
 
 	// conns is each connection by when it was last heard from, so that a question goes to the one
-	// Home Assistant that is most recently there.
-	conns map[*esphome.Conn]time.Time
+	// Home Assistant that is most recently there when none has answered yet.
+	conns map[peer]time.Time
+
+	// answered is the connection that answered a question last. Questions stay with it while it is
+	// there: what one Home Assistant was asked to create only it knows by its id, and with two
+	// connected, the one heard from last changes with every message either sends.
+	answered peer
+}
+
+// peer is the part of a connection a question needs: an *esphome.Conn, or a stand-in in a test.
+type peer interface {
+	StatesSubscribed() bool
+	ClientInfo() string
+	Send(proto.Message) error
 }
 
 func newReplies() *replies {
-	return &replies{waiting: map[uint32]func(json.RawMessage, error){}, conns: map[*esphome.Conn]time.Time{}}
+	return &replies{waiting: map[uint32]func(json.RawMessage, error){}, conns: map[peer]time.Time{}}
 }
 
 // Handle notes the connection every message comes over and hands an answer to the question it answers.
 // It passes everything on, so it can sit anywhere in the chain.
 func (r *replies) Handle(_ context.Context, c *esphome.Conn, msg proto.Message) error {
+	return r.heard(c, msg)
+}
+
+func (r *replies) heard(c peer, msg proto.Message) error {
 	r.mu.Lock()
 	r.conns[c] = time.Now()
 	answer, ok := msg.(*api.HomeassistantActionResponse)
@@ -51,6 +67,10 @@ func (r *replies) Handle(_ context.Context, c *esphome.Conn, msg proto.Message) 
 	if ok {
 		reply = r.waiting[answer.GetCallId()]
 		delete(r.waiting, answer.GetCallId())
+		if reply != nil {
+			// A failed action is an answer too: this Home Assistant lets the device ask.
+			r.answered = c
+		}
 	}
 	r.mu.Unlock()
 
@@ -62,8 +82,15 @@ func (r *replies) Handle(_ context.Context, c *esphome.Conn, msg proto.Message) 
 
 // ConnClosed forgets a connection, which no question can go to any more.
 func (r *replies) ConnClosed(c *esphome.Conn) {
+	r.closed(c)
+}
+
+func (r *replies) closed(c peer) {
 	r.mu.Lock()
 	delete(r.conns, c)
+	if r.answered == c {
+		r.answered = nil
+	}
 	r.mu.Unlock()
 }
 
@@ -85,20 +112,12 @@ func unwrapResponse(a *api.HomeassistantActionResponse) (json.RawMessage, error)
 	return wrapped.Response, nil
 }
 
-// ask sends c to the Home Assistant heard from last among those at least c.MinVersion, and calls c.Reply
+// ask sends c to the Home Assistant that answered last, while it is connected and at least c.MinVersion,
+// or else to the one heard from last among those, and calls c.Reply
 // with its answer.
 func (r *replies) ask(c component.Call, req *api.HomeassistantActionRequest) {
 	r.mu.Lock()
-	var to *esphome.Conn
-	var last time.Time
-	for conn, seen := range r.conns {
-		if !conn.StatesSubscribed() || !versionAtLeast(conn.ClientInfo(), c.MinVersion) {
-			continue
-		}
-		if to == nil || seen.After(last) {
-			to, last = conn, seen
-		}
-	}
+	to, kept := r.pick(c.MinVersion)
 	if to == nil {
 		r.mu.Unlock()
 		go c.Reply(nil, component.ErrNoHomeAssistant)
@@ -118,12 +137,29 @@ func (r *replies) ask(c component.Call, req *api.HomeassistantActionRequest) {
 		go reply(nil, fmt.Errorf("api: asking Home Assistant: %w", err))
 		return
 	}
-	slog.Info("home assistant action asked", "service", c.Service, "call", id, "to", to.ClientInfo())
+	slog.Info("home assistant action asked", "service", c.Service, "call", id, "to", to.ClientInfo(), "kept", kept)
 	time.AfterFunc(replyWait, func() {
 		if r.forget(id) {
 			reply(nil, component.ErrNoAnswer)
 		}
 	})
+}
+
+// pick is the connection a question at least min goes to, nil when there is none, and whether it is the one
+// that answered last. Call it with the lock held.
+func (r *replies) pick(min string) (peer, bool) {
+	fits := func(p peer) bool { return p.StatesSubscribed() && versionAtLeast(p.ClientInfo(), min) }
+	if _, there := r.conns[r.answered]; r.answered != nil && there && fits(r.answered) {
+		return r.answered, true
+	}
+	var to peer
+	var last time.Time
+	for conn, seen := range r.conns {
+		if fits(conn) && (to == nil || seen.After(last)) {
+			to, last = conn, seen
+		}
+	}
+	return to, false
 }
 
 // numbered makes req a question Home Assistant answers, under id. An action that returns nothing refuses
