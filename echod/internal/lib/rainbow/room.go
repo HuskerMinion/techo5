@@ -13,6 +13,39 @@ const (
 	roomGap = 10.0
 )
 
+// The card aside (SetAside), in design units: its width, its left margin, and the room beside it: the
+// gap from the card and the margin at the screen's right edge, where the light runs.
+const (
+	asideW      = 340.0
+	asideMargin = 34.0
+	asideGap    = 14.0
+	asideEdge   = 26.0
+)
+
+// SetAside puts the card at the left of the screen, narrower, leaving the room at its right (RoomBeside)
+// for something drawn with the turn; or back in the middle. A card on the screen stays where it is
+// until it has gone.
+func (s *Screen) SetAside(on bool) {
+	if !s.card.up() {
+		s.card.aside = on
+	}
+}
+
+// RoomBeside is the room on a screen w by h at the right of the card aside, from near the top edge to
+// near the foot, clear of the light's sharp line.
+func RoomBeside(w, h int) image.Rectangle {
+	if w <= 0 || h <= 0 {
+		return image.Rectangle{}
+	}
+	k := float64(w) / designW
+	x0 := (asideMargin + asideW + asideGap) * k
+	r := image.Rect(int(x0), int(roomTop*k), int(float64(w)-asideEdge*k), int(float64(h)-roomTop*k))
+	if r.Dx() <= 0 || r.Dy() <= 0 {
+		return image.Rectangle{}
+	}
+	return r
+}
+
 // RoomAbove is the room on a screen w by h between the top edge and the card's top, as wide as the
 // card: where something drawn with the turn (the display's face) is over the page and clear of the
 // card and its words, whatever their height, since the card grows only downward.

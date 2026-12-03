@@ -68,7 +68,7 @@ func TestAShortAnswerDoesNotScroll(t *testing.T) {
 	}
 	g := newGeometry(showW, showH)
 	f := Faces{Heard: face(t, 35), Reply: face(t, 45)}
-	w := newCardWords(g, f, "what's the weather", "Sunny and fourteen degrees.", true, "k")
+	w := newCardWords(g, f, "what's the weather", "Sunny and fourteen degrees.", true, "k", cardW)
 	if w.scrolls() || w.offset() != 0 || w.chars != nil {
 		t.Errorf("a one line answer scrolls: %+v", w)
 	}
@@ -92,7 +92,7 @@ func TestAVeryLongAnswerIsCutAtTheMostLines(t *testing.T) {
 	if got := len(wrapLines(f.Reply, huge, int(cardW*g.k-2*cardPad*g.k), 0)); got <= cardMost {
 		t.Fatalf("the test answer is only %d lines", got)
 	}
-	w := newCardWords(g, f, "tell me everything about the weather", huge, true, "k")
+	w := newCardWords(g, f, "tell me everything about the weather", huge, true, "k", cardW)
 	if len(w.chars) != cardMost || !w.scrolls() {
 		t.Fatalf("%d lines laid out to scroll, want %d", len(w.chars), cardMost)
 	}
@@ -147,7 +147,7 @@ func TestTheDrawnWindowOnACutAnswerKeepsUpWithTheVoice(t *testing.T) {
 		full += len([]rune(l))
 	}
 	kept := 0
-	for _, c := range newCardWords(g, f, heard, huge, true, "k").chars {
+	for _, c := range newCardWords(g, f, heard, huge, true, "k", cardW).chars {
 		kept += c
 	}
 	share := float64(kept) / float64(full)
@@ -199,7 +199,7 @@ func TestALongAnswerScrollsWithTheVoice(t *testing.T) {
 func longAnswer(t *testing.T, name string, sw, sh int, heard, reply float64) {
 	g := newGeometry(sw, sh)
 	f := Faces{Heard: face(t, heard), Reply: face(t, reply)}
-	w := newCardWords(g, f, "what's the weather tomorrow", longReply, true, "k")
+	w := newCardWords(g, f, "what's the weather tomorrow", longReply, true, "k", cardW)
 	lines := wrapLines(f.Reply, longReply, int(cardW*g.k-2*cardPad*g.k), 0)
 	if len(lines) < 8 || !w.scrolls() || len(w.chars) != len(lines) {
 		t.Fatalf("%d lines, %d counted, scrolls %v", len(lines), len(w.chars), w.scrolls())
@@ -208,7 +208,7 @@ func longAnswer(t *testing.T, name string, sw, sh int, heard, reply float64) {
 		t.Error("the answer is not laid out whole")
 	}
 	// As tall as the card for its first four lines alone.
-	four := newCardWords(g, f, "what's the weather tomorrow", strings.Join(lines[:cardLines], " "), true, "k")
+	four := newCardWords(g, f, "what's the weather tomorrow", strings.Join(lines[:cardLines], " "), true, "k", cardW)
 	if four.scrolls() || math.Abs(w.height-four.height) > 0.01 {
 		t.Errorf("the card is %.1f tall, a four line answer's %.1f", w.height, four.height)
 	}
@@ -375,7 +375,7 @@ func TestTheWindowKeepsUpWithTheVoiceOnACutAnswer(t *testing.T) {
 	g := newGeometry(960, 480)
 	f := Faces{Heard: face(t, 26), Reply: face(t, 34)}
 	huge := strings.Repeat(longReply+" ", 20)
-	w := newCardWords(g, f, "tell me everything about the weather", huge, true, "k")
+	w := newCardWords(g, f, "tell me everything about the weather", huge, true, "k", cardW)
 	shown := len(w.chars) - 1
 	for _, c := range w.chars {
 		shown += c
@@ -392,7 +392,7 @@ func TestTheWindowKeepsUpWithTheVoiceOnACutAnswer(t *testing.T) {
 		t.Errorf("the voice half through what is shown: %.2f lines down of %.0f", got, end)
 	}
 	// An answer laid out whole goes by its share as it is.
-	if whole := newCardWords(g, f, "what's the weather tomorrow", longReply, true, "k").whole; whole != 1 {
+	if whole := newCardWords(g, f, "what's the weather tomorrow", longReply, true, "k", cardW).whole; whole != 1 {
 		t.Errorf("an answer laid out whole is %.3f times what is shown", whole)
 	}
 }

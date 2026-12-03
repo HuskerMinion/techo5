@@ -50,10 +50,14 @@ func rainbowOn() bool { return isRainbow(turnStyles[turnStyleIndex()].value) }
 // rainbowAnimeOn whether it is the anime face (turn_face_anime.go).
 func rainbowFaceOn() bool {
 	v := turnStyles[turnStyleIndex()].value
-	return v == "rainbowface" || v == "rainbowanime"
+	return v == "rainbowface" || v == "rainbowanime" || v == "rainbowdigital"
 }
 
 func rainbowAnimeOn() bool { return turnStyles[turnStyleIndex()].value == "rainbowanime" }
+
+// rainbowDigitalOn is whether it is the digital face (turn_face_digital.go), at the right of the
+// screen with the card aside at the left.
+func rainbowDigitalOn() bool { return turnStyles[turnStyleIndex()].value == "rainbowdigital" }
 
 // pageIdle is whether the page is up for a turn in the phase given: idle, or any phase under a cue,
 // which leaves the page up. What the touch side asks before handing a finger to a page, so it is

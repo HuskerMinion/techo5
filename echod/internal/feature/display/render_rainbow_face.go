@@ -31,8 +31,9 @@ const (
 // rainbowFaceShade is how dark the shade behind the face is at its middle, 0 to 1, with the light on.
 const rainbowFaceShade = 0.5
 
-// rainbowFace draws the face over Rainbow's turn, if it is chosen and Rainbow's light is on.
-func (r *renderer) rainbowFace(s scene) {
+// rainbowFace draws the face over Rainbow's turn, if it is chosen and Rainbow's light is on; card is
+// where Rainbow drew its card this frame, which the shade leaves as it is.
+func (r *renderer) rainbowFace(s scene, card image.Rectangle) {
 	if !rainbowFaceOn() {
 		return
 	}
@@ -40,14 +41,35 @@ func (r *renderer) rainbowFace(s scene) {
 	if alpha < 0.01 {
 		return
 	}
-	room := rainbow.RoomAbove(r.w, r.h)
-	if room.Empty() {
-		return
-	}
 	// The turn's own phase; once it is over, as the light goes out, the face smiles.
 	phase := s.cue
 	if !cueLit(phase) {
 		phase = "lingering"
+	}
+	if rainbowDigitalOn() {
+		// The digital face at the right of the screen, the card aside at the left (rainbowBegin): as
+		// large as the room beside the card holds it, in the middle of it.
+		room := rainbow.RoomBeside(r.w, r.h)
+		if room.Empty() {
+			return
+		}
+		aspect := digitalFaceAspect()
+		fw, fh := float64(room.Dx()), float64(room.Dx())/aspect
+		if fh > float64(room.Dy()) {
+			fw, fh = float64(room.Dy())*aspect, float64(room.Dy())
+		}
+		cx, cy := float64(room.Min.X+room.Max.X)/2, float64(room.Min.Y+room.Max.Y)/2
+		band := image.Rect(int(cx-fw/2), int(cy-fh/2), int(cx+fw/2), int(cy+fh/2))
+		// A deeper shade than the drawn faces', as the picture is soft and the page under it is not.
+		shade := room.Inset(-room.Dx() / 4)
+		shade.Min.X -= room.Dx() / 3 // and further left, so the clock behind her ends before her cheek does
+		faceShade(r.dst, shade, alpha*0.97, 0.55, card)
+		drawDigitalFace(r.dst, band, eqFor(phase, false, s.now), s.now, alpha)
+		return
+	}
+	room := rainbow.RoomAbove(r.w, r.h)
+	if room.Empty() {
+		return
 	}
 	// The face is drawn in a square band (drawFace), and reaches past it: the thinking dots and their
 	// glow rise to rainbowFaceUp of its side above its middle, the mouth's glow to rainbowFaceDown below.
@@ -62,7 +84,7 @@ func (r *renderer) rainbowFace(s scene) {
 	band := image.Rect(int(cx-u/2), int(cy-u/2), int(cx+u/2), int(cy+u/2))
 	// The shade fills the room's height, a little wider than tall, round the face's middle.
 	h := float64(room.Dy())
-	faceShade(r.dst, image.Rect(int(cx-0.68*h), room.Min.Y, int(cx+0.68*h), room.Max.Y), alpha*rainbowFaceShade)
+	faceShade(r.dst, image.Rect(int(cx-0.68*h), room.Min.Y, int(cx+0.68*h), room.Max.Y), alpha*rainbowFaceShade, 0, card)
 	if anime {
 		drawAnimeFace(r.dst, band, eqFor(phase, false, s.now), s.now, alpha)
 		return
@@ -71,11 +93,24 @@ func (r *renderer) rainbowFace(s scene) {
 }
 
 // faceShade darkens a soft oval patch filling patch, darkest (by most, 0 to 1) in the middle, fading
-// to nothing at its edge. Worked out a row at a time from where the oval begins and ends on it, so only
-// its pixels are touched.
-func faceShade(dst *image.RGBA, patch image.Rectangle, most float64) {
+// to nothing at its edge; as dark as the middle out to flat (0 to 1, of the square of the way out).
+// Worked out a row at a time from where the oval begins and ends on it, so only its pixels are
+// touched. The pixels in except (the card) are left as they are, the shade fading out softly toward it.
+func faceShade(dst *image.RGBA, patch image.Rectangle, most, flat float64, except image.Rectangle) {
 	if most <= 0 {
 		return
+	}
+	// How much of each pixel is kept, of 256, by how far in it is (the square of it, in 256 steps).
+	var keep [257]uint32
+	for i := range keep {
+		f := clamp01((1 - float64(i)/256) / (1 - flat))
+		keep[i] = uint32(256 * (1 - most*f*f*(3-2*f))) // eased, so the patch has no edge to see
+	}
+	// The shade fades out over feather pixels toward the card, eased.
+	feather := max(1, dst.Rect.Dx()/48)
+	soft := make([]uint32, feather+1)
+	for i := range soft {
+		soft[i] = uint32(256 * smooth01(float64(i)/float64(feather)))
 	}
 	cx, cy := float64(patch.Min.X+patch.Max.X)/2, float64(patch.Min.Y+patch.Max.Y)/2
 	rx, ry := float64(patch.Dx())/2, float64(patch.Dy())/2
@@ -87,6 +122,8 @@ func faceShade(dst *image.RGBA, patch image.Rectangle, most float64) {
 		}
 		half := rx * math.Sqrt(1-dy*dy)
 		x0, x1 := max(area.Min.X, int(cx-half)), min(area.Max.X, int(cx+half)+1)
+		// How far the row is above or below the card, for the shade to fade out softly as it nears it.
+		ey := max(except.Min.Y-y, y-except.Max.Y+1, 0)
 		row := dst.Pix[y*dst.Stride:]
 		for x := x0; x < x1; x++ {
 			dx := (float64(x) + 0.5 - cx) / rx
@@ -94,12 +131,19 @@ func faceShade(dst *image.RGBA, patch image.Rectangle, most float64) {
 			if d >= 1 {
 				continue
 			}
-			f := 1 - d
-			keep := 1 - most*f*f*(3-2*f) // eased, so the patch has no edge to see
+			kp := keep[int(d*256)]
+			if !except.Empty() {
+				if ex := max(except.Min.X-x, x-except.Max.X+1, 0); ex < feather && ey < feather {
+					// Near the card or on it: kept more, all of it on the card, so its words stay as
+					// bright as Rainbow draws them and the shade has no edge round it.
+					n := min(feather, int(math.Sqrt(float64(ex*ex+ey*ey))))
+					kp = 256 - (256-kp)*soft[n]>>8
+				}
+			}
 			p := row[x*4 : x*4+3 : x*4+3]
-			p[0] = uint8(float64(p[0]) * keep)
-			p[1] = uint8(float64(p[1]) * keep)
-			p[2] = uint8(float64(p[2]) * keep)
+			p[0] = uint8(uint32(p[0]) * kp >> 8)
+			p[1] = uint8(uint32(p[1]) * kp >> 8)
+			p[2] = uint8(uint32(p[2]) * kp >> 8)
 		}
 	}
 }

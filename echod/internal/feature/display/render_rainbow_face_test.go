@@ -159,6 +159,80 @@ func TestRainbowFaceStaysAboveTheCard(t *testing.T) {
 	}
 }
 
+// Rainbow and digital face puts the card at the left and the face beside it at the right: the card is
+// never over the room the face is drawn in, the face is drawn through the turn, and the card goes back
+// to the middle for plain Rainbow once the turn is over.
+func TestDigitalFaceBesideTheCard(t *testing.T) {
+	if !hasRainbow {
+		t.Skip("no Rainbow on this device")
+	}
+	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	t.Cleanup(func() { _ = config.Set().Screen().TurnStyle("") })
+	for _, panel := range showPanels() {
+		if err := config.Set().Screen().TurnStyle("rainbowdigital"); err != nil {
+			t.Fatal(err)
+		}
+		faceState.set = false
+		r := newRenderer(image.NewRGBA(image.Rect(0, 0, panel.wide, panel.high)))
+		room := rainbow.RoomBeside(panel.wide, panel.high)
+		if room.Dx() < 100 || room.Dy() < 150 {
+			t.Fatalf("%s: room beside the card %v, too small for the face", panel.name, room)
+		}
+		start := time.Date(2026, time.December, 3, 15, 0, 0, 0, time.Local)
+		cards, lit := 0, 0
+		for at := 0.0; at <= 9; at += 0.05 {
+			r.draw(rainbowFaceTurn(scene{now: start.Add(time.Duration(at * float64(time.Second)))}, at))
+			r.zmu.Lock()
+			card := r.captionsAt
+			r.zmu.Unlock()
+			if !card.Empty() {
+				cards++
+				if card.Overlaps(room) {
+					t.Fatalf("%s at %.2fs: the card %v is over the face's room %v", panel.name, at, card, room)
+				}
+				if card.Min.X > panel.wide/4 {
+					t.Fatalf("%s at %.2fs: the card %v is not at the left", panel.name, at, card)
+				}
+			}
+			if r.rainbow.Light() > 0.5 {
+				// The face is blue: down the room's middle, many of its pixels are much bluer than red.
+				blue := 0
+				x := (room.Min.X + room.Max.X) / 2
+				for y := room.Min.Y; y < room.Max.Y; y++ {
+					if c := r.dst.RGBAAt(x, y); int(c.B) > int(c.R)+40 {
+						blue++
+					}
+				}
+				if blue > room.Dy()/4 {
+					lit++
+				}
+			}
+		}
+		if cards < 40 || lit < 40 {
+			t.Errorf("%s: the card was up %d frames, the face lit %d", panel.name, cards, lit)
+		}
+	}
+}
+
+// The digital face's picture is read, and is the size the parts' places are given for.
+func TestDigitalFacePicture(t *testing.T) {
+	w, h, v, m := digitalFaceMap()
+	if w != 90 || h != 125 || len(v) != w*h || len(m) != w*h {
+		t.Fatalf("the face is %d by %d (%d values), want 90 by 125", w, h, len(v))
+	}
+}
+
+// One frame of the digital face, the size it is drawn on a Show 8.
+func BenchmarkDigitalFace(b *testing.B) {
+	dst := image.NewRGBA(image.Rect(0, 0, show8Wide, show8High))
+	room := rainbow.RoomBeside(show8Wide, show8High)
+	at := time.Now()
+	for b.Loop() {
+		at = at.Add(50 * time.Millisecond)
+		drawDigitalFace(dst, room, eqFor("replying", false, at), at, 1)
+	}
+}
+
 // The shade darkens most in the middle, not at all at its edge, and never brightens.
 func TestFaceShade(t *testing.T) {
 	img := image.NewRGBA(image.Rect(0, 0, 200, 200))
@@ -166,7 +240,7 @@ func TestFaceShade(t *testing.T) {
 		img.Pix[i] = 240
 	}
 	band := image.Rect(50, 50, 150, 150)
-	faceShade(img, band, 0.5)
+	faceShade(img, band, 0.5, 0, image.Rectangle{})
 	mid := img.RGBAAt(100, 100).R
 	if math.Abs(float64(mid)-120) > 3 {
 		t.Errorf("the middle is %d, want about half of 240", mid)
@@ -190,7 +264,7 @@ func TestRainbowFaceShots(t *testing.T) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	for _, style := range []string{"rainbowface", "rainbowanime"} {
+	for _, style := range []string{"rainbowface", "rainbowanime", "rainbowdigital"} {
 		for _, panel := range showPanels() {
 			rainbowFaceFramesFrom(t, style, panel.wide, panel.high, 9, time.Now(), true, func(at float64, img *image.RGBA) {
 				n := int(math.Round(at * 20))

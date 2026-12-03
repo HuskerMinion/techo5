@@ -35,6 +35,7 @@ func rainbowHere(s scene) bool { return rainbowOn() && !s.redClockFace() && !nig
 // whether the page kept under it will do (rainbowKept); rainbowTurn draws it over the page.
 func (r *renderer) rainbowBegin(s scene) {
 	r.rainbow.Prepare(r.w, r.h)
+	r.rainbow.SetAside(rainbowDigitalOn()) // the card at the left, the digital face at the right
 	light, words := cueOver(s)
 	var t rainbow.Turn
 	if light {
@@ -120,7 +121,7 @@ func (r *renderer) rainbowTurn(s scene) {
 	}
 	r.rainbowReused = false
 	at := r.rainbow.Finish(r.dst, rainbow.Faces{Heard: r.tiny, Reply: r.small})
-	r.rainbowFace(s) // over the turn, Rainbow and face's (render_rainbow_face.go)
+	r.rainbowFace(s, at) // over the turn, Rainbow and face's (render_rainbow_face.go)
 	r.setCaptionsAt(at)
 	if !r.rainbow.Busy() && !r.rainbow.Active() {
 		r.rainbowPageOK = false

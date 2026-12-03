@@ -167,7 +167,8 @@ type Screen struct {
 	// light, "hal" for the HAL 9000 computer's eye, "face" for a face of glowing strokes, or "cue" and
 	// "captions" for a light over the page left up, with the words as captions for the second, or
 	// "rainbow" for a glow round the edge with the words on a card (the Show's), or "rainbowface" and
-	// "rainbowanime" for that with the face or the anime face over the card.
+	// "rainbowanime" for that with the face or the anime face over the card, or "rainbowdigital" for
+	// that with the card at the left and a face of lit digits at the right.
 	TurnStyle string `json:"turn_style,omitempty"`
 
 	// TimerStyle is how running timers show on the Show's clock: empty for the line under the date,

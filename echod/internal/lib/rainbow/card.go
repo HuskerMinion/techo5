@@ -121,6 +121,7 @@ type card struct {
 	at           image.Rectangle // where it was last drawn
 	alpha, scale float64         // for the frame in hand
 	oy           float64
+	aside        bool // at the left of the screen and narrower, room left at the right (Screen.SetAside)
 
 	frostAt   image.Rectangle // what of the screen frost was made from, in pixels
 	frostSum  uint32          // a sparse sum over it, to tell when the page under it changes
@@ -141,6 +142,21 @@ type card struct {
 	under            []uint32
 	underLo, underHi int
 	underOK          bool
+}
+
+// width is the card's width, in design units, and centerX the middle of it on the screen, in pixels.
+func (c *card) width() float64 {
+	if c.aside {
+		return asideW
+	}
+	return cardW
+}
+
+func (c *card) centerX(g *geometry) float64 {
+	if c.aside {
+		return (asideMargin + asideW/2) * g.k
+	}
+	return float64(g.w) / 2
 }
 
 // up is whether the card is on the screen, coming or going.
@@ -180,11 +196,11 @@ func (c *card) update(g *geometry, now time.Time, dt float64, t Turn, want bool,
 	switch {
 	case wanted && !c.shown:
 		c.shown, c.inAt, c.h, c.vh, c.prev = true, now, 58, 0, nil
-		c.cur = newCardWords(g, f, t.Heard, t.Reply, reply, key)
+		c.cur = newCardWords(g, f, t.Heard, t.Reply, reply, key, c.width())
 	case !wanted && c.shown:
 		c.shown, c.outAt = false, now
 	case c.shown && c.cur.key != key:
-		w := newCardWords(g, f, t.Heard, t.Reply, reply, key)
+		w := newCardWords(g, f, t.Heard, t.Reply, reply, key, c.width())
 		if w.reply != c.cur.reply {
 			c.prev, c.swapAt = c.cur, now
 		}
@@ -239,16 +255,16 @@ func (c *card) update(g *geometry, now time.Time, dt float64, t Turn, want bool,
 // box is the card's rectangle on the screen for the frame in hand, in pixels, scaled.
 func (c *card) box(g *geometry) (x0, y0, x1, y1 float64) {
 	k := g.k
-	w, h := cardW*k, c.h*k
+	w, h := c.width()*k, c.h*k
 	top := (g.hd/2 - cardTop + c.oy) * k
-	cx, cy := float64(g.w)/2, top+h/2
+	cx, cy := c.centerX(g), top+h/2
 	return cx - w/2*c.scale, cy - h/2*c.scale, cx + w/2*c.scale, cy + h/2*c.scale
 }
 
 // newCardWords lays out the words for the card: what was heard, up to cardHeard lines; or for an
 // answer, what was heard as the title and the answer under it, up to cardMost lines of it, the card as
 // tall as cardLines of it.
-func newCardWords(g *geometry, f Faces, heard, reply string, isReply bool, key string) *cardWords {
+func newCardWords(g *geometry, f Faces, heard, reply string, isReply bool, key string, cardW float64) *cardWords {
 	k := g.k
 	w := int(cardW * k)
 	pad := cardPad * k
@@ -543,9 +559,9 @@ func (c *card) draw(dst *image.RGBA, g *geometry, now time.Time) {
 		t := float64(now.UnixMilli()%(1<<30)) / 1000
 		for i := range 3 {
 			ph := 0.5 + 0.5*math.Sin(t*6-float64(i)*0.9)
-			lx := (cardW - cardDots + 18 + 11*float64(i)) * k
+			lx := (c.width() - cardDots + 18 + 11*float64(i)) * k
 			ly := 32 * k
-			cx := float64(ccx) + (lx-cardW*k/2)*c.scale
+			cx := float64(ccx) + (lx-c.width()*k/2)*c.scale
 			cy := float64(ccy) + (ly-c.h*k/2)*c.scale
 			dot(dst, cx, cy, (3+ph)*k*c.scale, float32((0.25+0.6*ph)*c.alpha))
 		}
