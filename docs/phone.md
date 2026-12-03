@@ -53,6 +53,9 @@ offers no TLS. For one of those, turn on **Phone without encryption** (a configu
 device, off by default): the device then signs in over plain UDP on port 5060, and calls go without
 SRTP. Turning it on or off signs the device in again at once, which ends a call in progress. While it is off, the device signs in
 with TLS and encrypts calls as before; leave it off for a provider on the internet.
+While a line without encryption is signed in, the device's firewall lets that SIP server, and only it,
+in to the line's port on Wi-Fi, so its calls ring even when it sends them from another port than the
+one the device signed in to.
 
 On a FRITZ!Box: **Telefonie → Telefoniegeräte → Neues Gerät einrichten → Telefon (mit und ohne
 Anrufbeantworter) → LAN/WLAN (IP-Telefon)**. Give it a name, and note the username and password it

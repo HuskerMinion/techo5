@@ -1045,7 +1045,8 @@ other Shows don't have the switches.
   events beside the time, each day under its heading), *Glow* (soft colors drifting behind the
   time), *Nixie* (each figure glowing orange in a glass tube), *Stack* (the hours over the minutes,
   large), *Overlap* (very large figures, each laid a little over the next) and *Weather* (the time
-  and date large on the left, today's weather as large on the right, readable across a room). Swipe left or right
+  and date large on the left, the weather as large on the right with the highest and lowest of the
+  next 24 hours, readable across a room). Swipe left or right
   across the clock for the next style or the one before; its name shows for a moment, and a swipe
   the other way puts the last style back. The night clock keeps its own look. Also in Home Assistant
   and on the setup page's Screen tab.
@@ -1222,7 +1223,7 @@ other Shows don't have the switches.
   Home Assistant's, and has Stop there when the device has its Home Assistant token (the one the drawn
   dashboards use) and Home Assistant is 2026.12 or later, which keeps each device's voice timers in a
   timer list of its own; otherwise it shows "From Home Assistant" and is stopped by voice or in Home
-  Assistant.
+  Assistant. The Spot's **Alarms & Timers** card has the same Stop for voice timers.
 - **Subtle mute ring** (Spot, under Settings → **Display**, on the setup page's Screen tab, and in Home
   Assistant): the red ring shown while the microphones are muted is drawn thin and in a dimmer red, so it
   doesn't light up a dark room.
@@ -3504,7 +3505,8 @@ running, and the Echo Dot 3rd gen about 420 MB of its 470 MB when idle, with abo
 userdata. A helper that uses up the memory can get the daemon stopped, and an update that cannot keep
 the daemon up is rolled back, so keep what runs there light. The Echo Spot has 2 GB of memory.
 
-The device's firewall lets in from the network only the ports TECHO5 serves. It runs once, early in
+The device's firewall lets in from the network only the ports TECHO5 serves (and, while a phone line
+without encryption is signed in, that line's SIP server to its port). It runs once, early in
 the boot, before the network and before `rc.local`, and is not run again when the network changes,
 so rules a script adds stay for as long as the device is up. A helper that listens on a port of its
 own opens it in a chain of its own, put first in INPUT (a rule appended after TECHO5's is never
