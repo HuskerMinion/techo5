@@ -708,6 +708,13 @@ func Stepper(id, label string, value, min, max, step float64, unit string) Block
 	return Block{Type: BlockStepper, ID: id, Label: label, Value: &value, Min: &min, Max: &max, Step: &step, Unit: unit}
 }
 
+// Dots are count page dots, the one at value (from 0) lit, a tap on another sending its number (the
+// change event).
+func Dots(id string, count, value int) Block {
+	v := float64(value)
+	return Block{Type: BlockDots, ID: id, Count: count, Value: &v}
+}
+
 // Progress is a bar at value, from 0 to 1.
 func Progress(value float64) Block { return Block{Type: BlockProgress, Value: &value} }
 

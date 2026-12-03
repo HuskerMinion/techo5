@@ -394,7 +394,7 @@ or the way out. Where a column has too little room, its gaps narrow and its pict
 at the least); a page's column that still has more than its room scrolls, as a list does (a swipe up or
 down on it, a thumb and faded edges while there is more, its blocks cut cleanly at its edges, a tap only
 on what is seen, and a gutter at its right edge for the thumb, which never lies over a block), so
-every button, stepper and toggle on a page can be reached. In a list or a scrolling column, words and
+every button, stepper, toggle and page dot on a page can be reached. In a list or a scrolling column, words and
 controls are drawn, and take a finger, only whole: one the view's edge would cut waits until it is
 scrolled fully into view, so the edges never show a sliver of a line; a list's item, with its row's
 picture or icon, is shown all together or not at all; a picture of its own is cut cleanly. A toggle or a
@@ -403,8 +403,8 @@ from the start of its share, so it never stands beside the next block as if it w
 the clock, does not scroll: what does not fit whole in it is left out (its chip row, say, rather than
 half a chip), and it is as tall as what it keeps, at most a third of the screen. On the page:
 
-- a tap on a button, a chip or a list item with an id sends `touch`, and on a stepper's − or + or a
-  toggle `change`, for what the finger was on: a tap
+- a tap on a button, a chip or a list item with an id sends `touch`, and on a stepper's − or +, a
+  toggle or a page dot `change`, for what the finger was on: a tap
   the device read off a drawing of the page from before a change to that block (a new `scene.set`, or a
   patch of it, of something in it or of something it is in) is not sent, as the page under the finger is
   no longer the one drawn;
@@ -493,6 +493,7 @@ unknown key is.
 | `chip` | `label`, `icon`, `selected`, an `id` | a tap sends `touch`; `selected` for a row of tabs, the add-on's to set |
 | `stepper` | `label`, `value`, `min`, `max`, `step`, `unit`, an `id` | a number from `min` to `max` in steps of `step` (1 if none), drawn as − value unit +; a tap on − or + sends `change` |
 | `toggle` | `label`, `on`, an `id` | an on and off switch beside its label; a tap sends `change` |
+| `dots` | `count`, `value`, an `id` | page dots, as the device's own: `count` dots (2 to 50), the one at `value` (from 0) lit; a tap on another sends `change` |
 | `progress` | `value` or `timer` | `value` from 0 to 1, or `timer`, one of the add-on's own timers by `timer.start`'s id, counted down with the clock's |
 | `divider`, `spacer` | | |
 
@@ -506,6 +507,21 @@ device shows the new number or state at once and sends `change` (below). The add
 to set it otherwise (to refuse 13 servings, say), and what it patches is what shows; a new `scene.set`
 shows what it sets. Both are pressable, so neither is drawn on the card over the night clock, and
 neither counts as a digit key, whatever its label.
+
+**Page dots.** A `dots` block shows which of an add-on's pages is up, as the device's own page dots
+do, and turns to another with a tap: a recipe's steps, say. `count` is from 2 to 50 and `value`, the
+dot lit, a whole number from 0 to `count` − 1; both are required. Each dot is drawn small and faint in
+the theme's colors, the lit one larger in its accent, so which is lit reads by its size as well as its color,
+and each has a place to tap at least 48 pixels wide and tall around it, however small the dot. The dots
+sit in the middle of the room the block has (give it a `weight` in a row to center them between two
+buttons); with more dots than that room holds, it shows as many as fit around the lit one, at least
+three, so the lit dot has a neighbor either side to go on to; with less room than that, none. A tap on another dot lights it at once on the screen and sends `change`
+with its number, as a stepper's − and + do; a tap on the dot lit already sends nothing. The add-on may
+patch the block to light another, and what it patches is what shows. Page dots
+are pressable, so they need an `id`; they turn a page, so a card, which has none, cannot hold them. A
+device from before page dots refuses a scene that has them (`bad_request`, "there is no block"), as it
+would any block it does not know: an add-on that wants to run on one too can check the device's
+`version` in `hello` and send chips there instead.
 
 **Picked chips.** A chip's `selected` draws it as the theme's picked chip (the accent, as the device's
 own tabs are), never a color of its own. A tap does not pick it: it sends `touch`, and the add-on patches
@@ -572,7 +588,7 @@ free text.
 
 **The card** holds only `column`, `row`, `text` (not `huge`, at most 3 lines and 200 characters),
 `chip`, `progress`, `stepper`, `toggle`, one `image` and `spacer`: at most 12 blocks, 3 deep. Nothing on it scrolls or is a
-button; it is a glance at the clock, and the page is where the add-on is used. A tap on one of its chips
+button, and it has no page dots; it is a glance at the clock, and the page is where the add-on is used. A tap on one of its chips
 sends `touch`, and on a stepper's − or + or a toggle `change`; a swipe puts the card away. Of several add-ons' cards the newest shows, and the others
 keep their place behind it.
 
@@ -586,6 +602,7 @@ keep their place behind it.
 | Words | a text block 1000 characters (200 on a card), a label 40, a heading 64; no control characters (C0, DEL, C1) but a text's line breaks, none that reorder text (U+202A to U+202E, U+2066 to U+2069, U+061C), no format characters (Unicode's Cf: the zero-width characters, U+2060 to U+2064, the soft hyphen, U+180E, U+FEFF, the tag characters), but a zero-width non-joiner or joiner (U+200C, U+200D) between two characters that are seen, as Persian and emoji sequences need; no line or paragraph separator (U+2028, U+2029), and at most 4 combining marks on a character |
 | Digit keys | fewer than 10 buttons or chips in a scene labeled with one digit, or something drawn like one, each; no 3 rows of three keys of one or two characters in one column, card or list section with 6 or more of them digits or drawn like one (a PIN pad's keys, which is the device's own) |
 | Lines | `max_lines` at most 20 (3 on a card) |
+| Page dots | 2 to 50 in a `dots` block |
 | Images | 32 on a page, 1 on a card; 256 KB and 1280 by 800 pixels each; an address at most 2048 characters |
 | Images kept | 8 MB an add-on, those put and those fetched together, each counted as its pixels at four bytes (or its bytes, when more); 64 put at once |
 | Drawing | the page at most 10 times a second; the card at most once a second, once in 5 seconds over the night clock |
@@ -713,12 +730,14 @@ an id, on its page or its card. Only for what is in view.
 
 #### change
 
-`{"id": "servings", "on": "page", "value": 5}` or `{"id": "warm", "on": "card", "value": true}`: a tap
-that changed one of the add-on's steppers (the number it made it, held to its range and places) or
-toggles (its new state) on its page or its card. One shape for both: `value` is a number for a stepper
-and true or false for a toggle. Only for what is in view, and only off a drawing of the block as it is
-now, as for `touch`. A tap on a stepper or a toggle is a tap on the add-on's block, so, as any such tap,
-it counts as a person asking (`screen.open`); the add-on's patch after it does not.
+`{"id": "servings", "on": "page", "value": 5}`, `{"id": "warm", "on": "card", "value": true}` or
+`{"id": "step_dots", "on": "page", "value": 3}`: a tap that changed one of the add-on's steppers (the
+number it made it, held to its range and places), toggles (its new state) or page dots (the dot it lit,
+from 0, always one of the block's) on its page or its card. One shape for all three: `value` is a
+number for a stepper and page dots and true or false for a toggle. Only for what is in view, and only
+off a drawing of the block as it is now, as for `touch`. A tap on a stepper, a toggle or a dot is a tap
+on the add-on's block, so, as any such tap, it counts as a person asking (`screen.open`); the add-on's
+patch after it does not.
 
 #### swipe, back
 
@@ -1283,7 +1302,7 @@ and bytes; `scene page` or `scene card` prints one as it is now. The fake has no
 show, so `screen.open` brings the page up at once, when it may (within 5 seconds of a command or a
 tap, as on a device), and every card shows as it is set. From the keyboard, `tile` (a tap on the
 add-on's tile, which brings its page up), `touch ID [page|card]`, `swipe left|right`, `back`, `shown page|card on|off` (a ring covering the page,
-say; the add-on is told of its page, and nothing of its card), `change ID VALUE [page|card]` (a tap on a stepper, VALUE the number it makes it, or on a toggle, on or off), `dismiss` (the card swiped away), `close` (the name bar's way out; refused while the add-on holds the
+say; the add-on is told of its page, and nothing of its card), `change ID VALUE [page|card]` (a tap on a stepper, VALUE the number it makes it, on a toggle, on or off, or on page dots, VALUE the dot's number from 0), `dismiss` (the card swiped away), `close` (the name bar's way out; refused while the add-on holds the
 screen) and `unhold` (ending a `screen.hold`, as holding both volume buttons or pressing Release the
 screen on the setup page does) do what the owner would. `tile` before the add-on has set its page
 brings the waiting page up, and the page is in view as soon as it is set, as on a device.
@@ -1329,7 +1348,7 @@ In Go, `Client.StartMedia` answers the media's id, `Client.MediaStatus` asks `me
 `Client.WatchMedia` has `media.state` events arrive decoded on a channel of their own instead of on
 `Events`. `Client.SetScene`, `PatchScene`, `OpenScreen`, `HoldScreen`, `ReleaseScreen`, `CloseScreen`, `ClearCard`, `PutImage` and `DropImage` are the screen's
 ops, `Client.WatchScreen` has its events arrive decoded on a channel of their own, and `Column`, `Row`,
-`Card`, `List`, `Text`, `Title`, `Button`, `Chip`, `Stepper`, `Toggle`, `Progress`, `Countdown`, `Image`, `ImageNamed`,
-`ImageData`, `Divider` and `Spacer` build blocks; a `change` event's `Number` and `Bool` read its value. `SetScene` checks a scene as the device does before sending it.
+`Card`, `List`, `Text`, `Title`, `Button`, `Chip`, `Stepper`, `Toggle`, `Dots`, `Progress`, `Countdown`, `Image`, `ImageNamed`,
+`ImageData`, `Divider` and `Spacer` build blocks; a `change` event's `Number` (a stepper's or page dots') and `Bool` read its value. `SetScene` checks a scene as the device does before sending it.
 `Client.WatchVoice` has `voice` events arrive decoded on a channel of their own, and `Client.VoiceStatus`
 asks `voice.status`.

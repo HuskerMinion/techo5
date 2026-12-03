@@ -50,18 +50,27 @@ type sceneMetrics struct {
 	icon   int    // an icon on a button or a chip
 	bar    int    // a progress bar's thickness
 	stripe int    // a card's accent stripe
+	dot    int    // a page dot's room across: a place to tap, so never under minTap
+	dotR   [2]int // a page dot's radius, and the lit one's
 }
+
+// minTap is the least a place to tap is given either way, in pixels on any screen: a list's tappable
+// item is as tall at the least (listItemHeight), and a page dot as wide and as tall.
+const minTap = 48
 
 // sceneMetrics are the Show 5's sizes scaled to the screen, or the Spot's own, a step smaller, for the
 // round panel.
 func (p *paint) sceneMetrics() sceneMetrics {
 	if p.round {
 		return sceneMetrics{text: [4]int{19, 24, 31, 54}, gap: [4]int{0, 6, 12, 22}, label: 22, pad: 14,
-			button: 50, chip: 40, padX: 16, icon: 24, bar: 8, stripe: 5}
+			button: 50, chip: 40, padX: 16, icon: 24, bar: 8, stripe: 5, dot: minTap, dotR: [2]int{4, 7}}
 	}
 	s := p.s
+	// A page dot's room across and its sizes are the device's own page dots' (the deck's): a small dot,
+	// the lit one larger, each in a place wider than a finger.
 	return sceneMetrics{text: [4]int{s(22), s(28), s(38), s(72)}, gap: [4]int{0, s(8), s(16), s(28)}, label: s(25),
-		pad: s(18), button: s(60), chip: s(46), padX: s(22), icon: s(28), bar: s(10), stripe: s(6)}
+		pad: s(18), button: s(60), chip: s(46), padX: s(22), icon: s(28), bar: s(10), stripe: s(6),
+		dot: max(s(56), minTap), dotR: [2]int{s(5), s(8)}}
 }
 
 // sceneSize is a text size's place in sceneMetrics.text.
@@ -137,7 +146,8 @@ type sceneBox struct {
 	lines     []string // a text's lines, a button's or a chip's one
 	face      font.Face
 	tap       string          // what a tap on it sends: a button's or a chip's id, or a list item's
-	step      int             // a stepper's − (-1) or + (1): a tap on it changes the stepper's number
+	step      int             // a stepper's − (-1) or + (1), or a page dot's number (dot)
+	dot       bool            // one of a dots block's dots: a tap on it lights it
 	pic       scenePic        // an image's
 	head      bool            // a list's section heading
 	headColor string          // a list section heading's named color (addonapi.SectionColors)
@@ -370,6 +380,8 @@ func (l *sceneLayouter) size(b *addonapi.Block, w int) image.Point {
 			lw = l.p.width(l.face(addonapi.SizeBody, false), b.Label) + m.gap[2]
 		}
 		return image.Pt(min(w, lw+l.stepperControls(b)), m.button)
+	case addonapi.BlockDots:
+		return image.Pt(min(w, b.Count*m.dot), l.dotsH())
 	case addonapi.BlockProgress:
 		h := m.bar
 		if b.Timer != "" {
@@ -485,7 +497,7 @@ func (l *sceneLayouter) columnSize(children []addonapi.Block, spacing string, w 
 func (l *sceneLayouter) listItemHeight(it *addonapi.Block, h, pad int) int {
 	ih := h + 2*pad
 	if it.ID != "" {
-		ih = max(ih, l.m.chip, 48)
+		ih = max(ih, l.m.chip, minTap)
 	}
 	return ih
 }
@@ -678,6 +690,8 @@ func (l *sceneLayouter) place(b *addonapi.Block, r image.Rectangle) {
 			label: image.Rect(minus.Max.X, r.Min.Y, plus.Min.X, r.Max.Y)})
 		l.add(sceneBox{b: b, r: minus, tap: b.ID, step: -1})
 		l.add(sceneBox{b: b, r: plus, tap: b.ID, step: 1})
+	case addonapi.BlockDots:
+		l.placeDots(b, r)
 	case addonapi.BlockProgress:
 		box := sceneBox{b: b, r: r, face: l.face(addonapi.SizeBody, false)}
 		if b.Timer != "" {
@@ -717,6 +731,32 @@ func (l *sceneLayouter) place(b *addonapi.Block, r image.Rectangle) {
 		l.within(r, func() { l.placeRow(b, r) })
 	case addonapi.BlockList:
 		l.placeList(b, r)
+	}
+}
+
+// dotsH is how tall page dots are: a chip's height, so they sit in a row of chips without making it
+// taller, and never under minTap.
+func (l *sceneLayouter) dotsH() int { return max(l.m.chip, minTap) }
+
+// placeDots lays page dots out in the middle of r, each in a place a finger finds (sceneMetrics.dot wide,
+// dotsH tall): a tap on one lights it. With more dots than r has room for, it
+// shows as many as fit, around the one lit, as the device's own page dots do, but never fewer than three
+// then, so the lit dot always has a neighbor to tap on either side short of the ends; with room for fewer
+// (or fewer than two when all fit), none, as one dot says nothing.
+func (l *sceneLayouter) placeDots(b *addonapi.Block, r image.Rectangle) {
+	each := l.m.dot
+	n := min(b.Count, r.Dx()/each)
+	if n < addonapi.MinDots || (n < b.Count && n < 3) || b.Value == nil {
+		return
+	}
+	lit, _ := b.Dot(*b.Value)
+	from := min(max(lit-n/2, 0), b.Count-n)
+	h := min(r.Dy(), l.dotsH())
+	top := r.Min.Y + (r.Dy()-h)/2
+	x := r.Min.X + (r.Dx()-n*each)/2
+	for i := from; i < from+n; i++ {
+		l.add(sceneBox{b: b, r: image.Rect(x, top, x+each, top+h), tap: b.ID, step: i, dot: true})
+		x += each
 	}
 }
 
@@ -986,11 +1026,16 @@ func (s *sceneLayout) tapAt(pt image.Point, slop int, scrolls []int, off image.P
 	return id
 }
 
-// tapStepAt is tapAt, and for a stepper's − or + which it is (-1, 1, 0 for anything else) and the
-// stepper's block.
+// tapStepAt is tapAt, and for a stepper's − or + which it is (-1, 1), for a page dot its number (from 0),
+// 0 for anything else, and the block.
 func (s *sceneLayout) tapStepAt(pt image.Point, slop int, scrolls []int, off image.Point) (string, int, *addonapi.Block) {
 	for i := len(s.boxes) - 1; i >= 0; i-- {
 		if s.boxes[i].tap == "" {
+			continue
+		}
+		if s.boxes[i].item && s.boxes[i].b != nil && s.boxes[i].b.Type == addonapi.BlockDots {
+			// Page dots that are a list's item are tapped on their dots only: the rest of the row is no
+			// dot, and would be taken for the first.
 			continue
 		}
 		_, seen := s.shown(i, scrolls, off)
@@ -999,7 +1044,7 @@ func (s *sceneLayout) tapStepAt(pt image.Point, slop int, scrolls []int, off ima
 		}
 		reach := seen.Inset(-slop)
 		if l := s.boxes[i].list; l > 0 {
-			if s.boxes[i].step == 0 && seen.Dy() >= 48 {
+			if s.boxes[i].step == 0 && !s.boxes[i].dot && seen.Dy() >= minTap {
 				reach.Min.Y, reach.Max.Y = seen.Min.Y, seen.Max.Y
 			}
 			reach = reach.Intersect(s.lists[l-1].view.Add(off))
@@ -1224,6 +1269,14 @@ func (p *paint) drawBox(box *sceneBox, r image.Rectangle, m sceneMetrics, pal sc
 		if box.step > 0 {
 			p.aaLine(cx, cy-arm, cx, cy+arm, pen, ink)
 		}
+	case addonapi.BlockDots:
+		// A dot in the middle of its place, the lit one larger and in the accent, the others small and
+		// faint: which page is up reads by its size as well as by the theme's colors.
+		rad, ink := m.dotR[0], lerp(pal.dim, pal.text, 0.3)
+		if b.Value != nil && float64(box.step) == *b.Value {
+			rad, ink = m.dotR[1], pal.accent
+		}
+		p.aaDisc(float64(r.Min.X)+float64(r.Dx())/2, float64(r.Min.Y)+float64(r.Dy())/2, float64(rad), ink)
 	case addonapi.BlockButton, addonapi.BlockChip:
 		rad := float64(r.Dy()) / 2
 		ink := pal.text

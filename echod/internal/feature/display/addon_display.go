@@ -37,7 +37,7 @@ type addonUI struct {
 	// card is the card over the clock as last taken (addonCardNow), held to a change every
 	// addonCardEvery, or addonCardNightEvery over the night clock.
 	card addonCardKept
-	// changed is what a tap made the add-ons' steppers and toggles, shown at once, ahead of the add-on,
+	// changed is what a tap made the add-ons' steppers, toggles and page dots, shown at once, ahead of the add-on,
 	// until the add-on's scene says otherwise; changedGen goes up with every change to it.
 	changed    map[addonChangedKey]addonChanged
 	changedGen uint64
@@ -47,7 +47,7 @@ type addonUI struct {
 // addonChangedKey is one block of an add-on's page or card.
 type addonChangedKey struct{ addon, on, block string }
 
-// addonChanged is a stepper's number or a toggle's state a tap made it (value), what the add-on's scene
+// addonChanged is a stepper's number, a toggle's state or the dot lit a tap made it (value), what the add-on's scene
 // said when the first such tap came (base), and the scene.set it was in: kept while the scene still says
 // base, so the add-on's own patch (to agree, or to set it otherwise) takes over, and a new scene drops it.
 type addonChanged struct {
@@ -55,7 +55,7 @@ type addonChanged struct {
 	set         uint64
 }
 
-// changeValue is a stepper's number or a toggle's state, as a change event carries it.
+// changeValue is a stepper's number, a toggle's state or the page dot lit, as a change event carries it.
 func changeValue(b *addonapi.Block) any {
 	if b.Type == addonapi.BlockToggle {
 		return b.On
@@ -66,7 +66,7 @@ func changeValue(b *addonapi.Block) any {
 	return nil
 }
 
-// setChangeValue gives a stepper a number or a toggle a state.
+// setChangeValue gives a stepper a number, a toggle a state or page dots the one lit.
 func setChangeValue(b *addonapi.Block, v any) {
 	switch x := v.(type) {
 	case bool:
@@ -110,9 +110,10 @@ func (d *Display) addonChangedIn(id, on string, sc *hostScene) uint64 {
 	return d.addon.changedGen
 }
 
-// addonChange is a tap on one of the add-on's steppers or toggles, found in lay: the number it makes the
-// stepper (step −1 or 1) or the state it makes the toggle, shown at once and sent to the add-on, which
-// may set it otherwise. A − at the min or a + at the max does nothing.
+// addonChange is a tap on one of the add-on's steppers, toggles or page dots, found in lay: the number it
+// makes the stepper (step −1 or 1), the state it makes the toggle, or the dot it lights (step its number),
+// shown at once and sent to the add-on, which may set it otherwise. A − at the min, a + at the max or a
+// tap on the dot lit already does nothing.
 func (d *Display) addonChange(h screenHost, id, on string, lay *sceneLayout, b *addonapi.Block, step int) {
 	var v any
 	switch b.Type {
@@ -127,6 +128,12 @@ func (d *Display) addonChange(h screenHost, id, on string, lay *sceneLayout, b *
 		v = n
 	case addonapi.BlockToggle:
 		v = !b.On
+	case addonapi.BlockDots:
+		// The dot tapped, unless it is the one lit already.
+		if b.Value == nil || float64(step) == *b.Value {
+			return
+		}
+		v = float64(step)
 	default:
 		return
 	}

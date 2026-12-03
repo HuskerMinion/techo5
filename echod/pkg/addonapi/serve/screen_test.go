@@ -737,6 +737,59 @@ func TestAStepperChanges(t *testing.T) {
 	}
 }
 
+// A tap on one of page dots reaches the add-on as change, with the dot's number, as a stepper's does:
+// only a dot there is (a whole number from 0, short of the count), only for dots in view, and only off a
+// layout of the block as it is now. The add-on's patch of the dot lit is what a later tap is checked
+// against.
+func TestPageDotsChange(t *testing.T) {
+	r, _, c := screenRig(t)
+	ev := c.WatchScreen()
+	sc := addonapi.Row(addonapi.Button("back", "Back", ""), addonapi.Dots("step", 5, 1), addonapi.Button("next", "Next", ""))
+	if err := c.SetScene(ctx(t), addonapi.OnPage, sc); err != nil {
+		t.Fatal(err)
+	}
+	cur, _ := r.s.Scene("meals", addonapi.OnPage)
+	if r.s.Change("meals", addonapi.OnPage, "step", cur.Rev, 3.0) {
+		t.Error("a change on a page out of view")
+	}
+	r.s.Shown("meals", addonapi.OnPage, true)
+	nextScreen(t, ev)
+	if !r.s.Change("meals", addonapi.OnPage, "step", cur.Rev, 3.0) {
+		t.Fatal("a tap on a dot in view")
+	}
+	e := nextScreen(t, ev)
+	if n, ok := e.Change.Number(); e.Event != addonapi.EventChange || !ok || n != 3 || e.Change.ID != "step" || e.Change.On != addonapi.OnPage {
+		t.Errorf("change: %+v", e)
+	}
+	for _, v := range []any{5.0, -1.0, 2.5, true} {
+		if r.s.Change("meals", addonapi.OnPage, "step", cur.Rev, v) {
+			t.Errorf("a tap on dot %v of five was sent", v)
+		}
+	}
+	if touch(r, "meals", addonapi.OnPage, "step") {
+		t.Error("a touch on page dots was sent; they send change")
+	}
+	// The add-on lights the dot itself (a patch): a tap off the layout before is not sent, one off the
+	// layout now is.
+	if err := c.PatchScene(ctx(t), addonapi.OnPage, "step", addonapi.Dots("step", 5, 3)); err != nil {
+		t.Fatal(err)
+	}
+	if r.s.Change("meals", addonapi.OnPage, "step", cur.Rev, 0.0) {
+		t.Error("a tap off the layout before the dots were patched was sent")
+	}
+	now, _ := r.s.Scene("meals", addonapi.OnPage)
+	if !r.s.Change("meals", addonapi.OnPage, "step", now.Rev, 0.0) {
+		t.Error("a tap off the layout as it is now")
+	}
+	if e := nextScreen(t, ev); e.Change.Value != 0.0 {
+		t.Errorf("the first dot is sent as %v", e.Change.Value)
+	}
+	// A patch to a dot past the count is refused, as any scene that does not check is.
+	if err := c.PatchScene(ctx(t), addonapi.OnPage, "step", addonapi.Dots("step", 5, 7)); addonapi.CodeOf(err) != addonapi.CodeBadRequest {
+		t.Errorf("a patch past the count: %v", err)
+	}
+}
+
 // A tap on a toggle reaches the add-on as change, with true or false; a tap on a chip is a touch, and does
 // not select it: that is the add-on's to do, by a patch.
 func TestAToggleChanges(t *testing.T) {

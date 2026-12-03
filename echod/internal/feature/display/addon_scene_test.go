@@ -285,6 +285,19 @@ func controlsPage() addonapi.Block {
 		rows)
 }
 
+// dotsPage is a recipe's step page as the Meals add-on sends it: the step's words, and at the foot Back,
+// the page dots between (the overview and seven steps, the third lit) and Next; under it a long recipe's
+// dots, more than a row has room for, near their end.
+func dotsPage() addonapi.Block {
+	words := addonapi.Block{Type: addonapi.BlockText, Text: "Stir the onions until they are soft and golden, about eight minutes.", Size: addonapi.SizeTitle, MaxLines: 3, Weight: 1}
+	dots := addonapi.Dots("step_dots", 8, 2)
+	dots.Weight = 1
+	foot := addonapi.Row(addonapi.Chip("back", "Back", "mdi:arrow-left"), dots,
+		addonapi.Block{Type: addonapi.BlockChip, ID: "next", Label: "Next", Icon: "mdi:arrow-right", Selected: true})
+	return addonapi.Column(addonapi.Block{Type: addonapi.BlockText, Text: "Step 2 of 7", Size: addonapi.SizeSmall},
+		words, foot, addonapi.Dots("long_dots", 40, 37))
+}
+
 // overflowPage is a page whose left column holds more than its row's room: a picture, a timer's bar, a
 // toggle and a stepper beside a list, over a status line and the way on, as an add-on might well send.
 func overflowPage() addonapi.Block {
@@ -425,6 +438,100 @@ func TestSceneLayout(t *testing.T) {
 	}
 	if got := lay.tapAt(image.Pt(mid(soup).X, view.Min.Y-5), 0, scrolls, image.Point{}); got != "" {
 		t.Errorf("a tap above the list found %q", got)
+	}
+}
+
+// Page dots are laid out as the device's own: one place to tap for each, at least minTap either way, in
+// the middle of the room they have, the lit one among them; with more than the room holds, as many as fit
+// around the lit one; with room for fewer than two, none. A tap on a dot finds the dots and its number.
+func TestDotsLayout(t *testing.T) {
+	for _, p := range []*paint{
+		{dst: image.NewRGBA(image.Rect(0, 0, 960, 480)), w: 960, h: 480},
+		{dst: image.NewRGBA(image.Rect(0, 0, 1280, 800)), w: 1280, h: 800, sNum: 1280, sDen: 960},
+		{dst: image.NewRGBA(image.Rect(0, 0, 480, 480)), w: 480, h: 480, round: true},
+	} {
+		page := dotsPage()
+		room := image.Rect(0, 0, p.w, p.h)
+		lay := p.layoutScene(&page, room, false, nil)
+		dots := map[string][]int{} // each dots block's boxes, by id
+		var back, next image.Rectangle
+		for i, b := range lay.boxes {
+			switch {
+			case b.dot:
+				if b.r.Dx() < minTap || b.r.Dy() < minTap || !b.r.In(room) {
+					t.Errorf("%dx%d: dot %d of %s at %v, in %v", p.w, p.h, b.step, b.tap, b.r, room)
+				}
+				dots[b.tap] = append(dots[b.tap], i)
+			case b.tap == "back":
+				back = b.r
+			case b.tap == "next":
+				next = b.r
+			}
+		}
+		// All eight between Back and Next on a Show; as many as fit around the lit one on a Spot's face.
+		foot := dots["step_dots"]
+		if (!p.round && len(foot) != 8) || len(foot) < 2 {
+			t.Fatalf("%dx%d: %d of the foot's 8 dots", p.w, p.h, len(foot))
+		}
+		first, last := lay.boxes[foot[0]].r, lay.boxes[foot[len(foot)-1]].r
+		if first.Min.X < back.Max.X || last.Max.X > next.Min.X {
+			t.Errorf("%dx%d: the dots %v to %v, not between Back %v and Next %v", p.w, p.h, first, last, back, next)
+		}
+		if l, r := first.Min.X-back.Max.X, next.Min.X-last.Max.X; abs(l-r) > 2 {
+			t.Errorf("%dx%d: the dots are %d from Back and %d from Next, not in the middle", p.w, p.h, l, r)
+		}
+		for n, i := range foot {
+			if want := lay.boxes[foot[0]].step + n; lay.boxes[i].step != want || (n > 0 && lay.boxes[i].r.Min.X != lay.boxes[foot[n-1]].r.Max.X) {
+				t.Errorf("%dx%d: dot %d at %v is numbered %d", p.w, p.h, want, lay.boxes[i].r, lay.boxes[i].step)
+			}
+		}
+		if from, to := lay.boxes[foot[0]].step, lay.boxes[foot[len(foot)-1]].step; from > 2 || to < 2 {
+			t.Errorf("%dx%d: the foot shows dots %d to %d, not the lit 2", p.w, p.h, from, to)
+		}
+		// The long recipe: as many as fit, a window around the lit 37 that ends at its last dot.
+		long := dots["long_dots"]
+		if len(long) < 2 || len(long) >= 40 {
+			t.Fatalf("%dx%d: %d of 40 dots in a row of %d", p.w, p.h, len(long), room.Dx())
+		}
+		from, to := lay.boxes[long[0]].step, lay.boxes[long[len(long)-1]].step
+		if to-from != len(long)-1 || from > 37 || to < 37 || to > 39 {
+			t.Errorf("%dx%d: dots %d to %d of 40 shown around 37", p.w, p.h, from, to)
+		}
+		// As tall as the chips beside them, so the foot is no taller for them.
+		if h := lay.boxes[foot[0]].r.Dy(); h != back.Dy() && h != minTap {
+			t.Errorf("%dx%d: dots %d tall beside Back %d", p.w, p.h, h, back.Dy())
+		}
+		// A tap on the middle of a dot is that dot.
+		at := lay.boxes[foot[1]]
+		id, n, b := lay.tapStepAt(at.r.Min.Add(at.r.Size().Div(2)), 0, nil, image.Point{})
+		if id != "step_dots" || n != at.step || b == nil || b.Type != addonapi.BlockDots {
+			t.Errorf("%dx%d: a tap on dot %d is %q %d", p.w, p.h, at.step, id, n)
+		}
+	}
+	// Room for two of five: none, as the lit one would have no neighbor on one side to go on to.
+	p2 := &paint{dst: image.NewRGBA(image.Rect(0, 0, 960, 480)), w: 960, h: 480}
+	five := addonapi.Dots("d", 5, 2)
+	if lay := p2.layoutScene(&five, image.Rect(0, 0, p2.sceneMetrics().dot*5/2, 200), false, nil); len(lay.boxes) != 0 {
+		t.Errorf("%d dots in room for two of five", len(lay.boxes))
+	}
+	// Room for three of five: the lit one between its neighbors.
+	if lay := p2.layoutScene(&five, image.Rect(0, 0, p2.sceneMetrics().dot*3, 200), false, nil); len(lay.boxes) != 3 || lay.boxes[1].step != 2 {
+		t.Errorf("three of five around dot 2: %+v", lay.boxes)
+	}
+	// Page dots that are a list's item: a tap beside them is no dot.
+	inList := addonapi.List(addonapi.Section{Items: []addonapi.Block{addonapi.Dots("pages", 3, 1)}})
+	lay2 := p2.layoutScene(&inList, image.Rect(0, 0, 900, 300), false, nil)
+	if id, _, _ := lay2.tapStepAt(image.Pt(5, lay2.boxes[0].r.Min.Y+lay2.boxes[0].r.Dy()/2), 0, nil, image.Point{}); id != "" {
+		t.Errorf("a tap beside page dots in a list is %q", id)
+	}
+	// Room for one dot: none, as one says nothing.
+	p := &paint{dst: image.NewRGBA(image.Rect(0, 0, 960, 480)), w: 960, h: 480}
+	one := addonapi.Dots("d", 5, 0)
+	lay := p.layoutScene(&one, image.Rect(0, 0, p.sceneMetrics().dot*3/2, 200), false, nil)
+	for _, b := range lay.boxes {
+		if b.dot {
+			t.Errorf("a dot in room for one: %v", b.r)
+		}
 	}
 }
 
