@@ -40,7 +40,9 @@ func useFakeTables(t *testing.T) *fakeTables {
 		}
 		return nil
 	}
-	t.Cleanup(func() { iptables = old })
+	oldRec := doorRecord
+	doorRecord = t.TempDir() + "/sip-door"
+	t.Cleanup(func() { iptables = old; doorRecord = oldRec })
 	return f
 }
 
@@ -93,5 +95,29 @@ func TestDoorFamiliesAndNothingToOpen(t *testing.T) {
 	}
 	if len(f.cmds) != n {
 		t.Errorf("no door, yet iptables ran: %q", f.cmds[n:])
+	}
+}
+
+// A door the last run left open (the daemon was killed with its line up) is taken away when the next
+// line opens, so restarts don't pile up rules to ports nothing listens on any more.
+func TestALeftoverDoorIsClosedAtTheNextOpen(t *testing.T) {
+	f := useFakeTables(t)
+	openDoor(net.ParseIP("198.51.100.20"), 41550) // never closed: the daemon died
+	openDoor(net.ParseIP("198.51.100.20"), 52011)
+	old := "iptables-legacy INPUT -i wlan0 -p udp -s 198.51.100.20 --dport 41550 -j ACCEPT"
+	now := "iptables-legacy INPUT -i wlan0 -p udp -s 198.51.100.20 --dport 52011 -j ACCEPT"
+	if f.rules[old] != 0 {
+		t.Errorf("the last run's rule is still there")
+	}
+	if f.rules[now] != 1 {
+		t.Errorf("the new rule is there %d times, want 1", f.rules[now])
+	}
+	d := readDoor()
+	if d == nil || d.rule[len(d.rule)-3] != "52011" {
+		t.Fatalf("the record names %v, want the new door", d)
+	}
+	d.close()
+	if readDoor() != nil {
+		t.Error("closing the door left its record")
 	}
 }

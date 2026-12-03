@@ -77,6 +77,12 @@ func open(ctx context.Context, acct Account, incoming func(*diago.DialogServerSe
 	l.ua = ua
 
 	tr := diago.Transport{Transport: l.tran, BindHost: host}
+	if acct.Plain {
+		// The port is picked here rather than left to the kernel in diago: diago's ready callback
+		// returns before sipgo records an ephemeral port, so read after ServeBackground it was at times
+		// still 0, and the door (door.go) never opened (the release review of #849).
+		tr.BindPort = freeUDPPort(host)
+	}
 	if !acct.Plain {
 		// Calls arrive over the connection the registration keeps open, so nothing ever connects to
 		// this listener; diago still starts one, and a TLS listener cannot start without a
@@ -111,9 +117,26 @@ func open(ctx context.Context, acct Account, incoming func(*diago.DialogServerSe
 		return nil, fmt.Errorf("phone: listening: %w", err)
 	}
 	if acct.Plain {
-		l.door = openDoor(server, ua.TransportLayer().GetListenPort("udp"))
+		if tr.BindPort == 0 {
+			slog.Warn("phone: no free port was found for the plain line's listener; its calls may not get through the firewall")
+		}
+		l.door = openDoor(server, tr.BindPort)
 	}
 	return l, nil
+}
+
+// freeUDPPort is a UDP port free on host, found by binding one and letting it go, or 0 (the kernel then
+// picks one in diago, unknown to the door).
+func freeUDPPort(host string) int {
+	c, err := net.ListenPacket("udp", net.JoinHostPort(host, "0"))
+	if err != nil {
+		return 0
+	}
+	defer c.Close()
+	if a, ok := c.LocalAddr().(*net.UDPAddr); ok {
+		return a.Port
+	}
+	return 0
 }
 
 func (l *line) close() {
@@ -138,8 +161,8 @@ func (l *line) register(ctx context.Context, registered func()) error {
 	if err != nil {
 		return err
 	}
-	// RetryInterval is also how often diago registers again. Each time, a plain line's door is put back
-	// if a firewall run took it away.
+	// RetryInterval is also how often diago registers again. On the first registration a plain line's
+	// door is checked and put back if it has gone (door.keep).
 	return l.dg.Register(ctx, u, diago.RegisterOptions{
 		Username:      l.acct.Username,
 		Password:      l.acct.Password,
