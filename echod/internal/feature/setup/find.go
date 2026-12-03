@@ -95,7 +95,7 @@ var findKeywords = map[string][]string{
 	"phonebook": {"contacts", "call", "phone"},
 	"wakewords": {"wake", "hotword"},
 
-	"screen":    {"clock", "display", "slideshow", "screensaver"},
+	"screen":    {"clock", "display", "slideshow", "screensaver", "banner"},
 	"themes":    {"night", "dim", "dark", "light", "color", "brightness"},
 	"photos":    {"pictures", "slideshow"},
 	"immich":    {"photos", "pictures", "album", "slideshow"},

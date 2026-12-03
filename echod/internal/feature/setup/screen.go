@@ -60,6 +60,13 @@ type ScreenChoices struct {
 	// leaves the box off the page.
 	IgnoreRoomLights func(bool)
 
+	// ShowMicOffHere reports whether this device has a mute light or ring of its own and offers Show
+	// Microphone off (#621); ShowMicOff saves it and tells Home Assistant.
+	ShowMicOffHere func() bool
+	ShowMicOff     func(bool)
+	// SubtleMuteRing sets Subtle mute ring on the Echo Spot, telling Home Assistant; nil elsewhere.
+	SubtleMuteRing func(bool)
+
 	// GlowNow is the night light's brightness, 1 to 10 (the one set, or this panel's default), and
 	// SetGlow saves one and tells Home Assistant; nil leaves the field off the page (#840).
 	GlowNow func() int
@@ -204,6 +211,18 @@ func screenSection(w http.ResponseWriter, token string) {
 		}
 		fmt.Fprintf(w, `<p><label><input type="checkbox" name="roomlights" value="yes" style="width:auto"%s> %s</label></p>
 	 <p class="note">%s</p>`, room, tr("web_screen_ignore_room_lights"), tr("web_screen_ignore_room_lights_note"))
+	}
+	if s.ShowMicOff != nil && (s.ShowMicOffHere == nil || s.ShowMicOffHere()) {
+		note := tr("web_screen_show_mic_off_note")
+		if s.SubtleMuteRing != nil {
+			note = tr("web_screen_show_mic_off_spot_note")
+		}
+		fmt.Fprintf(w, `<p><label><input type="checkbox" name="micoff" value="yes" style="width:auto"%s> %s</label><input type="hidden" name="has_micoff" value="1"></p>
+	 <p class="note">%s</p>`, checked(!config.Get().Screen.NoMicOffPill), tr("web_screen_show_mic_off"), note)
+	}
+	if s.SubtleMuteRing != nil {
+		fmt.Fprintf(w, `<p><label><input type="checkbox" name="mutering" value="yes" style="width:auto"%s> %s</label><input type="hidden" name="has_mutering" value="1"></p>
+	 <p class="note">%s</p>`, checked(config.Get().Screen.MuteRingSubtle), tr("web_screen_subtle_mute_ring"), tr("web_screen_subtle_mute_ring_note"))
 	}
 	if s.GlowNow != nil && s.SetGlow != nil {
 		glow := s.GlowNow()
@@ -400,6 +419,16 @@ func saveScreen(r *http.Request) string {
 	if s.IgnoreRoomLights != nil {
 		if on := r.PostFormValue("roomlights") == "yes"; on != config.Get().Screen.IgnoreRoomLights {
 			s.IgnoreRoomLights(on)
+		}
+	}
+	if _, sent := r.PostForm["has_micoff"]; sent && s.ShowMicOff != nil && (s.ShowMicOffHere == nil || s.ShowMicOffHere()) {
+		if on := r.PostFormValue("micoff") == "yes"; on == config.Get().Screen.NoMicOffPill {
+			s.ShowMicOff(on)
+		}
+	}
+	if _, sent := r.PostForm["has_mutering"]; sent && s.SubtleMuteRing != nil {
+		if on := r.PostFormValue("mutering") == "yes"; on != config.Get().Screen.MuteRingSubtle {
+			s.SubtleMuteRing(on)
 		}
 	}
 	if glow > 0 && glow != s.GlowNow() {

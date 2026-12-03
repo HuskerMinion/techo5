@@ -2,6 +2,11 @@
 
 package display
 
+// micOffSaid is whether the header's pill says the microphone is off in this frame: muted, and the
+// pill wanted, or muted in a way no light shows (scene.unlitMute), which the switch cannot leave to a
+// light that is out.
+func (s scene) micOffSaid() bool { return s.muted && (micOffPillShown() || s.unlitMute) }
+
 // headerLine is what the pill at the top of the page says: the microphone off unless Show Microphone
 // off leaves it to the mute light (mic_off_pill.go), what the device has lost, or both. Empty is no pill.
 func headerLine(s scene) string {

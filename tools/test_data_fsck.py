@@ -134,9 +134,16 @@ class DataFsck(unittest.TestCase):
             calls=""
             mountpoint() { return 0; }
             readlink() { echo "/dev/fake0"; }
-            umount() { calls="${calls}umount:$1;"; }
+            umount() { calls="${calls}umount:$1;"; awk -v mp="$1" '$2 != mp' "$d/mounts" > "$d/mounts.tmp"; mv "$d/mounts.tmp" "$d/mounts"; }
             mkdir() { [ "$2" = "/store/userdata/techo5" ] && return 0; command mkdir "$@"; }
-            mount() { calls="${calls}mount:$*;"; }
+            mount() {
+                calls="${calls}mount:$*;"
+                if [ "$1" = "--bind" ]; then
+                    printf '%s %s ext4 rw,noatime,nosuid,nodev 0 0\n' "$d/data.ext4" "$3" >> "$d/mounts"
+                else
+                    printf '%s %s ext4 %s 0 0\n' "$5" "$6" "$4" >> "$d/mounts"
+                fi
+            }
             log() { echo "log: $*"; }
             T5_RUN="$d/run" T5_MOUNTS="$d/mounts" T5_EXT4_SYS="$d/sys" T5_FSCK_ALLOW_FILE=1
             . "$LIB"
@@ -190,6 +197,25 @@ class DataFsck(unittest.TestCase):
         ''')
         self.assertEqual(rc, 0, out)
         self.assertIn('\n1\nfailed (rc=124)\n', '\n' + out)
+
+    def test_already_mounted_device_returns_early_without_writing_capable(self):
+        rc, out = self.run_sh(r'''
+            set -e
+            d=$(mktemp -d)
+            trap 'rm -rf "$d"' EXIT
+            dd if=/dev/zero of="$d/mmcblk0p16" bs=1M count=16 2>/dev/null
+            mkfs.ext4 -q -F "$d/mmcblk0p16"
+            printf '%s / ext4 rw,noatime 0 0\n' "$d/mmcblk0p16" > "$d/mounts"
+            T5_RUN="$d/run" T5_MOUNTS="$d/mounts" T5_FSCK_ALLOW_FILE=1
+            . "$LIB"
+            _t5_e2fsck() { echo "CALLED"; return 8; }
+            t5_fsck_dev "$d/mmcblk0p16"
+            [ -e "$d/run/fsck-capable" ] && echo "CAPABLE" || echo "NO_CAPABLE"
+            [ -e "$d/run/fsck-status" ] && echo "STATUS" || echo "NO_STATUS"
+        ''')
+        self.assertEqual(rc, 0, out)
+        self.assertNotIn('CALLED', out)
+        self.assertIn('NO_CAPABLE\nNO_STATUS\n', out)
 
 
 if __name__ == '__main__':

@@ -213,6 +213,9 @@ func restartNow() { restart() }
 
 func atNightSubText() string { return tr("night_description_show") }
 
+func micOffSubText() string      { return tr("red_mute_light_still_shows") }
+func muteRingRows() []settingRow { return nil }
+
 // roleLabel is a role's name in the screen's language, read when a row is drawn. Only the Show draws the theme rows.
 func roleLabel(role int) string {
 	switch role {

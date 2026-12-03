@@ -969,6 +969,18 @@ _t5_e2fsck() {
 	fi
 }
 
+_t5_is_mounted() {
+	_t5_mf=${T5_MOUNTS:-/proc/mounts}
+	[ -r "$_t5_mf" ] || return 1
+	_t5_real=$(readlink -f "$1" 2>/dev/null || echo "$1")
+	while read -r _t5_src _t5_rest; do
+		if [ "$_t5_src" = "$1" ] || [ "$_t5_src" = "$_t5_real" ]; then
+			return 0
+		fi
+	done < "$_t5_mf"
+	return 1
+}
+
 # t5_fsck_dev <dev> [force]: check an unmounted ext4 userdata device before mounting it. A clean
 # superblock gets e2fsck -p (superblock read only, no flash writes); a superblock with errors, a
 # scheduled full check ("force"), or uncorrected errors under -p (exit bit 4: deleted inode, bogus
@@ -978,6 +990,7 @@ t5_fsck_dev() {
 	[ -n "${1:-}" ] || return 0
 	[ -b "$1" ] || { [ -n "${T5_FSCK_ALLOW_FILE:-}" ] && [ -f "$1" ]; } || return 0
 	command -v e2fsck >/dev/null 2>&1 || return 0
+	_t5_is_mounted "$1" && return 0
 	_t5_d=$1
 	_t5_force=${2:-}
 	_t5_run=$(t5_tmp)

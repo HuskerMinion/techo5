@@ -371,3 +371,51 @@ func TestTheScreenSectionSavesNightLightBrightness(t *testing.T) {
 		}
 	}
 }
+
+// Show Microphone off and Subtle mute ring sit on the Screen tab where offered, save through their
+// callbacks, and stay as they are when a form without has_micoff / has_mutering is posted.
+func TestTheScreenSectionSavesMuteIndicators(t *testing.T) {
+	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	here := false
+	SetScreen(&ScreenChoices{
+		Styles: []string{"Classic"}, Current: func() int { return 0 }, Choose: func(int) {},
+		ShowMicOffHere: func() bool { return here },
+		ShowMicOff:     func(on bool) { _ = config.Set().Screen().NoMicOffPill(!on) },
+	})
+	t.Cleanup(func() { SetScreen(nil) })
+
+	w := httptest.NewRecorder()
+	screenSection(w, "tok")
+	if strings.Contains(w.Body.String(), `name="micoff"`) {
+		t.Fatal("micoff offered when ShowMicOffHere is false")
+	}
+
+	here = true
+	SetScreen(&ScreenChoices{
+		Styles: []string{"Classic"}, Current: func() int { return 0 }, Choose: func(int) {},
+		ShowMicOffHere: func() bool { return here },
+		ShowMicOff:     func(on bool) { _ = config.Set().Screen().NoMicOffPill(!on) },
+		SubtleMuteRing: func(on bool) { _ = config.Set().Screen().MuteRingSubtle(on) },
+	})
+	w = httptest.NewRecorder()
+	screenSection(w, "tok")
+	body := w.Body.String()
+	for _, want := range []string{`name="micoff" value="yes" style="width:auto" checked`, `name="has_micoff" value="1"`, `name="mutering" value="yes"`} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("missing %q in %s", want, body)
+		}
+	}
+
+	// Posting an older form without has_micoff / has_mutering leaves both untouched.
+	if p := saveScreen(form(screenForm("0", "", false))); p != "" || config.Get().Screen.NoMicOffPill || config.Get().Screen.MuteRingSubtle {
+		t.Fatalf("legacy form changed mute settings: err=%q screen=%+v", p, config.Get().Screen)
+	}
+
+	v := screenForm("0", "", false)
+	v.Set("has_micoff", "1") // unchecked -> off
+	v.Set("has_mutering", "1")
+	v.Set("mutering", "yes")
+	if p := saveScreen(form(v)); p != "" || !config.Get().Screen.NoMicOffPill || !config.Get().Screen.MuteRingSubtle {
+		t.Fatalf("saving micoff=off mutering=on failed: err=%q screen=%+v", p, config.Get().Screen)
+	}
+}

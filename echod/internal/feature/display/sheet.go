@@ -174,6 +174,10 @@ func categoryRows(sv sheetView) (rows []settingRow, note string) {
 			if hasCallScreen {
 				rows = append(rows, settingRow{id: "callscreen", label: tr("call_screen"), sub: tr("page_or_hang_up_button"), kind: ctlChoice, value: callScreenOptions()[callScreenIndex()]})
 			}
+			if muteLightSaysIt() {
+				rows = append(rows, settingRow{id: "micoff", label: tr("show_microphone_off"), sub: micOffSubText(), kind: ctlToggle, on: !config.Get().Screen.NoMicOffPill})
+			}
+			rows = append(rows, muteRingRows()...)
 		}
 		sub := tr("ui_start_assist_open_the_dashboard_or_the_deck_or_nothing")
 		if !hasMicrophone() {
@@ -1227,6 +1231,10 @@ func (d *Display) rowTap(id string, p part, opt int) {
 		d.setAuto(!on, true)
 	case "callbutton":
 		setCallButtonSaved(d.callBtn, !callButton.Load())
+	case "micoff":
+		if muteLightSaysIt() {
+			setMicOffPillSaved(d.micOffSw, config.Get().Screen.NoMicOffPill, d.wake)
+		}
 	case "calpop":
 		_ = config.Set().Calendar().Popups(!config.Get().Calendar.Popups)
 		d.popupSettingsChanged()

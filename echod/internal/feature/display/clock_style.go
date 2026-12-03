@@ -225,6 +225,7 @@ type styleFacts struct {
 	rise, set time.Time
 	sunOK     bool
 	days      []hass.Day
+	hours     []hass.Day
 	next      []hass.Event
 	places    []worldPlace
 	// hadToday is today having had an event that is over now, for the Agenda's "nothing else today".
@@ -258,7 +259,8 @@ func styleFactsFor(style string, now time.Time) (f styleFacts) {
 		events, _ := home.Get().EventsOn(now)
 		f.hadToday = slices.ContainsFunc(events, func(e hass.Event) bool { return !e.End.After(now) })
 	case styleWeather:
-		f.days = home.Get().Forecast() // today's high and low
+		f.days = home.Get().Forecast()
+		f.hours = home.Get().HourlyForecast()
 	case styleWorld:
 		f.places = worldPlaces(config.Get().Screen.WorldClocks)
 	}

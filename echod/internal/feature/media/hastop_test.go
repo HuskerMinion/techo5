@@ -3,6 +3,7 @@ package media
 import (
 	"path/filepath"
 	"testing"
+	"time"
 
 	esphome "github.com/ygelfand/go-esphome-device"
 
@@ -23,20 +24,64 @@ func TestHomeAssistantsStopWithNothingPlayingIsAStop(t *testing.T) {
 	}
 }
 
-// With something of the player's own paused, Home Assistant's stop stays the pause it always was: it
-// is not told as a stop, and nothing listening forgets what it was playing.
-func TestHomeAssistantsStopWithSomethingPausedIsNoStop(t *testing.T) {
+// Home Assistant's stop ends a local stream or radio station back to idle rather than leaving it paused
+// on the clock (#847), while a remote or held track (Music Assistant over Sendspin) is paused so its
+// queue stays resumable.
+func TestHomeAssistantsStopEndsOwnStreamAndPausesRemote(t *testing.T) {
 	config.Use(filepath.Join(t.TempDir(), "state.json"))
 	radio := station(t, nil)
 	d := speaker.NewDriver(speaker.New())
 	p := &Player{stream: NewStream(d, speaker.New(), func() {}, func(string) {}), mp: &esphome.MediaPlayer{}}
 	defer p.stream.Stop()
-	p.stream.Play(radio)
-	p.stream.Pause()
+
 	stopped := 0
 	p.OnStop.Listen(func(struct{}) { stopped++ })
+
+	for _, pauseFirst := range []bool{false, true} {
+		p.stream.Play(radio)
+		if pauseFirst {
+			p.stream.Pause()
+		}
+		before := stopped
+		p.command(esphome.MediaCommand{HasCommand: true, Command: esphome.MediaPlayerStop})
+		if playing, paused := p.Playing(); playing || paused {
+			t.Fatalf("pauseFirst=%v: local stream still playing=%v paused=%v after media_stop", pauseFirst, playing, paused)
+		}
+		if sPlaying, sPaused := p.ScreenState(); sPlaying || sPaused {
+			t.Fatalf("pauseFirst=%v: ScreenState=(%v,%v), want (false,false)", pauseFirst, sPlaying, sPaused)
+		}
+		if st := p.state(); st != esphome.MediaPlayerIdle {
+			t.Fatalf("pauseFirst=%v: state=%v, want MediaPlayerIdle", pauseFirst, st)
+		}
+		if stopped != before+1 {
+			t.Fatalf("pauseFirst=%v: OnStop emitted %d times, want %d", pauseFirst, stopped, before+1)
+		}
+	}
+
+	// Remote track (Music Assistant over Sendspin): media_stop forwards TransportPause and does not emit OnStop.
+	var gotTransport []Transport
+	p.OnTransport.Listen(func(tr Transport) { gotTransport = append(gotTransport, tr) })
+	rel := p.remote.take()
+	p.ExternalTrack("Africa", "Toto", "Toto IV")
+	p.RemoteState("playing")
+	before := stopped
 	p.command(esphome.MediaCommand{HasCommand: true, Command: esphome.MediaPlayerStop})
-	if stopped != 0 {
-		t.Errorf("a stop from Home Assistant with something paused was told as a stop %d times", stopped)
+	if len(gotTransport) != 1 || gotTransport[0] != TransportPause {
+		t.Fatalf("remote track media_stop sent %v, want [TransportPause]", gotTransport)
+	}
+	if stopped != before {
+		t.Fatalf("remote track media_stop emitted OnStop (%d -> %d)", before, stopped)
+	}
+
+	// Held remote track: media_stop keeps the hold without emitting OnStop.
+	p.remote.letGo(rel)
+	p.RemoteState("idle")
+	p.held.Store(heldTrack{remoteTrack: remoteTrack{Title: "Song"}, at: time.Now()})
+	p.command(esphome.MediaCommand{HasCommand: true, Command: esphome.MediaPlayerStop})
+	if _, _, _, ok := p.Held(); !ok {
+		t.Fatal("held remote track was dropped by Home Assistant media_stop")
+	}
+	if stopped != before {
+		t.Fatalf("held track media_stop emitted OnStop (%d -> %d)", before, stopped)
 	}
 }

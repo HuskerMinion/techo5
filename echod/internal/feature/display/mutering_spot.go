@@ -32,18 +32,26 @@ func muteRingSwitch(wake func()) *esphome.Switch {
 		},
 	}
 	s.OnCommand = func(on bool) {
-		if err := config.Set().Screen().MuteRingSubtle(on); err != nil {
-			slog.Error("saving the mute ring setting failed", "err", err)
-			return
-		}
-		setMuteRingSubtle(s, on)
-		slog.Info("screen: subtle mute ring", "on", on)
-		wake()
+		setMuteRingSubtleSaved(s, on, wake)
 	}
 	return s
 }
 
+func setMuteRingSubtleSaved(s *esphome.Switch, on bool, wake func()) {
+	if err := config.Set().Screen().MuteRingSubtle(on); err != nil {
+		slog.Error("saving the mute ring setting failed", "err", err)
+		return
+	}
+	setMuteRingSubtle(s, on)
+	slog.Info("screen: subtle mute ring", "on", on)
+	if wake != nil {
+		wake()
+	}
+}
+
 func setMuteRingSubtle(s *esphome.Switch, on bool) {
 	muteRingSubtle.Store(on)
-	s.Set(on)
+	if s != nil {
+		s.Set(on)
+	}
 }

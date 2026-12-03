@@ -186,6 +186,7 @@ type Feature struct {
 	resumed   int
 	resumedAt time.Time
 	forecast  []hass.Day
+	hourly    []hass.Day
 	fetched   time.Time
 	// own is the weather now as the device fetched it itself (own_weather.go), for a device with no
 	// Home Assistant; ownAt is when.
@@ -319,8 +320,10 @@ func (f *Feature) refreshForecast() {
 		slog.Warn("home: forecast", "err", err)
 		return
 	}
+	// Hourly forecast is optional: integrations without hourly support fall back to daily.
+	hours, _ := hass.Get().HourlyForecast(entity)
 	f.mu.Lock()
-	f.forecast, f.fetched = days, time.Now()
+	f.forecast, f.hourly, f.fetched = days, hours, time.Now()
 	f.mu.Unlock()
 	f.Changed.Emit(struct{}{})
 }
@@ -330,6 +333,13 @@ func (f *Feature) Forecast() []hass.Day {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return append([]hass.Day(nil), f.forecast...)
+}
+
+// HourlyForecast is the hourly forecast as last fetched, if the weather source provides one.
+func (f *Feature) HourlyForecast() []hass.Day {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]hass.Day(nil), f.hourly...)
 }
 
 var (
@@ -361,6 +371,8 @@ func Get() *Feature {
 			shared.mu.Lock()
 			shared.stopped()
 			shared.mu.Unlock()
+			shared.Changed.Emit(struct{}{})
+			shared.pokeMeta()
 		})
 		media.Get().OnEnd.Listen(shared.ended)
 		media.Get().OnUnplayable.Listen(shared.unplayable)
@@ -992,11 +1004,10 @@ func askFor(label string) string {
 // Every caller is a person asking - the Stop row on either panel, the Done button, "go home" by voice -
 // so a stream this device did not start is asked to stop, and any stream of this player's own is ended
 // rather than paused: the row means the music, so the station goes and the page goes back to the clock
-// with it. The rule is who is asking, not what the stream is. Home Assistant's own stop is a different
-// path and stays the pause (see media's command), because that arrives from an automation with nobody
-// necessarily in the room, and a track it paused is still the page's with play on it. A server that will
-// take only a pause gets a pause, because that is the strongest thing it offers, which is what the row
-// did before anything was carried and what it should go on doing.
+// with it. The rule is who is asking, not what the stream is. Home Assistant's own stop ends local
+// streams and stations the same way while leaving a Music Assistant track paused (see media's command).
+// A server that will take only a pause gets a pause, because that is the strongest thing it offers, which
+// is what the row did before anything was carried and what it should go on doing.
 func (f *Feature) Stop() {
 	if Following() {
 		// The page is another room's player: a stop here puts it away, and leaves that music alone.

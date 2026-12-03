@@ -29,10 +29,17 @@ type Place struct {
 	Zone     string // IANA time zone
 }
 
-// Now is the weather at this moment.
+// Hour is one hour of temperature from the hourly forecast.
+type Hour struct {
+	When time.Time
+	Temp float64
+}
+
+// Now is the weather at this moment, with optional hourly temperatures for rolling 24-hour ranges.
 type Now struct {
 	Condition string // Home Assistant's condition names: sunny, clear-night, partlycloudy, ...
 	Temp      float64
+	Hours     []Hour
 }
 
 // Day is one day of the forecast.
@@ -112,6 +119,7 @@ func Forecast(ctx context.Context, lat, lon float64, fahrenheit bool, days int) 
 		"latitude":         {strconv.FormatFloat(lat, 'f', 4, 64)},
 		"longitude":        {strconv.FormatFloat(lon, 'f', 4, 64)},
 		"current":          {"temperature_2m,weather_code,is_day"},
+		"hourly":           {"temperature_2m"},
 		"daily":            {"weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max"},
 		"temperature_unit": {unit},
 		"timezone":         {"auto"},
@@ -123,6 +131,10 @@ func Forecast(ctx context.Context, lat, lon float64, fahrenheit bool, days int) 
 			Code  int     `json:"weather_code"`
 			IsDay int     `json:"is_day"`
 		} `json:"current"`
+		Hourly struct {
+			Time []string   `json:"time"`
+			Temp []*float64 `json:"temperature_2m"`
+		} `json:"hourly"`
 		Daily struct {
 			Time []string   `json:"time"`
 			Code []int      `json:"weather_code"`
@@ -134,7 +146,21 @@ func Forecast(ctx context.Context, lat, lon float64, fahrenheit bool, days int) 
 	if err := get(ctx, forecastURL, q, &out); err != nil {
 		return Now{}, nil, err
 	}
-	now := Now{Condition: Condition(out.Current.Code, out.Current.IsDay == 1), Temp: out.Current.Temp}
+	var hours []Hour
+	for i, t := range out.Hourly.Time {
+		if i >= len(out.Hourly.Temp) || out.Hourly.Temp[i] == nil {
+			continue
+		}
+		when, err := time.ParseInLocation("2006-01-02T15:04", t, time.Local)
+		if err != nil {
+			when, err = time.ParseInLocation("2006-01-02T15:04:05", t, time.Local)
+		}
+		if err != nil {
+			continue
+		}
+		hours = append(hours, Hour{When: when, Temp: *out.Hourly.Temp[i]})
+	}
+	now := Now{Condition: Condition(out.Current.Code, out.Current.IsDay == 1), Temp: out.Current.Temp, Hours: hours}
 	d := out.Daily
 	var ds []Day
 	for i, t := range d.Time {

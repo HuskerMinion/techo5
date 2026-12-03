@@ -7,7 +7,10 @@ import (
 	"image"
 	"image/color"
 	"math"
+	"strconv"
 	"strings"
+	"time"
+	"unicode"
 
 	"golang.org/x/image/font"
 
@@ -17,9 +20,9 @@ import (
 
 // weatherStyle is the clock read from across the room (#813): the time with a large bold day and date on
 // the left three fifths, and on the right two fifths the current reading at the top, a larger icon with
-// wrapped sky words beside it, and translated Max / Min labels over large high and low numbers at the foot.
-// Over weather art or a photo the panels stay light and see-through; with no weather at all the time and
-// date take the whole width.
+// wrapped sky words beside it, and translated Max / Min labels over large next-24-hour high and low numbers
+// at the foot. Over weather art or a photo the panels stay light and see-through; with no weather at all
+// the time and date take the whole width.
 func (r *renderer) weatherStyle(s scene, box image.Rectangle) {
 	if box.Dx() <= 0 || box.Dy() <= 0 {
 		return
@@ -30,6 +33,10 @@ func (r *renderer) weatherStyle(s scene, box image.Rectangle) {
 	}
 	// The weather corner is not drawn, so the panels reach up into its row; the badges' row stays clear.
 	box.Min.Y -= r.s(24)
+	// And when nothing takes the foot of the screen, reach down into the empty footer band too.
+	if !footerBusy(s) && !s.callButton && !r.cardUp && !timersAtFoot(s) && !s.strip && !glanceShows(s, false) && s.nextUp == nil {
+		box.Max.Y += r.s(22)
+	}
 	gap, rad := r.s(16), r.s(22)
 	left := box
 	if w := s.weather; w.Temp != "" || conditionWords(w.Condition) != "" {
@@ -107,8 +114,7 @@ func (r *renderer) weatherPanel(s scene, wi image.Rectangle) {
 	hasTemp := wx.Temp != ""
 	hasIcon := wx.Condition != ""
 	hasSkyRow := hasIcon || sky != ""
-	today, hasHiLo := todayOf(s.style.days, s)
-	hasHiLo = hasHiLo && today.HasHigh && today.HasLow
+	high, low, hasHiLo := weatherRange24(s)
 
 	cx := wi.Min.X + wi.Dx()/2
 	tfPx := r.fitPx(true, 150, wx.Temp, wi.Dx()*9/10)
@@ -129,18 +135,18 @@ func (r *renderer) weatherPanel(s scene, wi image.Rectangle) {
 	cfPx := r.fitPx(false, 34, widest(r, skyRef, lines), tw)
 
 	maxLab, minLab := tr("weather_max"), tr("weather_min")
-	hiStr := fmt.Sprintf("%.0f°", math.Round(today.High)+0)
-	loStr := fmt.Sprintf("%.0f°", math.Round(today.Low)+0)
-	colW := max(wi.Dx()/2-r.s(16), 8)
-	labPx := min(r.fitPx(false, 24, maxLab, colW), r.fitPx(false, 24, minLab, colW))
-	numPx := min(r.fitPx(true, 84, "-88°", colW), r.fitPx(true, 84, hiStr, colW), r.fitPx(true, 84, loStr, colW))
+	hiStr := fmt.Sprintf("%.0f°", math.Round(high)+0)
+	loStr := fmt.Sprintf("%.0f°", math.Round(low)+0)
+	colW := max(wi.Dx()/2-r.s(10), 8)
+	labPx := min(r.fitPx(false, 26, maxLab, colW), r.fitPx(false, 26, minLab, colW))
+	numPx := min(r.fitPx(true, 92, hiStr, colW), r.fitPx(true, 92, loStr, colW))
 
-	build := func(scale float64, curNumPx int) (tf, cf, labF, numF font.Face, rowIcon, lineH, skyH, secGap, hlGap, total int) {
+	build := func(scale float64) (tf, cf, labF, numF font.Face, rowIcon, lineH, skyH, secGap, hlGap, total int) {
 		tf = r.pxFace(true, max(int(float64(tfPx)*scale)/4*4, 8))
 		cfSz := max(int(float64(cfPx)*scale)/4*4, 8)
 		cf = r.pxFace(false, cfSz)
 		labF = r.pxFace(false, max(int(float64(labPx)*scale)/4*4, 8))
-		numF = r.pxFace(true, max(int(float64(curNumPx)*scale)/4*4, 8))
+		numF = r.pxFace(true, max(int(float64(numPx)*scale)/4*4, 8))
 		secGap = max(int(float64(r.s(18))*scale), 4)
 		hlGap = max(int(float64(r.s(10))*scale), 2)
 		lineH = capHeight(cf) * 15 / 10
@@ -172,7 +178,7 @@ func (r *renderer) weatherPanel(s scene, wi image.Rectangle) {
 			blocks++
 		}
 		if hasHiLo {
-			total += capHeight(labF) + hlGap + capHeight(numF) + numF.Metrics().Descent.Ceil()
+			total += capHeight(labF) + hlGap + capHeight(numF)
 			blocks++
 		}
 		if blocks > 1 {
@@ -181,14 +187,14 @@ func (r *renderer) weatherPanel(s scene, wi image.Rectangle) {
 		return
 	}
 
-	tf, cf, labF, numF, rowIcon, lineH, skyH, secGap, hlGap, partsH := build(1, numPx)
-	if over := partsH - wi.Dy(); over > 0 && hasHiLo {
-		shrunk := max(r.s(30), numPx-over*13/10) / 4 * 4
-		tf, cf, labF, numF, rowIcon, lineH, skyH, secGap, hlGap, partsH = build(1, shrunk)
-		numPx = shrunk
-	}
+	tf, cf, labF, numF, rowIcon, lineH, skyH, secGap, hlGap, partsH := build(1)
 	if partsH > wi.Dy() && partsH > 0 {
-		tf, cf, labF, numF, rowIcon, lineH, skyH, secGap, hlGap, partsH = build(float64(wi.Dy())/float64(partsH), numPx)
+		scale := float64(wi.Dy()) / float64(partsH)
+		tf, cf, labF, numF, rowIcon, lineH, skyH, secGap, hlGap, partsH = build(scale)
+		for step := 0; step < 4 && partsH > wi.Dy() && scale > 0.25; step++ {
+			scale *= 0.94
+			tf, cf, labF, numF, rowIcon, lineH, skyH, secGap, hlGap, partsH = build(scale)
+		}
 	}
 
 	y := wi.Min.Y + max(wi.Dy()-partsH, 0)/2
@@ -243,6 +249,66 @@ func (r *renderer) weatherPanel(s scene, wi image.Rectangle) {
 			r.text(numF, numFit, ccx-r.width(numF, numFit)/2, y+capHeight(labF)+hlGap+capHeight(numF), cream)
 		}
 	}
+}
+
+// weatherRange24 returns the high and low temperatures over the rolling next 24 hours when hourly
+// forecast entries are available (clamped with the live reading so the current temperature never sits
+// outside Max / Min), falling back to today's daily forecast clamped with the live reading (#813).
+func weatherRange24(s scene) (high, low float64, ok bool) {
+	live, hasLive := parseTempValue(s.weather.Temp)
+	if !s.now.IsZero() && len(s.style.hours) > 0 {
+		from := s.now.Truncate(time.Hour)
+		until := s.now.Add(24 * time.Hour)
+		for _, h := range s.style.hours {
+			if !h.HasHigh || h.When.Before(from) || h.When.After(until) {
+				continue
+			}
+			if !ok {
+				high, low, ok = h.High, h.High, true
+			} else {
+				high = max(high, h.High)
+				low = min(low, h.High)
+			}
+			if h.HasLow {
+				low = min(low, h.Low)
+			}
+		}
+	}
+	if !ok {
+		today, found := todayOf(s.style.days, s)
+		if !found || !today.HasHigh || !today.HasLow {
+			return 0, 0, false
+		}
+		high, low, ok = today.High, today.Low, true
+	}
+	if hasLive {
+		high = max(high, live)
+		low = min(low, live)
+	}
+	return high, low, true
+}
+
+func parseTempValue(raw string) (float64, bool) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return 0, false
+	}
+	end := 0
+	for i, r := range s {
+		if (i == 0 && (r == '-' || r == '+')) || unicode.IsDigit(r) || r == '.' {
+			end = i + len(string(r))
+			continue
+		}
+		break
+	}
+	if end == 0 {
+		return 0, false
+	}
+	v, err := strconv.ParseFloat(s[:end], 64)
+	if err != nil || math.IsNaN(v) || math.IsInf(v, 0) {
+		return 0, false
+	}
+	return v, true
 }
 
 // fitPx is the pixel size for a style face at size, made smaller until line fits w.

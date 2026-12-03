@@ -79,3 +79,40 @@ func TestShowMicrophoneOffIsOnUntilTurnedOff(t *testing.T) {
 		t.Fatal("turning it on again did not save it or show the pill")
 	}
 }
+
+// On the screen itself, Settings -> Display offers Show Microphone off where a mute light says it,
+// leaves it out where none does, and toggling the row updates the setting, the header and Home Assistant.
+func TestShowMicrophoneOffOnDisplaySheet(t *testing.T) {
+	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	hasRow := func() (settingRow, bool) {
+		rows, _ := categoryRows(sheetView{st: settings{cat: catDisplay, brightness: 70}})
+		for _, r := range rows {
+			if r.id == "micoff" {
+				return r, true
+			}
+		}
+		return settingRow{}, false
+	}
+
+	withMuteLight(t, false, true)
+	if _, ok := hasRow(); ok {
+		t.Fatal("micoff row offered without a mute light")
+	}
+
+	withMuteLight(t, true, true)
+	row, ok := hasRow()
+	if !ok || !row.on {
+		t.Fatalf("micoff row = %+v, ok=%v; want offered and on", row, ok)
+	}
+
+	d := &Display{micOffSw: micOffPillSwitch(func() {}), poke: make(chan struct{}, 1)}
+	setMicOffPill(d.micOffSw, true)
+	d.rowTap("micoff", partMain, 0)
+	if !config.Get().Screen.NoMicOffPill || d.micOffSw.Get() || micOffPillShown() {
+		t.Fatal("tapping micoff off did not save or hide the pill")
+	}
+	d.rowTap("micoff", partMain, 0)
+	if config.Get().Screen.NoMicOffPill || !d.micOffSw.Get() || !micOffPillShown() {
+		t.Fatal("tapping micoff on again did not restore the pill")
+	}
+}

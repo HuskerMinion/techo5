@@ -956,13 +956,10 @@ func (p *Player) command(c esphome.MediaCommand) {
 	case esphome.MediaPlayerUnmute:
 		p.Mute(false)
 	case esphome.MediaPlayerStop:
-		// Stop is what people say to a speaker to make it quiet, and what Home Assistant sends for it:
-		// kept as a pause, so the screen still shows what was playing and play picks it up again. A
-		// track left stopped that long is really over. A track somebody else is playing is theirs to
-		// stop, so the remote is asked to pause it instead.
-		//
-		// With nothing of its own playing or paused there is nothing to keep, and it is a stop like one
-		// here: what would start something again in a moment (a dropped station's put-back) is told.
+		// A remote's track (Music Assistant over Sendspin), or one already held for it, is paused rather
+		// than dropped so the server keeps its queue and play picks it up again. Everything else - a
+		// station, a stream Home Assistant sent with play_media, or a received track - ends back to idle,
+		// just like Done on the screen (#847).
 		//
 		// Counted (StopCount) only when there was music to stop: a stop sent to a room with nothing
 		// playing, as an automation stopping every speaker does, is not somebody stopping the music a page
@@ -970,16 +967,17 @@ func (p *Player) command(c esphome.MediaCommand) {
 		if p.somethingToStop() {
 			p.stops.Add(1)
 		}
-		if playing, paused := p.stream.Playing(); !playing && !paused {
-			p.OnStop.Emit(struct{}{})
+		if _, _, _, held := p.Held(); p.remoteIsTheTrack() || held {
+			p.fromHA(TransportPause)
+			n := p.stoppedAt.Add(1)
+			time.AfterFunc(stoppedFor, func() {
+				if _, paused := p.stream.Playing(); paused && p.stoppedAt.Load() == n {
+					p.stream.Stop()
+				}
+			})
+			break
 		}
-		p.fromHA(TransportPause)
-		n := p.stoppedAt.Add(1)
-		time.AfterFunc(stoppedFor, func() {
-			if _, paused := p.stream.Playing(); paused && p.stoppedAt.Load() == n {
-				p.stream.Stop()
-			}
-		})
+		p.Stop()
 	case esphome.MediaPlayerPause:
 		p.fromHA(TransportPause)
 	case esphome.MediaPlayerPlay:

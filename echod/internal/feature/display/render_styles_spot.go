@@ -133,7 +133,7 @@ func (r *roundRenderer) statusWord(s roundScene, baseline int) {
 	switch {
 	case s.setupAsking:
 		r.centered(r.label, tr("a_browser_is_asking"), baseline, colMuted)
-	case s.muted:
+	case s.muted && micOffPillShown():
 		r.centered(r.label, tr("microphone_off"), baseline, colMuted)
 		if lost != "" {
 			r.centered(r.label, lost, baseline-statusLineH, colTimer)

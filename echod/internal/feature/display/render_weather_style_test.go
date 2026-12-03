@@ -101,3 +101,39 @@ func TestWeatherStyleDraws(t *testing.T) {
 		}
 	}
 }
+
+// Late in the evening (for example 22:17), Met.no's daily[0] covers only the remaining hour of today
+// (Max 5° / Min 5° while live is 4°): weatherRange24 spans the rolling next 24 hours when hourly points
+// are present, clamps with the live reading, and falls back to daily clamped with the live reading (#813).
+func TestWeatherRange24AndDigitSize(t *testing.T) {
+	at := time.Date(2026, 12, 2, 22, 17, 0, 0, time.Local)
+	dailyOnly := scene{
+		now:     at,
+		weather: home.Weather{Condition: "cloudy", Temp: "4°"},
+		style:   styleFacts{days: []hass.Day{{When: at, High: 5, Low: 5, HasHigh: true, HasLow: true}}},
+	}
+	hi, lo, ok := weatherRange24(dailyOnly)
+	if !ok || hi != 5 || lo != 4 {
+		t.Fatalf("daily fallback with live 4°: got (%v, %v, %v), want (5, 4, true)", hi, lo, ok)
+	}
+
+	withHours := dailyOnly
+	withHours.style.hours = []hass.Day{
+		{When: time.Date(2026, 12, 2, 21, 0, 0, 0, time.Local), High: 19, HasHigh: true}, // past hour -> ignored
+		{When: time.Date(2026, 12, 2, 22, 0, 0, 0, time.Local), High: 5, HasHigh: true},
+		{When: time.Date(2026, 12, 3, 4, 0, 0, 0, time.Local), High: 1, HasHigh: true},
+		{When: time.Date(2026, 12, 3, 15, 0, 0, 0, time.Local), High: 11, HasHigh: true},
+		{When: time.Date(2026, 12, 3, 23, 0, 0, 0, time.Local), High: 22, HasHigh: true}, // >24h -> ignored
+	}
+	hi, lo, ok = weatherRange24(withHours)
+	if !ok || hi != 11 || lo != 1 {
+		t.Fatalf("rolling 24h range: got (%v, %v, %v), want (11, 1, true)", hi, lo, ok)
+	}
+
+	// Verify 2-digit Max/Min numbers are no longer clamped by "-88°" on Show 5 at 100%.
+	r := newRenderer(image.NewRGBA(image.Rect(0, 0, showWide, showHigh)))
+	colW := (showWide*2/5)/2 - r.s(28)
+	if got := r.fitPx(true, 92, "74°", colW); got < 84 {
+		t.Errorf("2-digit Max/Min px on Show 5 = %d (colW=%d), want >= 84", got, colW)
+	}
+}

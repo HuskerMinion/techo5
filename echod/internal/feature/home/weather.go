@@ -123,7 +123,7 @@ func (f *Feature) ChooseWeather(entity string) {
 	}
 	slog.Info("home: weather source", "entity", entity)
 	f.mu.Lock()
-	f.forecast = nil
+	f.forecast, f.hourly = nil, nil
 	f.mu.Unlock()
 	// An entity from the home_weather action may not be offered yet: a value outside the options
 	// shows as unknown in Home Assistant. The reconnect below sends the new options.
