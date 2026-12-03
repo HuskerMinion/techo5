@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/HuskerMinion/techo5/echod/pkg/addonapi"
@@ -41,6 +42,14 @@ type LibraryViewer interface {
 	ViewPath() string
 }
 
+// LibraryFolders is a Library that can name the folder the owner chose for an add-on's use, as an
+// opaque string that changes when the choice does ("" when there is none). The server records it with
+// each handle it opens and, when the add-on's libraries change, closes the handles of a use whose
+// folder is no longer the one they were opened in.
+type LibraryFolders interface {
+	UseFolder(id, use string) string
+}
+
 // LibraryFile is an open file: read in ranges, from any goroutine, until Close.
 type LibraryFile interface {
 	io.ReaderAt
@@ -58,12 +67,22 @@ var (
 )
 
 // libraryState holds one add-on's data socket, active data connections, and open file handles,
-// guarded by the server's mu.
+// guarded by the server's mu. changed counts LibraryChanged calls, so an open that raced one checks
+// its use again rather than keep a handle under a folder the owner has taken away.
 type libraryState struct {
 	ln      net.Listener
 	conns   map[net.Conn]bool
 	next    uint32
-	handles map[uint32]LibraryFile
+	handles map[uint32]libraryHandle
+	changed uint64
+}
+
+// libraryHandle is an open file and the use (and that use's folder, from LibraryFolders) it was
+// opened under.
+type libraryHandle struct {
+	f      LibraryFile
+	use    string
+	folder string
 }
 
 // SetLibrary gives the server the device's side of libraries; nil refuses library ops with
@@ -81,20 +100,49 @@ func (s *Server) librarySink() Library {
 }
 
 // LibraryChanged sends each connected session of id a library.state event for each use in its
-// grant, carrying the Library's current Status.
+// grant, carrying the Library's current Status. It first closes and forgets the add-on's open
+// handles of every use the owner has taken away (state none) or pointed at another folder, so files
+// opened there cannot be read on: later reads of those handles answer bad handle.
 func (s *Server) LibraryChanged(id string) {
 	s.mu.Lock()
 	a := s.addons[id]
 	lib := s.library
 	var uses []addonapi.LibraryUse
-	if a != nil && a.grant.Has(addonapi.CapLibraryRead) {
-		uses = slices.Clone(a.grant.Libraries)
+	if a != nil {
+		a.lib.changed++
+		if a.grant.Has(addonapi.CapLibraryRead) {
+			uses = slices.Clone(a.grant.Libraries)
+		}
 	}
 	s.mu.Unlock()
 	if lib == nil || len(uses) == 0 {
 		return
 	}
-	for _, st := range lib.Status(id, uses) {
+	statuses := lib.Status(id, uses)
+	gone := map[string]bool{}
+	folders := map[string]string{}
+	lf, _ := lib.(LibraryFolders)
+	for _, st := range statuses {
+		if st.State == addonapi.LibraryNone {
+			gone[st.Use] = true
+		} else if lf != nil {
+			folders[st.Use] = lf.UseFolder(id, st.Use)
+		}
+	}
+	var revoked []LibraryFile
+	s.mu.Lock()
+	for h, lh := range a.lib.handles {
+		folder, known := folders[lh.use]
+		if gone[lh.use] || (known && folder != lh.folder) {
+			delete(a.lib.handles, h)
+			revoked = append(revoked, lh.f)
+		}
+	}
+	s.mu.Unlock()
+	for _, f := range revoked {
+		_ = f.Close()
+	}
+	for _, st := range statuses {
 		s.Emit(id, addonapi.EventLibraryState, st)
 	}
 }
@@ -195,9 +243,19 @@ func (s *Server) libraryOp(c *conn, req addonapi.Request) (any, error) {
 		}
 		s.mu.Lock()
 		full := len(c.a.lib.handles) >= addonapi.MaxLibraryHandles
-		s.mu.Unlock()
 		if full {
+			s.mu.Unlock()
 			return nil, addonapi.Errorf(addonapi.CodeBusy, "an add-on has at most %d library files open at once", addonapi.MaxLibraryHandles)
+		}
+		// The use's folder and the change count before the open: after a LibraryChanged between here
+		// and keeping the handle, the use is checked again, so no handle outlives the folder it was
+		// opened in.
+		changed := c.a.lib.changed
+		s.mu.Unlock()
+		lf, _ := lib.(LibraryFolders)
+		var folder string
+		if lf != nil {
+			folder = lf.UseFolder(g.ID, o.Use)
 		}
 		ctx, cancel := connContext(c)
 		defer cancel()
@@ -207,6 +265,16 @@ func (s *Server) libraryOp(c *conn, req addonapi.Request) (any, error) {
 		}
 		size := f.Size()
 		s.mu.Lock()
+		for c.a.lib.changed != changed {
+			changed = c.a.lib.changed
+			s.mu.Unlock()
+			st := lib.Status(g.ID, []addonapi.LibraryUse{{ID: o.Use}})
+			if len(st) != 1 || st[0].State == addonapi.LibraryNone || (lf != nil && lf.UseFolder(g.ID, o.Use) != folder) {
+				_ = f.Close()
+				return nil, addonapi.Errorf(addonapi.CodeUnavailable, "the owner changed this use's folder while the file was opening")
+			}
+			s.mu.Lock()
+		}
 		closed := s.addons[g.ID] != c.a || c.a.ctx.Err() != nil || len(c.a.conns) == 0
 		if !closed {
 			select {
@@ -226,14 +294,14 @@ func (s *Server) libraryOp(c *conn, req addonapi.Request) (any, error) {
 			return nil, addonapi.Errorf(addonapi.CodeBusy, "an add-on has at most %d library files open at once", addonapi.MaxLibraryHandles)
 		}
 		if c.a.lib.handles == nil {
-			c.a.lib.handles = map[uint32]LibraryFile{}
+			c.a.lib.handles = map[uint32]libraryHandle{}
 		}
 		c.a.lib.next++
 		if c.a.lib.next == 0 {
 			c.a.lib.next = 1
 		}
 		h := c.a.lib.next
-		c.a.lib.handles[h] = f
+		c.a.lib.handles[h] = libraryHandle{f: f, use: o.Use, folder: folder}
 		s.mu.Unlock()
 		out := addonapi.LibraryHandle{Handle: h, Size: size}
 		if v, ok := f.(LibraryViewer); ok {
@@ -263,7 +331,7 @@ func (s *Server) libraryOp(c *conn, req addonapi.Request) (any, error) {
 			return nil, err
 		}
 		s.mu.Lock()
-		f, ok := c.a.lib.handles[cl.Handle]
+		lh, ok := c.a.lib.handles[cl.Handle]
 		if ok {
 			delete(c.a.lib.handles, cl.Handle)
 		}
@@ -271,7 +339,7 @@ func (s *Server) libraryOp(c *conn, req addonapi.Request) (any, error) {
 		if !ok {
 			return nil, bad("the add-on has no open library handle %d", cl.Handle)
 		}
-		_ = f.Close()
+		_ = lh.f.Close()
 		return nil, nil
 	}
 	return nil, addonapi.Errorf(addonapi.CodeUnknownOp, "there is no op %q", req.Op)
@@ -329,13 +397,18 @@ func (s *Server) serveLibraryConn(a *addon, nc net.Conn) {
 		s.mu.Unlock()
 	}()
 
+	// writeAnswer frees the request's in-flight slot (release) once it holds the write lock, just
+	// before the answer goes out: a client that sends its next request as soon as an answer arrives
+	// then always finds the slot free. Answers waiting for the lock still hold their slots, so at most
+	// MaxLibraryInFlight+1 reads (and their buffers) are alive at once.
 	var wmu sync.Mutex
-	writeAnswer := func(tag, status uint32, data []byte) {
+	writeAnswer := func(tag, status uint32, data []byte, release func()) {
 		var hdr [addonapi.LibraryAnswerSize]byte
 		binary.BigEndian.PutUint32(hdr[0:4], tag)
 		binary.BigEndian.PutUint32(hdr[4:8], status)
 		binary.BigEndian.PutUint32(hdr[8:12], uint32(len(data)))
 		wmu.Lock()
+		release()
 		_ = nc.SetWriteDeadline(time.Now().Add(writeWithin))
 		_, err := nc.Write(hdr[:])
 		if err == nil && len(data) > 0 {
@@ -348,12 +421,20 @@ func (s *Server) serveLibraryConn(a *addon, nc net.Conn) {
 	}
 
 	var wg sync.WaitGroup
+	// Every way out waits for the reads still running before the connection's slot is given back,
+	// so an add-on that drops and redials cannot pile up reads beyond MaxConns × MaxLibraryInFlight.
+	// The connection closes first, so their answers fail at once instead of waiting to be read.
+	defer func() {
+		_ = nc.Close()
+		wg.Wait()
+	}()
 	sem := make(chan struct{}, addonapi.MaxLibraryInFlight)
 	var req [addonapi.LibraryRequestSize]byte
 	for {
 		_ = nc.SetReadDeadline(time.Time{})
 		if _, err := io.ReadFull(nc, req[:1]); err != nil {
 			if errors.Is(err, io.EOF) {
+				// The client is done asking: its last answers still go out.
 				wg.Wait()
 			}
 			return
@@ -377,40 +458,49 @@ func (s *Server) serveLibraryConn(a *addon, nc net.Conn) {
 		}
 		wg.Add(1)
 		go func(tag, handle uint32, offset uint64, length uint32) {
-			defer func() {
-				<-sem
-				wg.Done()
-			}()
+			defer wg.Done()
+			var once sync.Once
+			release := func() { once.Do(func() { <-sem }) }
+			defer release()
+			answer := func(status uint32, data []byte) {
+				writeAnswer(tag, status, data, release)
+				if hook := libraryAnswered.Load(); hook != nil {
+					(*hook)()
+				}
+			}
 			if length > addonapi.MaxLibraryRead {
-				writeAnswer(tag, addonapi.LibraryReadTooLong, nil)
+				answer(addonapi.LibraryReadTooLong, nil)
 				return
 			}
 			s.mu.Lock()
-			f := a.lib.handles[handle]
+			f := a.lib.handles[handle].f
 			s.mu.Unlock()
 			if f == nil {
-				writeAnswer(tag, addonapi.LibraryReadBadHandle, nil)
+				answer(addonapi.LibraryReadBadHandle, nil)
 				return
 			}
 			if length == 0 {
-				writeAnswer(tag, addonapi.LibraryReadOK, nil)
+				answer(addonapi.LibraryReadOK, nil)
 				return
 			}
 			buf := make([]byte, length)
 			n, err := f.ReadAt(buf, int64(offset))
 			switch {
 			case n == int(length) && (err == nil || errors.Is(err, io.EOF)):
-				writeAnswer(tag, addonapi.LibraryReadOK, buf[:n])
+				answer(addonapi.LibraryReadOK, buf[:n])
 			case errors.Is(err, io.EOF):
-				writeAnswer(tag, addonapi.LibraryReadEOF, buf[:n])
+				answer(addonapi.LibraryReadEOF, buf[:n])
 			case err != nil:
-				writeAnswer(tag, addonapi.LibraryReadFailed, nil)
+				answer(addonapi.LibraryReadFailed, nil)
 			default:
-				writeAnswer(tag, addonapi.LibraryReadOK, buf[:n])
+				answer(addonapi.LibraryReadOK, buf[:n])
 			}
 		}(tag, handle, offset, length)
 	}
 }
+
+// libraryAnswered, when set (tests), runs after each data answer is written, before its read ends.
+var libraryAnswered atomic.Pointer[func()]
 
 // libraryDrop closes and forgets every open library handle of the add-on when its last connection
 // closes.
@@ -419,8 +509,8 @@ func (s *Server) libraryDrop(a *addon) {
 	handles := a.lib.handles
 	a.lib.handles = nil
 	s.mu.Unlock()
-	for _, f := range handles {
-		_ = f.Close()
+	for _, lh := range handles {
+		_ = lh.f.Close()
 	}
 }
 
@@ -441,8 +531,8 @@ func (s *Server) libraryClose(a *addon) {
 	for nc := range conns {
 		_ = nc.Close()
 	}
-	for _, f := range handles {
-		_ = f.Close()
+	for _, lh := range handles {
+		_ = lh.f.Close()
 	}
 	_ = os.Remove(filepath.Join(a.dir, addonapi.LibrarySocketName))
 }

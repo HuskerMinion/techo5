@@ -219,6 +219,13 @@ type testViewFile struct {
 
 func (f *testViewFile) ViewPath() string { return f.view }
 
+// UseFolder names the use's folder by its local directory (LibraryFolders).
+func (l *testLibrary) UseFolder(_, use string) string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.dirs[use]
+}
+
 func (l *testLibrary) callCount() int {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -717,5 +724,164 @@ func TestLibraryViewPathAndForget(t *testing.T) {
 	defer lib.mu.Unlock()
 	if !slices.Equal(lib.forgot, []string{"roms/" + name}) {
 		t.Errorf("forgot %v", lib.forgot)
+	}
+}
+
+// A client that keeps exactly MaxLibraryInFlight reads waiting, sending the next as soon as an answer
+// arrives (as addonapi.LibraryData does), is never cut off, even when the server is slow to finish a
+// read after its answer has gone out.
+func TestLibraryDataFullPipelineNeverClosed(t *testing.T) {
+	r, _, romsDir := libraryRig(t)
+	if err := os.WriteFile(filepath.Join(romsDir, "rom.bin"), []byte("0123456789abcdef"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	c := r.dial()
+	h, err := c.LibraryOpen(ctx(t), "roms", "rom.bin", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hook := func() { time.Sleep(2 * time.Millisecond) }
+	libraryAnswered.Store(&hook)
+	t.Cleanup(func() { libraryAnswered.Store(nil) })
+
+	nc, err := net.Dial("unix", librarySockPath(r))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer nc.Close()
+	tag := uint32(0)
+	for range addonapi.MaxLibraryInFlight {
+		tag++
+		writeRawRead(t, nc, tag, h.Handle, 0, 4)
+	}
+	for range 200 {
+		_, status, data := readRawAnswer(t, nc)
+		if status != addonapi.LibraryReadOK || string(data) != "0123" {
+			t.Fatalf("answer: status=%d data=%q", status, data)
+		}
+		tag++
+		writeRawRead(t, nc, tag, h.Handle, 0, 4)
+	}
+	for range addonapi.MaxLibraryInFlight {
+		if _, status, _ := readRawAnswer(t, nc); status != addonapi.LibraryReadOK {
+			t.Fatalf("last answers: status=%d", status)
+		}
+	}
+}
+
+// A data connection that ends on a protocol error keeps its slot until its running reads are done,
+// so dropping and redialing cannot pile up reads.
+func TestLibraryDataErrorWaitsForReads(t *testing.T) {
+	r, lib, romsDir := libraryRig(t)
+	if err := os.WriteFile(filepath.Join(romsDir, "rom.bin"), []byte("0123456789abcdef"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	c := r.dial()
+	h, err := c.LibraryOpen(ctx(t), "roms", "rom.bin", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var blocked atomic.Int32
+	unblock := make(chan struct{})
+	lib.mu.Lock()
+	lib.onRead = func(int64, int) {
+		blocked.Add(1)
+		<-unblock
+	}
+	lib.mu.Unlock()
+
+	nc, err := net.Dial("unix", librarySockPath(r))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer nc.Close()
+	for i := range addonapi.MaxLibraryInFlight {
+		writeRawRead(t, nc, uint32(i+1), h.Handle, 0, 4)
+	}
+	eventually(t, "reads to block", func() bool { return int(blocked.Load()) == addonapi.MaxLibraryInFlight })
+	writeRawRead(t, nc, 99, h.Handle, math.MaxInt64+1, 4)
+	_ = nc.SetReadDeadline(time.Now().Add(5 * time.Second))
+	if n, err := nc.Read(make([]byte, 1)); n != 0 || err == nil {
+		t.Fatalf("malformed offset was not closed: n=%d err=%v", n, err)
+	}
+	conns := func() int {
+		r.s.mu.Lock()
+		defer r.s.mu.Unlock()
+		return len(r.s.addons["meals"].lib.conns)
+	}
+	time.Sleep(50 * time.Millisecond)
+	if got := conns(); got != 1 {
+		t.Fatalf("data connections while its reads run = %d, want 1", got)
+	}
+	close(unblock)
+	eventually(t, "the connection's slot to be given back", func() bool { return conns() == 0 })
+}
+
+// When the owner takes a use away or points it at another folder, the add-on's open handles of that
+// use are closed and answer bad handle; a share going unreachable keeps them.
+func TestLibraryChangedRevokesHandles(t *testing.T) {
+	r, lib, romsDir := libraryRig(t)
+	if err := os.WriteFile(filepath.Join(romsDir, "rom.bin"), []byte("0123456789abcdef"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	biosDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(biosDir, "bios.bin"), []byte("bios"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	lib.mu.Lock()
+	lib.dirs["bios"] = biosDir
+	lib.mu.Unlock()
+	c := r.dial()
+	open := func(use, p string) uint32 {
+		t.Helper()
+		h, err := c.LibraryOpen(ctx(t), use, p, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return h.Handle
+	}
+	rom, bios := open("roms", "rom.bin"), open("bios", "bios.bin")
+	ld, err := addonapi.DialLibraryData(ctx(t), librarySockPath(r))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ld.Close()
+	readOK := func(h uint32) error {
+		_, err := ld.ReadAt(h, make([]byte, 4), 0)
+		return err
+	}
+
+	// Unreachable is not a revocation.
+	lib.mu.Lock()
+	lib.unreachable["roms"] = true
+	lib.mu.Unlock()
+	r.s.LibraryChanged("meals")
+	if err := readOK(rom); err != nil {
+		t.Fatalf("read after unreachable: %v", err)
+	}
+
+	// Another folder for roms closes roms' handle, not bios'.
+	lib.mu.Lock()
+	lib.unreachable["roms"] = false
+	lib.dirs["roms"] = t.TempDir()
+	lib.mu.Unlock()
+	r.s.LibraryChanged("meals")
+	if err := readOK(rom); !errors.Is(err, addonapi.ErrLibraryBadHandle) {
+		t.Fatalf("read after the folder changed = %v, want bad handle", err)
+	}
+	if err := readOK(bios); err != nil {
+		t.Fatalf("other use's read: %v", err)
+	}
+
+	// Taking bios away closes its handle.
+	lib.mu.Lock()
+	delete(lib.dirs, "bios")
+	lib.mu.Unlock()
+	r.s.LibraryChanged("meals")
+	if err := readOK(bios); !errors.Is(err, addonapi.ErrLibraryBadHandle) {
+		t.Fatalf("read after the use was taken away = %v, want bad handle", err)
+	}
+	if got := lib.openFiles.Load(); got != 0 {
+		t.Errorf("open files after revocation = %d, want 0", got)
 	}
 }
