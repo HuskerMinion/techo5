@@ -17,7 +17,7 @@ func (c *fakeClock) After(d time.Duration) <-chan time.Time {
 	return ch
 }
 
-func TestAutoRefreshFiresAtTheFiveSnapshotSlots(t *testing.T) {
+func TestAutoRefreshFiresAfterTheFiveSnapshotSlots(t *testing.T) {
 	start := time.Date(2026, 12, 3, 7, 0, 0, 0, JST)
 	clock := &fakeClock{now: start}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -35,7 +35,7 @@ func TestAutoRefreshFiresAtTheFiveSnapshotSlots(t *testing.T) {
 		t.Fatalf("fired %d times, want %d", len(slots), len(want))
 	}
 	for i, s := range slots {
-		if got := s.In(JST).Format("01/02 15:04"); got != want[i] || !calledAt[i].Equal(s) {
+		if got := s.In(JST).Format("01/02 15:04"); got != want[i] || !calledAt[i].Equal(s.Add(autoRefreshDelay)) {
 			t.Fatalf("slot %d: %s called at %v, want %s", i, got, calledAt[i], want[i])
 		}
 	}
@@ -60,7 +60,7 @@ func (c *jumpClock) After(d time.Duration) <-chan time.Time {
 }
 
 func TestAutoRefreshSkipsASlotPassedByAClockJump(t *testing.T) {
-	clock := &jumpClock{fakeClock: fakeClock{now: time.Date(2026, 12, 3, 7, 59, 0, 0, JST)},
+	clock := &jumpClock{fakeClock: fakeClock{now: time.Date(2026, 12, 3, 8, 14, 0, 0, JST)},
 		to: time.Date(2026, 12, 3, 9, 30, 0, 0, JST)}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -68,6 +68,23 @@ func TestAutoRefreshSkipsASlotPassedByAClockJump(t *testing.T) {
 	RunAutoRefresh(ctx, clock, func(slot time.Time) { slots = append(slots, slot); cancel() })
 	if len(slots) != 1 || slots[0].In(JST).Format("15:04") != "12:00" {
 		t.Fatalf("missed 08:00 slot was fired or 12:00 lost: %v", slots)
+	}
+}
+
+func TestAutoRefreshAfterRestartInsideTheDelay(t *testing.T) {
+	// Started at 08:05, the 08:00 slot is still fetched, at 08:15.
+	clock := &fakeClock{now: time.Date(2026, 12, 3, 8, 5, 0, 0, JST)}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var at time.Time
+	RunAutoRefresh(ctx, clock, func(slot time.Time) {
+		if slot.In(JST).Format("15:04") == "08:00" {
+			at = clock.Now()
+		}
+		cancel()
+	})
+	if at.In(JST).Format("15:04") != "08:15" {
+		t.Fatalf("08:00 slot fetched at %v", at)
 	}
 }
 

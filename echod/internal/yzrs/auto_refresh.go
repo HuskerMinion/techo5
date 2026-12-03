@@ -30,6 +30,11 @@ func NextSnapshotSlot(t time.Time) time.Time {
 	return midnight.AddDate(0, 0, 1).Add(snapshotSlots[0])
 }
 
+// autoRefreshDelay fetches a little after each slot, so the snapshot made at
+// the slot has reached the Worker (owner decision 2026-12-03). It is a fixed
+// offset, not a retry; the freshness deadline (slot + 60 minutes) is unchanged.
+const autoRefreshDelay = 15 * time.Minute
+
 // Clock lets tests run a whole day of slots without waiting.
 type Clock interface {
 	Now() time.Time
@@ -45,13 +50,15 @@ func (SystemClock) After(d time.Duration) <-chan time.Time { return time.After(d
 // jump (for example the first network time after boot) is skipped, not fired.
 const missedSlot = 2 * time.Minute
 
-// RunAutoRefresh calls refresh once per snapshot slot until ctx ends. It wakes
-// at least once a minute so a corrected wall clock is noticed.
+// RunAutoRefresh calls refresh once per snapshot slot, autoRefreshDelay after
+// it, until ctx ends. It wakes at least once a minute so a corrected wall clock
+// is noticed.
 func RunAutoRefresh(ctx context.Context, clock Clock, refresh func(slot time.Time)) {
 	for {
-		slot := NextSnapshotSlot(clock.Now())
+		slot := NextSnapshotSlot(clock.Now().Add(-autoRefreshDelay))
+		due := slot.Add(autoRefreshDelay)
 		for {
-			wait := slot.Sub(clock.Now())
+			wait := due.Sub(clock.Now())
 			if wait <= 0 {
 				break
 			}
@@ -64,7 +71,7 @@ func RunAutoRefresh(ctx context.Context, clock Clock, refresh func(slot time.Tim
 		if ctx.Err() != nil {
 			return
 		}
-		if late := clock.Now().Sub(slot); late <= missedSlot {
+		if late := clock.Now().Sub(due); late <= missedSlot {
 			refresh(slot)
 		}
 	}
