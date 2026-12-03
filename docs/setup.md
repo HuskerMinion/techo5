@@ -1213,7 +1213,7 @@ other Shows don't have the switches.
   answer and a smile as the light goes out. It comes and goes with the light, and at night it is Cue
   and captions too. **Rainbow and anime face** is the same with a girl's face drawn in glowing lines
   instead: hair with a fringe, big eyes with a colored iris and catchlights, lashes, a blush and a
-  small rose mouth, moving the same way.
+  small rose mouth, moving the same way ([see it move](screenshots/turn-rainbow-anime.gif)).
   The screen under a cue keeps working: a tap there does what it always does, and a tap on the
   captions (or Rainbow's card) puts them away. Stop a request by voice or with the stop word. A page
   with buttons to answer (a call, a ringing alarm, the settings, a camera) gets neither the light nor
