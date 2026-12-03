@@ -823,17 +823,20 @@ func TestSmallStepper(t *testing.T) {
 				t.Fatalf("%s, size %q: %v", screen, tc.size, err)
 			}
 			lay := p.layoutScene(&root, room, false, nil)
-			if lay.height != tc.side {
-				t.Errorf("%s, size %q: the stepper is %d tall, want %d", screen, tc.size, lay.height, tc.side)
-			}
-			var minus, plus image.Rectangle
+			var whole, minus, plus image.Rectangle
 			for _, b := range lay.boxes {
-				switch b.step {
-				case -1:
+				switch {
+				case b.b == nil || b.b.Type != addonapi.BlockStepper:
+				case b.step == -1:
 					minus = b.r
-				case 1:
+				case b.step == 1:
 					plus = b.r
+				default:
+					whole = b.r
 				}
+			}
+			if whole.Dy() != tc.side {
+				t.Errorf("%s, size %q: the stepper is %d tall, want %d", screen, tc.size, whole.Dy(), tc.side)
 			}
 			for _, r := range []image.Rectangle{minus, plus} {
 				if r.Dx() != tc.side || r.Dy() != tc.side {
