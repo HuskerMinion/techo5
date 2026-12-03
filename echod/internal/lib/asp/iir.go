@@ -96,11 +96,46 @@ func (c cascade) use(s []iirSection) {
 }
 
 func (c cascade) process(x []float32) {
-	for _, f := range c {
-		for i, v := range x {
-			x[i] = f.step(v)
-		}
+	if len(x) == 0 {
+		return
 	}
+	var prev *biquad
+	for _, f := range c {
+		if f.b0 == 1 && f.b1 == 0 && f.b2 == 0 && f.a1 == 0 && f.a2 == 0 && f.z1 == 0 && f.z2 == 0 {
+			continue
+		}
+		if prev == nil {
+			prev = f
+			continue
+		}
+		runPair(prev, f, x)
+		prev = nil
+	}
+	if prev != nil {
+		prev.run(x)
+	}
+}
+
+// runPair runs two biquad sections in series over x in one memory pass, keeping the float32
+// rounding between them bit-exact to calling step on each section.
+func runPair(a, b *biquad, x []float32) {
+	ab0, ab1, ab2, aa1, aa2 := a.b0, a.b1, a.b2, a.a1, a.a2
+	az1, az2 := a.z1, a.z2
+	bb0, bb1, bb2, ba1, ba2 := b.b0, b.b1, b.b2, b.a1, b.a2
+	bz1, bz2 := b.z1, b.z2
+	for i, v := range x {
+		in1 := float64(v)
+		o1 := ab0*in1 + az1
+		az1 = ab1*in1 - aa1*o1 + az2
+		az2 = ab2*in1 - aa2*o1
+		in2 := float64(float32(o1))
+		o2 := bb0*in2 + bz1
+		bz1 = bb1*in2 - ba1*o2 + bz2
+		bz2 = bb2*in2 - ba2*o2
+		x[i] = float32(o2)
+	}
+	a.z1, a.z2 = az1, az2
+	b.z1, b.z2 = bz1, bz2
 }
 
 func (c cascade) reset() {
