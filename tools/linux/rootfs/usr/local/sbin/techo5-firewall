@@ -9,7 +9,9 @@
 # feature/camstream) and DLNA's SSDP searches (1900/udp, IPv4), and AirPlay 2 (7000/tcp, 319-320/udp, and
 # its senders' own ports, from a chain of its own below),
 # which nothing listens on unless their switches are on; DHCP replies, ping,
-# IPv6 neighbor discovery, and anything answering a connection the device made (calls included). A TCP
+# IPv6 neighbor discovery, and anything answering a connection the device made (calls over TLS included;
+# a plain SIP line's calls come in through a rule echod puts first in INPUT for its server, feature/phone
+# door.go, while the line is open). A TCP
 # segment for a connection that is no longer there is answered with a reset rather than dropped; a new
 # connection to anything else is dropped.
 # Out: everything, as before.
