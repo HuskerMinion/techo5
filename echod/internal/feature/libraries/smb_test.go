@@ -19,7 +19,7 @@ import (
 func TestDialLANRefusesNonLAN(t *testing.T) {
 	savedOwn := netguard.OwnIP
 	t.Cleanup(func() { netguard.OwnIP = savedOwn })
-	netguard.OwnIP = func(ip net.IP) bool { return ip.Equal(net.ParseIP("192.168.1.50")) }
+	netguard.OwnIP = func(ip net.IP) bool { return ip.Equal(net.ParseIP("10.0.0.50")) }
 
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
@@ -31,7 +31,7 @@ func TestDialLANRefusesNonLAN(t *testing.T) {
 		"fe80::1",
 		"224.0.0.1",
 		"0.0.0.0",
-		"192.168.1.50", // device's own LAN address
+		"10.0.0.50", // device's own LAN address
 		"8.8.8.8",
 		"1.1.1.1",
 		"2001:4860:4860::8888",
