@@ -12,8 +12,10 @@ import (
 
 // Rainbow and face, and Rainbow and anime face: Rainbow as it is (render_rainbow.go), the glow round
 // the edge and the words on the card, and over the card, in the room between it and the top of the
-// screen, the Face style's face (turn_face.go) or the anime face (turn_face_anime.go), wide-eyed as the device listens, squinting as it thinks, its mouth moving with the
-// answer and smiling after. It comes and goes with Rainbow's light, so it is never on the screen
+// screen, the Face style's face (turn_face.go) or the anime face (turn_face_anime.go), wide-eyed as
+// the device listens, squinting as it thinks, its mouth moving with the answer and smiling after.
+// Rainbow and big face moves the card to the left and draws a larger, livelier face at the right
+// (turn_face_big.go). Each comes and goes with Rainbow's light, so it is never on the screen
 // without it, and is drawn after it, over a page Rainbow keeps from one frame to the next: nothing of
 // it is kept with the page.
 //
@@ -27,6 +29,10 @@ const (
 	rainbowFaceUp   = 0.64
 	rainbowFaceDown = 0.44
 )
+
+// bigShade is how dark the shade behind the big face is at its middle, with the light on: deeper than
+// the small faces', as the big one sits over more of the page.
+const bigShade = 0.92
 
 // rainbowFaceShade is how dark the shade behind the face is at its middle, 0 to 1, with the light on.
 const rainbowFaceShade = 0.5
@@ -46,25 +52,22 @@ func (r *renderer) rainbowFace(s scene, card image.Rectangle) {
 	if !cueLit(phase) {
 		phase = "lingering"
 	}
-	if rainbowDigitalOn() {
-		// The digital face at the right of the screen, the card aside at the left (rainbowBegin): as
-		// large as the room beside the card holds it, in the middle of it.
+	if rainbowBigOn() {
+		// The big face at the right of the screen, the card aside at the left (rainbowBegin): in a
+		// square band as large as the room beside the card, in the middle of it, the face reaching a
+		// little under 0.4 of the band from its middle even as it starts and hops.
 		room := rainbow.RoomBeside(r.w, r.h)
 		if room.Empty() {
 			return
 		}
-		aspect := digitalFaceAspect()
-		fw, fh := float64(room.Dx()), float64(room.Dx())/aspect
-		if fh > float64(room.Dy()) {
-			fw, fh = float64(room.Dy())*aspect, float64(room.Dy())
-		}
-		cx, cy := float64(room.Min.X+room.Max.X)/2, float64(room.Min.Y+room.Max.Y)/2
-		band := image.Rect(int(cx-fw/2), int(cy-fh/2), int(cx+fw/2), int(cy+fh/2))
-		// A deeper shade than the drawn faces', as the picture is soft and the page under it is not.
-		shade := room.Inset(-room.Dx() / 4)
-		shade.Min.X -= room.Dx() / 3 // and further left, so the clock behind her ends before her cheek does
-		faceShade(r.dst, shade, alpha*0.97, 0.55, card)
-		drawDigitalFace(r.dst, band, eqFor(phase, false, s.now), s.now, alpha)
+		side := min(room.Dx(), room.Dy())
+		cx, cy := (room.Min.X+room.Max.X)/2, (room.Min.Y+room.Max.Y)/2
+		band := image.Rect(cx-side/2, cy-side/2, cx+side/2, cy+side/2)
+		// The shade reaches further left, so the clock under it ends before the face's left eye does.
+		shade := band.Inset(-side / 5)
+		shade.Min.X -= side / 4
+		faceShade(r.dst, shade, alpha*bigShade, 0.5, card)
+		drawBigFace(r.dst, band, eqFor(phase, false, s.now), s.now, bigMood(s.reply, s.failed), alpha)
 		return
 	}
 	room := rainbow.RoomAbove(r.w, r.h)
@@ -146,4 +149,10 @@ func faceShade(dst *image.RGBA, patch image.Rectangle, most, flat float64, excep
 			p[2] = uint8(uint32(p[2]) * kp >> 8)
 		}
 	}
+}
+
+// smooth01 eases t, clamped to 0 to 1, in and out.
+func smooth01(t float64) float64 {
+	t = clamp01(t)
+	return t * t * (3 - 2*t)
 }

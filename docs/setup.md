@@ -1214,10 +1214,13 @@ other Shows don't have the switches.
   and captions too. **Rainbow and anime face** is the same with a girl's face drawn in glowing lines
   instead: hair with a fringe, big eyes with a colored iris and catchlights, lashes, a blush and a
   small rose mouth, moving the same way ([see it move](screenshots/turn-rainbow-anime.gif)).
-  **Rainbow and digital face** moves the card to the left of the screen and puts a woman's face at
-  the right, lit in blue out of falling binary digits on a dark shade: her eyes blink, her mouth
-  moves with the answer, and the digits rain faster and turn violet while the device thinks. At
-  night it is Cue and captions too ([see it move](screenshots/turn-rainbow-digital.gif)).
+  **Rainbow and big face** moves the card to the left of the screen and puts the face, larger and
+  livelier, at the right: it starts with wide eyes and an "o" when woken, tilts its head and nods
+  along while listening, lowers its lids and looks up and about while thinking, and speaks with a
+  mouth that opens with the voice, round on low sounds and wide on high ones. It beams when it is
+  done, and looks sad when a request fails or the answer is sorry. Every part moves on a spring, so
+  it overshoots a little and settles. At night it is Cue and captions too
+  ([see it move](screenshots/turn-rainbow-big.gif)).
   The screen under a cue keeps working: a tap there does what it always does, and a tap on the
   captions (or Rainbow's card) puts them away. Stop a request by voice or with the stop word. A page
   with buttons to answer (a call, a ringing alarm, the settings, a camera) gets neither the light nor

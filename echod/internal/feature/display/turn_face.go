@@ -201,68 +201,8 @@ func drawFaceFaded(dst *image.RGBA, band image.Rectangle, v *eqView, now time.Ti
 	e := turnEnergy(v)
 	ink, glowC, glows := faceColors(v.phase, v.night, ground)
 
-	u := float64(min(band.Dx(), band.Dy()))
-	cx, cy := float64(band.Min.X+band.Max.X)/2, float64(band.Min.Y+band.Max.Y)/2
-	sin, cos := math.Sincos(f.tilt)
-	// toFace is a point on the screen in the face's own coordinates, in shares of u from its middle.
-	toFace := func(x, y float64) (float64, float64) {
-		dx, dy := (x-cx)/u, (y-cy)/u
-		return dx*cos + dy*sin, -dx*sin + dy*cos
-	}
-	// box is the screen's pixels around a part of the face that reaches rx across and ry up and down
-	// from x, y in its coordinates.
-	box := func(x, y, rx, ry float64) image.Rectangle {
-		sx, sy := cx+(x*cos-y*sin)*u, cy+(x*sin+y*cos)*u
-		w := int((rx*math.Abs(cos)+ry*math.Abs(sin))*u) + 2
-		h := int((rx*math.Abs(sin)+ry*math.Abs(cos))*u) + 2
-		return image.Rect(int(sx)-w, int(sy)-h, int(sx)+w, int(sy)+h).Intersect(dst.Rect)
-	}
-	glowR := f.glow
-	if !glows {
-		glowR = 0
-	}
-	// paint lays a part of the face over the pixels of b: dist is how far a point (in face coordinates)
-	// is from its edge, negative inside, and strength how much of it shows. Worked out a 2 by 2 block at
-	// a time, and pixel by pixel only for a block the edge runs through: the glow is soft enough not to
-	// show the blocks, and a frame costs a quarter.
-	px := 1 / u
-	at := func(x, y float64, dist func(x, y float64) float64) float64 {
-		fx, fy := toFace(x, y)
-		return dist(fx, fy) / px
-	}
-	put := func(x, y int, d, strength float64) {
-		// The glow falls away to nothing glowReach out, so it never ends at the edge of b.
-		if q := d * px / glowR; glowR > 0 && d > -0.5 && q < glowReach {
-			fall := 1 - q/glowReach
-			if a := strength * 0.42 * fall * fall / (1 + q*q*3); a > 0.5/255 {
-				turnPut(dst, x, y, glowC, a)
-			}
-		}
-		if d < 0.5 {
-			turnPut(dst, x, y, ink, strength*clamp01(0.5-d))
-		}
-	}
-	paint := func(b image.Rectangle, strength float64, dist func(x, y float64) float64) {
-		strength *= alpha
-		if strength <= 0.01 {
-			return
-		}
-		for y := b.Min.Y; y < b.Max.Y; y += 2 {
-			for x := b.Min.X; x < b.Max.X; x += 2 {
-				d := at(float64(x)+1, float64(y)+1, dist)
-				if math.Abs(d) < 2.5 {
-					for k := range 4 {
-						xx, yy := x+k%2, y+k/2
-						put(xx, yy, at(float64(xx)+0.5, float64(yy)+0.5, dist), strength)
-					}
-					continue
-				}
-				for k := range 4 {
-					put(x+k%2, y+k/2, d, strength)
-				}
-			}
-		}
-	}
+	fp := newFacePaint(dst, band, f.tilt, f.glow, ink, glowC, glows, alpha)
+	glowR, box, paint := fp.glowR, fp.box, fp.paint
 
 	// The eyes: rounded, swelling with a voice being heard, closing to a line for a blink.
 	swell := 1 + f.listenDepth*e
@@ -320,5 +260,90 @@ func drawFaceFaded(dst *image.RGBA, band image.Rectangle, v *eqView, now time.Ti
 		paint(box(dx, dy, r+glowR*glowReach, r+glowR*glowReach), f.dots*pulse, func(x, y float64) float64 {
 			return math.Hypot(x-dx, y-dy) - r
 		})
+	}
+}
+
+// facePaint draws the parts of a face of glowing strokes (the Face style's, and Rainbow and big
+// face's) in a band of dst: each part given by how far a point is from its edge, in the face's own
+// coordinates, shares of the band's side from its middle, turned by the face's tilt.
+type facePaint struct {
+	dst        *image.RGBA
+	u, cx, cy  float64
+	sin, cos   float64
+	glowR      float64 // how far the glow reaches, 0 for none
+	ink, glowC color.RGBA
+	alpha      float64
+}
+
+func newFacePaint(dst *image.RGBA, band image.Rectangle, tilt, glow float64, ink, glowC color.RGBA, glows bool, alpha float64) *facePaint {
+	fp := &facePaint{
+		dst: dst, u: float64(min(band.Dx(), band.Dy())),
+		cx: float64(band.Min.X+band.Max.X) / 2, cy: float64(band.Min.Y+band.Max.Y) / 2,
+		glowR: glow, ink: ink, glowC: glowC, alpha: alpha,
+	}
+	fp.sin, fp.cos = math.Sincos(tilt)
+	if !glows {
+		fp.glowR = 0
+	}
+	return fp
+}
+
+// toFace is a point on the screen in the face's own coordinates, in shares of u from its middle.
+func (fp *facePaint) toFace(x, y float64) (float64, float64) {
+	dx, dy := (x-fp.cx)/fp.u, (y-fp.cy)/fp.u
+	return dx*fp.cos + dy*fp.sin, -dx*fp.sin + dy*fp.cos
+}
+
+// box is the screen's pixels around a part of the face that reaches rx across and ry up and down
+// from x, y in its coordinates.
+func (fp *facePaint) box(x, y, rx, ry float64) image.Rectangle {
+	cos, sin, u := fp.cos, fp.sin, fp.u
+	sx, sy := fp.cx+(x*cos-y*sin)*u, fp.cy+(x*sin+y*cos)*u
+	w := int((rx*math.Abs(cos)+ry*math.Abs(sin))*u) + 2
+	h := int((rx*math.Abs(sin)+ry*math.Abs(cos))*u) + 2
+	return image.Rect(int(sx)-w, int(sy)-h, int(sx)+w, int(sy)+h).Intersect(fp.dst.Rect)
+}
+
+// paint lays a part of the face over the pixels of b: dist is how far a point (in face coordinates)
+// is from its edge, negative inside, and strength how much of it shows. Worked out a 2 by 2 block at
+// a time, and pixel by pixel only for a block the edge runs through: the glow is soft enough not to
+// show the blocks, and a frame costs a quarter.
+func (fp *facePaint) paint(b image.Rectangle, strength float64, dist func(x, y float64) float64) {
+	strength *= fp.alpha
+	if strength <= 0.01 {
+		return
+	}
+	px := 1 / fp.u
+	glowR := fp.glowR
+	at := func(x, y float64) float64 {
+		fx, fy := fp.toFace(x, y)
+		return dist(fx, fy) / px
+	}
+	put := func(x, y int, d float64) {
+		// The glow falls away to nothing glowReach out, so it never ends at the edge of b.
+		if q := d * px / glowR; glowR > 0 && d > -0.5 && q < glowReach {
+			fall := 1 - q/glowReach
+			if a := strength * 0.42 * fall * fall / (1 + q*q*3); a > 0.5/255 {
+				turnPut(fp.dst, x, y, fp.glowC, a)
+			}
+		}
+		if d < 0.5 {
+			turnPut(fp.dst, x, y, fp.ink, strength*clamp01(0.5-d))
+		}
+	}
+	for y := b.Min.Y; y < b.Max.Y; y += 2 {
+		for x := b.Min.X; x < b.Max.X; x += 2 {
+			d := at(float64(x)+1, float64(y)+1)
+			if math.Abs(d) < 2.5 {
+				for k := range 4 {
+					xx, yy := x+k%2, y+k/2
+					put(xx, yy, at(float64(xx)+0.5, float64(yy)+0.5))
+				}
+				continue
+			}
+			for k := range 4 {
+				put(x+k%2, y+k/2, d)
+			}
+		}
 	}
 }

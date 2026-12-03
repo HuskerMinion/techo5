@@ -159,20 +159,19 @@ func TestRainbowFaceStaysAboveTheCard(t *testing.T) {
 	}
 }
 
-// Rainbow and digital face puts the card at the left and the face beside it at the right: the card is
-// never over the room the face is drawn in, the face is drawn through the turn, and the card goes back
-// to the middle for plain Rainbow once the turn is over.
-func TestDigitalFaceBesideTheCard(t *testing.T) {
+// Rainbow and big face puts the card at the left and the face beside it at the right: the card is
+// never over the room the face is drawn in, and the face is drawn through the turn.
+func TestBigFaceBesideTheCard(t *testing.T) {
 	if !hasRainbow {
 		t.Skip("no Rainbow on this device")
 	}
 	config.Use(filepath.Join(t.TempDir(), "state.json"))
 	t.Cleanup(func() { _ = config.Set().Screen().TurnStyle("") })
 	for _, panel := range showPanels() {
-		if err := config.Set().Screen().TurnStyle("rainbowdigital"); err != nil {
+		if err := config.Set().Screen().TurnStyle("rainbowbig"); err != nil {
 			t.Fatal(err)
 		}
-		faceState.set = false
+		bigSpring.set = false
 		r := newRenderer(image.NewRGBA(image.Rect(0, 0, panel.wide, panel.high)))
 		room := rainbow.RoomBeside(panel.wide, panel.high)
 		if room.Dx() < 100 || room.Dy() < 150 {
@@ -195,15 +194,16 @@ func TestDigitalFaceBesideTheCard(t *testing.T) {
 				}
 			}
 			if r.rainbow.Light() > 0.5 {
-				// The face is blue: down the room's middle, many of its pixels are much bluer than red.
-				blue := 0
-				x := (room.Min.X + room.Max.X) / 2
-				for y := room.Min.Y; y < room.Max.Y; y++ {
-					if c := r.dst.RGBAAt(x, y); int(c.B) > int(c.R)+40 {
-						blue++
+				// The face is drawn: the room has pixels of its cool white ink (the clock's ink is warm).
+				ink := 0
+				for y := room.Min.Y; y < room.Max.Y; y += 3 {
+					for x := room.Min.X; x < room.Max.X; x += 3 {
+						if c := r.dst.RGBAAt(x, y); c.R > 200 && c.G > 200 && c.B > 200 && c.B >= c.R {
+							ink++
+						}
 					}
 				}
-				if blue > room.Dy()/4 {
+				if ink > 40 {
 					lit++
 				}
 			}
@@ -214,22 +214,33 @@ func TestDigitalFaceBesideTheCard(t *testing.T) {
 	}
 }
 
-// The digital face's picture is read, and is the size the parts' places are given for.
-func TestDigitalFacePicture(t *testing.T) {
-	w, h, v, m := digitalFaceMap()
-	if w != 90 || h != 125 || len(v) != w*h || len(m) != w*h {
-		t.Fatalf("the face is %d by %d (%d values), want 90 by 125", w, h, len(v))
+// The big face is sad for a failed request or an answer that is sorry, bright for one with an
+// exclamation mark, and plainly friendly otherwise.
+func TestBigMood(t *testing.T) {
+	for _, c := range []struct{ reply, failed, want string }{
+		{"Done, the kitchen lights are on.", "", ""},
+		{"", "timeout", "sad"},
+		{"Sorry, I couldn't find a device called that.", "", "sad"},
+		{"Leider kenne ich dieses Gerät nicht.", "", "sad"},
+		{"К сожалению, я не знаю.", "", "sad"},
+		{"Happy birthday!", "", "bright"},
+	} {
+		if got := bigMood(c.reply, c.failed); got != c.want {
+			t.Errorf("bigMood(%q, %q) = %q, want %q", c.reply, c.failed, got, c.want)
+		}
 	}
 }
 
-// One frame of the digital face, the size it is drawn on a Show 8.
-func BenchmarkDigitalFace(b *testing.B) {
+// One frame of the big face, the size it is drawn on a Show 8.
+func BenchmarkBigFace(b *testing.B) {
 	dst := image.NewRGBA(image.Rect(0, 0, show8Wide, show8High))
 	room := rainbow.RoomBeside(show8Wide, show8High)
+	side := min(room.Dx(), room.Dy())
+	band := image.Rect(room.Min.X, room.Min.Y, room.Min.X+side, room.Min.Y+side)
 	at := time.Now()
 	for b.Loop() {
 		at = at.Add(50 * time.Millisecond)
-		drawDigitalFace(dst, room, eqFor("replying", false, at), at, 1)
+		drawBigFace(dst, band, eqFor("replying", false, at), at, "", 1)
 	}
 }
 
@@ -264,7 +275,7 @@ func TestRainbowFaceShots(t *testing.T) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	for _, style := range []string{"rainbowface", "rainbowanime", "rainbowdigital"} {
+	for _, style := range []string{"rainbowface", "rainbowanime", "rainbowbig"} {
 		for _, panel := range showPanels() {
 			rainbowFaceFramesFrom(t, style, panel.wide, panel.high, 9, time.Now(), true, func(at float64, img *image.RGBA) {
 				n := int(math.Round(at * 20))

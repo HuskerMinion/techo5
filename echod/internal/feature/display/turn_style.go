@@ -39,7 +39,7 @@ var turnStyles = offered([]turnStyle{
 	{"Rainbow", "rainbow"},
 	{"Rainbow and face", "rainbowface"},
 	{"Rainbow and anime face", "rainbowanime"},
-	{"Rainbow and digital face", "rainbowdigital"},
+	{"Rainbow and big face", "rainbowbig"},
 })
 
 // offered is styles without those this screen does not offer.
@@ -55,7 +55,7 @@ func offered(styles []turnStyle) []turnStyle {
 
 // isRainbow is whether a turn screen's value is one of Rainbow's: on its own, or with a face.
 func isRainbow(v string) bool {
-	return v == "rainbow" || v == "rainbowface" || v == "rainbowanime" || v == "rainbowdigital"
+	return v == "rainbow" || v == "rainbowface" || v == "rainbowanime" || v == "rainbowbig"
 }
 
 func turnStyleOptions() []string {
