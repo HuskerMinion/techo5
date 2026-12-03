@@ -277,7 +277,9 @@ var (
 func weatherRange24(s scene) (high, low float64, ok bool) {
 	live, hasLive := parseTempValue(s.weather.Temp)
 	if !s.now.IsZero() && len(s.style.hours) > 0 {
-		from := s.now.Truncate(time.Hour)
+		// The entry covering now started within the last hour. Not Truncate(time.Hour): that rounds in
+		// UTC, so in a zone half an hour off it dropped the current hour's entry for half of each hour.
+		from := s.now.Add(-time.Hour + time.Nanosecond)
 		until := s.now.Add(24 * time.Hour)
 		for _, h := range s.style.hours {
 			if !h.HasHigh || h.When.Before(from) || h.When.After(until) {

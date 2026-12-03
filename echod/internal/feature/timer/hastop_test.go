@@ -136,3 +136,19 @@ func TestARefusedStopLooksTheListUpAgain(t *testing.T) {
 		t.Errorf("looked the list up %d times, want again after the refusal", f.lookups)
 	}
 }
+
+// Home Assistant restarting during a later look-up keeps the list found before, so Stop does not
+// disappear for minutes (a Gemini review finding).
+func TestAFailedLookUpKeepsTheListFoundBefore(t *testing.T) {
+	f := houseWithOurList()
+	useHAFake(t, f)
+	lookUpList()
+	f.regErr = errors.New("home assistant restarting")
+	lookUpList()
+	haList.mu.Lock()
+	got := haList.entity
+	haList.mu.Unlock()
+	if got != "timer_list.office_timers" {
+		t.Errorf("after a failed look-up the list is %q, want the one found before", got)
+	}
+}

@@ -189,7 +189,11 @@ func (r *renderer) timerBanner(s scene, y int) {
 	cw = min(cw, r.s(420))
 	x := (r.margin + right - (cw*len(shown) + gap*(len(shown)-1))) / 2
 	pad := r.s(16)
-	r.setTimersAt(image.Rect(x, top, r.w-r.margin, bot).Inset(-r.s(8)))
+	end := x + cw*len(shown) + gap*(len(shown)-1) // the cards' own end, or the "+n" after them
+	if more > 0 {
+		end = r.w - r.margin
+	}
+	r.setTimersAt(image.Rect(x, top, end, bot).Inset(-r.s(8)))
 	for _, t := range shown {
 		b := image.Rect(x, top, x+cw, bot)
 		r.roundRect(b, r.s(12), surface(4))

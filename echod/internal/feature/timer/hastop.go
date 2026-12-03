@@ -101,7 +101,11 @@ func lookUpList() {
 	defer cancel()
 	devices, entities, err := haRegistry(ctx)
 	if err != nil {
+		// Home Assistant restarting or slow: keep what was found before rather than hide Stop.
 		slog.Debug("timer: asking Home Assistant for its registries", "err", err)
+		haList.mu.Lock()
+		entity = haList.entity
+		haList.mu.Unlock()
 		return
 	}
 	entity = listOf(devices, entities, mac)

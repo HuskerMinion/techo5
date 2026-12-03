@@ -39,6 +39,9 @@ var state struct {
 	// lifted expires by itself, and an alarm that cannot be silenced by a bug is worth more than
 	// one that can.
 	until time.Time
+	// cut is whether this hush has cut the chime playing yet: a Hold starts one that has not, so the
+	// first Hush during it still cuts.
+	cut bool
 
 	// offer is when a silenced ring stops waiting for an answer. Zero means nothing was silenced.
 	//
@@ -100,7 +103,12 @@ func IsSounding() bool {
 //
 // It does nothing when nothing is ringing, so a near miss in a quiet room costs nothing.
 func Hush() {
-	if hold() {
+	state.mu.Lock()
+	holdLocked()
+	cut := state.sounding > 0 && !state.cut
+	state.cut = state.cut || cut
+	state.mu.Unlock()
+	if cut {
 		cutChime()
 	}
 }
@@ -108,22 +116,28 @@ func Hush() {
 // Hold holds the chime back like Hush but lets the round playing finish: for a gap the device makes
 // for itself, such as an alarm's words (spoken), where the chime that just started is what turns
 // somebody's head and cutting it would leave the alarm silent until the words come.
-func Hold() { hold() }
-
-// hold starts or pushes out the hush, and reports whether one started (nothing was held back yet).
-func hold() bool {
+//
+// A hush said during a hold still cuts once (state.cut), so a "stop" over an alarm's first chime is
+// heard as at any other time.
+func Hold() {
 	state.mu.Lock()
+	defer state.mu.Unlock()
+	holdLocked()
+}
+
+// holdLocked starts or pushes out the hush, with state.mu held. A hush that starts has cut nothing
+// yet (state.cut), so a Hush in it cuts once, whether a Hold or a Hush started it.
+func holdLocked() {
 	if state.sounding == 0 {
-		state.mu.Unlock()
-		return false
+		return
 	}
 	now := state.now()
-	starts := !now.Before(state.until)
+	if !now.Before(state.until) {
+		state.cut = false
+	}
 	if end := now.Add(HushFor); end.After(state.until) {
 		state.until = end
 	}
-	state.mu.Unlock()
-	return starts
 }
 
 // Hushed reports whether the chime should be skipped this time round the ring loop.

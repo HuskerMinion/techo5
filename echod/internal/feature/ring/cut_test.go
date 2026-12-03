@@ -63,7 +63,11 @@ func TestAHoldLetsTheChimePlayingFinish(t *testing.T) {
 	}
 	now = now.Add(HushFor / 2)
 	Hush()
-	if *n != 0 {
-		t.Errorf("a hush during a hold cut the chime (%d); it is already held back", *n)
+	if *n != 1 {
+		t.Errorf("a stop near miss during a hold cut %d chimes, want 1: the first chime may still be playing", *n)
+	}
+	Hush()
+	if *n != 1 {
+		t.Errorf("a second near miss in the same hush cut again (%d)", *n)
 	}
 }

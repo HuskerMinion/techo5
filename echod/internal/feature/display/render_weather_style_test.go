@@ -137,3 +137,23 @@ func TestWeatherRange24AndDigitSize(t *testing.T) {
 		t.Errorf("2-digit Max/Min px on Show 5 = %d (colW=%d), want >= 84", got, colW)
 	}
 }
+
+// In a zone half an hour off UTC (India), the hour's entry that started at :00 local still counts at
+// :45: the window starts at the entry covering now, not at a UTC-rounded hour (a Gemini review finding).
+func TestWeatherRange24InAHalfHourZone(t *testing.T) {
+	ist := time.FixedZone("IST", 5*3600+1800)
+	at := time.Date(2026, 12, 2, 14, 45, 0, 0, ist)
+	s := scene{
+		now:     at,
+		weather: home.Weather{Condition: "sunny", Temp: "30°"},
+		style: styleFacts{hours: []hass.Day{
+			{When: time.Date(2026, 12, 2, 13, 0, 0, 0, ist), High: 40, HasHigh: true}, // past -> ignored
+			{When: time.Date(2026, 12, 2, 14, 0, 0, 0, ist), High: 33, HasHigh: true}, // covers now
+			{When: time.Date(2026, 12, 3, 3, 0, 0, 0, ist), High: 21, HasHigh: true},
+		}},
+	}
+	hi, lo, ok := weatherRange24(s)
+	if !ok || hi != 33 || lo != 21 {
+		t.Fatalf("half-hour zone at :45: got (%v, %v, %v), want (33, 21, true)", hi, lo, ok)
+	}
+}
