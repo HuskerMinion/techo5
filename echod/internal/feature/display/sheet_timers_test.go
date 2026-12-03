@@ -27,3 +27,24 @@ func TestTimerRowsShowASilentTimerWithoutStop(t *testing.T) {
 		t.Errorf("the silent timer is %+v, want it shown as Home Assistant's, without Stop", r)
 	}
 }
+
+// A timer Home Assistant holds (one set by voice) gets Stop when the device can ask Home Assistant to
+// cancel it, and is shown without one when it can't (D#850); a silent timer never gets one.
+func TestHomeAssistantTimersGetStopWhenTheyCanBeStopped(t *testing.T) {
+	sv := sheetView{timers: []timer.Countdown{
+		{ID: "01JTIMERULID", Name: "Pasta", Left: time.Minute, Active: true},
+		{ID: "local:join", Name: "Pairing", Left: time.Minute, Active: true, Local: true, Silent: true},
+	}}
+	old := haStoppable
+	t.Cleanup(func() { haStoppable = old })
+	for _, can := range []bool{true, false} {
+		haStoppable = func() bool { return can }
+		rows := timerRows(sv)
+		if got := rows[0].kind == ctlButton && rows[0].button == tr("stop"); got != can {
+			t.Errorf("stoppable %v: Home Assistant's timer row %+v", can, rows[0])
+		}
+		if rows[1].button != "" {
+			t.Errorf("stoppable %v: the silent timer got a button: %+v", can, rows[1])
+		}
+	}
+}

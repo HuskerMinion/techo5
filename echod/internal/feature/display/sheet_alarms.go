@@ -16,6 +16,7 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/feature/ring"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/timer"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/locale"
+	"github.com/HuskerMinion/techo5/echod/internal/lib/safe"
 )
 
 // The settings screen's Alarms & Timers card: the alarms, then how they ring. A tap on an alarm opens
@@ -104,12 +105,14 @@ func (v cardView) withRows(rows ...settingRow) cardView {
 }
 
 // timerRows are the Alarms & Timers card's timers: what is counting down now, then a row that sets
-// one. A timer set here can be stopped here; one from Home Assistant is stopped where it was set, so
-// it is shown and left alone. A silent one (timer_start_silent) is held here but is an automation's
+// one. A timer set here can be stopped here; so can one from Home Assistant, a timer set by voice, when
+// the device can ask Home Assistant to cancel it (timer.HAStoppable: a token, and Home Assistant 2026.12
+// or later); otherwise it is shown and left alone. A silent one (timer_start_silent) is held here but is an automation's
 // wait, which the automation ends itself: stopping it here would only hide the countdown while the
 // automation waited on, so it is shown as Home Assistant's are.
 func timerRows(sv sheetView) []settingRow {
 	var rows []settingRow
+	haStop := haStoppable()
 	for _, c := range sv.timers {
 		if !c.Active {
 			continue
@@ -122,7 +125,7 @@ func timerRows(sv sheetView) []settingRow {
 			where += " · " + c.Name
 		}
 		row := settingRow{id: "timer:" + c.ID, label: timerLeft(c.Left), sub: where, bold: true, kind: ctlValue, value: tr("ui_running")}
-		if c.Local && !c.Silent {
+		if c.Local && !c.Silent || !c.Local && haStop {
 			row.kind, row.button, row.value = ctlButton, tr("stop"), ""
 		}
 		rows = append(rows, row)
@@ -131,6 +134,9 @@ func timerRows(sv sheetView) []settingRow {
 	return append(rows, settingRow{id: "newtimer", label: tr("new_timer"),
 		sub: tr("ui_rings_from_this_device_itself"), kind: ctlButton, button: tr("ui_set")})
 }
+
+// haStoppable is timer.HAStoppable, a variable for tests.
+var haStoppable = timer.HAStoppable
 
 // timerLeft is how long a timer has to run, as the row says it: minutes and seconds under an hour,
 // hours and minutes over it.
@@ -348,11 +354,17 @@ func (d *Display) editDraft(f func(*alarmDraft)) {
 // was one of theirs.
 func (d *Display) alarmRowTap(id string, p part, opt int) bool {
 	if key, ok := strings.CutPrefix(id, "timer:"); ok {
-		// Only the device's own stop here; Home Assistant's row has no button to tap, and neither has a
-		// silent timer's, whose automation ends it.
+		// The device's own timer is stopped here, and Home Assistant's is asked to stop where its row has
+		// the button (timerRows); a silent timer's row has none, its automation ends it.
 		for _, c := range timer.Get().List(time.Now()) {
-			if c.ID == key && !c.Silent {
+			switch {
+			case c.ID != key || c.Silent:
+			case c.Local:
 				timer.Get().Cancel(key)
+			default:
+				// Home Assistant's: asked over the network, off the screen's loop; the row goes when Home
+				// Assistant says the timer was canceled.
+				safe.Go("timer: stop in Home Assistant", func() { timer.StopHA(key) })
 			}
 		}
 		return true

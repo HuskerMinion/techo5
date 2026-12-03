@@ -1218,7 +1218,11 @@ other Shows don't have the switches.
   clock keeps the whole screen. **Banner** is a card for each across the foot. **Big** puts the
   soonest's countdown in place of the clock, with the time of day under it. A finished timer rings
   the same way in every style. A tap on the timers, in any style, opens **Alarms & Timers**, which
-  lists every running timer, those past the "+1" included.
+  lists every running timer, those past the "+1" included, each with **Stop**. A timer set by voice is
+  Home Assistant's, and has Stop there when the device has its Home Assistant token (the one the drawn
+  dashboards use) and Home Assistant is 2026.12 or later, which keeps each device's voice timers in a
+  timer list of its own; otherwise it shows "From Home Assistant" and is stopped by voice or in Home
+  Assistant.
 - **Subtle mute ring** (Spot, under Settings → **Display**, on the setup page's Screen tab, and in Home
   Assistant): the red ring shown while the microphones are muted is drawn thin and in a dimmer red, so it
   doesn't light up a dark room.
