@@ -571,7 +571,7 @@ func (c *fileCache) open(ctx context.Context, libID, fullPath, target string, si
 				continue
 			}
 		}
-		if c.limit <= 0 || size > c.limit {
+		if c.limit <= 0 || size < 0 || size > c.limit {
 			if elem, ok := c.entries[key]; ok {
 				_, _ = c.removeEntryLocked(elem)
 			}
@@ -603,6 +603,12 @@ func (c *fileCache) open(ctx context.Context, libID, fullPath, target string, si
 		f, err := c.fetchAndStore(ctx, libID, fullPath, target, hash, key, size, mtimeSec, clearGen, libGen, keyGen, view, openRemote)
 
 		c.mu.Lock()
+		if err != nil && !errors.Is(err, errCacheSkip) && (c.clearGen != clearGen || c.libGen[libID] != libGen) {
+			// Free up space or a library change took the folder away mid-fetch: whatever failed
+			// after that, the file is read from the share instead (the manager re-checks the
+			// library before handing it out).
+			err = errCacheSkip
+		}
 		fl.err = err
 		delete(c.inflight, key)
 		close(fl.done)
@@ -696,7 +702,12 @@ func (c *fileCache) writeTempMeta(libDir, hash string, meta cacheMeta) (string, 
 
 func (c *fileCache) fetchAndStore(ctx context.Context, libID, fullPath, target, hash, key string, expectedSize, mtimeSec int64, clearGen, libGen, keyGen uint64, view viewSpec, openRemote func(context.Context) (ShareFile, error)) (serve.LibraryFile, error) {
 	c.mu.Lock()
-	overBudget := dayKey(c.now()) == c.writeDay && c.writtenToday+expectedSize > dailyWriteBudget
+	today := c.writtenToday
+	if dayKey(c.now()) != c.writeDay {
+		today = 0
+	}
+	// Fetches in progress count as written: parallel keeps must not all pass on the same total.
+	overBudget := today+c.reserved+expectedSize > dailyWriteBudget
 	c.mu.Unlock()
 	if overBudget {
 		return nil, errCacheSkip
@@ -868,6 +879,9 @@ func (c *fileCache) copyFromShare(ctx context.Context, dst io.Writer, src io.Rea
 		}
 		if rerr != nil {
 			if errors.Is(rerr, io.EOF) {
+				if off > size {
+					return off, errCacheSkip // the last read brought the byte past size
+				}
 				return off, nil
 			}
 			return off, rerr
@@ -1104,4 +1118,18 @@ func viewErr(err error) string {
 		return ""
 	}
 	return "failed"
+}
+
+// dropView removes one view link and forgets it, leaving the cached file and its other views.
+func (c *fileCache) dropView(vp string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if key, ok := c.viewOwner[vp]; ok {
+		if elem, ok := c.entries[key]; ok {
+			delete(elem.Value.(*cacheEntry).views, vp)
+		}
+		delete(c.viewOwner, vp)
+	}
+	_ = os.Remove(vp)
+	c.pruneEmptyViewDirsLocked(filepath.Dir(vp))
 }

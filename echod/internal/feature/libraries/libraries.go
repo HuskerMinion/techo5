@@ -474,20 +474,24 @@ func (m *Manager) Stat(ctx context.Context, id, use, reqPath string) (addonapi.L
 // Open hard-links the file into a private read-only view whose path is returned by ViewPath. If
 // the file does not fit in the cache, Open falls back to reading directly from the share.
 func (m *Manager) Open(ctx context.Context, id, use, reqPath string, keep bool) (serve.LibraryFile, error) {
-	lib, root, err := m.resolveUse(id, use)
-	if err != nil {
-		return nil, err
-	}
+	m.mu.Lock()
+	place := m.useFolderLocked(id, use)
+	m.mu.Unlock()
 	f, err := m.open(ctx, id, use, reqPath, keep)
 	if err != nil {
 		return nil, err
 	}
-	// The owner may have taken the folder back, moved it or removed the library while the file was
-	// being fetched: a file opened under the old settings is not handed out, and a view it made is
-	// dropped again.
-	if now, nowRoot, err := m.resolveUse(id, use); err != nil || now != lib || nowRoot != root {
+	// The owner may have taken the folder back, moved it, or edited or removed the library while the
+	// file was being fetched: a file opened under the old settings is not handed out, and the view
+	// link it made (only that one) goes again.
+	m.mu.Lock()
+	now := m.useFolderLocked(id, use)
+	m.mu.Unlock()
+	if now == "" || now != place {
+		if v, ok := f.(interface{ ViewPath() string }); ok && v.ViewPath() != "" {
+			m.cache.dropView(v.ViewPath())
+		}
 		_ = f.Close()
-		_ = m.cache.dropUseViews(id, use)
 		return nil, serve.ErrLibraryNone
 	}
 	return f, nil
@@ -684,8 +688,11 @@ func (m *Manager) openFile(ctx context.Context, e *poolEntry, target string, siz
 	fctx, cancel := context.WithCancel(context.Background())
 	stop := context.AfterFunc(ctx, cancel)
 	sf, err := e.share.Open(fctx, target)
-	stop()
-	if err == nil && fctx.Err() != nil {
+	if !stop() && err == nil {
+		// ctx ended as the open answered and fctx is being cancelled: the file cannot read.
+		_ = sf.Close()
+		err = ctx.Err()
+	} else if err == nil && fctx.Err() != nil {
 		// ctx ended just as the open answered: the file can no longer read.
 		_ = sf.Close()
 		err = ctx.Err()

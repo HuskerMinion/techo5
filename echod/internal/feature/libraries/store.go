@@ -252,18 +252,25 @@ func (m *Manager) Edit(ctx context.Context, lib Library) (View, error) {
 	// Only after the new settings are in: a connection dialed with the old ones in between is
 	// dropped here, not pooled.
 	m.pool.drop(lib.ID)
+	moved := lib.Host != old.Host || lib.Share != old.Share || lib.Folder != old.Folder || lib.User != old.User
+	if moved {
+		// Kept files and their view links came from the old place: a narrower folder must not
+		// leave files from outside it readable. Before the save, so no open in between finds them.
+		_ = m.cache.removeLibrary(lib.ID)
+	}
 
 	if err := m.saveConfig(cfg); err != nil {
 		m.mu.Lock()
 		m.libs[lib.ID] = old
 		m.states[lib.ID] = prevState
 		m.mu.Unlock()
+		m.pool.drop(lib.ID) // nothing dialed with the settings that did not stay
 		return View{}, err
 	}
-	if lib.Host != old.Host || lib.Share != old.Share || lib.Folder != old.Folder || lib.User != old.User {
-		// Kept files and their view links came from the old place: a narrower folder must not
-		// leave files from outside it readable.
-		_ = m.cache.removeLibrary(lib.ID)
+	if moved {
+		// The add-ons using it close what they opened under the old settings (serve re-checks
+		// UseFolder).
+		m.notifyLibraryUsers(lib.ID)
 	}
 	slog.Info("libraries: updated", "id", lib.ID)
 	return view, nil
@@ -512,9 +519,42 @@ func (m *Manager) stateNotifier() func(string, addonapi.LibraryStatus) {
 func (m *Manager) UseFolder(id, use string) string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	return m.useFolderLocked(id, use)
+}
+
+// useFolderLocked is UseFolder's answer: the assignment and the library's own place and sign-in, so
+// an edit of the library (another host, share, folder or account) counts as another folder too.
+func (m *Manager) useFolderLocked(id, use string) string {
 	a, ok := m.assigns[id][use]
 	if !ok {
 		return ""
 	}
-	return a.LibraryID + "\x00" + a.Folder
+	lib, ok := m.libs[a.LibraryID]
+	if !ok {
+		return ""
+	}
+	return strings.Join([]string{a.LibraryID, a.Folder, lib.Host, lib.Share, lib.Folder, lib.User}, "\x00")
+}
+
+// notifyLibraryUsers tells every add-on using libID that its libraries changed.
+func (m *Manager) notifyLibraryUsers(libID string) {
+	notify := m.stateNotifier()
+	if notify == nil {
+		return
+	}
+	type item struct{ addonID, use string }
+	var items []item
+	m.mu.Lock()
+	state := m.states[libID]
+	for addonID, uses := range m.assigns {
+		for use, a := range uses {
+			if a.LibraryID == libID {
+				items = append(items, item{addonID, use})
+			}
+		}
+	}
+	m.mu.Unlock()
+	for _, it := range items {
+		notify(it.addonID, addonapi.LibraryStatus{Use: it.use, State: state})
+	}
 }

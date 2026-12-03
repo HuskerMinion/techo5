@@ -104,6 +104,10 @@ func (s *Server) librarySink() Library {
 // handles of every use the owner has taken away (state none) or pointed at another folder, so files
 // opened there cannot be read on: later reads of those handles answer bad handle.
 func (s *Server) LibraryChanged(id string) {
+	// One at a time, reading the state inside: a slow earlier call cannot act on old answers after a
+	// newer one has run (and revoke a handle opened under the newer folder).
+	s.libChangeMu.Lock()
+	defer s.libChangeMu.Unlock()
 	s.mu.Lock()
 	a := s.addons[id]
 	lib := s.library

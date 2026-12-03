@@ -340,6 +340,9 @@ func (f *pooledFile) Close() error {
 		} else {
 			err = f.file.Close()
 		}
+		if err != nil && !isAppError(err) {
+			f.broken.Store(true) // a close the share did not answer: do not pool the connection
+		}
 		f.pool.releaseFile(f.entry, f.broken.Load())
 	})
 	return err

@@ -3,6 +3,7 @@ package libraries
 import (
 	"context"
 	"errors"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
@@ -294,5 +295,59 @@ func TestDotFilesNotOpenable(t *testing.T) {
 	}
 	if _, _, err := m.List(ctx, "emu", "roms", ".recycle", "", 10); !errors.Is(err, serve.ErrLibraryNotFound) {
 		t.Errorf("List(.recycle) err = %v, want not found", err)
+	}
+}
+
+// eofReader returns its last bytes together with io.EOF, as io.ReaderAt allows.
+type eofReader struct{ data []byte }
+
+func (r eofReader) ReadAt(b []byte, off int64) (int, error) {
+	if off >= int64(len(r.data)) {
+		return 0, io.EOF
+	}
+	n := copy(b, r.data[off:])
+	if off+int64(n) >= int64(len(r.data)) {
+		return n, io.EOF
+	}
+	return n, nil
+}
+
+// A file one byte longer than its size, whose last read comes with EOF, is still refused.
+func TestCopyFromShareGrownByOneWithEOF(t *testing.T) {
+	c := newTestManager(t, NewDirConnector(t.TempDir())).cache
+	var dst strings.Builder
+	if _, err := c.copyFromShare(context.Background(), &dst, eofReader{[]byte("12345")}, 4); !errors.Is(err, errCacheSkip) {
+		t.Fatalf("err = %v, want errCacheSkip", err)
+	}
+}
+
+// An edit of the library itself (another folder or account) changes what UseFolder answers, so the
+// add-on server closes files opened before it; a rename does not.
+func TestUseFolderFollowsLibraryEdits(t *testing.T) {
+	m, _ := ctxTestManager(t, &ctxConnector{})
+	var lib Library
+	m.mu.Lock()
+	for _, l := range m.libs {
+		lib = l
+	}
+	m.mu.Unlock()
+	before := m.UseFolder("emu", "roms")
+	if before == "" {
+		t.Fatal("no answer for an assigned use")
+	}
+	lib.Name = "Renamed"
+	if _, err := m.Edit(context.Background(), lib); err != nil {
+		t.Fatal(err)
+	}
+	if got := m.UseFolder("emu", "roms"); got != before {
+		t.Fatal("a rename counted as another folder")
+	}
+	lib.User = "someone"
+	lib.Password = "pw"
+	if _, err := m.Edit(context.Background(), lib); err != nil {
+		t.Fatal(err)
+	}
+	if got := m.UseFolder("emu", "roms"); got == before {
+		t.Fatal("another account did not count as another folder")
 	}
 }

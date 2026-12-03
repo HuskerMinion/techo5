@@ -41,16 +41,18 @@ func lookChoices() []lookChoice {
 	for _, l := range looks {
 		names[l.Name]++
 	}
+	used := map[string]bool{}
 	var out []lookChoice
 	for _, l := range looks {
 		label := l.Name
 		if _, taken := byName[label]; taken || label == component.EffectNone || label == component.EffectDefault {
 			label += " (add-on)"
 		}
-		if names[l.Name] > 1 {
-			// Two add-ons share a name: the id tells them apart, so each choice stores its own.
+		if names[l.Name] > 1 || used[label] {
+			// Two add-ons share a label: the id tells them apart, so each choice stores its own.
 			label += " (" + l.ID + ")"
 		}
+		used[label] = true
 		out = append(out, lookChoice{label: label, value: LookPrefix + l.ID})
 	}
 	return out

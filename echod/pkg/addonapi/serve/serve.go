@@ -123,6 +123,7 @@ type Device interface {
 
 // Server serves every running add-on's socket.
 type Server struct {
+	libChangeMu sync.Mutex // serializes LibraryChanged
 	// Dir is where each add-on's folder is made (DefaultDir).
 	Dir    string
 	Device Device
