@@ -44,3 +44,26 @@ func TestAHushCutsTheChimePlaying(t *testing.T) {
 		t.Errorf("a new hush after the last one ended cut %d chimes in all, want 2", *n)
 	}
 }
+
+// Hold holds the chime back as a hush does but never cuts the round playing: an alarm's words start
+// right after its first chime, which has to be heard (the release review of #852).
+func TestAHoldLetsTheChimePlayingFinish(t *testing.T) {
+	now := time.Unix(1_000_000, 0)
+	at(t, &now)
+	n := cuts(t)
+
+	done := Sounding()
+	defer done()
+	Hold()
+	if *n != 0 {
+		t.Fatalf("a hold cut %d chimes, want 0", *n)
+	}
+	if !Hushed() {
+		t.Fatal("a hold should hold the chime back")
+	}
+	now = now.Add(HushFor / 2)
+	Hush()
+	if *n != 0 {
+		t.Errorf("a hush during a hold cut the chime (%d); it is already held back", *n)
+	}
+}

@@ -704,14 +704,15 @@ func lights(s source) bool { return s.sunrise > 0 || s.lit }
 const sayFor = 9 * time.Second
 
 // sayOverRing says an alarm's words (spoken), with the chime held back so they are heard. The ring's
-// first chime has already gone by then, which is what turns somebody's head; the words follow.
+// first chime still plays out (ring.Hold, not ring.Hush, which would cut it), since it is what turns
+// somebody's head; the words follow.
 //
 // Only while r is the ring: once it ends, a ring that starts within sayFor (the next alarm, a timer)
 // is somebody else's, and holding its chime back would hush it for nothing.
 func (a *Alarms) sayOverRing(words string, r *Ring) {
 	remind.Say(words)
 	for end := time.Now().Add(sayFor); time.Now().Before(end) && ring.IsSounding() && a.isRinging(r); {
-		ring.Hush()
+		ring.Hold()
 		time.Sleep(ring.HushFor / 2)
 	}
 }

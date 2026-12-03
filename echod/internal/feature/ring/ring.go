@@ -100,10 +100,22 @@ func IsSounding() bool {
 //
 // It does nothing when nothing is ringing, so a near miss in a quiet room costs nothing.
 func Hush() {
+	if hold() {
+		cutChime()
+	}
+}
+
+// Hold holds the chime back like Hush but lets the round playing finish: for a gap the device makes
+// for itself, such as an alarm's words (spoken), where the chime that just started is what turns
+// somebody's head and cutting it would leave the alarm silent until the words come.
+func Hold() { hold() }
+
+// hold starts or pushes out the hush, and reports whether one started (nothing was held back yet).
+func hold() bool {
 	state.mu.Lock()
 	if state.sounding == 0 {
 		state.mu.Unlock()
-		return
+		return false
 	}
 	now := state.now()
 	starts := !now.Before(state.until)
@@ -111,9 +123,7 @@ func Hush() {
 		state.until = end
 	}
 	state.mu.Unlock()
-	if starts {
-		cutChime()
-	}
+	return starts
 }
 
 // Hushed reports whether the chime should be skipped this time round the ring loop.
