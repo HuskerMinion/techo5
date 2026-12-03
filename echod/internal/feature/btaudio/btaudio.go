@@ -380,6 +380,7 @@ func (f *Feature) wake() {
 // to start is not started again, so their absence is not a failure: Run keeps looking. The daemon,
 // and with it the voice satellite, does not wait for Bluetooth.
 func (f *Feature) Start(ctx context.Context) error {
+	genericPads()
 	if err := f.open(ctx); err != nil {
 		slog.Info("bluetooth audio not up yet; looking again every few seconds", "err", err)
 	}
