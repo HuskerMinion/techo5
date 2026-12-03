@@ -515,7 +515,9 @@ not both. The row is tapped by its `id` as before. A row anywhere else has neith
 
 `spacing` is `none`, `small`, `normal` (the default) or `large`. Any child of a row or a column may have
 a `weight`, from 1 to 12: its share of the room the children without one leave. A button or a chip has
-a label, an icon (`mdi:…`, as Home Assistant names one) or both, and must have an `id`. Buttons and
+a label, an icon (`mdi:…`, as Home Assistant names one) or both, and must have an `id`. It is as wide
+as its icon and label, padded, unless a weight in a row gives it more; then it draws them together in its
+middle, as it does an icon alone. A label cut to fit (with "…") starts at its padding. Buttons and
 chips can be tapped, and so can a list's item that has an `id`, as a whole, whatever its type: a row of
 a recipe's picture and name, say. A button or a chip inside such an item is tapped as itself; a tap
 anywhere else on the item sends the item's id.
