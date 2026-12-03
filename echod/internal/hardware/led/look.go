@@ -36,11 +36,20 @@ func lookChoices() []lookChoice {
 	if InstalledLooks == nil {
 		return nil
 	}
+	looks := InstalledLooks()
+	names := map[string]int{}
+	for _, l := range looks {
+		names[l.Name]++
+	}
 	var out []lookChoice
-	for _, l := range InstalledLooks() {
+	for _, l := range looks {
 		label := l.Name
 		if _, taken := byName[label]; taken || label == component.EffectNone || label == component.EffectDefault {
 			label += " (add-on)"
+		}
+		if names[l.Name] > 1 {
+			// Two add-ons share a name: the id tells them apart, so each choice stores its own.
+			label += " (" + l.ID + ")"
 		}
 		out = append(out, lookChoice{label: label, value: LookPrefix + l.ID})
 	}

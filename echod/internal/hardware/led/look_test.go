@@ -3,6 +3,8 @@ package led
 import (
 	"testing"
 	"time"
+
+	"github.com/HuskerMinion/techo5/echod/internal/component"
 )
 
 func TestLooks(t *testing.T) {
@@ -43,5 +45,33 @@ func TestLooks(t *testing.T) {
 	DropLook("glow")
 	if _, err := effect(name, Color{G: 9}, Room{}); err != nil {
 		t.Errorf("a look whose add-on is gone does not fall back to Pulse: %v", err)
+	}
+}
+
+// Two add-ons with the same name each get a label of their own that stores their own id, and a name
+// no other add-on has keeps its plain label.
+func TestLookLabelsUnique(t *testing.T) {
+	old := InstalledLooks
+	InstalledLooks = func() []Look {
+		return []Look{{ID: "orb-a", Name: "Orb"}, {ID: "orb-b", Name: "Orb"}, {ID: "glow", Name: "Glow"}}
+	}
+	t.Cleanup(func() { InstalledLooks = old })
+
+	seen := map[string]bool{}
+	for _, id := range []string{"orb-a", "orb-b", "glow"} {
+		label, ok := component.LookLabel(LookPrefix + id)
+		if !ok {
+			t.Fatalf("no label for %s", id)
+		}
+		if seen[label] {
+			t.Fatalf("label %q given twice", label)
+		}
+		seen[label] = true
+		if v, ok := component.LookValue(label); !ok || v != LookPrefix+id {
+			t.Fatalf("label %q stores %q, want %q", label, v, LookPrefix+id)
+		}
+	}
+	if l, _ := component.LookLabel(LookPrefix + "glow"); l != "Glow" {
+		t.Fatalf("unique name's label = %q, want Glow", l)
 	}
 }
