@@ -31,7 +31,7 @@ const cueFrame = 100 * time.Millisecond
 
 // cueOn is whether turns are drawn as a cue over the page: Rainbow is one too, drawn its own way
 // (render_rainbow.go) except at night, when it is Cue and captions. Where the device does not offer it,
-// a saved Rainbow reads as Classic (turnStyleIndex).
+// a saved Rainbow reads as Classic (turnStyleIndexIn).
 func cueOn() bool {
 	v := turnStyleValue()
 	return v == "cue" || v == "captions" || v == "rainbow"

@@ -90,9 +90,6 @@ func turnStyleIndexIn(styles []turnStyle) int {
 	return 0
 }
 
-// turnStyleIndex is the saved choice's place in allTurnStyles.
-func turnStyleIndex() int { return turnStyleIndexIn(allTurnStyles()) }
-
 // currentTurnStyleIn is the saved choice in styles, Classic when no choice has its value.
 func currentTurnStyleIn(styles []turnStyle) turnStyle { return styles[turnStyleIndexIn(styles)] }
 
