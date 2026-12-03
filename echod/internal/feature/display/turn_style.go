@@ -78,11 +78,11 @@ func turnStyleLabels(styles []turnStyle) []string {
 
 func turnStyleOptions() []string { return turnStyleLabels(allTurnStyles()) }
 
-// turnStyleIndex is the saved choice's place in allTurnStyles; a value no choice has (an add-on since
+// turnStyleIndexIn is the saved choice's place in styles; a value no choice has (an add-on since
 // removed) reads as Classic.
-func turnStyleIndex() int {
+func turnStyleIndexIn(styles []turnStyle) int {
 	v := config.Get().Screen.TurnStyle
-	for i, t := range allTurnStyles() {
+	for i, t := range styles {
 		if t.value == v {
 			return i
 		}
@@ -90,8 +90,14 @@ func turnStyleIndex() int {
 	return 0
 }
 
+// turnStyleIndex is the saved choice's place in allTurnStyles.
+func turnStyleIndex() int { return turnStyleIndexIn(allTurnStyles()) }
+
+// currentTurnStyleIn is the saved choice in styles, Classic when no choice has its value.
+func currentTurnStyleIn(styles []turnStyle) turnStyle { return styles[turnStyleIndexIn(styles)] }
+
 // currentTurnStyle is the saved choice, Classic when no choice has its value.
-func currentTurnStyle() turnStyle { return allTurnStyles()[turnStyleIndex()] }
+func currentTurnStyle() turnStyle { return currentTurnStyleIn(allTurnStyles()) }
 
 // turnStyleValue is the saved choice's value, as the pictures read it: an add-on's look whose pack is
 // not ready to draw (addonTurnReady) reads as Classic, so the turn is drawn as Classic meanwhile.
@@ -103,9 +109,8 @@ func turnStyleValue() string {
 	return v
 }
 
-// setTurnStyle saves the choice at i and shows it in Home Assistant.
-func setTurnStyle(s *esphome.Select, i int) {
-	styles := allTurnStyles()
+// setTurnStyleFrom saves the choice at i in styles and shows it in Home Assistant.
+func setTurnStyleFrom(s *esphome.Select, styles []turnStyle, i int) {
 	if i < 0 || i >= len(styles) {
 		return
 	}
@@ -117,3 +122,6 @@ func setTurnStyle(s *esphome.Select, i int) {
 		s.Set(styles[i].label)
 	}
 }
+
+// setTurnStyle saves the choice at i and shows it in Home Assistant.
+func setTurnStyle(s *esphome.Select, i int) { setTurnStyleFrom(s, allTurnStyles(), i) }

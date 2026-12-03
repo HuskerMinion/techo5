@@ -835,7 +835,8 @@ func pickerForRaw(id string, sv sheetView) (pickerView, bool) {
 	case "timerstyle":
 		return pickerView{title: tr("timers"), opts: timerStyleOptions(), cur: timerStyleIndex()}, true
 	case "turnstyle":
-		return pickerView{title: tr("turn_screen"), opts: turnStyleOptions(), cur: turnStyleIndex()}, true
+		styles := allTurnStyles()
+		return pickerView{title: tr("turn_screen"), opts: turnStyleLabels(styles), cur: turnStyleIndexIn(styles)}, true
 	case "clocktap":
 		return pickerView{title: tr("tap_on_the_clock"), opts: clockTapOptions(), cur: clockTapIndex()}, true
 	case "callscreen":

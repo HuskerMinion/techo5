@@ -730,7 +730,8 @@ func (d *Display) lux(float64) {
 func (d *Display) changed(s voice.State) {
 	d.mu.Lock()
 	newHeard := s.Heard != "" && s.Heard != d.view.Heard
-	if (s.Phase == "listening" && d.view.Phase != "listening") || s.Failed != "" {
+	newTurn := s.Phase == "listening" && d.view.Phase != "listening"
+	if newTurn || s.Failed != "" {
 		// A request that failed is said whatever was put away before it: it is a new thing to say.
 		d.quiet = false
 	}
@@ -776,6 +777,9 @@ func (d *Display) changed(s voice.State) {
 		}
 	}
 	d.mu.Unlock()
+	if newTurn {
+		resetAddonTurnPhase()
+	}
 	d.wake()
 }
 
@@ -1816,6 +1820,8 @@ func (d *Display) frame() (next time.Duration) {
 	if equalizerOn() && (s.phase == "listening" || s.phase == "thinking" || s.phase == "replying" || s.phase == "lingering") {
 		s.eq = eqFor(s.phase, nightNow(now), now)
 		s.eq.wave = waveOn()
+	} else {
+		resetAddonTurnPhase()
 	}
 	s.muted, _ = mute.Get().Muted()
 	s.mutedSubtle = muteRingSubtle.Load()
@@ -2135,7 +2141,7 @@ func (d *Display) frame() (next time.Duration) {
 		return artFxFrame // rain or snow is falling over the weather art on the screen
 	case s.eq != nil && !s.showVolume && !s.menuOpen && !s.sheetOpen && !s.showCamera && s.call.Phase == phone.Idle &&
 		!s.ringing.any() && !s.setupAsking && !s.announceRecording && !s.showReminder && !s.showAnnouncement && !s.showNotification &&
-		!s.showAlert && !(s.phase == "lingering" && s.eq.quiet && faceSettled(s.eq)):
+		!s.showAlert && !(s.phase == "lingering" && s.eq.quiet && faceSettled(s.eq) && turnPackSettled(s.eq, s.failed != "", s.now)):
 		if every, ok := turnPackEvery(s.eq.style); ok {
 			return every // an add-on's look, as fast as its frames play
 		}

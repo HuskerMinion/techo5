@@ -136,9 +136,13 @@ func (h *Host) Name() string { return "add-on API" }
 // Assistant reconnects to list them.
 func (h *Host) Open(g addons.APIGrant) (string, error) {
 	h.ensureEntities(g)
-	return h.srv.Open(serve.Grant{ID: g.ID, UID: g.UID, Caps: screenCaps(g.Capabilities()), Commands: g.Man.Commands,
+	path, err := h.srv.Open(serve.Grant{ID: g.ID, UID: g.UID, Caps: screenCaps(g.Capabilities()), Commands: g.Man.Commands,
 		Entities: g.Man.Entities, Settings: g.Man.Settings, Files: g.Man.Files, BinDir: g.BinDir,
 		HARead: haReads(g), HACall: haCalls(g), Libraries: g.Man.Libraries})
+	if err == nil && has(g.Capabilities(), addonapi.CapTurnStyle) {
+		h.notifyTurnStyles()
+	}
+	return path, err
 }
 
 // Close takes an add-on's socket away as it stops: its connections and keep-awake holds go with it.
@@ -162,6 +166,7 @@ func (h *Host) Removed(id string) {
 			slog.Warn("addonhost: a removed add-on's library folders could not be let go", "addon", id, "err", err)
 		}
 	}
+	h.notifyTurnStyles()
 }
 
 // timerEvent tells an add-on what became of its timer.

@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/HuskerMinion/techo5/echod/internal/update"
+	"github.com/HuskerMinion/techo5/echod/pkg/addonapi"
 )
 
 // mealsVersion is a version that speaks the add-on API, as Meals (#720) would be listed.
@@ -148,6 +149,46 @@ func TestAScreenVersion(t *testing.T) {
 	}
 	if a, _ := got.Find("meals"); !a.NeedsNewer() {
 		t.Errorf("read where screen1 is unknown as %+v", a)
+	}
+}
+
+// Libraries are served only on screen devices, so a version with library.read may not name the Dot;
+// turn.style stays allowed on the Dot because it supplies the ring look there.
+func TestALibraryVersionRefusesDot(t *testing.T) {
+	lib := func(v *Version) {
+		v.Capabilities = append(v.Capabilities, addonapi.CapLibraryRead)
+		v.Requires = append(v.Requires, addonapi.LevelLibrary1)
+		v.Libraries = []addonapi.LibraryUse{{ID: "photos", For: "photo frame"}}
+		v.MinTECHO5["spot"] = "v1.7.0"
+	}
+	c := valid()
+	a := meals()
+	lib(&a.Versions[0])
+	c.Addons = append(c.Addons, a)
+	b, _ := json.Marshal(c)
+	if _, err := ParseKnown(b); err != nil {
+		t.Fatalf("library.read on show and spot: %v", err)
+	}
+
+	cDot := valid()
+	aDot := meals()
+	lib(&aDot.Versions[0])
+	aDot.Versions[0].MinTECHO5["dot"] = "v1.7.0"
+	cDot.Addons = append(cDot.Addons, aDot)
+	bDot, _ := json.Marshal(cDot)
+	if _, err := ParseKnown(bDot); err == nil {
+		t.Error("library.read naming dot: taken")
+	}
+
+	cTurn := valid()
+	aTurn := meals()
+	aTurn.Versions[0].Capabilities = append(aTurn.Versions[0].Capabilities, addonapi.CapTurnStyle)
+	aTurn.Versions[0].Requires = append(aTurn.Versions[0].Requires, addonapi.LevelTurn1)
+	aTurn.Versions[0].MinTECHO5["dot"] = "v1.7.0"
+	cTurn.Addons = append(cTurn.Addons, aTurn)
+	bTurn, _ := json.Marshal(cTurn)
+	if _, err := ParseKnown(bTurn); err != nil {
+		t.Errorf("turn.style on dot: %v", err)
 	}
 }
 

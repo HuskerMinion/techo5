@@ -1069,7 +1069,8 @@ func (d *Display) lux(float64) {
 func (d *Display) changed(s voice.State) {
 	d.mu.Lock()
 	newHeard := s.Heard != "" && s.Heard != d.view.Heard
-	if (s.Phase == "listening" && d.view.Phase != "listening") || s.Failed != "" {
+	newTurn := s.Phase == "listening" && d.view.Phase != "listening"
+	if newTurn || s.Failed != "" {
 		// A request that failed is said whatever was put away before it: it is a new thing to say.
 		d.quiet = false
 	}
@@ -1109,6 +1110,9 @@ func (d *Display) changed(s voice.State) {
 		d.weatherUntil = time.Now().Add(weatherShow)
 	}
 	d.mu.Unlock()
+	if newTurn {
+		resetAddonTurnPhase()
+	}
 	d.wake()
 }
 
@@ -3154,6 +3158,8 @@ func (d *Display) frame() (next time.Duration) {
 	if equalizerOn() && (s.phase == "listening" || s.phase == "thinking" || s.phase == "replying" || s.phase == "lingering") {
 		s.eq = eqFor(s.phase, nightNow(now), now)
 		s.eq.wave = waveOn()
+	} else {
+		resetAddonTurnPhase()
 	}
 	// A stream this player is carrying is the room's when it is what is being heard: the page names it,
 	// and says what it is doing, though the audio never passes through this player's own stream. Both,
@@ -3598,7 +3604,7 @@ func (d *Display) frame() (next time.Duration) {
 	if (s.slideshow != nil || s.slideshowScreensaver != nil) && home.Get().SlideshowTransitioning() {
 		return home.SlideshowFrame
 	}
-	if turnShown(s) && !(s.phase == "lingering" && s.eq.quiet && faceSettled(s.eq)) {
+	if turnShown(s) && !(s.phase == "lingering" && s.eq.quiet && faceSettled(s.eq) && turnPackSettled(s.eq, s.failed != "", s.now)) {
 		if every, ok := turnPackEvery(s.eq.style); ok {
 			return every // an add-on's look, as fast as its frames play
 		}

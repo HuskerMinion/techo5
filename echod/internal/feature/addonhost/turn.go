@@ -4,8 +4,11 @@ import (
 	"log/slog"
 	"slices"
 	"strings"
+	"sync"
 
+	"github.com/HuskerMinion/techo5/echod/internal/component"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/led"
+	"github.com/HuskerMinion/techo5/echod/internal/lib/hook"
 	"github.com/HuskerMinion/techo5/echod/pkg/addonapi"
 	"github.com/HuskerMinion/techo5/echod/pkg/addonapi/serve"
 )
@@ -30,9 +33,24 @@ func (h *Host) SetTurn(t TurnSink) {
 	h.turnMu.Unlock()
 }
 
+// TurnStylesChanged fires when the installed add-ons may have changed (loaded, installed, updated or
+// removed), so the Turn screen select refreshes without waiting for a draw or cache expiry.
+var TurnStylesChanged hook.Hook[struct{}]
+
+// notifyTurnStyles tells the ring and the screen that the installed add-on list may have changed.
+func (h *Host) notifyTurnStyles() { notifyTurnStyles() }
+
+func notifyTurnStyles() {
+	led.LooksChanged.Emit(struct{}{})
+	TurnStylesChanged.Emit(struct{}{})
+}
+
+// relistOnce listens for relists once, whichever host starts first: the notice is the same for all.
+var relistOnce sync.Once
+
 // startTurn serves the turn ops on every device: frames for the screen where there is one, and the
 // ring's look (hardware/led look.go), which the wake word's effect lists offer by the add-on's name.
-func (h *Host) startTurn() {
+func (h *Host) startTurn() func() {
 	h.srv.NoTurnScreen = !hasScreen()
 	h.srv.SetTurn(turnFanout{h})
 	led.InstalledLooks = func() []led.Look {
@@ -42,6 +60,10 @@ func (h *Host) startTurn() {
 		}
 		return out
 	}
+	// Installed add-ons load after Restore and change on install, update or removal (addons.Feature.publish):
+	// refresh both the ring's effect selects and the screen's Turn screen select whenever the list relists.
+	relistOnce.Do(func() { component.Relist.Listen(func(struct{}) { notifyTurnStyles() }) })
+	return func() {}
 }
 
 // turnFanout is the host as the server's turn side: each change goes to the ring and to the display.

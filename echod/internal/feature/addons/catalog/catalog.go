@@ -600,6 +600,11 @@ func (v Version) valid(id string, format int) error {
 	if _, dot := v.MinTECHO5["dot"]; dot && slices.Contains(v.Capabilities, addonapi.CapScreen) {
 		return fmt.Errorf("catalog: %s uses the screen capability, and names the dot, which has no screen", what)
 	}
+	// A Dot serves no network libraries (addonhost): a version that uses library.read is not for it,
+	// and its owner would be asked to agree to folders the device never mounts.
+	if _, dot := v.MinTECHO5["dot"]; dot && slices.Contains(v.Capabilities, addonapi.CapLibraryRead) {
+		return fmt.Errorf("catalog: %s uses the %s capability, and names the dot, which has no libraries", what, addonapi.CapLibraryRead)
+	}
 	// The Skylight Calendar 15 has no volume buttons in TECHO5's device tree, so there would be no
 	// button escape on the device if Home Assistant were down while the setup page is off.
 	if slices.Contains(v.Boards, "skylight") && slices.Contains(v.Capabilities, addonapi.CapScreenHold) {

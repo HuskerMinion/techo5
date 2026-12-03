@@ -51,8 +51,8 @@ var addonTurnHost = func() turnHost {
 }
 
 // turnStylesFor is how long the list of add-ons with a look is kept before it is asked for again: it
-// changes when one is installed or removed.
-const turnStylesFor = 2 * time.Second
+// changes when one is installed or removed; a variable for tests.
+var turnStylesFor = 2 * time.Second
 
 // turnPackView is an add-on's pack, its frames decoded.
 type turnPackView struct {
@@ -107,13 +107,29 @@ func addonTurnStyles() []addonhost.TurnStyle {
 	addonTurn.styles, addonTurn.stylesAt = styles, time.Now()
 	opts := addonTurn.opts
 	addonTurn.mu.Unlock()
-	if changed && opts != nil && opts.Set(turnStyleLabels(allTurnStylesWith(styles))) {
-		// Home Assistant reads a select's options only as it connects, and the installed add-ons are
-		// known only once their supervisor has loaded, after the select is made: have it read them again
-		// at the next quiet moment, as a wake word added on the setup page does.
-		turnReconnect()
+	if changed && opts != nil {
+		all := allTurnStylesWith(styles)
+		relist := opts.Set(turnStyleLabels(all))
+		if sel := opts.Select(); sel != nil {
+			sel.Set(currentTurnStyleIn(all).label)
+		}
+		if relist {
+			// Home Assistant reads a select's options only as it connects, and the installed add-ons are
+			// known only once their supervisor has loaded, after the select is made: have it read them again
+			// at the next quiet moment, as a wake word added on the setup page does.
+			turnReconnect()
+		}
 	}
 	return styles
+}
+
+// refreshAddonTurnStyles reads the installed add-ons' looks at once, bypassing the short cache so the
+// Turn screen select updates as soon as add-ons load, are installed or removed.
+func refreshAddonTurnStyles() {
+	addonTurn.mu.Lock()
+	addonTurn.stylesAt = time.Time{}
+	addonTurn.mu.Unlock()
+	addonTurnStyles()
 }
 
 func sameTurnStyles(a, b []addonhost.TurnStyle) bool {
@@ -144,6 +160,7 @@ func (d *Display) addonTurnStart(sel *component.Options) {
 	addonTurn.mu.Unlock()
 	if addons.Here {
 		addonhost.Get().SetTurn(addonTurnSink{d})
+		addonhost.TurnStylesChanged.Listen(func(struct{}) { refreshAddonTurnStyles() })
 	}
 }
 
@@ -285,6 +302,14 @@ func turnPackPhase(phase string, failed bool) string {
 	return addonapi.TurnDone
 }
 
+// resetAddonTurnPhase forgets the phase last drawn when a turn ends or a new one starts, so a Once
+// animation in the next turn plays from its first frame even if the previous turn ended in that phase.
+func resetAddonTurnPhase() {
+	addonTurn.mu.Lock()
+	addonTurn.phase, addonTurn.since = "", time.Time{}
+	addonTurn.mu.Unlock()
+}
+
 // turnPackFrames is the frames to draw now, bottom first: the phase's frame by time (night's at night),
 // and over it the loud frame for how loud the voice is. dim is whether to dim them for the night, which
 // a pack's own night frames are not.
@@ -355,6 +380,9 @@ const turnSideStep = 24
 // drawTurnPack draws the pack's frames for now in the middle of band, scaled to fit it, their shape
 // kept: dimmed at night unless the pack has its own night frames.
 func drawTurnPack(dst *image.RGBA, band image.Rectangle, v *turnPackView, phase string, failed bool, ev *eqView, now time.Time) {
+	if v == nil {
+		return
+	}
 	side := min(band.Dx(), band.Dy())
 	side -= side % turnSideStep
 	if side <= 0 {
@@ -388,4 +416,37 @@ func turnPackEvery(style string) (time.Duration, bool) {
 		}
 	}
 	return max(time.Second/time.Duration(fps), eqFrame), true
+}
+
+// turnPackSettled is whether an add-on's look has finished animating in v's phase at now: a
+// single-frame phase, or a Once phase whose last frame has been drawn, needs no more frames once the
+// voice is quiet. Non-add-on styles are settled here.
+func turnPackSettled(v *eqView, failed bool, now time.Time) bool {
+	if v == nil {
+		return true
+	}
+	p := addonTurnPack(v.style)
+	if p == nil {
+		return true
+	}
+	phase := turnPackPhase(v.phase, failed)
+	ph := p.pack.Phase(phase)
+	list := ph.Frames
+	if v.night && len(ph.Night) > 0 {
+		list = ph.Night
+	}
+	if len(list) <= 1 {
+		return true
+	}
+	if !ph.Once {
+		return false
+	}
+	addonTurn.mu.Lock()
+	same, since := addonTurn.phase == phase, addonTurn.since
+	addonTurn.mu.Unlock()
+	if !same {
+		return false
+	}
+	fps := max(ph.FPS, 1)
+	return int(now.Sub(since).Milliseconds()*int64(fps)/1000) >= len(list)-1
 }

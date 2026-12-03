@@ -37,11 +37,13 @@ func (r *roundRenderer) turnFace(s roundScene) {
 		drawHAL(r.dst, turnWaveBand, v, v.phase, s.now)
 	case v.style == "face":
 		drawFace(r.dst, turnWaveBand, v, s.now, colBackground)
-	case addonTurnReady(v.style):
-		// The round screen has no room beside the words: either place is drawn above them.
-		drawTurnPack(r.dst, turnWaveBand, addonTurnPack(v.style), s.phase, s.failed != "", v, s.now)
 	default:
-		drawBars(r.dst, turnBarsBand, v, colBackground, 1, 3)
+		if pack := addonTurnPack(v.style); pack != nil {
+			// The round screen has no room beside the words: either place is drawn above them.
+			drawTurnPack(r.dst, turnWaveBand, pack, s.phase, s.failed != "", v, s.now)
+		} else {
+			drawBars(r.dst, turnBarsBand, v, colBackground, 1, 3)
+		}
 	}
 
 	y := turnWordsTop

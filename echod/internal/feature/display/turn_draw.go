@@ -49,9 +49,10 @@ func turnStyleSelect(wake func()) *esphome.Select {
 		Options: turnStyleOptions(),
 	}
 	s.OnCommand = func(v string) {
-		for i, t := range allTurnStyles() {
+		styles := allTurnStyles()
+		for i, t := range styles {
 			if t.label == v {
-				setTurnStyle(s, i)
+				setTurnStyleFrom(s, styles, i)
 				wake()
 				return
 			}

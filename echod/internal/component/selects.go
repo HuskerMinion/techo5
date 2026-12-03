@@ -63,10 +63,10 @@ const LookPrefix = "addon:"
 
 // settleLook settles a stored look or an offered look's name: a stored look is kept whether or not its
 // add-on is known yet (the add-ons load after the settings, and a look whose add-on is not running plays
-// the default effect), shown by its name when known.
-func settleLook(sel *esphome.Select, name string) (string, bool) {
+// the default effect), shown by its name when known and fallback otherwise.
+func settleLook(sel *esphome.Select, name, fallback string) (string, bool) {
 	if strings.HasPrefix(name, LookPrefix) {
-		label := name
+		label := fallback
 		if LookLabel != nil {
 			if l, ok := LookLabel(name); ok {
 				label = l
@@ -93,7 +93,7 @@ func SettleEffect(sel *esphome.Select, name string) string {
 	if name == "" {
 		name = EffectNone
 	}
-	if v, ok := settleLook(sel, name); ok {
+	if v, ok := settleLook(sel, name, EffectNone); ok {
 		return v
 	}
 	if !slices.Contains(OptionsOf(sel), name) {
@@ -168,7 +168,7 @@ func SettleOverride(sel *esphome.Select, name string) string {
 	if name == "" {
 		name = EffectDefault
 	}
-	if v, ok := settleLook(sel, name); ok {
+	if v, ok := settleLook(sel, name, EffectDefault); ok {
 		return v
 	}
 	if !slices.Contains(OptionsOf(sel), name) {

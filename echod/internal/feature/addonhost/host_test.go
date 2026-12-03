@@ -16,6 +16,7 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/feature/addons"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/addons/catalog"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/timer"
+	"github.com/HuskerMinion/techo5/echod/internal/hardware/led"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/keepawake"
 	"github.com/HuskerMinion/techo5/echod/pkg/addonapi"
 )
@@ -467,6 +468,49 @@ func TestUpdatedAddonSetsNewEntityBeforeRelist(t *testing.T) {
 	}
 	if found == nil || !found.Get() {
 		t.Fatalf("new entity after relist: %+v", found)
+	}
+}
+
+// Ring look selects and the Turn screen select are told when the installed add-on list changes: when
+// add-ons load/relist, when a turn.style add-on opens, and when an add-on is removed.
+func TestTurnStylesNotifyOnAddonListChange(t *testing.T) {
+	skipWithoutAddons(t)
+	r := newHostRig(t)
+	oldLooks := led.InstalledLooks
+	stopRelist := r.h.startTurn()
+	t.Cleanup(func() {
+		stopRelist()
+		led.InstalledLooks = oldLooks
+	})
+
+	var ringHits, turnHits int
+	stopRing := led.LooksChanged.Listen(func(struct{}) { ringHits++ })
+	stopTurn := TurnStylesChanged.Listen(func(struct{}) { turnHits++ })
+	t.Cleanup(func() {
+		stopRing()
+		stopTurn()
+	})
+
+	component.Relist.Emit(struct{}{})
+	if ringHits != 1 || turnHits != 1 {
+		t.Fatalf("after Relist: ring=%d turn=%d, want 1, 1", ringHits, turnHits)
+	}
+
+	r.mu.Lock()
+	r.g.Man.Capabilities = append(slices.Clone(r.g.Man.Capabilities), addonapi.CapTurnStyle)
+	r.g.Agreed.Capabilities = append(slices.Clone(r.g.Agreed.Capabilities), addonapi.CapTurnStyle)
+	g := r.g
+	r.mu.Unlock()
+	if _, err := r.h.Open(g); err != nil {
+		t.Fatal(err)
+	}
+	if ringHits != 2 || turnHits != 2 {
+		t.Fatalf("after Open with turn.style: ring=%d turn=%d, want 2, 2", ringHits, turnHits)
+	}
+
+	r.h.Removed("meals")
+	if ringHits != 3 || turnHits != 3 {
+		t.Fatalf("after Removed: ring=%d turn=%d, want 3, 3", ringHits, turnHits)
 	}
 }
 

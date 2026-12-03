@@ -85,16 +85,15 @@ func (m *Manager) snapshotConfigLocked() configFile {
 	return configFile{Libraries: libs, Assignments: assigns}
 }
 
-// saveConfig writes cfg to m.configPath whole through a temporary file renamed into place, mode
+// saveConfig writes the current configuration to m.configPath whole through a temporary file renamed into place, mode
 // 0600, skipping the write when the file already holds the same bytes.
-func (m *Manager) saveConfig(cfg configFile) error {
+func (m *Manager) saveConfig() error {
 	m.fileMu.Lock()
 	defer m.fileMu.Unlock()
 	// Two changes can reach here out of order: whichever writes, writes the state as it is now, so
-	// an older snapshot never lands over a newer one. cfg is what the caller saw, kept for the
-	// callers' rollbacks.
+	// an older snapshot never lands over a newer one.
 	m.mu.Lock()
-	cfg = m.snapshotConfigLocked()
+	cfg := m.snapshotConfigLocked()
 	m.mu.Unlock()
 	b, err := json.MarshalIndent(cfg, "", "  ")
 	if err != nil {
@@ -189,11 +188,10 @@ func (m *Manager) Add(ctx context.Context, lib Library) (View, error) {
 	m.mu.Lock()
 	m.libs[lib.ID] = lib
 	m.states[lib.ID] = addonapi.LibraryOK
-	cfg := m.snapshotConfigLocked()
 	view := m.viewLocked(lib)
 	m.mu.Unlock()
 
-	if err := m.saveConfig(cfg); err != nil {
+	if err := m.saveConfig(); err != nil {
 		m.mu.Lock()
 		delete(m.libs, lib.ID)
 		delete(m.states, lib.ID)
@@ -246,7 +244,6 @@ func (m *Manager) Edit(ctx context.Context, lib Library) (View, error) {
 	m.libs[lib.ID] = lib
 	prevState := m.states[lib.ID]
 	m.states[lib.ID] = addonapi.LibraryOK
-	cfg := m.snapshotConfigLocked()
 	view := m.viewLocked(lib)
 	m.mu.Unlock()
 	// Only after the new settings are in: a connection dialed with the old ones in between is
@@ -259,7 +256,7 @@ func (m *Manager) Edit(ctx context.Context, lib Library) (View, error) {
 		_ = m.cache.removeLibrary(lib.ID)
 	}
 
-	if err := m.saveConfig(cfg); err != nil {
+	if err := m.saveConfig(); err != nil {
 		m.mu.Lock()
 		m.libs[lib.ID] = old
 		m.states[lib.ID] = prevState
@@ -305,11 +302,10 @@ func (m *Manager) Remove(id string) error {
 			delete(m.assigns, addonID)
 		}
 	}
-	cfg := m.snapshotConfigLocked()
 	m.mu.Unlock()
 
 	m.pool.drop(id)
-	saveErr := m.saveConfig(cfg)
+	saveErr := m.saveConfig()
 	cacheErr := m.cache.removeLibrary(id)
 
 	slog.Info("libraries: removed", "id", lib.ID)
@@ -408,10 +404,9 @@ func (m *Manager) Assign(addonID, use, libraryID, folder string) error {
 	if state == "" {
 		state = addonapi.LibraryOK
 	}
-	cfg := m.snapshotConfigLocked()
 	m.mu.Unlock()
 
-	if err := m.saveConfig(cfg); err != nil {
+	if err := m.saveConfig(); err != nil {
 		return err
 	}
 	if hadPrev && prev != next {
@@ -441,10 +436,9 @@ func (m *Manager) Unassign(addonID, use string) error {
 	if remaining == 0 {
 		delete(m.assigns, addonID)
 	}
-	cfg := m.snapshotConfigLocked()
 	m.mu.Unlock()
 
-	if err := m.saveConfig(cfg); err != nil {
+	if err := m.saveConfig(); err != nil {
 		return err
 	}
 	if remaining == 0 {
@@ -467,10 +461,8 @@ func (m *Manager) Unassign(addonID, use string) error {
 func (m *Manager) UnassignAddon(addonID string) error {
 	m.mu.Lock()
 	_, existed := m.assigns[addonID]
-	var cfg configFile
 	if existed {
 		delete(m.assigns, addonID)
-		cfg = m.snapshotConfigLocked()
 	}
 	m.mu.Unlock()
 
@@ -481,7 +473,7 @@ func (m *Manager) UnassignAddon(addonID string) error {
 	if !existed {
 		return dropErr
 	}
-	return errors.Join(m.saveConfig(cfg), dropErr)
+	return errors.Join(m.saveConfig(), dropErr)
 }
 
 // Assignment returns the library assignment for an add-on's use when one is set.

@@ -82,3 +82,6 @@ func (o *Options) Restore(opts []string) {
 	o.now = opts
 	o.sel.SetOptions(opts)
 }
+
+// Select is the select whose options o manages.
+func (o *Options) Select() *esphome.Select { return o.sel }
