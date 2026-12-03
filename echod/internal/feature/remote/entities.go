@@ -2,6 +2,7 @@ package remote
 
 import (
 	"encoding/json"
+	"math"
 	"net/http"
 	"slices"
 	"strconv"
@@ -115,6 +116,14 @@ type entity struct {
 // answer to it. They are words people spoke, and the API travels the network unencrypted.
 var unlisted = []string{"last_heard", "last_reply"}
 
+// numericState represents unavailable numeric readings as JSON null.
+func numericState(v float32) any {
+	if math.IsNaN(float64(v)) || math.IsInf(float64(v), 0) {
+		return json.RawMessage("null")
+	}
+	return v
+}
+
 // list is every entity the API knows the kind of.
 func (f *Remote) list() []entity {
 	var out []entity
@@ -128,7 +137,7 @@ func (f *Remote) list() []entity {
 		case *esphome.Switch:
 			x.Kind, x.State = "switch", v.Get()
 		case *esphome.Number:
-			x.Kind, x.State, x.Unit = "number", v.Get(), v.Unit
+			x.Kind, x.State, x.Unit = "number", numericState(v.Get()), v.Unit
 			x.Min, x.Max, x.Step = &v.Min, &v.Max, &v.Step
 		case *esphome.Select:
 			x.Kind, x.State, x.Options = "select", v.Get(), component.OptionsOf(v)
@@ -137,7 +146,7 @@ func (f *Remote) list() []entity {
 		case *esphome.Button:
 			x.Kind = "button"
 		case *esphome.Sensor:
-			x.Kind, x.State, x.Unit = "sensor", v.Get(), v.Unit
+			x.Kind, x.State, x.Unit = "sensor", numericState(v.Get()), v.Unit
 		case *esphome.BinarySensor:
 			x.Kind, x.State = "binary_sensor", v.Get()
 		case *esphome.TextSensor:
