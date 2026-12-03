@@ -113,12 +113,14 @@ var capabilityLines = map[string]string{
 	addonapi.CapVoiceTranscripts: "web_addon_cap_voice_transcripts",
 	addonapi.CapHARead:           "web_addon_cap_ha_read",
 	addonapi.CapHACall:           "web_addon_cap_ha_call",
+	addonapi.CapLibraryRead:      "web_addon_cap_library_read",
 }
 
 // boldCapabilities are the capabilities whose line is in bold, as running as root is: what they let an
 // add-on have reaches past the device (the words said to it, and the rest of the home through Home
 // Assistant) or locks the device's screen, and the owner should not pass over it.
-var boldCapabilities = []string{addonapi.CapScreenHold, addonapi.CapPanel, addonapi.CapVoiceTranscripts, addonapi.CapHARead, addonapi.CapHACall}
+var boldCapabilities = []string{addonapi.CapScreenHold, addonapi.CapPanel, addonapi.CapVoiceTranscripts, addonapi.CapHARead, addonapi.CapHACall,
+	addonapi.CapLibraryRead}
 
 // capabilityLine is a capability's line, for a version that lists commands and entities as given.
 func capabilityLine(c string, v catalog.Version) string {
@@ -147,6 +149,12 @@ func capabilityLine(c string, v catalog.Version) string {
 		return fmt.Sprintf(line, strings.Join(words, ", "))
 	case addonapi.CapHACall:
 		return fmt.Sprintf(line, strings.Join(v.HACall, ", "))
+	case addonapi.CapLibraryRead:
+		var uses []string
+		for _, u := range v.Libraries {
+			uses = append(uses, addonapi.StripHidden(u.For))
+		}
+		return fmt.Sprintf(line, strings.Join(uses, "; "))
 	}
 	return line
 }
@@ -161,6 +169,7 @@ var moreAsks = []struct{ prefix, key string }{
 	{"the command ", "web_addons_more_command_s"},
 	{"the entity ", "web_addons_more_entity_s"},
 	{"the Home Assistant action ", "web_addons_more_ha_action_s"},
+	{"a library folder for ", "web_addons_more_library_s"},
 }
 
 // moreWords is what an update asks for beyond the version installed, as the card says it: a new
@@ -389,6 +398,7 @@ func addonsInstalled(w http.ResponseWriter, token string, f *addons.Feature, ins
 		}
 
 		addonSettings(w, token, s)
+		addonLibraries(w, token, s)
 
 		if lines := f.Tail(s.ID, 20); len(lines) > 0 {
 			r := diag.Redactor()

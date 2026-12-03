@@ -1,0 +1,480 @@
+package libraries
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/HuskerMinion/techo5/echod/internal/lib/safename"
+	"github.com/HuskerMinion/techo5/echod/pkg/addonapi"
+)
+
+// configFile is the on-disk shape of /data/misc/techo5/libraries.json. It holds credentials, so it
+// is written whole with mode 0600 through a temporary file renamed into place.
+type configFile struct {
+	Libraries   []Library                           `json:"libraries"`
+	Assignments map[string]map[string]UseAssignment `json:"assignments,omitempty"`
+}
+
+func (m *Manager) loadConfig() error {
+	b, err := os.ReadFile(m.configPath)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	var cfg configFile
+	if err := json.Unmarshal(b, &cfg); err != nil {
+		return fmt.Errorf("libraries: reading %s: %w", m.configPath, err)
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, lib := range cfg.Libraries {
+		if lib.ID == "" || !safename.OK(lib.ID) {
+			continue
+		}
+		m.libs[lib.ID] = lib
+		m.states[lib.ID] = addonapi.LibraryOK
+	}
+	for addonID, uses := range cfg.Assignments {
+		for use, a := range uses {
+			if _, ok := m.libs[a.LibraryID]; !ok {
+				continue
+			}
+			if m.assigns[addonID] == nil {
+				m.assigns[addonID] = map[string]UseAssignment{}
+			}
+			m.assigns[addonID][use] = a
+		}
+	}
+	return nil
+}
+
+// snapshotConfigLocked builds a deterministic configFile for marshaling while m.mu is held.
+func (m *Manager) snapshotConfigLocked() configFile {
+	libs := make([]Library, 0, len(m.libs))
+	for _, lib := range m.libs {
+		libs = append(libs, lib)
+	}
+	slices.SortFunc(libs, func(a, b Library) int { return strings.Compare(a.ID, b.ID) })
+
+	var assigns map[string]map[string]UseAssignment
+	if len(m.assigns) > 0 {
+		assigns = make(map[string]map[string]UseAssignment, len(m.assigns))
+		for addonID, uses := range m.assigns {
+			if len(uses) == 0 {
+				continue
+			}
+			cp := make(map[string]UseAssignment, len(uses))
+			for use, a := range uses {
+				cp[use] = a
+			}
+			assigns[addonID] = cp
+		}
+	}
+	return configFile{Libraries: libs, Assignments: assigns}
+}
+
+// saveConfig writes cfg to m.configPath whole through a temporary file renamed into place, mode
+// 0600, skipping the write when the file already holds the same bytes.
+func (m *Manager) saveConfig(cfg configFile) error {
+	b, err := json.MarshalIndent(cfg, "", "  ")
+	if err != nil {
+		return err
+	}
+	b = append(b, '\n')
+
+	m.fileMu.Lock()
+	defer m.fileMu.Unlock()
+	if old, err := os.ReadFile(m.configPath); err == nil && bytes.Equal(old, b) {
+		return nil
+	}
+	dir := filepath.Dir(m.configPath)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	tmp := m.configPath + ".new"
+	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	if err != nil {
+		return err
+	}
+	_, werr := f.Write(b)
+	serr := f.Sync()
+	cerr := f.Close()
+	if err := errors.Join(werr, serr, cerr); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	// Mode 0600 regardless of umask, owned by root: this file holds share passwords.
+	_ = os.Chmod(tmp, 0o600)
+	if err := os.Rename(tmp, m.configPath); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return nil
+}
+
+func newLibraryID() (string, error) {
+	var b [8]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(b[:]), nil
+}
+
+// normalizeLibrary trims and validates lib's fields before testing or saving.
+func normalizeLibrary(lib Library) (Library, error) {
+	lib.Name = strings.TrimSpace(lib.Name)
+	lib.Host = strings.TrimSpace(lib.Host)
+	lib.Host = strings.TrimPrefix(lib.Host, "[")
+	lib.Host = strings.TrimSuffix(lib.Host, "]")
+	lib.Share = strings.TrimSpace(lib.Share)
+	lib.User = strings.TrimSpace(lib.User)
+
+	switch {
+	case lib.Name == "":
+		return Library{}, errors.New("a library needs a name")
+	case len(lib.Name) > 80:
+		return Library{}, errors.New("the library name is too long")
+	case addonapi.HasHidden(lib.Name):
+		return Library{}, errors.New("the library name holds a disallowed character")
+	case lib.Host == "":
+		return Library{}, errors.New("a library needs a host name or address")
+	case strings.ContainsAny(lib.Host, "/\\ \t\r\n"):
+		return Library{}, errors.New("the host name holds an invalid character")
+	case lib.Share == "":
+		return Library{}, errors.New("a library needs a share name")
+	case !safename.OK(lib.Share):
+		return Library{}, errors.New("the share name is not valid")
+	}
+	folder, err := cleanFolder(lib.Folder)
+	if err != nil {
+		return Library{}, fmt.Errorf("the folder is not valid: %w", err)
+	}
+	lib.Folder = folder
+	return lib, nil
+}
+
+// Add tests lib and saves it when the test passes, returning its password-free View.
+func (m *Manager) Add(ctx context.Context, lib Library) (View, error) {
+	lib, err := normalizeLibrary(lib)
+	if err != nil {
+		return View{}, err
+	}
+	if err := m.Test(ctx, lib); err != nil {
+		return View{}, err
+	}
+	id, err := newLibraryID()
+	if err != nil {
+		return View{}, err
+	}
+	lib.ID = id
+
+	m.mu.Lock()
+	m.libs[lib.ID] = lib
+	m.states[lib.ID] = addonapi.LibraryOK
+	cfg := m.snapshotConfigLocked()
+	view := m.viewLocked(lib)
+	m.mu.Unlock()
+
+	if err := m.saveConfig(cfg); err != nil {
+		m.mu.Lock()
+		delete(m.libs, lib.ID)
+		delete(m.states, lib.ID)
+		m.mu.Unlock()
+		return View{}, err
+	}
+	slog.Info("libraries: added", "name", lib.Name)
+	return view, nil
+}
+
+// Edit updates an existing library after a passing Test. A blank Password keeps the saved password.
+func (m *Manager) Edit(ctx context.Context, lib Library) (View, error) {
+	if lib.ID == "" {
+		return View{}, errors.New("libraries: missing library id")
+	}
+	m.mu.Lock()
+	old, ok := m.libs[lib.ID]
+	m.mu.Unlock()
+	if !ok {
+		return View{}, errors.New("libraries: library not found")
+	}
+	if lib.Password == "" {
+		lib.Password = old.Password
+	}
+	lib, err := normalizeLibrary(lib)
+	if err != nil {
+		return View{}, err
+	}
+	if err := m.Test(ctx, lib); err != nil {
+		return View{}, err
+	}
+
+	m.pool.drop(lib.ID)
+
+	m.mu.Lock()
+	if _, stillThere := m.libs[lib.ID]; !stillThere {
+		m.mu.Unlock()
+		return View{}, errors.New("libraries: library not found")
+	}
+	m.libs[lib.ID] = lib
+	prevState := m.states[lib.ID]
+	m.states[lib.ID] = addonapi.LibraryOK
+	cfg := m.snapshotConfigLocked()
+	view := m.viewLocked(lib)
+	m.mu.Unlock()
+
+	if err := m.saveConfig(cfg); err != nil {
+		m.mu.Lock()
+		m.libs[lib.ID] = old
+		m.states[lib.ID] = prevState
+		m.mu.Unlock()
+		return View{}, err
+	}
+	if lib.Host != old.Host || lib.Share != old.Share {
+		_ = m.cache.removeLibrary(lib.ID)
+	}
+	slog.Info("libraries: updated", "name", lib.Name)
+	return view, nil
+}
+
+// Remove deletes a library, removes every add-on assignment pointing to it, closes its connection,
+// and deletes its cache folder.
+func (m *Manager) Remove(id string) error {
+	m.mu.Lock()
+	lib, ok := m.libs[id]
+	if !ok {
+		m.mu.Unlock()
+		return errors.New("libraries: library not found")
+	}
+	var affected []struct {
+		addonID string
+		use     string
+	}
+	delete(m.libs, id)
+	delete(m.states, id)
+	for addonID, uses := range m.assigns {
+		for use, a := range uses {
+			if a.LibraryID == id {
+				delete(uses, use)
+				affected = append(affected, struct {
+					addonID string
+					use     string
+				}{addonID: addonID, use: use})
+			}
+		}
+		if len(uses) == 0 {
+			delete(m.assigns, addonID)
+		}
+	}
+	cfg := m.snapshotConfigLocked()
+	m.mu.Unlock()
+
+	m.pool.drop(id)
+	saveErr := m.saveConfig(cfg)
+	cacheErr := m.cache.removeLibrary(id)
+
+	slog.Info("libraries: removed", "name", lib.Name)
+	if m.onStateChange != nil {
+		for _, item := range affected {
+			m.onStateChange(item.addonID, addonapi.LibraryStatus{
+				Use:   item.use,
+				State: addonapi.LibraryNone,
+			})
+		}
+	}
+	return errors.Join(saveErr, cacheErr)
+}
+
+// Views returns every configured library as a password-free View, sorted by name.
+func (m *Manager) Views() []View {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make([]View, 0, len(m.libs))
+	for _, lib := range m.libs {
+		out = append(out, m.viewLocked(lib))
+	}
+	slices.SortFunc(out, func(a, b View) int {
+		if cmp := strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)); cmp != 0 {
+			return cmp
+		}
+		if cmp := strings.Compare(a.Name, b.Name); cmp != 0 {
+			return cmp
+		}
+		return strings.Compare(a.ID, b.ID)
+	})
+	return out
+}
+
+// ViewByID returns the password-free View for id when it exists.
+func (m *Manager) ViewByID(id string) (View, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	lib, ok := m.libs[id]
+	if !ok {
+		return View{}, false
+	}
+	return m.viewLocked(lib), true
+}
+
+func (m *Manager) viewLocked(lib Library) View {
+	state := m.states[lib.ID]
+	if state == "" {
+		state = addonapi.LibraryOK
+	}
+	var addons []string
+	for addonID, uses := range m.assigns {
+		for _, a := range uses {
+			if a.LibraryID == lib.ID {
+				addons = append(addons, addonID)
+				break
+			}
+		}
+	}
+	slices.Sort(addons)
+	return View{
+		ID:          lib.ID,
+		Name:        lib.Name,
+		Host:        lib.Host,
+		Share:       lib.Share,
+		Folder:      lib.Folder,
+		User:        lib.User,
+		HasPassword: lib.Password != "",
+		State:       state,
+		Addons:      addons,
+	}
+}
+
+// Assign gives an add-on's use a library and optional subfolder inside it.
+func (m *Manager) Assign(addonID, use, libraryID, folder string) error {
+	if addonID == "" || use == "" {
+		return errors.New("libraries: add-on id and use are required")
+	}
+	cleaned, err := cleanFolder(folder)
+	if err != nil {
+		return fmt.Errorf("the folder is not valid: %w", err)
+	}
+	m.mu.Lock()
+	lib, ok := m.libs[libraryID]
+	if !ok {
+		m.mu.Unlock()
+		return errors.New("libraries: library not found")
+	}
+	if m.assigns[addonID] == nil {
+		m.assigns[addonID] = map[string]UseAssignment{}
+	}
+	prev, hadPrev := m.assigns[addonID][use]
+	next := UseAssignment{LibraryID: libraryID, Folder: cleaned}
+	m.assigns[addonID][use] = next
+	state := m.states[libraryID]
+	if state == "" {
+		state = addonapi.LibraryOK
+	}
+	cfg := m.snapshotConfigLocked()
+	m.mu.Unlock()
+
+	if err := m.saveConfig(cfg); err != nil {
+		return err
+	}
+	if hadPrev && prev != next {
+		_ = m.cache.dropUseViews(addonID, use)
+	}
+	slog.Info("libraries: assigned", "addon", addonID, "use", use, "name", lib.Name)
+	if m.onStateChange != nil {
+		m.onStateChange(addonID, addonapi.LibraryStatus{
+			Use:   use,
+			State: state,
+			Name:  lib.Name,
+		})
+	}
+	return nil
+}
+
+// Unassign removes the library assignment for an add-on's use and drops its view folder.
+func (m *Manager) Unassign(addonID, use string) error {
+	m.mu.Lock()
+	uses := m.assigns[addonID]
+	if _, ok := uses[use]; !ok {
+		m.mu.Unlock()
+		return nil
+	}
+	delete(uses, use)
+	remaining := len(uses)
+	if remaining == 0 {
+		delete(m.assigns, addonID)
+	}
+	cfg := m.snapshotConfigLocked()
+	m.mu.Unlock()
+
+	if err := m.saveConfig(cfg); err != nil {
+		return err
+	}
+	if remaining == 0 {
+		_ = m.cache.dropViews(addonID)
+	} else {
+		_ = m.cache.dropUseViews(addonID, use)
+	}
+	slog.Info("libraries: unassigned", "addon", addonID, "use", use)
+	if m.onStateChange != nil {
+		m.onStateChange(addonID, addonapi.LibraryStatus{
+			Use:   use,
+			State: addonapi.LibraryNone,
+		})
+	}
+	return nil
+}
+
+// UnassignAddon removes every library assignment for addonID and deletes its view folders, called
+// when an add-on is removed.
+func (m *Manager) UnassignAddon(addonID string) error {
+	m.mu.Lock()
+	_, existed := m.assigns[addonID]
+	var cfg configFile
+	if existed {
+		delete(m.assigns, addonID)
+		cfg = m.snapshotConfigLocked()
+	}
+	m.mu.Unlock()
+
+	var dropErr error
+	if safename.OK(addonID) {
+		dropErr = m.cache.dropViews(addonID)
+	}
+	if !existed {
+		return dropErr
+	}
+	return errors.Join(m.saveConfig(cfg), dropErr)
+}
+
+// Assignment returns the library assignment for an add-on's use when one is set.
+func (m *Manager) Assignment(addonID, use string) (UseAssignment, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	a, ok := m.assigns[addonID][use]
+	return a, ok
+}
+
+// Assignments returns a copy of all use assignments for addonID.
+func (m *Manager) Assignments(addonID string) map[string]UseAssignment {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	uses := m.assigns[addonID]
+	if len(uses) == 0 {
+		return nil
+	}
+	out := make(map[string]UseAssignment, len(uses))
+	for k, v := range uses {
+		out[k] = v
+	}
+	return out
+}

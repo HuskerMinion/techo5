@@ -1,0 +1,317 @@
+package libraries
+
+import (
+	"context"
+	"errors"
+	"io"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/HuskerMinion/techo5/echod/pkg/addonapi"
+)
+
+type dialCall struct {
+	done chan struct{}
+	err  error
+}
+
+type poolEntry struct {
+	libID     string
+	share     Share
+	inFlight  int
+	openFiles int
+	dead      bool
+	timer     *time.Timer
+}
+
+// connPool keeps at most one open Share connection per library, closing idle connections after
+// idleTimeout and retrying a failed operation once on a fresh connection.
+type connPool struct {
+	connector   Connector
+	idleTimeout time.Duration
+	onState     func(libID, state string)
+
+	mu      sync.Mutex
+	conns   map[string]*poolEntry
+	dialing map[string]*dialCall
+	closed  bool
+}
+
+func newConnPool(conn Connector, idleTimeout time.Duration, onState func(libID, state string)) *connPool {
+	return &connPool{
+		connector:   conn,
+		idleTimeout: idleTimeout,
+		onState:     onState,
+		conns:       map[string]*poolEntry{},
+		dialing:     map[string]*dialCall{},
+	}
+}
+
+func (p *connPool) setState(libID, state string) {
+	if p.onState != nil {
+		p.onState(libID, state)
+	}
+}
+
+// acquire returns the pooled connection for lib, dialing one when none is open. Concurrent callers
+// waiting for the same library share a single dial attempt.
+func (p *connPool) acquire(ctx context.Context, lib Library) (*poolEntry, error) {
+	for {
+		p.mu.Lock()
+		if p.closed {
+			p.mu.Unlock()
+			return nil, errors.New("libraries: connection pool is closed")
+		}
+		if e, ok := p.conns[lib.ID]; ok && !e.dead {
+			if e.timer != nil {
+				e.timer.Stop()
+				e.timer = nil
+			}
+			e.inFlight++
+			p.mu.Unlock()
+			return e, nil
+		}
+		if dc, ok := p.dialing[lib.ID]; ok {
+			p.mu.Unlock()
+			select {
+			case <-dc.done:
+				if dc.err != nil {
+					if errors.Is(dc.err, context.Canceled) && ctx.Err() == nil {
+						continue
+					}
+					return nil, dc.err
+				}
+				continue
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		}
+		dc := &dialCall{done: make(chan struct{})}
+		p.dialing[lib.ID] = dc
+		p.mu.Unlock()
+
+		sh, err := p.connector.Connect(ctx, lib)
+
+		p.mu.Lock()
+		delete(p.dialing, lib.ID)
+		if err != nil {
+			dc.err = err
+			close(dc.done)
+			p.mu.Unlock()
+			return nil, err
+		}
+		if p.closed {
+			dc.err = errors.New("libraries: connection pool is closed")
+			close(dc.done)
+			p.mu.Unlock()
+			_ = sh.Close()
+			return nil, dc.err
+		}
+		e := &poolEntry{libID: lib.ID, share: sh, inFlight: 1}
+		p.conns[lib.ID] = e
+		close(dc.done)
+		p.mu.Unlock()
+		return e, nil
+	}
+}
+
+func (p *connPool) release(e *poolEntry, broken bool) {
+	var toClose Share
+	p.mu.Lock()
+	e.inFlight--
+	if broken {
+		e.dead = true
+		if p.conns[e.libID] == e {
+			delete(p.conns, e.libID)
+		}
+		if e.timer != nil {
+			e.timer.Stop()
+			e.timer = nil
+		}
+	}
+	toClose = p.afterReleaseLocked(e)
+	p.mu.Unlock()
+	if toClose != nil {
+		// In the background: closing a connection to a share that stopped answering waits out its
+		// goodbye, which must not hold the add-on's request.
+		go toClose.Close()
+	}
+}
+
+// holdFile pins e open for the lifetime of an uncached ShareFile. Callers must hold an inFlight
+// reference on e when calling holdFile.
+func (p *connPool) holdFile(e *poolEntry) {
+	p.mu.Lock()
+	e.openFiles++
+	p.mu.Unlock()
+}
+
+func (p *connPool) releaseFile(e *poolEntry, broken bool) {
+	var toClose Share
+	p.mu.Lock()
+	e.openFiles--
+	if broken {
+		e.dead = true
+		if p.conns[e.libID] == e {
+			delete(p.conns, e.libID)
+		}
+		if e.timer != nil {
+			e.timer.Stop()
+			e.timer = nil
+		}
+	}
+	toClose = p.afterReleaseLocked(e)
+	p.mu.Unlock()
+	if toClose != nil {
+		// In the background: closing a connection to a share that stopped answering waits out its
+		// goodbye, which must not hold the add-on's request.
+		go toClose.Close()
+	}
+}
+
+func (p *connPool) afterReleaseLocked(e *poolEntry) Share {
+	if e.inFlight != 0 || e.openFiles != 0 {
+		return nil
+	}
+	if e.dead || p.closed {
+		sh := e.share
+		e.share = nil
+		return sh
+	}
+	if p.idleTimeout > 0 && e.timer == nil {
+		e.timer = time.AfterFunc(p.idleTimeout, func() { p.closeIdle(e) })
+	}
+	return nil
+}
+
+func (p *connPool) closeIdle(e *poolEntry) {
+	var toClose Share
+	p.mu.Lock()
+	if !e.dead && e.inFlight == 0 && e.openFiles == 0 && p.conns[e.libID] == e {
+		e.dead = true
+		e.timer = nil
+		delete(p.conns, e.libID)
+		toClose = e.share
+		e.share = nil
+	}
+	p.mu.Unlock()
+	if toClose != nil {
+		_ = toClose.Close()
+	}
+}
+
+// do runs fn against lib's pooled connection. When fn fails with a connection error rather than an
+// application error, the broken connection is dropped and fn is retried once on a fresh connection.
+func (p *connPool) do(ctx context.Context, lib Library, fn func(e *poolEntry) error) error {
+	for attempt := range 2 {
+		e, err := p.acquire(ctx, lib)
+		if err != nil {
+			if !errors.Is(err, context.Canceled) {
+				p.setState(lib.ID, addonapi.LibraryUnreachable)
+			}
+			return err
+		}
+		err = fn(e)
+		if err == nil {
+			p.release(e, false)
+			p.setState(lib.ID, addonapi.LibraryOK)
+			return nil
+		}
+		if isAppError(err) {
+			p.release(e, false)
+			if !errors.Is(err, context.Canceled) {
+				p.setState(lib.ID, addonapi.LibraryOK)
+			}
+			return err
+		}
+		p.release(e, true)
+		if attempt == 1 {
+			p.setState(lib.ID, addonapi.LibraryUnreachable)
+			return err
+		}
+	}
+	return nil
+}
+
+// drop detaches and closes any pooled connection for libID, called when a library is edited or
+// removed. If an operation or open file is still using it, it closes as soon as the last one ends.
+func (p *connPool) drop(libID string) {
+	var toClose Share
+	p.mu.Lock()
+	if e, ok := p.conns[libID]; ok {
+		delete(p.conns, libID)
+		e.dead = true
+		if e.timer != nil {
+			e.timer.Stop()
+			e.timer = nil
+		}
+		if e.inFlight == 0 && e.openFiles == 0 {
+			toClose = e.share
+			e.share = nil
+		}
+	}
+	p.mu.Unlock()
+	if toClose != nil {
+		_ = toClose.Close()
+	}
+}
+
+// closeAll closes all idle connections and prevents new ones from being pooled.
+func (p *connPool) closeAll() error {
+	var toClose []Share
+	p.mu.Lock()
+	p.closed = true
+	for id, e := range p.conns {
+		delete(p.conns, id)
+		e.dead = true
+		if e.timer != nil {
+			e.timer.Stop()
+			e.timer = nil
+		}
+		if e.inFlight == 0 && e.openFiles == 0 && e.share != nil {
+			toClose = append(toClose, e.share)
+			e.share = nil
+		}
+	}
+	p.mu.Unlock()
+	var errs []error
+	for _, sh := range toClose {
+		if err := sh.Close(); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// pooledFile is an uncached serve.LibraryFile backed by a ShareFile on a pooled connection.
+type pooledFile struct {
+	pool   *connPool
+	entry  *poolEntry
+	file   ShareFile
+	size   int64
+	broken atomic.Bool
+	once   sync.Once
+}
+
+func (f *pooledFile) ReadAt(b []byte, off int64) (int, error) {
+	n, err := f.file.ReadAt(b, off)
+	if err != nil && !errors.Is(err, io.EOF) && !isAppError(err) {
+		f.broken.Store(true)
+		f.pool.setState(f.entry.libID, addonapi.LibraryUnreachable)
+	}
+	return n, err
+}
+
+func (f *pooledFile) Size() int64 { return f.size }
+
+func (f *pooledFile) ViewPath() string { return "" }
+
+func (f *pooledFile) Close() error {
+	var err error
+	f.once.Do(func() {
+		err = f.file.Close()
+		f.pool.releaseFile(f.entry, f.broken.Load())
+	})
+	return err
+}

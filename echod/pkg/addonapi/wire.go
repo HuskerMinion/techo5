@@ -124,7 +124,7 @@ const CapTurnStyle = "turn.style"
 
 // Capabilities is every capability this level knows, in the order the consent screen lists them.
 var Capabilities = []string{CapCommands, CapEvents, CapSpeak, CapSound, CapTimers, CapKeepAwake, CapSettings,
-	CapEntities, CapMedia, CapScreen, CapScreenHold, CapPanel, CapTurnStyle, CapVoiceEvents, CapVoiceTranscripts, CapHARead, CapHACall}
+	CapEntities, CapMedia, CapScreen, CapScreenHold, CapPanel, CapTurnStyle, CapVoiceEvents, CapVoiceTranscripts, CapHARead, CapHACall, CapLibraryRead}
 
 // Ops an add-on can ask for.
 const (
@@ -214,6 +214,8 @@ const (
 	CodeBusy        = "busy"
 	CodeUnavailable = "unavailable"
 	CodeInternal    = "internal"
+	// CodeNotFound is a library path that is not there (library1).
+	CodeNotFound = "not_found"
 )
 
 // Request is what an add-on sends.

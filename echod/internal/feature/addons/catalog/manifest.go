@@ -58,6 +58,11 @@ type Manifest struct {
 	// listed in its catalog entry too, and named on the consent screen.
 	HARead []string `json:"ha_read,omitempty"`
 	HACall []string `json:"ha_call,omitempty"`
+
+	// Libraries are the folders it asks for with library.read (library1), each a use the owner gives a
+	// folder of a network library for; listed in its catalog entry too, and named on the consent
+	// screen.
+	Libraries []addonapi.LibraryUse `json:"libraries,omitempty"`
 }
 
 // maxManifest is a sanity bound on addon.json: a few hundred bytes for most, a few kilobytes for one
@@ -171,6 +176,8 @@ func (m Manifest) Matches(id string, v Version, arch string) error {
 	case !sameSet(m.HACall, v.HACall):
 		return fmt.Errorf("addon.json calls other Home Assistant actions (%s) than the catalog lists (%s)",
 			listOrNone(m.HACall), listOrNone(v.HACall))
+	case !slices.Equal(m.Libraries, v.Libraries):
+		return errors.New("addon.json asks for other library folders than the catalog lists")
 	}
 	names := slices.Sorted(slices.Values(m.Files))
 	if pinned := FileNames(v.FilesFor(arch)); !slices.Equal(names, pinned) {
@@ -211,7 +218,7 @@ func (m Manifest) PageFor(host string) string {
 // it is refused; a capability without its declaration would be a consent line for nothing.
 func (m Manifest) validAPI() error {
 	declares := len(m.Capabilities) > 0 || len(m.Commands) > 0 || m.Settings != nil || len(m.Entities) > 0 ||
-		len(m.HARead) > 0 || len(m.HACall) > 0
+		len(m.HARead) > 0 || len(m.HACall) > 0 || len(m.Libraries) > 0
 	switch {
 	case m.API == 0 && declares:
 		return errors.New("addon.json: it declares capabilities, commands, settings or entities without \"api\"")
@@ -238,6 +245,11 @@ func (m Manifest) validAPI() error {
 		return errors.New("addon.json: ha_read is listed with the ha.read capability, and only with it")
 	case has(addonapi.CapHACall) != (len(m.HACall) > 0):
 		return errors.New("addon.json: ha_call is listed with the ha.call capability, and only with it")
+	case has(addonapi.CapLibraryRead) != (len(m.Libraries) > 0):
+		return errors.New("addon.json: libraries are listed with the library.read capability, and only with it")
+	}
+	if err := addonapi.ValidLibraryUses(m.Libraries); err != nil {
+		return fmt.Errorf("addon.json: %w", err)
 	}
 	if err := addonapi.ValidHARead(m.HARead); err != nil {
 		return fmt.Errorf("addon.json: %w", err)

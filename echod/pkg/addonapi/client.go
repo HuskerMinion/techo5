@@ -622,6 +622,48 @@ func (c *Client) WatchVoice() <-chan VoiceEvent {
 	return c.voice
 }
 
+// Libraries (library1), with the library.read capability.
+
+// LibraryStatus returns the current state of each library use the add-on's addon.json declares.
+func (c *Client) LibraryStatus(ctx context.Context) ([]LibraryStatus, error) {
+	var out LibraryStatuses
+	err := c.Call(ctx, OpLibraryStatus, None{}, &out)
+	return out.Uses, err
+}
+
+// LibraryList lists up to MaxLibraryList entries of path in the folder for use, starting after
+// cursor ("" for the first page).
+func (c *Client) LibraryList(ctx context.Context, use, path, cursor string) (LibraryList, error) {
+	var out LibraryList
+	err := c.Call(ctx, OpLibraryList, LibraryListArgs{Use: use, Path: path, Cursor: cursor}, &out)
+	return out, err
+}
+
+// LibraryStat returns metadata for one file or folder in the folder for use.
+func (c *Client) LibraryStat(ctx context.Context, use, path string) (LibraryEntry, error) {
+	var out LibraryEntry
+	err := c.Call(ctx, OpLibraryStat, LibraryPath{Use: use, Path: path}, &out)
+	return out, err
+}
+
+// LibraryOpen opens a file in the folder for use and returns a handle for the data socket and the
+// file's size. Keep asks the device to copy the file into its cache first.
+func (c *Client) LibraryOpen(ctx context.Context, use, path string, keep bool) (LibraryHandle, error) {
+	var out LibraryHandle
+	err := c.Call(ctx, OpLibraryOpen, LibraryOpenArgs{Use: use, Path: path, Keep: keep}, &out)
+	return out, err
+}
+
+// LibraryClose closes a file handle opened with LibraryOpen.
+func (c *Client) LibraryClose(ctx context.Context, handle uint32) error {
+	return c.Call(ctx, OpLibraryClose, LibraryCloseArgs{Handle: handle}, nil)
+}
+
+// LibraryForget lets a kept file go from the device's cache, and its read-only path with it.
+func (c *Client) LibraryForget(ctx context.Context, use, path string) error {
+	return c.Call(ctx, OpLibraryForget, LibraryPath{Use: use, Path: path}, nil)
+}
+
 // Building blocks, for a scene written in Go. Each is a Block with its type set; set the rest of its
 // fields as wanted (an id to patch it by, a weight in a row).
 

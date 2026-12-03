@@ -7,7 +7,7 @@
 // somebody talking to the device (voice), and the Home Assistant values it reads (ha.state), with its
 // Home Assistant calls logged. Its scenes are checked as the device checks them, and said in the log.
 //
-//	techo5-addon-fake -manifest addon.json [-settings values.json] [-socket path] [-- program args...]
+//	techo5-addon-fake -manifest addon.json [-settings values.json] [-socket path] [-library use=DIR] [-- program args...]
 //
 // With a program after --, it runs it with TECHO5_ADDON_API set, as the device does; without, it
 // prints the export line to run the add-on by hand. Type help for the keyboard's commands.
@@ -42,8 +42,10 @@ func main() {
 	family := flag.String("family", "show", "the device family hello tells: show, spot or dot")
 	pngTo := flag.String("png", "", "draw the add-on's page to this PNG, and its card beside it (page-card.png), each time they change")
 	size := flag.String("size", "", "the screen the PNG is drawn for: show5, show8 or spot (default: show8, or spot with -family spot)")
+	var libs libraryFlags
+	flag.Var(&libs, "library", "serve a local folder as one of the add-on's libraries, as use=DIR (may be repeated)")
 	flag.Parse()
-	if err := run(*manifest, *values, *socket, *family, flag.Args(), os.Stdin, os.Stdout, drawing{to: *pngTo, size: *size}); err != nil {
+	if err := runWith(*manifest, *values, *socket, *family, flag.Args(), os.Stdin, os.Stdout, drawing{to: *pngTo, size: *size}, libs); err != nil {
 		fmt.Fprintln(os.Stderr, "techo5-addon-fake:", err)
 		os.Exit(1)
 	}
@@ -53,12 +55,16 @@ func main() {
 var screens = map[string][2]int{"show": {960, 480}, "spot": {480, 480}, "dot": {0, 0}}
 
 func run(manifest, values, socket, family string, program []string, in io.Reader, out io.Writer, draw drawing) error {
+	return runWith(manifest, values, socket, family, program, in, out, draw, nil)
+}
+
+func runWith(manifest, values, socket, family string, program []string, in io.Reader, out io.Writer, draw drawing, libs map[string]string) error {
 	b, err := os.ReadFile(manifest)
 	if err != nil {
 		return err
 	}
 	// Read as the device reads it: one it would refuse is refused here first.
-	m, err := catalog.ParseManifest(b)
+	m, libUses, err := parseFakeManifest(b)
 	if err != nil {
 		return err
 	}
@@ -108,16 +114,18 @@ func run(manifest, values, socket, family string, program []string, in io.Reader
 	d.srv = s
 	d.ha = newFakeHA(d)
 	s.HA = d.ha
-	// A dot has no screen, and refuses the screen's ops as a device does.
+	// A dot has no screen, and refuses the screen's and libraries' ops as a device does.
 	if family != "dot" {
 		s.SetScreen(fakeScreen{d: d})
 		s.SetPanel(serve.NopPanel{})
+		s.SetLibrary(&fakeLibrary{dirs: libs})
 	}
 	// A dot keeps only a look's ring, as a Dot does.
 	s.NoTurnScreen = family == "dot"
 	s.SetTurn(fakeTurn{d: d})
 	path, err := s.Open(serve.Grant{ID: m.ID, UID: uid, Caps: m.Capabilities, Commands: m.Commands, Entities: m.Entities,
-		Settings: m.Settings, Files: m.Files, BinDir: filepath.Dir(manifest), HARead: m.HARead, HACall: m.HACall})
+		Settings: m.Settings, Files: m.Files, BinDir: filepath.Dir(manifest), HARead: m.HARead, HACall: m.HACall,
+		Libraries: libUses})
 	if err != nil {
 		return err
 	}

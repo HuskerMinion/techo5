@@ -30,6 +30,7 @@ func TestEveryCapabilityHasItsConsentLine(t *testing.T) {
 		"screen.hold":       "Holds the screen on its page when Home Assistant asks, with touches going only to its page and swipes nowhere; hold both volume buttons for 5 seconds or use this page to end it.",
 		"panel":             "Takes the whole screen to run its own display, receiving touches and playing audio through this device; swipe down from the top edge, hold both volume buttons for 5 seconds, or use this page to leave it.",
 		"turn.style":        "Adds its own look for voice turns, on the screen or the light ring, shown while you talk to this device. It never sees what is said.",
+		"library.read":      "Reads the files in the folders of your network libraries that you choose for it: Your game collection; Saved games.",
 		"voice.events":      "Knows when somebody talks to this device (listening, thinking, answering), never what is said.",
 		"voice.transcripts": "Gets the words of everything said to this device, and its answers, as text: what anyone near it says to it reaches this add-on's code.",
 		"ha.read":           "Reads these from Home Assistant, as they change: light.example, weather.example (its temperature).",
@@ -39,6 +40,7 @@ func TestEveryCapabilityHasItsConsentLine(t *testing.T) {
 	l.Version.API, l.Version.Capabilities = 1, addonapi.Capabilities
 	l.Version.Commands, l.Version.Entities = []string{"next", "start_cooking"}, []string{"sensor.step"}
 	l.Version.HARead, l.Version.HACall = []string{"light.example", "weather.example:temperature"}, []string{"light.turn_on", "light.turn_off"}
+	l.Version.Libraries = []addonapi.LibraryUse{{ID: "roms", For: "Your game collection"}, {ID: "saves", For: "Saved games"}}
 	for _, c := range addonapi.Capabilities {
 		if got := capabilityLine(c, l.Version); got != want[c] {
 			t.Errorf("%s says %q, not %q", c, got, want[c])
@@ -59,12 +61,13 @@ func TestEveryCapabilityHasItsConsentLine(t *testing.T) {
 	}
 	// Holding the screen, the transcripts' line and what reaches into the rest of the home are in bold,
 	// as root is, and no other capability's line is.
-	for _, c := range []string{addonapi.CapScreenHold, addonapi.CapPanel, addonapi.CapVoiceTranscripts, addonapi.CapHARead, addonapi.CapHACall} {
+	for _, c := range []string{addonapi.CapScreenHold, addonapi.CapPanel, addonapi.CapVoiceTranscripts, addonapi.CapHARead, addonapi.CapHACall,
+		addonapi.CapLibraryRead} {
 		if !strings.Contains(body, "<li><strong>"+escaped(want[c])+"</strong></li>") {
 			t.Errorf("the %s line is not in bold:\n%s", c, body)
 		}
 	}
-	if n := strings.Count(body, "<li><strong>"); n != 5 {
+	if n := strings.Count(body, "<li><strong>"); n != 6 {
 		t.Errorf("%d lines in bold", n)
 	}
 	// A listing without the API says nothing of it.

@@ -485,12 +485,13 @@ func TestScenesAreNotWritten(t *testing.T) {
 	}
 	var files []string
 	_ = filepath.WalkDir(r.dir, func(p string, d fs.DirEntry, err error) error {
-		if err == nil && !d.IsDir() {
+		// The sockets are not data: the API's, and the library data socket of an add-on granted it.
+		if err == nil && !d.IsDir() && d.Type()&fs.ModeSocket == 0 {
 			files = append(files, p)
 		}
 		return nil
 	})
-	if len(files) != 1 || files[0] != r.path {
+	if len(files) != 0 {
 		t.Errorf("the server's folder holds %v", files)
 	}
 }

@@ -2,6 +2,7 @@ package setup
 
 import (
 	"context"
+	"html"
 	"net/http/httptest"
 	"regexp"
 	"strings"
@@ -58,9 +59,15 @@ func TestFormsThatTakeAWhileAreMarked(t *testing.T) {
 		t.Error("an ordinary save on Sound is marked as taking a while")
 	}
 
+	// Several forms on System post to /setup/save: the update check, and the library form that tests
+	// a share before it saves it. Each says its own.
 	system := get(f, "/setup?tab=system", c).Body.String()
-	if got := busyForms(t, system)["/setup/save"]; got != tr(busyCheck) {
-		t.Errorf("looking for an update says %q", got)
+	busyForms(t, system)
+	if !strings.Contains(system, `data-busy="`+html.EscapeString(tr(busyCheck))+`"`) {
+		t.Error("looking for an update is not marked as taking a while")
+	}
+	if librariesHere() && !strings.Contains(system, `data-busy="`+html.EscapeString(tr(busyLibrary))+`"`) {
+		t.Error("adding a library is not marked as taking a while")
 	}
 }
 

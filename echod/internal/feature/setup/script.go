@@ -27,6 +27,7 @@ const (
 	busyLook      = "web_script_busy_look"
 	busyTrainer   = "web_script_busy_trainer"
 	busyRestore   = "web_script_busy_restore"
+	busyLibrary   = "web_script_busy_library"
 )
 
 // pageScript is the script. On the submit of a form marked busy it puts the form's words beside the

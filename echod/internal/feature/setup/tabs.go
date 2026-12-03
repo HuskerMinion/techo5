@@ -270,7 +270,8 @@ var tabFor = map[string]string{
 	"updates": "system", "update-install": "system", "update-check": "system", "update-auto": "system",
 	"storage": "system", "fsck-next": "system", "fsck-cancel": "system", "fsck-reboot": "system",
 	"addons": "system", "addon-install": "system", "addon-update": "system", "addon-start": "system",
-	"addon-stop": "system", "addon-release": "system", "addon-remove": "system", "addon-check": "system", "addon-settings": "system",
+	"addon-stop": "system", "addon-release": "system", "addon-remove": "system", "addon-check": "system", "addon-settings": "system", "addon-library": "system",
+	"libraries": "system", "library-add": "system", "library-edit": "system", "library-remove": "system", "library-clear": "system",
 	"ringwait": "system", "settingsfile": "system", "share": "system", "devices": "system", "giftreset": "system",
 }
 
