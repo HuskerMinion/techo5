@@ -41,6 +41,9 @@ var (
 		speaker.Sound().Interject(func(p *speaker.Player) { p.Bell(step, level*gain, notes...) })
 	}
 
+	// cutChime drops the round still playing, for a hush (Hush).
+	cutChime = func() { speaker.Sound().Interject(func(p *speaker.Player) { p.DropBell() }) }
+
 	light = sync.OnceValue(func() *led.Claim { return led.Get().Claim(led.PriorityAlarm) })
 
 	// attend is the bell taking the room while anything rings: the light pulses and the music is

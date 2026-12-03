@@ -87,6 +87,11 @@ type Engine struct {
 	// ring's hush, the wake clips) was tuned for NearMiss and keeps it.
 	OnNearMiss func(slot int, peak float64)
 
+	// OnFaintMiss runs, off the audio path, for a near miss under NearMiss that its slot's own floor let
+	// through (NearMissFloor), with the peak. Only the ring's hush acts on one: the stop word said over
+	// this device's own ring (nearmiss.go, #852).
+	OnFaintMiss func(slot int, peak float64)
+
 	// NearMissFloor is the lowest peak worth a near miss line for a slot, asked when the utterance peaks,
 	// with the cutoff then in force; nil, or a slot it has no opinion on, is NearMiss. It only ever
 	// matters under NearMiss: see OnNearMiss. A line for a peak under NearMiss gives that cutoff, not the
@@ -733,6 +738,9 @@ func (e *Engine) judge(n int, s *slot, score float64, now time.Time, source *mic
 			if e.OnNearMiss != nil && s.peak >= NearMiss {
 				i, peak := n, s.peak
 				safe.Go("wake near miss", func() { e.OnNearMiss(i, peak) })
+			} else if e.OnFaintMiss != nil && s.peak < NearMiss {
+				i, peak := n, s.peak
+				safe.Go("wake faint miss", func() { e.OnFaintMiss(i, peak) })
 			}
 		}
 		// A peak that settled under its floor is let go of as well. With the one floor every slot used to

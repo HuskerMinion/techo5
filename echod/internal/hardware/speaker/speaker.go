@@ -1759,6 +1759,15 @@ func (p *Player) Bell(step int, level float64, notes ...Note) {
 	p.mu.Unlock()
 }
 
+// DropBell drops the chime still queued without ending the ring: a hush (feature/ring) wants its gap
+// now, where skipping the next round alone left the round playing sound on, three seconds of it for a
+// recorded timer sound, over the word said into it (#852).
+func (p *Player) DropBell() {
+	p.mu.Lock()
+	p.bell = nil
+	p.mu.Unlock()
+}
+
 // Ringing holds the bell's level for as long as a ring lasts, and ending it drops any chime still
 // queued, so a ring stopped mid-chime goes quiet at once.
 func (p *Player) Ringing(on bool, step int) {

@@ -240,7 +240,14 @@ func newDetect() *Detect {
 	// While the speaker's allowance is off its threshold, the stop word's near misses are logged from
 	// under its cutoff, rather than from NearMiss, which is where its cutoff then sits (stop.go). The
 	// engine asks in the same breath as it asks for the cutoff, when the word peaks.
+	//
+	// While this device's own ring sounds, the stop word's floor is stopNearMissLeast whatever the
+	// cutoff: a "stop" said into a loud ring can score well under the cutoff's floor, and the ring's
+	// hush acts on these (ringStopFloor, #852).
 	e.NearMissFloor = func(slot int, cutoff float64) float64 {
+		if slot == StopSlot && ring.IsSounding() {
+			return ringStopFloor
+		}
 		return stopNearMissFloor(slot, cutoff, slack(slot))
 	}
 

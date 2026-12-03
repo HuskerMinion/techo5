@@ -94,15 +94,25 @@ func IsSounding() bool {
 // without the ring on top of it. The screen and the LED are untouched: the alarm stays obviously
 // alive while it is quiet.
 //
+// A hush that starts cuts the chime playing as well (cutChime), so the gap opens at once rather than
+// after the round: a recorded sound plays for seconds, and the second try landed in it (#852). One that
+// only pushes a running hush out cuts nothing, since the chime is already held back.
+//
 // It does nothing when nothing is ringing, so a near miss in a quiet room costs nothing.
 func Hush() {
 	state.mu.Lock()
-	defer state.mu.Unlock()
 	if state.sounding == 0 {
+		state.mu.Unlock()
 		return
 	}
-	if end := state.now().Add(HushFor); end.After(state.until) {
+	now := state.now()
+	starts := !now.Before(state.until)
+	if end := now.Add(HushFor); end.After(state.until) {
 		state.until = end
+	}
+	state.mu.Unlock()
+	if starts {
+		cutChime()
 	}
 }
 

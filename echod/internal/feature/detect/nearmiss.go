@@ -129,6 +129,15 @@ func (d *ducker) heard(slot int, peak float64) {
 	d.duck(true)
 }
 
+// faint is called on a near miss under NearMiss that its slot's floor let through. Only the stop word
+// over a ring acts on one, with the hush (ringStopFloor, #852): music is never ducked for less than
+// NearMiss, and a wake word's floor is NearMiss itself.
+func (d *ducker) faint(slot int, peak float64) {
+	if slot == StopSlot && peak >= ringStopFloor && d.ringing() {
+		d.hushRing(slot, peak)
+	}
+}
+
 // isWakeSlot is whether slot is one of Home Assistant's wake words: the stop, hang-up and command
 // words all sit at StopSlot and above.
 func isWakeSlot(slot int) bool { return slot >= 0 && slot < StopSlot }
@@ -170,4 +179,5 @@ func (d *ducker) watch(e *Engine) {
 	e.OnNearMiss = func(slot int, peak float64) {
 		safe.Go("near miss duck", func() { d.heard(slot, peak) })
 	}
+	e.OnFaintMiss = func(slot int, peak float64) { d.faint(slot, peak) }
 }
