@@ -28,6 +28,8 @@ type poolEntry struct {
 // connPool keeps at most one open Share connection per library, closing idle connections after
 // idleTimeout and retrying a failed operation once on a fresh connection.
 type connPool struct {
+	// current is a library's settings now (Manager), for dialing; nil dials with what callers give.
+	current     func(id string) (Library, bool)
 	connector   Connector
 	idleTimeout time.Duration
 	onState     func(libID, state string)
@@ -63,6 +65,15 @@ func (p *connPool) setState(libID, state string) {
 // acquire returns the pooled connection for lib, dialing one when none is open. Concurrent callers
 // waiting for the same library share a single dial attempt.
 func (p *connPool) acquire(ctx context.Context, lib Library) (*poolEntry, error) {
+	if p.current != nil {
+		// Dial with the library as it is now, not as the caller read it: a request that started
+		// before an edit must not pool a connection to the old server or sign-in.
+		cur, ok := p.current(lib.ID)
+		if !ok {
+			return nil, errLibraryChanged
+		}
+		lib = cur
+	}
 	for {
 		p.mu.Lock()
 		if p.closed {

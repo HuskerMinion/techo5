@@ -108,19 +108,33 @@ func addonTurnStyles() []addonhost.TurnStyle {
 	opts := addonTurn.opts
 	addonTurn.mu.Unlock()
 	if changed && opts != nil {
-		all := allTurnStylesWith(styles)
-		relist := opts.Set(turnStyleLabels(all))
-		if sel := opts.Select(); sel != nil {
-			sel.Set(currentTurnStyleIn(all).label)
-		}
-		if relist {
-			// Home Assistant reads a select's options only as it connects, and the installed add-ons are
-			// known only once their supervisor has loaded, after the select is made: have it read them again
-			// at the next quiet moment, as a wake word added on the setup page does.
-			turnReconnect()
-		}
+		syncTurnSelect(opts)
 	}
 	return styles
+}
+
+// turnSelectMu orders updates of the Turn screen select: each applies the newest list, so two
+// refreshes racing cannot leave the older one on the select.
+var turnSelectMu sync.Mutex
+
+// syncTurnSelect sets the select's options and value from the add-on looks known now.
+func syncTurnSelect(opts *component.Options) {
+	turnSelectMu.Lock()
+	defer turnSelectMu.Unlock()
+	addonTurn.mu.Lock()
+	styles := addonTurn.styles
+	addonTurn.mu.Unlock()
+	all := allTurnStylesWith(styles)
+	relist := opts.Set(turnStyleLabels(all))
+	if sel := opts.Select(); sel != nil {
+		sel.Set(currentTurnStyleIn(all).label)
+	}
+	if relist {
+		// Home Assistant reads a select's options only as it connects, and the installed add-ons are
+		// known only once their supervisor has loaded, after the select is made: have it read them again
+		// at the next quiet moment, as a wake word added on the setup page does.
+		turnReconnect()
+	}
 }
 
 // refreshAddonTurnStyles reads the installed add-ons' looks at once, bypassing the short cache so the
@@ -160,9 +174,19 @@ func (d *Display) addonTurnStart(sel *component.Options) {
 	addonTurn.mu.Unlock()
 	if addons.Here {
 		addonhost.Get().SetTurn(addonTurnSink{d})
-		addonhost.TurnStylesChanged.Listen(func(struct{}) { refreshAddonTurnStyles() })
+		turnStylesListen.Do(func() {
+			addonhost.TurnStylesChanged.Listen(func(struct{}) { refreshAddonTurnStyles() })
+		})
+	}
+	// Add-ons may have loaded before the select was handed over here: bring it up to date now.
+	if sel != nil {
+		addonTurnStyles()
+		syncTurnSelect(sel)
 	}
 }
+
+// turnStylesListen listens for add-on list changes once, however often a display opens.
+var turnStylesListen sync.Once
 
 // decodeTurnPack reads the add-on's pack and decodes its frames, then wakes the display. A pack that
 // changes while it is decoded is decoded again after.
@@ -438,15 +462,20 @@ func turnPackSettled(v *eqView, failed bool, now time.Time) bool {
 	if len(list) <= 1 {
 		return true
 	}
-	if !ph.Once {
-		return false
-	}
 	addonTurn.mu.Lock()
 	same, since := addonTurn.phase == phase, addonTurn.since
 	addonTurn.mu.Unlock()
 	if !same {
 		return false
 	}
+	if !ph.Once {
+		// A looping done or failed look plays a while, then holds: an answer left up until tapped
+		// must not redraw for hours, as the built-in looks do not.
+		return now.Sub(since) >= turnPackLoopFor
+	}
 	fps := max(ph.FPS, 1)
 	return int(now.Sub(since).Milliseconds()*int64(fps)/1000) >= len(list)-1
 }
+
+// turnPackLoopFor is how long a looping look plays while the device lingers quietly after a turn.
+const turnPackLoopFor = 10 * time.Second

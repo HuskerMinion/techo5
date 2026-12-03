@@ -48,9 +48,12 @@ func lookChoices() []lookChoice {
 		if _, taken := byName[label]; taken || label == component.EffectNone || label == component.EffectDefault {
 			label += " (add-on)"
 		}
-		if names[l.Name] > 1 || used[label] {
-			// Two add-ons share a label: the id tells them apart, so each choice stores its own.
+		if names[l.Name] > 1 {
+			// Two add-ons share a name: the id tells them apart, so each choice stores its own.
 			label += " (" + l.ID + ")"
+		}
+		for used[label] {
+			label += " (" + l.ID + ")" // a name that happens to read like another's label
 		}
 		used[label] = true
 		out = append(out, lookChoice{label: label, value: LookPrefix + l.ID})

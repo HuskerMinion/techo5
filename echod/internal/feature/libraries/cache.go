@@ -440,7 +440,7 @@ func (c *fileCache) evictOldestLocked() (int64, bool) {
 // handleLocked wraps an open data file as the add-on's handle, counting it on e until Close.
 func (c *fileCache) handleLocked(e *cacheEntry, f *os.File, viewPath string) *cachedFile {
 	e.opens++
-	cf := &cachedFile{file: f, size: e.size, viewPath: viewPath}
+	cf := &cachedFile{file: f, size: e.size, key: e.key, viewPath: viewPath}
 	cf.release = func() {
 		c.mu.Lock()
 		defer c.mu.Unlock()
@@ -654,6 +654,15 @@ func (c *fileCache) makeRoom(key string, need int64) error {
 	if c.limit <= 0 || need > c.limit {
 		return errCacheSkip
 	}
+	today := c.writtenToday
+	if dayKey(c.now()) != c.writeDay {
+		today = 0
+	}
+	// Fetches in progress count as written, checked under the lock that reserves them: parallel
+	// keeps must not all pass on the same total.
+	if today+c.reserved+need > dailyWriteBudget {
+		return errCacheSkip
+	}
 	oldSize := func() int64 {
 		if elem, ok := c.entries[key]; ok {
 			return elem.Value.(*cacheEntry).size
@@ -701,17 +710,6 @@ func (c *fileCache) writeTempMeta(libDir, hash string, meta cacheMeta) (string, 
 }
 
 func (c *fileCache) fetchAndStore(ctx context.Context, libID, fullPath, target, hash, key string, expectedSize, mtimeSec int64, clearGen, libGen, keyGen uint64, view viewSpec, openRemote func(context.Context) (ShareFile, error)) (serve.LibraryFile, error) {
-	c.mu.Lock()
-	today := c.writtenToday
-	if dayKey(c.now()) != c.writeDay {
-		today = 0
-	}
-	// Fetches in progress count as written: parallel keeps must not all pass on the same total.
-	overBudget := today+c.reserved+expectedSize > dailyWriteBudget
-	c.mu.Unlock()
-	if overBudget {
-		return nil, errCacheSkip
-	}
 	if err := c.makeRoom(key, expectedSize); err != nil {
 		if errors.Is(err, errCacheSkip) {
 			c.mu.Lock()
@@ -1079,6 +1077,7 @@ func (c *fileCache) stats() CacheStats {
 type cachedFile struct {
 	file     *os.File
 	size     int64
+	key      string // the cache entry it was opened from
 	viewPath string
 	release  func()
 	once     sync.Once
@@ -1121,15 +1120,19 @@ func viewErr(err error) string {
 }
 
 // dropView removes one view link and forgets it, leaving the cached file and its other views.
-func (c *fileCache) dropView(vp string) {
+// key is the cached file the caller's view was made for: a link another open has since pointed at its
+// own file is left alone.
+func (c *fileCache) dropView(vp, key string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if key, ok := c.viewOwner[vp]; ok {
-		if elem, ok := c.entries[key]; ok {
-			delete(elem.Value.(*cacheEntry).views, vp)
-		}
-		delete(c.viewOwner, vp)
+	owner, ok := c.viewOwner[vp]
+	if !ok || owner != key {
+		return
 	}
+	if elem, ok := c.entries[key]; ok {
+		delete(elem.Value.(*cacheEntry).views, vp)
+	}
+	delete(c.viewOwner, vp)
 	_ = os.Remove(vp)
 	c.pruneEmptyViewDirsLocked(filepath.Dir(vp))
 }

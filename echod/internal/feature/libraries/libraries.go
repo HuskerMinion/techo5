@@ -186,6 +186,12 @@ func newEmptyManager(opts Options) *Manager {
 		states:        map[string]string{},
 	}
 	m.pool = newConnPool(conn, idle, m.recordState)
+	m.pool.current = func(id string) (Library, bool) {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		lib, ok := m.libs[id]
+		return lib, ok
+	}
 	m.cache = newFileCache(cacheOptions{
 		dir:       cacheDir,
 		viewsDir:  viewsDir,
@@ -488,8 +494,8 @@ func (m *Manager) Open(ctx context.Context, id, use, reqPath string, keep bool) 
 	now := m.useFolderLocked(id, use)
 	m.mu.Unlock()
 	if now == "" || now != place {
-		if v, ok := f.(interface{ ViewPath() string }); ok && v.ViewPath() != "" {
-			m.cache.dropView(v.ViewPath())
+		if cf, ok := f.(*cachedFile); ok && cf.viewPath != "" {
+			m.cache.dropView(cf.viewPath, cf.key)
 		}
 		_ = f.Close()
 		return nil, serve.ErrLibraryNone
