@@ -190,6 +190,12 @@ func faceColors(phase string, night bool, ground color.RGBA) (ink, glow color.RG
 
 // drawFace draws the face in the middle of band, over ground, for the turn in v at now.
 func drawFace(dst *image.RGBA, band image.Rectangle, v *eqView, now time.Time, ground color.RGBA) {
+	drawFaceFaded(dst, band, v, now, ground, 1)
+}
+
+// drawFaceFaded is drawFace with the whole face shown alpha of the way, 0 to 1: Rainbow's face comes
+// and goes with its light (render_rainbow_face.go).
+func drawFaceFaded(dst *image.RGBA, band image.Rectangle, v *eqView, now time.Time, ground color.RGBA, alpha float64) {
 	t := float64(now.UnixMilli()%(1<<40)) / 1000
 	f := faceNow(faceFor(v.phase, t), now)
 	e := turnEnergy(v)
@@ -237,6 +243,7 @@ func drawFace(dst *image.RGBA, band image.Rectangle, v *eqView, now time.Time, g
 		}
 	}
 	paint := func(b image.Rectangle, strength float64, dist func(x, y float64) float64) {
+		strength *= alpha
 		if strength <= 0.01 {
 			return
 		}

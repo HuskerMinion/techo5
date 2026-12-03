@@ -1207,7 +1207,13 @@ other Shows don't have the switches.
   through it as it is said, and stays on its last lines once it is; a very long one is cut after 40
   lines, which stay on the card while the voice says the rest. A request opens with a gold globe at
   the right edge and a wave of pink crossing the screen. During night hours it is Cue and captions
-  instead (red over the night clock), so the colors don't light the room.
+  instead (red over the night clock), so the colors don't light the room. **Rainbow and face** is
+  Rainbow with the Face style's face above the card, on a soft shade so it reads over a photo or a
+  dashboard: wide eyes while the device listens, a squint while it thinks, a mouth moving with the
+  answer and a smile as the light goes out. It comes and goes with the light, and at night it is Cue
+  and captions too. **Rainbow and anime face** is the same with a girl's face drawn in glowing lines
+  instead: hair with a fringe, big eyes with a colored iris and catchlights, lashes, a blush and a
+  small rose mouth, moving the same way.
   The screen under a cue keeps working: a tap there does what it always does, and a tap on the
   captions (or Rainbow's card) puts them away. Stop a request by voice or with the stop word. A page
   with buttons to answer (a call, a ringing alarm, the settings, a camera) gets neither the light nor

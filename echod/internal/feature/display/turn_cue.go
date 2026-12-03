@@ -34,17 +34,26 @@ const cueFrame = 100 * time.Millisecond
 // a saved Rainbow reads as Classic (turnStyleIndex).
 func cueOn() bool {
 	v := turnStyles[turnStyleIndex()].value
-	return v == "cue" || v == "captions" || v == "rainbow"
+	return v == "cue" || v == "captions" || isRainbow(v)
 }
 
 // captionsOn is whether the cue carries the words.
 func captionsOn() bool {
 	v := turnStyles[turnStyleIndex()].value
-	return v == "captions" || v == "rainbow"
+	return v == "captions" || isRainbow(v)
 }
 
-// rainbowOn is whether turns are drawn as Rainbow.
-func rainbowOn() bool { return turnStyles[turnStyleIndex()].value == "rainbow" }
+// rainbowOn is whether turns are drawn as Rainbow, with the face or without it.
+func rainbowOn() bool { return isRainbow(turnStyles[turnStyleIndex()].value) }
+
+// rainbowFaceOn is whether Rainbow's turns have a face over the card (render_rainbow_face.go), and
+// rainbowAnimeOn whether it is the anime face (turn_face_anime.go).
+func rainbowFaceOn() bool {
+	v := turnStyles[turnStyleIndex()].value
+	return v == "rainbowface" || v == "rainbowanime"
+}
+
+func rainbowAnimeOn() bool { return turnStyles[turnStyleIndex()].value == "rainbowanime" }
 
 // pageIdle is whether the page is up for a turn in the phase given: idle, or any phase under a cue,
 // which leaves the page up. What the touch side asks before handing a finger to a page, so it is
