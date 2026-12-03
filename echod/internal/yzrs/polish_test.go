@@ -1,9 +1,7 @@
 package yzrs
 
 import (
-	"golang.org/x/image/font"
 	"image"
-	"strings"
 	"testing"
 	"time"
 )
@@ -48,17 +46,12 @@ func TestPolishCountAndRemainingRing(t *testing.T) {
 	}
 }
 
-func TestPolishJapaneseWrappingAndWeatherFallback(t *testing.T) {
+func TestPolishWeatherFallback(t *testing.T) {
 	r, err := NewRenderer()
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer r.Close()
-	text := strings.Repeat("日本語の長い活動内容", 5)
-	lines := wrapTitle(text, r.normal, 582)
-	if len(lines) != 2 || strings.Join(lines, "") != text || font.MeasureString(r.normal, lines[0]).Ceil() > 582 {
-		t.Fatal("wrapped source content changed")
-	}
 	base := Frame{Now: fixtureTime, Weather: Weather{Condition: "sunny", Temp: "20°", Updated: fixtureTime.Add(-4 * time.Hour)}}
 	stale := image.NewRGBA(image.Rect(0, 0, 960, 480))
 	empty := image.NewRGBA(stale.Bounds())

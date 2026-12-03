@@ -10,6 +10,12 @@
 Everyday Japanese glyphs are checked by the renderer test. Width truncation uses Unicode runes and
 an ellipsis. Symbols outside the font are rendered as `?` rather than missing-glyph boxes.
 
+# Timeline icons (phase 2, 2026-12)
+
+- `bird-a1-inverse.png` (Muse posts) and `ya-mark-inverse.png` (the owner's posts) come unmodified from the phase 2 instruction pack: kinari lines on a transparent ground, thick-line versions made for about 36px. SHA256 `405abf2c6029c2b6b17335d37e94cbbb2bf0f6b181d7b768cab3118e9f453e93` and `347035c638d0d2d03a21e27c75b3b80451aa4840aaee2ba815a9ba2303bbbffc`.
+- The renderer scales the drawn part to fit 36x36 once at start; it never redraws them.
+- Timeline body text uses M PLUS 1p at a third fixed size, 22px.
+
 # Selected Latin/numeric font (Operational Polish 02)
 
 - Owner selected Candidate A: Inter v4.1, unmodified static TTFs from the official release.

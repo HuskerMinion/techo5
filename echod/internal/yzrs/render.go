@@ -17,9 +17,18 @@ import (
 	"golang.org/x/image/math/fixed"
 )
 
-//go:embed assets/MPLUS1p-Regular.ttf assets/Inter-SemiBold.ttf assets/Inter-Medium.ttf assets/bird-techo5.png
+//go:embed assets/MPLUS1p-Regular.ttf assets/Inter-SemiBold.ttf assets/Inter-Medium.ttf assets/bird-techo5.png assets/bird-a1-inverse.png assets/ya-mark-inverse.png
 var assets embed.FS
-var Modes = [4]string{"CLOCK", "TODAY", "AI", "VOICE"}
+
+// Phase 2 (2026-12): TODAY is retired and the AI tab became MUSE. Only the
+// display changed; every lane is still received, validated and stored.
+var Modes = [3]string{"CLOCK", "MUSE", "VOICE"}
+
+const (
+	ModeClock = iota
+	ModeMuse
+	ModeVoice
+)
 
 // hudLeft/hudWidth now only bound the bottom-left Vault status block. The left
 // Claude/Times rail was removed from the display in phase 1 (2026-12); the
@@ -44,8 +53,9 @@ const birdFrame, birdSourceFrame = 64, 77
 var birdOrigin = image.Pt(14, -9)
 
 type Renderer struct {
-	normal, small, large, latin, latinSmall font.Face
-	bird                                    *image.RGBA
+	normal, small, body, large, latin, latinSmall font.Face
+	bird, museIcon, userIcon                      *image.RGBA
+	timeline                                      timelineCache
 }
 
 func NewRenderer() (*Renderer, error) {
@@ -77,13 +87,21 @@ func NewRenderer() (*Renderer, error) {
 	if e != nil {
 		return nil, e
 	}
-	r := &Renderer{bird: bird}
+	museIcon, e := loadIcon("bird-a1-inverse.png")
+	if e != nil {
+		return nil, e
+	}
+	userIcon, e := loadIcon("ya-mark-inverse.png")
+	if e != nil {
+		return nil, e
+	}
+	r := &Renderer{bird: bird, museIcon: museIcon, userIcon: userIcon}
 	for _, spec := range []struct {
 		source *opentype.Font
 		size   float64
 		target *font.Face
 	}{
-		{f, 24, &r.normal}, {f, 16, &r.small}, {clockFont, clockSize, &r.large}, {labelFont, 24, &r.latin}, {labelFont, 16, &r.latinSmall},
+		{f, 24, &r.normal}, {f, 16, &r.small}, {f, 22, &r.body}, {clockFont, clockSize, &r.large}, {labelFont, 24, &r.latin}, {labelFont, 16, &r.latinSmall},
 	} {
 		face, err := opentype.NewFace(spec.source, &opentype.FaceOptions{Size: spec.size, DPI: 72, Hinting: font.HintingFull})
 		if err != nil {
@@ -95,7 +113,7 @@ func NewRenderer() (*Renderer, error) {
 	return r, nil
 }
 func (r *Renderer) Close() {
-	for _, face := range []font.Face{r.normal, r.small, r.large, r.latin, r.latinSmall} {
+	for _, face := range []font.Face{r.normal, r.small, r.body, r.large, r.latin, r.latinSmall} {
 		if face != nil {
 			face.Close()
 		}
@@ -140,7 +158,8 @@ func (r *Renderer) HasGlyph(ch rune) bool { _, _, ok := r.normal.GlyphBounds(ch)
 
 // Yajirushi palette B (owner decision 2026-12-01). Every other colour below is
 // a tint of sumi ink over kinari paper, so no new hue is introduced. Shu
-// (#b5451b) and the reversed navy ground are not used in phase 1.
+// (#b5451b) is not used. From phase 2 the navy ground carries the timeline
+// (see timeline_render.go for its kinari tints).
 var paper = color.RGBA{0xf0, 0xeb, 0xe3, 255} // kinari ground
 var navy = color.RGBA{0x1b, 0x25, 0x30, 255}  // clock, headings, active tab, status
 var rust = color.RGBA{0xa6, 0x5f, 0x3f, 255}  // terracotta accent and selection
@@ -228,92 +247,69 @@ func snapshotLabel(s *Snapshot) string {
 	return "SNAP " + s.Generated.In(JST).Format("01/02 15:04")
 }
 
-func todayHeading(s *Snapshot) string {
-	if s == nil {
-		return "TODAY / 活動"
-	}
-	local := s.Generated.In(JST)
-	return fmt.Sprintf("TODAY / %d月%d日の活動", int(local.Month()), local.Day())
-}
-
 type Frame struct {
-	Now     time.Time
-	Mode    int
-	Data    View
-	Voice   PTTView
-	Deck    string
-	Weather Weather
-	Refresh string
+	Now      time.Time
+	Mode     int
+	Data     View
+	Voice    PTTView
+	Deck     string
+	Weather  Weather
+	Timeline []Post // newest first
+	Scroll   int    // index of the first post shown
 }
 
 // Draw uses the same native raster path in the daemon and the PC screenshot tool.
 // Target dimensions are deliberately fixed: the accepted Show 5 design is 960 × 480.
 func (r *Renderer) Draw(dst draw.Image, f Frame) {
-	rect(dst, image.Rect(0, 0, 960, 480), paper)
 	now := f.Now.In(JST)
 	mode := f.Mode
-	if mode < 0 || mode > 3 {
-		mode = 0
+	if mode < 0 || mode >= len(Modes) {
+		mode = ModeClock
 	}
-	if mode == 0 {
+	// Two zones on CLOCK: kinari clock on the left, navy timeline on the right.
+	// MUSE is navy throughout, VOICE kinari throughout.
+	fg, dim := navy, muted
+	switch mode {
+	case ModeClock:
+		rect(dst, image.Rect(0, 0, railLeft, 480), paper)
+		rect(dst, image.Rect(railLeft, 0, 960, 480), navy)
+	case ModeMuse:
+		rect(dst, image.Rect(0, 0, 960, 480), navy)
+		fg, dim = paper, paperDim
+	default:
+		rect(dst, image.Rect(0, 0, 960, 480), paper)
+	}
+	switch mode {
+	case ModeClock:
 		// The bird is the face of the CLOCK screen; the name moves beside it.
 		draw.Draw(dst, r.bird.Bounds().Add(birdOrigin), r.bird, image.Point{}, draw.Over)
 		r.text(dst, 108, 42, 140, "YZRS / TECHO5", r.small, navy)
-	} else {
+		r.text(dst, 256, 42, railLeft-272, "PERSONAL DASHBOARD", r.small, muted)
+	case ModeVoice:
 		r.text(dst, hudLeft, 40, hudWidth, "YZRS / TECHO5", r.small, navy)
+		r.text(dst, 256, 42, 430, "PERSONAL DASHBOARD", r.small, muted)
 	}
-	r.text(dst, 256, 42, 430, "PERSONAL DASHBOARD", r.small, muted)
-	button := RefreshBounds()
-	roundedRect(dst, button, 8, rust)
-	roundedRect(dst, button.Inset(2), 6, tile)
-	label := "更新"
-	if f.Refresh == "更新中" {
-		label = "更新中"
+	// The connection dot and SETUP share the top right on every tab.
+	onNavy := mode != ModeVoice
+	r.drawConnection(dst, f.Voice.Connected, onNavy)
+	setupColor := color.Color(muted)
+	if onNavy {
+		setupColor = paperDim
 	}
-	r.center(dst, 710, 40, 118, label, r.small, rust)
-	r.text(dst, 580, 72, 350, f.Refresh, r.small, muted)
-	r.text(dst, 856, 42, 86, "SETUP", r.small, muted)
-	var claude *Claude
-	if s := f.Data.Snapshot; s != nil {
-		claude = s.Claude
-	}
-	r.text(dst, hudLeft, 422, hudWidth, vaultHUDStatus(f.Data.Status), r.small, navy)
+	r.text(dst, 856, 42, 86, "SETUP", r.small, setupColor)
+	r.text(dst, hudLeft, 422, hudWidth, vaultHUDStatus(f.Data.Status), r.small, fg)
 	if f.Data.Snapshot != nil {
-		r.text(dst, hudLeft, 445, hudWidth, snapshotLabel(f.Data.Snapshot), r.small, muted)
+		r.text(dst, hudLeft, 445, hudWidth, snapshotLabel(f.Data.Snapshot), r.small, dim)
 	}
 	switch mode {
-	case 0:
-		r.center(dst, 0, clockBaseline, 960, now.Format("15:04"), r.large, navy)
-		r.center(dst, 0, dateBaseline, 960, now.Format("2006年01月02日")+"  "+[]string{"日", "月", "火", "水", "木", "金", "土"}[now.Weekday()]+"曜日", r.normal, muted)
-		r.drawWeather(dst, f.Weather, now)
-	case 1:
-		s := f.Data.Snapshot
-		r.text(dst, contentLeft, 100, contentWidth, todayHeading(s), r.normal, navy)
-		if s == nil {
-			r.text(dst, contentLeft, 157, contentWidth, "データがありません。更新をタップしてください。", r.normal, muted)
-		} else {
-			r.text(dst, contentLeft, 145, contentWidth, "NOTES +"+Count(s.Today.NewNotes)+"   COMMITS "+Count(s.Today.Commits), r.normal, ink)
-			if len(s.Activity) == 0 {
-				r.text(dst, contentLeft, 195, contentWidth, "この日の活動はありません。", r.normal, muted)
-			}
-			for i, a := range s.Activity {
-				if i >= 3 {
-					break
-				}
-				y := 190 + i*56
-				r.text(dst, contentLeft, y, 72, a.At.In(JST).Format("15:04"), r.small, rust)
-				lines := wrapTitle(a.Title, r.normal, contentWidth-83)
-				for j, line := range lines {
-					r.text(dst, contentLeft+83, y+j*26, contentWidth-83, line, r.normal, ink)
-				}
-			}
-			if len(s.Activity) > 3 {
-				r.text(dst, contentLeft, 364, contentWidth, fmt.Sprintf("ほか %d 件", len(s.Activity)-3), r.small, muted)
-			}
-		}
-	case 2:
-		r.drawClaudeTab(dst, claude, f.Now)
-	case 3:
+	case ModeClock:
+		r.center(dst, 0, clockBaseline, railLeft, now.Format("15:04"), r.large, navy)
+		r.center(dst, 0, dateBaseline, railLeft, now.Format("2006年01月02日")+"  "+[]string{"日", "月", "火", "水", "木", "金", "土"}[now.Weekday()]+"曜日", r.normal, muted)
+		r.drawWeather(dst, f.Weather, now, railLeft)
+		r.drawRail(dst, f)
+	case ModeMuse:
+		r.drawMuse(dst, f)
+	case ModeVoice:
 		r.text(dst, contentLeft, 100, contentWidth, "VOICE / WINDOWS PTT", r.normal, navy)
 		phase := f.Voice.Phase
 		if phase == "" {
@@ -330,25 +326,27 @@ func (r *Renderer) Draw(dst draw.Image, f Frame) {
 	}
 	for i, name := range Modes {
 		box := NavBounds(i)
-		border, fill, iconColor := rule, tile, muted
+		border, fill, iconColor, labelColor := rule, tile, muted, ink
+		if mode == ModeMuse {
+			border, fill, iconColor, labelColor = railRule, navyTile, paperDim, paper
+		}
 		if i == mode {
 			roundedRect(dst, box.Inset(-2), 14, rust)
-			border, fill, iconColor = rust, paper, navy
+			border, fill, iconColor, labelColor = rust, paper, navy, navy
+			if mode == ModeMuse {
+				fill, iconColor, labelColor = navy, paper, paper
+			}
 		}
 		roundedRect(dst, box, 12, border)
 		roundedRect(dst, box.Inset(1), 11, fill)
 		drawNavIcon(dst, i, (box.Min.X+box.Max.X)/2, box.Min.Y+29, iconColor, fill)
-		labelColor := ink
-		if i == mode {
-			labelColor = navy
-		}
 		r.center(dst, box.Min.X, box.Min.Y+69, box.Dx(), name, r.small, labelColor)
 	}
 }
 
-// One rectangle authority keeps visible tiles and touch targets identical.
-func NavBounds(mode int) image.Rectangle { return image.Rect(346+mode*124, 380, 456+mode*124, 466) }
-func RefreshBounds() image.Rectangle     { return image.Rect(710, 8, 828, 56) }
+// One rectangle authority keeps visible tiles and touch targets identical. The
+// three tabs stay inside the clock zone so they never cover the timeline.
+func NavBounds(mode int) image.Rectangle { return image.Rect(236+mode*124, 380, 346+mode*124, 466) }
 func ModeAt(x, y int) (int, bool) {
 	for i := range Modes {
 		if image.Pt(x, y).In(NavBounds(i)) {

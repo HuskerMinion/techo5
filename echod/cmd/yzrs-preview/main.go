@@ -9,7 +9,6 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 
 	"github.com/HuskerMinion/techo5/echod/internal/yzrs"
@@ -53,7 +52,9 @@ func main() {
 		check(png.Encode(f, img))
 		check(f.Close())
 	}
-	base := yzrs.Frame{Now: now, Data: view, Voice: yzrs.PTTView{Connected: *connected, Phase: "IDLE"}, Deck: "UNAVAILABLE"}
+	// Phase 2A: the timeline shows the same dummy posts as the device.
+	base := yzrs.Frame{Now: now, Data: view, Voice: yzrs.PTTView{Connected: *connected, Phase: "IDLE"}, Deck: "UNAVAILABLE",
+		Timeline: yzrs.SampleTimeline(now)}
 	for i, name := range yzrs.Modes {
 		frame := base
 		frame.Mode = i
@@ -91,48 +92,40 @@ func main() {
 			check(fmt.Errorf("cases requires a validated snapshot fixture"))
 		}
 		frame := base
-		frame.Mode = 1
-		long := *view.Snapshot
-		long.Activity = append([]yzrs.Activity(nil), long.Activity...)
-		if len(long.Activity) == 0 {
-			long.Activity = []yzrs.Activity{{At: now, Kind: "curated", Title: "日本語の活動"}}
-		}
-		for i := range long.Activity {
-			long.Activity[i].Title = strings.Repeat("日本語の長い活動内容", 4)
-		}
-		long.Activity = append(long.Activity, long.Activity[0], long.Activity[0])
-		frame.Data.Snapshot = &long
-		render("TODAY-long-ja", frame)
-		empty := *view.Snapshot
-		empty.Activity = []yzrs.Activity{}
-		frame.Data.Snapshot = &empty
-		render("TODAY-empty", frame)
-		missing := empty
-		missing.AI = nil
-		missing.Today.Notes, missing.Today.NewNotes, missing.Today.Commits = nil, nil, nil
-		frame.Mode = 2
-		frame.Data.Snapshot = &missing
-		render("AI-unavailable", frame)
+		frame.Scroll = 2
+		render("CLOCK-scrolled", frame)
 		frame = base
+		frame.Timeline = nil
+		render("CLOCK-empty-timeline", frame)
+		frame = base
+		frame.Voice.Connected = false
 		frame.Data.Status = "OFFLINE / LKG"
-		frame.Mode = 1
-		render("TODAY-offline-lkg", frame)
-		frame.Mode = 2
-		render("AI-offline-lkg", frame)
-		frame.Now = now.Add(3 * time.Hour)
-		frame.Data.Status = "STALE"
-		render("AI-stale", frame)
+		render("CLOCK-offline-lkg", frame)
+		for _, at := range []struct{ name, clock string }{{"CLOCK-0000", "00:00"}, {"CLOCK-2359", "23:59"}} {
+			frame = base
+			hm, _ := time.ParseInLocation("15:04", at.clock, yzrs.JST)
+			local := now.In(yzrs.JST)
+			frame.Now = time.Date(local.Year(), local.Month(), local.Day(), hm.Hour(), hm.Minute(), 0, 0, yzrs.JST)
+			frame.Timeline = yzrs.SampleTimeline(frame.Now)
+			frame.Weather = yzrs.Weather{Condition: "partlycloudy", Temp: "12°C", Updated: frame.Now.Add(-50 * time.Minute)}
+			render(at.name, frame)
+		}
 		frame = base
-		frame.Mode = 1
-		frame.Data = yzrs.View{Status: "NO DATA"}
-		render("TODAY-no-data", frame)
+		frame.Mode = yzrs.ModeMuse
+		frame.Voice = yzrs.PTTView{Connected: true, Phase: "LISTENING"}
+		render("MUSE-listening", frame)
+		frame.Voice.Phase = "TRANSCRIBING"
+		render("MUSE-transcribing", frame)
+		frame.Voice = yzrs.PTTView{Phase: "IDLE"}
+		render("MUSE-disconnected", frame)
+		frame.Voice = yzrs.PTTView{Connected: true, Phase: "IDLE"}
+		frame.Scroll = 6
+		render("MUSE-long-post", frame)
 		frame = base
-		frame.Mode = 3
+		frame.Mode = yzrs.ModeVoice
 		frame.Voice = yzrs.PTTView{Connected: true, Phase: "LISTENING"}
 		frame.Deck = "PAIRED PC READY"
 		render("VOICE-listening-fixture", frame)
-		frame.Voice.Phase = "IDLE"
-		render("VOICE-idle-fixture", frame)
 		frame.Voice.Phase = "TRANSCRIBING"
 		render("VOICE-transcribing-fixture", frame)
 	}
