@@ -113,6 +113,9 @@ func run(manifest, values, socket, family string, program []string, in io.Reader
 		s.SetScreen(fakeScreen{d: d})
 		s.SetPanel(serve.NopPanel{})
 	}
+	// A dot keeps only a look's ring, as a Dot does.
+	s.NoTurnScreen = family == "dot"
+	s.SetTurn(fakeTurn{d: d})
 	path, err := s.Open(serve.Grant{ID: m.ID, UID: uid, Caps: m.Capabilities, Commands: m.Commands, Entities: m.Entities,
 		Settings: m.Settings, Files: m.Files, BinDir: filepath.Dir(manifest), HARead: m.HARead, HACall: m.HACall})
 	if err != nil {

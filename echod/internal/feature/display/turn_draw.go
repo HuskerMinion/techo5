@@ -31,11 +31,11 @@ const (
 
 // equalizerOn is whether turns are drawn as the equalizer, on a device that has it.
 func equalizerOn() bool {
-	return hasEqualizer && turnStyles[turnStyleIndex()].value != "" && !cueOn()
+	return hasEqualizer && turnStyleValue() != "" && !cueOn()
 }
 
 // waveOn is whether the equalizer is drawn as the wave rather than the bars.
-func waveOn() bool { return turnStyles[turnStyleIndex()].value == "wave" }
+func waveOn() bool { return turnStyleValue() == "wave" }
 
 // turnStyleSelect is the Home Assistant setting.
 func turnStyleSelect(wake func()) *esphome.Select {
@@ -49,7 +49,7 @@ func turnStyleSelect(wake func()) *esphome.Select {
 		Options: turnStyleOptions(),
 	}
 	s.OnCommand = func(v string) {
-		for i, t := range turnStyles {
+		for i, t := range allTurnStyles() {
 			if t.label == v {
 				setTurnStyle(s, i)
 				wake()
@@ -111,7 +111,7 @@ func eqThinking(now time.Time, level, peak []float64) {
 
 // eqFor is the view for a turn's phase at now.
 func eqFor(phase string, night bool, now time.Time) *eqView {
-	v := &eqView{night: night, style: turnStyles[turnStyleIndex()].value, phase: phase}
+	v := &eqView{night: night, style: turnStyleValue(), phase: phase}
 	switch phase {
 	case "listening":
 		v.level, v.peak = spectrum.Mic.Bands(eqBands, now)

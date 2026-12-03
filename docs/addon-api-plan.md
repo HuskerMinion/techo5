@@ -963,3 +963,115 @@ from Home Assistant without adding a device setting:
   on `pm8941_resin`, and a mute slide switch, without tripping Amazon's hardware mute latch) or pressing
   **Release the screen** on the setup page clears the hold and closes the page.
 - **Storage, per day: nothing.** Hold state lives in RAM only and clears on disconnect, stop or removal.
+
+## Turn styles from add-ons (`turn1`), planned
+
+**Status (2026-12-03):** plan only, awaiting the owner's approval. Chosen over live frames: an add-on
+hands the daemon pictures once, and the daemon plays them, so no add-on code runs during a voice turn.
+
+**Why.** New turn screen looks are asked for again and again (#52 orb, #251 "Siri", #264 face, #756 ring,
+#854 faces); each one built in is a setting choice, golden screens and drawing code kept forever. A
+pack lets anyone ship a look as an add-on, and the core list stops growing.
+
+**Catalog level and capability.** `requires: ["api1", "screen1", "turn1"]`, capability `turn.style`.
+Consent line (not bold: it sees nothing of what is said): "Adds a look to the Turn screen choices." It
+may sit beside `voice.events` but needs nothing else. The screen part runs on the Shows and the Spot,
+the ring part (below) on the Dot builds; not the Panel app (no add-ons).
+
+**What the add-on sends.** One `turn.pack` call per connection (resent after a reconnect, as scenes are):
+- `name` (at most 24 characters, the add-on's own name by default), shown in the Turn screen select.
+- `place`: `above` (over the words, as Orb and HAL 9000), `beside` (left of the words, as Face), or
+  `whole` (the Spot's circle). The daemon fits the frames into that room on each screen and keeps the
+  words, captions, failed line and night dimming exactly as the built-in styles do.
+- `phases`: for each of `waking`, `listening`, `thinking`, `replying`, `done`, `failed`, a list of
+  frames (image names put with `image.put`), a frame rate (1 to 30) and `loop` or `once`. Missing
+  phases borrow the nearest (`waking` from `listening`, `done` from `replying`, `failed` from `done`).
+- Optional `voice`: for `listening` and `replying`, frames picked by loudness (2 to 8 steps, quiet to
+  loud) instead of by time, laid over the phase's frames. This is the moving mouth or pulsing orb.
+- Optional `night` frames for each phase; without them the daemon dims the day frames as it does now.
+
+**Limits.** Frames are PNG or WebP, at most 600×600 and 256 KB each, 120 frames and 12 MB decoded per
+pack, one pack per add-on. Decoded once when the pack arrives, never per frame. A pack past a limit is
+`too_large`, and nothing of it is used.
+
+**The select.** A received pack adds one choice to Turn screen: the pack's name. Choosing it saves
+`addon:<id>` as the turn style. When the pack is not there (the add-on stopped, crashed, updated or was
+removed), the turn screen draws Classic and the saved choice stays, so the look comes back when the
+add-on does. Removing the add-on clears the choice back to Classic. No new device setting.
+
+**Drawing.** The daemon plays the frames from memory at the screen's own pace, scaled once per screen
+size, with the same frame budget as the Face style; the Show 5's fbdev path is the test case. The add-on
+is not called during a turn and cannot change the pack mid-turn (a new `turn.pack` takes effect at the
+next turn).
+
+**The light ring (second part, same stage).** A pack may also carry `ring`: for each of `waking`,
+`listening`, `thinking`, `replying`, `done`, `failed`, frames of 24 colors around the circle (clockwise
+from the top), a frame rate and `loop` or `once`, with optional loudness frames as on the screen. The
+daemon stretches the 24 points to the unit's own LEDs (Dot 2, Dot 3, Dot 5, Echo 2nd gen, Echo Input),
+so an author never needs to know which ring it is. Limits: 240 ring frames per pack.
+- **Only the turn.** A pack replaces the turn's animations and nothing else. Mute, timers and alarms,
+  setup, errors, updates and the "can't reach Home Assistant" signal stay TECHO5's own and always win
+  over a pack, at the same priorities as now, so a pack can never hide that the microphones are off.
+  Night brightness and the ring light entity's brightness still scale a pack's colors.
+- **The select.** On a device with a ring and no screen, a pack with `ring` adds a "Light ring" select
+  (Classic plus each pack's name). It exists only while such an add-on is installed and goes with it,
+  so it is the add-on's, not a new device setting. A Show or Spot ignores `ring`; a Dot ignores the
+  screen frames, so one add-on can serve both.
+- Built after the screen part; ships in the same release if ready, otherwise the next.
+
+**Storage, per day: nothing.** The pack lives in RAM and goes with the connection; the only write is
+the saved choice when the owner changes it.
+
+**Testing.** Pack checks and limits in `pkg/addonapi`; the fake daemon draws a pack's phases to PNGs;
+golden screens for a sample pack on Show 5, Show 8, Skylight and Spot; ring frames checked against each
+ring's LED count in tests and on a Dot 3 by eye, with mute and a timer ring shown over a pack; a frame-time check on the Show 5
+next to the Face style. A sample pack add-on (`techo5-turn-sample`, a simple orb) in the catalog, so
+authors have one to copy.
+
+## Turn styles as built (screen part)
+
+Built on `feat-addon-turn1` (2026-12-03); the reference is [Turn styles](addon-api.md#turn-styles-turn1).
+Where it differs from the plan above:
+
+- **Frames have their own op and budget.** `turn.frame` puts a frame into the add-on's turn store, 12 MB
+  and 120 frames, apart from `image.put`'s 8 MB for scenes: at four bytes a pixel the scene budget would
+  hold about 20 frames of a useful size. `turn.frame`, like `image.put`, may pass the 64 KB message
+  limit. So `turn.style` needs neither `screen` nor `screen1`, only `turn1`.
+- **No `name` in the pack.** The choice is the add-on's catalog name, known from the install, so the
+  select's options are there before the add-on connects and stay while it restarts. A name a built-in
+  style has gets " (add-on)" after it.
+- **No `waking` phase.** The screen has no phase between the wake word and listening; a pack that wants
+  an opening plays `listening` once (`once`) or starts its loop with it. `done` is the answer lingering,
+  `failed` the lingering of a turn that failed.
+- **`loud` frames** are drawn over the phase's frame by time, and a phase may have only them.
+- **Decoding** is once per pack, off the draw path; frames are scaled to fit a square of the room's
+  shorter side, rounded down to 24 pixels so a band that moves a little with the words reuses them,
+  kept up to 24 MB. A turn in a pack's look is drawn as often as its fastest phase plays (at least ten a
+  second with `loud`), never faster than the bars.
+- **Device check (2026-12-03):** on a Show 8 2nd gen the sample look (Pulse) was chosen
+  from Home Assistant and played smoothly (the owner watched three turns). Benchmarked on its CPU,
+  32-bit: a Pulse frame 4.9 ms at the Show 5's size and 13.8 ms at the Show 8's, the Face style 18.1 and
+  27.9 ms.
+- **Golden screens** added (a look above and beside the words, Show 5 and Show 8). A Show 5 check was skipped (2026-12-03, owner): no Show 5 here runs the public build; the benchmark above stands in for it.
+
+## Turn styles as built (ring part)
+
+- **Into the existing lists, not a new select.** Every device with a ring already has, per wake word, a
+  Wake word effect, a Thinking effect and a Replying effect. A ring look is offered on those three by
+  the add-on's name ("(add-on)" after a name a built-in effect has: the built-in default is Pulse) and
+  stored as `addon:<id>`; chosen as the wake effect with the others on Default, it plays all three
+  phases. No new setting. The plan's separate "Light ring" select would have been a second control for
+  the same thing.
+- **12 segments, not 24:** the rings are 12 segments on every model (led.Segments).
+- **Listening, thinking, replying only:** a turn's ring claim ends with the turn, so there is no done or
+  failed on the ring; failures keep their own effect (PriorityTrouble), over a look.
+- **No loudness frames on the ring yet;** frames by time only.
+- **Kept across restarts:** the settings are restored before the add-ons are loaded, and a stored
+  effect the device does not know is corrected to None. A stored look is kept, and while its add-on is
+  not running a turn shows Pulse. When the looks come, the lists are offered again and Home Assistant
+  reconnects at the next idle moment to read them.
+- **On a Dot,** `turn.frame` is checked and let go (no screen to draw it), so the same add-on serves
+  every device.
+- **Device check (2026-12-03):** on a Dot 3 (dot-v1.0.89 + this branch), Home Assistant
+  listed "Pulse (add-on)" after the add-on connected; chosen as the wake effect it played blue
+  listening, violet thinking and green replying over three turns ("ring looked good").

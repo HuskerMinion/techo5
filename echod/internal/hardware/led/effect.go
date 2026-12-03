@@ -222,6 +222,12 @@ func EffectNames() []string { return Names(KindLight) }
 // effect returns the frame function for a named effect. The room is only needed by an effect that
 // senses it, and asking for one of those without it is an error rather than a dark ring.
 func effect(name string, base Color, room Room) (Frame, error) {
+	if IsLook(name) {
+		if f, ok := lookFrame(name); ok {
+			return f, nil
+		}
+		name = EffectPulse // the look's add-on is not here: the default wake effect says it listens
+	}
 	e, ok := byName[name]
 	if !ok {
 		return nil, fmt.Errorf("led: no effect %q", name)
@@ -282,7 +288,7 @@ func RunEffectReversed(ctx context.Context, r *Ring, name string, base Color, ro
 	if err != nil {
 		return err
 	}
-	if e := byName[name]; !e.Placed && e.Senses == nil {
+	if e := byName[name]; !e.Placed && e.Senses == nil && !IsLook(name) {
 		frame = reverse(frame)
 	}
 	return play(ctx, r, 0, through(frame, under))
@@ -307,7 +313,7 @@ func runDriverEffect(ctx context.Context, r *Ring, c Content, under Frame, quiet
 		return err
 	}
 	if c.Reverse {
-		if e := byName[c.Effect]; !e.Placed && e.Senses == nil {
+		if e := byName[c.Effect]; !e.Placed && e.Senses == nil && !IsLook(c.Effect) {
 			frame = reverse(frame)
 		}
 	}

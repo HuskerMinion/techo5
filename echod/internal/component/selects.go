@@ -3,6 +3,7 @@ package component
 import (
 	"log/slog"
 	"slices"
+	"strings"
 
 	esphome "github.com/ygelfand/go-esphome-device"
 
@@ -48,6 +49,41 @@ func Restore[T config.Labeled](sel *esphome.Select, saved T, apply func(T) T) {
 // cannot be made to hold still.
 const EffectNone = "None"
 
+// Add-on looks (hardware/led look.go): an effect list of a turn may offer an add-on's look, stored as
+// LookPrefix and its id and shown by the add-on's name. LookLabel is the name a stored look is offered
+// by, and LookValue the look an offered name stands for; both are set where looks are known
+// (hardware/led), and nil where there are none.
+var (
+	LookLabel func(value string) (string, bool)
+	LookValue func(label string) (string, bool)
+)
+
+// LookPrefix starts a stored add-on look: "addon:<id>".
+const LookPrefix = "addon:"
+
+// settleLook settles a stored look or an offered look's name: a stored look is kept whether or not its
+// add-on is known yet (the add-ons load after the settings, and a look whose add-on is not running plays
+// the default effect), shown by its name when known.
+func settleLook(sel *esphome.Select, name string) (string, bool) {
+	if strings.HasPrefix(name, LookPrefix) {
+		label := name
+		if LookLabel != nil {
+			if l, ok := LookLabel(name); ok {
+				label = l
+			}
+		}
+		sel.Set(label)
+		return name, true
+	}
+	if LookValue != nil && slices.Contains(OptionsOf(sel), name) {
+		if v, ok := LookValue(name); ok {
+			sel.Set(name)
+			return v, true
+		}
+	}
+	return "", false
+}
+
 // SettleEffect puts a name on a select and reports what it settled on, empty for None.
 //
 // A name this build does not have — stored by one that did, or hand-edited — settles to None rather
@@ -57,7 +93,10 @@ func SettleEffect(sel *esphome.Select, name string) string {
 	if name == "" {
 		name = EffectNone
 	}
-	if !slices.Contains(sel.Options, name) {
+	if v, ok := settleLook(sel, name); ok {
+		return v
+	}
+	if !slices.Contains(OptionsOf(sel), name) {
 		slog.Warn("no such effect, showing nothing instead", "setting", sel.ObjectID, "effect", name)
 		name = EffectNone
 	}
@@ -129,7 +168,10 @@ func SettleOverride(sel *esphome.Select, name string) string {
 	if name == "" {
 		name = EffectDefault
 	}
-	if !slices.Contains(sel.Options, name) {
+	if v, ok := settleLook(sel, name); ok {
+		return v
+	}
+	if !slices.Contains(OptionsOf(sel), name) {
 		slog.Warn("no such effect, leaving it at the default", "setting", sel.ObjectID, "effect", name)
 		name = EffectDefault
 	}

@@ -10,6 +10,7 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/feature/ring"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/talkback"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/voice"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/wakeword"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/speaker"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/safe"
 )
@@ -73,6 +74,10 @@ var whenIdle = &idleReconnect{
 // as it connects: the screen's light standing apart from the room's lights (display, screen_room.go). It
 // joins a reconnect already waiting for a wake word, and keeps the same gap between them.
 func ReconnectWhenIdle() { whenIdle.ask() }
+
+// The wake word's effect lists offer add-ons' looks as they come, which Home Assistant reads as it
+// connects.
+func init() { wakeword.ReconnectWhenIdle = ReconnectWhenIdle }
 
 // ask has Home Assistant reconnect once the device is idle. Asking while a reconnect is already
 // waiting joins it.

@@ -967,6 +967,8 @@ func (r *renderer) draw(s scene) {
 			r.turnVisual(s)
 		case s.eq.style == "face":
 			r.faceTurn(s)
+		case addonTurnReady(s.eq.style):
+			r.packTurn(s)
 		default:
 			r.equalizer(s)
 		}

@@ -140,12 +140,16 @@ type Server struct {
 	// HA is Home Assistant as add-ons with ha.read and ha.call reach it, through the device: nil answers
 	// their ops unavailable.
 	HA HA
+	// NoTurnScreen is a device with a light ring and no screen (a Dot): an add-on's turn frames are
+	// taken and let go, so one add-on serves every device, and only its pack's ring look is kept.
+	NoTurnScreen bool
 
 	mu                sync.Mutex
 	addons            map[string]*addon
 	holds             int    // keep-awake holds alive, every add-on's
 	screen            Screen // the display's side of the add-on screen; nil without one (SetScreen)
 	panel             Panel  // direct panel handoff; nil without one (SetPanel)
+	turn              Turn   // the display's side of add-on turn styles; nil without one (SetTurn)
 	panelTaking       string // add-on id currently inside Panel.Take
 	panelReleasing    int    // count of Panel.Release calls currently in flight
 	panelCancelReason string // preemption recorded while panelTaking was in flight
@@ -202,6 +206,7 @@ type addon struct {
 	panel   panelState
 	sceneMu sync.Mutex // held across reading a scene and keeping the next, so a patch cannot be lost
 	images  imageStore // under mu
+	turn    turnStore  // under mu
 
 	ha haWatch // ha.state events waiting their turn, and calls waiting for Home Assistant; under mu
 }
@@ -301,6 +306,7 @@ func (s *Server) Close(id string) {
 	s.releaseAll(a)
 	s.panelDrop(a, true)
 	s.screenDrop(a)
+	s.turnDrop(a)
 	s.haClose(a)
 	_ = os.Remove(filepath.Join(a.dir, SocketName))
 	_ = os.Remove(filepath.Join(a.dir, AudioSocketName))
@@ -477,6 +483,7 @@ func (c *conn) close() {
 		if last {
 			c.s.panelDrop(c.a, false)
 			c.s.screenDrop(c.a)
+			c.s.turnDrop(c.a)
 		}
 	})
 }
@@ -527,7 +534,8 @@ func (c *conn) reader() {
 		// The request's token is taken here, before anything of it is read or parsed: a flood of
 		// messages that never parse costs the add-on its rate as much as one of good ones.
 		allowed := c.tokens.take(c.s.Now())
-		big := n > addonapi.MaxMessage && n <= addonapi.MaxImageMessage && c.a.grant.Has(addonapi.CapScreen)
+		big := n > addonapi.MaxMessage && n <= addonapi.MaxImageMessage &&
+			(c.a.grant.Has(addonapi.CapScreen) || c.a.grant.Has(addonapi.CapTurnStyle))
 		if big {
 			// One at a time: wait for the last to be answered before reading this one.
 			_ = c.nc.SetReadDeadline(time.Time{})
@@ -575,9 +583,9 @@ func (c *conn) reader() {
 		}
 		var req addonapi.Request
 		err = addonapi.Unmarshal(b, &req)
-		if big && (err != nil || req.Op != addonapi.OpImagePut) {
+		if big && (err != nil || (req.Op != addonapi.OpImagePut && req.Op != addonapi.OpTurnFrame)) {
 			done()
-			c.refuse(req.ID, addonapi.Errorf(addonapi.CodeTooLarge, "a message is at most %d bytes; only image.put may be longer", addonapi.MaxMessage))
+			c.refuse(req.ID, addonapi.Errorf(addonapi.CodeTooLarge, "a message is at most %d bytes; only image.put and turn.frame may be longer", addonapi.MaxMessage))
 			c.s.strike(c.a)
 			continue
 		}

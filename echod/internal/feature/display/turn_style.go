@@ -4,10 +4,13 @@ package display
 
 import (
 	"log/slog"
+	"slices"
+	"strings"
 
 	esphome "github.com/ygelfand/go-esphome-device"
 
 	"github.com/HuskerMinion/techo5/echod/internal/config"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/addonhost"
 )
 
 // What a voice turn looks like on the screen: Classic, the title and the words, or a picture moving
@@ -49,18 +52,37 @@ func offered(styles []turnStyle) []turnStyle {
 	return out
 }
 
-func turnStyleOptions() []string {
-	out := make([]string, len(turnStyles))
-	for i, t := range turnStyles {
+// allTurnStyles is the choices: the built-in ones, then each installed add-on's look by its name
+// (addon_turn.go), "(add-on)" after a name a built-in one has.
+func allTurnStyles() []turnStyle { return allTurnStylesWith(addonTurnStyles()) }
+
+func allTurnStylesWith(addonStyles []addonhost.TurnStyle) []turnStyle {
+	out := append([]turnStyle(nil), turnStyles...)
+	for _, a := range addonStyles {
+		label := a.Name
+		if slices.ContainsFunc(out, func(t turnStyle) bool { return strings.EqualFold(t.label, label) }) {
+			label += " (add-on)"
+		}
+		out = append(out, turnStyle{label: label, value: addonStylePrefix + a.ID})
+	}
+	return out
+}
+
+func turnStyleLabels(styles []turnStyle) []string {
+	out := make([]string, len(styles))
+	for i, t := range styles {
 		out[i] = t.label
 	}
 	return out
 }
 
-// turnStyleIndex is the saved choice's place in turnStyles; a value no choice has reads as Classic.
+func turnStyleOptions() []string { return turnStyleLabels(allTurnStyles()) }
+
+// turnStyleIndex is the saved choice's place in allTurnStyles; a value no choice has (an add-on since
+// removed) reads as Classic.
 func turnStyleIndex() int {
 	v := config.Get().Screen.TurnStyle
-	for i, t := range turnStyles {
+	for i, t := range allTurnStyles() {
 		if t.value == v {
 			return i
 		}
@@ -68,16 +90,30 @@ func turnStyleIndex() int {
 	return 0
 }
 
+// currentTurnStyle is the saved choice, Classic when no choice has its value.
+func currentTurnStyle() turnStyle { return allTurnStyles()[turnStyleIndex()] }
+
+// turnStyleValue is the saved choice's value, as the pictures read it: an add-on's look whose pack is
+// not ready to draw (addonTurnReady) reads as Classic, so the turn is drawn as Classic meanwhile.
+func turnStyleValue() string {
+	v := currentTurnStyle().value
+	if _, ok := addonStyleID(v); ok && !addonTurnReady(v) {
+		return ""
+	}
+	return v
+}
+
 // setTurnStyle saves the choice at i and shows it in Home Assistant.
 func setTurnStyle(s *esphome.Select, i int) {
-	if i < 0 || i >= len(turnStyles) {
+	styles := allTurnStyles()
+	if i < 0 || i >= len(styles) {
 		return
 	}
-	if err := config.Set().Screen().TurnStyle(turnStyles[i].value); err != nil {
+	if err := config.Set().Screen().TurnStyle(styles[i].value); err != nil {
 		slog.Error("saving the turn screen failed", "err", err)
 		return
 	}
 	if s != nil {
-		s.Set(turnStyles[i].label)
+		s.Set(styles[i].label)
 	}
 }

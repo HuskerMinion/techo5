@@ -55,6 +55,9 @@ type Host struct {
 	mu            sync.Mutex
 	entities      map[string]*addonEntities // by add-on id
 	releasedCombo time.Time                 // when the last volume-combo press ended a screen hold
+
+	turnMu     sync.Mutex
+	turnScreen TurnSink // the display's side of add-on looks, where there is a screen (SetTurn)
 }
 
 var (
@@ -85,6 +88,8 @@ func Get() *Host {
 			return out
 		}
 		f.SetAPI(shared)
+		// Add-ons' looks: the ring's side here, the screen's given by the display (SetTurn).
+		shared.startTurn()
 		// The device's voice, for the add-ons granted voice.events: once, for the one host that serves.
 		voice.Changed.Listen(shared.voiceChanged)
 		// Both volume buttons held together end an add-on's hold on the screen, and a short tap on

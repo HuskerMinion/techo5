@@ -97,6 +97,7 @@ Each is one line on the consent screen, word for word:
 | `screen` | Shows a page of its own under the Add-ons tab, and a small card over the clock, which may stay over the night clock, dimmed. | `scene.set`, `scene.patch`, `screen.open`, `screen.close`, `card.clear`, `image.put`, `image.drop` (stage 2, requires `screen1`) |
 | `screen.hold` | **Holds the screen on its page when Home Assistant asks, with touches going only to its page and swipes nowhere; hold both volume buttons for 5 seconds or use this page to end it.** | `screen.hold`, `screen.release` (requires `screen1` and `hold1`; only beside `screen` and a command or `switch` entity; not on the Dots or the Skylight Calendar 15) |
 | `panel` | **Takes the whole screen to run its own display, receiving touches and playing audio through this device; swipe down from the top edge, hold both volume buttons for 5 seconds, or use this page to leave it.** | `panel.take`, `panel.release`; `panel.state`, `panel.touch`, `panel.key`, `panel.input` events and `audio.sock` (requires `screen1` and `panel1`; only beside `screen`; not on the Dots) |
+| `turn.style` | Adds its own look for voice turns, on the screen or the light ring, shown while you talk to this device. It never sees what is said. | `turn.frame`, `turn.pack`, `turn.clear` (requires `turn1`; the screen look on the Shows and the Spot, the ring look on the Dots) |
 | `voice.events` | Knows when somebody talks to this device (listening, thinking, answering), never what is said. | `voice.status`; the `voice` event (stage 3, requires `voice1`) |
 | `voice.transcripts` | **Gets the words of everything said to this device, and its answers, as text: what anyone near it says to it reaches this add-on's code.** | the words in the `voice` event (stage 3, requires `voice1`; only beside `voice.events`) |
 | `ha.read` | **Reads these from Home Assistant, as they change: *light.example, weather.example (its temperature)*.** | `ha.get`; `ha.state` events (stage 3, requires `voice1`) |
@@ -744,6 +745,88 @@ again: the owner opens it again from its tile, or the add-on with `screen.open` 
 Only a page opened before the add-on had set one (drawn waiting for it) is in view the moment the add-on
 sets it. Its tile is under the Add-ons tab while it runs.
 
+## Turn styles (`turn1`)
+
+An add-on with `turn.style` gives the device a look for its voice turns: pictures for each phase of a
+turn on the screen, colors for the light ring, or both, given once, which the daemon plays while
+somebody talks to the device. The add-on's name, as its catalog listing gives it, becomes a choice on
+the Turn screen setting (in Home Assistant and on the device) where there is a screen, and on each wake
+word's Wake word effect, Thinking effect and Replying effect lists where there is a ring, there while
+the add-on is installed ("(add-on)" after a name an effect of the device's own has, such as Pulse). Nothing of the add-on runs during a turn: the daemon
+decodes the frames when the pack arrives and draws them itself, in the room the built-in pictures
+have, with the turn's words, captions and night dimming exactly as for them. The add-on sees nothing of
+what is said; with `voice.events` beside it, it knows when a turn happens, as any such add-on does.
+
+Like scenes and images, frames and the pack are kept in RAM only and go with the add-on's last
+connection: put them again after `hello`. While there is no pack (the add-on stopped, is restarting, or
+its pack is still being decoded) a turn chosen in its look is drawn as Classic, and the choice stays.
+Removing the add-on takes the choice away, and the setting reads Classic.
+
+### turn.frame
+
+`{"name": "mouth_2", "data": "<base64>"}` keeps one frame by name (lowercase letters, digits and
+underscores, starting with a letter): a JPEG, a PNG or a WebP of at most 256 KB and 600 by 600 pixels,
+with transparency where the picture should let the screen show through. It answers
+`{"used": 4718592, "budget": 12582912}`: frames count four bytes a pixel, at most 12 MB together, and at
+most 120 frames. A put of a name again replaces that frame; a frame the pack shows, put again, is
+decoded again. Like `image.put`, a `turn.frame` may be longer than the 64 KB of other messages. Each put
+is a request like any other, held to 20 a second: put a pack's frames at ten a second or so, which for
+50 frames takes five seconds after `hello` (turns look Classic until the pack is set).
+
+### turn.pack
+
+```json
+{"place": "above",
+ "phases": {
+   "listening": {"frames": ["glow_1", "glow_2", "glow_3"], "fps": 8, "loud": ["ring_0", "ring_1", "ring_2"]},
+   "thinking":  {"frames": ["spin_1", "spin_2", "spin_3", "spin_4"], "fps": 12},
+   "replying":  {"frames": ["glow_1"], "fps": 1, "loud": ["mouth_0", "mouth_1", "mouth_2", "mouth_3"]},
+   "done":      {"frames": ["smile_1", "smile_2", "smile_3"], "fps": 10, "once": true},
+   "failed":    {"frames": ["sad"], "fps": 1, "night": ["sad_dim"]}}}
+```
+
+- `place`: `above`, over the words across the screen, as the Orb is drawn; or `beside`, at the left of
+  the words, as the Face is. The Spot's round screen has no room beside, so either is drawn above.
+- `phases`: `listening` (a turn opened), `thinking` (Home Assistant is working on an answer),
+  `replying` (the answer is being said), `done` (the answer said, its words still up) and `failed`
+  (the turn ended without one). `listening` is required; a phase left out borrows: `thinking` and
+  `replying` from `listening`, `done` from `replying`, `failed` from `done`.
+- In a phase, `frames` play in order, `fps` a second (1 to 30), over and over, or once with the last
+  held (`once`). `loud` (2 to 8 frames, quiet to loud; `listening` and `replying` only) picks a frame by
+  how loud the voice is, drawn over the frame by time: a mouth, a swelling ring. A phase may have only
+  `loud`. `night` frames are played in place of `frames` while the screen is dimmed for the night;
+  without them the daemon dims the day frames.
+
+The daemon scales every frame to fit the room, its shape kept, in the middle. Every name must be a
+frame put already; the pack replaces the last one, and a pack that is refused leaves the last one in
+place. A frame that does not decode leaves the whole pack out, as Classic.
+
+A pack may also, or only, have a ring look, for the Dots:
+
+```json
+{"ring": {
+   "listening": {"frames": [["4fc3f7","1a5f80","000000","000000","000000","000000","000000","000000","000000","000000","1a5f80","4fc3f7"]], "fps": 1},
+   "thinking":  {"frames": [[...12 colors...], [...]], "fps": 12},
+   "replying":  {"frames": [[...]], "fps": 4, "once": true}}}
+```
+
+Each frame is the ring's 12 segments, clockwise from the top, as `rrggbb` (`000000` leaves a segment
+dark); `fps` and `once` are as for the screen, at most 120 ring frames in all. `listening` is required,
+and `thinking` and `replying` borrow it when left out; the ring shows a turn only in these three, and
+goes back to its resting look when the turn ends. Chosen as the Wake word effect with Thinking and
+Replying left on Default, the look plays all three; chosen on one of the lists, it plays that phase.
+The ring's own signals (a muted microphone, a timer ringing, a failure, a volume change) are drawn over
+a look as over the device's own effects. While the add-on is not running, a turn chosen in its look
+shows Pulse, the default wake effect. A pack with only a ring look has no `place`.
+
+On a Dot, `turn.frame` checks a frame as a Show does and lets it go, so one add-on, sending the same
+frames and pack, serves every device.
+
+### turn.clear
+
+Lets the pack and every frame go; turns in the add-on's look are drawn as Classic until the next
+`turn.pack`.
+
 ## Stage 3: the voice
 
 With `voice.events` an add-on is told when somebody talks to the device: the `voice` event, each time
@@ -936,6 +1019,11 @@ say; the add-on is told of its page, and nothing of its card), `change ID VALUE 
 screen) and `unhold` (ending a `screen.hold`, as holding both volume buttons or pressing Release the
 screen on the setup page does) do what the owner would. `tile` before the add-on has set its page
 brings the waiting page up, and the page is in view as soon as it is set, as on a device.
+
+A turn look (`turn.pack`) is checked as a device checks it: every frame is decoded, and the log says
+its place, how many frames and bytes it takes, and which phases are its own and which borrowed, or which
+frame a device would refuse. With `-png`, it also draws each phase as a Show draws it (`-size show5` or
+`show8`), beside the page's PNG as `NAME-turn-PHASE.png`, with a turn's words under the pictures.
 
 Somebody talking to the device: `voice listening`, `thinking`, `replying` or `idle` moves the device's
 voice to that phase, `voice heard WORDS` and `voice reply WORDS` give the open turn its words, and

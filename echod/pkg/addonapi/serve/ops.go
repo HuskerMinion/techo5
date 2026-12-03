@@ -53,6 +53,9 @@ var needs = map[string]string{
 	addonapi.OpVoiceStatus:   addonapi.CapVoiceEvents,
 	addonapi.OpHAGet:         addonapi.CapHARead,
 	addonapi.OpHACall:        addonapi.CapHACall,
+	addonapi.OpTurnFrame:     addonapi.CapTurnStyle,
+	addonapi.OpTurnPack:      addonapi.CapTurnStyle,
+	addonapi.OpTurnClear:     addonapi.CapTurnStyle,
 }
 
 func bad(format string, a ...any) error {
@@ -347,6 +350,8 @@ func (s *Server) handle(c *conn, req addonapi.Request) (any, error) {
 		return s.imageOp(c.a, req)
 	case addonapi.OpPanelTake, addonapi.OpPanelRelease:
 		return s.panelOp(c, req)
+	case addonapi.OpTurnFrame, addonapi.OpTurnPack, addonapi.OpTurnClear:
+		return s.turnOp(c.a, req)
 
 	case addonapi.OpVoiceStatus:
 		if err := args(req, &addonapi.None{}); err != nil {

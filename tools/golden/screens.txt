@@ -202,6 +202,10 @@ show/turn-classic-replying-show8.png
 show/turn-bars-listening-show8.png
 show/turn-bars-replying-show8.png
 show/turn-orb-thinking-show8.png
+show/turn-addon-beside-listening-show5.png
+show/turn-addon-beside-listening-show8.png
+show/turn-addon-above-replying-show5.png
+show/turn-addon-above-replying-show8.png
 show/tessera-show8.png
 show/clock-Paper-panel-portrait.png
 show/calendar-month-Paper-panel-portrait.png

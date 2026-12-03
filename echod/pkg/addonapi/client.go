@@ -464,6 +464,36 @@ func (c *Client) DropImage(ctx context.Context, name string) (ImageBudget, error
 	return out, err
 }
 
+// PutTurnFrame gives the device one picture of the add-on's turn pack (turn.go), by name; its header
+// is checked here first as the device checks it. It answers how much of MaxTurnBudget the add-on's
+// frames take now.
+func (c *Client) PutTurnFrame(ctx context.Context, name string, b []byte) (ImageBudget, error) {
+	var out ImageBudget
+	if !ValidName(name) {
+		return out, Errorf(CodeBadRequest, "a turn frame's name %q is not a name", name)
+	}
+	if _, _, err := TurnFrameDimensions(b); err != nil {
+		return out, err
+	}
+	err := c.Call(ctx, OpTurnFrame, TurnFrame{Name: name, Data: b}, &out)
+	return out, err
+}
+
+// SetTurnPack gives the device the add-on's look for the turn screen, naming frames it has put
+// (PutTurnFrame). It is checked here first as the device checks it, but for the frames' names.
+func (c *Client) SetTurnPack(ctx context.Context, p TurnPack) error {
+	if err := ValidTurnPack(&p, nil); err != nil {
+		return err
+	}
+	return c.Call(ctx, OpTurnPack, p, nil)
+}
+
+// ClearTurnPack lets the add-on's pack and every frame it put go: turns look Classic until the next
+// SetTurnPack.
+func (c *Client) ClearTurnPack(ctx context.Context) error {
+	return c.Call(ctx, OpTurnClear, None{}, nil)
+}
+
 // ScreenEvent is one of the screen's events, decoded: Event says which, and the field of that name is
 // set (Touch for touch, Change for change, Swipe for swipe, State for screen.state; back carries nothing).
 type ScreenEvent struct {

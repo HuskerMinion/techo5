@@ -1356,7 +1356,7 @@ func (c *conversation) start(n nextTurn) (started bool) {
 	c.reply = reply{}
 
 	if effect := wakeword.Effect(slot); effect != "" {
-		c.claim.Play(effect, c.ring.Base())
+		c.claim.Play(led.LookFor(effect, c.phase.String()), c.ring.Base())
 	}
 
 	c.arm(c.listenFor(n))
@@ -1650,7 +1650,7 @@ func (c *conversation) showEffect(name string) {
 	case name == component.EffectNone:
 		c.claim.Clear()
 	default:
-		c.claim.Play(name, c.ring.Base())
+		c.claim.Play(led.LookFor(name, c.phase.String()), c.ring.Base())
 	}
 }
 
@@ -1659,7 +1659,7 @@ func (c *conversation) restyle() {
 	switch c.phase {
 	case phaseListening:
 		if effect := wakeword.Effect(c.slot); effect != "" {
-			c.claim.Play(effect, c.ring.Base())
+			c.claim.Play(led.LookFor(effect, c.phase.String()), c.ring.Base())
 		} else {
 			c.claim.Clear()
 		}
@@ -1678,14 +1678,14 @@ func (c *conversation) showPhase(override string) {
 	switch override {
 	case "":
 		if effect := wakeword.Effect(c.slot); effect != "" {
-			c.claim.PlayReversed(effect, c.ring.Base())
+			c.claim.PlayReversed(led.LookFor(effect, c.phase.String()), c.ring.Base())
 		} else {
 			c.claim.Clear()
 		}
 	case component.EffectNone:
 		c.claim.Clear()
 	default:
-		c.claim.Play(override, c.ring.Base())
+		c.claim.Play(led.LookFor(override, c.phase.String()), c.ring.Base())
 	}
 }
 

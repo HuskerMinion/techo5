@@ -625,6 +625,7 @@ func build() *Display {
 	d.answerTime = answerTimeSelect()
 	d.clockPos, d.dateCol, d.weatherPos, d.glanceSz, d.glanceMus = clockLayoutSelects(d.wake)
 	d.turnStyle = turnStyleSelect(d.wake)
+	d.addonTurnStart(component.NewOptions(d.turnStyle))
 	d.timerStyle = timerStyleSelect(d.wake)
 	d.skinSl = skinSelect(d.wake)
 	d.clockTap = clockTapSelect()
@@ -812,7 +813,7 @@ func (d *Display) Restore(c config.Config) {
 	d.weatherPos.Set(weatherPositions[weatherPositionIndex()].label)
 	d.glanceSz.Set(glanceSizes[glanceSizeIndex()].label)
 	d.glanceMus.Set(glanceMusic[glanceMusicIndex()].label)
-	d.turnStyle.Set(turnStyles[turnStyleIndex()].label)
+	d.turnStyle.Set(currentTurnStyle().label)
 	d.timerStyle.Set(timerStyles[timerStyleIndex()].label)
 	d.skinSl.Set(skins[skinIndex()].label)
 	d.clockTap.Set(clockTapChoices()[clockTapIndex()].label)
@@ -3598,6 +3599,9 @@ func (d *Display) frame() (next time.Duration) {
 		return home.SlideshowFrame
 	}
 	if turnShown(s) && !(s.phase == "lingering" && s.eq.quiet && faceSettled(s.eq)) {
+		if every, ok := turnPackEvery(s.eq.style); ok {
+			return every // an add-on's look, as fast as its frames play
+		}
 		if s.eq.wave || s.eq.style == "orb" || s.eq.style == "face" {
 			return waveFrame // ten a second: the orb and the face are soft and need no more
 		}

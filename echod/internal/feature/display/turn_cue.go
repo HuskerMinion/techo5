@@ -33,18 +33,18 @@ const cueFrame = 100 * time.Millisecond
 // (render_rainbow.go) except at night, when it is Cue and captions. Where the device does not offer it,
 // a saved Rainbow reads as Classic (turnStyleIndex).
 func cueOn() bool {
-	v := turnStyles[turnStyleIndex()].value
+	v := turnStyleValue()
 	return v == "cue" || v == "captions" || v == "rainbow"
 }
 
 // captionsOn is whether the cue carries the words.
 func captionsOn() bool {
-	v := turnStyles[turnStyleIndex()].value
+	v := turnStyleValue()
 	return v == "captions" || v == "rainbow"
 }
 
 // rainbowOn is whether turns are drawn as Rainbow.
-func rainbowOn() bool { return turnStyles[turnStyleIndex()].value == "rainbow" }
+func rainbowOn() bool { return turnStyleValue() == "rainbow" }
 
 // pageIdle is whether the page is up for a turn in the phase given: idle, or any phase under a cue,
 // which leaves the page up. What the touch side asks before handing a finger to a page, so it is

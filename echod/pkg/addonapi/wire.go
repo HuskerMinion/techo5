@@ -47,6 +47,9 @@ const (
 	// /run/techo5-addons/<id>/tmp (named in TECHO5_ADDON_TMP) while the add-on runs and unmounted when
 	// it stops.
 	LevelTmp1 = "tmp1"
+	// LevelTurn1 is a look for the turn screen (turn.style): pictures the add-on gives once, which the
+	// daemon plays during voice turns (turn.go).
+	LevelTurn1 = "turn1"
 )
 
 // EnvSocket names the environment variable the daemon gives an add-on the socket's path in.
@@ -114,9 +117,14 @@ const (
 	CapHACall = "ha.call"
 )
 
+// CapTurnStyle ("turn1") lets the add-on give the device a look for its turn screen: pictures for
+// each phase of a voice turn, given once, which the daemon plays (turn.go). It sees nothing of what is
+// said; with CapVoiceEvents beside it, it knows when a turn happens as any such add-on does.
+const CapTurnStyle = "turn.style"
+
 // Capabilities is every capability this level knows, in the order the consent screen lists them.
 var Capabilities = []string{CapCommands, CapEvents, CapSpeak, CapSound, CapTimers, CapKeepAwake, CapSettings,
-	CapEntities, CapMedia, CapScreen, CapScreenHold, CapPanel, CapVoiceEvents, CapVoiceTranscripts, CapHARead, CapHACall}
+	CapEntities, CapMedia, CapScreen, CapScreenHold, CapPanel, CapTurnStyle, CapVoiceEvents, CapVoiceTranscripts, CapHARead, CapHACall}
 
 // Ops an add-on can ask for.
 const (
@@ -155,6 +163,11 @@ const (
 	// Direct panel handoff, with the panel capability.
 	OpPanelTake    = "panel.take"
 	OpPanelRelease = "panel.release"
+
+	// Turn styles, with the turn.style capability (turn.go).
+	OpTurnFrame = "turn.frame"
+	OpTurnPack  = "turn.pack"
+	OpTurnClear = "turn.clear"
 
 	// Stage 3, with the voice.events capability.
 	OpVoiceStatus = "voice.status"
