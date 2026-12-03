@@ -486,13 +486,13 @@ func (m *Manager) Open(ctx context.Context, id, use, reqPath string, keep bool) 
 		return nil, addonapi.Errorf(addonapi.CodeBadRequest, "cannot open a folder as a file")
 	}
 
-	// Metadata on the share is bounded by opTimeout; the file itself is opened with ctx, which its
-	// later reads keep.
+	// Connecting, metadata and the open itself are bounded by opTimeout. An open file reads with a
+	// context of its own (smbShare.Open), since ctx ends with the open's answer.
 	mctx, cancel := context.WithTimeout(ctx, m.opTimeout)
 	defer cancel()
 	if !keep {
 		var out serve.LibraryFile
-		err = m.pool.do(ctx, lib, func(e *poolEntry) error {
+		err = m.pool.do(mctx, lib, func(e *poolEntry) error {
 			target, err := checkLinks(mctx, e.share, assignRoot, rel)
 			if err != nil {
 				return err
@@ -504,12 +504,11 @@ func (m *Manager) Open(ctx context.Context, id, use, reqPath string, keep bool) 
 			if info.Dir {
 				return addonapi.Errorf(addonapi.CodeBadRequest, "cannot open a folder as a file")
 			}
-			sf, err := e.share.Open(ctx, target)
+			f, err := m.openFile(mctx, e, target, info.Size)
 			if err != nil {
 				return err
 			}
-			m.pool.holdFile(e)
-			out = &pooledFile{pool: m.pool, entry: e, file: sf, size: info.Size}
+			out = f
 			return nil
 		})
 		if err != nil {
@@ -551,14 +550,15 @@ func (m *Manager) Open(ctx context.Context, id, use, reqPath string, keep bool) 
 	}
 
 	openRemote := func(ctx context.Context) (ShareFile, error) {
+		ctx, cancel := context.WithTimeout(ctx, m.opTimeout)
+		defer cancel()
 		var sf ShareFile
 		err := m.pool.do(ctx, lib, func(e *poolEntry) error {
-			f, err := e.share.Open(ctx, target)
+			f, err := m.openFile(ctx, e, target, info.Size)
 			if err != nil {
 				return err
 			}
-			m.pool.holdFile(e)
-			sf = &pooledFile{pool: m.pool, entry: e, file: f, size: info.Size}
+			sf = f
 			return nil
 		})
 		return sf, err
@@ -651,15 +651,37 @@ func (m *Manager) DropViews(addonID string) error {
 	return m.cache.dropViews(addonID)
 }
 
+// openFile opens target on e's share for reads that outlive ctx. A share file may keep the context
+// it was opened with for its later reads and its close (go-smb2's does), and ctx ends with the
+// open's answer, so the file gets a context of its own; ctx bounds only the open itself.
+func (m *Manager) openFile(ctx context.Context, e *poolEntry, target string, size int64) (*pooledFile, error) {
+	fctx, cancel := context.WithCancel(context.Background())
+	stop := context.AfterFunc(ctx, cancel)
+	sf, err := e.share.Open(fctx, target)
+	stop()
+	if err == nil && fctx.Err() != nil {
+		// ctx ended just as the open answered: the file can no longer read.
+		_ = sf.Close()
+		err = ctx.Err()
+	}
+	if err != nil {
+		cancel()
+		return nil, err
+	}
+	m.pool.holdFile(e)
+	return &pooledFile{pool: m.pool, entry: e, file: sf, size: size, cancel: cancel}, nil
+}
+
 func (m *Manager) openDirect(ctx context.Context, lib Library, target string, size int64) (serve.LibraryFile, error) {
+	ctx, cancel := context.WithTimeout(ctx, m.opTimeout)
+	defer cancel()
 	var out serve.LibraryFile
 	err := m.pool.do(ctx, lib, func(e *poolEntry) error {
-		sf, err := e.share.Open(ctx, target)
+		f, err := m.openFile(ctx, e, target, size)
 		if err != nil {
 			return err
 		}
-		m.pool.holdFile(e)
-		out = &pooledFile{pool: m.pool, entry: e, file: sf, size: size}
+		out = f
 		return nil
 	})
 	if err != nil {

@@ -27,8 +27,14 @@ const (
 	cacheCopyChunk             = 256 << 10
 )
 
+// dailyWriteBudget caps what keeping files writes to flash in a day. Past it, files are read
+// straight from the share instead: an add-on that keeps everything it opens, or a library larger
+// than the cache, would otherwise rewrite the cache every day.
+var dailyWriteBudget int64 = 1 << 30
+
 // errCacheSkip tells Open to stream from the share without caching because the file does not fit
-// within the cache limit or the 500 MB free-space floor.
+// within the cache limit or the 500 MB free-space floor, today's write budget is spent, or the file
+// grew past its size while being kept.
 var errCacheSkip = errors.New("libraries: file skipped by cache")
 
 // CacheStats reports the cache's current size, its cap, and how many bytes it has written today,
@@ -664,6 +670,12 @@ func (c *fileCache) writeTempMeta(libDir, hash string, meta cacheMeta) (string, 
 }
 
 func (c *fileCache) fetchAndStore(ctx context.Context, libID, fullPath, hash, key string, expectedSize, mtimeSec int64, clearGen, libGen, keyGen uint64, view viewSpec, openRemote func(context.Context) (ShareFile, error)) (serve.LibraryFile, error) {
+	c.mu.Lock()
+	overBudget := dayKey(c.now()) == c.writeDay && c.writtenToday+expectedSize > dailyWriteBudget
+	c.mu.Unlock()
+	if overBudget {
+		return nil, errCacheSkip
+	}
 	if err := c.makeRoom(key, expectedSize); err != nil {
 		if errors.Is(err, errCacheSkip) {
 			c.mu.Lock()
@@ -700,11 +712,18 @@ func (c *fileCache) fetchAndStore(ctx context.Context, libID, fullPath, hash, ke
 	if err != nil {
 		return nil, err
 	}
-	written, copyErr := c.copyFromShare(ctx, f, sf)
+	written, copyErr := c.copyFromShare(ctx, f, sf, expectedSize)
 	serr := f.Sync()
 	cerr := f.Close()
 	if err := errors.Join(copyErr, serr, cerr); err != nil {
 		_ = os.Remove(tmpData)
+		c.mu.Lock()
+		cleared := c.clearGen != clearGen
+		c.mu.Unlock()
+		if cleared {
+			// Free up space removed the file being written: read it from the share instead.
+			return nil, errCacheSkip
+		}
 		return nil, err
 	}
 	_ = c.chown(tmpData, 0, 0)
@@ -788,14 +807,23 @@ func (c *fileCache) fetchAndStore(ctx context.Context, libID, fullPath, hash, ke
 	return c.handleLocked(entry, rf, viewPath), nil
 }
 
-func (c *fileCache) copyFromShare(ctx context.Context, dst io.Writer, src io.ReaderAt) (int64, error) {
+// copyFromShare copies src to dst, refusing more than size bytes: room was made for size, and a file
+// still being written on the share (or a share that lies about sizes) must not fill the flash.
+func (c *fileCache) copyFromShare(ctx context.Context, dst io.Writer, src io.ReaderAt, size int64) (int64, error) {
 	buf := make([]byte, cacheCopyChunk)
 	var off int64
 	for {
 		if err := ctx.Err(); err != nil {
 			return off, err
 		}
-		n, rerr := src.ReadAt(buf, off)
+		if off > size {
+			return off, errCacheSkip
+		}
+		want := buf
+		if rest := size + 1 - off; rest < int64(len(want)) {
+			want = buf[:rest] // one byte past size shows a file that grew
+		}
+		n, rerr := src.ReadAt(want, off)
 		if n > 0 {
 			wn, werr := dst.Write(buf[:n])
 			c.recordWrite(int64(wn))

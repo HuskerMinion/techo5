@@ -198,7 +198,12 @@ func (m *Manager) Add(ctx context.Context, lib Library) (View, error) {
 	return view, nil
 }
 
-// Edit updates an existing library after a passing Test. A blank Password keeps the saved password.
+// ErrPasswordAgain refuses an edit that moves a library with a saved password to another host or
+// share without the password typed again.
+var ErrPasswordAgain = errors.New("libraries: type the password again for a new server or share")
+
+// Edit updates an existing library after a passing Test. A blank Password keeps the saved password,
+// on the same host and share only.
 func (m *Manager) Edit(ctx context.Context, lib Library) (View, error) {
 	if lib.ID == "" {
 		return View{}, errors.New("libraries: missing library id")
@@ -209,12 +214,18 @@ func (m *Manager) Edit(ctx context.Context, lib Library) (View, error) {
 	if !ok {
 		return View{}, errors.New("libraries: library not found")
 	}
-	if lib.Password == "" {
-		lib.Password = old.Password
-	}
 	lib, err := normalizeLibrary(lib)
 	if err != nil {
 		return View{}, err
+	}
+	if lib.Password == "" && old.Password != "" {
+		// The saved password signs in only where it was given for: a new host or share needs it
+		// typed again, or anyone who can edit the library could point it at their own server and
+		// collect the sign-in.
+		if lib.Host != old.Host || lib.Share != old.Share {
+			return View{}, ErrPasswordAgain
+		}
+		lib.Password = old.Password
 	}
 	if err := m.Test(ctx, lib); err != nil {
 		return View{}, err
@@ -241,7 +252,9 @@ func (m *Manager) Edit(ctx context.Context, lib Library) (View, error) {
 		m.mu.Unlock()
 		return View{}, err
 	}
-	if lib.Host != old.Host || lib.Share != old.Share {
+	if lib.Host != old.Host || lib.Share != old.Share || lib.Folder != old.Folder {
+		// Kept files and their view links came from the old place: a narrower folder must not
+		// leave files from outside it readable.
 		_ = m.cache.removeLibrary(lib.ID)
 	}
 	slog.Info("libraries: updated", "name", lib.Name)

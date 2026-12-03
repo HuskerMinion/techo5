@@ -290,11 +290,21 @@ type pooledFile struct {
 	entry  *poolEntry
 	file   ShareFile
 	size   int64
+	cancel context.CancelFunc // ends the context file was opened with
 	broken atomic.Bool
 	once   sync.Once
 }
 
+// fileReadTimeout bounds one read of an open file: a share that stops answering mid-read fails the
+// read (ending the file's context, so later reads fail too and the connection is dropped as broken)
+// instead of holding it forever.
+var fileReadTimeout = 20 * time.Second
+
 func (f *pooledFile) ReadAt(b []byte, off int64) (int, error) {
+	if f.cancel != nil {
+		t := time.AfterFunc(fileReadTimeout, f.cancel)
+		defer t.Stop()
+	}
 	n, err := f.file.ReadAt(b, off)
 	if err != nil && !errors.Is(err, io.EOF) && !isAppError(err) {
 		f.broken.Store(true)
@@ -310,7 +320,14 @@ func (f *pooledFile) ViewPath() string { return "" }
 func (f *pooledFile) Close() error {
 	var err error
 	f.once.Do(func() {
-		err = f.file.Close()
+		if f.cancel != nil {
+			t := time.AfterFunc(closeGrace, f.cancel)
+			err = f.file.Close()
+			t.Stop()
+			f.cancel()
+		} else {
+			err = f.file.Close()
+		}
 		f.pool.releaseFile(f.entry, f.broken.Load())
 	})
 	return err

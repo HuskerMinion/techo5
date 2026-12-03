@@ -621,6 +621,56 @@ echod (dependency)
   Joining the SSDP group on each network (ipv4, feature/dlna) and reading web pages' HTML (html).
   The BSD 3-Clause License's text is as above, under github.com/miekg/dns.
 
+echod (dependency)
+  github.com/cloudsoda/go-smb2 — BSD 2-Clause License
+  Copyright (c) 2016 Hiroshi Ioka. All rights reserved.
+  SMB client for network libraries (feature/libraries). The BSD 2-Clause License's text is as above,
+  under github.com/emiago/sipgo and github.com/zaf/g711.
+
+echod (dependency)
+  github.com/cloudsoda/sddl — GNU Lesser General Public License v3.0
+  Windows security descriptors, used by go-smb2. Used unmodified; its source is at
+  https://github.com/cloudsoda/sddl. TECHO5's own source is public under the MIT license, so the
+  daemon can be rebuilt and relinked against a changed copy, as the license requires.
+
+echod (dependency)
+  github.com/geoffgarside/ber — BSD 3-Clause License
+  Copyright (c) 2009 The Go Authors. All rights reserved.
+  ASN.1 BER encoding, used by go-smb2's NTLM sign-in. The BSD 3-Clause License's text is as above,
+  under github.com/miekg/dns.
+
+echod (dependency)
+  github.com/hashicorp/go-uuid — Mozilla Public License 2.0
+  Copyright © 2015-2022 HashiCorp, Inc.
+  Kerberos support pulled in by go-smb2 (gokrb5 and its helpers). Used unmodified; its source is at
+  https://github.com/hashicorp/go-uuid, as the license requires for the binaries that include it.
+
+echod (dependency)
+  github.com/jcmturner/aescts/v2 — Apache License 2.0
+  Kerberos support pulled in by go-smb2 (gokrb5 and its helpers).
+
+echod (dependency)
+  github.com/jcmturner/dnsutils/v2 — Apache License 2.0
+  Kerberos support pulled in by go-smb2 (gokrb5 and its helpers).
+
+echod (dependency)
+  github.com/jcmturner/gofork — BSD 3-Clause License
+  Copyright (c) 2009 The Go Authors. All rights reserved.
+  Kerberos support pulled in by go-smb2 (gokrb5 and its helpers). The BSD 3-Clause License's text
+  is as above, under github.com/miekg/dns.
+
+echod (dependency)
+  github.com/jcmturner/goidentity/v6 — Apache License 2.0
+  Kerberos support pulled in by go-smb2 (gokrb5 and its helpers).
+
+echod (dependency)
+  github.com/jcmturner/gokrb5/v8 — Apache License 2.0
+  Kerberos support pulled in by go-smb2 (gokrb5 and its helpers).
+
+echod (dependency)
+  github.com/jcmturner/rpc/v2 — Apache License 2.0
+  Kerberos support pulled in by go-smb2 (gokrb5 and its helpers).
+
 echod (spoken prompts)
   The prompts a device with no screen says while it is set up (feature/improv/say) were spoken by
   Piper with its LJSpeech voice (rhasspy/piper-voices, en_US ljspeech), made from the LJ Speech

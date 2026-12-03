@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -340,5 +341,37 @@ func TestParseShare(t *testing.T) {
 		if _, _, _, err := ParseShare(in); err == nil {
 			t.Errorf("ParseShare(%q) unexpectedly succeeded", in)
 		}
+	}
+}
+
+// A saved password goes only to the host and share it was given for: moving the library needs it
+// typed again.
+func TestEditKeepsPasswordOnlyForSameShare(t *testing.T) {
+	rec := &recordingConnector{inner: NewDirConnector(t.TempDir())}
+	m := newTestManager(t, rec)
+	ctx := context.Background()
+	v, err := m.Add(ctx, Library{Name: "NAS", Host: "198.51.100.10", Share: "media", User: "owner", Password: "secret"})
+	if err != nil {
+		t.Fatalf("Add: %v", err)
+	}
+
+	if _, err := m.Edit(ctx, Library{ID: v.ID, Name: "NAS", Host: "198.51.100.66", Share: "media", User: "owner"}); !errors.Is(err, ErrPasswordAgain) {
+		t.Fatalf("edit to a new host without the password: err = %v, want ErrPasswordAgain", err)
+	}
+	if got := rec.lastLib(); got.Host == "198.51.100.66" {
+		t.Fatalf("the saved password was tried on the new host")
+	}
+	if _, err := m.Edit(ctx, Library{ID: v.ID, Name: "NAS", Host: "198.51.100.10", Share: "other", User: "owner"}); !errors.Is(err, ErrPasswordAgain) {
+		t.Fatalf("edit to a new share without the password: err = %v, want ErrPasswordAgain", err)
+	}
+
+	if _, err := m.Edit(ctx, Library{ID: v.ID, Name: "Renamed", Host: "198.51.100.10", Share: "media", User: "owner"}); err != nil {
+		t.Fatalf("rename on the same share: %v", err)
+	}
+	if got := rec.lastLib(); got.Password != "secret" {
+		t.Fatalf("same-share edit signed in without the saved password")
+	}
+	if _, err := m.Edit(ctx, Library{ID: v.ID, Name: "NAS", Host: "198.51.100.66", Share: "media", User: "owner", Password: "new"}); err != nil {
+		t.Fatalf("edit to a new host with the password typed: %v", err)
 	}
 }

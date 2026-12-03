@@ -237,6 +237,8 @@ func (s *smbShare) Readlink(ctx context.Context, p string) (string, error) {
 	return s.share.WithContext(ctx).Readlink(smbPath(p))
 }
 
+// Open opens p with ctx, which go-smb2 keeps for the file's later reads and its close: the caller
+// gives it a context that lives as long as the file (Manager.openFile).
 func (s *smbShare) Open(ctx context.Context, p string) (ShareFile, error) {
 	return s.share.WithContext(ctx).Open(smbPath(p))
 }
