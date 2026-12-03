@@ -385,7 +385,7 @@ func (l *sceneLayouter) size(b *addonapi.Block, w int) image.Point {
 		if b.Label != "" {
 			lw = l.p.width(l.face(addonapi.SizeBody, false), b.Label) + m.gap[2]
 		}
-		return image.Pt(min(w, lw+l.stepperControls(b)), m.button)
+		return image.Pt(min(w, lw+l.stepperControls(b)), l.stepperSide(b))
 	case addonapi.BlockDots:
 		return image.Pt(min(w, b.Count*m.dot), l.dotsH())
 	case addonapi.BlockProgress:
@@ -455,6 +455,16 @@ func (l *sceneLayouter) leadW(b *addonapi.Block) int {
 	return side + l.m.sceneGap(b.Spacing)
 }
 
+// stepperSide is how tall a stepper is, and how wide and tall its round − and +: a button's height, or a
+// chip's for a small one (#720), whose page needs the room for other things. A chip is a finger's size
+// already, and a tap on − or + reaches past its edge as on a chip, so neither is too small to hit.
+func (l *sceneLayouter) stepperSide(b *addonapi.Block) int {
+	if b.Size == addonapi.SizeSmall {
+		return l.m.chip
+	}
+	return l.m.button
+}
+
 // stepperControls is how wide a stepper's − number unit + is: two round buttons and, between them, room
 // for the widest its number can be with its unit, so the buttons do not move as it changes.
 func (l *sceneLayouter) stepperControls(b *addonapi.Block) int {
@@ -467,7 +477,7 @@ func (l *sceneLayouter) stepperControls(b *addonapi.Block) int {
 			w = max(w, l.p.width(f, stepperValue(&c)))
 		}
 	}
-	return 2*l.m.button + 2*l.m.gap[2] + w
+	return 2*l.stepperSide(b) + 2*l.m.gap[2] + w
 }
 
 // stepperValue is a stepper's number as it is drawn, with its unit: as many decimal places as it has.
@@ -674,18 +684,20 @@ func (l *sceneLayouter) place(b *addonapi.Block, r image.Rectangle) {
 			label: image.Rect(r.Max.X-sw, top, r.Max.X, top+h)})
 	case addonapi.BlockStepper:
 		// Its label from the start, and its − number unit + at the end, − and + round buttons as tall
-		// as a button and as wide, so a finger finds them.
+		// as the stepper (a button, or a chip for a small one) and as wide, so a finger finds them.
 		f := l.face(addonapi.SizeBody, false)
 		ctl := min(l.stepperControls(b), r.Dx())
 		label := ""
 		if room := r.Dx() - ctl - m.gap[2]; b.Label != "" && room >= l.p.width(f, "W…") {
 			label = l.p.fit(f, b.Label, room) // no room for a letter of it: none, rather than a lone "…"
 		}
-		side := min(m.button, r.Dy())
+		side := min(l.stepperSide(b), r.Dy())
 		if full := l.stepperControls(b); full > r.Dx() {
-			// Narrower than − number +: the buttons shrink (to two thirds at the least) before they would
-			// overlap the number or each other; past that the number gives up its room (cut with "…").
-			side = max(min(side, side-(full-r.Dx()+1)/2), side*2/3)
+			// Narrower than − number +: the buttons shrink (to two thirds of a button at the least, which a
+			// small one, a chip's size, stays above more of) before they would overlap the number or each
+			// other; past that the number gives up its room (cut with "…").
+			least := min(side, min(m.button, r.Dy())*2/3)
+			side = max(min(side, side-(full-r.Dx()+1)/2), least)
 			side = min(side, r.Dx()/2)
 		}
 		top := r.Min.Y + (r.Dy()-side)/2
