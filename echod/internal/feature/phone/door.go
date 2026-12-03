@@ -66,10 +66,16 @@ func openDoor(server net.IP, port int) *door {
 	readDoor().close() // a door the last run left open
 	d := &door{tool: tool, rule: []string{"INPUT", "-i", "wlan0", "-p", "udp", "-s", server.String(),
 		"--dport", strconv.Itoa(port), "-j", "ACCEPT"}}
-	d.keep()
-	if err := os.MkdirAll(filepath.Dir(doorRecord), 0o755); err == nil {
+	// The record before the rule: killed in between, the next open finds a record whose -D fails,
+	// rather than a rule nothing names.
+	err := os.MkdirAll(filepath.Dir(doorRecord), 0o755)
+	if err == nil {
 		err = os.WriteFile(doorRecord, []byte(d.tool+" "+strings.Join(d.rule, " ")+"\n"), 0o644)
 	}
+	if err != nil {
+		slog.Warn("phone: could not record the SIP server's firewall rule", "err", err)
+	}
+	d.keep()
 	return d
 }
 
