@@ -224,7 +224,7 @@ jobs:
             bin/techo5-uboot-athena-source.tar.gz
 
   # The panel app's echod: GOOS=android with the NDK's clang, for both of the app's ABIs, exactly as the
-  # app's tools/build-apk.sh builds it for development (tags, -trimpath, -s -w, API 26, the version
+  # app's tools/build-apk.sh builds it for development (tags, -trimpath, -s -w, API 25, the version
   # stamp); a release of the app packs these. A plain linux build is not the same thing: Android's app
   # seccomp filter kills it the first time it starts a process. Go and the NDK are pinned to the
   # versions build-apk.sh pins, so a development build is as near these as another machine's gets
@@ -235,7 +235,8 @@ jobs:
     env:
       # The NDK the app's docs/building.md names. The runner's SDK installs it; nothing else is fetched.
       NDK_VERSION: 28.2.13676358
-      API: 26
+      # The app's minSdkVersion: Android 7.1 (Fire OS 6 on the Echo Show 5) and later.
+      API: 25
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
