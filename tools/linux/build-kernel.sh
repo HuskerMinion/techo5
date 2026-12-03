@@ -84,11 +84,12 @@ export ARCH=arm64 CROSS_COMPILE
 mkdir -p "$KOUT"
 make -s O="$KOUT" "$DEFCONFIG"
 # Bluetooth core + BR/EDR + LE, RFCOMM (serial profiles), HIDP + UHID +
-# Nintendo controllers (Bluetooth gamepads), the virtual HCI driver btbridge
-# feeds, and HCI UART/H4 as the alternative transport.
+# Nintendo and Sony controllers (Bluetooth gamepads; on 4.9 hid-generic will
+# not take a DualShock 4, so without HID_SONY one gets no input node), the
+# virtual HCI driver btbridge feeds, and HCI UART/H4 as the alternative transport.
 scripts/config --file "$KOUT/.config" \
 	-e BT -e BT_BREDR -e BT_LE -e BT_RFCOMM -e BT_RFCOMM_TTY -e BT_HIDP \
-	-e UHID -e HID_NINTENDO -e INPUT_FF_MEMLESS \
+	-e UHID -e HID_NINTENDO -e INPUT_FF_MEMLESS -e HID_SONY -e SONY_FF \
 	-e BT_HCIVHCI -e BT_HCIUART -e BT_HCIUART_H4 -d BT_DEBUGFS
 if [ -n "${KPATCHED:-}" ]; then
 	scripts/config --file "$KOUT/.config" -d LOCALVERSION_AUTO --set-str LOCALVERSION "-g$KCOMMIT"
