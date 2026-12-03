@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"os"
@@ -48,9 +49,12 @@ type CacheStats struct {
 // cacheMeta is the JSON sidecar kept beside each cached data file ("<hash>.meta") so the path
 // index and change-detection metadata survive daemon restarts.
 type cacheMeta struct {
-	Path  string `json:"path"`
-	Size  int64  `json:"size"`
-	MTime int64  `json:"mtime"`
+	Path string `json:"path"`
+	// Target is the file Path led to on the share (they differ when Path goes through a share
+	// link): offline, a file is served only to an add-on whose folder holds its target.
+	Target string `json:"target,omitempty"`
+	Size   int64  `json:"size"`
+	MTime  int64  `json:"mtime"`
 }
 
 // viewSpec describes the private read-only hard-link view to expose for a cached open.
@@ -67,6 +71,7 @@ type cacheEntry struct {
 	libID    string
 	hash     string
 	fullPath string
+	target   string // the file fullPath led to on the share
 	path     string
 	size     int64
 	mtime    int64 // Unix seconds
@@ -109,13 +114,19 @@ type fileCache struct {
 	chown     func(path string, uid, gid int) error
 	chmod     func(path string, mode os.FileMode) error
 
-	mu           sync.Mutex
-	lru          *list.List // front = most recently opened, back = least recently opened
-	entries      map[string]*list.Element
-	viewOwner    map[string]string // absolute view path -> cacheEntry.key
-	used         int64
-	inflight     map[string]*cacheFlight
-	clearGen     uint64
+	mu        sync.Mutex
+	lru       *list.List // front = most recently opened, back = least recently opened
+	entries   map[string]*list.Element
+	viewOwner map[string]string // absolute view path -> cacheEntry.key
+	used      int64
+	inflight  map[string]*cacheFlight
+	clearGen  uint64
+	maxCap    int64
+	// reserved is what fetches in progress have made room for and not written yet: parallel keeps
+	// of large files must not each see the same free space.
+	reserved int64
+	goneSeq  uint64
+
 	libGen       map[string]uint64
 	keyGen       map[string]uint64
 	writeDay     string
@@ -156,6 +167,7 @@ func newFileCache(opts cacheOptions) *fileCache {
 	c := &fileCache{
 		dir:       opts.dir,
 		viewsDir:  viewsDir,
+		maxCap:    maxCap,
 		minFree:   minFree,
 		freeSpace: freeFn,
 		now:       nowFn,
@@ -264,6 +276,10 @@ func (c *fileCache) scan() {
 	}
 	var found []*cacheEntry
 	for _, ld := range libDirs {
+		if strings.HasPrefix(ld.Name(), goneDirPrefix) {
+			_ = os.RemoveAll(filepath.Join(c.dir, ld.Name()))
+			continue
+		}
 		if !ld.IsDir() || strings.HasPrefix(ld.Name(), ".") {
 			continue
 		}
@@ -314,6 +330,7 @@ func (c *fileCache) scan() {
 				libID:    libID,
 				hash:     hash,
 				fullPath: meta.Path,
+				target:   metaTarget(meta),
 				path:     dataPath,
 				size:     info.Size(),
 				mtime:    meta.MTime,
@@ -338,6 +355,11 @@ func (c *fileCache) scan() {
 		elem := c.lru.PushFront(e)
 		c.entries[e.key] = elem
 		c.used += e.size
+	}
+	// The limit was measured with the kept files already taking space: count them as free here, or
+	// every restart would shrink the limit by the cache's own size and evict what it keeps.
+	if free, err := c.measureFree(); err == nil {
+		c.limit = computeCacheLimit(free+c.used, c.maxCap, c.minFree)
 	}
 	for c.used > c.limit {
 		if _, ok := c.evictOldestLocked(); !ok {
@@ -461,15 +483,15 @@ func (c *fileCache) ensureViewLocked(e *cacheEntry, view viewSpec) string {
 	linkPath := filepath.Join(useDir, filepath.FromSlash(view.rel))
 
 	if err := os.MkdirAll(root, 0o711); err != nil {
-		slog.Debug("libraries: creating views root failed; serving without view", "err", err)
+		slog.Debug("libraries: creating views root failed; serving without view", "err", viewErr(err))
 		return ""
 	}
 	if err := c.chown(root, 0, 0); err != nil {
-		slog.Debug("libraries: setting views root owner failed; serving without view", "err", err)
+		slog.Debug("libraries: setting views root owner failed; serving without view", "err", viewErr(err))
 		return ""
 	}
 	if err := c.chmod(root, 0o711); err != nil {
-		slog.Debug("libraries: setting views root mode failed; serving without view", "err", err)
+		slog.Debug("libraries: setting views root mode failed; serving without view", "err", viewErr(err))
 		return ""
 	}
 
@@ -483,26 +505,26 @@ func (c *fileCache) ensureViewLocked(e *cacheEntry, view viewSpec) string {
 	}
 	for _, d := range dirs {
 		if err := os.Mkdir(d, 0o750); err != nil && !errors.Is(err, os.ErrExist) {
-			slog.Debug("libraries: creating view folder failed; serving without view", "err", err)
+			slog.Debug("libraries: creating view folder failed; serving without view", "err", viewErr(err))
 			return ""
 		}
 		if fi, err := os.Lstat(d); err != nil || !fi.IsDir() {
-			slog.Debug("libraries: view folder path is not a directory; serving without view", "err", err)
+			slog.Debug("libraries: view folder path is not a directory; serving without view", "err", viewErr(err))
 			return ""
 		}
 		if err := c.chown(d, 0, int(view.gid)); err != nil {
-			slog.Debug("libraries: setting view folder owner failed; serving without view", "err", err)
+			slog.Debug("libraries: setting view folder owner failed; serving without view", "err", viewErr(err))
 			return ""
 		}
 		if err := c.chmod(d, 0o750); err != nil {
-			slog.Debug("libraries: setting view folder mode failed; serving without view", "err", err)
+			slog.Debug("libraries: setting view folder mode failed; serving without view", "err", viewErr(err))
 			return ""
 		}
 	}
 
 	if err := os.Link(e.path, linkPath); err != nil {
 		if !errors.Is(err, os.ErrExist) {
-			slog.Debug("libraries: linking cached view failed; serving without view", "err", err)
+			slog.Debug("libraries: linking cached view failed; serving without view", "err", viewErr(err))
 			return ""
 		}
 		fiData, err1 := os.Stat(e.path)
@@ -510,7 +532,7 @@ func (c *fileCache) ensureViewLocked(e *cacheEntry, view viewSpec) string {
 		if err1 != nil || err2 != nil || !os.SameFile(fiData, fiLink) {
 			_ = os.Remove(linkPath)
 			if err := os.Link(e.path, linkPath); err != nil {
-				slog.Debug("libraries: replacing cached view link failed; serving without view", "err", err)
+				slog.Debug("libraries: replacing cached view link failed; serving without view", "err", viewErr(err))
 				return ""
 			}
 		}
@@ -533,14 +555,14 @@ func (c *fileCache) ensureViewLocked(e *cacheEntry, view viewSpec) string {
 // seconds), fetching it once via openRemote when not cached yet or changed on the share.
 // Concurrent opens of the same key wait for the single in-flight fetch. Cache hits open the file
 // read-only and update recency in memory without touching flash.
-func (c *fileCache) open(ctx context.Context, libID, fullPath string, size int64, mtime time.Time, view viewSpec, openRemote func(context.Context) (ShareFile, error)) (serve.LibraryFile, error) {
+func (c *fileCache) open(ctx context.Context, libID, fullPath, target string, size int64, mtime time.Time, view viewSpec, openRemote func(context.Context) (ShareFile, error)) (serve.LibraryFile, error) {
 	hash, key := entryKey(libID, fullPath)
 	mtimeSec := mtime.Unix()
 	for {
 		c.mu.Lock()
 		if elem, ok := c.entries[key]; ok {
 			e := elem.Value.(*cacheEntry)
-			if e.size == size && e.mtime == mtimeSec {
+			if e.size == size && e.mtime == mtimeSec && e.target == target {
 				f, ok := c.openElemLocked(elem, view)
 				c.mu.Unlock()
 				if ok {
@@ -578,7 +600,7 @@ func (c *fileCache) open(ctx context.Context, libID, fullPath string, size int64
 		keyGen := c.keyGen[key]
 		c.mu.Unlock()
 
-		f, err := c.fetchAndStore(ctx, libID, fullPath, hash, key, size, mtimeSec, clearGen, libGen, keyGen, view, openRemote)
+		f, err := c.fetchAndStore(ctx, libID, fullPath, target, hash, key, size, mtimeSec, clearGen, libGen, keyGen, view, openRemote)
 
 		c.mu.Lock()
 		fl.err = err
@@ -590,13 +612,15 @@ func (c *fileCache) open(ctx context.Context, libID, fullPath string, size int64
 }
 
 // openCached serves an existing cache entry for (libID, fullPath) as it is without checking the
-// share, used for offline play when the share cannot be reached.
-func (c *fileCache) openCached(libID, fullPath string, view viewSpec) (serve.LibraryFile, bool) {
+// share, used for offline play when the share cannot be reached. The entry may have been kept by
+// another add-on through a share link, so it is served only when its target lies in root, the
+// asking add-on's folder: online, the link check would refuse anything else.
+func (c *fileCache) openCached(libID, fullPath, root string, view viewSpec) (serve.LibraryFile, bool) {
 	_, key := entryKey(libID, fullPath)
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	elem, ok := c.entries[key]
-	if !ok {
+	if !ok || !withinRoot(root, elem.Value.(*cacheEntry).target) {
 		return nil, false
 	}
 	return c.openElemLocked(elem, view)
@@ -631,19 +655,20 @@ func (c *fileCache) makeRoom(key string, need int64) error {
 		return 0
 	}
 	var freed int64
-	for c.used-oldSize()+need > c.limit || (freeErr == nil && curFree+freed-need < c.minFree) {
+	for c.used+c.reserved-oldSize()+need > c.limit || (freeErr == nil && curFree+freed-c.reserved-need < c.minFree) {
 		n, ok := c.evictOldestLocked()
 		if !ok {
 			break
 		}
 		freed += n
 	}
-	if c.used-oldSize()+need > c.limit {
+	if c.used+c.reserved-oldSize()+need > c.limit {
 		return errCacheSkip
 	}
-	if freeErr == nil && curFree+freed-need < c.minFree {
+	if freeErr == nil && curFree+freed-c.reserved-need < c.minFree {
 		return errCacheSkip
 	}
+	c.reserved += need
 	return nil
 }
 
@@ -669,7 +694,7 @@ func (c *fileCache) writeTempMeta(libDir, hash string, meta cacheMeta) (string, 
 	return tmp, nil
 }
 
-func (c *fileCache) fetchAndStore(ctx context.Context, libID, fullPath, hash, key string, expectedSize, mtimeSec int64, clearGen, libGen, keyGen uint64, view viewSpec, openRemote func(context.Context) (ShareFile, error)) (serve.LibraryFile, error) {
+func (c *fileCache) fetchAndStore(ctx context.Context, libID, fullPath, target, hash, key string, expectedSize, mtimeSec int64, clearGen, libGen, keyGen uint64, view viewSpec, openRemote func(context.Context) (ShareFile, error)) (serve.LibraryFile, error) {
 	c.mu.Lock()
 	overBudget := dayKey(c.now()) == c.writeDay && c.writtenToday+expectedSize > dailyWriteBudget
 	c.mu.Unlock()
@@ -686,6 +711,11 @@ func (c *fileCache) fetchAndStore(ctx context.Context, libID, fullPath, hash, ke
 		}
 		return nil, err
 	}
+	defer func() {
+		c.mu.Lock()
+		c.reserved -= expectedSize
+		c.mu.Unlock()
+	}()
 	sf, err := openRemote(ctx)
 	if err != nil {
 		return nil, err
@@ -732,11 +762,11 @@ func (c *fileCache) fetchAndStore(ctx context.Context, libID, fullPath, hash, ke
 		return nil, err
 	}
 
-	tmpMeta, err := c.writeTempMeta(libDir, hash, cacheMeta{
-		Path:  fullPath,
-		Size:  written,
-		MTime: mtimeSec,
-	})
+	meta := cacheMeta{Path: fullPath, Size: written, MTime: mtimeSec}
+	if target != fullPath {
+		meta.Target = target
+	}
+	tmpMeta, err := c.writeTempMeta(libDir, hash, meta)
 	if err != nil {
 		_ = os.Remove(tmpData)
 		return nil, err
@@ -788,6 +818,7 @@ func (c *fileCache) fetchAndStore(ctx context.Context, libID, fullPath, hash, ke
 		libID:    libID,
 		hash:     hash,
 		fullPath: fullPath,
+		target:   target,
 		path:     finalPath,
 		size:     written,
 		mtime:    mtimeSec,
@@ -908,20 +939,48 @@ func (c *fileCache) clear() error {
 			errs = append(errs, err)
 		}
 	}
-	c.mu.Unlock()
+	// Move the folders aside while still locked, so a fetch that starts after this writes into a
+	// fresh folder that the removal below cannot reach.
+	var gone []string
 	entries, err := os.ReadDir(c.dir)
-	if err != nil {
-		if !errors.Is(err, os.ErrNotExist) {
-			errs = append(errs, err)
-		}
-		return errors.Join(errs...)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		errs = append(errs, err)
 	}
 	for _, e := range entries {
-		if err := os.RemoveAll(filepath.Join(c.dir, e.Name())); err != nil {
+		if strings.HasPrefix(e.Name(), goneDirPrefix) {
+			gone = append(gone, filepath.Join(c.dir, e.Name()))
+			continue
+		}
+		if p, err := c.moveAsideLocked(e.Name()); err != nil {
+			errs = append(errs, err)
+		} else if p != "" {
+			gone = append(gone, p)
+		}
+	}
+	c.mu.Unlock()
+	for _, p := range gone {
+		if err := os.RemoveAll(p); err != nil {
 			errs = append(errs, err)
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// goneDirPrefix names cache folders moved aside to be removed; scan removes any a restart left.
+const goneDirPrefix = ".gone-"
+
+// moveAsideLocked renames c.dir/name out of the way and returns its new path ("" if it was not
+// there).
+func (c *fileCache) moveAsideLocked(name string) (string, error) {
+	c.goneSeq++
+	p := filepath.Join(c.dir, fmt.Sprintf("%s%d-%s", goneDirPrefix, c.goneSeq, name))
+	if err := os.Rename(filepath.Join(c.dir, name), p); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return "", nil
+		}
+		return "", err
+	}
+	return p, nil
 }
 
 // removeLibrary drops all cached files belonging to libID, removes their view links, and deletes
@@ -942,9 +1001,15 @@ func (c *fileCache) removeLibrary(libID string) error {
 			errs = append(errs, err)
 		}
 	}
-	c.mu.Unlock()
-	if err := os.RemoveAll(filepath.Join(c.dir, libID)); err != nil {
+	p, err := c.moveAsideLocked(libID)
+	if err != nil {
 		errs = append(errs, err)
+	}
+	c.mu.Unlock()
+	if p != "" {
+		if err := os.RemoveAll(p); err != nil {
+			errs = append(errs, err)
+		}
 	}
 	return errors.Join(errs...)
 }
@@ -1016,4 +1081,27 @@ func (f *cachedFile) Close() error {
 		}
 	})
 	return err
+}
+
+// metaTarget is the share file a cache entry holds: its link target, or its own path.
+func metaTarget(m cacheMeta) string {
+	if m.Target != "" {
+		return m.Target
+	}
+	return m.Path
+}
+
+// viewErr is err without the paths it names: a view path holds the owner's folder and file names.
+func viewErr(err error) string {
+	var pe *os.PathError
+	var le *os.LinkError
+	switch {
+	case errors.As(err, &pe):
+		return pe.Op + ": " + pe.Err.Error()
+	case errors.As(err, &le):
+		return le.Op + ": " + le.Err.Error()
+	case err == nil:
+		return ""
+	}
+	return "failed"
 }

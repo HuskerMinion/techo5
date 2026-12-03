@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/HuskerMinion/techo5/echod/pkg/addonapi"
+	"github.com/HuskerMinion/techo5/echod/pkg/addonapi/serve"
 )
 
 // maxSymlinkHops caps how many symbolic links one path walk follows before refusing the path, so a
@@ -70,6 +71,10 @@ func cleanRelPath(raw string) (string, error) {
 	for _, seg := range strings.Split(raw, "/") {
 		if seg == ".." {
 			return "", errPathEscapes
+		}
+		if strings.HasPrefix(seg, ".") && seg != "." {
+			// List never shows dot files (recycle bins, .git, .env), so they are not there to open.
+			return "", serve.ErrLibraryNotFound
 		}
 	}
 	cleaned := path.Clean(raw)

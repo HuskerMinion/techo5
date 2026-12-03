@@ -52,13 +52,10 @@ type Library struct {
 	Password string `json:"password,omitempty"`
 }
 
-// LogValue keeps credentials, user names, and share addresses out of slog output even if a Library
-// value is passed directly to a logger.
+// LogValue keeps credentials, user names, share addresses and the owner's name for the library
+// (which may be a person's) out of slog output even if a Library value is passed to a logger.
 func (l Library) LogValue() slog.Value {
-	return slog.GroupValue(
-		slog.String("id", l.ID),
-		slog.String("name", l.Name),
-	)
+	return slog.GroupValue(slog.String("id", l.ID))
 }
 
 // UseAssignment records which library and optional subfolder inside it are given to one add-on use.
@@ -443,6 +440,9 @@ func (m *Manager) Stat(ctx context.Context, id, use, reqPath string) (addonapi.L
 			return err
 		}
 		entry, err = e.share.Stat(mctx, target)
+		if err == nil && entry.Hidden {
+			err = serve.ErrLibraryNotFound // hidden on the share, as List hides it
+		}
 		return err
 	})
 	if err != nil {
@@ -474,6 +474,26 @@ func (m *Manager) Stat(ctx context.Context, id, use, reqPath string) (addonapi.L
 // Open hard-links the file into a private read-only view whose path is returned by ViewPath. If
 // the file does not fit in the cache, Open falls back to reading directly from the share.
 func (m *Manager) Open(ctx context.Context, id, use, reqPath string, keep bool) (serve.LibraryFile, error) {
+	lib, root, err := m.resolveUse(id, use)
+	if err != nil {
+		return nil, err
+	}
+	f, err := m.open(ctx, id, use, reqPath, keep)
+	if err != nil {
+		return nil, err
+	}
+	// The owner may have taken the folder back, moved it or removed the library while the file was
+	// being fetched: a file opened under the old settings is not handed out, and a view it made is
+	// dropped again.
+	if now, nowRoot, err := m.resolveUse(id, use); err != nil || now != lib || nowRoot != root {
+		_ = f.Close()
+		_ = m.cache.dropUseViews(id, use)
+		return nil, serve.ErrLibraryNone
+	}
+	return f, nil
+}
+
+func (m *Manager) open(ctx context.Context, id, use, reqPath string, keep bool) (serve.LibraryFile, error) {
 	lib, assignRoot, err := m.resolveUse(id, use)
 	if err != nil {
 		return nil, err
@@ -500,6 +520,9 @@ func (m *Manager) Open(ctx context.Context, id, use, reqPath string, keep bool) 
 			info, err := e.share.Stat(mctx, target)
 			if err != nil {
 				return err
+			}
+			if info.Hidden {
+				return serve.ErrLibraryNotFound
 			}
 			if info.Dir {
 				return addonapi.Errorf(addonapi.CodeBadRequest, "cannot open a folder as a file")
@@ -533,6 +556,9 @@ func (m *Manager) Open(ctx context.Context, id, use, reqPath string, keep bool) 
 		if err != nil {
 			return err
 		}
+		if info.Hidden {
+			return serve.ErrLibraryNotFound
+		}
 		if info.Dir {
 			return addonapi.Errorf(addonapi.CodeBadRequest, "cannot open a folder as a file")
 		}
@@ -541,8 +567,8 @@ func (m *Manager) Open(ctx context.Context, id, use, reqPath string, keep bool) 
 	if err != nil {
 		if isShareUnreachable(err) {
 			fullPath := joinRel(assignRoot, rel)
-			if cf, ok := m.cache.openCached(lib.ID, fullPath, view); ok {
-				slog.Debug("libraries: serving cached file while share is unreachable", "name", lib.Name, "addon", id, "use", use)
+			if cf, ok := m.cache.openCached(lib.ID, fullPath, assignRoot, view); ok {
+				slog.Debug("libraries: serving cached file while share is unreachable", "id", lib.ID, "addon", id, "use", use)
 				return cf, nil
 			}
 		}
@@ -566,12 +592,12 @@ func (m *Manager) Open(ctx context.Context, id, use, reqPath string, keep bool) 
 
 	// Key the cache by the path the add-on asked for, not the link-resolved target, so Kept,
 	// KeptNames, Forget and the offline fallback find a file reached through a share link.
-	cf, err := m.cache.open(ctx, lib.ID, joinRel(assignRoot, rel), info.Size, info.MTime, view, openRemote)
+	cf, err := m.cache.open(ctx, lib.ID, joinRel(assignRoot, rel), target, info.Size, info.MTime, view, openRemote)
 	if err == nil {
 		return cf, nil
 	}
 	if errors.Is(err, errCacheSkip) {
-		slog.Debug("libraries: skipping cache for oversized or low-space file", "name", lib.Name)
+		slog.Debug("libraries: skipping cache for oversized or low-space file", "id", lib.ID)
 		return m.openDirect(ctx, lib, target, info.Size)
 	}
 	return nil, mapAPIError(err)

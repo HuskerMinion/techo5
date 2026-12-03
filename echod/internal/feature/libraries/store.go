@@ -194,7 +194,7 @@ func (m *Manager) Add(ctx context.Context, lib Library) (View, error) {
 		m.mu.Unlock()
 		return View{}, err
 	}
-	slog.Info("libraries: added", "name", lib.Name)
+	slog.Info("libraries: added", "id", lib.ID)
 	return view, nil
 }
 
@@ -218,7 +218,8 @@ func (m *Manager) Edit(ctx context.Context, lib Library) (View, error) {
 	if err != nil {
 		return View{}, err
 	}
-	if lib.Password == "" && old.Password != "" {
+	if lib.Password == "" && old.Password != "" && lib.User != "" {
+		// A blank user is a guest sign-in, which keeps no password.
 		// The saved password signs in only where it was given for: a new host or share needs it
 		// typed again, or anyone who can edit the library could point it at their own server and
 		// collect the sign-in.
@@ -257,7 +258,7 @@ func (m *Manager) Edit(ctx context.Context, lib Library) (View, error) {
 		// leave files from outside it readable.
 		_ = m.cache.removeLibrary(lib.ID)
 	}
-	slog.Info("libraries: updated", "name", lib.Name)
+	slog.Info("libraries: updated", "id", lib.ID)
 	return view, nil
 }
 
@@ -297,7 +298,7 @@ func (m *Manager) Remove(id string) error {
 	saveErr := m.saveConfig(cfg)
 	cacheErr := m.cache.removeLibrary(id)
 
-	slog.Info("libraries: removed", "name", lib.Name)
+	slog.Info("libraries: removed", "id", lib.ID)
 	if m.onStateChange != nil {
 		for _, item := range affected {
 			m.onStateChange(item.addonID, addonapi.LibraryStatus{
@@ -402,7 +403,7 @@ func (m *Manager) Assign(addonID, use, libraryID, folder string) error {
 	if hadPrev && prev != next {
 		_ = m.cache.dropUseViews(addonID, use)
 	}
-	slog.Info("libraries: assigned", "addon", addonID, "use", use, "name", lib.Name)
+	slog.Info("libraries: assigned", "addon", addonID, "use", use, "id", lib.ID)
 	if m.onStateChange != nil {
 		m.onStateChange(addonID, addonapi.LibraryStatus{
 			Use:   use,

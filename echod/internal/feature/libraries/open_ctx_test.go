@@ -3,12 +3,15 @@ package libraries
 import (
 	"context"
 	"errors"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/HuskerMinion/techo5/echod/pkg/addonapi/serve"
 )
 
 // ctxConnector serves a DirConnector's shares, but each opened file keeps the context it was opened
@@ -189,5 +192,107 @@ func TestCopyFromShareStopsAtSize(t *testing.T) {
 	dst.Reset()
 	if n, err := c.copyFromShare(context.Background(), &dst, src, 10); err != nil || n != 10 || dst.String() != "0123456789" {
 		t.Fatalf("exact copy: n=%d err=%v got %q", n, err, dst.String())
+	}
+}
+
+// offlineConnector serves a DirConnector until offline is set, then fails every connect the way an
+// unreachable share does.
+type offlineConnector struct {
+	inner   Connector
+	offline atomic.Bool
+}
+
+func (c *offlineConnector) Connect(ctx context.Context, lib Library) (Share, error) {
+	if c.offline.Load() {
+		return nil, &net.OpError{Op: "dial", Net: "tcp", Err: os.ErrDeadlineExceeded}
+	}
+	return c.inner.Connect(ctx, lib)
+}
+
+// A file kept through a share link by an add-on with the whole share must not be served offline
+// to an add-on whose folder holds the link but not its target.
+func TestOfflineKeptFileStaysInFolder(t *testing.T) {
+	share := t.TempDir()
+	for _, d := range []string{"folderA", "folderB"} {
+		if err := os.MkdirAll(filepath.Join(share, d), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(share, "folderB", "secret.txt"), []byte("not for A"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(share, "folderA", "own.txt"), []byte("A's own"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("../folderB/secret.txt", filepath.Join(share, "folderA", "link")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	c := &offlineConnector{inner: NewDirConnector(share)}
+	m := newTestManager(t, c)
+	ctx := context.Background()
+	v, err := m.Add(ctx, Library{Name: "NAS", Host: "198.51.100.10", Share: "media"})
+	if err != nil {
+		t.Fatalf("Add: %v", err)
+	}
+	if err := m.Assign("whole", "files", v.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Assign("narrow", "files", v.ID, "folderA"); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []struct{ addon, path string }{{"whole", "folderA/link"}, {"narrow", "own.txt"}} {
+		f, err := m.Open(ctx, p.addon, "files", p.path, true)
+		if err != nil {
+			t.Fatalf("keep %s %s: %v", p.addon, p.path, err)
+		}
+		f.Close()
+	}
+	if _, err := m.Open(ctx, "narrow", "files", "link", true); err == nil {
+		t.Fatal("online, the narrow add-on opened a link leading out of its folder")
+	}
+
+	c.offline.Store(true)
+	m.pool.drop(v.ID)
+	if f, err := m.Open(ctx, "narrow", "files", "link", true); err == nil {
+		f.Close()
+		t.Fatal("offline, the narrow add-on was served a kept file from outside its folder")
+	}
+	f, err := m.Open(ctx, "narrow", "files", "own.txt", true)
+	if err != nil {
+		t.Fatalf("offline, the narrow add-on's own kept file: %v", err)
+	}
+	f.Close()
+	f, err = m.Open(ctx, "whole", "files", "folderA/link", true)
+	if err != nil {
+		t.Fatalf("offline, the whole-share add-on's kept link: %v", err)
+	}
+	f.Close()
+}
+
+// Dot files are never listed, so they cannot be opened or looked at either.
+func TestDotFilesNotOpenable(t *testing.T) {
+	c := &ctxConnector{}
+	m, _ := ctxTestManager(t, c)
+	root := c.inner.(*DirConnector).Root
+	if err := os.MkdirAll(filepath.Join(root, ".recycle"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, ".recycle", "old.txt"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, ".env"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	for _, p := range []string{".env", ".recycle/old.txt"} {
+		if _, err := m.Open(ctx, "emu", "roms", p, false); !errors.Is(err, serve.ErrLibraryNotFound) {
+			t.Errorf("Open(%q) err = %v, want not found", p, err)
+		}
+		if _, err := m.Stat(ctx, "emu", "roms", p); !errors.Is(err, serve.ErrLibraryNotFound) {
+			t.Errorf("Stat(%q) err = %v, want not found", p, err)
+		}
+	}
+	if _, _, err := m.List(ctx, "emu", "roms", ".recycle", "", 10); !errors.Is(err, serve.ErrLibraryNotFound) {
+		t.Errorf("List(.recycle) err = %v, want not found", err)
 	}
 }

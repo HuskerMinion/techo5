@@ -289,12 +289,13 @@ func TestViewAndLogsNeverLeakSecrets(t *testing.T) {
 		t.Error("View.HasPassword = false, want true")
 	}
 
-	// Logs at Info must include the library name and never the password, user name, or share address.
+	// Logs at Info name the library by its id, never by the owner's name for it (which may be a
+	// person's), and never carry the password, user name, or share address.
 	logs := logBuf.String()
-	if !strings.Contains(logs, "Family Archive") {
-		t.Errorf("expected library name in Info logs, got:\n%s", logs)
+	if !strings.Contains(logs, view.ID) {
+		t.Errorf("expected library id in Info logs, got:\n%s", logs)
 	}
-	for _, forbidden := range []string{secretPass, secretUser, secretHost, secretShr} {
+	for _, forbidden := range []string{"Family Archive", secretPass, secretUser, secretHost, secretShr} {
 		if strings.Contains(logs, forbidden) {
 			t.Errorf("Info log leaked %q:\n%s", forbidden, logs)
 		}
