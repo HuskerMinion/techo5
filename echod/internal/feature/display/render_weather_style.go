@@ -239,17 +239,37 @@ func (r *renderer) weatherPanel(s scene, wi image.Rectangle) {
 		}
 	}
 	if hasHiLo {
-		cols := [2]struct{ lab, num string }{{maxLab, hiStr}, {minLab, loStr}}
-		labInk := lerp(dim, cream, 0.7)
+		// Thin rules, as in the reporter's mockups: one across the panel between what is above and Max /
+		// Min, and one down between the two columns (#813).
+		rule := max(r.s(2), 1)
+		if hasTemp || hasSkyRow {
+			ry := y - secGap/2 - rule/2
+			r.fillRect(image.Rect(wi.Min.X+wi.Dx()/20, ry, wi.Max.X-wi.Dx()/20, ry+rule), weatherRuleInk)
+		}
+		colH := capHeight(labF) + hlGap + capHeight(numF)
+		r.fillRect(image.Rect(cx-rule/2, y, cx-rule/2+rule, y+colH+numF.Metrics().Descent.Ceil()/2), weatherRuleInk)
+
+		cols := [2]struct {
+			lab, num string
+			ink      color.Color
+		}{{maxLab, hiStr, weatherMaxInk}, {minLab, loStr, weatherMinInk}}
 		for i, c := range cols {
 			ccx := wi.Min.X + wi.Dx()/4 + i*wi.Dx()/2
 			labFit := r.clipTo(labF, c.lab, colW)
 			numFit := r.clipTo(numF, c.num, colW)
-			r.text(labF, labFit, ccx-r.width(labF, labFit)/2, y+capHeight(labF), labInk)
+			r.text(labF, labFit, ccx-r.width(labF, labFit)/2, y+capHeight(labF), c.ink)
 			r.text(numF, numFit, ccx-r.width(numF, numFit)/2, y+capHeight(labF)+hlGap+capHeight(numF), cream)
 		}
 	}
 }
+
+// The Weather style's Max label is warm and its Min label cool, and its rules are a faint cream, so they
+// read over the panel on art, a photo or the plain background alike (#813).
+var (
+	weatherMaxInk  = lerp(amber, cream, 0.2)
+	weatherMinInk  = color.RGBA{0x96, 0xc2, 0xf0, 0xff}
+	weatherRuleInk = color.NRGBA{0xe8, 0xdc, 0xc8, 0x55}
+)
 
 // weatherRange24 returns the high and low temperatures over the rolling next 24 hours when hourly
 // forecast entries are available (clamped with the live reading so the current temperature never sits
