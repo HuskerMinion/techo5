@@ -62,3 +62,14 @@ func BenchmarkReal2048(b *testing.B) {
 		f.Forward(x, X)
 	}
 }
+
+func BenchmarkReal2048Inverse(b *testing.B) {
+	f := NewReal(2048)
+	x := make([]float32, 2048)
+	X := make([]complex64, f.Bins())
+	f.Forward(x, X)
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		f.Inverse(X, x)
+	}
+}
