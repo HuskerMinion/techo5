@@ -140,7 +140,10 @@ func (c *smbConnector) connectOnce(ctx context.Context, lib Library, domain, use
 	}
 	sh, err := sess.WithContext(ctx).Mount(lib.Share)
 	if err != nil {
-		_ = sess.Logoff()
+		// Bounded like smbShare.Close: a server that stopped answering must not hold the dial.
+		lctx, cancel := context.WithTimeout(context.Background(), closeGrace)
+		_ = sess.WithContext(lctx).Logoff()
+		cancel()
 		_ = conn.Close()
 		return nil, err
 	}

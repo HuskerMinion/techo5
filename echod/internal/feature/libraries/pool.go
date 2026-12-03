@@ -35,8 +35,13 @@ type connPool struct {
 	mu      sync.Mutex
 	conns   map[string]*poolEntry
 	dialing map[string]*dialCall
+	gens    map[string]uint64 // bumped by drop: a dial started before it is not pooled
 	closed  bool
 }
+
+// errLibraryChanged is what a dial answers when its library was edited or removed while it was
+// connecting: the connection used the old settings and is closed, and the request is asked again.
+var errLibraryChanged = addonapi.Errorf(addonapi.CodeUnavailable, "the library's settings changed; try again")
 
 func newConnPool(conn Connector, idleTimeout time.Duration, onState func(libID, state string)) *connPool {
 	return &connPool{
@@ -45,6 +50,7 @@ func newConnPool(conn Connector, idleTimeout time.Duration, onState func(libID, 
 		onState:     onState,
 		conns:       map[string]*poolEntry{},
 		dialing:     map[string]*dialCall{},
+		gens:        map[string]uint64{},
 	}
 }
 
@@ -89,6 +95,7 @@ func (p *connPool) acquire(ctx context.Context, lib Library) (*poolEntry, error)
 		}
 		dc := &dialCall{done: make(chan struct{})}
 		p.dialing[lib.ID] = dc
+		gen := p.gens[lib.ID]
 		p.mu.Unlock()
 
 		sh, err := p.connector.Connect(ctx, lib)
@@ -101,8 +108,11 @@ func (p *connPool) acquire(ctx context.Context, lib Library) (*poolEntry, error)
 			p.mu.Unlock()
 			return nil, err
 		}
-		if p.closed {
-			dc.err = errors.New("libraries: connection pool is closed")
+		if p.closed || p.gens[lib.ID] != gen {
+			dc.err = errLibraryChanged
+			if p.closed {
+				dc.err = errors.New("libraries: connection pool is closed")
+			}
 			close(dc.done)
 			p.mu.Unlock()
 			_ = sh.Close()
@@ -207,7 +217,7 @@ func (p *connPool) do(ctx context.Context, lib Library, fn func(e *poolEntry) er
 	for attempt := range 2 {
 		e, err := p.acquire(ctx, lib)
 		if err != nil {
-			if !errors.Is(err, context.Canceled) {
+			if !errors.Is(err, context.Canceled) && !errors.Is(err, errLibraryChanged) {
 				p.setState(lib.ID, addonapi.LibraryUnreachable)
 			}
 			return err
@@ -236,9 +246,11 @@ func (p *connPool) do(ctx context.Context, lib Library, fn func(e *poolEntry) er
 
 // drop detaches and closes any pooled connection for libID, called when a library is edited or
 // removed. If an operation or open file is still using it, it closes as soon as the last one ends.
+// A dial for libID still connecting is not pooled: it used the old settings.
 func (p *connPool) drop(libID string) {
 	var toClose Share
 	p.mu.Lock()
+	p.gens[libID]++
 	if e, ok := p.conns[libID]; ok {
 		delete(p.conns, libID)
 		e.dead = true

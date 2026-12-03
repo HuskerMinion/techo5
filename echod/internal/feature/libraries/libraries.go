@@ -738,11 +738,12 @@ func (m *Manager) recordState(libID, state string) {
 		return
 	}
 	m.states[libID] = state
+	onStateChange := m.onStateChange
 	var notify []struct {
 		addonID string
 		use     string
 	}
-	if m.onStateChange != nil {
+	if onStateChange != nil {
 		for addonID, uses := range m.assigns {
 			for use, a := range uses {
 				if a.LibraryID == libID {
@@ -756,7 +757,7 @@ func (m *Manager) recordState(libID, state string) {
 	}
 	m.mu.Unlock()
 	for _, n := range notify {
-		m.onStateChange(n.addonID, addonapi.LibraryStatus{
+		onStateChange(n.addonID, addonapi.LibraryStatus{
 			Use:   n.use,
 			State: state,
 			Name:  lib.Name,
