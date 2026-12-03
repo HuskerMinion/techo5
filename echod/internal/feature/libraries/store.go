@@ -238,8 +238,6 @@ func (m *Manager) Edit(ctx context.Context, lib Library) (View, error) {
 		return View{}, err
 	}
 
-	m.pool.drop(lib.ID)
-
 	m.mu.Lock()
 	if _, stillThere := m.libs[lib.ID]; !stillThere {
 		m.mu.Unlock()
@@ -251,6 +249,9 @@ func (m *Manager) Edit(ctx context.Context, lib Library) (View, error) {
 	cfg := m.snapshotConfigLocked()
 	view := m.viewLocked(lib)
 	m.mu.Unlock()
+	// Only after the new settings are in: a connection dialed with the old ones in between is
+	// dropped here, not pooled.
+	m.pool.drop(lib.ID)
 
 	if err := m.saveConfig(cfg); err != nil {
 		m.mu.Lock()
@@ -504,4 +505,16 @@ func (m *Manager) stateNotifier() func(string, addonapi.LibraryStatus) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.onStateChange
+}
+
+// UseFolder names where an add-on's use points (its library and folder), "" when it has none: the
+// add-on server closes files opened under an older answer (serve.LibraryFolders).
+func (m *Manager) UseFolder(id, use string) string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	a, ok := m.assigns[id][use]
+	if !ok {
+		return ""
+	}
+	return a.LibraryID + "\x00" + a.Folder
 }
