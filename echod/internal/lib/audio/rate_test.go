@@ -5,6 +5,8 @@ import (
 	"encoding/binary"
 	"math"
 	"testing"
+
+	"github.com/HuskerMinion/techo5/echod/internal/lib/vec"
 )
 
 // rms is the root mean square of xs, skipping the first skip samples (the filter filling up).
@@ -193,6 +195,108 @@ func TestUpsamplerMonoFastPathIsBitExact(t *testing.T) {
 	}
 	if u.Clipped() != ref.Clipped() {
 		t.Fatalf("clipped %d, want %d", u.Clipped(), ref.Clipped())
+	}
+}
+
+// clip matches math.Round(float64(y)) bit-for-bit across boundary values including ±0.49999997,
+// where float32(y)+0.5 would round to ±1.
+func TestUpsamplerClipMatchesMathRound(t *testing.T) {
+	refClip := func(y float32) (int16, bool) {
+		switch {
+		case y > math.MaxInt16:
+			return math.MaxInt16, true
+		case y < math.MinInt16:
+			return math.MinInt16, true
+		}
+		return int16(math.Round(float64(y))), false
+	}
+	u := NewUpsampler(2, 4, 1, 1)
+	vals := []float32{
+		0, math.Float32frombits(0x80000000),
+		0.49999997, -0.49999997,
+		0.5, -0.5,
+		0.50000006, -0.50000006,
+		1.4999999, -1.4999999,
+		1.5, -1.5,
+		32766.5, -32767.5,
+		32767, -32768,
+		32767.25, -32768.25,
+		40000, -40000,
+	}
+	var wantClipped uint64
+	for _, v := range vals {
+		got := u.clip(v)
+		want, cl := refClip(v)
+		if cl {
+			wantClipped++
+		}
+		if got != want {
+			t.Fatalf("clip(%g): got %d, want %d", v, got, want)
+		}
+	}
+	if u.Clipped() != wantClipped {
+		t.Fatalf("clipped %d, want %d", u.Clipped(), wantClipped)
+	}
+}
+
+// S16LE matches a direct reference (no mono fast path, math.Round(float64)) byte-for-byte.
+func TestUpsamplerDifferentialAgainstReference(t *testing.T) {
+	for _, ch := range []int{1, 2} {
+		u := NewUpsampler(2, 48, ch, 1.15)
+		k := len(u.phases[0])
+		hist := make([][]float32, ch)
+		for c := range hist {
+			hist[c] = make([]float32, 2*k)
+		}
+		at := 0
+		var in, want []byte
+		var wantClip uint64
+		for i := range 3000 {
+			for c := range ch {
+				var v int16
+				switch {
+				case i < 500:
+					v = int16(29000 * math.Sin(float64(i)*0.11))
+				case i < 1000:
+					v = 0
+				case i < 2000:
+					v = int16(26000 * math.Sin(float64(i)*(0.07+0.04*float64(c))))
+				default:
+					v = int16(18000 * math.Cos(float64(i)*0.17))
+				}
+				in = binary.LittleEndian.AppendUint16(in, uint16(v))
+				x := float32(v)
+				hist[c][at], hist[c][at+k] = x, x
+			}
+			at++
+			if at == k {
+				at = 0
+			}
+			for _, branch := range u.phases {
+				for c := range ch {
+					y := vec.Dot(branch, hist[c][at:at+k])
+					var s int16
+					switch {
+					case y > math.MaxInt16:
+						wantClip++
+						s = math.MaxInt16
+					case y < math.MinInt16:
+						wantClip++
+						s = math.MinInt16
+					default:
+						s = int16(math.Round(float64(y)))
+					}
+					want = binary.LittleEndian.AppendUint16(want, uint16(s))
+				}
+			}
+		}
+		got := u.S16LE(in, nil)
+		if !bytes.Equal(got, want) {
+			t.Fatalf("ch=%d: S16LE differed from math.Round reference", ch)
+		}
+		if u.Clipped() != wantClip {
+			t.Fatalf("ch=%d: clipped %d, want %d", ch, u.Clipped(), wantClip)
+		}
 	}
 }
 

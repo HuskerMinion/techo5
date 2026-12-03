@@ -260,9 +260,9 @@ func (u *Upsampler) clip(y float32) int16 {
 		return math.MinInt16
 	}
 	if y >= 0 {
-		return int16(y + 0.5)
+		return int16(float64(y) + 0.5)
 	}
-	return int16(y - 0.5)
+	return int16(float64(y) - 0.5)
 }
 
 // Clipped counts output samples that came out past full scale.

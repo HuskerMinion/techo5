@@ -611,7 +611,6 @@ func (l *vendorLimiter) process1(x []float64) {
 	n := len(d)
 	front, gain, step, held, rel := l.front, l.gain, l.step, l.held, l.rel
 	k, ceiling, hold, release := l.gIn, l.ceiling, l.hold, l.release
-	gk := gain * k
 	i := 0
 	for i < len(x) {
 		end := i + (n - front)
@@ -619,8 +618,9 @@ func (l *vendorLimiter) process1(x []float64) {
 			end = len(x)
 		}
 		if held == 0 && rel == 0 {
+			// When idle, gain is exact 1.0, so in*1.0*k == in*k bit-for-bit.
 			for i < end {
-				v := x[i] * gk
+				v := x[i] * k
 				x[i] = d[front]
 				d[front] = v
 				if v > ceiling || v < -ceiling {
@@ -630,7 +630,6 @@ func (l *vendorLimiter) process1(x []float64) {
 					}
 					r := ceiling / peak
 					gain *= r
-					gk = gain * k
 					ramp := (1 - r) / float64(n)
 					f := r
 					for j := front; j >= 0; j-- {
@@ -656,7 +655,7 @@ func (l *vendorLimiter) process1(x []float64) {
 			continue
 		}
 		for i < end {
-			v := x[i] * gk
+			v := x[i] * gain * k
 			x[i] = d[front]
 			d[front] = v
 
@@ -667,7 +666,6 @@ func (l *vendorLimiter) process1(x []float64) {
 				}
 				r := ceiling / peak
 				gain *= r
-				gk = gain * k
 				ramp := (1 - r) / float64(n)
 				f := r
 				for j := front; j >= 0; j-- {
@@ -684,7 +682,6 @@ func (l *vendorLimiter) process1(x []float64) {
 				if held >= hold {
 					held, rel = 0, 1
 					gain += step
-					gk = gain * k
 				} else {
 					held++
 				}
@@ -695,7 +692,6 @@ func (l *vendorLimiter) process1(x []float64) {
 				} else {
 					rel++
 				}
-				gk = gain * k
 				if rel == 0 {
 					front++
 					i++
@@ -713,7 +709,7 @@ func (l *vendorLimiter) process1(x []float64) {
 }
 
 // sosLR4GainTo runs an identical Butterworth pair (s[0], s[1]) over x*g into dst, holding
-// coefficients and state in locals so every variable stays in VFP registers.
+// coefficients and state in locals so every variable stays in VFP registers on 32-bit ARM.
 func sosLR4GainTo(s *[2]sos, dst []float64, x []float32, g float64) {
 	n := len(x)
 	if n == 0 {
@@ -794,7 +790,7 @@ func sosPairRun(a, b *sos, x []float64) {
 }
 
 // process3 is process for the four bands every vendor file has, run band-by-band so each identical
-// Butterworth pair keeps its coefficients and state in VFP registers without spilling.
+// Butterworth pair keeps its coefficients and state in VFP registers without spilling on 32-bit ARM.
 func (s *vendorSplit) process3(x []float32, g float64, b0, b1, b2, b3 []float64) {
 	n := len(x)
 	b0, b1, b2, b3 = b0[:n], b1[:n], b2[:n], b3[:n]

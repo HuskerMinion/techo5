@@ -106,8 +106,11 @@ func (r *Real) Inverse(in []complex64, x []float32) {
 	// half-length signal is E + jO. It is built conjugated and bit-reversed, so the forward butterflies
 	// then compute the inverse transform.
 	{
-		ar, br := real(in[0]), real(in[m])
-		z[rev[0]] = complex(0.5*(ar+br), -0.5*(ar-br))
+		ar, ai := real(in[0]), imag(in[0])
+		br, bi := real(in[m]), -imag(in[m])
+		er, ei := 0.5*(ar+br), 0.5*(ai+bi)
+		dr, di := 0.5*(ar-br), 0.5*(ai-bi)
+		z[rev[0]] = complex(er-di, -(ei + dr))
 	}
 	hm := m / 2
 	for k := 1; k < hm; k++ {
