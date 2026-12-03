@@ -91,10 +91,12 @@ func (d *door) close() {
 	if d == nil {
 		return
 	}
-	os.Remove(doorRecord)
+	// The rules first, then the record: killed in between, the next open finds the record and its
+	// -D simply fails, where the other order would lose track of a rule still in place.
 	for range 4 {
 		if iptables(d.tool, append([]string{"-D"}, d.rule...)...) != nil {
-			return
+			break
 		}
 	}
+	os.Remove(doorRecord)
 }
