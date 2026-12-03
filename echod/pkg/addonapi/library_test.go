@@ -150,6 +150,9 @@ func TestLibraryDataPipeliningAndErrors(t *testing.T) {
 		defer nc.Close()
 		var wmu sync.Mutex
 		send := func(tag, status uint32, data []byte) {
+			// The read leaves the count before its answer goes out: once the client has the answer it
+			// may send the next request at once, and that must not be counted on top of this one.
+			inFlight.Add(-1)
 			var hdr [LibraryAnswerSize]byte
 			binary.BigEndian.PutUint32(hdr[0:4], tag)
 			binary.BigEndian.PutUint32(hdr[4:8], status)
@@ -178,7 +181,6 @@ func TestLibraryDataPipeliningAndErrors(t *testing.T) {
 				}
 			}
 			go func() {
-				defer inFlight.Add(-1)
 				// Hold the read at offset 7 so a later read finishes first, proving out-of-order matching.
 				if handle == 1 && off == 7 && length == 16 {
 					close(sawFirst)
