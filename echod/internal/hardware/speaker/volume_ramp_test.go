@@ -40,3 +40,57 @@ func TestAVolumeChangeRampsAcrossAPeriod(t *testing.T) {
 		}
 	}
 }
+
+// When a louder ring ends over quieter music on a post-gain chain (Show-shaped: no volume curve of
+// its own), mediaK jumps back to 1 at the start of the period. The output gain must step with it
+// rather than ramping down from the ring's gain, or music blasts for the length of the period.
+func TestARingEndingDoesNotBlastMusic(t *testing.T) {
+	p := newTestPlayer()
+	p.out = OutputSpeaker
+	p.outNow.Store(OutputSpeaker)
+	p.step.Store(2)
+	p.volume.Store(math.Float32bits(p.gainFor(2)))
+	p.bellStep.Store(VolumeSteps)
+
+	buf := make([]byte, period*Channels*2)
+	peak := func() float64 {
+		var m float64
+		for j := range period {
+			if a := math.Abs(float64(int16(binary.LittleEndian.Uint16(buf[j*Channels*2:])))); a > m {
+				m = a
+			}
+		}
+		return m
+	}
+
+	// Steady music at step 2.
+	p.bed = make([]int16, period*Channels)
+	for i := range p.bed {
+		p.bed[i] = 10000
+	}
+	p.fill(buf)
+	steady := peak()
+	if steady == 0 {
+		t.Fatal("steady music produced silence")
+	}
+
+	// Ring at full step over the same music.
+	p.ringing.Store(true)
+	p.bed = make([]int16, period*Channels)
+	for i := range p.bed {
+		p.bed[i] = 10000
+	}
+	p.fill(buf)
+
+	// Ring ends: music must return at its steady level, never spiking toward the ring's gain.
+	p.ringing.Store(false)
+	p.bed = make([]int16, period*Channels)
+	for i := range p.bed {
+		p.bed[i] = 10000
+	}
+	p.fill(buf)
+	if got := peak(); got > steady+2 {
+		t.Fatalf("after ring ended, music peaked at %g, steady was %g (%.1f dB overshoot)",
+			got, steady, 20*math.Log10(got/steady))
+	}
+}

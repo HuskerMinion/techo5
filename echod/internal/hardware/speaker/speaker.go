@@ -1207,9 +1207,11 @@ func (p *Player) fill(buf []byte) {
 		pre, post = gain*firstRatio(curve, out, step), 1
 	}
 	// A change of level ramps across the period rather than stepping at its start, from where the
-	// last period ended; a change between tuned and untuned steps.
-	from, to := p.ramp, rampLevels{set: true, tuned: tuned, pre: pre, post: post, gain: gain}
-	if !from.set || from.tuned != tuned {
+	// last period ended; a change between tuned and untuned, or in laneBalance's lane weights,
+	// steps so the lane factor and output gain stay paired across the boundary.
+	curK := [nLanes]float32{mediaK, queueK, underK, bellK}
+	from, to := p.ramp, rampLevels{set: true, tuned: tuned, pre: pre, post: post, gain: gain, lanes: curK}
+	if !from.set || from.tuned != tuned || from.lanes != curK {
 		from = to
 	}
 	p.ramp = to
@@ -1357,6 +1359,7 @@ func (p *Player) fill(buf []byte) {
 type rampLevels struct {
 	set, tuned      bool
 	pre, post, gain float32
+	lanes           [nLanes]float32
 }
 
 // ramped is the gain at sample j of a period that goes from a to b: b at its last sample, and b all
