@@ -542,6 +542,7 @@ type renderer struct {
 	alertMax int             // how far the alert page could scroll in the frame last drawn
 	shapes   alertOverlay    // the alert shapes drawn over the rain map, kept while they stay the same
 	dateAt   image.Rectangle // the date under the clock, the same way: a tap there opens the calendar
+	timersAt image.Rectangle // the running timers on the clock, the same way: a tap there opens Alarms & Timers
 	nextAt   image.Rectangle // the Dashboard's next events, the same way: a tap there opens the agenda
 	popupAt  image.Rectangle // an event's pop-up, the same way: a tap on it takes it down
 	// cardsUnder is how many cards wait under the one this frame draws (cardsUnder), for its heading
@@ -751,6 +752,7 @@ func (r *renderer) draw(s scene) {
 	r.setWeatherAt(image.Rectangle{})
 	r.setTempAt(image.Rectangle{})
 	r.setDateAt(image.Rectangle{})
+	r.setTimersAt(image.Rectangle{})
 	r.setNextAt(image.Rectangle{})
 	r.setNextCard(image.Rectangle{}, time.Time{})
 	// The camera page's controls are tappable only in a frame that draws them, from when it is done.
@@ -1381,6 +1383,22 @@ func (r *renderer) dateTapped(p image.Point) bool {
 	r.weatherMu.Lock()
 	defer r.weatherMu.Unlock()
 	return !r.dateAt.Empty() && p.In(r.dateAt)
+}
+
+// setTimersAt is where the running timers were drawn on the clock, whatever the timer style. A tap there
+// opens the Alarms & Timers card, which lists every one of them: the clock shows at most three and "+n"
+// for the rest, and a tap on them used to open nothing (D#850).
+func (r *renderer) setTimersAt(b image.Rectangle) {
+	r.weatherMu.Lock()
+	r.timersAt = b
+	r.weatherMu.Unlock()
+}
+
+// timersTapped is whether a tap at p landed on the clock's running timers, as last drawn.
+func (r *renderer) timersTapped(p image.Point) bool {
+	r.weatherMu.Lock()
+	defer r.weatherMu.Unlock()
+	return !r.timersAt.Empty() && p.In(r.timersAt)
 }
 
 func (r *renderer) setNextAt(b image.Rectangle) {

@@ -152,6 +152,7 @@ func (r *renderer) timerRings(s scene, y int) {
 		lay(max((room-(total-names))/len(cards), 0))
 	}
 	x := (r.w - total) / 2
+	r.setTimersAt(image.Rect(x, y-d, x+total, y+ch/2).Inset(-r.s(16)))
 	for i, c := range cards {
 		r.timerArc(float64(x)+float64(d)/2, float64(y-ch/2), float64(d)/2-float64(r.s(3)), float64(max(r.s(5), 3)), timerFrac(shown[i]))
 		tx := x + d + gap
@@ -188,6 +189,7 @@ func (r *renderer) timerBanner(s scene, y int) {
 	cw = min(cw, r.s(420))
 	x := (r.margin + right - (cw*len(shown) + gap*(len(shown)-1))) / 2
 	pad := r.s(16)
+	r.setTimersAt(image.Rect(x, top, r.w-r.margin, bot).Inset(-r.s(8)))
 	for _, t := range shown {
 		b := image.Rect(x, top, x+cw, bot)
 		r.roundRect(b, r.s(12), surface(4))
@@ -242,6 +244,7 @@ func (r *renderer) timerCorner(s scene, on bool) {
 	d := h - r.s(12)
 	w := r.s(14) + d + r.s(10) + r.width(r.body, label) + r.s(18)
 	b := image.Rect(r.w-r.margin-w, top, r.w-r.margin, top+h)
+	r.setTimersAt(b.Inset(-r.s(10)))
 	r.roundRect(b, h/2, surface(5))
 	cx := float64(b.Min.X + r.s(14) + d/2)
 	r.timerArc(cx, float64(b.Min.Y+h/2), float64(d)/2-1, float64(r.s(4)), timerFrac(first))
@@ -256,6 +259,7 @@ func (r *renderer) bigTimer(s scene) {
 	run := runningTimers(s)
 	first := run[0]
 	box := image.Rect(r.margin, r.s(84), r.w-r.margin, r.h-r.s(60))
+	r.setTimersAt(box)
 	left := timer.LeftText(first.Left)
 	// The largest face whose figures fit the width and half the height.
 	size := 300

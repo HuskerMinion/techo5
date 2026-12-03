@@ -45,6 +45,10 @@ func (r *renderer) pressClock(s scene) {
 			b = r.weatherAt
 		}
 		r.weatherMu.Unlock()
+	case r.timersTapped(at):
+		r.weatherMu.Lock()
+		b = r.timersAt
+		r.weatherMu.Unlock()
 	case !calendarsShown():
 	case r.dateTapped(at):
 		r.weatherMu.Lock()

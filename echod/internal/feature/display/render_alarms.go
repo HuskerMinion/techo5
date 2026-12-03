@@ -115,6 +115,7 @@ func (r *renderer) timersLine(s scene, y int) {
 	}
 	w := r.width(r.body, line)
 	x := (r.w - w) / 2
+	r.setTimersAt(image.Rect(x, y-capHeight(r.body), x+w, y+r.s(14)).Inset(-r.s(16)))
 	// A thin bar under it: how much of the soonest timer is left.
 	r.text(r.body, line, x, y, amber)
 	if first.Total > 0 {

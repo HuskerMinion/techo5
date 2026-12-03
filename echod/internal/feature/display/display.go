@@ -1765,6 +1765,11 @@ func (d *Display) gesture(g touch.Gesture) {
 			d.ShowWeather(false)
 			return
 		}
+		// The running timers on the clock open Alarms & Timers, which lists every one (D#850).
+		if idle && !weatherUp && !overButtons && d.r != nil && d.r.timersTapped(image.Pt(g.X, g.Y)) && d.OpenSheet("alarms") {
+			slog.Info("screen: timers by touch")
+			return
+		}
 		// The date under the clock opens the calendar, once this device shows one.
 		if idle && !weatherUp && !overButtons && d.r != nil && d.r.dateTapped(image.Pt(g.X, g.Y)) && d.OpenCalendar() {
 			slog.Info("screen: calendar by touch")
