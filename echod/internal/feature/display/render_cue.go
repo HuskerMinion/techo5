@@ -59,8 +59,13 @@ func (r *renderer) turnCue(s scene) {
 		// over it.
 	}
 	light, words := cueOver(s)
-	if light && cueLit(s.cue) && !rainbow {
+	over := r.packOverView() // an add-on's pictures over the page (render_pack_over.go)
+	if light && cueLit(s.cue) && !rainbow && !turnOverBare(over) {
 		r.cueLight(s)
+	}
+	if over != nil && light && !rainbow {
+		// Under the captions, which are drawn after them: words are never behind a picture.
+		r.packOverCue(s, over, words)
 	}
 	if line := failedLine(s.failed); line != "" {
 		// A request that failed: why, in the captions' place and in the accent (turn_failed.go).

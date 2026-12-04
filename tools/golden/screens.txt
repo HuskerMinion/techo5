@@ -382,3 +382,15 @@ spot/nowplaying-volume-device.png
 show/addon-held-show5.png
 show/addon-held-show8.png
 spot/addon-held.png
+show/turn-addon-over-rainbow-beside-replying-show5.png
+show/turn-addon-over-rainbow-beside-replying-show8.png
+show/turn-addon-over-rainbow-above-listening-show5.png
+show/turn-addon-over-rainbow-above-listening-show8.png
+show/turn-addon-over-captions-beside-replying-show5.png
+show/turn-addon-over-captions-beside-replying-show8.png
+show/turn-addon-over-captions-above-listening-show5.png
+show/turn-addon-over-captions-above-listening-show8.png
+show/turn-addon-over-page-at-replying-show5.png
+show/turn-addon-over-page-at-replying-show8.png
+spot/turn-addon-over-captions-replying-spot.png
+spot/turn-addon-over-cue-replying-spot.png

@@ -2117,6 +2117,10 @@ func (d *Display) frame() (next time.Duration) {
 		// its own pace.
 		defer func() { next = min(next, cueFrame) }()
 	}
+	if every, ok := d.r.packOverEvery(s); ok {
+		// An add-on's pictures over the face, as fast as their frames play (render_pack_over_spot.go).
+		defer func() { next = min(next, every) }()
+	}
 	switch {
 	case turning || (s.menuOpen && d.isSpinning()):
 		return dialFrame
