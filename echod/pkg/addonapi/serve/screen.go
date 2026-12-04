@@ -67,6 +67,9 @@ func (NopScreen) Dropped(string)     {}
 // change it.
 type Scene struct {
 	Root addonapi.Block
+	// Form is how a card is drawn (addonapi.CardForms), from its scene.set, which its patches keep; ""
+	// for the card it has always been, and for a page.
+	Form string
 	// Rev goes up with each change of this scene, and At is when it was made: of several add-ons'
 	// cards, the newest is the one with the latest At.
 	Rev uint64
@@ -262,10 +265,10 @@ func (s *Server) screenOp(c *conn, req addonapi.Request) (any, error) {
 		if err := args(req, &set); err != nil {
 			return nil, err
 		}
-		if err := addonapi.ValidScene(set.On, set.Scene, s.ownTimer(a.grant.ID)); err != nil {
+		if err := addonapi.ValidSceneForm(set.On, set.Form, set.Scene, s.ownTimer(a.grant.ID)); err != nil {
 			return nil, err
 		}
-		s.keepScene(a, set.On, set.Scene, "")
+		s.keepScene(a, set.On, set.Form, set.Scene, "")
 		return nil, nil
 
 	case addonapi.OpScenePatch:
@@ -296,9 +299,9 @@ func (s *Server) screenOp(c *conn, req addonapi.Request) (any, error) {
 		case !found:
 			return nil, bad("the %s has no block %q", p.On, p.ID)
 		}
-		// The whole scene is held to its limits again, and the timers of what is new to it checked:
-		// one the rest of it was tied to may have ended since, which is not this patch's fault.
-		if err := addonapi.ValidScene(p.On, out, nil); err != nil {
+		// The whole scene is held to its limits again, in its form, and the timers of what is new to it
+		// checked: one the rest of it was tied to may have ended since, which is not this patch's fault.
+		if err := addonapi.ValidSceneForm(p.On, cur.Form, out, nil); err != nil {
 			return nil, err
 		}
 		own := s.ownTimer(a.grant.ID)
@@ -307,7 +310,7 @@ func (s *Server) screenOp(c *conn, req addonapi.Request) (any, error) {
 				return nil, bad("a progress names %q, which is not one of the add-on's timers", t)
 			}
 		}
-		s.keepSceneLocked(a, p.On, out, p.ID)
+		s.keepSceneLocked(a, p.On, cur.Form, out, p.ID)
 		return nil, nil
 
 	case addonapi.OpScreenOpen:
@@ -468,17 +471,17 @@ func (s *Server) ownTimer(id string) func(string) bool {
 	}
 }
 
-// keepScene keeps a scene the add-on set, under its scene lock.
-func (s *Server) keepScene(a *addon, on string, root addonapi.Block, patched string) {
+// keepScene keeps a scene the add-on set, in form, under its scene lock.
+func (s *Server) keepScene(a *addon, on, form string, root addonapi.Block, patched string) {
 	a.sceneMu.Lock()
 	defer a.sceneMu.Unlock()
-	s.keepSceneLocked(a, on, root, patched)
+	s.keepSceneLocked(a, on, form, root, patched)
 }
 
 // keepSceneLocked keeps a scene, which nothing else holds, and has the display told: a.sceneMu is held.
 // patched is the id of the block a patch replaced, "" for a scene.set. A page that comes while the
 // display shows its add-on's page waiting for one is in view at once, and the add-on is told.
-func (s *Server) keepSceneLocked(a *addon, on string, root addonapi.Block, patched string) {
+func (s *Server) keepSceneLocked(a *addon, on, form string, root addonapi.Block, patched string) {
 	s.mu.Lock()
 	if s.addons[a.grant.ID] != a {
 		s.mu.Unlock()
@@ -486,7 +489,7 @@ func (s *Server) keepSceneLocked(a *addon, on string, root addonapi.Block, patch
 	}
 	st := &a.screen
 	st.rev++
-	sc := &Scene{Root: root, Rev: st.rev, At: s.Now(), Set: st.rev}
+	sc := &Scene{Root: root, Form: form, Rev: st.rev, At: s.Now(), Set: st.rev}
 	cur, taps := &st.page, &st.pageTaps
 	if on == addonapi.OnCard {
 		cur, taps = &st.card, &st.cardTaps

@@ -9,6 +9,7 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -53,6 +54,22 @@ func (h *fakeHost) set(id, on string, root addonapi.Block, at time.Time) {
 	}
 	rev := h.scenes[id+"/"+on].Rev + 1
 	h.scenes[id+"/"+on] = hostScene{Root: root, Rev: rev, At: at, Set: rev}
+}
+
+// setLine is the add-on setting its card in a line (addonapi.FormLine).
+func (h *fakeHost) setLine(id string, root addonapi.Block, at time.Time) {
+	h.set(id, addonapi.OnCard, root, at)
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	sc := h.scenes[id+"/"+addonapi.OnCard]
+	sc.Form = addonapi.FormLine
+	h.scenes[id+"/"+addonapi.OnCard] = sc
+}
+
+// lineScene is a line card as Meals would send one: tonight's dish in bold and what is left to buy, small.
+func lineScene() addonapi.Block {
+	return addonapi.Row(addonapi.Block{Type: addonapi.BlockText, Text: "Tonight: Lentil soup", Bold: true},
+		addonapi.Block{Type: addonapi.BlockText, Text: "12 to buy", Size: addonapi.SizeSmall})
 }
 
 // patch is the add-on patching its scene: a new revision of the same scene.set.
@@ -572,6 +589,83 @@ func TestCardLayout(t *testing.T) {
 	}
 	if lay.height >= room.Dy() || lay.height <= 0 {
 		t.Errorf("a card %d tall in %d", lay.height, room.Dy())
+	}
+}
+
+// A line card is as tall as the add-on's mark (or a line of its words, if taller) with small padding round
+// it, and as wide as what it holds: much less of the screen than the card of the same words. Its words
+// are one line each, cut to the room with an ellipsis, and none is left out for want of room.
+func TestLineLayout(t *testing.T) {
+	h := &fakeHost{tiles: []addonhost.ScreenTile{{ID: "meals", Name: "Meals"}}, images: map[string][]byte{"thumb": photo(t, 96, 96)}}
+	at := time.Date(2026, 11, 27, 18, 5, 0, 0, time.Local)
+	for _, screen := range []struct {
+		name string
+		p    *paint
+	}{
+		{"show5", &paint{dst: image.NewRGBA(image.Rect(0, 0, 960, 480)), w: 960, h: 480, sNum: 960, sDen: 960}},
+		{"show8", &paint{dst: image.NewRGBA(image.Rect(0, 0, 1280, 800)), w: 1280, h: 800, sNum: 1280, sDen: 960}},
+		{"spot", &paint{dst: image.NewRGBA(image.Rect(0, 0, 480, 480)), w: 480, h: 480, round: true}},
+	} {
+		p := screen.p
+		m := p.sceneMetrics()
+		rad, _ := p.addonLineMark()
+		tall := 2*m.gap[1] + max(2*rad, lineH(sceneFace(p.faceKey(), m.text[1], true)), lineH(sceneFace(p.faceKey(), m.text[1], false)))
+		most := p.w * 8 / 10
+		h.setLine("meals", lineScene(), at)
+		line := addonCardOf(h, "meals")
+		var drawn addonDrawn
+		lay, size := p.addonLineLaid(line, most, &drawn, false)
+		if size.Y != tall || len(lay.boxes) != 2 {
+			t.Errorf("%s: a line %v, its words %d tall in %d boxes, for a mark %d across", screen.name, size, lay.height, len(lay.boxes), 2*rad)
+		}
+		t.Logf("%s: a line %d by %d", screen.name, size.X, size.Y)
+		if lay.width <= 0 || size.X > most || size.X != 2*m.gap[1]+2*rad+m.gap[2]+lay.width {
+			t.Errorf("%s: a line %d wide, what it holds %d, in %d", screen.name, size.X, lay.width, most)
+		}
+		// The card of the same words, with its name over them, is taller.
+		h.set("meals", addonapi.OnCard, lineScene(), at)
+		card := addonCardOf(h, "meals")
+		label := lineH(sceneFace(p.faceKey(), m.text[0], true))
+		inner := image.Rect(m.pad, p.h-p.h/3+m.pad+label+m.gap[1], most-m.pad, p.h-m.pad)
+		cardLay := p.laidAt(&addonLaid{}, card.id, card.sc, 0, inner, true, false, card.images)
+		if ch := cardLay.height + 2*m.pad + label + m.gap[1]; ch <= size.Y {
+			t.Errorf("%s: the card is %d tall, the line %d", screen.name, ch, size.Y)
+		}
+
+		// Long words in little room: one line, cut with an ellipsis, and no wider than the room.
+		long := addonapi.Row(addonapi.ImageNamed("thumb"), addonapi.Block{Type: addonapi.BlockText,
+			Text: "Tonight: a lentil soup with a long name that runs on past any room a line has"})
+		h.setLine("meals", long, at)
+		line = addonCardOf(h, "meals")
+		lay, size = p.addonLineLaid(line, p.w/2, &drawn, false)
+		if size.X > p.w/2 || size.Y != tall {
+			t.Errorf("%s: a long line %v in %d", screen.name, size, p.w/2)
+		}
+		for _, b := range lay.boxes {
+			switch {
+			case b.b == nil:
+			case b.b.Type == addonapi.BlockText && (len(b.lines) != 1 || !strings.HasSuffix(b.lines[0], "…")):
+				t.Errorf("%s: a long line's words are %q", screen.name, b.lines)
+			case b.b.Type == addonapi.BlockImage && b.r.Dy() > size.Y-2*m.gap[1]:
+				t.Errorf("%s: a line's picture is %d tall, in a line %d", screen.name, b.r.Dy(), size.Y)
+			}
+		}
+		if len(lay.boxes) != 2 {
+			t.Errorf("%s: a long line keeps %d of its picture and words", screen.name, len(lay.boxes))
+		}
+
+		// A picture or centered words on their own are laid out inside the line's width, by the mark.
+		for what, b := range map[string]addonapi.Block{
+			"a picture":        addonapi.ImageNamed("thumb"),
+			"centered words":   {Type: addonapi.BlockText, Text: "Soup", Align: "center"},
+			"words at the end": {Type: addonapi.BlockText, Text: "Soup", Align: "end", Size: addonapi.SizeSmall},
+		} {
+			h.setLine("meals", b, at)
+			lay, _ = p.addonLineLaid(addonCardOf(h, "meals"), most, &drawn, false)
+			if len(lay.boxes) != 1 || lay.width <= 0 || lay.boxes[0].r.Min.X != 0 || lay.boxes[0].r.Max.X > lay.width {
+				t.Errorf("%s: %s laid out at %v in a line %d wide", screen.name, what, lay.boxes, lay.width)
+			}
+		}
 	}
 }
 

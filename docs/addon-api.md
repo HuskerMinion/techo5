@@ -457,6 +457,29 @@ in the clock's own red so it can always be read, and takes no finger: a touch on
 night light's, as everywhere. So its chips are not drawn there (nor a row left empty without them), and
 it never shows something to press that would do nothing.
 
+**A line card.** A card set with `"form": "line"` (`scene.set`, below) is drawn as one line by the clock
+instead, as an ambient screen puts a small fact beside its time: the add-on's mark at its start, as on its
+name bar, in place of its name, so it is still clear whose line it is; then what it holds, its words one
+line each, cut with an ellipsis where they run out of room; small padding round them, no box, and no wider
+than that. It is as tall as the mark and its padding (52 pixels on a Show 5, 70 on a Show 8, 48 on a
+Spot; at a larger text size as tall as a line of its words, if that is more) and at most as wide as the
+card. Over a clock across the middle it sits along the foot in the
+middle, where the card goes, under the date, which moves up clear of it as for the card. Over a clock at
+the foot that keeps its place there (Clock position: the compact clock, or a style's small version in a
+corner or between them), it sits just above the clock, on its side, and the clock stays in its corner as
+it is without a card; a style that keeps the whole screen at the foot as well, the big timer and the night
+clock have it along the foot in the middle. On a Spot it is along the foot of the face in the middle, the
+face moving up or drawn smaller above it as for the card. Its words stand on whatever is behind them as
+the clock's own do: on a slideshow photo with the soft patch and the dark edge the clock's small words get,
+over the night clock in its dim red. A tap anywhere on it brings the add-on's page up (and counts as
+somebody asking), and a swipe across it puts it away, as on the card. It holds only `row`, `text` (`small`
+or `body`, bold or not, one line: no line break and `max_lines` at most 1), one `image`, no taller than the
+mark, and `spacer`: a `text` or an `image` on its own, or one row of them, and nothing else, so nothing on
+it is a target of its own. Its patches keep the form and are checked in it; a `scene.set` of the card
+without one sets it back to the card. A device from before line cards refuses a `scene.set` with a
+`form` (`bad_request`), as it does any key it does not know: an add-on that wants to run on one too can
+check the device's `version` in `hello` and send the card there instead.
+
 A version that uses it requires `screen1` beside `api1` in the catalog, and names no Dot, which has no
 screen; the API level in `addon.json` stays 1.
 
@@ -648,7 +671,8 @@ free text.
 `chip`, `progress`, `stepper`, `toggle`, one `image` and `spacer`: at most 12 blocks, 3 deep. Nothing on it scrolls or is a
 button, and it has no page dots; it is a glance at the clock, and the page is where the add-on is used. A tap on one of its chips
 sends `touch`, and on a stepper's − or + or a toggle `change`; a swipe puts the card away. Of several add-ons' cards the newest shows, and the others
-keep their place behind it.
+keep their place behind it. A line card (`"form": "line"`, above) holds less: a `text` (`small` or `body`,
+one line) or an `image`, or one `row` of them and `spacer`s.
 
 ### Limits
 
@@ -659,7 +683,7 @@ keep their place behind it.
 | Depth | 12 on a page, the root being 1, a child one more, a list's item two more than its list; 3 on a card |
 | Words | a text block 1000 characters (200 on a card), a label 40, a heading 64; no control characters (C0, DEL, C1) but a text's line breaks, none that reorder text (U+202A to U+202E, U+2066 to U+2069, U+061C), no format characters (Unicode's Cf: the zero-width characters, U+2060 to U+2064, the soft hyphen, U+180E, U+FEFF, the tag characters), but a zero-width non-joiner or joiner (U+200C, U+200D) between two characters that are seen, as Persian and emoji sequences need; no line or paragraph separator (U+2028, U+2029), and at most 4 combining marks on a character |
 | Digit keys | fewer than 10 buttons or chips in a scene labeled with one digit, or something drawn like one, each; no 3 rows of three keys of one or two characters in one column, card or list section with 6 or more of them digits or drawn like one (a PIN pad's keys, which is the device's own) |
-| Lines | `max_lines` at most 20 (3 on a card) |
+| Lines | `max_lines` at most 20 (3 on a card, 1 on a line card) |
 | Page dots | 2 to 50 in a `dots` block |
 | Name bar | at most 4 chips in a page's `bar`, each held to a chip's limits |
 | Images | 32 on a page, 1 on a card; 256 KB and 1280 by 800 pixels each; an address at most 2048 characters |
@@ -679,7 +703,8 @@ faster sender's frames are merged, never queued.
 
 `{"on": "page", "scene": {…}}` sets the whole scene of the add-on's page, or with `"on": "card"` its
 card, which shows over the clock at once. A `progress` tied to a timer must name one of the add-on's
-own.
+own. `{"on": "card", "form": "line", "scene": {…}}` sets the card as a line card (above); `form` is
+`line` or left out, and only the card has one.
 
 #### scene.patch
 
@@ -1623,7 +1648,8 @@ voice to that phase, `voice heard WORDS` and `voice reply WORDS` give the open t
 `voice turn WORDS` runs a whole turn. Each is told to the add-on as a device tells it, the words only to
 one granted `voice.transcripts`.
 
-`-png page.png` draws the page to `page.png` and the card to `page-card.png` each time they change,
+`-png page.png` draws the page to `page.png` and the card to `page-card.png` (a line card as a line,
+along the foot of the card's place) each time they change,
 with the device's own layout code, fonts and theme, at the size `-size` names: `show5` (960 by 480),
 `show8` (1280 by 800, the default) or `spot` (480 by 480, the circle's outside black; the default with
 `-family spot`). Images put are drawn as the device draws them, and one by address once the fake has
@@ -1651,9 +1677,9 @@ use not given as `none`. In Go, `Client.LibraryStatus`, `LibraryList`, `LibraryS
 
 In Go, `Client.StartMedia` answers the media's id, `Client.MediaStatus` asks `media.status`, and
 `Client.WatchMedia` has `media.state` events arrive decoded on a channel of their own instead of on
-`Events`. `Client.SetScene`, `PatchScene`, `OpenScreen`, `HoldScreen`, `ReleaseScreen`, `CloseScreen`, `ClearCard`, `PutImage` and `DropImage` are the screen's
+`Events`. `Client.SetScene`, `SetCardForm` (the card in a form: `addonapi.FormLine`), `PatchScene`, `OpenScreen`, `HoldScreen`, `ReleaseScreen`, `CloseScreen`, `ClearCard`, `PutImage` and `DropImage` are the screen's
 ops, `Client.WatchScreen` has its events arrive decoded on a channel of their own, and `Column`, `Row`,
 `Card`, `List`, `Text`, `Title`, `Button`, `Chip`, `Stepper`, `Toggle`, `Dots`, `Progress`, `Countdown`, `Image`, `ImageNamed`,
-`ImageData`, `Divider` and `Spacer` build blocks; a `change` event's `Number` (a stepper's or page dots') and `Bool` read its value. `SetScene` checks a scene as the device does before sending it.
+`ImageData`, `Divider` and `Spacer` build blocks; a `change` event's `Number` (a stepper's or page dots') and `Bool` read its value. `SetScene` and `SetCardForm` check a scene as the device does before sending it.
 `Client.WatchVoice` has `voice` events arrive decoded on a channel of their own, and `Client.VoiceStatus`
 asks `voice.status`.

@@ -278,12 +278,25 @@ func (r *roundRenderer) addonCardTop(s roundScene) int {
 	if s.addonCard == nil {
 		return 0
 	}
+	if s.addonCard.line() {
+		_, box := r.addonLineSpot(s)
+		return box.Min.Y
+	}
 	m := r.sceneMetrics()
 	label := sceneFace(r.faceKey(), m.text[0], true)
 	box := spotAddonCard
 	inner := image.Rect(box.Min.X+m.pad, box.Min.Y+m.pad+lineH(label)+m.gap[1], box.Max.X-m.pad, box.Max.Y-m.pad)
 	lay := r.laidAt(&r.addon.card, s.addonCard.id, s.addonCard.sc, s.addonCard.local, inner, true, s.nightClockFace(), s.addonCard.images)
 	return box.Max.Y - min(box.Dy(), lay.height+2*m.pad+lineH(label)+m.gap[1])
+}
+
+// addonLineSpot is a line card's layout and its box on the round face: along the foot of the face in
+// the middle, where the card's foot is, as wide as the card at the most, the face moving up or drawn
+// smaller above it as for the card.
+func (r *roundRenderer) addonLineSpot(s roundScene) (*sceneLayout, image.Rectangle) {
+	lay, sz := r.addonLineLaid(s.addonCard, spotAddonCard.Dx(), &r.addon, s.nightClockFace())
+	x := (side - sz.X) / 2
+	return lay, image.Rect(x, spotAddonCard.Max.Y-sz.Y, x+sz.X, spotAddonCard.Max.Y)
 }
 
 // addonSqueezed draws what f draws for the whole face smaller, into the circle's width above bottom, as a
@@ -318,6 +331,19 @@ func (r *roundRenderer) addonSqueezed(bottom int, f func()) {
 // addonCardSpot draws the card over the clock face or the night clock.
 func (r *roundRenderer) addonCardSpot(s roundScene) {
 	if s.addonCard == nil || addonCardUnpainted {
+		return
+	}
+	if s.addonCard.line() {
+		lay, box := r.addonLineSpot(s)
+		night := s.nightClockFace()
+		// On a photo, its words looked after as the face's are (readable.go).
+		var photo *image.RGBA
+		if !night {
+			photo = s.slideshow
+		}
+		r.readableOver(photo, colBackground, slideshowWash, func() {
+			r.addonLineIn(s.addonCard, box, lay, &r.addon, timersIn(s.timers), night, &r.nightBuf)
+		})
 		return
 	}
 	m := r.sceneMetrics()

@@ -131,6 +131,19 @@ func TestSpotAddonPreviews(t *testing.T) {
 	h.set("meals", addonapi.OnPage, spotCooking(), spotAddonNow)
 	spotFrame(t, dir, "addon-icon-page", roundScene{addonPage: addonPageOf(h, "meals")})
 	spotFrame(t, dir, "addon-icon-card", roundScene{addonCard: addonCardOf(h, "meals")})
+	// The card as one line (FormLine), along the foot of the face, by day, over a bright photo and at
+	// night: the classic face moves up clear of it as for the card.
+	h.setLine("meals", lineScene(), spotAddonNow)
+	_, r = spotFrame(t, dir, "addon-line", roundScene{addonCard: addonCardOf(h, "meals")})
+	r.zmu.Lock()
+	line := r.addon.cardAt.box
+	r.zmu.Unlock()
+	if line.Empty() || line.Max.Y != spotAddonCard.Max.Y || abs(line.Min.X+line.Max.X-side) > 1 || line.Dx() > spotAddonCard.Dx() {
+		t.Errorf("the line on the round face at %v, the card's place %v", line, spotAddonCard)
+	}
+	spotFrame(t, dir, "addon-line-photo", roundScene{addonCard: addonCardOf(h, "meals"), slideshow: testPhoto("snow", side, side)})
+	spotFrame(t, dir, "addon-line-night", roundScene{redClock: true, addonCard: addonCardOf(h, "meals")})
+	h.set("meals", addonapi.OnCard, spotCard(), spotAddonNow)
 	withIcon(h, "")
 
 	// An add-on holding the round face on its page: its mark and name at the top, with no way out at the foot.

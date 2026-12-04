@@ -15,6 +15,7 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/touch"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/keepawake"
 	"github.com/HuskerMinion/techo5/echod/pkg/addonapi"
+	"golang.org/x/image/font"
 )
 
 // The add-on screen's part the Show and the Spot share (addon_screen.go, addon_screen_spot.go): what is
@@ -248,6 +249,7 @@ type addonLayKey struct {
 	font            fontKey
 	card            bool
 	night           bool
+	line            bool
 }
 
 // laid is the layout of sc in room, made again only when something it was made for changed.
@@ -261,13 +263,14 @@ func (r *paint) laid(kept *addonLaid, id string, sc hostScene, local uint64, roo
 // local is the generation of the numbers the screen shows for its steppers ahead of the add-on
 // (addonUI.steppers), which sc has in it already: a tap's new number is laid out at once.
 func (r *paint) laidAt(kept *addonLaid, id string, sc hostScene, local uint64, room image.Rectangle, card, night bool, imgs sceneImages) *sceneLayout {
-	k := addonLayKey{id, sc.Rev, sc.Images, local, room, r.faceKey(), card, night}
+	line := card && sc.Form == addonapi.FormLine
+	k := addonLayKey{id, sc.Rev, sc.Images, local, room, r.faceKey(), card, night, line}
 	if kept.lay == nil || kept.key != k {
 		root := sc.Root
 		if night {
 			root = withoutPressable(root)
 		}
-		kept.key, kept.lay = k, r.layoutScene(&root, room, card, imgs)
+		kept.key, kept.lay = k, r.layoutSceneAs(&root, room, card, line, imgs)
 		// A tap found in this layout is a tap on this revision of the scene (serve.Server.Touch).
 		kept.lay.rev = sc.Rev
 	}
@@ -918,6 +921,65 @@ func (p *paint) addonCardIn(v *addonCardView, box, inner image.Rectangle, drawn 
 	}
 	p.zmu.Unlock()
 }
+
+// A line card (addonapi.FormLine) is the card as one line by the clock, as an ambient screen puts a small
+// fact beside its time: the add-on's mark, as on its name bar, where the card has its name, so it is
+// still clear whose line it is; then what it holds, its words a line each; small padding round them, no
+// box, and no wider than that. Its words stand on whatever is behind them as the clock's own do: on a
+// photo with the patch and the edge the clock's small lines get (readable.go), at night in the night
+// clock's tone. A tap on it brings the add-on's page up and a swipe across it puts it away, as on the
+// card. Where it goes is each screen's (addonLineAt, the Spot's addonCardSpot).
+
+// addonLineMark is the mark's radius on a line card and the face of its initials: the name bar's.
+func (p *paint) addonLineMark() (int, font.Face) {
+	if p.round {
+		return 18, sceneFace(p.faceKey(), p.sceneMetrics().text[0], true)
+	}
+	return p.s(18), sceneFace(p.faceKey(), p.s(18), true)
+}
+
+// addonLineLaid is v's line card laid out to be at most most wide, and how big the line is: its
+// padding, its mark, a gap and what it holds. It is as tall as the mark, or as a line of words of the body
+// size where the text size in force makes that taller, so its words are never left out for want of room;
+// a picture on it is no taller than that.
+func (p *paint) addonLineLaid(v *addonCardView, most int, drawn *addonDrawn, night bool) (*sceneLayout, image.Point) {
+	m := p.sceneMetrics()
+	rad, _ := p.addonLineMark()
+	pad, side, gap := m.gap[1], 2*rad, m.gap[2]
+	tall := max(side, lineH(sceneFace(p.faceKey(), m.text[1], false)), lineH(sceneFace(p.faceKey(), m.text[1], true)))
+	// Laid out from the origin, so the layout is kept wherever the line goes: it is drawn moved there.
+	room := image.Rect(0, 0, max(most-2*pad-side-gap, 1), tall)
+	lay := p.laidAt(&drawn.card, v.id, v.sc, v.local, room, true, night, v.images)
+	return lay, image.Pt(2*pad+side+gap+lay.width, 2*pad+max(side, lay.height))
+}
+
+// addonLineIn draws v's line card in box, as big as addonLineLaid said, from lay, its layout: the mark
+// and what it holds on the line's middle.
+func (p *paint) addonLineIn(v *addonCardView, box image.Rectangle, lay *sceneLayout, drawn *addonDrawn, timers sceneTimers, night bool, buf **image.RGBA) {
+	m := p.sceneMetrics()
+	rad, face := p.addonLineMark()
+	pad, mid := m.gap[1], box.Min.Y+box.Dy()/2
+	off := image.Pt(box.Min.X+pad+2*rad+m.gap[2], mid-lay.height/2)
+	paintLine := func() {
+		pal := themePalette()
+		p.addonMark(v.name, v.icon, box.Min.X+pad+rad, mid, rad, pal, face)
+		p.drawScene(lay, nil, off, pal, timers, v.pics)
+	}
+	if night {
+		p.toned(buf, box.Inset(-p.s(20)), paintLine)
+	} else {
+		paintLine()
+	}
+	p.zmu.Lock()
+	drawn.cardAt.id, drawn.cardAt.lay, drawn.cardAt.box, drawn.cardAt.off = v.id, lay, box, off
+	if night {
+		drawn.cardAt.id = ""
+	}
+	p.zmu.Unlock()
+}
+
+// line is whether the card is a line card.
+func (v *addonCardView) line() bool { return v.sc.Form == addonapi.FormLine }
 
 // toned paints with paint onto a black layer over b and takes what it drew into the night's tone onto
 // the screen, as the night clock's own cards are drawn.

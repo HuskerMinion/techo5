@@ -293,6 +293,10 @@ show/addon-cards-show5.png
 show/addon-cards-show8.png
 show/addon-icon-card-show5.png
 show/addon-icon-card-show8.png
+show/addon-line-bottom-left-show5.png
+show/addon-line-bottom-left-show8.png
+show/addon-line-show5.png
+show/addon-line-show8.png
 show/addon-icon-page-show5.png
 show/addon-icon-page-show8.png
 show/addon-icon-tab-show5.png
@@ -339,6 +343,7 @@ spot/addon-card-crowded.png
 spot/addon-card-night.png
 spot/addon-card.png
 spot/addon-cards.png
+spot/addon-line.png
 spot/addon-icon-card.png
 spot/addon-icon-dial.png
 spot/addon-icon-page.png

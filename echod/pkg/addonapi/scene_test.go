@@ -297,6 +297,87 @@ func TestCardRefusals(t *testing.T) {
 	}
 }
 
+// A line card (FormLine) is words and one picture in one row, a line each in the small or the body size:
+// it is drawn as one line by the clock. Only the card has a form, and only the forms there are.
+func TestLineCard(t *testing.T) {
+	img := ImageData(pngOf(t, 16, 16))
+	tonight := Block{Type: BlockText, Text: "Tonight: Lentil soup", Bold: true}
+	toBuy := Block{Type: BlockText, Text: "12 to buy", Size: SizeSmall, MaxLines: 1}
+	for what, b := range map[string]Block{
+		"words":                   Text("Tonight: Lentil soup"),
+		"a picture":               img,
+		"a row":                   Row(tonight, toBuy),
+		"a row with a picture":    Row(img, tonight, Spacer(), toBuy),
+		"a row with ids":          {Type: BlockRow, ID: "line", Children: []Block{{Type: BlockText, ID: "dish", Text: "Soup"}}},
+		"words that take a share": Row(Block{Type: BlockText, Text: "Soup", Weight: 1}, toBuy),
+	} {
+		if err := ValidSceneForm(OnCard, FormLine, b, nil); err != nil {
+			t.Errorf("a line of %s: %v", what, err)
+		}
+	}
+	for what, b := range map[string]Block{
+		"a chip":         Row(Text("x"), Chip("go", "Go", "")),
+		"a stepper":      Row(Text("x"), Stepper("n", "Servings", 4, 1, 12, 1, "")),
+		"a toggle":       Toggle("warm", "Warm", true),
+		"a progress":     Row(Text("x"), Block{Type: BlockProgress, Value: new(float64)}),
+		"a column":       Column(Text("x"), Text("y")),
+		"a row in a row": Row(Text("x"), Row(Text("y"))),
+		"title words":    Title("Soup"),
+		"huge words":     {Type: BlockText, Text: "12:00", Size: SizeHuge},
+		"a line break":   Text("Tonight:\nLentil soup"),
+		"two lines":      {Type: BlockText, Text: "Soup", MaxLines: 2},
+	} {
+		err := ValidSceneForm(OnCard, FormLine, b, nil)
+		if CodeOf(err) != CodeBadRequest {
+			t.Errorf("a line of %s: %v", what, err)
+		}
+	}
+	// What a line holds is a card's anyway: the card's limits still hold.
+	for what, b := range map[string]Block{
+		"long words": Text(strings.Repeat("a", MaxCardText+1)),
+		"two images": Row(img, img),
+	} {
+		if err := ValidSceneForm(OnCard, FormLine, b, nil); CodeOf(err) != CodeTooLarge {
+			t.Errorf("a line of %s: %v", what, err)
+		}
+	}
+	// No form is the card as it has always been, which may hold what a line may not.
+	if err := ValidSceneForm(OnCard, "", Column(Title("Soup"), Text("y")), nil); err != nil {
+		t.Errorf("a card with no form: %v", err)
+	}
+	for what, f := range map[string]struct{ on, form string }{
+		"a page in a line":   {OnPage, FormLine},
+		"a form there isn't": {OnCard, "pill"},
+		"a form in capitals": {OnCard, "Line"},
+	} {
+		if err := ValidSceneForm(f.on, f.form, Text("x"), nil); CodeOf(err) != CodeBadRequest {
+			t.Errorf("%s: %v", what, err)
+		}
+	}
+
+	// On the wire: the form goes with scene.set, and is read back.
+	msg := mustMarshal(t, SceneSet{On: OnCard, Form: FormLine, Scene: Text("Soup")})
+	if !strings.Contains(string(msg), `"form":"line"`) {
+		t.Errorf("scene.set in a line is %s", msg)
+	}
+	var set SceneSet
+	if err := Unmarshal(msg, &set); err != nil || set.Form != FormLine {
+		t.Errorf("scene.set in a line reads as %+v, %v", set, err)
+	}
+	// No form says nothing of one, so a scene.set without it is what it always was.
+	if plain := mustMarshal(t, SceneSet{On: OnCard, Scene: Text("Soup")}); strings.Contains(string(plain), "form") {
+		t.Errorf("scene.set with no form is %s", plain)
+	}
+	// A device from before forms reads scene.set strictly, and refuses one with a form.
+	var before struct {
+		On    string `json:"on"`
+		Scene Block  `json:"scene"`
+	}
+	if err := Unmarshal(msg, &before); err == nil {
+		t.Error("scene.set with a form was read as one without")
+	}
+}
+
 // Nothing in a scene can name a color, a position or a size in pixels, or hide the name bar: a page
 // must never pass for one of the questions the device asks (Cast's Accept or Decline, the PIN pad, a
 // call), whose colors and place are the daemon's. Block's fields are held to this list, so one cannot

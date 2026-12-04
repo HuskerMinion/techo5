@@ -406,6 +406,16 @@ func (c *Client) SetScene(ctx context.Context, on string, root Block) error {
 	return c.Call(ctx, OpSceneSet, SceneSet{On: on, Scene: root}, nil)
 }
 
+// SetCardForm sets the add-on's card in a form of CardForms: FormLine draws it as one line by the clock.
+// It is checked here first as the device checks it (ValidSceneForm). Its patches keep the form; a
+// SetScene of the card sets it back to none. A device from before card forms refuses it (bad_request).
+func (c *Client) SetCardForm(ctx context.Context, form string, root Block) error {
+	if err := ValidSceneForm(OnCard, form, root, nil); err != nil {
+		return err
+	}
+	return c.Call(ctx, OpSceneSet, SceneSet{On: OnCard, Form: form, Scene: root}, nil)
+}
+
 // PatchScene replaces the block with this id in the page's or the card's scene, keeping the id.
 func (c *Client) PatchScene(ctx context.Context, on, id string, with Block) error {
 	return c.Call(ctx, OpScenePatch, ScenePatch{On: on, ID: id, Block: with}, nil)

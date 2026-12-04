@@ -3,6 +3,7 @@
 package display
 
 import (
+	"bytes"
 	"fmt"
 	"image"
 	"image/color"
@@ -111,6 +112,25 @@ func TestAddonPreviews(t *testing.T) {
 		h.set("meals", addonapi.OnPage, cookingPage(), addonNow)
 		frame("addon-icon-page", scene{addonPage: addonPageOf(h, "meals")})
 		frame("addon-icon-card", scene{weather: hassSunny(), addonCard: addonCardOf(h, "meals")})
+
+		// The card as one line (FormLine), its mark the icon a catalog reviewer chose: along the foot under a
+		// clock across the middle, the same over a bright photo, over the night clock, and just above the
+		// compact clock in the bottom-left corner, which keeps its place.
+		h.setLine("meals", lineScene(), addonNow)
+		frame("addon-line", scene{weather: hassSunny(), addonCard: addonCardOf(h, "meals")})
+		frame("addon-line-photo", scene{weather: hassSunny(), slideshow: testPhoto("snow", panel.wide, panel.high), addonCard: addonCardOf(h, "meals")})
+		frame("addon-line-night", scene{redClock: true, nightDim: true, addonCard: addonCardOf(h, "meals")})
+		if err := config.Set().Screen().ClockPosition("bottom-left"); err != nil {
+			t.Fatal(err)
+		}
+		was := show8Clock
+		show8Clock = func() bool { return panel.name == "show8" } // a Show 8's larger corner clock (#873)
+		frame("addon-line-bottom-left", scene{weather: hassSunny(), addonCard: addonCardOf(h, "meals")})
+		show8Clock = was
+		if err := config.Set().Screen().ClockPosition(""); err != nil {
+			t.Fatal(err)
+		}
+		h.set("meals", addonapi.OnCard, cardScene(), addonNow)
 		withIcon(h, "")
 
 		// An add-on holding the screen on its page: its mark and name on the bar, with no way out.
@@ -1006,6 +1026,145 @@ func TestAddonCardOverEveryStyle(t *testing.T) {
 						}
 					}
 				}
+			}
+		}
+	}
+}
+
+// A line card (FormLine) over a clock across the middle sits along the foot in the middle, where the card
+// goes, the clock's date above it; over a clock at the foot that keeps its place there (the compact clock,
+// a style's small version) it sits just above it, on its side, and the clock is drawn exactly as without
+// it, in its corner. A tap on it opens the add-on's page and a swipe puts it away; over the night clock
+// it is in the night's tone and takes no finger.
+func TestAddonLineCard(t *testing.T) {
+	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	keepPalette(t)
+	h := sampleHost(t, cookingPage())
+	useHost(t, h)
+	h.setLine("meals", lineScene(), addonNow)
+	was := show8Clock
+	t.Cleanup(func() {
+		show8Clock = was
+		_ = config.Set().Screen().ClockStyle(styleClassic)
+		_ = config.Set().Screen().ClockPosition("")
+	})
+	cardAt := func(r *renderer) image.Rectangle {
+		r.zmu.Lock()
+		defer r.zmu.Unlock()
+		return r.addon.cardAt.box
+	}
+	for _, panel := range showPanels()[:2] {
+		show8Clock = func() bool { return panel.name == "show8" } // a Show 8's larger corner clock (#873)
+		// Across the middle: along the foot in the middle, as tall as its mark and padding, narrower than
+		// the card, and under the date.
+		for _, timers := range [][]timer.Countdown{nil, sampleTimers()} {
+			s := scene{now: addonNow, phase: "idle", weather: hassSunny(), timers: timers, addonCard: addonCardOf(h, "meals")}
+			_, r := addonFrame(t, "", "", panel.wide, panel.high, s)
+			box := cardAt(r)
+			foot, _ := r.addonCardRoom(s)
+			m := r.sceneMetrics()
+			rad, _ := r.addonLineMark()
+			if box.Max.Y != foot.Max.Y || box.Dy() < 2*m.gap[1]+2*rad || box.Dy() >= foot.Dy()/2 || abs(box.Min.X+box.Max.X-panel.wide) > 1 || box.Dx() >= foot.Dx() {
+				t.Errorf("%s: a line across the middle at %v, the card's room %v", panel.name, box, foot)
+			}
+			if top := r.addonCardTop(s); top != box.Min.Y {
+				t.Errorf("%s: the clock keeps clear of %d, the line starts at %d", panel.name, top, box.Min.Y)
+			}
+			r.weatherMu.Lock()
+			date := r.dateAt
+			r.weatherMu.Unlock()
+			if date.Max.Y-r.s(16) > box.Min.Y {
+				t.Errorf("%s, timers %v: the date reaches %d, under the line's top %d", panel.name, timers != nil, date.Max.Y-r.s(16), box.Min.Y)
+			}
+		}
+
+		// At the foot: just above the clock, on its side; the clock as it is without the line.
+		for _, pos := range []string{"bottom-left", "bottom-center", "bottom-right"} {
+			for _, style := range []string{styleClassic, styleAnalog, styleLED, styleBinary} {
+				if err := config.Set().Screen().ClockStyle(style); err != nil {
+					t.Fatal(err)
+				}
+				if err := config.Set().Screen().ClockPosition(pos); err != nil {
+					t.Fatal(err)
+				}
+				for _, busy := range []bool{false, true} {
+					s := scene{now: addonNow, phase: "idle", weather: hassSunny(), timers: sampleTimers(), playing: busy, callButton: busy}
+					without, _ := addonFrame(t, "", "", panel.wide, panel.high, s)
+					s.addonCard = addonCardOf(h, "meals")
+					addonCardUnpainted = true
+					unpainted, _ := addonFrame(t, "", "", panel.wide, panel.high, s)
+					addonCardUnpainted = false
+					what := fmt.Sprintf("%s %s at %s, busy %v", panel.name, style, pos, busy)
+					if !bytes.Equal(without.Pix, unpainted.Pix) {
+						t.Errorf("%s: the clock moved for the line", what)
+					}
+					_, r := addonFrame(t, "", "", panel.wide, panel.high, s)
+					box := cardAt(r)
+					if r.footTop <= 0 || box.Max.Y > r.footTop || box.Empty() {
+						t.Errorf("%s: the line %v, the clock's top %d", what, box, r.footTop)
+					}
+					if style != styleClassic && !r.cornered {
+						t.Errorf("%s: the style left its corner", what)
+					}
+					left := r.margin
+					if busy {
+						left = r.callButtonRect().Max.X + r.s(24)
+					}
+					switch {
+					case pos == "bottom-left" && box.Min.X != left,
+						pos == "bottom-right" && box.Max.X != panel.wide-r.margin,
+						pos == "bottom-center" && abs(box.Min.X+box.Max.X-panel.wide) > 1:
+						t.Errorf("%s: the line at %v", what, box)
+					}
+					if p, ok := inked(without, box, walnut); ok {
+						t.Errorf("%s: the clock draws at %v, under the line %v", what, p, box)
+					}
+				}
+			}
+		}
+		_ = config.Set().Screen().ClockStyle(styleClassic)
+		_ = config.Set().Screen().ClockPosition("")
+	}
+
+	// Fingers, by day and at night, on the Show 8.
+	img := image.NewRGBA(image.Rect(0, 0, show8Wide, show8High))
+	d := &Display{on: true, poke: make(chan struct{}, 1), r: newRenderer(img)}
+	s := scene{now: addonNow, phase: "idle"}
+	d.addonCardScene(&s, true)
+	if s.addonCard == nil || !s.addonCard.line() {
+		t.Fatal("no line on the clock")
+	}
+	s.addonCard.pics = picturesNow
+	d.r.draw(s)
+	box := cardAt(d.r)
+	if !d.addonCardGesture(touch.Gesture{Kind: touch.Tap, X: box.Max.X - 4, Y: box.Min.Y + box.Dy()/2}) || !h.said("asked meals") || d.addon.page != "meals" {
+		t.Errorf("a tap on the line: %v, page %q", h.calls, d.addon.page)
+	}
+	d.addonCardGesture(touch.Gesture{Kind: touch.SwipeLeft, X: box.Min.X + 10, Y: box.Min.Y + box.Dy()/2})
+	if !h.said("dismiss meals") {
+		t.Errorf("a swipe across the line: %v", h.calls)
+	}
+	if d.addonCardGesture(touch.Gesture{Kind: touch.Tap, X: box.Min.X + 4, Y: box.Min.Y - 10}) {
+		t.Error("a tap above the line was the line's")
+	}
+	s = scene{now: addonNow, phase: "idle", redClock: true, nightDim: true}
+	d.addonCardScene(&s, true)
+	if s.addonCard == nil {
+		t.Fatal("no line on the night clock")
+	}
+	s.addonCard.pics = picturesNow
+	d.r.draw(s)
+	box = cardAt(d.r)
+	if d.addonCardGesture(touch.Gesture{Kind: touch.Tap, X: box.Min.X + 10, Y: box.Min.Y + box.Dy()/2}) {
+		t.Error("the line over the night clock took a tap")
+	}
+	if got := d.r.addonCardReserve(s); got != show8High-box.Min.Y+d.r.s(nightInfoGap) {
+		t.Errorf("the night clock keeps %d clear for a line from %d", got, box.Min.Y)
+	}
+	for y := 0; y < show8High; y += 3 {
+		for x := 0; x < show8Wide; x += 3 {
+			if c := img.RGBAAt(x, y); c.G > nightRed.R || c.B > nightRed.R || c.R > nightRed.R {
+				t.Fatalf("a pixel at %d,%d is %v, brighter or bluer than the night's red", x, y, c)
 			}
 		}
 	}

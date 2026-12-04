@@ -37,11 +37,19 @@ func RenderAddonSceneHeld(screen, name, on string, held bool, root addonapi.Bloc
 // (screen.full): no name bar, its way out a × over the scene.
 func RenderAddonScenePage(screen, name, on string, held, full bool, root addonapi.Block, images func(*addonapi.Block) ([]byte, string, bool),
 	timers func(string) (time.Duration, time.Duration, bool)) (*image.RGBA, error) {
+	return RenderAddonSceneAs(screen, name, on, "", held, full, root, images, timers)
+}
+
+// RenderAddonSceneAs is RenderAddonScenePage with the card in form as well (addonapi.CardForms, "" for
+// none): a line card is drawn along the foot of the card's place, in the middle, as it is over a clock
+// across the middle.
+func RenderAddonSceneAs(screen, name, on, form string, held, full bool, root addonapi.Block, images func(*addonapi.Block) ([]byte, string, bool),
+	timers func(string) (time.Duration, time.Duration, bool)) (*image.RGBA, error) {
 	size, ok := AddonScreens[screen]
 	if !ok {
 		return nil, fmt.Errorf("display: no screen %q; there are show5, show8 and spot", screen)
 	}
-	if err := addonapi.ValidScene(on, root, nil); err != nil {
+	if err := addonapi.ValidSceneForm(on, form, root, nil); err != nil {
 		return nil, err
 	}
 	img := image.NewRGBA(image.Rect(0, 0, size.X, size.Y))
@@ -52,7 +60,7 @@ func RenderAddonScenePage(screen, name, on string, held, full bool, root addonap
 	pal := themePalette()
 	fillCanvas(img, pal.ground)
 	var drawn addonDrawn
-	sc := hostScene{Root: root, Rev: 1}
+	sc := hostScene{Root: root, Form: form, Rev: 1}
 	if on == addonapi.OnCard {
 		m := p.sceneMetrics()
 		labelH := lineH(sceneFace(p.faceKey(), m.text[0], true))
@@ -63,7 +71,13 @@ func RenderAddonScenePage(screen, name, on string, held, full bool, root addonap
 		inner := image.Rect(box.Min.X+m.pad, box.Min.Y+m.pad+labelH+m.gap[1], box.Max.X-m.pad, box.Max.Y-m.pad)
 		v := &addonCardView{id: "addon", name: name, sc: sc, images: images, pics: picturesNow}
 		var buf *image.RGBA
-		p.addonCardIn(v, box, inner, &drawn, timers, false, &buf)
+		if v.line() {
+			lay, sz := p.addonLineLaid(v, box.Dx(), &drawn, false)
+			x := box.Min.X + (box.Dx()-sz.X)/2
+			p.addonLineIn(v, image.Rect(x, box.Max.Y-sz.Y, x+sz.X, box.Max.Y), lay, &drawn, timers, false, &buf)
+		} else {
+			p.addonCardIn(v, box, inner, &drawn, timers, false, &buf)
+		}
 	} else {
 		bar, closeAt, content := p.addonPageRoomsFor(full)
 		if held {

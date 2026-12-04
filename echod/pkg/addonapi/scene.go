@@ -67,6 +67,23 @@ var BlockTypes = []string{BlockColumn, BlockRow, BlockList, BlockCard, BlockText
 // and the add-on's page is where it is used. Nor are page dots on it: a card has no pages to turn.
 var CardBlocks = []string{BlockColumn, BlockRow, BlockText, BlockChip, BlockProgress, BlockImage, BlockSpacer, BlockStepper, BlockToggle}
 
+// Card forms: how the card over the clock is drawn, the form scene.set may ask for it (SceneSet.Form).
+// With none it is the card it has always been, a box along the foot under the add-on's name.
+const (
+	// FormLine is the card as one line by the clock: the add-on's mark at its start in place of its
+	// name, then what it holds, a few words and a picture in one row, with no box around it and as wide
+	// as that needs.
+	FormLine = "line"
+)
+
+// CardForms are the forms a card may ask for.
+var CardForms = []string{FormLine}
+
+// LineBlocks are the blocks a line card may hold: words and one picture, in one row or on their own.
+// Nothing on it is pressed but the whole line, which brings the add-on's page up: a line by the clock
+// is read from across a room, and a chip on it would be a target too small to aim at.
+var LineBlocks = []string{BlockRow, BlockText, BlockImage, BlockSpacer}
+
 // Text sizes, from the theme's fonts.
 const (
 	SizeSmall = "small"
@@ -132,6 +149,8 @@ const (
 	// most a text block may have.
 	MaxLines     = 20
 	MaxCardLines = 3
+	// MaxLineDepth is how deeply a line card's blocks may nest: a row and what is in it.
+	MaxLineDepth = 2
 	// MaxWeight is the largest share of a row's or a column's room a child may ask for.
 	MaxWeight = 12
 	// MaxImages is how many images a page may hold, and a card one.
@@ -346,6 +365,7 @@ var iconName = iconPattern
 // sceneCheck is one scene being checked: its target's limits, and what it has counted so far.
 type sceneCheck struct {
 	card   bool
+	line   bool // the card in FormLine
 	timer  func(string) bool
 	ids    map[string]bool
 	blocks int
@@ -364,10 +384,24 @@ func ValidTarget(on string) bool { return on == OnPage || on == OnCard }
 // timers, for a progress tied to one; nil leaves that to the daemon. A refusal is an *Error: too_large
 // for a limit, bad_request for anything else.
 func ValidScene(on string, root Block, timer func(string) bool) error {
+	return ValidSceneForm(on, "", root, timer)
+}
+
+// ValidSceneForm is ValidScene for a card drawn in form (CardForms; "" for none, the card as it has
+// always been): a line card (FormLine) holds only LineBlocks, one row deep, its words a line each in
+// the small or the body size. Only the card has a form.
+func ValidSceneForm(on, form string, root Block, timer func(string) bool) error {
 	if !ValidTarget(on) {
 		return badScene("a scene is shown on the %q or the %q", OnPage, OnCard)
 	}
-	c := &sceneCheck{card: on == OnCard, timer: timer, ids: map[string]bool{}}
+	switch {
+	case form == "":
+	case on != OnCard:
+		return badScene("only the card has a form, not the %s", on)
+	case !slices.Contains(CardForms, form):
+		return badScene("a card's form is %s, or none", strings.Join(CardForms, ", "))
+	}
+	c := &sceneCheck{card: on == OnCard, line: form == FormLine, timer: timer, ids: map[string]bool{}}
 	if err := c.block(&root, 1, ""); err != nil {
 		return err
 	}
@@ -397,6 +431,9 @@ func (c *sceneCheck) block(b *Block, depth int, parent string) error {
 	if c.card {
 		maxDepth, maxBlocks = MaxCardDepth, MaxCardBlocks
 	}
+	if c.line {
+		maxDepth = MaxLineDepth
+	}
 	if c.blocks++; c.blocks > maxBlocks {
 		return tooLarge("a %s holds at most %d blocks", c.target(), maxBlocks)
 	}
@@ -409,6 +446,10 @@ func (c *sceneCheck) block(b *Block, depth int, parent string) error {
 		return badScene("a block has no type")
 	case !ok:
 		return badScene("there is no block %q; there are %s", b.Type, strings.Join(BlockTypes, ", "))
+	case c.line && !slices.Contains(LineBlocks, b.Type):
+		return badScene("a line card holds only %s, not %s", strings.Join(LineBlocks, ", "), what)
+	case c.line && b.Type == BlockRow && depth > 1:
+		return badScene("a line card is one row: %s does not go inside it", what)
 	case c.card && !slices.Contains(CardBlocks, b.Type):
 		return badScene("a card over the clock holds only %s, not %s", strings.Join(CardBlocks, ", "), what)
 	}
@@ -501,6 +542,12 @@ func (c *sceneCheck) block(b *Block, depth int, parent string) error {
 			return badScene("%s's size is one of %s", what, strings.Join(TextSizes, ", "))
 		case c.card && b.Size == SizeHuge:
 			return badScene("a card's words are at most %s", SizeTitle)
+		case c.line && b.Size != "" && b.Size != SizeSmall && b.Size != SizeBody:
+			return badScene("a line card's words are %s or %s", SizeSmall, SizeBody)
+		case c.line && strings.Contains(b.Text, "\n"):
+			return badScene("%s is one line on a line card, with no line break", what)
+		case c.line && b.MaxLines > 1:
+			return badScene("%s is one line on a line card, so max_lines is at most 1", what)
 		case b.Align != "" && !slices.Contains(Aligns, b.Align):
 			return badScene("%s's align is one of %s", what, strings.Join(Aligns, ", "))
 		case b.MaxLines < 0 || b.MaxLines > lines:

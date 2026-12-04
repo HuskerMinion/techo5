@@ -425,6 +425,9 @@ type renderer struct {
 	// cornered is whether the day style in hand is drawn small in a corner at the foot (Clock
 	// position), for the frame in hand.
 	cornered bool
+	// footTop is the top of the clock drawn at the foot in the frame in hand that keeps its place there
+	// (the compact clock, a style's small version), for a line card to sit just above it; 0 for none.
+	footTop int
 	// lcarsDrawn is whether LCARS's frame, its top bar included, was drawn in the frame in hand: only
 	// around the home clock (lcarsFrame).
 	lcarsDrawn bool
@@ -1122,6 +1125,20 @@ func (r *renderer) timeAndDate(now time.Time, base int, dateSuffix string) image
 	return r.timeAndDateAt(now, base, dateSuffix, 0, 0, false, 0)
 }
 
+// cornerLift is, for the compact clock in a Show 8's corner (show8Corner), the gap from its time's
+// baseline to its date's, and how much higher its time stands than the Show 5's at the same base. The
+// gap follows the text size as the faces do (up to 125%, as the time does), so the date stays close
+// under the time at 70% too. The date's line is lower and taller: the time goes up by as much, so the
+// date's foot keeps the margin it had.
+func (r *renderer) cornerLift() (gap, lift int) {
+	pct := r.textSize
+	if pct <= 0 {
+		pct = 100
+	}
+	gap = r.s(64) * min(pct, headlineMost) / 100
+	return gap, gap - r.s(48) + r.s(10)
+}
+
 // timeAndDateAt is timeAndDate lined up across as align says: -1 against left (a left edge), 0
 // centered, 1 against the right margin. Off center it is the compact clock, for a corner: the time at
 // the size of the weather's reading, the date close under it. Centered, it is the digits that are in
@@ -1133,17 +1150,9 @@ func (r *renderer) timeAndDateAt(now time.Time, base int, dateSuffix string, ali
 	if compact {
 		clock, ampmFace, dateGap = r.big, r.small, r.s(48)
 		if r.show8Corner {
-			// The gap follows the text size as the faces do (up to 125%, as the time does), so the date
-			// stays close under the time at 70% too.
-			pct := r.textSize
-			if pct <= 0 {
-				pct = 100
-			}
-			gap := r.s(64) * min(pct, headlineMost) / 100
+			gap, lift := r.cornerLift()
 			clock, ampmFace, dateFace, dateGap, dateRoom = r.cornerTime, r.cornerWords, r.cornerWords, gap, r.w*64/100
-			// The date's line is lower and taller: the time goes up by as much, so the date's foot keeps
-			// the margin it had.
-			base -= gap - r.s(48) + r.s(10)
+			base -= lift
 		}
 	}
 	hour := clockHM(now)
@@ -1241,6 +1250,7 @@ func (r *renderer) clockLeft(hw, gap, aw int) int {
 // timers. With timers the clock moves up to make room. The next alarm, when it is within a day, follows
 // the date.
 func (r *renderer) bigClock(s scene) {
+	r.footTop = 0
 	defer r.styleNameTag(s)
 	defer r.lcarsFrame()
 	bigTimer := timerStyle() == timerBig && len(runningTimers(s)) > 0
@@ -1332,6 +1342,16 @@ func (r *renderer) bigClock(s scene) {
 		left = r.callButtonRect().Max.X + r.s(24)
 	}
 	r.show8Corner = foot && align != 0 && show8Clock()
+	if foot {
+		// The compact clock's top, for a line card above it: on a Show 8's corner its larger time, which
+		// stands higher (cornerLift).
+		face, top := r.big, base
+		if r.show8Corner {
+			_, lift := r.cornerLift()
+			face, top = r.cornerTime, base-lift
+		}
+		r.footTop = top - capHeight(face)
+	}
 	r.setDateAt(r.timeAndDateAt(s.now, base, suffix, align, left, foot, r.clockRoof(s)).Inset(-r.s(16)))
 	r.show8Corner = false
 	if timers {
