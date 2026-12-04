@@ -34,45 +34,25 @@ func TestSavingWhereRepliesPlay(t *testing.T) {
 	}
 }
 
-// Choosing a player where there was none, or clearing it, has Home Assistant reconnect to read what the
-// device now says it is (#715); one player for another, or a save that is refused, does not.
+// Where replies play changes nothing Home Assistant reads as it connects while replies come by url
+// (#858), so no save asks for a reconnect. The one case that does, a device asking for the stream after
+// a url it could not fetch, is voice's (TestWantedFollowsThePlayerOnlyAfterAFailedUrl).
 func TestWhereRepliesPlayReconnectsOnlyWhenItMatters(t *testing.T) {
 	config.Use(filepath.Join(t.TempDir(), "state.json"))
 	reconnects := countReconnects(t)
-	// Long enough that a reconnect asked for is still waiting when the test looks.
-	whenIdle.look = 50 * time.Millisecond
-	// settled waits for the reconnects to come to want, and says how many there are.
-	settled := func(want int32) int32 {
-		for range 1000 {
-			if reconnects.Load() >= want {
-				break
-			}
-			time.Sleep(time.Millisecond)
-		}
-		return reconnects.Load()
-	}
 	asked := func() bool {
 		whenIdle.mu.Lock()
 		defer whenIdle.mu.Unlock()
 		return whenIdle.pending
 	}
-	for _, step := range []struct {
-		player string
-		want   int32
-	}{
-		{"media_player.kitchen", 1}, // chosen
-		{"media_player.office", 1},  // another player
-		{"light.kitchen", 1},        // refused
-		{"", 2},                     // cleared
-		{" ", 2},                    // still cleared
-	} {
-		before := reconnects.Load()
-		saveReplyPlayer(step.player)
-		if asked() != (step.want > before) {
-			t.Fatalf("after %q: a reconnect asked for is %v", step.player, asked())
+	for _, player := range []string{"media_player.kitchen", "media_player.office", "light.kitchen", "", " "} {
+		saveReplyPlayer(player)
+		if asked() {
+			t.Fatalf("after %q: a reconnect was asked for", player)
 		}
-		if got := settled(step.want); got != step.want {
-			t.Fatalf("after %q: %d reconnects, want %d", step.player, got, step.want)
-		}
+	}
+	time.Sleep(20 * time.Millisecond)
+	if n := reconnects.Load(); n != 0 {
+		t.Fatalf("%d reconnects, want none", n)
 	}
 }

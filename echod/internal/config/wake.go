@@ -539,24 +539,29 @@ func (w WakeWriter) word(f func(*WakeWord)) error {
 	})
 }
 
-// Delivery is how a spoken reply reaches the device. It is per slot because a local pipeline and a
-// cloud one differ in how long the audio takes to start, so the trade between starting sooner and
-// not gapping is not the same for both.
+// Delivery is when and through what cushion a spoken reply from Home Assistant starts playing. It is per
+// slot because a local pipeline and a cloud one differ in how long the audio takes to start, so the
+// trade between starting sooner and not pausing is not the same for both. The reply itself comes from
+// the url Home Assistant serves it at, at the announcement rate, for every value (#858); Home Assistant
+// streams it over the API only to a device that could not fetch that url (voice.Offer).
 type Delivery string
 
 const (
-	// DeliveryWhole fetches the reply from the url Home Assistant serves it at. It cannot gap and it
-	// says when the audio has ended, which the stream does not.
+	// DeliveryWhole fetches the reply from its url once the agent has written it, and plays it as it
+	// arrives through a fixed cushion (media.AnnounceBuffer), given up on if it stops arriving. The
+	// default. Its name is from when it was the alternative to the stream over the API.
 	DeliveryWhole Delivery = "whole"
 
-	// DeliveryStream takes the reply over the API as it is generated. It starts sooner and it can gap:
-	// the chunks arrive at about the rate they play, so any hiccup splices silence into a word.
+	// DeliveryStream fetches the reply from its url once the agent has written it, as DeliveryWhole
+	// does, and plays it as it arrives through the slot's Reply buffer, the cushion the stream over the
+	// API played through when this was that stream. On a connection that still streams (voice.Offer),
+	// it is that stream.
 	DeliveryStream Delivery = "stream"
 
 	// DeliveryEarly fetches the reply from its url as soon as Home Assistant says it can be, while the
-	// agent is still writing it, and plays it as it arrives. It starts soonest, and it can pause where
-	// the agent is slower than the speech, mostly between sentences, since that is where text to
-	// speech cuts it.
+	// agent is still writing it, and plays it as it arrives through the Reply buffer. It starts
+	// soonest, and it can pause where the agent is slower than the speech, mostly between sentences,
+	// since that is where text to speech cuts it.
 	DeliveryEarly Delivery = "early"
 )
 

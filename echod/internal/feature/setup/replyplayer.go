@@ -7,6 +7,7 @@ import (
 	"net/http"
 
 	"github.com/HuskerMinion/techo5/echod/internal/config"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/voice"
 )
 
 // replyPlayerSection is where the assistant's spoken replies play: this device, or another Home
@@ -35,18 +36,18 @@ func replyPlayerSummary(player string) []string {
 
 // saveReplyPlayer keeps the player, or says why it is not one.
 //
-// Choosing a player where there was none, or clearing it, changes what the device tells Home Assistant
-// it is (voice.FeaturesFor; media.FormatsFor is the same either way since #858), so that replies sent
-// elsewhere are made at full quality (#715). Home Assistant reads both only as it connects, so a reconnect follows once the device is
-// idle (reconnect.go). One player for another changes neither, and needs none.
+// Where replies play changes what the device tells Home Assistant it is (voice.Wanted) only on a device
+// that asks for replies over the API because it could not fetch one from its url: the stream is for
+// this speaker, not a player. Home Assistant reads it only as it connects, so a reconnect follows once
+// the device is idle (reconnect.go) when it changes. Otherwise the device offers the same either way,
+// and replies come at full quality to this speaker and to a player alike (#715, #858).
 func saveReplyPlayer(v string) string {
-	was := config.Get().Brain.RepliesElsewhere()
+	was := voice.Wanted()
 	if err := config.Set().Brain().SetReplyPlayer(v); err != nil {
 		return err.Error()
 	}
-	elsewhere := config.Get().Brain.RepliesElsewhere()
-	slog.Info("setup page: where replies play was set", "elsewhere", elsewhere)
-	if elsewhere != was {
+	slog.Info("setup page: where replies play was set", "elsewhere", config.Get().Brain.RepliesElsewhere())
+	if voice.Wanted() != was {
 		whenIdle.ask()
 	}
 	return ""

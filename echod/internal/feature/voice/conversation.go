@@ -460,8 +460,8 @@ type reply struct {
 	url    string
 	stream *stream
 
-	// early is a reply fetched from url as it is written (DeliveryEarly): the url sent again at the
-	// end is the same reply.
+	// early is a reply fetched from url as it arrives, through the slot's Reply buffer (Streamed, or
+	// Early, where the url sent again at the end is the same reply).
 	early bool
 
 	// id tells this reply's evPlaying from a stopped one's. Zero is no reply.
@@ -889,47 +889,50 @@ func (c *conversation) turnEvent(e event) {
 		// The turn has to be claimed before the audio arrives: Home Assistant closes the run as soon
 		// as it has handed over the text, and a turn still only thinking would take that as the end
 		// and go idle, discarding everything that followed.
-		if c.phase != phaseIdle && wakeword.Delivery(c.slot) == config.DeliveryStream && replyPlayer() == "" {
+		if c.phase != phaseIdle && c.streamsReply() {
 			c.speak("")
 		}
 
 	case evEarlyReply:
 		if c.phase == phaseIdle || c.phase == phaseReplying || c.runURL == "" ||
-			wakeword.Delivery(c.slot) != config.DeliveryEarly {
+			wakeword.Delivery(c.slot) != config.DeliveryEarly || c.streamsReply() {
 			return
 		}
 		// A player chosen for replies is handed the url now too, rather than once the reply is written
 		// and downloaded (#707): playElsewhere sees the reply is early.
 		slog.Info("reply fetched early", "slot", c.slot+1)
-		c.speakEarly(c.runURL)
+		c.speakReply(c.runURL, true, true)
 
 	case evReplyURL:
-		// Home Assistant serves the reply whole as well as streaming it over the API, and this
-		// arrives before the first streamed byte. Fetching cannot gap: the streamed copy arrives at
-		// about the rate it plays out, so any hiccup empties the queue and silence lands in the
-		// middle of a word. HTTP also says when the audio has ended, which the stream does not.
+		// The url is where Home Assistant serves the reply, at the announcement rate, as it is made:
+		// how every reply played here comes (FeaturesFor). It arrives once the agent has written the
+		// reply; the speech may still be being made, and plays as it arrives.
 		//
-		// Which of the two runs is the slot's setting, so ignoring the url here leaves the streamed
+		// On a connection offered the speaker the reply is streamed over the API as well, as 16 kHz,
+		// and this arrives before the first streamed byte. Ignoring the url then leaves the streamed
 		// copy to arrive on its own, exactly as it would have if Home Assistant had sent no url.
-		if c.phase == phaseIdle {
+		if c.phase == phaseIdle || c.streamsReply() {
 			return
 		}
-		// A player chosen for replies needs the url, whatever the slot's setting is. So does a reply
-		// on a connection told the device has no speaker of its own (Offer): no streamed copy is
-		// coming, as for a player cleared on the setup page before Home Assistant has reconnected.
-		if wakeword.Delivery(c.slot) == config.DeliveryStream && replyPlayer() == "" && streamedReplies() {
-			return
-		}
-		// Already playing as it is written, here or on the chosen player: this is the same reply, and
-		// sending it again would have the player say it twice. Without the offer (an agent that does
-		// not stream), it is still fetched here as it arrives rather than whole; a player is sent it
-		// whole, as it always was.
-		if wakeword.Delivery(c.slot) == config.DeliveryEarly {
+		// A player chosen for replies is sent the url whole, whatever the slot's setting is, as it
+		// always was; Early's reply already playing there is not sent again (below).
+		switch wakeword.Delivery(c.slot) {
+		case config.DeliveryEarly:
+			// Already playing as it is written, here or on the chosen player: this is the same reply,
+			// and sending it again would have it said twice. Without the offer (an agent that does not
+			// stream), it is fetched here as it arrives, as Streamed is.
 			if c.phase == phaseReplying && c.reply.early {
 				return
 			}
 			if replyPlayer() == "" {
-				c.speakEarly(e.url)
+				c.speakReply(e.url, true, false)
+				return
+			}
+		case config.DeliveryStream:
+			// Streamed plays the url as it arrives through the slot's Reply buffer, which is what the
+			// stream over the API was played through.
+			if replyPlayer() == "" {
+				c.speakReply(e.url, true, false)
 				return
 			}
 		}
@@ -1473,18 +1476,26 @@ func (c *conversation) think() {
 	c.showPhase(wakeword.ThinkingEffect(c.slot))
 }
 
+// streamsReply is whether this turn's reply plays from the copy Home Assistant streams over the API
+// rather than from its url: only on a connection offered the speaker (streamedReplies), for a reply
+// played here, and for a slot set to Streamed or on a device whose fetch of a reply failed
+// (urlUnreachable), where the url would fail again.
+func (c *conversation) streamsReply() bool {
+	return streamedReplies() && replyPlayer() == "" &&
+		(wakeword.Delivery(c.slot) == config.DeliveryStream || urlUnreachable.Load())
+}
+
 // speak moves to playing the reply. url is empty when it is arriving over the API instead.
 //
 // Either way it becomes one claim on the speaker, so silencing it stops the whole errand: a fetch
 // still downloading is abandoned rather than arriving to play into a canceled turn, and a stream
 // still receiving stops taking chunks.
-func (c *conversation) speak(url string) { c.speakReply(url, false) }
+func (c *conversation) speak(url string) { c.speakReply(url, false, false) }
 
-// speakEarly moves to playing a reply fetched from url while Home Assistant is still writing it,
-// played as it arrives through the same cushion as a streamed one.
-func (c *conversation) speakEarly(url string) { c.speakReply(url, true) }
-
-func (c *conversation) speakReply(url string, early bool) {
+// speakReply is speak, for a reply fetched from url as it arrives through the slot's Reply buffer, the
+// cushion a streamed one plays through, when early. offered is a reply fetched while Home Assistant is
+// still writing it (Early, from the offer), whose failure says nothing about the url.
+func (c *conversation) speakReply(url string, early, offered bool) {
 	c.stopStreaming()
 	c.enter(phaseReplying)
 	c.replies++
@@ -1548,11 +1559,11 @@ func (c *conversation) speakReply(url string, early bool) {
 		if err := held.Err(); err != nil {
 			slog.Error("playing the reply failed", "url", url, "err", err)
 			// A url that cannot be fetched would be silence every turn; the streamed copy arrives
-			// over the connection the device already has. Not for an early fetch: it starts before the
-			// agent has written anything, so a slow agent or a dropped connection fails it once, which
-			// says nothing about the next turn.
-			if url != "" && !early {
-				wakeword.Get().FallBackToStream(slot)
+			// over the connection the device already has (replyURLFailed). Not for a fetch from the
+			// early offer: it starts before the agent has written anything, so a slow agent or a dropped
+			// connection fails it once, which says nothing about the next turn.
+			if url != "" && !offered {
+				replyURLFailed(slot)
 			}
 		}
 		c.post(event{kind: evPlayed, at: held.Quiet()})
@@ -2405,7 +2416,9 @@ func (c *conversation) reported(dry time.Time) {
 		return
 	}
 
-	seconds := float64(s.bytes) / float64(2*mic.Rate)
+	// At the rate each piece came at (the voice rate over the API, the card's from a url), not the
+	// microphone's: a 48 kHz reply counted at 16 kHz reads three times its length and hides any gap.
+	seconds := s.speech.Seconds()
 	took := dry.Sub(s.playingAt).Seconds()
 
 	slog.Info("reply played",

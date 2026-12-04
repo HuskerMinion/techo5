@@ -437,14 +437,16 @@ pipeline rather than the device: Home Assistant is replying in text only.
      page, **Status → Download diagnostics** gives the last of it, and that file can go straight
      into an issue. With SSH on, the whole log is `/data/techo5-linux/techo5.log` (`echod.log` on
      the Dot).
-4. **Reply delivery.** The device has a Reply delivery setting: *Whole file* fetches the reply and
-   plays it, *Streamed* plays it as it arrives. Whole file is the default because it survives a slow
-   network better, but it needs to be able to reach the address Home Assistant gives it for the audio.
-   Where it cannot, the device falls back to the streamed copy on its own (releases from 2026-09-20
-   on), and setting Reply delivery to **Streamed** makes that permanent. *Early* fetches the reply
-   while the agent is still writing it, when Home Assistant offers that (an agent that streams its
-   answer): long answers start sooner, at the cost of a possible pause where the agent is slower
-   than the speech.
+4. **The reply's address.** Replies come from an address Home Assistant gives the device for the
+   audio, at full quality, and play as the speech arrives. The device has to be able to reach that
+   address. Where it cannot, it says so in its log (`the reply could not be fetched from Home
+   Assistant`) and asks Home Assistant for the replies over its own connection instead, at 16 kHz,
+   until it restarts; that reply is the one lost. Fixing the address (below) brings full-quality
+   replies back after a restart. The **Reply delivery** setting only chooses how the audio is
+   buffered: *Whole file* (the default) and *Streamed* fetch the reply once the agent has written it,
+   *Early* while the agent is still writing it, when Home Assistant offers that (an agent that
+   streams its answer): long answers start sooner, at the cost of a possible pause where the agent is
+   slower than the speech.
 5. **Home Assistant on HTTPS with its own certificate.** If Home Assistant's address is `https://` with
    a self-signed certificate, or one issued for a different name than the one the device is given,
    the device refuses the download and the log says `x509: certificate`. The fix that keeps checking

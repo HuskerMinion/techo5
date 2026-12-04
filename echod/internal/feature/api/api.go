@@ -117,8 +117,8 @@ func (a *API) serverFor(k *esphome.PSK) *esphome.Server {
 	// Home Assistant adding the device after that finds the device in it.
 	info := a.info
 	info.SuggestedArea = config.Get().Home.Area
-	// What the voice satellite can do likewise: a reply player chosen on the setup page takes the
-	// speaker out of it (voice.FeaturesFor), and the page reconnects for the change.
+	// What the voice satellite can do likewise: the speaker is offered only once a reply could not be
+	// fetched from its url (voice.Offer), and the device reconnects for the change.
 	info.VoiceFeatures = voiceFeatures()
 	return &esphome.Server{
 		Addr:         a.addr,

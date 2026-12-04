@@ -51,41 +51,75 @@ const Features = esphome.DefaultVoiceFeatures |
 	esphome.FeatureTimers |
 	esphome.FeatureMultiChannelAudio
 
-// FeaturesFor is Features for a device whose replies play on another media player (elsewhere) or on
-// its own speaker.
+// FeaturesFor is Features as offered to Home Assistant: without the speaker flag, unless streamed asks
+// for replies over the API.
 //
 // The speaker flag is what has Home Assistant stream the reply over the API, and with it Home Assistant
-// also makes the reply as 16 kHz mono WAV, whatever the device's media player asks for (#715), which
-// this speaker plays through its voice resampler. That is a poor form for a better speaker in another
-// room: a reply sent there arrives already cut to the band of a telephone. Without the flag Home
-// Assistant makes the reply in the media player's announcement format (media.FormatsFor), the card's
-// full rate, and still says where it is at TTS_END, which is all a reply sent elsewhere has ever used:
-// its url. A reply the player does not take is fetched from the same url and played here at that rate,
-// as an announcement is (#858).
-func FeaturesFor(elsewhere bool) esphome.VoiceFeature {
-	if elsewhere {
-		return Features &^ esphome.FeatureSpeaker
+// also makes the reply as 16 kHz mono WAV, whatever the device's media player asks for (#715): the band
+// of a telephone, on this speaker as on a better one in another room. Without the flag Home Assistant
+// makes the reply in the media player's announcement format (media.FormatsFor), the card's full rate,
+// and says where it is at TTS_END. A reply sent elsewhere has only ever used that url; one played here
+// is fetched from it and plays at that rate, as an announcement does (#858). Fetching starts as soon as
+// the url comes, which is before the speech is all made (Home Assistant serves it as it is written), so
+// a reply starts no later than a streamed one, which waited for its cushion. Announcements, starting a
+// conversation and timers do not depend on the flag.
+//
+// streamed is the exception: a device that could not fetch a reply from its url (urlUnreachable)
+// asks for the stream again, which reaches it over the connection it already has.
+func FeaturesFor(streamed bool) esphome.VoiceFeature {
+	if streamed {
+		return Features
 	}
-	return Features
+	return Features &^ esphome.FeatureSpeaker
 }
 
-// unstreamed is whether the connection being served was told the device has no speaker of its own
-// (FeaturesFor), so Home Assistant sends no reply over the API and only its url. The zero value is the
-// device's usual offer.
-var unstreamed atomic.Bool
+// urlUnreachable is a reply this device could not fetch from the url Home Assistant gave for it: its
+// internal url not reachable from here, or a certificate refused. Until the device restarts, it asks
+// for replies over the API instead (Offer), as falling back to Streamed did when that setting was the
+// stream. It is not saved: a fixed address is tried again after a restart, which costs one reply if it
+// is still broken, rather than the device keeping the poorer replies for good.
+var urlUnreachable atomic.Bool
 
-// Offer is the voice features to tell the next connection about, for where replies play now. Home
-// Assistant reads them once per connection, so they are worked out afresh for each one, and what was
-// offered is kept: until the reconnect that follows a change, a turn goes by what this connection was
-// told rather than by the setting (streamedReplies).
+// askReconnect has Home Assistant connect again once the device is idle; a test has its own.
+var askReconnect = func() { wakeword.ReconnectWhenIdle() }
+
+// replyURLFailed is a reply fetched from its url once it was written that failed before any audio:
+// replies are asked for over the API from the next connection, which is had once the device is idle.
+// Once until restart. Where replies play on another player, the stream would not reach it and is not
+// asked for (Wanted).
+func replyURLFailed(slot int) {
+	if urlUnreachable.Swap(true) {
+		return
+	}
+	slog.Warn("the reply could not be fetched from Home Assistant; asking for replies over the API until restart",
+		"slot", slot+1)
+	if Wanted()&esphome.FeatureSpeaker != 0 {
+		askReconnect()
+	}
+}
+
+// streamed is whether the connection being served was offered the speaker (FeaturesFor), so Home
+// Assistant streams replies over the API on it as well as giving their url. The zero value is the
+// device's usual offer, without it.
+var streamed atomic.Bool
+
+// Wanted is the voice features the device would offer a connection now: the speaker only where a
+// reply's url could not be fetched and replies play here.
+func Wanted() esphome.VoiceFeature {
+	return FeaturesFor(urlUnreachable.Load() && !config.Get().Brain.RepliesElsewhere())
+}
+
+// Offer is the voice features to tell the next connection about (Wanted). Home Assistant reads them
+// once per connection, so they are worked out afresh for each one, and what was offered is kept: until
+// the reconnect that follows a change, a turn goes by what this connection was told (streamedReplies).
 func Offer() esphome.VoiceFeature {
-	f := FeaturesFor(config.Get().Brain.RepliesElsewhere())
-	unstreamed.Store(f&esphome.FeatureSpeaker == 0)
+	f := Wanted()
+	streamed.Store(f&esphome.FeatureSpeaker != 0)
 	return f
 }
 
 // streamedReplies is whether Home Assistant is streaming replies over the API on this connection.
-func streamedReplies() bool { return !unstreamed.Load() }
+func streamedReplies() bool { return streamed.Load() }
 
 type Voice struct {
 	vs        *esphome.VoiceSatellite

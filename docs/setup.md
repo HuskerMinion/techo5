@@ -1715,8 +1715,10 @@ Each wake word's own settings are on a sub-device of its own in Home Assistant, 
 - **Wake word tone**: the sound it makes when it wakes.
 - **Wake word effect**, **Thinking effect** and **Replying effect**: what the ring shows (the Dot
   only: a Show or Spot has no ring).
-- **Reply delivery**: the answer as a whole file, streamed as it comes, or early, while the agent is
-  still writing it.
+- **Reply delivery**: when the device starts on the answer, which always comes at full quality from the
+  address Home Assistant serves it at. *Whole file* (the default) fetches it once the agent has
+  written it, with a fixed cushion; *Streamed* does the same through the **Reply buffer** you set;
+  *Early* starts while the agent is still writing it, through the Reply buffer too.
 - **Follow-up time**, **Follow-ups in a row** and **Follow-up tone**: listening after an answer,
   below.
 - **Max listening time** (5 to 60 seconds) and **Max thinking time** (5 to 300 seconds): how long a
@@ -1863,10 +1865,9 @@ What goes and what stays:
 - With Reply delivery set to *Early*, the player is handed the reply as soon as Home Assistant starts
   making its speech, so a long answer starts there while the agent is still writing it, as it does on
   this device. Otherwise the reply is sent once it is written.
-- While a player is chosen, Home Assistant makes the replies at full quality (48 kHz) rather than the
-  16 kHz this device's own speaker needs, so they sound as good on the other speaker as it can play
-  them. Choosing a player or clearing the box has Home Assistant reconnect to the device once it is
-  idle, which is when the change takes effect; a reply that falls back to this device still plays.
+- Home Assistant makes the replies at full quality (48 kHz), for the player as for this device's own
+  speaker, so they sound as good on the other speaker as it can play them. Choosing a player or
+  clearing the box takes effect with the next reply.
 
 Listening again after a reply: this device cannot hear when another speaker finishes. It waits for the
 length of the reply plus two seconds, then listens, so a question gets its answer without the wake
