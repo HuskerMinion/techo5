@@ -3,8 +3,11 @@
 package video
 
 import (
+	"context"
 	"errors"
 	"log/slog"
+	"math"
+	"net"
 	"strconv"
 	"strings"
 	"sync"
@@ -16,6 +19,7 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/config"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/media"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/hook"
+	"github.com/HuskerMinion/techo5/echod/internal/lib/netguard"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/panelctl"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/safe"
 )
@@ -43,6 +47,12 @@ const appAnswersIn = 15 * time.Second
 // so a video left paused on either device frees itself the same way.
 const pausedFor = 30 * time.Minute
 
+// reconnectGrace is how long the app gets, after the control line connects again, to say what it is
+// showing. A live app resyncs at once; one that restarted into an empty screen says nothing, and by
+// then the state kept from before its death is a lie: video_state would say playing forever.
+// A variable for the tests, which will not wait three seconds to find out.
+var reconnectGrace = 3 * time.Second
+
 // Feature is the panel's video player: a mirror of what the app is playing.
 type Feature struct {
 	on, dlna     *esphome.Switch
@@ -57,6 +67,7 @@ type Feature struct {
 	seq    uint64
 	cur    *State // the video up, as the app last said; nil with nothing playing
 	acked  bool   // the app has said something about the video up: it is alive, however slow
+	grace  uint64 // video to drop if the app says nothing about it since the line reconnected
 	ended  uint64
 	failed uint64
 	err    string
@@ -114,6 +125,7 @@ func build() *Feature {
 		}
 	})
 	safe.Go("video state", f.tell)
+	panelctl.OnConnect(f.reconnected)
 	return f
 }
 
@@ -221,6 +233,9 @@ func (f *Feature) Play(req Request) (uint64, error) {
 	if ownHost(u.Hostname()) {
 		return 0, errors.New("the device does not fetch from itself")
 	}
+	if err := reachable(u.Hostname()); err != nil {
+		return 0, err
+	}
 	title := strings.Join(strings.Fields(req.Title), " ") // the line carries words, not runs of space
 	f.mu.Lock()
 	f.seq++
@@ -241,6 +256,29 @@ func (f *Feature) Play(req Request) (uint64, error) {
 	return id, nil
 }
 
+// reachable resolves the host now and refuses what netguard would refuse at connect time. On the
+// Show the kernel fence keeps the decoder off the device; here the connection is Android's, made
+// past echod's dialer and past any fence, so the only moment this side can look is before the line
+// goes. The app checks again when it connects and re-checks every redirect hop, for what DNS or a
+// media server may change between the two.
+func reachable(host string) error {
+	if net.ParseIP(host) != nil {
+		return nil // CheckURL and ownHost have already had their say about a written-out address
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	ips, err := net.DefaultResolver.LookupIP(ctx, "ip", host)
+	if err != nil {
+		return errors.New("the address does not resolve: " + host)
+	}
+	for _, ip := range ips {
+		if netguard.Refused(ip) {
+			return errors.New("the address resolves to " + ip.String() + ", which the panel will not fetch from")
+		}
+	}
+	return nil
+}
+
 // stalled is a play the app said nothing about: it died. One that answered and is still loading is
 // left to its own devices — a transcode can take a while, and MediaPlayer says so itself when a
 // stream truly cannot play.
@@ -258,6 +296,32 @@ func (f *Feature) stalled(id uint64) {
 	f.Changed.Emit(struct{}{})
 }
 
+// reconnected is the control line coming back. If the app is showing something it will say so right
+// away (the app resyncs on connect); a word about the video up calls off the drop below. An app that
+// died with a video up, or restarted into an empty screen, says nothing — and the video it was
+// showing died with it, whatever this side still believes.
+func (f *Feature) reconnected() {
+	f.mu.Lock()
+	if f.cur == nil {
+		f.mu.Unlock()
+		return
+	}
+	id := f.cur.ID
+	f.grace = id
+	f.mu.Unlock()
+	time.AfterFunc(reconnectGrace, func() {
+		f.mu.Lock()
+		if f.grace != id || f.cur == nil || f.cur.ID != id {
+			f.mu.Unlock()
+			return // it answered, or something newer is up: nothing to drop
+		}
+		f.grace, f.cur = 0, nil
+		f.mu.Unlock()
+		slog.Info("video: the app came back with nothing up; state dropped", "id", id)
+		f.Changed.Emit(struct{}{})
+	})
+}
+
 // Stop ends the video, whatever the app makes of that.
 func (f *Feature) Stop() {
 	f.mu.Lock()
@@ -272,14 +336,19 @@ func (f *Feature) Stop() {
 }
 
 // StopID ends video id if it is still the one up: a controller stopping its own video does not
-// stop the next one somebody else started.
+// stop the next one somebody else started. Checked and cleared under one lock, so nothing can slip
+// in between and be stopped by mistake.
 func (f *Feature) StopID(id uint64) {
 	f.mu.Lock()
-	cur := f.cur != nil && f.cur.ID == id
-	f.mu.Unlock()
-	if cur {
-		f.Stop()
+	if f.cur == nil || f.cur.ID != id {
+		f.mu.Unlock()
+		return
 	}
+	f.cur = nil
+	f.mu.Unlock()
+	slog.Info("video: stopped", "id", id)
+	panelctl.Tell("video stop")
+	f.Changed.Emit(struct{}{})
 }
 
 // Pause and Resume ask the app to hold and carry on; the phase itself comes back from it.
@@ -290,9 +359,9 @@ func (f *Feature) Resume() { panelctl.Tell("video resume") }
 // the one that moves. It answers with the new pos, which is what carries the seek home.
 func (f *Feature) Seek(id uint64, to time.Duration) error {
 	f.mu.Lock()
-	cur := f.cur
+	movable := f.cur != nil && f.cur.ID == id && f.cur.Dur > 0
 	f.mu.Unlock()
-	if cur == nil || cur.ID != id || cur.Dur <= 0 {
+	if !movable {
 		return ErrNotSeekable
 	}
 	panelctl.Tell("video seek " + strconv.FormatUint(id, 10) + " " + strconv.FormatInt(int64(to.Seconds()), 10))
@@ -305,15 +374,14 @@ func (f *Feature) Seek(id uint64, to time.Duration) error {
 // live one, which cannot be moved.
 func (f *Feature) Seekable(id uint64) (ok, known bool) {
 	f.mu.Lock()
-	cur := f.cur
-	f.mu.Unlock()
-	if cur == nil || cur.ID != id {
+	defer f.mu.Unlock()
+	if f.cur == nil || f.cur.ID != id {
 		return false, true
 	}
 	switch {
-	case cur.Dur > 0:
+	case f.cur.Dur > 0:
 		return true, true
-	case cur.Phase == Loading:
+	case f.cur.Phase == Loading:
 		return false, false
 	default:
 		return false, true
@@ -389,6 +457,7 @@ func (f *Feature) appSays(args []string) {
 	f.mu.Lock()
 	if f.cur != nil && f.cur.ID == id {
 		f.acked = true // any word is a word: the app is alive
+		f.grace = 0    // and it has called off the drop a reconnect armed
 	}
 	f.mu.Unlock()
 	switch args[0] {
@@ -421,6 +490,9 @@ func (f *Feature) appState(id uint64, phase Phase) {
 	switch {
 	case f.cur == nil && phase != Idle:
 		f.cur = &State{ID: id, Phase: phase}
+		if id > f.seq {
+			f.seq = id // the next play must not hand out an id the app is already answering about
+		}
 		slog.Info("video: the app is showing something already", "id", id, "phase", phase)
 	case f.cur != nil && f.cur.ID == id:
 		f.cur.Phase = phase
@@ -440,8 +512,9 @@ func (f *Feature) appState(id uint64, phase Phase) {
 func (f *Feature) appPos(id uint64, pos, dur string) {
 	p, err1 := strconv.ParseFloat(pos, 64)
 	d, err2 := strconv.ParseFloat(dur, 64)
-	if err1 != nil || err2 != nil {
-		return
+	if err1 != nil || err2 != nil || math.IsNaN(p) || math.IsInf(p, 0) || p < 0 ||
+		math.IsNaN(d) || math.IsInf(d, 0) || d < 0 {
+		return // ParseFloat takes "NaN" and "-12" for numbers; a player is not owed the courtesy
 	}
 	f.mu.Lock()
 	if f.cur != nil && f.cur.ID == id {
@@ -464,38 +537,39 @@ func (f *Feature) appEnded(id uint64) {
 }
 
 // appError is the app saying video id could not be played, or died playing it: the text goes to the
-// error sensor, where Video Assistant reads it and decides what to re-normalize.
+// error sensor, where Video Assistant reads it and decides what to re-normalize. A word about a
+// video that is no longer up is stale — the app is slow, not wrong — and says nothing about the
+// video up, so it is dropped rather than filling the sensor with somebody else's failure.
 func (f *Feature) appError(id uint64, text string) {
 	f.mu.Lock()
-	f.failed, f.err, f.errAt = id, text, time.Now()
-	current := f.cur != nil && f.cur.ID == id
-	if current {
-		f.cur = nil
+	if f.cur == nil || f.cur.ID != id {
+		f.mu.Unlock()
+		return
 	}
+	f.failed, f.err, f.errAt = id, text, time.Now()
+	f.cur = nil
 	f.mu.Unlock()
 	f.lastErr.Set(clip(text, 250))
 	slog.Warn("video: the app could not play it", "id", id, "err", text)
-	if current {
-		f.Changed.Emit(struct{}{})
-	}
+	f.Changed.Emit(struct{}{})
 }
 
 // The package's own calls, which the DLNA renderer and the setup page use on every device.
 
-func Play(req Request) (uint64, error) { return Get().Play(req) }
-func Stop()                            { Get().Stop() }
-func StopID(id uint64)                 { Get().StopID(id) }
-func Pause()                           { Get().Pause() }
-func Resume()                          { Get().Resume() }
+func Play(req Request) (uint64, error)       { return Get().Play(req) }
+func Stop()                                  { Get().Stop() }
+func StopID(id uint64)                       { Get().StopID(id) }
+func Pause()                                 { Get().Pause() }
+func Resume()                                { Get().Resume() }
 func Seek(id uint64, to time.Duration) error { return Get().Seek(id, to) }
 func Seekable(id uint64) (ok, known bool)    { return Get().Seekable(id) }
 func Refit(id uint64) (Aspect, error)        { return Get().Refit(id) }
 func Refittable(id uint64) (ok, known bool)  { return Get().Refittable(id) }
 func Running() bool                          { return Get().Running() }
-func Current() State                   { return Get().State() }
-func SetOn(on bool)                    { Get().SetOn(on) }
-func SetDLNA(on bool)                  { Get().SetDLNA(on) }
-func Listen(fn func())                 { Get().Changed.Listen(func(struct{}) { fn() }) }
+func Current() State                         { return Get().State() }
+func SetOn(on bool)                          { Get().SetOn(on) }
+func SetDLNA(on bool)                        { Get().SetDLNA(on) }
+func Listen(fn func())                       { Get().Changed.Listen(func(struct{}) { fn() }) }
 
 // DLNAOn is whether the DLNA renderer takes videos now. Android's own decoder is always installed
 // here, so the two switches are all it takes.
