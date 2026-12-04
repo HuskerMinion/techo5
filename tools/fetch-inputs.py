@@ -19,7 +19,8 @@ What it fetches, over HTTPS from Alpine's CDN and GitHub:
   dot:        apks-dot/, apks-bt-dot/,    techo5-dot's tools/linux/packages-rescue.txt, packages-bt.txt and
               apks-rootfs-dot/            packages-rootfs.txt (the last only unpacked into the root filesystem)
               apks-hotspot-dot/,          packages-hotspot.txt (the Dots that open the sign-in hotspot) and
-              apks-donut-dot/             packages-donut.txt (the Echo Dot 3rd gen's image only)
+              apks-donut-dot/,            packages-donut.txt (the Echo Dot 3rd gen's image only) and
+              apks-brownie-dot/           packages-brownie.txt (the Echo Dot 4th gen's image only)
 
 A package list names exact versions. Alpine keeps only the newest build of each package, so when a listed
 one is gone the newest is taken and the script says so (docs/building.md, "Package versions"). Nothing is
@@ -298,8 +299,9 @@ def main():
         # flashed to a partition of a fixed size, so what only the running system needs goes here.
         get_list(os.path.join(lists, 'packages-rootfs.txt'), os.path.join(out, 'apks-rootfs-dot'), out, keep)
         # The sign-in hotspot's, in a checkout that has them: dnsmasq for the Dots that open one, and the
-        # Echo Dot 3rd gen's and the Echo Input's hostapd.
-        for lst, d in (('packages-hotspot.txt', 'apks-hotspot-dot'), ('packages-donut.txt', 'apks-donut-dot')):
+        # Echo Dot 3rd gen's and the Echo Input's hostapd; the Echo Dot 4th gen's UBI tools.
+        for lst, d in (('packages-hotspot.txt', 'apks-hotspot-dot'), ('packages-donut.txt', 'apks-donut-dot'),
+                       ('packages-brownie.txt', 'apks-brownie-dot')):
             if os.path.exists(os.path.join(lists, lst)):
                 get_list(os.path.join(lists, lst), os.path.join(out, d), out, keep)
     prune_apks(keep)
