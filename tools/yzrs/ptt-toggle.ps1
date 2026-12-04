@@ -10,9 +10,11 @@ $shell = New-Object -ComObject WScript.Shell
 $title = 'YZRS PTT'
 $bridge = Join-Path $PSScriptRoot 'voice_bridge.py'
 
-function Get-Clients {
+$launcher = Join-Path $PSScriptRoot 'cc_launcher.py'
+
+function Get-Clients([string]$Script = $bridge) {
     @(Get-CimInstance Win32_Process -Filter "Name = 'python.exe' OR Name = 'pythonw.exe'" |
-        Where-Object { $_.CommandLine -and $_.CommandLine.Contains($bridge) })
+        Where-Object { $_.CommandLine -and $_.CommandLine.Contains($Script) })
 }
 function Test-Connected {
     [bool](Get-NetTCPConnection -RemoteAddress $Device -RemotePort $Port -State Established -ErrorAction SilentlyContinue)
@@ -21,7 +23,8 @@ function Test-Connected {
 # Popup buttons: 4 = Yes/No, 0 = OK. Icons: 32 = question, 64 = info, 48 = warning. Yes = 6.
 if ((Get-Clients).Count -gt 0) {
     $state = if (Test-Connected) { 'RUNNING - connected to Echo Show.' } else { 'RUNNING - waiting for Echo Show.' }
-    if ($shell.Popup("PTT client is $state`n`nStop it?", 0, $title, 4 + 32) -ne 6) { exit 0 }
+    $cc = if ((Get-Clients $launcher).Count -gt 0) { 'RUNNING' } else { 'STOPPED' }
+    if ($shell.Popup("PTT client is $state`ncc launcher is $cc.`n`nStop both?", 0, $title, 4 + 32) -ne 6) { exit 0 }
     & (Join-Path $PSScriptRoot 'stop-voice.ps1') | Out-Null
     Start-Sleep -Seconds 2
     if ((Get-Clients).Count -eq 0) {

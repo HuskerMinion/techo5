@@ -23,7 +23,11 @@ class BridgeLoopTests(unittest.IsolatedAsyncioTestCase):
                 calls.append("vault")
 
         task = asyncio.create_task(bridge_loop(Hub(), drop_every=0.01, vault_every=60))
-        await asyncio.sleep(0.1)
+        # Wait for two rounds, not a fixed time: slow CI runners take longer per round.
+        for _ in range(500):
+            if len(calls) >= 5:
+                break
+            await asyncio.sleep(0.01)
         task.cancel()
         with self.assertRaises(asyncio.CancelledError):
             await task
