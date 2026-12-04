@@ -70,16 +70,15 @@ func TestStopIDLeavesANewerVideoAlone(t *testing.T) {
 // to say so rather than keep saying playing.
 func TestReconnectWithNothingToResyncDropsTheState(t *testing.T) {
 	old := reconnectGrace
-	reconnectGrace = 50 * time.Millisecond
+	reconnectGrace = 100 * time.Millisecond
 	defer func() { reconnectGrace = old }()
 	f := build()
 	f.appState(4, Playing)
 	f.reconnected()
-	if f.cur == nil {
+	if st := f.State(); !st.Active() {
 		t.Fatal("the state dropped before the grace had run")
 	}
-	time.Sleep(300 * time.Millisecond)
-	if f.cur != nil {
+	if !waitUntil(func() bool { return !f.State().Active() }) {
 		t.Error("the state outlived the app that was showing it")
 	}
 }
@@ -94,8 +93,24 @@ func TestReconnectResyncCallsOffTheDrop(t *testing.T) {
 	f.appState(4, Playing)
 	f.reconnected()
 	f.appSays([]string{"state", "4", "playing"}) // the resync, as the app sends it
-	time.Sleep(300 * time.Millisecond)
-	if f.cur == nil {
-		t.Error("a live app's video was dropped after its own resync")
+	deadline := time.Now().Add(10 * reconnectGrace) // well past the grace, which must not fire
+	for time.Now().Before(deadline) {
+		if st := f.State(); !st.Active() {
+			t.Fatal("a live app's video was dropped after its own resync")
+		}
+		time.Sleep(5 * time.Millisecond)
 	}
+}
+
+// waitUntil gives a condition its time without guessing how long it takes: two seconds is a
+// polite ceiling for a timer the test just armed at a fraction of that.
+func waitUntil(ok func() bool) bool {
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if ok() {
+			return true
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	return false
 }
