@@ -114,3 +114,22 @@ func waitUntil(ok func() bool) bool {
 	}
 	return false
 }
+
+// A late word from the app about a video this daemon has already stopped does not bring it back.
+func TestALateStateAfterStopIsNotAdopted(t *testing.T) {
+	f := build()
+	f.mu.Lock()
+	f.seq = 5
+	f.cur = &State{ID: 5, Phase: Playing}
+	f.mu.Unlock()
+	f.StopID(5)
+	f.appState(5, Playing)
+	if st := f.State(); st.Active() {
+		t.Fatalf("video 5 came back after it was stopped: %+v", st)
+	}
+	// One this daemon never handed out (it restarted, the app kept showing) is still adopted.
+	f.appState(9, Playing)
+	if st := f.State(); !st.Active() || st.ID != 9 {
+		t.Fatalf("the app's video 9 was not adopted: %+v", st)
+	}
+}

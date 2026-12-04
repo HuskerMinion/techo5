@@ -68,6 +68,10 @@ type Feature struct {
 	cur    *State // the video up, as the app last said; nil with nothing playing
 	acked  bool   // the app has said something about the video up: it is alive, however slow
 	grace  uint64 // video to drop if the app says nothing about it since the line reconnected
+	graceN uint64 // which reconnect armed grace: an earlier one's timer leaves a later one's alone
+	// order is held from a play's or a stop's change of state through its line to the app, so the
+	// app gets them in the order they happened; never held while waiting on f.mu's holders.
+	order  sync.Mutex
 	ended  uint64
 	failed uint64
 	err    string
@@ -237,20 +241,23 @@ func (f *Feature) Play(req Request) (uint64, error) {
 		return 0, err
 	}
 	title := strings.Join(strings.Fields(req.Title), " ") // the line carries words, not runs of space
+	// The video's sound is Android's media stream, so whatever the daemon was playing gives way to
+	// it, as it does on the Show. A stop the way the screen's Stop goes, so music Music Assistant
+	// carries over Sendspin is asked to stop too, not left playing under the video.
+	media.Get().Transport(media.TransportStop)
+	f.order.Lock()
 	f.mu.Lock()
 	f.seq++
 	id := f.seq
 	f.cur = &State{Phase: Loading, ID: id, Title: title, Origin: req.Origin, From: req.From, Host: u.Hostname()}
 	f.acked = false
 	f.mu.Unlock()
-	// The video's sound is Android's media stream, so whatever the daemon was playing gives way to
-	// it, as it does on the Show.
-	media.Get().Stop()
 	slog.Info("video: asking the app", "id", id, "url", Redacted(u), "origin", req.Origin, "from", req.From)
 	if title == "" {
 		title = `""`
 	}
 	panelctl.Tell("video play " + strconv.FormatUint(id, 10) + " " + u.String() + " " + title)
+	f.order.Unlock()
 	f.Changed.Emit(struct{}{})
 	time.AfterFunc(appAnswersIn, func() { f.stalled(id) })
 	return id, nil
@@ -308,10 +315,12 @@ func (f *Feature) reconnected() {
 	}
 	id := f.cur.ID
 	f.grace = id
+	f.graceN++
+	n := f.graceN
 	f.mu.Unlock()
 	time.AfterFunc(reconnectGrace, func() {
 		f.mu.Lock()
-		if f.grace != id || f.cur == nil || f.cur.ID != id {
+		if f.grace != id || f.graceN != n || f.cur == nil || f.cur.ID != id {
 			f.mu.Unlock()
 			return // it answered, or something newer is up: nothing to drop
 		}
@@ -324,14 +333,16 @@ func (f *Feature) reconnected() {
 
 // Stop ends the video, whatever the app makes of that.
 func (f *Feature) Stop() {
+	f.order.Lock()
 	f.mu.Lock()
 	cur := f.cur
 	f.cur = nil
 	f.mu.Unlock()
+	panelctl.Tell("video stop")
+	f.order.Unlock()
 	if cur != nil {
 		slog.Info("video: stopped", "id", cur.ID)
 	}
-	panelctl.Tell("video stop")
 	f.Changed.Emit(struct{}{})
 }
 
@@ -339,15 +350,18 @@ func (f *Feature) Stop() {
 // stop the next one somebody else started. Checked and cleared under one lock, so nothing can slip
 // in between and be stopped by mistake.
 func (f *Feature) StopID(id uint64) {
+	f.order.Lock()
 	f.mu.Lock()
 	if f.cur == nil || f.cur.ID != id {
 		f.mu.Unlock()
+		f.order.Unlock()
 		return
 	}
 	f.cur = nil
 	f.mu.Unlock()
-	slog.Info("video: stopped", "id", id)
 	panelctl.Tell("video stop")
+	f.order.Unlock()
+	slog.Info("video: stopped", "id", id)
 	f.Changed.Emit(struct{}{})
 }
 
@@ -488,7 +502,9 @@ func (f *Feature) appState(id uint64, phase Phase) {
 	}
 	f.mu.Lock()
 	switch {
-	case f.cur == nil && phase != Idle:
+	case f.cur == nil && phase != Idle && id > f.seq:
+		// Only an id this daemon never handed out: one it did is a video it has since stopped or
+		// seen end, and a late word about it must not bring it back.
 		f.cur = &State{ID: id, Phase: phase}
 		if id > f.seq {
 			f.seq = id // the next play must not hand out an id the app is already answering about
