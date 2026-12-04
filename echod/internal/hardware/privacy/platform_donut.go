@@ -4,7 +4,15 @@ package privacy
 
 import (
 	"errors"
+	"fmt"
+	"log/slog"
+	"sync"
+	"sync/atomic"
 	"time"
+
+	"github.com/HuskerMinion/techo5/echod/internal/layout"
+	"github.com/HuskerMinion/techo5/echod/internal/lib/input"
+	"github.com/HuskerMinion/techo5/echod/internal/lib/safe"
 )
 
 // The Echo Dot 3rd gen's mute is Amazon's gpio-privacy driver: the button's press is a latch in the
@@ -18,10 +26,16 @@ import (
 // refusing 0 the same way); its lines are on the CPLD (SLG4BZ45575): the state on MUTE_STATE_L, the
 // button on BTN_MUTE_L and the cut on SW_MUTE_SET, a 50 ms pulse. Its state and button are two input
 // devices, gpio-privacy-state (SW_MUTE_DEVICE) and gpio-privacy-button (KEY_MUTE).
+//
+// On a mainline kernel without gpio-privacy, the CPLD mute latch state is exposed on "gpio-keys" as
+// SW_MUTE_DEVICE (0x0e). There, mainlineLatch reads the hardware latch from evdev and layers a
+// software mute on top so Home Assistant can toggle mute on and off while the physical button still
+// controls the real hardware latch and lifts any software mute on release.
 const (
-	gpioDir   = "/sys/devices/platform/gpio-privacy"
-	gpioState = gpioDir + "/state"
-	gpioCut   = gpioDir + "/enable"
+	gpioDir      = "/sys/devices/platform/gpio-privacy"
+	gpioState    = gpioDir + "/state"
+	gpioCut      = gpioDir + "/enable"
+	swMuteDevice = 0x0e
 )
 
 // errButtonOnly is Set asked to release a mute that only the button can release.
@@ -61,6 +75,136 @@ func (l latch) Toggle() (bool, error) {
 	return !is, l.Set(!is)
 }
 
+// donutLatch reads the hardware mute switch from mainline gpio-keys. Tests replace it.
+var donutLatch = func() (bool, error) {
+	dev, err := input.Find("gpio-keys")
+	if err != nil {
+		return false, fmt.Errorf("privacy: %w", err)
+	}
+	defer dev.Close()
+	return dev.Switch(swMuteDevice)
+}
+
+var (
+	donutLifted   atomic.Bool
+	donutSoftMu   sync.Mutex
+	donutKeyGrace = 150 * time.Millisecond
+)
+
+// mainlineLatch tracks the hardware latch via gpio-keys SW_MUTE_DEVICE alongside a software mute.
+type mainlineLatch struct{}
+
+func (mainlineLatch) Get() (bool, error) {
+	latched, err := donutLatch()
+	if err != nil {
+		return softwareCut.Load(), err
+	}
+	return latched || softwareCut.Load(), nil
+}
+
+func (mainlineLatch) Latched() (bool, error) { return donutLatch() }
+
+func (mainlineLatch) heldByTheDaemon() {}
+
+func (mainlineLatch) HardwareActs(bool) bool { return true }
+
+func (mainlineLatch) Lag() time.Duration { return 500 * time.Millisecond }
+
+func (mainlineLatch) Set(muted bool) error {
+	if muted {
+		donutSoftMu.Lock()
+		defer donutSoftMu.Unlock()
+		donutLifted.Store(false)
+		softwareCut.Store(true)
+		return codecCut(true)
+	}
+	latched, err := donutLatch()
+	if err != nil {
+		return err
+	}
+	if latched {
+		return errButtonOnly
+	}
+	donutSoftMu.Lock()
+	defer donutSoftMu.Unlock()
+	softwareCut.Store(false)
+	return codecCut(false)
+}
+
+func (m mainlineLatch) Toggle() (bool, error) {
+	is, err := m.Get()
+	if err != nil {
+		return false, err
+	}
+	return !is, m.Set(!is)
+}
+
+func (mainlineLatch) Saved() bool          { return softwareCut.Load() }
+func (mainlineLatch) SoftwareMuted() bool  { return softwareCut.Load() }
+func (mainlineLatch) LiftedByButton() bool { return donutLifted.Swap(false) }
+
+func donutLift() (lifted bool, err error) {
+	donutSoftMu.Lock()
+	defer donutSoftMu.Unlock()
+	if !softwareCut.Load() {
+		return false, nil
+	}
+	softwareCut.Store(false)
+	err = codecCut(false)
+	donutLifted.Store(true)
+	return true, err
+}
+
+func (mainlineLatch) Observe(fn func()) (cancel func()) {
+	var stop atomic.Bool
+	var current atomic.Pointer[input.Device]
+	safe.Go("mute latch watch", func() {
+		for !stop.Load() {
+			dev, err := input.Find("gpio-keys")
+			if err != nil {
+				slog.Warn("privacy: mute latch cannot be followed", "err", err)
+				time.Sleep(5 * time.Second)
+				continue
+			}
+			current.Store(dev)
+			donutFollow(dev.Read, fn)
+			_ = dev.Close()
+			if !stop.Load() {
+				time.Sleep(time.Second)
+			}
+		}
+	})
+	return func() {
+		stop.Store(true)
+		if dev := current.Load(); dev != nil {
+			_ = dev.Close()
+		}
+	}
+}
+
+func donutFollow(read func() (input.Event, error), fn func()) {
+	for {
+		e, err := read()
+		if err != nil {
+			return
+		}
+		if e.Type != input.EvSw || e.Code != swMuteDevice {
+			continue
+		}
+		if e.Value == 0 {
+			lifted, err := donutLift()
+			if err != nil {
+				slog.Error("privacy: lifting software mute with button failed", "err", err)
+			}
+			if lifted {
+				slog.Info("privacy: mute button lifted software mute with hardware latch")
+			}
+		}
+		time.Sleep(donutKeyGrace)
+		fn()
+	}
+}
+
 // noLED stands in for a mute light the Dot 3 does not have: its ring shows the mute (the Echo Input's
 // one LED, there).
 type noLED struct{}
@@ -68,9 +212,21 @@ type noLED struct{}
 func (noLED) SetBright(bool) error  { return nil }
 func (noLED) Bright() (bool, error) { return true, nil }
 
-func platformMute() (Mute, error) { return latch{}, nil }
+func useMainlineLatch() bool {
+	return layout.Cannoli() && !layout.Brownie() && !present(gpioDir)
+}
+
+func platformMute() (Mute, error) {
+	if useMainlineLatch() {
+		return mainlineLatch{}, nil
+	}
+	return latch{}, nil
+}
 
 func platformLight() (LED, error) { return noLED{}, nil }
 
-// Nothing to seed: the hardware holds the microphones. See privacy.Seed.
-func seedSoftwareCut(bool) {}
+func seedSoftwareCut(muted bool) {
+	if useMainlineLatch() {
+		softwareCut.Store(muted)
+	}
+}
