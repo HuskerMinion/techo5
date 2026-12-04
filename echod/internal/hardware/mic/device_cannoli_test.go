@@ -3,6 +3,8 @@
 package mic
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/HuskerMinion/techo5/echod/internal/lib/alsa"
@@ -12,6 +14,9 @@ import (
 // the interconnect set; the three that are microphones go into the frame, in athena's layout: the
 // microphones, then the two reference channels.
 func TestTheDot5ReadsTheConvertersFourChannels(t *testing.T) {
+	if cannoliAKM() {
+		t.Skip("unit has AK5704, not TLV320ADC5140")
+	}
 	k := athenaRunning()
 	if k != &cannoliKernel {
 		t.Fatal("the paired capture is not the Dot 5's")
@@ -174,6 +179,28 @@ func TestTheAK5704GainIsHeldToTheControl(t *testing.T) {
 	} {
 		if got := akmClamp(c.c, c.v); got != c.want {
 			t.Errorf("%d in %d..%d: %d, want %d", c.v, c.c.Min, c.c.Max, got, c.want)
+		}
+	}
+}
+
+// AK5704 detection works regardless of kernel I2C bus numbering (4-0010 on stock 5.4, 3-0010 on 6.12).
+func TestAK5704DetectedOnAnyI2CBus(t *testing.T) {
+	old := cannoliAKMGlob
+	t.Cleanup(func() { cannoliAKMGlob = old })
+
+	dir := t.TempDir()
+	cannoliAKMGlob = filepath.Join(dir, "*-0010")
+	if cannoliAKM() {
+		t.Fatal("detected AK5704 in empty directory")
+	}
+	for _, dev := range []string{"3-0010", "4-0010"} {
+		d := t.TempDir()
+		cannoliAKMGlob = filepath.Join(d, "*-0010")
+		if err := os.Mkdir(filepath.Join(d, dev), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if !cannoliAKM() {
+			t.Errorf("failed to detect AK5704 at %s", dev)
 		}
 	}
 }

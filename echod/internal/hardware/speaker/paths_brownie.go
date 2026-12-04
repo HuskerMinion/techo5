@@ -20,15 +20,6 @@ const (
 	OutputBoth      Output = "both"
 )
 
-type kctl struct {
-	name  string
-	value string
-	level int32
-	blob  []byte
-	// ifPresent writes the control only on a unit that has it.
-	ifPresent bool
-}
-
 // The Echo Dot 4th gen (brownie) plays the way the Echo Dot 5th gen does (paths_cannoli.go), on brownie's
 // MT8512: DL2 Playback (mt-snd-card's device 1, DAPM inputs I40/I41) through the interconnect into
 // O04/O05, the eTDM2 output, I2S at a fixed 96 kHz, two channels, 32 bits (the device tree's

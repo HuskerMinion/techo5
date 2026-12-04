@@ -112,9 +112,12 @@ type Ring struct {
 	singleMax [3]int
 
 	// class is a ring of twelve RGB LED class devices, the Echo Dot 5th gen's: classDirs are their
-	// directories in segment order, and classLit says each one's brightness (the chip's per-module
-	// dimming, which the kernel zeroes whenever its trigger is taken off) has been put at full.
+	// directories in segment order, classAttr is the RGB attribute ("color" on the stock 5.4 kernel,
+	// "multi_intensity" on mainline Linux led-class-multicolor), and classLit says each one's
+	// brightness (the chip's per-module dimming, which the kernel zeroes whenever its trigger is taken
+	// off) has been put at full.
 	classDirs []string
+	classAttr string
 	classLit  bool
 }
 
@@ -146,11 +149,22 @@ func findClassRing(dir string) (*Ring, bool) {
 }
 
 // newClassRing is the Echo Dot 5th gen's ring, when all twelve of its modules are there.
+// Supports both the stock 5.4 "color" attribute and mainline Linux multicolor "multi_intensity".
 func newClassRing(prefix string) (*Ring, bool) {
-	r := &Ring{Path: filepath.Dir(prefix)}
+	attr := ""
+	for _, candidate := range []string{"color", "multi_intensity"} {
+		if _, err := os.Stat(prefix + "0/" + candidate); err == nil {
+			attr = candidate
+			break
+		}
+	}
+	if attr == "" {
+		return nil, false
+	}
+	r := &Ring{Path: filepath.Dir(prefix), classAttr: attr}
 	for n := range Segments {
 		dir := prefix + strconv.Itoa(n)
-		if _, err := os.Stat(dir + "/color"); err != nil {
+		if _, err := os.Stat(dir + "/" + attr); err != nil {
 			return nil, false
 		}
 		r.classDirs = append(r.classDirs, dir)
@@ -189,7 +203,7 @@ func (r *Ring) setClass(vals []byte) error {
 			continue
 		}
 		c := fmt.Sprintf("%d %d %d", vals[at], vals[at+1], vals[at+2])
-		if err := os.WriteFile(dir+"/color", []byte(c), 0o644); err != nil {
+		if err := os.WriteFile(dir+"/"+r.classAttr, []byte(c), 0o644); err != nil {
 			// What was written of this frame is not what last says: let the next frame write it all.
 			r.last = nil
 			return err

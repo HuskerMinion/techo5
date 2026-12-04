@@ -165,3 +165,48 @@ func TestTheClassRingIsFoundByItsSuffix(t *testing.T) {
 		t.Error("a ring found where there are no modules")
 	}
 }
+
+// Mainline Linux led-class-multicolor exposes multi_intensity instead of the stock 5.4 color attribute.
+func TestTheDot5MainlineMulticolorRingWritesMultiIntensity(t *testing.T) {
+	for _, chip := range []string{"is31fl3246", "lp5036"} {
+		dir := t.TempDir()
+		prefix := filepath.Join(dir, chip+"-ledmod_")
+		for n := range Segments {
+			d := prefix + strconv.Itoa(n)
+			if err := os.MkdirAll(d, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			for name, v := range map[string]string{
+				"multi_intensity": "0 0 0\n",
+				"brightness":      "0\n",
+				"max_brightness":  "255\n",
+			} {
+				if err := os.WriteFile(filepath.Join(d, name), []byte(v), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		r, ok := findClassRing(dir)
+		if !ok {
+			t.Fatalf("%s: no multicolor ring found", chip)
+		}
+		frame := make([]byte, Channels)
+		frame[0], frame[1], frame[2] = 12, 34, 56
+		frame[33], frame[34], frame[35] = 7, 8, 9
+		if err := r.SetFrame(frame); err != nil {
+			t.Fatalf("%s: SetFrame: %v", chip, err)
+		}
+		if got := readAttr(t, prefix+"0/multi_intensity"); got != "12 34 56" {
+			t.Errorf("%s: ledmod_0 multi_intensity %q", chip, got)
+		}
+		if got := readAttr(t, prefix+"11/multi_intensity"); got != "7 8 9" {
+			t.Errorf("%s: ledmod_11 multi_intensity %q", chip, got)
+		}
+		if got := readAttr(t, prefix+"0/brightness"); got != "255" {
+			t.Errorf("%s: ledmod_0 brightness %q", chip, got)
+		}
+		if err := r.SetBootAnimation(false); err != nil {
+			t.Fatalf("%s: SetBootAnimation(false) without trigger: %v", chip, err)
+		}
+	}
+}

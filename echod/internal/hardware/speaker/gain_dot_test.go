@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/HuskerMinion/techo5/echod/internal/config"
+	"github.com/HuskerMinion/techo5/echod/internal/lib/alsa"
 )
 
 // driverLevel is the level a sequence writes to the codec's driver gain, or -1 when it writes none.
@@ -84,6 +85,10 @@ type pathGainWrites struct {
 	names  []string
 	levels []uint32
 	fail   error
+}
+
+func (m *pathGainWrites) Find(name string) (alsa.Control, error) {
+	return alsa.Control{Name: name}, nil
 }
 
 func (m *pathGainWrites) SetInt(name string, v uint32) error {

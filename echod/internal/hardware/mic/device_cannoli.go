@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
-	"os"
+	"path/filepath"
 
 	"github.com/HuskerMinion/techo5/echod/internal/lib/alsa"
 )
@@ -114,10 +114,10 @@ var cannoliKernel = athenaKernel{
 	refPeriods: 8,
 }
 
-// AK5704 boards: same microphones, another converter (i2c 4-0010). cannoli_hwfixup brings up the one
-// that answers and links the card to it. Its slots 3, 2, 1 carry the TI's channels 1, 2, 3, so ch0..ch2
-// are the same microphones on both boards; slot 0 is unwired.
-const cannoliAKMDriver = "/sys/bus/i2c/drivers/ak5704/4-0010"
+// AK5704 boards: same microphones, another converter (i2c 4-0010 on stock 5.4, 3-0010 on mainline 6.12).
+// cannoli_hwfixup brings up the one that answers and links the card to it. Its slots 3, 2, 1 carry the
+// TI's channels 1, 2, 3, so ch0..ch2 are the same microphones on both boards; slot 0 is unwired.
+var cannoliAKMGlob = "/sys/bus/i2c/drivers/ak5704/*-0010"
 
 var cannoliAKMControls = []athenaControl{
 	{"AK5704 Pull-down Disable bits PSW0N", 1},
@@ -146,10 +146,10 @@ var cannoliAKMKernel = func() athenaKernel {
 	return k
 }()
 
-// cannoliAKM is whether the AK5704's driver is bound.
+// cannoliAKM is whether the AK5704's driver is bound on any I2C bus.
 func cannoliAKM() bool {
-	_, err := os.Stat(cannoliAKMDriver)
-	return err == nil
+	matches, _ := filepath.Glob(cannoliAKMGlob)
+	return len(matches) > 0
 }
 
 // cannoliBoard is the capture for the converter fitted.

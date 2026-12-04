@@ -43,17 +43,6 @@ const softRef = false
 // openSequence is empty: the playback device opens with the card as the kernel left it.
 var openSequence []kctl
 
-// A mixer write, as the shared player applies it.
-type kctl struct {
-	name  string
-	value string
-	level int32
-	blob  []byte
-	// ifPresent writes the control only on a unit that has it: a part that differs between units of
-	// the same model, rather than one that should always be there.
-	ifPresent bool
-}
-
 // The Spot plays through a TLV320AIC32x4 DAC and an external amplifier, like the Dot 2, and its codec
 // takes the Dot's sequences almost word for word. The values are the Spot's own, from Fire OS 5.5.6.9's
 // /system/etc/audio_device.xml. Measured on LineageOS 18.1: nothing is heard until
