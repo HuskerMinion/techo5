@@ -1269,8 +1269,9 @@ func (p *Player) somethingToStop() bool {
 // counts as a stop (StopCount) as the Stop buttons do. Stop itself does not: DLNA and a replaced track
 // use it too.
 func (p *Player) StopByUser() {
-	p.stops.Add(1)
-	p.Stop()
+	// The way the screen's Stop goes (Transport), so a remote carrying the music (Music Assistant over
+	// Sendspin) is asked to stop too, not only this player's stream; it counts the stop itself.
+	p.Transport(TransportStop)
 }
 
 // StopCount is a count of definite stops of the music here, for whatever holds a page up for music on
