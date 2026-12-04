@@ -68,8 +68,9 @@ Android does for the app instead:
   random Bluetooth addresses may not connect on Android 8.1. Bluetooth audio pairing stays in Android.
 - **What it leaves out.** No LED ring or button events: the app passes on no keys, so the four button
   event entities aren't there. No Bluetooth audio, speaker or phone support from TECHO5
-  (pair those in Android). No video player, live camera video from Home Assistant or camera sound
-  (the Echos' video decoder isn't in the app; other cameras show Home Assistant snapshots). No AirPlay
+  (pair those in Android). No live camera video from Home Assistant or camera sound (other cameras
+  show Home Assistant snapshots). Videos sent to it play in the app's own player, in app releases after
+  0.1.486136 (#848), not the Echos' decoder. No AirPlay
   or Spotify Connect, no remote adb, and no firewall of its own. A call to a SIP account rings only
   when it comes from the provider.
 - **`.local` names.** A Show looks up a name like `homeassistant.local` itself. A panel leaves
@@ -96,7 +97,7 @@ steps. It builds the daemon from a checkout of this repo. What that build is:
 
 - **The `panel` Go build tag**, the Show's build with the hardware swapped out
   (`echod/internal/layout/device_panel.go` and the `_panel.go` files beside the Echos' ones).
-- **GOOS=android, with the Android NDK's clang**, for `arm64` and for `arm` (GOARM=7), at API 26.
+- **GOOS=android, with the Android NDK's clang**, for `arm64` and for `arm` (GOARM=7), at API 25.
   A plain linux build does not work inside an app: Android's seccomp filter kills it the first time
   it starts a process (Go probes `pidfd_open`), and only GOOS=android steps around that.
 - **Inside the APK** as `lib/arm64-v8a/libechod.so` and `lib/armeabi-v7a/libechod.so`, with the

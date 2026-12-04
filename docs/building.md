@@ -101,6 +101,10 @@ go test -tags dot,cannoli ./...
 GOOS=linux GOARCH=arm GOARM=7 CGO_ENABLED=0 go build -tags dot,cannoli -o ../bin/echod-cannoli ./cmd/echod
 ```
 
+The Echo Dot 4th gen (2020, `brownie`) is the Dot 5th gen's build with its own board files,
+`-tags dot,cannoli,brownie` (the MT8512's four microphones behind the HiFi DSP, the TAS5805M
+amplifier and the LP5036 ring). techo5-dot's installer builds its image; no release carries it yet.
+
 What is read off the hardware and what is still open (which of the converter's channels is which
 microphone on the top, which of eTDM2's two slots the mono amplifier plays) is said at the top of
 `internal/hardware/mic/device_cannoli.go`, `internal/hardware/speaker/paths_cannoli.go` and
