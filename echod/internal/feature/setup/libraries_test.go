@@ -440,6 +440,7 @@ func TestLibraryFormsComeBackToTheirCards(t *testing.T) {
 		"library-edit":   "libraries",
 		"library-remove": "libraries",
 		"library-clear":  "libraries",
+		"library-limit":  "libraries",
 		"addon-library":  "addons",
 	} {
 		if sectionOf(what) != sec || tabFor[what] != "system" {
@@ -448,5 +449,39 @@ func TestLibraryFormsComeBackToTheirCards(t *testing.T) {
 		if _, ok := saves[what]; !ok {
 			t.Errorf("%s has no save handler", what)
 		}
+	}
+}
+
+// The daily limit for keeping files is chosen on the Storage block from the offered limits only, is
+// kept across a restart, and a limit above the default says what it costs the flash.
+func TestLibrariesDailyLimit(t *testing.T) {
+	env := setupTestLibraries(t)
+	f, c := in(t)
+	page := get(f, "/setup?tab=system&open=libraries", c).Body.String()
+	for _, want := range []string{`value="library-limit"`, `<option value="256" selected>256 MB (default)</option>`, `<option value="4096">4 GB</option>`} {
+		if !strings.Contains(page, want) {
+			t.Errorf("storage block lacks %q", want)
+		}
+	}
+	if strings.Contains(page, "wears the built-in storage faster") {
+		t.Error("the default limit shows the warning")
+	}
+
+	if to := post(t, f, c, url.Values{"what": {"library-limit"}, "limit": {"999"}}); to.Query().Get("problem") == "" {
+		t.Fatalf("a limit not offered was taken: %s", to)
+	}
+	to := post(t, f, c, url.Values{"what": {"library-limit"}, "limit": {"1024"}})
+	if to.Query().Get("problem") != "" || to.Query().Get("at") != "libraries" {
+		t.Fatalf("1 GB redirected to %s", to)
+	}
+	if got := env.mgr.DailyLimitMB(); got != 1024 {
+		t.Fatalf("DailyLimitMB = %d, want 1024", got)
+	}
+	if got := env.mgr.CacheStats().DailyLimit; got != 1024<<20 {
+		t.Fatalf("cache budget = %d, want 1 GB", got)
+	}
+	after := get(f, "/setup?tab=system&open=libraries", c).Body.String()
+	if !strings.Contains(after, `<option value="1024" selected>1 GB</option>`) || !strings.Contains(after, "wears the built-in storage faster") {
+		t.Error("page after choosing 1 GB does not show it chosen with the warning")
 	}
 }

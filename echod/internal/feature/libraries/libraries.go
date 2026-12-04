@@ -114,6 +114,7 @@ type Manager struct {
 	libs    map[string]Library
 	assigns map[string]map[string]UseAssignment // addonID -> use -> assignment
 	states  map[string]string                   // libraryID -> LibraryOK or LibraryUnreachable
+	dailyMB int                                 // the owner's daily limit for kept files (MB); 0 = DefaultDailyLimitMB
 }
 
 var _ serve.Library = (*Manager)(nil)

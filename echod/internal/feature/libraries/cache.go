@@ -31,7 +31,7 @@ const (
 // dailyWriteBudget caps what keeping files writes to flash in a day. Past it, files are read
 // straight from the share instead: an add-on that keeps everything it opens, or a library larger
 // than the cache, would otherwise rewrite the cache every day.
-var dailyWriteBudget int64 = 256 << 20
+var dailyWriteBudget int64 = DefaultDailyLimitMB << 20
 
 // errCacheSkip tells Open to stream from the share without caching because the file does not fit
 // within the cache limit or the 500 MB free-space floor, today's write budget is spent, or the file
@@ -44,6 +44,7 @@ type CacheStats struct {
 	BytesUsed         int64
 	Limit             int64
 	BytesWrittenToday int64
+	DailyLimit        int64
 }
 
 // cacheMeta is the JSON sidecar kept beside each cached data file ("<hash>.meta") so the path
@@ -125,6 +126,7 @@ type fileCache struct {
 	// reserved is what fetches in progress have made room for and not written yet: parallel keeps
 	// of large files must not each see the same free space.
 	reserved int64
+	budget   int64 // the day's write limit (dailyWriteBudget, or the owner's choice)
 	goneSeq  uint64
 
 	libGen       map[string]uint64
@@ -180,6 +182,7 @@ func newFileCache(opts cacheOptions) *fileCache {
 		libGen:    map[string]uint64{},
 		keyGen:    map[string]uint64{},
 		writeDay:  dayKey(nowFn()),
+		budget:    dailyWriteBudget,
 	}
 	if free, err := c.measureFree(); err == nil {
 		c.limit = computeCacheLimit(free, maxCap, minFree)
@@ -660,7 +663,7 @@ func (c *fileCache) makeRoom(key string, need int64) error {
 	}
 	// Fetches in progress count as written, checked under the lock that reserves them: parallel
 	// keeps must not all pass on the same total.
-	if today+c.reserved+need > dailyWriteBudget {
+	if today+c.reserved+need > c.budget {
 		return errCacheSkip
 	}
 	oldSize := func() int64 {
@@ -1086,6 +1089,7 @@ func (c *fileCache) stats() CacheStats {
 		BytesUsed:         c.used,
 		Limit:             c.limit,
 		BytesWrittenToday: written,
+		DailyLimit:        c.budget,
 	}
 }
 
@@ -1150,4 +1154,11 @@ func (c *fileCache) dropView(vp, key string) {
 	delete(c.viewOwner, vp)
 	_ = os.Remove(vp)
 	c.pruneEmptyViewDirsLocked(filepath.Dir(vp))
+}
+
+// setBudget sets the day's write limit for kept files.
+func (c *fileCache) setBudget(n int64) {
+	c.mu.Lock()
+	c.budget = n
+	c.mu.Unlock()
 }

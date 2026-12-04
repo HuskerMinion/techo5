@@ -8,6 +8,7 @@ import (
 	"html"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -53,6 +54,7 @@ func init() {
 	saves["library-edit"] = saveLibraryEdit
 	saves["library-remove"] = saveLibraryRemove
 	saves["library-clear"] = saveLibraryClear
+	saves["library-limit"] = saveLibraryLimit
 	saves["addon-library"] = saveAddonLibrary
 }
 
@@ -241,6 +243,7 @@ func libraryStorageBlock(w http.ResponseWriter, token string, mgr *libraries.Man
 	}
 	fmt.Fprintf(w, `<p class="note" style="margin:.2rem 0 .6rem">%s</p>`,
 		trf("web_libraries_storage_written_s", formatBytes(stats.BytesWrittenToday)))
+	libraryLimitForm(w, token, mgr)
 	fmt.Fprint(w, `<form method="post" action="/setup/save">`)
 	hidden(w, token, "library-clear")
 	fmt.Fprintf(w, `<p><label><input type="checkbox" name="understood" value="yes" required> %s</label></p>
@@ -433,4 +436,52 @@ func formatBytes(n int64) string {
 	default:
 		return fmt.Sprintf("%d B", n)
 	}
+}
+
+// libraryLimitForm draws the daily limit for keeping files: a choice of the offered limits, with what
+// they cost the flash said beside it.
+func libraryLimitForm(w http.ResponseWriter, token string, mgr *libraries.Manager) {
+	cur := mgr.DailyLimitMB()
+	fmt.Fprint(w, `<form method="post" action="/setup/save">`)
+	hidden(w, token, "library-limit")
+	fmt.Fprintf(w, `<div class="row"><div><label for="liblimit">%s</label><select id="liblimit" name="limit">`,
+		tr("web_libraries_limit_label"))
+	for _, mb := range libraries.DailyLimitChoicesMB {
+		label := limitLabel(mb)
+		if mb == libraries.DefaultDailyLimitMB {
+			label = trf("web_libraries_limit_default_s", label)
+		}
+		sel := ""
+		if mb == cur {
+			sel = " selected"
+		}
+		fmt.Fprintf(w, `<option value="%d"%s>%s</option>`, mb, sel, html.EscapeString(label))
+	}
+	fmt.Fprintf(w, `</select></div></div><p class="note" style="margin:.2rem 0">%s</p>`, tr("web_libraries_limit_note"))
+	if cur > libraries.DefaultDailyLimitMB {
+		fmt.Fprintf(w, `<p class="note warn" style="margin:.2rem 0">%s</p>`, tr("web_libraries_limit_warning"))
+	}
+	fmt.Fprintf(w, `<p><button type="submit" class="quiet">%s</button></p></form>`, tr("web_libraries_limit_save"))
+}
+
+// limitLabel is a daily limit as the choice shows it: MB below a GB, GB from there.
+func limitLabel(mb int) string {
+	if mb >= 1024 && mb%1024 == 0 {
+		return fmt.Sprintf("%d GB", mb/1024)
+	}
+	return fmt.Sprintf("%d MB", mb)
+}
+
+func saveLibraryLimit(r *http.Request) string {
+	if !librariesHere() {
+		return tr("web_libraries_not_here")
+	}
+	mb, err := strconv.Atoi(r.PostFormValue("limit"))
+	if err != nil || !slices.Contains(libraries.DailyLimitChoicesMB, mb) {
+		return tr("web_libraries_limit_bad")
+	}
+	if err := librariesManager().SetDailyLimitMB(mb); err != nil {
+		return plainLibraryErr(err)
+	}
+	return ""
 }

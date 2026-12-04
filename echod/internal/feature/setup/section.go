@@ -42,7 +42,7 @@ var sectionFor = map[string]string{
 	"fsck-next": "storage", "fsck-cancel": "storage", "fsck-reboot": "storage",
 	"addon-install": "addons", "addon-update": "addons", "addon-start": "addons", "addon-stop": "addons",
 	"addon-release": "addons", "addon-remove": "addons", "addon-check": "addons", "addon-settings": "addons", "addon-library": "addons",
-	"library-add": "libraries", "library-edit": "libraries", "library-remove": "libraries", "library-clear": "libraries",
+	"library-add": "libraries", "library-edit": "libraries", "library-remove": "libraries", "library-clear": "libraries", "library-limit": "libraries",
 	"sound-play": "sounds", "sound-remove": "sounds",
 	"wakeword-remove": "wakewords",
 	"wakeclips-test":  "wakeclips", "wakeclips-trust": "wakeclips", "wakeclips-keep": "wakeclips",

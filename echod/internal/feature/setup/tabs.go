@@ -271,7 +271,7 @@ var tabFor = map[string]string{
 	"storage": "system", "fsck-next": "system", "fsck-cancel": "system", "fsck-reboot": "system",
 	"addons": "system", "addon-install": "system", "addon-update": "system", "addon-start": "system",
 	"addon-stop": "system", "addon-release": "system", "addon-remove": "system", "addon-check": "system", "addon-settings": "system", "addon-library": "system",
-	"libraries": "system", "library-add": "system", "library-edit": "system", "library-remove": "system", "library-clear": "system",
+	"libraries": "system", "library-add": "system", "library-edit": "system", "library-remove": "system", "library-clear": "system", "library-limit": "system",
 	"ringwait": "system", "settingsfile": "system", "share": "system", "devices": "system", "giftreset": "system",
 }
 

@@ -377,3 +377,41 @@ func TestMakeRoomKeepsCacheWhenFitImpossible(t *testing.T) {
 		t.Fatalf("entries before %d after %d: the cache was emptied for a fit it could not make", before, after)
 	}
 }
+
+// The owner's daily limit is kept in the library settings and applied again at start; the default is
+// not written down.
+func TestDailyLimitKeptAcrossRestart(t *testing.T) {
+	dir := t.TempDir()
+	opts := Options{ConfigPath: filepath.Join(dir, "libraries.json"), CacheDir: filepath.Join(dir, "cache"),
+		Connector: NewDirConnector(t.TempDir()), FreeSpace: func(string) (int64, error) { return 10 << 30, nil },
+		Chown: func(string, int, int) error { return nil }}
+	m, err := New(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.DailyLimitMB() != DefaultDailyLimitMB {
+		t.Fatalf("default = %d", m.DailyLimitMB())
+	}
+	if err := m.SetDailyLimitMB(999); err == nil {
+		t.Fatal("a limit not offered was taken")
+	}
+	if err := m.SetDailyLimitMB(4096); err != nil {
+		t.Fatal(err)
+	}
+	m.Close()
+	m2, err := New(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m2.Close()
+	if m2.DailyLimitMB() != 4096 || m2.CacheStats().DailyLimit != 4096<<20 {
+		t.Fatalf("after restart: %d MB, budget %d", m2.DailyLimitMB(), m2.CacheStats().DailyLimit)
+	}
+	if err := m2.SetDailyLimitMB(DefaultDailyLimitMB); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(opts.ConfigPath)
+	if strings.Contains(string(b), "daily_limit_mb") {
+		t.Fatal("the default limit was written down")
+	}
+}

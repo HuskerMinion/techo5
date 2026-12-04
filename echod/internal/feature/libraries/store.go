@@ -23,6 +23,8 @@ import (
 type configFile struct {
 	Libraries   []Library                           `json:"libraries"`
 	Assignments map[string]map[string]UseAssignment `json:"assignments,omitempty"`
+	// DailyLimitMB is the owner's daily limit for writing kept files, in MB; 0 is the default.
+	DailyLimitMB int `json:"daily_limit_mb,omitempty"`
 }
 
 func (m *Manager) loadConfig() error {
@@ -45,6 +47,10 @@ func (m *Manager) loadConfig() error {
 		}
 		m.libs[lib.ID] = lib
 		m.states[lib.ID] = addonapi.LibraryOK
+	}
+	if slices.Contains(DailyLimitChoicesMB, cfg.DailyLimitMB) {
+		m.dailyMB = cfg.DailyLimitMB
+		m.cache.setBudget(int64(cfg.DailyLimitMB) << 20)
 	}
 	for addonID, uses := range cfg.Assignments {
 		for use, a := range uses {
@@ -82,7 +88,7 @@ func (m *Manager) snapshotConfigLocked() configFile {
 			assigns[addonID] = cp
 		}
 	}
-	return configFile{Libraries: libs, Assignments: assigns}
+	return configFile{Libraries: libs, Assignments: assigns, DailyLimitMB: m.dailyMB}
 }
 
 // saveConfig writes the current configuration to m.configPath whole through a temporary file renamed into place, mode
@@ -554,4 +560,45 @@ func (m *Manager) notifyLibraryUsers(libID string) {
 	for _, it := range items {
 		notify(it.addonID, addonapi.LibraryStatus{Use: it.use, State: state})
 	}
+}
+
+// DailyLimitChoicesMB are the daily limits the owner can choose for writing kept files, in MB.
+// DefaultDailyLimitMB is the one used until they choose: about seven times the device's usual daily
+// flash writes; the higher ones wear the flash faster on a busy day.
+var DailyLimitChoicesMB = []int{100, DefaultDailyLimitMB, 1024, 4096}
+
+// DefaultDailyLimitMB is the daily limit for writing kept files until the owner chooses another.
+const DefaultDailyLimitMB = 256
+
+// DailyLimitMB is the daily limit for writing kept files in effect, in MB.
+func (m *Manager) DailyLimitMB() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.dailyMB == 0 {
+		return DefaultDailyLimitMB
+	}
+	return m.dailyMB
+}
+
+// SetDailyLimitMB saves the owner's daily limit for writing kept files, one of DailyLimitChoicesMB.
+func (m *Manager) SetDailyLimitMB(mb int) error {
+	if !slices.Contains(DailyLimitChoicesMB, mb) {
+		return errors.New("libraries: not one of the daily limits offered")
+	}
+	m.mu.Lock()
+	old := m.dailyMB
+	m.dailyMB = mb
+	if mb == DefaultDailyLimitMB {
+		m.dailyMB = 0 // the default is not written down, so a later default applies
+	}
+	m.mu.Unlock()
+	if err := m.saveConfig(); err != nil {
+		m.mu.Lock()
+		m.dailyMB = old
+		m.mu.Unlock()
+		return err
+	}
+	m.cache.setBudget(int64(mb) << 20)
+	slog.Info("libraries: daily limit for kept files set", "mb", mb)
+	return nil
 }
