@@ -332,11 +332,11 @@ func (p *paint) addonPageRooms() (bar, close, content image.Rectangle) {
 // row at the top of the content, as the add-on would have put them, and the page starts under it, as far
 // below as the root's spacing. They go all to one place, so the picked one is never the one left out.
 //
-// Whether they fit is decided without the device's own pill (the microphone off, a lost connection), which
-// comes and goes: a page does not jump about with it. While the pill is up it keeps its place at the end
-// of the bar, and the chips give up room to it, their words cut, as a row's chips do. Only when that
-// would leave one of them too little room to be drawn whole, and so to be tapped, do they go to the row
-// for as long as the pill shows: a page must never lose its way between its views.
+// The device's own pill (the microphone off, a lost connection) keeps its place at the end of the bar
+// while it is up, and the chips stay beside it only if they all still fit there whole, before it: a chip
+// cut to a letter or two ("Sho…", "P…") no longer says which view it is. Otherwise they are the row at the
+// top for as long as the pill shows, every one of them whole: a page must never lose its way between its
+// views, and moving down a chip-tall row while the pill is up is the smaller cost.
 //
 // end, when not 0, is where the pill begins. The layout answered is nil when the page has no bar chips.
 func (r *paint) addonBarChips(kept *addonLaid, id, name string, sc hostScene, bar, closeAt, content image.Rectangle, end int) (*sceneLayout, image.Rectangle) {
@@ -363,16 +363,10 @@ func (r *paint) addonBarChips(kept *addonLaid, id, name string, sc hostScene, ba
 		if !closeAt.Empty() {
 			stop = closeAt.Min.X - r.s(14)
 		}
-		if inBar = x+want <= stop; inBar && end > 0 {
+		if end > 0 {
 			stop = min(stop, end-r.s(14))
-			widths, _ := l.rowWidths(&row, max(stop-x, 1))
-			used := gap * (len(chips) - 1)
-			for _, w := range widths {
-				used += w
-			}
-			inBar = used <= stop-x
 		}
-		if inBar {
+		if inBar = x+want <= stop; inBar {
 			top := bar.Min.Y + (bar.Dy()-m.chip)/2
 			room = image.Rect(x, top, stop, top+m.chip)
 		}

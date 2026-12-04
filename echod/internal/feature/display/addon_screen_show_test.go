@@ -1045,39 +1045,67 @@ func TestAddonBarChips(t *testing.T) {
 			t.Errorf("%s: a tap on a bar chip: %v", panel.name, h.calls)
 		}
 
-		// The microphone off: its pill keeps its place at the bar's end, the chips stop short of it, and
-		// the page does not move.
+		// The microphone off: its pill keeps its place at the bar's end. The chips stay in the bar only
+		// whole and short of it, the page where it was; otherwise they are the row at the top and the
+		// page starts under it. No chip is cut either way.
+		sc, _ := h.Scene("meals", addonapi.OnPage)
+		l := &sceneLayouter{p: &d.r.paint, m: d.r.sceneMetrics(), k: d.r.faceKey()}
+		whole := map[string]int{}
+		want := l.m.gap[1] * (len(sc.Root.Bar) - 1)
+		for i := range sc.Root.Bar {
+			whole[sc.Root.Bar[i].ID] = l.pressWidth(&sc.Root.Bar[i], content.Dx())
+			want += whole[sc.Root.Bar[i].ID]
+		}
 		s, lay, _, at = draw("", true)
 		pill := d.r.addonPillAt(s)
 		if pill.Empty() {
 			t.Fatalf("%s: no pill with the microphone off", panel.name)
 		}
-		if lay.room != content {
-			t.Errorf("%s: the pill moved the page to %v", panel.name, lay.room)
-		}
+		inBar := at["shopping"].In(bar)
 		for id, c := range at {
-			if c.Overlaps(pill) {
+			if c.Dx() < whole[id] {
+				t.Errorf("%s: with the pill up the chip %s is %d wide, cut from %d", panel.name, id, c.Dx(), whole[id])
+			}
+			if c.In(bar) != inBar {
+				t.Errorf("%s: with the pill up the chips are split between the bar and the row: %v", panel.name, at)
+			}
+			if inBar && c.Overlaps(pill) {
 				t.Errorf("%s: the bar chip %s at %v is under the pill %v", panel.name, id, c, pill)
 			}
+			if !inBar && c.Min.Y != content.Min.Y {
+				t.Errorf("%s: with the pill up the chip %s at %v, not a row at the top of %v", panel.name, id, c, content)
+			}
+		}
+		if inBar != (lay.room == content) {
+			t.Errorf("%s: with the pill up the chips in the bar %v, the page's room %v of %v", panel.name, inBar, lay.room, content)
 		}
 
-		// A pill that would leave the chips too little room to be drawn whole: they are the row at the
-		// top for as long as it shows, every one of them there to tap.
-		sc, _ := h.Scene("meals", addonapi.OnPage)
+		// Where the pill begins decides it: room for every chip whole before it keeps them in the bar,
+		// a pixel less sends all of them to the row at the top, every one of them there to tap.
 		var kept addonLaid
-		squeezed, room := d.r.addonBarChips(&kept, "meals", "Meals", sc, bar, closeAt, content, nameEnd+d.r.s(24)+d.r.s(100))
-		n := 0
-		for i, b := range squeezed.boxes {
-			if b.tap == "" {
-				continue
+		fits := nameEnd + d.r.s(24) + want + d.r.s(14)
+		for _, end := range []int{fits, fits - 1, nameEnd + d.r.s(24) + d.r.s(100)} {
+			laid, room := d.r.addonBarChips(&kept, "meals", "Meals", sc, bar, closeAt, content, end)
+			n := 0
+			for i, b := range laid.boxes {
+				if b.tap == "" {
+					continue
+				}
+				n++
+				_, c := laid.at(i, nil, image.Point{})
+				if c.Dx() < whole[b.tap] {
+					t.Errorf("%s: with the pill at %d the chip %s is %d wide, cut from %d", panel.name, end, b.tap, c.Dx(), whole[b.tap])
+				}
+				switch {
+				case end == fits && (!c.In(bar) || c.Max.X > end-d.r.s(14) || room != content):
+					t.Errorf("%s: with room for them whole before the pill at %d the chip %s at %v, the page's room %v", panel.name, end, b.tap, c, room)
+				case end < fits && (c.Min.Y != content.Min.Y || c.Max.Y > room.Min.Y):
+					t.Errorf("%s: with the pill at %d the chip %s at %v, not a row over the page's room %v", panel.name, end, b.tap, c, room)
+				}
 			}
-			n++
-			if _, c := squeezed.at(i, nil, image.Point{}); c.Min.Y != content.Min.Y || c.Max.Y > room.Min.Y {
-				t.Errorf("%s: with the pill near the name the chip %s at %v, not a row over the page's room %v", panel.name, b.tap, c, room)
+			if n != 3 {
+				t.Errorf("%s: with the pill at %d, %d chips left to tap", panel.name, end, n)
 			}
-		}
-		if n != 3 {
-			t.Errorf("%s: with the pill near the name %d chips left to tap", panel.name, n)
 		}
 
 		// A name too long for the chips beside it: all of them a row at the top of the page.
