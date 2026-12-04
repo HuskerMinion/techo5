@@ -1043,6 +1043,17 @@ func (s *sceneLayout) tapStepAt(pt image.Point, slop int, scrolls []int, off ima
 			continue
 		}
 		reach := seen.Inset(-slop)
+		if s.boxes[i].dot {
+			// Page dots touch, with no gap between them: a dot takes the slop only on a side with no dot
+			// of its own block beside it, so a tap near the edge between two is the dot it is on, not the
+			// later one found first.
+			if i > 0 && s.boxes[i-1].dot && s.boxes[i-1].b == s.boxes[i].b {
+				reach.Min.X = seen.Min.X
+			}
+			if i+1 < len(s.boxes) && s.boxes[i+1].dot && s.boxes[i+1].b == s.boxes[i].b {
+				reach.Max.X = seen.Max.X
+			}
+		}
 		if l := s.boxes[i].list; l > 0 {
 			if s.boxes[i].step == 0 && !s.boxes[i].dot && seen.Dy() >= minTap {
 				reach.Min.Y, reach.Max.Y = seen.Min.Y, seen.Max.Y

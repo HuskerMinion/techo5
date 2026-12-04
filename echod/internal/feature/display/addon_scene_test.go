@@ -507,6 +507,27 @@ func TestDotsLayout(t *testing.T) {
 		if id != "step_dots" || n != at.step || b == nil || b.Type != addonapi.BlockDots {
 			t.Errorf("%dx%d: a tap on dot %d is %q %d", p.w, p.h, at.step, id, n)
 		}
+		// With a finger's slop, a tap just inside a dot's edge is still that dot, not its neighbor (the dots
+		// touch, so the neighbor's slop reaches over it), and the slop still reaches past the outer ends.
+		const slop = 12
+		for _, k := range []int{1, 2} {
+			if k >= len(foot) {
+				continue
+			}
+			at := lay.boxes[foot[k]]
+			for _, pt := range []image.Point{{at.r.Max.X - 3, at.r.Min.Y + at.r.Dy()/2}, {at.r.Min.X + 2, at.r.Min.Y + at.r.Dy()/2}} {
+				if id, n, _ := lay.tapStepAt(pt, slop, nil, image.Point{}); id != "step_dots" || n != at.step {
+					t.Errorf("%dx%d: a tap at %v inside dot %d (%v) is %q %d", p.w, p.h, pt, at.step, at.r, id, n)
+				}
+			}
+		}
+		end := lay.boxes[foot[len(foot)-1]]
+		if next.Min.X-end.r.Max.X <= slop {
+			continue // Next is within a finger's slop of the last dot: the tap past it is fairly Next's
+		}
+		if id, n, _ := lay.tapStepAt(image.Pt(end.r.Max.X+slop/2, end.r.Min.Y+end.r.Dy()/2), slop, nil, image.Point{}); id != "step_dots" || n != end.step {
+			t.Errorf("%dx%d: a tap just past the last dot %d is %q %d", p.w, p.h, end.step, id, n)
+		}
 	}
 	// Room for two of five: none, as the lit one would have no neighbor on one side to go on to.
 	p2 := &paint{dst: image.NewRGBA(image.Rect(0, 0, 960, 480)), w: 960, h: 480}
