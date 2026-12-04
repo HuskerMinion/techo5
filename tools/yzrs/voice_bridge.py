@@ -279,16 +279,35 @@ async def measure_dashboard(base=None, collector=_measure_lane, readers=None):
     return result
 
 
-async def connection(ws, events, session, transcribe, paste, measure=measure_dashboard):
-    """Injected callbacks make the exact production lifecycle testable with fixture PCM."""
+def _device_json(message):
+    # Phase 2B messages keep Japanese as UTF-8, so the 128KiB sync bound means bytes.
+    return json.dumps(message, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+
+
+async def connection(ws, events, session, transcribe, paste, measure=measure_dashboard, hub=None):
+    """Injected callbacks make the exact production lifecycle testable with fixture PCM.
+
+    With a phase 2B hub, the device first gets the latest posts (timeline_sync), then
+    each new post and route notice as it happens, and keyword sentences are routed
+    instead of pasted. Without a hub the behaviour is the accepted phase 1 one."""
     async def heartbeat():
         while True:
             await ws.send('{"op":"ping"}')
             await asyncio.sleep(2)
 
+    async def pump():
+        while True:
+            for message in hub.drain():
+                await ws.send(_device_json(message))
+            await asyncio.sleep(0.2)
+
+    if hub is not None:
+        hub.drain()  # everything so far is in the sync
+        await ws.send(_device_json(hub.sync_message()))
     recv = asyncio.create_task(ws.recv())
     key = asyncio.create_task(events.get())
     beat = asyncio.create_task(heartbeat())
+    pushes = asyncio.create_task(pump()) if hub is not None else None
     stt = None
     stt_id = None
     dashboard = None
@@ -300,11 +319,14 @@ async def connection(ws, events, session, transcribe, paste, measure=measure_das
             return {}
     try:
         while True:
-            waiting = [recv, key, beat] + ([stt] if stt else []) + ([dashboard] if dashboard else [])
+            waiting = [recv, key, beat] + ([stt] if stt else []) + ([dashboard] if dashboard else []) + ([pushes] if pushes else [])
             completed, _ = await asyncio.wait(waiting, return_when=asyncio.FIRST_COMPLETED)
             if beat in completed:
                 beat.result()
                 raise ConnectionError("Heartbeat stopped")
+            if pushes and pushes in completed:
+                pushes.result()
+                raise ConnectionError("Push stopped")
             # A disconnect/cancel is processed before any STT result, preventing a stale paste.
             if recv in completed:
                 incoming = recv.result()
@@ -339,8 +361,16 @@ async def connection(ws, events, session, transcribe, paste, measure=measure_das
                     if session.phase == "TRANSCRIBING" and session.id == stt_id:
                         # Return remote state to IDLE before paste; no text leaves this PC.
                         await ws.send(json.dumps({"op": "done", "id": session.id}))
-                        if text:
+                        if text and hub is None:
                             paste(text)
+                        elif text:
+                            # Keyword sentences are recorded and routed; the rest is pasted
+                            # exactly as before and never recorded.
+                            dest = hub.utterance(text)
+                            if dest == "paste":
+                                paste(text)
+                            elif dest in ("muse", "memo") and getattr(hub, "kick", None):
+                                hub.kick()
                 except Exception:
                     print("文字起こしに失敗しました。音声は保存されません。", flush=True)
                     if session.phase == "TRANSCRIBING":
@@ -363,11 +393,35 @@ async def connection(ws, events, session, transcribe, paste, measure=measure_das
                 print(print_state, flush=True)
                 session.reported = print_state
     finally:
-        for task in (recv, key, beat, stt, dashboard):
+        for task in (recv, key, beat, stt, dashboard, pushes):
             if task:
                 task.cancel()
-        await asyncio.gather(*(t for t in (recv, key, beat, stt, dashboard) if t), return_exceptions=True)
+        await asyncio.gather(*(t for t in (recv, key, beat, stt, dashboard, pushes) if t), return_exceptions=True)
         session.clear()
+
+
+async def bridge_loop(hub, drop_every=5, vault_every=60):
+    """Phase 2B background work, alive across reconnects: dropped system posts every few
+    seconds, and the Vault exchange every minute or at once after a keyword sentence."""
+    kick = asyncio.Event()
+    hub.kick = kick.set
+    last = None
+    while True:
+        try:
+            hub.take_drops()
+        except Exception:
+            print("BRIDGE drop failed", flush=True)
+        if last is None or time.monotonic() - last >= vault_every or kick.is_set():
+            kick.clear()
+            last = time.monotonic()
+            try:
+                await asyncio.to_thread(hub.vault_round)
+            except Exception:
+                print("BRIDGE vault failed", flush=True)
+        try:
+            await asyncio.wait_for(kick.wait(), drop_every)
+        except asyncio.TimeoutError:
+            pass
 
 
 def read_config(path):
@@ -388,6 +442,14 @@ def read_config(path):
     if (not isinstance(words, list) or len(words) > 40 or any(
             not isinstance(w, str) or not w.strip() or len(w) > 32 for w in words)):
         raise ValueError("Invalid STT vocabulary")
+    # Phase 2B keywords join the vocabulary so Whisper spells them the way routing expects.
+    from timeline_bridge import DEFAULT_CLONE, VOCABULARY
+    words.extend(w for w in VOCABULARY if w not in words)
+    if len(words) > 40:
+        raise ValueError("STT vocabulary over 40 with the keywords")
+    clone = cfg.setdefault("vault_clone", DEFAULT_CLONE)
+    if not isinstance(clone, str) or not clone.strip():
+        raise ValueError("Invalid Vault clone path")
     # Whisper keeps only the tail of an overlong prompt; bounded terms stay intact.
     cfg["stt_prompt"] = "、".join(w.strip() for w in words) + "。" if words else None
     return cfg
@@ -417,14 +479,20 @@ async def run(cfg, model, check_startup=False, exit_key=None):
             loop.call_soon_threadsafe(enqueue, event.event_type)
         elif exit_key and event.name == exit_key and event.event_type == keyboard.KEY_DOWN:
             loop.call_soon_threadsafe(enqueue, "exit")
+    import timeline_bridge
+    # read_config sets vault_clone; callers that build cfg themselves get the default.
+    # Built before the key hook, so a failure here never leaves the hook registered.
+    hub = timeline_bridge.Hub(vault=timeline_bridge.VaultExchange(cfg.get("vault_clone") or timeline_bridge.DEFAULT_CLONE))
     handle = startup_step("HOTKEY", lambda: keyboard.hook(hook))
     def paste(text):
         pyperclip.copy(text)
         keyboard.press_and_release("ctrl+v")
+    bridge = None
     try:
         print("PTT READY / F8 DOWN-UP / 終了は stop-voice.ps1", flush=True)
         if check_startup:
             return
+        bridge = asyncio.create_task(bridge_loop(hub))
         while True:
             try:
                 async with connect(cfg["url"], ssl=tls, proxy=None,
@@ -432,7 +500,7 @@ async def run(cfg, model, check_startup=False, exit_key=None):
                     open_timeout=5, close_timeout=2, max_size=1024, max_queue=8,
                     ping_interval=None) as ws:
                     if not await connection(ws, events, session,
-                        lambda pcm: transcribe_pcm(model, pcm, cfg["stt_prompt"]), paste):
+                        lambda pcm: transcribe_pcm(model, pcm, cfg["stt_prompt"]), paste, hub=hub):
                         return
             except ssl.SSLCertVerificationError:
                 raise StartupError("TLS_IDENTITY") from None
@@ -461,6 +529,9 @@ async def run(cfg, model, check_startup=False, exit_key=None):
                 except asyncio.TimeoutError:
                     break
     finally:
+        if bridge:
+            bridge.cancel()
+            await asyncio.gather(bridge, return_exceptions=True)
         keyboard.unhook(handle)
 
 

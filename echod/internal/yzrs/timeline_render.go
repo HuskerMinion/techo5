@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"strings"
 	"sync"
+	"time"
 
 	xdraw "golang.org/x/image/draw"
 	"golang.org/x/image/font"
@@ -243,7 +244,12 @@ func (r *Renderer) drawRail(dst draw.Image, f Frame) {
 
 func (r *Renderer) drawMuse(dst draw.Image, f Frame) {
 	r.text(dst, hudLeft, 42, 100, "MUSE", r.normal, paper)
-	r.drawPTTState(dst, f.Voice, image.Rect(130, 12, 400, 52))
+	box := image.Rect(130, 12, 400, 52)
+	if label, ok := routeLabel(f.Route, f.Now); ok && f.Voice.Phase != "LISTENING" && f.Voice.Phase != "TRANSCRIBING" {
+		r.text(dst, box.Min.X+4, box.Min.Y+29, 560, label, r.normal, paper)
+	} else {
+		r.drawPTTState(dst, f.Voice, box)
+	}
 	rect(dst, image.Rect(museArea.Min.X, 60, museArea.Max.X, 61), railRule)
 	shown := r.drawPosts(dst, f, museArea, museLines)
 	r.drawScroll(dst, f, shown)
@@ -266,6 +272,33 @@ func (r *Renderer) drawPTTState(dst draw.Image, v PTTView, box image.Rectangle) 
 	default:
 		r.text(dst, box.Min.X+4, box.Min.Y+27, box.Dx(), "PC 未接続", r.small, paperDim)
 	}
+}
+
+// RouteNotice is where the PC bridge sent the last utterance: "muse", "cc",
+// "memo" or "paste". Text is empty for paste.
+type RouteNotice struct {
+	Dest, Text string
+	At         time.Time
+}
+
+// routeShown is how long a route notice stays on the MUSE and VOICE screens.
+const routeShown = 15 * time.Second
+
+func routeLabel(n RouteNotice, now time.Time) (string, bool) {
+	if n.At.IsZero() || now.Sub(n.At) > routeShown || now.Before(n.At.Add(-time.Minute)) {
+		return "", false
+	}
+	switch n.Dest {
+	case "muse":
+		return "Muse へ送りました", true
+	case "cc":
+		return "Claude へ送りました", true
+	case "memo":
+		return "メモに記録しました", true
+	case "paste":
+		return "paste しました", true
+	}
+	return "", false
 }
 
 // ScrollBounds are the two buttons under the timeline: dir -1 shows newer

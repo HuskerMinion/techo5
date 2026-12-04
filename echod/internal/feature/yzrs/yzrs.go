@@ -48,6 +48,7 @@ type Feature struct {
 	mode         int
 	scroll       int
 	scrolledAt   time.Time
+	route        core.RouteNotice
 	actionBusy   bool
 	actionStatus string
 	ctx          context.Context
@@ -119,6 +120,25 @@ func (f *Feature) Run(ctx context.Context) error {
 	if len(timeline.Posts()) == 0 {
 		sample = core.SampleTimeline(time.Now())
 	}
+	if ptt != nil {
+		// Phase 2B: the PC bridge pushes posts and route notices on the /ptt link.
+		ptt.OnTimeline = func(posts []core.Post, sync bool) {
+			if err := timeline.Add(time.Now(), posts...); err != nil {
+				slog.Warn("yzrs timeline cache write failed")
+			}
+			if sync {
+				// The bridge is the source now; the dummy posts never come back.
+				f.mu.Lock()
+				f.sample = nil
+				f.mu.Unlock()
+			}
+		}
+		ptt.OnRoute = func(dest, text string) {
+			f.mu.Lock()
+			f.route = core.RouteNotice{Dest: dest, Text: text, At: time.Now()}
+			f.mu.Unlock()
+		}
+	}
 	f.mu.Lock()
 	f.cfg = cfg
 	f.ctx = inner
@@ -161,13 +181,14 @@ func (f *Feature) Run(ctx context.Context) error {
 func (f *Feature) Frame(now time.Time) core.Frame {
 	f.mu.RLock()
 	st, p, mode, status, cfg := f.store, f.ptt, f.mode, f.actionStatus, f.cfg
-	scroll, scrolledAt := f.scroll, f.scrolledAt
+	scroll, scrolledAt, route := f.scroll, f.scrolledAt, f.route
 	f.mu.RUnlock()
 	v := core.Frame{Now: now, Mode: mode, Data: core.View{Status: "NO DATA"}, Deck: status}
 	if st != nil {
 		v.Data = st.View(now)
 	}
 	v.Timeline = f.posts()
+	v.Route = route
 	// A scrolled timeline returns to the newest post after a quiet while.
 	if now.Sub(scrolledAt) < scrollHold {
 		v.Scroll = min(scroll, max(len(v.Timeline)-1, 0))

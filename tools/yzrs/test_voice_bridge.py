@@ -14,15 +14,20 @@ class ExitKeyTests(unittest.IsolatedAsyncioTestCase):
         from types import SimpleNamespace
         from unittest.mock import patch
         import voice_bridge
+        import timeline_bridge
         callbacks = []
         context = ssl.create_default_context
-        cfg = {"url": "wss://127.0.0.1:9/ptt", "token": "x" * 64, "ca_file": "unused", "stt_prompt": None}
+        # The phase 2B bridge loop runs inside run(): keep its files in a temporary folder.
+        scratch = Path(tempfile.mkdtemp())
+        cfg = {"url": "wss://127.0.0.1:9/ptt", "token": "x" * 64, "ca_file": "unused", "stt_prompt": None,
+            "vault_clone": str(scratch / "clone")}
         # Stand-ins for the Windows-only keyboard and clipboard packages, so the
         # Linux CI (websockets only) runs the same check without a real key hook.
         keyboard = SimpleNamespace(KEY_DOWN="down", hook=lambda hook: callbacks.append(hook) or hook,
             unhook=lambda handle: None, press_and_release=lambda keys: None)
         pyperclip = SimpleNamespace(copy=lambda text: None)
         with patch.dict(sys.modules, {"keyboard": keyboard, "pyperclip": pyperclip}), \
+                patch.object(timeline_bridge, "ROOT", scratch), \
                 patch.object(voice_bridge.ssl, "create_default_context", lambda cafile=None: context()):
             task = asyncio.create_task(voice_bridge.run(cfg, None, **kwargs))
             # Bounded: if run() fails before registering the hook, report it instead of waiting forever.
@@ -89,15 +94,20 @@ class StartupTests(unittest.TestCase):
             path.write_text(json.dumps(base))
             cfg = read_config(path)
             self.assertEqual(cfg["stt_model"], "small")
-            self.assertIsNone(cfg["stt_prompt"])
+            # Phase 2B: the routing keywords are always in the vocabulary.
+            self.assertEqual(cfg["stt_prompt"], "ミューズ、クロード、メモ、リマインド、予定。")
+            self.assertEqual(cfg["vault_clone"], r"C:\EchoShow\vault-bridge")
             path.write_text(json.dumps({**base, "stt_model": "large-v3-turbo",
-                "stt_vocabulary": ["Claude", " Vault ", "や印工務店"]}), encoding="utf-8")
+                "stt_vocabulary": ["Claude", " Vault ", "や印工務店", "メモ"]}), encoding="utf-8")
             cfg = read_config(path)
             self.assertEqual(cfg["stt_model"], "large-v3-turbo")
-            self.assertEqual(cfg["stt_prompt"], "Claude、Vault、や印工務店。")
+            self.assertEqual(cfg["stt_prompt"], "Claude、Vault、や印工務店、メモ、ミューズ、クロード、リマインド、予定。")
+            path.write_text(json.dumps({**base, "stt_vocabulary": [f"w{i}" for i in range(36)]}))
+            with self.assertRaises(ValueError):
+                read_config(path)  # 36 words and 5 keywords exceed 40: stop, do not drop words
             for bad in ({"stt_model": "large-v3"}, {"stt_vocabulary": "Claude"},
                     {"stt_vocabulary": [""]}, {"stt_vocabulary": ["x" * 33]},
-                    {"stt_vocabulary": ["x"] * 41}):
+                    {"stt_vocabulary": ["x"] * 41}, {"vault_clone": ""}):
                 path.write_text(json.dumps({**base, **bad}))
                 with self.assertRaises(ValueError):
                     read_config(path)
@@ -203,6 +213,42 @@ class ConnectionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(s.pcm), 0)
         self.assertTrue(any(m["op"] == "ping" for m in ws.sent))
         self.assertEqual(sum(m["op"] == "stop" for m in ws.sent), 1)
+
+    async def _run_with_hub(self, spoken):
+        import timeline_bridge as tb
+        folder = Path(tempfile.mkdtemp())
+        hub = tb.Hub(tb.Timeline(folder / "data"), tb.DropInbox(folder / "drop"), tb.CCInbox(folder / "cc"),
+            tb.VaultExchange(folder / "clone", folder / "data"))
+        hub.post(tb.make_post("muse", "chat", "前からある投稿"))
+        events = asyncio.Queue()
+        ws = FakeSocket(events)
+        pasted = []
+        original_send = ws.send
+        async def send(raw):
+            await original_send(raw)
+            if json.loads(raw)["op"] == "route_notice":
+                events.put_nowait("exit")
+        ws.send = send
+        events.put_nowait("down")
+        await asyncio.wait_for(connection(ws, events, Session(), lambda pcm: spoken, pasted.append, hub=hub), 3)
+        return ws.sent, pasted, hub
+
+    async def test_phase2b_sync_first_and_keyword_sentence_is_routed_not_pasted(self):
+        sent, pasted, hub = await self._run_with_hub("ミューズ、明日の天気は？")
+        self.assertEqual(sent[0]["op"], "timeline_sync")
+        self.assertEqual([p["text"] for p in sent[0]["posts"]], ["前からある投稿"])
+        self.assertEqual(pasted, [])
+        posts = [m["post"] for m in sent if m["op"] == "timeline_post"]
+        self.assertEqual([(p["from"], p["text"]) for p in posts], [("user", "明日の天気は？")])
+        self.assertEqual([m for m in sent if m["op"] == "route_notice"], [{"op": "route_notice", "dest": "muse", "text": "明日の天気は？"}])
+        self.assertEqual(hub.vault.unsent(), 1)
+
+    async def test_phase2b_plain_sentence_is_pasted_and_not_recorded(self):
+        sent, pasted, hub = await self._run_with_hub("メモリを増やしたい")
+        self.assertEqual(pasted, ["メモリを増やしたい"])
+        self.assertFalse(any(m["op"] == "timeline_post" for m in sent))
+        self.assertEqual([m for m in sent if m["op"] == "route_notice"], [{"op": "route_notice", "dest": "paste", "text": ""}])
+        self.assertEqual([p["text"] for p in hub.timeline.recent()], ["前からある投稿"])
 
     async def test_disconnect_during_stt_does_not_paste(self):
         events = asyncio.Queue()
