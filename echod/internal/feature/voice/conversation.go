@@ -1557,7 +1557,7 @@ func (c *conversation) speakReply(url string, early, offered bool) {
 			return
 		}
 		if err := held.Err(); err != nil {
-			slog.Error("playing the reply failed", "url", url, "err", err)
+			slog.Error("playing the reply failed", "url", media.Shown(url), "err", err)
 			// A url that cannot be fetched would be silence every turn; the streamed copy arrives
 			// over the connection the device already has (replyURLFailed). Not for a fetch from the
 			// early offer: it starts before the agent has written anything, so a slow agent or a dropped

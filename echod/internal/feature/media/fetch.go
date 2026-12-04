@@ -82,7 +82,7 @@ func Fetch(ctx context.Context, url string) ([]int16, int, error) {
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, 0, fmt.Errorf("%s: %s", url, resp.Status)
+		return nil, 0, fmt.Errorf("%s: %s", Shown(url), resp.Status)
 	}
 
 	// One byte past the bound, so a body that is exactly at it still plays and anything larger is
@@ -92,7 +92,7 @@ func Fetch(ctx context.Context, url string) ([]int16, int, error) {
 		return nil, 0, err
 	}
 	if len(body) > mostAudio {
-		return nil, 0, fmt.Errorf("%s: more than %d bytes of audio for one announcement", url, mostAudio)
+		return nil, 0, fmt.Errorf("%s: more than %d bytes of audio for one announcement", Shown(url), mostAudio)
 	}
 	return decode(body, resp.Header.Get("Content-Type"), url)
 }
@@ -118,11 +118,11 @@ func decode(body []byte, contentType, url string) ([]int16, int, error) {
 		err = fmt.Errorf("unrecognised audio: %d bytes, content-type %q, starts %q", len(body), contentType, string(head))
 	}
 	if err != nil {
-		return nil, 0, fmt.Errorf("%w (from %s)", err, url)
+		return nil, 0, fmt.Errorf("%w (from %s)", err, Shown(url))
 	}
 	rate := SpeechRate(f.rate)
 	if f.channels != 1 || f.rate != rate {
-		slog.Info("announcement converted", "from", fmt.Sprintf("%d Hz, %d ch, %s", f.rate, f.channels, f.codec), "to", rate, "url", url)
+		slog.Info("announcement converted", "from", fmt.Sprintf("%d Hz, %d ch, %s", f.rate, f.channels, f.codec), "to", rate, "url", Shown(url))
 	}
 	return samples, rate, nil
 }

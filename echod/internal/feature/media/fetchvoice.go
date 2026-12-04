@@ -60,7 +60,7 @@ func fetchVoice(ctx context.Context, url string, stall time.Duration, each func(
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("%s: %s", url, resp.Status)
+		return fmt.Errorf("%s: %s", Shown(url), resp.Status)
 	}
 
 	var in io.Reader = resp.Body
@@ -78,7 +78,7 @@ func fetchVoice(ctx context.Context, url string, stall time.Duration, each func(
 			return stalled(ctx, err, url)
 		}
 		if len(whole) > mostAudio {
-			return fmt.Errorf("%s: more than %d bytes of audio for one announcement", url, mostAudio)
+			return fmt.Errorf("%s: more than %d bytes of audio for one announcement", Shown(url), mostAudio)
 		}
 		samples, rate, err := decode(whole, resp.Header.Get("Content-Type"), url)
 		if err != nil {
@@ -96,9 +96,9 @@ func fetchVoice(ctx context.Context, url string, stall time.Duration, each func(
 // stalled is err as the stall it was, when the read failed because the body stopped arriving.
 func stalled(ctx context.Context, err error, url string) error {
 	if errors.Is(context.Cause(ctx), errStalled) {
-		return fmt.Errorf("%w (from %s)", errStalled, url)
+		return fmt.Errorf("%w (from %s)", errStalled, Shown(url))
 	}
-	return fmt.Errorf("%w (from %s)", err, url)
+	return fmt.Errorf("%w (from %s)", err, Shown(url))
 }
 
 // stallReader cancels the fetch once its body has gone stall without a byte. The clock starts once
