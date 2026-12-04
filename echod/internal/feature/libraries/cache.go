@@ -31,7 +31,7 @@ const (
 // dailyWriteBudget caps what keeping files writes to flash in a day. Past it, files are read
 // straight from the share instead: an add-on that keeps everything it opens, or a library larger
 // than the cache, would otherwise rewrite the cache every day.
-var dailyWriteBudget int64 = 1 << 30
+var dailyWriteBudget int64 = 256 << 20
 
 // errCacheSkip tells Open to stream from the share without caching because the file does not fit
 // within the cache limit or the 500 MB free-space floor, today's write budget is spent, or the file
