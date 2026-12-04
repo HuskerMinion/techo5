@@ -18,7 +18,7 @@ blueprint:
 
     <ha-alert alert-type="warning" title="Replaces Stop alarm or timer">This answers everything the Stop alarm or timer blueprint does. Delete an automation made from that one first, or both will answer "stop the timer".</ha-alert>
 
-    <ha-alert alert-type="info" title="Every timer sentence, in English">Every sentence with the word "timer" in it comes here, from every voice assistant in the house, so none reaches Home Assistant's own timer commands. A request from something that isn't a TECHO5 device goes to the device chosen below, or is answered that it can't. It works in English only.</ha-alert>
+    <ha-alert alert-type="info" title="Every timer sentence, in English">Every sentence with the word "timer" in it comes here, from every voice assistant in the house, so none reaches Home Assistant's own timer commands. That holds for a timer that also shows in Home Assistant's timer list: it is changed once, here, on the device, and its entry in the list follows. Home Assistant still takes delayed commands such as "turn off the lights in 10 minutes", which set a timer of its own. A request from something that isn't a TECHO5 device goes to the device chosen below, or is answered that it can't. It works in English only.</ha-alert>
 
     <details><summary>Good to know</summary>
 
