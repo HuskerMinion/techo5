@@ -71,30 +71,25 @@ func abs(v int) int {
 	return v
 }
 
-// bg is the tile fill, used to cut the inner panel out of the TODAY/AI icons.
+// bg is the tile fill, used to cut the inside out of the MUSE bubble.
 func drawNavIcon(dst draw.Image, mode, cx, cy int, c, bg color.Color) {
 	switch mode {
-	case 0:
+	case ModeClock:
 		full := 100.0
 		drawRing(dst, cx, cy, 16, 2, &full, c)
 		line(dst, cx, cy, cx, cy-9, c)
 		line(dst, cx, cy, cx+8, cy+4, c)
-	case 1:
-		roundedRect(dst, image.Rect(cx-15, cy-15, cx+16, cy+16), 4, c)
-		roundedRect(dst, image.Rect(cx-13, cy-8, cx+14, cy+14), 2, bg)
-		for _, dy := range []int{-2, 5, 11} {
-			line(dst, cx-8, cy+dy, cx+8, cy+dy, c)
+	case ModeMuse:
+		// A speech bubble with three lines of text.
+		roundedRect(dst, image.Rect(cx-17, cy-14, cx+18, cy+10), 6, c)
+		roundedRect(dst, image.Rect(cx-15, cy-12, cx+16, cy+8), 5, bg)
+		for i := 0; i < 7; i++ {
+			rect(dst, image.Rect(cx-9+i, cy+8+i, cx-1, cy+9+i), c)
 		}
-	case 2:
-		roundedRect(dst, image.Rect(cx-11, cy-11, cx+12, cy+12), 3, c)
-		roundedRect(dst, image.Rect(cx-9, cy-9, cx+10, cy+10), 2, bg)
-		for _, d := range []int{-7, 0, 7} {
-			line(dst, cx+d, cy-17, cx+d, cy-12, c)
-			line(dst, cx+d, cy+12, cx+d, cy+17, c)
-			line(dst, cx-17, cy+d, cx-12, cy+d, c)
-			line(dst, cx+12, cy+d, cx+17, cy+d, c)
+		for _, dy := range []int{-6, -1, 4} {
+			line(dst, cx-9, cy+dy, cx+9, cy+dy, c)
 		}
-	case 3:
+	case ModeVoice:
 		roundedRect(dst, image.Rect(cx-6, cy-17, cx+7, cy+7), 6, c)
 		line(dst, cx-12, cy, cx-12, cy+8, c)
 		line(dst, cx+12, cy, cx+12, cy+8, c)
@@ -102,29 +97,6 @@ func drawNavIcon(dst draw.Image, mode, cx, cy int, c, bg color.Color) {
 		line(dst, cx, cy+14, cx+12, cy+8, c)
 		line(dst, cx, cy+14, cx, cy+19, c)
 	}
-}
-
-// Keep the time in its own column; preserve source text and ellipsize only line two.
-func wrapTitle(text string, face font.Face, width int) []string {
-	text = strings.Map(func(ch rune) rune {
-		if ch < ' ' || ch == 127 {
-			return ' '
-		}
-		return ch
-	}, text)
-	chars := []rune(text)
-	cut := 0
-	for cut < len(chars) && font.MeasureString(face, string(chars[:cut+1])).Ceil() <= width {
-		cut++
-	}
-	if cut == len(chars) {
-		return []string{text}
-	}
-	// Avoid starting line two with Japanese closing punctuation where possible.
-	for cut > 1 && strings.ContainsRune("、。）」』】！？", chars[cut]) {
-		cut--
-	}
-	return []string{string(chars[:cut]), string(chars[cut:])}
 }
 
 func weatherLabel(condition string) string {
@@ -158,10 +130,11 @@ func weatherLabel(condition string) string {
 	}
 }
 
-func (r *Renderer) drawWeather(dst draw.Image, w Weather, now time.Time) {
+// drawWeather centres the weather line in the clock zone (x 0 to zone).
+func (r *Renderer) drawWeather(dst draw.Image, w Weather, now time.Time, zone int) {
 	label := weatherLabel(w.Condition)
 	if label == "天気情報なし" || w.Temp == "" || (!w.Updated.IsZero() && (now.Sub(w.Updated) > 3*time.Hour || w.Updated.After(now.Add(5*time.Minute)))) {
-		r.center(dst, 0, weatherBaseline, 960, "天気情報を取得できません", r.normal, muted)
+		r.center(dst, 0, weatherBaseline, zone, "天気情報を取得できません", r.normal, muted)
 		return
 	}
 	text := w.Temp + "  " + label
@@ -169,7 +142,7 @@ func (r *Renderer) drawWeather(dst draw.Image, w Weather, now time.Time) {
 		text += fmt.Sprintf(" / %d分前", int(now.Sub(w.Updated).Minutes()))
 	}
 	width := font.MeasureString(r.normal, text).Ceil() + 58
-	x := (960 - width) / 2
+	x := (zone - width) / 2
 	// Small native weather mark, without depending on symbol-font coverage.
 	cx, cy := x+18, weatherBaseline-9
 	if w.Condition == "clear-night" {
@@ -196,5 +169,5 @@ func (r *Renderer) drawWeather(dst draw.Image, w Weather, now time.Time) {
 			}
 		}
 	}
-	r.text(dst, x+48, weatherBaseline, 600, text, r.normal, ink)
+	r.text(dst, x+48, weatherBaseline, zone-x-48, text, r.normal, ink)
 }

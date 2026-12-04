@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"image"
+	"image/color"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -192,11 +193,12 @@ func TestNativeJapaneseRenderer(t *testing.T) {
 	}
 	raw := fixture(t)
 	s, _ := Parse(raw, fixtureTime)
-	for i := range Modes {
+	// Grounds: CLOCK kinari and navy, MUSE navy, VOICE kinari.
+	for i, want := range [][2]color.RGBA{{paper, navy}, {navy, navy}, {paper, paper}} {
 		dst := image.NewRGBA(image.Rect(0, 0, 960, 480))
 		r.Draw(dst, Frame{Now: fixtureTime, Mode: i, Data: View{Snapshot: s, Status: "LIVE"}})
-		if dst.RGBAAt(0, 479) != paper || dst.RGBAAt(959, 479) != paper {
-			t.Fatal("kinari ground was not drawn")
+		if dst.RGBAAt(0, 479) != want[0] || dst.RGBAAt(959, 479) != want[1] {
+			t.Fatalf("ground was not drawn on mode %d", i)
 		}
 	}
 	for i := range Modes {

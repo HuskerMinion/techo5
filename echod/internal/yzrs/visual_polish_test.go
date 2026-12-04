@@ -38,8 +38,8 @@ func TestVisualFontCoverageAndFit(t *testing.T) {
 			t.Errorf("HUD clips %q: %d", text, width)
 		}
 	}
-	// Phase 1: with the left rail gone the clock spans the full width; the digit
-	// glyph itself (not the font size) must be 130-150px tall.
+	// Phase 1 size kept in phase 2: the digit glyph itself (not the font size)
+	// must be 130-150px tall, now centred in the kinari clock zone.
 	zero, _ := font.BoundString(r.large, "0")
 	if h := (zero.Max.Y - zero.Min.Y).Ceil(); h < 130 || h > 150 {
 		t.Errorf("clock digit height %dpx, want 130-150", h)
@@ -47,10 +47,10 @@ func TestVisualFontCoverageAndFit(t *testing.T) {
 	birdBottom := birdOrigin.Y + r.bird.Bounds().Dy()
 	for _, text := range []string{"00:00", "08:35", "11:11", "12:34", "17:38", "23:59"} {
 		bounds, advance := font.BoundString(r.large, text)
-		left := max(0, (960-advance.Ceil())/2)
+		left := max(0, (railLeft-advance.Ceil())/2)
 		// Curved digits may extend below the baseline; validate the actual
 		// clock area between the header and the date line.
-		if left+bounds.Min.X.Floor() < 24 || left+bounds.Max.X.Ceil() > 936 ||
+		if left+bounds.Min.X.Floor() < 12 || left+bounds.Max.X.Ceil() > railLeft-12 ||
 			clockBaseline+bounds.Min.Y.Floor() < max(80, birdBottom) || clockBaseline+bounds.Max.Y.Ceil() >= dateBaseline-24 {
 			t.Errorf("clock glyph bounds do not fit: %q %v", text, bounds)
 		}
@@ -69,20 +69,20 @@ func TestBirdMarkSizeAndPalette(t *testing.T) {
 	}
 	img := image.NewRGBA(image.Rect(0, 0, 960, 480))
 	r.Draw(img, Frame{Now: fixtureTime, Data: View{Status: "NO DATA"}})
-	if img.RGBAAt(480, 250) != paper && img.RGBAAt(5, 470) != paper {
-		t.Fatal("ground is not kinari")
+	if img.RGBAAt(5, 300) != paper || img.RGBAAt(railLeft-1, 470) != paper || img.RGBAAt(railLeft, 470) != navy {
+		t.Fatal("CLOCK is not kinari on the left and navy on the right")
 	}
-	// The left rail used to fill x 28-220; only the bird, the name and the
-	// bottom status block may remain there on CLOCK.
-	for y := 90; y < 400; y++ {
-		for x := 24; x < 180; x++ {
+	// The phase 1 left rail stays gone: under the weather line the left side is
+	// empty down to the status block and the tabs.
+	for y := 350; y < 410; y++ {
+		for x := 24; x < 220; x++ {
 			if img.RGBAAt(x, y) != paper {
 				t.Fatalf("left rail remnant at %d,%d", x, y)
 			}
 		}
 	}
 	other := image.NewRGBA(img.Bounds())
-	r.Draw(other, Frame{Now: fixtureTime, Mode: 2, Data: View{Status: "NO DATA"}})
+	r.Draw(other, Frame{Now: fixtureTime, Mode: ModeVoice, Data: View{Status: "NO DATA"}})
 	// The bird is the CLOCK face only: below the name label other tabs stay clear.
 	for y := 50; y < 78; y++ {
 		for x := 0; x < 100; x++ {
@@ -127,33 +127,17 @@ func TestVaultFreshnessLabelsAndLayout(t *testing.T) {
 	for _, tc := range []struct {
 		generated time.Time
 		stamp     string
-		heading   string
 	}{
-		{time.Date(2026, 10, 10, 23, 55, 0, 0, JST), "SNAP 10/10 23:55", "TODAY / 10月10日の活動"},
-		{time.Date(2026, 1, 1, 8, 0, 0, 0, JST), "SNAP 01/01 08:00", "TODAY / 1月1日の活動"},
+		{time.Date(2026, 10, 10, 23, 55, 0, 0, JST), "SNAP 10/10 23:55"},
+		{time.Date(2026, 1, 1, 8, 0, 0, 0, JST), "SNAP 01/01 08:00"},
 	} {
 		s := &Snapshot{Generated: tc.generated}
 		if got := snapshotLabel(s); got != tc.stamp {
 			t.Fatalf("wrong SNAP label: %q", got)
 		}
-		if got := todayHeading(s); got != tc.heading {
-			t.Fatalf("wrong TODAY date: %q", got)
+		if width := font.MeasureString(r.faceFor(tc.stamp, r.small), tc.stamp).Ceil(); width > hudWidth {
+			t.Fatalf("date label clips: %q width=%d", tc.stamp, width)
 		}
-		for _, spec := range []struct {
-			label string
-			width int
-			face  font.Face
-		}{
-			{snapshotLabel(s), hudWidth, r.small},
-			{todayHeading(s), 670, r.normal},
-		} {
-			if width := font.MeasureString(r.faceFor(spec.label, spec.face), spec.label).Ceil(); width > spec.width {
-				t.Fatalf("date label clips: %q width=%d max=%d", spec.label, width, spec.width)
-			}
-		}
-	}
-	if todayHeading(nil) != "TODAY / 活動" {
-		t.Fatal("missing snapshot falsely labeled today")
 	}
 }
 
@@ -163,7 +147,7 @@ func TestVoicePresentationPreservesPTTAndIgnoresDeck(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer r.Close()
-	frame := Frame{Now: fixtureTime, Mode: 3, Data: View{Status: "NO DATA"}, Voice: PTTView{Connected: true, Phase: "IDLE"}, Deck: "UNAVAILABLE"}
+	frame := Frame{Now: fixtureTime, Mode: ModeVoice, Data: View{Status: "NO DATA"}, Voice: PTTView{Connected: true, Phase: "IDLE"}, Deck: "UNAVAILABLE"}
 	draw := func(f Frame) []byte {
 		img := image.NewRGBA(image.Rect(0, 0, 960, 480))
 		r.Draw(img, f)
@@ -196,7 +180,7 @@ func BenchmarkVisualDraw(b *testing.B) {
 	frame := Frame{Now: fixtureTime, Data: View{Status: "OFFLINE / LKG"}, Mode: 0}
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		frame.Mode = i % 4
+		frame.Mode = i % len(Modes)
 		r.Draw(img, frame)
 	}
 }

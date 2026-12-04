@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"os"
@@ -41,8 +42,12 @@ type Feature struct {
 	enabled      bool
 	cfg          Settings
 	store        *core.Store
+	timeline     *core.Timeline
+	sample       []core.Post
 	ptt          *core.PTT
 	mode         int
+	scroll       int
+	scrolledAt   time.Time
 	actionBusy   bool
 	actionStatus string
 	ctx          context.Context
@@ -106,14 +111,26 @@ func (f *Feature) Run(ctx context.Context) error {
 	}
 	// Restore before exposing the touch control; startup has no network work.
 	store.Restore(time.Now())
+	timeline := core.NewTimeline(layout.StateDir + "/yzrs-timeline.json")
+	timeline.Restore(time.Now())
+	// Phase 2A has no reception yet: show dummy posts, never saved, only while
+	// the cache is empty. Phase 2B adds reception over the /ptt link.
+	var sample []core.Post
+	if len(timeline.Posts()) == 0 {
+		sample = core.SampleTimeline(time.Now())
+	}
 	f.mu.Lock()
 	f.cfg = cfg
 	f.ctx = inner
 	f.store = store
+	f.timeline = timeline
+	f.sample = sample
 	f.ptt = ptt
 	f.enabled = true
 	f.mu.Unlock()
 	defer func() { f.mu.Lock(); f.enabled = false; f.mu.Unlock() }()
+	// The 更新 button is gone (phase 2): fetch once at each Vault snapshot slot.
+	go core.RunAutoRefresh(inner, core.SystemClock{}, f.autoRefresh)
 	if server == nil {
 		<-ctx.Done()
 		return nil
@@ -144,11 +161,16 @@ func (f *Feature) Run(ctx context.Context) error {
 func (f *Feature) Frame(now time.Time) core.Frame {
 	f.mu.RLock()
 	st, p, mode, status, cfg := f.store, f.ptt, f.mode, f.actionStatus, f.cfg
+	scroll, scrolledAt := f.scroll, f.scrolledAt
 	f.mu.RUnlock()
 	v := core.Frame{Now: now, Mode: mode, Data: core.View{Status: "NO DATA"}, Deck: status}
 	if st != nil {
 		v.Data = st.View(now)
-		v.Refresh = st.RefreshStatus()
+	}
+	v.Timeline = f.posts()
+	// A scrolled timeline returns to the newest post after a quiet while.
+	if now.Sub(scrolledAt) < scrollHold {
+		v.Scroll = min(scroll, max(len(v.Timeline)-1, 0))
 	}
 	if p != nil {
 		v.Voice = p.View()
@@ -163,27 +185,86 @@ func (f *Feature) Frame(now time.Time) core.Frame {
 	}
 	return v
 }
-func (f *Feature) Refresh() {
+
+// scrollHold is how long the timeline stays scrolled back after the last tap.
+const scrollHold = 3 * time.Minute
+
+func (f *Feature) posts() []core.Post {
+	f.mu.RLock()
+	tl, sample := f.timeline, f.sample
+	f.mu.RUnlock()
+	if tl != nil {
+		if posts := tl.Posts(); len(posts) > 0 {
+			return posts
+		}
+	}
+	return sample
+}
+
+// Scroll moves the timeline by one post: -1 newer, +1 older. VOICE has no
+// timeline, so its taps there do nothing.
+func (f *Feature) Scroll(dir int) {
+	count := len(f.posts())
+	now := time.Now()
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.mode == core.ModeVoice {
+		return
+	}
+	if now.Sub(f.scrolledAt) >= scrollHold {
+		f.scroll = 0
+	}
+	f.scroll = min(max(f.scroll+dir, 0), max(count-1, 0))
+	f.scrolledAt = now
+}
+
+// autoRefresh runs at a snapshot slot and logs the outcome once, without data.
+func (f *Feature) autoRefresh(slot time.Time) {
+	f.mu.RLock()
+	st := f.store
+	f.mu.RUnlock()
+	label := slot.In(core.JST).Format("01/02 15:04")
+	if st == nil {
+		return
+	}
+	slog.Info("yzrs auto refresh started", "slot", label)
+	if !f.Refresh() {
+		slog.Info("yzrs auto refresh skipped", "slot", label, "reason", "busy")
+		return
+	}
+	go func() {
+		for deadline := time.Now().Add(70 * time.Second); time.Now().Before(deadline); time.Sleep(time.Second) {
+			if s := st.RefreshStatus(); s != "更新中" {
+				slog.Info("yzrs auto refresh finished", "slot", label, "result", s, "vault", st.View(time.Now()).Status)
+				return
+			}
+		}
+		slog.Info("yzrs auto refresh finished", "slot", label, "result", "timeout")
+	}()
+}
+
+func (f *Feature) Refresh() bool {
 	f.mu.RLock()
 	st, p, ctx := f.store, f.ptt, f.ctx
 	f.mu.RUnlock()
 	if st == nil || ctx == nil {
-		return
+		return false
 	}
 	var measure func(context.Context) (core.Metrics, error)
 	if p != nil {
 		measure = p.RequestMetrics
 	}
-	st.Refresh(ctx, measure)
+	return st.Refresh(ctx, measure)
 }
 func (f *Feature) Select(mode int) {
-	if mode < 0 || mode > 3 {
+	if mode < 0 || mode >= len(core.Modes) {
 		return
 	}
 	f.mu.Lock()
 	f.mode = mode
+	f.scroll = 0
 	f.mu.Unlock()
-	if mode == 3 {
+	if mode == core.ModeVoice {
 		f.EnsureVoice()
 	}
 }

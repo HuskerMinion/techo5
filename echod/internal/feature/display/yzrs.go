@@ -37,8 +37,9 @@ func (r *renderer) drawYZRS(s scene) bool {
 	return true
 }
 func (d *Display) yzrsTap(x, y int) {
-	if image.Pt(x, y).In(core.RefreshBounds()) {
-		feature.Get().Refresh()
+	// Phase 2: the 更新 button is gone; the timeline has newer/older buttons.
+	if dir, ok := core.ScrollAt(x, y); ok {
+		feature.Get().Scroll(dir)
 	}
 	if mode, ok := core.ModeAt(x, y); ok {
 		feature.Get().Select(mode)

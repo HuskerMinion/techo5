@@ -1,7 +1,6 @@
 package yzrs
 
 import (
-	"image/draw"
 	"regexp"
 	"time"
 	"unicode/utf8"
@@ -53,39 +52,11 @@ func windowLeft(w *Window, now time.Time) *float64 {
 	return w.Remaining
 }
 
-// claudeLive mirrors the AI tab's 15-minute LIVE rule. The status line only
+// claudeLive is the 15-minute LIVE rule the AI tab used. The status line only
 // writes while Claude Code runs, so an older capture is shown as STALE.
 func claudeLive(c *Claude, now time.Time) bool {
 	return validClaude(c, now) && now.Sub(c.Captured) <= 15*time.Minute
 }
 
-// drawClaudeTab is the AI tab: the same layout the Codex tab used, for Claude Code.
-func (r *Renderer) drawClaudeTab(dst draw.Image, c *Claude, now time.Time) {
-	r.text(dst, contentLeft, 100, contentWidth, "AI / CLAUDE", r.normal, navy)
-	if c == nil {
-		r.text(dst, contentLeft, 161, contentWidth, "Claude データはまだありません。", r.normal, muted)
-		r.text(dst, contentLeft, 205, contentWidth, "Claude Code を使ったあとに「更新」を押してください。", r.small, muted)
-		return
-	}
-	status := "STALE"
-	if claudeLive(c, now) {
-		status = "LIVE"
-	}
-	r.text(dst, contentLeft, 153, contentWidth, "CLAUDE CODE  /  "+status, r.normal, ink)
-	for i, w := range []struct {
-		label  string
-		window *Window
-	}{{"5H REMAINING  ", c.FiveHour}, {"7D REMAINING  ", c.SevenDay}} {
-		y := 205 + i*80
-		r.text(dst, contentLeft, y, contentWidth, w.label+percent(windowLeft(w.window, now)), r.normal, ink)
-		reset := "NO DATA"
-		if w.window != nil {
-			reset = "RESET " + w.window.Reset.In(JST).Format("01/02 15:04")
-			if !now.Before(w.window.Reset) {
-				reset += "  済み / 次の取得待ち"
-			}
-		}
-		r.text(dst, contentLeft, y+30, contentWidth, reset, r.small, muted)
-	}
-	r.text(dst, contentLeft, 362, contentWidth, "UPDATED "+c.Captured.In(JST).Format("01/02 15:04"), r.small, muted)
-}
+// Phase 2 (2026-12) retired the AI tab, so Claude usage is no longer drawn. The
+// claude lane is still received, validated and stored (LKG) as before.

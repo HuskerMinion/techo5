@@ -106,9 +106,8 @@ func TestClaudeTimesHUD(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer r.Close()
-	// Phase 1 (2026-12) removed the left Claude/Times rail from the display. The
-	// lanes are still received and stored, but only the AI tab shows Claude and
-	// no tab shows Times.
+	// Phase 1 removed the left Claude/Times rail and phase 2 the AI tab. The
+	// lanes are still received and stored, but no tab draws Claude or Times.
 	s, _ := Parse(fixture(t), fixtureTime)
 	frame := Frame{Now: fixtureTime, Data: View{Snapshot: s, Status: "LIVE"}}
 	for mode := range Modes {
@@ -119,26 +118,8 @@ func TestClaudeTimesHUD(t *testing.T) {
 		s.Claude, s.Times = claudeFixture(fixtureTime, 77), timesFixture(213)
 		after := image.NewRGBA(before.Bounds())
 		r.Draw(after, frame)
-		changed := false
-		for y := 0; y < 480; y++ {
-			for x := 0; x < 960; x++ {
-				if before.RGBAAt(x, y) != after.RGBAAt(x, y) {
-					changed = true
-					inAITab := mode == 2 && x >= contentLeft-4 && y >= 60 && y <= 375
-					if !inAITab {
-						t.Fatalf("pixel outside the AI tab content changed: %d,%d mode=%d", x, y, mode)
-					}
-				}
-			}
-		}
-		if changed != (mode == 2) {
-			t.Fatalf("Claude shown=%v on mode %d", changed, mode)
-		}
-		s.Times = nil
-		withoutTimes := image.NewRGBA(before.Bounds())
-		r.Draw(withoutTimes, frame)
-		if !bytes.Equal(after.Pix, withoutTimes.Pix) {
-			t.Fatalf("Times still drawn on mode %d", mode)
+		if !bytes.Equal(before.Pix, after.Pix) {
+			t.Fatalf("Claude or Times still drawn on mode %d", mode)
 		}
 	}
 }
