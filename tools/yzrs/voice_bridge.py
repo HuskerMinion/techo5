@@ -401,8 +401,9 @@ async def connection(ws, events, session, transcribe, paste, measure=measure_das
 
 
 async def bridge_loop(hub, drop_every=5, vault_every=60):
-    """Phase 2B background work, alive across reconnects: dropped system posts every few
-    seconds, and the Vault exchange every minute or at once after a keyword sentence."""
+    """Phase 2B/2C background work, alive across reconnects: dropped system posts and cc
+    results every few seconds, and the Vault exchange every minute or at once after a
+    keyword sentence."""
     kick = asyncio.Event()
     hub.kick = kick.set
     last = None
@@ -411,6 +412,10 @@ async def bridge_loop(hub, drop_every=5, vault_every=60):
             hub.take_drops()
         except Exception:
             print("BRIDGE drop failed", flush=True)
+        try:
+            hub.take_cc_results()
+        except Exception:
+            print("BRIDGE cc result failed", flush=True)
         if last is None or time.monotonic() - last >= vault_every or kick.is_set():
             kick.clear()
             last = time.monotonic()
@@ -450,6 +455,9 @@ def read_config(path):
     clone = cfg.setdefault("vault_clone", DEFAULT_CLONE)
     if not isinstance(clone, str) or not clone.strip():
         raise ValueError("Invalid Vault clone path")
+    # Phase 2C: copying Muse's cc requests from the Vault is off until the owner turns it on.
+    if not isinstance(cfg.setdefault("cc_vault_import", False), bool):
+        raise ValueError("Invalid cc_vault_import")
     # Whisper keeps only the tail of an overlong prompt; bounded terms stay intact.
     cfg["stt_prompt"] = "、".join(w.strip() for w in words) + "。" if words else None
     return cfg
@@ -482,7 +490,8 @@ async def run(cfg, model, check_startup=False, exit_key=None):
     import timeline_bridge
     # read_config sets vault_clone; callers that build cfg themselves get the default.
     # Built before the key hook, so a failure here never leaves the hook registered.
-    hub = timeline_bridge.Hub(vault=timeline_bridge.VaultExchange(cfg.get("vault_clone") or timeline_bridge.DEFAULT_CLONE))
+    hub = timeline_bridge.Hub(vault=timeline_bridge.VaultExchange(cfg.get("vault_clone") or timeline_bridge.DEFAULT_CLONE),
+        cc_import=cfg.get("cc_vault_import") is True)
     handle = startup_step("HOTKEY", lambda: keyboard.hook(hook))
     def paste(text):
         pyperclip.copy(text)
