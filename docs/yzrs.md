@@ -143,7 +143,18 @@ cc は自動では起動しない。所有者が PC の cc で合言葉「cc-inb
 
 Vault の `techo5-bridge/cc-inbox/` からの取り込みは、私用設定 `cc_vault_import` が `true` のときだけ動き、既定は `false`（無効）。
 有効にすると、Vault 受け渡しの巡回（1 分ごと）で Muse の依頼（`from: muse, kind: chat` の投稿 1 件 1 ファイル）を読み、ローカルの inbox へコピーする。Vault 側のファイルは読むだけで、消さない。
-inbox を見て cc を自動起動するランチャー（2C-2）は作っていない。2C-1 の試運転の後、所有者が了承したら作る。
+## cc ランチャー（フェーズ2C-2）
+
+`tools/yzrs/cc_launcher.py` は inbox を見て、依頼 1 件ごとに cc を自動で起動する（所有者の了承 2026-12-04）。`once` は 1 件だけ、`watch` は 30 秒ごとに見続ける。
+inbox を読み、返事を書くのはランチャーで、起動した cc はブリッジのフォルダに触れない。
+
+- 起動の形: `claude -p --restricted --strict-mcp-config --tools Read,Glob,Grep,Write,Edit --permission-mode acceptEdits --permission-prompts none --no-session-persistence --disable-slash-commands`。シェル・ネットワーク・MCP なし、ユーザー設定と hook は読まない、ファイル操作は作業フォルダ内だけ、確認が要る操作は自動で拒否。権限の確認を飛ばすオプションは使わない
+- 作業フォルダ: `%USERPROFILE%\cc-bridge-work\<依頼ID>\`。依頼の本文は標準入力で渡し、コマンドラインには載せない
+- 上限: 1 回 20 分（超えたら止めて「できませんでした」）、1 日 5 回（超えたら 1 日 1 回だけ知らせ、残りは翌日か手動の合言葉で）、同時に 1 件
+- 課金: 毎回 `claude auth status` でサブスク（claude.ai）のログインを確かめ、そうでなければ起動しない。API キーなど `ANTHROPIC_*` と他の提供元の環境変数は外して起動するので、API 課金に流れない
+- 設定 `%LOCALAPPDATA%\YZRS-TECHO5\permanent\cc-launcher.json`（任意）。上限は下げることだけできる。作業フォルダの外なので cc からは読めない
+- 状態とログ: `%LOCALAPPDATA%\YZRS-TECHO5\cc-launcher\`。ログは ID・結果・時間だけで、依頼の本文は残さない
+- タイムラインには「cc：依頼に取りかかりました」と、終わったときの返事が流れる
 
 ## ビルド・PC検証
 
