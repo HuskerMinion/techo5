@@ -85,7 +85,7 @@ func streamFailedLately(entity string) bool {
 // video on. It reports whether the view was seen to its end that way; false leaves it to snapshots, from
 // wherever the stream got to.
 func (f *Feature) streamFrames(ctx context.Context, entity string, gen uint64) bool {
-	if isReolink(entity) || !video.Installed() || streamFailedLately(entity) {
+	if isReolink(entity) || !cameraStreamHere || !video.Installed() || streamFailedLately(entity) {
 		return false
 	}
 	picAddr, user, pass, rtsp := pictureAddress(entity)
@@ -244,7 +244,7 @@ func (f *Feature) showStream(ctx context.Context, entity string, gen uint64, cam
 // from, a keyframe interval and more behind. None when live video is off, the decoder is missing, or it
 // is a recorder's camera, which Home Assistant does not have. A variable for the tests.
 var soundSources = func(entity string) []func(context.Context) (io.ReadCloser, error) {
-	if !CameraLive() || isReolink(entity) || isGo2RTC(entity) || !video.Installed() {
+	if !CameraLive() || isReolink(entity) || isGo2RTC(entity) || !cameraStreamHere || !video.Installed() {
 		return nil
 	}
 	var out []func(context.Context) (io.ReadCloser, error)
@@ -297,7 +297,7 @@ func pictureAddress(entity string) (addr, user, pass string, ok bool) {
 // setup page gave it (pictureAddress). The Tessera page's camera tiles play it; one without it is shown
 // from snapshots.
 func LiveRTSP(entity string) (addr, user, pass string, ok bool) {
-	if !CameraLive() || !video.Installed() || !video.CanRTSP() {
+	if !CameraLive() || !cameraStreamHere || !video.Installed() || !video.CanRTSP() {
 		return "", "", "", false
 	}
 	if isGo2RTC(entity) {
