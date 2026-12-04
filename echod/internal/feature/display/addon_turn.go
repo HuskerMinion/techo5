@@ -305,6 +305,16 @@ func addonTurnPack(style string) *turnPackView {
 	return addonTurn.packs[id]
 }
 
+// addonTurnOver is the built-in turn screen the look chosen is laid over (turnOverBase), when it is
+// an add-on's, its pack ready, and asks to be laid over the page; none otherwise.
+func addonTurnOver(style string) string {
+	v := addonTurnPack(style)
+	if v == nil || !v.pack.OverPage() {
+		return ""
+	}
+	return turnOverBase(v.pack.Over)
+}
+
 // addonTurnReady is whether the chosen look is an add-on's and its pack is ready to draw: until it is,
 // the turn is drawn as Classic.
 func addonTurnReady(style string) bool { return addonTurnPack(style) != nil }
@@ -404,7 +414,13 @@ const turnSideStep = 24
 // drawTurnPack draws the pack's frames for now in the middle of band, scaled to fit it, their shape
 // kept: dimmed at night unless the pack has its own night frames.
 func drawTurnPack(dst *image.RGBA, band image.Rectangle, v *turnPackView, phase string, failed bool, ev *eqView, now time.Time) {
-	if v == nil {
+	drawTurnPackFaded(dst, band, v, phase, failed, ev, now, 1)
+}
+
+// drawTurnPackFaded is drawTurnPack with the pictures shown alpha of the way, 0 to 1: a look laid over
+// Rainbow comes and goes with its light (render_rainbow_pack.go).
+func drawTurnPackFaded(dst *image.RGBA, band image.Rectangle, v *turnPackView, phase string, failed bool, ev *eqView, now time.Time, alpha float64) {
+	if v == nil || alpha <= 0 {
 		return
 	}
 	side := min(band.Dx(), band.Dy())
@@ -414,8 +430,11 @@ func drawTurnPack(dst *image.RGBA, band image.Rectangle, v *turnPackView, phase 
 	}
 	frames, dim := turnPackFrames(v, turnPackPhase(phase, failed), turnEnergy(ev), ev.night, now)
 	var mask image.Image
-	if dim {
-		mask = image.NewUniform(color.Alpha{140})
+	if a := min(alpha, 1); dim || a < 1 {
+		if dim {
+			a *= 140.0 / 255
+		}
+		mask = image.NewUniform(color.Alpha{uint8(255*a + 0.5)})
 	}
 	for _, f := range frames {
 		s := turnScaled(v, f, side)

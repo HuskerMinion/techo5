@@ -3546,6 +3546,10 @@ func (d *Display) frame() (next time.Duration) {
 		// photo changing, rain falling) keeps its own pace.
 		defer func() { next = min(next, cueFrame) }()
 	}
+	if every, ok := d.r.packOverEvery(s); ok {
+		// An add-on's pictures over the page, as fast as their frames play (render_pack_over.go).
+		defer func() { next = min(next, every) }()
+	}
 	if rainbowHere(s) && d.r.rainbow.Busy() {
 		// Rainbow moves at the turn screens' pace, and on after the turn while its light goes out. The
 		// pace is from one frame's start to the next's: a frame that took most of it waits only for

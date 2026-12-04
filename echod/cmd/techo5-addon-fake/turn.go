@@ -51,7 +51,11 @@ func (f fakeTurn) TurnChanged(id string) {
 		}
 	}
 	if len(tf.Pack.Phases) > 0 && !f.d.srv.NoTurnScreen {
-		f.d.say("the turn look is set: %s, %d frames, %d of %d bytes; phases %s", tf.Pack.Place, len(tf.Frames),
+		where := tf.Pack.Place
+		if tf.Pack.OverPage() {
+			where += " over " + tf.Pack.Over
+		}
+		f.d.say("the turn look is set: %s, %d frames, %d of %d bytes; phases %s", where, len(tf.Frames),
 			f.d.srv.TurnUsed(id), addonapi.MaxTurnBudget, strings.Join(phases, ", "))
 		f.draw(tf)
 	}

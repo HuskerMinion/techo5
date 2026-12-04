@@ -22,11 +22,43 @@ func TestValidTurnPack(t *testing.T) {
 		"one loud":       {Place: TurnAbove, Phases: map[string]TurnPhase{TurnListening: {Loud: []string{"a"}}}},
 		"night alone":    {Place: TurnAbove, Phases: map[string]TurnPhase{TurnListening: {Loud: []string{"a", "b"}, Night: []string{"n"}}}},
 		"bad frame name": {Place: TurnAbove, Phases: map[string]TurnPhase{TurnListening: {Frames: []string{"A b"}, FPS: 1}}},
+		"over misspelt":  {Place: TurnAbove, Over: "Rain bow", Phases: ok.Phases},
+		"over too long":  {Place: TurnAbove, Over: "a123456789012345678901234567890123", Phases: ok.Phases},
+		"shade on plain": {Place: TurnAbove, Shade: shade(0.5), Phases: ok.Phases},
+		"shade too dark": {Place: TurnAbove, Over: TurnOverRainbow, Shade: shade(1.5), Phases: ok.Phases},
+		"at on plain":    {Place: TurnAbove, Over: TurnOverPlain, At: &TurnAt{X: 0.5, Y: 0.5, Size: 0.5}, Phases: ok.Phases},
+		"at off screen":  {Place: TurnAbove, Over: TurnOverCue, At: &TurnAt{X: 1.2, Y: 0.5, Size: 0.5}, Phases: ok.Phases},
+		"at too small":   {Place: TurnAbove, Over: TurnOverCue, At: &TurnAt{X: 0.5, Y: 0.5, Size: 0.01}, Phases: ok.Phases},
+		"ring over":      {Over: TurnOverRainbow, Ring: map[string]TurnRing{TurnListening: {Frames: [][]string{ring12("4fc3f7")}, FPS: 1}}},
 	}
 	for what, p := range bad {
 		if err := ValidTurnPack(&p, nil); err == nil {
 			t.Errorf("%s: taken", what)
 		}
+	}
+	// Over a turn screen that leaves the page up, one of a later version's too, or the page alone, with
+	// a shade and a place of its own or without; over the turn's own page said or left out.
+	for what, p := range map[string]TurnPack{
+		"over rainbow":       {Place: TurnBeside, Over: TurnOverRainbow, Phases: ok.Phases},
+		"over rainbow shade": {Place: TurnAbove, Over: TurnOverRainbow, Shade: shade(0), Phases: ok.Phases},
+		"over captions at":   {Place: TurnAbove, Over: TurnOverCaptions, At: &TurnAt{X: 0, Y: 1, Size: 1}, Phases: ok.Phases},
+		"over cue":           {Place: TurnAbove, Over: TurnOverCue, Phases: ok.Phases},
+		"over page":          {Place: TurnAbove, Over: TurnOverPage, Shade: shade(1), Phases: ok.Phases},
+		"over a later one":   {Place: TurnAbove, Over: "aurora_2031", Phases: ok.Phases},
+		"over plain":         {Place: TurnAbove, Over: TurnOverPlain, Phases: ok.Phases},
+	} {
+		if err := ValidTurnPack(&p, nil); err != nil {
+			t.Errorf("%s: %v", what, err)
+		}
+		if p.OverPage() != (p.Over != TurnOverPlain) {
+			t.Errorf("%s: over a page %v", what, p.OverPage())
+		}
+	}
+	if ok.OverPage() || ok.ShadeOr() != DefaultTurnShade {
+		t.Errorf("a pack that says nothing: over a page %v, shade %v", ok.OverPage(), ok.ShadeOr())
+	}
+	if p := (TurnPack{Shade: shade(0.25)}); p.ShadeOr() != 0.25 {
+		t.Errorf("a pack's own shade reads %v", p.ShadeOr())
 	}
 	if err := ValidTurnPack(&ok, func(n string) bool { return n != "n" }); err == nil {
 		t.Error("a night frame never put was taken")
@@ -35,6 +67,8 @@ func TestValidTurnPack(t *testing.T) {
 		t.Errorf("names %v", got)
 	}
 }
+
+func shade(v float64) *float64 { return &v }
 
 func ring12(c string) []string {
 	out := make([]string, RingSegments)

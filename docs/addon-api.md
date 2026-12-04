@@ -791,6 +791,11 @@ is a request like any other, held to 20 a second: put a pack's frames at ten a s
 
 - `place`: `above`, over the words across the screen, as the Orb is drawn; or `beside`, at the left of
   the words, as the Face is. The Spot's round screen has no room beside, so either is drawn above.
+- `over` (optional): what the pictures are drawn over. `plain`, or left out: the turn's own page, the
+  pictures and the words on a plain ground, as the Orb and the Face are drawn. Anything else lays them
+  over the page that is up, see "Over the page" below.
+- `shade` and `at` (optional, only when laid over the page): how dark the shade behind the pictures is,
+  and a place of the look's own for them.
 - `phases`: `listening` (a turn opened), `thinking` (Home Assistant is working on an answer),
   `replying` (the answer is being said), `done` (the answer said, its words still up) and `failed`
   (the turn ended without one). `listening` is required; a phase left out borrows: `thinking` and
@@ -804,6 +809,58 @@ is a request like any other, held to 20 a second: put a pack's frames at ten a s
 The daemon scales every frame to fit the room, its shape kept, in the middle. Every name must be a
 frame put already; the pack replaces the last one, and a pack that is refused leaves the last one in
 place. A frame that does not decode leaves the whole pack out, as Classic.
+
+#### Over the page
+
+With `over` the look is not a page of its own: the page that is up stays (the clock, a photo, a
+dashboard), a turn screen of the device's own is drawn over it as it is, and the daemon lays the
+pack's pictures over the page with it:
+
+```json
+{"place": "beside", "over": "rainbow", "shade": 0.6,
+ "phases": {"listening": {"frames": ["eyes_1", "eyes_2"], "fps": 8},
+            "replying":  {"frames": ["eyes_1"], "fps": 1, "loud": ["mouth_0", "mouth_1", "mouth_2"]}}}
+```
+
+- `over` names the turn screen, by the value the Turn screen setting keeps for it: `cue` (Cue light:
+  the light along the edge), `captions` (Cue and captions: the light, and the words over the foot of
+  the page), `rainbow` (Rainbow: the glow round the edge and the words on a card of glass). Or `page`:
+  the page and nothing of the device's, no light and no words, for a look that says all of it itself.
+- The list is not closed. Any turn screen of the device's that leaves the page up can be named, and
+  one a later version adds can be named from that version on, with no change to this API. A device
+  that does not have the turn screen named (an older version, a Spot or a tablet asked for Rainbow),
+  and a name of a turn screen with a page of its own (`orb`, `face`), draw the pack as `plain`: so a
+  pack is never refused for its `over`, and one pack serves every device.
+- `place` `above` puts the pictures in the middle across the page: over Rainbow in the room between the
+  top of the screen and the card, over a cue between the light and the captions. `beside` puts them at
+  the right of the page; over Rainbow the card moves to the left, narrower. In either, the pictures are
+  in the largest square the room holds.
+- `at` (optional) puts them where the look says instead: `{"x": 0.5, "y": 0.3, "size": 0.4}`, the
+  middle of the pictures across and down the screen (0 to 1) and their side as a part of the screen's
+  shorter side (0.05 to 1). They are kept on the screen whatever it says. With `at`, Rainbow's card
+  stays in the middle.
+- `shade` (optional, 0 to 1; left out, 0.6): the page under the pictures can be as bright as paper, so
+  the daemon darkens a soft oval behind them, by `shade` in its middle and by nothing at its edge. 0
+  is none, 1 is black behind the pictures. Rainbow's card and its words are left as they are.
+- Over Rainbow the pictures come and go with its light, never on the screen without it. Over the cues
+  they are up while the cue is: with `captions` through `done` and `failed`, while the words are up;
+  with `cue` and `page` until the answer has been said, since nothing of such a turn is left on the
+  screen after it. They play by time and by the voice's loudness as on a page of their own, and the
+  page is drawn again as fast as they play while they move. Frames are best drawn with transparency
+  round them: whatever they do not cover is the page.
+- Everything the turn screen does stays as it is: taps go to the page, a tap on the captions puts them
+  away, and a page waiting on an answer from somebody (a call, the PIN, a camera) gets neither the cue
+  nor the pictures. At night, and over the red clock face, Rainbow gives way to the light and captions
+  as it does by itself, and the pictures are drawn with those, dimmed, or as the pack's `night` frames.
+- An older device, from before `over`, refuses a pack with `over`, `shade` or `at` (`bad_request`,
+  since it does not know the keys): an add-on that wants both sends the pack again without them.
+
+On the Spot the face that is up stays the same way, under `cue`, `captions` and `page`: the pictures are
+in the middle of the round face, above the captions when there are some, whichever `place` the pack
+gives (or where `at` says), and the rim says the turn as it always does, under `page` too.
+
+The fake daemon draws such a look over its home page with the turn screen it names, each phase a
+moment into a turn.
 
 A pack may also, or only, have a ring look, for the Dots:
 
@@ -1234,7 +1291,8 @@ brings the waiting page up, and the page is in view as soon as it is set, as on 
 A turn look (`turn.pack`) is checked as a device checks it: every frame is decoded, and the log says
 its place, how many frames and bytes it takes, and which phases are its own and which borrowed, or which
 frame a device would refuse. With `-png`, it also draws each phase as a Show draws it (`-size show5` or
-`show8`), beside the page's PNG as `NAME-turn-PHASE.png`, with a turn's words under the pictures.
+`show8`), beside the page's PNG as `NAME-turn-PHASE.png`, with a turn's words under the pictures; a look
+laid over the page (`over`) is drawn over a home page with the turn screen it names.
 
 Somebody talking to the device: `voice listening`, `thinking`, `replying` or `idle` moves the device's
 voice to that phase, `voice heard WORDS` and `voice reply WORDS` give the open turn its words, and
