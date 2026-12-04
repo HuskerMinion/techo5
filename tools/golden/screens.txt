@@ -9,6 +9,10 @@ show/clock-music-strip-show8.png
 show/clock-alert-show8.png
 show/clock-missed-show8.png
 show/clock-call-button-show8.png
+show/clock-classic-bottom-left-100-show8.png
+show/clock-classic-bottom-right-125-show8.png
+show/clock-classic-bottom-left-125-busy-show8.png
+show/clock-classic-bottom-right-70-show8.png
 show/announcement-show8.png
 show/announcement-longest-show8.png
 show/announcement-voice-show8.png

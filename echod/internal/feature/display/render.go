@@ -31,6 +31,7 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/feature/tessera"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/timer"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/video"
+	"github.com/HuskerMinion/techo5/echod/internal/layout"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/hass"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/locale"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/rainbow"
@@ -584,6 +585,12 @@ type renderer struct {
 	// ringClock and ringAmpm are the ringing page's time at 100% whatever the text size: it already
 	// fills the band between the title and the buttons.
 	ringClock, ringAmpm font.Face
+	// cornerTime and cornerWords are the compact clock's time and its date and AM/PM in a corner on a
+	// Show 8 (show8Corner): larger than the Show 5's, whose sizes looked lost on its taller panel (#873).
+	cornerTime, cornerWords font.Face
+	// show8Corner is the clock page's compact clock being drawn in a corner with them (bigClock), not
+	// the slideshow's.
+	show8Corner bool
 
 	// base keeps the settings screen's unchanging part.
 	base    *image.RGBA
@@ -661,6 +668,7 @@ func (r *renderer) makeFaces(k fontKey) {
 	r.ampm = head(true, 56)
 	at100 := fontKey{k.name, k.gen, 0}
 	r.ringClock, r.ringAmpm = at100.face(true, float64(r.s(230))), at100.face(true, float64(r.s(56)))
+	r.cornerTime, r.cornerWords = head(true, 140), face(false, 44)
 	r.title = head(true, 48)
 	r.body = face(false, 42)
 	r.small = face(false, 34)
@@ -1080,6 +1088,11 @@ func (r *renderer) volumeBar(s scene) {
 // volumeBarH is how tall the volume bar along the foot is, in the Show 5's pixels.
 const volumeBarH = 110
 
+// show8Clock is whether this is a Show 8, whose clock in a bottom corner takes larger faces (#873).
+// Other screens of its shape (a Panel's tablet, the Skylight) keep the sizes they had. A variable, so
+// the previews and goldens can draw a Show 8 by its size.
+var show8Clock = layout.Show8
+
 // timeAndDate draws the hour, AM/PM and date centered, with the hour's baseline at base and an
 // optional suffix appended to the date line (an alarm note, on the ordinary idle page). Shared by
 // bigClock and the screensaver's normal-size overlay, which wants the clock alone.
@@ -1094,8 +1107,22 @@ func (r *renderer) timeAndDate(now time.Time, base int, dateSuffix string) image
 // not 0, is as high as the digits may stand: the foot of what is over them (clockFaces).
 func (r *renderer) timeAndDateAt(now time.Time, base int, dateSuffix string, align, left int, compact bool, roof int) image.Rectangle {
 	clock, ampmFace, dateGap := r.clock, r.ampm, r.s(70)
+	dateFace, dateRoom := r.small, r.w*cornerPct/100
 	if compact {
 		clock, ampmFace, dateGap = r.big, r.small, r.s(48)
+		if r.show8Corner {
+			// The gap follows the text size as the faces do (up to 125%, as the time does), so the date
+			// stays close under the time at 70% too.
+			pct := r.textSize
+			if pct <= 0 {
+				pct = 100
+			}
+			gap := r.s(64) * min(pct, headlineMost) / 100
+			clock, ampmFace, dateFace, dateGap, dateRoom = r.cornerTime, r.cornerWords, r.cornerWords, gap, r.w*64/100
+			// The date's line is lower and taller: the time goes up by as much, so the date's foot keeps
+			// the margin it had.
+			base -= gap - r.s(48) + r.s(10)
+		}
 	}
 	hour := clockHM(now)
 	ampm := clockSuffix(now)
@@ -1134,14 +1161,14 @@ func (r *renderer) timeAndDateAt(now time.Time, base int, dateSuffix string, ali
 	r.text(ampmFace, ampm, x+hw+gap, base, r.ampmInk())
 
 	date := locale.LongDate(now, screenLang()) + dateSuffix
-	if room := r.w * cornerPct / 100; compact && r.width(r.small, date) > room {
+	if room := dateRoom; compact && r.width(dateFace, date) > room {
 		// At the foot, as wide as the other styles' corner box at most (styleDateIn): the day and month
 		// short first, so the alarm still fits, and cut only if that is not enough.
-		date = r.clipTo(r.small, locale.ShortDate(now, screenLang())+dateSuffix, room)
+		date = r.clipTo(dateFace, locale.ShortDate(now, screenLang())+dateSuffix, room)
 	}
-	x = across(r.width(r.small, date)) + drift.X
-	r.text(r.small, date, x, base+dateGap, dateColor(dim))
-	return image.Rect(x, base+dateGap-r.s(30), x+r.width(r.small, date), base+dateGap+r.s(10))
+	x = across(r.width(dateFace, date)) + drift.X
+	r.text(dateFace, date, x, base+dateGap, dateColor(dim))
+	return image.Rect(x, base+dateGap-r.s(30), x+r.width(dateFace, date), base+dateGap+r.s(10))
 }
 
 // clockFaces are the classic clock's digits and AM/PM for hour and ampm, as large as the text size
@@ -1282,7 +1309,9 @@ func (r *renderer) bigClock(s scene) {
 	if s.callButton && foot && align < 0 {
 		left = r.callButtonRect().Max.X + r.s(24)
 	}
+	r.show8Corner = foot && align != 0 && show8Clock()
 	r.setDateAt(r.timeAndDateAt(s.now, base, suffix, align, left, foot, r.clockRoof(s)).Inset(-r.s(16)))
+	r.show8Corner = false
 	if timers {
 		r.timersFoot(s, base+timersAt)
 	}
