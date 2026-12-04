@@ -92,7 +92,7 @@ func TestReconnectResyncCallsOffTheDrop(t *testing.T) {
 	f := build()
 	f.appState(4, Playing)
 	f.reconnected()
-	f.appSays([]string{"state", "4", "playing"}) // the resync, as the app sends it
+	f.appSays([]string{"state", "4", "playing"})    // the resync, as the app sends it
 	deadline := time.Now().Add(10 * reconnectGrace) // well past the grace, which must not fire
 	for time.Now().Before(deadline) {
 		if st := f.State(); !st.Active() {
