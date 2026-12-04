@@ -2,7 +2,7 @@
   <img src="logo/TECHO5_logo.png" alt="TECHO5" width="220">
 </p>
 
-<h3 align="center">Your Echo Show, rebuilt. Linux inside, Home Assistant in charge, no Amazon cloud.</h3>
+<h3 align="center">Your Echo, rebuilt. Linux inside, Home Assistant in charge, no Amazon cloud.</h3>
 
 <p align="center">
   <a href="https://github.com/HuskerMinion/techo5/releases/latest"><img src="https://img.shields.io/github/v/release/HuskerMinion/techo5?label=release&color=e9a23b" alt="Latest release"></a>
@@ -25,24 +25,36 @@
   <a href="#made-possible-by">Credits</a> ·
   <a href="https://github.com/HuskerMinion/techo5-athena">TECHO5 ATHENA</a> ·
   <a href="https://github.com/HuskerMinion/techo5-dot">TECHO5 Dot</a> ·
-  <a href="https://github.com/HuskerMinion/techo5-spot">TECHO5 Spot</a>
+  <a href="https://github.com/HuskerMinion/techo5-spot">TECHO5 Spot</a> ·
+  <a href="https://github.com/HuskerMinion/techo5-panel">TECHO5 Panel</a>
 </p>
 
 ---
 
-> **New: the Echo Show 8 2nd gen (2021, `athena`) runs TECHO5 on a 64-bit mainline Linux kernel.**
-> The story, the board and the UART pads: [TECHO5 ATHENA](https://github.com/HuskerMinion/techo5-athena).
-> Install: [docs/install-athena.md](docs/install-athena.md).
+> **New: the Echo Dot 4th gen (2020, `brownie`) runs TECHO5,** installed from stock Fire OS in one
+> run, with Fire OS kept as the way back or, if you choose, TECHO5 in both slots:
+> [TECHO5 Dot](https://github.com/HuskerMinion/techo5-dot#echo-dot-4th-gen).
 
-**TECHO5** (Tech Echo 5) is open firmware for **Amazon's Echo Show 5 and Echo Show 8**, both
-generations of each. It replaces Fire OS and Alexa with a small Alpine Linux image and one Go daemon,
-turning the Show into a fast, private Home Assistant voice satellite with a touch screen of its own.
-It started on the Show 5, which is where the name comes from.
+**TECHO5** (Tech Echo 5) is open firmware that turns smart displays and speakers into fast, private Home
+Assistant devices, voice satellites where they have microphones: **Amazon's Echo Show 5 and Show 8**
+(both generations of each), the **Echo Spot**, the **Echo Dot** 2nd, 3rd, 4th and 5th gen, the **Echo
+2nd gen** and the **Echo Input**, Lenovo's **ThinkSmart View** desk display and the **Skylight Calendar
+15** wall calendar. It replaces Fire OS and Alexa (or the device's own Android) with a small Alpine
+Linux image and one Go daemon: a touch screen of its own on the Shows, the Spot, the ThinkSmart View and
+the Skylight, and its light ring on the Dots. It started on the Show 5, which is where the name comes
+from.
 
-**Every Echo with a public unlock now runs it.** [amonet](https://github.com/R0rt1z2/amonet) and
+**No unlock needed: [TECHO5 Panel](https://github.com/HuskerMinion/techo5-panel)** is an Android app
+with the same daemon inside, for the **Meta Portal** and **Android tablets** (Android 7.1 or later: a
+Fire HD, a Galaxy Tab, a wall panel). It becomes the same Home Assistant voice satellite and screen,
+and keeps itself up to date from its releases. Install the APK and add it in Home Assistant:
+[docs/panel.md](docs/panel.md).
+
+**Almost every Echo with a public unlock runs it.** [amonet](https://github.com/R0rt1z2/amonet) and
 kamakiri open the 2016–2021 MediaTek Echos, saiyaku-athena opens the Show 8 2nd gen, and
-[firebreak](https://github.com/Gamer92000/firebreak) opens the 2022 Echo Dot 5th gen. All of them run
-the same daemon:
+[firebreak](https://github.com/Gamer92000/firebreak) opens the 2022 Echo Dot 5th gen and, through its
+Echo 4th gen route adapted, the 2020 Echo Dot 4th gen. The Echo 4th gen itself (`laser`) has an unlock
+but no port yet. All of them run the same daemon:
 
 | Device | Model | Repository | Status |
 |---|---|---|---|
@@ -55,16 +67,18 @@ the same daemon:
 | <img src="docs/images/badges/radar.png" alt="" width="36" align="absmiddle"> **Echo, 2nd gen** (2017, `radar`) | XC56PY | [TECHO5 Dot](https://github.com/HuskerMinion/techo5-dot#echo-2nd-gen), same release and daemon | Working on one unit |
 | <img src="docs/images/badges/donut.png" alt="" width="36" align="absmiddle"> **Echo Dot, 3rd gen** (2018, `donut`) | D9N29T | [TECHO5 Dot](https://github.com/HuskerMinion/techo5-dot#echo-dot-3rd-gen), same release, its own daemon build | Working on two units |
 | <img src="docs/images/badges/cupcake.png" alt="" width="36" align="absmiddle"> **Echo Input** (2018, `cupcake`) | C1125P | [TECHO5 Dot](https://github.com/HuskerMinion/techo5-dot#echo-input), the Echo Dot 3rd gen's release and daemon build | Working on one unit |
+| <img src="docs/images/badges/brownie.png" alt="" width="36" align="absmiddle"> **Echo Dot, 4th gen** (2020, `brownie`) | B7W64E | [TECHO5 Dot](https://github.com/HuskerMinion/techo5-dot#echo-dot-4th-gen), its own daemon build; the installer builds its image from Amazon's update | Working on one unit |
 | <img src="docs/images/badges/cannoli.png" alt="" width="36" align="absmiddle"> **Echo Dot, 5th gen** (2022, `cannoli`) | C2N6L4 | [TECHO5 Dot](https://github.com/HuskerMinion/techo5-dot#echo-dot-5th-gen), its own daemon build, built per unit from its backup | In daily use on several units |
-| **Android tablets and the Meta Portal**, no unlock | Android 7.1 or later, ARM | [TECHO5 Panel](https://github.com/HuskerMinion/techo5-panel), an app with the same daemon inside ([docs/panel.md](docs/panel.md)) | Tested on a Fire HD 8 (10th gen), a Galaxy Tab S6 Lite and a Meta Portal (2nd gen); other tablets may work |
+| **Lenovo ThinkSmart View** | CD-18781Y | this one, its own image, ported by [@tfitts](https://github.com/tfitts) and installed over EDL from stock Android ([docs/install-thinksmart.md](docs/install-thinksmart.md)) | Working on two units (community reports, [#655](https://github.com/HuskerMinion/techo5/issues/655)); no release image yet, built from the unit's own files |
+| **Skylight Calendar 15**, no unlock | 150-CAL | this one, the same daemon on its own 64-bit mainline kernel, installed over adb ([docs/install-skylight.md](docs/install-skylight.md)) | Working on one unit; a screen and a speaker, no microphone |
+| **Meta Portal**, no unlock | Portal (2nd gen), Android 10 | [TECHO5 Panel](https://github.com/HuskerMinion/techo5-panel), an app with the same daemon inside ([docs/panel.md](docs/panel.md)) | Tested on one |
+| **Android tablets**, no unlock | Android 7.1 or later, ARM | [TECHO5 Panel](https://github.com/HuskerMinion/techo5-panel), the same app | Tested on a Fire HD 8 (10th gen), a Galaxy Tab S6 Lite and a Moderness MB1001 wall panel; other tablets may work |
 
 Every other device amonet opens is a Fire tablet.
 
-Beyond the Echos and the Panel's tablets, the **Skylight Calendar 15** (150-CAL) runs it too, a wall
-calendar with a 1920x1080 touch screen. TECHO5 puts its own 64-bit mainline kernel and the same daemon on it,
-over adb, after a full backup. It has no microphone, so it's a screen and a speaker: no wake word,
-voice, phone calls or intercom. Tried on one unit, the newest port:
-[docs/install-skylight.md](docs/install-skylight.md).
+The **Skylight Calendar 15** is a wall calendar with a 1920x1080 touch screen. TECHO5 puts its own
+64-bit mainline kernel and the same daemon on it, over adb, after a full backup. It has no microphone,
+so it's a screen and a speaker: no wake word, voice, phone calls or intercom.
 
 How it compares with EchoLocal, EchoMuse, echo-dot-assist, Kiosk Satellite and View Assist:
 [docs/comparison.md](docs/comparison.md).
@@ -81,8 +95,26 @@ How it compares with EchoLocal, EchoMuse, echo-dot-assist, Kiosk Satellite and V
 
 ## What's new
 
-The bigger changes of September to November 2026. Every release lists the rest.
+The bigger changes of September to December 2026. Every release lists the rest.
 
+- 🔊 **Clearer voice replies, and the Echo Dot 4th gen** (v1.6.64, dot-v1.0.91). Replies and
+  announcements play at the sound card's 48 kHz instead of Home Assistant's 16 kHz
+  ([#858](https://github.com/HuskerMinion/techo5/issues/858)); "stop" stops Music Assistant too
+  ([#868](https://github.com/HuskerMinion/techo5/pull/868)); the Echo Dot 4th gen installs from stock
+  Fire OS in one run ([TECHO5 Dot](https://github.com/HuskerMinion/techo5-dot#echo-dot-4th-gen)); and
+  the Panel plays videos sent to it ([#848](https://github.com/HuskerMinion/techo5/pull/848)).
+- 📚 **Network libraries and Turn screen looks for add-ons** (v1.6.63). A share on your network (SMB),
+  added once under System > Libraries, that add-ons such as Games can read; and add-ons can bring their
+  own look for voice turns, on the screen or the Dots' light ring.
+- ⏱️ **A Stop button for Home Assistant voice timers, a 24-hour Weather clock, plain SIP calls that
+  ring** (v1.6.62).
+- 🖥️ **Add-ons that hold or take over the screen, and the Lenovo ThinkSmart View** (v1.6.58, v1.6.59).
+  An add-on's page can stay up while Home Assistant asks, or run full screen (the Browser add-on's
+  YouTube TV app, the Games add-on); and an installer for Lenovo's ThinkSmart View desk display.
+- 🏨 **Hotel Wi-Fi sign-in, and the setup page in 13 languages** (v1.6.57). A device can bring up its own
+  hotspot so a phone can get through a hotel's or a guest network's sign-in page for it.
+- 🥐 **The Echo Dot 5th gen** (dot-v1.0.86 and on), installed with firebreak, with updates from Home
+  Assistant and an optional TECHO5-only mode.
 - 💾 **About 95% fewer writes to the built-in storage, and add-ons from the setup page** (v1.6.53). Measured
   on an Echo Show 8 2nd gen, the device went from about 770 MB written a day to about 35 MB: Bluetooth's
   cache of nearby names lives in memory, the log is saved every few minutes (and at once on a warning),
