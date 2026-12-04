@@ -1,0 +1,263 @@
+import json
+import shutil
+import subprocess
+import tempfile
+import unittest
+from datetime import datetime, timedelta
+from pathlib import Path
+
+import timeline_bridge as tb
+
+NOW = datetime(2026, 12, 4, 21, 5, 0, tzinfo=tb.JST)
+
+
+def git(cwd, *args):
+    return subprocess.run(["git", *args], cwd=cwd, capture_output=True, check=True)
+
+
+class RoutingTests(unittest.TestCase):
+    def test_keyword_table_and_delimiters(self):
+        cases = {
+            "ミューズ、明日の予定を教えて": ("muse", "chat", "明日の予定を教えて"),
+            "みゅーず。おはよう": ("muse", "chat", "おはよう"),
+            "Muse, hello": ("muse", "chat", "hello"),
+            "ﾐｭｰｽﾞ、半角でも": ("muse", "chat", "半角でも"),
+            "クロード、テストを直して": ("cc", None, "テストを直して"),
+            "Claude、監査して": ("cc", None, "監査して"),
+            "くろーど 棚の寸法": ("cc", None, "棚の寸法"),
+            "メモ、棚は300mm": ("memo", None, "棚は300mm"),
+            "めも。ねじはM4": ("memo", None, "ねじはM4"),
+            "リマインド、8時に薬": ("muse", "reminder", "8時に薬"),
+            "予定、金曜に打ち合わせ": ("muse", "schedule", "金曜に打ち合わせ"),
+            "よてい、土曜は休み": ("muse", "schedule", "土曜は休み"),
+        }
+        for text, want in cases.items():
+            self.assertEqual(tb.route(text), want, text)
+
+    def test_no_keyword_is_pasted_unchanged(self):
+        for text in ("メモリを増やしたい", "予定通りに進んだ", "ミューズ", "メモ、", "今日はいい天気",
+                "クロードさんに聞く", "めもりー"):
+            dest, hint, body = tb.route(text)
+            self.assertEqual((dest, hint, body), ("paste", None, text.strip()), text)
+
+
+class TimelineTests(unittest.TestCase):
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.dir)
+
+    def test_schema_and_ulid(self):
+        post = tb.make_post("user", "memo", "本文", NOW)
+        self.assertEqual(post["ts"], "2026-12-04T21:05:00+09:00")
+        self.assertTrue(tb.valid_post(post))
+        ids = [tb.new_ulid(NOW.timestamp() + i) for i in range(5)]
+        self.assertEqual(ids, sorted(ids))
+        self.assertTrue(all(tb.ULID.fullmatch(i) for i in ids))
+        long = tb.make_post("muse", "chat", "あ" * 2500, NOW)
+        self.assertEqual(len(long["text"]), 2000)
+        self.assertTrue(long["text"].endswith("…"))
+        for bad in (dict(post, extra=1), dict(post, kind="event"), dict(post, ts="2026-12-04 21:05"),
+                dict(post, id="x"), dict(post, text=""), dict(post, **{"from": "muse", "kind": "memo"})):
+            self.assertFalse(tb.valid_post(bad))
+
+    def test_jsonl_survives_restart_and_day_file(self):
+        t = tb.Timeline(self.dir)
+        first = tb.make_post("user", "chat", "一件目", NOW)
+        second = tb.make_post("muse", "chat", "二件目\n改行あり", NOW + timedelta(minutes=1))
+        t.append(first)
+        t.append(second)
+        raw = (self.dir / "timeline-2026-12.jsonl").read_bytes()
+        self.assertFalse(raw.startswith(b"\xef\xbb\xbf"))
+        self.assertNotIn(b"\r\n", raw)
+        self.assertEqual(raw.count(b"\n"), 2)
+        again = tb.Timeline(self.dir)  # a restarted bridge reads the same record
+        self.assertEqual([p["id"] for p in again.recent()], [second["id"], first["id"]])
+        md = (self.dir / "timeline-2026-12-04.md").read_text(encoding="utf-8")
+        self.assertIn("21:05 や印: 一件目", md)
+        self.assertIn("21:06 Muse: 二件目", md)
+
+    def test_sync_is_newest_first_and_bounded(self):
+        t = tb.Timeline(self.dir)
+        for i in range(60):
+            t.append(tb.make_post("muse", "chat", "長" * 1500, NOW + timedelta(minutes=i)))
+        sync = t.recent()
+        self.assertLessEqual(len(sync), tb.MAX_POSTS)
+        self.assertLessEqual(len(tb.dumps(sync).encode("utf-8")), tb.MAX_SYNC)
+        stamps = [p["ts"] for p in sync]
+        self.assertEqual(stamps, sorted(stamps, reverse=True))
+        self.assertEqual(sync[0]["ts"], tb.stamp(NOW + timedelta(minutes=59)))
+
+
+class DropAndCCTests(unittest.TestCase):
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.dir)
+
+    def test_drop_accepts_only_system_events(self):
+        drop = tb.DropInbox(self.dir / "bridge-drop")
+        drop.folder.mkdir()
+        (drop.folder / "ok.json").write_text(json.dumps({"from": "system", "kind": "event", "text": "A1 mini：印刷完了"}), encoding="utf-8")
+        (drop.folder / "user.json").write_text(json.dumps({"from": "user", "kind": "chat", "text": "x"}), encoding="utf-8")
+        (drop.folder / "broken.json").write_text("{", encoding="utf-8")
+        (drop.folder / "extra.json").write_text(json.dumps({"from": "system", "kind": "event", "text": "x", "id": "y"}), encoding="utf-8")
+        posts = drop.take(NOW)
+        self.assertEqual([p["text"] for p in posts], ["A1 mini：印刷完了"])
+        self.assertTrue(tb.valid_post(posts[0]))
+        self.assertEqual(sorted(p.name for p in (drop.folder / "done").iterdir()), ["ok.json"])
+        self.assertEqual(sorted(p.name for p in (drop.folder / "rejected").iterdir()), ["broken.json", "extra.json", "user.json"])
+        self.assertEqual([p for p in drop.folder.iterdir() if p.is_file()], [])
+
+    def test_hub_routes_and_records_only_keyword_sentences(self):
+        hub = tb.Hub(tb.Timeline(self.dir / "data"), tb.DropInbox(self.dir / "drop"), tb.CCInbox(self.dir / "cc"),
+            tb.VaultExchange(self.dir / "clone", self.dir / "data"))
+        self.assertEqual(hub.utterance("今日はいい天気", NOW), "paste")
+        self.assertEqual(hub.drain(), [{"op": "route_notice", "dest": "paste", "text": ""}])
+        self.assertEqual(hub.timeline.recent(), [])
+        self.assertEqual(hub.utterance("メモ、棚は300mm", NOW), "memo")
+        sent = hub.drain()
+        self.assertEqual([m["op"] for m in sent], ["timeline_post", "timeline_post", "route_notice"])
+        self.assertEqual((sent[0]["post"]["from"], sent[0]["post"]["kind"], sent[0]["post"]["text"]), ("user", "memo", "棚は300mm"))
+        self.assertEqual(sent[1]["post"]["text"], "記録しました")
+        self.assertEqual(sent[2], {"op": "route_notice", "dest": "memo", "text": "棚は300mm"})
+        self.assertEqual(hub.utterance("クロード、テストを直して", NOW), "cc")
+        cc = list((self.dir / "cc").iterdir())
+        self.assertEqual(len(cc), 1)
+        self.assertNotIn(":", cc[0].name)
+        self.assertEqual(json.loads(cc[0].read_text(encoding="utf-8"))["route"], "cc")
+        self.assertEqual(hub.utterance("リマインド、8時に薬", NOW), "muse")
+        self.assertEqual(hub.vault.unsent(), 2)  # the memo and the reminder wait for the Vault
+        self.assertEqual(len(hub.timeline.recent()), 4)
+
+
+class VaultExchangeTests(unittest.TestCase):
+    """A local bare repository stands in for the Vault remote."""
+
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.dir, True)
+        self.remote = self.dir / "remote.git"
+        git(self.dir, "init", "--quiet", "--bare", str(self.remote))
+        seed = self.dir / "seed"
+        git(self.dir, "init", "--quiet", "-b", "techo5-bridge", str(seed))
+        self.identity(seed)
+        (seed / "techo5-bridge" / "outbox").mkdir(parents=True)
+        (seed / "techo5-bridge" / "outbox" / ".keep").write_text("", encoding="utf-8")
+        (seed / "techo5-bridge" / "README.md").write_text("exchange\n", encoding="utf-8")
+        git(seed, "add", ".")
+        git(seed, "commit", "--quiet", "-m", "seed")
+        git(seed, "remote", "add", "origin", str(self.remote))
+        git(seed, "push", "--quiet", "origin", "techo5-bridge")
+        self.muse = self.clone("muse")
+        self.bridge_clone = self.clone("bridge")
+        self.state = self.dir / "state"
+        self.vault = tb.VaultExchange(self.bridge_clone, self.state)
+
+    def identity(self, repo):
+        git(repo, "config", "user.name", "test")
+        git(repo, "config", "user.email", "test@example.invalid")
+
+    def clone(self, name):
+        path = self.dir / name
+        git(self.dir, "clone", "--quiet", "--branch", "techo5-bridge", str(self.remote), str(path))
+        self.identity(path)
+        return path
+
+    def unreachable(self):
+        # Windows cannot delete pack files that git just wrote, so point at a missing remote.
+        git(self.bridge_clone, "remote", "set-url", "origin", str(self.dir / "missing.git"))
+
+    def remote_files(self):
+        out = git(self.dir, "--git-dir", str(self.remote), "ls-tree", "-r", "--name-only", "techo5-bridge").stdout.decode()
+        return out.split()
+
+    def test_inbox_and_memo_are_pushed_without_the_text_in_the_message(self):
+        post = tb.make_post("user", "chat", "ひみつの本文", NOW)
+        memo = tb.make_post("user", "memo", "メモの本文", NOW)
+        self.vault.queue_inbox(post, "reminder")
+        self.vault.queue_memo(memo)
+        self.assertEqual(self.vault.flush(), (2, None))
+        self.assertEqual(self.vault.unsent(), 0)
+        files = self.remote_files()
+        self.assertIn("techo5-bridge/inbox/20261204T210500+0900_" + post["id"] + ".json", files)
+        self.assertIn("techo5-bridge/memo/memo-2026-12-04.jsonl", files)
+        message = git(self.dir, "--git-dir", str(self.remote), "log", "-1", "--format=%B", "techo5-bridge").stdout.decode("utf-8")
+        self.assertNotIn("本文", message)
+        self.assertIn("inbox 1 件", message)
+        item = json.loads((self.bridge_clone / "techo5-bridge" / "inbox" / ("20261204T210500+0900_" + post["id"] + ".json")).read_text(encoding="utf-8"))
+        self.assertEqual((item["route"], item["hint"], item["text"]), ("muse", "reminder", "ひみつの本文"))
+
+    def test_rebase_once_when_muse_pushed_first(self):
+        (self.muse / "techo5-bridge" / "outbox" / "outbox-2026-12.jsonl").write_text("", encoding="utf-8")
+        git(self.muse, "add", ".")
+        git(self.muse, "commit", "--quiet", "-m", "muse")
+        git(self.muse, "push", "--quiet", "origin", "techo5-bridge")
+        # The bridge commits before it sees Muse's commit: its push is rejected, then rebased once.
+        self.vault.queue_memo(tb.make_post("user", "memo", "x", NOW))
+        self.vault.git = self.offline_pull(self.vault.git)
+        self.assertEqual(self.vault.flush(), (1, None))
+        files = self.remote_files()
+        self.assertIn("techo5-bridge/outbox/outbox-2026-12.jsonl", files)
+        self.assertIn("techo5-bridge/memo/memo-2026-12-04.jsonl", files)
+
+    def offline_pull(self, real):
+        def git_call(*args, check=True):
+            if args[0] == "pull":
+                raise RuntimeError("git pull")
+            return real(*args, check=check)
+        return git_call
+
+    def test_unpushed_commit_outside_our_folders_stops_without_force(self):
+        (self.bridge_clone / "techo5-bridge" / "outbox").mkdir(exist_ok=True)
+        (self.bridge_clone / "techo5-bridge" / "outbox" / "oops.jsonl").write_text("x\n", encoding="utf-8")
+        git(self.bridge_clone, "add", ".")
+        git(self.bridge_clone, "commit", "--quiet", "-m", "not ours")
+        (self.muse / "techo5-bridge" / "README.md").write_text("changed\n", encoding="utf-8")
+        git(self.muse, "commit", "--quiet", "-am", "muse")
+        git(self.muse, "push", "--quiet", "origin", "techo5-bridge")
+        self.vault.queue_memo(tb.make_post("user", "memo", "x", NOW))
+        self.vault.git = self.offline_pull(self.vault.git)
+        self.assertEqual(self.vault.flush(), (0, "outside"))
+        self.assertEqual(self.vault.unsent(), 1)  # the memo is kept to send again, never lost
+
+    def test_push_failure_keeps_the_items(self):
+        self.vault.queue_inbox(tb.make_post("user", "chat", "x", NOW), "chat")
+        self.unreachable()
+        sent, problem = self.vault.flush()
+        self.assertEqual(sent, 0)
+        self.assertIsNotNone(problem)
+        self.assertEqual(self.vault.unsent(), 1)
+
+    def test_outbox_by_id_partial_line_and_broken_line(self):
+        reply = {"id": tb.new_ulid(NOW.timestamp()), "ts": "2026-12-04T21:06:00+09:00", "from": "muse", "text": "了解です"}
+        reminder = {"id": tb.new_ulid(NOW.timestamp() + 1), "ts": "2026-12-04T21:07:00+09:00", "kind": "reminder", "text": "8時です"}
+        outbox = self.muse / "techo5-bridge" / "outbox" / "outbox-2026-12.jsonl"
+        outbox.write_text(json.dumps(reply, ensure_ascii=False) + "\n{broken\n" + json.dumps(reminder, ensure_ascii=False), encoding="utf-8")
+        git(self.muse, "add", ".")
+        git(self.muse, "commit", "--quiet", "-m", "muse")
+        git(self.muse, "push", "--quiet", "origin", "techo5-bridge")
+        found, problem, broken = self.vault.poll_outbox()
+        self.assertEqual([p["text"] for p in found], ["了解です"])  # the unfinished last line waits
+        self.assertEqual(found[0]["kind"], "chat")
+        self.assertEqual(found[0]["ts"], "2026-12-04T21:06:00+09:00")  # Muse's time, not ours
+        self.assertEqual((problem, broken), ("broken", 1))
+        with outbox.open("a", encoding="utf-8") as f:
+            f.write("\n")
+        git(self.muse, "commit", "--quiet", "-am", "muse")
+        git(self.muse, "push", "--quiet", "origin", "techo5-bridge")
+        found, _, _ = self.vault.poll_outbox()
+        self.assertEqual([p["text"] for p in found], ["8時です"])  # known ids are not posted again
+        self.assertEqual(self.vault.poll_outbox()[0], [])
+
+    def test_hub_round_reports_unsent_once(self):
+        hub = tb.Hub(tb.Timeline(self.state), tb.DropInbox(self.dir / "drop"), tb.CCInbox(self.dir / "cc"), self.vault)
+        self.unreachable()
+        hub.utterance("ミューズ、こんにちは", NOW)
+        hub.drain()
+        hub.vault_round(NOW)
+        hub.vault_round(NOW)
+        texts = [m["post"]["text"] for m in hub.drain() if m["op"] == "timeline_post"]
+        self.assertEqual(texts, ["Vault へ未送信 1 件"])
+
+
+if __name__ == "__main__":
+    unittest.main()

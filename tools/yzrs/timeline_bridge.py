@@ -1,0 +1,458 @@
+"""TECHO5 phase 2B PC bridge: the timeline and where a spoken sentence goes.
+
+- The timeline's record is append-only JSONL under %LOCALAPPDATA%/YZRS-TECHO5/bridge-data
+  (one file a month), with a readable .md for each day rebuilt on every append.
+- A sentence that starts with a keyword (ミューズ、クロード、メモ、リマインド、予定) is
+  recorded and routed; any other sentence is pasted as before and never recorded.
+- System posts can be dropped as files into bridge-drop.
+- Muse is outside the LAN, so posts for Muse and memos go through a dedicated clone of
+  the Vault on the exchange branch, and Muse's replies come back through its outbox.
+
+Nothing here logs what was said. Standard library only, so it is testable anywhere.
+"""
+import json
+import os
+import re
+import secrets
+import shutil
+import subprocess
+import threading
+import time
+import unicodedata
+from collections import deque
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+JST = timezone(timedelta(hours=9))
+MAX_TEXT = 2000
+MAX_POSTS = 50
+MAX_SYNC = 128 * 1024
+MAX_DROP = 16 * 1024
+ROOT = Path(os.environ.get("LOCALAPPDATA", "")) / "YZRS-TECHO5"
+KINDS = {"user": ("chat", "memo"), "muse": ("chat", "event", "reminder"), "system": ("event",)}
+CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
+ULID = re.compile(r"[0-9A-HJKMNP-TV-Z]{26}")
+STAMP = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}[+-]\d{2}:\d{2}")
+HIRAGANA_FIRST, HIRAGANA_LAST = 0x3041, 0x3096
+IDEOGRAPHIC_SPACE = chr(0x3000)
+
+
+def log(message):
+    """Fixed, content-free status lines for the PTT log."""
+    print("BRIDGE " + message, flush=True)
+
+
+def new_ulid(now=None):
+    """Millisecond time and 80 random bits, in Crockford base32 (sorts by time)."""
+    ms = int((now if now is not None else time.time()) * 1000)
+    value = (ms << 80) | secrets.randbits(80)
+    return "".join(CROCKFORD[(value >> (5 * i)) & 31] for i in range(25, -1, -1))
+
+
+def stamp(dt):
+    return dt.astimezone(JST).isoformat(timespec="seconds")
+
+
+def parse_stamp(value):
+    if not isinstance(value, str) or not STAMP.fullmatch(value):
+        return None
+    try:
+        return datetime.fromisoformat(value)
+    except ValueError:
+        return None
+
+
+def clip(text):
+    """At most MAX_TEXT characters; a cut text ends with an ellipsis."""
+    return text if len(text) <= MAX_TEXT else text[:MAX_TEXT - 1] + "…"
+
+
+def make_post(from_, kind, text, now=None, id_=None, ts=None):
+    now = now or datetime.now(JST)
+    return {"id": id_ or new_ulid(now.timestamp()), "ts": ts or stamp(now), "from": from_, "kind": kind, "text": clip(text)}
+
+
+def valid_post(post):
+    """The fixed shared schema; extra fields are not allowed."""
+    return (isinstance(post, dict) and set(post) == {"id", "ts", "from", "kind", "text"}
+        and isinstance(post["id"], str) and ULID.fullmatch(post["id"]) is not None
+        and parse_stamp(post["ts"]) is not None
+        and post["kind"] in KINDS.get(post["from"], ())
+        and isinstance(post["text"], str) and 0 < len(post["text"]) <= MAX_TEXT)
+
+
+def dumps(value):
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+
+
+def write_atomic(path, data):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name("." + path.name + ".tmp")
+    with open(tmp, "wb") as f:
+        f.write(data)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, path)
+
+
+class Timeline:
+    """The PC's record of the timeline: timeline-YYYY-MM.jsonl, newest appended last."""
+
+    def __init__(self, folder=None):
+        self.folder = Path(folder) if folder else ROOT / "bridge-data"
+        self.lock = threading.Lock()  # the voice loop and the Vault worker both append
+
+    def month_file(self, ts):
+        return self.folder / ("timeline-" + ts[:7] + ".jsonl")
+
+    def append(self, post):
+        if not valid_post(post):
+            raise ValueError("invalid post")
+        with self.lock:
+            path = self.month_file(post["ts"])
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with open(path, "ab") as f:
+                f.write((dumps(post) + "\n").encode("utf-8"))
+                f.flush()
+                os.fsync(f.fileno())
+            self.render_day(post["ts"][:10])
+
+    def posts(self, month_files=2):
+        """Valid posts from the newest month files, deduplicated by id."""
+        files = sorted(self.folder.glob("timeline-????-??.jsonl"))[-month_files:]
+        seen, out = set(), []
+        for path in files:
+            for line in path.read_bytes().split(b"\n"):
+                try:
+                    post = json.loads(line)
+                except ValueError:
+                    continue
+                if valid_post(post) and post["id"] not in seen:
+                    seen.add(post["id"])
+                    out.append(post)
+        return out
+
+    def recent(self):
+        """Newest first, at most MAX_POSTS posts and MAX_SYNC bytes of JSON."""
+        posts = sorted(self.posts(), key=lambda p: (parse_stamp(p["ts"]), p["id"]), reverse=True)
+        out, size = [], 2
+        for post in posts[:MAX_POSTS]:
+            size += len(dumps(post).encode("utf-8")) + 1
+            if size > MAX_SYNC:
+                break
+            out.append(post)
+        return out
+
+    def render_day(self, day):
+        """Rebuild the readable timeline-YYYY-MM-DD.md for one day (JST)."""
+        names = {"user": "や印", "muse": "Muse", "system": "SYSTEM"}
+        rows = [p for p in self.posts() if parse_stamp(p["ts"]).astimezone(JST).strftime("%Y-%m-%d") == day]
+        rows.sort(key=lambda p: (parse_stamp(p["ts"]), p["id"]))
+        lines = ["# タイムライン " + day, ""]
+        for p in rows:
+            at = parse_stamp(p["ts"]).astimezone(JST).strftime("%H:%M")
+            kind = "" if p["kind"] in ("chat", "event") else "（" + {"memo": "メモ", "reminder": "リマインド"}[p["kind"]] + "）"
+            body = p["text"].replace("\r", "").replace("\n", "\n  ")
+            lines.append("- " + at + " " + names[p["from"]] + kind + ": " + body)
+        write_atomic(self.folder / ("timeline-" + day + ".md"), ("\n".join(lines) + "\n").encode("utf-8"))
+
+
+# Keyword table, kept in one place. Keys are compared after normalize(); the value is
+# (destination, Muse hint). Owner adopted the keywords on 2026-12-02.
+KEYWORDS = {
+    "ミューズ": ("muse", "chat"),
+    "MUSE": ("muse", "chat"),
+    "クロード": ("cc", None),
+    "CLAUDE": ("cc", None),
+    "メモ": ("memo", None),
+    "MEMO": ("memo", None),
+    "リマインド": ("muse", "reminder"),
+    "予定": ("muse", "schedule"),
+    "ヨテイ": ("muse", "schedule"),
+}
+# Words added to the Whisper vocabulary so these come out in the spelling above.
+VOCABULARY = ("ミューズ", "クロード", "メモ", "リマインド", "予定")
+DELIMITERS = "、。,.，． !?！？" + IDEOGRAPHIC_SPACE
+
+
+def normalize(text):
+    """Width (NFKC), case, and hiragana to katakana; spaces at the ends removed."""
+    text = unicodedata.normalize("NFKC", text).strip().upper()
+    return "".join(chr(ord(c) + 0x60) if HIRAGANA_FIRST <= ord(c) <= HIRAGANA_LAST else c for c in text)
+
+
+def route(text):
+    """(destination, hint, body). A keyword counts only when a comma, a full stop or a
+    space follows it, so メモリ or 予定通り stay ordinary sentences to paste."""
+    text = text.strip()
+    for end in range(1, min(len(text), 12)):
+        head, rest = normalize(text[:end]), text[end:]
+        if head in KEYWORDS and rest and rest[0] in DELIMITERS:
+            body = rest.lstrip(DELIMITERS)
+            if body:
+                dest, hint = KEYWORDS[head]
+                return dest, hint, body
+    return "paste", None, text
+
+
+def file_stamp(ts):
+    """20261203T210500+0900: an ISO time without characters Windows forbids."""
+    return ts.replace("-", "").replace(":", "")
+
+
+class DropInbox:
+    """bridge-drop: {"from":"system","kind":"event","text":...} files become system posts."""
+
+    def __init__(self, folder=None):
+        self.folder = Path(folder) if folder else ROOT / "bridge-drop"
+
+    def take(self, now=None):
+        posts = []
+        if not self.folder.is_dir():
+            return posts
+        for path in sorted(p for p in self.folder.iterdir() if p.is_file()):
+            post = None
+            try:
+                if path.stat().st_size <= MAX_DROP:
+                    value = json.loads(path.read_bytes().decode("utf-8-sig"))
+                    if (isinstance(value, dict) and set(value) == {"from", "kind", "text"} and value["from"] == "system"
+                            and value["kind"] == "event" and isinstance(value["text"], str) and value["text"].strip()):
+                        post = make_post("system", "event", value["text"].strip(), now)
+            except (OSError, ValueError):
+                post = None
+            target = self.folder / ("done" if post else "rejected")
+            target.mkdir(exist_ok=True)
+            try:
+                shutil.move(str(path), str(target / path.name))
+            except OSError:
+                continue  # still being written; next round
+            if post:
+                posts.append(post)
+            else:
+                log("drop rejected")
+        return posts
+
+
+class CCInbox:
+    """「クロード、〜」 lands here for the cc bridge (phase 2C processes it)."""
+
+    def __init__(self, folder=None):
+        self.folder = Path(folder) if folder else ROOT / "cc-bridge" / "inbox"
+
+    def put(self, post):
+        name = file_stamp(post["ts"]) + "_" + post["id"] + ".json"
+        write_atomic(self.folder / name, dumps(dict(post, route="cc")).encode("utf-8"))
+
+
+class VaultExchange:
+    """The exchange branch in a dedicated Vault clone. The bridge writes inbox/ and memo/
+    only, pulls with --ff-only, commits and pushes at once, and allows one pull --rebase
+    when its own unpushed commits touch only those folders. No force push, no merge."""
+
+    BRANCH = "techo5-bridge"
+    BASE = "techo5-bridge"  # folder inside the branch
+    MINE = ("inbox/", "memo/")
+
+    def __init__(self, clone, state=None, git="git", timeout=60):
+        self.clone = Path(clone)
+        self.state = Path(state) if state else ROOT / "bridge-data"
+        self.git_exe = git
+        self.timeout = timeout
+        self.pending = self.state / "vault-pending"
+
+    def git(self, *args, check=True):
+        options = {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}
+        env = dict(os.environ, GIT_TERMINAL_PROMPT="0")
+        done = subprocess.run([self.git_exe, *args], cwd=self.clone, capture_output=True, timeout=self.timeout, env=env, **options)
+        if check and done.returncode != 0:
+            raise RuntimeError("git " + args[0])
+        return done
+
+    # Writing: every item waits in vault-pending until it has been pushed.
+    def queue_inbox(self, post, hint):
+        item = {"type": "inbox", "name": file_stamp(post["ts"]) + "_" + post["id"] + ".json",
+            "content": dict(post, route="muse", hint=hint)}
+        write_atomic(self.pending / (post["id"] + ".json"), dumps(item).encode("utf-8"))
+
+    def queue_memo(self, post):
+        item = {"type": "memo", "name": "memo-" + parse_stamp(post["ts"]).astimezone(JST).strftime("%Y-%m-%d") + ".jsonl",
+            "content": post}
+        write_atomic(self.pending / (post["id"] + ".json"), dumps(item).encode("utf-8"))
+
+    def unsent(self):
+        return len(list(self.pending.glob("*.json"))) if self.pending.is_dir() else 0
+
+    def flush(self):
+        """Send what is pending. Returns (sent, problem); problem is a fixed word or None."""
+        items = sorted(self.pending.glob("*.json")) if self.pending.is_dir() else []
+        if not items:
+            return 0, None
+        try:
+            self.git("pull", "--ff-only", "--quiet", "origin", self.BRANCH)
+        except Exception:
+            pass  # offline or behind our own unpushed commit: the push below decides
+        base = self.clone / self.BASE
+        counts = {"inbox": 0, "memo": 0}
+        for path in items:
+            item = json.loads(path.read_text(encoding="utf-8"))
+            content = item["content"]
+            if item["type"] == "inbox":
+                target = base / "inbox" / item["name"]
+                if not target.exists():
+                    write_atomic(target, (dumps(content) + "\n").encode("utf-8"))
+            else:
+                target = base / "memo" / item["name"]
+                target.parent.mkdir(parents=True, exist_ok=True)
+                old = target.read_bytes() if target.exists() else b""
+                if content["id"].encode() not in old:
+                    with open(target, "ab") as f:
+                        f.write((dumps(content) + "\n").encode("utf-8"))
+            counts[item["type"]] += 1
+        # Only folders that exist: a missing pathspec makes git add fail as a whole.
+        folders = [self.BASE + "/" + m.rstrip("/") for m in self.MINE if (base / m).is_dir()]
+        self.git("add", "--", *folders)
+        if self.git("diff", "--cached", "--quiet", check=False).returncode != 0:
+            words = [f"{k} {v} 件" for k, v in counts.items() if v]
+            self.git("commit", "--quiet", "-m", "techo5-bridge: " + "、".join(words))
+        problem = self.push()
+        if problem:
+            return 0, problem
+        for path in items:
+            path.unlink(missing_ok=True)
+        return len(items), None
+
+    def push(self):
+        if self.git("push", "--quiet", "origin", "HEAD:" + self.BRANCH, check=False).returncode == 0:
+            return None
+        # Only our own unpushed commits, only in inbox/ and memo/, may be rebased, once.
+        if self.git("fetch", "--quiet", "origin", self.BRANCH, check=False).returncode != 0:
+            return "offline"
+        changed = self.git("diff", "--name-only", "FETCH_HEAD...HEAD", check=False).stdout.decode().split()
+        if any(not p.startswith(tuple(self.BASE + "/" + m for m in self.MINE)) for p in changed):
+            return "outside"
+        if self.git("rebase", "--quiet", "FETCH_HEAD", check=False).returncode != 0:
+            self.git("rebase", "--abort", check=False)
+            return "conflict"
+        if self.git("push", "--quiet", "origin", "HEAD:" + self.BRANCH, check=False).returncode != 0:
+            return "rejected"
+        return None
+
+    # Reading Muse's outbox, by id, never by byte offset.
+    def poll_outbox(self, now=None):
+        """Returns (new posts, problem, broken line count)."""
+        try:
+            self.git("pull", "--ff-only", "--quiet", "origin", self.BRANCH)
+        except Exception:
+            return [], "offline", 0
+        seen_path = self.state / "outbox-seen.json"
+        seen = set(json.loads(seen_path.read_text(encoding="utf-8"))) if seen_path.exists() else set()
+        found, broken = [], 0
+        for path in sorted((self.clone / self.BASE / "outbox").glob("outbox-????-??.jsonl"))[-2:]:
+            raw = path.read_bytes()
+            complete = raw[:raw.rfind(b"\n") + 1]  # an unfinished last line waits for the next poll
+            for line in complete.split(b"\n"):
+                if not line.strip():
+                    continue
+                post = outbox_post(line)
+                if post is None:
+                    broken += 1
+                elif post["id"] not in seen:
+                    seen.add(post["id"])
+                    found.append(post)
+        if found:
+            write_atomic(seen_path, dumps(sorted(seen)).encode("utf-8"))
+        return found, ("broken" if broken else None), broken
+
+
+def outbox_post(line):
+    """One outbox line: id required, from muse, kind chat|event|reminder (default chat),
+    ts as Muse wrote it."""
+    try:
+        value = json.loads(line)
+    except ValueError:
+        return None
+    if not isinstance(value, dict) or value.get("from", "muse") != "muse":
+        return None
+    kind = value.get("kind", "chat")
+    text = value.get("text")
+    if not isinstance(text, str) or not text.strip() or kind not in KINDS["muse"]:
+        return None
+    post = {"id": value.get("id"), "ts": value.get("ts"), "from": "muse", "kind": kind, "text": clip(text)}
+    return post if valid_post(post) else None
+
+
+class Hub:
+    """Ties the pieces together for voice_bridge: what to do with a sentence, and the
+    messages that go to the device."""
+
+    def __init__(self, timeline=None, drop=None, cc=None, vault=None):
+        self.timeline = timeline or Timeline()
+        self.drop = drop or DropInbox()
+        self.cc = cc or CCInbox()
+        self.vault = vault
+        self.outgoing = deque()  # messages for the device; voice_bridge pops and sends them
+        self.reported_unsent = 0
+        self.broken_seen = 0
+
+    def post(self, post):
+        self.timeline.append(post)
+        self.outgoing.append({"op": "timeline_post", "post": post})
+
+    def drain(self):
+        out = []
+        while True:
+            try:
+                out.append(self.outgoing.popleft())
+            except IndexError:
+                return out
+
+    def sync_message(self):
+        return {"op": "timeline_sync", "posts": self.timeline.recent()}
+
+    def utterance(self, text, now=None):
+        """Returns the destination. Only keyword sentences are recorded."""
+        dest, hint, body = route(text)
+        if dest == "paste":
+            self.outgoing.append({"op": "route_notice", "dest": "paste", "text": ""})
+            return dest
+        kind = "memo" if dest == "memo" else "chat"
+        post = make_post("user", kind, body, now)
+        self.post(post)
+        if dest == "memo":
+            if self.vault:
+                self.vault.queue_memo(post)
+            self.post(make_post("system", "event", "記録しました", now))
+        elif dest == "muse" and self.vault:
+            self.vault.queue_inbox(post, hint)
+        elif dest == "cc":
+            self.cc.put(post)
+        self.outgoing.append({"op": "route_notice", "dest": dest, "text": post["text"]})
+        return dest
+
+    def take_drops(self, now=None):
+        for post in self.drop.take(now):
+            self.post(post)
+
+    def vault_round(self, now=None):
+        """Send pending items, then read the outbox. Runs in a worker thread."""
+        if not self.vault:
+            return
+        try:
+            _, problem = self.vault.flush()
+        except Exception:
+            problem = "error"
+        if problem:
+            log("vault send " + problem)
+        unsent = self.vault.unsent()
+        if unsent != self.reported_unsent:
+            self.reported_unsent = unsent
+            self.post(make_post("system", "event", f"Vault へ未送信 {unsent} 件" if unsent else "Vault へ送信できました", now))
+        try:
+            found, problem, broken = self.vault.poll_outbox(now)
+        except Exception:
+            found, problem, broken = [], "error", 0
+        if problem == "broken" and broken != self.broken_seen:
+            log(f"outbox skipped {broken} broken lines")
+        self.broken_seen = broken
+        for post in found:
+            self.post(post)

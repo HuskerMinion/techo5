@@ -6,12 +6,15 @@ import (
 	"crypto/subtle"
 	"encoding/binary"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
+	"log/slog"
 	"net"
 	"net/http"
 	"regexp"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/gorilla/websocket"
 )
@@ -30,6 +33,58 @@ type PTT struct {
 	phase               string
 	metricRequests      chan *metricRequest
 	connectionDone      <-chan struct{}
+	// Phase 2B: posts and route notices pushed by the PC bridge over this link.
+	// Both run on the reader goroutine; the posts are validated again where
+	// they are stored (normalizeTimeline), and route text is never logged.
+	OnTimeline func(posts []Post, sync bool)
+	OnRoute    func(dest, text string)
+}
+
+// Message size bounds. Commands keep the original 16KiB bound; timeline_sync
+// carries up to MaxTimelineBytes of posts plus its envelope.
+const maxCommand, maxSync = 16 * 1024, MaxTimelineBytes + 2048
+
+type timelineMessage struct {
+	Op    string `json:"op"`
+	Post  *Post  `json:"post"`
+	Posts []Post `json:"posts"`
+	Dest  string `json:"dest"`
+	Text  string `json:"text"`
+}
+
+// timelineOp handles the bridge's pushed messages. An invalid one is dropped
+// and logged without its text; it never ends the connection.
+func (p *PTT) timelineOp(op string, raw []byte) {
+	var m timelineMessage
+	if (op != "timeline_sync" && len(raw) > maxCommand) || json.Unmarshal(raw, &m) != nil {
+		slog.Warn("yzrs timeline message rejected", "op", op, "reason", "size or shape")
+		return
+	}
+	switch op {
+	case "timeline_post":
+		if m.Post == nil {
+			slog.Warn("yzrs timeline message rejected", "op", op, "reason", "no post")
+			return
+		}
+		if p.OnTimeline != nil {
+			p.OnTimeline([]Post{*m.Post}, false)
+		}
+	case "timeline_sync":
+		if p.OnTimeline != nil {
+			p.OnTimeline(m.Posts, true)
+		}
+	case "route_notice":
+		if m.Dest == "paste" {
+			m.Text = "" // paste text never reaches the device's screen or logs
+		}
+		if (m.Dest != "muse" && m.Dest != "cc" && m.Dest != "memo" && m.Dest != "paste") || utf8.RuneCountInString(m.Text) > MaxPostText {
+			slog.Warn("yzrs timeline message rejected", "op", op, "reason", "dest or text")
+			return
+		}
+		if p.OnRoute != nil {
+			p.OnRoute(m.Dest, m.Text)
+		}
+	}
 }
 
 func (p *PTT) View() PTTView {
@@ -136,13 +191,28 @@ func (p *PTT) Handler(ctx context.Context) http.Handler {
 		p.mu.Unlock()
 		defer func() { p.mu.Lock(); p.metricRequests = nil; p.connectionDone = nil; p.mu.Unlock() }()
 		commands := make(chan incomingCommand, 8)
-		conn.SetReadLimit(16 * 1024)
+		conn.SetReadLimit(maxSync)
 		go func() {
 			defer cancel()
 			for {
 				_ = conn.SetReadDeadline(time.Now().Add(lease))
+				_, raw, err := conn.ReadMessage()
+				if err != nil {
+					return
+				}
+				var head struct {
+					Op string `json:"op"`
+				}
+				if json.Unmarshal(raw, &head) != nil {
+					return
+				}
+				switch head.Op {
+				case "timeline_post", "timeline_sync", "route_notice":
+					p.timelineOp(head.Op, raw)
+					continue
+				}
 				var c incomingCommand
-				if conn.ReadJSON(&c) != nil {
+				if len(raw) > maxCommand || json.Unmarshal(raw, &c) != nil {
 					return
 				}
 				select {

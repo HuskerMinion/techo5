@@ -254,8 +254,9 @@ type Frame struct {
 	Voice    PTTView
 	Deck     string
 	Weather  Weather
-	Timeline []Post // newest first
-	Scroll   int    // index of the first post shown
+	Timeline []Post      // newest first
+	Scroll   int         // index of the first post shown
+	Route    RouteNotice // where the last keyword utterance went (phase 2B)
 }
 
 // Draw uses the same native raster path in the daemon and the PC screenshot tool.
@@ -323,6 +324,13 @@ func (r *Renderer) Draw(dst draw.Image, f Frame) {
 		r.text(dst, contentLeft, 215, contentWidth, status, r.normal, muted)
 		r.text(dst, contentLeft, 260, contentWidth, "F8 を押して話す / 離して文字起こし", r.normal, ink)
 		r.text(dst, contentLeft, 310, contentWidth, "VOICE は Windows クライアントを起動します。", r.normal, muted)
+		if label, ok := routeLabel(f.Route, f.Now); ok {
+			line := label
+			if f.Route.Text != "" {
+				line += "：" + f.Route.Text
+			}
+			r.text(dst, contentLeft, 356, contentWidth, line, r.normal, navy)
+		}
 	}
 	for i, name := range Modes {
 		box := NavBounds(i)

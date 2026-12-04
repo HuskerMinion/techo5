@@ -122,6 +122,14 @@ func main() {
 		frame.Scroll = 6
 		render("MUSE-long-post", frame)
 		frame = base
+		frame.Mode = yzrs.ModeMuse
+		frame.Voice = yzrs.PTTView{Connected: true, Phase: "IDLE"}
+		frame.Route = yzrs.RouteNotice{Dest: "muse", Text: "明日の天気は？", At: now.Add(-3 * time.Second)}
+		render("MUSE-route-notice", frame)
+		frame.Mode = yzrs.ModeVoice
+		frame.Route = yzrs.RouteNotice{Dest: "memo", Text: "棚の奥行きは300mmで足りる", At: now.Add(-3 * time.Second)}
+		render("VOICE-route-notice", frame)
+		frame = base
 		frame.Mode = yzrs.ModeVoice
 		frame.Voice = yzrs.PTTView{Connected: true, Phase: "LISTENING"}
 		frame.Deck = "PAIRED PC READY"

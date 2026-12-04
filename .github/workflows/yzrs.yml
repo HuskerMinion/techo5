@@ -38,6 +38,7 @@ jobs:
           python3 -m unittest discover -s tools/yzrs -p test_voice_bridge.py -v
           python3 -m unittest discover -s tools/yzrs -p test_dashboard_bridge.py -v
           python3 -m unittest discover -s tools/yzrs -p test_trial_rollback.py -v
+          python3 -m unittest discover -s tools/yzrs -p test_timeline_bridge.py -v
           cd echod
           go run ./cmd/yzrs-preview -out ../bin/preview -snapshot internal/yzrs/testdata/dashboard.json
           go run ./cmd/yzrs-identity -out "$RUNNER_TEMP/ptt" -ip 127.0.0.1
@@ -64,6 +65,7 @@ jobs:
           pwsh -NoLogo -NoProfile -File tools/yzrs/test_ai_measure.ps1
           python -m unittest discover -s tools/yzrs -p test_voice_bridge.py -v
           python -m unittest discover -s tools/yzrs -p test_dashboard_bridge.py -v
+          python -m unittest discover -s tools/yzrs -p test_timeline_bridge.py -v
           cd echod
           go test ./internal/yzrs
           go vet ./internal/yzrs
