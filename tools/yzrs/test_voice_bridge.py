@@ -4,7 +4,30 @@ import unittest
 import tempfile
 from pathlib import Path
 
-from voice_bridge import MAX_PCM, Session, connection, read_config, startup_step, StartupError
+from voice_bridge import MAX_PCM, Session, bridge_loop, connection, read_config, startup_step, StartupError
+
+
+class BridgeLoopTests(unittest.IsolatedAsyncioTestCase):
+    async def test_loop_reads_drops_and_cc_results_every_round(self):
+        calls = []
+
+        class Hub:
+            def take_drops(self):
+                calls.append("drop")
+
+            def take_cc_results(self):
+                calls.append("cc")
+                raise OSError("a failure in one step does not stop the loop")
+
+            def vault_round(self):
+                calls.append("vault")
+
+        task = asyncio.create_task(bridge_loop(Hub(), drop_every=0.01, vault_every=60))
+        await asyncio.sleep(0.1)
+        task.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await task
+        self.assertEqual(calls[:5], ["drop", "cc", "vault", "drop", "cc"])
 
 
 class ExitKeyTests(unittest.IsolatedAsyncioTestCase):
@@ -97,6 +120,7 @@ class StartupTests(unittest.TestCase):
             # Phase 2B: the routing keywords are always in the vocabulary.
             self.assertEqual(cfg["stt_prompt"], "ミューズ、クロード、メモ、リマインド、予定。")
             self.assertEqual(cfg["vault_clone"], r"C:\EchoShow\vault-bridge")
+            self.assertIs(cfg["cc_vault_import"], False)  # phase 2C: off until the owner allows it
             path.write_text(json.dumps({**base, "stt_model": "large-v3-turbo",
                 "stt_vocabulary": ["Claude", " Vault ", "や印工務店", "メモ"]}), encoding="utf-8")
             cfg = read_config(path)
@@ -107,7 +131,7 @@ class StartupTests(unittest.TestCase):
                 read_config(path)  # 36 words and 5 keywords exceed 40: stop, do not drop words
             for bad in ({"stt_model": "large-v3"}, {"stt_vocabulary": "Claude"},
                     {"stt_vocabulary": [""]}, {"stt_vocabulary": ["x" * 33]},
-                    {"stt_vocabulary": ["x"] * 41}, {"vault_clone": ""}):
+                    {"stt_vocabulary": ["x"] * 41}, {"vault_clone": ""}, {"cc_vault_import": "yes"}):
                 path.write_text(json.dumps({**base, **bad}))
                 with self.assertRaises(ValueError):
                     read_config(path)

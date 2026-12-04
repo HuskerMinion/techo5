@@ -5,6 +5,8 @@
 - A sentence that starts with a keyword (ミューズ、クロード、メモ、リマインド、予定) is
   recorded and routed; any other sentence is pasted as before and never recorded.
 - System posts can be dropped as files into bridge-drop.
+- 「クロード、〜」 becomes a request file in cc-bridge/inbox; cc answers in cc-bridge/outbox
+  (cc_bridge.py), and each answer becomes a system post (phase 2C-1).
 - Muse is outside the LAN, so posts for Muse and memos go through a dedicated clone of
   the Vault on the exchange branch, and Muse's replies come back through its outbox.
 
@@ -208,41 +210,71 @@ class DropInbox:
         self.folder = Path(folder) if folder else ROOT / "bridge-drop"
 
     def take(self, now=None):
-        posts = []
-        if not self.folder.is_dir():
-            return posts
-        for path in sorted(p for p in self.folder.iterdir() if p.is_file()):
-            post = None
-            try:
-                if path.stat().st_size <= MAX_DROP:
-                    value = json.loads(path.read_bytes().decode("utf-8-sig"))
-                    if (isinstance(value, dict) and set(value) == {"from", "kind", "text"} and value["from"] == "system"
-                            and value["kind"] == "event" and isinstance(value["text"], str) and value["text"].strip()):
-                        post = make_post("system", "event", value["text"].strip(), now)
-            except (OSError, ValueError):
-                post = None
-            target = self.folder / ("done" if post else "rejected")
-            target.mkdir(exist_ok=True)
-            try:
-                shutil.move(str(path), str(target / path.name))
-            except OSError:
-                continue  # still being written; next round
-            if post:
-                posts.append(post)
-            else:
-                log("drop rejected")
+        def parse(value):
+            if (isinstance(value, dict) and set(value) == {"from", "kind", "text"} and value["from"] == "system"
+                    and value["kind"] == "event" and isinstance(value["text"], str) and value["text"].strip()):
+                return make_post("system", "event", value["text"].strip(), now)
+            return None
+        return take_files(self.folder, parse, "drop")
+
+
+def take_files(folder, parse, label):
+    """Each file in folder, oldest name first, is parsed once and moved to done/ or
+    rejected/. A file that cannot be moved yet (still being written) waits a round."""
+    posts = []
+    if not folder.is_dir():
         return posts
+    for path in sorted(p for p in folder.iterdir() if p.is_file() and not p.name.startswith(".")):
+        post = None
+        try:
+            if path.stat().st_size <= MAX_DROP:
+                post = parse(json.loads(path.read_bytes().decode("utf-8-sig")))
+        except (OSError, ValueError):
+            post = None
+        target = folder / ("done" if post else "rejected")
+        target.mkdir(exist_ok=True)
+        try:
+            shutil.move(str(path), str(target / path.name))
+        except OSError:
+            continue
+        if post:
+            posts.append(post)
+        else:
+            log(label + " rejected")
+    return posts
 
 
 class CCInbox:
-    """「クロード、〜」 lands here for the cc bridge (phase 2C processes it)."""
+    """cc-bridge (phase 2C-1). 「クロード、〜」 lands in inbox/ as a request. cc, started
+    by hand, handles the oldest one and answers in outbox/ (cc_bridge.py writes both
+    sides); the bridge turns each answer into a system post 「cc：…」."""
 
-    def __init__(self, folder=None):
+    STATUS = ("done", "refused", "failed")
+    RESULT_KEYS = {"id", "ts", "status", "text"}
+
+    def __init__(self, folder=None, outbox=None):
         self.folder = Path(folder) if folder else ROOT / "cc-bridge" / "inbox"
+        self.outbox = Path(outbox) if outbox else self.folder.parent / "outbox"
 
-    def put(self, post):
-        name = file_stamp(post["ts"]) + "_" + post["id"] + ".json"
-        write_atomic(self.folder / name, dumps(dict(post, route="cc")).encode("utf-8"))
+    def name(self, post):
+        return file_stamp(post["ts"]) + "_" + post["id"] + ".json"
+
+    def put(self, post, source="voice"):
+        """False when this request is already here, pending or handled."""
+        name = self.name(post)
+        if (self.folder / name).exists() or (self.folder / "done" / name).exists():
+            return False
+        write_atomic(self.folder / name, dumps(dict(post, route="cc", source=source)).encode("utf-8"))
+        return True
+
+    def take_results(self, now=None):
+        def parse(value):
+            if (isinstance(value, dict) and set(value) == self.RESULT_KEYS and value["status"] in self.STATUS
+                    and isinstance(value["id"], str) and ULID.fullmatch(value["id"])
+                    and isinstance(value["text"], str) and value["text"].strip()):
+                return make_post("system", "event", "cc" + chr(0xFF1A) + value["text"].strip(), now)
+            return None
+        return take_files(self.outbox, parse, "cc result")
 
 
 class VaultExchange:
@@ -364,6 +396,22 @@ class VaultExchange:
             write_atomic(seen_path, dumps(sorted(seen)).encode("utf-8"))
         return found, ("broken" if broken else None), broken
 
+    def cc_requests(self):
+        """Requests Muse left in cc-inbox/ (read only; call after poll_outbox pulled).
+        Used only when the owner turns cc_vault_import on. Returns (posts, rejected)."""
+        found, rejected = [], 0
+        folder = self.clone / self.BASE / "cc-inbox"
+        for path in sorted(folder.glob("*.json")) if folder.is_dir() else []:
+            try:
+                post = json.loads(path.read_bytes().decode("utf-8-sig")) if path.stat().st_size <= MAX_DROP else None
+            except (OSError, ValueError):
+                post = None
+            if valid_post(post) and post["from"] == "muse" and post["kind"] == "chat":
+                found.append(post)
+            else:
+                rejected += 1
+        return found, rejected
+
 
 def outbox_post(line):
     """One outbox line: id required, from muse, kind chat|event|reminder (default chat),
@@ -386,11 +434,12 @@ class Hub:
     """Ties the pieces together for voice_bridge: what to do with a sentence, and the
     messages that go to the device."""
 
-    def __init__(self, timeline=None, drop=None, cc=None, vault=None):
+    def __init__(self, timeline=None, drop=None, cc=None, vault=None, cc_import=False):
         self.timeline = timeline or Timeline()
         self.drop = drop or DropInbox()
         self.cc = cc or CCInbox()
         self.vault = vault
+        self.cc_import = cc_import is True  # Vault cc-inbox/ to the local inbox: off unless the owner allows it
         self.outgoing = deque()  # messages for the device; voice_bridge pops and sends them
         self.reported_unsent = 0
         self.broken_seen = 0
@@ -434,6 +483,20 @@ class Hub:
         for post in self.drop.take(now):
             self.post(post)
 
+    def take_cc_results(self, now=None):
+        for post in self.cc.take_results(now):
+            self.post(post)
+
+    def import_cc(self, now=None):
+        if not (self.cc_import and self.vault):
+            return
+        posts, rejected = self.vault.cc_requests()
+        if rejected:
+            log(f"cc-inbox skipped {rejected} files")
+        added = sum(1 for post in posts if self.cc.put(post, source="vault"))
+        if added:
+            self.post(make_post("system", "event", f"cc への依頼が Vault から {added} 件届きました", now))
+
     def vault_round(self, now=None):
         """Send pending items, then read the outbox. Runs in a worker thread."""
         if not self.vault:
@@ -457,3 +520,8 @@ class Hub:
         self.broken_seen = broken
         for post in found:
             self.post(post)
+        if problem not in ("offline", "error"):
+            try:
+                self.import_cc(now)
+            except Exception:
+                log("cc import failed")

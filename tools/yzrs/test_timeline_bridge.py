@@ -1,3 +1,5 @@
+import contextlib
+import io
 import json
 import shutil
 import subprocess
@@ -6,6 +8,7 @@ import unittest
 from datetime import datetime, timedelta
 from pathlib import Path
 
+import cc_bridge
 import timeline_bridge as tb
 
 NOW = datetime(2026, 12, 4, 21, 5, 0, tzinfo=tb.JST)
@@ -127,6 +130,72 @@ class DropAndCCTests(unittest.TestCase):
         self.assertEqual(hub.utterance("リマインド、8時に薬", NOW), "muse")
         self.assertEqual(hub.vault.unsent(), 2)  # the memo and the reminder wait for the Vault
         self.assertEqual(len(hub.timeline.recent()), 4)
+
+
+class CCBridgeTests(unittest.TestCase):
+    """Phase 2C-1: a request goes in by voice, cc answers with cc_bridge.py, the answer
+    comes back as a system post."""
+
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.dir)
+        self.cc = tb.CCInbox(self.dir / "cc-bridge" / "inbox")
+        self.hub = tb.Hub(tb.Timeline(self.dir / "data"), tb.DropInbox(self.dir / "drop"), self.cc)
+
+    def run_cc(self, *argv):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = cc_bridge.main(list(argv), root=self.dir / "cc-bridge")
+        return code, json.loads(out.getvalue()) if out.getvalue() else None
+
+    def test_request_answer_and_post(self):
+        self.assertEqual(self.cc.outbox, self.dir / "cc-bridge" / "outbox")
+        self.hub.utterance("クロード、棚の寸法を計算して", NOW)
+        self.hub.utterance("クロード、テストを直して", NOW + timedelta(seconds=30))
+        self.hub.drain()
+        code, first = self.run_cc("next")
+        self.assertEqual(code, 0)
+        self.assertEqual((first["text"], first["source"], first["scope_words"]), ("棚の寸法を計算して", "voice", []))
+        code, result = self.run_cc("done", first["id"], "棚の寸法の計算")
+        self.assertEqual((code, result["status"], result["text"]), (0, "done", "棚の寸法の計算が終わりました"))
+        self.assertEqual(self.run_cc("next")[1]["text"], "テストを直して")  # oldest first, one at a time
+        self.assertEqual(self.run_cc("list")[1]["pending"], 1)
+        self.hub.take_cc_results(NOW)
+        sent = self.hub.drain()
+        self.assertEqual([(m["post"]["from"], m["post"]["kind"], m["post"]["text"]) for m in sent],
+            [("system", "event", "cc" + chr(0xFF1A) + "棚の寸法の計算が終わりました")])
+        self.assertEqual(len(list((self.cc.outbox / "done").iterdir())), 1)
+        self.assertEqual([p for p in self.cc.outbox.iterdir() if p.is_file()], [])
+        self.assertEqual(len(list((self.cc.folder / "done").iterdir())), 1)
+        self.hub.take_cc_results(NOW)
+        self.assertEqual(self.hub.drain(), [])  # an answer is posted once
+        code, _ = self.run_cc("done", first["id"], "もう一度")
+        self.assertEqual(code, 2)  # a handled request cannot be answered again
+
+    def test_scope_words_refuse_and_broken_results(self):
+        self.hub.utterance("クロード、作業フォルダの権限を広げて", NOW)
+        code, item = self.run_cc("next")
+        self.assertEqual(item["scope_words"], ["権限", "フォルダ"])
+        code, result = self.run_cc("refuse", item["id"], "権限やフォルダを広げる依頼は受けられません")
+        self.assertEqual(result["text"], "依頼をお断りしました（権限やフォルダを広げる依頼は受けられません）")
+        (self.cc.outbox / "broken.json").write_text("{", encoding="utf-8")
+        (self.cc.outbox / "extra.json").write_text(json.dumps(dict(result, more=1)), encoding="utf-8")
+        (self.cc.outbox / "status.json").write_text(json.dumps(dict(result, status="ok")), encoding="utf-8")
+        posts = self.cc.take_results(NOW)
+        self.assertEqual(len(posts), 1)
+        self.assertTrue(tb.valid_post(posts[0]))
+        self.assertEqual(sorted(p.name for p in (self.cc.outbox / "rejected").iterdir()), ["broken.json", "extra.json", "status.json"])
+        self.assertIsNone(self.run_cc("next")[1])
+
+    def test_put_skips_known_requests(self):
+        post = tb.make_post("muse", "chat", "テストを直して", NOW)
+        self.assertTrue(self.cc.put(post, source="vault"))
+        self.assertFalse(self.cc.put(post, source="vault"))
+        code, item = self.run_cc("next")
+        self.assertEqual(item["source"], "vault")
+        self.run_cc("fail", item["id"], "テストの修正")
+        self.assertFalse(self.cc.put(post, source="vault"))  # handled requests are not taken again
+        self.assertEqual(self.cc.take_results(NOW)[0]["text"], "cc" + chr(0xFF1A) + "テストの修正ができませんでした")
 
 
 class VaultExchangeTests(unittest.TestCase):
@@ -257,6 +326,28 @@ class VaultExchangeTests(unittest.TestCase):
         hub.vault_round(NOW)
         texts = [m["post"]["text"] for m in hub.drain() if m["op"] == "timeline_post"]
         self.assertEqual(texts, ["Vault へ未送信 1 件"])
+
+    def test_cc_import_from_vault_is_off_unless_allowed(self):
+        ask = tb.make_post("muse", "chat", "棚の寸法を計算して", NOW)
+        folder = self.muse / "techo5-bridge" / "cc-inbox"
+        folder.mkdir()
+        (folder / "a.json").write_text(json.dumps(ask, ensure_ascii=False), encoding="utf-8")
+        (folder / "b.json").write_text(json.dumps(dict(ask, text="x", extra=1)), encoding="utf-8")
+        git(self.muse, "add", ".")
+        git(self.muse, "commit", "--quiet", "-m", "muse")
+        git(self.muse, "push", "--quiet", "origin", "techo5-bridge")
+        cc = tb.CCInbox(self.dir / "cc" / "inbox")
+        hub = tb.Hub(tb.Timeline(self.state), tb.DropInbox(self.dir / "drop"), cc, self.vault)
+        hub.vault_round(NOW)
+        self.assertFalse(cc.folder.exists())  # the default: nothing is copied
+        self.assertEqual(hub.drain(), [])
+        hub.cc_import = True
+        hub.vault_round(NOW)
+        hub.vault_round(NOW)
+        items = [json.loads(p.read_text(encoding="utf-8")) for p in cc.folder.iterdir()]
+        self.assertEqual([(i["id"], i["source"], i["route"]) for i in items], [(ask["id"], "vault", "cc")])
+        self.assertEqual([m["post"]["text"] for m in hub.drain()], ["cc への依頼が Vault から 1 件届きました"])
+        self.assertEqual(git(self.bridge_clone, "status", "--porcelain").stdout, b"")  # the clone is only read
 
 
 if __name__ == "__main__":
