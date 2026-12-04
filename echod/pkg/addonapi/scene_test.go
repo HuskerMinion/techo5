@@ -309,7 +309,11 @@ func TestNothingImitatesTheSystem(t *testing.T) {
 		// A toggle's: on or off, drawn as the device's own switch.
 		"on",
 		// Page dots': how many, drawn as the device's own page dots, in its places and its colors.
-		"count"}
+		"count",
+		// A page's chips for its name bar: chips as any are, in the theme's chip colors, which the daemon
+		// places after the name and before the way out (or the device's pill), never over either, so the
+		// name still says whose page it is and the way out still leaves.
+		"bar"}
 	var got []string
 	bt := reflect.TypeOf(Block{})
 	for i := range bt.NumField() {
@@ -886,5 +890,79 @@ func TestSectionColors(t *testing.T) {
 	for _, bad := range []string{"red", "accept", "#2e7d32", "rules", "Amber"} {
 		sc := List(Section{Heading: "Produce", Color: bad, Items: []Block{Text("Spinach")}})
 		refuses(t, "section color "+bad, OnPage, sc, CodeBadRequest)
+	}
+}
+
+// A page's root may hand the daemon a few chips for its name bar: chips as any, tapped and patched by
+// their ids, counted among the scene's blocks and its digit keys, and nowhere else but on a page's root.
+func TestBarChips(t *testing.T) {
+	tabs := []Block{Chip("view_shopping", "Shopping", "mdi:cart"), Chip("view_plan", "Plan", ""),
+		{Type: BlockChip, ID: "view_cooking", Label: "Cooking", Selected: true}}
+	page := Column(Text("Step 2 of 5"), Button("next", "Next", ""))
+	page.Bar = tabs
+	if err := ValidScene(OnPage, page, nil); err != nil {
+		t.Fatalf("a page's column with bar chips: %v", err)
+	}
+	list := List(Section{Items: []Block{Text("Milk")}})
+	list.Bar = tabs[:1]
+	if err := ValidScene(OnPage, list, nil); err != nil {
+		t.Fatalf("a page's list with bar chips: %v", err)
+	}
+
+	with := func(b Block, bar ...Block) Block { b.Bar = bar; return b }
+	refuses(t, "bar chips on a card", OnCard, with(Column(Text("Tonight")), tabs[0]), CodeBadRequest)
+	refuses(t, "bar chips below the root", OnPage, Column(with(Column(Text("x")), tabs[0])), CodeBadRequest)
+	refuses(t, "bar chips on a row", OnPage, with(Row(Text("x")), tabs[0]), CodeBadRequest)
+	refuses(t, "a button in the bar", OnPage, with(Column(), Button("go", "Go", "")), CodeBadRequest)
+	refuses(t, "words in the bar", OnPage, with(Column(), Text("Meals")), CodeBadRequest)
+	refuses(t, "a bar chip without an id", OnPage, with(Column(), Block{Type: BlockChip, Label: "Plan"}), CodeBadRequest)
+	refuses(t, "a bar chip with neither label nor icon", OnPage, with(Column(), Block{Type: BlockChip, ID: "x"}), CodeBadRequest)
+	refuses(t, "a bar chip with a weight", OnPage, with(Column(), Block{Type: BlockChip, ID: "x", Label: "x", Weight: 1}), CodeBadRequest)
+	refuses(t, "a bar chip's id given again on the page", OnPage, with(Column(Button("view_plan", "Plan", "")), tabs[1]), CodeBadRequest)
+	refuses(t, "a bar chip with a hidden character", OnPage, with(Column(), Chip("x", "Pl\u202ean", "")), CodeBadRequest)
+	refuses(t, "a bar chip's label past 40", OnPage, with(Column(), Chip("x", strings.Repeat("a", MaxBlockLabel+1), "")), CodeTooLarge)
+	five := []Block{Chip("a", "A", ""), Chip("b", "B", ""), Chip("c", "C", ""), Chip("d", "D", ""), Chip("e", "E", "")}
+	refuses(t, "five bar chips", OnPage, with(Column(), five...), CodeTooLarge)
+	if err := ValidScene(OnPage, with(Column(), five[:MaxBarChips]...), nil); err != nil {
+		t.Errorf("%d bar chips: %v", MaxBarChips, err)
+	}
+
+	// Digits in the bar count toward the PIN pad's ten, as anywhere in the scene.
+	var keys []Block
+	for i := range 6 {
+		keys = append(keys, Button(fmt.Sprintf("k%d", i), fmt.Sprint(i), ""))
+	}
+	refuses(t, "four digit chips in the bar and six digit buttons", OnPage,
+		with(Column(keys...), Chip("d6", "6", ""), Chip("d7", "7", ""), Chip("d8", "8", ""), Chip("d9", "9", "")), CodeBadRequest)
+
+	// Every block counts toward the page's 500, the bar's chips with the rest.
+	var many []Block
+	for i := range MaxBlocks - 1 {
+		many = append(many, Block{Type: BlockSpacer, ID: fmt.Sprintf("s%d", i)})
+	}
+	refuses(t, "a page of 500 blocks and a bar chip", OnPage, with(Column(many...), tabs[0]), CodeTooLarge)
+
+	// Tapped and patched as any chip: picking another view is a patch of the bar's chips.
+	if !page.TapTarget("view_plan") || !page.TapTarget("view_cooking") {
+		t.Error("a bar chip is not a tap target")
+	}
+	out, ok, err := page.Patched("view_plan", Block{Type: BlockChip, Label: "Plan", Selected: true})
+	if err != nil || !ok {
+		t.Fatalf("a patch of a bar chip: %v %v", ok, err)
+	}
+	if b, _ := out.Find("view_plan"); !b.Selected || b.ID != "view_plan" {
+		t.Errorf("the patched bar chip is %+v", b)
+	}
+	if page.Bar[1].Selected {
+		t.Error("the patch changed the scene it was made from")
+	}
+	// The server checks the patched scene whole: a bar chip patched into a button is refused.
+	if bad, _, _ := page.Patched("view_plan", Button("view_plan", "Plan", "")); ValidScene(OnPage, bad, nil) == nil {
+		t.Error("a bar chip patched into a button was taken")
+	}
+	c := page.Clone()
+	c.Bar[0].Label = "changed"
+	if page.Bar[0].Label != "Shopping" {
+		t.Error("a clone shares its bar chips")
 	}
 }

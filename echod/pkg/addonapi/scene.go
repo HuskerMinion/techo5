@@ -2,6 +2,7 @@ package addonapi
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/binary"
 	"fmt"
 	"image"
@@ -24,7 +25,10 @@ import (
 // theme's palette is offered by name, and the name bar over the page is the daemon's and always there.
 // That is what keeps a page from passing for one of the questions the device itself asks (Cast's
 // Accept or Decline, the PIN pad, the call screen): there is no accept or decline color to give a block,
-// no way to cover the name bar, and the daemon reserves those screens.
+// no way to cover the name bar, and the daemon reserves those screens. A page may hand the daemon a few
+// chips to draw in the name bar after its name (Block.Bar), as the device's own pages put their view
+// switcher there; they are chips as any are, in the theme's chip colors, and the daemon places them
+// after the name and before the way out, never over either.
 //
 // Both ends check a scene with ValidScene, so an author's client refuses what the device would.
 
@@ -180,6 +184,8 @@ const (
 	// and a block with more dots than its room shows those around its value.
 	MinDots = 2
 	MaxDots = 50
+	// MaxBarChips is the most chips a page's name bar may hold (Block.Bar): a view switcher's few.
+	MaxBarChips = 4
 )
 
 // ImageCost is what an image counts toward MaxImageBudget: its pixels, four bytes each, which is what it
@@ -253,6 +259,13 @@ type Block struct {
 	// sends the change event with its number, as a stepper's − and + do; the add-on may patch the block to
 	// set it otherwise.
 	Count int `json:"count,omitempty"`
+	// Bar is a page's chips for its name bar, on the page's root column or list only, at most
+	// MaxBarChips: a view switcher's (Shopping, Plan, Cooking), which the daemon draws in the bar after
+	// the add-on's name, where the device's own pages have theirs. Each is a chip as any other, tapped
+	// and patched by its id as one, and counted with the scene's blocks. Where the name and all of them
+	// do not fit whole beside the way out (a long name, the Spot's round face), the daemon draws them
+	// instead as a row at the top of the page, as the add-on would have, and the page starts under it.
+	Bar []Block `json:"bar,omitempty"`
 }
 
 // Section is one part of a list: a heading, if it likes, a color from SectionColors for that heading,
@@ -267,9 +280,9 @@ type Section struct {
 // one of these or among those three; a test holds Block to that, so a field cannot be added without
 // saying which blocks have it.
 var blockFields = map[string][]string{
-	BlockColumn:   {"children", "spacing"},
+	BlockColumn:   {"children", "spacing", "bar"},
 	BlockRow:      {"children", "spacing", "icon", "name", "url"},
-	BlockList:     {"sections", "spacing"},
+	BlockList:     {"sections", "spacing", "bar"},
 	BlockCard:     {"children", "spacing", "accent"},
 	BlockText:     {"text", "size", "bold", "align", "max_lines"},
 	BlockImage:    {"url", "data", "name", "fit"},
@@ -417,6 +430,9 @@ func (c *sceneCheck) block(b *Block, depth int, parent string) error {
 	if b.Spacing != "" && !slices.Contains(Spacings, b.Spacing) {
 		return badScene("%s's spacing is one of %s", what, strings.Join(Spacings, ", "))
 	}
+	if err := c.bar(b, depth, what); err != nil {
+		return err
+	}
 
 	if b.Type == BlockRow && (b.Icon != "" || b.Name != "" || b.URL != "") {
 		// A list's row may have a picture or an icon at its start: a recipe's photo, a room's icon.
@@ -512,6 +528,31 @@ func (c *sceneCheck) block(b *Block, depth int, parent string) error {
 			return badScene("%s's value is from 0 to 1", what)
 		case b.Timer != "" && c.timer != nil && !c.timer(b.Timer):
 			return badScene("%s names %q, which is not one of the add-on's timers", what, b.Timer)
+		}
+	}
+	return nil
+}
+
+// bar checks a block's name bar chips (Block.Bar): only on a page's root, at most MaxBarChips, and each
+// a chip, checked as any chip is.
+func (c *sceneCheck) bar(b *Block, depth int, what string) error {
+	switch {
+	case len(b.Bar) == 0:
+		return nil
+	case c.card:
+		return badScene("a card over the clock has no name bar, so no bar chips")
+	case depth != 1:
+		return badScene("%s has bar chips, which only a page's root has", what)
+	case len(b.Bar) > MaxBarChips:
+		return tooLarge("a page's name bar holds at most %d chips", MaxBarChips)
+	}
+	for i := range b.Bar {
+		ch := &b.Bar[i]
+		if ch.Type != BlockChip {
+			return badScene("the name bar holds only chips, not a %s", cmp.Or(ch.Type, "block with no type"))
+		}
+		if err := c.block(ch, depth+1, "bar"); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -649,6 +690,11 @@ func digitKeys(root *Block) error {
 	walk = func(b *Block) error {
 		if (b.Type == BlockButton || b.Type == BlockChip) && digitLike(b.Label) {
 			n++
+		}
+		for i := range b.Bar {
+			if digitLike(b.Bar[i].Label) {
+				n++
+			}
 		}
 		if digitKeypad(b.Children) {
 			return badScene("a scene may not have %d rows of three buttons or chips, %d or more of them digits or drawn like digits: that is a PIN pad, which is the device's own", MaxKeypadRows, MinKeypadDigits)
@@ -958,6 +1004,11 @@ func (b *Block) Find(id string) (*Block, bool) {
 	if b.ID == id {
 		return b, true
 	}
+	for i := range b.Bar {
+		if b.Bar[i].ID == id {
+			return &b.Bar[i], true
+		}
+	}
 	for i := range b.Children {
 		if f, ok := b.Children[i].Find(id); ok {
 			return f, true
@@ -982,6 +1033,13 @@ func (b Block) Clone() Block {
 			ch[i] = b.Children[i].Clone()
 		}
 		b.Children = ch
+	}
+	if b.Bar != nil {
+		bar := make([]Block, len(b.Bar))
+		for i := range b.Bar {
+			bar[i] = b.Bar[i].Clone()
+		}
+		b.Bar = bar
 	}
 	if b.Sections != nil {
 		ss := make([]Section, len(b.Sections))
@@ -1018,8 +1076,8 @@ func (b Block) Patched(id string, with Block) (Block, bool, error) {
 	return out, true, nil
 }
 
-// TapTarget is whether id is a block in the scene that can be tapped: a button, a chip, or an item of a
-// list that has an id, which is tapped as a whole.
+// TapTarget is whether id is a block in the scene that can be tapped: a button, a chip (one in the name
+// bar too), or an item of a list that has an id, which is tapped as a whole.
 func (b *Block) TapTarget(id string) bool {
 	if id == "" {
 		return false

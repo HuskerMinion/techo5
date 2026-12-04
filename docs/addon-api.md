@@ -484,7 +484,9 @@ a device with no screen for add-ons, every screen op is answered `unavailable`.
 
 **What a page can never do.** The name bar over the page, with the add-on's name and its mark, is the
 daemon's and cannot be hidden or covered: not even by the device's own pill (the microphone off, a lost
-connection), which over a page sits in the name bar beside the way out, the name kept clear of it. The mark is the icon the catalog's reviewer chose for the
+connection), which over a page sits in the name bar beside the way out, the name kept clear of it. A
+page's chips in the bar (below) come after the name and before the pill and the way out, never over any
+of them. The mark is the icon the catalog's reviewer chose for the
 version (below), or without one the add-on's initials; never an icon the add-on picks, which could pass
 for one of the device's own (a padlock, a phone). Nothing in a block names a color, a position or a size in
 pixels: a card is marked with one of the theme's own colors by name, a list section's heading with one of
@@ -503,8 +505,8 @@ unknown key is.
 
 | Block | Fields | Notes |
 | --- | --- | --- |
-| `column`, `row` | `children`, `spacing` | top to bottom, start to end |
-| `list` | `sections`: each `{"heading": "…", "color": "…", "items": [blocks]}`, `spacing` | scrolls, which is the daemon's; `spacing` sets the padding around each item (`normal` when omitted); `color` on a heading is one of `amber`, `sky`, `green`, `rose`, `violet`, `teal`, `accent` (the default) or `dim`, kept readable on the theme; no list inside a list; a `row` that is an item may have a picture or an icon at its start (below) |
+| `column`, `row` | `children`, `spacing`; a page's root column also `bar` | top to bottom, start to end; `bar` is the page's chips for its name bar (below) |
+| `list` | `sections`: each `{"heading": "…", "color": "…", "items": [blocks]}`, `spacing`; as a page's root also `bar` | scrolls, which is the daemon's; `spacing` sets the padding around each item (`normal` when omitted); `color` on a heading is one of `amber`, `sky`, `green`, `rose`, `violet`, `teal`, `accent` (the default) or `dim`, kept readable on the theme; no list inside a list; a `row` that is an item may have a picture or an icon at its start (below) |
 | `card` | `children`, `spacing`, `accent` | `accent` is one of the theme's: `accent`, `dim`, `rules` |
 | `text` | `text`, `size`, `bold`, `align`, `max_lines` | `size`: `small`, `body` (the default), `title`, `huge`; `align`: `start`, `center`, `end`; line breaks kept |
 | `image` | `url`, `name` or `data`, `fit` | one of the three; `fit`: `contain` (the default) or `cover` |
@@ -545,6 +547,34 @@ would any block it does not know: an add-on that wants to run on one too can che
 **Picked chips.** A chip's `selected` draws it as the theme's picked chip (the accent, as the device's
 own tabs are), never a color of its own. A tap does not pick it: it sends `touch`, and the add-on patches
 the chips of the group, picked and not, so a row of tabs or a single choice is the add-on's to keep.
+
+**Chips in the name bar.** A page's root (a `column` or a `list`) may have a `bar` of up to 4 chips,
+a view switcher's (Shopping, Plan, Cooking), which the daemon draws in the name bar after the add-on's
+name, where the device's own pages have theirs, so they cost the page no room. Each is a `chip` as any
+other: a label, an icon or both, an `id` unique in the scene, `selected` for the view on the page; a tap
+sends `touch` with its id, `scene.patch` by its id changes it (picking another view is a patch of the
+chips, as for any row of tabs), and it counts toward the page's blocks and its digit keys. They are drawn
+at their own widths after the name, in the theme's chip colors, never over the name or the way out. When
+the name and all of them do not fit there whole beside the way out (a long name, a narrow screen, the
+Spot, whose name bar is a band across the top of the circle), they are drawn instead as a row at the top
+of the page, all of them, as the add-on would have put them, and the page starts under it (as far below
+as the root column's `spacing`). Which of the two is decided without the device's own pill (the
+microphone off, a lost connection), so the page does not move when it comes and goes: while it is up it
+keeps its place at the end of the bar and the chips give up room to it, their words cut, and where that
+would leave a chip too little room to be drawn whole they are the row at the top while it shows, so every
+view stays in reach. Only a page's root has a `bar`; a card, which has no name bar, a block below the
+root and any other type refuse it. A device before this was added refuses a scene with a `bar`
+(`bad_request`, as an unknown key); an add-on that also runs on older releases can tell them by
+`hello`'s `device.version`, and send its chips as a row of its own there.
+
+```json
+{"type": "column", "spacing": "small",
+ "bar": [
+   {"type": "chip", "id": "view_shopping", "label": "Shopping"},
+   {"type": "chip", "id": "view_plan", "label": "Plan"},
+   {"type": "chip", "id": "view_cooking", "label": "Cooking", "selected": true}],
+ "children": [{"type": "text", "id": "step", "text": "Stir the onions", "size": "title"}]}
+```
 
 **A list row's picture or icon.** A `row` that is a list's item may have, at its start, a small square
 picture, by `name` (one put with `image.put`) or `url` (by an image's rules, counted among the page's
@@ -622,6 +652,7 @@ keep their place behind it.
 | Digit keys | fewer than 10 buttons or chips in a scene labeled with one digit, or something drawn like one, each; no 3 rows of three keys of one or two characters in one column, card or list section with 6 or more of them digits or drawn like one (a PIN pad's keys, which is the device's own) |
 | Lines | `max_lines` at most 20 (3 on a card) |
 | Page dots | 2 to 50 in a `dots` block |
+| Name bar | at most 4 chips in a page's `bar`, each held to a chip's limits |
 | Images | 32 on a page, 1 on a card; 256 KB and 1280 by 800 pixels each; an address at most 2048 characters |
 | Images kept | 8 MB an add-on, those put and those fetched together, each counted as its pixels at four bytes (or its bytes, when more); 64 put at once |
 | Drawing | the page at most 10 times a second; the card at most once a second, once in 5 seconds over the night clock |
