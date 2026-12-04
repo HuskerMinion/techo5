@@ -290,6 +290,26 @@ func (l *sceneLayouter) pressWidth(b *addonapi.Block, w int) int {
 	return min(n, w)
 }
 
+// pressStart is where a button's or a chip's icon starts in r (its words, when it has no icon), given
+// whether it has an icon and how wide its words are as drawn. The icon and the words are centered
+// together, so one that a weight (or a stretched row) makes wider than they are keeps them in its middle,
+// as an icon-only one always was, and one at its own width (pressWidth) starts them at its padding as
+// before. Words cut to fit start at the padding too, their ellipsis at the end, rather than moving by
+// the bit of room the cut left over.
+func pressStart(r image.Rectangle, m sceneMetrics, icon bool, words int, cut bool) int {
+	if cut {
+		return r.Min.X + m.padX
+	}
+	n := words
+	if icon {
+		n += m.icon
+		if words > 0 {
+			n += m.gap[1]
+		}
+	}
+	return r.Min.X + (r.Dx()-n)/2
+}
+
 // picOf is an image block's bytes and their source size, when there are any yet.
 func (l *sceneLayouter) picOf(b *addonapi.Block) (scenePic, image.Point, bool) {
 	if l.imgs == nil {
@@ -1217,18 +1237,19 @@ func (p *paint) drawBox(box *sceneBox, r image.Rectangle, m sceneMetrics, pal sc
 			p.roundFill(r, rad, pal.surface(2), pal.surface(2))
 			p.roundStroke(r, rad, 1, pal.rules)
 		}
-		x := r.Min.X + m.padX
-		if b.Label == "" {
-			x = r.Min.X + (r.Dx()-m.icon)/2
+		label := ""
+		if len(box.lines) > 0 {
+			label = box.lines[0]
 		}
+		x := pressStart(r, m, b.Icon != "", p.width(box.face, label), label != b.Label)
 		if b.Icon != "" {
 			p.mdiIconIn(b.Icon, image.Rect(x, r.Min.Y, x+m.icon, r.Max.Y), p.unscaled(m.icon), ink)
 			x += m.icon + m.gap[1]
 		}
-		if len(box.lines) > 0 && box.lines[0] != "" {
+		if label != "" {
 			mid := r.Min.Y + r.Dy()/2
 			base := mid + (box.face.Metrics().Ascent.Ceil()-box.face.Metrics().Descent.Ceil())/2
-			p.text(box.face, box.lines[0], x, base, ink)
+			p.text(box.face, label, x, base, ink)
 		}
 	case addonapi.BlockProgress:
 		v := 0.0

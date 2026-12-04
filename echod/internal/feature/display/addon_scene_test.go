@@ -285,6 +285,23 @@ func controlsPage() addonapi.Block {
 		rows)
 }
 
+// widePage is buttons and chips given weights, so they are wider than what they hold: a row of tabs
+// sharing the width, a label alone, an icon alone, and the way on as three equal buttons.
+func widePage() addonapi.Block {
+	weighted := func(b addonapi.Block) addonapi.Block {
+		b.Weight = 1
+		return b
+	}
+	tabs := addonapi.Row(weighted(addonapi.Chip("shopping", "Shopping", "mdi:cart")), weighted(addonapi.Chip("plan", "Plan", "mdi:calendar")),
+		weighted(addonapi.Block{Type: addonapi.BlockChip, ID: "cooking", Label: "Cooking", Icon: "mdi:pot-steam", Selected: true}))
+	tabs.Spacing = "small"
+	more := addonapi.Row(weighted(addonapi.Chip("words", "Words alone", "")), weighted(addonapi.Chip("star", "", "mdi:star")))
+	more.Spacing = "small"
+	return addonapi.Column(tabs, more, addonapi.Block{Type: addonapi.BlockSpacer, Weight: 1},
+		addonapi.Row(weighted(addonapi.Button("back", "Back", "mdi:arrow-left")), weighted(addonapi.Button("timer_start", "Start", "mdi:timer-outline")),
+			weighted(addonapi.Button("next", "Next", "mdi:arrow-right"))))
+}
+
 // overflowPage is a page whose left column holds more than its row's room: a picture, a timer's bar, a
 // toggle and a stepper beside a list, over a status line and the way on, as an add-on might well send.
 func overflowPage() addonapi.Block {
@@ -674,5 +691,120 @@ func TestListSpacingAndCompactLeadIcons(t *testing.T) {
 	m := p.sceneMetrics()
 	if layTap.lists[0].content < m.chip {
 		t.Fatalf("tappable item with spacing none shrunk to %d < chip %d", layTap.lists[0].content, m.chip)
+	}
+}
+
+// A button's or a chip's icon and label start at its padding when it is as wide as they are, and sit
+// together in its middle when a weight makes it wider; an icon alone is centered however narrow, and words
+// cut to fit start at the padding whatever room the cut left.
+func TestPressStart(t *testing.T) {
+	p := &paint{dst: image.NewRGBA(image.Rect(0, 0, 960, 480)), w: 960, h: 480}
+	m := p.sceneMetrics()
+	words := 60
+	own := 2*m.padX + m.icon + m.gap[1] + words
+	at := func(w int) image.Rectangle { return image.Rect(100, 0, 100+w, m.button) }
+	if got := pressStart(at(own), m, true, words, false); got != 100+m.padX {
+		t.Errorf("at its own width it starts at %d, want %d", got, 100+m.padX)
+	}
+	if got := pressStart(at(own+200), m, true, words, false); got != 100+m.padX+100 {
+		t.Errorf("200 px wider it starts at %d, want %d", got, 100+m.padX+100)
+	}
+	if got, want := pressStart(at(300), m, false, words, false), 100+(300-words)/2; got != want {
+		t.Errorf("a label alone starts at %d, want %d", got, want)
+	}
+	for _, w := range []int{m.button, 300} {
+		if got, want := pressStart(at(w), m, true, 0, false), 100+(w-m.icon)/2; got != want {
+			t.Errorf("an icon alone in %d starts at %d, want %d", w, got, want)
+		}
+	}
+	if got := pressStart(at(own+200), m, true, words, true); got != 100+m.padX {
+		t.Errorf("cut words start at %d, want %d", got, 100+m.padX)
+	}
+}
+
+// inkSpan is where, across r's middle third, pixels differ from the block's own ground (the pixel at the
+// same height just inside its rounded end and its outline): the first and last column with ink, -1 for
+// none.
+func inkSpan(img *image.RGBA, r image.Rectangle) (int, int) {
+	first, last := -1, -1
+	inset := max(r.Dy()/6, 4)
+	for y := r.Min.Y + r.Dy()/3; y < r.Max.Y-r.Dy()/3; y++ {
+		ground := img.RGBAAt(r.Min.X+inset, y)
+		for x := r.Min.X + inset; x < r.Max.X-inset; x++ {
+			c := img.RGBAAt(x, y)
+			d := max(absDiff(c.R, ground.R), absDiff(c.G, ground.G), absDiff(c.B, ground.B))
+			if d > 40 {
+				if first < 0 || x < first {
+					first = x
+				}
+				last = max(last, x)
+			}
+		}
+	}
+	return first, last
+}
+
+func absDiff(a, b uint8) int {
+	if a > b {
+		return int(a - b)
+	}
+	return int(b - a)
+}
+
+// Buttons and chips a weight makes wider than their icon and label are drawn with both in their middle, on
+// the Show 5 and the Show 8 alike; one at its own width keeps them at its padding, and a tap anywhere on a
+// wide one is still its own.
+func TestWidePressesCenterTheirLabels(t *testing.T) {
+	for _, sz := range []struct{ w, h int }{{960, 480}, {1280, 800}} {
+		img := image.NewRGBA(image.Rect(0, 0, sz.w, sz.h))
+		p := &paint{dst: img, w: sz.w, h: sz.h}
+		if sz.w != 960 {
+			p.sNum, p.sDen = sz.w, 960
+		}
+		m := p.sceneMetrics()
+		back, next := addonapi.Button("back", "Back", "mdi:arrow-left"), addonapi.Button("next", "Next", "mdi:arrow-right")
+		back.Weight, next.Weight = 1, 1
+		plan := addonapi.Chip("plan", "Plan", "mdi:calendar")
+		plan.Weight = 1
+		page := addonapi.Column(
+			addonapi.Row(back, next),
+			addonapi.Row(plan, addonapi.Chip("own", "Own width", "")),
+		)
+		lay := p.layoutScene(&page, image.Rect(0, 0, sz.w, sz.h), false, nil)
+		p.drawScene(lay, nil, image.Point{}, themePalette(), nil, nil)
+		seen := 0
+		for i, box := range lay.boxes {
+			if box.tap == "" {
+				continue
+			}
+			seen++
+			_, r := lay.at(i, nil, image.Point{})
+			first, last := inkSpan(img, r)
+			if first < 0 {
+				t.Fatalf("%dx%d %s: nothing drawn in %v", sz.w, sz.h, box.tap, r)
+			}
+			left, right := first-r.Min.X, r.Max.X-1-last
+			if box.tap == "own" {
+				if left > m.padX+p.s(4) {
+					t.Errorf("%dx%d own-width chip's words start %d in, want about %d", sz.w, sz.h, left, m.padX)
+				}
+				continue
+			}
+			if r.Dx() < 3*(last-first) {
+				t.Fatalf("%dx%d %s is %d wide for %d of ink: not wide enough to tell", sz.w, sz.h, box.tap, r.Dx(), last-first)
+			}
+			if d := left - right; d < -p.s(6) || d > p.s(6) {
+				t.Errorf("%dx%d %s: ink %d from its start and %d from its end, not centered", sz.w, sz.h, box.tap, left, right)
+			}
+			mid := r.Min.Add(r.Size().Div(2))
+			for _, pt := range []image.Point{{r.Min.X + 2, mid.Y}, {r.Max.X - 3, mid.Y}} {
+				if got := lay.tapAt(pt, 0, nil, image.Point{}); got != box.tap {
+					t.Errorf("%dx%d a tap at %v on %s is %q", sz.w, sz.h, pt, box.tap, got)
+				}
+			}
+		}
+		if seen != 4 {
+			t.Fatalf("%dx%d: %d pressable blocks laid out, want 4", sz.w, sz.h, seen)
+		}
 	}
 }
