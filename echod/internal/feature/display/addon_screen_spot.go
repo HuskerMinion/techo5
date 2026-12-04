@@ -231,8 +231,11 @@ func (r *roundRenderer) addonPageSpot(s roundScene) {
 	if v.held {
 		closeAt = image.Rectangle{}
 	}
-	var lay *sceneLayout
+	var lay, chips *sceneLayout
 	if v.has {
+		// The round face's bar has no room beside the name: bar chips are a row at the top of the
+		// content.
+		chips, content = r.addonBarChips(&r.addon.bar, v.id, v.name, v.sc, bar, closeAt, content, 0)
 		lay = r.laid(&r.addon.page, v.id, v.sc, v.local, content, false, v.images)
 		r.drawScene(lay, v.scrolls[:], image.Point{}, pal, timersIn(s.timers), v.pics)
 	} else {
@@ -241,6 +244,9 @@ func (r *roundRenderer) addonPageSpot(s roundScene) {
 		r.text(f, msg, center-r.width(f, msg)/2, center, dim)
 	}
 	r.addonBar(v.name, v.icon, bar, closeAt, pal, 0)
+	if chips != nil {
+		r.drawScene(chips, nil, image.Point{}, pal, nil, nil)
+	}
 	if s.showVolume {
 		// The volume being turned, over the page: the page dimmed under it, so its number reads, and
 		// still in view.
@@ -249,6 +255,7 @@ func (r *roundRenderer) addonPageSpot(s roundScene) {
 	}
 	r.zmu.Lock()
 	r.addon.pageAt.id, r.addon.pageAt.lay, r.addon.pageAt.scrolls = v.id, lay, v.scrolls
+	r.addon.pageAt.bar = chips
 	r.addon.pageAt.close, r.addon.pageAt.held = closeAt, v.held
 	r.zmu.Unlock()
 }

@@ -194,6 +194,15 @@ func cookingPage() addonapi.Block {
 	return addonapi.Column(tabs, body, buttons)
 }
 
+// barCookingPage is the cooking page with its view chips handed to the name bar (addonapi.Block.Bar)
+// rather than in a row of their own.
+func barCookingPage() addonapi.Block {
+	page := cookingPage()
+	page.Bar = page.Children[0].Children
+	page.Children = page.Children[1:]
+	return page
+}
+
 func blocksPage() addonapi.Block {
 	half := 0.6
 	return addonapi.Column(

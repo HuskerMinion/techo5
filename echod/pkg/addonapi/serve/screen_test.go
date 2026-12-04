@@ -972,3 +972,37 @@ func TestScreenOpenVsScreenHold(t *testing.T) {
 		t.Fatalf("meals OpenScreen while kiosk holds: %v", err)
 	}
 }
+
+// A chip in the name bar is tapped as any chip: the add-on is told its id, and a tap read off the layout
+// from before the chip (or the root it is on) was patched is not sent.
+func TestABarChipIsTapped(t *testing.T) {
+	r, _, c := screenRig(t)
+	root := addonapi.Column(addonapi.Text("Milk"))
+	root.Bar = []addonapi.Block{addonapi.Chip("view_shopping", "Shopping", ""), addonapi.Chip("view_plan", "Plan", "")}
+	if err := c.SetScene(ctx(t), addonapi.OnPage, root); err != nil {
+		t.Fatal(err)
+	}
+	r.s.Shown("meals", addonapi.OnPage, true)
+	first, _ := r.s.Scene("meals", addonapi.OnPage)
+	if !r.s.Touch("meals", addonapi.OnPage, "view_plan", first.Rev) {
+		t.Fatal("a tap on a bar chip was not sent")
+	}
+	picked := addonapi.Chip("view_plan", "Plan", "")
+	picked.Selected = true
+	if err := c.PatchScene(ctx(t), addonapi.OnPage, "view_plan", picked); err != nil {
+		t.Fatalf("a patch of a bar chip: %v", err)
+	}
+	if r.s.Touch("meals", addonapi.OnPage, "view_plan", first.Rev) {
+		t.Error("a tap read off the layout before the bar chip was patched was sent")
+	}
+	if !r.s.Touch("meals", addonapi.OnPage, "view_shopping", first.Rev) {
+		t.Error("a tap on the bar chip beside the patched one was not sent")
+	}
+	now, _ := r.s.Scene("meals", addonapi.OnPage)
+	if b, ok := now.Root.Find("view_plan"); !ok || !b.Selected {
+		t.Errorf("the patched bar chip is %+v", b)
+	}
+	if err := c.PatchScene(ctx(t), addonapi.OnPage, "view_plan", addonapi.Button("view_plan", "Plan", "")); code(err) != addonapi.CodeBadRequest {
+		t.Errorf("a bar chip patched into a button: %v", err)
+	}
+}
