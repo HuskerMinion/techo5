@@ -88,7 +88,7 @@ func (d *Display) addonChangedIn(id, on string, sc *hostScene) uint64 {
 			continue
 		}
 		b, ok := sc.Root.Find(k.block)
-		if !ok || !addonapi.Changes(b.Type) || sc.Set != c.set || changeValue(b) != c.base {
+		if !ok || !addonapi.Changes(b.Type) || sc.Set != c.set || changeValue(b) != c.base || !heldFits(b, c.value) {
 			delete(d.addon.changed, k)
 			d.addon.changedGen++
 			continue
@@ -108,6 +108,21 @@ func (d *Display) addonChangedIn(id, on string, sc *hostScene) uint64 {
 		sc.Root = root
 	}
 	return d.addon.changedGen
+}
+
+// heldFits is whether a value a tap made, not yet answered, is still one the block can show. A patch may
+// take page dots away while one of them is held lit: past the last dot it would leave none lit, so it is
+// dropped and the add-on's own value shown, as for any patch the scene has moved on with.
+func heldFits(b *addonapi.Block, v any) bool {
+	if b.Type != addonapi.BlockDots {
+		return true
+	}
+	x, ok := v.(float64)
+	if !ok {
+		return false
+	}
+	_, ok = b.Dot(x)
+	return ok
 }
 
 // addonChange is a tap on one of the add-on's steppers, toggles or page dots, found in lay: the number it

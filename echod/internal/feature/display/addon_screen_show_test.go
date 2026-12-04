@@ -645,6 +645,18 @@ func TestAddonDotsFingers(t *testing.T) {
 	if lay = draw(); lit(lay) != 6.0 {
 		t.Errorf("after the add-on's patch dot %v is lit", lit(lay))
 	}
+	// A patch that takes dots away from under a tapped one not yet answered: the held dot would be past
+	// the last and light none, so the add-on's own lit dot shows.
+	tap(lay, 7)
+	if lay = draw(); lit(lay) != 7.0 {
+		t.Fatalf("dot %v is lit after a tap on 7", lit(lay))
+	}
+	page.Children[2].Children[1] = addonapi.Dots("step_dots", 7, 6)
+	page.Children[2].Children[1].Weight = 1
+	h.patch("meals", addonapi.OnPage, page, addonNow)
+	if lay = draw(); lit(lay) != 6.0 {
+		t.Errorf("after a patch down to 7 dots, dot %v is lit, not the add-on's 6", lit(lay))
+	}
 	// A new scene: what the screen showed is dropped.
 	tap(lay, 0)
 	h.set("meals", addonapi.OnPage, dotsPage(), addonNow)
