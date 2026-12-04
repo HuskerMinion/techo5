@@ -30,7 +30,17 @@ var notOnThisDevice = append([]string{
 // all_test.go's stand-in for a missing TAS5805M comes too late for the media player, built before it.
 // louder_top_volume is put up where a tuning set has a lift for it (hardware/speaker/louder_top.go):
 // the Dot 2nd gen's, not the Dot 3rd gen's (donut), which plays untuned.
-var deviceSpecific = append(append(append(append([]string{"button_action", "airplay", "airplay_sets_volume", "speaker_gain", "spotify_connect"}, louderTop()...), jackSleep()...), audioOutput()...), presence()...)
+var deviceSpecific = append(append(append(append(append([]string{"button_action", "airplay", "airplay_sets_volume", "spotify_connect"}, speakerGain()...), louderTop()...), jackSleep()...), audioOutput()...), presence()...)
+
+// speakerGain is speaker_gain where the build's path carries it. On the Echo Dot 4th gen it is the
+// TAS5805M's own control (hardware/speaker/gain.go), put up only where the amplifier is listed on i2c,
+// which a test machine's is not.
+func speakerGain() []string {
+	if layout.Brownie() {
+		return nil
+	}
+	return []string{"speaker_gain"}
+}
 
 // audio_output is put up where there is a jack to choose (feature/media): not on the Echo Dot 5th gen.
 func audioOutput() []string {
@@ -54,6 +64,10 @@ func noProxyConnections() []string {
 // can see motion by ultrasound (feature/ultrasound): the Echo Dot 5th gen. So are wake_direction and its
 // switch, send_wake_direction, which need the array's measured geometry (feature/detect/direction.go).
 func presence() []string {
+	if layout.Brownie() {
+		// The Echo Dot 4th gen's array is not measured yet (hardware/mic/geometry_brownie.go): no direction.
+		return []string{"presence", "presence_detection", "presence_sensitivity"}
+	}
 	if layout.Cannoli() {
 		return []string{"presence", "presence_detection", "presence_sensitivity", "wake_direction", "send_wake_direction"}
 	}

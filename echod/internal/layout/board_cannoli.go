@@ -1,4 +1,4 @@
-//go:build dot && cannoli
+//go:build dot && cannoli && !brownie
 
 package layout
 
@@ -14,3 +14,6 @@ func buildBoard() (board, model, name string) {
 
 // Cannoli is whether this is the Echo Dot 5th gen: always, on its own build (-tags dot,cannoli).
 func Cannoli() bool { return true }
+
+// Brownie is whether this is the Echo Dot 4th gen, which has a build of its own (board_brownie.go).
+func Brownie() bool { return false }

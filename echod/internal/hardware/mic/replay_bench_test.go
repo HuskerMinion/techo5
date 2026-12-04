@@ -1,4 +1,4 @@
-//go:build dot && cannoli
+//go:build dot && cannoli && !brownie
 
 package mic
 

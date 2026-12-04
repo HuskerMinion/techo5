@@ -1,0 +1,115 @@
+//go:build dot && cannoli && brownie
+
+package mic
+
+import (
+	"github.com/HuskerMinion/techo5/echod/internal/lib/alsa"
+)
+
+// The Echo Dot 4th gen (brownie) capture path, the Echo Dot 5th gen's (device_cannoli.go) on brownie's
+// MT8512: four microphones into a TI TLV320ADC5140 (i2c 2-004c, on the bus the HiFi DSP provides; the
+// slot-B boot starts the DSP for it), which the AFE reads on eTDM1, four slots at 96 kHz, 32 bits, DSP-B
+// (the device tree's etdm1-in-force-*). ETDM1 lands on I42..I45 and the interconnect takes them to
+// O26..O29, the first four channels of UL9, mt-snd-card's capture device 9; DL2's playback goes to
+// O30/O31 as the reference. Read on one unit (2026-12-04, slot-B Linux with the routes below set by hand):
+// UL9 opened six wide at 96 kHz gives ch0..ch3 live (a quiet room near -96 dBFS at the converter's boot
+// gain) and ch4/ch5 the playback. Fire OS hands eTDM1 to the DSP instead and reads the microphones
+// through its own card (snd-voice-dsp-card); opening UL9 there while that runs overruns the DMA and
+// panics the kernel, so this path is only for TECHO5's boot, where nothing else holds it.
+// Which channel is which microphone on the top is not known yet, and no AK5704 board is known.
+const (
+	Channels      = 6
+	CaptureDevice = cannoliMicDevice
+
+	Mics     = 4
+	RefFirst = 4
+	Refs     = 2
+
+	maxMics = 4
+
+	// CenterMic: no microphone in the middle and none measured against the speaker yet, so ch0 stands
+	// in until `echod tools echo` says which one hears it least.
+	CenterMic = 0
+
+	// CancelOnMix runs the canceller on the chosen mix, so Microphone mixing decides what the wake word
+	// hears over music too: Center mic is ch0 alone, All microphones (the default here,
+	// config.DefaultMixing) the average of the four.
+	CancelOnMix = true
+
+	cannoliMicDevice = 9
+	// cannoliMicChannels: UL9 opened six wide, O26..O31: the converter's four slots, then the playback.
+	cannoliMicChannels = 6
+	cannoliMicRate     = 96000
+)
+
+// cannoliStreamRef are UL9's channels 4 and 5 (O30, O31), where cannoliRefControls put DL2's two
+// channels (I40, I41): the stream the speaker plays, as the AFE hands it to eTDM2, recorded with the
+// microphones on the same memory interface and clock, as on the Echo Dot 5th gen (device_cannoli.go). It
+// is the digital stream before the TAS5805M, so it does not grow with the amplifier's gain. Its lag
+// behind the microphones and how much of the speaker each microphone hears are not measured on brownie
+// yet (`echod tools echo`).
+var cannoliStreamRef = []int{4, 5}
+
+var cannoliRefControls = []athenaControl{
+	{"O30 I40 Switch", 1},
+	{"O31 I41 Switch", 1},
+}
+
+// adcs is empty: the TLV320ADC3101 routes gain.go writes are the older Dots'. The TLV320ADC5140's gain is
+// setBoardGain's.
+var adcs []string
+
+// cannoliControls wake the converter and route eTDM1's four slots (I42..I45) into UL9's first four
+// channels (O26..O29), the one-to-one switches among the many the AFE offers there.
+var cannoliControls = []athenaControl{
+	{"ADC Reset A", 1},
+	{"O26 I42 Switch", 1},
+	{"O27 I43 Switch", 1},
+	{"O28 I44 Switch", 1},
+	{"O29 I45 Switch", 1},
+}
+
+var cannoliKernel = athenaKernel{
+	micDevice:   cannoliMicDevice,
+	micChannels: cannoliMicChannels,
+	micUse:      Mics,
+	micFull:     1 << 31,
+	refDevice:   -1,
+	streamRef:   cannoliStreamRef,
+	refControls: cannoliRefControls,
+	// softRef stands in where the loopback's routes cannot be set (an older kernel or card).
+	softRef:  true,
+	controls: cannoliControls,
+	// The converter's analog gain on Amazon's TLV320ADC5140 driver, as athena's (athenaGainControl).
+	gainControl: athenaGainControl,
+	micRates:    []int{cannoliMicRate},
+	refRate:     Rate,
+	// 80 ms rings, as the Dot 3's: the AFE's ring sizes here are not known.
+	micPeriods: 8,
+	refPeriods: 8,
+}
+
+// boardKernel is the one capture path: no other converter is known on this board.
+var boardKernel = &cannoliKernel
+
+// MediaService is the init service that holds the capture on Fire OS: Amazon's mixer daemon.
+const MediaService = "mixer"
+
+// VendorBeamformer is off: the coefficient sets the daemon reads (lib/subband) are the Dot 2's.
+const VendorBeamformer = false
+
+// vendorBeamformerSkipped is false: this board was never offered it.
+const vendorBeamformerSkipped = false
+
+// resetsOnMute is false until the mute latch has been tried with the capture open.
+func resetsOnMute() bool { return false }
+
+// openDevice is the paired capture on the speaker's card.
+func openDevice() (capture, error) { return openAthena() }
+
+// setBoardGain sets the converter's gain per microphone (athenaGain on the TLV320ADC5140), on the card
+// the converter is linked to, the speaker's (captureDevice gives Card).
+func setBoardGain(m *alsa.Mixer, db int) bool {
+	athenaGain(m, db)
+	return true
+}
