@@ -155,6 +155,7 @@ inbox を読み、返事を書くのはランチャーで、起動した cc は�
 - 設定 `%LOCALAPPDATA%\YZRS-TECHO5\permanent\cc-launcher.json`（任意）。上限は下げることだけできる。作業フォルダの外なので cc からは読めない
 - 状態とログ: `%LOCALAPPDATA%\YZRS-TECHO5\cc-launcher\`。ログは ID・結果・時間だけで、依頼の本文は残さない
 - タイムラインには「cc：依頼に取りかかりました」と、終わったときの返事が流れる
+- 起動と停止は PTT と一緒（所有者の決定 2026-12-04）。`ensure-voice.ps1` が PTT の後に `cc_launcher.py watch` を起動し（二重起動はロックで抜ける）、`stop-voice.ps1` がランチャーを処理中の cc ごと止める（止めた依頼は inbox に残る）。デスクトップの「YZRS PTT」はランチャーの状態も出す
 
 ## ビルド・PC検証
 
