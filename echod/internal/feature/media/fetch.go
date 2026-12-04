@@ -16,6 +16,7 @@ import (
 	esphome "github.com/ygelfand/go-esphome-device"
 
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/speaker"
+	"github.com/HuskerMinion/techo5/echod/internal/lib/audio"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/useragent"
 )
 
@@ -23,31 +24,26 @@ import (
 // asking for plain WAV means no decoder here: strip the header and the rest is samples.
 //
 // Music gets the codec's own rate and both channels, so nothing is resampled and nothing is thrown
-// away. Announcements stay at the pipeline's rate: they are one voice, and the bandwidth would buy
-// nothing but a longer wait before the device says anything.
+// away. Announcements come at the card's rate too, mono: a reply is one voice, which a second channel
+// would only repeat. They used to be asked for at the pipeline's 16 kHz, which cut everything above
+// 8 kHz from a voice made at 22.05 kHz or more, and the sibilants with it (#858). Everything up to the
+// card is mixed at speaker.Rate on every board, the ones whose card runs at 96 kHz included (they
+// double the rate after the mix), so speech at that rate plays as it comes (speaker.PlayVoiceAt).
+//
+// A reply to a turn is another matter: while the device says it has a speaker of its own, Home
+// Assistant makes it as 16 kHz mono WAV whatever is asked for here, and it plays through the voice
+// resampler as it always has. What this reaches is what Home Assistant sends as an announcement: an
+// announce or a start_conversation, speech or a chime played to the media player as an announcement,
+// and a reply when replies play on another player (#715), which is the same format either way now.
 var Formats = []esphome.MediaFormat{
 	{Format: "wav", SampleRate: speaker.Rate, Channels: speaker.Channels, SampleBytes: 2},
-	{Format: "wav", SampleRate: speaker.VoiceRate, Channels: 1, SampleBytes: 2, Announcement: true},
-}
-
-// formatsElsewhere is Formats for a device whose replies play on another media player (#715). Home
-// Assistant makes the assistant's replies in the announcement format once the voice satellite says
-// it has no speaker of its own (voice.FeaturesFor), and the other player deserves the whole of what
-// the engine made, so announcements come at the card's rate. Mono still: a reply is one voice, which
-// a second channel would only repeat, and the player spreads it over its speakers itself. This
-// device loses nothing by it, since whatever it plays from a url is brought down to its voice rate
-// here (Fetch, FetchVoice). Music is the same in both.
-var formatsElsewhere = []esphome.MediaFormat{
-	Formats[0],
 	{Format: "wav", SampleRate: speaker.Rate, Channels: 1, SampleBytes: 2, Announcement: true},
 }
 
 // FormatsFor is what Home Assistant is asked to convert to, for replies that play on another media
-// player (elsewhere) or on this device.
+// player (elsewhere) or on this device. Since #858 it is the same for both: the card's rate, which the
+// other player deserves (#715) and this device now plays as it comes.
 func FormatsFor(elsewhere bool) []esphome.MediaFormat {
-	if elsewhere {
-		return formatsElsewhere
-	}
 	return Formats
 }
 
@@ -60,18 +56,20 @@ const fetchTimeout = 30 * time.Second
 
 // mostAudio is how much of a body will be read. An announcement is a doorbell chime or a sentence of
 // speech, and the widest thing Home Assistant converts to is 16-bit stereo at the card's 48 kHz, so
-// this is a couple of minutes of the largest form anything here arrives in. What it guards against is
+// this is a couple of minutes of the largest form anything here arrives in, and four of the mono
+// speech announcements are asked for in. What it guards against is
 // the other end never stopping: the url is whatever Home Assistant handed over, which for an external
 // media source is a host nobody here controls, and the whole body is held in memory and decoded into
 // samples held beside it. A device with half a gigabyte does not survive a stream that goes on.
 const mostAudio = 2 * 60 * speaker.Rate * speaker.Channels * 2
 
-// Fetch downloads audio Home Assistant is serving and decodes it. The request carries the context, so
-// silencing a sound abandons the download rather than leaving it to arrive and be thrown away.
-func Fetch(ctx context.Context, url string) ([]int16, error) {
+// Fetch downloads audio Home Assistant is serving and decodes it, as mono speech at the rate it
+// reports (SpeechRate). The request carries the context, so silencing a sound abandons the download
+// rather than leaving it to arrive and be thrown away.
+func Fetch(ctx context.Context, url string) ([]int16, int, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 
 	// The device names itself (useragent): an external media source can be a server that answers Go's
@@ -79,28 +77,29 @@ func Fetch(ctx context.Context, url string) ([]int16, error) {
 	client := &http.Client{Timeout: fetchTimeout, Transport: useragent.Transport(nil)}
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("%s: %s", url, resp.Status)
+		return nil, 0, fmt.Errorf("%s: %s", url, resp.Status)
 	}
 
 	// One byte past the bound, so a body that is exactly at it still plays and anything larger is
 	// refused by name rather than played half way through.
 	body, err := io.ReadAll(io.LimitReader(resp.Body, mostAudio+1))
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	if len(body) > mostAudio {
-		return nil, fmt.Errorf("%s: more than %d bytes of audio for one announcement", url, mostAudio)
+		return nil, 0, fmt.Errorf("%s: more than %d bytes of audio for one announcement", url, mostAudio)
 	}
 	return decode(body, resp.Header.Get("Content-Type"), url)
 }
 
-// decode is a whole body as mono speech at speaker.VoiceRate. url is only for the errors and the log.
-func decode(body []byte, contentType, url string) ([]int16, error) {
+// decode is a whole body as mono speech at the rate it reports (SpeechRate). url is only for the errors
+// and the log.
+func decode(body []byte, contentType, url string) ([]int16, int, error) {
 	var (
 		samples []int16
 		f       wavFormat
@@ -119,12 +118,49 @@ func decode(body []byte, contentType, url string) ([]int16, error) {
 		err = fmt.Errorf("unrecognised audio: %d bytes, content-type %q, starts %q", len(body), contentType, string(head))
 	}
 	if err != nil {
-		return nil, fmt.Errorf("%w (from %s)", err, url)
+		return nil, 0, fmt.Errorf("%w (from %s)", err, url)
 	}
-	if f.channels != 1 || f.rate != speaker.VoiceRate {
-		slog.Info("announcement converted", "from", fmt.Sprintf("%d Hz, %d ch, %s", f.rate, f.channels, f.codec), "url", url)
+	rate := SpeechRate(f.rate)
+	if f.channels != 1 || f.rate != rate {
+		slog.Info("announcement converted", "from", fmt.Sprintf("%d Hz, %d ch, %s", f.rate, f.channels, f.codec), "to", rate, "url", url)
 	}
-	return samples, nil
+	return samples, rate, nil
+}
+
+// SpeechRate is the rate speech that arrived at rate plays at. Speech at the pipeline's rate plays at
+// it, through the speaker's voice resampler, as a turn's replies always have; anything else is brought
+// to the rate the speaker mixes at, which keeps the band it was made with: Home Assistant converts
+// announcements to that rate already (Formats), and an MP3 it serves as the engine made it, at 22.05 or
+// 24 kHz, loses nothing above 8 kHz on the way (#858).
+func SpeechRate(rate int) int {
+	if rate == speaker.VoiceRate {
+		return speaker.VoiceRate
+	}
+	return speaker.Rate
+}
+
+// toSpeechRate is a whole clip of mono speech at rate, brought to SpeechRate(rate) by the band-limited
+// converter music uses: interpolating a straight line up from 22.05 kHz leaves images of the treble in
+// the treble, which is what keeping the band was for. The clip is run out with silence so the filter's
+// last few milliseconds are not left inside it.
+func toSpeechRate(in []int16, rate int) []int16 {
+	to := SpeechRate(rate)
+	if rate == to || rate <= 0 || len(in) == 0 {
+		return in
+	}
+	c := audio.NewConverter(rate, to, 1)
+	if c == nil {
+		return toRate(in, rate, to)
+	}
+	n := int(int64(len(in)) * int64(to) / int64(rate))
+	out := c.Run(in, make([]int16, 0, n+c.Delay()+2))
+	out = c.Run(make([]int16, c.Delay()*rate/to+2), out)
+	// The output lags the input by the filter's delay: drop that much from the front, so the clip keeps
+	// its length and starts when it did.
+	if d := c.Delay(); len(out) > d {
+		out = out[d:]
+	}
+	return out[:min(len(out), n)]
 }
 
 // Speech loudness. Text-to-speech engines deliver quiet files — Piper peaks around -12 dBFS and
@@ -217,7 +253,7 @@ func isMP3(body []byte, contentType string) bool {
 	return len(body) >= 2 && body[0] == 0xFF && body[1]&0xE0 == 0xE0
 }
 
-// monoMP3 decodes an MP3 to one channel at speaker.VoiceRate. go-mp3 always yields 16-bit stereo at
+// monoMP3 decodes an MP3 to one channel at SpeechRate. go-mp3 always yields 16-bit stereo at
 // the file's rate.
 func monoMP3(body []byte) ([]int16, wavFormat, error) {
 	f := wavFormat{channels: 2, bits: 16, codec: "mp3"}
@@ -242,7 +278,7 @@ func monoMP3(body []byte) ([]int16, wavFormat, error) {
 		r := int(int16(binary.LittleEndian.Uint16(pcm[i*4+2:])))
 		mono[i] = int16((l + r) / 2)
 	}
-	return toVoiceRate(mono, f.rate), f, nil
+	return toSpeechRate(mono, f.rate), f, nil
 }
 
 // wavFormat is what the container said about the audio.
@@ -251,8 +287,8 @@ type wavFormat struct {
 	codec                string
 }
 
-// monoPCM is a WAVE body as one channel at speaker.VoiceRate, whatever the file carried: Home
-// Assistant is asked for that, but what it serves is decided by its proxy, and a mismatch played as if
+// monoPCM is a WAVE body as one channel at SpeechRate, whatever the file carried: Home Assistant is
+// asked for the card's rate, but what it serves is decided by its proxy, and a mismatch played as if
 // it were right is speech at the wrong speed.
 func monoPCM(body []byte) ([]int16, wavFormat, error) {
 	mono, w, err := speaker.MonoWAV(body)
@@ -260,7 +296,7 @@ func monoPCM(body []byte) ([]int16, wavFormat, error) {
 	if err != nil {
 		return nil, f, err
 	}
-	return toVoiceRate(mono, f.rate), f, nil
+	return toSpeechRate(mono, f.rate), f, nil
 }
 
 // ToVoiceRate is toVoiceRate, for speech that arrives some other way than a URL.
@@ -268,13 +304,16 @@ func ToVoiceRate(in []int16, rate int) []int16 { return toVoiceRate(in, rate) }
 
 // toVoiceRate brings mono speech to speaker.VoiceRate by linear interpolation, which is plenty for
 // a voice that is about to be upsampled again on the way to the card.
-func toVoiceRate(in []int16, rate int) []int16 {
-	if rate == speaker.VoiceRate || rate <= 0 || len(in) < 2 {
+func toVoiceRate(in []int16, rate int) []int16 { return toRate(in, rate, speaker.VoiceRate) }
+
+// toRate is mono audio at rate brought to to by linear interpolation.
+func toRate(in []int16, rate, to int) []int16 {
+	if rate == to || rate <= 0 || len(in) < 2 {
 		return in
 	}
-	n := int(int64(len(in)) * int64(speaker.VoiceRate) / int64(rate))
+	n := int(int64(len(in)) * int64(to) / int64(rate))
 	out := make([]int16, n)
-	step := float64(rate) / float64(speaker.VoiceRate)
+	step := float64(rate) / float64(to)
 	for i := range out {
 		pos := float64(i) * step
 		j := int(pos)

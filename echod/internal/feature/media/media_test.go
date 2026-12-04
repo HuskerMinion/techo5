@@ -142,7 +142,7 @@ func TestFetchRefusesABodyLargerThanAnAnnouncement(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	_, err := Fetch(context.Background(), srv.URL+"/endless")
+	_, _, err := Fetch(context.Background(), srv.URL+"/endless")
 	if err == nil {
 		t.Fatal("a body with no end to it was read and decoded")
 	}

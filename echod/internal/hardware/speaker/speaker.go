@@ -1363,6 +1363,41 @@ func (p *Player) PlayVoice(mono []int16) {
 	p.Play(out)
 }
 
+// PlayVoiceAt queues mono speech at rate. Speech at VoiceRate goes through the voice resampler as
+// PlayVoice does. Speech at Rate, the rate everything up to the card is mixed at on every board, is
+// only spread across both channels: a reply Home Assistant made at the card's rate keeps the whole band
+// its engine made, where bringing it to VoiceRate first cut everything above 8 kHz (#858). It is scaled
+// by the same headroom the voice filter carries (voiceHeadroom), so a reply is as loud at one rate as at
+// the other and the lanes stay balanced. Any other rate is brought to Rate first, with no history kept
+// between calls: what Home Assistant converts arrives at one of the two.
+func (p *Player) PlayVoiceAt(mono []int16, rate int) {
+	switch rate {
+	case VoiceRate:
+		p.PlayVoice(mono)
+		return
+	case Rate:
+	default:
+		c := audio.NewConverter(rate, Rate, 1)
+		if c == nil {
+			slog.Warn("speech dropped, no way to its rate", "rate", rate)
+			return
+		}
+		// In int64: len*Rate passes a 32-bit int after about a second of speech on the 32-bit boards.
+		mono = c.Run(mono, make([]int16, 0, int(int64(len(mono))*Rate/int64(max(rate, 1)))+1))
+	}
+	p.Play(FullRateVoice(mono, make([]int16, 0, len(mono)*Channels)))
+}
+
+// FullRateVoice appends mono speech at Rate to out as the interleaved stereo the mix takes, with the
+// voice filter's headroom so it plays at the level the same speech at VoiceRate would.
+func FullRateVoice(mono, out []int16) []int16 {
+	for _, s := range mono {
+		v := int16(float32(s) * voiceHeadroom)
+		out = append(out, v, v)
+	}
+	return out
+}
+
 // Drain discards anything queued but not yet played, for a barge-in. The resampler's history goes
 // with it: whatever comes next is a different utterance.
 func (p *Player) Drain() {

@@ -30,25 +30,42 @@ const (
 )
 
 // Louder compresses speech chunk by chunk; one is kept for a whole reply so the level it follows runs
-// on across chunks. The zero value is ready.
+// on across chunks. The zero value is ready, for speech at speaker.VoiceRate.
 type Louder struct {
 	env float64
+
+	// rate is what the speech is at, speaker.VoiceRate when zero, and attackK and releaseK the
+	// follower's coefficients for it, worked out for kRate: the attack and release are times, so a
+	// faster rate takes smaller steps.
+	rate              int
+	kRate             int
+	attackK, releaseK float64
 }
 
-var (
-	louderAttackK  = math.Exp(-1 / (louderAttack * speaker.VoiceRate))
-	louderReleaseK = math.Exp(-1 / (louderRelease * speaker.VoiceRate))
-)
+// coefficients are the level follower's steps per sample at the speech's rate.
+func (l *Louder) coefficients() (attack, release float64) {
+	rate := l.rate
+	if rate <= 0 {
+		rate = speaker.VoiceRate
+	}
+	if rate != l.kRate {
+		l.kRate = rate
+		l.attackK = math.Exp(-1 / (louderAttack * float64(rate)))
+		l.releaseK = math.Exp(-1 / (louderRelease * float64(rate)))
+	}
+	return l.attackK, l.releaseK
+}
 
-// Process returns in compressed, made up and soft-limited, at speaker.VoiceRate.
+// Process returns in compressed, made up and soft-limited, at its rate.
 func (l *Louder) Process(in []int16) []int16 {
+	attackK, releaseK := l.coefficients()
 	out := make([]int16, len(in))
 	for i, s := range in {
 		x := float64(s) / 32768
 		a := math.Abs(x)
-		k := louderReleaseK
+		k := releaseK
 		if a > l.env {
-			k = louderAttackK
+			k = attackK
 		}
 		l.env = k*l.env + (1-k)*a
 		g := louderMakeup

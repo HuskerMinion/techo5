@@ -36,8 +36,8 @@ func replyPlayerSummary(player string) []string {
 // saveReplyPlayer keeps the player, or says why it is not one.
 //
 // Choosing a player where there was none, or clearing it, changes what the device tells Home Assistant
-// it is (voice.FeaturesFor, media.FormatsFor), so that replies sent elsewhere are made at full quality
-// (#715). Home Assistant reads both only as it connects, so a reconnect follows once the device is
+// it is (voice.FeaturesFor; media.FormatsFor is the same either way since #858), so that replies sent
+// elsewhere are made at full quality (#715). Home Assistant reads both only as it connects, so a reconnect follows once the device is
 // idle (reconnect.go). One player for another changes neither, and needs none.
 func saveReplyPlayer(v string) string {
 	was := config.Get().Brain.RepliesElsewhere()

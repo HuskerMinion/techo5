@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/speaker"
+	"github.com/HuskerMinion/techo5/echod/internal/lib/audio"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/useragent"
 )
 
@@ -33,17 +34,19 @@ var speechStall = 20 * time.Second
 var errStalled = errors.New("the audio stopped arriving")
 
 // FetchVoice fetches speech Home Assistant is still generating and hands it on as it arrives, as
-// 16-bit mono samples at speaker.VoiceRate in little-endian bytes: the form a reply streamed over
-// the API takes. A WAVE body plays as it comes. Anything else (MP3) is read whole and decoded as
-// Fetch would, then handed on at once.
-func FetchVoice(ctx context.Context, url string, each func([]byte)) error {
+// 16-bit mono samples in little-endian bytes at the rate each is given with (SpeechRate): the pipeline's
+// 16 kHz, the form a reply streamed over the API takes, for speech made at it, and the speaker's own
+// rate for anything else, which keeps the band an announcement was made with (#858). The rate is the
+// same for the whole body. A WAVE body plays as it comes. Anything else (MP3) is read whole and decoded
+// as Fetch would, then handed on at once.
+func FetchVoice(ctx context.Context, url string, each func(pcm []byte, rate int)) error {
 	return fetchVoice(ctx, url, 0, each)
 }
 
 // fetchVoice is FetchVoice, given up on once the body has gone stall without a byte; zero is never.
 // A reply fetched early is not given one: it starts before the agent has written anything, and a
 // slow agent is not a broken stream.
-func fetchVoice(ctx context.Context, url string, stall time.Duration, each func([]byte)) error {
+func fetchVoice(ctx context.Context, url string, stall time.Duration, each func([]byte, int)) error {
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
@@ -77,11 +80,11 @@ func fetchVoice(ctx context.Context, url string, stall time.Duration, each func(
 		if len(whole) > mostAudio {
 			return fmt.Errorf("%s: more than %d bytes of audio for one announcement", url, mostAudio)
 		}
-		samples, err := decode(whole, resp.Header.Get("Content-Type"), url)
+		samples, rate, err := decode(whole, resp.Header.Get("Content-Type"), url)
 		if err != nil {
 			return err
 		}
-		each(pcmBytes(samples))
+		each(pcmBytes(samples), rate)
 		return nil
 	}
 	if err := streamWAV(body, each); err != nil {
@@ -132,10 +135,10 @@ func (s *stallReader) stop() {
 	}
 }
 
-// streamWAV reads a WAVE body chunk by chunk to its data, then hands the data on as it arrives. The
-// data chunk's size is not trusted: a body still being written says 0 or the most it could be, so
-// the data runs to the end of the body.
-func streamWAV(r io.Reader, each func([]byte)) error {
+// streamWAV reads a WAVE body chunk by chunk to its data, then hands the data on as it arrives, as
+// mono at SpeechRate. The data chunk's size is not trusted: a body still being written says 0 or the
+// most it could be, so the data runs to the end of the body.
+func streamWAV(r io.Reader, each func([]byte, int)) error {
 	var riff [12]byte
 	if _, err := io.ReadFull(r, riff[:]); err != nil {
 		return err
@@ -183,17 +186,63 @@ func streamWAV(r io.Reader, each func([]byte)) error {
 		return errors.New("data before fmt")
 	}
 
+	// A body at a rate of its own is converted with one converter for the whole of it, so the pieces
+	// join as one signal.
+	to := SpeechRate(rate)
+	var conv *audio.Converter
+	plain := false // a rate the converter has no filter for: brought to the voice rate a piece at a time
+	if rate != to {
+		conv = audio.NewConverter(rate, to, 1)
+		if conv == nil {
+			to, plain = speaker.VoiceRate, true
+		}
+	}
+	// The converter's output lags its input by its delay: that much is dropped from the front, and the
+	// filter is run out with silence at the end, so the speech keeps its length and its last sounds.
+	lag := 0
+	if conv != nil {
+		lag = conv.Delay()
+	}
+	var in, out int64 // frames read, and samples handed on, to end on the length the speech has
+	trim := func(b []byte) []byte {
+		if lag > 0 {
+			d := min(lag, len(b)/2)
+			b, lag = b[2*d:], lag-d
+		}
+		out += int64(len(b) / 2)
+		return b
+	}
+	piece := func(pcm []byte) []byte {
+		if !plain {
+			return trim(speechBytes(pcm, channels, conv))
+		}
+		mono := bytesMono(speechBytes(pcm, channels, nil), channels)
+		return pcmBytes(toRate(mono, rate, to))
+	}
+
 	frame := 2 * channels
-	buf := make([]byte, voiceChunk*channels)
+	// Enough for a piece of the speaker's rate as large as a piece of the voice rate was.
+	buf := make([]byte, voiceChunk*channels*max(1, rate/speaker.VoiceRate))
 	var held []byte
 	for {
 		n, err := r.Read(buf)
 		held = append(held, buf[:n]...)
 		if whole := len(held) / frame * frame; whole > 0 {
-			each(voiceBytes(held[:whole], channels, rate))
+			in += int64(whole / frame)
+			each(piece(held[:whole]), to)
 			held = append(held[:0], held[whole:]...)
 		}
 		if errors.Is(err, io.EOF) {
+			if conv != nil {
+				// Run the filter out with silence, so the speech's last milliseconds are not left inside it.
+				tail := trim(pcmBytes(conv.Run(make([]int16, conv.Delay()*rate/to+2), nil)))
+				if over := out - in*int64(to)/int64(rate); over > 0 {
+					tail = tail[:max(0, len(tail)-2*int(over))]
+				}
+				if len(tail) > 0 {
+					each(tail, to)
+				}
+			}
 			return nil
 		}
 		if err != nil {
@@ -202,10 +251,11 @@ func streamWAV(r io.Reader, each func([]byte)) error {
 	}
 }
 
-// voiceBytes is interleaved 16-bit frames as mono at speaker.VoiceRate. Home Assistant is asked for
-// that already, so this is nearly always a copy.
-func voiceBytes(pcm []byte, channels, rate int) []byte {
-	if channels == 1 && rate == speaker.VoiceRate {
+// speechBytes is interleaved 16-bit frames as mono, through conv when the body's rate is not one the
+// speaker plays speech at (SpeechRate). Home Assistant is asked for mono at the speaker's rate, and a
+// reply to a turn comes as mono at the voice rate, so this is nearly always a copy.
+func speechBytes(pcm []byte, channels int, conv *audio.Converter) []byte {
+	if channels == 1 && conv == nil {
 		return append([]byte(nil), pcm...)
 	}
 	frames := len(pcm) / (2 * channels)
@@ -217,13 +267,25 @@ func voiceBytes(pcm []byte, channels, rate int) []byte {
 		}
 		mono[i] = int16(sum / channels)
 	}
-	return pcmBytes(toVoiceRate(mono, rate))
+	if conv != nil {
+		mono = conv.Run(mono, nil)
+	}
+	return pcmBytes(mono)
 }
 
 func pcmBytes(samples []int16) []byte {
 	out := make([]byte, 2*len(samples))
 	for i, v := range samples {
 		binary.LittleEndian.PutUint16(out[i*2:], uint16(v))
+	}
+	return out
+}
+
+// bytesMono is mono 16-bit little-endian bytes as samples (channels is only to say they are mono already).
+func bytesMono(b []byte, _ int) []int16 {
+	out := make([]int16, len(b)/2)
+	for i := range out {
+		out[i] = int16(binary.LittleEndian.Uint16(b[2*i:]))
 	}
 	return out
 }

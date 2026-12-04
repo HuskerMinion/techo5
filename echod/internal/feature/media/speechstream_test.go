@@ -19,19 +19,21 @@ import (
 type fakeOut struct {
 	mu     sync.Mutex
 	plays  [][]int16
+	rates  []int
 	queued int
 	first  chan struct{}
 }
 
 func newFakeOut(queued int) *fakeOut { return &fakeOut{queued: queued, first: make(chan struct{})} }
 
-func (f *fakeOut) PlayVoice(mono []int16) {
+func (f *fakeOut) PlayVoiceAt(mono []int16, rate int) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if len(f.plays) == 0 {
 		close(f.first)
 	}
 	f.plays = append(f.plays, append([]int16(nil), mono...))
+	f.rates = append(f.rates, rate)
 }
 
 func (f *fakeOut) Queued() int {
@@ -228,13 +230,17 @@ func TestAnMP3AnnouncementIsStillReadWhole(t *testing.T) {
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
-	whole, err := decode(mp3, "audio/mpeg", "test")
+	whole, rate, err := decode(mp3, "audio/mpeg", "test")
 	if err != nil {
 		t.Fatal(err)
 	}
+	tail := rate * Tail / 1000
 	got, plays := out.all()
-	if len(got) != len(whole)+tailSamples() || plays != 2 {
-		t.Fatalf("played %d samples in %d pieces, want %d in two (the clip, then the tail)", len(got), plays, len(whole)+tailSamples())
+	if len(got) != len(whole)+tail || plays != 2 {
+		t.Fatalf("played %d samples in %d pieces, want %d in two (the clip, then the tail)", len(got), plays, len(whole)+tail)
+	}
+	if out.rates[0] != rate || out.rates[1] != rate {
+		t.Fatalf("played at %v, want both at the clip's %d Hz", out.rates, rate)
 	}
 }
 

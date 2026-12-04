@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/speaker"
+	"github.com/HuskerMinion/techo5/echod/internal/lib/audio"
 )
 
 // AnnounceBuffer is how much of an announcement is collected before any of it plays (#559). A text to
@@ -17,9 +18,10 @@ const AnnounceBuffer = 750 * time.Millisecond
 // every time turns a shortfall of a few milliseconds into a third of a second of silence.
 const SpeechResume = 80 * time.Millisecond
 
-// VoiceOut is where streamed speech goes: the speaker's player, or a test's stand-in.
+// VoiceOut is where streamed speech goes: the speaker's player, or a test's stand-in. PlayVoiceAt
+// takes mono speech at speaker.VoiceRate or speaker.Rate (speaker.Player.PlayVoiceAt).
 type VoiceOut interface {
-	PlayVoice(mono []int16)
+	PlayVoiceAt(mono []int16, rate int)
 	Queued() int
 }
 
@@ -40,7 +42,8 @@ type SpeechStream struct {
 	Louder bool
 
 	// Say, when set, is handed each flush as well, with the gain but not the compressor: a call
-	// that is up hears the speech as the room does.
+	// that is up hears the speech as the room does. It is always at speaker.VoiceRate, the rate a
+	// call runs at: speech at the speaker's rate is brought down to it on the way (toCall).
 	Say func([]int16)
 
 	// Started is told once, just before the first audio is queued.
@@ -53,9 +56,17 @@ type SpeechStream struct {
 
 	louder Louder
 
+	// rate is what the speech arrives at, speaker.VoiceRate until told otherwise (TakeAt), and toCall
+	// what brings it to the call's rate for Say when that is another.
+	rate   int
+	toCall *audio.Decimator
+
 	// energy and samples are the loudness so far, for the gain.
 	energy  float64
 	samples int
+
+	// seconds is how long the speech that has arrived plays for.
+	seconds float64
 
 	bytes     int
 	peak      int
@@ -65,12 +76,30 @@ type SpeechStream struct {
 // Take is a piece of the speech: 16-bit mono samples at speaker.VoiceRate in little-endian bytes. It
 // reports whether anything was queued, which is not until the cushion has filled.
 func (s *SpeechStream) Take(data []byte, p VoiceOut) bool {
+	return s.TakeAt(data, speaker.VoiceRate, p)
+}
+
+// TakeAt is Take for samples at rate, speaker.VoiceRate or speaker.Rate (SpeechRate): one piece of
+// speech arrives at one rate, and a piece at another plays what was held at the old one first.
+func (s *SpeechStream) TakeAt(data []byte, rate int, p VoiceOut) bool {
+	if s.rate != 0 && rate != s.rate {
+		// What was held at the old rate plays now, and counts as the start: the speech is under way, so
+		// what follows waits only for the short resume cushion, not a whole new start.
+		s.flush(p)
+		if s.playingAt.IsZero() {
+			s.playingAt = time.Now()
+		}
+		s.flowing = true
+		s.toCall = nil // its filter held the old rate's samples
+	}
+	s.rate = rate
 	samples := make([]int16, len(data)/2)
 	for i := range samples {
 		samples[i] = int16(uint16(data[i*2]) | uint16(data[i*2+1])<<8)
 		s.peak = max(s.peak, int(samples[i]), -int(samples[i]))
 	}
 	s.bytes += len(data)
+	s.seconds += float64(len(samples)) / float64(rate)
 	s.energy += SumSquares(samples)
 	s.samples += len(samples)
 
@@ -83,7 +112,7 @@ func (s *SpeechStream) Take(data []byte, p VoiceOut) bool {
 	if !s.playingAt.IsZero() {
 		want = SpeechResume
 	}
-	if !s.flowing && len(s.held) < voiceSamples(want) {
+	if !s.flowing && len(s.held) < samplesAt(want, s.rate) {
 		return false
 	}
 
@@ -114,23 +143,69 @@ func (s *SpeechStream) flush(p VoiceOut) {
 		s.Started = nil
 	}
 	if s.Say != nil {
-		s.Say(out)
+		s.Say(s.forCall(out))
 	}
 	if s.Louder {
+		s.louder.rate = s.speechRate()
 		out = ForSpeaker(out, &s.louder)
 	}
-	p.PlayVoice(out)
+	p.PlayVoiceAt(out, s.speechRate())
 }
 
-// Bytes is how much speech has arrived, Peak the loudest sample of it as it arrived, and PlayingAt
-// when it began to play (zero until the cushion first filled).
+// speechRate is the rate the speech is at, the voice rate before any has arrived.
+func (s *SpeechStream) speechRate() int {
+	if s.rate == 0 {
+		return speaker.VoiceRate
+	}
+	return s.rate
+}
+
+// forCall is speech as a call takes it: at speaker.VoiceRate, low-passed on the way down so the
+// band the room hears above 8 kHz does not fold back into the call's.
+func (s *SpeechStream) forCall(in []int16) []int16 {
+	rate := s.speechRate()
+	if rate == speaker.VoiceRate {
+		return in
+	}
+	if rate != speaker.Rate || speaker.Rate%speaker.VoiceRate != 0 {
+		return toVoiceRate(in, rate)
+	}
+	if s.toCall == nil {
+		s.toCall = audio.NewDecimator(speaker.VoiceUpsample, callTaps)
+	}
+	out := make([]int16, 0, len(in)/speaker.VoiceUpsample+1)
+	for _, v := range in {
+		if y, ok := s.toCall.Push(float32(v)); ok {
+			out = append(out, clampSample(y))
+		}
+	}
+	return out
+}
+
+// callTaps is the length of the filter that brings speech at the speaker's rate down to a call's: about
+// 3.4 kHz of transition band around 8 kHz, which a call's own codec cuts well inside of anyway.
+const callTaps = 78
+
+func clampSample(v float32) int16 {
+	switch {
+	case v > 32767:
+		return 32767
+	case v < -32768:
+		return -32768
+	}
+	return int16(v)
+}
+
+// Bytes is how much speech has arrived, Seconds how long that plays for, Peak the loudest sample of it
+// as it arrived, and PlayingAt when it began to play (zero until the cushion first filled).
 func (s *SpeechStream) Bytes() int           { return s.bytes }
+func (s *SpeechStream) Seconds() float64     { return s.seconds }
 func (s *SpeechStream) Peak() int            { return s.peak }
 func (s *SpeechStream) PlayingAt() time.Time { return s.playingAt }
 
-// voiceSamples is a duration as a count of samples at speaker.VoiceRate.
-func voiceSamples(d time.Duration) int {
-	return int(d/time.Millisecond) * speaker.VoiceRate / 1000
+// samplesAt is a duration as a count of samples at rate.
+func samplesAt(d time.Duration, rate int) int {
+	return int(d/time.Millisecond) * rate / 1000
 }
 
 // PlaySpeech fetches speech Home Assistant is serving and plays it through s as it arrives, which is
@@ -142,20 +217,21 @@ func voiceSamples(d time.Duration) int {
 // that fails before any audio fails; one that fails part way, or stalls, has played what came and ends
 // there. One canceled returns the context's error, so whatever was to follow it is not started.
 func PlaySpeech(ctx context.Context, url string, s *SpeechStream, p VoiceOut) error {
-	err := fetchVoice(ctx, url, speechStall, func(data []byte) { s.Take(data, p) })
+	err := fetchVoice(ctx, url, speechStall, func(data []byte, rate int) { s.TakeAt(data, rate, p) })
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
 	s.Finish(p)
 	if s.bytes > 0 {
-		p.PlayVoice(make([]int16, speaker.VoiceRate*Tail/1000))
+		rate := s.speechRate()
+		p.PlayVoiceAt(make([]int16, rate*Tail/1000), rate)
 	}
 	if err != nil && s.bytes > 0 {
 		slog.Warn("the announcement ended early", "err", err, "bytes", s.bytes)
 		return nil
 	}
 	if err == nil {
-		slog.Info("announcement played", "samples", s.bytes/2, "peak", s.peak)
+		slog.Info("announcement played", "samples", s.bytes/2, "rate", s.speechRate(), "peak", s.peak)
 	}
 	return err
 }

@@ -89,7 +89,7 @@ func (s *stream) play(ctx context.Context, p *speaker.Player, started func()) er
 				s.finish(p)
 				return nil
 			}
-			s.take(data, p, started)
+			s.take(data, speaker.VoiceRate, p, started)
 		}
 	}
 }
@@ -98,7 +98,7 @@ func (s *stream) play(ctx context.Context, p *speaker.Player, started func()) er
 // body arrives the way a streamed reply does, and goes through the same cushion. A fetch that fails
 // before any audio is the url's fault, and is said; one that fails part way has played what came.
 func (s *stream) fetch(ctx context.Context, p *speaker.Player, url string, started func()) error {
-	err := media.FetchVoice(ctx, url, func(data []byte) { s.take(data, p, started) })
+	err := media.FetchVoice(ctx, url, func(data []byte, rate int) { s.take(data, rate, p, started) })
 	if ctx.Err() != nil {
 		return nil
 	}
@@ -118,11 +118,13 @@ func (s *stream) finish(p *speaker.Player) {
 		if at.IsZero() {
 			at = time.Now() // a reply shorter than the cushion starts here
 		}
-		replyPlaying(at, replyAudioSeconds(s.bytes), true)
+		replyPlaying(at, s.speech.Seconds(), true)
 	}
 }
 
-func (s *stream) take(data []byte, p *speaker.Player, started func()) {
+// take is a piece of the reply, 16-bit mono at rate: the voice rate over the API, the rate the fetch
+// says for one fetched from its url (media.FetchVoice).
+func (s *stream) take(data []byte, rate int, p *speaker.Player, started func()) {
 	// The first chunk is the pipeline delivering, so its limit is done with.
 	if s.bytes == 0 {
 		slog.Info("reply audio started", "bytes", len(data))
@@ -132,10 +134,10 @@ func (s *stream) take(data []byte, p *speaker.Player, started func()) {
 	// How loud the reply arrives decides whether interpolating it can overflow, and the byte count
 	// against how long it takes to say is how a wrong sample rate would show up.
 	s.bytes += len(data)
-	queued := s.speech.Take(data, p)
+	queued := s.speech.TakeAt(data, rate, p)
 	s.peak = s.speech.Peak()
 	if queued {
 		s.playingAt = s.speech.PlayingAt()
-		replyPlaying(s.playingAt, replyAudioSeconds(s.bytes), false)
+		replyPlaying(s.playingAt, s.speech.Seconds(), false)
 	}
 }

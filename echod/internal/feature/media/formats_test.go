@@ -8,7 +8,6 @@ import (
 
 	"github.com/HuskerMinion/techo5/echod/internal/config"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/speaker"
-	"github.com/HuskerMinion/techo5/echod/internal/layout"
 )
 
 func announcement(t *testing.T, fs []esphome.MediaFormat) esphome.MediaFormat {
@@ -22,43 +21,53 @@ func announcement(t *testing.T, fs []esphome.MediaFormat) esphome.MediaFormat {
 	return esphome.MediaFormat{}
 }
 
-// Replies sent to another player are asked for at the card's full rate, mono (#715); replies here keep
-// the voice rate. Music is the same either way.
+// Announcements are asked for at the card's full rate, mono, whether replies play here or on another
+// player (#715, #858): speech at the speaker's rate plays as it comes, so nothing above 8 kHz is cut
+// on the way. Music is the same either way.
 func TestFormatsForWhereRepliesPlay(t *testing.T) {
-	here, elsewhere := FormatsFor(false), FormatsFor(true)
-	if len(here) != len(Formats) || &here[0] != &Formats[0] {
-		t.Fatal("replies here do not ask for the usual formats")
-	}
-	if a := announcement(t, here); a.SampleRate != speaker.VoiceRate || a.Channels != 1 {
-		t.Errorf("replies here: announcements at %d Hz, %d channels", a.SampleRate, a.Channels)
-	}
-	a := announcement(t, elsewhere)
-	if a.Format != "wav" || a.SampleRate != speaker.Rate || a.Channels != 1 || a.SampleBytes != 2 {
-		t.Errorf("replies elsewhere: announcements as %+v, want %d Hz mono 16-bit WAV", a, speaker.Rate)
-	}
-	if elsewhere[0] != Formats[0] || elsewhere[0].Announcement {
-		t.Errorf("music changed with the reply player: %+v", elsewhere[0])
+	for _, elsewhere := range []bool{false, true} {
+		fs := FormatsFor(elsewhere)
+		a := announcement(t, fs)
+		if a.Format != "wav" || a.SampleRate != speaker.Rate || a.Channels != 1 || a.SampleBytes != 2 {
+			t.Errorf("elsewhere %v: announcements as %+v, want %d Hz mono 16-bit WAV", elsewhere, a, speaker.Rate)
+		}
+		if fs[0] != Formats[0] || fs[0].Announcement || fs[0].SampleRate != speaker.Rate || fs[0].Channels != speaker.Channels {
+			t.Errorf("elsewhere %v: music asked for as %+v", elsewhere, fs[0])
+		}
 	}
 }
 
-// The player takes its formats from the setting, and a device that cannot hear keeps its own whatever
-// the setting says.
+// The announcement rate is one the speaker plays speech at as it comes (SpeechRate), on whatever board
+// this is built for: the mix runs at speaker.Rate everywhere, so a reply asked for at it is never
+// converted on the device.
+func TestTheAnnouncementRateIsTheSpeakersSpeechRate(t *testing.T) {
+	a := announcement(t, Formats)
+	if got := SpeechRate(int(a.SampleRate)); got != int(a.SampleRate) {
+		t.Fatalf("announcements at %d Hz would be converted to %d", a.SampleRate, got)
+	}
+	if SpeechRate(speaker.VoiceRate) != speaker.VoiceRate {
+		t.Fatal("a turn's 16 kHz reply is not played at the voice rate")
+	}
+	for _, r := range []int{22050, 24000, 44100, 32000} {
+		if got := SpeechRate(r); got != speaker.Rate {
+			t.Errorf("speech at %d Hz plays at %d, want the speaker's %d", r, got, speaker.Rate)
+		}
+	}
+}
+
+// The player describes the same formats with or without a player for replies.
 func TestThePlayerDescribesItsFormats(t *testing.T) {
 	config.Use(filepath.Join(t.TempDir(), "state.json"))
 	p := &Player{mp: &esphome.MediaPlayer{}}
 	p.describeFormats(config.Get())
-	if announcement(t, p.mp.SupportedFormats).SampleRate != speaker.VoiceRate {
-		t.Fatal("with no player the announcement rate is not the voice rate")
+	if got := announcement(t, p.mp.SupportedFormats).SampleRate; got != speaker.Rate {
+		t.Fatalf("with no player the announcement rate is %d, want %d", got, speaker.Rate)
 	}
 	if err := config.Set().Brain().SetReplyPlayer("media_player.kitchen"); err != nil {
 		t.Fatal(err)
 	}
 	p.describeFormats(config.Get())
-	want := uint32(speaker.VoiceRate)
-	if layout.HasMicrophone() {
-		want = uint32(speaker.Rate)
-	}
-	if got := announcement(t, p.mp.SupportedFormats).SampleRate; got != want {
-		t.Fatalf("with a player the announcement rate is %d, want %d", got, want)
+	if got := announcement(t, p.mp.SupportedFormats).SampleRate; got != speaker.Rate {
+		t.Fatalf("with a player the announcement rate is %d, want %d", got, speaker.Rate)
 	}
 }

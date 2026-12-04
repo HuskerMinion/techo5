@@ -50,8 +50,14 @@ func settle(c *conversation, d time.Duration) {
 // Home Assistant still synthesizing it.
 func heldSpeech(t *testing.T) (url string, release chan struct{}) {
 	t.Helper()
+	return heldSpeechAt(t, speaker.VoiceRate)
+}
+
+// heldSpeechAt is heldSpeech, a second of mono WAV at rate.
+func heldSpeechAt(t *testing.T, rate int) (url string, release chan struct{}) {
+	t.Helper()
 	release = make(chan struct{})
-	pcm := make([]byte, speaker.VoiceRate*2)
+	pcm := make([]byte, rate*2)
 	var b bytes.Buffer
 	b.WriteString("RIFF")
 	binary.Write(&b, binary.LittleEndian, uint32(36+len(pcm)))
@@ -59,8 +65,8 @@ func heldSpeech(t *testing.T) (url string, release chan struct{}) {
 	binary.Write(&b, binary.LittleEndian, uint32(16))
 	binary.Write(&b, binary.LittleEndian, uint16(1)) // PCM
 	binary.Write(&b, binary.LittleEndian, uint16(1)) // mono
-	binary.Write(&b, binary.LittleEndian, uint32(speaker.VoiceRate))
-	binary.Write(&b, binary.LittleEndian, uint32(speaker.VoiceRate*2))
+	binary.Write(&b, binary.LittleEndian, uint32(rate))
+	binary.Write(&b, binary.LittleEndian, uint32(rate*2))
 	binary.Write(&b, binary.LittleEndian, uint16(2))
 	binary.Write(&b, binary.LittleEndian, uint16(16))
 	b.WriteString("data")

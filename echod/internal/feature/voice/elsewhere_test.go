@@ -8,6 +8,7 @@ import (
 
 	"github.com/HuskerMinion/techo5/echod/internal/config"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/wakeword"
+	"github.com/HuskerMinion/techo5/echod/internal/hardware/speaker"
 )
 
 type sent struct{ entity, url string }
@@ -270,5 +271,42 @@ func TestAStoppedEarlyReplyStopsThePlayer(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("the player was not stopped with the turn")
+	}
+}
+
+// A reply made at the card's rate, as Home Assistant makes one for another player (#715, #858), is
+// timed by its own rate: a second of it is a second, not three.
+func TestAReplyAtTheCardsRateIsTimedByItsRate(t *testing.T) {
+	for _, early := range []bool{false, true} {
+		got := fakePlayer(t, nil)
+		c := thinkingTurn(t)
+		config.Set().Brain().SetReplyPlayer("media_player.kitchen_dot")
+		if early {
+			if err := config.Set().Wake(0).Delivery(config.DeliveryEarly); err != nil {
+				t.Fatal(err)
+			}
+			if wakeword.Delivery(0) != config.DeliveryEarly {
+				t.Skip("could not set the delivery")
+			}
+		}
+		url, release := heldSpeechAt(t, speaker.Rate)
+		close(release)
+
+		start := time.Now()
+		if early {
+			c.runURL = url
+			c.handle(event{kind: evEarlyReply})
+		} else {
+			c.handle(event{kind: evReplyText, text: "It's noon."})
+			c.handle(event{kind: evReplyURL, url: url})
+		}
+		next(t, c, evPlayed)
+		since := time.Since(start)
+		if since < 900*time.Millisecond || since > 2*time.Second {
+			t.Errorf("early %v: the turn counted the one-second reply heard after %v", early, since)
+		}
+		if len(*got) != 1 {
+			t.Fatalf("early %v: sent %v", early, *got)
+		}
 	}
 }

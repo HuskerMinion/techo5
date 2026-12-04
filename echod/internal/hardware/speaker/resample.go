@@ -16,6 +16,10 @@ const (
 	voiceLength = voicePhases * voiceTaps
 )
 
+// voiceHeadroom is the gain the voice filter carries (below), which speech played at Rate is given as
+// well (FullRateVoice), so one reply sounds the same whichever rate it arrived at.
+const voiceHeadroom = 0.9
+
 var voiceFilter = func() [voiceLength]float32 {
 	var h [voiceLength]float32
 	// Cutoff is half the input rate expressed against the output rate, and the sinc's amplitude
@@ -33,7 +37,7 @@ var voiceFilter = func() [voiceLength]float32 {
 		// Replies arrive at very nearly full scale and interpolation overshoots a transient by a
 		// few percent, so the result would clip. The headroom costs less than a decibel, and the
 		// volume control downstream makes even that moot.
-		h[i] = float32(s * w * 0.9)
+		h[i] = float32(s * w * voiceHeadroom)
 	}
 	return h
 }()

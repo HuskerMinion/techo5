@@ -87,13 +87,15 @@ func (c *conversation) playElsewhere(ctx context.Context, id uint64, url string,
 		}
 		return false
 	}
+	// samples is the reply's length at rate, the rate the fetch here brings it to (media.SpeechRate).
 	var samples int
+	rate := speaker.VoiceRate
 	if !early {
-		whole, err := media.Fetch(ctx, url)
+		whole, r, err := media.Fetch(ctx, url)
 		if err != nil {
 			return false
 		}
-		samples = len(whole)
+		samples, rate = len(whole), r
 	}
 	if err := callPlayer(entity, url); err != nil {
 		if ctx.Err() != nil {
@@ -119,12 +121,12 @@ func (c *conversation) playElsewhere(ctx context.Context, id uint64, url string,
 		playing()
 	}
 	if early {
-		// FetchVoice hands on 16-bit samples, two bytes each, at speaker.VoiceRate, the same as the
-		// whole fetch, and has the patience for an agent still writing that a whole fetch does not.
-		// The player already has the reply, so a fetch that fails here does not send it here as
+		// FetchVoice hands on 16-bit samples, two bytes each, at the rate it gives with them, the same
+		// as the whole fetch, and has the patience for an agent still writing that a whole fetch does
+		// not. The player already has the reply, so a fetch that fails here does not send it here as
 		// well: the turn waits for what did arrive and goes on.
 		var bytes int
-		err := media.FetchVoice(ctx, url, func(b []byte) { bytes += len(b) })
+		err := media.FetchVoice(ctx, url, func(b []byte, r int) { bytes += len(b); rate = r })
 		if ctx.Err() != nil {
 			stopElsewhere(entity)
 			return true
@@ -135,7 +137,7 @@ func (c *conversation) playElsewhere(ctx context.Context, id uint64, url string,
 		samples = bytes / 2
 		slog.Info("reply on another player written", "player", entity, "samples", samples)
 	}
-	wait := time.Until(started.Add(time.Duration(samples)*time.Second/speaker.VoiceRate + elsewhereMargin))
+	wait := time.Until(started.Add(time.Duration(samples)*time.Second/time.Duration(rate) + elsewhereMargin))
 	if wait <= 0 {
 		return true
 	}

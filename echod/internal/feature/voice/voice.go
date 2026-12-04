@@ -55,13 +55,13 @@ const Features = esphome.DefaultVoiceFeatures |
 // its own speaker.
 //
 // The speaker flag is what has Home Assistant stream the reply over the API, and with it Home Assistant
-// also makes the reply as 16 kHz mono WAV, whatever the device's media player asks for (#715). That is
-// the right form for this speaker, which plays voice at speaker.VoiceRate, and a poor one for a better
-// speaker in another room: a reply sent there arrives already cut to the band of a telephone. Without
-// the flag Home Assistant makes the reply in the media player's announcement format (media.FormatsFor)
-// and still says where it is at TTS_END, which is all a reply sent elsewhere has ever used: its url.
-// Nothing is lost on the way back either, as a reply the player does not take and plays here is
-// fetched from the same url and brought down to the speaker's rate on the device.
+// also makes the reply as 16 kHz mono WAV, whatever the device's media player asks for (#715), which
+// this speaker plays through its voice resampler. That is a poor form for a better speaker in another
+// room: a reply sent there arrives already cut to the band of a telephone. Without the flag Home
+// Assistant makes the reply in the media player's announcement format (media.FormatsFor), the card's
+// full rate, and still says where it is at TTS_END, which is all a reply sent elsewhere has ever used:
+// its url. A reply the player does not take is fetched from the same url and played here at that rate,
+// as an announcement is (#858).
 func FeaturesFor(elsewhere bool) esphome.VoiceFeature {
 	if elsewhere {
 		return Features &^ esphome.FeatureSpeaker

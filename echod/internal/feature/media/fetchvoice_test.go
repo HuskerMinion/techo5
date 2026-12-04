@@ -8,6 +8,8 @@ import (
 	"net/http/httptest"
 	"testing"
 	"time"
+
+	"github.com/HuskerMinion/techo5/echod/internal/hardware/speaker"
 )
 
 // wavHeader is a WAVE header whose data size says "still being written", as a streamed body's does.
@@ -50,7 +52,10 @@ func TestFetchVoicePlaysAsItArrives(t *testing.T) {
 	done := make(chan error, 1)
 	go func() {
 		n := 0
-		done <- FetchVoice(context.Background(), srv.URL, func(b []byte) {
+		done <- FetchVoice(context.Background(), srv.URL, func(b []byte, rate int) {
+			if rate != speaker.VoiceRate {
+				t.Errorf("handed on at %d Hz, want the voice rate it came at", rate)
+			}
 			got = append(got, b...)
 			if n++; n == 1 {
 				close(first)
@@ -75,7 +80,8 @@ func TestFetchVoicePlaysAsItArrives(t *testing.T) {
 	}
 }
 
-// Stereo at another rate comes out as mono at the voice rate.
+// Stereo at another rate comes out as mono at the speaker's rate (#858), not brought down to the voice
+// rate.
 func TestFetchVoiceConverts(t *testing.T) {
 	body := wavHeader(2, 32000)
 	for range 3200 { // 0.1 s
@@ -85,13 +91,21 @@ func TestFetchVoiceConverts(t *testing.T) {
 	defer srv.Close()
 
 	var got []byte
-	if err := FetchVoice(context.Background(), srv.URL, func(b []byte) { got = append(got, b...) }); err != nil {
+	rates := map[int]bool{}
+	if err := FetchVoice(context.Background(), srv.URL, func(b []byte, rate int) {
+		got = append(got, b...)
+		rates[rate] = true
+	}); err != nil {
 		t.Fatal(err)
 	}
-	if n := len(got) / 2; n < 1500 || n > 1700 {
-		t.Fatalf("%d samples, want about 1600", n)
+	if len(rates) != 1 || !rates[speaker.Rate] {
+		t.Fatalf("handed on at %v, want only %d Hz", rates, speaker.Rate)
 	}
-	if v := int16(binary.LittleEndian.Uint16(got[200:])); v != 200 {
-		t.Fatalf("sample = %d, want 200", v)
+	if n := len(got) / 2; n < 4700 || n > 4810 {
+		t.Fatalf("%d samples, want about 4800", n)
+	}
+	// Past the filter's start, the level is the mono mix less the converter's half decibel of headroom.
+	if v := int16(binary.LittleEndian.Uint16(got[4000:])); v < 180 || v > 200 {
+		t.Fatalf("sample = %d, want about 189", v)
 	}
 }
