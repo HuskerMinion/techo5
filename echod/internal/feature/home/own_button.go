@@ -21,7 +21,9 @@ import (
 // OwnToggle starts the device's own radio, or stops what is playing. It reports what it did, for a
 // caller that wants to say so.
 func (f *Feature) OwnToggle() (started bool) {
-	if playing, paused := media.Get().Playing(); playing || paused {
+	// ScreenState, not Playing: music Music Assistant carries over Sendspin is not this player's own
+	// stream, and a press over it has to stop it rather than start the radio on top.
+	if playing, paused := media.Get().ScreenState(); playing || paused {
 		slog.Info("home: stopping what is playing")
 		media.Get().StopByUser()
 		return false
