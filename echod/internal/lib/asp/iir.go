@@ -101,6 +101,8 @@ func (c cascade) process(x []float32) {
 	}
 	var prev *biquad
 	for _, f := range c {
+		// Skip zero-state identity sections; note this passes -0.0 through unchanged rather than
+		// normalizing -0.0 + 0.0 to +0.0 as a live biquad step would.
 		if f.b0 == 1 && f.b1 == 0 && f.b2 == 0 && f.a1 == 0 && f.a2 == 0 && f.z1 == 0 && f.z2 == 0 {
 			continue
 		}

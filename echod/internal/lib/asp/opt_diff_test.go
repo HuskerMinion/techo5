@@ -135,39 +135,33 @@ func TestOptimizedDynAndTrimAreBitExact(t *testing.T) {
 		}
 	})
 
-	// vendorSplit.process3 band-by-band matches the interleaved per-sample reference bit-for-bit.
+	// vendorSplit.process3Band and process3Interleaved match each other (and process3) bit-for-bit.
 	t.Run("vendorSplit_process3", func(t *testing.T) {
-		gotS := newVendorSplit([]float64{90, 350, 2500}, Rate)
-		refS := newVendorSplit([]float64{90, 350, 2500}, Rate)
+		bandS := newVendorSplit([]float64{90, 350, 2500}, Rate)
+		interS := newVendorSplit([]float64{90, 350, 2500}, Rate)
+		dispS := newVendorSplit([]float64{90, 350, 2500}, Rate)
 		in := make([]float32, 1024)
-		gotB := [4][]float64{make([]float64, 1024), make([]float64, 1024), make([]float64, 1024), make([]float64, 1024)}
-		refB := [4][]float64{make([]float64, 1024), make([]float64, 1024), make([]float64, 1024), make([]float64, 1024)}
+		bandB := [4][]float64{make([]float64, 1024), make([]float64, 1024), make([]float64, 1024), make([]float64, 1024)}
+		interB := [4][]float64{make([]float64, 1024), make([]float64, 1024), make([]float64, 1024), make([]float64, 1024)}
+		dispB := [4][]float64{make([]float64, 1024), make([]float64, 1024), make([]float64, 1024), make([]float64, 1024)}
 		g := dbToLinear(3.0)
 		for blk := range 4 {
 			for i := range in {
 				in[i] = float32(rng.NormFloat64() * 0.4)
 			}
-			gotS.process3(in, g, gotB[0], gotB[1], gotB[2], gotB[3])
-			l0, h0 := &refS.lo[0], &refS.hi[0]
-			l1, h1 := &refS.lo[1], &refS.hi[1]
-			l2, h2 := &refS.lo[2], &refS.hi[2]
-			a10, a20, a21 := &refS.ap[1][0], &refS.ap[2][0], &refS.ap[2][1]
-			for j, s := range in {
-				v := float64(s) * g
-				w0 := l0[1].step(l0[0].step(v))
-				v = h0[1].step(h0[0].step(v))
-				w1 := l1[1].step(l1[0].step(v))
-				v = h1[1].step(h1[0].step(v))
-				refB[2][j] = l2[1].step(l2[0].step(v))
-				refB[3][j] = h2[1].step(h2[0].step(v))
-				refB[0][j] = a20.step(a10.step(w0))
-				refB[1][j] = a21.step(w1)
-			}
+			bandS.process3Band(in, g, bandB[0], bandB[1], bandB[2], bandB[3])
+			interS.process3Interleaved(in, g, interB[0], interB[1], interB[2], interB[3])
+			dispS.process3(in, g, dispB[0], dispB[1], dispB[2], dispB[3])
 			for b := range 4 {
 				for i := range in {
-					if math.Float64bits(gotB[b][i]) != math.Float64bits(refB[b][i]) {
-						t.Fatalf("blk=%d band=%d sample=%d: got %.17g, want %.17g",
-							blk, b, i, gotB[b][i], refB[b][i])
+					want := math.Float64bits(interB[b][i])
+					if math.Float64bits(bandB[b][i]) != want {
+						t.Fatalf("band vs interleaved blk=%d band=%d sample=%d: got %.17g, want %.17g",
+							blk, b, i, bandB[b][i], interB[b][i])
+					}
+					if math.Float64bits(dispB[b][i]) != want {
+						t.Fatalf("process3 vs interleaved blk=%d band=%d sample=%d: got %.17g, want %.17g",
+							blk, b, i, dispB[b][i], interB[b][i])
 					}
 				}
 			}
