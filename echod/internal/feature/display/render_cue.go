@@ -9,6 +9,7 @@ import (
 	"math"
 
 	"github.com/HuskerMinion/techo5/echod/internal/feature/phone"
+	"github.com/HuskerMinion/techo5/echod/pkg/addonapi"
 )
 
 // The Show's cue (turn_cue.go): a band of the accent color along the top of the screen, with a
@@ -197,4 +198,9 @@ func (r *renderer) captions(s scene, text string, ink color.RGBA) {
 			y += lineH
 		}
 	})
+}
+
+// turnOverBare is whether the look v is laid over the page alone, with no light of the device's.
+func turnOverBare(v *turnPackView) bool {
+	return v != nil && v.pack.Over == addonapi.TurnOverPage
 }

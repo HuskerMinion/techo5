@@ -85,11 +85,6 @@ func turnOverBase(over string) string {
 	return over
 }
 
-// turnOverBare is whether the look v is laid over the page alone, with no light of the device's.
-func turnOverBare(v *turnPackView) bool {
-	return v != nil && v.pack.Over == addonapi.TurnOverPage
-}
-
 // pageIdle is whether the page is up for a turn in the phase given: idle, or any phase under a cue,
 // which leaves the page up. What the touch side asks before handing a finger to a page, so it is
 // the same page the frame drew.
