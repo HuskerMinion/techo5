@@ -959,3 +959,20 @@ func TestAddonHeldPINPadAndNightSuppress(t *testing.T) {
 		t.Fatalf("Release did not leave meals' page up: %q", d.addon.page)
 	}
 }
+
+// widePage is buttons and chips given weights, so they are wider than what they hold: a row of tabs
+// sharing the width, a label alone, an icon alone, and the way on as three equal buttons.
+func widePage() addonapi.Block {
+	weighted := func(b addonapi.Block) addonapi.Block {
+		b.Weight = 1
+		return b
+	}
+	tabs := addonapi.Row(weighted(addonapi.Chip("shopping", "Shopping", "mdi:cart")), weighted(addonapi.Chip("plan", "Plan", "mdi:calendar")),
+		weighted(addonapi.Block{Type: addonapi.BlockChip, ID: "cooking", Label: "Cooking", Icon: "mdi:pot-steam", Selected: true}))
+	tabs.Spacing = "small"
+	more := addonapi.Row(weighted(addonapi.Chip("words", "Words alone", "")), weighted(addonapi.Chip("star", "", "mdi:star")))
+	more.Spacing = "small"
+	return addonapi.Column(tabs, more, addonapi.Block{Type: addonapi.BlockSpacer, Weight: 1},
+		addonapi.Row(weighted(addonapi.Button("back", "Back", "mdi:arrow-left")), weighted(addonapi.Button("timer_start", "Start", "mdi:timer-outline")),
+			weighted(addonapi.Button("next", "Next", "mdi:arrow-right"))))
+}
