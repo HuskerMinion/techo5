@@ -625,8 +625,10 @@ HTTP.
 
   If Spotify Connect shows up in the Spotify app and connects but skips every track, and the log has
   `error audio key 0 1`, Spotify is refusing librespot (the open-source player behind it) the key to
-  play the track. It happens on some Premium accounts with librespot anywhere, not only on TECHO5, and
-  there is no fix on the device side yet ([#366](https://github.com/HuskerMinion/techo5/issues/366)).
+  play the track. It happens with librespot anywhere, not only on TECHO5, and on any version of it:
+  Spotify has said it is phasing out devices of this kind, and only accounts that have played on one in
+  the past year can keep using them, so there is no fix on the device side
+  ([#366](https://github.com/HuskerMinion/techo5/issues/366), [#875](https://github.com/HuskerMinion/techo5/issues/875)).
   A way around it: Music Assistant's Spotify Connect plugin with Spotify's own Soloist engine, playing
   to the device as a Sendspin player. Choose the Music Assistant device in the Spotify app, and set the
   plugin's **Spotify App volume behavior** to **Synchronize Spotify App volume** for the phone's volume
