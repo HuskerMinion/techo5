@@ -443,11 +443,11 @@ def read_config(path):
             not isinstance(w, str) or not w.strip() or len(w) > 32 for w in words)):
         raise ValueError("Invalid STT vocabulary")
     # Phase 2B keywords join the vocabulary so Whisper spells them the way routing expects.
-    from timeline_bridge import VOCABULARY
+    from timeline_bridge import DEFAULT_CLONE, VOCABULARY
     words.extend(w for w in VOCABULARY if w not in words)
     if len(words) > 40:
         raise ValueError("STT vocabulary over 40 with the keywords")
-    clone = cfg.setdefault("vault_clone", r"C:\EchoShow\vault-bridge")
+    clone = cfg.setdefault("vault_clone", DEFAULT_CLONE)
     if not isinstance(clone, str) or not clone.strip():
         raise ValueError("Invalid Vault clone path")
     # Whisper keeps only the tail of an overlong prompt; bounded terms stay intact.
@@ -479,12 +479,14 @@ async def run(cfg, model, check_startup=False, exit_key=None):
             loop.call_soon_threadsafe(enqueue, event.event_type)
         elif exit_key and event.name == exit_key and event.event_type == keyboard.KEY_DOWN:
             loop.call_soon_threadsafe(enqueue, "exit")
+    import timeline_bridge
+    # read_config sets vault_clone; callers that build cfg themselves get the default.
+    # Built before the key hook, so a failure here never leaves the hook registered.
+    hub = timeline_bridge.Hub(vault=timeline_bridge.VaultExchange(cfg.get("vault_clone") or timeline_bridge.DEFAULT_CLONE))
     handle = startup_step("HOTKEY", lambda: keyboard.hook(hook))
     def paste(text):
         pyperclip.copy(text)
         keyboard.press_and_release("ctrl+v")
-    import timeline_bridge
-    hub = timeline_bridge.Hub(vault=timeline_bridge.VaultExchange(cfg["vault_clone"]))
     bridge = None
     try:
         print("PTT READY / F8 DOWN-UP / 終了は stop-voice.ps1", flush=True)

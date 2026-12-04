@@ -14,15 +14,20 @@ class ExitKeyTests(unittest.IsolatedAsyncioTestCase):
         from types import SimpleNamespace
         from unittest.mock import patch
         import voice_bridge
+        import timeline_bridge
         callbacks = []
         context = ssl.create_default_context
-        cfg = {"url": "wss://127.0.0.1:9/ptt", "token": "x" * 64, "ca_file": "unused", "stt_prompt": None}
+        # The phase 2B bridge loop runs inside run(): keep its files in a temporary folder.
+        scratch = Path(tempfile.mkdtemp())
+        cfg = {"url": "wss://127.0.0.1:9/ptt", "token": "x" * 64, "ca_file": "unused", "stt_prompt": None,
+            "vault_clone": str(scratch / "clone")}
         # Stand-ins for the Windows-only keyboard and clipboard packages, so the
         # Linux CI (websockets only) runs the same check without a real key hook.
         keyboard = SimpleNamespace(KEY_DOWN="down", hook=lambda hook: callbacks.append(hook) or hook,
             unhook=lambda handle: None, press_and_release=lambda keys: None)
         pyperclip = SimpleNamespace(copy=lambda text: None)
         with patch.dict(sys.modules, {"keyboard": keyboard, "pyperclip": pyperclip}), \
+                patch.object(timeline_bridge, "ROOT", scratch), \
                 patch.object(voice_bridge.ssl, "create_default_context", lambda cafile=None: context()):
             task = asyncio.create_task(voice_bridge.run(cfg, None, **kwargs))
             # Bounded: if run() fails before registering the hook, report it instead of waiting forever.

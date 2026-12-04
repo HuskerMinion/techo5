@@ -29,6 +29,7 @@ MAX_POSTS = 50
 MAX_SYNC = 128 * 1024
 MAX_DROP = 16 * 1024
 ROOT = Path(os.environ.get("LOCALAPPDATA", "")) / "YZRS-TECHO5"
+DEFAULT_CLONE = r"C:\EchoShow\vault-bridge"  # dedicated clone of the exchange branch
 KINDS = {"user": ("chat", "memo"), "muse": ("chat", "event", "reminder"), "system": ("event",)}
 CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
 ULID = re.compile(r"[0-9A-HJKMNP-TV-Z]{26}")
