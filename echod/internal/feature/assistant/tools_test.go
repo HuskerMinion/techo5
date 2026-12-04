@@ -3,6 +3,8 @@ package assistant
 import (
 	"testing"
 	"time"
+
+	"github.com/HuskerMinion/techo5/echod/internal/feature/media"
 )
 
 // Durations go to the model as they are said, not as Go writes them: "2m0s" came back from it as a
@@ -73,4 +75,36 @@ func TestGoingHomeIsHandledHere(t *testing.T) {
 			t.Errorf("%q was kept from the model", s)
 		}
 	}
+}
+
+// A stop requested through the assistant must reach the remote carrying the music,
+// just as the screen's Stop does.
+func TestAssistantStopReachesRemote(t *testing.T) {
+	p := media.Get()
+	claim := p.External()
+	p.RemoteState("playing")
+	t.Cleanup(func() {
+		p.LetGo(claim)
+		p.RemoteGone()
+	})
+	var sent []media.Transport
+	cancel := p.OnTransport.Listen(func(tr media.Transport) { sent = append(sent, tr) })
+	defer cancel()
+	before := p.StopCount()
+	for _, tool := range deviceTools() {
+		if tool.Name != "stop" {
+			continue
+		}
+		if _, err := tool.Run(nil); err != nil {
+			t.Fatal(err)
+		}
+		if len(sent) != 1 || sent[0] != media.TransportStop {
+			t.Fatalf("remote was asked %v, want TransportStop", sent)
+		}
+		if p.StopCount() != before+1 {
+			t.Fatal("assistant stop was not counted exactly once")
+		}
+		return
+	}
+	t.Fatal("assistant stop tool is missing")
 }
