@@ -8,6 +8,7 @@ import (
 	"math"
 	"path/filepath"
 
+	"github.com/HuskerMinion/techo5/echod/internal/hardware/privacy"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/alsa"
 )
 
@@ -146,6 +147,38 @@ var cannoliAKMKernel = func() athenaKernel {
 	return k
 }()
 
+// Mainline Linux's tlv320adcx140 driver wakes the converter at codec probe and uses
+// CH1..4_ASI_EN Switch, Digital CH1..4 Out Volume (201 = 0 dB), and Analog CH%d Mic Gain Volume.
+var cannoliTIMainlineGlob = "/sys/bus/i2c/drivers/tlv320adcx140-codec/*-004c"
+
+var cannoliTIMainlineControls = []athenaControl{
+	{"CH1_ASI_EN Switch", 1},
+	{"CH2_ASI_EN Switch", 1},
+	{"CH3_ASI_EN Switch", 1},
+	{"CH4_ASI_EN Switch", 1},
+	{"Digital CH1 Out Volume", 201},
+	{"Digital CH2 Out Volume", 201},
+	{"Digital CH3 Out Volume", 201},
+	{"Digital CH4 Out Volume", 201},
+	{"O26 I42 Switch", 1},
+	{"O27 I43 Switch", 1},
+	{"O28 I44 Switch", 1},
+	{"O29 I45 Switch", 1},
+}
+
+var cannoliTIMainlineKernel = func() athenaKernel {
+	k := cannoliKernel
+	k.controls = cannoliTIMainlineControls
+	k.gainControl = "Analog CH%d Mic Gain Volume"
+	return k
+}()
+
+// cannoliTIMainline is whether mainline Linux's tlv320adcx140 driver is bound.
+func cannoliTIMainline() bool {
+	matches, _ := filepath.Glob(cannoliTIMainlineGlob)
+	return len(matches) > 0
+}
+
 // cannoliAKM is whether the AK5704's driver is bound on any I2C bus.
 func cannoliAKM() bool {
 	matches, _ := filepath.Glob(cannoliAKMGlob)
@@ -156,6 +189,9 @@ func cannoliAKM() bool {
 func cannoliBoard() *athenaKernel {
 	if cannoliAKM() {
 		return &cannoliAKMKernel
+	}
+	if cannoliTIMainline() {
+		return &cannoliTIMainlineKernel
 	}
 	return &cannoliKernel
 }
@@ -219,6 +255,12 @@ func akmGain(m *alsa.Mixer, db int) {
 		}
 	}
 	slog.Info("microphone gain", "db", db, "converter", "ak5704", "amp_db", fmt.Sprint(3*amp), "digital", digital)
+}
+
+func init() {
+	if cannoliTIMainline() {
+		privacy.SetCodec(athenaCodecCut, athenaCodecRead)
+	}
 }
 
 // akmClamp holds v to c's range, as athenaGain does.

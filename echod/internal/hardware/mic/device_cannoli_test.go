@@ -14,9 +14,11 @@ import (
 // the interconnect set; the three that are microphones go into the frame, in athena's layout: the
 // microphones, then the two reference channels.
 func TestTheDot5ReadsTheConvertersFourChannels(t *testing.T) {
-	if cannoliAKM() {
-		t.Skip("unit has AK5704, not TLV320ADC5140")
-	}
+	empty := filepath.Join(t.TempDir(), "none-*")
+	wasAKM, wasTI := cannoliAKMGlob, cannoliTIMainlineGlob
+	cannoliAKMGlob, cannoliTIMainlineGlob = empty, empty
+	t.Cleanup(func() { cannoliAKMGlob, cannoliTIMainlineGlob = wasAKM, wasTI })
+
 	k := athenaRunning()
 	if k != &cannoliKernel {
 		t.Fatal("the paired capture is not the Dot 5's")
@@ -202,5 +204,32 @@ func TestAK5704DetectedOnAnyI2CBus(t *testing.T) {
 		if !cannoliAKM() {
 			t.Errorf("failed to detect AK5704 at %s", dev)
 		}
+	}
+}
+
+// Mainline Linux's tlv320adcx140 driver uses CH1..4_ASI_EN Switch and Analog CH%d Mic Gain Volume.
+func TestMainlineTLV320ADCX140SelectedWhenBound(t *testing.T) {
+	oldAKM, oldTI := cannoliAKMGlob, cannoliTIMainlineGlob
+	t.Cleanup(func() {
+		cannoliAKMGlob = oldAKM
+		cannoliTIMainlineGlob = oldTI
+	})
+
+	empty := t.TempDir()
+	cannoliAKMGlob = filepath.Join(empty, "*-0010")
+	tiDir := t.TempDir()
+	cannoliTIMainlineGlob = filepath.Join(tiDir, "*-004c")
+	if got := cannoliBoard(); got != &cannoliKernel {
+		t.Fatalf("empty dir selected %p, want stock cannoliKernel", got)
+	}
+	if err := os.Mkdir(filepath.Join(tiDir, "3-004c"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	got := cannoliBoard()
+	if got != &cannoliTIMainlineKernel {
+		t.Fatalf("bound 3-004c selected %p, want cannoliTIMainlineKernel", got)
+	}
+	if got.gainControl != "Analog CH%d Mic Gain Volume" {
+		t.Errorf("gainControl = %q", got.gainControl)
 	}
 }
