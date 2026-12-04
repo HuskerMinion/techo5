@@ -23,10 +23,11 @@ import (
 const socket = "@techo5.ctl"
 
 var (
-	mu       sync.Mutex
-	conn     net.Conn
-	latest   = map[string]string{} // first word -> the whole line, sent again on connect
-	handlers = map[string]func(args []string){}
+	mu        sync.Mutex
+	conn      net.Conn
+	latest    = map[string]string{} // first word -> the whole line, sent again on connect
+	handlers  = map[string]func(args []string){}
+	onConnect []func() // called on every new connection, after the latest lines have gone
 
 	// start dials the app, once, from Ready: the daemon's main has begun, by when every package has
 	// registered its handlers. Dialing from a package's init (Handle) let the app's first lines arrive
@@ -72,6 +73,15 @@ func Handle(kind string, f func(args []string)) {
 	mu.Unlock()
 }
 
+// OnConnect calls f every time the control line connects, after what was Sent before has gone. A
+// feature that mirrors what the app is showing uses it to wonder whether the app is still showing
+// anything at all: an app that restarted into an empty screen has nothing to resync and says nothing.
+func OnConnect(f func()) {
+	mu.Lock()
+	onConnect = append(onConnect, f)
+	mu.Unlock()
+}
+
 func run() {
 	go func() {
 		// refused is whether a socket that was not the app's has been logged since the last connection,
@@ -96,8 +106,12 @@ func run() {
 			for _, line := range latest {
 				_, _ = c.Write([]byte(line + "\n"))
 			}
+			fns := append([]func(){}, onConnect...)
 			mu.Unlock()
 			slog.Info("panel control line connected")
+			for _, f := range fns {
+				f()
+			}
 			serve(c)
 			mu.Lock()
 			conn = nil
