@@ -630,7 +630,9 @@ enclosing keycap are not counted), a digit in one pair of brackets ("(0)", "[1]"
 drawn like one: O, o, Q, D, l, I and |, and the Greek and Cyrillic look-alikes of O and I. A keypad of
 digits is refused too, short of ten: three or more rows, in one column, card or list section, of
 exactly three buttons or chips (spacers and icon-only buttons aside) labeled with one or two characters
-each, six or more of whose keys read as digits in the sense above. So a calculator's digit keys are
+each, six or more of whose keys read as digits in the sense above. A page's name bar chips count as a
+row ahead of its root's own rows (and of each of a root list's sections), since they can be drawn as a
+row at the top of the page. So a calculator's digit keys are
 refused; a number pad an add-on needs is a list or chips of other labels ("10", "+1"). A grid of letters,
 emoji, arrows or icons (a remote, a D-pad, a soundboard, a game board) is taken. Labels are otherwise
 free text.

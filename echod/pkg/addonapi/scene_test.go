@@ -935,6 +935,21 @@ func TestBarChips(t *testing.T) {
 	refuses(t, "four digit chips in the bar and six digit buttons", OnPage,
 		with(Column(keys...), Chip("d6", "6", ""), Chip("d7", "7", ""), Chip("d8", "8", ""), Chip("d9", "9", "")), CodeBadRequest)
 
+	// The bar falls back to a row at the top of the page, so it is a row of a keypad too: three digit
+	// chips in it and two rows of three digit keys under them are nine digits laid out as a PIN pad,
+	// short of the ten. In a list, the bar is over each of its sections.
+	pad := func(b Block) Block { return with(b, Chip("d7", "7", ""), Chip("d8", "8", ""), Chip("d9", "9", "")) }
+	refuses(t, "three digit chips in the bar over two rows of three digits", OnPage,
+		pad(Column(Row(keys[0:3]...), Row(keys[3:6]...))), CodeBadRequest)
+	refuses(t, "three digit chips in a list's bar over two rows of three digits", OnPage,
+		pad(List(Section{Items: []Block{Text("Milk")}}, Section{Items: []Block{Row(keys[0:3]...), Row(keys[3:6]...)}})), CodeBadRequest)
+	if err := ValidScene(OnPage, pad(Column(Row(keys[0:3]...))), nil); err != nil {
+		t.Errorf("three digit chips in the bar over one row of three digits: %v", err)
+	}
+	if err := ValidScene(OnPage, with(Column(Row(keys[0:3]...), Row(keys[3:6]...)), tabs...), nil); err != nil {
+		t.Errorf("view chips in the bar over two rows of three digits: %v", err)
+	}
+
 	// Every block counts toward the page's 500, the bar's chips with the rest.
 	var many []Block
 	for i := range MaxBlocks - 1 {

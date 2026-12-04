@@ -683,7 +683,9 @@ func isBidiControl(r rune) bool {
 //     or mark drawn like one ("O" for 0, "l" for 1);
 //   - no keypad of digits: MaxKeypadRows rows of three keys each, in one column, card or list section,
 //     every key a button or chip labeled with one or two characters (keyLabel), with MinKeypadDigits or
-//     more of the keys digit-like. Icon-only keys (no label) are not keys.
+//     more of the keys digit-like. Icon-only keys (no label) are not keys. A page's name bar chips
+//     (Block.Bar) are a row of keys ahead of the root's own (barFirst): where they do not fit in the bar
+//     they are drawn as a row at the top of the page, over the root's rows.
 func digitKeys(root *Block) error {
 	n := 0
 	var walk func(b *Block) error
@@ -696,7 +698,7 @@ func digitKeys(root *Block) error {
 				n++
 			}
 		}
-		if digitKeypad(b.Children) {
+		if digitKeypad(barFirst(b.Bar, b.Children)) {
 			return badScene("a scene may not have %d rows of three buttons or chips, %d or more of them digits or drawn like digits: that is a PIN pad, which is the device's own", MaxKeypadRows, MinKeypadDigits)
 		}
 		for i := range b.Children {
@@ -706,7 +708,7 @@ func digitKeys(root *Block) error {
 		}
 		for s := range b.Sections {
 			items := b.Sections[s].Items
-			if digitKeypad(items) {
+			if digitKeypad(barFirst(b.Bar, items)) {
 				return badScene("a scene may not have %d rows of three buttons or chips, %d or more of them digits or drawn like digits: that is a PIN pad, which is the device's own", MaxKeypadRows, MinKeypadDigits)
 			}
 			for i := range items {
@@ -724,6 +726,17 @@ func digitKeys(root *Block) error {
 		return badScene("a scene may not have %d buttons or chips labeled with a digit, or something drawn like one, each: that is a PIN pad, which is the device's own", MaxDigitRun)
 	}
 	return nil
+}
+
+// barFirst is blocks with a page's name bar chips ahead of them as a row of their own, as digitKeypad
+// should see them: the bar falls back to a row at the top of the page, so three digit chips there and two
+// rows of three digit keys under them are a keypad of nine digits on the screen. A list's bar is above
+// every one of its sections. Without bar chips it is blocks as they are.
+func barFirst(bar, blocks []Block) []Block {
+	if len(bar) == 0 {
+		return blocks
+	}
+	return append([]Block{{Type: BlockRow, Children: bar}}, blocks...)
 }
 
 // digitKeypad is whether blocks hold a keypad of digits: MaxKeypadRows or more rows of three keys,
