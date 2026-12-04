@@ -15,8 +15,10 @@ Tested on:
 | Amazon Fire HD 8 (10th gen) | Fire OS 7 |
 | Samsung Galaxy Tab S6 Lite | Android 14 |
 | Meta Portal (2nd gen) | Android 10 |
+| Moderness MB1001 (Allwinner A133), reported in Discussion #837 | Android 13 Go |
+| Amazon Echo Show 5 (1st gen) on its own Fire OS, reported in #865 | Fire OS 6 (Android 7.1) |
 
-Other ARM tablets with Android 8.0 or later may work. They haven't been tried yet, so please say how
+Other ARM tablets with Android 7.1 or later may work. They haven't been tried yet, so please say how
 it goes in an issue on the app's repo.
 
 ## What's different from an Echo
