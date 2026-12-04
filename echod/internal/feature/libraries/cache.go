@@ -675,16 +675,21 @@ func (c *fileCache) makeRoom(key string, need int64) error {
 	// Evict only when that can make room: files held open stay, and space reserved by fetches in
 	// progress is not freed by evicting, so a fit that is impossible even with every other file gone
 	// is refused before anything is thrown away (and written again later).
-	var pinned int64
+	// pinned leaves key out, as the limit's sum takes its old size off (oldSize); the disk's free space
+	// gets nothing back from key while it is open, so stays counts it in for that check.
+	var pinned, stays int64
 	for _, el := range c.entries {
-		if e := el.Value.(*cacheEntry); e.opens > 0 && e.key != key {
-			pinned += e.size
+		if e := el.Value.(*cacheEntry); e.opens > 0 {
+			stays += e.size
+			if e.key != key {
+				pinned += e.size
+			}
 		}
 	}
 	if pinned+c.reserved+need > c.limit {
 		return errCacheSkip
 	}
-	if freeErr == nil && curFree+(c.used-pinned)-c.reserved-need < c.minFree {
+	if freeErr == nil && curFree+(c.used-stays)-c.reserved-need < c.minFree {
 		return errCacheSkip
 	}
 	var freed int64
