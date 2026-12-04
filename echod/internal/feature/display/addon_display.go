@@ -386,15 +386,16 @@ func (p *paint) addonPageRoomsFor(full bool) (bar, close, content image.Rectangl
 // row at the top of the content, as the add-on would have put them, and the page starts under it, as far
 // below as the root's spacing. They go all to one place, so the picked one is never the one left out.
 //
-// Whether they fit is decided without the device's own pill (the microphone off, a lost connection), which
-// comes and goes: a page does not jump about with it. While the pill is up it keeps its place at the end
-// of the bar, and the chips give up room to it, their words cut, as a row's chips do. Only when that
-// would leave one of them too little room to be drawn whole, and so to be tapped, do they go to the row
-// for as long as the pill shows: a page must never lose its way between its views.
+// The device's own pill (the microphone off, a lost connection) keeps its place at the end of the bar
+// while it is up, and the chips stay beside it only if they all still fit there whole, before it: a chip
+// cut to a letter or two ("Sho…", "P…") no longer says which view it is. Otherwise they are the row at the
+// top for as long as the pill shows, every one of them whole: a page must never lose its way between its
+// views, and moving down a chip-tall row while the pill is up is the smaller cost.
 //
-// A whole-screen page (screen.full) has no name bar: its chips are always that row, at the top of the
-// screen, and on a Show it stops short of the way out in the corner and of the pill beside it, which are
-// drawn over the scene, so neither covers a chip.
+// A whole-screen page (screen.full) has no name bar: its chips are always that row. On a Show it is at the
+// top of the screen, short of the way out in the corner and of the pill beside it, which are drawn over the
+// scene, when they all fit there whole; otherwise it starts under that corner, at the screen's whole width,
+// so neither covers a chip and none is cut.
 //
 // end, when not 0, is where the pill begins. The layout answered is nil when the page has no bar chips.
 func (r *paint) addonBarChips(kept *addonLaid, id, name string, sc hostScene, bar, closeAt, content image.Rectangle, end int) (*sceneLayout, image.Rectangle) {
@@ -421,16 +422,10 @@ func (r *paint) addonBarChips(kept *addonLaid, id, name string, sc hostScene, ba
 		if !closeAt.Empty() {
 			stop = closeAt.Min.X - r.s(14)
 		}
-		if inBar = x+want <= stop; inBar && end > 0 {
+		if end > 0 {
 			stop = min(stop, end-r.s(14))
-			widths, _ := l.rowWidths(&row, max(stop-x, 1))
-			used := gap * (len(chips) - 1)
-			for _, w := range widths {
-				used += w
-			}
-			inBar = used <= stop-x
 		}
-		if inBar {
+		if inBar = x+want <= stop; inBar {
 			top := bar.Min.Y + (bar.Dy()-m.chip)/2
 			room = image.Rect(x, top, stop, top+m.chip)
 		}
@@ -440,13 +435,21 @@ func (r *paint) addonBarChips(kept *addonLaid, id, name string, sc hostScene, ba
 		// and on the Show from its start, as the add-on's own row was.
 		room = image.Rect(content.Min.X, content.Min.Y, content.Max.X, content.Min.Y+m.chip)
 		if bar.Empty() && !r.round {
-			if !closeAt.Empty() && closeAt.Min.Y < room.Max.Y {
-				room.Max.X = min(room.Max.X, closeAt.Min.X-r.s(14))
+			// A whole-screen page: beside the way out and the pill when all of them fit there whole,
+			// and otherwise under the corner they are in, the content's whole width.
+			stop := room.Max.X
+			if !closeAt.Empty() {
+				stop = min(stop, closeAt.Min.X-r.s(14))
 			}
 			if end > 0 {
-				room.Max.X = min(room.Max.X, end-r.s(14))
+				stop = min(stop, end-r.s(14))
 			}
-			room.Max.X = max(room.Max.X, room.Min.X+1)
+			if room.Min.X+want <= stop {
+				room.Max.X = stop
+			} else if stop < room.Max.X {
+				corner, _ := r.addonFullRooms()
+				room = room.Add(image.Pt(0, corner.Max.Y+gap-room.Min.Y))
+			}
 		}
 		if r.round && want < content.Dx() {
 			room.Min.X = content.Min.X + (content.Dx()-want)/2

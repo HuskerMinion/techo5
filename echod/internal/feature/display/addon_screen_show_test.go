@@ -522,6 +522,101 @@ func TestAddonFullPage(t *testing.T) {
 	}
 }
 
+// A page on the whole screen (screen.full) has no name bar for its bar chips: they are a row at the top
+// of the screen, short of the × in the corner and of the pill beside it, every one of them whole, and the
+// page starts under it. Where they do not fit whole beside those, the row starts under the corner.
+func TestAddonFullPageBarChips(t *testing.T) {
+	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	for _, panel := range showPanels()[:2] {
+		h := sampleHost(t, barCookingPage())
+		h.tiles[0].Full = true
+		useHost(t, h)
+		img := image.NewRGBA(image.Rect(0, 0, panel.wide, panel.high))
+		d := &Display{on: true, poke: make(chan struct{}, 1), r: newRenderer(img)}
+		d.openAddon("meals", "Meals")
+		corner, content := d.r.addonFullRooms()
+		sc, _ := h.Scene("meals", addonapi.OnPage)
+		l := &sceneLayouter{p: &d.r.paint, m: d.r.sceneMetrics(), k: d.r.faceKey()}
+		whole := map[string]int{}
+		want := l.m.gap[1] * (len(sc.Root.Bar) - 1)
+		for i := range sc.Root.Bar {
+			whole[sc.Root.Bar[i].ID] = l.pressWidth(&sc.Root.Bar[i], content.Dx())
+			want += whole[sc.Root.Bar[i].ID]
+		}
+		for _, muted := range []bool{false, true} {
+			s := scene{now: addonNow, phase: "idle", muted: muted, timers: sampleTimers()}
+			d.addonScene(&s, addonNow)
+			s.addonPage.pics = picturesNow
+			d.r.draw(s)
+			d.r.zmu.Lock()
+			at := d.r.addon.pageAt
+			d.r.zmu.Unlock()
+			if !at.full || at.bar == nil || at.lay == nil {
+				t.Fatalf("%s: full=%v, bar chips laid out %v", panel.name, at.full, at.bar != nil)
+			}
+			pill := d.r.addonPillAt(s)
+			if muted && pill.Empty() {
+				t.Fatalf("%s: no pill with the microphone off", panel.name)
+			}
+			n := 0
+			for i, b := range at.bar.boxes {
+				if b.tap == "" {
+					continue
+				}
+				n++
+				_, c := at.bar.at(i, nil, image.Point{})
+				if c.Dx() < whole[b.tap] {
+					t.Errorf("%s (muted %v): the chip %s is %d wide, cut from %d", panel.name, muted, b.tap, c.Dx(), whole[b.tap])
+				}
+				if c.Overlaps(at.close) || c.Overlaps(pill) || !c.In(content) {
+					t.Errorf("%s (muted %v): the chip %s at %v: under the way out %v or the pill %v, or out of %v",
+						panel.name, muted, b.tap, c, at.close, pill, content)
+				}
+				if top := content.Min.Y; c.Min.Y != top && (!muted || c.Min.Y < corner.Max.Y) {
+					// At the top of the screen; with the pill up, under the corner when they don't fit
+					// beside it.
+					t.Errorf("%s (muted %v): the chip %s at %v, not a row at the top of %v", panel.name, muted, b.tap, c, content)
+				}
+				if c.Max.Y > at.lay.room.Min.Y {
+					t.Errorf("%s (muted %v): the chip %s at %v, over the page's room %v", panel.name, muted, b.tap, c, at.lay.room)
+				}
+			}
+			if n != 3 {
+				t.Fatalf("%s (muted %v): %d bar chips to tap", panel.name, muted, n)
+			}
+		}
+		_, plan := func() (image.Rectangle, image.Rectangle) {
+			d.r.zmu.Lock()
+			defer d.r.zmu.Unlock()
+			for i, b := range d.r.addon.pageAt.bar.boxes {
+				if b.tap == "plan" {
+					return d.r.addon.pageAt.bar.at(i, nil, image.Point{})
+				}
+			}
+			return image.Rectangle{}, image.Rectangle{}
+		}()
+		d.gesture(touch.Gesture{Kind: touch.Tap, X: plan.Min.X + plan.Dx()/2, Y: plan.Min.Y + plan.Dy()/2})
+		if !h.said("touch meals page plan") {
+			t.Errorf("%s: a tap on a full page's bar chip: %v", panel.name, h.calls)
+		}
+
+		// A pill that leaves too little room beside it: the row starts under the corner, every chip whole.
+		var kept addonLaid
+		end := content.Min.X + want - 1 + d.r.s(14)
+		laid, room := d.r.addonBarChips(&kept, "meals", "Meals", sc, image.Rectangle{}, corner, content, end)
+		for i, b := range laid.boxes {
+			if b.tap == "" {
+				continue
+			}
+			_, c := laid.at(i, nil, image.Point{})
+			if c.Dx() < whole[b.tap] || c.Min.Y < corner.Max.Y || c.Max.Y > room.Min.Y {
+				t.Errorf("%s: with the pill at %d the chip %s at %v (whole %d): not a row under the corner %v, over the room %v",
+					panel.name, end, b.tap, c, whole[b.tap], corner, room)
+			}
+		}
+	}
+}
+
 // The card on the clock: a tap on its chip goes to the add-on, anywhere else on it opens the page, and a
 // swipe across it puts it away. Over the night clock it takes no finger.
 func TestAddonCardFingers(t *testing.T) {
@@ -1230,39 +1325,67 @@ func TestAddonBarChips(t *testing.T) {
 			t.Errorf("%s: a tap on a bar chip: %v", panel.name, h.calls)
 		}
 
-		// The microphone off: its pill keeps its place at the bar's end, the chips stop short of it, and
-		// the page does not move.
+		// The microphone off: its pill keeps its place at the bar's end. The chips stay in the bar only
+		// whole and short of it, the page where it was; otherwise they are the row at the top and the
+		// page starts under it. No chip is cut either way.
+		sc, _ := h.Scene("meals", addonapi.OnPage)
+		l := &sceneLayouter{p: &d.r.paint, m: d.r.sceneMetrics(), k: d.r.faceKey()}
+		whole := map[string]int{}
+		want := l.m.gap[1] * (len(sc.Root.Bar) - 1)
+		for i := range sc.Root.Bar {
+			whole[sc.Root.Bar[i].ID] = l.pressWidth(&sc.Root.Bar[i], content.Dx())
+			want += whole[sc.Root.Bar[i].ID]
+		}
 		s, lay, _, at = draw("", true)
 		pill := d.r.addonPillAt(s)
 		if pill.Empty() {
 			t.Fatalf("%s: no pill with the microphone off", panel.name)
 		}
-		if lay.room != content {
-			t.Errorf("%s: the pill moved the page to %v", panel.name, lay.room)
-		}
+		inBar := at["shopping"].In(bar)
 		for id, c := range at {
-			if c.Overlaps(pill) {
+			if c.Dx() < whole[id] {
+				t.Errorf("%s: with the pill up the chip %s is %d wide, cut from %d", panel.name, id, c.Dx(), whole[id])
+			}
+			if c.In(bar) != inBar {
+				t.Errorf("%s: with the pill up the chips are split between the bar and the row: %v", panel.name, at)
+			}
+			if inBar && c.Overlaps(pill) {
 				t.Errorf("%s: the bar chip %s at %v is under the pill %v", panel.name, id, c, pill)
 			}
+			if !inBar && c.Min.Y != content.Min.Y {
+				t.Errorf("%s: with the pill up the chip %s at %v, not a row at the top of %v", panel.name, id, c, content)
+			}
+		}
+		if inBar != (lay.room == content) {
+			t.Errorf("%s: with the pill up the chips in the bar %v, the page's room %v of %v", panel.name, inBar, lay.room, content)
 		}
 
-		// A pill that would leave the chips too little room to be drawn whole: they are the row at the
-		// top for as long as it shows, every one of them there to tap.
-		sc, _ := h.Scene("meals", addonapi.OnPage)
+		// Where the pill begins decides it: room for every chip whole before it keeps them in the bar,
+		// a pixel less sends all of them to the row at the top, every one of them there to tap.
 		var kept addonLaid
-		squeezed, room := d.r.addonBarChips(&kept, "meals", "Meals", sc, bar, closeAt, content, nameEnd+d.r.s(24)+d.r.s(100))
-		n := 0
-		for i, b := range squeezed.boxes {
-			if b.tap == "" {
-				continue
+		fits := nameEnd + d.r.s(24) + want + d.r.s(14)
+		for _, end := range []int{fits, fits - 1, nameEnd + d.r.s(24) + d.r.s(100)} {
+			laid, room := d.r.addonBarChips(&kept, "meals", "Meals", sc, bar, closeAt, content, end)
+			n := 0
+			for i, b := range laid.boxes {
+				if b.tap == "" {
+					continue
+				}
+				n++
+				_, c := laid.at(i, nil, image.Point{})
+				if c.Dx() < whole[b.tap] {
+					t.Errorf("%s: with the pill at %d the chip %s is %d wide, cut from %d", panel.name, end, b.tap, c.Dx(), whole[b.tap])
+				}
+				switch {
+				case end == fits && (!c.In(bar) || c.Max.X > end-d.r.s(14) || room != content):
+					t.Errorf("%s: with room for them whole before the pill at %d the chip %s at %v, the page's room %v", panel.name, end, b.tap, c, room)
+				case end < fits && (c.Min.Y != content.Min.Y || c.Max.Y > room.Min.Y):
+					t.Errorf("%s: with the pill at %d the chip %s at %v, not a row over the page's room %v", panel.name, end, b.tap, c, room)
+				}
 			}
-			n++
-			if _, c := squeezed.at(i, nil, image.Point{}); c.Min.Y != content.Min.Y || c.Max.Y > room.Min.Y {
-				t.Errorf("%s: with the pill near the name the chip %s at %v, not a row over the page's room %v", panel.name, b.tap, c, room)
+			if n != 3 {
+				t.Errorf("%s: with the pill at %d, %d chips left to tap", panel.name, end, n)
 			}
-		}
-		if n != 3 {
-			t.Errorf("%s: with the pill near the name %d chips left to tap", panel.name, n)
 		}
 
 		// A name too long for the chips beside it: all of them a row at the top of the page.

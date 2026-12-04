@@ -265,6 +265,12 @@ show/addon-wide-show5.png
 show/addon-wide-show8.png
 show/addon-dots-show5.png
 show/addon-dots-show8.png
+show/addon-bar-chips-show5.png
+show/addon-bar-chips-show8.png
+show/addon-bar-chips-muted-show5.png
+show/addon-bar-chips-muted-show8.png
+show/addon-bar-chips-long-show5.png
+show/addon-bar-chips-long-show8.png
 show/addon-demo-comicneue-show5.png
 show/addon-demo-comicneue-show8.png
 show/addon-overflow-show5.png
@@ -337,6 +343,7 @@ spot/addon-list.png
 spot/addon-menu.png
 spot/addon-page.png
 spot/addon-under-ring.png
+spot/addon-bar-chips.png
 spot/addon-card-style-agenda.png
 spot/addon-card-style-analog.png
 spot/addon-card-style-big.png

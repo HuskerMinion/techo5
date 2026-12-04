@@ -558,11 +558,12 @@ at their own widths after the name, in the theme's chip colors, never over the n
 the name and all of them do not fit there whole beside the way out (a long name, a narrow screen, the
 Spot, whose name bar is a band across the top of the circle), they are drawn instead as a row at the top
 of the page, all of them, as the add-on would have put them, and the page starts under it (as far below
-as the root column's `spacing`). Which of the two is decided without the device's own pill (the
-microphone off, a lost connection), so the page does not move when it comes and goes: while it is up it
-keeps its place at the end of the bar and the chips give up room to it, their words cut, and where that
-would leave a chip too little room to be drawn whole they are the row at the top while it shows, so every
-view stays in reach. Only a page's root has a `bar`; a card, which has no name bar, a block below the
+as the root column's `spacing`). The device's own pill (the microphone off, a lost connection) keeps its
+place at the end of the bar while it is up: the chips stay in the bar only if they all still fit whole
+before it, and are otherwise the row at the top of the page for as long as it shows, so no chip's label is
+ever cut and every view stays in reach. A page on the whole screen (`screen.full`) has no name bar: its
+chips are always that row, at the top beside the × and the pill when they all fit there whole, and
+otherwise under them. Only a page's root has a `bar`; a card, which has no name bar, a block below the
 root and any other type refuse it. A device before this was added refuses a scene with a `bar`
 (`bad_request`, as an unknown key); an add-on that also runs on older releases can tell them by
 `hello`'s `device.version`, and send its chips as a row of its own there.
