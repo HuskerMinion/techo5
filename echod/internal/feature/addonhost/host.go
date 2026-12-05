@@ -59,6 +59,8 @@ type Host struct {
 
 	turnMu     sync.Mutex
 	turnScreen TurnSink // the display's side of add-on looks, where there is a screen (SetTurn)
+
+	watch deviceWatch // stage 4's looks at the device (device1.go)
 }
 
 var (
@@ -108,6 +110,8 @@ func Get() *Host {
 		// Action sends Back to an add-on that owns the panel.
 		buttons.Claim(shared.actionClaimed)
 		buttons.Get().Events.Listen(shared.buttonEvent)
+		// Stage 4: turns, near misses, buttons, the device's state, its alarms, its locale, reboots.
+		shared.startDevice()
 	})
 	return shared
 }

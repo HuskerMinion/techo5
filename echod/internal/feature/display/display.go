@@ -2814,6 +2814,7 @@ func (d *Display) Start(context.Context) error {
 	home.SetPanelSize(w, h)
 	tessera.SetPanelSize(w, h)
 	addonhost.SetScreenSize(w, h) // what hello tells an add-on
+	d.tellAddonScreen()
 	d.addonStart()
 	// The calendar's two switches that go by the panel's size are shown for this one from now on.
 	panelWide.Store(wideScreen(w, h))

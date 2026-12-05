@@ -18,6 +18,7 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/config"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/wakeword"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/mic"
+	"github.com/HuskerMinion/techo5/echod/internal/lib/hook"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/safe"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/wake"
 )
@@ -735,6 +736,11 @@ func (e *Engine) judge(n int, s *slot, score float64, now time.Time, source *mic
 				"cutoff", against, "dropped", source.Dropped()}, floor...)...)
 			e.board.event(wakeword.ScoreEvent{At: now, Slot: n + 1, What: "near miss", ID: s.model.ID, Peak: s.peak,
 				Cutoff: against})
+			// A wake word's, never the stop word's or a command word's, for the add-ons (addonhost).
+			if isWakeSlot(n) && NearMissed.Listeners() > 0 {
+				miss := NearMissLine{ID: s.model.ID, Peak: s.peak, Cutoff: against}
+				safe.Go("wake near miss line", func() { NearMissed.Emit(miss) })
+			}
 			if e.OnNearMiss != nil && s.peak >= NearMiss {
 				i, peak := n, s.peak
 				safe.Go("wake near miss", func() { e.OnNearMiss(i, peak) })
@@ -925,3 +931,15 @@ func (e *Engine) Quiet(on bool) {
 	}
 	slog.Info("wake words listening again", "active", back)
 }
+
+// NearMissLine is a wake word's "wake near miss" line, numbers only: the word's id, its peak, and the
+// cutoff it fell short of.
+type NearMissLine struct {
+	ID     string
+	Peak   float64
+	Cutoff float64
+}
+
+// NearMissed is told each wake word near miss the log has a line for, off the audio path. The stop word's
+// and the command words' are left out.
+var NearMissed hook.Hook[NearMissLine]
