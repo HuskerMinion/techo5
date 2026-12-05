@@ -80,7 +80,7 @@ var keptByRestore = map[string]keptSetting{
 	"nearest_device_answers":           {func(c *config.Config) { c.Nearest.Off = true }, func(c config.Config) bool { return c.Nearest.Off }},
 	"person_detection":                 {func(c *config.Config) { c.Presence.Person = true }, func(c config.Config) bool { return c.Presence.Person }},
 	"settings_sharing":                 {func(c *config.Config) { c.Share.On = true }, func(c config.Config) bool { return c.Share.On }},
-	"update_automatically":             {func(c *config.Config) { c.Update.AutoInstall = true }, func(c config.Config) bool { return c.Update.AutoInstall }},
+	"update_automatically":             {func(c *config.Config) { c.Update.AutoInstall = !c.Update.AutoInstall }, nil},
 	"update_channel":                   {func(c *config.Config) { c.Update.Channel = "dev" }, func(c config.Config) bool { return c.Update.Channel == "dev" }},
 	"tailscale":                        {func(c *config.Config) { c.Tailscale.On = true }, func(c config.Config) bool { return c.Tailscale.On }},
 }
@@ -159,6 +159,9 @@ func TestEveryReadOnlyEntityIsKeptByARestore(t *testing.T) {
 			}
 			if id == "mic_mute" && got.Config.Microphone.Muted != here.Microphone.Muted {
 				t.Errorf("mic_mute: a restored file changed it")
+			}
+			if id == "update_automatically" && got.Config.Update.AutoInstall != here.Update.AutoInstall {
+				t.Errorf("update_automatically: a restored file changed it")
 			}
 		}
 	}

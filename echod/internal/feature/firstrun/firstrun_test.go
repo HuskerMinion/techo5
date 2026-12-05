@@ -158,7 +158,7 @@ func TestResetClearsForSomeoneElse(t *testing.T) {
 	}
 	_ = config.Set().Home().Area("Kitchen")
 	_ = config.Set().Home().HouseWord("pancake")
-	_ = config.Set().Update().AutoInstall(true)
+	_ = config.Set().Update().AutoInstall(false)
 	_ = config.Set().FirstRun().Finish()
 
 	if err := Reset(); err != nil {
@@ -190,7 +190,7 @@ func TestResetClearsForSomeoneElse(t *testing.T) {
 		}
 	}
 	c := config.Get()
-	if c.Home.Area != "" || c.Home.HouseWord != "" || c.Update.AutoInstall || !Pending() {
+	if c.Home.Area != "" || c.Home.HouseWord != "" || !c.Update.AutoInstall || !Pending() {
 		t.Errorf("settings after the reset: area %q, word %q, auto %v, pending %v", c.Home.Area, c.Home.HouseWord, c.Update.AutoInstall, Pending())
 	}
 	if Step() != Hello {
