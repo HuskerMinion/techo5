@@ -80,9 +80,13 @@ func (g *gemini) setup(c Config) []any {
 		"inputAudioTranscription":  map[string]any{},
 		"outputAudioTranscription": map[string]any{},
 	}
+	// Google Search runs on Google's side: the model looks things up by itself, with nothing to call
+	// here. That also means the device cannot lock out actions after a turn has read the web.
+	tools := []any{map[string]any{"googleSearch": map[string]any{}}}
 	if len(decls) > 0 {
-		setup["tools"] = []any{map[string]any{"functionDeclarations": decls}}
+		tools = append(tools, map[string]any{"functionDeclarations": decls})
 	}
+	setup["tools"] = tools
 	return []any{
 		map[string]any{"setup": setup},
 		map[string]any{"realtimeInput": map[string]any{"activityStart": map[string]any{}}},
