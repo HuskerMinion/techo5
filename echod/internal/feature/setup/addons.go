@@ -107,6 +107,7 @@ var capabilityLines = map[string]string{
 	addonapi.CapMedia:            "web_addon_cap_media",
 	addonapi.CapScreen:           "web_addon_cap_screen",
 	addonapi.CapScreenHold:       "web_addon_cap_screen_hold",
+	addonapi.CapScreenFull:       "web_addon_cap_screen_full",
 	addonapi.CapPanel:            "web_addon_cap_panel",
 	addonapi.CapTurnStyle:        "web_addon_cap_turn_style",
 	addonapi.CapVoiceEvents:      "web_addon_cap_voice_events",

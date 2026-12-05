@@ -354,7 +354,11 @@ func sampleTimers() []timer.Countdown {
 // addonPageOf is h's page of id as a frame would draw it, its images decoded at once.
 func addonPageOf(h *fakeHost, id string) *addonPageView {
 	sc, ok := h.Scene(id, addonapi.OnPage)
-	return &addonPageView{id: id, name: addonNameIn(h, id), icon: addonIconIn(h, id), sc: sc, has: ok, held: h.Holding() == id,
+	full := false
+	for _, t := range h.ScreenTiles() {
+		full = full || (t.ID == id && t.Full)
+	}
+	return &addonPageView{id: id, name: addonNameIn(h, id), icon: addonIconIn(h, id), sc: sc, has: ok, held: h.Holding() == id, full: full,
 		images: func(b *addonapi.Block) ([]byte, string, bool) { return h.Image(id, b) }, pics: picturesNow}
 }
 

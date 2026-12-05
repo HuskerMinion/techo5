@@ -78,6 +78,29 @@ func forgetTiles() {
 	tilesKept.mu.Unlock()
 }
 
+// drawerTiles is the add-ons with a tile in the drawer's Add-ons tab (on the Spot, an item on the
+// add-ons dial): every running add-on with a page, but those whose addon.json says "drawer": false, whose
+// page comes up only when they bring it up.
+func drawerTiles() []addonhost.ScreenTile {
+	var out []addonhost.ScreenTile
+	for _, t := range addonTiles() {
+		if !t.NoDrawer {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+// addonFull is whether a running add-on's page is drawn on the whole screen (screen.full).
+func addonFull(id string) bool {
+	for _, t := range addonTiles() {
+		if t.ID == id {
+			return t.Full
+		}
+	}
+	return false
+}
+
 // addonName is a running add-on's name, as its listing gives it; its id when it has none.
 func addonName(id string) string {
 	for _, t := range addonTiles() {

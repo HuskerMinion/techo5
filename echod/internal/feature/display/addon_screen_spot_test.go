@@ -131,6 +131,18 @@ func TestSpotAddonPreviews(t *testing.T) {
 	h.tiles[0].Name = "Meals"
 	h.mu.Unlock()
 	withIcon(h, "")
+
+	// A page on the whole round face (screen.full): no band across the top, the way out at the foot.
+	h.mu.Lock()
+	h.tiles[0].Full = true
+	h.mu.Unlock()
+	forgetTiles()
+	h.set("meals", addonapi.OnPage, spotCooking(), spotAddonNow)
+	spotFrame(t, dir, "addon-full", roundScene{addonPage: addonPageOf(h, "meals")})
+	h.mu.Lock()
+	h.tiles[0].Full = false
+	h.mu.Unlock()
+	forgetTiles()
 }
 
 // A page that is up is not drawn under the faces the device reserves, and the add-on is told it is out
