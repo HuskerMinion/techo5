@@ -1255,17 +1255,17 @@ sees, only to Home Assistant's): what opened it, how it ended, and how long each
 (those stay in the `voice` event):
 
 ```json
-{"id": "k3f9", "trigger": "wake_word", "wake_word": "alexa", "wake_score": 0.99, "wake_clarity": 12.4,
+{"id": "k3f9", "trigger": "wake_word", "wake_word": "Hey Jarvis", "wake_score": 0.99, "wake_clarity": 12.4,
  "ended": "answered", "listen_ms": 2580, "think_ms": 260, "reply_ms": 2310}
-{"id": "k3fa", "trigger": "wake_word", "wake_word": "alexa", "wake_score": 1, "ended": "no_speech", "listen_ms": 1460}
-{"id": "k3fb", "trigger": "button", "wake_word": "alexa", "ended": "error", "error": "timeout", "listen_ms": 3100, "think_ms": 15000}
+{"id": "k3fa", "trigger": "wake_word", "wake_word": "Hey Jarvis", "wake_score": 1, "ended": "no_speech", "listen_ms": 1460}
+{"id": "k3fb", "trigger": "button", "wake_word": "Hey Jarvis", "ended": "error", "error": "timeout", "listen_ms": 3100, "think_ms": 15000}
 ```
 
 | Field | Means |
 | --- | --- |
 | `id` | the turn's id, as in the `esphome.techo5_voice` event, so the two can be matched |
 | `trigger` | `wake_word`, `button`, `follow_up` or `home_assistant` (a question Home Assistant asked) |
-| `wake_word` | the wake word of the slot that took the turn, which chose its assistant whatever opened it |
+| `wake_word` | the wake word of the slot that took the turn, as its phrase (`Hey Jarvis`), which chose its assistant whatever opened it |
 | `wake_score` | the wake word's peak, 0 to 1, for a turn the device's own wake word engine opened |
 | `wake_clarity` | how far the wake word stood out from the room, in dB, where Nearest device measured it |
 | `ended` | `answered`, `no_speech` (nothing said; a turn woken by mistake ends so), `canceled` or `error` |
@@ -1279,10 +1279,10 @@ its wake word's score before its event goes, as Home Assistant's does.
 ### near_miss (`voice.events`)
 
 ```json
-{"wake_word": "alexa", "peak": 0.78, "cutoff": 0.85}
+{"wake_word": "Hey Jarvis", "peak": 0.78, "cutoff": 0.85}
 ```
 
-A wake word that came close to waking the device and fell short: its peak, and the score it had to
+A wake word that came close to waking the device and fell short, named by its phrase as in `turn`: its peak, and the score it had to
 reach. It is the device log's "wake near miss" line, numbers only; the stop word's and the command
 words' are left out. At most
 one a second goes to an add-on, the highest of that second kept.

@@ -738,7 +738,7 @@ func (e *Engine) judge(n int, s *slot, score float64, now time.Time, source *mic
 				Cutoff: against})
 			// A wake word's, never the stop word's or a command word's, for the add-ons (addonhost).
 			if isWakeSlot(n) && NearMissed.Listeners() > 0 {
-				miss := NearMissLine{ID: s.model.ID, Peak: s.peak, Cutoff: against}
+				miss := NearMissLine{ID: s.model.ID, Phrase: s.model.Phrase, Peak: s.peak, Cutoff: against}
 				safe.Go("wake near miss line", func() { NearMissed.Emit(miss) })
 			}
 			if e.OnNearMiss != nil && s.peak >= NearMiss {
@@ -935,7 +935,9 @@ func (e *Engine) Quiet(on bool) {
 // NearMissLine is a wake word's "wake near miss" line, numbers only: the word's id, its peak, and the
 // cutoff it fell short of.
 type NearMissLine struct {
+	// ID is the model's id, and Phrase what it hears, as the turn's wake word names it.
 	ID     string
+	Phrase string
 	Peak   float64
 	Cutoff float64
 }

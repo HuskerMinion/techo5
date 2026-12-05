@@ -1,6 +1,7 @@
 package addonhost
 
 import (
+	"cmp"
 	"math"
 	"slices"
 	"sync"
@@ -92,7 +93,8 @@ func (h *Host) startDevice() {
 	})
 	activity.Finished.Listen(func(r activity.Report) { h.srv.Turn(turnReport(r)) })
 	detect.NearMissed.Listen(func(l detect.NearMissLine) {
-		h.srv.NearMiss(addonapi.NearMiss{WakeWord: l.ID, Peak: round2(l.Peak), Cutoff: round2(l.Cutoff)})
+		// The phrase, as the turn event names the wake word; the id only where a model has none.
+		h.srv.NearMiss(addonapi.NearMiss{WakeWord: cmp.Or(l.Phrase, l.ID), Peak: round2(l.Peak), Cutoff: round2(l.Cutoff)})
 	})
 	buttons.Get().Events.Listen(h.buttonReport)
 	alarm.Get().Changed.Listen(func(struct{}) { h.alarmsChanged() })
