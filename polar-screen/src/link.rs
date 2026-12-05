@@ -39,6 +39,15 @@ pub struct Music {
     pub artist: String,
     pub playing: bool,
     pub full: bool,
+    /// Seconds; `duration` is 0 when the source does not say.
+    pub position: f32,
+    pub duration: f32,
+    pub seekable: bool,
+    /// A file of RGBA pixels, "" for no cover.
+    pub art: String,
+    pub art_width: u32,
+    pub art_height: u32,
+    pub art_seq: u64,
 }
 
 #[derive(Deserialize)]
@@ -175,6 +184,7 @@ pub enum Command {
     Act { id: String, text: String },
     MusicOpen,
     MusicClose,
+    Seek { value: f32 },
     Talk,
     Volume { value: f32 },
     Brightness { value: f32 },

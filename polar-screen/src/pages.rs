@@ -37,12 +37,14 @@ pub struct Pages {
     entry: Option<(String, String, String)>,
     /// The picture on the screen: its file and number.
     picture: Option<(String, u64)>,
+    /// The cover on the music page, by its number.
+    cover: Option<u64>,
 }
 
 /// Reads a picture the daemon wrote: RGBA, a row after the other.
-fn read_picture(view: &View) -> Option<Image> {
-    let bytes = std::fs::read(&view.image).ok()?;
-    let mut buffer = SharedPixelBuffer::<Rgba8Pixel>::new(view.width, view.height);
+fn read_picture(file: &str, width: u32, height: u32) -> Option<Image> {
+    let bytes = std::fs::read(file).ok()?;
+    let mut buffer = SharedPixelBuffer::<Rgba8Pixel>::new(width, height);
     let pixels = buffer.make_mut_bytes();
     if bytes.len() < pixels.len() {
         return None;
@@ -72,7 +74,7 @@ impl Pages {
         }
         let picture = (!view.image.is_empty()).then(|| (view.image.clone(), view.seq));
         if picture != self.picture {
-            match picture.as_ref().and_then(|_| read_picture(view)) {
+            match picture.as_ref().and_then(|_| read_picture(&view.image, view.width, view.height)) {
                 Some(image) => ui.set_view_picture(image),
                 None => ui.set_view_picture(Image::default()),
             }
@@ -110,10 +112,26 @@ impl Pages {
         });
     }
 
+    fn cover(&mut self, ui: &Main, page: &Page) {
+        let music = page.music.as_ref().filter(|m| !m.art.is_empty());
+        let seq = music.map(|m| m.art_seq);
+        if seq != self.cover {
+            let image = music.and_then(|m| read_picture(&m.art, m.art_width, m.art_height));
+            ui.set_music_art(image.unwrap_or_default());
+            self.cover = seq;
+        }
+    }
+
     pub fn apply(&mut self, ui: &Main, page: &Page, italian: bool) {
         self.view(ui, page.view.as_ref());
+        self.cover(ui, page);
         apply(ui, page, italian);
     }
+}
+
+/// Seconds as a track's time: M:SS, or H:MM:SS.
+fn clock(seconds: f32) -> slint::SharedString {
+    crate::countdown(seconds.max(0.0) as u64).into()
 }
 
 fn apply(ui: &Main, page: &Page, italian: bool) {
@@ -136,6 +154,12 @@ fn apply(ui: &Main, page: &Page, italian: bool) {
             title: music.title.as_str().into(),
             artist: music.artist.as_str().into(),
             playing: music.playing,
+            position: music.position,
+            duration: music.duration,
+            seekable: music.seekable,
+            has_art: !music.art.is_empty(),
+            elapsed: clock(music.position),
+            total: clock(music.duration),
         },
         None => MusicInfo::default(),
     });

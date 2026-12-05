@@ -20,6 +20,7 @@ const (
 	videoFile  = "/run/techo5/polar-video.rgba"
 	photoFile  = "/run/techo5/polar-photo.rgba"
 	radarFile  = "/run/techo5/polar-radar.rgba"
+	artFile    = "/run/techo5/polar-art.rgba"
 
 	videoBarFor = 4 * time.Second
 	radarStep   = 700 * time.Millisecond
