@@ -8,6 +8,7 @@ disc is painted white, so the bear itself is the black shape cut out of it.
 Writes:
   polar-logo.png       the logo for documents
   polar-splash.png     330 x 276, what the daemon shows while it starts
+  polar-wordmark.png   315 x 170, what the bootloader shows (see tools/install-show.py)
 """
 import math
 import re
@@ -155,6 +156,7 @@ def logo(size, mark_width, word_width, gap, ground=BLACK):
 def main(out):
     out.mkdir(parents=True, exist_ok=True)
     logo((640, 640), 360, 380, 56)[0].save(out / "polar-logo.png")
+    logo((315, 170), 128, 170, 14)[0].save(out / "polar-wordmark.png")
 
     splash, top = logo((330, 276), 190, 200, 28)
     # Black inside the disc, so the daemon's arcs do not show through the bear; clear everywhere else.

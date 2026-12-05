@@ -572,10 +572,10 @@ class BootLogoMultiEntryAndRestore(unittest.TestCase):
                     return 'yes'
                 if cmd.startswith('sha256sum /dev/block/mmcblk0p7'):
                     return hashlib.sha256(bytes(self.flash)).hexdigest() + '  /dev/block/mmcblk0p7'
-                if cmd.startswith('sha256sum /data/local/tmp/techo5-logo.bin'):
-                    return hashlib.sha256(self.files['/data/local/tmp/techo5-logo.bin']).hexdigest() + '  logo'
+                if cmd.startswith('sha256sum /data/local/tmp/polar-logo.bin'):
+                    return hashlib.sha256(self.files['/data/local/tmp/polar-logo.bin']).hexdigest() + '  logo'
                 if 'conv=notrunc' in cmd:
-                    logo = self.files.pop('/data/local/tmp/techo5-logo.bin')
+                    logo = self.files.pop('/data/local/tmp/polar-logo.bin')
                     self.flash[e2['offset']:e2['offset'] + len(logo)] = logo
                     return ''
                 return ''
@@ -592,15 +592,15 @@ class BootLogoMultiEntryAndRestore(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             with open(os.path.join(d, 'p7-expdb.img'), 'wb') as f:
                 f.write(bytes(expdb))
-            old = inst.LOGO_KAERU.get('cronos')
-            inst.LOGO_KAERU['cronos'] = (e1, e2)
+            old = inst.LOGO_KAERU.get('crown')
+            inst.LOGO_KAERU['crown'] = (e1, e2)
             try:
                 adb = MemAdb()
-                res = inst.put_logo(adb, d, 'cronos')
+                res = inst.put_logo(adb, d, 'crown')
                 self.assertIn('written into expdb (p7) and read back', res)
                 self.assertEqual(bytes(adb.flash[:e2['length']]), patched2)
             finally:
-                inst.LOGO_KAERU['cronos'] = old
+                inst.LOGO_KAERU['crown'] = old
 
     def test_put_logo_restores_saved_expdb_on_bad_readback(self):
         stock, _, e = self._make_kaeru(fill=b'\x55')
@@ -619,8 +619,8 @@ class BootLogoMultiEntryAndRestore(unittest.TestCase):
                     return ''
                 if cmd.startswith('sha256sum /dev/block/mmcblk0p7'):
                     return hashlib.sha256(bytes(self.flash)).hexdigest() + '  /dev/block/mmcblk0p7'
-                if cmd.startswith('sha256sum /tmp/techo5-logo.bin'):
-                    return hashlib.sha256(self.files['/tmp/techo5-logo.bin']).hexdigest() + '  logo'
+                if cmd.startswith('sha256sum /tmp/polar-logo.bin'):
+                    return hashlib.sha256(self.files['/tmp/polar-logo.bin']).hexdigest() + '  logo'
                 if cmd.startswith('sha256sum /tmp/expdb.img'):
                     return hashlib.sha256(self.files['/tmp/expdb.img']).hexdigest() + '  expdb'
                 if 'conv=notrunc' in cmd:
@@ -643,16 +643,16 @@ class BootLogoMultiEntryAndRestore(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             with open(os.path.join(d, 'p7-expdb.img'), 'wb') as f:
                 f.write(bytes(expdb))
-            old = inst.LOGO_KAERU.get('cronos')
-            inst.LOGO_KAERU['cronos'] = (e,)
+            old = inst.LOGO_KAERU.get('crown')
+            inst.LOGO_KAERU['crown'] = (e,)
             try:
                 adb = BadWriteAdb()
-                res = inst.put_logo(adb, d, 'cronos')
+                res = inst.put_logo(adb, d, 'crown')
                 self.assertIn('saved expdb was put back', res)
                 self.assertTrue(adb.restored)
                 self.assertEqual(bytes(adb.flash), bytes(expdb))
             finally:
-                inst.LOGO_KAERU['cronos'] = old
+                inst.LOGO_KAERU['crown'] = old
 
     def test_put_logo_console_writes_and_restores_safely(self):
         stock, patched, e = self._make_kaeru(fill=b'\x66')
@@ -673,17 +673,17 @@ class BootLogoMultiEntryAndRestore(unittest.TestCase):
                 if 'EXPDB-SAVED' in cmd:
                     self.backup = bytearray(self.flash)
                     return 'EXPDB-SAVED'
-                if cmd.startswith('rm -f /tmp/techo5-logo.b64'):
+                if cmd.startswith('rm -f /tmp/polar-logo.b64'):
                     self.b64 = ''
                     return ''
                 if cmd.startswith("printf '%s' '"):
                     chunk = cmd.split("'")[3]
                     self.b64 += chunk
                     return ''
-                if cmd.startswith('base64 -d /tmp/techo5-logo.b64'):
+                if cmd.startswith('base64 -d /tmp/polar-logo.b64'):
                     import base64
                     self.logo = base64.b64decode(self.b64)
-                    return hashlib.sha256(self.logo).hexdigest() + '  /tmp/techo5-logo.bin'
+                    return hashlib.sha256(self.logo).hexdigest() + '  /tmp/polar-logo.bin'
                 if 'conv=notrunc' in cmd:
                     assert 'drop_caches' in cmd
                     if self.corrupt:
@@ -696,18 +696,18 @@ class BootLogoMultiEntryAndRestore(unittest.TestCase):
                     return hashlib.sha256(bytes(self.flash[:e['length']])).hexdigest() + '  -'
                 return ''
 
-        old = inst.LOGO_KAERU.get('cronos')
-        inst.LOGO_KAERU['cronos'] = (e,)
+        old = inst.LOGO_KAERU.get('crown')
+        inst.LOGO_KAERU['crown'] = (e,)
         try:
             ok_con = MemConsole(corrupt=False)
-            self.assertIn('written into expdb (p7) and read back', inst.put_logo_console(ok_con, 'cronos'))
+            self.assertIn('written into expdb (p7) and read back', inst.put_logo_console(ok_con, 'crown'))
             self.assertEqual(bytes(ok_con.flash[:e['length']]), patched)
 
             bad_con = MemConsole(corrupt=True)
-            self.assertIn('saved expdb was put back', inst.put_logo_console(bad_con, 'cronos'))
+            self.assertIn('saved expdb was put back', inst.put_logo_console(bad_con, 'crown'))
             self.assertEqual(bytes(bad_con.flash[:e['length']]), stock)
         finally:
-            inst.LOGO_KAERU['cronos'] = old
+            inst.LOGO_KAERU['crown'] = old
 
 
 if __name__ == '__main__':

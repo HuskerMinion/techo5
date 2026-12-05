@@ -64,7 +64,7 @@ unlocked and LineageOS 18.1 or TWRP on it, a data USB cable, Python 3, `adb` and
 
 The installer downloads Polar's latest release and checks it against its signed manifest. The kernel is
 not changed by Polar, so the boot image is TECHO5's v1.6.64 for crown, downloaded unchanged and checked
-against a pinned SHA-256. It also puts TECHO5's boot logo in place of Amazon's; `--amazon-logo` keeps
+against a pinned SHA-256. It also puts Polar's boot logo in place of Amazon's; `--amazon-logo` keeps
 Amazon's.
 
 ### From a unit already running TECHO5
