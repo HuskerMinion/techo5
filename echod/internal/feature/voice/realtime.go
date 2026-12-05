@@ -58,6 +58,13 @@ func SetRealtime(gate func() ToolGate, instr func() string) {
 	newGate, instructions = gate, instr
 }
 
+// conversationOver takes what was said in a session that has closed, as lines of who said what.
+var conversationOver func(lines []string)
+
+// SetConversationOver is feature/assistant asking to be handed each conversation as it ends, to keep
+// notes of it.
+func SetConversationOver(f func(lines []string)) { conversationOver = f }
+
 const (
 	// realtimeTurn is the longest one turn's session may run, whatever happens in it.
 	realtimeTurn = 5 * time.Minute
@@ -66,6 +73,10 @@ const (
 	realtimePreroll = 16000 * 15
 	// mcpWithin is how long Home Assistant has to answer a tool call.
 	mcpWithin = 15 * time.Second
+
+	// keepListening is the function the model calls to have the microphone open again, in the same
+	// session, once its reply has been heard.
+	keepListening = "keep_listening"
 
 	// What a Home Assistant tool may bring to the provider: its description, its parameters (as JSON),
 	// and what a call answers; past these a description and an answer are cut, a tool is left out.
@@ -91,10 +102,12 @@ var outsideWords = []string{"calendar", "todo", "search", "web", "news", "feed",
 type rtBackend struct {
 	post func(event)
 
-	// dial opens a session; mcpFor is Home Assistant's tools, or nil; both replaced in tests.
-	dial   func(ctx context.Context, c realtime.Config) (rtSession, error)
-	mcpFor func(token string) mcpClient
-	now    func() time.Time
+	// dial opens a session; mcpFor is Home Assistant's tools, or nil; caption writes down speech as it is
+	// said, nil where nothing does; all replaced in tests.
+	dial    func(ctx context.Context, c realtime.Config) (rtSession, error)
+	caption func(c realtime.Config, show func(string)) captioner
+	mcpFor  func(token string) mcpClient
+	now     func() time.Time
 
 	// ha is Home Assistant's tools as last listed, for the token they were listed with.
 	haMu      sync.Mutex
@@ -129,7 +142,13 @@ type rtTurn struct {
 	token  string // Home Assistant's, for its tools' calls
 	cap    *time.Timer
 	saying strings.Builder
-	spoke  bool // audio of the answer has gone to the reply
+	spoke  bool     // audio of the answer has gone to the reply
+	lines  []string // what was said, for conversationOver
+	keep   bool     // the model asked to hear an answer to this reply (keepListening)
+	// words shows the speech as it is said, where something can (rtBackend.caption); understood is the
+	// model having written this speech down itself, which takes over.
+	words      captioner
+	understood bool
 }
 
 type rtSession interface {
@@ -139,6 +158,12 @@ type rtSession interface {
 	Continue() error
 	Events() <-chan realtime.Event
 	Close() error
+}
+
+type captioner interface {
+	Audio([]int16)
+	EndOfSpeech()
+	Close()
 }
 
 type mcpClient interface {
@@ -157,6 +182,12 @@ func newRealtime(post func(event)) *rtBackend {
 				return nil
 			}
 			return mcp.New(addr+"/api/mcp", token)
+		},
+		caption: func(c realtime.Config, show func(string)) captioner {
+			if c.Provider != realtime.Gemini {
+				return nil
+			}
+			return realtime.Caption(c, show)
 		},
 		now: time.Now,
 	}
@@ -213,6 +244,7 @@ func (r *rtBackend) resume(gen int) error {
 		return nil
 	}
 	if r.turn != nil {
+		r.turn.understood = false
 		r.mu.Unlock()
 		slog.Info("realtime: keeping the session open for the follow-up")
 		return nil
@@ -231,8 +263,9 @@ func (r *rtBackend) open(gen int) {
 	}
 	t := &rtTurn{gen: gen, gate: gate, tools: map[string]mcp.Tool{}, token: rc.MCPToken}
 
-	var fns []realtime.Function
-	seen := map[string]bool{}
+	fns := []realtime.Function{{Name: keepListening, Quiet: true, Description: "Open the microphone again once you have finished speaking, in this same conversation, so the person can answer without saying the wake word. Call it whenever your reply asks them something or waits for more from them.",
+		Parameters: map[string]any{"type": "object", "properties": map[string]any{}}}}
+	seen := map[string]bool{keepListening: true}
 	if gate != nil {
 		for _, d := range gate.Tools() {
 			seen[d.Name] = true
@@ -294,12 +327,29 @@ func (r *rtBackend) open(gen int) {
 	r.preroll, r.ended = nil, false
 	t.send.Lock()
 	r.turn = t
+	if r.caption != nil {
+		t.words = r.caption(realtime.Config{Provider: rc.Provider, Key: rc.Key, Endpoint: rc.Endpoint}, func(text string) {
+			r.mu.Lock()
+			late := t.understood
+			r.mu.Unlock()
+			if !late {
+				r.postFor(t, event{kind: evHearing, text: strings.TrimSpace(text)})
+			}
+		})
+	}
+	words := t.words
 	r.mu.Unlock()
 	if len(pre) > 0 {
 		_ = sess.Audio(pre)
+		if words != nil {
+			words.Audio(pre)
+		}
 	}
 	if ended {
 		_ = sess.EndOfSpeech()
+		if words != nil {
+			words.EndOfSpeech()
+		}
 	}
 	t.send.Unlock()
 	slog.Info("realtime: session open", "provider", rc.Provider, "functions", len(fns))
@@ -333,6 +383,9 @@ func (r *rtBackend) Audio(frame []byte) error {
 	}
 	t.send.Lock()
 	defer t.send.Unlock()
+	if t.words != nil {
+		t.words.Audio(pcm)
+	}
 	return t.sess.Audio(pcm)
 }
 
@@ -344,6 +397,9 @@ func (r *rtBackend) End() error {
 	}
 	t.send.Lock()
 	defer t.send.Unlock()
+	if t.words != nil {
+		t.words.EndOfSpeech()
+	}
 	return t.sess.EndOfSpeech()
 }
 
@@ -367,6 +423,9 @@ func (r *rtBackend) closeLocked() {
 		t.cap.Stop()
 	}
 	_ = t.sess.Close()
+	if t.words != nil {
+		t.words.Close()
+	}
 	now := r.now()
 	secs := int(now.Sub(t.at).Round(time.Second) / time.Second)
 	// Written on a goroutine of its own: the file is written and synced, and this runs on the
@@ -379,6 +438,9 @@ func (r *rtBackend) closeLocked() {
 		}
 	})
 	slog.Info("realtime: session closed", "seconds", secs)
+	if over, lines := conversationOver, t.lines; over != nil && len(lines) > 0 {
+		safe.Go("realtime notes", func() { over(lines) })
+	}
 }
 
 // current is whether t is still the open turn.
@@ -397,11 +459,21 @@ func (r *rtBackend) pump(t *rtTurn) {
 		switch e.Kind {
 		case realtime.Heard:
 			slog.Info("realtime: heard", "text", activity.Said(e.Text))
+			r.mu.Lock()
+			t.lines = append(t.lines, "User: "+strings.TrimSpace(e.Text))
+			r.mu.Unlock()
 			r.postFor(t, event{kind: evHeard, text: strings.TrimSpace(e.Text)})
+		case realtime.Hearing:
+			r.mu.Lock()
+			t.understood = true
+			r.mu.Unlock()
+			r.postFor(t, event{kind: evHearing, text: e.Text})
 		case realtime.Saying:
 			r.mu.Lock()
 			t.saying.WriteString(e.Text)
+			so := strings.TrimSpace(t.saying.String())
 			r.mu.Unlock()
+			r.postFor(t, event{kind: evReplying, text: so})
 		case realtime.Said:
 			r.mu.Lock()
 			t.saying.Reset()
@@ -453,10 +525,17 @@ func (r *rtBackend) finish(t *rtTurn) {
 	t.saying.Reset()
 	spoke := t.spoke
 	t.spoke = false
+	keep := t.keep
+	t.keep = false
+	if said != "" {
+		t.lines = append(t.lines, "Assistant: "+said)
+	}
 	r.mu.Unlock()
 
-	// No listening after it, even for a question: the next turn is a session of its own, which would not
-	// know what the question was.
+	// Told before the reply, so it is known by the time the reply has been heard.
+	if keep {
+		r.postFor(t, event{kind: evKeepListening})
+	}
 	if said != "" {
 		slog.Info("realtime: replying", "text", activity.Said(said))
 		r.postFor(t, event{kind: evReplyText, text: said, spoken: spoke})
@@ -552,6 +631,15 @@ func (r *rtBackend) call(t *rtTurn, name, args string) string {
 		return "error: no tools are available"
 	}
 	defer t.gate.EndRound() // the model asks for one call at a time: each is a round
+
+	// It only opens the microphone, so it is not held back by what a turn has read.
+	if name == keepListening {
+		r.mu.Lock()
+		t.keep = true
+		r.mu.Unlock()
+		slog.Info("realtime: tool", "name", name)
+		return "the microphone will open once you have finished speaking: ask, then stop"
+	}
 
 	ht, fromHA := t.tools[name]
 	if !fromHA {

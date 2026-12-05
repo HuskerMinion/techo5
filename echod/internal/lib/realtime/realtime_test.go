@@ -79,6 +79,10 @@ func collect(t *testing.T, s *Session, until string) []Event {
 			if !ok {
 				return out
 			}
+			// The running transcript is for a screen, and TestGeminiHeardInPieces is about it.
+			if e.Kind == Hearing {
+				continue
+			}
 			out = append(out, e)
 			if e.Kind == until {
 				return out
@@ -220,8 +224,10 @@ func TestGeminiTurn(t *testing.T) {
 	if setup == nil || !strings.Contains(fmtJSON(setup), `"disabled":true`) || !strings.HasPrefix(setup["model"].(string), "models/") {
 		t.Errorf("setup %s", fmtJSON(got[0]))
 	}
-	if tools := fmtJSON(setup["tools"]); !strings.Contains(tools, `"googleSearch"`) || !strings.Contains(tools, `"get_time"`) {
-		t.Errorf("Google Search and the device's functions are both offered: %s", tools)
+	// Google's own search would refuse the session on a free key; the model waits for each call.
+	if tools := fmtJSON(setup["tools"]); strings.Contains(tools, `"googleSearch"`) ||
+		!strings.Contains(tools, `"get_time"`) || !strings.Contains(tools, `"BLOCKING"`) {
+		t.Errorf("only the device's functions are offered, each waited for: %s", tools)
 	}
 	if _, ok := got[1]["realtimeInput"].(map[string]any)["activityStart"]; !ok {
 		t.Errorf("the turn was not started after the setup: %s", fmtJSON(got[1]))
@@ -418,21 +424,66 @@ func TestGeminiHeardInPieces(t *testing.T) {
 	for _, p := range []string{"Ho", "w", " are", " you?"} {
 		cd.read([]byte(`{"serverContent":{"inputTranscription":{"text":"`+p+`"}}}`), emit)
 	}
-	if len(evs) != 0 {
+	// Each piece shows at once, with all heard before it; the question is said whole only later.
+	if kinds(evs) != "hearing,hearing,hearing,hearing" || evs[3].Text != "How are you?" {
 		t.Fatalf("said before the answer: %+v", evs)
 	}
+	evs = nil
 	cd.read([]byte(`{"serverContent":{"modelTurn":{"parts":[{"inlineData":{"mimeType":"audio/pcm;rate=24000","data":"AAAAAA=="}}]}}}`), emit)
 	cd.read([]byte(`{"serverContent":{"inputTranscription":{"text":" Today"}}}`), emit)
 	cd.read([]byte(`{"serverContent":{"turnComplete":true}}`), emit)
-	if kinds(evs) != "audio,heard,done" || evs[1].Text != "How are you? Today" {
+	if kinds(evs) != "audio,hearing,heard,done" || evs[2].Text != "How are you? Today" {
 		t.Fatalf("%s %+v", kinds(evs), evs)
 	}
 	// Words heard and no answer: said at the end of the turn.
 	evs = nil
 	cd.read([]byte(`{"serverContent":{"inputTranscription":{"text":"Hi"}}}`), emit)
 	cd.read([]byte(`{"serverContent":{"turnComplete":true}}`), emit)
-	if kinds(evs) != "heard,done" || evs[0].Text != "Hi" {
+	if kinds(evs) != "hearing,heard,done" || evs[1].Text != "Hi" {
 		t.Fatalf("%s %+v", kinds(evs), evs)
+	}
+}
+
+func TestGeminiMarksAFollowUpsSpeech(t *testing.T) {
+	cd, _ := codecFor(Gemini)
+	if first := cd.audio(make([]int16, 2)); len(first) != 1 {
+		t.Fatalf("the setup already started the first turn: %s", fmtJSON(first))
+	}
+	cd.endOfSpeech()
+	again := cd.audio(make([]int16, 2))
+	if len(again) != 2 || !strings.Contains(fmtJSON(again[0]), "activityStart") || len(cd.audio(make([]int16, 2))) != 1 {
+		t.Errorf("a follow-up is started once, before its audio: %s", fmtJSON(again))
+	}
+}
+
+// Called mid-sentence, a quiet function is left unanswered and the turn ends with the speech;
+// called first, the model has yet to answer.
+func TestGeminiQuietFunction(t *testing.T) {
+	cd, _ := codecFor(Gemini)
+	cd.setup(Config{Functions: []Function{{Name: "keep", Quiet: true}}})
+	var evs []Event
+	emit := func(e Event) { evs = append(evs, e) }
+	call := []byte(`{"toolCall":{"functionCalls":[{"id":"1","name":"keep","args":{}}]}}`)
+	end := []byte(`{"serverContent":{"turnComplete":true}}`)
+
+	cd.read([]byte(`{"serverContent":{"outputTranscription":{"text":"Which one?"}}}`), emit)
+	cd.read(call, emit)
+	if got := cd.toolResult("1", "keep", "ok"); len(got) != 0 {
+		t.Errorf("while speaking: %s", fmtJSON(got))
+	}
+	cd.read(end, emit)
+	if kinds(evs) != "saying,call,done" {
+		t.Errorf("while speaking: %s", kinds(evs))
+	}
+
+	evs = nil
+	cd.read(call, emit)
+	if got := fmtJSON(cd.toolResult("1", "keep", "ok")); !strings.Contains(got, `"WHEN_IDLE"`) {
+		t.Errorf("before speaking: %s", got)
+	}
+	cd.read(end, emit)
+	if kinds(evs) != "call,calls" {
+		t.Errorf("before speaking: %s", kinds(evs))
 	}
 }
 

@@ -33,7 +33,10 @@ the other Echo Shows would not get a usable screen, and the installer refuses th
   controls and a time bar you can drag.
 * **Settings you can find.** Quick settings a tap away, and a short, ordered settings screen: Display,
   Sound, Alarms, General and About.
-* **Voice with answers from the web.** Gemini realtime voice can use Google Search.
+* **A voice that converses.** Gemini realtime voice (Gemini 4 Live) shows your words and its answer as
+  they are said, listens again when it asks you something, searches the web through Gemini 2.5, and
+  keeps short notes of earlier conversations on the device (`memory.md`, beside its settings; delete it
+  to forget them).
 * **Settings from a browser.** Switch **Web settings** on in the Echo's General settings, and the page
   stays up on your network until you switch it off; each browser is let in once, by a tap on the Echo.
 * **English and Italian**, switched from the settings.

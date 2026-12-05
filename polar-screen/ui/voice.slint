@@ -1,7 +1,8 @@
 import { Theme } from "theme.slint";
 import { Words } from "words.slint";
 
-// The assistant's turn: bars while it listens or speaks, then what was heard and answered.
+// The assistant's turn: bars while it listens or speaks, and under them what is being heard and
+// answered, as it comes. The bars never move from their place: words appear below them.
 export component Voice inherits Rectangle {
     in property <string> phase;
     in property <string> heard;
@@ -10,7 +11,6 @@ export component Voice inherits Rectangle {
     callback tapped;
 
     property <bool> lively: root.phase == "listening" || root.phase == "replying";
-    property <bool> has-words: root.heard != "" || root.reply != "";
 
     width: 100%;
     height: 100%;
@@ -21,39 +21,55 @@ export component Voice inherits Rectangle {
             : root.phase == "thinking" ? 0.15 + 0.15 * sin((animation-tick() / 1s) * 360deg - i * 25deg)
             : 0;
         property <float> shape: 1 - abs(i - 10) / 13;
-        property <length> tall: root.has-words ? 120px : 300px;
         x: 244px + i * 38px;
-        height: 22px + self.tall * self.wave * self.shape;
-        y: (root.has-words ? 150px : 360px) - self.height / 2;
+        height: 22px + 240px * self.wave * self.shape;
+        y: 280px - self.height / 2;
         width: 22px;
         border-radius: 11px;
         background: root.failed ? #e8a07c : Theme.accent;
     }
 
-    Text {
+    // Two lines of what was heard; a longer request shows its end, the words being said.
+    Rectangle {
         x: 120px;
-        y: root.has-words ? 260px : 620px;
+        y: 440px;
         width: 1040px;
-        horizontal-alignment: center;
-        text: root.failed ? Words.no-answer
-            : root.heard != "" ? root.heard
-            : root.phase == "thinking" ? Words.thinking : Words.listening;
-        font-size: 36px;
-        color: Theme.dim;
-        wrap: word-wrap;
+        height: 87px;
+        clip: true;
+
+        Text {
+            y: min(0px, parent.height - self.preferred-height);
+            width: parent.width;
+            height: self.preferred-height;
+            horizontal-alignment: center;
+            text: root.failed ? Words.no-answer
+                : root.heard != "" ? root.heard
+                : root.reply != "" ? ""
+                : root.phase == "thinking" ? Words.thinking : Words.listening;
+            font-size: 36px;
+            color: Theme.dim;
+            wrap: word-wrap;
+        }
     }
 
-    if root.reply != "": Text {
+    // The answer, following its end as it is spoken once it is longer than the room for it.
+    Rectangle {
         x: 120px;
-        y: 370px;
+        y: 556px;
         width: 1040px;
-        height: 390px;
-        horizontal-alignment: center;
-        text: root.reply;
-        font-size: 46px;
-        color: Theme.text;
-        wrap: word-wrap;
-        overflow: elide;
+        height: 203px;
+        clip: true;
+
+        Text {
+            y: min(0px, parent.height - self.preferred-height);
+            width: parent.width;
+            height: self.preferred-height;
+            horizontal-alignment: center;
+            text: root.reply;
+            font-size: 42px;
+            color: Theme.text;
+            wrap: word-wrap;
+        }
     }
 
     TouchArea { clicked => { root.tapped(); } }
