@@ -1,7 +1,8 @@
-# A vX.Y.Z tag tests, builds and publishes a release of Polar for the Echo Show: the daemon, the
-# screen program and the installer, with checksums and a build provenance attestation (check one
-# with `gh attestation verify <file> --repo <this repository>`). A run started by hand builds the
-# same files as v0.0.0-dev and publishes nothing.
+# A vX.Y.Z tag tests, builds and publishes a release of Polar for the Echo Show 8 1st gen: the root
+# filesystem a unit installs, the daemon and screen program in it, the manifest units check for updates
+# (signed with the POLAR_SIGN_KEY secret) and the sources of the third-party programs, with checksums and a
+# build provenance attestation (check one with `gh attestation verify <file> --repo <this repository>`).
+# A run started by hand builds the same files as v0.0.0-dev, signs nothing and publishes nothing.
 #
 # Every action is pinned to a full commit SHA, with the release it belongs to beside it.
 name: release
@@ -16,7 +17,7 @@ permissions:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     permissions:
       contents: write
       id-token: write
@@ -30,60 +31,130 @@ jobs:
           cache-dependency-path: echod/go.sum
 
       - name: Version
-        id: ver
         run: |
           if [ "${GITHUB_REF_TYPE}" = "tag" ]; then version="${GITHUB_REF_NAME}"; else version="v0.0.0-dev"; fi
-          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+
+      # A tag that cannot be signed or has no notes stops here, not after the long build.
+      - name: Check that the release can be published
+        if: github.ref_type == 'tag'
+        env:
+          POLAR_SIGN_KEY: ${{ secrets.POLAR_SIGN_KEY }}
+        run: |
+          [ -n "$POLAR_SIGN_KEY" ] || { echo "the POLAR_SIGN_KEY secret is not set"; exit 1; }
+          [ -f "docs/releases/$VERSION.md" ] || { echo "missing docs/releases/$VERSION.md"; exit 1; }
 
       - name: Test
         working-directory: echod
         run: go test ./...
 
-      - name: Build the daemon
-        working-directory: echod
-        env:
-          GOOS: linux
-          GOARCH: arm
-          GOARM: "7"
-          CGO_ENABLED: "0"
+      # The audio, AirPlay, Spotify and Tailscale programs are built from others' sources, partly under
+      # emulation, and change only with their build scripts: they are kept between runs.
+      - name: Third-party programs from an earlier run
+        id: helpers
+        uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
+        with:
+          path: |
+            bin/techo5-ffmpeg-arm
+            bin/techo5-aec-arm
+            bin/techo5-shairport-sync-arm
+            bin/techo5-nqptp-arm
+            bin/techo5-librespot-arm
+            bin/tailscaled-arm64
+            bin/tailscaled-arm64.LICENSE
+          key: helpers-${{ hashFiles('tools/linux/build-ffmpeg.sh', 'tools/linux/build-aec.sh', 'tools/linux/build-shairport-sync.sh', 'tools/linux/build-librespot.sh', 'tools/linux/build-tailscaled.sh', 'tools/linux/*.patch', 'tools/aec/**') }}
+
+      - name: Build tools
         run: |
-          pkg=github.com/HuskerMinion/techo5/echod/internal/layout
-          ldflags="-s -w -X $pkg.Version=${{ steps.ver.outputs.version }} -X $pkg.GitCommit=$(git rev-parse --short HEAD) -X $pkg.BuildDate=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-          go build -trimpath -ldflags "$ldflags" -o ../bin/echod-arm ./cmd/echod
+          sudo apt-get update
+          sudo apt-get install -y qemu-user-static binfmt-support uidmap autoconf automake libtool pkg-config xxd libplist-utils
+          # The root filesystem is built in a user namespace, which Ubuntu 24.04 blocks by default.
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          python3 tools/fetch-inputs.py --device show
+          mkdir -p "$HOME/apk"
+          install -m 755 inputs/apk.static "$HOME/apk/apk.static"
+
+      - name: Build the third-party programs
+        if: steps.helpers.outputs.cache-hit != 'true'
+        run: |
+          python3 -m pip install --break-system-packages --target "$HOME/ziglang" ziglang==0.14.1
+          export PATH="$HOME/ziglang/ziglang:$PATH"
+          rustup target add armv7-unknown-linux-musleabihf
+          cargo install --locked cargo-zigbuild@0.20.1
+          bash tools/linux/build-ffmpeg.sh
+          bash tools/linux/build-aec.sh
+          bash tools/linux/build-shairport-sync.sh
+          bash tools/linux/build-librespot.sh
+          bash tools/linux/build-tailscaled.sh
 
       - name: Build the screen program
         working-directory: polar-screen
         run: |
           rustup target add aarch64-unknown-linux-musl
           cargo build --release --locked --target aarch64-unknown-linux-musl
+          mkdir -p ../bin
           cp target/aarch64-unknown-linux-musl/release/polar-screen ../bin/
 
-      - name: Installer and checksums
+      - name: Build the daemon and the root filesystem
         run: |
-          cp tools/polar/install.sh tools/polar/rc.local bin/
-          cd bin && sha256sum echod-arm polar-screen install.sh rc.local > SHA256SUMS
+          # deploy-rootfs.sh ships these two only when they are there; Polar's image always has them.
+          for program in techo5-aec-arm techo5-librespot-arm; do
+            [ -e "bin/$program" ] || { echo "bin/$program is missing"; exit 1; }
+          done
+          bash tools/linux/deploy-rootfs.sh --out "bin/polar-rootfs-$VERSION.tar.gz" --version "$VERSION"
+          found=$(tar -tzf "bin/polar-rootfs-$VERSION.tar.gz" | grep -cE 'usr/local/bin/(techo5|polar-screen)$')
+          [ "$found" = 2 ] || { echo "the root filesystem lacks the daemon or the screen program"; exit 1; }
+
+      - name: Third-party sources
+        run: bash tools/linux/third-party-sources.sh "$VERSION" "bin/polar-third-party-sources-$VERSION.tar.gz"
+
+      - name: Update manifest
+        env:
+          POLAR_SIGN_KEY: ${{ github.ref_type == 'tag' && secrets.POLAR_SIGN_KEY || '' }}
+        run: |
+          repo="https://github.com/$GITHUB_REPOSITORY"
+          sign=()
+          if [ -n "$POLAR_SIGN_KEY" ]; then
+            (umask 077; printf '%s' "$POLAR_SIGN_KEY" > "$RUNNER_TEMP/release.seed")
+            sign=(-sign-key "$RUNNER_TEMP/release.seed")
+          fi
+          (cd echod && go run ./cmd/mkmanifest -version "$VERSION" \
+            -from "$repo/releases/download/$VERSION" \
+            -arm ../bin/echod-arm \
+            -rootfs-arm "../bin/polar-rootfs-$VERSION.tar.gz" \
+            -title "Polar ${VERSION#v}" \
+            -notes "What changed is on the release page." \
+            -release-url "$repo/releases/tag/$VERSION" \
+            -out ../bin/manifest.json "${sign[@]}")
+          rm -f "$RUNNER_TEMP/release.seed"
+          # Units accept a manifest only under the key built into them: a secret holding another one
+          # would publish a release none of them installs.
+          if [ -f bin/manifest.json.sig ]; then
+            python3 -c "import sys; sys.path.insert(0, 'tools'); from techo5lib import verify_manifest; verify_manifest(open('bin/manifest.json', 'rb').read(), open('bin/manifest.json.sig', 'rb').read())"
+          fi
+
+      - name: Collect the release's files
+        run: |
+          mkdir dist
+          cp bin/echod-arm bin/polar-screen "bin/polar-rootfs-$VERSION.tar.gz" "bin/polar-third-party-sources-$VERSION.tar.gz" bin/manifest.json dist/
+          [ ! -f bin/manifest.json.sig ] || cp bin/manifest.json.sig dist/
+          (cd dist && sha256sum -- * > ../SHA256SUMS)
+          mv SHA256SUMS dist/
 
       - name: Attest build provenance
         if: github.ref_type == 'tag'
         uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2.4.0
         with:
-          subject-path: |
-            bin/echod-arm
-            bin/polar-screen
-            bin/install.sh
-            bin/rc.local
+          subject-path: dist/*
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: polar-${{ steps.ver.outputs.version }}
-          path: bin/*
+          name: polar-${{ env.VERSION }}
+          path: dist/*
           if-no-files-found: error
 
       - name: Publish the release
         if: github.ref_type == 'tag'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          notes="docs/releases/${GITHUB_REF_NAME}.md"
-          [ -f "$notes" ] || { echo "missing $notes"; exit 1; }
-          gh release create "$GITHUB_REF_NAME" --verify-tag --title "Polar ${GITHUB_REF_NAME#v}" --notes-file "$notes" bin/*
+        run: gh release create "$VERSION" --verify-tag --title "Polar ${VERSION#v}" --notes-file "docs/releases/$VERSION.md" dist/*

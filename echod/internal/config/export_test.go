@@ -603,6 +603,7 @@ func TestARestoreKeepsTheNewSwitchesAndLogins(t *testing.T) {
 	here := Defaults()
 	here.Nearest.Off = true // turned off here; the file's default (on) must not turn it back on
 	here.CamStream = CamStream{User: "camera", Pass: "my-password"}
+	here.Update.AutoInstall = false // on in a new device, turned off here
 	here.Remote = Remote{Secret: "mine"}
 	here.Home.Go2RTC.Base = "http://admin:secret@192.0.2.9:1984"
 

@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Install TECHO5 on an Echo Show running LineageOS 18.1, or straight from TWRP, in one command.
+"""Install Polar on an Echo Show 8 1st gen running LineageOS 18.1, or straight from TWRP, in one command.
+
+This is TECHO5's installer, installing Polar's root filesystem. Polar draws the Show 8's panel only, so the
+other boards described below are refused. The boot image is TECHO5's, pinned by version and SHA-256.
 
 Three boards install the same way and run the same daemon, which tells them apart at run time from the
 panel the bootloader names in the kernel command line: the Echo Show 5 2nd gen (cronos), the Show 5
@@ -47,8 +50,8 @@ root filesystem are downloaded and checked. Each step is checked before the next
 
 From TWRP the steps before the flash differ: the unit's small partitions are saved into
 backups/<serial>/partitions/ first, and after the one question userdata is formatted, LineageOS's zip is
-installed and its Wi-Fi driver checked against the kernel TECHO5's is built from. On a Show 5 2nd gen or
-a Show 8 the TECHO5 logo then replaces Amazon's at boot (--amazon-logo keeps Amazon's); see put_logo.
+installed and its Wi-Fi driver checked against the kernel TECHO5's is built from. On a Show 8
+the Polar logo then replaces Amazon's at boot (--amazon-logo keeps Amazon's); see put_logo.
 
 The Home Assistant key is kept in backups/<serial>/home-assistant.key (api.psk on a unit installed
 before that name) and reused on a later run, so Home Assistant keeps the device. Undo: TWRP stays in
@@ -66,12 +69,18 @@ import zipfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from techo5lib import (CONSOLE_TECHO5, LET_ADD_HELP, LET_ADD_MARKER, Adb, Console, Fail, Fastboot, Release,  # noqa: E402
-                       ask_name, ask_wifi, check_gift, check_let_add, check_let_add_release, check_serial_access, collect_evidence, confirm,
-                       console_hint, default_dir, fail, fetch_json, let_add_done, list_consoles, md5, need,
+                       ask_name, ask_wifi, check_gift, check_let_add, check_serial_access, collect_evidence, confirm,
+                       console_hint, default_dir, download_checked, fail, let_add_done, list_consoles, md5, need,
                        new_api_key, note, pick_unit, run_main, step, valid_api_key, wait_for, wifi_conf,
                        write_private)
 
-REPO = 'HuskerMinion/techo5'
+# Where Polar's releases (the root filesystem and its signed manifest) come from.
+REPO = 'fraa2a/polar'
+# Polar changes nothing in the kernel, so the boot image is TECHO5's own, from the release below. Polar's
+# screen program draws the 1st gen Echo Show 8's panel only, so that is the one image there is.
+BOOT_IMAGE_URL = 'https://github.com/HuskerMinion/techo5/releases/download/v1.6.64/techo5-boot-crown-v1.6.64.img'
+BOOT_IMAGE_SHA256 = '3ad9c6cfdf6813f6206b21894670e318f010acb4adfddd2ed831c85a70ed104d'
+SUPPORTED_BOARD = 'crown'
 # The LineageOS kernel commit TECHO5's kernel is rebuilt from: the vendor modules only load on it.
 # All three boards run this same commit, which is why one daemon and one installer serve them.
 KERNEL_RELEASE = '4.9.337-g8d928c5176cc'
@@ -106,38 +115,26 @@ def quote(s):
 # cache are not. By number, because TWRP's by-name links differ from LineageOS's.
 SMALL_PARTITIONS = (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 14, 15)
 
-# The TECHO5 logo in place of Amazon's at boot. What the bootloader paints is compiled into kaeru, the
-# unlock's bootloader, which lives in the expdb partition: the wordmark is a zlib bundle, and the Show 5
-# 2nd gen's and the Show 8's hold the same Amazon picture in the same 6105-byte slot, at different
-# places. boot-logo/cronos-wordmark.bin is that slot with the TECHO5 wordmark in it, made by
-# tools/linux/patch-lk-logo.py --in-place --colors 16; it has run in both boards' kaeru. It is only ever
-# written over the kaeru it was made for (stock), in place, so the header, the size and every pointer
-# stay as they are; anything else keeps Amazon's logo. Never into lk (the stock bootloader): changed,
-# it relocks the unit. And expdb only this way: a unit whose kaeru is broken does not start at all.
-LOGO_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'boot-logo', 'cronos-wordmark.bin')
-LOGO_SHA = '1354914c8a2498a7f69a8ebc4a23782ff3369f9e4f980de04f7b9b77734c3403'
+# The Polar logo in place of Amazon's at boot. What the bootloader paints is compiled into kaeru, the
+# unlock's bootloader, which lives in the expdb partition: the wordmark is a zlib bundle in a 6105-byte
+# slot. boot-logo/polar-wordmark.bin is that slot with the Polar logo in it, encoded as Amazon's own is:
+# the picture of polar-screen/brand/make_logo.py in 16 colours, 315x170 BGRA, zlib level 9, padded with
+# zeros. It is only ever written over the kaeru it was made for (stock), in place, so the header, the
+# size and every pointer stay as they are; anything else keeps Amazon's logo. Never into lk (the stock
+# bootloader): changed, it relocks the unit. And expdb only this way: a unit whose kaeru is broken does
+# not start at all.
+LOGO_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'boot-logo', 'polar-wordmark.bin')
+LOGO_SHA = '420574614c4b778e440c521cb4aae773de622ebcf80fe2c8f394d71f55cfc6e7'
 LOGO_SIZE = 6105
 # Per board: known kaeru bootloaders in expdb, each with where the slot is in kaeru, kaeru's length,
 # and kaeru's sha256 without and with the logo. A tuple per board so several tested unlock builds fit.
 LOGO_KAERU = {
-    'cronos': (
-        dict(offset=335736, length=399440,  # amonet-cronos v2.0.1 (kaeru 2.0.0 / 2.0.0-g7b11500)
-             stock='a9fb5acb08ee99ab5562da612b329249157f96dabc5702fad6e14ec6cf5a415b',
-             logo='8f062790f7d150928bfcf4967039e38926739f10f22325c5f64a471b29e765cd'),
-    ),
     'crown': (
         dict(offset=288716, length=481792,  # amonet-crown (kaeru 2.0.0-g7b11500)
              stock='6a717f0f8bd3502df2e2a811f1a90a2ec83e58f151874e11c2920a9a63dc4fa1',
-             logo='926bc8449b1a9e0ce894c0df1bc66f549c2b294247bc73da9e8998b5e9344f64'),
+             logo='83b84382203b581b0a09fbe004bb9d1f5992ad5ccbfb36d40671c36ec759bfbf'),
     ),
 }
-# Extracted from amonet-checkers v2.0.1 (checkers-kaeru.bin, identical 315x170 wordmark slot at 335308);
-# kept separate until cold-boot verified on Show 5 1st gen hardware:
-CHECKERS_KAERU = (
-    dict(offset=335308, length=393688,
-         stock='8107a24d3a667450a22f8c51ff49fe31b92e214d7c2a26857d33da47d94520bf',
-         logo='50914ceb89f279662788dec94895f695505a68d88dcbc65c81f6aa86ecdc3778'),
-)
 
 
 def kaeru_entries(board):
@@ -241,7 +238,7 @@ def save_expdb(adb, folder):
 
 
 def put_logo(adb, parts, board):
-    """The TECHO5 logo into kaeru's wordmark slot (see LOGO_FILE), over adb, and read back from the
+    """The Polar logo into kaeru's wordmark slot (see LOGO_FILE), over adb, and read back from the
     flash. What it did, as a line for the log; a unit it does not fit keeps Amazon's logo. A read back
     that is wrong puts the saved expdb back at once, before anything restarts the unit."""
     entries = kaeru_entries(board)
@@ -260,7 +257,7 @@ def put_logo(adb, parts, board):
         logo = f.read()
     for e in entries:
         if sha256(saved[:e['length']]) == e['logo']:
-            return 'the TECHO5 boot logo is already there'
+            return 'the Polar boot logo is already there'
     if sha256(logo) != LOGO_SHA or len(logo) != LOGO_SIZE:
         return "kept Amazon's boot logo: %s is not the one this installer knows" % LOGO_FILE
     k = next((e for e in entries if sha256(saved[:e['length']]) == e['stock']), None)
@@ -284,15 +281,15 @@ def put_logo(adb, parts, board):
 
     # The copy on this computer is the one that goes back if anything reads back wrong: it has to be
     # what the unit holds now (TWRP uses /tmp; rooted LineageOS uses /data/local/tmp). On a re-run after
-    # put_logo already wrote TECHO5's logo, the backup still holds stock while the flash holds logo.
+    # put_logo already wrote Polar's logo, the backup still holds stock while the flash holds logo.
     scratch = '/data/local/tmp' if adb.sh('test -d /data/local/tmp && echo yes') == 'yes' else '/tmp'
     if adb.sh('sha256sum %s' % part).split(' ')[0] != sha256(saved):
         for e in entries:
             if flash_kaeru(e['length']) == e['logo']:
-                return 'the TECHO5 boot logo is already there'
+                return 'the Polar boot logo is already there'
         return "kept Amazon's boot logo: expdb on the unit is not the copy saved in %s" % expdb_backup
 
-    remote_logo = scratch + '/techo5-logo.bin'
+    remote_logo = scratch + '/polar-logo.bin'
     adb.push(LOGO_FILE, remote_logo)
     if adb.sh('sha256sum %s' % remote_logo).split(' ')[0] != LOGO_SHA:
         adb.sh('rm -f %s' % remote_logo)
@@ -300,7 +297,7 @@ def put_logo(adb, parts, board):
     adb.sh('dd if=%s of=%s bs=1 seek=%d count=%d conv=notrunc 2>/dev/null; sync; '
            'rm -f %s' % (remote_logo, part, at, LOGO_SIZE, remote_logo))
     if flash_kaeru(k['length']) == k['logo']:
-        return 'the TECHO5 boot logo written into expdb (p%d) and read back from the flash' % n
+        return 'the Polar boot logo written into expdb (p%d) and read back from the flash' % n
 
     # Wrong on the flash: verify the pushed backup matches saved before writing it back whole.
     remote_expdb = scratch + '/expdb.img'
@@ -319,7 +316,7 @@ def put_logo(adb, parts, board):
 
 
 def put_logo_console(console, board):
-    """The TECHO5 logo into kaeru's wordmark slot from the rescue USB console (for installs from
+    """The Polar logo into kaeru's wordmark slot from the rescue USB console (for installs from
     LineageOS where Rooted debugging was off), keeping a verified full copy of expdb on /data first,
     checking the flash after drop_caches, and restoring the saved expdb at once if read-back differs."""
     entries = kaeru_entries(board)
@@ -340,7 +337,7 @@ def put_logo_console(console, board):
         blocks = (e['length'] + 4095) // 4096
         h = (console.run('dd if=%s bs=4096 count=%d 2>/dev/null | head -c %d | sha256sum' % (part, blocks, e['length']), 15) or '').split(' ')[0]
         if h == e['logo']:
-            return 'the TECHO5 boot logo is already there'
+            return 'the Polar boot logo is already there'
         if h == e['stock']:
             k = e
             break
@@ -356,24 +353,24 @@ def put_logo_console(console, board):
         console.run('rm -f %s' % saved_on_unit, 5)
         return "kept Amazon's boot logo: could not save a verified backup of expdb on /data"
     b64 = base64.b64encode(logo).decode('ascii')
-    console.run('rm -f /tmp/techo5-logo.b64 /tmp/techo5-logo.bin', 5)
+    console.run('rm -f /tmp/polar-logo.b64 /tmp/polar-logo.bin', 5)
     for i in range(0, len(b64), 512):
-        console.run("printf '%%s' '%s' >> /tmp/techo5-logo.b64" % b64[i:i + 512], 5)
-    up = (console.run('base64 -d /tmp/techo5-logo.b64 > /tmp/techo5-logo.bin 2>/dev/null; rm -f /tmp/techo5-logo.b64; '
-                      'sha256sum /tmp/techo5-logo.bin', 10) or '').strip().splitlines()
+        console.run("printf '%%s' '%s' >> /tmp/polar-logo.b64" % b64[i:i + 512], 5)
+    up = (console.run('base64 -d /tmp/polar-logo.b64 > /tmp/polar-logo.bin 2>/dev/null; rm -f /tmp/polar-logo.b64; '
+                      'sha256sum /tmp/polar-logo.bin', 10) or '').strip().splitlines()
     if not up or up[-1].split(' ')[0] != LOGO_SHA:
-        console.run('rm -f /tmp/techo5-logo.bin %s' % saved_on_unit, 5)
+        console.run('rm -f /tmp/polar-logo.bin %s' % saved_on_unit, 5)
         return "kept Amazon's boot logo: the logo changed on its way to the unit"
     blocks = (k['length'] + 4095) // 4096
     at = k['offset']
     got_lines = (console.run(
-        'dd if=/tmp/techo5-logo.bin of=%s bs=1 seek=%d count=%d conv=notrunc 2>/dev/null; sync; '
-        'rm -f /tmp/techo5-logo.bin; (echo 3 > /proc/sys/vm/drop_caches) 2>/dev/null; '
+        'dd if=/tmp/polar-logo.bin of=%s bs=1 seek=%d count=%d conv=notrunc 2>/dev/null; sync; '
+        'rm -f /tmp/polar-logo.bin; (echo 3 > /proc/sys/vm/drop_caches) 2>/dev/null; '
         'dd if=%s bs=4096 count=%d 2>/dev/null | head -c %d | sha256sum'
         % (part, at, LOGO_SIZE, part, blocks, k['length']), 20) or '').strip().splitlines()
     if got_lines and got_lines[-1].split(' ')[0] == k['logo']:
         console.run('rm -f %s' % saved_on_unit, 5)
-        return 'the TECHO5 boot logo written into expdb (p%d) and read back from the flash' % n
+        return 'the Polar boot logo written into expdb (p%d) and read back from the flash' % n
     res_lines = (console.run(
         'dd if=%s of=%s bs=4096 2>/dev/null; sync; (echo 3 > /proc/sys/vm/drop_caches) 2>/dev/null; '
         'dd if=%s bs=4096 count=%d 2>/dev/null | head -c %d | sha256sum'
@@ -497,68 +494,13 @@ def default_key_file(backup):
     return old if os.path.exists(old) and not os.path.exists(new) else new
 
 
-def show_version(tag):
-    m = re.match(r'^v(\d+)\.(\d+)\.(\d+)$', tag)
-    return tuple(int(x) for x in m.groups()) if m else None
-
-
-def boot_name(dev, tag):
-    """What a release calls the boot image for this board: each has its own kernel configuration and
-    device trees, so a 1st gen Show 5 or a Show 8 needs the one built for it. The 2nd gen Show 5 is
-    the unqualified name, because it was the first."""
-    return 'techo5-boot-%s.img' % tag if dev == 'cronos' else 'techo5-boot-%s-%s.img' % (dev, tag)
-
-
-def list_releases():
-    """Every release GitHub lists, newest first. The list comes a page at a time, and there are far
-    more releases than one page holds, so it is read until a page comes back empty."""
-    releases = []
-    page = 1
-    while True:
-        got = fetch_json('https://api.github.com/repos/%s/releases?per_page=100&page=%d' % (REPO, page))
-        if not got:
-            return releases
-        releases += got
-        page += 1
-
-
-def boot_image(rel, work, dev):
-    """The release's boot image for this generation, or, when it carries none (the boot image changes
-    rarely, so most releases don't), the one from the newest earlier Show release that does."""
-    name = boot_name(dev, rel.version)
-    if rel.signed(name):
-        return rel.asset(name)
-    want = show_version(rel.version)
-    try:
-        releases = list_releases()
-    except Exception as e:
-        code = getattr(e, 'code', None)
-        hint = (' GitHub allows an anonymous computer only 60 requests an hour, so wait a while and run '
-                'this again.') if code in (403, 429) else ''
-        fail('release %s has no boot image of its own, and the GitHub list of earlier releases could not '
-             'be read (%s).%s Run this again later, or pass the boot image with --boot.'
-             % (rel.version, e, hint))
-    for r in releases:
-        v = show_version(r['tag_name'])
-        name = boot_name(dev, r['tag_name'])
-        if not (v and want and v < want and any(x['name'] == name for x in r['assets'])):
-            continue
-        # An image is only usable when that release's signed manifest names it. A checksum in
-        # SHA256SUMS is not enough: nothing signs that file, so it proves only that whoever served the
-        # image also served the list. Releases made before the manifest covered boot images are passed
-        # over here rather than trusted, which is why the search keeps going.
-        earlier = Release(REPO, r['tag_name'], work)
-        if not earlier.signed(name):
-            note('release %s has %s but does not name it in its signed manifest; looking further back'
-                 % (r['tag_name'], name))
-            continue
-        note('release %s has no boot image of its own; using %s\'s' % (rel.version, r['tag_name']))
-        return earlier.asset(name)
-    fail('no release up to %s names a boot image for the %s in its signed manifest, so this computer '
-         'has no way to tell the real one from a substitute. Releases before the manifest covered boot '
-         'images carry one only in SHA256SUMS, which nothing signs. Install from a newer release, or '
-         'build the boot image yourself (docs/building.md) and pass it with --boot.'
-         % (rel.version, dev))
+def boot_image(work):
+    """TECHO5's boot image, unchanged (Polar does not touch the kernel), kept only when it matches
+    the SHA-256 above."""
+    out = os.path.join(work, BOOT_IMAGE_URL.rsplit('/', 1)[1])
+    os.makedirs(work, exist_ok=True)
+    download_checked(BOOT_IMAGE_URL, out, BOOT_IMAGE_SHA256)
+    return out
 
 
 # The unlock the Show 5 2nd gen install is tested on, amonet-cronos v2.0.1, as its bootloader names
@@ -845,7 +787,7 @@ def main():
     ap.add_argument('--wifi', help="a Wi-Fi network to join (its passphrase is asked for); otherwise LineageOS's saved one, or the Show's screen")
     ap.add_argument('--wifi-passphrase-file', help='a file holding the --wifi passphrase, for running from a script')
     ap.add_argument('--amazon-logo', action='store_true',
-                    help="on a Show 5 2nd gen or a Show 8: keep Amazon's logo at boot rather than put TECHO5's in")
+                    help="on a Show 8: keep Amazon's logo at boot rather than put Polar's in")
     ap.add_argument('--for-someone-else', action='store_true',
                     help='a gift install: no Wi-Fi, name or key is asked for or written; the Show starts its own setup when next powered on')
     ap.add_argument('--let-home-assistant-add', action='store_true', help=LET_ADD_HELP)
@@ -908,6 +850,9 @@ def main():
     if dev not in BOARDS:
         fail("%s reports '%s', which is none of: %s"
              % (a.serial, dev, ', '.join('%s (%s)' % (b, n) for b, n in BOARDS.items())))
+    if dev != SUPPORTED_BOARD:
+        fail("Polar runs on the %s only; %s is a %s, whose screen it cannot draw. TECHO5 supports it."
+             % (BOARDS[SUPPORTED_BOARD], a.serial, BOARDS[dev]))
     if twrp:
         zdev = lineage_board(a.lineage_zip)
         if zdev != dev:
@@ -993,7 +938,6 @@ def main():
     step('the release')
     rel = Release(REPO, a.release, a.work)
     version = rel.version
-    check_let_add_release(a, None if a.rootfs else rel.version)
     if a.rootfs:
         rootfs = os.path.abspath(a.rootfs)
         note('root filesystem: your own, %s' % rootfs)
@@ -1004,16 +948,16 @@ def main():
         boot = os.path.abspath(a.boot)
         note('boot image: your own, %s' % boot)
     else:
-        boot = boot_image(rel, a.work, dev)
+        boot = boot_image(a.work)
         note('boot image %s checked' % os.path.basename(boot))
     if a.dry_run:
-        print('\nDry run: TECHO5 %s downloaded and checked in %s; nothing written to the unit.' % (version, rel.dir))
+        print('\nDry run: Polar %s downloaded and checked in %s; nothing written to the unit.' % (version, rel.dir))
         return
 
     if twrp:
         # From TWRP the first thing written is userdata, so the one question comes before it.
         confirm(a.force, [
-            "About to install TECHO5 %s on %s (%s) %s, from TWRP." % (version, a.serial, BOARDS[dev], as_name),
+            "About to install Polar %s on %s (%s) %s, from TWRP." % (version, a.serial, BOARDS[dev], as_name),
             "This formats userdata (Fire OS's data), installs LineageOS for its drivers without starting it,",
             "flashes TECHO5's boot image, then erases the system partition (mmcblk0p12) to make the slot store.",
         ])
@@ -1031,7 +975,7 @@ def main():
             os.replace(los_boot + '.partial', los_boot)
             note('LineageOS boot image: %s' % los_boot)
         if dev not in LOGO_KAERU:
-            note("boot logo: Amazon's is kept (TECHO5's is made for the Show 5 2nd gen and the Show 8)")
+            note("boot logo: Amazon's is kept (Polar's is made for the Show 8)")
         elif a.amazon_logo:
             note("boot logo: Amazon's is kept (--amazon-logo)")
         else:
@@ -1073,12 +1017,12 @@ def main():
     # a LineageOS unit, so this is the last moment a "no" leaves it as it was.
     if not twrp:
         confirm(a.force, [
-            "About to install TECHO5 %s on %s (%s) %s." % (version, a.serial, BOARDS[dev], as_name),
+            "About to install Polar %s on %s (%s) %s." % (version, a.serial, BOARDS[dev], as_name),
             "This flashes TECHO5's boot image, then erases LineageOS's system partition (mmcblk0p12) to",
             'make the slot store. The way back is in docs/install.md.',
         ])
         if dev not in LOGO_KAERU:
-            note("boot logo: Amazon's is kept (TECHO5's is made for the Show 5 2nd gen and the Show 8)")
+            note("boot logo: Amazon's is kept (Polar's is made for the Show 8)")
         elif a.amazon_logo:
             note("boot logo: Amazon's is kept (--amazon-logo)")
         elif los_rooted:
@@ -1196,9 +1140,9 @@ def main():
         print('before looking for a fault. If its screen says RESCUE instead, see "If the install stops at the slot')
         print('store" in docs/install.md: ' + BY_HAND)
     elif gift:
-        print("\nDone. TECHO5 %s runs from slot a; the slot commits itself after five healthy minutes." % version)
+        print("\nDone. Polar %s runs from slot a; the slot commits itself after five healthy minutes." % version)
     else:
-        print("\nDone. '%s' runs TECHO5 %s from slot a; the slot commits itself after five healthy minutes." % (a.name, version))
+        print("\nDone. '%s' runs Polar %s from slot a; the slot commits itself after five healthy minutes." % (a.name, version))
     if gift:
         print("\nThe Show's screen is now showing its own setup. It can be unplugged and given away as it is.")
         print("Its owner's Home Assistant can add it with nothing typed.")

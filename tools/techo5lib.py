@@ -27,7 +27,7 @@ ALPINE_SHA256 = '5552f1ef2398cee46ef2cf733f8f1258f39a77ad065dfd47282fc0df9fe1976
 # (echod/internal/update/trust.go, releaseKey). An installer writes a root filesystem to a unit, so a
 # manifest is believed only when this key signed it: HTTPS alone would let anything that can present a
 # certificate this computer accepts hand the installer a root filesystem of its own.
-RELEASE_KEY = 'KVUuQUbhyKwPBbIneqFEvXYSI+3Hkfu/heCTy5YNVMk='
+RELEASE_KEY = 'mOoO0vWT2PCCvWgFjtioDVrrvHsLVe6CVZKXoXOnMJA='
 
 # The USB serial consoles: TECHO5 Linux on the Show 5 and the Spot (Linux Foundation ids, told apart by
 # the serial number on the kernel command line), and on the Dot (Google ids, with the unit's serial

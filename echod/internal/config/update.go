@@ -11,8 +11,9 @@ type Update struct {
 	LastVersion string `json:"last_version"`
 
 	// AutoInstall installs an update the channel offers by itself, overnight while nothing is playing,
-	// for a device nobody is going to press Install on: one with no Home Assistant, far away.
-	AutoInstall bool `json:"auto_install,omitempty"`
+	// for a device nobody is going to press Install on: one with no Home Assistant, far away. Polar has
+	// it on until somebody turns it off, so it is written even when false.
+	AutoInstall bool `json:"auto_install"`
 
 	// HeldBack is the release a rollback (Home Assistant's Roll back button) went back from. Installing
 	// updates by themselves leaves it, and anything no newer, alone, so the same release is not put back
@@ -23,7 +24,7 @@ type Update struct {
 const DefaultChannel = "stable"
 
 func defaultUpdate() Update {
-	return Update{Channel: DefaultChannel}
+	return Update{Channel: DefaultChannel, AutoInstall: true}
 }
 
 type UpdateWriter struct{ st *Store }
