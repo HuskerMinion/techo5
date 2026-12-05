@@ -373,27 +373,13 @@ func (s *Server) Open(g Grant) (string, error) {
 			return "", fmt.Errorf("serve: making the mic audio socket: %w", err)
 		}
 	}
-	ctx, cancel := context.WithCancel(context.Background())
-	a := &addon{grant: g, ln: ln, dir: dir, conns: map[*conn]bool{}, ctx: ctx, cancel: cancel,
-		events:     bucket{rate: addonapi.EventsPerSecond, burst: addonapi.EventsPerSecond},
-		states:     bucket{rate: addonapi.StatesPerSecond, burst: addonapi.StatesPerSecond},
-		timerOp:    bucket{rate: 1 / addonapi.TimerOpEvery.Seconds(), burst: addonapi.TimerOpBurst},
-		plays:      bucket{rate: 1 / addonapi.MediaPlayEvery.Seconds(), burst: addonapi.MediaPlayBurst},
-		radioPlays: bucket{rate: 1 / addonapi.RadioPlayEvery.Seconds(), burst: addonapi.RadioPlayBurst},
-		toneSets:   bucket{rate: addonapi.ToneSetsPerSecond, burst: addonapi.ToneSetBurst},
-		volumeSets: bucket{rate: addonapi.VolumeSetsPerSecond, burst: addonapi.VolumeSetBurst},
-		wakeReg:    bucket{rate: 1 / addonapi.WakeRegisterEvery.Seconds(), burst: addonapi.WakeRegisterBurst},
-		wakeRep:    bucket{rate: 1 / addonapi.WakeReportEvery.Seconds(), burst: addonapi.WakeReportBurst},
-		wakeStop:   bucket{rate: 1 / addonapi.WakeStopEvery.Seconds(), burst: addonapi.WakeStopBurst},
-		screen:     screenState{opens: bucket{rate: 1 / addonapi.ScreenOpenEvery.Seconds(), burst: addonapi.ScreenOpenBurst}},
-		ha:         haWatch{calls: bucket{rate: 1 / addonapi.HACallEvery.Seconds(), burst: addonapi.HACallBurst}},
-		lib:        libraryState{ln: libLn},
-		mic:        micState{ln: micLn},
-		sets:       map[string]*bucket{}, shown: map[string]string{}, holds: map[string]*hold{}, calls: map[uint64]*pending{}}
+	a := s.newAddon(g)
+	a.ln, a.dir = ln, dir
+	a.lib.ln, a.mic.ln = libLn, micLn
 	if g.Has(addonapi.CapAudioPlay) && s.Audio != nil {
 		aln, _, err := s.openPanelSocket(a)
 		if err != nil {
-			cancel()
+			a.cancel()
 			if micLn != nil {
 				micLn.Close()
 				_ = os.Remove(filepath.Join(dir, addonapi.MicSocketName))
@@ -428,6 +414,35 @@ func (s *Server) Open(g Grant) (string, error) {
 	return path, nil
 }
 
+// newAddon is one add-on's record as the server holds it: its grant and its buckets, with no socket
+// yet. Open gives it one; ServePipe serves it over a stream instead.
+func (s *Server) newAddon(g Grant) *addon {
+	ctx, cancel := context.WithCancel(context.Background())
+	return &addon{grant: g, conns: map[*conn]bool{}, ctx: ctx, cancel: cancel,
+		events:     bucket{rate: addonapi.EventsPerSecond, burst: addonapi.EventsPerSecond},
+		states:     bucket{rate: addonapi.StatesPerSecond, burst: addonapi.StatesPerSecond},
+		timerOp:    bucket{rate: 1 / addonapi.TimerOpEvery.Seconds(), burst: addonapi.TimerOpBurst},
+		plays:      bucket{rate: 1 / addonapi.MediaPlayEvery.Seconds(), burst: addonapi.MediaPlayBurst},
+		radioPlays: bucket{rate: 1 / addonapi.RadioPlayEvery.Seconds(), burst: addonapi.RadioPlayBurst},
+		toneSets:   bucket{rate: addonapi.ToneSetsPerSecond, burst: addonapi.ToneSetBurst},
+		volumeSets: bucket{rate: addonapi.VolumeSetsPerSecond, burst: addonapi.VolumeSetBurst},
+		wakeReg:    bucket{rate: 1 / addonapi.WakeRegisterEvery.Seconds(), burst: addonapi.WakeRegisterBurst},
+		wakeRep:    bucket{rate: 1 / addonapi.WakeReportEvery.Seconds(), burst: addonapi.WakeReportBurst},
+		wakeStop:   bucket{rate: 1 / addonapi.WakeStopEvery.Seconds(), burst: addonapi.WakeStopBurst},
+		screen:     screenState{opens: bucket{rate: 1 / addonapi.ScreenOpenEvery.Seconds(), burst: addonapi.ScreenOpenBurst}},
+		ha:         haWatch{calls: bucket{rate: 1 / addonapi.HACallEvery.Seconds(), burst: addonapi.HACallBurst}},
+		sets:       map[string]*bucket{}, shown: map[string]string{}, holds: map[string]*hold{}, calls: map[uint64]*pending{}}
+}
+
+// newConn is one connection of a's, not yet started: the caller holds s.mu and starts its writer,
+// its worker and its reader.
+func (s *Server) newConn(a *addon, nc net.Conn) *conn {
+	a.nextID++
+	return &conn{s: s, a: a, nc: nc, id: a.nextID, out: make(chan []byte, outQueue),
+		work: make(chan job, addonapi.MaxOutstanding), gone: make(chan struct{}), big: make(chan struct{}, 1),
+		tokens: bucket{rate: addonapi.Rate, burst: addonapi.Burst}}
+}
+
 // Close stops serving an add-on: its socket and folder go, its connections are dropped, its keep-awake
 // holds end, its words not yet said are dropped, and its page and card go. Its timers are the device's
 // and stay.
@@ -448,7 +463,9 @@ func (s *Server) Close(id string) {
 	}
 	a.cancel()
 	s.mediaClose(a)
-	a.ln.Close()
+	if a.ln != nil {
+		a.ln.Close()
+	}
 	for _, c := range conns {
 		c.close()
 	}
@@ -463,13 +480,15 @@ func (s *Server) Close(id string) {
 	s.radioClose()
 	s.wakeDrop(a, true)
 	s.micClose(a)
-	_ = os.Remove(filepath.Join(a.dir, SocketName))
-	_ = os.Remove(filepath.Join(a.dir, AudioSocketName))
-	_ = os.Remove(filepath.Join(a.dir, SeatSocketName))
-	_ = os.Remove(filepath.Join(a.dir, addonapi.VideoStreamSocketName))
-	_ = os.Remove(filepath.Join(a.dir, addonapi.LibrarySocketName))
-	_ = os.Remove(filepath.Join(a.dir, addonapi.MicSocketName))
-	_ = os.Remove(a.dir)
+	if a.dir != "" { // a stream-served add-on (ServePipe) has no folder of its own
+		_ = os.Remove(filepath.Join(a.dir, SocketName))
+		_ = os.Remove(filepath.Join(a.dir, AudioSocketName))
+		_ = os.Remove(filepath.Join(a.dir, SeatSocketName))
+		_ = os.Remove(filepath.Join(a.dir, addonapi.VideoStreamSocketName))
+		_ = os.Remove(filepath.Join(a.dir, addonapi.LibrarySocketName))
+		_ = os.Remove(filepath.Join(a.dir, addonapi.MicSocketName))
+		_ = os.Remove(a.dir)
+	}
 }
 
 // Grant is what an open add-on was granted.
@@ -555,10 +574,7 @@ func (s *Server) admit(a *addon, nc net.Conn) string {
 	if len(a.conns) >= addonapi.MaxConns {
 		return quietly
 	}
-	a.nextID++
-	c := &conn{s: s, a: a, nc: nc, id: a.nextID, out: make(chan []byte, outQueue),
-		work: make(chan job, addonapi.MaxOutstanding), gone: make(chan struct{}), big: make(chan struct{}, 1),
-		tokens: bucket{rate: addonapi.Rate, burst: addonapi.Burst}}
+	c := s.newConn(a, nc)
 	a.conns[c] = true
 	go c.writer()
 	go c.worker()
