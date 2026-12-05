@@ -1,5 +1,6 @@
 import { ListView } from "std-widgets.slint";
 import { Theme, PillButton } from "theme.slint";
+import { Words } from "words.slint";
 
 export struct TimerRow {
     id: string,
@@ -29,12 +30,17 @@ export component Timers inherits Rectangle {
         y: 420px;
         width: 100%;
         horizontal-alignment: center;
-        text: "Nessun timer in corso";
+        text: Words.no-timers;
         font-size: 34px;
         color: Theme.dim;
     }
 
     ListView {
+        // A finger drags the list: it reaches Slint as a mouse, which does not pan unless asked, and
+        // there is no bar to hold.
+        mouse-drag-pan-enabled: true;
+        vertical-scrollbar-policy: ScrollBarPolicy.always-off;
+        horizontal-scrollbar-policy: ScrollBarPolicy.always-off;
         x: 80px;
         y: 260px;
         width: 1120px;
@@ -67,7 +73,7 @@ export component Timers inherits Rectangle {
                     y: 11px;
                     width: 200px;
                     background: Theme.track;
-                    text: "Annulla";
+                    text: Words.cancel;
                     clicked => { root.cancel(timer.id); }
                 }
             }

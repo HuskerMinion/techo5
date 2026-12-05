@@ -1,12 +1,13 @@
-//! Polar's screen on the Echo Show 8: the everyday pages, drawn by Slint's software renderer straight
-//! on the framebuffer. The daemon lends it the screen (link.rs); without the daemon it draws nothing.
+//! Polar's screen on the Echo Show 8: every page, drawn by Slint's software renderer straight on the
+//! framebuffer. The daemon runs this program and says what to show (link.rs); until it does, the
+//! splash is up.
 //!
 //! SIGUSR1 writes what is on screen to /run/polar-screen.raw, SIGUSR2 steps through the settings:
 //! both are for looking at the pages from a shell.
 
-mod clock;
 mod fb;
 mod link;
+mod pages;
 mod settings;
 mod touch;
 
@@ -19,7 +20,7 @@ use slint::platform::software_renderer::{
     MinimalSoftwareWindow, PremultipliedRgbaColor, RenderingRotation, RepaintBufferType,
 };
 use slint::platform::{Platform, WindowAdapter, WindowEvent};
-use slint::{ComponentHandle, Model, ModelRc, VecModel};
+use slint::{ComponentHandle, Global, Model, ModelRc, VecModel};
 
 use link::{Command, Link, Message, State};
 
@@ -84,14 +85,6 @@ impl Screen {
         Ok(Self { panel, canvas, missing, page: 0 })
     }
 
-    /// Whatever the pages hold is not ours any more: each gets the whole picture next time.
-    fn forget(&mut self) {
-        let whole = (0, 0, self.panel.width, self.panel.height);
-        for list in &mut self.missing {
-            *list = vec![whole];
-        }
-    }
-
     fn draw(&mut self, window: &MinimalSoftwareWindow) -> std::io::Result<()> {
         let mut changed: Vec<Area> = Vec::new();
         let width = self.panel.width;
@@ -153,6 +146,24 @@ fn listen(ui: &Main, outbox: &Outbox) {
     let send = queue();
     ui.on_all_settings(move || send(Command::Settings));
     let send = queue();
+    ui.on_apps(move || send(Command::Apps));
+    let send = queue();
+    ui.on_view_act(move |id, text| send(Command::Act { id: id.into(), text: text.into() }));
+    let weak = ui.as_weak();
+    ui.on_view_erase(move || {
+        if let Some(ui) = weak.upgrade() {
+            let mut value = String::from(ui.get_view_value());
+            value.pop();
+            ui.set_view_value(value.into());
+        }
+    });
+    let send = queue();
+    ui.on_act(move |what| {
+        if let Some(command) = pages::command(&what) {
+            send(command);
+        }
+    });
+    let send = queue();
     ui.on_tap(move |target, cat, id, part, opt, label| {
         send(Command::Tap {
             target: target.into(),
@@ -174,21 +185,37 @@ fn countdown(seconds: u64) -> String {
     }
 }
 
+/// Whether the screen's words are Italian; English otherwise.
+fn italian(ui: &Main) -> bool {
+    Words::get(ui).get_italian()
+}
+
 fn apply(ui: &Main, state: &State) {
+    Words::get(ui).set_italian(state.lang == "it");
     ui.set_phase(state.phase.as_str().into());
     ui.set_heard(state.heard.as_str().into());
     ui.set_reply(state.reply.as_str().into());
     ui.set_failed(state.failed);
     ui.set_volume(state.volume);
     ui.set_brightness(state.brightness);
+    ui.set_time(state.time.as_str().into());
+    ui.set_suffix(state.suffix.as_str().into());
+    ui.set_date(state.date.as_str().into());
+    ui.set_screen_on(state.screen_on);
     ui.set_mic_on(state.mic_on);
     ui.set_settings_open(state.settings_open);
+    ui.set_boot(state.boot);
+    ui.set_progress(state.progress);
     let rows: Vec<TimerRow> = state
         .timers
         .iter()
         .map(|t| TimerRow {
             id: t.id.as_str().into(),
-            label: if t.active { t.name.as_str().into() } else { "in pausa".into() },
+            label: match (t.active, italian(ui)) {
+                (true, _) => t.name.as_str().into(),
+                (false, true) => "in pausa".into(),
+                (false, false) => "paused".into(),
+            },
             left: countdown(t.left).into(),
         })
         .collect();
@@ -221,10 +248,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let mut link: Option<Link> = None;
     let mut tried: Option<Instant> = None;
-    let mut shown = false;
+    let mut pages = pages::Pages::default();
     let mut volume: Option<f32> = None;
     let mut volume_changed: Option<Instant> = None;
     let mut touched = Instant::now();
+
+    // The screen is this program's: until the daemon speaks, the splash.
+    touch.grab(true)?;
+    ui.set_boot(true);
 
     while !STOP.load(Ordering::Relaxed) {
         let frame_start = Instant::now();
@@ -234,76 +265,40 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             link = Link::connect().ok();
         }
 
-        // What the daemon last asked: Some(true) to show, Some(false) to stop drawing.
-        let mut asked = None;
         if let Some(connection) = &mut link {
             match connection.receive() {
                 Ok(messages) => {
                     for message in messages {
-                        let state = match message {
-                            Message::State(state) => state,
-                            Message::Settings(settings) => {
-                                settings::apply(&ui, &settings);
-                                continue;
+                        match message {
+                            Message::State(state) => {
+                                apply(&ui, &state);
+                                if volume.is_some_and(|old| old != state.volume) {
+                                    volume_changed = Some(Instant::now());
+                                }
+                                volume = Some(state.volume);
                             }
-                        };
-                        asked = Some(state.show);
-                        if !state.show {
-                            continue;
+                            Message::Page(page) => pages.apply(&ui, &page, italian(&ui)),
+                            Message::Settings(settings) => settings::apply(&ui, &settings),
                         }
-                        apply(&ui, &state);
-                        if volume.is_some_and(|old| old != state.volume) {
-                            volume_changed = Some(Instant::now());
-                        }
-                        volume = Some(state.volume);
                     }
                 }
                 Err(error) => {
                     eprintln!("the daemon is gone: {error}");
                     link = None;
-                    asked = Some(false);
+                    ui.set_boot(true);
                 }
             }
         }
 
-        match asked {
-            Some(false) => {
-                if shown {
-                    // Lift the finger, so nothing is left pressed when the screen comes back.
-                    window
-                        .dispatch_event_with_result(WindowEvent::PointerExited)
-                        .map_err(|e| e.to_string())?;
-                    ui.set_sheet_open(false);
-                    touch.grab(false)?;
-                    shown = false;
-                }
-                // The daemon waits for this before it draws.
-                if let Some(connection) = &mut link {
-                    if connection.send(&Command::Hidden).is_err() {
-                        link = None;
-                    }
-                }
+        // Before the events, so Slint times them by now: it reckons a drag's speed from that.
+        slint::platform::update_timers_and_animations();
+        for event in touch.events(WIDTH, HEIGHT) {
+            if matches!(event, WindowEvent::PointerPressed { .. }) {
+                // So the daemon does not take a unit in use for an idle one.
+                outbox.borrow_mut().push(Command::Touch);
             }
-            Some(true) if !shown => {
-                touch.discard();
-                touch.grab(true)?;
-                screen.forget();
-                window.request_redraw();
-                touched = Instant::now();
-                shown = true;
-            }
-            _ => {}
-        }
-
-        if shown {
-            for event in touch.events(WIDTH, HEIGHT) {
-                if matches!(event, WindowEvent::PointerPressed { .. }) {
-                    // So the daemon does not take a unit in use for an idle one.
-                    outbox.borrow_mut().push(Command::Touch);
-                }
-                touched = Instant::now();
-                window.dispatch_event_with_result(event).map_err(|e| e.to_string())?;
-            }
+            touched = Instant::now();
+            window.dispatch_event_with_result(event).map_err(|e| e.to_string())?;
         }
 
         if touched.elapsed() >= IDLE_HOME {
@@ -326,14 +321,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             touched = Instant::now();
         }
         ui.set_volume_hint(volume_changed.is_some_and(|at| at.elapsed() < VOLUME_HINT));
-        let now = clock::now();
-        ui.set_time(now.time.into());
-        ui.set_date(now.date.into());
 
         slint::platform::update_timers_and_animations();
-        if shown {
-            screen.draw(&window)?;
-        }
+        screen.draw(&window)?;
         if SHOOT.swap(false, Ordering::Relaxed) {
             screen.shoot()?;
         }
@@ -349,10 +339,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
         // Keep to the panel's rate while things move; otherwise wait for a finger, the daemon or the
         // next second.
-        if shown && window.has_active_animations() {
+        if window.has_active_animations() {
             std::thread::sleep(FRAME.saturating_sub(frame_start.elapsed()));
         } else {
-            let touch_fd = if shown { touch.fd() } else { -1 };
+            let touch_fd = touch.fd();
             let link_fd = link.as_ref().map_or(-1, Link::fd);
             let mut waiting = [touch_fd, link_fd]
                 .map(|fd| libc::pollfd { fd, events: libc::POLLIN, revents: 0 });

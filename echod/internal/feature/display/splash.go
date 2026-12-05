@@ -38,6 +38,9 @@ const (
 	barWidth, barHeight, barGap = 320, 8, 40
 	barEase                     = 0.25
 
+	// splashFrame is how often the splash is looked at again.
+	splashFrame = 80 * time.Millisecond
+
 	// splashMin is the least the splash is shown, so a fast connection still shows the mark.
 	splashMin = 4 * time.Second
 
@@ -135,9 +138,9 @@ func newSplash(w, h int) *splash {
 }
 
 // splashProgress is how much of what the screen waits for is there, 0 to 1: a network address, the
-// clock set, and then Home Assistant listening where the device has access to one, or else the web
-// interface's first picture where that stands in for the clock. With the Polar screen connected the
-// web interface is not what comes next, so nothing is waited for there.
+// clock set, and then Home Assistant listening where the device has access to one, or else the
+// streamed dashboard's first picture where that stands in for the clock. With the Polar screen
+// connected the dashboard is not what comes next, so nothing is waited for there.
 func splashProgress(w, h int, access, polar bool) float64 {
 	last := true
 	switch {

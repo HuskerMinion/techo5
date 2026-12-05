@@ -47,12 +47,12 @@ func newRig(t *testing.T) *rig {
 	r := &rig{sent: map[string][]message{}, linkAnswer: Asked}
 	r.bass = &esphome.Number{Base: esphome.Base{ObjectID: "bass"}, Min: -6, Max: 6, Step: 1}
 	r.bass.OnCommand = func(v float32) { r.bass.Set(v) }
-	r.theme = &esphome.Select{Base: esphome.Base{ObjectID: "screen_theme"}, Options: []string{"Dark", "Light"}}
+	r.theme = &esphome.Select{Base: esphome.Base{ObjectID: "slideshow_screensaver_overlay"}, Options: []string{"Dark", "Light"}}
 	r.theme.OnCommand = func(v string) { r.theme.Set(v) }
 	r.theme.Set("Dark")
 	r.shuffle = &esphome.Switch{Base: esphome.Base{ObjectID: "slideshow_shuffle"}}
 	r.shuffle.OnCommand = func(v bool) { r.shuffle.Set(v) }
-	own := map[string]esphome.Entity{"bass": r.bass, "screen_theme": r.theme, "slideshow_shuffle": r.shuffle}
+	own := map[string]esphome.Entity{"bass": r.bass, "slideshow_screensaver_overlay": r.theme, "slideshow_shuffle": r.shuffle}
 	was := entities
 	entities = func(id string) (esphome.Entity, bool) { e, ok := own[id]; return e, ok }
 	t.Cleanup(func() { entities = was })
@@ -189,18 +189,18 @@ func TestAKeptSettingIsNotChanged(t *testing.T) {
 // A copy needs no link, comes in as the latest change, and is passed on to the setting's links here.
 func TestACopy(t *testing.T) {
 	r := newRig(t)
-	link(t, "screen_theme", "Bedroom")
+	link(t, "slideshow_screensaver_overlay", "Bedroom")
 	_ = config.Set().Share().Update(func(s *config.Share) {
-		s.From = map[string]config.ShareFrom{"screen_theme": {Device: "Bedroom", N: 40}}
+		s.From = map[string]config.ShareFrom{"slideshow_screensaver_overlay": {Device: "Bedroom", N: 40}}
 	})
 	got := r.receive(t, "Office", message{Kind: "copy", Items: []item{
-		{ID: "screen_theme", Value: "Light", N: 2, Origin: "Office"},
+		{ID: "slideshow_screensaver_overlay", Value: "Light", N: 2, Origin: "Office"},
 		{ID: "slideshow_shuffle", Value: "on", N: 0, Origin: "Office"},
 	}})
-	if got["screen_theme"] != Applied || r.theme.Get() != "Light" || got["slideshow_shuffle"] != Applied || !r.shuffle.Get() {
+	if got["slideshow_screensaver_overlay"] != Applied || r.theme.Get() != "Light" || got["slideshow_shuffle"] != Applied || !r.shuffle.Get() {
 		t.Fatalf("%v theme %q shuffle %v", got, r.theme.Get(), r.shuffle.Get())
 	}
-	if from := config.Get().Share.From["screen_theme"]; from.N != 41 || from.Device != "Kitchen" || from.Via != "Office" {
+	if from := config.Get().Share.From["slideshow_screensaver_overlay"]; from.N != 41 || from.Device != "Kitchen" || from.Via != "Office" {
 		t.Errorf("a copy is not the latest change, numbered here: %+v", from)
 	}
 	waitFor(t, func() bool { return len(r.sentTo("Bedroom")) == 1 })
@@ -247,14 +247,14 @@ func TestAChangeIsPassedOn(t *testing.T) {
 func TestWhatIsNeverTaken(t *testing.T) {
 	r := newRig(t)
 	got := r.receive(t, "Office", message{Kind: "copy", Items: []item{
-		{ID: "sendspin", Value: "on"},          // opens a port: never on the list
-		{ID: "ring_volume", Value: "0"},        // how loud an alarm rings: never on the list
-		{ID: "screen_theme", Value: "Plaid"},   // no such option
-		{ID: "bass", Value: "99"},              // past its range
-		{ID: "screen_clock_style", Value: "x"}, // on the list, not on this device
+		{ID: "sendspin", Value: "on"},                         // opens a port: never on the list
+		{ID: "ring_volume", Value: "0"},                       // how loud an alarm rings: never on the list
+		{ID: "slideshow_screensaver_overlay", Value: "Plaid"}, // no such option
+		{ID: "bass", Value: "99"},                             // past its range
+		{ID: "slideshow_screensaver_position", Value: "x"},    // on the list, not on this device
 	}})
-	want := map[string]string{"sendspin": NotShared, "ring_volume": NotShared, "screen_theme": BadValue,
-		"bass": BadValue, "screen_clock_style": NotHere}
+	want := map[string]string{"sendspin": NotShared, "ring_volume": NotShared, "slideshow_screensaver_overlay": BadValue,
+		"bass": BadValue, "slideshow_screensaver_position": NotHere}
 	for id, w := range want {
 		if got[id] != w {
 			t.Errorf("%s: %q, want %q", id, got[id], w)
@@ -319,8 +319,8 @@ func TestLinksNeedConsent(t *testing.T) {
 	if s.LinkedWith("bass", "Office") || len(s.Requests) != 1 || s.Requests[0].Device != "Office" {
 		t.Fatalf("a request linked by itself, or was not kept: %+v", s)
 	}
-	if got := r.receive(t, "Office", message{Kind: "link", Link: "accept", ID: "screen_theme"}); got["screen_theme"] != NotLinked ||
-		config.Get().Share.LinkedWith("screen_theme", "Office") {
+	if got := r.receive(t, "Office", message{Kind: "link", Link: "accept", ID: "slideshow_screensaver_overlay"}); got["slideshow_screensaver_overlay"] != NotLinked ||
+		config.Get().Share.LinkedWith("slideshow_screensaver_overlay", "Office") {
 		t.Fatalf("an accept nobody asked for linked: %v", got)
 	}
 	if got := r.receive(t, "Office", message{Kind: "link", Link: "request", ID: "sendspin"}); got["sendspin"] != NotShared {
@@ -351,16 +351,16 @@ func TestLinksNeedConsent(t *testing.T) {
 func TestAnAcceptedRequest(t *testing.T) {
 	r := newRig(t)
 	r.theme.Set("Light")
-	if _, err := r.f.Link(context.Background(), "screen_theme", []string{"Office"}); err != nil {
+	if _, err := r.f.Link(context.Background(), "slideshow_screensaver_overlay", []string{"Office"}); err != nil {
 		t.Fatal(err)
 	}
 	if m := r.sentTo("Office"); len(m) != 1 || m[0].Link != "request" {
 		t.Fatalf("asked %+v", m)
 	}
-	if got := r.receive(t, "Office", message{Kind: "link", Link: "accept", ID: "screen_theme"}); got["screen_theme"] != Linked {
+	if got := r.receive(t, "Office", message{Kind: "link", Link: "accept", ID: "slideshow_screensaver_overlay"}); got["slideshow_screensaver_overlay"] != Linked {
 		t.Fatalf("%v", got)
 	}
-	if config.Get().Share.WaitingFor("screen_theme", "Office") {
+	if config.Get().Share.WaitingFor("slideshow_screensaver_overlay", "Office") {
 		t.Fatal("still waiting")
 	}
 	waitFor(t, func() bool { return len(r.sentTo("Office")) == 2 })
@@ -369,10 +369,10 @@ func TestAnAcceptedRequest(t *testing.T) {
 	}
 
 	// Taken out here: unlinked, and told.
-	if _, err := r.f.Link(context.Background(), "screen_theme", nil); err != nil {
+	if _, err := r.f.Link(context.Background(), "slideshow_screensaver_overlay", nil); err != nil {
 		t.Fatal(err)
 	}
-	if m := r.sentTo("Office"); m[len(m)-1].Link != "remove" || config.Get().Share.LinkedWith("screen_theme", "Office") {
+	if m := r.sentTo("Office"); m[len(m)-1].Link != "remove" || config.Get().Share.LinkedWith("slideshow_screensaver_overlay", "Office") {
 		t.Fatalf("taking it out: %+v", m[len(m)-1])
 	}
 }
@@ -399,7 +399,7 @@ func TestLinkLimits(t *testing.T) {
 
 func TestCopy(t *testing.T) {
 	r := newRig(t)
-	got := r.f.Copy(context.Background(), []string{"bass", "sendspin", "screen_theme"}, []string{"Office", "Kitchen"})
+	got := r.f.Copy(context.Background(), []string{"bass", "sendspin", "slideshow_screensaver_overlay"}, []string{"Office", "Kitchen"})
 	if len(got) != 1 || len(r.sentTo("Kitchen")) != 0 {
 		t.Fatalf("copied to %v", got)
 	}
@@ -464,7 +464,7 @@ func TestASenderCatchesUp(t *testing.T) {
 func TestANewLinkSettlesOnTheLater(t *testing.T) {
 	r := newRig(t)
 	_ = config.Set().Share().Update(func(s *config.Share) {
-		s.From = map[string]config.ShareFrom{"screen_theme": {Device: "Kitchen", N: 1}}
+		s.From = map[string]config.ShareFrom{"slideshow_screensaver_overlay": {Device: "Kitchen", N: 1}}
 	})
 	var sets atomic.Int32
 	r.f.send = func(_ context.Context, to string, body []byte) ([]byte, error) {
@@ -474,16 +474,18 @@ func TestANewLinkSettlesOnTheLater(t *testing.T) {
 			return json.Marshal(reply{Results: map[string]string{m.ID: Asked}})
 		}
 		sets.Add(1)
-		return json.Marshal(reply{Results: map[string]string{"screen_theme": Older},
-			Current: map[string]item{"screen_theme": {ID: "screen_theme", Value: "Light", N: 40, Origin: "Office"}}})
+		return json.Marshal(reply{Results: map[string]string{"slideshow_screensaver_overlay": Older},
+			Current: map[string]item{"slideshow_screensaver_overlay": {ID: "slideshow_screensaver_overlay", Value: "Light", N: 40, Origin: "Office"}}})
 	}
-	if _, err := r.f.Link(context.Background(), "screen_theme", []string{"Office"}); err != nil {
+	if _, err := r.f.Link(context.Background(), "slideshow_screensaver_overlay", []string{"Office"}); err != nil {
 		t.Fatal(err)
 	}
-	r.receive(t, "Office", message{Kind: "link", Link: "accept", ID: "screen_theme"})
+	r.receive(t, "Office", message{Kind: "link", Link: "accept", ID: "slideshow_screensaver_overlay"})
 	// The theme is applied before the reply's origin is written down: both are waited for.
-	waitFor(t, func() bool { return r.theme.Get() == "Light" && config.Get().Share.From["screen_theme"].N == 40 })
-	if from := config.Get().Share.From["screen_theme"]; from.N != 40 || from.Device != "Office" || sets.Load() != 1 {
+	waitFor(t, func() bool {
+		return r.theme.Get() == "Light" && config.Get().Share.From["slideshow_screensaver_overlay"].N == 40
+	})
+	if from := config.Get().Share.From["slideshow_screensaver_overlay"]; from.N != 40 || from.Device != "Office" || sets.Load() != 1 {
 		t.Fatalf("from %+v, %d sets", from, sets.Load())
 	}
 }
@@ -629,10 +631,10 @@ func TestADeclineIsRemembered(t *testing.T) {
 
 	// Declined there: the link here goes.
 	r.linkAnswer = Declined
-	if _, err := r.f.Link(context.Background(), "screen_theme", []string{"Bedroom"}); err != nil {
+	if _, err := r.f.Link(context.Background(), "slideshow_screensaver_overlay", []string{"Bedroom"}); err != nil {
 		t.Fatal(err)
 	}
-	if config.Get().Share.LinkedWith("screen_theme", "Bedroom") {
+	if config.Get().Share.LinkedWith("slideshow_screensaver_overlay", "Bedroom") {
 		t.Fatal("still linked with a device that declined")
 	}
 }
@@ -641,18 +643,18 @@ func TestADeclineIsRemembered(t *testing.T) {
 func TestAReplyIsOnlyForWhatWasSent(t *testing.T) {
 	r := newRig(t)
 	link(t, "bass", "Office")
-	link(t, "screen_theme", "Office")
+	link(t, "slideshow_screensaver_overlay", "Office")
 	r.f.send = func(_ context.Context, to string, body []byte) ([]byte, error) {
 		return json.Marshal(reply{
-			Results: map[string]string{"bass": Older, "screen_theme": Older},
+			Results: map[string]string{"bass": Older, "slideshow_screensaver_overlay": Older},
 			Current: map[string]item{
-				"bass":         {ID: "bass", Value: "6", N: 9, Origin: strings.Repeat("x", maxName+1)},
-				"screen_theme": {ID: "screen_theme", Value: "Light", N: 9, Origin: "Office"},
+				"bass":                          {ID: "bass", Value: "6", N: 9, Origin: strings.Repeat("x", maxName+1)},
+				"slideshow_screensaver_overlay": {ID: "slideshow_screensaver_overlay", Value: "Light", N: 9, Origin: "Office"},
 			},
 		})
 	}
 	got := r.f.deliver(context.Background(), "Office", set("bass", "1", 1, "Kitchen"))
-	if _, ok := got["screen_theme"]; ok || r.theme.Get() != "Dark" {
+	if _, ok := got["slideshow_screensaver_overlay"]; ok || r.theme.Get() != "Dark" {
 		t.Fatalf("an answer for a setting not sent was taken: %v, theme %q", got, r.theme.Get())
 	}
 	if r.bass.Get() != 0 {
@@ -761,7 +763,7 @@ func TestAskingStartsOverWithTheLink(t *testing.T) {
 // again later, and at once when the device comes back on the network.
 func TestADeviceThatWasAwayIsBroughtUpToDate(t *testing.T) {
 	r := newRig(t)
-	link(t, "screen_theme", "Office")
+	link(t, "slideshow_screensaver_overlay", "Office")
 	var away sync.Mutex
 	gone := true
 	send := r.f.send
@@ -784,7 +786,7 @@ func TestADeviceThatWasAwayIsBroughtUpToDate(t *testing.T) {
 	behind := func() bool {
 		r.f.askMu.Lock()
 		defer r.f.askMu.Unlock()
-		return r.f.behind[config.AskKey("screen_theme", "Office")] != nil
+		return r.f.behind[config.AskKey("slideshow_screensaver_overlay", "Office")] != nil
 	}
 	waitFor(t, behind)
 
@@ -819,7 +821,7 @@ func TestADeviceThatWasAwayIsBroughtUpToDate(t *testing.T) {
 // A device that comes and goes while it is being brought up to date is not sent everything again on top.
 func TestCatchingUpIsOneAtATime(t *testing.T) {
 	r := newRig(t)
-	link(t, "screen_theme", "Office")
+	link(t, "slideshow_screensaver_overlay", "Office")
 	hold := make(chan struct{})
 	var mu sync.Mutex
 	sends := 0
@@ -859,10 +861,10 @@ func TestAGetIsAnswered(t *testing.T) {
 	r := newRig(t)
 	r.bass.Set(2)
 	_ = config.Set().Share().Update(func(s *config.Share) { s.Keep = append(s.Keep, "slideshow_shuffle") })
-	rep := r.receiveReply(t, "Office", message{Kind: "get", Items: []item{{ID: "bass"}, {ID: "screen_theme"},
-		{ID: "slideshow_shuffle"}, {ID: "sendspin"}, {ID: "screen_clock_style"}}})
-	want := map[string]string{"bass": "2", "screen_theme": "Dark"}
-	if len(rep.Values) != len(want) || rep.Values["bass"] != "2" || rep.Values["screen_theme"] != "Dark" {
+	rep := r.receiveReply(t, "Office", message{Kind: "get", Items: []item{{ID: "bass"}, {ID: "slideshow_screensaver_overlay"},
+		{ID: "slideshow_shuffle"}, {ID: "sendspin"}, {ID: "slideshow_screensaver_position"}}})
+	want := map[string]string{"bass": "2", "slideshow_screensaver_overlay": "Dark"}
+	if len(rep.Values) != len(want) || rep.Values["bass"] != "2" || rep.Values["slideshow_screensaver_overlay"] != "Dark" {
 		t.Errorf("answered %v, want %v", rep.Values, want)
 	}
 	_ = config.Set().Share().On(false)

@@ -133,12 +133,8 @@ How they're kept apart:
 | `LISTEN`       | `:9555`          | where devices connect                                   |
 | `CHROME`       | found for itself | the browser to run                                      |
 | `DASHCAST_PAGES` |                | web pages a device may be shown ([Web pages](#web-pages)) |
-| `DASHCAST_FILES` |                  | a folder served on `127.0.0.1:9556`, for pages of your own with no other web server |
 | `DASHCAST_WARM_FOR` | `5m`        | how long a screen's dashboard is kept ready after the screen goes away, as a time like `30m` or `12h` |
 | `DASHCAST_WARM_COUNT` | `4`       | how many of those are kept at once, 1 to 16; the oldest is closed to make room |
-
-`HA_URL` and `HA_TOKEN` can both be left out: dashcast then shows only the pages in
-`DASHCAST_PAGES`, with no Home Assistant.
 
 A screen that turns off, or a device that restarts, leaves its dashboard's tab parked: frozen, not
 closed. A screen that comes back within `DASHCAST_WARM_FOR` picks its dashboard up at once; after

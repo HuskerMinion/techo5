@@ -1,8 +1,5 @@
-# Every push to main and every pull request: echod builds and vets for each device's tags, for the
-# machine and for the units' ARM, and the installers' own tests pass. The full suite runs with each
-# release (build.yml); this is the quick check that what was pushed builds at all, from a clean
-# checkout: a commit once left a new file behind (mgmt.go, #183) and main did not build for hours
-# while every test on the working copy that still had it passed.
+# Every push to main and every pull request: the daemon builds, vets and passes its tests, and the
+# screen program builds for the unit. Polar is for the Echo Show, so that is the build checked.
 name: check
 
 on:
@@ -14,7 +11,7 @@ permissions:
   contents: read
 
 jobs:
-  check:
+  daemon:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -27,28 +24,28 @@ jobs:
       - name: Build and vet
         working-directory: echod
         run: |
-          for tags in "" dot dot,donut dot,cannoli spot panel; do
-            echo "== tags: ${tags:-show}"
-            go build -tags "$tags" ./...
-            go vet -tags "$tags" ./...
-            GOOS=linux GOARCH=arm GOARM=7 go build -tags "$tags" ./...
-          done
+          go vet ./...
+          GOOS=linux GOARCH=arm GOARM=7 go build ./...
+          GOOS=linux GOARCH=arm GOARM=7 go vet ./...
           test -z "$(gofmt -l .)" || { gofmt -l .; echo "not gofmt'd"; exit 1; }
 
-      - name: Translation status (docs/translating.md is what the catalogs say)
-        run: python3 tools/locale/status.py --check
+      - name: Test
+        working-directory: echod
+        run: go test ./...
 
       - name: Installer tests
-        run: |
-          python3 tools/test_install_show.py
+        run: python3 tools/test_install_show.py
 
       - name: Boot layer tests (bootctl, slotctl, under busybox in Docker)
         run: python3 tools/test_boot_layer.py
 
-      - name: ThinkSmart View boot layer tests (lk2nd-ab, under busybox in Docker)
-        run: python3 tools/test_lk2nd_ab.py
+  screen:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
-      - name: ThinkSmart View firmware and installer tests
+      - name: Build the screen program
+        working-directory: polar-screen
         run: |
-          python3 tools/test_thinksmart_firmware.py
-          python3 tools/test_install_thinksmart.py
+          rustup target add aarch64-unknown-linux-musl
+          cargo build --release --locked --target aarch64-unknown-linux-musl

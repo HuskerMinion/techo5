@@ -1,5 +1,5 @@
 //! The connection to the daemon: its state comes in and what the finger asks for goes out, as JSON
-//! lines (echod/internal/feature/display/polar_screen.go).
+//! lines (echod/internal/feature/polarui).
 
 use std::io::{self, ErrorKind, Read, Write};
 use std::os::fd::AsRawFd;
@@ -17,12 +17,89 @@ pub struct Timer {
     pub active: bool,
 }
 
-/// What the daemon says. With `show` false the rest is absent.
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum Message {
     State(State),
     Settings(Settings),
+    Page(Page),
+}
+
+#[derive(Deserialize)]
+pub struct Ring {
+    pub title: String,
+    pub snoozable: bool,
+    pub silenced: bool,
+    pub snooze: i32,
+}
+
+#[derive(Deserialize)]
+pub struct Music {
+    pub title: String,
+    pub artist: String,
+    pub playing: bool,
+    pub full: bool,
+}
+
+#[derive(Deserialize)]
+pub struct Day {
+    /// 0 is Sunday.
+    pub weekday: usize,
+    pub condition: String,
+    pub high: String,
+    pub low: String,
+}
+
+#[derive(Deserialize)]
+pub struct Weather {
+    pub condition: String,
+    pub temp: String,
+    pub humidity: String,
+    pub days: Vec<Day>,
+}
+
+#[derive(Deserialize)]
+pub struct Button {
+    pub id: String,
+    pub label: String,
+    pub style: String,
+}
+
+#[derive(Deserialize)]
+pub struct Line {
+    pub id: String,
+    pub title: String,
+    pub detail: String,
+    pub mark: bool,
+}
+
+/// One of the four shapes every other screen takes: a card, a list, an entry or a picture.
+#[derive(Deserialize)]
+pub struct View {
+    pub kind: String,
+    pub title: String,
+    pub text: String,
+    pub note: String,
+    pub buttons: Vec<Button>,
+    pub rows: Vec<Line>,
+    pub value: String,
+    pub keys: String,
+    pub masked: bool,
+    /// A file of RGBA pixels, "" for none.
+    pub image: String,
+    pub width: u32,
+    pub height: u32,
+    pub seq: u64,
+    pub modal: bool,
+}
+
+#[derive(Deserialize)]
+pub struct Page {
+    pub view: Option<View>,
+    pub ring: Option<Ring>,
+    pub reminder: String,
+    pub music: Option<Music>,
+    pub weather: Option<Weather>,
 }
 
 #[derive(Deserialize)]
@@ -69,10 +146,9 @@ pub struct Settings {
     pub chosen: i32,
 }
 
+/// What is always on the screen's mind.
 #[derive(Deserialize)]
-#[serde(default)]
 pub struct State {
-    pub show: bool,
     pub phase: String,
     pub heard: String,
     pub reply: String,
@@ -82,29 +158,23 @@ pub struct State {
     pub mic_on: bool,
     pub timers: Vec<Timer>,
     pub settings_open: bool,
-}
-
-impl Default for State {
-    fn default() -> Self {
-        Self {
-            show: false,
-            phase: "idle".into(),
-            heard: String::new(),
-            reply: String::new(),
-            failed: false,
-            volume: 0.0,
-            brightness: 0.0,
-            mic_on: true,
-            timers: Vec::new(),
-            settings_open: false,
-        }
-    }
+    pub boot: bool,
+    pub progress: f32,
+    /// The screen's language: "it" or "en".
+    pub lang: String,
+    pub screen_on: bool,
+    pub time: String,
+    pub suffix: String,
+    pub date: String,
 }
 
 #[derive(Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Command {
-    Hidden,
+    Apps,
+    Act { id: String, text: String },
+    MusicOpen,
+    MusicClose,
     Talk,
     Volume { value: f32 },
     Brightness { value: f32 },
@@ -114,6 +184,14 @@ pub enum Command {
     Settings,
     Touch,
     Tap { target: String, cat: i32, id: String, part: i32, opt: i32, label: String },
+    RingStop,
+    RingSnooze,
+    ReminderDone,
+    MusicToggle,
+    MusicNext,
+    MusicPrevious,
+    MusicEnd,
+    WeatherClose,
 }
 
 pub struct Link {
@@ -123,7 +201,9 @@ pub struct Link {
 
 impl Link {
     pub fn connect() -> io::Result<Self> {
-        let stream = UnixStream::connect(SOCKET)?;
+        // POLAR_SOCKET stands a stand-in for the daemon, to look at pages from a shell.
+        let socket = std::env::var("POLAR_SOCKET").unwrap_or_else(|_| SOCKET.into());
+        let stream = UnixStream::connect(socket)?;
         stream.set_nonblocking(true)?;
         Ok(Self { stream, unread: Vec::new() })
     }

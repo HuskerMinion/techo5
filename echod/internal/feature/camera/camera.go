@@ -71,7 +71,6 @@ func (f *Feature) Name() string { return "camera" }
 func (f *Feature) register() {
 	web.Handle("/camera.jpg", "Camera", cameraOpen, guarded(f.snapshot))
 	web.Handle("/camera.mjpeg", "", cameraOpen, guarded(f.stream))
-	f.registerScreen()
 }
 
 // cameraOpen is the switch and the hardware together, asked at the moment of the request: the device

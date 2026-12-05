@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  Polar is a fork of <a href="https://github.com/HuskerMinion/techo5">TECHO5</a>, with its own interface for the screen (<a href="polar-ui/README.md">polar-ui</a>).<br>
+  Polar is a fork of <a href="https://github.com/HuskerMinion/techo5">TECHO5</a>, with its own interface for the screen (<a href="polar-screen/README.md">polar-screen</a>).<br>
   <sub>Bear: <a href="https://www.svgrepo.com/svg/481536/polar-bear-3">Polar Bear 3</a> by Icooon Mono, public domain.</sub>
 </p>
 
@@ -14,11 +14,9 @@ Polar is built on TECHO5 and tried on one device, an **Echo Show 8, 1st gen**. O
 | Area | Change |
 |---|---|
 | Name and logo | What people see says Polar, with a bear on the boot screen. Paths, firewall chains, signing and the other TECHO5 products keep their names. The bootloader's picture is not changed. |
-| Boot screen | A progress bar (network, clock, then the web interface or Home Assistant) in place of the arcs and the waiting text. With no Home Assistant it leaves as soon as everything is there, not after a minute. |
+| Boot screen | A progress bar (network, clock, then Home Assistant or a streamed dashboard) in place of the arcs and the waiting text. With no Home Assistant it leaves as soon as everything is there, not after a minute. |
 | Gemini realtime voice | Can search the web with Google Search. The device cannot lock out actions after such a search, as it does for its own web tools. |
-| Screen | [polar-screen](polar-screen/README.md): the clock, the answers, timers and the settings redrawn with Slint on the Echo Show 8, smooth without a GPU. Other pages are still TECHO5's. |
-| Web interface | [polar-ui](polar-ui/README.md): pages in HTML, CSS and JavaScript drawn on the device by Chromium. An earlier experiment, replaced by polar-screen: too slow on this hardware. |
-| dashcast | Runs with no Home Assistant, showing only its web pages, and can serve them itself. |
+| Screen | [polar-screen](polar-screen/README.md): the splash, clock, answers, timers, ringing, music, weather and settings redrawn with Slint on the Echo Show 8, smooth without a GPU. Other pages are still TECHO5's. |
 | Updates | Looked for in [this repository's releases](https://github.com/fraa2a/polar/releases). There are none yet, so a Polar build installs no updates. |
 
 **Installing:** Polar has no releases of its own. Install TECHO5 with its installer (the steps below,

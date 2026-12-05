@@ -2,6 +2,7 @@
 
 import { ListView } from "std-widgets.slint";
 import { Theme, PillButton, Switch } from "theme.slint";
+import { Words } from "words.slint";
 
 export struct SettingsRow {
     id: string,
@@ -181,7 +182,7 @@ component SettingLine inherits Rectangle {
             height: 68px;
             spacing: 14px;
             for day[i] in root.data.days: Chip {
-                text: ["D", "L", "M", "M", "G", "V", "S"][i];
+                text: Words.day-letters[i];
                 fill: day ? Theme.accent : Theme.track;
                 ink: day ? black : Theme.text;
                 clicked => { root.tapped(Part.day, i); }
@@ -251,7 +252,7 @@ export component Settings inherits Rectangle {
         x: 20px;
         y: 696px;
         width: 270px;
-        text: "Chiudi";
+        text: Words.close;
         clicked => { root.tap("done", 0, "", 0, 0, ""); }
     }
 
@@ -286,6 +287,11 @@ export component Settings inherits Rectangle {
     }
 
     list := ListView {
+        // A finger drags the list: it reaches Slint as a mouse, which does not pan unless asked, and
+        // there is no bar to hold.
+        mouse-drag-pan-enabled: true;
+        vertical-scrollbar-policy: ScrollBarPolicy.always-off;
+        horizontal-scrollbar-policy: ScrollBarPolicy.always-off;
         x: 324px;
         y: 132px;
         width: 932px;
@@ -330,6 +336,11 @@ export component Settings inherits Rectangle {
                 overflow: elide;
             }
             ListView {
+                // A finger drags the list: it reaches Slint as a mouse, which does not pan unless asked, and
+                // there is no bar to hold.
+                mouse-drag-pan-enabled: true;
+                vertical-scrollbar-policy: ScrollBarPolicy.always-off;
+                horizontal-scrollbar-policy: ScrollBarPolicy.always-off;
                 x: 24px;
                 y: 96px;
                 width: parent.width - 48px;

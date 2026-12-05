@@ -3125,7 +3125,7 @@ func (d *Display) frame() (next time.Duration) {
 			progress = splashProgress(d.r.w, d.r.h, access, d.polarConnected())
 		}
 		// Ready once the bar has also been seen to fill.
-		ready := progress == 1 && (d.logo == nil || d.logo.fill > 0.98)
+		ready := progress == 1 && (lent || d.logo == nil || d.logo.fill > 0.98)
 		if ends, why := splashGivesWay(now.Sub(started), homeAssistantHere(), ready, ring.any(), d.wifiOpen,
 			access, hass.Get().Refused(), asksAtDevice()); ends {
 			d.booting, booting = false, false
@@ -3138,20 +3138,20 @@ func (d *Display) frame() (next time.Duration) {
 	}
 	d.mu.Unlock()
 	if booting {
+		if lent {
+			// The Polar screen draws its own, and moves its bar between these.
+			d.polar.progress = progress
+			return splashFrame
+		}
 		d.r.drawSplash(d.logo, progress)
 		if err := d.dev.Present(); err != nil {
 			slog.Warn("presenting the frame failed", "err", err)
 		}
-		return 80 * time.Millisecond
+		return splashFrame
 	}
 
 	// The panel is the Polar screen's: what comes before (night, idle, backlight) still applies, but
 	// there is nothing to draw.
-	if lent && !d.sheetUp() {
-		d.answerShots()
-		return polarFrame
-	}
-
 	s := scene{now: now, phase: view.Phase, heard: view.Heard, reply: view.Reply, since: at, ring: ring, call: call}
 	s.atDoor = call.Phase != phone.Idle && doorbell.Get().AtDoor(now)
 	s.callBar = callBarOn(call)
@@ -3546,7 +3546,8 @@ func (d *Display) frame() (next time.Duration) {
 	}
 	d.pressScene(&s, now)
 	if lent {
-		// The settings are the Polar screen's to draw too: it is given what this frame would show.
+		// These pages are the Polar screen's to draw: it is given what this frame would show.
+		d.polarSendPage(s)
 		if s.showSheet {
 			d.polarSendSettings(s)
 		}
