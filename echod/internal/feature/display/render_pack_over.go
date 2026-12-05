@@ -97,7 +97,7 @@ func (r *renderer) packOverCue(s scene, v *turnPackView, words bool) {
 	if s.cue == "" {
 		return
 	}
-	band := r.packOverRoom(v, words && turnPageStyles[turnOverBase(v.pack.Over)])
+	band := r.packOverRoom(v, words && (s.failed != "" || turnPageStyles[turnOverBase(v.pack.Over)]))
 	night := s.redClockFace() || nightNow(s.now)
 	r.packOverDraw(s, v, band, s.cue, night, image.Rectangle{}, 1)
 }

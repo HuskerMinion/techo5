@@ -143,6 +143,15 @@ func (r *roundRenderer) packTurnWords(s roundScene, pack *turnPackView) {
 	headBelow := p.Heading != nil && p.Heading.PositionOr() == addonapi.TurnHeadingBelow
 
 	if wordsNone {
+		if s.failed != "" && headBelow {
+			y := r.failedWords(s, turnWordsTop)
+			if heading != "" {
+				if avail := chord(y-10) - 56; avail > 40 {
+					r.centered(headFace, r.clipToSpaced(headFace, heading, avail, 0), y, headCol)
+				}
+			}
+			return
+		}
 		if heading != "" {
 			avail := chord(turnWordsTop-10) - 56
 			r.centered(headFace, r.clipToSpaced(headFace, heading, avail, 0), turnWordsTop, headCol)
@@ -184,10 +193,8 @@ func (r *roundRenderer) packTurnWords(s roundScene, pack *turnPackView) {
 		y += 6
 	}
 	if s.failed != "" {
-		r.failedWords(s, y)
-		return
-	}
-	if answer {
+		y = r.failedWords(s, y)
+	} else if answer {
 		maxReply := 3
 		if heading != "" {
 			maxReply = 2

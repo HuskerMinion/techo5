@@ -184,6 +184,42 @@ func TestAddonTurn2Spot(t *testing.T) {
 	if anyWord != 0 {
 		t.Errorf("spot words none drew %d lit pixels in the words band", anyWord)
 	}
+
+	// On a failed turn, a below heading (borrowed from replying during lingering) is still drawn
+	// beneath the failure message.
+	h.mu.Lock()
+	h.frames.Pack.Heading = &addonapi.TurnHeading{
+		Position: addonapi.TurnHeadingBelow,
+		Phases: map[string]addonapi.TurnHeadingPhase{
+			addonapi.TurnReplying: {Text: "Answering"},
+		},
+	}
+	h.frames.Pack.Words = &addonapi.TurnWords{ReplyColor: "#ffd166"}
+	h.frames.Gen++
+	wantGen = h.frames.Gen
+	h.mu.Unlock()
+	decodeTurnPack("glow")
+	deadline = time.Now().Add(time.Second)
+	for time.Now().Before(deadline) {
+		if p := addonTurnPack("addon:glow"); p != nil && p.gen == wantGen {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	rFail := newRoundRenderer(image.NewRGBA(image.Rect(0, 0, side, side)))
+	fillCanvas(rFail.dst, colBackground)
+	rFail.turnFace(roundScene{
+		now: now, phase: "lingering", heard: "Weather?", failed: "no answer",
+		eq: eqFor("lingering", false, now),
+	})
+	failY, failN := scan(rFail.dst, func(c color.RGBA) bool { return c.R > 180 && c.G > 110 && c.B < 80 })
+	belowHeadY, belowHeadN := scan(rFail.dst, func(c color.RGBA) bool { return c.G > 140 && c.R < 100 && c.B < 160 })
+	if failN == 0 || belowHeadN == 0 {
+		t.Fatalf("failed spot turn2 below heading: fail pixels=%d heading pixels=%d", failN, belowHeadN)
+	}
+	if belowHeadY <= failY {
+		t.Errorf("failed spot below heading mean Y %.1f is not below failure words mean Y %.1f", belowHeadY, failY)
+	}
 }
 
 // Renders the Spot golden preview screen for a turn2 look (centered heading above colored words) when

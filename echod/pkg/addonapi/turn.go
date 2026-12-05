@@ -474,9 +474,6 @@ func ValidTurnPack(p *TurnPack, has func(string) bool) error {
 		if len(ph.Frames) == 0 && len(ph.Loud) == 0 {
 			return bad("%s has no frames", what)
 		}
-		if ph.FPS < 0 || ph.FPS > MaxTurnFPS {
-			return bad("%s plays 1 to %d frames a second, not %d", what, MaxTurnFPS, ph.FPS)
-		}
 		if len(ph.Frames) > 0 {
 			fps := ph.FPS
 			if fps == 0 {

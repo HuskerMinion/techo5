@@ -4,6 +4,7 @@ package display
 
 import (
 	"bytes"
+	"github.com/HuskerMinion/techo5/echod/internal/lib/palette"
 	"image"
 	"image/color"
 	"image/png"
@@ -14,8 +15,11 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/image/math/fixed"
+
 	"github.com/HuskerMinion/techo5/echod/internal/config"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/addonhost"
+	"github.com/HuskerMinion/techo5/echod/internal/lib/fonts"
 	"github.com/HuskerMinion/techo5/echod/pkg/addonapi"
 	"github.com/HuskerMinion/techo5/echod/pkg/addonapi/serve"
 )
@@ -127,6 +131,12 @@ func TestAddonTurn2HeadingPositionAndPhaseName(t *testing.T) {
 	}
 	if got := turnPackHeading(&p, addonapi.TurnReplying); got != tr("turn_phase_replying") || got == "" {
 		t.Errorf("replying heading = %q, want %q", got, tr("turn_phase_replying"))
+	}
+	if got := turnPackHeading(&p, "lingering"); got != tr("turn_phase_replying") {
+		t.Errorf("lingering heading = %q, want replying heading %q", got, tr("turn_phase_replying"))
+	}
+	if got := turnPackHeading(&p, addonapi.TurnDone); got != tr("turn_phase_replying") {
+		t.Errorf("done heading = %q, want replying heading %q", got, tr("turn_phase_replying"))
 	}
 }
 
@@ -327,6 +337,230 @@ func TestAddonTurn2FontInstalledAndFallback(t *testing.T) {
 	})
 	if litN == 0 {
 		t.Error("missing font fallback drew no words")
+	}
+}
+
+// Hebrew and Arabic replies ignore letter spacing so reordering and shaping are preserved, and in
+// the Show beside layout RTL lines are right-aligned against the right margin.
+func TestAddonTurn2RTLNoSpacingAndBesideRightAlign(t *testing.T) {
+	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	now := time.Date(2026, 9, 16, 14, 7, 0, 0, time.Local)
+
+	makeView := func(spacing int) *turnPackView {
+		v := decodeTurnFrames("test", addonhost.TurnFrames{
+			Gen: 1,
+			Pack: addonapi.TurnPack{
+				Place: addonapi.TurnBeside,
+				Words: &addonapi.TurnWords{LetterSpacing: spacing},
+				Phases: map[string]addonapi.TurnPhase{
+					addonapi.TurnListening: {Frames: []string{"red"}, FPS: 1},
+				},
+			},
+			Frames: map[string]serve.TurnFrameBytes{
+				"red": {Data: turn2RingPNG(t, packRed), Key: "r"},
+			},
+		})
+		if v == nil {
+			t.Fatal("decodeTurnFrames returned nil")
+		}
+		return v
+	}
+
+	rMeasure := newRenderer(image.NewRGBA(image.Rect(0, 0, showWide, showHigh)))
+	v0, v6 := makeView(0), makeView(6)
+	for name, reply := range map[string]string{
+		"hebrew": "שלום עולם",
+		"arabic": "مرحبا بالعالم",
+	} {
+		if w0, w6 := rMeasure.widthSpaced(rMeasure.body, reply, 0), rMeasure.widthSpaced(rMeasure.body, reply, 6); w0 != w6 {
+			t.Errorf("%s: widthSpaced spacing=6 (%d) differs from spacing=0 (%d)", name, w6, w0)
+		}
+		r0 := newRenderer(image.NewRGBA(image.Rect(0, 0, showWide, showHigh)))
+		r6 := newRenderer(image.NewRGBA(image.Rect(0, 0, showWide, showHigh)))
+		s := scene{now: now, phase: "replying", reply: reply, eq: &eqView{phase: "replying"}}
+		r0.packTurnWith(s, v0)
+		r6.packTurnWith(s, v6)
+		if !bytes.Equal(r0.dst.Pix, r6.dst.Pix) {
+			t.Errorf("%s: letter_spacing=6 changed rendered pixels", name)
+		}
+	}
+
+	// In TurnBeside, a short RTL reply sits against the right margin rather than left beside the picture.
+	rRTL := newRenderer(image.NewRGBA(image.Rect(0, 0, showWide, showHigh)))
+	rRTL.packTurnWith(scene{now: now, phase: "replying", reply: "שלום", eq: &eqView{phase: "replying"}}, v0)
+	left := showWide*42/100 + rRTL.s(24)
+	midX := (left + (showWide - rRTL.margin)) / 2
+	var sumX, litN int
+	for y := 0; y < showHigh; y++ {
+		for x := left; x < showWide; x++ {
+			if c := rRTL.dst.RGBAAt(x, y); c.R > 120 && c.G > 120 && c.B > 120 {
+				sumX += x
+				litN++
+			}
+		}
+	}
+	if litN == 0 {
+		t.Fatal("beside Hebrew reply drew no lit pixels")
+	}
+	if meanX := sumX / litN; meanX <= midX {
+		t.Errorf("beside Hebrew reply mean X = %d, want right of words midpoint %d", meanX, midX)
+	}
+}
+
+// On a Show over-page look with words "none" and no heading, a failed turn still reserves the strip
+// so the failure line is not drawn over the pictures; captionsPack uses the same night test as the
+// pictures and preserves chosen colors over photos.
+func TestAddonTurn2OverPageFailedNightAndChosenColor(t *testing.T) {
+	h := useTurnHost(t, addonapi.TurnAbove)
+	// It draws at night and changes the palette; the screens drawn after it must not see either.
+	pw, pa, pc, pd, pe := walnut, amber, cream, dim, ember
+	t.Cleanup(func() {
+		_ = config.Set().Screen().Night("")
+		walnut, amber, cream, dim, ember = pw, pa, pc, pd, pe
+	})
+	h.has = true
+	h.frames.Pack.Over = addonapi.TurnOverCaptions
+	h.frames.Pack.Words = &addonapi.TurnWords{None: true}
+	setTurnStyle(nil, slices.Index(turnStyleOptions(), "Glow"))
+	decodeTurnPack("glow")
+	waitPack(t, "addon:glow", true)
+
+	day := time.Date(2026, 9, 16, 14, 7, 0, 0, time.Local)
+	rFail := newRenderer(image.NewRGBA(image.Rect(0, 0, show8Wide, show8High)))
+	rFail.draw(scene{now: day, since: day, phase: "idle", cue: "lingering", failed: "no answer"})
+	rFail.zmu.Lock()
+	strip := rFail.captionsAt
+	rFail.zmu.Unlock()
+	if strip.Empty() {
+		t.Fatal("failed over-page words none turn drew no captions strip")
+	}
+	if overlap := packPixels(rFail.dst, strip); overlap != 0 {
+		t.Errorf("failed over-page words none drew %d pack pixels inside the failure strip %v", overlap, strip)
+	}
+	if above := packPixels(rFail.dst, image.Rect(0, 0, show8Wide, strip.Min.Y)); above == 0 {
+		t.Error("failed over-page words none drew no pack pixels above the strip")
+	}
+
+	// Night hours (nightNow) dim captionsPack colors and heading even when redClockFace is false.
+	if err := config.Set().Screen().Night("22-6"); err != nil {
+		t.Fatal(err)
+	}
+	h.mu.Lock()
+	h.frames.Pack.Heading = &addonapi.TurnHeading{
+		Phases: map[string]addonapi.TurnHeadingPhase{
+			addonapi.TurnReplying: {Text: "Answering"},
+		},
+	}
+	h.frames.Pack.Words = &addonapi.TurnWords{ReplyColor: "#33ccff"}
+	h.frames.Gen++
+	wantGen := h.frames.Gen
+	h.mu.Unlock()
+	decodeTurnPack("glow")
+	deadline := time.Now().Add(time.Second)
+	for time.Now().Before(deadline) {
+		if p := addonTurnPack("addon:glow"); p != nil && p.gen == wantGen {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	nightAt := time.Date(2026, 9, 16, 2, 0, 0, 0, time.Local)
+	rNight := newRenderer(image.NewRGBA(image.Rect(0, 0, show8Wide, show8High)))
+	rNight.draw(scene{now: nightAt, since: nightAt, phase: "idle", cue: "replying", reply: "Sunny today."})
+	rNight.zmu.Lock()
+	nStrip := rNight.captionsAt
+	rNight.zmu.Unlock()
+	if nStrip.Empty() {
+		t.Fatal("night captionsPack drew no strip")
+	}
+	_, coolN := meanYMatching(rNight.dst, nStrip, func(c color.RGBA) bool { return c.G > c.R+10 || c.B > c.R+10 })
+	_, warmN := meanYMatching(rNight.dst, nStrip, func(c color.RGBA) bool { return c.R > 80 && c.R > c.G && c.R > c.B })
+	if coolN != 0 || warmN == 0 {
+		t.Errorf("night captionsPack: cool pixels=%d (want 0), warm red pixels=%d (want >0)", coolN, warmN)
+	}
+
+	// Over a photo, a pack's chosen color matching dim is drawn verbatim via chosenColor rather than
+	// rewritten to cream by overPhotoColor.
+	if err := config.Set().Screen().Night(""); err != nil {
+		t.Fatal(err)
+	}
+	// The default palette, as the neighbors leave it, not current(): that follows the time of day
+	// and would leave every later screen in another palette.
+	applyTheme(themes[themeIndex(palette.Presets[0].Name)])
+	rPhoto := newRenderer(image.NewRGBA(image.Rect(0, 0, showWide, showHigh)))
+	fillCanvas(rPhoto.dst, color.RGBA{0, 0, 0, 255})
+	rPhoto.over.photo = image.NewRGBA(rPhoto.dst.Rect)
+	rPhoto.over.ground = color.RGBA{0, 0, 0, 255}
+	vDim := &turnPackView{
+		pack: addonapi.TurnPack{
+			Place: addonapi.TurnAbove,
+			Over:  addonapi.TurnOverCaptions,
+			Words: &addonapi.TurnWords{ReplyColor: hex(dim)},
+		},
+	}
+	rPhoto.captionsPack(scene{now: day, cue: "replying"}, vDim, "Chosen dim", true)
+	rPhoto.over.photo = nil
+	rPhoto.zmu.Lock()
+	pStrip := rPhoto.captionsAt
+	rPhoto.zmu.Unlock()
+	_, dimN := meanYMatching(rPhoto.dst, pStrip, func(c color.RGBA) bool { return c.R >= 80 && c.R <= dim.R+2 && c.G <= dim.G+2 && c.B <= dim.B+2 })
+	_, brightN := meanYMatching(rPhoto.dst, pStrip, func(c color.RGBA) bool { return c.R > dim.R+20 })
+	if dimN == 0 || brightN != 0 {
+		t.Errorf("over-photo chosenColor(dim): dim pixels=%d (want >0), rewritten bright pixels=%d (want 0)", dimN, brightN)
+	}
+}
+
+// Removing an owner-installed font falls back to the screen's own font (baseKey) rather than
+// fonts.Go, and spaced width and wrapped lines follow the cached fast paths.
+func TestAddonTurn2FontRemovalFallbackAndSpacedCache(t *testing.T) {
+	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	if err := config.Set().Screen().Font("inter"); err != nil {
+		t.Fatal(err)
+	}
+	ownFontDir(t)
+	r := newRenderer(image.NewRGBA(image.Rect(0, 0, showWide, showHigh)))
+	if r.faceKey().name != "inter" {
+		t.Fatalf("screen font = %q, want inter", r.faceKey().name)
+	}
+	pack := addonapi.TurnPack{
+		Font:  "Comic Neue",
+		Words: &addonapi.TurnWords{Weight: addonapi.TurnWeightBold},
+	}
+	f1 := turnPackFaces(r.faceKey(), &pack, r.s(34), r.s(42))
+	f2 := turnPackFaces(r.faceKey(), &pack, r.s(34), r.s(42))
+	if f1.body == nil || f1.body != f2.body {
+		t.Fatal("turnPackFaces did not cache faces across frames")
+	}
+
+	// Remove the owner font: fallback must be baseKey (Inter, a *fonts.Stack), not fonts.Go.
+	if err := fonts.RemoveOwn("extra.ttf"); err != nil {
+		t.Fatal(err)
+	}
+	fAfter := turnPackFaces(r.faceKey(), &pack, r.s(34), r.s(42))
+	if fAfter.body == nil || fAfter.body == f1.body {
+		t.Fatal("removed owner font was not replaced")
+	}
+	if _, ok := fAfter.body.(*fonts.Stack); !ok {
+		t.Errorf("removed owner font fell back to %T instead of baseKey (Inter *fonts.Stack)", fAfter.body)
+	}
+	interBold := r.faceKey().face(true, float64(r.s(42)))
+	const sample = "The quick brown fox 12345"
+	if got, want := fonts.MeasureString(fAfter.body, sample), fonts.MeasureString(interBold, sample); got != want {
+		t.Errorf("fallback face measure = %v, want baseKey Inter bold %v", got, want)
+	}
+
+	// Spaced width matches MeasureString(s) + gap*(pieces-1) with combining marks kept attached.
+	const accented = "Cafe\u0301"
+	wantW := (fonts.MeasureString(r.body, accented) + fixed.I(4*3)).Ceil()
+	if gotW := r.widthSpaced(r.body, accented, 4); gotW != wantW {
+		t.Errorf("widthSpaced(%q, 4) = %d, want %d", accented, gotW, wantW)
+	}
+
+	// wrapSpaced caches wrapped lines per (text, face, maxW, spacing).
+	const sentence = "Tomorrow will be sunny and warm all afternoon."
+	w1 := r.wrapSpaced(r.body, sentence, 240, 2)
+	w2 := r.wrapSpaced(r.body, sentence, 240, 2)
+	if len(w1) < 2 || len(w1) != len(w2) || &w1[0] != &w2[0] {
+		t.Errorf("wrapSpaced did not reuse cached slice: %v vs %v", w1, w2)
 	}
 }
 

@@ -262,4 +262,18 @@ func TestValidTurnPackTurn2(t *testing.T) {
 			t.Errorf("%s: taken", what)
 		}
 	}
+
+	// Turn1 compatibility: a phase without frames ignores any stray fps value.
+	for name, fps := range map[string]int{"above max": MaxTurnFPS + 5, "negative": -1} {
+		stray := TurnPack{
+			Place: TurnBeside,
+			Phases: map[string]TurnPhase{
+				TurnListening: {Frames: []string{"a"}, FPS: 5},
+				TurnReplying:  {Loud: []string{"m0", "m1"}, FPS: fps},
+			},
+		}
+		if err := ValidTurnPack(&stray, nil); err != nil {
+			t.Errorf("turn1 frameless phase with stray fps (%s): %v", name, err)
+		}
+	}
 }

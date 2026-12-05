@@ -948,7 +948,8 @@ listing `"turn2"` makes devices from before `turn2` skip that version instead of
   (any non-empty subset of those three phases). `position` is `"above"` (default) or `"below"` the
   turn's words. Each phase sets either `"text"` (at most 32 characters, cleaned and checked like other
   add-on text) or `"phase_name": true` to show the device's own translated phase name in the screen's
-  language, never both. The heading follows night dimming like the words do.
+  language, never both. The `replying` heading stays while the answer lingers (`done`) so the words do
+  not jump, and the heading follows night dimming like the words do.
 - `words` (optional): styles what was heard and the answer, or suppresses them completely:
   - As an object (all keys optional):
     - `heard_color` and `reply_color`: `#rrggbb` hex colors. At night the device dims chosen colors
@@ -961,10 +962,13 @@ listing `"turn2"` makes devices from before `turn2` skip that version instead of
   - As the string `"none"` (`{"place": "above", "words": "none", "phases": ...}`): a picture-only
     look where the device draws no heard or answer words (nor caption text when laid over `captions`).
 - `font` (optional, at most 80 characters): the name of a font the owner has installed on the setup
-  page (the same custom fonts used for the screen and clock). Add-ons never ship font files; if the
-  device has no matching installed font, it falls back silently to its own font.
+  page (the same custom fonts used for the screen and clock), matched case-insensitively against the
+  font's name on the setup page, its family name, or its file name with or without extension. Add-ons
+  never ship font files; if the device has no matching installed font, it falls back silently to its
+  own font.
 - `fps` (optional, `1` to `30`): a pack-wide frame rate used by any phase whose own `fps` is omitted;
-  a phase's `fps` (`1` to `30`) overrides the pack's rate for that phase.
+  a phase's `fps` (`1` to `30`) overrides the pack's rate for that phase. Every phase with `frames`
+  must end up with an `fps` (its own or the pack's).
 
 On the Echo Spot's round screen the heading is drawn centered above (or below) the words, letter
 spacing scales to the smaller face, and `align` beside the picture does not apply. On Echo Dots, which

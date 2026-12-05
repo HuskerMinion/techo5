@@ -61,6 +61,7 @@ type packLine struct {
 	lineH    int
 	gapAfter int
 	spacing  int
+	rtl      bool
 }
 
 // packTurn2 draws a turn page whose pack sets turn2 heading, words or font options.
@@ -147,6 +148,7 @@ func (r *renderer) packTurnWords(s scene, p *addonapi.TurnPack, room, maxW int) 
 			text:  r.clipToSpaced(headFace, heading, maxW, 0),
 			c:     accent,
 			lineH: r.s(42),
+			rtl:   isRTLText(heading),
 		}
 		headLine = &hl
 	}
@@ -161,17 +163,20 @@ func (r *renderer) packTurnWords(s scene, p *addonapi.TurnPack, room, maxW int) 
 	} else if headLine == nil && !wordsNone {
 		switch s.phase {
 		case "listening":
-			out = append(out, packLine{face: smallFace, text: tr("ui_listening_turn"), c: accent, lineH: r.s(42), spacing: spacing})
+			lbl := tr("ui_listening_turn")
+			out = append(out, packLine{face: smallFace, text: lbl, c: accent, lineH: r.s(42), spacing: spacing, rtl: isRTLText(lbl)})
 		case "thinking":
-			out = append(out, packLine{face: smallFace, text: tr("ui_thinking_turn"), c: accent, lineH: r.s(42), spacing: spacing})
+			lbl := tr("ui_thinking_turn")
+			out = append(out, packLine{face: smallFace, text: lbl, c: accent, lineH: r.s(42), spacing: spacing, rtl: isRTLText(lbl)})
 		}
 	}
 	if !wordsNone && s.heard != "" && s.phase != "listening" {
 		if len(out) > 0 && headLine != nil && !headBelow {
 			out[len(out)-1].gapAfter = r.s(6)
 		}
+		heardRTL := isRTLText(s.heard)
 		for _, l := range r.wrapSpaced(smallFace, "“"+s.heard+"”", maxW, spacing) {
-			out = append(out, packLine{face: smallFace, text: l, c: heardCol, lineH: r.s(40), spacing: spacing})
+			out = append(out, packLine{face: smallFace, text: l, c: heardCol, lineH: r.s(40), spacing: spacing, rtl: heardRTL})
 		}
 		out[len(out)-1].gapAfter = r.s(10)
 	}
@@ -189,6 +194,7 @@ func (r *renderer) packTurnWords(s scene, p *addonapi.TurnPack, room, maxW int) 
 		if len(out) == 1 && headLine != nil && !headBelow {
 			out[0].gapAfter = r.s(6)
 		}
+		replyRTL := isRTLText(reply)
 		used := headReserve + packLinesHeight(out)
 		face, lineH := bodyFace, r.s(52)
 		lines := r.wrapSpaced(face, reply, maxW, spacing)
@@ -201,7 +207,7 @@ func (r *renderer) packTurnWords(s scene, p *addonapi.TurnPack, room, maxW int) 
 			lines = r.wrapSpaced(face, reply, maxW-r.widthSpaced(face, " …", spacing), spacing)
 		}
 		for _, l := range replyPage(lines, fit, said) {
-			out = append(out, packLine{face: face, text: l, c: replyCol, lineH: lineH, spacing: spacing})
+			out = append(out, packLine{face: face, text: l, c: replyCol, lineH: lineH, spacing: spacing, rtl: replyRTL})
 		}
 	}
 	if headLine != nil && headBelow {
@@ -213,7 +219,8 @@ func (r *renderer) packTurnWords(s scene, p *addonapi.TurnPack, room, maxW int) 
 	return out
 }
 
-// packTextAt draws lines against left, or centered for left below 0, with each line's letter spacing.
+// packTextAt draws lines against left (right-aligning RTL lines against the right margin), or
+// centered for left below 0, with each line's letter spacing.
 func (r *renderer) packTextAt(lines []packLine, y, bottom, left int) {
 	for i, l := range lines {
 		base := y + l.lineH - r.s(14)
@@ -223,8 +230,18 @@ func (r *renderer) packTextAt(lines []packLine, y, bottom, left int) {
 			text += " …"
 		}
 		x := left
-		if x < 0 {
+		switch {
+		case x < 0:
 			x = (r.w - r.widthSpaced(l.face, text, l.spacing)) / 2
+		case l.rtl:
+			if sp := lineSpacing(text, l.spacing); sp > 0 {
+				x = r.w - r.margin - r.widthSpaced(l.face, text, sp)
+			} else {
+				x = r.lineStartXDir(l.face, text, true)
+			}
+			if x < left {
+				x = left
+			}
 		}
 		r.textSpaced(l.face, text, x, base, l.c, l.spacing)
 		if last {

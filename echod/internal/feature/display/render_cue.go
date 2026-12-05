@@ -7,6 +7,7 @@ import (
 	"image/color"
 	"image/draw"
 	"math"
+	"slices"
 
 	"github.com/HuskerMinion/techo5/echod/internal/feature/phone"
 	"github.com/HuskerMinion/techo5/echod/pkg/addonapi"
@@ -68,7 +69,7 @@ func (r *renderer) turnCue(s scene) {
 	}
 	if over != nil && light && !rainbow {
 		// Under the captions, which are drawn after them: words are never behind a picture.
-		hasStrip := words && (!wordsNone || (packCaptions && turnPackHeading(&over.pack, s.cue) != ""))
+		hasStrip := words && (s.failed != "" || !wordsNone || (packCaptions && turnPackHeading(&over.pack, s.cue) != ""))
 		r.packOverCue(s, over, hasStrip)
 	}
 	if line := failedLine(s.failed); line != "" {
@@ -247,11 +248,21 @@ func (r *renderer) captionsPack(s scene, v *turnPackView, text string, isReply b
 		}
 		lines = r.wrapSpaced(face, text, width, spacing)
 		if len(lines) > maxLines {
-			lines = lines[:maxLines]
+			lines = slices.Clone(lines[:maxLines])
 			lines[maxLines-1] = r.clipToSpaced(face, lines[maxLines-1]+"…", width, spacing)
 		}
+		var clipped []string
 		for i, l := range lines {
-			lines[i] = r.clipToSpaced(face, l, width, spacing)
+			c := r.clipToSpaced(face, l, width, spacing)
+			if c != l {
+				if clipped == nil {
+					clipped = slices.Clone(lines)
+				}
+				clipped[i] = c
+			}
+		}
+		if clipped != nil {
+			lines = clipped
 		}
 	}
 	totalLines := len(lines)
@@ -275,17 +286,22 @@ func (r *renderer) captionsPack(s scene, v *turnPackView, text string, isReply b
 	draw.Draw(r.dst, strip, image.NewUniform(under), image.Point{}, draw.Over)
 	r.setCaptionsAt(strip)
 
-	night := s.redClockFace()
-	ink := cueColor(s, cream)
-	if p.Words != nil && !p.Words.None {
-		hex := p.Words.HeardColor
-		if isReply {
-			hex = p.Words.ReplyColor
-		}
-		ink = turnPackColor(hex, ink, night)
-	}
-	headCol := cueColor(s, amber)
+	night := s.redClockFace() || nightNow(s.now)
 	onPhoto(func() {
+		var ink color.Color = cream
+		headCol := amber
+		if night {
+			ink, headCol = nightRed, nightRed
+		}
+		if p.Words != nil && !p.Words.None {
+			hex := p.Words.HeardColor
+			if isReply {
+				hex = p.Words.ReplyColor
+			}
+			if _, _, _, ok := addonapi.ParseHexColor(hex); ok {
+				ink = chosenColor(turnPackColor(hex, cream, night))
+			}
+		}
 		rtl := isRTLText(text)
 		headRTL := isRTLText(heading)
 		y := top + r.s(36)
@@ -293,11 +309,7 @@ func (r *renderer) captionsPack(s scene, v *turnPackView, text string, isReply b
 			if heading == "" {
 				return
 			}
-			x := r.margin
-			if headRTL {
-				x = r.w - r.margin - r.width(headFace, heading)
-			}
-			r.text(headFace, heading, x, y, headCol)
+			r.text(headFace, heading, r.lineStartXDir(headFace, heading, headRTL), y, headCol)
 			y += lineH
 		}
 		if !headBelow {
@@ -306,7 +318,11 @@ func (r *renderer) captionsPack(s scene, v *turnPackView, text string, isReply b
 		for _, l := range lines {
 			x := r.margin
 			if rtl {
-				x = r.w - r.margin - r.widthSpaced(face, l, spacing)
+				if sp := lineSpacing(l, spacing); sp > 0 {
+					x = r.w - r.margin - r.widthSpaced(face, l, sp)
+				} else {
+					x = r.lineStartXDir(face, l, true)
+				}
 			}
 			r.textSpaced(face, l, x, y, ink, spacing)
 			y += lineH

@@ -453,7 +453,9 @@ func turnPackEvery(style string) (time.Duration, bool) {
 	}
 	fps := 1
 	for name, ph := range v.pack.Phases {
-		fps = max(fps, v.pack.PhaseFPS(name))
+		if len(ph.Frames) > 0 {
+			fps = max(fps, v.pack.PhaseFPS(name))
+		}
 		if len(ph.Loud) > 0 {
 			fps = max(fps, 10)
 		}
