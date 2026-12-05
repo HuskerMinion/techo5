@@ -332,11 +332,11 @@ func newRig(t *testing.T) *rig {
 
 	restore := []func(){}
 	swap := func(f func()) { restore = append(restore, f) }
-	oldFetch, oldVerify, oldSpawn, oldDrop, oldChown := fetchSigned, verifySigned, spawn, canDrop, chown
+	oldFetch, oldVerify, oldSpawn, oldStart, oldDrop, oldChown := fetchSigned, verifySigned, spawn, start, canDrop, chown
 	oldMem, oldFree, oldFirst, oldMost, oldLong, oldTrial, oldCheck := memAvailableMB, freeMB, restartFirst, restartMost, ranLong, trialFor, checkEvery
 	oldProc, oldTmp, oldKill, oldDu, oldRead := procDir, tmpDirs, killPID, duMB, readProcs
 	swap(func() {
-		fetchSigned, verifySigned, spawn, canDrop, chown = oldFetch, oldVerify, oldSpawn, oldDrop, oldChown
+		fetchSigned, verifySigned, spawn, start, canDrop, chown = oldFetch, oldVerify, oldSpawn, oldStart, oldDrop, oldChown
 		memAvailableMB, freeMB, restartFirst, restartMost, ranLong, trialFor, checkEvery = oldMem, oldFree, oldFirst, oldMost, oldLong, oldTrial, oldCheck
 		procDir, tmpDirs, killPID, duMB, readProcs = oldProc, oldTmp, oldKill, oldDu, oldRead
 	})
@@ -384,7 +384,7 @@ func newRig(t *testing.T) *rig {
 		}
 		return body, []byte(sig), nil
 	}
-	spawn = r.procs.spawn
+	spawn, start = r.procs.spawn, r.procs.spawn
 	canDrop = func() bool { return true }
 	chown = func(path string, c *cred) {
 		r.mu.Lock()

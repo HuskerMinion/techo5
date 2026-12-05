@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -44,6 +45,16 @@ func (f *fakeAPI) Removed(id string) {
 	f.mu.Unlock()
 }
 
+// Serve makes the fake a StreamAPI too, for the Panel's shape of the supervisor (api_panel_test.go):
+// it records the grant and the stream it was handed, and ends.
+func (f *fakeAPI) Serve(g APIGrant, rw io.ReadWriteCloser) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.opened = append(f.opened, g)
+	f.events = append(f.events, "serve "+g.ID)
+	return nil
+}
+
 func (f *fakeAPI) saw() []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -67,6 +78,9 @@ func (r *rig) apiVersion(id, ver string) catalog.Version {
 // the capabilities it was agreed to; the socket goes when it stops, and what it set on the device when
 // it is removed. Its settings stay with its state when that is kept.
 func TestAnAPIAddonIsGivenItsSocket(t *testing.T) {
+	if wasmHost {
+		t.Skip("a Panel serves the API over a stream, not a socket (TestAnAPIAddonIsGivenItsStream)")
+	}
 	r := newRig(t)
 	api := &fakeAPI{}
 	r.m.SetAPI(api)

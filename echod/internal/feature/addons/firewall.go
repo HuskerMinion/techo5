@@ -47,13 +47,17 @@ var runTool = func(tool string, args ...string) error {
 type firewall struct {
 	run func(tool string, args ...string) error
 
+	// disabled is whether the firewall does nothing at all: on a Panel there are no iptables to ask,
+	// and a wasm module has no sockets to listen on anyway — its only stream is the one to the API.
+	disabled bool
+
 	mu     sync.Mutex
 	open   map[string][]catalog.Port // by add-on id: what is open for it now
 	broken string                    // what check last could not put back, said once
 }
 
 func newFirewall(run func(string, ...string) error) *firewall {
-	return &firewall{run: run, open: map[string][]catalog.Port{}}
+	return &firewall{run: run, disabled: wasmHost, open: map[string][]catalog.Port{}}
 }
 
 // rule is the rule for one port entry, after the chain name.
@@ -70,6 +74,9 @@ func jump() []string { return []string{"INPUT", "-i", iface, "-j", chain} }
 
 // reset empties the chain of whatever a daemon that went down without closing it left open.
 func (f *firewall) reset() {
+	if f.disabled {
+		return
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	for _, t := range tools {
@@ -91,7 +98,7 @@ func (f *firewall) ensure(tool string) error {
 // could not all be opened still runs, reachable from the device itself, and the card says why it may
 // not be from elsewhere.
 func (f *firewall) openFor(id string, ports []catalog.Port) error {
-	if len(ports) == 0 {
+	if len(ports) == 0 || f.disabled {
 		return nil
 	}
 	f.mu.Lock()

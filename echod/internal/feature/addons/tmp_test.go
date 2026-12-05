@@ -15,6 +15,9 @@ import (
 )
 
 func TestAddonTmpfsLifecycleBudgetAndStaleCleanup(t *testing.T) {
+	if wasmHost {
+		t.Skip("a Panel mounts no scratch tmpfs: a wasm module has no filesystem to scratch on")
+	}
 	r := newRig(t)
 	oldRunDir, oldMount, oldUnmount, oldTotal, oldMounts := RunDir, mountTmp, unmountTmp, memTotalMB, mountsFile
 	t.Cleanup(func() {
