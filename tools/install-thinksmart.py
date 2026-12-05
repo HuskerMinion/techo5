@@ -490,6 +490,21 @@ def model_of(devinfo):
     return m.decode('ascii') if MODEL_RE.fullmatch(m) else None
 
 
+# A unit whose devinfo lacks the model (one that ran another Android, such as LineageOS, keeps the serial
+# there but not the model) still has it in Lenovo's resource partition, where Lenovo's Rescue and Smart
+# Assistant reads it: at byte 0x4012CA on the units seen (#682). Only that sector is read, and only a
+# ZA69 model there is taken.
+RESOURCE_PART = 'resource'
+RESOURCE_MODEL_AT = 0x4012CA
+RESOURCE_MODEL_RE = re.compile(rb'(?<![A-Za-z0-9])(%s[A-Z0-9]{2,12})(?![A-Za-z0-9])' % MODEL_PREFIX.encode())
+
+
+def model_in_resource(sector):
+    """The ZA69 model in the resource partition's sector that holds RESOURCE_MODEL_AT, or None."""
+    m = RESOURCE_MODEL_RE.search(sector)
+    return m.group(1).decode('ascii') if m else None
+
+
 def masked(serial):
     """A serial as it is printed: enough to tell units apart at a glance, not the whole label."""
     return serial[:3] + '*' * max(len(serial) - 5, 3) + serial[-2:]
@@ -514,10 +529,30 @@ def unit_serial(edl, gpt, work):
         fail("this unit's devinfo holds no serial, so it cannot be told apart from another unit and its "
              "backup\n   cannot be named. Nothing was written.")
     model = model_of(sector)
-    if not model or not model.startswith(MODEL_PREFIX):
+    if not model:
+        model = resource_model(edl, gpt, work)
+    if not model:
+        fail("neither this unit's devinfo nor its %s partition names its model, so it is not known to be a %s\n"
+             "   (%s...). Nothing was written." % (RESOURCE_PART, BOARD_NAME, MODEL_PREFIX))
+    if not model.startswith(MODEL_PREFIX):
         fail("this unit's devinfo says model %s, not a %s (%s...). Nothing was written."
-             % (model or 'none', BOARD_NAME, MODEL_PREFIX))
+             % (model, BOARD_NAME, MODEL_PREFIX))
     return serial, model
+
+
+def resource_model(edl, gpt, work):
+    """The model from the resource partition, for a unit whose devinfo has none; or None."""
+    rp = gpt.named(RESOURCE_PART)
+    at = RESOURCE_MODEL_AT // SECTOR
+    if rp is None or rp.sectors <= at:
+        return None
+    path = os.path.join(work, 'thinksmart-resource.bin')
+    sector = edl.read(rp.first + at, 1, path)
+    os.remove(path)
+    model = model_in_resource(sector)
+    if model:
+        note("this unit's devinfo has no model; its resource partition says %s" % model)
+    return model
 
 
 def backup_name(serial):

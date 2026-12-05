@@ -48,3 +48,17 @@ func TestOnlyTheActionButtonListsMultiplePresses(t *testing.T) {
 		}
 	}
 }
+
+// What the add-ons are told of a press is what Home Assistant is: no repeats, and a double tap of the
+// action button only.
+func TestReported(t *testing.T) {
+	if !buttons.Here || !slices.Contains(order, buttons.Action) {
+		t.Skip("this build's board has no action button")
+	}
+	if b, k, ok := Reported(buttons.Event{Name: buttons.Action, Kind: buttons.DoubleTap}); !ok || b != "action" || k != DoublePress {
+		t.Errorf("action double tap: %q %q %v", b, k, ok)
+	}
+	if _, _, ok := Reported(buttons.Event{Name: buttons.Action, Kind: buttons.Repeat}); ok {
+		t.Error("a repeat was reported")
+	}
+}

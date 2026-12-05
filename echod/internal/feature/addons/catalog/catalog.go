@@ -52,11 +52,13 @@ const (
 // version brings (Version.Files), "api1", the add-on API's first level (Version.API, pkg/addonapi),
 // "screen1", its screen (the screen capability), "voice1", stage 3: its voice (the voice.events and
 // voice.transcripts capabilities) and Home Assistant reads and calls (ha.read and ha.call), and
-// "hold1", holding the screen (screen.hold), and "turn1", a look for the turn screen (turn.style). A
+// "hold1", holding the screen (screen.hold), "turn1", a look for the turn screen (turn.style), and
+// "device1", stage 4: the buttons, the device's state and its alarms (buttons, device.state,
+// alarms.read), which a version with voice.events may also require for the turn and near_miss events. A
 // version that
 // requires anything else is for a newer TECHO5, and is skipped. Each feature here is a field a version may use only when it requires the
 // feature: a device before stage 2 does not know the screen capability, and would refuse the catalog.
-var Features = []string{"files", addonapi.LevelAPI1, addonapi.LevelScreen1, addonapi.LevelVoice1, addonapi.LevelHold1, addonapi.LevelPanel1, addonapi.LevelTmp1, addonapi.LevelTurn1, addonapi.LevelLibrary1}
+var Features = []string{"files", addonapi.LevelAPI1, addonapi.LevelScreen1, addonapi.LevelVoice1, addonapi.LevelHold1, addonapi.LevelPanel1, addonapi.LevelTmp1, addonapi.LevelTurn1, addonapi.LevelLibrary1, addonapi.LevelDevice1}
 
 // Catalog is the whole file.
 type Catalog struct {
@@ -655,7 +657,18 @@ func (v Version) uses() []string {
 	if slices.Contains(v.Capabilities, addonapi.CapLibraryRead) || len(v.Libraries) > 0 {
 		f = append(f, addonapi.LevelLibrary1)
 	}
+	if slices.Contains(v.Capabilities, addonapi.CapButtons) || slices.Contains(v.Capabilities, addonapi.CapDeviceState) ||
+		slices.Contains(v.Capabilities, addonapi.CapAlarmsRead) {
+		f = append(f, addonapi.LevelDevice1)
+	}
 	return f
+}
+
+// mayRequire is whether the version may require f without a field of its own that uses it: device1
+// beside voice.events, for an add-on that relies on stage 4's turn and near_miss events, which come with
+// voice.events and no capability of their own.
+func (v Version) mayRequire(f string) bool {
+	return f == addonapi.LevelDevice1 && slices.Contains(v.Capabilities, addonapi.CapVoiceEvents)
 }
 
 // ValidIcon reports whether name is an icon this build can draw as an add-on's mark: spelled as the
@@ -805,7 +818,7 @@ func (v Version) validRequires(what string, format int) error {
 			return fmt.Errorf("catalog: %s requires %q, which this build does not know (%s)", what, f, strings.Join(Features, ", "))
 		case slices.Contains(v.Requires[:i], f):
 			return fmt.Errorf("catalog: %s requires %s twice", what, f)
-		case !slices.Contains(uses, f):
+		case !slices.Contains(uses, f) && !v.mayRequire(f):
 			return fmt.Errorf("catalog: %s requires %s but does not use it, which would keep it from older devices for nothing", what, f)
 		}
 	}
