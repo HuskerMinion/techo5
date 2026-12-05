@@ -693,6 +693,9 @@ func TestAPage1Version(t *testing.T) {
 	if err := ValidCapabilities([]string{addonapi.CapCommands, addonapi.CapScreenFull}); err == nil {
 		t.Error("screen.full without screen: taken")
 	}
+	if err := ValidCapabilities([]string{addonapi.CapCommands, addonapi.CapScreen, addonapi.CapScreenFull, addonapi.CapScreenHold}); err == nil {
+		t.Error("screen.full with screen.hold, a page with no way out: taken")
+	}
 
 	// A device before page1 skips it rather than refusing the catalog.
 	c := valid()
