@@ -625,7 +625,8 @@ class BootLogoMultiEntryAndRestore(unittest.TestCase):
                     return hashlib.sha256(bytes(self.flash)).hexdigest() + '  /dev/block/mmcblk0p7'
                 if cmd.startswith('sha256sum /data/local/tmp/techo5-logo.bin'):
                     return hashlib.sha256(self.files['/data/local/tmp/techo5-logo.bin']).hexdigest() + '  logo'
-                if 'conv=notrunc' in cmd:
+                if cmd.startswith('dd if=') and ' seek=' in cmd:
+                    assert 'conv=' not in cmd, 'TWRP dd refuses conv=: %r' % cmd
                     logo = self.files.pop('/data/local/tmp/techo5-logo.bin')
                     self.flash[e2['offset']:e2['offset'] + len(logo)] = logo
                     return ''
@@ -674,7 +675,8 @@ class BootLogoMultiEntryAndRestore(unittest.TestCase):
                     return hashlib.sha256(self.files['/tmp/techo5-logo.bin']).hexdigest() + '  logo'
                 if cmd.startswith('sha256sum /tmp/expdb.img'):
                     return hashlib.sha256(self.files['/tmp/expdb.img']).hexdigest() + '  expdb'
-                if 'conv=notrunc' in cmd:
+                if cmd.startswith('dd if=') and ' seek=' in cmd:
+                    assert 'conv=' not in cmd, 'TWRP dd refuses conv=: %r' % cmd
                     self.flash[e['offset']] ^= 0xff  # corrupt flash write
                     return ''
                 if 'if=/tmp/expdb.img' in cmd:

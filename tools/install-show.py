@@ -295,7 +295,9 @@ def put_logo(adb, parts, board):
     if adb.sh('sha256sum %s' % remote_logo).split(' ')[0] != LOGO_SHA:
         adb.sh('rm -f %s' % remote_logo)
         return "kept Amazon's boot logo: the logo changed on its way to the unit"
-    adb.sh('dd if=%s of=%s bs=1 seek=%d count=%d conv=notrunc 2>/dev/null; sync; '
+    # No conv=notrunc: TWRP's dd on these boards refuses conv= ("conv option disabled") and writes nothing,
+    # and a block device is never truncated anyway (#895).
+    adb.sh('dd if=%s of=%s bs=1 seek=%d count=%d 2>/dev/null; sync; '
            'rm -f %s' % (remote_logo, part, at, LOGO_SIZE, remote_logo))
     if flash_kaeru(k['length']) == k['logo']:
         return 'the TECHO5 boot logo written into expdb (p%d) and read back from the flash' % n

@@ -1058,7 +1058,9 @@ def put_logo(adb, folder):
     if first_word(adb.sh('sha256sum %s' % remote_logo)) != LK_LOGO_SHA:
         adb.sh('rm -f %s' % remote_logo)
         return "kept Amazon's boot logo: the logo changed on its way to the unit"
-    out = adb.sh('dd if=%s of=%s bs=1 seek=%d count=%d conv=notrunc && echo %s; sync; rm -f %s'
+    # No conv=notrunc: TWRP's busybox dd is built without conv= and writes nothing when given one (as for
+    # the A/B record below), and a block device is never truncated anyway.
+    out = adb.sh('dd if=%s of=%s bs=1 seek=%d count=%d && echo %s; sync; rm -f %s'
                  % (remote_logo, d, LK_LOGO_AT, LK_LOGO_SIZE, LK_DD_OK, remote_logo))
     after = lk_on_flash(adb)
     if after == LK_TECHO5:

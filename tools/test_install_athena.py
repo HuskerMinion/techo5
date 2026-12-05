@@ -1343,7 +1343,8 @@ class LKLogo(unittest.TestCase):
             m = re.match(r'sha256sum (\S+)$', cmd)
             if m:
                 return hashlib.sha256(self.files[m.group(1)]).hexdigest() + '  ' + m.group(1)
-            m = re.match(r'dd if=(\S+) of=%s bs=1 seek=(\d+) count=(\d+) conv=notrunc && echo (\S+)' % re.escape(d), cmd)
+            m = re.match(r'dd if=(\S+) of=%s bs=1 seek=(\d+) count=(\d+) && echo (\S+)' % re.escape(d), cmd)
+            assert 'conv=' not in cmd, 'TWRP dd refuses conv=: %r' % cmd
             if m:
                 if self.dd_fails:
                     return 'dd: write error'
