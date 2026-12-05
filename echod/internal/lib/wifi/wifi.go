@@ -266,6 +266,16 @@ func join(ctx context.Context, ssid, stanza string) error {
 	// fail at the 40 seconds this was, with the right passphrase, before a third joined. The web
 	// setup page gives the whole join 70 (setup.joinWifi).
 	deadline := time.Now().Add(60 * time.Second)
+	// Back to what worked, however the attempt ends. The reconfigure re-reads the file, which undoes
+	// the select above with it. On a context of its own: the caller's may be what ran out.
+	back := func() {
+		if len(old) > 0 {
+			_ = writeFile(Conf, string(old))
+		}
+		undo, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		_, _ = cli(undo, "reconfigure")
+	}
 	for time.Now().Before(deadline) {
 		st := Current(ctx)
 		if st.Connected && st.SSID == ssid {
@@ -282,15 +292,12 @@ func join(ctx context.Context, ssid, stanza string) error {
 		}
 		select {
 		case <-ctx.Done():
+			back()
 			return ctx.Err()
 		case <-time.After(time.Second):
 		}
 	}
-	// Back to what worked. The reconfigure re-reads the file, which undoes the select above with it.
-	if len(old) > 0 {
-		_ = writeFile(Conf, string(old))
-	}
-	_, _ = cli(ctx, "reconfigure")
+	back()
 	return fmt.Errorf("wifi: could not join %q (%s)", ssid, Current(ctx).State)
 }
 

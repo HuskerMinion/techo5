@@ -12,7 +12,8 @@ import (
 
 const (
 	scanFor = 20 * time.Second
-	joinFor = 45 * time.Second
+	// More than the join itself waits (wifi.Join's minute), so that it is the one to give up and say why.
+	joinFor = 75 * time.Second
 )
 
 type wifiState struct {
