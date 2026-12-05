@@ -226,10 +226,20 @@ func (s *vendorMBCL) run(xs [][]float32) {
 	for c := range xs {
 		y := grow(s.sum[c], n)
 		s.sum[c] = y
-		copy(y, s.bands[0][c])
-		for _, band := range s.bands[1:] {
-			for i, v := range band[c][:n] {
-				y[i] += v
+		if len(s.bands) == 4 {
+			b0 := s.bands[0][c][:n]
+			b1 := s.bands[1][c][:n]
+			b2 := s.bands[2][c][:n]
+			b3 := s.bands[3][c][:n]
+			for i := range y {
+				y[i] = b0[i] + b1[i] + b2[i] + b3[i]
+			}
+		} else {
+			copy(y, s.bands[0][c])
+			for _, band := range s.bands[1:] {
+				for i, v := range band[c][:n] {
+					y[i] += v
+				}
 			}
 		}
 	}
@@ -601,51 +611,203 @@ func (l *vendorLimiter) process1(x []float64) {
 	n := len(d)
 	front, gain, step, held, rel := l.front, l.gain, l.step, l.held, l.rel
 	k, ceiling, hold, release := l.gIn, l.ceiling, l.hold, l.release
-	for i, in := range x {
-		v := in * gain * k
-		x[i] = d[front]
-		d[front] = v
-
-		if peak := math.Abs(v); peak > ceiling {
-			r := ceiling / peak
-			gain *= r
-			ramp := (1 - r) / float64(n)
-			f := r
-			for j := front; j >= 0; j-- {
-				d[j] *= f
-				f += ramp
-			}
-			for j := n - 1; j > front; j-- {
-				d[j] *= f
-				f += ramp
-			}
-			held, rel = 1, 0
-			step = (1 - gain) / float64(release)
-		} else if held >= 1 {
-			if held >= hold {
-				held, rel = 0, 1
-				gain += step
-			} else {
-				held++
-			}
-		} else if rel > 0 {
-			gain += step
-			if rel >= release {
-				rel, gain, step = 0, 1, 0
-			} else {
-				rel++
-			}
+	i := 0
+	for i < len(x) {
+		end := i + (n - front)
+		if end > len(x) {
+			end = len(x)
 		}
-		if front++; front == n {
+		if held == 0 && rel == 0 {
+			// When idle, gain is exact 1.0, so in*1.0*k == in*k bit-for-bit.
+			for i < end {
+				v := x[i] * k
+				x[i] = d[front]
+				d[front] = v
+				if v > ceiling || v < -ceiling {
+					peak := v
+					if peak < 0 {
+						peak = -peak
+					}
+					r := ceiling / peak
+					gain *= r
+					ramp := (1 - r) / float64(n)
+					f := r
+					for j := front; j >= 0; j-- {
+						d[j] *= f
+						f += ramp
+					}
+					for j := n - 1; j > front; j-- {
+						d[j] *= f
+						f += ramp
+					}
+					held, rel = 1, 0
+					step = (1 - gain) / float64(release)
+					front++
+					i++
+					break
+				}
+				front++
+				i++
+			}
+			if front == n {
+				front = 0
+			}
+			continue
+		}
+		for i < end {
+			v := x[i] * gain * k
+			x[i] = d[front]
+			d[front] = v
+
+			if v > ceiling || v < -ceiling {
+				peak := v
+				if peak < 0 {
+					peak = -peak
+				}
+				r := ceiling / peak
+				gain *= r
+				ramp := (1 - r) / float64(n)
+				f := r
+				for j := front; j >= 0; j-- {
+					d[j] *= f
+					f += ramp
+				}
+				for j := n - 1; j > front; j-- {
+					d[j] *= f
+					f += ramp
+				}
+				held, rel = 1, 0
+				step = (1 - gain) / float64(release)
+			} else if held >= 1 {
+				if held >= hold {
+					held, rel = 0, 1
+					gain += step
+				} else {
+					held++
+				}
+			} else if rel > 0 {
+				gain += step
+				if rel >= release {
+					rel, gain, step = 0, 1, 0
+				} else {
+					rel++
+				}
+				if rel == 0 {
+					front++
+					i++
+					break
+				}
+			}
+			front++
+			i++
+		}
+		if front == n {
 			front = 0
 		}
 	}
 	l.front, l.gain, l.step, l.held, l.rel = front, gain, step, held, rel
 }
 
-// process3 is process for the four bands every vendor file has, written out: the same sections in the
-// same order, without the loops over splits and allpasses that the general case needs per sample.
-func (s *vendorSplit) process3(x []float32, g float64, b0, b1, b2, b3 []float64) {
+// sosLR4GainTo runs an identical Butterworth pair (s[0], s[1]) over x*g into dst, holding
+// coefficients and state in locals so every variable stays in VFP registers on 32-bit ARM.
+func sosLR4GainTo(s *[2]sos, dst []float64, x []float32, g float64) {
+	n := len(x)
+	if n == 0 {
+		return
+	}
+	b0, b1, b2, a1, a2 := s[0].b0, s[0].b1, s[0].b2, s[0].a1, s[0].a2
+	z1a, z2a := s[0].z1, s[0].z2
+	z1b, z2b := s[1].z1, s[1].z2
+	dst = dst[:n]
+	for j, in := range x {
+		v := float64(in) * g
+		y1 := b0*v + z1a
+		z1a = b1*v - a1*y1 + z2a
+		z2a = b2*v - a2*y1
+		y2 := b0*y1 + z1b
+		z1b = b1*y1 - a1*y2 + z2b
+		z2b = b2*y1 - a2*y2
+		dst[j] = y2
+	}
+	s[0].z1, s[0].z2 = z1a, z2a
+	s[1].z1, s[1].z2 = z1b, z2b
+}
+
+// sosLR4To runs an identical Butterworth pair (s[0], s[1]) over src into dst (may alias src).
+func sosLR4To(s *[2]sos, dst, src []float64) {
+	n := len(src)
+	if n == 0 {
+		return
+	}
+	b0, b1, b2, a1, a2 := s[0].b0, s[0].b1, s[0].b2, s[0].a1, s[0].a2
+	z1a, z2a := s[0].z1, s[0].z2
+	z1b, z2b := s[1].z1, s[1].z2
+	dst = dst[:n]
+	src = src[:n]
+	for j, v := range src {
+		y1 := b0*v + z1a
+		z1a = b1*v - a1*y1 + z2a
+		z2a = b2*v - a2*y1
+		y2 := b0*y1 + z1b
+		z1b = b1*y1 - a1*y2 + z2b
+		z2b = b2*y1 - a2*y2
+		dst[j] = y2
+	}
+	s[0].z1, s[0].z2 = z1a, z2a
+	s[1].z1, s[1].z2 = z1b, z2b
+}
+
+// sosRun runs one second-order section in place with coefficients and state held in locals.
+func sosRun(f *sos, x []float64) {
+	b0, b1, b2, a1, a2 := f.b0, f.b1, f.b2, f.a1, f.a2
+	z1, z2 := f.z1, f.z2
+	for j, v := range x {
+		y := b0*v + z1
+		z1 = b1*v - a1*y + z2
+		z2 = b2*v - a2*y
+		x[j] = y
+	}
+	f.z1, f.z2 = z1, z2
+}
+
+// sosPairRun runs two second-order sections in series over x in one pass with locals in registers.
+func sosPairRun(a, b *sos, x []float64) {
+	ab0, ab1, ab2, aa1, aa2 := a.b0, a.b1, a.b2, a.a1, a.a2
+	az1, az2 := a.z1, a.z2
+	bb0, bb1, bb2, ba1, ba2 := b.b0, b.b1, b.b2, b.a1, b.a2
+	bz1, bz2 := b.z1, b.z2
+	for j, v := range x {
+		y1 := ab0*v + az1
+		az1 = ab1*v - aa1*y1 + az2
+		az2 = ab2*v - aa2*y1
+		y2 := bb0*y1 + bz1
+		bz1 = bb1*y1 - ba1*y2 + bz2
+		bz2 = bb2*y1 - ba2*y2
+		x[j] = y2
+	}
+	a.z1, a.z2 = az1, az2
+	b.z1, b.z2 = bz1, bz2
+}
+
+// process3Band runs the four-band split band-by-band so each identical Butterworth pair keeps its
+// coefficients and delay state in FP registers without spilling on in-order ARM cores (both 32-bit
+// ARMv7 and 64-bit Cortex-A55).
+func (s *vendorSplit) process3Band(x []float32, g float64, b0, b1, b2, b3 []float64) {
+	n := len(x)
+	b0, b1, b2, b3 = b0[:n], b1[:n], b2[:n], b3[:n]
+	sosLR4GainTo(&s.lo[0], b0, x, g)
+	sosLR4GainTo(&s.hi[0], b3, x, g)
+	sosLR4To(&s.lo[1], b1, b3)
+	sosLR4To(&s.hi[1], b3, b3)
+	sosLR4To(&s.lo[2], b2, b3)
+	sosLR4To(&s.hi[2], b3, b3)
+	sosPairRun(&s.ap[1][0], &s.ap[2][0], b0)
+	sosRun(&s.ap[2][1], b1)
+}
+
+// process3Interleaved runs the four-band split per sample so wide out-of-order cores (amd64) can
+// overlap independent band chains in parallel.
+func (s *vendorSplit) process3Interleaved(x []float32, g float64, b0, b1, b2, b3 []float64) {
 	l0, h0 := &s.lo[0], &s.hi[0]
 	l1, h1 := &s.lo[1], &s.hi[1]
 	l2, h2 := &s.lo[2], &s.hi[2]

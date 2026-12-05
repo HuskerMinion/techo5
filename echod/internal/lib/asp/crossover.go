@@ -59,21 +59,15 @@ func (c *crossover) process(x []float32, out [][]float32) {
 	// spectrum above the ones before it.
 	for i, s := range c.splits {
 		band := out[i]
-		for j, v := range rest {
-			band[j] = s.low.step(v)
-			rest[j] = s.high.step(v)
-		}
+		s.low.runTo(band, rest)
+		s.high.run(rest)
 	}
 
 	// Put the bands already peeled off through the allpass of each later split, so that what comes
 	// back is the same signal delayed the same way rather than a comb.
 	for _, s := range c.splits {
 		for k, b := range s.compensated {
-			ap := s.allpass[k]
-			band := out[b]
-			for j, v := range band {
-				band[j] = ap.step(v)
-			}
+			s.allpass[k].run(out[b])
 		}
 	}
 }
@@ -87,10 +81,61 @@ func newLR4(fc float64, rate int, high bool) *lr4 {
 
 func (l *lr4) step(x float32) float32 { return l.b.step(l.a.step(x)) }
 
+// runTo runs both identical Butterworth sections of l over src into dst with coefficients and state
+// held in locals, keeping the float32 rounding between sections bit-exact to step.
+func (l *lr4) runTo(dst, src []float32) {
+	n := len(src)
+	if n == 0 {
+		return
+	}
+	a, b := l.a, l.b
+	b0, b1, b2, a1, a2 := a.b0, a.b1, a.b2, a.a1, a.a2
+	za1, za2 := a.z1, a.z2
+	zb1, zb2 := b.z1, b.z2
+	dst = dst[:n]
+	src = src[:n]
+	for i, v := range src {
+		in := float64(v)
+		o1 := b0*in + za1
+		za1 = b1*in - a1*o1 + za2
+		za2 = b2*in - a2*o1
+		in2 := float64(float32(o1))
+		o2 := b0*in2 + zb1
+		zb1 = b1*in2 - a1*o2 + zb2
+		zb2 = b2*in2 - a2*o2
+		dst[i] = float32(o2)
+	}
+	a.z1, a.z2 = za1, za2
+	b.z1, b.z2 = zb1, zb2
+}
+
+func (l *lr4) run(x []float32) { l.runTo(x, x) }
+
 // biquad is a direct form II transposed section.
 type biquad struct {
 	b0, b1, b2, a1, a2 float64
 	z1, z2             float64
+}
+
+// run filters x in place with coefficients and state held in locals, bit-exact to calling step on
+// each sample. An exact identity section with zero state is skipped.
+func (f *biquad) run(x []float32) {
+	if len(x) == 0 {
+		return
+	}
+	b0, b1, b2, a1, a2 := f.b0, f.b1, f.b2, f.a1, f.a2
+	z1, z2 := f.z1, f.z2
+	if b0 == 1 && b1 == 0 && b2 == 0 && a1 == 0 && a2 == 0 && z1 == 0 && z2 == 0 {
+		return
+	}
+	for i, v := range x {
+		in := float64(v)
+		out := b0*in + z1
+		z1 = b1*in - a1*out + z2
+		z2 = b2*in - a2*out
+		x[i] = float32(out)
+	}
+	f.z1, f.z2 = z1, z2
 }
 
 // step64 is step without the trip through float32, for a cascade run in double from end to end.
