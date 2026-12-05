@@ -85,6 +85,8 @@ func (o openAI) setup(c Config) []any {
 	}}
 }
 
+func (o openAI) startOfSpeech() []any { return nil }
+
 func (o openAI) audio(pcm16k []int16) any {
 	return map[string]any{"type": "input_audio_buffer.append", "audio": pcmBase64(upTo24k(pcm16k))}
 }

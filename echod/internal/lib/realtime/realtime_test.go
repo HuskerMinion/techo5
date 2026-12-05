@@ -446,3 +446,72 @@ func TestTranscriptionModelIsOpenAIsOnly(t *testing.T) {
 		}
 	}
 }
+
+// A follow-up turn on an open Gemini Live session must send a fresh activityStart before its audio,
+// because automaticActivityDetection is disabled and the previous turn ended with activityEnd.
+func TestGeminiFollowUpSendsActivityStart(t *testing.T) {
+	var seq []string
+	var active bool
+	f := &fakeServer{}
+	f.script = func(m map[string]any) []string {
+		if _, ok := m["setup"]; ok {
+			seq = append(seq, "setup")
+			return []string{`{"setupComplete":{}}`}
+		}
+		if ri, ok := m["realtimeInput"].(map[string]any); ok {
+			if _, ok := ri["activityStart"]; ok {
+				active = true
+				seq = append(seq, "activityStart")
+			}
+			if _, ok := ri["audio"]; ok {
+				if !active {
+					t.Errorf("audio sent while Gemini activity is not active (seq=%v)", seq)
+				}
+				seq = append(seq, "audio")
+			}
+			if _, ok := ri["activityEnd"]; ok {
+				seq = append(seq, "activityEnd")
+				if !active {
+					return nil
+				}
+				active = false
+				return []string{
+					`{"serverContent":{"outputTranscription":{"text":"ok"}}}`,
+					`{"serverContent":{"turnComplete":true}}`,
+				}
+			}
+		}
+		return nil
+	}
+	addr := f.start(t)
+	s, err := Dial(context.Background(), Config{Provider: Gemini, Key: "g-key", Endpoint: addr})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+
+	// Turn 1
+	_ = s.Audio(make([]int16, 160))
+	_ = s.Audio(make([]int16, 160))
+	_ = s.EndOfSpeech()
+	// A trailing frame racing past EndOfSpeech before the mic goroutine exits must be dropped,
+	// not trigger a spurious activityStart that cancels Gemini's reply.
+	_ = s.Audio(make([]int16, 160))
+	if evs := collect(t, s, Done); kinds(evs) != "saying,done" {
+		t.Fatalf("turn 1: %+v", evs)
+	}
+
+	// Turn 2 (follow-up on the same session)
+	_ = s.StartOfSpeech()
+	_ = s.Audio(make([]int16, 160))
+	_ = s.Audio(make([]int16, 160))
+	_ = s.EndOfSpeech()
+	if evs := collect(t, s, Done); kinds(evs) != "saying,done" {
+		t.Fatalf("turn 2: %+v", evs)
+	}
+
+	want := "setup,activityStart,audio,audio,activityEnd,activityStart,audio,audio,activityEnd"
+	if got := strings.Join(seq, ","); got != want {
+		t.Fatalf("wire sequence =\n  %s\nwant\n  %s", got, want)
+	}
+}
