@@ -77,6 +77,8 @@ func TestAddonPreviews(t *testing.T) {
 		// Buttons and chips wider than what they hold: their icon and label in their middle.
 		h.set("meals", addonapi.OnPage, widePage(), addonNow)
 		frame("addon-wide", scene{addonPage: addonPageOf(h, "meals")})
+		h.set("meals", addonapi.OnPage, smallControlsPage(), addonNow)
+		frame("addon-controls-small", scene{addonPage: addonPageOf(h, "meals")})
 		// More than a column or a card has room for: what does not fit whole is left out, never drawn
 		// over its neighbors or cut through.
 		h.set("meals", addonapi.OnPage, overflowPage(), addonNow)

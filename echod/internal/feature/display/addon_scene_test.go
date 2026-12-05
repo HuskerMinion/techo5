@@ -285,6 +285,13 @@ func controlsPage() addonapi.Block {
 		rows)
 }
 
+// smallControlsPage is controlsPage with its stepper small, a chip's height.
+func smallControlsPage() addonapi.Block {
+	page := controlsPage()
+	page.Children[1].Size = addonapi.SizeSmall
+	return page
+}
+
 // overflowPage is a page whose left column holds more than its row's room: a picture, a timer's bar, a
 // toggle and a stepper beside a list, over a status line and the way on, as an add-on might well send.
 func overflowPage() addonapi.Block {
@@ -788,6 +795,73 @@ func TestWidePressesCenterTheirLabels(t *testing.T) {
 		}
 		if seen != 4 {
 			t.Fatalf("%dx%d: %d pressable blocks laid out, want 4", sz.w, sz.h, seen)
+		}
+	}
+}
+
+// A small stepper is as tall as a chip, its − and + round buttons of a chip's size, on every screen, where
+// one of the default size is as tall as a button. It still takes a finger on − and + (at least 48 px with
+// the tap's reach), still sends its steps, and still draws the end of its range faint.
+func TestSmallStepper(t *testing.T) {
+	for _, screen := range []string{"show5", "show8", "spot"} {
+		size := AddonScreens[screen]
+		img := image.NewRGBA(image.Rect(0, 0, size.X, size.Y))
+		p := &paint{dst: img, w: size.X, h: size.Y, round: screen == "spot"}
+		if !p.round {
+			p.sNum, p.sDen = size.X, 960
+		}
+		m := p.sceneMetrics()
+		room := image.Rect(0, 0, size.X, size.Y)
+		for _, tc := range []struct {
+			size string
+			side int
+		}{{"", m.button}, {addonapi.SizeBody, m.button}, {addonapi.SizeSmall, m.chip}} {
+			st := addonapi.Stepper("servings", "Servings", 1, 1, 12, 1, "")
+			st.Size = tc.size
+			root := addonapi.Column(st)
+			if err := addonapi.ValidScene(addonapi.OnPage, root, nil); err != nil {
+				t.Fatalf("%s, size %q: %v", screen, tc.size, err)
+			}
+			lay := p.layoutScene(&root, room, false, nil)
+			var whole, minus, plus image.Rectangle
+			for _, b := range lay.boxes {
+				switch {
+				case b.b == nil || b.b.Type != addonapi.BlockStepper:
+				case b.step == -1:
+					minus = b.r
+				case b.step == 1:
+					plus = b.r
+				default:
+					whole = b.r
+				}
+			}
+			if whole.Dy() != tc.side {
+				t.Errorf("%s, size %q: the stepper is %d tall, want %d", screen, tc.size, whole.Dy(), tc.side)
+			}
+			for _, r := range []image.Rectangle{minus, plus} {
+				if r.Dx() != tc.side || r.Dy() != tc.side {
+					t.Errorf("%s, size %q: − or + is %v, want %d square", screen, tc.size, r.Size(), tc.side)
+				}
+			}
+			slop := p.s(4)
+			if reach := plus.Dy() + 2*slop; reach < 48 {
+				t.Errorf("%s, size %q: + takes a finger %d px tall", screen, tc.size, reach)
+			}
+			mid := func(r image.Rectangle) image.Point { return r.Min.Add(r.Size().Div(2)) }
+			if id, step, _ := lay.tapStepAt(mid(plus), slop, nil, image.Point{}); id != "servings" || step != 1 {
+				t.Errorf("%s, size %q: a tap on + is %q %d", screen, tc.size, id, step)
+			}
+			if id, step, _ := lay.tapStepAt(image.Pt(mid(minus).X, minus.Max.Y+slop-1), slop, nil, image.Point{}); id != "servings" || step != -1 {
+				t.Errorf("%s, size %q: a tap just under − is %q %d", screen, tc.size, id, step)
+			}
+			// At its min, − is faint and + is not: their fills, off the strokes, differ.
+			p.drawScene(lay, nil, image.Point{}, themePalette(), nil, nil)
+			off := func(r image.Rectangle) color.RGBA {
+				return img.RGBAAt(r.Min.X+r.Dx()/2, r.Min.Y+r.Dy()/5+1)
+			}
+			if off(minus) == off(plus) {
+				t.Errorf("%s, size %q: − at the min is drawn as + is, %v", screen, tc.size, off(minus))
+			}
 		}
 	}
 }
