@@ -1,0 +1,89 @@
+# A vX.Y.Z tag tests, builds and publishes a release of Polar for the Echo Show: the daemon, the
+# screen program and the installer, with checksums and a build provenance attestation (check one
+# with `gh attestation verify <file> --repo <this repository>`). A run started by hand builds the
+# same files as v0.0.0-dev and publishes nothing.
+#
+# Every action is pinned to a full commit SHA, with the release it belongs to beside it.
+name: release
+
+on:
+  push:
+    tags: ['v*.*.*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version: '1.27'
+          cache-dependency-path: echod/go.sum
+
+      - name: Version
+        id: ver
+        run: |
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then version="${GITHUB_REF_NAME}"; else version="v0.0.0-dev"; fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Test
+        working-directory: echod
+        run: go test ./...
+
+      - name: Build the daemon
+        working-directory: echod
+        env:
+          GOOS: linux
+          GOARCH: arm
+          GOARM: "7"
+          CGO_ENABLED: "0"
+        run: |
+          pkg=github.com/HuskerMinion/techo5/echod/internal/layout
+          ldflags="-s -w -X $pkg.Version=${{ steps.ver.outputs.version }} -X $pkg.GitCommit=$(git rev-parse --short HEAD) -X $pkg.BuildDate=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          go build -trimpath -ldflags "$ldflags" -o ../bin/echod-arm ./cmd/echod
+
+      - name: Build the screen program
+        working-directory: polar-screen
+        run: |
+          rustup target add aarch64-unknown-linux-musl
+          cargo build --release --locked --target aarch64-unknown-linux-musl
+          cp target/aarch64-unknown-linux-musl/release/polar-screen ../bin/
+
+      - name: Installer and checksums
+        run: |
+          cp tools/polar/install.sh tools/polar/rc.local bin/
+          cd bin && sha256sum echod-arm polar-screen install.sh rc.local > SHA256SUMS
+
+      - name: Attest build provenance
+        if: github.ref_type == 'tag'
+        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2.4.0
+        with:
+          subject-path: |
+            bin/echod-arm
+            bin/polar-screen
+            bin/install.sh
+            bin/rc.local
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: polar-${{ steps.ver.outputs.version }}
+          path: bin/*
+          if-no-files-found: error
+
+      - name: Publish the release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          notes="docs/releases/${GITHUB_REF_NAME}.md"
+          [ -f "$notes" ] || { echo "missing $notes"; exit 1; }
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "Polar ${GITHUB_REF_NAME#v}" --notes-file "$notes" bin/*

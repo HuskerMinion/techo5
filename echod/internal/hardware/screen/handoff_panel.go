@@ -33,6 +33,4 @@ func (d *Device) Revoke() {}
 
 func (d *Device) Reclaim() {}
 
-func (d *Device) Lend(bool) {}
-
 func (d *Device) Yielded() bool { return false }
