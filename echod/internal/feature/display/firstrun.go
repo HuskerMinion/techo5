@@ -117,7 +117,7 @@ func (d *Display) firstRunView(now time.Time) firstRunView {
 		v.lang, v.clock24 = firstrun.LanguageNow(), clock24.Load()
 	}
 	if v.name == "" {
-		v.name = "TECHO5"
+		v.name = "Polar"
 	}
 	if !firstrun.Pending() {
 		return v

@@ -39,7 +39,7 @@ func (r *renderer) welcomeCard(hint string) {
 func welcomeLines() []string {
 	name := config.Get().Device.Name
 	if name == "" {
-		name = "TECHO5"
+		name = "Polar"
 	}
 	if !hasMicrophone() {
 		return []string{

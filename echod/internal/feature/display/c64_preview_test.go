@@ -68,10 +68,10 @@ func TestC64HomeDraws(t *testing.T) {
 	}
 }
 
-// TECHO5 BASIC's banner says the version and the memory, and both lines fit the screen's 40 columns.
+// Polar BASIC's banner says the version and the memory, and both lines fit the screen's 40 columns.
 func TestBASICBanner(t *testing.T) {
 	top, second := c64Banner(skinBASIC)
-	if !strings.Contains(top, "TECHO5 BASIC") || !strings.Contains(second, "BYTES FREE") {
+	if !strings.Contains(top, "POLAR BASIC") || !strings.Contains(second, "BYTES FREE") {
 		t.Errorf("banner %q / %q", top, second)
 	}
 	for _, l := range []string{top, second} {

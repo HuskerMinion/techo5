@@ -71,8 +71,8 @@ func Export(c Config, model, software string) ([]byte, error) {
 }
 
 var (
-	errNotSettings = errors.New("that is not a TECHO5 settings file")
-	errTooNew      = errors.New("that settings file is from a newer version of TECHO5; update this device first")
+	errNotSettings = errors.New("that is not a Polar settings file")
+	errTooNew      = errors.New("that settings file is from a newer version of Polar; update this device first")
 )
 
 // Restoration is what a settings file makes of a device's settings.

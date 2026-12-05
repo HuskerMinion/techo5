@@ -482,7 +482,7 @@ func (u *Firmware) state(found update.Manifest) esphome.UpdateState {
 	return esphome.UpdateState{
 		CurrentVersion: layout.Version,
 		LatestVersion:  latest,
-		Title:          "TECHO5 (" + u.Channel().Label() + " channel)",
+		Title:          "Polar (" + u.Channel().Label() + " channel)",
 		ReleaseSummary: found.Notes,
 		ReleaseURL:     found.ReleaseURL,
 	}

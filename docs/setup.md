@@ -1838,7 +1838,11 @@ entities exposed to Assist. The token is for that Home Assistant only: when the 
 another Home Assistant's address, the token is cleared. Leaving Home Assistant clears it too. Without it, it has the device's own abilities (timers, alarms, the radio,
 the volume). Either way the same rule as for the device's own assistant holds: once a turn has read
 the web, a calendar or anything else from outside, nothing that changes anything runs in it, and none
-of the provider's own tools (its web search, code, files) are ever turned on.
+of the provider's own tools (code, files) are ever turned on.
+
+**Gemini can search the web** with Google Search, which is on for every Gemini realtime session. The
+search runs on Google's side, so the rule above does not cover it: after a search the model can still
+use the device's own abilities in the same turn.
 
 An entity whose state is free text written by someone outside your home can carry instructions aimed
 at the model: a media player's title (an internet radio station names its songs), the companion app's

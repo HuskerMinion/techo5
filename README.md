@@ -1,6 +1,31 @@
 <p align="center">
-  <img src="logo/TECHO5_logo.png" alt="TECHO5" width="220">
+  <img src="logo/polar.png" alt="Polar" width="260">
 </p>
+
+<p align="center">
+  Polar is a fork of <a href="https://github.com/HuskerMinion/techo5">TECHO5</a>, with its own interface for the screen (<a href="polar-ui/README.md">polar-ui</a>).<br>
+  <sub>Bear: <a href="https://www.svgrepo.com/svg/481536/polar-bear-3">Polar Bear 3</a> by Icooon Mono, public domain.</sub>
+</p>
+
+## What Polar changes
+
+Polar is built on TECHO5 and tried on one device, an **Echo Show 8, 1st gen**. On top of it:
+
+| Area | Change |
+|---|---|
+| Name and logo | What people see says Polar, with a bear on the boot screen. Paths, firewall chains, signing and the other TECHO5 products keep their names. The bootloader's picture is not changed. |
+| Boot screen | A progress bar (network, clock, then the web interface or Home Assistant) in place of the arcs and the waiting text. With no Home Assistant it leaves as soon as everything is there, not after a minute. |
+| Gemini realtime voice | Can search the web with Google Search. The device cannot lock out actions after such a search, as it does for its own web tools. |
+| Web interface | [polar-ui](polar-ui/README.md): pages in HTML, CSS and JavaScript drawn on the device by Chromium. The clock runs; the full set of screens is a prototype with simulated data, not yet connected. |
+| dashcast | Runs with no Home Assistant, showing only its web pages, and can serve them itself. |
+| Updates | Looked for in [this repository's releases](https://github.com/fraa2a/polar/releases). There are none yet, so a Polar build installs no updates. |
+
+**Installing:** Polar has no releases of its own. Install TECHO5 with its installer (the steps below,
+which download TECHO5's releases), then build Polar's daemon from this repository and run it as
+[docs/building.md](docs/building.md) describes.
+
+**The rest of this page, and `docs/`, come from TECHO5** with the name changed: version numbers,
+release notes, other devices and download links are TECHO5's.
 
 <h3 align="center">Your Echo, rebuilt. Linux inside, Home Assistant in charge, no Amazon cloud.</h3>
 
@@ -17,9 +42,9 @@
 <p align="center">
   <a href="#whats-new">What's new</a> ·
   <a href="#built-on-echolocal">Built on EchoLocal</a> ·
-  <a href="#why-techo5">Why</a> ·
+  <a href="#why-polar">Why</a> ·
   <a href="#screenshots">Screenshots</a> ·
-  <a href="#stock-vs-techo5">Stock vs TECHO5</a> ·
+  <a href="#stock-vs-polar">Stock vs Polar</a> ·
   <a href="#install">Install</a> ·
   <a href="#under-the-hood">Under the hood</a> ·
   <a href="#made-possible-by">Credits</a> ·
@@ -35,14 +60,13 @@
 > run, with Fire OS kept as the way back or, if you choose, TECHO5 in both slots:
 > [TECHO5 Dot](https://github.com/HuskerMinion/techo5-dot#echo-dot-4th-gen).
 
-**TECHO5** (Tech Echo 5) is open firmware that turns smart displays and speakers into fast, private Home
+**Polar**, like TECHO5, is open firmware that turns smart displays and speakers into fast, private Home
 Assistant devices, voice satellites where they have microphones: **Amazon's Echo Show 5 and Show 8**
 (both generations of each), the **Echo Spot**, the **Echo Dot** 2nd, 3rd, 4th and 5th gen, the **Echo
 2nd gen** and the **Echo Input**, Lenovo's **ThinkSmart View** desk display and the **Skylight Calendar
 15** wall calendar. It replaces Fire OS and Alexa (or the device's own Android) with a small Alpine
 Linux image and one Go daemon: a touch screen of its own on the Shows, the Spot, the ThinkSmart View and
-the Skylight, and its light ring on the Dots. It started on the Show 5, which is where the name comes
-from.
+the Skylight, and its light ring on the Dots.
 
 **No unlock needed: [TECHO5 Panel](https://github.com/HuskerMinion/techo5-panel)** is an Android app
 with the same daemon inside, for the **Meta Portal** and **Android tablets** (Android 7.1 or later: a
@@ -76,7 +100,7 @@ but no port yet. All of them run the same daemon:
 
 Every other device amonet opens is a Fire tablet.
 
-The **Skylight Calendar 15** is a wall calendar with a 1920x1080 touch screen. TECHO5 puts its own
+The **Skylight Calendar 15** is a wall calendar with a 1920x1080 touch screen. Polar puts its own
 64-bit mainline kernel and the same daemon on it, over adb, after a full backup. It has no microphone,
 so it's a screen and a speaker: no wake word, voice, phone calls or intercom.
 
@@ -263,12 +287,12 @@ The bigger changes of September to December 2026. Every release lists the rest.
   Assistant's encrypted connection, the setup page while Remote setup is on, and SSH when it's on get
   in. [docs/tailscale.md](docs/tailscale.md)
 - 🆕 **The Skylight Calendar 15** (v1.3.0). Not an Echo: the 15-inch wall calendar (150-CAL) runs
-  TECHO5 on its own 64-bit mainline Linux kernel. Touch, the calendar, photos, dashboards, music and
+  Polar on its own 64-bit mainline Linux kernel. Touch, the calendar, photos, dashboards, music and
   the radio, Bluetooth, the light sensor and the clock work. It has no microphone, so there's no wake
   word or voice, and no phone calls or intercom. One command installs it over adb from its stock
   firmware, after a full backup of the unit; it has been tried on one unit. Install:
   [docs/install-skylight.md](docs/install-skylight.md)
-- 📱 **TECHO5 on a tablet, no unlock** (v1.3.0). TECHO5 Panel is an Android app with the same daemon
+- 📱 **Polar on a tablet, no unlock** (v1.3.0). TECHO5 Panel is an Android app with the same daemon
   inside: Home Assistant adds it like an Echo, with the same wake words, screens, timers, alarms,
   intercom and announcements. No unlock and no root, on tablets and the Meta Portal. Tested on a Fire
   HD 8 (10th gen), a Galaxy Tab S6 Lite and a Meta Portal (2nd gen); other Android 8.0+ tablets may
@@ -341,7 +365,7 @@ The bigger changes of September to December 2026. Every release lists the rest.
   holds at full between close alarms and through a snooze ([#161](https://github.com/HuskerMinion/techo5/issues/161)),
   and the setup page takes your own sounds and wake word models ([#160](https://github.com/HuskerMinion/techo5/issues/160)).
   Thanks to [@7rozen7ear](https://github.com/7rozen7ear).
-- 🆕 **The Echo Show 8 2nd gen** (v1.2.16). TECHO5 now runs on the 2021 Show 8 (`athena`), on its own
+- 🆕 **The Echo Show 8 2nd gen** (v1.2.16). Polar now runs on the 2021 Show 8 (`athena`), on its own
   64-bit mainline Linux kernel: the first OS other than Fire OS on it. Screen, touch, all four mics,
   the speaker, Bluetooth, Wi-Fi and the light sensor work. The story and the board:
   [TECHO5 ATHENA](https://github.com/HuskerMinion/techo5-athena). Install:
@@ -490,7 +514,7 @@ Which to use, how to set it up and what each can do: **[docs/dashboards.md](docs
   every Wednesday at 8 to take the trash out") with the automation in
   [docs/actions.md](docs/actions.md#stop-a-ring-and-set-reminders-by-voice).
   [Screenshot](docs/screenshots/alarm-editor.png)
-- 🔁 **A Restart button** in Home Assistant for every device (v0.8.13): restarts the TECHO5 software
+- 🔁 **A Restart button** in Home Assistant for every device (v0.8.13): restarts the Polar software
   the way an update does, for when something is stuck and you'd rather not unplug it.
 - 🌧️ **Sleep sounds** (v0.8.14). "Play the sounds of rain" no longer brings up the forecast, and a
   sound file served by Home Assistant shows its own name on the now-playing page. The sound comes
@@ -505,17 +529,17 @@ Which to use, how to set it up and what each can do: **[docs/dashboards.md](docs
 
 ## Built on EchoLocal
 
-TECHO5 started from **[EchoLocal](https://github.com/ygelfand/echolocal)** by Yuri Gelfand (MIT),
+Polar started from **[EchoLocal](https://github.com/ygelfand/echolocal)** by Yuri Gelfand (MIT),
 which already turns the Echo Dot 2 (`biscuit`, the same MT8163 family) into an ESPHome-native Home
-Assistant satellite, with a single static Go daemon that drives the hardware directly. TECHO5's
+Assistant satellite, with a single static Go daemon that drives the hardware directly. Polar's
 `echod` is that daemon, vendored and ported to the Show 5's `cronos`, and much of it is still
 EchoLocal's code: the wake word engine, the ALSA client and the service framework almost unchanged,
-and the voice satellite, media player and component registry grown from EchoLocal's own. What TECHO5
+and the voice satellite, media player and component registry grown from EchoLocal's own. What Polar
 added is the Show's hardware, the screen, the camera, Bluetooth, the update and
 slot system, phone calls, and a minimal Alpine root filesystem in place of Android. See
 [NOTICE](NOTICE) for the full attribution and EchoLocal's license.
 
-## Why TECHO5
+## Why Polar
 
 |  |  |
 |---|---|
@@ -524,7 +548,7 @@ slot system, phone calls, and a minimal Alpine root filesystem in place of Andro
 | 🎙️ **Two wake words, two assistants** | microWakeWord runs on the device and listens for two wake words at once, each with its own Home Assistant assistant: "Okay Nabu" for a local one and "Hey Jarvis" for a cloud one, say. Each has its own sensitivity, sounds, ring and follow-up. Twelve words come with it ("Alexa", "Okay Nabu", "Hey Jarvis", "Hey Mycroft", "Computer" and more), and you can add your own. Say "stop", with no wake word, to stop an alarm, an answer or the music. Echo cancellation keeps it listening over music. [docs/setup.md](docs/setup.md#two-wake-words-two-assistants) |
 | 🧠 **Voice without Home Assistant, if you want** | Instead of Assist, the device can use your own speech servers (Wyoming: faster-whisper and Piper) and a chat model (llama.cpp, Ollama or anything OpenAI-style). It sets timers and alarms, plays the radio, the news update you ask for (Fox, NPR, ABC or your own) and Music Assistant, changes the volume and calls other devices, and can look things up with SearXNG. Or answer a wake word with a realtime voice at OpenAI, xAI or Gemini, with your own key. [docs/setup.md](docs/setup.md#voice-without-home-assistant) |
 | 🔐 **Secure by default** | SSH is keys-only and off until you turn it on; keys arrive only through Home Assistant. The camera and screen web pages start closed, and a firewall lets in nothing on Wi-Fi but what the device serves. No password logins, not even in rescue. |
-| 💾 **Easy on the flash** | The built-in storage is what wears out first on an old Echo, so TECHO5 keeps what changes often in memory: Bluetooth's name cache, temporary files, wake clips waiting to be sent. It saves its log every few minutes rather than every few seconds. Measured on a Show 8 2nd gen, about 35 MB written a day, roughly 95% less than before v1.6.53. |
+| 💾 **Easy on the flash** | The built-in storage is what wears out first on an old Echo, so Polar keeps what changes often in memory: Bluetooth's name cache, temporary files, wake clips waiting to be sent. It saves its log every few minutes rather than every few seconds. Measured on a Show 8 2nd gen, about 35 MB written a day, roughly 95% less than before v1.6.53. |
 | 🔄 **Updates that can't brick it** | Signed releases install over the air from Home Assistant's update card into the spare of two root filesystem slots, boot on trial, and fall back on their own if the new one doesn't settle. Follow the stable or the dev channel, and let it install on its own between 2 and 5 AM if you like. |
 | 📺 **A screen that's actually useful** | Clock and weather, the conversation as it happens, a glance strip of chips from Home Assistant along the foot of the clock, a calendar, now playing with song, cover art and lyrics, your Home Assistant dashboards, forecasts, a live rain radar, official weather alerts (the National Weather Service's in the U.S., MeteoAlarm's in Europe), live cameras from Home Assistant or go2rtc, up to six at once, notifications, timers and alarms, Wi-Fi setup, Home Assistant's to-do and shopping lists, 13 themes, ten fonts, ten languages (five with the whole screen translated, Spanish part of it, and Dutch, Portuguese and Russian the clock and weather), and 15 clock styles you swipe between. Auto-brightness follows the room's light. |
 | 📅 **A calendar on the screen** | Home Assistant's calendars, or any calendar's own iCal link: a day and a week on their hours, the month, Coming up with the weather, event icons and countdowns, pop-ups for the calendars you choose, and the next event under the clock. [docs/setup.md](docs/setup.md#calendar) |
@@ -573,9 +597,9 @@ Echo Show 8 and the Echo Spot, are in [docs/screenshots](docs/screenshots/README
   <em>The <strong>Echo Spot</strong> takes the same twenty minutes across its round face.</em>
 </p>
 
-## Stock vs TECHO5
+## Stock vs Polar
 
-| | Stock Echo Show (Alexa) | TECHO5 |
+| | Stock Echo Show (Alexa) | Polar |
 |---|---|---|
 | Operating system | Fire OS (Android) | Alpine Linux, one daemon |
 | Voice assistant | Alexa, in Amazon's cloud | Home Assistant Assist, with any pipeline you run, a different one for each wake word; or your own speech servers and chat model, with no Home Assistant |
@@ -627,7 +651,7 @@ what your room really says, so a model you train fits it:
 
 For a word that isn't in the list, or one that hears your voice better, use
 **[wakesmith](https://github.com/HuskerMinion/wakesmith)**, our wake word trainer. It trains microWakeWord models
-(what TECHO5 runs) and openWakeWord models on your own computer, on an NVIDIA or Intel Arc GPU or the CPU alone, from a page in your browser. It mixes
+(what Polar runs) and openWakeWord models on your own computer, on an NVIDIA or Intel Arc GPU or the CPU alone, from a page in your browser. It mixes
 synthetic speech with real voices: takes you record in the browser, your device's saved
 [wake word clips](docs/setup.md#wake-word-clips), and Common Voice. Every model is scored on
 recordings it never trained on, so you can compare runs before you pick a cutoff. Load the result on
@@ -691,7 +715,7 @@ v1.0.1 needs the new boot image so a quick tap to unmute no longer leaves the ca
 ([updating the boot image](docs/install.md#updating-the-boot-image)).
 
 **Echo Show 8 2nd gen (2021, `athena`)** installs differently. There's no LineageOS for it: after
-the saiyaku-athena unlock, `tools/install-athena.py` puts TECHO5's own 64-bit mainline kernel and the
+the saiyaku-athena unlock, `tools/install-athena.py` puts Polar's own 64-bit mainline kernel and the
 system on it from TWRP, backing up every partition first. Three of the screen panels Amazon used are
 tested on that kernel; the installer checks yours, and others install with `--force-panel`. An opt-in
 boot layer falls back to the other slot by itself if a new kernel doesn't start. Every step:
@@ -699,7 +723,7 @@ boot layer falls back to the other slot by itself if a new kernel doesn't start.
 [TECHO5 ATHENA](https://github.com/HuskerMinion/techo5-athena).
 
 **Skylight Calendar 15 (150-CAL)** isn't an Echo and needs no unlock. On its stock firmware
-(D156.V1.3) adb is open, and `tools/install-skylight.py` backs up the whole eMMC, then puts TECHO5's
+(D156.V1.3) adb is open, and `tools/install-skylight.py` backs up the whole eMMC, then puts Polar's
 own 64-bit mainline kernel and the system on it. The installer knows that one firmware and refuses any
 other. It has been tried on one unit, and the way back in Loader mode hasn't been tried yet, so keep
 the backup. Every step: **[docs/install-skylight.md](docs/install-skylight.md)**. The hardware:
@@ -709,7 +733,7 @@ the backup. Every step: **[docs/install-skylight.md](docs/install-skylight.md)**
 
 | Layer | What |
 |---|---|
-| Boot | Amazon's LK, unlocked with amonet; the LineageOS 4.9 kernel rebuilt with Bluetooth; a rescue initramfs that picks a slot. On the 2nd gen Show 8: saiyaku-athena and TECHO5's own Linux 6.18 kernel ([source](tools/linux/athena/kernel)), with an opt-in U-Boot boot layer that gives each slot its own kernel. On the Skylight Calendar 15: its stock U-Boot and TECHO5's own Linux 6.18 kernel ([source](tools/linux/skylight/kernel)) |
+| Boot | Amazon's LK, unlocked with amonet; the LineageOS 4.9 kernel rebuilt with Bluetooth; a rescue initramfs that picks a slot. On the 2nd gen Show 8: saiyaku-athena and Polar's own Linux 6.18 kernel ([source](tools/linux/athena/kernel)), with an opt-in U-Boot boot layer that gives each slot its own kernel. On the Skylight Calendar 15: its stock U-Boot and Polar's own Linux 6.18 kernel ([source](tools/linux/skylight/kernel)) |
 | System | Alpine Linux armv7 in two root filesystem slots, read-only, with a trial-and-commit boot counter |
 | Daemon | `echod`, one Go binary: audio, wake word, echo cancellation, screen renderer, touch, camera ISP, Bluetooth, updates |
 | Home Assistant | The native ESPHome API: voice satellite, media player, camera, update entity, dozens of settings |
@@ -725,7 +749,7 @@ the backup. Every step: **[docs/install-skylight.md](docs/install-skylight.md)**
   [wakesmith](https://github.com/HuskerMinion/wakesmith), or by hand in any language.
 - [CONTRIBUTING.md](CONTRIBUTING.md): reporting problems, trying a build on your device, and pull requests.
 - [Add-ons others have made](docs/external-asp.md#add-ons-others-have-made): extras made and kept by
-  their authors, not by TECHO5, that run from userdata and outlast updates. Those in TECHO5's catalog are
+  their authors, not by Polar, that run from userdata and outlast updates. Those in TECHO5's catalog are
   installed from the setup page ([Add-ons](docs/setup.md#add-ons)). Making one of your own:
   [running something at boot](docs/setup.md#running-something-of-your-own-at-boot), and
   [getting it listed](docs/setup.md#getting-an-add-on-listed).
@@ -741,12 +765,12 @@ Echo Show 8 port, which lives here in this repository.
 
 ## Made possible by
 
-TECHO5 exists because of these projects and the people behind them. The codename badges in the device
+Polar exists because of these projects and the people behind them. The codename badges in the device
 table are photos from Wikimedia Commons; who took each one, and its license, is in
 [docs/images/badges/CREDITS.md](docs/images/badges/CREDITS.md).
 
 **The path here**
-- [EchoLocal](https://github.com/ygelfand/echolocal) (MIT, Yuri Gelfand): the daemon TECHO5 is built
+- [EchoLocal](https://github.com/ygelfand/echolocal) (MIT, Yuri Gelfand): the daemon Polar is built
   on (see [Built on EchoLocal](#built-on-echolocal)), and
   [go-esphome-device](https://github.com/ygelfand/go-esphome-device), the ESPHome device API it speaks.
 - **amonet-cronos and kaeru** (k4y0z, [R0rt1z2](https://github.com/R0rt1z2)): the bootloader unlock
@@ -767,10 +791,10 @@ table are photos from Wikimedia Commons; who took each one, and its license, is 
   that [Getting started](docs/getting-started.md) and the cross-platform installers are based on.
 - **LineageOS 18.1 for `cronos`** (unofficial, R0rt1z2), built on
   [Amazon's GPL kernel source](https://github.com/amazon-oss/android_kernel_amazon_mt8163): the
-  kernel TECHO5 rebuilds and the vendor drivers it keeps. [TWRP](https://twrp.me/) stays as the way back.
+  kernel Polar rebuilds and the vendor drivers it keeps. [TWRP](https://twrp.me/) stays as the way back.
 - ShowAssist and the
   [View Assist Companion App](https://github.com/msp1974/ViewAssistCompanionApp) (Mark Parker): what
-  ran the Show before TECHO5, and the first proof it could be a Home Assistant satellite.
+  ran the Show before Polar, and the first proof it could be a Home Assistant satellite.
 - [jxlarrea/lineageos-echo-show-camera](https://github.com/jxlarrea/lineageos-echo-show-camera):
   the OV02B10 camera driver and sensor fixes, the privacy latch, and echo cancellation work on the
   Echo Show family.
@@ -838,4 +862,4 @@ Android and any app on the screen keep running, silently.
 
 MIT. See [LICENSE](LICENSE) and [NOTICE](NOTICE).
 
-TECHO5 isn't affiliated with Amazon. Echo and Alexa are trademarks of Amazon.com, Inc.
+Polar isn't affiliated with Amazon. Echo and Alexa are trademarks of Amazon.com, Inc.

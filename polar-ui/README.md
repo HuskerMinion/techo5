@@ -9,7 +9,9 @@ leave alone.
 
 ## Files
 
-- `www/index.html`: the page. It reloads itself when the file on the device changes.
+- `www/`: the interface, plain HTML, CSS and JavaScript with no build step. It reloads itself when a file
+  on the device changes.
+- `www/js/bridge.js`: what the page knows about the device. For now it is simulated.
 - `start.sh`: mounts what the 64-bit root needs and starts `dashcast` in it.
 
 ## On the device
@@ -17,14 +19,14 @@ leave alone.
 1. A 64-bit Alpine root at `/data/apps/webui/root` with the packages `chromium` and `font-inter`.
 2. `dashcast` built with `GOOS=linux GOARCH=arm64 CGO_ENABLED=0`, copied to
    `/data/apps/webui/root/usr/local/bin/dashcast`.
-3. `www/index.html` copied to `/data/apps/webui/root/srv/www/`, and `start.sh` to
+3. The contents of `www/` copied to `/data/apps/webui/root/srv/www/`, and `start.sh` to
    `/data/apps/webui/`.
 4. `/data/techo5-linux/rc.local` running `/data/apps/webui/start.sh`, so it starts at boot.
 5. The dashboard set to *Streamed*, server `127.0.0.1:9555`, the key from `/data/apps/webui/key`,
    page *Web: Polar*, shown when idle.
 
-To change the interface afterwards, copy the page over again:
+To change the interface afterwards, copy the files over again:
 
 ```
-scp -O polar-ui/www/index.html root@<address>:/data/apps/webui/root/srv/www/
+scp -O -r polar-ui/www/. root@<address>:/data/apps/webui/root/srv/www/
 ```

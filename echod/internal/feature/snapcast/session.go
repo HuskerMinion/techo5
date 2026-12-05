@@ -202,7 +202,7 @@ func (s *session) sendHello() error {
 		ID:                        s.mac,
 		Instance:                  1,
 		MAC:                       s.mac,
-		OS:                        "TECHO5",
+		OS:                        "Polar",
 		SnapStreamProtocolVersion: 2,
 		Version:                   "0.34.0",
 	})

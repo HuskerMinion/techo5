@@ -28,7 +28,7 @@ import (
 // cameras; nothing an RTSP server does beyond one stream to a few viewers.
 
 const (
-	realm = "TECHO5 camera"
+	realm = "Polar camera"
 
 	// loginWithin is how long a connection has from being opened to logging in, whatever it sends
 	// meanwhile.
@@ -193,7 +193,7 @@ func (s *session) reply(req request, status string, headers []string, body strin
 	var b strings.Builder
 	b.WriteString("RTSP/1.0 " + status + "\r\n")
 	b.WriteString("CSeq: " + req.headers["cseq"] + "\r\n")
-	b.WriteString("Server: TECHO5\r\n")
+	b.WriteString("Server: Polar\r\n")
 	for _, h := range headers {
 		b.WriteString(h + "\r\n")
 	}
@@ -228,7 +228,7 @@ func (s *session) handle(req request) bool {
 	}
 	switch req.method {
 	case "DESCRIBE":
-		sdp := "v=0\r\no=- " + randomDigits() + " 1 IN IP4 0.0.0.0\r\ns=TECHO5 camera\r\nc=IN IP4 0.0.0.0\r\nt=0 0\r\n" +
+		sdp := "v=0\r\no=- " + randomDigits() + " 1 IN IP4 0.0.0.0\r\ns=Polar camera\r\nc=IN IP4 0.0.0.0\r\nt=0 0\r\n" +
 			"m=video 0 RTP/AVP " + strconv.Itoa(rtpjpeg.PayloadType) + "\r\na=rtpmap:" + strconv.Itoa(rtpjpeg.PayloadType) +
 			" JPEG/" + strconv.Itoa(rtpjpeg.ClockRate) + "\r\na=control:track1\r\n"
 		base := strings.TrimSuffix(req.uri, "/") + "/"

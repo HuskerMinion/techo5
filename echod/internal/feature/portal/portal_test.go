@@ -394,7 +394,7 @@ func TestSSID(t *testing.T) {
 	if got := ssidFor("02:00:00:aa:bc:12"); got != "TECHO5-BC12" {
 		t.Errorf("ssidFor = %q", got)
 	}
-	if got := ssidFor(""); got != "TECHO5" {
+	if got := ssidFor(""); got != "Polar" {
 		t.Errorf("no address: %q", got)
 	}
 }

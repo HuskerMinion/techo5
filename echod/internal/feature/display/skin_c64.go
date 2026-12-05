@@ -30,7 +30,7 @@ import (
 // the weather, any timers and the next alarm as lines of their own, and the cursor blinking under them
 // as the computer's does. Every line has an empty row above and below it.
 //
-// Commodore 64 shows the computer's own banner. TECHO5 BASIC shows the version running and this
+// Commodore 64 shows the computer's own banner. POLAR BASIC shows the version running and this
 // device's memory: all of it, and what is free, read as the screen is drawn.
 
 // The skin's colors: the border, the screen, the characters, and the clock's white.
@@ -205,9 +205,9 @@ func c64Banner(sk string) (string, string) {
 	if sk != skinBASIC {
 		return "**** COMMODORE 64 BASIC V2 ****", "64K RAM SYSTEM  38911 BASIC BYTES FREE"
 	}
-	top := "**** TECHO5 BASIC " + upper(layout.Version) + " ****"
+	top := "**** POLAR BASIC " + upper(layout.Version) + " ****"
 	if len(top) > c64Cols {
-		top = "TECHO5 BASIC " + upper(layout.Version)
+		top = "POLAR BASIC " + upper(layout.Version)
 	}
 	total, free := memory()
 	second := fmt.Sprintf("%dM RAM SYSTEM  %d BYTES FREE", total>>20, free)

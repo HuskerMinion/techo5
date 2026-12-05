@@ -184,10 +184,10 @@ func (f *Feature) answer(op, profile, host string, media bool) (string, bool) {
 		return `<tds:GetServiceCapabilitiesResponse><tds:Capabilities><tds:Network/><tds:Security UsernameToken="true"/>
 <tds:System/></tds:Capabilities></tds:GetServiceCapabilitiesResponse>`, true
 	case "GetDeviceInformation":
-		return `<tds:GetDeviceInformationResponse><tds:Manufacturer>TECHO5</tds:Manufacturer><tds:Model>` +
+		return `<tds:GetDeviceInformationResponse><tds:Manufacturer>Polar</tds:Manufacturer><tds:Model>` +
 			html.EscapeString(layout.Model) + `</tds:Model><tds:FirmwareVersion>` + html.EscapeString(layout.Version) +
 			`</tds:FirmwareVersion><tds:SerialNumber>` + serialNumber(config.Get().Device.Name) +
-			`</tds:SerialNumber><tds:HardwareId>TECHO5</tds:HardwareId></tds:GetDeviceInformationResponse>`, true
+			`</tds:SerialNumber><tds:HardwareId>Polar</tds:HardwareId></tds:GetDeviceInformationResponse>`, true
 	case "GetScopes":
 		var b strings.Builder
 		for _, sc := range scopes() {

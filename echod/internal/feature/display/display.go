@@ -288,7 +288,7 @@ type Display struct {
 	dev       *screen.Device
 	r         *renderer
 
-	// booting is the splash: from the first frame until Home Assistant is listening and at least
+	// booting is the splash: from the first frame until what it waits for is there and at least
 	// splashMin has passed.
 	booting bool
 	started time.Time
@@ -3113,9 +3113,16 @@ func (d *Display) frame() (next time.Duration) {
 		d.tried = true
 		safe.Go("asking Home Assistant whether it takes the token", func() { _, _ = hass.Get().Fetch("/api/") })
 	}
+	var progress float64
 	if booting {
-		if ends, why := splashGivesWay(now.Sub(started), homeAssistantHere(), ring.any(), d.wifiOpen,
-			hass.Get().Ready(), hass.Get().Refused(), asksAtDevice()); ends {
+		access := hass.Get().Ready()
+		if d.dev != nil {
+			progress = splashProgress(d.r.w, d.r.h, access)
+		}
+		// Ready once the bar has also been seen to fill.
+		ready := progress == 1 && (d.logo == nil || d.logo.fill > 0.98)
+		if ends, why := splashGivesWay(now.Sub(started), homeAssistantHere(), ready, ring.any(), d.wifiOpen,
+			access, hass.Get().Refused(), asksAtDevice()); ends {
 			d.booting, booting = false, false
 			if why == "done" {
 				slog.Info("splash done", "after", now.Sub(started).Round(time.Millisecond))
@@ -3126,7 +3133,7 @@ func (d *Display) frame() (next time.Duration) {
 	}
 	d.mu.Unlock()
 	if booting {
-		d.r.drawSplash(d.logo, now.Sub(started))
+		d.r.drawSplash(d.logo, progress)
 		if err := d.dev.Present(); err != nil {
 			slog.Warn("presenting the frame failed", "err", err)
 		}
