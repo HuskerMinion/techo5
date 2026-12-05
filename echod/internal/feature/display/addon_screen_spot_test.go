@@ -37,6 +37,14 @@ func spotCooking() addonapi.Block {
 		addonapi.Row(addonapi.Button("back", "", "mdi:arrow-left"), addonapi.Block{Type: addonapi.BlockSpacer, Weight: 1}, addonapi.Button("next", "Next", "mdi:arrow-right")))
 }
 
+// spotBarCooking is spotCooking with its view chips handed to the name bar.
+func spotBarCooking() addonapi.Block {
+	page := spotCooking()
+	page.Bar = page.Children[0].Children
+	page.Children = page.Children[1:]
+	return page
+}
+
 // spotCard is a card as an add-on sends it for a round face: the step, its timer and the way on.
 func spotCard() addonapi.Block {
 	bar := addonapi.Block{Type: addonapi.BlockProgress, Timer: "local:onions", Weight: 1}
@@ -71,6 +79,8 @@ func TestSpotAddonPreviews(t *testing.T) {
 	h := sampleHost(t, spotCooking())
 	useHost(t, h)
 	spotFrame(t, dir, "addon-page", roundScene{addonPage: addonPageOf(h, "meals")})
+	h.set("meals", addonapi.OnPage, spotBarCooking(), spotAddonNow)
+	spotFrame(t, dir, "addon-bar-chips", roundScene{addonPage: addonPageOf(h, "meals")})
 	h.set("meals", addonapi.OnPage, blocksPage(), spotAddonNow)
 	spotFrame(t, dir, "addon-blocks", roundScene{addonPage: addonPageOf(h, "meals")})
 	h.set("meals", addonapi.OnPage, cardsPage(), spotAddonNow)
@@ -503,5 +513,52 @@ func TestSpotAddonHeldPINAndGestureOrder(t *testing.T) {
 	if spotNight.showDash || d.dashShowing || d.dashFollow || !spotNight.nightClockFace() {
 		t.Fatalf("Spot dashSceneSpot ran during hold: showDash=%v showing=%v follow=%v nightFace=%v",
 			spotNight.showDash, d.dashShowing, d.dashFollow, spotNight.nightClockFace())
+	}
+}
+
+// On the round face the name bar is a band with no room beside the name: a page's bar chips are a row
+// at the top of its content, across its middle, and a tap on one is a tap on a chip.
+func TestSpotAddonBarChips(t *testing.T) {
+	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	h := sampleHost(t, spotBarCooking())
+	useHost(t, h)
+	img := image.NewRGBA(image.Rect(0, 0, side, side))
+	d := &Display{on: true, poke: make(chan struct{}, 1), r: newRoundRenderer(img)}
+	d.addonTileTap("meals")
+	s := roundScene{now: spotAddonNow, phase: "idle", timers: sampleTimers()}
+	d.addonSceneSpot(&s)
+	s.addonPage.pics = picturesNow
+	d.r.draw(s)
+	_, _, content := d.r.addonPageRooms()
+	d.r.zmu.Lock()
+	lay, chips := d.r.addon.pageAt.lay, d.r.addon.pageAt.bar
+	d.r.zmu.Unlock()
+	if chips == nil {
+		t.Fatal("no bar chips laid out")
+	}
+	var plan image.Rectangle
+	left, right, n := side, 0, 0
+	for i, b := range chips.boxes {
+		if b.tap == "" {
+			continue
+		}
+		_, c := chips.at(i, nil, image.Point{})
+		if !c.In(content) || c.Min.Y != content.Min.Y || c.Max.Y > lay.room.Min.Y {
+			t.Errorf("the chip %s at %v: not at the top of %v, over the page's room %v", b.tap, c, content, lay.room)
+		}
+		left, right, n = min(left, c.Min.X), max(right, c.Max.X), n+1
+		if b.tap == "plan" {
+			plan = c
+		}
+	}
+	if n != 3 {
+		t.Fatalf("%d bar chips drawn", n)
+	}
+	if mid := (left + right) / 2; mid < center-4 || mid > center+4 {
+		t.Errorf("the row of chips is centered at %d, not the face's %d", mid, center)
+	}
+	d.gesture(touch.Gesture{Kind: touch.Tap, X: plan.Min.X + plan.Dx()/2, Y: plan.Min.Y + plan.Dy()/2})
+	if !h.said("touch meals page plan") {
+		t.Errorf("a tap on a bar chip: %v", h.calls)
 	}
 }

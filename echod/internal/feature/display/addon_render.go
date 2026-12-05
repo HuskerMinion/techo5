@@ -62,9 +62,13 @@ func RenderAddonSceneHeld(screen, name, on string, held bool, root addonapi.Bloc
 		if held {
 			closeAt = image.Rectangle{}
 		}
+		chips, content := p.addonBarChips(&drawn.bar, "addon", name, sc, bar, closeAt, content, 0)
 		lay := p.laid(&drawn.page, "addon", sc, 0, content, false, images)
 		p.drawScene(lay, nil, image.Point{}, pal, timers, picturesNow)
 		p.addonBar(name, "", bar, closeAt, pal, 0)
+		if chips != nil {
+			p.drawScene(chips, nil, image.Point{}, pal, nil, nil)
+		}
 	}
 	if p.round {
 		// The Spot's panel is a circle: what lies outside it is never seen.

@@ -31,8 +31,10 @@ func (r *renderer) addonPage(s scene) {
 		closeAt = image.Rectangle{}
 	}
 	fillCanvas(r.dst, walnut)
-	var lay *sceneLayout
+	pill := r.addonPillAt(s).Min.X
+	var lay, chips *sceneLayout
 	if v.has {
+		chips, content = r.addonBarChips(&r.addon.bar, v.id, v.name, v.sc, bar, closeAt, content, pill)
 		lay = r.laid(&r.addon.page, v.id, v.sc, v.local, content, false, v.images)
 		r.drawScene(lay, v.scrolls[:], image.Point{}, pal, timersIn(s.timers), v.pics)
 	} else {
@@ -40,9 +42,13 @@ func (r *renderer) addonPage(s scene) {
 		msg := r.fit(f, fmt.Sprintf(tr("addon_waiting"), v.name), content.Dx())
 		r.text(f, msg, content.Min.X+(content.Dx()-r.width(f, msg))/2, content.Min.Y+content.Dy()/2, dim)
 	}
-	r.addonBar(v.name, v.icon, bar, closeAt, pal, r.addonPillAt(s).Min.X)
+	r.addonBar(v.name, v.icon, bar, closeAt, pal, pill)
+	if chips != nil {
+		r.drawScene(chips, nil, image.Point{}, pal, nil, nil)
+	}
 	r.zmu.Lock()
 	r.addon.pageAt.id, r.addon.pageAt.lay, r.addon.pageAt.scrolls = v.id, lay, v.scrolls
+	r.addon.pageAt.bar = chips
 	r.addon.pageAt.close, r.addon.pageAt.held = closeAt, v.held
 	r.zmu.Unlock()
 }
