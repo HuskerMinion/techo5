@@ -40,10 +40,8 @@ func main() {
 	if cfg.listen == "" {
 		cfg.listen = ":9555"
 	}
-	// With no Home Assistant at all, only the web pages are shown.
-	noHA := cfg.ha == "" && cfg.token == ""
-	if cfg.key == "" || !noHA && (cfg.ha == "" || cfg.token == "") {
-		slog.Error("DASHCAST_KEY has to be set, and HA_URL and HA_TOKEN both or neither")
+	if cfg.ha == "" || cfg.token == "" || cfg.key == "" {
+		slog.Error("HA_URL, HA_TOKEN and DASHCAST_KEY all have to be set")
 		os.Exit(2)
 	}
 	pages, err := parsePages(os.Getenv("DASHCAST_PAGES"))
@@ -52,13 +50,6 @@ func main() {
 		os.Exit(2)
 	}
 	cfg.pages = pages
-	if noHA && len(pages) == 0 {
-		slog.Error("without Home Assistant, DASHCAST_PAGES has to name a page")
-		os.Exit(2)
-	}
-	if dir := os.Getenv("DASHCAST_FILES"); dir != "" {
-		go serveFiles(dir)
-	}
 	warmFor, warmCount = warmSettings(os.Getenv("DASHCAST_WARM_FOR"), os.Getenv("DASHCAST_WARM_COUNT"))
 	if warmFor != warmForDefault || warmCount != warmCountDefault {
 		slog.Info("parked dashboards", "kept_for", warmFor, "kept", warmCount)
@@ -84,9 +75,7 @@ func main() {
 	defer b.close()
 
 	g := &guard{cfg: cfg}
-	if !noHA {
-		go warnIfAdmin(ctx, cfg) // a question for the log, which starting up does not wait on
-	}
+	go warnIfAdmin(ctx, cfg) // a question for the log, which starting up does not wait on
 	ln, err := net.Listen("tcp", cfg.listen)
 	if err != nil {
 		slog.Error("listening failed", "addr", cfg.listen, "err", err)

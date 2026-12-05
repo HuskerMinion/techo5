@@ -1,6 +1,6 @@
 """Draws the Polar logo: the bear from polar-bear.svg over the word POLAR, on black.
 
-    python polar-ui/brand/make_logo.py <output folder>
+    python polar-screen/brand/make_logo.py <output folder>
 
 The bear is "Polar Bear 3" by Icooon Mono, public domain (svgrepo.com/svg/481536/polar-bear-3). Its
 disc is painted white, so the bear itself is the black shape cut out of it.
