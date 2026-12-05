@@ -1568,7 +1568,10 @@ func (a *addonPictures) picture(p scenePic, w, h int) *image.RGBA {
 	if pic, ok := a.kept[k]; ok {
 		pic.used = time.Now()
 		if p.slot != "" {
-			if len(a.shown) >= addonPicsShown {
+			delete(a.shown, slot)
+			if len(a.shown) >= addonPicsShown || a.shownBytes()+len(pic.img.Pix) > addonPicsBytes {
+				// Held to a count and to the bytes kept for pictures, so an add-on cycling through
+				// many blocks cannot hold more of the daemon's memory here than the cache itself.
 				clear(a.shown)
 			}
 			a.shown[slot] = pic.img
@@ -1580,6 +1583,15 @@ func (a *addonPictures) picture(p scenePic, w, h int) *image.RGBA {
 		return nil
 	}
 	return a.shown[slot]
+}
+
+// shownBytes is how much the pictures held in shown take. The caller holds a.mu.
+func (a *addonPictures) shownBytes() int {
+	n := 0
+	for _, img := range a.shown {
+		n += len(img.Pix)
+	}
+	return n
 }
 
 // makeLocked has the picture made, unless it is on its way, would not decode a moment ago, or its
