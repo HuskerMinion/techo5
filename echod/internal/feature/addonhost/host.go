@@ -178,23 +178,50 @@ func (h *Host) Name() string { return "add-on API" }
 // Assistant reconnects to list them.
 func (h *Host) Open(g addons.APIGrant) (string, error) {
 	h.ensureEntities(g)
-	path, err := h.srv.Open(serve.Grant{ID: g.ID, UID: g.UID, Caps: screenCaps(g.Capabilities()), Commands: g.Man.Commands,
-		Entities: g.Man.Entities, Settings: g.Man.Settings, Files: g.Man.Files, BinDir: g.BinDir, UploadsDir: g.UploadsDir,
-		HARead: haReads(g), HACall: haCalls(g), Libraries: g.Man.Libraries, Levels: g.Requires,
-		FaceTime: g.Man.Face != nil && g.Man.Face.Time, Looks: g.Man.Looks, StandsIn: g.Man.StandsIn})
-	if err == nil && has(g.Capabilities(), addonapi.CapTurnStyle) {
-		h.notifyTurnStyles()
-	}
-	if err == nil && has(g.Capabilities(), addonapi.CapScreenSkin) {
-		SkinsChanged.Emit(struct{}{})
-	}
-	if err == nil && has(g.Capabilities(), addonapi.CapScreenFace) {
-		FacesChanged.Emit(struct{}{})
-	}
-	if err == nil && has(g.Capabilities(), addonapi.CapScreenStandIn) {
-		StandInsChanged.Emit(struct{}{})
+	path, err := h.srv.Open(serveGrant(g))
+	if err == nil {
+		h.notifyScreenGrants(g)
 	}
 	return path, err
+}
+
+// Serve serves the API to an add-on over one stream instead of a socket, as the Panel's wasm host
+// bridges a module's standard input and output: the grant is prepared as Open prepares one, and the
+// stream is served until it ends — which is when the module exits. Identity is the module this
+// host started: there is no socket for anything else to connect to, and a sandboxed module has no
+// way to name one. The screen's notices go out before the stream is served, since ServePipe blocks
+// until the add-on is gone; a grant a stream cannot carry (serve.ErrStreamCaps) is refused by
+// ServePipe before anything is registered, and the notice costs nothing.
+func (h *Host) Serve(g addons.APIGrant, rw io.ReadWriteCloser) error {
+	h.ensureEntities(g)
+	h.notifyScreenGrants(g)
+	return h.srv.ServePipe(serveGrant(g), rw)
+}
+
+// notifyScreenGrants is what the screen re-reads once an add-on that draws has been granted the API:
+// the turn styles to offer, the skins, the faces, and the add-ons standing in for pages.
+func (h *Host) notifyScreenGrants(g addons.APIGrant) {
+	if has(g.Capabilities(), addonapi.CapTurnStyle) {
+		h.notifyTurnStyles()
+	}
+	if has(g.Capabilities(), addonapi.CapScreenSkin) {
+		SkinsChanged.Emit(struct{}{})
+	}
+	if has(g.Capabilities(), addonapi.CapScreenFace) {
+		FacesChanged.Emit(struct{}{})
+	}
+	if has(g.Capabilities(), addonapi.CapScreenStandIn) {
+		StandInsChanged.Emit(struct{}{})
+	}
+}
+
+// serveGrant is an installed add-on as the API serves it.
+func serveGrant(g addons.APIGrant) serve.Grant {
+	return serve.Grant{ID: g.ID, UID: g.UID, Caps: screenCaps(g.Capabilities()), Commands: g.Man.Commands,
+		Entities: g.Man.Entities, Settings: g.Man.Settings, Files: g.Man.Files, BinDir: g.BinDir,
+		UploadsDir: g.UploadsDir,
+		HARead:     haReads(g), HACall: haCalls(g), Libraries: g.Man.Libraries, Levels: g.Requires,
+		FaceTime: g.Man.Face != nil && g.Man.Face.Time, Looks: g.Man.Looks, StandsIn: g.Man.StandsIn}
 }
 
 // Close takes an add-on's socket away as it stops: its connections and keep-awake holds go with it.
@@ -261,7 +288,7 @@ func (h *Host) Settings(id string) (*addonapi.Settings, map[string]any, bool) {
 	if !ok || g.Man.Settings == nil || !has(g.Capabilities(), addonapi.CapSettings) {
 		return nil, nil, false
 	}
-	return g.Man.Settings, h.settings.load(id, g.Man.Settings), true
+	return g.Man.Settings, h.settings.load(g.Dir, id, g.Man.Settings), true
 }
 
 func has(caps []string, c string) bool {
@@ -284,7 +311,8 @@ func (h *Host) SaveSettings(id string, form func(string) string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	changed, err := h.settings.save(id, values)
+	g, _ := h.grant(id) // Settings said it is there: its folder is where its settings go
+	changed, err := h.settings.save(g.Dir, id, values)
 	if err != nil || !changed {
 		return changed, err
 	}

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -26,7 +27,8 @@ import (
 )
 
 // Root is where add-ons live: one folder each, on userdata, so they outlive updates and nothing of
-// them is in the firmware image.
+// them is in the firmware image. On a Panel it is in the app's own files folder — it can write
+// nowhere else (root_panel.go).
 //
 //	<id>/                0755 root: searchable, as the add-on's user has to reach bin/ and state/
 //	<id>/bin/<program>   the release's binary, 0755 root, not writable by the add-on
@@ -46,15 +48,14 @@ import (
 // It is a folder of its own on /data, not under /data/techo5-linux: the Dot's boot keeps that folder
 // 0700 (it holds the Wi-Fi's password and the SSH host keys), and a user other than root could not get
 // through it to its add-on.
-var Root = "/data/techo5-addons"
-
+//
 // UploadsName is the folder in an add-on's that holds the sounds the owner uploaded for it: root's, beside
 // its state folder rather than in it, so the daemon never writes into a folder the add-on could change.
 const UploadsName = "uploads"
 
 // RunDir is where per-add-on runtime sockets and scratch tmpfs folders (/run/techo5-addons/<id>/tmp)
-// live in RAM.
-var RunDir = "/run/techo5-addons"
+// live in RAM; on a Panel, in the app's files folder, where nothing is ever mounted. Both are set
+// per build in root_other.go and root_panel.go.
 
 // Restarting: soon after an add-on that ran a while stops, then backing off to a minute for one that
 // keeps stopping at once, and giving up after giveUpAfter of those in a row; Start tries again.
@@ -138,6 +139,11 @@ type addon struct {
 	rec record
 	man catalog.Manifest
 
+	// dir is its folder: Root/<id> for one the manager installed, the dev folder's for one the
+	// owner dropped in by hand (dev.go).
+	dir string
+	dev bool // put on the device by hand: no installed.json, no update, no removal of its files
+
 	state, problem string
 	firewall       string // why its ports may not be open, when they may not
 
@@ -184,6 +190,18 @@ type Updater interface {
 	Updated(g APIGrant)
 }
 
+// StreamAPI is an API that is served over a stream instead of a socket, as the Panel's is: Serve
+// answers the grant over rw — a wasm module's standard input and output, bridged by the host that
+// started it — until the stream ends. The identity a socket's SO_PEERCRED gives is, here, the module
+// this supervisor started: the grant is chosen by the host, never claimed by the add-on. A host that
+// serves streams is asked for one when the device runs add-ons as modules (wasmHost); the Linux
+// path keeps the socket and its kernel check. The stream is a ReadWriteCloser because ServePipe asks
+// its Close to end the connection: closing it is also what wakes a module waiting on its standard
+// input.
+type StreamAPI interface {
+	Serve(g APIGrant, rw io.ReadWriteCloser) error
+}
+
 // APIGrant is an add-on as the API serves it: who it runs as, its manifest, and what the owner agreed
 // to, of which it is granted the capabilities that are in both.
 type APIGrant struct {
@@ -192,6 +210,9 @@ type APIGrant struct {
 	UID    uint32
 	Man    catalog.Manifest
 	Agreed catalog.Asks
+	// Dir is the add-on's folder and BinDir where its program and extra files are: bin/ under Dir
+	// for one the manager installed, the dev folder itself for one dropped in by hand.
+	Dir    string
 	BinDir string
 	// UploadsDir is where the sounds the owner uploads for it are kept, with sound.upload (UploadsName).
 	UploadsDir string
@@ -247,7 +268,7 @@ func (m *Manager) APIGrantOf(id string) (APIGrant, bool) {
 		return APIGrant{}, false
 	}
 	return APIGrant{ID: id, Name: a.rec.Name, UID: a.rec.UID, Man: a.man, Agreed: a.rec.Agreed, Requires: a.rec.Requires, Place: a.rec.Place,
-		BinDir: filepath.Join(m.dir(id), "bin"), UploadsDir: filepath.Join(m.dir(id), UploadsName)}, true
+		Dir: a.dir, BinDir: a.binDir(), UploadsDir: filepath.Join(a.dir, UploadsName)}, true
 }
 
 // APIGrants is every installed add-on's that speaks the API, by id.
@@ -330,6 +351,21 @@ func thisDevice() catalog.Device {
 
 func (m *Manager) dir(id string) string { return filepath.Join(m.root, id) }
 
+// binDir is where an add-on's program and extra files are: bin/ under its folder for one the
+// manager installed, the folder itself for one the owner dropped in the dev folder, where the
+// manifest and its program sit side by side.
+func (a *addon) binDir() string {
+	if a.dev {
+		return a.dir
+	}
+	return filepath.Join(a.dir, "bin")
+}
+
+// program is the path of an add-on's program as its manifest names it.
+func (a *addon) program(man catalog.Manifest) string {
+	return filepath.Join(a.binDir(), man.Command[0])
+}
+
 // load reads the installed add-ons from their folders. A folder whose record or manifest does not read
 // is left alone and said in the log: it is not started, and it is not deleted either. What an install
 // the device went down in left behind is deleted, and every folder is given the modes it should have.
@@ -358,11 +394,12 @@ func (m *Manager) load() {
 			}
 			continue
 		}
-		m.modes(a.rec, a.man)
+		m.modes(a.dir, a.rec, a.man)
 		m.mu.Lock()
 		m.addons[a.rec.ID] = a
 		m.mu.Unlock()
 	}
+	m.loadDev()
 	m.loaded.Store(true)
 	m.mu.Lock()
 	api := m.api
@@ -381,8 +418,7 @@ func (m *Manager) Loaded() bool { return m.loaded.Load() }
 // user's alone. Go changes user before it changes
 // to the state folder and runs the program, so a folder on the way that others cannot search stops
 // the add-on before it starts. Set at every start, so a folder made by an older build is put right.
-func (m *Manager) modes(rec record, man catalog.Manifest) {
-	dir := m.dir(rec.ID)
+func (m *Manager) modes(dir string, rec record, man catalog.Manifest) {
 	for _, d := range []string{dir, filepath.Join(dir, "bin")} {
 		if err := os.Chmod(d, 0o755); err != nil && !errors.Is(err, os.ErrNotExist) {
 			slog.Warn("addons: setting a folder's mode", "path", d, "err", err)
@@ -496,7 +532,7 @@ func (m *Manager) read(id string) (*addon, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &addon{rec: rec, man: man, state: StateStopped}, nil
+	return &addon{rec: rec, man: man, state: StateStopped, dir: m.dir(id)}, nil
 }
 
 func (m *Manager) writeRecord(dir string, rec record) error {
@@ -599,13 +635,13 @@ func (m *Manager) checkStorage() {
 	m.mu.Unlock()
 	for _, a := range running {
 		m.mu.Lock()
-		rec := a.rec
+		rec, dir := a.rec, a.dir
 		trying := m.busy != nil && m.busy.ID == rec.ID
 		m.mu.Unlock()
 		if trying {
 			continue // an update owns it; stopping it here would read as the update failing its trial
 		}
-		used, limit := duMB(filepath.Join(m.dir(rec.ID), "state")), storageMB(rec.DiskMB)
+		used, limit := duMB(filepath.Join(dir, "state")), storageMB(rec.DiskMB)
 		if used <= limit {
 			continue
 		}
@@ -717,14 +753,24 @@ func (m *Manager) set(a *addon, state, problem string) {
 }
 
 // RunsAsRoot is whether an add-on asking for root, or not, would run as root here: when it asks, and
-// when this daemon could not run it as another user. The warning says so in bold either way.
-func RunsAsRoot(asks bool) bool { return asks || !canDrop() }
+// when this daemon could not run it as another user. The warning says so in bold either way. On a
+// Panel it is false for every add-on: a wasm module runs inside the daemon under the runtime's cap,
+// as no user at all — the places that read this to skip per-add-on-user work (its own user's
+// processes, its own user's writes) have nothing to skip here, because the host leaves none.
+func RunsAsRoot(asks bool) bool {
+	if wasmHost {
+		return false
+	}
+	return asks || !canDrop()
+}
 
 // cleanUp is what follows every exit of an add-on that does not run as root: everything else its user
 // still runs is killed (a program can leave its process group, and would otherwise outlive a stop or a
 // removal, and be there for the next start), and what it left in the shared temporary folders goes.
+// A wasm module leaves nothing of either: it has no processes of its own, and its uid is the app's —
+// killing it would be the daemon killing itself.
 func cleanUp(c *cred, id string) {
-	if c == nil {
+	if c == nil || wasmHost {
 		return
 	}
 	if err := killUID(c.UID); err != nil {
@@ -746,9 +792,8 @@ func (m *Manager) keep(ctx context.Context, a *addon, done chan struct{}) {
 	}()
 
 	m.mu.Lock()
-	rec, man := a.rec, a.man
+	rec, man, dir := a.rec, a.man, a.dir
 	m.mu.Unlock()
-	dir := m.dir(rec.ID)
 	state := filepath.Join(dir, "state")
 	// An add-on of the owner's own is never started as root, whatever is in its folder now: its entry
 	// and its manifest were refused for asking, and this is the manifest read back from the storage, or
@@ -759,7 +804,7 @@ func (m *Manager) keep(ctx context.Context, a *addon, done chan struct{}) {
 		exited(a)
 		return
 	}
-	m.modes(rec, man)
+	m.modes(dir, rec, man)
 	// Whatever its user still runs from before (a daemon that went down without stopping it, a child
 	// that left its group) goes before it starts: two copies would fight over its ports and its state.
 	if !RunsAsRoot(man.Root) {
@@ -774,22 +819,26 @@ func (m *Manager) keep(ctx context.Context, a *addon, done chan struct{}) {
 	defer lf.Close()
 
 	var c *cred
-	if !RunsAsRoot(man.Root) {
+	if !RunsAsRoot(man.Root) && !wasmHost {
+		// On a Panel there is no other user to run as and no filesystem to mount scratch on: the
+		// module runs inside the daemon, and its bounds are the runtime's (wasm_panel.go).
 		c = credFor(rec.UID)
 	}
 	sp := spec{
-		Path: filepath.Join(dir, "bin", man.Command[0]),
+		ID:   rec.ID,
+		Path: a.program(man),
 		Args: man.Expand(state),
 		Dir:  state,
 		// TECHO5_ADDON_BIN is where its program and its extra files are, so it finds them by name
 		// whatever the folder add-ons live in.
 		Env: []string{addonPath(c == nil), "HOME=" + state, "TECHO5_ADDON=" + rec.ID,
-			"TECHO5_ADDON_STATE=" + state, "TECHO5_ADDON_BIN=" + filepath.Join(dir, "bin")},
-		Cred: c,
-		Out:  lf,
+			"TECHO5_ADDON_STATE=" + state, "TECHO5_ADDON_BIN=" + a.binDir()},
+		Cred:     c,
+		Out:      lf,
+		MemoryMB: man.MemoryMB,
 	}
 	grant := APIGrant{ID: rec.ID, Name: rec.Name, UID: rec.UID, Man: man, Agreed: rec.Agreed, Requires: rec.Requires, Place: rec.Place,
-		BinDir: filepath.Join(dir, "bin"), UploadsDir: filepath.Join(dir, UploadsName)}
+		Dir: dir, BinDir: a.binDir(), UploadsDir: filepath.Join(dir, UploadsName)}
 	if c != nil {
 		if slices.Contains(grant.Capabilities(), addonapi.CapPanel) {
 			// A browser and its compositor run dozens of threads across several processes, and 64-bit
@@ -808,14 +857,29 @@ func (m *Manager) keep(ctx context.Context, a *addon, done chan struct{}) {
 	api := m.api
 	m.mu.Unlock()
 	if man.API > 0 && api != nil {
-		if c == nil {
+		switch {
+		case wasmHost:
+			// On a Panel the add-on runs as a wasm module inside the daemon: there is no socket to
+			// name and no other user to run as. Its standard input and output are the API, and the
+			// host bridges them to the server for this grant — the identity the socket path reads
+			// from the kernel is here the module this supervisor started, which nothing else can
+			// hand over.
+			if sa, ok := api.(StreamAPI); ok {
+				sp.Serve = func(rw io.ReadWriteCloser) error { return sa.Serve(grant, rw) }
+				sp.Env = append(sp.Env, addonapi.EnvStdio+"=1")
+			} else {
+				lf.Note("the add-on API cannot be served over a stream here")
+			}
+		case c == nil:
 			lf.Note("the add-on API is not served to an add-on running as root")
-		} else if path, err := api.Open(grant); err != nil {
-			lf.Note("the add-on API could not be served: " + err.Error())
-			slog.Warn("addons: the add-on API could not be served", "id", rec.ID, "err", err)
-		} else {
-			sp.Env = append(sp.Env, addonapi.EnvSocket+"="+path)
-			defer api.Close(rec.ID)
+		default:
+			if path, err := api.Open(grant); err != nil {
+				lf.Note("the add-on API could not be served: " + err.Error())
+				slog.Warn("addons: the add-on API could not be served", "id", rec.ID, "err", err)
+			} else {
+				sp.Env = append(sp.Env, addonapi.EnvSocket+"="+path)
+				defer api.Close(rec.ID)
+			}
 		}
 	}
 
@@ -844,7 +908,7 @@ func (m *Manager) keep(ctx context.Context, a *addon, done chan struct{}) {
 			m.set(a, StateFailed, err.Error())
 			exited(a)
 			quick++
-		} else if p, err := spawn(sp); err != nil {
+		} else if p, err := start(sp); err != nil {
 			if man.TmpMB > 0 && c != nil {
 				unmountTmp(RunDir, rec.ID)
 				m.releaseTmp(a)
@@ -1015,9 +1079,12 @@ func (m *Manager) enable(id string, on bool) error {
 	}
 	a.rec.Enabled = on
 	rec := a.rec
+	dev := a.dev
 	m.mu.Unlock()
-	if err := m.writeRecord(m.dir(id), rec); err != nil {
-		return err
+	if !dev { // a dev add-on's folder is the owner's: Start and Stop hold for this run only
+		if err := m.writeRecord(m.dir(id), rec); err != nil {
+			return err
+		}
 	}
 	if on {
 		m.mu.Lock()
@@ -1440,13 +1507,13 @@ func (m *Manager) install(ctx context.Context, id, version string, agreed bool, 
 			return err
 		}
 	}
-	m.modes(rec, man)
+	m.modes(dir, rec, man)
 	if err := m.writeRecord(dir, rec); err != nil {
 		return err
 	}
 	slog.Info("addons: installed", "id", id, "version", v.Version, "author", entry.Author, "root", RunsAsRoot(man.Root), "own", own)
 
-	a := &addon{rec: rec, man: man, state: StateStopped}
+	a := &addon{rec: rec, man: man, state: StateStopped, dir: dir}
 	m.mu.Lock()
 	m.addons[id] = a
 	m.startLocked(a)
@@ -1662,7 +1729,7 @@ func (m *Manager) Update(ctx context.Context, id, shown string, agreed, fromHA b
 	if len(o.More) > 0 {
 		next.Agreed, next.AgreedAt = merged(rec.Agreed, v.Asks(m.device().Arch)), m.clock.Now()
 	}
-	m.modes(next, man)
+	m.modes(dir, next, man)
 
 	if !wasOn {
 		// Stopped, it stays stopped: the new version goes in without a trial, which would mean starting
@@ -1829,11 +1896,11 @@ func (m *Manager) Remove(id string, keepState bool) (err error) {
 	m.fw.closeFor(id)
 	m.mu.Lock()
 	rec, man := a.rec, a.man
+	dir := a.dir
 	m.mu.Unlock()
 	if !RunsAsRoot(man.Root) {
 		cleanUp(credFor(rec.UID), id)
 	}
-	dir := m.dir(id)
 	m.mu.Lock()
 	api := m.api
 	m.mu.Unlock()
@@ -1841,7 +1908,11 @@ func (m *Manager) Remove(id string, keepState bool) (err error) {
 		// What it set on the device goes with it: its timers, and its entities with the reconnect below.
 		api.Removed(id)
 	}
-	if keepState {
+	if a.dev {
+		// The folder is the owner's: a removal of a dev add-on stops it and forgets it, and touches
+		// no file of it. It comes back with the folder on the next start — deleting the folder is
+		// the removal that lasts (dev.go).
+	} else if keepState {
 		// Whose they were, for the next install of the owner's own under this id (keptByCatalog). Written
 		// before anything goes, so a removal cut off part way still says it.
 		if rec.Own {
@@ -1928,7 +1999,7 @@ func (m *Manager) Installed() []Status {
 		s := Status{ID: a.rec.ID, Name: a.rec.Name, Author: a.rec.Author, Version: a.rec.Version, Enabled: a.rec.Enabled,
 			State: a.state, Problem: a.problem, Firewall: a.firewall, AsRoot: RunsAsRoot(a.man.Root),
 			Ports: a.man.Ports, Page: a.man.Page, RolledBack: a.rec.RolledBack, NoDrawer: catalog.Hidden(a.man.Drawer),
-			Log: filepath.Join(m.dir(a.rec.ID), "log")}
+			Log: filepath.Join(a.dir, "log")}
 		s.WritesPerDay, s.WritesKnown = a.writes.perDay()
 		s.WritesMuch = s.WritesKnown && s.WritesPerDay > writesWarnMB<<20
 		if m.busy != nil && m.busy.ID == a.rec.ID {
@@ -2094,7 +2165,13 @@ func (m *Manager) Tail(id string, n int) []string {
 	if !catalog.ValidID(id) {
 		return nil
 	}
-	return tailLog(filepath.Join(m.dir(id), "log"), n)
+	m.mu.Lock()
+	dir := m.dir(id)
+	if a, ok := m.addons[id]; ok {
+		dir = a.dir
+	}
+	m.mu.Unlock()
+	return tailLog(filepath.Join(dir, "log"), n)
 }
 
 // addonPath is the PATH an add-on starts with. A root add-on is trusted with the tools only root
