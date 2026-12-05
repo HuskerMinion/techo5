@@ -1036,9 +1036,11 @@ const (
 	AirPlayName = "AirPlay"
 	SpotifyName = "Spotify"
 	DLNAName    = "DLNA"
+	// LavalinkName is the songs a Lavalink server found for the assistant (feature/lavalink).
+	LavalinkName = "Lavalink"
 )
 
 // Receiver is whether a received track's name is one of the receivers'.
 func Receiver(from string) bool {
-	return from == AirPlayName || from == SpotifyName || from == DLNAName
+	return from == AirPlayName || from == SpotifyName || from == DLNAName || from == LavalinkName
 }

@@ -138,7 +138,7 @@ func (*Feature) Run(ctx context.Context) error {
 // names are the .local hosts in the addresses this device was given, as they were given.
 func names() map[string]bool {
 	out := map[string]bool{}
-	for _, raw := range []string{hass.Get().Address(), config.Get().MusicAssistant.URL} {
+	for _, raw := range []string{hass.Get().Address(), config.Get().MusicAssistant.URL, config.Get().Lavalink.URL} {
 		u, err := neturl.Parse(raw)
 		if err != nil {
 			continue
