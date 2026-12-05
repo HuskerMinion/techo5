@@ -133,6 +133,7 @@ type rtTurn struct {
 }
 
 type rtSession interface {
+	StartOfSpeech() error
 	Audio([]int16) error
 	EndOfSpeech() error
 	ToolResult(callID, name, output string) error
@@ -213,9 +214,13 @@ func (r *rtBackend) resume(gen int) error {
 		return nil
 	}
 	if r.turn != nil {
+		t := r.turn
 		r.mu.Unlock()
 		slog.Info("realtime: keeping the session open for the follow-up")
-		return nil
+		t.send.Lock()
+		err := t.sess.StartOfSpeech()
+		t.send.Unlock()
+		return err
 	}
 	r.mu.Unlock()
 	return r.startFrom(gen)

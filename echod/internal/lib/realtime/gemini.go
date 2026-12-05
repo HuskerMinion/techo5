@@ -15,6 +15,8 @@ type gemini struct {
 	heard *strings.Builder
 	// called is whether the current turn segment made function calls and is yielding for toolResponse.
 	called bool
+	// active is whether an activityStart has been sent for the current user turn (held under Session.wmu).
+	active bool
 }
 
 const (
@@ -83,19 +85,35 @@ func (g *gemini) setup(c Config) []any {
 	if len(decls) > 0 {
 		setup["tools"] = []any{map[string]any{"functionDeclarations": decls}}
 	}
+	g.active = true
 	return []any{
 		map[string]any{"setup": setup},
 		map[string]any{"realtimeInput": map[string]any{"activityStart": map[string]any{}}},
 	}
 }
 
+func (g *gemini) startOfSpeech() []any {
+	if g.active {
+		return nil
+	}
+	g.active = true
+	return []any{map[string]any{"realtimeInput": map[string]any{"activityStart": map[string]any{}}}}
+}
+
 func (g *gemini) audio(pcm16k []int16) any {
+	if !g.active {
+		return nil
+	}
 	return map[string]any{"realtimeInput": map[string]any{
 		"audio": map[string]any{"data": pcmBase64(pcm16k), "mimeType": "audio/pcm;rate=16000"},
 	}}
 }
 
 func (g *gemini) endOfSpeech() []any {
+	if !g.active {
+		return nil
+	}
+	g.active = false
 	return []any{map[string]any{"realtimeInput": map[string]any{"activityEnd": map[string]any{}}}}
 }
 

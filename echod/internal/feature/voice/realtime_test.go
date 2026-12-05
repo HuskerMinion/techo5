@@ -18,6 +18,7 @@ import (
 // fakeSession is a provider's session: what it is sent, and events to give.
 type fakeSession struct {
 	mu      sync.Mutex
+	started int
 	audio   int
 	ended   int
 	goOns   int
@@ -28,6 +29,7 @@ type fakeSession struct {
 
 func newFakeSession() *fakeSession { return &fakeSession{events: make(chan realtime.Event, 64)} }
 
+func (s *fakeSession) StartOfSpeech() error { s.mu.Lock(); s.started++; s.mu.Unlock(); return nil }
 func (s *fakeSession) Audio(p []int16) error {
 	s.mu.Lock()
 	s.audio += len(p)
@@ -248,6 +250,12 @@ func TestRealtimeFollowUpKeepsTheSession(t *testing.T) {
 	g.r.mu.Unlock()
 	if !kept {
 		t.Fatal("the open session was not kept for the follow-up")
+	}
+	s.mu.Lock()
+	started := s.started
+	s.mu.Unlock()
+	if started != 1 {
+		t.Fatalf("follow-up StartOfSpeech calls = %d, want 1", started)
 	}
 
 	// A resume for a turn stopped before it ran (a cancel, another wake, the cap or a failure moved the
