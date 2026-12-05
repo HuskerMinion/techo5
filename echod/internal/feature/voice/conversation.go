@@ -85,6 +85,9 @@ const (
 	evStreamEnd                       // all of it has been sent
 	evPlayed                          // the reply has finished playing
 	evRunEnd                          // Home Assistant closed the run
+	evHearing                         // what has been heard so far, for the screen
+	evReplying                        // the reply's words so far, for the screen
+	evKeepListening                   // realtime voice's model wants an answer to its reply
 	evError                           // the pipeline failed
 	evCancel                          // the user gave up on it
 	evTimeout                         // Home Assistant never closed the run
@@ -256,6 +259,8 @@ type conversation struct {
 	// been since the wake word (wakeword.FollowUps).
 	followUp  bool
 	followUps int
+	// keepAsked is the model having asked to hear an answer to this turn's reply.
+	keepAsked bool
 
 	// woke is the open turn's nextTurn.woke, asked its nextTurn.asked, and opened when it was asked
 	// for (nextTurn.at).
@@ -673,7 +678,7 @@ func (c *conversation) handle(e event) {
 // starts at all (another device answered first).
 func ofRun(k eventKind) bool {
 	switch k {
-	case evHeard, evSpeaking, evReplyText, evReplyURL, evEarlyReply, evContinue,
+	case evHeard, evSpeaking, evReplyText, evReplyURL, evEarlyReply, evContinue, evHearing, evReplying, evKeepListening,
 		evStreamStart, evStreamAudio, evStreamEnd, evRunEnd:
 		return true
 	}
@@ -982,6 +987,27 @@ func (c *conversation) turnEvent(e event) {
 			c.startPending()
 		}
 
+	case evHearing:
+		if c.phase != phaseIdle {
+			// The question a follow-up answers stays up until the answer is being heard.
+			if c.followUp && c.phase == phaseListening {
+				c.shown.Reply = ""
+			}
+			c.shown.Heard = e.text
+			Changed.Emit(c.shown)
+		}
+
+	case evReplying:
+		if c.phase != phaseIdle {
+			c.shown.Reply = withoutTags(e.text)
+			Changed.Emit(c.shown)
+		}
+
+	case evKeepListening:
+		if c.phase != phaseIdle {
+			c.keepAsked = true
+		}
+
 	case evRunEnd:
 		// While idle this is the stopped run closing, which is what a held-back turn is waiting for.
 		if c.phase == phaseIdle {
@@ -1273,6 +1299,7 @@ func (c *conversation) start(n nextTurn) (started bool) {
 		c.opened = c.now()
 	}
 	c.lookHere = false
+	c.keepAsked = false
 	// A silenced ring still counts as sounding (ring.Silence), so a wake word said at one is seen here.
 	c.overRing = ring.IsSounding()
 	// Asked before the turn's screen comes up and pauses the video, and after it too (a follow-up)
@@ -1353,7 +1380,12 @@ func (c *conversation) start(n nextTurn) (started bool) {
 		c.runOpen = true
 	}
 
-	c.shown = State{}
+	if n.rtResume {
+		// The reply being answered, a question as likely as not, stays on the screen meanwhile.
+		c.shown = State{Reply: c.shown.Reply}
+	} else {
+		c.shown = State{}
+	}
 	c.enter(phaseListening)
 	c.turn.Listening()
 	c.reply = reply{}
@@ -1444,7 +1476,9 @@ func (c *conversation) followsReply(slot int) bool {
 		return false
 	}
 	limit := wakeword.FollowUps(slot)
-	follow := c.pending == nil && !c.lookHere && wakeword.FollowUp(slot) > 0 && (limit == 0 || c.followUps < limit)
+	// A reply the model asked an answer to is listened after whatever the slot's follow-ups are set to.
+	follow := c.pending == nil && !c.lookHere &&
+		(c.keepAsked || wakeword.FollowUp(slot) > 0 && (limit == 0 || c.followUps < limit))
 	if follow {
 		slog.Info("listening again after the reply", "slot", slot+1, "for", wakeword.FollowUp(slot))
 	}

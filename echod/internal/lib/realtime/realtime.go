@@ -37,6 +37,9 @@ type Function struct {
 	Name        string
 	Description string
 	Parameters  map[string]any
+	// Quiet is a function whose result is nothing to speak about: called while the model is speaking,
+	// it is not answered, or the model would start over. Gemini only.
+	Quiet bool
 }
 
 // Config is a session to open.
@@ -57,6 +60,7 @@ type Config struct {
 const (
 	Heard     = "heard"     // what was heard, transcribed (Text)
 	Saying    = "saying"    // a piece of the answer's words (Text)
+	Hearing   = "hearing"   // what has been heard so far, while it still is (Text)
 	Said      = "said"      // the answer's words, whole (Text)
 	Audio     = "audio"     // a piece of the answer's speech (PCM, Rate)
 	Call      = "call"      // the model calls a function (CallID, Name, Args)
@@ -83,7 +87,7 @@ type Event struct {
 type codec interface {
 	address(c Config) (string, http.Header, error)
 	setup(c Config) []any
-	audio(pcm16k []int16) any
+	audio(pcm16k []int16) []any
 	endOfSpeech() []any
 	toolResult(callID, name, output string) []any
 	// goOn is what has the model go on once every call's result is in; nothing where it goes on by itself.
@@ -214,7 +218,14 @@ var Insecure = false
 func (s *Session) Events() <-chan Event { return s.events }
 
 // Audio sends a piece of the microphone, 16 kHz.
-func (s *Session) Audio(pcm16k []int16) error { return s.write(s.codec.audio(pcm16k)) }
+func (s *Session) Audio(pcm16k []int16) error {
+	for _, m := range s.codec.audio(pcm16k) {
+		if err := s.write(m); err != nil {
+			return err
+		}
+	}
+	return nil
+}
 
 // EndOfSpeech says the person has finished, and asks for the answer.
 func (s *Session) EndOfSpeech() error {

@@ -121,8 +121,9 @@ func newRTRig(t *testing.T) *rtRig {
 		}
 		return g.mcp
 	}
+	g.r.caption = nil // no second connection of its own in a test
 	g.r.dial = func(ctx context.Context, c realtime.Config) (rtSession, error) {
-		if c.Key != "sk-test" || c.Provider != "openai" || len(c.Functions) != 5 {
+		if c.Key != "sk-test" || c.Provider != "openai" || len(c.Functions) != 6 {
 			t.Errorf("dialed with %+v", c)
 		}
 		s := newFakeSession()
@@ -309,7 +310,8 @@ func TestAToolsNameIsTakenOnce(t *testing.T) {
 	for _, f := range fns {
 		names[f.Name]++
 	}
-	if names["set_timer"] != 1 || names["HassTurnOn"] != 1 || len(fns) != 3 {
+	// keep_listening, the session's own, is offered with them.
+	if names["set_timer"] != 1 || names["HassTurnOn"] != 1 || names[keepListening] != 1 || len(fns) != 4 {
 		t.Fatalf("%v", names)
 	}
 }

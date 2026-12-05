@@ -59,6 +59,9 @@ func LanguageAnnounce() string { return store().announceLang }
 // Started records what echod was told at start-up.
 func Started(d Device) { store().started(d) }
 
+// Beside is the path of a file of this name next to the settings file.
+func Beside(name string) string { return filepath.Join(filepath.Dir(store().path), name) }
+
 // Use points the process-wide store at another path. For tests.
 func Use(path string) {
 	once.Do(func() {})

@@ -15,8 +15,9 @@ type TurnGate struct {
 	read bool // the turn has read outside words
 }
 
-// NewTurnGate is a new turn's.
-func NewTurnGate() *TurnGate { return &TurnGate{ts: toolList()} }
+// NewTurnGate is a new turn's, for realtime voice: its tools are the device's, and the researcher where
+// that is how the web is reached.
+func NewTurnGate() *TurnGate { return &TurnGate{ts: append(toolList(), researchTools()...)} }
 
 // Tools is the device's own tools a turn may use.
 func (g *TurnGate) Tools() []llm.Tool { return specs(g.ts) }
