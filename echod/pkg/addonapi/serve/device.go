@@ -124,6 +124,13 @@ func (s *Server) DeviceStateChanged(st addonapi.DeviceState) {
 //
 // A list the same as the one sent last is not sent again.
 func (s *Server) AlarmsChanged(a addonapi.Alarms) {
+	// Empty lists as [], as alarms.list answers, never null.
+	if a.Alarms == nil {
+		a.Alarms = []addonapi.DeviceAlarm{}
+	}
+	if a.Timers == nil {
+		a.Timers = []addonapi.DeviceTimer{}
+	}
 	b, err := json.Marshal(a)
 	if err != nil {
 		return
