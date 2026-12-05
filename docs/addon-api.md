@@ -9,7 +9,10 @@ card over the clock, drawn by the daemon from a scene the add-on sends: see
 the device, and, only with a capability of its own, what was said (see
 [Stage 3: the voice](#stage-3-the-voice)); and it lets an add-on read the Home Assistant entities it
 lists and ask Home Assistant to run the actions it lists, through the device (see
-[Stage 3: Home Assistant](#stage-3-home-assistant)). The plan it was built from, and the stages after it, are in
+[Stage 3: Home Assistant](#stage-3-home-assistant)). Stage 4 (`device1`) tells it more about the
+device, read only: how each turn went, near misses of the wake word, button presses, the device's
+state, its alarms and timers, its clock and units, and that it is about to be stopped (see
+[Stage 4: the device](#stage-4-the-device-device1)). The plan it was built from, and the stages after it, are in
 [addon-api-plan.md](addon-api-plan.md).
 
 Everything here is checked by the daemon on every request. An add-on gets only the capabilities its
@@ -98,10 +101,13 @@ Each is one line on the consent screen, word for word:
 | `screen.hold` | **Holds the screen on its page when Home Assistant asks, with touches going only to its page and swipes nowhere; hold both volume buttons for 5 seconds or use this page to end it.** | `screen.hold`, `screen.release` (requires `screen1` and `hold1`; only beside `screen` and a command or `switch` entity; not on the Dots or the Skylight Calendar 15) |
 | `panel` | **Takes the whole screen to run its own display, receiving touches and playing audio through this device; swipe down from the top edge, hold both volume buttons for 5 seconds, or use this page to leave it.** | `panel.take`, `panel.release`; `panel.state`, `panel.touch`, `panel.key`, `panel.input` events and `audio.sock` (requires `screen1` and `panel1`; only beside `screen`; not on the Dots) |
 | `turn.style` | Adds its own look for voice turns, on the screen or the light ring, shown while you talk to this device. It never sees what is said. | `turn.frame`, `turn.pack`, `turn.clear` (requires `turn1`; the screen look on the Shows and the Spot, the ring look on the Dots) |
-| `voice.events` | Knows when somebody talks to this device (listening, thinking, answering), never what is said. | `voice.status`; the `voice` event (stage 3, requires `voice1`) |
+| `voice.events` | Knows when somebody talks to this device (listening, thinking, answering), never what is said. | `voice.status`; the `voice` event (stage 3, requires `voice1`); the `turn` and `near_miss` events (stage 4, requires `device1`) |
 | `voice.transcripts` | **Gets the words of everything said to this device, and its answers, as text: what anyone near it says to it reaches this add-on's code.** | the words in the `voice` event (stage 3, requires `voice1`; only beside `voice.events`) |
 | `ha.read` | **Reads these from Home Assistant, as they change: *light.example, weather.example (its temperature)*.** | `ha.get`; `ha.state` events (stage 3, requires `voice1`) |
 | `ha.call` | **Asks Home Assistant to run these actions, on the entities it reads and no others: *light.turn_on*.** | `ha.call` (stage 3, requires `voice1`) |
+| `buttons` | Is told when this device's buttons are pressed; the device still does what it always does. | the `button` event (stage 4, requires `device1`) |
+| `device.state` | Knows whether the microphones are muted, the volume, the screen, and whether Home Assistant and Wi-Fi are connected. | `device.status`; the `device.state` event (stage 4, requires `device1`) |
+| `alarms.read` | Sees the alarms and timers set on this device. | `alarms.list`; the `alarms` event (stage 4, requires `device1`) |
 | `library.read` | **Reads the files in the folders of your network libraries that you choose for it.** | `library.status`, `library.list`, `library.stat`, `library.open`, `library.close`, `library.forget`; `library.state` events and `files.sock` (requires `library1`; not on the Dots) |
 
 `commands`, `settings` and `entities` are declared in `addon.json` exactly when their capability is
@@ -1227,6 +1233,149 @@ times a second. A faster one's changes are gathered, and the latest is sent with
 | Data | 16 keys, 1 KB as JSON, 256 characters a value |
 | `ha.state` | 5 a second for each entity or attribute, the latest kept |
 | A value | 4 KB, cut on a character's boundary and marked `cut` |
+
+## Stage 4: the device (`device1`)
+
+Stage 4 tells an add-on more about the device it runs on and the turns it hears, for dashboards,
+clocks, kiosks and add-ons that watch how well the voice works over time (#882). Every part is read
+only: nothing here changes a setting of the device, turns its microphones on, or carries words or
+audio. A version that uses any of it requires `device1` beside `api1`, so a device before stage 4 skips
+it. The events below that need no capability (`locale`, `shutdown`) are simply not sent by a device
+before stage 4; an add-on that does without them needs no `device1`.
+
+### What a turn was (`voice.events`)
+
+With `voice.events`, the add-on also gets a `turn` event as each turn is over, after the `idle` of the
+`voice` event: what opened it, how it ended, and how long each phase took. It has the fields of the
+`esphome.techo5_voice` event Home Assistant gets, without the words, even with `voice.transcripts`
+(those stay in the `voice` event):
+
+```json
+{"id": "k3f9", "trigger": "wake_word", "wake_word": "alexa", "wake_score": 0.99, "wake_clarity": 12.4,
+ "ended": "answered", "listen_ms": 2580, "think_ms": 260, "reply_ms": 2310}
+{"id": "k3fa", "trigger": "wake_word", "wake_word": "alexa", "wake_score": 1, "ended": "no_speech", "listen_ms": 1460}
+{"id": "k3fb", "trigger": "button", "wake_word": "alexa", "ended": "error", "error": "timeout", "listen_ms": 3100, "think_ms": 15000}
+```
+
+| Field | Means |
+| --- | --- |
+| `id` | the turn's id, as in the `esphome.techo5_voice` event, so the two can be matched |
+| `trigger` | `wake_word`, `button`, `follow_up` or `home_assistant` (a question Home Assistant asked) |
+| `wake_word` | the wake word of the slot that took the turn, which chose its assistant whatever opened it |
+| `wake_score` | the wake word's peak, 0 to 1, for a turn the device's own wake word engine opened |
+| `wake_clarity` | how far the wake word stood out from the room, in dB, where Nearest device measured it |
+| `ended` | `answered`, `no_speech` (nothing said; a turn woken by mistake ends so), `canceled` or `error` |
+| `reason` | for `canceled`: `stopped`, `interrupted`, `cut_off` or `answered_elsewhere` |
+| `error` | for `error`: `timeout`, `no_home`, `not_ready`, `no_assistant`, or Home Assistant's code |
+| `listen_ms`, `think_ms`, `reply_ms` | how long each phase the turn reached took; a phase it never reached is left out |
+
+Numbers are JSON numbers here, not strings as on Home Assistant's bus. A turn waits up to a second for
+its wake word's score before its event goes, as Home Assistant's does.
+
+### near_miss (`voice.events`)
+
+```json
+{"wake_word": "alexa", "peak": 0.78, "cutoff": 0.85}
+```
+
+A wake word that came close to waking the device and fell short: its peak, and the score it had to
+reach. It is the device log's "wake near miss" line, numbers only; the stop word's are left out. At most
+one a second goes to an add-on, the highest of that second kept.
+
+### Buttons (`buttons`)
+
+With `buttons`, the add-on is told when one of the device's buttons is pressed, as Home Assistant's
+button events tell it: the device still does what it always does with the press. An add-on takes
+nothing away from the device or from Home Assistant's automations by listening.
+
+```json
+{"button": "action", "press": "double_press"}
+```
+
+`button` is `action`, `mute`, `volume_down`, `volume_up` or `power`, whichever the board has (the Shows
+and the Spot have no action button); `press` is `press`, `hold`, `long_hold`, or, for the action button,
+`double_press` and `triple_press`. As in Home Assistant, a double press arrives as `press`, `press`,
+`double_press`, and repeats while a volume button is held are not sent.
+
+### device.status and device.state (`device.state`)
+
+`device.status` answers the device's state now; the `device.state` event sends it again each time a
+field changes, all of it, so an add-on keeps only the latest:
+
+```json
+{"muted": false, "volume": 0.3, "screen": "on", "night": false, "do_not_disturb": false,
+ "quiet_hours": false, "home": true, "wifi": {"connected": true, "signal_dbm": -58}}
+```
+
+| Field | Means |
+| --- | --- |
+| `muted` | the microphones are cut (the mute button, or Home Assistant's switch) |
+| `volume` | the speaker's volume, 0 to 1, as Home Assistant's media player has it |
+| `screen` | `on`, `dim` or `off`; left out on a device without a screen |
+| `night` | the night clock is up |
+| `do_not_disturb` | Do not disturb is on: intercom calls are turned away |
+| `quiet_hours` | the device is in its quiet hours now: timers ring silently, chimes are held |
+| `home` | Home Assistant is connected to the device's API now |
+| `wifi` | joined to a network, and the signal in dBm; `signal_dbm` is left out when it is not known |
+
+A change in Wi-Fi signal alone is sent at most once a minute and only when it moved 5 dB or more, so a
+signal wavering by a dB does not wake the add-on every second; every other field goes when it changes.
+
+### alarms.list and alarms (`alarms.read`)
+
+`alarms.list` answers the device's own alarms and timers, the ones set by voice, on its screen, from
+Home Assistant or by any add-on; the `alarms` event sends the whole list again each time it changes:
+
+```json
+{"alarms": [{"id": "a1", "time": "06:30", "days": ["mon", "tue", "wed", "thu", "fri"], "on": true,
+             "next": "2026-12-07T06:30:00-07:00", "label": "Work"}],
+ "timers": [{"id": "t7", "ends": "2026-12-05T18:42:10-07:00", "seconds": 600, "label": "Pasta"}]}
+```
+
+`next` is when the alarm rings next, in the device's time zone; it is left out for an alarm that is
+off. `days` is empty for an alarm that rings once. A timer's `seconds` is its whole length. The labels
+are what somebody named them, at most 64 characters. Nothing here can set, change or cancel an alarm
+or a timer: an add-on sets its own timers with `timers`.
+
+### What `hello` says of the device
+
+From stage 4, the `device` in `hello`'s result also has the settings an add-on needs to draw times,
+temperatures and text as the device does:
+
+```json
+"device": {"family": "show", "board": "athena", "width": 1280, "height": 800, "language": "en",
+           "version": "v1.6.66", "time_zone": "America/Denver", "clock_24": false, "units": "F",
+           "text_size": 100}
+```
+
+`time_zone` is the IANA name the device keeps its clock in; `clock_24` the screen's 24-hour clock
+setting; `units` `F` or `C`, as the device shows temperatures; `text_size` the screen's text size in
+percent (100 on a device without a screen). When one of them changes, every add-on gets a `locale`
+event with the four, whatever its capabilities: they are not private, and an add-on drawing a clock
+should not be left an hour off after a time zone change.
+
+### shutdown
+
+Every add-on gets a `shutdown` event before the daemon stops it, whatever its capabilities:
+
+```json
+{"why": "update", "in_ms": 3000}
+```
+
+`why` is `restart` (the daemon restarts), `update` (an update of TECHO5 or of this add-on is being put
+in), `reboot`, `power_off` or `remove` (the owner removes this add-on). `in_ms` is how long it has before
+it is stopped: about 3 seconds, enough to save its state, not to finish a download. A device that loses
+power sends nothing, so an add-on still saves what matters as it goes.
+
+### Limits
+
+| Limit | |
+| --- | --- |
+| `turn` | one per turn |
+| `near_miss` | one a second, the highest of that second kept |
+| `device.state` | on each change; Wi-Fi signal alone once a minute, only after a 5 dB move |
+| `alarms` | on each change; at most 32 alarms and 32 timers listed, the soonest first |
+| `button` | every press, as Home Assistant gets it |
 
 ## From Home Assistant
 
