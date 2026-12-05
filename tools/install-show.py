@@ -130,14 +130,12 @@ LOGO_KAERU = {
              stock='6a717f0f8bd3502df2e2a811f1a90a2ec83e58f151874e11c2920a9a63dc4fa1',
              logo='926bc8449b1a9e0ce894c0df1bc66f549c2b294247bc73da9e8998b5e9344f64'),
     ),
+    'checkers': (
+        dict(offset=335308, length=393688,  # amonet-checkers v2.0.1 (checkers-kaeru.bin, 315x170 wordmark slot)
+             stock='8107a24d3a667450a22f8c51ff49fe31b92e214d7c2a26857d33da47d94520bf',
+             logo='50914ceb89f279662788dec94895f695505a68d88dcbc65c81f6aa86ecdc3778'),
+    ),
 }
-# Extracted from amonet-checkers v2.0.1 (checkers-kaeru.bin, identical 315x170 wordmark slot at 335308);
-# kept separate until cold-boot verified on Show 5 1st gen hardware:
-CHECKERS_KAERU = (
-    dict(offset=335308, length=393688,
-         stock='8107a24d3a667450a22f8c51ff49fe31b92e214d7c2a26857d33da47d94520bf',
-         logo='50914ceb89f279662788dec94895f695505a68d88dcbc65c81f6aa86ecdc3778'),
-)
 
 
 def kaeru_entries(board):
