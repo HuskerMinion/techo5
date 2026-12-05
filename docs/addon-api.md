@@ -1527,9 +1527,11 @@ Every add-on gets a `shutdown` event before the daemon stops it, whatever its ca
 {"why": "update", "in_ms": 5000}
 ```
 
-`why` is `restart` (the daemon restarts: an update of TECHO5, a change of time zone, or a restart asked
-for), `update` (an update of this add-on is being put in), `stop` (the owner stopped it, or it was
-stopped for the storage it uses), `remove` (the owner removes it) or `reboot` (the device reboots).
+`why` is `restart` (the daemon restarts: a change of time zone, or a restart asked for), `update` (an
+update of this add-on is being put in), `stop` (the owner stopped it, or it was stopped for the storage it
+uses), `remove` (the owner removes it) or `reboot` (the device reboots, which is also how an update of
+TECHO5 is put in on the devices that run TECHO5's own Linux). An add-on gets one `shutdown` before a
+reboot, not another as the daemon then goes down.
 `in_ms` is how long it has: for every stop but a reboot the event comes just before the add-on's
 SIGTERM, and it has 5 seconds from that before it is killed; before a reboot the daemon makes, the
 device waits a second after the event, and then goes down. That is enough to save its state, not to
