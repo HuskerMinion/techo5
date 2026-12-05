@@ -7437,6 +7437,14 @@
     "name": "Echo Dot 3rd gen (2019, 2020, with clock)"
    },
    {
+    "id": "echo-dot-4",
+    "name": "Echo Dot 4th gen"
+   },
+   {
+    "id": "echo-dot-5",
+    "name": "Echo Dot 5th gen"
+   },
+   {
     "id": "echo-2",
     "name": "Echo 2nd gen"
    },
@@ -7552,6 +7560,16 @@
      "unknown",
      "",
      "https://github.com/Gamer92000/echo-dot-assist/blob/v2026.10.17.151309/devices/README.md"
+    ],
+    "echo-dot-4": [
+     "no",
+     "Its model list: no known exploit yet",
+     "https://github.com/Gamer92000/echo-dot-assist/blob/17b63803410a/devices/MODELS.md#L26"
+    ],
+    "echo-dot-5": [
+     "progress",
+     "Works, manual install only (no guided setup); firebreak unlock with its overlay, not yet run on a Dot in that shape",
+     "https://github.com/Gamer92000/echo-dot-assist/blob/17b63803410a/README.md#L32"
     ]
    },
    "echolocal": {
@@ -7840,6 +7858,16 @@
      "yes",
      "Skylight Calendar 15 (150-CAL); no unlock; no microphone, so a screen and speaker only, no voice",
      "https://github.com/HuskerMinion/techo5/blob/v1.6.42/docs/install-skylight.md"
+    ],
+    "echo-dot-4": [
+     "yes",
+     "TECHO5 Dot since dot-v1.0.91: tools/install-brownie.py from stock Fire OS (firebreak's Laser route adapted; USB wires on the pads once), Fire OS kept in slot A or optionally TECHO5 in both; one unit",
+     "https://github.com/HuskerMinion/techo5-dot/blob/ac451fd3b94e/README.md#echo-dot-4th-gen"
+    ],
+    "echo-dot-5": [
+     "yes",
+     "TECHO5 Dot: firebreak unlock, then tools/install-cannoli.py; its own daemon build; several units across board revisions",
+     "https://github.com/HuskerMinion/techo5-dot/blob/ac451fd3b94e/README.md#echo-dot-5th-gen"
     ]
    },
    "view-assist": {
