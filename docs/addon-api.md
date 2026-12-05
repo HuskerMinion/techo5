@@ -1355,7 +1355,11 @@ temperatures and text as the device does:
            "text_size": 100}
 ```
 
-`time_zone` is the IANA name the device keeps its clock in (left out when none was set); `clock_24`
+`time_zone` is the zone the device keeps its clock in, as it was set: an IANA name (`America/Denver`)
+when it was chosen on the device, or the POSIX rule Home Assistant gives its devices
+(`MST7MDT,M3.2.0,M11.1.0`) when it follows Home Assistant; left out when none was set. An add-on need
+not parse either to tell the time: it runs on the device, whose local time (`/etc/localtime`) is
+already this zone, so Go's `time.Local` is right. `clock_24`
 the screen's 24-hour clock setting; `units` `F` or `C`, as the device shows temperatures; `text_size` the screen's text size in
 percent (100 on a device without a screen). When one of them changes, every add-on gets a `locale`
 event with the four, whatever its capabilities: they are not private, and an add-on drawing a clock
