@@ -272,6 +272,7 @@ func (u *UI) generalSettings() []setting {
 			func(i int) { saved(config.Set().Screen().Language(codes[i])) }),
 		zones,
 		{id: "wifi", label: "Wi-Fi", kind: "button", press: func(int) { u.closeSettings(); u.open("wifi") }},
+		u.webSetting(),
 		{id: "apps", label: word("Weather, calendar, calls and more", "Meteo, calendario, chiamate e altro"), kind: "button",
 			press: func(int) { u.closeSettings(); u.open("apps") }},
 	}

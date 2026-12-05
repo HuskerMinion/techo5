@@ -20,6 +20,7 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/feature/firmware"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/home"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/mute"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/setup"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/timer"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/video"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/voice"
@@ -134,6 +135,17 @@ func build() *UI {
 	video.Listen(u.wake)
 	ambient.Get().Lux.Listen(u.lux)
 	addonhost.SetScreenState(u.addonScreen)
+	setup.SetEchoScreen(setup.EchoScreen{
+		Brightness: func() (int, bool) {
+			u.mu.Lock()
+			defer u.mu.Unlock()
+			return u.ceiling, u.autoOn
+		},
+		Set: func(percent int, auto bool) {
+			u.setAuto(auto, true)
+			u.apply(true, percent, true)
+		},
+	})
 	return u
 }
 

@@ -93,7 +93,7 @@ func tabOf(id string) string {
 // head starts every page: the document and its style, in the device's own colors. The five colors
 // are the theme's; everything between them is mixed from them, so a Custom theme works as well.
 func head(w http.ResponseWriter) {
-	p := pageColors()
+	p := lookColors()
 	c := p.Hex()
 	scheme, ok, bad := "dark", "#8bc34a", "#ff8a65"
 	if p.Light() {
@@ -238,7 +238,7 @@ func nav(w http.ResponseWriter, on string, cards []card) {
 // uploads, the settings file, sharing, the takes, the history, the remote key), and the ones several
 // forms share (sectionFor).
 var tabFor = map[string]string{
-	"speaker": "sound", "stations": "sound", "music": "sound", "streaming": "sound", "bluetooth": "sound",
+	"speaker": "sound", "stations": "sound", "music": "sound", "lavalink": "sound", "streaming": "sound", "bluetooth": "sound",
 	"sound-play": "sound", "sound-remove": "sound", "sounds": "sound",
 
 	"brain": "voice", "replyplayer": "voice", "realtime": "voice", "listening": "voice",
@@ -249,7 +249,7 @@ var tabFor = map[string]string{
 	"alarm_add": "alarms", "alarm_edit": "alarms", "alarm_prefs": "alarms",
 	"timer_cancel": "alarms", "snoozes_cancel": "alarms", "haalarms": "alarms",
 
-	"screen": "screen", "themes": "screen", "theme-colors": "screen", "font-remove": "screen", "fonts": "screen",
+	"echo": "screen", "screen": "screen", "themes": "screen", "theme-colors": "screen", "font-remove": "screen", "fonts": "screen",
 	"dashpanel": "screen", "dashboard": "screen", "calendar-look": "screen", "todo": "screen",
 	"immich": "screen", "immich-album": "screen", "immich-show": "screen", "immich-forget": "screen",
 	"photos-remove": "screen", "photos": "screen", "video": "screen",

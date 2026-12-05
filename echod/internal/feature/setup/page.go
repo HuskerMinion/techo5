@@ -52,6 +52,9 @@ func (f *Feature) Run(ctx context.Context) error {
 	// The first thing at a start, before the page can be opened to send one: what an upload a power cut
 	// stopped left behind. The wake word library sweeps its own as it is made.
 	sweptUploads.Do(speaker.SweepUploads)
+	if config.Get().Security.SetupAlways {
+		f.Open()
+	}
 
 	t := time.NewTicker(15 * time.Second)
 	defer t.Stop()
@@ -206,7 +209,7 @@ func (f *Feature) wait(w http.ResponseWriter, r *http.Request) {
 	// off requests another site started.
 	http.SetCookie(w, &http.Cookie{
 		Name: cookieName, Value: token, Path: "/",
-		HttpOnly: true, SameSite: http.SameSiteStrictMode, MaxAge: int(life / time.Second),
+		HttpOnly: true, SameSite: http.SameSiteStrictMode, MaxAge: cookieSeconds(),
 	})
 	f.showAsking()
 	f.Changed.Emit(struct{}{}) // the device says a browser is asking
@@ -642,6 +645,7 @@ func (f *Feature) drawTab(ctx context.Context, w http.ResponseWriter, token, tab
 		streamingSection(w, token)
 		bluetoothSection(w, token)
 		musicSection(ctx, w, token)
+		lavalinkSection(ctx, w, token)
 		// A device that cannot hear has no Voice tab: the announcements it plays are set here.
 		if !layout.HasMicrophone() {
 			fmt.Fprintf(w, `<h3>%s</h3>`, tr("web_page_announcements"))
@@ -665,6 +669,7 @@ func (f *Feature) drawTab(ctx context.Context, w http.ResponseWriter, token, tab
 		wakeClipsSendSection(w, token)
 		historySection(w, token)
 	case "screen":
+		echoSection(w, token)
 		screenSection(w, token)
 		themeSection(w, token)
 		ownFontsSection(w, token)

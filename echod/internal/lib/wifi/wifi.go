@@ -200,6 +200,20 @@ func Join(ctx context.Context, ssid, passphrase string) error {
 	return join(ctx, ssid, block(ssid, passphrase))
 }
 
+// Rejoin joins a network the device already keeps, with what it keeps for it, as Join does.
+func Rejoin(ctx context.Context, ssid string) error {
+	b, err := os.ReadFile(Conf)
+	if err != nil {
+		return err
+	}
+	for _, stanza := range blocks(string(b)) {
+		if ssidOf(stanza) == ssid {
+			return join(ctx, ssid, stanza)
+		}
+	}
+	return fmt.Errorf("wifi: %q is not among the saved networks", ssid)
+}
+
 // checkName is what a network name has to be before anything is written for it.
 func checkName(ssid string) error {
 	if ssid == "" {
@@ -252,6 +266,16 @@ func join(ctx context.Context, ssid, stanza string) error {
 	// fail at the 40 seconds this was, with the right passphrase, before a third joined. The web
 	// setup page gives the whole join 70 (setup.joinWifi).
 	deadline := time.Now().Add(60 * time.Second)
+	// Back to what worked, however the attempt ends. The reconfigure re-reads the file, which undoes
+	// the select above with it. On a context of its own: the caller's may be what ran out.
+	back := func() {
+		if len(old) > 0 {
+			_ = writeFile(Conf, string(old))
+		}
+		undo, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		_, _ = cli(undo, "reconfigure")
+	}
 	for time.Now().Before(deadline) {
 		st := Current(ctx)
 		if st.Connected && st.SSID == ssid {
@@ -268,15 +292,12 @@ func join(ctx context.Context, ssid, stanza string) error {
 		}
 		select {
 		case <-ctx.Done():
+			back()
 			return ctx.Err()
 		case <-time.After(time.Second):
 		}
 	}
-	// Back to what worked. The reconfigure re-reads the file, which undoes the select above with it.
-	if len(old) > 0 {
-		_ = writeFile(Conf, string(old))
-	}
-	_, _ = cli(ctx, "reconfigure")
+	back()
 	return fmt.Errorf("wifi: could not join %q (%s)", ssid, Current(ctx).State)
 }
 

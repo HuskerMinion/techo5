@@ -176,6 +176,9 @@ func TestAllowedAfterWebNamesRealTools(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = config.Set().Todo().Lists([]string{"todo.shopping"}) // the to-do tools are there once a list is
+	password := "x"
+	_ = config.Set().Lavalink().Server("http://x:3", &password) // and play_song once a server is
+	t.Cleanup(func() { _ = config.Set().Lavalink().Server("", new(string)) })
 	have := map[string]bool{}
 	for _, tl := range tools() {
 		have[tl.Name] = true

@@ -194,7 +194,11 @@ func instructions(b config.Brain, now time.Time, googleSearch bool) string {
 	s.WriteString("ask, naming the sources it gives. ")
 	s.WriteString("Your tools are the only music this device has: never name a music service, app or account ")
 	s.WriteString("that a tool did not name, and never offer one. ")
-	if config.Get().MusicAssistant.Set() {
+	if config.Get().Lavalink.Set() {
+		s.WriteString("Songs, artists and music for a mood, a genre or an activity come from play_song: when asked ")
+		s.WriteString("for music, like something relaxing, choose the search words yourself and play it without asking ")
+		s.WriteString("which. Use play_radio only for radio stations. ")
+	} else if config.Get().MusicAssistant.Set() {
 		s.WriteString("Songs, artists, albums and playlists come from the music library: use play_music for them, ")
 		s.WriteString("and play_radio only for radio stations. ")
 	}
@@ -247,6 +251,7 @@ func spoken(s string) string {
 var readsTheWeb = map[string]bool{
 	"web_search": true, "read_page": true, "calendar": true, "find_radio": true, "weather_elsewhere": true,
 	"read_todo": true, // a shared list can be written to by anyone in the house, or by a service
+	"play_song": true, // answers with titles from YouTube, which anybody can write
 }
 
 // allowedAfterStations is what a turn whose only reading was find_radio may still do besides
@@ -263,6 +268,9 @@ var allowedAfterWeb = map[string]bool{
 	"web_search": true, "read_page": true,
 	"list_timers": true, "list_alarms": true, "list_stations": true, "list_callees": true,
 	"find_radio": true, "calendar": true, "weather": true, "weather_elsewhere": true, "read_todo": true,
+	// Music only: "what is number one now? play it" is an ordinary asking, and its own answer is
+	// YouTube's words, as a station's is.
+	"play_song": true,
 }
 
 // refusedAfterWeb is what the model is told for a tool refused in a turn that has read the web.

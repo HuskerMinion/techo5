@@ -1,0 +1,15 @@
+# docker compose up -d, with LAVALINK_PASSWORD set (in the shell or in a .env file beside this one).
+services:
+  lavalink:
+    image: ghcr.io/lavalink-devs/lavalink:4
+    restart: unless-stopped
+    environment:
+      LAVALINK_SERVER_PASSWORD: ${LAVALINK_PASSWORD:?set LAVALINK_PASSWORD}
+    ports:
+      - "2333:2333"
+    volumes:
+      - ./application.yml:/opt/Lavalink/application.yml:ro
+      - plugins:/opt/Lavalink/plugins
+
+volumes:
+  plugins:

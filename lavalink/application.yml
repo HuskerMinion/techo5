@@ -1,0 +1,37 @@
+# Lavalink for Polar's voice assistant: YouTube search, and the youtube-source plugin's stream
+# route, which is where the Echo gets the audio from. See README.md.
+server:
+  port: 2333
+  address: 0.0.0.0
+
+lavalink:
+  plugins:
+    - dependency: "dev.lavalink.youtube:youtube-plugin:1.18.2"
+      snapshot: false
+  server:
+    # Set with LAVALINK_SERVER_PASSWORD (docker-compose.yml).
+    password: "${LAVALINK_SERVER_PASSWORD}"
+    sources:
+      # The built-in YouTube source is the old one: the plugin below replaces it.
+      youtube: false
+      bandcamp: false
+      soundcloud: false
+      twitch: false
+      vimeo: false
+      nico: false
+      http: false
+      local: false
+
+plugins:
+  youtube:
+    enabled: true
+    allowSearch: true
+    allowDirectVideoIds: true
+    allowDirectPlaylistIds: true
+    # MUSIC searches YouTube Music (it cannot play); the others fetch the audio.
+    clients:
+      - MUSIC
+      - ANDROID_VR
+      - WEB
+      - WEBEMBEDDED
+      - TV

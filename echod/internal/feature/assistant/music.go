@@ -17,7 +17,9 @@ import (
 // factory MAC. Offered only where a server is set up; the radio stays the radio tools'.
 
 func musicTools() []tool {
-	if !config.Get().MusicAssistant.Set() {
+	// A Lavalink server set up takes the songs (lavalink.go): two tools for one thing would leave the
+	// model to guess.
+	if !config.Get().MusicAssistant.Set() || config.Get().Lavalink.Set() {
 		return nil
 	}
 	return []tool{
