@@ -69,7 +69,7 @@ func shownTabIDs() []int {
 	if len(config.Get().Todo.Lists) > 0 {
 		ids = append(ids, drawerTodo)
 	}
-	if len(addonTiles()) > 0 {
+	if len(drawerTiles()) > 0 {
 		ids = append(ids, drawerAddons)
 	}
 	return ids
