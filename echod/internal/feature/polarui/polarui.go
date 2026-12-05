@@ -14,6 +14,7 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/config"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/alarm"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/announce"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/assistant"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/doorbell"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/firmware"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/home"
@@ -115,6 +116,7 @@ func build() *UI {
 	u.light.OnCommand = u.command
 	u.auto.OnCommand = func(on bool) { u.setAuto(on, true) }
 
+	assistant.SetScreen(u.showPage)
 	voice.Changed.Listen(u.voiceChanged)
 	timer.Get().Changed.Listen(func(struct{}) { u.wake() })
 	alarm.Get().Changed.Listen(func(struct{}) { u.wake() })

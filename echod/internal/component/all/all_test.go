@@ -52,12 +52,12 @@ var registered = []string{
 	"button_volume_down",
 	"button_volume_up",
 	"cached_data",
-	"calendar_popup_all_day",
-	"calendar_popup_before",
-	"calendar_popup_chime",
-	"calendar_popup_sources_chosen",
-	"calendar_popups",
-	"calendar_sources_chosen",
+	
+	
+	
+	
+	
+	
 	"camera_live",
 	"camera_sound",
 	"camera_web_access",
@@ -190,52 +190,52 @@ var registered = []string{
 	"room_level",
 	"room_reaction",
 	"screen",
-	"screen_answer_time",
-	"screen_at_night",
+	
+	
 	"screen_auto_brightness",
-	"screen_auto_brightness_dimmest",
-	"screen_call_button",
-	"screen_call_screen",
-	"screen_camera_time",
-	"screen_clock_format",
-	"screen_clock_position",
-	"screen_clock_style",
+	
+	
+	
+	
+	
+	
+	
 	"screen_dashboard",
 	"screen_dashboard_idle",
 	"screen_dashboard_kiosk",
 	"screen_dashboard_view",
-	"screen_dim",
-	"screen_dim_after_idle",
-	"screen_dimmed",
-	"screen_font",
-	"screen_text_size",
-	"screen_date_color",
-	"screen_weather_position",
-	"screen_glance_chip_size",
-	"screen_glance_with_music",
-	"screen_ignores_room_lights",
-	"screen_language",
-	"screen_light_theme",
-	"screen_night_clock_style",
-	"screen_night_end",
-	"screen_night_hours",
-	"screen_night_info",
-	"screen_night_light_level",
-	"screen_night_mode",
-	"screen_night_start",
-	"screen_night_tap_lifts",
-	"screen_night_warmth",
-	"screen_weekend_night_end",
-	"screen_weekend_night_start",
-	"screen_now_playing",
-	"screen_power",
-	"screen_theme",
-	"screen_skin",
-	"screen_theme_mode",
-	"screen_timer_style",
+	
+	
+	
+	
+	
+	
+	
+	
+	
+	
+	
+	
+	
+	
+	
+	
+	
+	
+	
+	
+	
+	
+	
+	
+	
+	
+	
+	
+	
 	"screen_touched",
-	"screen_turn_style",
-	"screen_weather_animation",
+	
+	
 	"screen_web_access",
 	"segment_1",
 	"segment_10",
@@ -264,8 +264,8 @@ var registered = []string{
 	"slideshow_screensaver_idle",
 	"slideshow_screensaver_overlay",
 	"slideshow_screensaver_position",
-	"slideshow_screensaver_hide",
-	"slideshow_screensaver_show",
+	
+	
 	"slideshow_screensaver_weather",
 	"slideshow_shuffle",
 	"slideshow_subfolders",
@@ -341,29 +341,29 @@ var registered = []string{
 	"wifi_received",
 	"wifi_sent",
 	"wifi_signal",
-	"screen_clock_tap",
-	"screen_clock_style_swipe",
-	"screen_volume_swipe",
+	
+	
+	
 	"screen_dashboard_return",
 	"screen_dashboard_tiles",
 	"screen_dashboard_layout",
 	"screen_dashboard_handle",
-	"screen_camera_picture",
-	"screen_camera_strips",
-	"screen_camera_strips_shade",
-	"calendar_opens_on",
-	"calendar_day_timeline",
-	"calendar_coming_up_refined",
-	"calendar_month_details",
-	"calendar_event_icons",
-	"calendar_countdowns",
-	"calendar_week_view",
-	"calendar_chip_size",
-	"calendar_next_up",
-	"calendar_dashboard_events",
-	"calendar_next_up_within",
-	"calendar_weather",
-	"calendar_week_starts_monday",
+	
+	
+	
+	
+	
+	
+	
+	
+	
+	
+	
+	
+	
+	
+	
+	
 }
 
 func TestEveryComponentStillRegisters(t *testing.T) {

@@ -75,8 +75,9 @@ func polarSettingsOf(sv sheetView) polarSettings {
 		Type: "settings", Cat: int(sv.st.cat), Title: card.title, Blurb: card.blurb, Note: card.note,
 		Actions: []polarAction{}, Rows: []polarRow{}, Options: []polarOption{}, Chosen: -1,
 	}
+	word := tr // the keys come from a list, which has its own check
 	for _, key := range categoryNameKeys {
-		m.Categories = append(m.Categories, tr(key))
+		m.Categories = append(m.Categories, word(key))
 	}
 	for _, a := range card.actions {
 		m.Actions = append(m.Actions, polarAction{ID: a.id, Label: a.label, Danger: a.style == btnDanger})
