@@ -113,6 +113,9 @@ type record struct {
 	DiskMB int `json:"disk_mb,omitempty"`
 	// RolledBack is the version an update to it went back from, until the next update.
 	RolledBack string `json:"rolled_back,omitempty"`
+	// Requires is the installed version's catalog requires (device1 and the rest): what it was listed
+	// as using, which the add-on API holds some events to.
+	Requires []string `json:"requires,omitempty"`
 }
 
 // addon is one installed add-on as the supervisor holds it.
@@ -160,6 +163,8 @@ type APIGrant struct {
 	Man    catalog.Manifest
 	Agreed catalog.Asks
 	BinDir string
+	// Requires is its catalog version's requires (record.Requires).
+	Requires []string
 }
 
 // Capabilities is what the add-on is granted: what its manifest uses and the owner agreed to. The two
@@ -201,7 +206,8 @@ func (m *Manager) APIGrantOf(id string) (APIGrant, bool) {
 	if !ok || a.man.API == 0 {
 		return APIGrant{}, false
 	}
-	return APIGrant{ID: id, Name: a.rec.Name, UID: a.rec.UID, Man: a.man, Agreed: a.rec.Agreed, BinDir: filepath.Join(m.dir(id), "bin")}, true
+	return APIGrant{ID: id, Name: a.rec.Name, UID: a.rec.UID, Man: a.man, Agreed: a.rec.Agreed, Requires: a.rec.Requires,
+		BinDir: filepath.Join(m.dir(id), "bin")}, true
 }
 
 // APIGrants is every installed add-on's that speaks the API, by id.
@@ -576,6 +582,7 @@ func (m *Manager) startLocked(a *addon) {
 		a.exits = make(chan struct{}, 8)
 	}
 	a.state, a.problem, a.firewall = StateStarting, "", ""
+	a.stopWhy = "" // a stop that found no program to tell (backoff) must not name the next one
 	go m.keep(ctx, a, a.done)
 }
 
@@ -696,7 +703,7 @@ func (m *Manager) keep(ctx context.Context, a *addon, done chan struct{}) {
 		Cred: c,
 		Out:  lf,
 	}
-	grant := APIGrant{ID: rec.ID, Name: rec.Name, UID: rec.UID, Man: man, Agreed: rec.Agreed,
+	grant := APIGrant{ID: rec.ID, Name: rec.Name, UID: rec.UID, Man: man, Agreed: rec.Agreed, Requires: rec.Requires,
 		BinDir: filepath.Join(dir, "bin")}
 	if c != nil {
 		if slices.Contains(grant.Capabilities(), addonapi.CapPanel) {
@@ -1290,7 +1297,8 @@ func (m *Manager) Install(ctx context.Context, id, version, shown string, agreed
 	}
 	now := m.clock.Now()
 	rec := record{ID: id, Version: v.Version, Name: entry.Name, Author: entry.Author, Arch: m.device().Arch, UID: uid,
-		Enabled: true, Agreed: v.Asks(m.device().Arch), AgreedAt: now, InstalledAt: now, DiskMB: v.DiskMB}
+		Enabled: true, Agreed: v.Asks(m.device().Arch), AgreedAt: now, InstalledAt: now, DiskMB: v.DiskMB,
+		Requires: slices.Clone(v.Requires)}
 
 	// Into place: the add-on's folder may already be there, holding the state a removal kept.
 	m.phase("installing")
@@ -1486,6 +1494,7 @@ func (m *Manager) Update(ctx context.Context, id, shown string, agreed, fromHA b
 	next := rec
 	// It stays as on or off as it was: an update installed while it was stopped is not a Start.
 	next.Version, next.Enabled, next.RolledBack, next.DiskMB = v.Version, wasOn, "", v.DiskMB
+	next.Requires = slices.Clone(v.Requires)
 	if len(o.More) > 0 {
 		next.Agreed, next.AgreedAt = merged(rec.Agreed, v.Asks(m.device().Arch)), m.clock.Now()
 	}

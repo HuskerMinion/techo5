@@ -134,8 +134,10 @@ func resolveTurnFont(name string, gen uint64) (string, uint64) {
 	}
 	turnFaceCache.mu.Unlock()
 
-	ownVal, _ := fonts.OwnByName(name)
+	// The generation before the lookup: a font put in or taken out during it makes this answer older
+	// than the generation, and the next call looks again.
 	gen = fonts.Generation()
+	ownVal, _ := fonts.OwnByName(name)
 
 	turnFaceCache.mu.Lock()
 	if turnFaceCache.resolvedGen != gen || turnFaceCache.resolved == nil || len(turnFaceCache.resolved) >= maxTurnFaceCache {

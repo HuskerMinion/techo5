@@ -87,8 +87,11 @@ func TestAnAPIAddonIsGivenItsSocket(t *testing.T) {
 		g.BinDir != filepath.Join(r.dir("meals"), "bin") {
 		t.Errorf("grant %+v, capabilities %v", g, g.Capabilities())
 	}
-	if got, ok := r.m.APIGrantOf("meals"); !ok || got.UID != firstUID {
+	if got, ok := r.m.APIGrantOf("meals"); !ok || got.UID != firstUID || !slices.Equal(got.Requires, []string{"api1"}) {
 		t.Errorf("APIGrantOf: %+v %v", got, ok)
+	}
+	if !slices.Equal(g.Requires, []string{"api1"}) {
+		t.Errorf("the grant carries requires %v, not its version's", g.Requires)
 	}
 
 	// A restart of its program keeps the socket where it was: it is opened once per start.

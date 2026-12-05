@@ -3,6 +3,7 @@ package serve
 import (
 	"bytes"
 	"encoding/json"
+	"slices"
 	"sync"
 	"time"
 
@@ -35,6 +36,9 @@ type deviceFeed struct {
 	missAt   time.Time          // when the last near miss went
 	missHeld *addonapi.NearMiss // the highest since, waiting for nearMissEvery to pass
 	missWait *time.Timer
+	// rebooting is set once the reboot's shutdown went out: the stops that follow as the daemon goes
+	// down are that same shutdown, not another.
+	rebooting bool
 }
 
 // emitWith sends event with data to every add-on granted capability cap ("" for every add-on).
@@ -67,7 +71,24 @@ func (s *Server) AnyGranted(c string) bool {
 
 // Turn is a turn that is over, for the add-ons granted voice.events. It never carries the words.
 func (s *Server) Turn(r addonapi.TurnReport) {
-	s.emitWith(addonapi.CapVoiceEvents, addonapi.EventTurn, r)
+	s.emitDevice1(addonapi.CapVoiceEvents, addonapi.EventTurn, r)
+}
+
+// emitDevice1 is emitWith for stage 4's events under an older capability: only to the add-ons whose
+// listing requires device1, so one installed for that capability before them is not sent more than its
+// owner agreed to.
+func (s *Server) emitDevice1(cap, event string, data any) {
+	s.mu.Lock()
+	var ids []string
+	for id, a := range s.addons {
+		if a.grant.Has(cap) && slices.Contains(a.grant.Levels, addonapi.LevelDevice1) {
+			ids = append(ids, id)
+		}
+	}
+	s.mu.Unlock()
+	for _, id := range ids {
+		s.Emit(id, event, data)
+	}
 }
 
 // NearMiss is a wake word that came close and fell short, for the add-ons granted voice.events: at most
@@ -79,7 +100,7 @@ func (s *Server) NearMiss(m addonapi.NearMiss) {
 	if f.missHeld == nil && now.Sub(f.missAt) >= nearMissEvery {
 		f.missAt = now
 		f.mu.Unlock()
-		s.emitWith(addonapi.CapVoiceEvents, addonapi.EventNearMiss, m)
+		s.emitDevice1(addonapi.CapVoiceEvents, addonapi.EventNearMiss, m)
 		return
 	}
 	if f.missHeld == nil || m.Peak > f.missHeld.Peak {
@@ -101,7 +122,7 @@ func (s *Server) nearMissFlush() {
 	f.missHeld, f.missWait, f.missAt = nil, nil, s.Now()
 	f.mu.Unlock()
 	if held != nil {
-		s.emitWith(addonapi.CapVoiceEvents, addonapi.EventNearMiss, *held)
+		s.emitDevice1(addonapi.CapVoiceEvents, addonapi.EventNearMiss, *held)
 	}
 }
 
@@ -121,6 +142,13 @@ func (s *Server) DeviceStateChanged(st addonapi.DeviceState) {
 //
 // A list the same as the one sent last is not sent again.
 func (s *Server) AlarmsChanged(a addonapi.Alarms) {
+	// Empty lists as [], as alarms.list answers, never null.
+	if a.Alarms == nil {
+		a.Alarms = []addonapi.DeviceAlarm{}
+	}
+	if a.Timers == nil {
+		a.Timers = []addonapi.DeviceTimer{}
+	}
 	b, err := json.Marshal(a)
 	if err != nil {
 		return
@@ -143,9 +171,17 @@ func (s *Server) LocaleChanged(l addonapi.Locale) {
 // how long. It is whether any connection of theirs was there to be told.
 func (s *Server) Shutdown(id, why string, in time.Duration) bool {
 	ev := addonapi.Shutdown{Why: why, InMs: in.Milliseconds()}
+	s.device.mu.Lock()
+	told := s.device.rebooting
+	if why == addonapi.ShutdownReboot {
+		s.device.rebooting = true
+	}
+	s.device.mu.Unlock()
+	if told {
+		return false // every add-on heard "reboot" already, with its second
+	}
 	s.mu.Lock()
 	var ids []string
-	told := false
 	for aid, a := range s.addons {
 		if id != "" && aid != id {
 			continue

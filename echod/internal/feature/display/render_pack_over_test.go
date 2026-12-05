@@ -218,7 +218,7 @@ func TestAddonTurnOverCueFrames(t *testing.T) {
 	}{
 		{addonapi.TurnOverCue, true, false},
 		{addonapi.TurnOverCaptions, true, true},
-		{addonapi.TurnOverPage, false, false},
+		{addonapi.TurnOverPage, true, false}, // the listening light stays under page too
 	} {
 		overHost(t, addonapi.TurnBeside, c.over, nil)
 		r := newRenderer(image.NewRGBA(whole))

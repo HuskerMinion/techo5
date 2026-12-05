@@ -167,6 +167,10 @@ func (mainlineLatch) Observe(fn func()) (cancel func()) {
 				continue
 			}
 			current.Store(dev)
+			if stop.Load() { // canceled while it was being found: cancel saw no device to close
+				_ = dev.Close()
+				return
+			}
 			donutFollow(dev.Read, fn)
 			_ = dev.Close()
 			if !stop.Load() {

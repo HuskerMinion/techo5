@@ -98,7 +98,7 @@ Each is one line on the consent screen, word for word:
 | `entities` | Adds entities to Home Assistant: *sensor.step*. | `entity.set` |
 | `media` | Plays video and audio from the network on this device. | `media.play`, `media.pause`, `media.resume`, `media.stop`, `media.status` |
 | `screen` | Shows a page of its own under the Add-ons tab, and a small card over the clock, which may stay over the night clock, dimmed. | `scene.set`, `scene.patch`, `screen.open`, `screen.close`, `card.clear`, `image.put`, `image.drop` (stage 2, requires `screen1`) |
-| `screen.full` | Can show its page on the whole screen, without the name bar; the × in its corner and a swipe down from the top always leave it. | none: its page is drawn on the whole screen (requires `screen1` and `page1`; only beside `screen`; not on the Dots) |
+| `screen.full` | Can show its page on the whole screen, without the name bar; the × in its corner and a swipe down from the top always leave it. | none: its page is drawn on the whole screen (requires `screen1` and `page1`; only beside `screen`, never with `screen.hold`; not on the Dots) |
 | `screen.hold` | **Holds the screen on its page when Home Assistant asks, with touches going only to its page and swipes nowhere; hold both volume buttons for 5 seconds or use this page to end it.** | `screen.hold`, `screen.release` (requires `screen1` and `hold1`; only beside `screen` and a command or `switch` entity; not on the Dots or the Skylight Calendar 15) |
 | `panel` | **Takes the whole screen to run its own display, receiving touches and playing audio through this device; swipe down from the top edge, hold both volume buttons for 5 seconds, or use this page to leave it.** | `panel.take`, `panel.release`; `panel.state`, `panel.touch`, `panel.key`, `panel.input` events and `audio.sock` (requires `screen1` and `panel1`; only beside `screen`; not on the Dots) |
 | `turn.style` | Adds its own look for voice turns, on the screen or the light ring, shown while you talk to this device. It never sees what is said. | `turn.frame`, `turn.pack`, `turn.clear` (requires `turn1`; the screen look on the Shows and the Spot, the ring look on the Dots) |
@@ -107,7 +107,7 @@ Each is one line on the consent screen, word for word:
 | `ha.read` | **Reads these from Home Assistant, as they change: *light.example, weather.example (its temperature)*.** | `ha.get`; `ha.state` events (stage 3, requires `voice1`) |
 | `ha.call` | **Asks Home Assistant to run these actions, on the entities it reads and no others: *light.turn_on*.** | `ha.call` (stage 3, requires `voice1`) |
 | `buttons` | Is told when this device's buttons are pressed; the device still does what it always does. | the `button` event (stage 4, requires `device1`) |
-| `device.state` | Knows whether the microphones are muted, the volume, the screen, and whether Home Assistant and Wi-Fi are connected. | `device.status`; the `device.state` event (stage 4, requires `device1`) |
+| `device.state` | Knows whether the microphones are muted, the volume, the screen, night, Do not disturb and quiet hours, and whether Home Assistant and Wi-Fi are connected, with the signal's strength. | `device.status`; the `device.state` event (stage 4, requires `device1`) |
 | `alarms.read` | Sees the alarms and timers set on this device. | `alarms.list`; the `alarms` event (stage 4, requires `device1`) |
 | `library.read` | **Reads the files in the folders of your network libraries that you choose for it.** | `library.status`, `library.list`, `library.stat`, `library.open`, `library.close`, `library.forget`; `library.state` events and `files.sock` (requires `library1`; not on the Dots) |
 
@@ -918,7 +918,9 @@ pack's pictures over the page with it:
 - `over` names the turn screen, by the value the Turn screen setting keeps for it: `cue` (Cue light:
   the light along the edge), `captions` (Cue and captions: the light, and the words over the foot of
   the page), `rainbow` (Rainbow: the glow round the edge and the words on a card of glass). Or `page`:
-  the page and nothing of the device's, no light and no words, for a look that says all of it itself.
+  the page with no words of the device's, for a look that says all of it itself. The device's light
+  that it is listening stays, under `page` too, and is drawn over the add-on's pictures wherever `at`
+  puts them: no look hides that the microphones are open.
 - The list is not closed. Any turn screen of the device's that leaves the page up can be named, and
   one a later version adds can be named from that version on, with no change to this API. A device
   that does not have the turn screen named (an older version, a Spot or a tablet asked for Rainbow),
@@ -1393,8 +1395,9 @@ Stage 4 tells an add-on more about the device it runs on and the turns it hears,
 clocks, kiosks and add-ons that watch how well the voice works over time (#882). Every part is read
 only: nothing here changes a setting of the device, turns its microphones on, or carries words or
 audio. A version with `buttons`, `device.state` or `alarms.read` requires `device1` beside `api1`, so a
-device before stage 4 skips it. A version with `voice.events` that relies on the `turn` and `near_miss`
-events may require `device1` too, and the catalog takes that. The events below that need no capability
+device before stage 4 skips it. The `turn` and `near_miss` events go only to a version with `voice.events`
+that requires `device1` too: one listed before them (or without `device1`) is never sent them, since its
+owner agreed to less. The events below that need no capability
 (`locale`, `shutdown`) are simply not sent by a device before stage 4; an add-on that does without them
 needs no `device1`. An add-on ignores an event, or a field of an answer, it does not know: a newer
 device may send it.
@@ -1527,9 +1530,11 @@ Every add-on gets a `shutdown` event before the daemon stops it, whatever its ca
 {"why": "update", "in_ms": 5000}
 ```
 
-`why` is `restart` (the daemon restarts: an update of TECHO5, a change of time zone, or a restart asked
-for), `update` (an update of this add-on is being put in), `stop` (the owner stopped it, or it was
-stopped for the storage it uses), `remove` (the owner removes it) or `reboot` (the device reboots).
+`why` is `restart` (the daemon restarts: a change of time zone, or a restart asked for), `update` (an
+update of this add-on is being put in), `stop` (the owner stopped it, or it was stopped for the storage it
+uses), `remove` (the owner removes it) or `reboot` (the device reboots, which is also how an update of
+TECHO5 is put in on the devices that run TECHO5's own Linux). An add-on gets one `shutdown` before a
+reboot, not another as the daemon then goes down.
 `in_ms` is how long it has: for every stop but a reboot the event comes just before the add-on's
 SIGTERM, and it has 5 seconds from that before it is killed; before a reboot the daemon makes, the
 device waits a second after the event, and then goes down. That is enough to save its state, not to

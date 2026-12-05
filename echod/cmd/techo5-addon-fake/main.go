@@ -126,7 +126,7 @@ func runWith(manifest, values, socket, family string, program []string, in io.Re
 	s.SetTurn(fakeTurn{d: d})
 	path, err := s.Open(serve.Grant{ID: m.ID, UID: uid, Caps: m.Capabilities, Commands: m.Commands, Entities: m.Entities,
 		Settings: m.Settings, Files: m.Files, BinDir: filepath.Dir(manifest), HARead: m.HARead, HACall: m.HACall,
-		Libraries: libUses})
+		Libraries: libUses, Levels: []string{addonapi.LevelDevice1}}) // as a listing that requires device1 would be
 	if err != nil {
 		return err
 	}

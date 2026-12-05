@@ -327,6 +327,11 @@ func ValidCapabilities(caps []string) error {
 	if slices.Contains(caps, addonapi.CapScreenFull) && !slices.Contains(caps, addonapi.CapScreen) {
 		return fmt.Errorf("the capability %s needs %s", addonapi.CapScreenFull, addonapi.CapScreen)
 	}
+	// A whole-screen page has no name bar, so its × and the swipe down are its only way out; a hold takes
+	// both away, which would leave a page that names nobody and cannot be left.
+	if slices.Contains(caps, addonapi.CapScreenFull) && slices.Contains(caps, addonapi.CapScreenHold) {
+		return fmt.Errorf("the capability %s cannot go with %s", addonapi.CapScreenFull, addonapi.CapScreenHold)
+	}
 	return nil
 }
 

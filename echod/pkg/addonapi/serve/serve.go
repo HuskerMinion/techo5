@@ -79,6 +79,9 @@ type Grant struct {
 	HACall []string
 	// Libraries are the folders the add-on's addon.json asks for with library.read.
 	Libraries []addonapi.LibraryUse
+	// Levels are the API levels its listing requires (device1 and the rest). Some events go only to an
+	// add-on listed as using them: the turn and near_miss events need device1 beside voice.events.
+	Levels []string
 }
 
 // Has is whether the grant includes the capability.

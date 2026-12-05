@@ -39,7 +39,8 @@ func RoomBeside(w, h int) image.Rectangle {
 	}
 	k := float64(w) / designW
 	x0 := (asideMargin + asideW + asideGap) * k
-	r := image.Rect(int(x0), int(roomTop*k), int(float64(w)-asideEdge*k), int(float64(h)-roomTop*k))
+	// Not image.Rect, which would swap the edges of a room that is not there into one that is.
+	r := image.Rectangle{image.Pt(int(x0), int(roomTop*k)), image.Pt(int(float64(w)-asideEdge*k), int(float64(h)-roomTop*k))}
 	if r.Dx() <= 0 || r.Dy() <= 0 {
 		return image.Rectangle{}
 	}
@@ -56,7 +57,7 @@ func RoomAbove(w, h int) image.Rectangle {
 	k := float64(w) / designW
 	top := (float64(h)/k/2 - cardTop) * k
 	cx := float64(w) / 2
-	r := image.Rect(int(cx-cardW*k/2), int(roomTop*k), int(cx+cardW*k/2), int(top-roomGap*k))
+	r := image.Rectangle{image.Pt(int(cx-cardW*k/2), int(roomTop*k)), image.Pt(int(cx+cardW*k/2), int(top-roomGap*k))}
 	if r.Dy() <= 0 {
 		return image.Rectangle{}
 	}

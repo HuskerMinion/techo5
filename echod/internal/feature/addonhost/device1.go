@@ -75,6 +75,10 @@ type deviceWatch struct {
 	wifi     addonapi.WiFi // the Wi-Fi as last looked at
 	wifiAt   time.Time
 	locale   addonapi.Locale
+
+	// look and alarms each hold one look and its telling together, so a look that started earlier
+	// never tells after a later one, which would leave the add-ons with the older state.
+	look, alarms sync.Mutex
 }
 
 // startDevice wires stage 4 to the device, once, for the one host that serves.
@@ -89,7 +93,8 @@ func (h *Host) startDevice() {
 		h.watch.mu.Lock()
 		h.watch.muted = on
 		h.watch.mu.Unlock()
-		h.lookNow()
+		// Not on the mute's own goroutine: a look may ask the Wi-Fi driver.
+		safe.Go("add-on device state", h.lookNow)
 	})
 	activity.Finished.Listen(func(r activity.Report) { h.srv.Turn(turnReport(r)) })
 	detect.NearMissed.Listen(func(l detect.NearMissLine) {
@@ -143,11 +148,17 @@ func (h *Host) alarmsChanged() {
 	if !h.granted(addonapi.CapAlarmsRead) {
 		return
 	}
-	safe.Go("add-on alarms", func() { h.srv.AlarmsChanged(h.dev.Alarms()) })
+	safe.Go("add-on alarms", func() {
+		h.watch.alarms.Lock()
+		defer h.watch.alarms.Unlock()
+		h.srv.AlarmsChanged(h.dev.Alarms())
+	})
 }
 
 // lookNow looks at the device's state and locale, and tells what changed.
 func (h *Host) lookNow() {
+	h.watch.look.Lock()
+	defer h.watch.look.Unlock()
 	if l := deviceLocale(); l != h.lastLocale(l) {
 		h.srv.LocaleChanged(l)
 	}

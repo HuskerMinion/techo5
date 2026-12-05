@@ -386,3 +386,26 @@ func TestAddonPictureBlockKeepsItsLastWhileTheNextIsMade(t *testing.T) {
 		t.Error("a block showed a picture kept from before its add-on went")
 	}
 }
+
+// The pictures held for blocks while their next is made stay within the bytes kept for pictures, however
+// many blocks an add-on cycles through.
+func TestAddonPictureBlocksHeldWithinTheBudget(t *testing.T) {
+	a := freshPictures(t)
+	a.changed = func() {}
+	_ = a.picture(scenePic{data: photo(t, 8, 8), key: "big/n:0", slot: "s0"}, 8, 8) // starts the worker
+	waitPictures(t, a)
+	const w, h = 800, 600 // about 1.9 MB a picture
+	for i := range addonPicsShown {
+		k := addonPicKey{fmt.Sprintf("big/n:%d", i), w, h, false}
+		a.mu.Lock()
+		a.kept[k] = &addonPic{img: image.NewRGBA(image.Rect(0, 0, w, h)), used: time.Now()}
+		a.mu.Unlock()
+		a.picture(scenePic{key: k.key, slot: fmt.Sprintf("s%d", i)}, w, h)
+		a.mu.Lock()
+		n := a.shownBytes()
+		a.mu.Unlock()
+		if n > addonPicsBytes {
+			t.Fatalf("after %d blocks, %d bytes of pictures held, more than the %d kept for pictures", i+1, n, addonPicsBytes)
+		}
+	}
+}
