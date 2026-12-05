@@ -221,8 +221,8 @@ func TestSwitchActionsAskOnlyForWhatTheyUse(t *testing.T) {
 }
 
 // alarm_update_id changes only the time and/or on state of an existing alarm, keeps everything else
-// (days, label, wake light, wake_with, kind) intact, tells listeners and alarms_list, rejects unknown
-// ids or bad values, and never creates an alarm.
+// (days, label, wake light, wake_with, and whether it is a reminder, silent or light-only) intact,
+// tells listeners and alarms_list, rejects unknown ids or bad values, and never creates an alarm.
 func TestUpdateByID(t *testing.T) {
 	config.Use(filepath.Join(t.TempDir(), "state.json"))
 	a := build()
@@ -315,6 +315,86 @@ func TestUpdateByID(t *testing.T) {
 	}
 	if list := config.Get().Alarms.List; len(list) != 1 || !reflect.DeepEqual(list[0], want) {
 		t.Errorf("failed updates changed alarms list: %+v", list)
+	}
+}
+
+// Update holds editMu across lookup, change and save, so a time-only update cannot re-arm a
+// one-off that is turning itself off as it rings.
+func TestUpdateAtomicityWithConcurrentTurnOff(t *testing.T) {
+	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	a := build()
+	orig := config.Alarm{ID: "once1", Hour: 7, Minute: 0, Days: config.DaysOnce, Label: "Wake up", On: true, Silent: true}
+	if err := a.Put(orig); err != nil {
+		t.Fatal(err)
+	}
+
+	// Hold editMu through a first Update (as ringDue/fire does while turning a one-off off), start a
+	// concurrent time-only updateByID, and release once it is queued: it must see On=false and keep
+	// the one-off off while applying the new time.
+	inFirst := make(chan struct{})
+	release := make(chan struct{})
+	firstDone := make(chan error, 1)
+	go func() {
+		firstDone <- a.Update(orig.ID, func(al *config.Alarm) {
+			close(inFirst)
+			<-release
+			al.On = false
+		})
+	}()
+	<-inFirst
+
+	secondDone := make(chan error, 1)
+	go func() {
+		secondDone <- a.updateByID(orig.ID, "08:00", "")
+	}()
+	time.Sleep(15 * time.Millisecond)
+	close(release)
+
+	if err := <-firstDone; err != nil {
+		t.Fatalf("first update: %v", err)
+	}
+	if err := <-secondDone; err != nil {
+		t.Fatalf("second update: %v", err)
+	}
+	got := config.Get().Alarms.List[0]
+	if got.Hour != 8 || got.Minute != 0 || got.On {
+		t.Fatalf("after concurrent turn-off and time-only update = %+v, want 08:00 and On=false", got)
+	}
+}
+
+// Changing an alarm's time drops its Skipped entries because they are stored by exact moment and
+// no longer match; other alarms' Skipped entries stay, and an on-only update keeps the skip.
+func TestUpdateByIDDropsSkippedOnTimeChange(t *testing.T) {
+	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	a := build()
+	if err := a.Put(config.Alarm{ID: "a", Hour: 7, Minute: 0, Days: config.DaysEvery, On: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Put(config.Alarm{ID: "b", Hour: 8, Minute: 0, Days: config.DaysEvery, On: true}); err != nil {
+		t.Fatal(err)
+	}
+	skipA := time.Date(2026, 10, 19, 7, 0, 0, 0, time.UTC)
+	skipB := time.Date(2026, 10, 19, 8, 0, 0, 0, time.UTC)
+	if err := config.Set().Alarms().ChangeStrict(func(c *config.Alarms) error {
+		c.Skipped = []config.Skip{{ID: "a", At: skipA}, {ID: "b", At: skipB}}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := a.updateByID("a", "", "false"); err != nil {
+		t.Fatal(err)
+	}
+	if got := config.Get().Alarms.Skipped; len(got) != 2 {
+		t.Fatalf("on-only update changed Skipped = %+v, want both kept", got)
+	}
+
+	if err := a.updateByID("a", "07:30", ""); err != nil {
+		t.Fatal(err)
+	}
+	got := config.Get().Alarms.Skipped
+	if len(got) != 1 || got[0].ID != "b" || !got[0].At.Equal(skipB) {
+		t.Fatalf("after time change Skipped = %+v, want only b", got)
 	}
 }
 

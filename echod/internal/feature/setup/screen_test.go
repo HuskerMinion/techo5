@@ -463,7 +463,7 @@ func TestTheScreenSectionSavesSkin(t *testing.T) {
 	v.Set("skin", "1")
 	v.Set("was_skin", "0")
 	to := post(t, f, c, v)
-	if to.Query().Get("tab") != "screen" || to.Query().Get("saved") != "1" || to.Query().Get("at") != "screen" {
+	if to.Query().Get("tab") != formTab("screen") || to.Query().Get("saved") != "1" || to.Query().Get("at") != "screen" {
 		t.Fatalf("unexpected redirect %s", to)
 	}
 	if chosen != 1 || config.Get().Screen.Skin != "lcars" {

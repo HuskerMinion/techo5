@@ -1089,6 +1089,43 @@ func (a *Alarms) Put(al config.Alarm) error {
 	if err != nil {
 		return err
 	}
+	a.afterPut(al, wasOn)
+	return nil
+}
+
+// Update looks up an alarm by id, passes a copy to f, and saves the result under editMu so a
+// concurrent change (such as a one-off turning itself off as it rings) cannot be overwritten. It
+// returns an error when no alarm has id, and skips writing and notifications when f changes nothing.
+func (a *Alarms) Update(id string, f func(*config.Alarm)) error {
+	a.editMu.Lock()
+	list := config.Get().Alarms.List
+	i := slices.IndexFunc(list, func(x config.Alarm) bool { return x.ID == id })
+	if i < 0 {
+		a.editMu.Unlock()
+		return fmt.Errorf("alarms: no alarm %.64q on this device", id)
+	}
+	orig := list[i]
+	next := orig
+	next.RingOn = slices.Clone(orig.RingOn)
+	f(&next)
+	next.ID = orig.ID
+	if sameAlarm(orig, next) {
+		a.editMu.Unlock()
+		return nil
+	}
+	err := config.Set().Alarms().Put(next)
+	a.editMu.Unlock()
+	if err != nil {
+		return err
+	}
+	a.afterPut(next, orig.On)
+	return nil
+}
+
+// afterPut is the follow-up after an alarm is saved: turning every alarm back on when one is turned
+// on while AllOff is set, dropping a pending snooze and wake-light hold when one is turned off,
+// waking the scheduler, and notifying listeners.
+func (a *Alarms) afterPut(al config.Alarm, wasOn bool) {
 	if !wasOn {
 		a.allOnFor(al)
 	}
@@ -1098,7 +1135,23 @@ func (a *Alarms) Put(al config.Alarm) error {
 	}
 	a.poke()
 	a.Changed.Emit(struct{}{})
-	return nil
+}
+
+// sameAlarm reports whether two Alarm values carry the same fields.
+func sameAlarm(a, b config.Alarm) bool {
+	return a.ID == b.ID &&
+		a.Hour == b.Hour &&
+		a.Minute == b.Minute &&
+		a.Days == b.Days &&
+		a.Label == b.Label &&
+		a.On == b.On &&
+		a.Remind == b.Remind &&
+		slices.Equal(a.RingOn, b.RingOn) &&
+		a.Sunrise == b.Sunrise &&
+		a.Date == b.Date &&
+		a.Silent == b.Silent &&
+		a.LightOnly == b.LightOnly &&
+		a.Wake == b.Wake
 }
 
 // Delete removes an alarm set on the device, and its snooze with it, and the light it left up if it
@@ -1326,7 +1379,8 @@ func (a *Alarms) Actions() []*esphome.Action {
 		},
 		{
 			// alarm_update_id changes an existing alarm's time and/or on state by its id from
-			// alarms_list, keeping everything else (days, label, wake light, wake_with, kind) as it is.
+			// alarms_list, keeping everything else (days, label, wake light, wake_with, and whether
+			// it is a reminder, silent or light-only) as it is.
 			Name: "alarm_update_id",
 			Args: []esphome.Arg{
 				{Name: "id", Type: esphome.ArgString},
@@ -1481,8 +1535,9 @@ func (a *Alarms) switchByID(on bool, id string) error {
 }
 
 // updateByID is alarm_update_id: it changes the time and/or on state of an existing alarm picked by
-// its id from alarms_list, leaving everything else (days, label, wake light, wake_with, kind) as it
-// is. Empty time or on leaves that field unchanged. It never creates an alarm.
+// its id from alarms_list, leaving everything else (days, label, wake light, wake_with, and whether
+// it is a reminder, silent or light-only) as it is. Empty time or on leaves that field unchanged.
+// It never creates an alarm.
 func (a *Alarms) updateByID(id, clock, onStr string) error {
 	id = strings.TrimSpace(id)
 	if id == "" {
@@ -1509,60 +1564,57 @@ func (a *Alarms) updateByID(id, clock, onStr string) error {
 	default:
 		return fmt.Errorf("alarms: %q is not true or false", onStr)
 	}
-	for _, al := range config.Get().Alarms.List {
-		if al.ID != id {
-			continue
-		}
-		next := al
+	var (
+		changed bool
+		after   config.Alarm
+	)
+	err := a.Update(id, func(al *config.Alarm) {
+		before := *al
 		if hasTime {
-			next.Hour, next.Minute = hour, minute
+			al.Hour, al.Minute = hour, minute
 		}
 		if hasOn {
-			next.On = on
+			al.On = on
 		}
-		if next.Hour == al.Hour && next.Minute == al.Minute && next.On == al.On {
-			return nil
-		}
-		if err := a.Put(next); err != nil {
-			return err
-		}
-		slog.Info("alarm updated from home assistant", "id", id,
-			"time", fmt.Sprintf("%02d:%02d", next.Hour, next.Minute), "on", next.On)
-		return nil
+		changed = al.Hour != before.Hour || al.Minute != before.Minute || al.On != before.On
+		after = *al
+	})
+	if err != nil {
+		return err
 	}
-	return fmt.Errorf("alarms: no alarm %.64q on this device", id)
+	if changed {
+		slog.Info("alarm updated from home assistant", "id", id,
+			"time", fmt.Sprintf("%02d:%02d", after.Hour, after.Minute), "on", after.On)
+	}
+	return nil
 }
 
 // switchFromHA is alarm_turn_on and alarm_turn_off: it turns on or off the alarm id names, or with no
 // id every alarm at clock whose label matches (any label when label is blank).
 func (a *Alarms) switchFromHA(on bool, clock, label, id string) error {
 	id, label = strings.TrimSpace(id), strings.TrimSpace(label)
-	hour, minute := -1, -1
-	if id == "" {
-		var err error
-		if hour, minute, err = parseClock(clock); err != nil {
+	if id != "" {
+		if err := a.Update(id, func(al *config.Alarm) { al.On = on }); err != nil {
 			return err
 		}
+		slog.Info("alarms switched from home assistant", "on", on, "count", 1)
+		return nil
+	}
+	hour, minute, err := parseClock(clock)
+	if err != nil {
+		return err
 	}
 	n := 0
 	for _, al := range config.Get().Alarms.List {
-		if id != "" && al.ID != id ||
-			id == "" && (al.Remind || al.Hour != hour || al.Minute != minute || label != "" && !strings.EqualFold(al.Label, label)) {
+		if al.Remind || al.Hour != hour || al.Minute != minute || label != "" && !strings.EqualFold(al.Label, label) {
 			continue
 		}
 		n++
-		if al.On == on {
-			continue
-		}
-		al.On = on
-		if err := a.Put(al); err != nil {
+		if err := a.Update(al.ID, func(x *config.Alarm) { x.On = on }); err != nil {
 			return err
 		}
 	}
-	switch {
-	case n == 0 && id != "":
-		return fmt.Errorf("alarms: no alarm %.64q on this device", id)
-	case n == 0:
+	if n == 0 {
 		return fmt.Errorf("alarms: none at %d:%02d", hour, minute)
 	}
 	slog.Info("alarms switched from home assistant", "on", on, "count", n)

@@ -1107,9 +1107,19 @@ data:
 In YAML, refer to this action as `esphome.<node>_alarm_update_id`.
 
 Changes the time, the on/off state, or both of an existing device alarm picked by its `id` from
-`alarms_list`, leaving everything else (its days, label, wake light, wake-with music and kind) as it
-is. It never creates an alarm, and fails if no alarm has that id, if `time` is not a valid time, or
-if `on` is not `true` or `false`.
+`alarms_list`, leaving everything else (its days, label, wake light, wake-with music, and whether it
+is a reminder, silent or light-only) as it is. It never creates an alarm, and fails if no alarm has
+that id, if `time` is not a valid time, or if `on` is not `true` or `false`.
+
+Changing an alarm's time drops any skipped occurrence stored for that alarm, since skips are matched
+by exact time. Moving a dated one-off to a time already past today clears its date so it rings at
+the next occurrence. A pending snooze is kept unless `on` is set to `false` (turning the alarm off
+drops its snooze, as `alarm_turn_off_id` does). Setting `on` to `true` while every alarm is off
+(`Alarms on` off) turns all alarms back on, as `alarm_turn_on_id` does.
+
+If you just want a device to ring from a Home Assistant `input_datetime` helper, the device can
+follow helpers as alarms directly with [`alarms_follow`](#follow-home-assistant-helpers-as-alarms),
+without needing an automation to copy changes over.
 
 ### id (Required)
 

@@ -348,7 +348,9 @@ func DaysLabel(days uint8) string {
 
 type AlarmsWriter struct{ st *Store }
 
-// Put adds an alarm, or replaces the one with its ID.
+// Put adds an alarm, or replaces the one with its ID. When an existing alarm's time of day changes,
+// any skipped occurrences for it are dropped, since they are stored by exact moment and no longer
+// match.
 func (w AlarmsWriter) Put(a Alarm) error {
 	a.RingOn = slices.Clone(a.RingOn)
 	// A date belongs to a one-off only: an alarm set to repeat keeps none, or setting it back to once
@@ -363,7 +365,11 @@ func (w AlarmsWriter) Put(a Alarm) error {
 	}
 	return w.st.Update(func(c *Config) {
 		if i := slices.IndexFunc(c.Alarms.List, func(x Alarm) bool { return x.ID == a.ID }); i >= 0 {
+			old := c.Alarms.List[i]
 			c.Alarms.List[i] = a
+			if old.Hour != a.Hour || old.Minute != a.Minute {
+				c.Alarms.Skipped = slices.DeleteFunc(c.Alarms.Skipped, func(x Skip) bool { return x.ID == a.ID })
+			}
 			return
 		}
 		c.Alarms.List = append(c.Alarms.List, a)

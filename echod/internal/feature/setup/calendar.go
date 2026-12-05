@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -15,13 +16,19 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/lib/hass"
 )
 
-// haCalendars lists Home Assistant's calendars when access is configured; replaced in tests.
+// calendarEntityRe matches a Home Assistant calendar entity id.
+var calendarEntityRe = regexp.MustCompile(`^calendar\.[a-z0-9_]+$`)
+
+// haCalendars lists Home Assistant's calendars from the cached list without waiting on the network;
+// replaced in tests. iCal links live in calendarLinksSection and are filtered out here.
 var haCalendars = func() []hass.Calendar {
-	if !hass.Get().Ready() {
-		return nil
+	var out []hass.Calendar
+	for _, c := range home.Get().Calendars() {
+		if !strings.HasPrefix(c.ID, config.CalendarLinkPrefix) {
+			out = append(out, c)
+		}
 	}
-	list, _ := hass.Get().Calendars()
-	return list
+	return out
 }
 
 // calendarSourcesSection is which of Home Assistant's calendars this device shows (config.Calendar.Sources),
@@ -54,11 +61,19 @@ func calendarSourcesSection(w http.ResponseWriter, token string) {
 		if name == "" {
 			name = c.ID
 		}
+		on := slices.Contains(chosen, c.ID)
 		fmt.Fprintf(w, `<p style="margin:.3rem 0"><label><input type="checkbox" name="calendar" value="%s"%s> %s</label></p>`,
-			html.EscapeString(c.ID), checked(slices.Contains(chosen, c.ID)), html.EscapeString(name))
+			html.EscapeString(c.ID), checked(on), html.EscapeString(name))
+		if on {
+			fmt.Fprintf(w, `<input type="hidden" name="was_calendar" value="%s">`, html.EscapeString(c.ID))
+		}
+	}
+	note := tr("web_calendar_ha_note")
+	if !hasScreen {
+		note = tr("web_calendar_ha_note_no_screen")
 	}
 	fmt.Fprintf(w, `<p class="note">%s</p>
-	 <p><button type="submit">%s</button></p></form>`, tr("web_calendar_ha_note"), tr("web_save"))
+	 <p><button type="submit">%s</button></p></form>`, note, tr("web_save"))
 	sectionClose(w)
 }
 
@@ -81,32 +96,68 @@ func calendarSourcesSummary(offered []hass.Calendar, chosen []string) []string {
 	return []string{strings.Join(names, ", ")}
 }
 
-// saveCalendarSources saves the chosen Home Assistant calendars through the same writer the screen uses,
-// keeping any iCal link calendars already shown.
+// saveCalendarSources applies the difference from the boxes that were ticked when the page was drawn
+// (was_calendar), removing calendars that were unticked and appending newly ticked ones at the end,
+// as toggleCalendar on the screen does. Other Home Assistant calendars (including ones ticked on the
+// screen since the page was drawn) and iCal links stay in place and in order, and an unchanged form
+// returns without writing to flash or clearing the calendar cache.
 func saveCalendarSources(r *http.Request) string {
 	if err := r.ParseForm(); err != nil {
 		return tr("web_calendar_ha_could_not_read_form")
 	}
-	ids := make([]string, 0, len(r.PostForm["calendar"]))
+	current := home.Get().CalendarSources()
+	allowed := make(map[string]bool, len(current))
+	for _, id := range current {
+		if !strings.HasPrefix(id, config.CalendarLinkPrefix) {
+			allowed[id] = true
+		}
+	}
+	for _, c := range haCalendars() {
+		allowed[c.ID] = true
+	}
+
+	ticked := make([]string, 0, len(r.PostForm["calendar"]))
+	tickedSet := make(map[string]bool, len(r.PostForm["calendar"]))
 	for _, id := range r.PostForm["calendar"] {
 		id = strings.TrimSpace(id)
 		if id == "" {
 			continue
 		}
-		if !strings.HasPrefix(id, "calendar.") || len(id) == len("calendar.") {
+		if !calendarEntityRe.MatchString(id) || !allowed[id] {
 			return tr("web_calendar_ha_not_a_calendar")
 		}
-		ids = append(ids, id)
-	}
-	for _, existing := range home.Get().CalendarSources() {
-		if strings.HasPrefix(existing, config.CalendarLinkPrefix) {
-			ids = append(ids, existing)
+		if !tickedSet[id] {
+			tickedSet[id] = true
+			ticked = append(ticked, id)
 		}
 	}
-	if err := home.Get().SetCalendarSources(ids); err != nil {
+
+	was := make(map[string]bool, len(r.PostForm["was_calendar"]))
+	for _, id := range r.PostForm["was_calendar"] {
+		if id = strings.TrimSpace(id); id != "" {
+			was[id] = true
+		}
+	}
+
+	next := make([]string, 0, len(current)+len(ticked))
+	for _, id := range current {
+		if !strings.HasPrefix(id, config.CalendarLinkPrefix) && was[id] && !tickedSet[id] {
+			continue
+		}
+		next = append(next, id)
+	}
+	for _, id := range ticked {
+		if !was[id] && !slices.Contains(next, id) {
+			next = append(next, id)
+		}
+	}
+	if slices.Equal(next, current) {
+		return ""
+	}
+	if err := home.Get().SetCalendarSources(next); err != nil {
 		return trf("web_calendar_ha_could_not_keep_s", err.Error())
 	}
-	slog.Info("setup page: Home Assistant calendars set", "count", len(r.PostForm["calendar"]))
+	slog.Info("setup page: Home Assistant calendars set", "count", len(next))
 	return ""
 }
 

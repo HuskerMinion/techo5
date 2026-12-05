@@ -181,7 +181,7 @@ func screenSection(w http.ResponseWriter, token string) {
 	 <p class="note">%s</p>`, now, len(fontList), tr("web_screen_font_note"))
 	}
 	if len(s.Skins) > 0 && s.SkinNow != nil && s.ChooseSkin != nil {
-		fmt.Fprintf(w, `<label for="skin">%s</label><select id="skin" name="skin">`, tr("web_screen_skin"))
+		fmt.Fprintf(w, `<label for="skin">%s</label><select id="skin" name="skin">`, tr("skin"))
 		now := s.SkinNow()
 		for i, l := range s.Skins {
 			fmt.Fprintf(w, `<option value="%d"%s>%s</option>`, i, selected(i == now), html.EscapeString(opt(l)))
