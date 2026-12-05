@@ -160,6 +160,15 @@ inbox を読み、返事を書くのはランチャーで、起動した cc は�
 - タイムラインには「cc：依頼に取りかかりました」と、終わったときの返事が流れる
 - 起動と停止は PTT と一緒（所有者の決定 2026-12-04）。`ensure-voice.ps1` が PTT の後に `cc_launcher.py watch` を起動し（二重起動はロックで抜ける）、`stop-voice.ps1` がランチャーを処理中の cc ごと止める（止めた依頼は inbox に残る）。デスクトップの「YZRS PTT」はランチャーの状態も出す
 
+## 呼びかけ（フェーズ3B、試行）
+
+- 端末の YZRS が自分の microWakeWord を 1 つ待つ（上流の検出と、HA が選ぶ上流の語はそのまま）。試行の語は `hey_jarvis`（上流が入れたモデル）、感度は上流の既定 0.85。所有者のモデルは `/data/misc/techo5/yzrs-wake/<id>.tflite`（＋同名の .json）に置き、`/data/misc/techo5/yzrs-wake.json` の `"model"` で選ぶ（こちらが上流のモデルより先に探される）
+- 検出すると `/ptt` で PC に `{"op":"wake","id":"","score":0.93}` を送るだけ。検出の前の音声は保存も送信もしない。PC が F8 と同じ `start` を返すと、そのターンの間だけ画面に大きく「聞いています」が出る
+- ターンの終わりは PC が決める: 無音が 1.5 秒続くか、開始から 15 秒。呼びかけのターンは paste しない。合言葉で始まればその振り分け、無ければ Muse 行き
+- 記録: PC の `bridge-data\wakeword-YYYY-MM.jsonl` に 1 ターン 1 行 `{"ts","score","outcome":"routed|empty|cancelled","dest":"muse|cc|memo|remind|schedule|none"}`。本文と音声は書かない。タイムラインには出さない
+- VOICE タブの「呼びかけ ON/OFF」で止められる（`yzrs-wake.json` に保存、既定は ON）。ミュート中とターン中は待たない
+- 学習用の録音（所有者の決定 2026-12-05）: `python tools/yzrs/wake_record.py start muse 30` の間だけ、F8 で話した音声を `%LOCALAPPDATA%\YZRS-TECHO5\wake-train\muse\` に WAV で残し、文字起こしはしない（`negative` は普段の会話用、`stop` で終わり、`status` で件数）。PTT の音声をファイルにしない決まりの、ここだけの例外
+
 ## ビルド・PC検証
 
 Go 1.26.8以上。最初に `echod` へ移動する。

@@ -430,6 +430,39 @@ def outbox_post(line):
     return post if valid_post(post) else None
 
 
+class WakeLog:
+    """Phase 3B: one line per wake word turn in wakeword-YYYY-MM.jsonl, beside the
+    timeline but never in it. No words and no audio: time, score, how it ended, where
+    it went. Mistaken wakes are counted from here."""
+
+    OUTCOMES = ("routed", "empty", "cancelled")
+    DESTS = ("muse", "cc", "memo", "remind", "schedule", "none")
+
+    def __init__(self, folder=None):
+        self.folder = Path(folder) if folder else ROOT / "bridge-data"
+        self.lock = threading.Lock()
+
+    def write(self, score, outcome, dest="none", now=None):
+        if outcome not in self.OUTCOMES or dest not in self.DESTS:
+            raise ValueError("wake log value")
+        now = now or datetime.now(JST)
+        line = {"ts": stamp(now), "score": round(float(score), 2), "outcome": outcome, "dest": dest}
+        with self.lock:
+            self.folder.mkdir(parents=True, exist_ok=True)
+            with open(self.folder / ("wakeword-" + stamp(now)[:7] + ".jsonl"), "ab") as f:
+                f.write((dumps(line) + chr(10)).encode("utf-8"))
+                f.flush()
+                os.fsync(f.fileno())
+        return line
+
+
+def wake_dest(dest, hint):
+    """The wake log's name for where a turn went."""
+    if dest == "muse" and hint in ("reminder", "schedule"):
+        return "remind" if hint == "reminder" else "schedule"
+    return dest if dest in ("muse", "cc", "memo") else "none"
+
+
 class Hub:
     """Ties the pieces together for voice_bridge: what to do with a sentence, and the
     messages that go to the device."""
@@ -443,6 +476,8 @@ class Hub:
         self.outgoing = deque()  # messages for the device; voice_bridge pops and sends them
         self.reported_unsent = 0
         self.broken_seen = 0
+        self.last_hint = None
+        self.wakelog = WakeLog(self.timeline.folder)
 
     def post(self, post):
         self.timeline.append(post)
@@ -459,9 +494,13 @@ class Hub:
     def sync_message(self):
         return {"op": "timeline_sync", "posts": self.timeline.recent()}
 
-    def utterance(self, text, now=None):
-        """Returns the destination. Only keyword sentences are recorded."""
+    def utterance(self, text, now=None, wake=False):
+        """Returns the destination. Only keyword sentences are recorded. A turn the
+        wake word opened (phase 3B) is never pasted: without a keyword it goes to Muse."""
         dest, hint, body = route(text)
+        if wake and dest == "paste":
+            dest, hint, body = "muse", "chat", text.strip()
+        self.last_hint = hint
         if dest == "paste":
             self.outgoing.append({"op": "route_notice", "dest": "paste", "text": ""})
             return dest

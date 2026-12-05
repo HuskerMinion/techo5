@@ -302,3 +302,115 @@ class ConnectionTests(unittest.IsolatedAsyncioTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class WakeSocket(FakeSocket):
+    """The device side of a wake word turn: after start it sends `chunks` PCM messages
+    of the given loudness, and answers stop and done like the device does."""
+
+    def __init__(self, events, chunks, loud=0):
+        super().__init__(events)
+        self.chunks, self.loud = chunks, loud
+
+    async def send(self, raw):
+        msg = json.loads(raw)
+        self.sent.append(msg)
+        op, sid = msg["op"], msg.get("id", "")
+        if op == "start":
+            await self.incoming.put(json.dumps({"op": "started", "id": sid}))
+            import array
+            pcm = array.array("h", [self.loud, -self.loud] * 160).tobytes()
+            for _ in range(self.chunks):
+                await self.incoming.put(pcm)
+        elif op == "stop":
+            await self.incoming.put(json.dumps({"op": "stopped", "id": sid}))
+        elif op == "done":
+            await self.incoming.put(json.dumps({"op": "idle", "id": sid}))
+
+
+class WakeTests(unittest.IsolatedAsyncioTestCase):
+    """Phase 3B: a turn the wake word opened ends on silence and is never pasted."""
+
+    def hub(self):
+        import timeline_bridge as tb
+        folder = Path(tempfile.mkdtemp())
+        return tb.Hub(tb.Timeline(folder / "data"), tb.DropInbox(folder / "drop"), tb.CCInbox(folder / "cc"),
+            tb.VaultExchange(folder / "clone", folder / "data")), folder / "data"
+
+    def wakelog(self, folder):
+        files = list(folder.glob("wakeword-*.jsonl"))
+        return [json.loads(line) for f in files for line in f.read_text(encoding="utf-8").splitlines()]
+
+    async def run_wake(self, spoken, chunks=80, loud=0, hub=None, stop_on="done"):
+        events = asyncio.Queue()
+        ws = WakeSocket(events, chunks, loud)
+        original = ws.send
+        async def send(raw):
+            await original(raw)
+            if json.loads(raw)["op"] == stop_on:
+                events.put_nowait("exit")
+        ws.send = send
+        await ws.incoming.put(json.dumps({"op": "wake", "id": "", "score": 0.93}))
+        pasted, heard = [], []
+        def transcribe(pcm):
+            heard.append(len(pcm))
+            return spoken
+        if hub is None:
+            asyncio.get_running_loop().call_later(0.3, events.put_nowait, "exit")
+        await asyncio.wait_for(connection(ws, events, Session(), transcribe, pasted.append, hub=hub), 5)
+        return ws, pasted, heard
+
+    async def test_plain_sentence_goes_to_muse_and_is_never_pasted(self):
+        hub, data = self.hub()
+        ws, pasted, heard = await self.run_wake("今日の予定を教えて", hub=hub, stop_on="route_notice")
+        self.assertEqual(pasted, [])
+        self.assertEqual([m for m in ws.sent if m["op"] == "route_notice"],
+            [{"op": "route_notice", "dest": "muse", "text": "今日の予定を教えて"}])
+        self.assertEqual(hub.vault.unsent(), 1)
+        log = self.wakelog(data)
+        self.assertEqual([(l["score"], l["outcome"], l["dest"]) for l in log], [(0.93, "routed", "muse")])
+        self.assertEqual(set(log[0]), {"ts", "score", "outcome", "dest"})  # no words, no audio
+
+    async def test_keyword_still_routes_and_empty_is_counted(self):
+        hub, data = self.hub()
+        await self.run_wake("メモ、牛乳を買う", hub=hub, stop_on="route_notice")
+        await self.run_wake("リマインド、8時に薬", hub=hub, stop_on="route_notice")
+        await self.run_wake("", hub=hub)
+        self.assertEqual([(l["outcome"], l["dest"]) for l in self.wakelog(data)],
+            [("routed", "memo"), ("routed", "remind"), ("empty", "none")])
+
+    async def test_ends_after_silence_or_fifteen_seconds(self):
+        hub, _ = self.hub()
+        ws, _, heard = await self.run_wake("", chunks=80, hub=hub)
+        self.assertEqual(sum(m["op"] == "stop" for m in ws.sent), 1)
+        self.assertEqual(heard, [80 * 640])  # 1.5 s of silence after 75 chunks; the rest was in flight
+        ws, _, heard = await self.run_wake("", chunks=760, loud=3000, hub=hub)
+        self.assertEqual(sum(m["op"] == "stop" for m in ws.sent), 1)
+        self.assertEqual(heard, [760 * 640])  # loud all along: stopped at 15 s (750 chunks)
+
+    async def test_no_bridge_no_turn(self):
+        ws, pasted, heard = await self.run_wake("貼ってはいけない", hub=None)
+        self.assertFalse(any(m["op"] == "start" for m in ws.sent))
+        self.assertEqual((pasted, heard), ([], []))
+
+    async def test_training_recorder_keeps_the_clip_and_no_text(self):
+        import wake_record
+        folder = Path(tempfile.mkdtemp())
+        rec = wake_record.Recorder(folder)
+        rec.start("muse", 5)
+        events = asyncio.Queue()
+        ws = FakeSocket(events)
+        original = ws.send
+        async def send(raw):
+            await original(raw)
+            if json.loads(raw)["op"] == "done":
+                events.put_nowait("exit")
+        ws.send = send
+        heard, pasted = [], []
+        events.put_nowait("down")
+        await asyncio.wait_for(connection(ws, events, Session(), lambda pcm: heard.append(pcm) or "x",
+            pasted.append, recorder=rec), 3)
+        self.assertEqual((heard, pasted), ([], []))
+        self.assertEqual(rec.count("muse"), 1)
+        rec.stop()
+        self.assertFalse(rec.active())
