@@ -554,3 +554,55 @@ func TestAScreenHoldVersion(t *testing.T) {
 		t.Errorf("valid hold manifest: %v", err)
 	}
 }
+
+// Stage 4: a version with buttons, device.state or alarms.read requires device1; one with voice.events
+// may require it for the turn and near_miss events; any other may not; and a device that does not know
+// device1 skips the version.
+func TestADevice1Version(t *testing.T) {
+	parse := func(change func(v *Version)) error {
+		c := valid()
+		a := meals()
+		change(&a.Versions[0])
+		c.Addons = append(c.Addons, a)
+		b, _ := json.Marshal(c)
+		_, err := ParseKnown(b)
+		return err
+	}
+	for _, cap := range []string{addonapi.CapButtons, addonapi.CapDeviceState, addonapi.CapAlarmsRead} {
+		if err := parse(func(v *Version) {
+			v.Capabilities = append(v.Capabilities, cap)
+			v.Requires = append(v.Requires, addonapi.LevelDevice1)
+		}); err != nil {
+			t.Errorf("%s with device1: %v", cap, err)
+		}
+		if err := parse(func(v *Version) { v.Capabilities = append(v.Capabilities, cap) }); err == nil {
+			t.Errorf("%s without device1: taken", cap)
+		}
+	}
+	if err := parse(func(v *Version) {
+		v.Capabilities = append(v.Capabilities, addonapi.CapVoiceEvents)
+		v.Requires = append(v.Requires, addonapi.LevelVoice1, addonapi.LevelDevice1)
+	}); err != nil {
+		t.Errorf("voice.events requiring device1 for its turn events: %v", err)
+	}
+	if err := parse(func(v *Version) { v.Requires = append(v.Requires, addonapi.LevelDevice1) }); err == nil {
+		t.Error("device1 required by a version that uses none of it: taken")
+	}
+
+	c := valid()
+	a := meals()
+	a.Versions[0].Capabilities = append(a.Versions[0].Capabilities, addonapi.CapButtons)
+	a.Versions[0].Requires = append(a.Versions[0].Requires, addonapi.LevelDevice1)
+	c.Addons = append(c.Addons, a)
+	b, _ := json.Marshal(c)
+	was := Features
+	Features = slices.DeleteFunc(slices.Clone(Features), func(f string) bool { return f == addonapi.LevelDevice1 })
+	defer func() { Features = was }()
+	got, err := Parse(b)
+	if err != nil {
+		t.Fatalf("refused where device1 is unknown: %v", err)
+	}
+	if a, _ := got.Find("meals"); !a.NeedsNewer() {
+		t.Errorf("read where device1 is unknown as %+v", a)
+	}
+}
