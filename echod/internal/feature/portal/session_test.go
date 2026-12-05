@@ -278,7 +278,7 @@ func TestSignInFlow(t *testing.T) {
 	}
 	tp.after(0)
 	h := tp.State().Hotspot
-	if h.Phase != Running || h.Name != "TECHO5-AB12" || len(h.Password) < 12 || h.Code != joinCode(h.Name, h.Password) {
+	if h.Phase != Running || h.Name != "Polar-AB12" || len(h.Password) < 12 || h.Code != joinCode(h.Name, h.Password) {
 		t.Fatalf("hotspot %+v", h)
 	}
 	if !strings.Contains(string(tp.f.files[hostapdConf]), "channel=6") {
