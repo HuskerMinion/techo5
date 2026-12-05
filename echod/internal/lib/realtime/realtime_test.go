@@ -220,6 +220,9 @@ func TestGeminiTurn(t *testing.T) {
 	if setup == nil || !strings.Contains(fmtJSON(setup), `"disabled":true`) || !strings.HasPrefix(setup["model"].(string), "models/") {
 		t.Errorf("setup %s", fmtJSON(got[0]))
 	}
+	if tools := fmtJSON(setup["tools"]); !strings.Contains(tools, `"googleSearch"`) || !strings.Contains(tools, `"get_time"`) {
+		t.Errorf("Google Search and the device's functions are both offered: %s", tools)
+	}
 	if _, ok := got[1]["realtimeInput"].(map[string]any)["activityStart"]; !ok {
 		t.Errorf("the turn was not started after the setup: %s", fmtJSON(got[1]))
 	}
