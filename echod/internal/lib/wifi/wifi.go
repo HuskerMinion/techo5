@@ -200,6 +200,20 @@ func Join(ctx context.Context, ssid, passphrase string) error {
 	return join(ctx, ssid, block(ssid, passphrase))
 }
 
+// Rejoin joins a network the device already keeps, with what it keeps for it, as Join does.
+func Rejoin(ctx context.Context, ssid string) error {
+	b, err := os.ReadFile(Conf)
+	if err != nil {
+		return err
+	}
+	for _, stanza := range blocks(string(b)) {
+		if ssidOf(stanza) == ssid {
+			return join(ctx, ssid, stanza)
+		}
+	}
+	return fmt.Errorf("wifi: %q is not among the saved networks", ssid)
+}
+
 // checkName is what a network name has to be before anything is written for it.
 func checkName(ssid string) error {
 	if ssid == "" {
