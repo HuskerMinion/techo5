@@ -66,8 +66,8 @@ func turnBase() string {
 }
 
 // turnOverBase is the built-in turn screen a pack that asks to be drawn over a page (over) is drawn
-// with: the one it names, when that leaves the page up and this device offers it; the cue, without its
-// light (turnOverBare), for the page alone; and none, the pack drawn on the turn's own page, for
+// with: the one it names, when that leaves the page up and this device offers it; the cue, its light
+// kept (the device's own sign that it listens) but no words, for the page alone; and none, the pack drawn on the turn's own page, for
 // anything else: plain, a name this version does not know, or a screen that lays nothing over a page.
 func turnOverBase(over string) string {
 	if over == "" || over == addonapi.TurnOverPlain {

@@ -918,7 +918,9 @@ pack's pictures over the page with it:
 - `over` names the turn screen, by the value the Turn screen setting keeps for it: `cue` (Cue light:
   the light along the edge), `captions` (Cue and captions: the light, and the words over the foot of
   the page), `rainbow` (Rainbow: the glow round the edge and the words on a card of glass). Or `page`:
-  the page and nothing of the device's, no light and no words, for a look that says all of it itself.
+  the page with no words of the device's, for a look that says all of it itself. The device's light
+  that it is listening stays, under `page` too, and is drawn over the add-on's pictures wherever `at`
+  puts them: no look hides that the microphones are open.
 - The list is not closed. Any turn screen of the device's that leaves the page up can be named, and
   one a later version adds can be named from that version on, with no change to this API. A device
   that does not have the turn screen named (an older version, a Spot or a tablet asked for Rainbow),

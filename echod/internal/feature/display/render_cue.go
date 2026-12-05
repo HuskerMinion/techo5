@@ -64,13 +64,15 @@ func (r *renderer) turnCue(s scene) {
 	over := r.packOverView() // an add-on's pictures over the page (render_pack_over.go)
 	wordsNone := over != nil && over.pack.WordsNone()
 	packCaptions := over != nil && turnPageStyles[turnOverBase(over.pack.Over)]
-	if light && cueLit(s.cue) && !rainbow && !turnOverBare(over) {
-		r.cueLight(s)
-	}
 	if over != nil && light && !rainbow {
 		// Under the captions, which are drawn after them: words are never behind a picture.
 		hasStrip := words && (s.failed != "" || !wordsNone || (packCaptions && turnPackHeading(&over.pack, s.cue) != ""))
 		r.packOverCue(s, over, hasStrip)
+	}
+	if light && cueLit(s.cue) && !rainbow {
+		// The device's own light that it is listening, always, and over an add-on's pictures, so no
+		// look (over the page alone, or placed over the light) can hide that the microphones are open.
+		r.cueLight(s)
 	}
 	if line := failedLine(s.failed); line != "" {
 		// A request that failed: why, in the captions' place and in the accent (turn_failed.go).
@@ -331,9 +333,4 @@ func (r *renderer) captionsPack(s scene, v *turnPackView, text string, isReply b
 			drawHeading()
 		}
 	})
-}
-
-// turnOverBare is whether the look v is laid over the page alone, with no light of the device's.
-func turnOverBare(v *turnPackView) bool {
-	return v != nil && v.pack.Over == addonapi.TurnOverPage
 }
