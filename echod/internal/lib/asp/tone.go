@@ -54,50 +54,101 @@ func (t Tone) clamped() Tone {
 	}
 }
 
-// tone is the running state: the filters in the order they run, none at all while everything is zero.
+// tone is the running state: always the same sections in the same order, so a change of tone
+// redesigns them in place and keeps their history, as the vendor's user EQ does. A section at 0 dB is
+// the identity; once its history has died away it is skipped.
 type tone struct {
 	filters []*biquad
+	flat    []bool
+	user    *userEQ // nil for TECHO5's own shelves
+	rate    int
+	run     []*biquad
 }
+
+// toneSettled is how small a flat section's history has to be to count as gone: far under what a
+// float32 sample resolves.
+const toneSettled = 1e-15
 
 // newTone is TECHO5's own control: a bass shelf, a treble shelf and Clearer speech's shelf.
-func newTone(t Tone, rate int) *tone {
-	t = t.clamped()
-	s := &tone{}
-	if t.Bass != 0 {
-		s.filters = append(s.filters, newShelf(bassHinge, t.Bass, rate, false))
-	}
-	if t.Treble != 0 {
-		s.filters = append(s.filters, newShelf(trebleHinge, t.Treble, rate, true))
-	}
-	if t.Speech != 0 {
-		s.filters = append(s.filters, newShelf(speechHinge, t.Speech, rate, false))
-	}
-	return s
-}
+func newTone(t Tone, rate int) *tone { return newToneOf(nil, 3, t, rate) }
 
 // newUserTone is the vendor's user EQ instead (usereq.go), for a tuning that has one: Bass and Treble
-// as levels of its first and last band, any band between them flat.
-func newUserTone(t Tone, u *userEQ, rate int) *tone {
-	t = t.clamped()
-	levels := make([]int, len(u.perBand))
-	levels[0] = u.level(t.Bass)
-	if n := len(levels); n > 1 {
-		levels[n-1] = u.level(t.Treble)
-	}
-	return newUserLevels(levels, t.Speech, u, rate)
-}
+// as levels of its first and last band, any band between them flat. Clearer speech is TECHO5's, not
+// the vendor's, and stays a shelf of its own after the user EQ, where newTone puts it too.
+func newUserTone(t Tone, u *userEQ, rate int) *tone { return newToneOf(u, u.sections()+1, t, rate) }
 
-// newUserLevels is the user EQ at one level per band, then Clearer speech, which is TECHO5's and
-// stays a shelf of its own after it, where newTone puts it too.
+// newUserLevels is the user EQ at one level per band, then Clearer speech, used by tests.
 func newUserLevels(levels []int, speech float64, u *userEQ, rate int) *tone {
-	s := &tone{filters: u.filtersFor(levels, rate)}
-	if speech != 0 {
-		s.filters = append(s.filters, newShelf(speechHinge, speech, rate, false))
+	n := u.sections() + 1
+	s := &tone{user: u, rate: rate, flat: make([]bool, n)}
+	for range n {
+		s.filters = append(s.filters, &biquad{})
 	}
+	k := 0
+	u.design(levels, rate, func(d *biquad, flat bool) {
+		s.design(k, d, flat)
+		k++
+	})
+	s.design(k, newShelf(speechHinge, speech, rate, false), speech == 0)
 	return s
 }
 
-func (s *tone) process(x []float32) { cascade64(s.filters, x) }
+func newToneOf(u *userEQ, n int, t Tone, rate int) *tone {
+	s := &tone{user: u, rate: rate, flat: make([]bool, n)}
+	for range n {
+		s.filters = append(s.filters, &biquad{})
+	}
+	s.set(t)
+	return s
+}
+
+// set designs every section for t and keeps their history.
+func (s *tone) set(t Tone) {
+	t = t.clamped()
+	k := 0
+	if u := s.user; u == nil {
+		s.design(0, newShelf(bassHinge, t.Bass, s.rate, false), t.Bass == 0)
+		s.design(1, newShelf(trebleHinge, t.Treble, s.rate, true), t.Treble == 0)
+		k = 2
+	} else {
+		levels := make([]int, len(u.perBand))
+		levels[0] = u.level(t.Bass)
+		if n := len(levels); n > 1 {
+			levels[n-1] = u.level(t.Treble)
+		}
+		u.design(levels, s.rate, func(d *biquad, flat bool) {
+			s.design(k, d, flat)
+			k++
+		})
+	}
+	s.design(k, newShelf(speechHinge, t.Speech, s.rate, false), t.Speech == 0)
+}
+
+// design takes d's coefficients into section i. Flat, the section is made exactly the identity on
+// d's own poles, so what it still holds dies away as it would in d.
+func (s *tone) design(i int, d *biquad, flat bool) {
+	f := s.filters[i]
+	f.b0, f.b1, f.b2, f.a1, f.a2 = d.b0, d.b1, d.b2, d.a1, d.a2
+	if flat {
+		f.b0, f.b1, f.b2 = 1, d.a1, d.a2
+	}
+	s.flat[i] = flat
+}
+
+func (s *tone) process(x []float32) {
+	s.run = s.run[:0]
+	for i, f := range s.filters {
+		if !s.flat[i] || f.z1 != 0 || f.z2 != 0 {
+			s.run = append(s.run, f)
+		}
+	}
+	cascade64(s.run, x)
+	for i, f := range s.filters {
+		if s.flat[i] && math.Abs(f.z1) < toneSettled && math.Abs(f.z2) < toneSettled {
+			f.z1, f.z2 = 0, 0
+		}
+	}
+}
 
 func (s *tone) reset() {
 	for _, f := range s.filters {

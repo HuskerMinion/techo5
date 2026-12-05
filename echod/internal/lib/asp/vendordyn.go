@@ -132,6 +132,22 @@ func newVendorMBCLN(m mbcl, rate, block, channels int) (*vendorMBCL, error) {
 	return s, nil
 }
 
+// delay is the compressor's and the limiters' look-ahead, and the queue for blocks that are not whole
+// multiples of the compressor's.
+func (s *vendorMBCL) delay(block int) int {
+	n := s.full.ahead
+	if len(s.comps) > 0 {
+		n += s.lims[0].ahead
+		if len(s.comps[0].delay) > 0 {
+			n += len(s.comps[0].delay[0])
+		}
+	}
+	if block%s.unit != 0 {
+		n += s.unit - 1
+	}
+	return n
+}
+
 func (s *vendorMBCL) reset() {
 	for _, sp := range s.split {
 		sp.reset()
@@ -147,22 +163,6 @@ func (s *vendorMBCL) reset() {
 			s.out[c] = append(s.out[c], make([]float32, s.unit-1)...)
 		}
 	}
-}
-
-// delay is how many samples the dynamics hold the signal back: the compressor's look-ahead, then a
-// band limiter's and the full-band limiter's, which run in series, and the queue where there is one.
-func (s *vendorMBCL) delay() int {
-	n := s.full.ahead
-	if len(s.comps) > 0 {
-		if len(s.comps[0].delay) > 0 {
-			n += len(s.comps[0].delay[0])
-		}
-		n += s.lims[0].ahead
-	}
-	if s.queued {
-		n += s.unit - 1
-	}
-	return n
 }
 
 // process runs one block of a single-channel stream in place.

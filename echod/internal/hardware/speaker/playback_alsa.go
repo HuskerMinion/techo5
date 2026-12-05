@@ -71,7 +71,7 @@ func openStream(m *alsa.Mixer, f cardFormat) (*alsa.Playback, error) {
 	if f.bits == 32 {
 		format = alsa.FormatS24_LE
 	}
-	return alsa.OpenPlayback(opened.card, opened.device, alsa.Config{
+	cfg := alsa.Config{
 		Channels:   Channels,
 		Rate:       f.rate,
 		Format:     format,
@@ -79,8 +79,19 @@ func openStream(m *alsa.Mixer, f cardFormat) (*alsa.Playback, error) {
 		PeriodSize: hwPeriod(period * f.rate / Rate),
 		Periods:    periods,
 		StartFull:  startFull,
-	})
+	}
+	pb, err := alsa.OpenPlayback(opened.card, opened.device, cfg)
+	if err != nil && ringFallback.periods > 0 {
+		slog.Warn("the card will not take the ring, asking for the one it ran before", "err", err)
+		cfg.PeriodSize, cfg.Periods = hwPeriod(ringFallback.period*f.rate/Rate), ringFallback.periods
+		pb, err = alsa.OpenPlayback(opened.card, opened.device, cfg)
+	}
+	return pb, err
 }
+
+// ringFallback, where a board sets it, is a ring to ask for when the card refuses period and periods:
+// its period at Rate and how many. The write loop keeps writing its own periods into it.
+var ringFallback struct{ period, periods int }
 
 // periodStep, where a board sets it, is what its card takes periods in multiples of: the ring's period
 // is the player's rounded up to it. Zero on every Echo, whose cards take the player's own.

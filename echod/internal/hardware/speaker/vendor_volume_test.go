@@ -52,6 +52,26 @@ func TestVendorVolumeFollowsTheUnitsCurves(t *testing.T) {
 	}
 }
 
+// Without the unit's file the Echo Dot 5th gen still chooses its volume EQ by its own row's levels,
+// not by the step's share of the dial: step 15 is level 73, the bucket up to 80 rather than 50.
+func TestTheDot5HasBuiltInLevels(t *testing.T) {
+	level, ok := builtinLevel("cannoli")
+	if !ok {
+		t.Fatal("no built-in levels")
+	}
+	if level[0] != 0 || level[15] != 0.73 || level[VolumeSteps] != 1 {
+		t.Errorf("steps 0, 15 and the top at levels %g, %g and %g", level[0], level[15], level[VolumeSteps])
+	}
+	for s := 1; s <= VolumeSteps; s++ {
+		if level[s] <= level[s-1] {
+			t.Errorf("step %d at level %g, not above step %d's %g", s, level[s], s-1, level[s-1])
+		}
+	}
+	if _, ok := builtinLevel("dot"); ok {
+		t.Error("the Dot's tuning has built-in levels")
+	}
+}
+
 // Only the sets that play this way take it, and a file with another number of steps is
 // passed over: they keep firstCurves.
 func TestVendorVolumeOnlyWhereItBelongs(t *testing.T) {
