@@ -1423,3 +1423,19 @@ func TestAddonBarChips(t *testing.T) {
 		}
 	}
 }
+
+// barCookingPage is the cooking page with its view chips handed to the name bar (addonapi.Block.Bar)
+// rather than in a row of their own.
+func barCookingPage() addonapi.Block {
+	page := cookingPage()
+	page.Bar = page.Children[0].Children
+	page.Children = page.Children[1:]
+	return page
+}
+
+// smallControlsPage is controlsPage with its stepper small, a chip's height.
+func smallControlsPage() addonapi.Block {
+	page := controlsPage()
+	page.Children[1].Size = addonapi.SizeSmall
+	return page
+}

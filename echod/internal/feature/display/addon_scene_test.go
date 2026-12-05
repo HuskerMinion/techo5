@@ -194,15 +194,6 @@ func cookingPage() addonapi.Block {
 	return addonapi.Column(tabs, body, buttons)
 }
 
-// barCookingPage is the cooking page with its view chips handed to the name bar (addonapi.Block.Bar)
-// rather than in a row of their own.
-func barCookingPage() addonapi.Block {
-	page := cookingPage()
-	page.Bar = page.Children[0].Children
-	page.Children = page.Children[1:]
-	return page
-}
-
 func blocksPage() addonapi.Block {
 	half := 0.6
 	return addonapi.Column(
@@ -305,13 +296,6 @@ func dotsPage() addonapi.Block {
 		addonapi.Block{Type: addonapi.BlockChip, ID: "next", Label: "Next", Icon: "mdi:arrow-right", Selected: true})
 	return addonapi.Column(addonapi.Block{Type: addonapi.BlockText, Text: "Step 2 of 7", Size: addonapi.SizeSmall},
 		words, foot, addonapi.Dots("long_dots", 40, 37))
-}
-
-// smallControlsPage is controlsPage with its stepper small, a chip's height.
-func smallControlsPage() addonapi.Block {
-	page := controlsPage()
-	page.Children[1].Size = addonapi.SizeSmall
-	return page
 }
 
 // overflowPage is a page whose left column holds more than its row's room: a picture, a timer's bar, a
