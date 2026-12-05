@@ -1143,10 +1143,13 @@ func (d *Display) choose(id string, i int) {
 // nextTap is a finger on the settings screen.
 func (d *Display) nextTap(x, y int) {
 	stillHere()
-	z, ok := d.r.zoneAt(x, y)
-	if !ok {
-		return
+	if z, ok := d.r.zoneAt(x, y); ok {
+		d.tapZone(z)
 	}
+}
+
+// tapZone is a tap on a place of the settings screen, whoever drew it.
+func (d *Display) tapZone(z zone) {
 	switch z.kind {
 	case zoneDone:
 		d.closeSheet()

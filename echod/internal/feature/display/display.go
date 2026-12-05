@@ -134,6 +134,9 @@ type Display struct {
 	// addon is the add-on screen between frames, under mu (addon_screen.go).
 	addon addonUI
 
+	// polar is the Slint interface's connection, and whether the panel is lent to it (polar_screen.go).
+	polar polarScreen
+
 	// stepper is a stepper's − or + held down on the settings screen, repeating (stepper_hold.go).
 	stepper stepRepeat
 
@@ -2828,6 +2831,7 @@ func (d *Display) Start(context.Context) error {
 	d.booting, d.started = true, time.Now()
 	d.mu.Unlock()
 	d.settleScreen(dev)
+	d.polarStart()
 	slog.Info("screen open", "fb", dev.String())
 	return nil
 }
@@ -2963,6 +2967,7 @@ func (d *Display) frame() (next time.Duration) {
 	d.popupTick(now)
 	ring := d.ringing(now)
 	call := phone.Get().State()
+	lent := d.polarTick(now)
 	if d.panelFrame(now, view.Phase, call.Phase != phone.Idle || ring.any() || coverClosed() || upd || d.firstRunActive()) {
 		if video.Get().State().Active() {
 			video.Get().Covered(true)
@@ -3117,7 +3122,7 @@ func (d *Display) frame() (next time.Duration) {
 	if booting {
 		access := hass.Get().Ready()
 		if d.dev != nil {
-			progress = splashProgress(d.r.w, d.r.h, access)
+			progress = splashProgress(d.r.w, d.r.h, access, d.polarConnected())
 		}
 		// Ready once the bar has also been seen to fill.
 		ready := progress == 1 && (d.logo == nil || d.logo.fill > 0.98)
@@ -3138,6 +3143,13 @@ func (d *Display) frame() (next time.Duration) {
 			slog.Warn("presenting the frame failed", "err", err)
 		}
 		return 80 * time.Millisecond
+	}
+
+	// The panel is the Polar screen's: what comes before (night, idle, backlight) still applies, but
+	// there is nothing to draw.
+	if lent && !d.sheetUp() {
+		d.answerShots()
+		return polarFrame
 	}
 
 	s := scene{now: now, phase: view.Phase, heard: view.Heard, reply: view.Reply, since: at, ring: ring, call: call}
@@ -3533,6 +3545,14 @@ func (d *Display) frame() (next time.Duration) {
 		d.dropVideoFrame()
 	}
 	d.pressScene(&s, now)
+	if lent {
+		// The settings are the Polar screen's to draw too: it is given what this frame would show.
+		if s.showSheet {
+			d.polarSendSettings(s)
+		}
+		d.answerShots()
+		return polarFrame
+	}
 	key := deckFrameKey(s, ring.any(), call.Phase != phone.Idle)
 	if key == "" {
 		key = customFrameKey(s, ring.any(), call.Phase != phone.Idle)
