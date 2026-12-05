@@ -34,6 +34,8 @@ the other Echo Shows would not get a usable screen, and the installer refuses th
 * **Settings you can find.** Quick settings a tap away, and a short, ordered settings screen: Display,
   Sound, Alarms, General and About.
 * **Voice with answers from the web.** Gemini realtime voice can use Google Search.
+* **Settings from a browser.** Switch **Web settings** on in the Echo's General settings, and the page
+  stays up on your network until you switch it off; each browser is let in once, by a tap on the Echo.
 * **English and Italian**, switched from the settings.
 * **Its own releases and updates**, signed, installed at night, with automatic rollback.
 
@@ -42,6 +44,7 @@ the other Echo Shows would not get a usable screen, and the installer refuses th
 * Clock, timers, alarms and reminders.
 * A voice assistant, with Home Assistant or a realtime model.
 * Music from Home Assistant, AirPlay, Spotify Connect and Bluetooth.
+* Songs by voice from YouTube Music, through your own [Lavalink server](lavalink/README.md).
 * Weather, calendar, to-do lists, notifications, calls, cameras, video and photos.
 
 TECHO5's Home Assistant dashboards, decks, add-on screens, clock styles, skins, themes, night mode

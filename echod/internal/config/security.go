@@ -1,5 +1,7 @@
 package config
 
+import "slices"
+
 // Security is what the device opens to the network besides its link to Home Assistant: an SSH
 // server, and the camera and screen pages on the web port. Home Assistant's own link is encrypted
 // with the device key and is not a setting.
@@ -31,6 +33,13 @@ type Security struct {
 	// did, BabyLightDim at the least light that still shows it, or BabyLightOff not at all, for a
 	// nursery kept dark. The device's own, like Baby: a settings file neither carries nor changes it.
 	BabyLight string `json:"baby_light,omitempty"`
+
+	// SetupAlways keeps the setup page up until it is switched off again, and SetupBrowsers are the
+	// browsers let into it meanwhile, as the SHA-256 of their cookies, so that a restart does not ask
+	// them for another press. Only the device's own settings screen changes SetupAlways. The device's
+	// own, like Baby: a settings file neither carries nor changes them.
+	SetupAlways   bool     `json:"setup_always,omitempty"`
+	SetupBrowsers []string `json:"setup_browsers,omitempty"`
 
 	// WordsKept keeps the words of a voice request on the device: Last heard and Last reply stay empty,
 	// and the voice events leave out what was heard and the reply (feature/activity). Off, as it always
@@ -115,4 +124,29 @@ func (w SecurityWriter) BabyKey(v string) error {
 
 func (w SecurityWriter) WordsKept(v bool) error {
 	return w.st.Update(func(c *Config) { c.Security.WordsKept = v })
+}
+
+// SetupAlways keeps the setup page up; off also forgets the browsers remembered for it.
+func (w SecurityWriter) SetupAlways(v bool) error {
+	return w.st.Update(func(c *Config) {
+		c.Security.SetupAlways = v
+		if !v {
+			c.Security.SetupBrowsers = nil
+		}
+	})
+}
+
+// RememberBrowser adds a browser's hash, keeping the newest most.
+func (w SecurityWriter) RememberBrowser(hash string, most int) error {
+	return w.st.Update(func(c *Config) {
+		all := append(slices.Clone(c.Security.SetupBrowsers), hash)
+		c.Security.SetupBrowsers = all[max(len(all)-most, 0):]
+	})
+}
+
+// ForgetBrowser takes a browser's hash away.
+func (w SecurityWriter) ForgetBrowser(hash string) error {
+	return w.st.Update(func(c *Config) {
+		c.Security.SetupBrowsers = slices.DeleteFunc(slices.Clone(c.Security.SetupBrowsers), func(h string) bool { return h == hash })
+	})
 }

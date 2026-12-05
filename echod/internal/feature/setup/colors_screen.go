@@ -7,6 +7,15 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/lib/palette"
 )
 
+// lookColors is what the page is drawn in: Polar has one look, its screen's
+// (polar-screen/ui/theme.slint), whatever theme is kept.
+func lookColors() palette.Preset {
+	if polar, ok := palette.FromHex("Polar", "#000000", "#7cc4e8", "#f2f4f5", "#7d868c", "#2a3238"); ok {
+		return polar
+	}
+	return pageColors()
+}
+
 // pageColors is the page in the screen's own theme, so the two look like one device: the preset in
 // force, or the five colors of a Custom one when every one of them is a color. In force is the theme of
 // the mode the screen wears, dark or light.

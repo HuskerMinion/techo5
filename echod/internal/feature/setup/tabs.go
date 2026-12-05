@@ -93,7 +93,7 @@ func tabOf(id string) string {
 // head starts every page: the document and its style, in the device's own colors. The five colors
 // are the theme's; everything between them is mixed from them, so a Custom theme works as well.
 func head(w http.ResponseWriter) {
-	p := pageColors()
+	p := lookColors()
 	c := p.Hex()
 	scheme, ok, bad := "dark", "#8bc34a", "#ff8a65"
 	if p.Light() {

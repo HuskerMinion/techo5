@@ -23,6 +23,7 @@ import (
 	esphome "github.com/ygelfand/go-esphome-device"
 
 	"github.com/HuskerMinion/techo5/echod/internal/component"
+	"github.com/HuskerMinion/techo5/echod/internal/config"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/houseword"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/voice"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/web"
@@ -174,7 +175,7 @@ func (f *Feature) On() bool {
 }
 
 func (f *Feature) on(now time.Time) bool {
-	return now.Before(f.openUntil) && now.Before(f.openedAt.Add(life))
+	return config.Get().Security.SetupAlways || now.Before(f.openUntil) && now.Before(f.openedAt.Add(life))
 }
 
 // Open puts the page up. Asking again while it is up puts the idle time back to the start, so a
@@ -205,8 +206,13 @@ func (f *Feature) Open() {
 	f.Changed.Emit(struct{}{})
 }
 
-// Close takes it down and forgets every session with it.
+// Close takes it down and forgets every session with it. A page kept up (SetAlways) stays: Home
+// Assistant's switch and the page itself do not take it down.
 func (f *Feature) Close() {
+	if config.Get().Security.SetupAlways {
+		f.sw.Set(true)
+		return
+	}
 	f.mu.Lock()
 	was := f.on(time.Now())
 	f.openUntil, f.openedAt = time.Time{}, time.Time{}
@@ -236,6 +242,7 @@ func (f *Feature) leave(token string) {
 	delete(f.live, token)
 	delete(f.remote.sessions, token)
 	f.mu.Unlock()
+	forgetBrowser(token)
 	f.rejected.drop(token)
 	alsoOnSaid.drop(token)
 }
@@ -375,6 +382,10 @@ func (f *Feature) admit(asking, by string) bool {
 		alsoOnSaid.drop(oldest)
 	}
 	f.live[f.waiting] = now
+	// A browser from away is Remote setup's, which ends: it is not one to remember.
+	if !(f.remote.away && f.waiting == f.remote.token) {
+		rememberBrowser(f.waiting)
+	}
 	f.keepRemote(f.waiting)
 	f.waiting, f.waitingEnd = "", time.Time{}
 	f.took = now
@@ -479,7 +490,7 @@ func (f *Feature) letIn(token string) bool {
 	if !f.on(now) {
 		return false
 	}
-	if _, ok := f.live[token]; !ok {
+	if _, ok := f.live[token]; !ok && !remembered(token) {
 		return false
 	}
 	f.live[token] = now
