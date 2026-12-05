@@ -158,6 +158,7 @@ type Server struct {
 	panelCancelReason string  // preemption recorded while panelTaking was in flight
 	library           Library // network libraries; nil without one (SetLibrary)
 	voice             voiceFeed
+	device            deviceFeed
 
 	awakeMu   sync.Mutex
 	awakeSent bool
