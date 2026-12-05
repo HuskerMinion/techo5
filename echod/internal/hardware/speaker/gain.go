@@ -218,8 +218,9 @@ func (p *Player) SetSpeakerGain(db int) error {
 
 var errNoGain = fmt.Errorf("speaker gain is not supported on this amplifier")
 
-// pathGainMixer is the one write setPathGain makes; *alsa.Mixer, or a stand-in in the tests.
+// pathGainMixer is what setPathGain uses; *alsa.Mixer, or a stand-in in the tests.
 type pathGainMixer interface {
+	Find(name string) (alsa.Control, error)
 	SetInt(name string, v uint32) error
 }
 
@@ -246,6 +247,11 @@ func (p *Player) setPathGain(db int) error {
 	p.gainDB = db
 	if m := heldPathMixer(p); m != nil && p.out == OutputSpeaker && !p.draining {
 		for _, c := range speakerGainControls(db) {
+			if c.whenPresent != "" {
+				if _, err := m.Find(c.whenPresent); err != nil {
+					continue
+				}
+			}
 			if err := m.SetInt(c.name, uint32(c.level)); err != nil {
 				if c.ifPresent && errors.Is(err, alsa.ErrNoControl) {
 					continue // a control another board's amplifier has

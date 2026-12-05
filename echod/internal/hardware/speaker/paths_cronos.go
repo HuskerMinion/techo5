@@ -59,17 +59,6 @@ var DRAMHold = onThinkSmart("", onSkylight("", onMainline("", "/dev/snd/pcmC0D1c
 // seen to end the storm on a unit yet.
 const startFull = true
 
-// A mixer write, as the shared player applies it.
-type kctl struct {
-	name  string
-	value string
-	level int32
-	blob  []byte
-	// ifPresent writes the control only on a unit that has it: a part that differs between units of
-	// the same model, rather than one that should always be there.
-	ifPresent bool
-}
-
 // On cronos the AIC3101 codec is left as the kernel brings it up, the playback stream is driven
 // at unity and the volume curve is applied in software; there is nothing to route, and the
 // amplifier switch is never touched (see AmpSwitch below). One write matters: the MAX98396 comes
