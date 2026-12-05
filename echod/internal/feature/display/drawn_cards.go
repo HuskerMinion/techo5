@@ -679,11 +679,19 @@ func (r *paint) row(b image.Rectangle, t dashboard.Tile, pal dashPal, adj dashAd
 	r.text(fc.label, r.fit(fc.label, t.Name, right-x), x, b.Min.Y+b.Dy()/2+r.s(10), pal.text)
 }
 
-// graphHeight is a graph card's height in pixels: one row by default, or up to four rows from
-// grid_options.rows with the gaps between them so a tall graph lines up with stacked cards.
+// graphHeight is a graph card's height in pixels. Home Assistant's default sensor card is two grid
+// rows, which keeps graphH; each row past two adds half a graphH plus the card gap, clamped to the
+// visible panel height.
 func (r *paint) graphHeight(high int) int {
-	n := min(max(high, 1), 4)
-	return n*r.s(graphH) + (n-1)*r.s(dashGap)
+	one := r.s(graphH)
+	h := one
+	if high > 2 {
+		h += (high - 2) * (one/2 + r.s(dashGap))
+	}
+	if limit := r.h - 2*r.s(dashSide); limit > 0 {
+		h = min(h, limit)
+	}
+	return h
 }
 
 // graphCard draws a sensor card: its icon, name and reading, and its recent history as a line with

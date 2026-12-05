@@ -147,8 +147,8 @@ type Graph struct {
 	// Color is the line's color, from the card or the entity entry in a history-graph card.
 	// Zero (no alpha) for the theme's accent.
 	Color color.RGBA
-	// High comes from the card's grid_options.rows: the height in rows, clamped to four (0 and 1
-	// both mean one).
+	// High comes from the card's grid_options.rows, clamped to four (0, 1 and 2 all keep the
+	// default graph height; each row past two makes the card taller).
 	High int
 }
 

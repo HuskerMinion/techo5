@@ -545,7 +545,7 @@ func TestHiddenState(t *testing.T) {
 
 // Sensor and history-graph cards read grid_options.rows (capped at four) and color the same way tiles
 // do. In a history-graph card each entity entry may set its own color, falling back to the card's
-// color and then to the theme's accent (zero color).
+// color and then to the theme's accent (zero color), and the card's rows are shared across its graphs.
 func TestGraphGridOptionsAndColor(t *testing.T) {
 	var cards []any
 	if err := json.Unmarshal([]byte(`[
@@ -556,6 +556,10 @@ func TestGraphGridOptionsAndColor(t *testing.T) {
 	    {"entity": "sensor.room", "name": "Custom", "color": "blue"},
 	    {"entity": "sensor.attic", "name": "Inherited"},
 	    "sensor.plain"
+	  ]},
+	  {"type": "history-graph", "grid_options": {"rows": 4}, "entities": [
+	    {"entity": "sensor.room", "name": "Pair A"},
+	    {"entity": "sensor.attic", "name": "Pair B"}
 	  ]},
 	  {"type": "history-graph", "entities": ["sensor.plain"]}
 	]`), &cards); err != nil {
@@ -576,8 +580,8 @@ func TestGraphGridOptionsAndColor(t *testing.T) {
 			}
 		}
 	}
-	if len(graphs) != 7 {
-		t.Fatalf("got %d graphs, want 7", len(graphs))
+	if len(graphs) != 9 {
+		t.Fatalf("got %d graphs, want 9", len(graphs))
 	}
 	want := []struct {
 		name  string
@@ -587,9 +591,11 @@ func TestGraphGridOptionsAndColor(t *testing.T) {
 		{"Room", 2, haColors["teal"]},
 		{"Attic", 4, color.RGBA{0x22, 0xaa, 0x66, 255}},
 		{"Plain", 0, color.RGBA{}},
-		{"Custom", 3, haColors["blue"]},
-		{"Inherited", 3, haColors["amber"]},
-		{"Plain", 3, haColors["amber"]},
+		{"Custom", 1, haColors["blue"]},
+		{"Inherited", 1, haColors["amber"]},
+		{"Plain", 1, haColors["amber"]},
+		{"Pair A", 2, color.RGBA{}},
+		{"Pair B", 2, color.RGBA{}},
 		{"Plain", 0, color.RGBA{}},
 	}
 	for i, w := range want {

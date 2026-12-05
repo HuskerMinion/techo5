@@ -68,11 +68,30 @@ func forecastDaysEqual(a, b []hass.Day) bool {
 	}
 	for i := range a {
 		if !a[i].When.Equal(b[i].When) || a[i].Condition != b[i].Condition ||
-			a[i].High != b[i].High || a[i].Low != b[i].Low || a[i].Rain != b[i].Rain {
+			a[i].High != b[i].High || a[i].Low != b[i].Low || a[i].Rain != b[i].Rain ||
+			a[i].HasHigh != b[i].HasHigh || a[i].HasLow != b[i].HasLow || a[i].Night != b[i].Night {
 			return false
 		}
 	}
 	return true
+}
+
+// dropWeatherCalm releases the drifting-cloud buffers kept while a cloudy weather page is up.
+func (r *renderer) dropWeatherCalm() {
+	r.weatherBg = nil
+	r.weatherSky = nil
+	r.weatherTrans = nil
+	r.weatherCloud = nil
+	r.weatherCloudKey = weatherCloudKey{}
+}
+
+// dropWeather releases all kept weather-page buffers when the weather page closes so they do not
+// hold several megabytes for the life of the process.
+func (r *renderer) dropWeather() {
+	r.dropWeatherCalm()
+	r.weatherKept = nil
+	r.weatherKey = weatherCacheKey{}
+	r.weatherDays = nil
 }
 
 // weatherPage is today large on the left and the next days as columns on the right.
@@ -82,8 +101,8 @@ func forecastDaysEqual(a, b []hass.Day) bool {
 // forecast drifts each frame using the kept background and transmittance with zero allocations.
 func (r *renderer) weatherPageKept(s scene) {
 	cond := weatherNow(s.weather, s.forecast, s.now)
-	drifting := s.sky == fxCloudy && (cond == "cloudy" || cond == "partlycloudy" || cond == home.PartlyCloudyNight)
-	tintCol, tintW := skySunTint(s.now, s.sunRise, s.sunSet, s.sunOK, s.sky)
+	drifting := s.sky == fxCloudy
+	tintCol, tintW := skySunTint(s.now, s.sunRise, s.sunSet, s.sunOK, s.sunPlaced, s.sky)
 	tintStep := uint8(math.Round(tintW * 64))
 	key := weatherCacheKey{
 		hour: s.now.Hour(), minute: s.now.Minute(), clockFmt: clockIndex(),
@@ -92,7 +111,10 @@ func (r *renderer) weatherPageKept(s scene) {
 		lang: screenLang(), font: r.font, fontGen: r.fontGen, textSize: r.textSize,
 		cond: cond, drifting: drifting, tintColor: tintCol, tintStep: tintStep,
 	}
-	if key == r.weatherKey && forecastDaysEqual(r.weatherDays, s.forecast) && len(r.weatherKept) == len(r.dst.Pix) {
+	ready := len(r.weatherKept) == len(r.dst.Pix) &&
+		(!drifting || (len(r.weatherBg) == len(r.dst.Pix) && len(r.weatherSky) == r.h &&
+			len(r.weatherTrans) == len(r.dst.Pix)/4 && r.weatherCloud != nil))
+	if key == r.weatherKey && forecastDaysEqual(r.weatherDays, s.forecast) && ready {
 		copy(r.dst.Pix, r.weatherKept)
 		if drifting {
 			r.drawDriftingCloud(s.now)
@@ -105,6 +127,7 @@ func (r *renderer) weatherPageKept(s scene) {
 	if drifting {
 		r.buildWeatherDrifting(s, cond, tintCol, float64(tintStep)/64)
 	} else {
+		r.dropWeatherCalm()
 		fillCanvas(r.dst, walnut)
 		r.skyTint(r.dst.Rect, tintCol, float64(tintStep)/64)
 		r.weatherPage(s)
@@ -124,6 +147,16 @@ func (r *renderer) weatherPageKept(s scene) {
 func (r *renderer) buildWeatherDrifting(s scene, cond string, tintCol color.RGBA, tintW float64) {
 	fillCanvas(r.dst, walnut)
 	r.skyTint(r.dst.Rect, tintCol, tintW)
+	// Keep each row's base sky color before the faded sun or moon is drawn so the drifting cloud
+	// hides the sun or moon where it passes in front, matching r.faded(40, weatherIcon).
+	if cap(r.weatherSky) < r.h {
+		r.weatherSky = make([]color.RGBA, r.h)
+	}
+	r.weatherSky = r.weatherSky[:r.h]
+	for y := range r.h {
+		off := r.dst.PixOffset(r.dst.Rect.Min.X, r.dst.Rect.Min.Y+y)
+		r.weatherSky[y] = color.RGBA{r.dst.Pix[off], r.dst.Pix[off+1], r.dst.Pix[off+2], 255}
+	}
 	size := r.w * 3 / 4
 	cx, cy := r.w/2, r.h/2+r.s(20)
 	switch cond {
@@ -223,7 +256,9 @@ func (r *renderer) ensureWeatherCloud(cond string) {
 }
 
 // drawDriftingCloud composites the cached big cloud at its time-based drift offset behind the
-// kept forecast using weatherTrans, with zero allocations.
+// kept forecast using weatherTrans, with zero allocations. Where the cloud passes over a partly
+// cloudy sun or moon, it replaces the faded body with the faded cloud over the base sky row rather
+// than blending through it.
 func (r *renderer) drawDriftingCloud(now time.Time) {
 	m := r.weatherCloud
 	if m == nil || m.Rect.Empty() {
@@ -242,21 +277,25 @@ func (r *renderer) drawDriftingCloud(now time.Time) {
 	}
 	pix := r.dst.Pix
 	bg := r.weatherBg
+	skyRows := r.weatherSky
 	trans := r.weatherTrans
 	w := dstRect.Dx()
 	const cloudAlpha = 40
 	for y := minY; y < maxY; y++ {
+		sky := skyRows[y-dstRect.Min.Y]
+		cR := int(sky.R) + roundDiv255((cr-int(sky.R))*cloudAlpha)
+		cG := int(sky.G) + roundDiv255((cg-int(sky.G))*cloudAlpha)
+		cB := int(sky.B) + roundDiv255((cb-int(sky.B))*cloudAlpha)
 		mOff := m.PixOffset(minX-dx, y)
 		dOff := r.dst.PixOffset(minX, y)
 		tOff := (y-dstRect.Min.Y)*w + (minX - dstRect.Min.X)
 		for x := minX; x < maxX; x++ {
 			if ma := int(m.Pix[mOff]); ma != 0 {
 				if t := int(trans[tOff]); t != 0 {
-					a := (ma*cloudAlpha + 127) / 255
-					if wt := (a*t + 127) / 255; wt != 0 {
-						pix[dOff] = clampByte(int(pix[dOff]) + roundDiv255((cr-int(bg[dOff]))*wt))
-						pix[dOff+1] = clampByte(int(pix[dOff+1]) + roundDiv255((cg-int(bg[dOff+1]))*wt))
-						pix[dOff+2] = clampByte(int(pix[dOff+2]) + roundDiv255((cb-int(bg[dOff+2]))*wt))
+					if wt := (ma*t + 127) / 255; wt != 0 {
+						pix[dOff] = clampByte(int(pix[dOff]) + roundDiv255((cR-int(bg[dOff]))*wt))
+						pix[dOff+1] = clampByte(int(pix[dOff+1]) + roundDiv255((cG-int(bg[dOff+1]))*wt))
+						pix[dOff+2] = clampByte(int(pix[dOff+2]) + roundDiv255((cB-int(bg[dOff+2]))*wt))
 					}
 				}
 			}

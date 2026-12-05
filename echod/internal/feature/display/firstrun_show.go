@@ -283,6 +283,7 @@ func (d *Display) firstRunLanguage(lang string) {
 	if err := firstrun.SetLanguage(lang); err != nil {
 		slog.Warn("saving the screen language failed", "err", err)
 	}
+	setScreenLang(d.lang, config.Get().Screen.Language)
 	setClockFormat(d.clock, config.Get().Screen.Clock24, config.Get().Screen.NoAMPM)
 	d.wake()
 }

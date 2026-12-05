@@ -71,10 +71,10 @@ func (r *roundRenderer) weatherFace(s roundScene) (bolt image.Rectangle) {
 	r.clear()
 	days := s.forecast
 	cond := weatherNow(s.weather, days, s.now)
-	if tintCol, tintW := skySunTint(s.now, s.sunRise, s.sunSet, s.sunOK, s.sky); tintW > 0 {
+	if tintCol, tintW := skySunTint(s.now, s.sunRise, s.sunSet, s.sunOK, s.sunPlaced, s.sky); tintW > 0 {
 		r.skyTint(r.dst.Rect, tintCol, tintW)
 	}
-	if s.sky == fxCloudy && (cond == "cloudy" || cond == "partlycloudy" || cond == home.PartlyCloudyNight) {
+	if s.sky == fxCloudy {
 		r.driftingCloudBackdrop(s.now)
 	}
 	big := s.weather.Temp

@@ -396,9 +396,10 @@ type Display struct {
 	musicPendingStops uint64 // media.StopCount when the hold began
 
 	// weatherArmed is a weather question in progress; weatherUntil is how long the forecast page
-	// stays once the turn is over.
+	// stays once the turn is over. sun caches today's sun times per minute for the frame loop.
 	weatherArmed bool
 	weatherUntil time.Time
+	sun          sunCache
 
 	// askedNight is a page Home Assistant asked for at night (askedAtNight), the forecast, the rain map
 	// or the calendar: shown over the night for as long as it is up, however long a tap keeps it there,
@@ -795,6 +796,7 @@ func (d *Display) Entities() []esphome.Entity {
 // its own device.
 func (d *Display) Restore(c config.Config) {
 	setClockFormat(d.clock, c.Screen.Clock24, c.Screen.NoAMPM)
+	setScreenLang(d.lang, c.Screen.Language)
 	d.roomSw.Set(c.Screen.IgnoreRoomLights)
 	d.describeScreen()
 	d.clockStyleSel.Set(clockStyles[clockStyleIndex()].label)
@@ -3363,7 +3365,7 @@ func (d *Display) frame() (next time.Duration) {
 		s.radar = home.Get().Radar()
 		if !s.showRadar {
 			s.sky = skyNow(weatherNow(s.weather, s.forecast, s.now))
-			s.sunRise, s.sunSet, s.sunOK = home.Get().SunTimes(s.now)
+			s.sunRise, s.sunSet, s.sunOK, s.sunPlaced = d.sun.get(s.now)
 		}
 	}
 	if !s.showRadar {

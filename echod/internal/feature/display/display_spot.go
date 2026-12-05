@@ -334,8 +334,10 @@ type Display struct {
 	slideshowIdleSince time.Time
 
 	// weatherArmed is a weather question in progress; weatherUntil when the weather face comes down.
+	// sun caches today's sun times per minute for the frame loop.
 	weatherArmed bool
 	weatherUntil time.Time
+	sun          sunCache
 	calUntil     time.Time // the calendar face's, the same way
 
 	// quiet is a turn that was a screen command ("go home", "show the deck"): its words and reply are
@@ -558,6 +560,7 @@ func (d *Display) Entities() []esphome.Entity {
 // Restore lights the panel the way it was left.
 func (d *Display) Restore(c config.Config) {
 	setClockFormat(d.clock, c.Screen.Clock24, c.Screen.NoAMPM)
+	setScreenLang(d.lang, c.Screen.Language)
 	d.roomSw.Set(c.Screen.IgnoreRoomLights)
 	d.describeScreen()
 	d.clockStyleSel.Set(clockStyles[clockStyleIndex()].label)
@@ -1903,7 +1906,7 @@ func (d *Display) frame() (next time.Duration) {
 			s.radar = v
 		} else {
 			s.sky = skyNow(weatherNow(s.weather, s.forecast, s.now))
-			s.sunRise, s.sunSet, s.sunOK = home.Get().SunTimes(s.now)
+			s.sunRise, s.sunSet, s.sunOK, s.sunPlaced = d.sun.get(s.now)
 		}
 	}
 	music := d.showsNowPlaying()
@@ -2134,7 +2137,10 @@ func (d *Display) frame() (next time.Duration) {
 	case s.menuOpen && s.menuMode == modeWeather && s.radarOn:
 		return radarStep
 	case s.menuOpen && s.menuMode == modeWeather && s.sky != fxNone:
-		return fxPace(s.sky, now)
+		if wait := fxPace(s.sky, now); wait > 0 && wait < idleFrame {
+			return wait
+		}
+		return time.Until(now.Truncate(idleFrame).Add(idleFrame))
 	case s.sheetOpen:
 		return dialFrame // a finger dragging the page is followed smoothly
 	case s.notifyPulse > 0 && s.showNotification && !s.menuOpen:

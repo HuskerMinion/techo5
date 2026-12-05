@@ -173,6 +173,7 @@ func (d *Display) firstRunSavePick() {
 	if err := firstrun.SaveLanguage(lang, on); err != nil {
 		slog.Warn("saving the screen language failed", "err", err)
 	}
+	setScreenLang(d.lang, config.Get().Screen.Language)
 	setClockFormat(d.clock, config.Get().Screen.Clock24, config.Get().Screen.NoAMPM)
 }
 

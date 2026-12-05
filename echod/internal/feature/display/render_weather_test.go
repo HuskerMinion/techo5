@@ -57,7 +57,7 @@ func TestWeatherPageDriftingCloudAndSwitchOff(t *testing.T) {
 		}
 	}
 
-	// Steady-state cached calm frames allocate (almost) nothing.
+	// Steady-state calm frames allocate nothing.
 	img := image.NewRGBA(image.Rect(0, 0, show8Wide, show8High))
 	r := newRenderer(img)
 	bolt := image.Rect(r.w/2-r.s(80), r.s(70), r.w/2-r.s(10), r.s(400))
@@ -85,10 +85,93 @@ func TestWeatherPageDriftingCloudAndSwitchOff(t *testing.T) {
 			r.weatherPageKept(sc)
 			r.sky(sc.sky, sc.now, r.dst.Rect, bolt)
 		})
-		// At most one: a frame may format one string of its own (the previews' catalog run does), but
-		// nothing per pixel or per cloud is made again.
-		if allocs > 1 {
-			t.Errorf("%s cached calm frame allocated %.1f times, want at most 1", tc.cond, allocs)
+		if allocs != 0 {
+			t.Errorf("%s cached calm frame allocated %.1f times, want 0", tc.cond, allocs)
+		}
+	}
+}
+
+// On partly cloudy skies, the drifting cloud hides the faded sun or moon where it passes in front
+// rather than letting it show through, matching the still weather icon when drift is zero.
+func TestWeatherPagePartlyCloudyHidesSunBehindCloud(t *testing.T) {
+	at := time.Date(2026, 10, 4, 14, 7, 0, 0, time.UTC).Truncate(90 * time.Second)
+	days := sampleForecast(at)
+	for _, cond := range []string{"partlycloudy", home.PartlyCloudyNight} {
+		render := func(fx skyFx) *image.RGBA {
+			img := image.NewRGBA(image.Rect(0, 0, show8Wide, show8High))
+			r := newRenderer(img)
+			r.draw(scene{
+				now: at, phase: "idle", showWeather: true,
+				weather:  home.Weather{Condition: cond, Temp: "72°"},
+				forecast: days, sky: fx, sunPlaced: true,
+			})
+			return img
+		}
+		still, drift := render(fxNone), render(fxCloudy)
+		maxDiff := 0
+		for i := range still.Pix {
+			d := int(still.Pix[i]) - int(drift.Pix[i])
+			if d < 0 {
+				d = -d
+			}
+			if d > maxDiff {
+				maxDiff = d
+			}
+		}
+		if maxDiff > 2 {
+			t.Errorf("%s at zero drift: max channel diff vs still icon = %d, want <= 2", cond, maxDiff)
+		}
+	}
+}
+
+// Closing the weather page releases its kept calm buffers, and reopening within the same minute
+// redraws cleanly.
+func TestWeatherPageDropsCalmBuffersOnClose(t *testing.T) {
+	t0 := time.Date(2026, 10, 4, 14, 7, 0, 0, time.Local)
+	days := sampleForecast(t0)
+	img := image.NewRGBA(image.Rect(0, 0, show8Wide, show8High))
+	r := newRenderer(img)
+	cloudy := scene{
+		now: t0, phase: "idle", showWeather: true,
+		weather:  home.Weather{Condition: "partlycloudy", Temp: "72°"},
+		forecast: days, sky: fxCloudy,
+	}
+	r.draw(cloudy)
+	first := append([]byte(nil), img.Pix...)
+	if r.weatherKept == nil || r.weatherBg == nil || r.weatherSky == nil || r.weatherTrans == nil || r.weatherCloud == nil {
+		t.Fatal("expected weather calm buffers to be populated while cloudy weather page is up")
+	}
+
+	r.draw(scene{now: t0, phase: "idle", showWeather: false})
+	if r.weatherKept != nil || r.weatherBg != nil || r.weatherSky != nil || r.weatherTrans != nil || r.weatherCloud != nil {
+		t.Fatal("weather calm buffers were not released after weather page closed")
+	}
+
+	r.draw(cloudy)
+	if !bytes.Equal(first, img.Pix) {
+		t.Error("reopening cloudy weather page in the same minute did not redraw identically")
+	}
+}
+
+// forecastDaysEqual compares HasHigh, HasLow and Night alongside the temperatures and condition.
+func TestForecastDaysEqualChecksFlags(t *testing.T) {
+	at := time.Date(2026, 10, 4, 14, 7, 0, 0, time.Local)
+	base := []hass.Day{{When: at, Condition: "sunny", High: 72, Low: 58, Rain: 10, HasHigh: true, HasLow: true}}
+	if !forecastDaysEqual(base, append([]hass.Day(nil), base...)) {
+		t.Fatal("identical forecast slices reported unequal")
+	}
+	for _, tc := range []struct {
+		name string
+		edit func(*hass.Day)
+	}{
+		{"HasHigh", func(d *hass.Day) { d.HasHigh = false }},
+		{"HasLow", func(d *hass.Day) { d.HasLow = false }},
+		{"Night", func(d *hass.Day) { d.Night = true }},
+	} {
+		other := append([]hass.Day(nil), base...)
+		tc.edit(&other[0])
+		if forecastDaysEqual(base, other) {
+			t.Errorf("forecastDaysEqual ignored %s change", tc.name)
 		}
 	}
 }
@@ -102,27 +185,31 @@ func TestWeatherPageSunriseTintAndSwitchOff(t *testing.T) {
 	rise, set := day(6, 30), day(19, 30)
 	days := sampleForecast(rise)
 
-	topPixel := func(at time.Time, fx skyFx) (rCh, bCh uint8) {
+	topPixel := func(at time.Time, fx skyFx, sunOK, placed bool) (rCh, bCh uint8) {
 		img := image.NewRGBA(image.Rect(0, 0, show8Wide, show8High))
 		r := newRenderer(img)
 		r.draw(scene{
 			now: at, phase: "idle", showWeather: true,
 			weather:  home.Weather{Condition: "sunny", Temp: "62°"},
-			forecast: days, sky: fx, sunRise: rise, sunSet: set, sunOK: true,
+			forecast: days, sky: fx, sunRise: rise, sunSet: set, sunOK: sunOK, sunPlaced: placed,
 		})
 		c := img.RGBAAt(show8Wide/2+80, 8)
 		return c.R, c.B
 	}
 
-	dawnR, dawnB := topPixel(rise, fxClear)
-	noonR, _ := topPixel(day(13, 0), fxClear)
-	offR, offB := topPixel(rise, fxNone)
-	offNoonR, offNoonB := topPixel(day(13, 0), fxNone)
+	dawnR, dawnB := topPixel(rise, fxClear, true, true)
+	noonR, noonB := topPixel(day(13, 0), fxClear, true, true)
+	offR, offB := topPixel(rise, fxNone, true, true)
+	offNoonR, offNoonB := topPixel(day(13, 0), fxNone, true, true)
+	polarR, polarB := topPixel(day(6, 45), fxClear, false, true)
 
 	if dawnR <= noonR || dawnR <= dawnB {
 		t.Errorf("sunrise top pixel (%d, _, %d) not warmer than midday R=%d", dawnR, dawnB, noonR)
 	}
 	if offR != offNoonR || offB != offNoonB {
 		t.Errorf("sunrise tint applied with fxNone: rise=(%d,%d) midday=(%d,%d)", offR, offB, offNoonR, offNoonB)
+	}
+	if polarR != noonR || polarB != noonB {
+		t.Errorf("sunrise tint applied during polar day/night: polar=(%d,%d) midday=(%d,%d)", polarR, polarB, noonR, noonB)
 	}
 }

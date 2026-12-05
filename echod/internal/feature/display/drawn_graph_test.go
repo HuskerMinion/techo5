@@ -15,8 +15,8 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/feature/dashboard"
 )
 
-// Graph cards honor grid_options.rows up to four, matching the stacked height of one-row graphs
-// with the gaps between them so neighboring columns stay aligned.
+// Graph cards keep graphH for the default two rows or fewer, grow by half a graphH plus the card
+// gap for each row past two, and clamp to the visible panel height.
 func TestGraphHeightHonorsRows(t *testing.T) {
 	img := image.NewRGBA(image.Rect(0, 0, show8Wide, show8High))
 	r := newRenderer(img)
@@ -24,16 +24,18 @@ func TestGraphHeightHonorsRows(t *testing.T) {
 
 	one := r.s(graphH)
 	gap := r.s(dashGap)
+	step := one/2 + gap
+	limit := r.h - 2*r.s(dashSide)
 	cases := []struct {
 		high int
 		want int
 	}{
 		{0, one},
 		{1, one},
-		{2, 2*one + gap},
-		{3, 3*one + 2*gap},
-		{4, 4*one + 3*gap},
-		{9, 4*one + 3*gap},
+		{2, one},
+		{3, one + step},
+		{4, one + 2*step},
+		{9, limit},
 	}
 	pts := []float64{68, 70, 72, 71, 73}
 	for _, tc := range cases {
@@ -50,8 +52,8 @@ func TestGraphHeightHonorsRows(t *testing.T) {
 }
 
 // Graph cards draw their line in the card's or entity's color when given, and fall back to the
-// theme's accent when zero. With SHOW_PREVIEW set, a two-row colored graph beside two stacked
-// one-row graphs is written there for the golden previews.
+// theme's accent when zero. With SHOW_PREVIEW set, a four-row colored graph beside two stacked
+// default graphs is written there for the golden previews.
 func TestGraphLineColorAndPreview(t *testing.T) {
 	teal := color.RGBA{0x00, 0x96, 0x88, 255}
 	blue := color.RGBA{0x21, 0x96, 0xf3, 255}
@@ -73,7 +75,7 @@ func TestGraphLineColorAndPreview(t *testing.T) {
 				{Heading: "Climate"},
 				{Graph: &dashboard.Graph{
 					Name: "Living room", Icon: "thermometer", Value: "71.6°F",
-					Points: tempPts, Color: teal, High: 2,
+					Points: tempPts, Color: teal, High: 4,
 				}},
 			}},
 			{Blocks: []dashboard.Block{
@@ -112,10 +114,10 @@ func TestGraphLineColorAndPreview(t *testing.T) {
 	rightBot := image.Rect(show8Wide/2, show8High/2, show8Wide, show8High)
 
 	if n := countColor(left, teal); n < 50 {
-		t.Errorf("left two-row teal graph has only %d teal pixels, want a drawn line", n)
+		t.Errorf("left four-row teal graph has only %d teal pixels, want a drawn line", n)
 	}
 	if n := countColor(left, amber); n != 0 {
-		t.Errorf("left two-row teal graph drew %d accent pixels, want none", n)
+		t.Errorf("left four-row teal graph drew %d accent pixels, want none", n)
 	}
 	if n := countColor(rightTop, blue); n < 50 {
 		t.Errorf("top-right blue history graph has only %d blue pixels, want a drawn line", n)

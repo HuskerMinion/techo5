@@ -24,12 +24,14 @@ import (
 // cloud sits comes from the time and its number, so there is nothing to run when the page is not
 // showing and nothing to go out of step.
 
-// fxFrame is how often the page is drawn while active weather moves: smooth enough for rain, and a
-// fraction of what the panel could do, since the page is up for half a minute at a time.
-// calmFxFrame is the slower pace used when only calm skies are moving, to keep CPU load light.
+// fxFrame is how often the page is drawn while active weather (or a shooting star) moves: smooth
+// enough for rain, and a fraction of what the panel could do, since the page is up for half a minute
+// at a time. calmFxFrame paces passing clear-day flocks; slowFxFrame paces slow cloudy drift and
+// twinkling stars.
 const (
 	fxFrame     = 83 * time.Millisecond
 	calmFxFrame = 250 * time.Millisecond
+	slowFxFrame = 500 * time.Millisecond
 )
 
 // weatherAnimation is the setting, read by each frame without the config's lock (see clock24).
@@ -60,8 +62,9 @@ func (fx skyFx) calm() bool {
 	return fx == fxClear || fx == fxClearNight || fx == fxCloudy
 }
 
-// fxPace is how often the weather page draws while fx is active. Active weather runs at fxFrame;
-// calm skies stay light at calmFxFrame, and a clear day slows to once a second between passing flocks.
+// fxPace is how often the weather page draws while fx is active. Active weather and a clear-night
+// shooting star run at fxFrame; passing clear-day flocks run at calmFxFrame; cloudy drift and
+// twinkling stars stay light at slowFxFrame; and a clear day slows to once a second between flocks.
 func fxPace(fx skyFx, now time.Time) time.Duration {
 	switch fx {
 	case fxNone:
@@ -72,8 +75,14 @@ func fxPace(fx skyFx, now time.Time) time.Duration {
 			return calmFxFrame
 		}
 		return time.Second
-	case fxClearNight, fxCloudy:
-		return calmFxFrame
+	case fxClearNight:
+		secs := float64(now.UnixMilli()) / 1000
+		if meteorActive(secs) || meteorActive(secs+slowFxFrame.Seconds()) {
+			return fxFrame
+		}
+		return slowFxFrame
+	case fxCloudy:
+		return slowFxFrame
 	default:
 		return fxFrame
 	}

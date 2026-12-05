@@ -259,10 +259,12 @@ type scene struct {
 	todo []todoSection
 
 	// sky is the forecast page's weather moving (weatherfx.go), fxNone for a still one; sunRise,
-	// sunSet and sunOK are today's sun times for its warm sunrise and sunset tint.
+	// sunSet, sunOK and sunPlaced are today's sun times and whether home's place is known, for its
+	// warm sunrise and sunset tint.
 	sky             skyFx
 	sunRise, sunSet time.Time
 	sunOK           bool
+	sunPlaced       bool
 
 	// slideshow is Background mode's current photo, drawn under the idle clock in place of the
 	// flat background; nil off that mode or before a first photo arrives.
@@ -574,9 +576,12 @@ type renderer struct {
 	// weatherKept is the forecast page as last drawn, and weatherKey/weatherDays what it showed:
 	// while the sky moves the page is drawn several times a second, and the page itself changes once
 	// a minute. When a cloudy sky drifts behind the forecast, weatherBg holds the static background,
-	// weatherTrans the foreground's per-pixel transmittance, and weatherCloud the cached cloud shape.
+	// weatherSky each row's base sky color before the faded sun or moon, weatherTrans the foreground's
+	// per-pixel transmittance, and weatherCloud the cached cloud shape. All are dropped when the page
+	// closes so they do not hold several megabytes between visits.
 	weatherKept     []byte
 	weatherBg       []byte
+	weatherSky      []color.RGBA
 	weatherTrans    []uint8
 	weatherCloud    *image.Alpha
 	weatherCloudKey weatherCloudKey
@@ -743,6 +748,9 @@ func (r *renderer) draw(s scene) {
 	}
 	if !s.showRadar {
 		r.shapes = alertOverlay{} // the alert shapes' picture is the page's size: kept only while the rain map is up
+	}
+	if !s.showWeather {
+		r.dropWeather()
 	}
 	r.videoOver = image.Rectangle{}
 	r.setCaptionsAt(image.Rectangle{}) // until a frame draws them (render_cue.go)

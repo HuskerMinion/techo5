@@ -176,6 +176,7 @@ type roundScene struct {
 	sky             skyFx // the weather face's sky moving (weatherfx.go)
 	sunRise, sunSet time.Time
 	sunOK           bool
+	sunPlaced       bool
 	houseReady      bool
 	callButton      bool
 	contactCount    int

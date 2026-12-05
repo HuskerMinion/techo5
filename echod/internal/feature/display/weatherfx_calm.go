@@ -7,6 +7,8 @@ import (
 	"image/color"
 	"math"
 	"time"
+
+	"github.com/HuskerMinion/techo5/echod/internal/feature/home"
 )
 
 // Gentle motion and twilight color for calm skies on the weather page: a slow cloud drift for cloudy
@@ -16,10 +18,11 @@ import (
 // calm frames stay light on CPU and deterministic for tests.
 
 const (
-	// A flock crosses at most once in birdPeriod seconds, taking a few seconds to cross the panel.
+	// A flock crosses at most once in birdPeriod seconds, gliding slowly across the panel so 250 ms
+	// frames read as smooth flight.
 	birdPeriod = 240.0
-	birdMinDur = 5.0
-	birdMaxDur = 7.0
+	birdMinDur = 15.0
+	birdMaxDur = 25.0
 
 	// Clear-night stars and a rare shooting star, at most once in meteorPeriod seconds.
 	starCount    = 14
@@ -57,7 +60,7 @@ func cloudDrift(secs float64, width int) int {
 func birdCrossing(secs float64) (seed int, u float64, ok bool) {
 	cycle := math.Floor(secs / birdPeriod)
 	seed = windowSeed(cycle, 3000)
-	start := 20.0 + rnd(seed, 1)*(birdPeriod-40.0)
+	start := 20.0 + rnd(seed, 1)*(birdPeriod-20.0-birdMaxDur)
 	dur := birdMinDur + rnd(seed, 2)*(birdMaxDur-birdMinDur)
 	inWin := secs - cycle*birdPeriod
 	if inWin < start || inWin >= start+dur {
@@ -127,6 +130,12 @@ func shootingStarAt(secs float64) (seed int, u float64, ok bool) {
 		return 0, 0, false
 	}
 	return seed, (inWin - start) / meteorDur, true
+}
+
+// meteorActive is whether a clear-night shooting star is currently streaking at secs.
+func meteorActive(secs float64) bool {
+	_, _, ok := shootingStarAt(secs)
+	return ok
 }
 
 // stars draws a sparse scattering of twinkling stars across the upper sky and, rarely, a shooting star.
@@ -206,10 +215,41 @@ func twilightWeight(now, at time.Time, before, after time.Duration) float64 {
 	return u * u * (3 - 2*u)
 }
 
+// sunCache keeps today's sunrise and sunset for the weather page, refreshing once a minute so fast
+// animated frames do not format a date or clone the config every frame.
+type sunCache struct {
+	at        int64
+	has       bool
+	rise, set time.Time
+	ok        bool
+	placed    bool
+}
+
+// get returns the cached sun times and whether home's place is known, refreshing when the minute
+// changes.
+func (c *sunCache) get(now time.Time) (rise, set time.Time, ok, placed bool) {
+	minute := now.Unix() / 60
+	if c.has && c.at == minute {
+		return c.rise, c.set, c.ok, c.placed
+	}
+	c.rise, c.set, c.ok = home.Get().SunTimes(now)
+	c.placed = c.ok
+	if !c.ok {
+		_, _, c.placed = home.Get().Place(now)
+	}
+	c.at, c.has = minute, true
+	return c.rise, c.set, c.ok, c.placed
+}
+
 // sunTintAt returns the warm sunrise or sunset color and strength (0..1) at now. When sun times
-// are not yet known, it falls back to 06:45 and 19:15 local time, matching weather_art.go.
-func sunTintAt(now, rise, set time.Time, ok bool) (color.RGBA, float64) {
+// are unavailable because the sun does not rise or set at home (polar day or night, placed true),
+// it draws no tint; only when home's place is unknown (placed false) does it fall back to 06:45
+// and 19:15 local time, matching weather_art.go.
+func sunTintAt(now, rise, set time.Time, ok, placed bool) (color.RGBA, float64) {
 	if !ok || rise.IsZero() || set.IsZero() {
+		if placed {
+			return color.RGBA{}, 0
+		}
 		y, m, d := now.Date()
 		loc := now.Location()
 		rise = time.Date(y, m, d, 6, 45, 0, 0, loc)
@@ -228,11 +268,11 @@ func sunTintAt(now, rise, set time.Time, ok bool) (color.RGBA, float64) {
 
 // skySunTint is the twilight tint for the weather page given the active sky effect: full warm tint
 // on clear skies, softer through clouds, and none when animation is off or active storms cover the sky.
-func skySunTint(now, rise, set time.Time, ok bool, fx skyFx) (color.RGBA, float64) {
+func skySunTint(now, rise, set time.Time, ok, placed bool, fx skyFx) (color.RGBA, float64) {
 	if !fx.calm() {
 		return color.RGBA{}, 0
 	}
-	col, w := sunTintAt(now, rise, set, ok)
+	col, w := sunTintAt(now, rise, set, ok, placed)
 	if fx == fxCloudy {
 		w *= 0.75
 	}

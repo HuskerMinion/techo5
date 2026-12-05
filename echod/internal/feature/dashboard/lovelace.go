@@ -315,7 +315,7 @@ func (c *compiler) cardItself(card raw) node {
 		hours := hoursOf(card, 24)
 		_, high := gridOf(card)
 		cardColor := cardColorOf(card)
-		var g group
+		var nodes []graphNode
 		for _, it := range c.items(card["entities"]) {
 			if it.entity == "" {
 				continue
@@ -325,12 +325,23 @@ func (c *compiler) cardItself(card raw) node {
 			if col.A == 0 {
 				col = cardColor
 			}
-			g = append(g, graphNode{entity: it.entity, name: it.name, icon: it.icon, hours: hours, color: col, high: high})
+			nodes = append(nodes, graphNode{entity: it.entity, name: it.name, icon: it.icon, hours: hours, color: col})
 		}
-		if e := str(card, "entity"); e != "" && len(g) == 0 {
+		if e := str(card, "entity"); e != "" && len(nodes) == 0 {
 			c.follow(e)
 			c.need.graphs[e] = max(c.need.graphs[e], hours)
-			g = append(g, graphNode{entity: e, name: str(card, "name"), icon: str(card, "icon"), hours: hours, color: cardColor, high: high})
+			nodes = append(nodes, graphNode{entity: e, name: str(card, "name"), icon: str(card, "icon"), hours: hours, color: cardColor})
+		}
+		// Home Assistant draws every entity of a history graph in one chart whose total height is
+		// rows, so split rows across the graphs instead of growing each one by the full height.
+		each := high
+		if high > 0 && len(nodes) > 1 {
+			each = max(high/len(nodes), 1)
+		}
+		var g group
+		for _, n := range nodes {
+			n.high = each
+			g = append(g, n)
 		}
 		if title := str(card, "title"); title != "" && len(g) > 0 {
 			return group{headingNode{text: c.render(title, "")}, g}
