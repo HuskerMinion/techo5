@@ -999,8 +999,10 @@ func (d *Display) addonGesture(g touch.Gesture) {
 			h.Touch(at.id, addonapi.OnPage, id, at.lay.rev)
 		}
 	case touch.SwipeUp, touch.SwipeDown:
-		if g.Kind == touch.SwipeDown && at.full && !at.held && g.Y < r.addonTopEdge() {
-			// A whole-screen page has no bar: a swipe down from the top edge leaves, as the way out does.
+		if g.Kind == touch.SwipeDown && at.full && !at.held && g.Y < r.addonTopEdge() && !d.addonScrolledAt(at.lay, pt) {
+			// A whole-screen page has no bar: a swipe down from the top edge leaves, as the way out does,
+			// unless it starts on a list scrolled down, which it scrolls back first (the edge is over the
+			// page's own top).
 			d.closeAddon()
 			return
 		}
@@ -1033,6 +1035,20 @@ func (d *Display) addonGesture(g touch.Gesture) {
 		}
 		h.Swipe(at.id, addonapi.SwipeLeft)
 	}
+}
+
+// addonScrolledAt is whether pt is on one of the page's lists that is scrolled down from its top.
+func (d *Display) addonScrolledAt(lay *sceneLayout, pt image.Point) bool {
+	if lay == nil {
+		return false
+	}
+	i := lay.listAt(pt, image.Point{})
+	if i < 0 || i >= maxSceneLists {
+		return false
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.addon.scrolls[i] > 0
 }
 
 // addonCardGesture is a finger on the card over the clock, as last drawn: a tap on one of its chips goes

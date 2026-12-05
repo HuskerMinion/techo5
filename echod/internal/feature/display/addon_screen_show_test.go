@@ -498,6 +498,27 @@ func TestAddonFullPage(t *testing.T) {
 	if up() != "meals" {
 		t.Fatal("a swipe down in the middle of the page left it")
 	}
+	// In the top edge but on a list scrolled down, a swipe down scrolls it back rather than leaving.
+	on := image.Point{-1, -1}
+	for y := content.Min.Y; y < d.r.addonTopEdge() && on.X < 0; y++ {
+		if i := at.lay.listAt(image.Pt(400, y), image.Point{}); i == 0 {
+			on = image.Pt(400, y)
+		}
+	}
+	if on.X < 0 {
+		t.Fatal("the sample page has no list under the top edge to try")
+	}
+	d.mu.Lock()
+	d.addon.scrolls[0] = 40
+	d.mu.Unlock()
+	d.gesture(touch.Gesture{Kind: touch.SwipeDown, X: on.X, Y: on.Y})
+	d.mu.Lock()
+	back := d.addon.scrolls[0]
+	d.addon.scrolls[0] = 0
+	d.mu.Unlock()
+	if up() != "meals" || back >= 40 {
+		t.Fatalf("a swipe down from the top edge on a scrolled list: page %q, scroll %d (was 40)", up(), back)
+	}
 	d.gesture(touch.Gesture{Kind: touch.SwipeDown, X: 400, Y: d.r.addonTopEdge() / 2})
 	if up() != "" {
 		t.Error("a swipe down from the top edge left the full page up")
