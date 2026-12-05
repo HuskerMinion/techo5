@@ -1,0 +1,201 @@
+package addonapi
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"os"
+	"testing"
+	"time"
+)
+
+// The stdio transport: the same client, the same frames, over a pair of pipes instead of a socket
+// (the Panel's host bridges a wasm module's standard input and output this way).
+
+// daemonOver is a daemon in miniature on one end of a pair of pipes: it answers hello and timer.list
+// and closes when the add-on hangs up. It answers what the real serve.Server answers, frame for
+// frame, so what the client rides is checked here and what answers it is checked in serve.
+func daemonOver(t *testing.T, from io.Reader, to io.Writer) chan error {
+	done := make(chan error, 1)
+	go func() {
+		answer := func(v any) error {
+			b, err := Marshal(v)
+			if err != nil {
+				return err
+			}
+			return WriteFrame(to, b)
+		}
+		var req Request
+		b, _, err := ReadFrame(from, MaxMessage)
+		if err != nil {
+			done <- err
+			return
+		}
+		if err := Unmarshal(b, &req); err != nil {
+			done <- err
+			return
+		}
+		if req.Op != OpHello {
+			done <- errf("the first request was %q, not hello", req.Op)
+			return
+		}
+		welcome := Welcome{API: Version, Addon: "pipe", Capabilities: []string{CapTimers},
+			Device: Device{Family: "panel", Language: "en"}}
+		raw, err := Marshal(welcome)
+		if err != nil {
+			done <- err
+			return
+		}
+		if err := answer(Response{ID: req.ID, OK: true, Result: raw}); err != nil {
+			done <- err
+			return
+		}
+		b, _, err = ReadFrame(from, MaxMessage)
+		if err != nil {
+			done <- nil // the add-on hung up without asking anything: fine
+			return
+		}
+		if err := Unmarshal(b, &req); err != nil {
+			done <- err
+			return
+		}
+		if req.Op != OpTimerList {
+			done <- errf("the second request was %q, not timer.list", req.Op)
+			return
+		}
+		raw, err = Marshal(Timers{Timers: []Timer{{ID: "t1", Name: "tea", Left: 60, Total: 60, Running: true}}})
+		if err != nil {
+			done <- err
+			return
+		}
+		done <- answer(Response{ID: req.ID, OK: true, Result: raw})
+	}()
+	return done
+}
+
+func errf(format string, args ...any) error {
+	return fmt.Errorf(format, args...)
+}
+
+// pipeRW is one end of a pair of pipes as one stream that closes both: what the client's Close ends,
+// the way a module's exit ends its host's pipes.
+type pipeRW struct {
+	io.Reader
+	io.Writer
+}
+
+func (p pipeRW) Close() error {
+	if c, ok := p.Reader.(io.Closer); ok {
+		_ = c.Close()
+	}
+	if c, ok := p.Writer.(io.Closer); ok {
+		_ = c.Close()
+	}
+	return nil
+}
+
+func TestNewRW(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	// The add-on reads from aR and writes to bW; the daemon reads from bR and writes to aW.
+	aR, aW := io.Pipe()
+	bR, bW := io.Pipe()
+	daemon := daemonOver(t, bR, aW)
+
+	c, err := NewRW(ctx, pipeRW{aR, bW})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	if w := c.Welcome(); w.API != Version || w.Addon != "pipe" || w.Device.Family != "panel" {
+		t.Errorf("welcome: %+v", w)
+	}
+	timers, err := c.Timers(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(timers) != 1 || timers[0].ID != "t1" || !timers[0].Running {
+		t.Errorf("timers: %+v", timers)
+	}
+	c.Close()
+	if err := <-daemon; err != nil {
+		t.Errorf("the daemon end: %v", err)
+	}
+	<-c.Done()
+	if c.Err() == nil {
+		t.Error("the connection ended and Err says nothing")
+	}
+}
+
+// The frames are the socket's: a 4-byte length and that many bytes of JSON, read strictly.
+func TestNewRWStrict(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	aR, aW := io.Pipe()
+	bR, bW := io.Pipe()
+	go func() { // answer hello with a frame the strict reader must refuse
+		if _, _, err := ReadFrame(bR, MaxMessage); err != nil {
+			return
+		}
+		_ = WriteFrame(aW, []byte(`{"id":1,"ok":true,"result":{"api":1,"addon":"p","capabilities":null,"device":{"family":"panel","language":"en"}},"bogus":1}`))
+	}()
+	c, err := NewRW(ctx, pipeRW{aR, bW})
+	if err == nil {
+		c.Close()
+		t.Fatal("a welcome with a key the client does not know was read")
+	}
+}
+
+// Dial with TECHO5_ADDON_STDIO=1 and no socket rides the process's own standard input and output.
+func TestDialStdio(t *testing.T) {
+	oldIn, oldOut, oldAPI, oldStdio := os.Stdin, os.Stdout, os.Getenv(EnvSocket), os.Getenv(EnvStdio)
+	defer func() {
+		os.Stdin, os.Stdout = oldIn, oldOut
+		_ = os.Setenv(EnvSocket, oldAPI)
+		_ = os.Setenv(EnvStdio, oldStdio)
+	}()
+	_ = os.Unsetenv(EnvSocket)
+	t.Setenv(EnvStdio, "1")
+
+	inR, inW, err := os.Pipe() // the daemon writes inW; the add-on reads os.Stdin
+	if err != nil {
+		t.Fatal(err)
+	}
+	outR, outW, err := os.Pipe() // the add-on writes os.Stdout; the daemon reads outR
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.Stdin, os.Stdout = inR, outW
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	daemon := daemonOver(t, outR, inW)
+
+	c, err := Dial(ctx, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	if w := c.Welcome(); w.API != Version || w.Addon != "pipe" {
+		t.Errorf("welcome: %+v", w)
+	}
+	c.Close()
+	if err := <-daemon; err != nil {
+		t.Errorf("the daemon end: %v", err)
+	}
+}
+
+// With no socket named and no stdio asked for, Dial still says what is missing.
+func TestDialNoTransport(t *testing.T) {
+	oldAPI, oldStdio := os.Getenv(EnvSocket), os.Getenv(EnvStdio)
+	defer func() {
+		_ = os.Setenv(EnvSocket, oldAPI)
+		_ = os.Setenv(EnvStdio, oldStdio)
+	}()
+	_ = os.Unsetenv(EnvSocket)
+	_ = os.Unsetenv(EnvStdio)
+	if _, err := Dial(context.Background(), ""); err == nil {
+		t.Fatal("Dial with nothing to dial succeeded")
+	}
+}

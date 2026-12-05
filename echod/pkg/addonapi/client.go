@@ -41,11 +41,17 @@ type Client struct {
 var ErrClosed = errors.New("addonapi: the connection to the daemon has ended")
 
 // Dial connects to the daemon at path, or at TECHO5_ADDON_API when path is empty, and says hello.
+// An add-on started with TECHO5_ADDON_STDIO=1 and no socket to name — the Panel's, whose host runs it
+// as a wasm module with no socket to dial — rides its standard input and output instead; the frames
+// are the same either way.
 func Dial(ctx context.Context, path string) (*Client, error) {
 	if path == "" {
 		path = os.Getenv(EnvSocket)
 	}
 	if path == "" {
+		if os.Getenv(EnvStdio) == "1" {
+			return NewRW(ctx, Stdio())
+		}
 		return nil, fmt.Errorf("addonapi: %s is not set: the add-on was not started with the API (its addon.json says \"api\": 1?)", EnvSocket)
 	}
 	var d net.Dialer
@@ -53,6 +59,12 @@ func Dial(ctx context.Context, path string) (*Client, error) {
 	if err != nil {
 		return nil, err
 	}
+	return newClient(ctx, conn)
+}
+
+// newClient starts reading conn and says hello: what Dial does once it has a socket, and NewRW does
+// over any stream wrapped as one.
+func newClient(ctx context.Context, conn net.Conn) (*Client, error) {
 	c := &Client{conn: conn, pending: map[uint64]chan Response{}, events: make(chan Event, 64), done: make(chan struct{})}
 	go c.read()
 	if err := c.Call(ctx, OpHello, Hello{API: Version}, &c.welcome); err != nil {
