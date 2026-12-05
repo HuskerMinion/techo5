@@ -81,15 +81,6 @@ impl Touch {
         Ok(())
     }
 
-    /// Drops what was read while the screen was the daemon's, and any finger held then.
-    pub fn discard(&mut self) {
-        let _ = self.events(1.0, 1.0);
-        self.slot = 0;
-        self.down = false;
-        self.was_down = false;
-        self.lift = None;
-    }
-
     pub fn fd(&self) -> i32 {
         self.file.as_raw_fd()
     }

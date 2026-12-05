@@ -11,6 +11,7 @@ export component Sheet inherits Rectangle {
     callback set-brightness(float);
     callback set-mic(bool);
     callback all-settings;
+    callback apps;
 
     width: 100%;
     height: 100%;
@@ -35,6 +36,17 @@ export component Sheet inherits Rectangle {
         }
 
         Text { x: 80px; y: 36px; text: Words.settings; font-size: 44px; font-weight: 700; color: Theme.text; }
+        PillButton {
+            x: 640px;
+            y: 24px;
+            width: 220px;
+            height: 72px;
+            text: Words.apps;
+            clicked => {
+                root.open = false;
+                root.apps();
+            }
+        }
         PillButton {
             x: 880px;
             y: 24px;

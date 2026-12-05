@@ -1,24 +1,25 @@
 # polar-screen
 
-Polar's screen for the **Echo Show 8, 1st gen**: a second program next to the daemon, drawn with
+Polar's screen for the **Echo Show 8, 1st gen**: everything on the display, drawn with
 [Slint](https://slint.dev)'s software renderer straight on the framebuffer. The unit has no usable
 GPU driver, and this stays close to the panel's 56 frames a second where a browser does not.
 
 ## What it draws
 
-The splash, the clock, the assistant's answer, timers, ringing alarms and timers, reminders, music, the weather,
-the quick settings (swipe down) and the full settings. The daemon's own pages are still used for the
-rest: Wi-Fi and address setup, the camera test, the PIN pad, calls, video, photos, the calendar,
-first run and updates. So are all pages when this program is not running.
+The splash, the clock, the assistant's answer, timers, the quick and full settings, ringing alarms,
+reminders, music and the weather have pages of their own. Every other screen takes one of four
+shapes, filled in by the daemon: a card (calls, notifications, announcements, questions, updates,
+first run), a list (Wi-Fi, calendar, to-do, contacts), an entry with a keyboard (passwords, names,
+the PIN) and a picture (video, cameras, photos, the rain map).
 
-The words are English, or Italian when Screen language (full settings, General) is Italiano; the full
-settings come from the daemon, which has more languages.
+The words are English, or Italian when the screen's language is Italiano.
 
 ## How it works with the daemon
 
-The daemon listens on `/run/techo5/polar.sock` (`echod/internal/feature/display/polar_screen.go`).
-While nothing of its own needs to be seen it lends this program the panel, and this program takes the
-touchscreen. State and the settings come as JSON lines; taps go back the same way.
+The daemon (`echod/internal/feature/polarui`) draws nothing. It runs this program, which it looks
+for beside itself, then at `/data/polar/polar-screen` and `/usr/local/bin/polar-screen`, and listens
+on `/run/techo5/polar.sock`. State and pages come as JSON lines; taps go back the same way. Pictures
+are files of RGBA pixels in `/run/techo5`.
 
 ## Building
 
@@ -26,11 +27,10 @@ With Rust and the `aarch64-unknown-linux-musl` target, on Linux or Windows:
 
     cargo build --release --target aarch64-unknown-linux-musl
 
-## Trying it on a unit
+## Looking at it on a unit
 
-It needs a daemon built from this repository ([docs/building.md](../docs/building.md)). Copy the
-binary and `run.sh` into one folder on the unit and run `sh run.sh`. `SIGUSR1` writes the picture to
-`/run/polar-screen.raw` (800 x 1280, RGBA), `SIGUSR2` steps through the settings.
+`SIGUSR1` writes the picture to `/run/polar-screen.raw` (800 x 1280, RGBA), `SIGUSR2` steps through
+the settings. `POLAR_SOCKET` points the program at a stand-in for the daemon.
 
 ## Licences
 

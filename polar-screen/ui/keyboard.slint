@@ -1,0 +1,96 @@
+import { Theme } from "theme.slint";
+import { Words } from "words.slint";
+
+component Key inherits Rectangle {
+    in property <string> text;
+    in property <bool> lit;
+    callback clicked;
+    height: 92px;
+    border-radius: 14px;
+    background: touch.pressed ? Theme.track : root.lit ? Theme.accent : Theme.surface;
+    Text {
+        width: 100%;
+        height: 100%;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        text: root.text;
+        font-size: 36px;
+        color: root.lit ? black : Theme.text;
+    }
+    touch := TouchArea { clicked => { root.clicked(); } }
+}
+
+// An on-screen keyboard that writes into `value`: letters and symbols, or digits only.
+export component Keyboard inherits Rectangle {
+    in property <bool> digits;
+    in-out property <string> value;
+    in property <string> ok-text;
+    in property <string> cancel-text;
+    callback ok;
+    callback cancel;
+    callback erase;
+    // The program shortens the text: Slint has no way to cut a character off a string.
+
+    property <bool> shift;
+    property <bool> symbols;
+
+    property <[[string]]> lower: [
+        ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"],
+        ["q", "w", "e", "r", "t", "y", "u", "i", "o", "p"],
+        ["a", "s", "d", "f", "g", "h", "j", "k", "l"],
+        ["z", "x", "c", "v", "b", "n", "m"],
+    ];
+    property <[[string]]> upper: [
+        ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"],
+        ["Q", "W", "E", "R", "T", "Y", "U", "I", "O", "P"],
+        ["A", "S", "D", "F", "G", "H", "J", "K", "L"],
+        ["Z", "X", "C", "V", "B", "N", "M"],
+    ];
+    property <[[string]]> marks: [
+        ["!", "\"", "#", "$", "%", "&", "'", "(", ")", "*"],
+        ["+", ",", "-", ".", "/", ":", ";", "<", "=", ">"],
+        ["?", "@", "[", "\\", "]", "^", "_", "`"],
+        ["{", "|", "}", "~"],
+    ];
+    property <[[string]]> keys: root.symbols ? root.marks : root.shift ? root.upper : root.lower;
+    property <[[string]]> pad: [["1", "2", "3"], ["4", "5", "6"], ["7", "8", "9"]];
+
+    width: 1280px;
+    height: 510px;
+
+    if !root.digits: Rectangle {
+        for line[l] in root.keys: Rectangle {
+            y: l * 102px;
+            height: 92px;
+            for key[i] in line: Key {
+                x: (parent.width - line.length * 122px) / 2 + i * 122px;
+                width: 112px;
+                text: key;
+                clicked => { root.value += key; }
+            }
+        }
+        Key { x: 30px; y: 408px; width: 160px; text: "ABC"; lit: root.shift; clicked => { root.shift = !root.shift; root.symbols = false; } }
+        Key { x: 202px; y: 408px; width: 160px; text: "#+="; lit: root.symbols; clicked => { root.symbols = !root.symbols; } }
+        Key { x: 374px; y: 408px; width: 420px; text: Words.space; clicked => { root.value += " "; } }
+        Key { x: 806px; y: 408px; width: 130px; text: "←"; clicked => { root.erase(); } }
+        Key { x: 948px; y: 408px; width: 140px; text: root.cancel-text; clicked => { root.cancel(); } }
+        Key { x: 1100px; y: 408px; width: 150px; text: root.ok-text; lit: true; clicked => { root.ok(); } }
+    }
+
+    if root.digits: Rectangle {
+        for line[l] in root.pad: Rectangle {
+            y: l * 102px;
+            height: 92px;
+            for key[i] in line: Key {
+                x: 400px + i * 164px;
+                width: 152px;
+                text: key;
+                clicked => { root.value += key; }
+            }
+        }
+        Key { x: 400px; y: 306px; width: 152px; text: "←"; clicked => { root.erase(); } }
+        Key { x: 564px; y: 306px; width: 152px; text: "0"; clicked => { root.value += "0"; } }
+        Key { x: 728px; y: 306px; width: 152px; text: root.ok-text; lit: true; clicked => { root.ok(); } }
+        Key { x: 960px; y: 306px; width: 220px; text: root.cancel-text; clicked => { root.cancel(); } }
+    }
+}

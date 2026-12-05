@@ -1,10 +1,10 @@
 //! The daemon's page message (ringing, reminder, music, weather), put on the screen, and the buttons
 //! of those pages as commands.
 
-use slint::{ModelRc, VecModel};
+use slint::{Image, ModelRc, Rgba8Pixel, SharedPixelBuffer, VecModel};
 
-use crate::link::{Command, Page};
-use crate::{Day, Main, MusicInfo, RingInfo, WeatherInfo};
+use crate::link::{Command, Page, View};
+use crate::{Day, Main, MusicInfo, RingInfo, ViewButton, ViewInfo, ViewRow, WeatherInfo};
 
 /// From Sunday, English then Italian.
 const WEEKDAYS: [[&str; 7]; 2] = [
@@ -30,7 +30,93 @@ fn sky(condition: &str) -> (&'static str, [&'static str; 2]) {
     }
 }
 
-pub fn apply(ui: &Main, page: &Page, italian: bool) {
+/// What is kept between two page messages.
+#[derive(Default)]
+pub struct Pages {
+    /// The entry that is up, so what has been typed is kept while it stays.
+    entry: Option<(String, String, String)>,
+    /// The picture on the screen: its file and number.
+    picture: Option<(String, u64)>,
+}
+
+/// Reads a picture the daemon wrote: RGBA, a row after the other.
+fn read_picture(view: &View) -> Option<Image> {
+    let bytes = std::fs::read(&view.image).ok()?;
+    let mut buffer = SharedPixelBuffer::<Rgba8Pixel>::new(view.width, view.height);
+    let pixels = buffer.make_mut_bytes();
+    if bytes.len() < pixels.len() {
+        return None;
+    }
+    let size = pixels.len();
+    pixels.copy_from_slice(&bytes[..size]);
+    Some(Image::from_rgba8(buffer))
+}
+
+impl Pages {
+    fn view(&mut self, ui: &Main, view: Option<&View>) {
+        let Some(view) = view else {
+            self.entry = None;
+            self.picture = None;
+            ui.set_view(ViewInfo::default());
+            ui.set_view_picture(Image::default());
+            return;
+        };
+        if view.kind == "entry" {
+            let entry = (view.title.clone(), view.note.clone(), view.keys.clone());
+            if self.entry.as_ref() != Some(&entry) {
+                ui.set_view_value(view.value.as_str().into());
+                self.entry = Some(entry);
+            }
+        } else {
+            self.entry = None;
+        }
+        let picture = (!view.image.is_empty()).then(|| (view.image.clone(), view.seq));
+        if picture != self.picture {
+            match picture.as_ref().and_then(|_| read_picture(view)) {
+                Some(image) => ui.set_view_picture(image),
+                None => ui.set_view_picture(Image::default()),
+            }
+            self.picture = picture;
+        }
+        let buttons: Vec<ViewButton> = view
+            .buttons
+            .iter()
+            .map(|b| ViewButton {
+                id: b.id.as_str().into(),
+                label: b.label.as_str().into(),
+                style: b.style.as_str().into(),
+            })
+            .collect();
+        ui.set_view_buttons(ModelRc::new(VecModel::from(buttons)));
+        let rows: Vec<ViewRow> = view
+            .rows
+            .iter()
+            .map(|r| ViewRow {
+                id: r.id.as_str().into(),
+                title: r.title.as_str().into(),
+                detail: r.detail.as_str().into(),
+                mark: r.mark,
+            })
+            .collect();
+        ui.set_view_rows(ModelRc::new(VecModel::from(rows)));
+        ui.set_view_modal(view.modal);
+        ui.set_view(ViewInfo {
+            kind: view.kind.as_str().into(),
+            title: view.title.as_str().into(),
+            text: view.text.as_str().into(),
+            note: view.note.as_str().into(),
+            keys: view.keys.as_str().into(),
+            masked: view.masked,
+        });
+    }
+
+    pub fn apply(&mut self, ui: &Main, page: &Page, italian: bool) {
+        self.view(ui, page.view.as_ref());
+        apply(ui, page, italian);
+    }
+}
+
+fn apply(ui: &Main, page: &Page, italian: bool) {
     let language = usize::from(italian);
     ui.set_ring(match &page.ring {
         Some(ring) => RingInfo {
@@ -90,6 +176,8 @@ pub fn command(what: &str) -> Option<Command> {
         "music_next" => Command::MusicNext,
         "music_previous" => Command::MusicPrevious,
         "music_end" => Command::MusicEnd,
+        "music_open" => Command::MusicOpen,
+        "music_close" => Command::MusicClose,
         "weather_close" => Command::WeatherClose,
         _ => return None,
     })
