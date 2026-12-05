@@ -179,4 +179,14 @@ func TestLocaleAndShutdownGoToEveryAddon(t *testing.T) {
 	if r.s.Shutdown("other", addonapi.ShutdownStop, time.Second) {
 		t.Error("Shutdown of an add-on that is not open told somebody")
 	}
+	// A reboot is told once: the stops as the daemon goes down after it send nothing more.
+	if !r.s.Shutdown("", addonapi.ShutdownReboot, time.Second) {
+		t.Fatal("the reboot found no connection to tell")
+	}
+	if err := nextEvent(t, c, addonapi.EventShutdown).Decode(&sd); err != nil || sd.Why != addonapi.ShutdownReboot {
+		t.Fatalf("reboot: %+v %v", sd, err)
+	}
+	if r.s.Shutdown("meals", addonapi.ShutdownRestart, 5*time.Second) {
+		t.Error("a stop after the reboot's shutdown told the add-on again")
+	}
 }

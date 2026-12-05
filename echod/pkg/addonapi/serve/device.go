@@ -35,6 +35,9 @@ type deviceFeed struct {
 	missAt   time.Time          // when the last near miss went
 	missHeld *addonapi.NearMiss // the highest since, waiting for nearMissEvery to pass
 	missWait *time.Timer
+	// rebooting is set once the reboot's shutdown went out: the stops that follow as the daemon goes
+	// down are that same shutdown, not another.
+	rebooting bool
 }
 
 // emitWith sends event with data to every add-on granted capability cap ("" for every add-on).
@@ -143,9 +146,17 @@ func (s *Server) LocaleChanged(l addonapi.Locale) {
 // how long. It is whether any connection of theirs was there to be told.
 func (s *Server) Shutdown(id, why string, in time.Duration) bool {
 	ev := addonapi.Shutdown{Why: why, InMs: in.Milliseconds()}
+	s.device.mu.Lock()
+	told := s.device.rebooting
+	if why == addonapi.ShutdownReboot {
+		s.device.rebooting = true
+	}
+	s.device.mu.Unlock()
+	if told {
+		return false // every add-on heard "reboot" already, with its second
+	}
 	s.mu.Lock()
 	var ids []string
-	told := false
 	for aid, a := range s.addons {
 		if id != "" && aid != id {
 			continue

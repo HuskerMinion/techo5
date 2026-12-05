@@ -576,6 +576,7 @@ func (m *Manager) startLocked(a *addon) {
 		a.exits = make(chan struct{}, 8)
 	}
 	a.state, a.problem, a.firewall = StateStarting, "", ""
+	a.stopWhy = "" // a stop that found no program to tell (backoff) must not name the next one
 	go m.keep(ctx, a, a.done)
 }
 
