@@ -575,6 +575,18 @@ func TestStepper(t *testing.T) {
 	if err := ValidScene(OnPage, Column(many...), nil); err != nil {
 		t.Errorf("ten steppers: %v", err)
 	}
+	// A stepper is the default size or small, a chip's height; no other size, and no size of its own.
+	for _, size := range StepperSizes {
+		if err := ValidScene(OnPage, with(func(b *Block) { b.Size = size }), nil); err != nil {
+			t.Errorf("a %s stepper: %v", size, err)
+		}
+		if err := ValidScene(OnCard, with(func(b *Block) { b.Size = size }), nil); err != nil {
+			t.Errorf("a %s stepper on a card: %v", size, err)
+		}
+	}
+	for _, size := range []string{SizeTitle, SizeHuge, "large", "compact", "61"} {
+		refuses(t, "a stepper of size "+size, OnPage, with(func(b *Block) { b.Size = size }), CodeBadRequest)
+	}
 	// A touch is not a stepper's: it sends change.
 	if col := Column(ok); col.TapTarget("servings") {
 		t.Error("a stepper is a touch target")

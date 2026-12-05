@@ -78,6 +78,11 @@ const (
 // TextSizes are the sizes a text block may be; body when it names none.
 var TextSizes = []string{SizeSmall, SizeBody, SizeTitle, SizeHuge}
 
+// StepperSizes are the sizes a stepper may be: body (the default), as tall as a button with − and + of
+// a button's size, or small, as tall as a chip with − and + of a chip's, for a page that needs its room
+// for other things. Either is the daemon's size on the screen in hand, never the add-on's.
+var StepperSizes = []string{SizeSmall, SizeBody}
+
 // Spacings are the room a column, a row or a card leaves between its children, or a list around each
 // item; normal when it names none.
 var Spacings = []string{"none", "small", "normal", "large"}
@@ -216,8 +221,9 @@ type Block struct {
 
 	// Text is a text block's words; a line break in them is kept.
 	Text string `json:"text,omitempty"`
-	// Size is a text block's (TextSizes), Bold its weight, Align where it sits (Aligns), and MaxLines
-	// the most lines it is drawn in, the last ending with an ellipsis; 0 is as many as it needs.
+	// Size is a text block's (TextSizes) or a stepper's (StepperSizes). Bold is a text block's weight,
+	// Align where it sits (Aligns), and MaxLines the most lines it is drawn in, the last ending with an
+	// ellipsis; 0 is as many as it needs.
 	Size     string `json:"size,omitempty"`
 	Bold     bool   `json:"bold,omitempty"`
 	Align    string `json:"align,omitempty"`
@@ -243,8 +249,9 @@ type Block struct {
 	Timer string   `json:"timer,omitempty"`
 
 	// Min, Max and Step are a stepper's: Value is its number, from Min to Max in steps of Step (1 when it
-	// gives none), drawn as − value unit + with its Label beside it. A tap on − or + changes the number at
-	// once on the screen and sends the change event; the add-on may patch the block to set it otherwise.
+	// gives none), drawn as − value unit + with its Label beside it, as tall as a button, or as a chip with
+	// the Size small. A tap on − or + changes the number at once on the screen and sends the change event;
+	// the add-on may patch the block to set it otherwise.
 	Min  *float64 `json:"min,omitempty"`
 	Max  *float64 `json:"max,omitempty"`
 	Step *float64 `json:"step,omitempty"`
@@ -291,7 +298,7 @@ var blockFields = map[string][]string{
 	BlockProgress: {"value", "timer"},
 	BlockDivider:  {},
 	BlockSpacer:   {},
-	BlockStepper:  {"label", "value", "min", "max", "step", "unit"},
+	BlockStepper:  {"label", "value", "min", "max", "step", "unit", "size"},
 	BlockToggle:   {"label", "on"},
 	BlockDots:     {"count", "value"},
 }
@@ -1149,6 +1156,9 @@ func stepperCheck(b *Block, what string) error {
 	}
 	if err := words(what+"'s unit", b.Unit, MaxUnit, false); err != nil {
 		return err
+	}
+	if b.Size != "" && !slices.Contains(StepperSizes, b.Size) {
+		return badScene("%s's size is one of %s", what, strings.Join(StepperSizes, ", "))
 	}
 	if b.Value == nil || b.Min == nil || b.Max == nil {
 		return badScene("%s has a value, a min and a max", what)

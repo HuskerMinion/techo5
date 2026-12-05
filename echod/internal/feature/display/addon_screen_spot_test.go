@@ -90,6 +90,12 @@ func TestSpotAddonPreviews(t *testing.T) {
 	controls.Children = []addonapi.Block{controls.Children[1], controls.Children[2], controls.Children[4]}
 	h.set("meals", addonapi.OnPage, controls, spotAddonNow)
 	spotFrame(t, dir, "addon-controls", roundScene{addonPage: addonPageOf(h, "meals")})
+	// The same with a small stepper, on a copy: set keeps the scene it is handed, children and all, as
+	// the add-on's sent scene is kept, so the one drawn above is not changed under it.
+	small := controls.Clone()
+	small.Children[0].Size = addonapi.SizeSmall
+	h.set("meals", addonapi.OnPage, small, spotAddonNow)
+	spotFrame(t, dir, "addon-controls-small", roundScene{addonPage: addonPageOf(h, "meals")})
 	h.set("meals", addonapi.OnPage, dotsPage(), spotAddonNow)
 	spotFrame(t, dir, "addon-dots", roundScene{addonPage: addonPageOf(h, "meals")})
 	h.set("meals", addonapi.OnPage, overflowPage(), spotAddonNow)

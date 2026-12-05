@@ -512,7 +512,7 @@ unknown key is.
 | `image` | `url`, `name` or `data`, `fit` | one of the three; `fit`: `contain` (the default) or `cover` |
 | `button` | `label`, `icon`, an `id` | a tap sends `touch` |
 | `chip` | `label`, `icon`, `selected`, an `id` | a tap sends `touch`; `selected` for a row of tabs, the add-on's to set |
-| `stepper` | `label`, `value`, `min`, `max`, `step`, `unit`, an `id` | a number from `min` to `max` in steps of `step` (1 if none), drawn as − value unit +; a tap on − or + sends `change` |
+| `stepper` | `label`, `value`, `min`, `max`, `step`, `unit`, `size`, an `id` | a number from `min` to `max` in steps of `step` (1 if none), drawn as − value unit +; `size`: `body` (the default, a button's height) or `small` (a chip's); a tap on − or + sends `change` |
 | `toggle` | `label`, `on`, an `id` | an on and off switch beside its label; a tap sends `change` |
 | `dots` | `count`, `value`, an `id` | page dots, as the device's own: `count` dots (2 to 50), the one at `value` (from 0) lit; a tap on another sends `change` |
 | `progress` | `value` or `timer` | `value` from 0 to 1, or `timer`, one of the add-on's own timers by `timer.start`'s id, counted down with the clock's |
@@ -522,9 +522,15 @@ unknown key is.
 are required, and `step` is 1 unless given; each is finite, at most 1e9 either way and of at most 2
 decimal places, `min` is less than `max`, `value` lies between them, `step` is more than 0, and the range
 holds at most 1000 steps; its `unit` is words of at most 16 characters ("people", "min"). − and + are
-round buttons of a button's size, the one at the end of the range drawn faint and doing nothing. A tap
-on − or + moves the number one step, held to the range, and a tap anywhere on a toggle flips it: the
-device shows the new number or state at once and sends `change` (below). The add-on may patch the block
+round buttons of a button's size, the one at the end of the range drawn faint and doing nothing. With
+`"size": "small"` the stepper is as tall as a chip, and − and + are round buttons of a chip's size, for
+a page that needs its room for other things (the servings over a recipe's ingredients); it works and is
+drawn as the default one otherwise. Both heights are the device's, as a chip's is: the add-on picks
+one of the two, never pixels. A daemon from before the small stepper refuses a stepper with a `size`
+(`bad_request`), as it refuses any field it does not know, and changes nothing; an add-on that runs on
+one too can set its scene again without it. A tap on − or + moves the number one step, held to the
+range, and a tap anywhere on a toggle flips it: the device shows the new number or state at once and
+sends `change` (below). The add-on may patch the block
 to set it otherwise (to refuse 13 servings, say), and what it patches is what shows; a new `scene.set`
 shows what it sets. Both are pressable, so neither is drawn on the card over the night clock, and
 neither counts as a digit key, whatever its label.
