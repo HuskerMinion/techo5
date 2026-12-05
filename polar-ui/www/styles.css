@@ -1,0 +1,107 @@
+:root {
+  --ground: #0a0a0a;
+  --raised: #161616;
+  --line: #2a2a2a;
+  --dim: #a3a3a3;
+  --text: #ededed;
+  --accent: #7cc4e8;
+}
+
+* { margin: 0; padding: 0; box-sizing: border-box; }
+html, body { width: 100%; height: 100%; overflow: hidden; background: var(--ground); }
+
+body {
+  color: var(--text);
+  font: 30px/1.3 Inter, system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+#screen { height: 100%; }
+.view { height: 100%; display: flex; flex-direction: column; padding: 40px 56px; gap: 28px; }
+.view[hidden] { display: none; }
+header { display: flex; justify-content: space-between; align-items: center; min-height: 72px; gap: 32px; }
+h1 { font-size: 40px; font-weight: 600; }
+
+button {
+  min-height: 80px;
+  padding: 12px 28px;
+  border: 2px solid var(--line);
+  border-radius: 16px;
+  background: var(--raised);
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+button:active { background: var(--line); }
+button:focus-visible, input:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
+button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+button.quiet { background: transparent; color: var(--dim); }
+
+/* Home */
+#date { font-size: 40px; }
+#weather { color: var(--dim); }
+#clock { flex: 1; display: flex; align-items: center; justify-content: center; gap: 28px; }
+.digit { width: 232px; height: 372px; overflow: visible; }
+.digit path {
+  fill: none;
+  stroke: var(--text);
+  stroke-width: 15;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.digit.changed path { stroke-dasharray: 1; animation: write 700ms cubic-bezier(.2, .7, .2, 1); }
+@keyframes write { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+.colon { display: grid; gap: 96px; }
+.colon i { width: 36px; height: 36px; border-radius: 50%; background: var(--accent); }
+nav { display: grid; grid-template-columns: repeat(4, 1fr); gap: 20px; }
+nav button { min-height: 108px; display: flex; flex-direction: column; align-items: center; justify-content: center; }
+nav small { font-size: 22px; color: var(--accent); max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+nav small:empty { display: none; }
+
+/* Voice */
+#voice-phase { color: var(--accent); font-size: 40px; }
+.conversation { flex: 1; display: flex; flex-direction: column; justify-content: center; gap: 32px; overflow: hidden; }
+#heard { color: var(--dim); font-size: 38px; }
+#said { font-size: 54px; line-height: 1.25; max-width: 26ch; text-wrap: balance; }
+#wave { height: 120px; display: flex; align-items: center; justify-content: space-between; }
+#wave i { width: 14px; height: 100%; border-radius: 7px; background: var(--accent); transform: scaleY(.1); }
+#voice[data-phase="listening"] #wave i { animation: listen 900ms ease-in-out infinite alternate; }
+#voice[data-phase="speaking"] #wave i { animation: speak 620ms ease-in-out infinite alternate; }
+#voice[data-phase="thinking"] #wave i { animation: think 1200ms ease-in-out infinite; }
+@keyframes listen { from { transform: scaleY(.12); } to { transform: scaleY(.55); } }
+@keyframes speak { from { transform: scaleY(.15); } to { transform: scaleY(1); } }
+@keyframes think { 0%, 60%, 100% { transform: scaleY(.1); } 30% { transform: scaleY(.4); } }
+
+/* Radio and timer */
+.columns { flex: 1; display: grid; grid-template-columns: 1fr 1fr; gap: 56px; min-height: 0; }
+.list { list-style: none; display: grid; gap: 16px; align-content: start; overflow-y: auto; padding: 4px; }
+.list button { width: 100%; text-align: left; }
+.list p { color: var(--dim); }
+.timer { display: flex; flex-direction: column; gap: 24px; }
+#countdown { font-size: 160px; font-weight: 600; text-align: center; line-height: 1.1; }
+.presets { display: grid; grid-template-columns: repeat(2, 1fr); gap: 16px; }
+
+/* Settings */
+.row { flex: 1; display: grid; grid-template-columns: 260px 1fr 140px; align-items: center; gap: 32px; border-top: 2px solid var(--line); }
+.row output { text-align: right; color: var(--dim); }
+.row #mic, .row #accents { grid-column: 2 / -1; justify-self: start; }
+input[type="range"] { width: 100%; height: 72px; appearance: none; background: transparent; }
+input[type="range"]::-webkit-slider-runnable-track { height: 12px; border-radius: 6px; background: var(--line); }
+input[type="range"]::-webkit-slider-thumb {
+  appearance: none;
+  width: 56px;
+  height: 56px;
+  margin-top: -22px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+#accents { display: flex; gap: 20px; }
+#accents button { width: 80px; padding: 0; border-radius: 50%; background: var(--swatch); border: 6px solid var(--ground); }
+#accents button[aria-pressed="true"] { border-color: var(--text); }
+
+@media (prefers-reduced-motion: reduce) {
+  * { animation: none !important; }
+  #wave i { transform: scaleY(.4); }
+}
