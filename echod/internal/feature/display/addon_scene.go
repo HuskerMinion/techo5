@@ -154,6 +154,9 @@ type scenePic struct {
 	data  []byte
 	key   string
 	cover bool
+	// slot is the image block's id, when it has one: while a new picture for it is being made, the
+	// block goes on showing the one it showed last (addonPictures.shown) rather than an empty box.
+	slot string
 }
 
 // sceneList is a list's view on the page, and how tall its content is: how far it can scroll.
@@ -323,7 +326,7 @@ func (l *sceneLayouter) picOf(b *addonapi.Block) (scenePic, image.Point, bool) {
 	if err != nil || addonapi.ImageSize(cfg.Width, cfg.Height) != nil {
 		return scenePic{}, image.Point{}, false
 	}
-	return scenePic{data: data, key: key, cover: b.Fit == "cover"}, image.Pt(cfg.Width, cfg.Height), true
+	return scenePic{data: data, key: key, cover: b.Fit == "cover", slot: b.ID}, image.Pt(cfg.Width, cfg.Height), true
 }
 
 // imageSize is an image's natural size in w: its own pixels at the screen's scale, at most w wide and
@@ -1388,6 +1391,16 @@ type addonPicKey struct {
 	cover bool
 }
 
+// addonPicSlot is an image block as it is drawn: its add-on, its id and its size.
+type addonPicSlot struct {
+	addon, id string
+	w, h      int
+}
+
+// addonPicsShown is how many blocks' last pictures are held at most; past it they are all let go, and
+// each is held again as it is next drawn.
+const addonPicsShown = 64
+
 // addon is the add-on whose image it is.
 func (k addonPicKey) addon() string {
 	id, _, _ := strings.Cut(k.key, "/")
@@ -1408,7 +1421,12 @@ type addonPictures struct {
 	asked   map[addonPicKey]bool
 	failed  map[addonPicKey]time.Time
 	budgets map[string]*addonPicBudget // by add-on
-	later   *time.Timer                // a frame drawn when a picture held back may be made
+	// shown is the picture each image block with an id showed last, by add-on, id and size: drawn in
+	// its place while the next one is made, so an add-on that changes a block's picture faster than
+	// pictures are made, or more of them than are kept, never has the block blink empty between them
+	// (a flashing screen). Never another add-on's, and gone with the add-on.
+	shown   map[addonPicSlot]*image.RGBA
+	later   *time.Timer // a frame drawn when a picture held back may be made
 	work    chan addonPicJob
 	changed func() // a picture is ready: draw again
 }
@@ -1448,43 +1466,60 @@ const (
 // addonPics are the screen's add-on images.
 var addonPics = &addonPictures{}
 
-// picture is the image at w by h, if it is ready; otherwise nil, and it is made.
+// picture is the image at w by h, if it is ready; otherwise it is made, and meanwhile the picture the
+// same block showed last, if it has an id and showed one at this size, or nil.
 func (a *addonPictures) picture(p scenePic, w, h int) *image.RGBA {
 	if p.key == "" || w <= 0 || h <= 0 {
 		return nil
 	}
 	k := addonPicKey{p.key, w, h, p.cover}
+	slot := addonPicSlot{k.addon(), p.slot, w, h}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if pic, ok := a.kept[k]; ok {
-		pic.used = time.Now()
-		return pic.img
-	}
-	if a.asked[k] {
-		return nil
-	}
-	if at, ok := a.failed[k]; ok {
-		if time.Since(at) < addonPicRetry {
-			return nil
-		}
-		delete(a.failed, k)
-	}
 	if a.work == nil {
 		a.kept, a.asked, a.failed = map[addonPicKey]*addonPic{}, map[addonPicKey]bool{}, map[addonPicKey]time.Time{}
-		a.budgets = map[string]*addonPicBudget{}
+		a.budgets, a.shown = map[string]*addonPicBudget{}, map[addonPicSlot]*image.RGBA{}
 		a.work = make(chan addonPicJob, 32)
 		go a.worker()
 	}
-	if !a.takeLocked(k.addon()) {
+	if pic, ok := a.kept[k]; ok {
+		pic.used = time.Now()
+		if p.slot != "" {
+			if len(a.shown) >= addonPicsShown {
+				clear(a.shown)
+			}
+			a.shown[slot] = pic.img
+		}
+		return pic.img
+	}
+	a.makeLocked(k, p.data)
+	if p.slot == "" {
 		return nil
 	}
+	return a.shown[slot]
+}
+
+// makeLocked has the picture made, unless it is on its way, would not decode a moment ago, or its
+// add-on has made as many as it may for now. a.mu is held.
+func (a *addonPictures) makeLocked(k addonPicKey, data []byte) {
+	if a.asked[k] {
+		return
+	}
+	if at, ok := a.failed[k]; ok {
+		if time.Since(at) < addonPicRetry {
+			return
+		}
+		delete(a.failed, k)
+	}
+	if !a.takeLocked(k.addon()) {
+		return
+	}
 	select {
-	case a.work <- addonPicJob{k, p.data}:
+	case a.work <- addonPicJob{k, data}:
 		a.asked[k] = true
 	default: // asked for again by the next frame, and not counted
 		a.budgets[k.addon()].left++
 	}
-	return nil
 }
 
 // takeLocked spends one of the add-on's pictures to make, and says whether there was one; with none
@@ -1533,6 +1568,11 @@ func (a *addonPictures) drop(id string) {
 	for k := range a.failed {
 		if k.addon() == id {
 			delete(a.failed, k)
+		}
+	}
+	for k := range a.shown {
+		if k.addon == id {
+			delete(a.shown, k)
 		}
 	}
 	delete(a.budgets, id)
