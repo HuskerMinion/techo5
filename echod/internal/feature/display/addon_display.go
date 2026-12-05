@@ -379,6 +379,93 @@ func (p *paint) addonPageRoomsFor(full bool) (bar, close, content image.Rectangl
 	return p.addonPageRooms()
 }
 
+// addonBarChips lays out a page's bar chips (addonapi.Block.Bar), and says where the rest of the page
+// goes. They go in the name bar after the add-on's name when the name and all of them fit there whole,
+// at their own widths, short of the way out: then the page keeps its whole content. Otherwise (a long name,
+// a narrow screen, the Spot's round face, whose bar is a band with no room beside the name) they are a
+// row at the top of the content, as the add-on would have put them, and the page starts under it, as far
+// below as the root's spacing. They go all to one place, so the picked one is never the one left out.
+//
+// The device's own pill (the microphone off, a lost connection) keeps its place at the end of the bar
+// while it is up, and the chips stay beside it only if they all still fit there whole, before it: a chip
+// cut to a letter or two ("Sho…", "P…") no longer says which view it is. Otherwise they are the row at the
+// top for as long as the pill shows, every one of them whole: a page must never lose its way between its
+// views, and moving down a chip-tall row while the pill is up is the smaller cost.
+//
+// A whole-screen page (screen.full) has no name bar: its chips are always that row. On a Show it is at the
+// top of the screen, short of the way out in the corner and of the pill beside it, which are drawn over the
+// scene, when they all fit there whole; otherwise it starts under that corner, at the screen's whole width,
+// so neither covers a chip and none is cut.
+//
+// end, when not 0, is where the pill begins. The layout answered is nil when the page has no bar chips.
+func (r *paint) addonBarChips(kept *addonLaid, id, name string, sc hostScene, bar, closeAt, content image.Rectangle, end int) (*sceneLayout, image.Rectangle) {
+	chips := sc.Root.Bar
+	if len(chips) == 0 {
+		kept.lay = nil
+		return nil, content
+	}
+	m := r.sceneMetrics()
+	l := &sceneLayouter{p: r, m: m, k: r.faceKey()}
+	gap := m.gap[1]
+	want := gap * (len(chips) - 1)
+	for i := range chips {
+		want += l.pressWidth(&chips[i], content.Dx())
+	}
+	row := addonapi.Block{Type: addonapi.BlockRow, Spacing: "small", Children: chips}
+	var room image.Rectangle
+	inBar := false
+	if !r.round && !bar.Empty() {
+		in, rad := r.s(cardInBase), r.s(18)
+		f := sceneFace(r.faceKey(), m.text[1], true)
+		x := bar.Min.X + in + 2*rad + r.s(14) + r.width(f, name) + r.s(24)
+		stop := bar.Max.X - in
+		if !closeAt.Empty() {
+			stop = closeAt.Min.X - r.s(14)
+		}
+		if end > 0 {
+			stop = min(stop, end-r.s(14))
+		}
+		if inBar = x+want <= stop; inBar {
+			top := bar.Min.Y + (bar.Dy()-m.chip)/2
+			room = image.Rect(x, top, stop, top+m.chip)
+		}
+	}
+	if !inBar {
+		// A row at the top of the content: on the round face in its middle, where the circle is widest,
+		// and on the Show from its start, as the add-on's own row was.
+		room = image.Rect(content.Min.X, content.Min.Y, content.Max.X, content.Min.Y+m.chip)
+		if bar.Empty() && !r.round {
+			// A whole-screen page: beside the way out and the pill when all of them fit there whole,
+			// and otherwise under the corner they are in, the content's whole width.
+			stop := room.Max.X
+			if !closeAt.Empty() {
+				stop = min(stop, closeAt.Min.X-r.s(14))
+			}
+			if end > 0 {
+				stop = min(stop, end-r.s(14))
+			}
+			if room.Min.X+want <= stop {
+				room.Max.X = stop
+			} else if stop < room.Max.X {
+				corner, _ := r.addonFullRooms()
+				room = room.Add(image.Pt(0, corner.Max.Y+gap-room.Min.Y))
+			}
+		}
+		if r.round && want < content.Dx() {
+			room.Min.X = content.Min.X + (content.Dx()-want)/2
+			room.Max.X = room.Min.X + want
+		}
+		below := m.gap[2]
+		if sc.Root.Type == addonapi.BlockColumn {
+			below = m.sceneGap(sc.Root.Spacing)
+		}
+		content.Min.Y = min(room.Max.Y+below, content.Max.Y)
+	}
+	barSc := sc
+	barSc.Root = row
+	return r.laid(kept, id, barSc, 0, room, false, nil), content
+}
+
 // addonBar is the page's name bar: the add-on's mark (the icon its catalog entry gives it, or its
 // initials) and name, and the way out. It is drawn after the scene, over all of it, and nothing in a
 // scene can move, cover or color it.
@@ -744,10 +831,13 @@ func (d *Display) addonPageGone(id string, touched time.Time) bool {
 // last drawn, for the touch goroutine, under zmu.
 type addonDrawn struct {
 	page, card addonLaid
+	// bar is the page's bar chips laid out (addonBarChips), in its name bar or at the top of its content.
+	bar addonLaid
 
 	pageAt struct {
 		id      string
 		lay     *sceneLayout
+		bar     *sceneLayout // the bar chips, nil for none
 		scrolls [maxSceneLists]int
 		close   image.Rectangle
 		held    bool
@@ -766,7 +856,7 @@ func (p *paint) addonForget(drawn *addonDrawn, page, card bool) {
 	p.zmu.Lock()
 	defer p.zmu.Unlock()
 	if page {
-		drawn.pageAt.id, drawn.pageAt.lay = "", nil
+		drawn.pageAt.id, drawn.pageAt.lay, drawn.pageAt.bar = "", nil, nil
 	}
 	if card {
 		drawn.cardAt.id, drawn.cardAt.lay = "", nil
@@ -866,7 +956,7 @@ func (d *Display) addonPageHeld() bool {
 
 // addonGesture is a finger on the add-on's page: the name bar's way out leaves (on a whole-screen page,
 // the × over it, and a swipe down from the top edge); a tap on one of its
-// buttons, chips or list items goes to the add-on; a swipe up or down scrolls the list under it; a swipe
+// buttons, chips (those in the name bar too) or list items goes to the add-on; a swipe up or down scrolls the list under it; a swipe
 // in from the left edge is the back gesture, and another left or right swipe the add-on's. While the
 // add-on holds the screen, there is no way out on the bar and swipes go nowhere.
 func (d *Display) addonGesture(g touch.Gesture) {
@@ -890,6 +980,13 @@ func (d *Display) addonGesture(g touch.Gesture) {
 		if !at.held && !at.close.Empty() && pt.In(at.close.Inset(-r.s(zoneSlop))) {
 			d.closeAddon()
 			return
+		}
+		if at.bar != nil {
+			// A bar chip is a chip as any other: its tap sends touch with its id.
+			if id := at.bar.tapAt(pt, r.s(4), nil, image.Point{}); id != "" {
+				h.Touch(at.id, addonapi.OnPage, id, at.bar.rev)
+				return
+			}
 		}
 		if at.lay == nil {
 			return

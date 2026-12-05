@@ -129,7 +129,7 @@ func (d *fake) timerLeft(id string) (time.Duration, time.Duration, bool) {
 }
 
 func countBlocks(b addonapi.Block) int {
-	n := 1
+	n := 1 + len(b.Bar)
 	for _, c := range b.Children {
 		n += countBlocks(c)
 	}

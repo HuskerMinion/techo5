@@ -31,8 +31,10 @@ func (r *renderer) addonPage(s scene) {
 		closeAt = image.Rectangle{}
 	}
 	fillCanvas(r.dst, walnut)
-	var lay *sceneLayout
+	pill := r.addonPillAt(s).Min.X
+	var lay, chips *sceneLayout
 	if v.has {
+		chips, content = r.addonBarChips(&r.addon.bar, v.id, v.name, v.sc, bar, closeAt, content, pill)
 		lay = r.laid(&r.addon.page, v.id, v.sc, v.local, content, false, v.images)
 		if v.full {
 			lay.thumbClear = closeAt
@@ -44,13 +46,20 @@ func (r *renderer) addonPage(s scene) {
 		r.text(f, msg, content.Min.X+(content.Dx()-r.width(f, msg))/2, content.Min.Y+content.Dy()/2, dim)
 	}
 	if v.full {
-		// No name bar: the way out over the scene, drawn after it.
+		// No name bar: the chips' row, then the way out over the scene, drawn after it.
+		if chips != nil {
+			r.drawScene(chips, nil, image.Point{}, pal, nil, nil)
+		}
 		r.addonClose(closeAt, pal)
 	} else {
-		r.addonBar(v.name, v.icon, bar, closeAt, pal, r.addonPillAt(s).Min.X)
+		r.addonBar(v.name, v.icon, bar, closeAt, pal, pill)
+		if chips != nil {
+			r.drawScene(chips, nil, image.Point{}, pal, nil, nil)
+		}
 	}
 	r.zmu.Lock()
 	r.addon.pageAt.id, r.addon.pageAt.lay, r.addon.pageAt.scrolls = v.id, lay, v.scrolls
+	r.addon.pageAt.bar = chips
 	r.addon.pageAt.close, r.addon.pageAt.held, r.addon.pageAt.full = closeAt, v.held, v.full
 	r.zmu.Unlock()
 }
