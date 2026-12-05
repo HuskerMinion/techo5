@@ -718,8 +718,9 @@ func (r *roundRenderer) conversation(s roundScene) {
 
 // failedWords is why a request failed, in the answer's place from baseline y down: in the timer's
 // amber, as what the device has lost is said on the clock (statusWord), and two lines at the most.
-func (r *roundRenderer) failedWords(s roundScene, y int) {
-	r.paragraph(r.body, failedLine(s.failed), y, colTimer, 2)
+// It returns the baseline after the last line.
+func (r *roundRenderer) failedWords(s roundScene, y int) int {
+	return r.paragraph(r.body, failedLine(s.failed), y, colTimer, 2)
 }
 
 func (r *roundRenderer) volume(s roundScene) {

@@ -168,6 +168,37 @@ func needsShaping(s string) bool {
 	return false
 }
 
+// CanSpace reports whether extra letter spacing can be inserted between rune clusters of s without
+// breaking reordering, shaping or multi-rune emoji sequences. Any line with right-to-left text, a
+// shaped script (Arabic, Indic, Southeast Asian), a joiner (ZWJ or ZWNJ), an emoji modifier or
+// variation selector, or a regional indicator flag symbol returns false so callers draw it whole.
+func CanSpace(s string) bool {
+	for _, r := range s {
+		if r < 0x80 {
+			continue
+		}
+		if r == 0x061C || r == 0x200C || r == 0x200D || r == 0x20E3 ||
+			(r >= 0x202A && r <= 0x202E) ||
+			(r >= 0x2066 && r <= 0x2069) ||
+			(r >= 0xFE00 && r <= 0xFE0F) ||
+			(r >= 0x1F1E6 && r <= 0x1F1FF) ||
+			skinTone(r) ||
+			(r >= 0xE0020 && r <= 0xE007F) {
+			return false
+		}
+		if unicode.Is(unicode.Hebrew, r) || unicode.Is(unicode.Arabic, r) {
+			return false
+		}
+		if c, _ := complexRune(r); c {
+			return false
+		}
+		if prop, _ := bidi.LookupRune(r); prop.Class() == bidi.R || prop.Class() == bidi.AL {
+			return false
+		}
+	}
+	return true
+}
+
 // runs is s split for drawing in face, or nil when all of it is drawn as before.
 func runs(face font.Face, s string) []run {
 	st, ok := face.(*Stack)

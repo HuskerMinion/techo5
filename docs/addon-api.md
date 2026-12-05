@@ -936,6 +936,72 @@ shows Pulse, the default wake effect. A pack with only a ring look has no `place
 On a Dot, `turn.frame` checks a frame as a Show does and lets it go, so one add-on, sending the same
 frames and pack, serves every device.
 
+### turn2
+
+`turn2` adds four optional fields to `turn.pack` for screen looks (`phases` required; ring-only packs
+may not set them). Every field is optional, and a version whose pack relies on any of them declares
+`"turn2"` beside `"api1"` and `"turn1"` in its catalog entry's `requires`: because `turn.pack` is sent
+at run time rather than declared in `addon.json`, the catalog cannot infer `turn2` automatically, and
+listing `"turn2"` makes devices from before `turn2` skip that version instead of refusing the pack.
+
+```json
+{
+  "place": "beside",
+  "fps": 6,
+  "heading": {
+    "position": "above",
+    "phases": {
+      "listening": {"phase_name": true},
+      "thinking": {"text": "Checking"},
+      "replying": {"phase_name": true}
+    }
+  },
+  "words": {
+    "heard_color": "#8ecae6",
+    "reply_color": "#ffd166",
+    "weight": "bold",
+    "letter_spacing": 2,
+    "align": "center"
+  },
+  "font": "Comic Neue",
+  "phases": {
+    "listening": {"frames": ["glow_1", "glow_2"]},
+    "thinking": {"frames": ["spin_1", "spin_2", "spin_3"], "fps": 12},
+    "replying": {"frames": ["glow_1"], "loud": ["mouth_0", "mouth_1", "mouth_2"]}
+  }
+}
+```
+
+- `heading` (optional): a short heading drawn by the device for `listening`, `thinking` and `replying`
+  (any non-empty subset of those three phases). `position` is `"above"` (default) or `"below"` the
+  turn's words. Each phase sets either `"text"` (at most 32 characters, cleaned and checked like other
+  add-on text) or `"phase_name": true` to show the device's own translated phase name in the screen's
+  language, never both. The `replying` heading stays while the answer lingers (`done`) so the words do
+  not jump, and the heading follows night dimming like the words do.
+- `words` (optional): styles what was heard and the answer, or suppresses them completely:
+  - As an object (all keys optional):
+    - `heard_color` and `reply_color`: `#rrggbb` hex colors. At night the device dims chosen colors
+      into its warm red palette so a pack does not light up a dark room.
+    - `weight`: `"regular"` (default) or `"bold"`.
+    - `letter_spacing`: extra pixels between characters at the Show 5 scale, `0` to `8`, scaled for
+      other screens.
+    - `align`: vertical alignment of the words band beside the picture (`place` `"beside"` on Shows):
+      `"top"`, `"center"` (default) or `"bottom"`.
+  - As the string `"none"` (`{"place": "above", "words": "none", "phases": ...}`): a picture-only
+    look where the device draws no heard or answer words (nor caption text when laid over `captions`).
+- `font` (optional, at most 80 characters): the name of a font the owner has installed on the setup
+  page (the same custom fonts used for the screen and clock), matched case-insensitively against the
+  font's name on the setup page, its family name, or its file name with or without extension. Add-ons
+  never ship font files; if the device has no matching installed font, it falls back silently to its
+  own font.
+- `fps` (optional, `1` to `30`): a pack-wide frame rate used by any phase whose own `fps` is omitted;
+  a phase's `fps` (`1` to `30`) overrides the pack's rate for that phase. Every phase with `frames`
+  must end up with an `fps` (its own or the pack's).
+
+On the Echo Spot's round screen the heading is drawn centered above (or below) the words, letter
+spacing scales to the smaller face, and `align` beside the picture does not apply. On Echo Dots, which
+draw a light ring rather than words, `turn2`'s screen fields are ignored.
+
 ### turn.clear
 
 Lets the pack and every frame go; turns in the add-on's look are drawn as Classic until the next

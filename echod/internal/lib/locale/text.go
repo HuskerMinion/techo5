@@ -3342,6 +3342,10 @@ var uiEnglish = map[string]string{
 	"web_addons_library_none":         "None",
 	"web_addons_library_folder":       "Folder inside the library (optional)",
 	"web_addons_library_unknown_use":  "this add-on does not declare that library use",
+	// Turn phase names shown as a turn2 heading when the pack asks for the device's phase name.
+	"turn_phase_listening": "Listening",
+	"turn_phase_thinking":  "Thinking",
+	"turn_phase_replying":  "Replying",
 }
 
 var uiTranslations = map[string]map[string]string{
@@ -6235,6 +6239,9 @@ var uiTranslations = map[string]map[string]string{
 		"web_addons_library_none":                "Cap",
 		"web_addons_library_folder":              "Carpeta dins de la biblioteca (opcional)",
 		"web_addons_library_unknown_use":         "aquest complement no declara aquest ús de biblioteca",
+		"turn_phase_listening":                   "Escoltant",
+		"turn_phase_thinking":                    "Pensant",
+		"turn_phase_replying":                    "Responent",
 	},
 	"ca-valencia": {
 		"show_microphone_off":                "Mostra Micròfon apagat",
@@ -9126,6 +9133,9 @@ var uiTranslations = map[string]map[string]string{
 		"web_addons_library_none":                "Cap",
 		"web_addons_library_folder":              "Carpeta dins de la biblioteca (opcional)",
 		"web_addons_library_unknown_use":         "este complement no declara este ús de biblioteca",
+		"turn_phase_listening":                   "Escoltant",
+		"turn_phase_thinking":                    "Pensant",
+		"turn_phase_replying":                    "Responent",
 	},
 	"es": {
 		"show_microphone_off":                "Mostrar Micrófono apagado",
@@ -12036,6 +12046,9 @@ var uiTranslations = map[string]map[string]string{
 		"web_addons_library_none":                "Ninguna",
 		"web_addons_library_folder":              "Carpeta dentro de la biblioteca (opcional)",
 		"web_addons_library_unknown_use":         "este complemento no declara ese uso de biblioteca",
+		"turn_phase_listening":                   "Escuchando",
+		"turn_phase_thinking":                    "Pensando",
+		"turn_phase_replying":                    "Respondiendo",
 	},
 	"fr": {
 		"show_microphone_off":                "Afficher Micro désactivé",
@@ -14941,6 +14954,9 @@ var uiTranslations = map[string]map[string]string{
 		"web_addons_library_none":                "Aucune",
 		"web_addons_library_folder":              "Dossier dans la bibliothèque (facultatif)",
 		"web_addons_library_unknown_use":         "cette extension ne déclare pas cet usage de bibliothèque",
+		"turn_phase_listening":                   "À l'écoute",
+		"turn_phase_thinking":                    "Réflexion",
+		"turn_phase_replying":                    "Réponse",
 	},
 	"gl": {
 		"show_microphone_off":                "Mostrar Micrófono apagado",
@@ -17842,6 +17858,9 @@ var uiTranslations = map[string]map[string]string{
 		"web_addons_library_none":                "Ningunha",
 		"web_addons_library_folder":              "Cartafol dentro da biblioteca (opcional)",
 		"web_addons_library_unknown_use":         "este complemento non declara ese uso de biblioteca",
+		"turn_phase_listening":                   "Escoitando",
+		"turn_phase_thinking":                    "Pensando",
+		"turn_phase_replying":                    "Respondendo",
 	},
 	"it": {
 		"show_microphone_off":                "Mostra Microfono disattivato",
@@ -20747,6 +20766,9 @@ var uiTranslations = map[string]map[string]string{
 		"web_addons_library_none":                "Nessuna",
 		"web_addons_library_folder":              "Cartella nella libreria (facoltativa)",
 		"web_addons_library_unknown_use":         "questo componente aggiuntivo non dichiara questo uso di libreria",
+		"turn_phase_listening":                   "In ascolto",
+		"turn_phase_thinking":                    "Sto pensando",
+		"turn_phase_replying":                    "In risposta",
 	},
 	"nl": {
 		"show_microphone_off":                "Microfoon uit tonen",
@@ -24399,6 +24421,9 @@ var uiTranslations = map[string]map[string]string{
 		"web_addons_library_none":                "Geen",
 		"web_addons_library_folder":              "Map binnen de bibliotheek (optioneel)",
 		"web_addons_library_unknown_use":         "deze add-on verklaart dat bibliotheekgebruik niet",
+		"turn_phase_listening":                   "Luisteren",
+		"turn_phase_thinking":                    "Denken",
+		"turn_phase_replying":                    "Antwoorden",
 	},
 	"ja": {
 		"show_microphone_off":                "マイクオフを表示",
@@ -27304,6 +27329,9 @@ var uiTranslations = map[string]map[string]string{
 		"web_addons_library_none":                "なし",
 		"web_addons_library_folder":              "ライブラリ内のフォルダー（任意）",
 		"web_addons_library_unknown_use":         "このアドオンはそのライブラリ用途を宣言していません",
+		"turn_phase_listening":                   "聞き取り中",
+		"turn_phase_thinking":                    "考え中",
+		"turn_phase_replying":                    "応答中",
 	},
 
 	// de is the German catalog. The English of every entry is above it, so a
@@ -30852,6 +30880,9 @@ var uiTranslations = map[string]map[string]string{
 		"web_addons_library_none":                "Keine",
 		"web_addons_library_folder":              "Ordner in der Bibliothek (optional)",
 		"web_addons_library_unknown_use":         "dieses Add-on meldet diese Bibliotheksnutzung nicht an",
+		"turn_phase_listening":                   "Hört zu",
+		"turn_phase_thinking":                    "Denkt nach",
+		"turn_phase_replying":                    "Antwortet",
 	},
 	"ro": {
 		"show_microphone_off":                "Afișează Microfon oprit",
@@ -33743,6 +33774,9 @@ var uiTranslations = map[string]map[string]string{
 		"web_addons_library_none":                "Niciuna",
 		"web_addons_library_folder":              "Dosar în interiorul bibliotecii (opțional)",
 		"web_addons_library_unknown_use":         "acest supliment nu declară această utilizare de bibliotecă",
+		"turn_phase_listening":                   "Ascultă",
+		"turn_phase_thinking":                    "Se gândește",
+		"turn_phase_replying":                    "Răspunde",
 	},
 	"tr": {
 		"show_microphone_off":                "Mikrofon kapalı yazısını göster",
@@ -36649,6 +36683,9 @@ var uiTranslations = map[string]map[string]string{
 		"web_addons_library_none":                "Yok",
 		"web_addons_library_folder":              "Kitaplık içindeki klasör (isteğe bağlı)",
 		"web_addons_library_unknown_use":         "bu eklenti bu kitaplık kullanımını bildirmiyor",
+		"turn_phase_listening":                   "Dinleniyor",
+		"turn_phase_thinking":                    "Düşünüyor",
+		"turn_phase_replying":                    "Yanıtlıyor",
 	},
 	"pl": {
 		"show_microphone_off":                "Pokaż Mikrofon wyłączony",
@@ -39538,5 +39575,8 @@ var uiTranslations = map[string]map[string]string{
 		"web_addons_library_none":                "Brak",
 		"web_addons_library_folder":              "Folder wewnątrz biblioteki (opcjonalnie)",
 		"web_addons_library_unknown_use":         "ten dodatek nie deklaruje takiego użycia biblioteki",
+		"turn_phase_listening":                   "Słucham",
+		"turn_phase_thinking":                    "Myślę",
+		"turn_phase_replying":                    "Odpowiadam",
 	},
 }

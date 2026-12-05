@@ -18,3 +18,25 @@ func TestHebrewVisualOrder(t *testing.T) {
 		}
 	}
 }
+
+func TestCanSpace(t *testing.T) {
+	for _, ok := range []string{"", "Sunny skies", "Café 72°", "Привет"} {
+		if !CanSpace(ok) {
+			t.Errorf("CanSpace(%q) = false, want true", ok)
+		}
+	}
+	for _, no := range []string{
+		"שלום עולם",
+		"مرحبا بالعالم",
+		"Room שלום",
+		"नमस्ते",
+		"👍🏽",
+		"👨‍👩‍👧",
+		"🇺🇸",
+		"1️⃣",
+	} {
+		if CanSpace(no) {
+			t.Errorf("CanSpace(%q) = true, want false", no)
+		}
+	}
+}

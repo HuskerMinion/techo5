@@ -7,6 +7,7 @@ import (
 	"image/color"
 	"image/draw"
 	"math"
+	"slices"
 
 	"github.com/HuskerMinion/techo5/echod/internal/feature/phone"
 	"github.com/HuskerMinion/techo5/echod/pkg/addonapi"
@@ -61,12 +62,15 @@ func (r *renderer) turnCue(s scene) {
 	}
 	light, words := cueOver(s)
 	over := r.packOverView() // an add-on's pictures over the page (render_pack_over.go)
+	wordsNone := over != nil && over.pack.WordsNone()
+	packCaptions := over != nil && turnPageStyles[turnOverBase(over.pack.Over)]
 	if light && cueLit(s.cue) && !rainbow && !turnOverBare(over) {
 		r.cueLight(s)
 	}
 	if over != nil && light && !rainbow {
 		// Under the captions, which are drawn after them: words are never behind a picture.
-		r.packOverCue(s, over, words)
+		hasStrip := words && (s.failed != "" || !wordsNone || (packCaptions && turnPackHeading(&over.pack, s.cue) != ""))
+		r.packOverCue(s, over, hasStrip)
 	}
 	if line := failedLine(s.failed); line != "" {
 		// A request that failed: why, in the captions' place and in the accent (turn_failed.go).
@@ -75,7 +79,19 @@ func (r *renderer) turnCue(s scene) {
 		}
 		return
 	}
-	if text := cueWords(s.cue, s.heard, s.reply); words && text != "" {
+	if wordsNone {
+		if packCaptions && words && turnPackHeading(&over.pack, s.cue) != "" {
+			r.captionsPack(s, over, "", false)
+		}
+		return
+	}
+	text := cueWords(s.cue, s.heard, s.reply)
+	isReply := s.reply != "" && (s.cue == "replying" || s.cue == "lingering")
+	if packCaptions && hasTurn2Style(over.pack) && words && (text != "" || turnPackHeading(&over.pack, s.cue) != "") {
+		r.captionsPack(s, over, text, isReply)
+		return
+	}
+	if words && text != "" {
 		r.captions(s, text, cream)
 	}
 }
@@ -196,6 +212,123 @@ func (r *renderer) captions(s scene, text string, ink color.RGBA) {
 		for _, l := range lines {
 			r.text(r.small, l, r.lineStartXDir(r.small, l, rtl), y, c)
 			y += lineH
+		}
+	})
+}
+
+// captionsPack draws captions styled by a turn2 pack laid over Cue and captions: its heading, font,
+// weight, color and letter spacing, dimming at night as captions do.
+func (r *renderer) captionsPack(s scene, v *turnPackView, text string, isReply bool) {
+	p := &v.pack
+	width := r.w - 2*r.margin
+	faces := turnPackFaces(r.faceKey(), p, r.s(34), r.s(42))
+	face := r.small
+	if faces.small != nil {
+		face = faces.small
+	}
+	headFace := r.small
+	if faces.head != nil {
+		headFace = faces.head
+	}
+	spacing := 0
+	if p.Words != nil && !p.Words.None && p.Words.LetterSpacing > 0 {
+		spacing = r.s(p.Words.LetterSpacing)
+	}
+	heading := turnPackHeading(p, s.cue)
+	headBelow := p.Heading != nil && p.Heading.PositionOr() == addonapi.TurnHeadingBelow
+	if heading != "" {
+		heading = r.clipToSpaced(headFace, heading, width, 0)
+	}
+
+	var lines []string
+	if text != "" {
+		maxLines := captionLines
+		if heading != "" && maxLines > 1 {
+			maxLines--
+		}
+		lines = r.wrapSpaced(face, text, width, spacing)
+		if len(lines) > maxLines {
+			lines = slices.Clone(lines[:maxLines])
+			lines[maxLines-1] = r.clipToSpaced(face, lines[maxLines-1]+"…", width, spacing)
+		}
+		var clipped []string
+		for i, l := range lines {
+			c := r.clipToSpaced(face, l, width, spacing)
+			if c != l {
+				if clipped == nil {
+					clipped = slices.Clone(lines)
+				}
+				clipped[i] = c
+			}
+		}
+		if clipped != nil {
+			lines = clipped
+		}
+	}
+	totalLines := len(lines)
+	if heading != "" {
+		totalLines++
+	}
+	if totalLines == 0 {
+		return
+	}
+	lineH := r.s(42)
+	bottom := r.h
+	if r.footAt > 0 {
+		bottom = r.footAt
+	}
+	top := bottom - totalLines*lineH - r.s(16)
+	strip := image.Rect(0, top, r.w, bottom)
+	under := shade
+	if s.redClockFace() {
+		under = color.RGBA{0, 0, 0, 0xe0}
+	}
+	draw.Draw(r.dst, strip, image.NewUniform(under), image.Point{}, draw.Over)
+	r.setCaptionsAt(strip)
+
+	night := s.redClockFace() || nightNow(s.now)
+	onPhoto(func() {
+		var ink color.Color = cream
+		headCol := amber
+		if night {
+			ink, headCol = nightRed, nightRed
+		}
+		if p.Words != nil && !p.Words.None {
+			hex := p.Words.HeardColor
+			if isReply {
+				hex = p.Words.ReplyColor
+			}
+			if _, _, _, ok := addonapi.ParseHexColor(hex); ok {
+				ink = chosenColor(turnPackColor(hex, cream, night))
+			}
+		}
+		rtl := isRTLText(text)
+		headRTL := isRTLText(heading)
+		y := top + r.s(36)
+		drawHeading := func() {
+			if heading == "" {
+				return
+			}
+			r.text(headFace, heading, r.lineStartXDir(headFace, heading, headRTL), y, headCol)
+			y += lineH
+		}
+		if !headBelow {
+			drawHeading()
+		}
+		for _, l := range lines {
+			x := r.margin
+			if rtl {
+				if sp := lineSpacing(l, spacing); sp > 0 {
+					x = r.w - r.margin - r.widthSpaced(face, l, sp)
+				} else {
+					x = r.lineStartXDir(face, l, true)
+				}
+			}
+			r.textSpaced(face, l, x, y, ink, spacing)
+			y += lineH
+		}
+		if headBelow {
+			drawHeading()
 		}
 	})
 }

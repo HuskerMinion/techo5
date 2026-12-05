@@ -9,6 +9,7 @@ import (
 	"math"
 
 	"github.com/HuskerMinion/techo5/echod/internal/feature/phone"
+	"github.com/HuskerMinion/techo5/echod/pkg/addonapi"
 )
 
 // The Spot's cue (turn_cue.go): the rim says the turn as it always has (rim), over the face that was
@@ -64,16 +65,32 @@ func (r *roundRenderer) turnCue(s roundScene) {
 		}
 		r.rim(s)
 	}
+	wordsNone := over != nil && over.pack.WordsNone()
 	text, c := cueWords(s.cue, s.heard, s.reply), colText
+	isReply := s.reply != "" && (s.cue == "replying" || s.cue == "lingering")
+	if wordsNone {
+		text = ""
+	}
+	failed := false
 	if line := failedLine(s.failed); line != "" {
 		// A request that failed: why, in the captions' place (turn_failed.go).
-		text, c = line, colTimer
+		text, c, failed = line, colTimer, true
 	}
+	packCaptions := over != nil && turnPageStyles[turnOverBase(over.pack.Over)]
+	heading := ""
+	if packCaptions && !failed {
+		heading = turnPackHeading(&over.pack, s.cue)
+	}
+	hasStrip := text != "" || heading != ""
 	if over != nil {
 		// Under the captions, which are drawn after them: words are never behind a picture.
-		r.packOverCue(s, over, text != "")
+		r.packOverCue(s, over, hasStrip)
 	}
-	if text == "" {
+	if !hasStrip {
+		return
+	}
+	if !failed && packCaptions && hasTurn2Style(over.pack) {
+		r.captionsPackSpot(s, over, text, heading, isReply)
 		return
 	}
 	if s.nightClockFace() {
@@ -83,4 +100,60 @@ func (r *roundRenderer) turnCue(s roundScene) {
 	draw.Draw(r.dst, strip, image.NewUniform(captionShade), image.Point{}, draw.Over)
 	r.setCaptionsAt(strip)
 	r.paragraph(r.small, text, captionTop, c, spotCaptionLines)
+}
+
+// captionsPackSpot draws the Spot's cue captions strip styled by a turn2 pack.
+func (r *roundRenderer) captionsPackSpot(s roundScene, v *turnPackView, text, heading string, isReply bool) {
+	p := &v.pack
+	night := s.nightClockFace()
+	faces := turnPackFaces(r.faceKey(), p, 24, 26)
+	face := r.small
+	if faces.small != nil {
+		face = faces.small
+	}
+	headFace := r.label
+	if faces.head != nil {
+		headFace = faces.head
+	}
+	spacing := spotLetterSpacing(p)
+	ink := colText
+	if night {
+		ink = nightRed
+	}
+	if p.Words != nil && !p.Words.None {
+		hex := p.Words.HeardColor
+		if isReply {
+			hex = p.Words.ReplyColor
+		}
+		ink = turnPackColor(hex, ink, night)
+	}
+	headCol := spotHeadingColor(s.cue, night)
+	headBelow := p.Heading != nil && p.Heading.PositionOr() == addonapi.TurnHeadingBelow
+
+	strip := image.Rect(0, captionTop-30, side, captionTop+76)
+	draw.Draw(r.dst, strip, image.NewUniform(captionShade), image.Point{}, draw.Over)
+	r.setCaptionsAt(strip)
+
+	if heading == "" {
+		r.paragraphSpaced(face, text, captionTop, ink, spotCaptionLines, spacing)
+		return
+	}
+	if text == "" {
+		y := captionTop + 14
+		avail := chord(y-10) - 56
+		r.centered(headFace, r.clipToSpaced(headFace, heading, avail, 0), y, headCol)
+		return
+	}
+	if !headBelow {
+		y := captionTop - 4
+		avail := chord(y-10) - 56
+		r.centered(headFace, r.clipToSpaced(headFace, heading, avail, 0), y, headCol)
+		r.paragraphSpaced(face, text, y+28, ink, spotCaptionLines-1, spacing)
+		return
+	}
+	y := r.paragraphSpaced(face, text, captionTop-4, ink, spotCaptionLines-1, spacing)
+	avail := chord(y-10) - 56
+	if avail > 40 {
+		r.centered(headFace, r.clipToSpaced(headFace, heading, avail, 0), y, headCol)
+	}
 }

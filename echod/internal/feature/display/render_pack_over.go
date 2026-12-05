@@ -45,6 +45,12 @@ func (r *renderer) packOverBeside() bool {
 	return v != nil && v.pack.At == nil && v.pack.Place == addonapi.TurnBeside
 }
 
+// packOverWordsNone is whether the add-on's look laid over the page suppresses heard and reply text.
+func (r *renderer) packOverWordsNone() bool {
+	v := r.packOverView()
+	return v != nil && v.pack.WordsNone()
+}
+
 // packOverAt is the square the look's own place (TurnAt) gives its pictures, kept on the screen.
 func (r *renderer) packOverAt(a *addonapi.TurnAt) image.Rectangle {
 	side := int(a.Size * float64(min(r.w, r.h)))
@@ -91,7 +97,7 @@ func (r *renderer) packOverCue(s scene, v *turnPackView, words bool) {
 	if s.cue == "" {
 		return
 	}
-	band := r.packOverRoom(v, words && turnPageStyles[turnOverBase(v.pack.Over)])
+	band := r.packOverRoom(v, words && (s.failed != "" || turnPageStyles[turnOverBase(v.pack.Over)]))
 	night := s.redClockFace() || nightNow(s.now)
 	r.packOverDraw(s, v, band, s.cue, night, image.Rectangle{}, 1)
 }

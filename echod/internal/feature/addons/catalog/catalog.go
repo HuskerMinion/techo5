@@ -52,14 +52,15 @@ const (
 // version brings (Version.Files), "api1", the add-on API's first level (Version.API, pkg/addonapi),
 // "screen1", its screen (the screen capability), "voice1", stage 3: its voice (the voice.events and
 // voice.transcripts capabilities) and Home Assistant reads and calls (ha.read and ha.call), and
-// "hold1", holding the screen (screen.hold), "turn1", a look for the turn screen (turn.style), and
+// "hold1", holding the screen (screen.hold), "turn1", a look for the turn screen (turn.style),
+// "turn2", turn2 pack fields beside turn.style (heading, words, font, pack fps), and
 // "device1", stage 4: the buttons, the device's state and its alarms (buttons, device.state,
 // alarms.read), which a version with voice.events may also require for the turn and near_miss events,
 // and "page1", the page's options: the whole screen (screen.full) and no tile in the drawer ("drawer":
 // false). A version that
 // requires anything else is for a newer TECHO5, and is skipped. Each feature here is a field a version may use only when it requires the
 // feature: a device before stage 2 does not know the screen capability, and would refuse the catalog.
-var Features = []string{"files", addonapi.LevelAPI1, addonapi.LevelScreen1, addonapi.LevelVoice1, addonapi.LevelHold1, addonapi.LevelPanel1, addonapi.LevelTmp1, addonapi.LevelTurn1, addonapi.LevelLibrary1, addonapi.LevelDevice1, addonapi.LevelPage1}
+var Features = []string{"files", addonapi.LevelAPI1, addonapi.LevelScreen1, addonapi.LevelVoice1, addonapi.LevelHold1, addonapi.LevelPanel1, addonapi.LevelTmp1, addonapi.LevelTurn1, addonapi.LevelTurn2, addonapi.LevelLibrary1, addonapi.LevelDevice1, addonapi.LevelPage1}
 
 // Catalog is the whole file.
 type Catalog struct {
@@ -676,10 +677,17 @@ func (v Version) uses() []string {
 }
 
 // mayRequire is whether the version may require f without a field of its own that uses it: device1
-// beside voice.events, for an add-on that relies on stage 4's turn and near_miss events, which come with
-// voice.events and no capability of their own.
+// beside voice.events (for stage 4's turn and near_miss events, which come with voice.events and no
+// capability of their own), and turn2 beside turn.style (for a look whose runtime turn.pack relies on
+// turn2 fields, which the catalog cannot infer).
 func (v Version) mayRequire(f string) bool {
-	return f == addonapi.LevelDevice1 && slices.Contains(v.Capabilities, addonapi.CapVoiceEvents)
+	switch f {
+	case addonapi.LevelDevice1:
+		return slices.Contains(v.Capabilities, addonapi.CapVoiceEvents)
+	case addonapi.LevelTurn2:
+		return slices.Contains(v.Capabilities, addonapi.CapTurnStyle)
+	}
+	return false
 }
 
 // ValidIcon reports whether name is an icon this build can draw as an add-on's mark: spelled as the

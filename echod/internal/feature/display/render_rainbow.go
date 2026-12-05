@@ -40,7 +40,7 @@ func (r *renderer) rainbowBegin(s scene) {
 	var t rainbow.Turn
 	if light {
 		t = rainbow.Turn{Phase: s.cue, Heard: s.heard, Reply: s.reply, Said: s.said}
-		if !words || s.failed != "" {
+		if !words || s.failed != "" || r.packOverWordsNone() {
 			// A failed request's line is the plain captions' (turnCue): the card has no words then.
 			t.Heard, t.Reply = "", ""
 		}

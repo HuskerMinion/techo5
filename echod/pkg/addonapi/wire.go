@@ -50,6 +50,9 @@ const (
 	// LevelTurn1 is a look for the turn screen (turn.style): pictures the add-on gives once, which the
 	// daemon plays during voice turns (turn.go).
 	LevelTurn1 = "turn1"
+	// LevelTurn2 extends turn.style packs with per-phase headings, word styling or picture-only mode,
+	// installed font selection, and a pack frame rate overridden per phase (turn.go).
+	LevelTurn2 = "turn2"
 	// LevelPage1 is the page's options: a page on the whole screen (screen.full), and an add-on whose
 	// tile is left out of the drawer's Add-ons tab (addon.json's "drawer": false).
 	LevelPage1 = "page1"

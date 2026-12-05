@@ -1,6 +1,9 @@
 package addonapi
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestValidTurnPack(t *testing.T) {
 	ok := TurnPack{Place: TurnBeside, Phases: map[string]TurnPhase{
@@ -100,5 +103,177 @@ func TestRingLook(t *testing.T) {
 	}
 	if err := ValidTurnPack(&many, nil); CodeOf(err) != CodeTooLarge {
 		t.Errorf("too many ring frames: %v", err)
+	}
+}
+
+func TestValidTurnPackTurn2(t *testing.T) {
+	base := map[string]TurnPhase{
+		TurnListening: {Frames: []string{"a"}},
+		TurnThinking:  {Frames: []string{"b"}, FPS: 12},
+		TurnReplying:  {Loud: []string{"m0", "m1"}},
+	}
+	good := TurnPack{
+		Place: TurnBeside,
+		FPS:   6,
+		Font:  "Comic Neue",
+		Heading: &TurnHeading{
+			Position: TurnHeadingAbove,
+			Phases: map[string]TurnHeadingPhase{
+				TurnListening: {PhaseName: true},
+				TurnThinking:  {Text: "Hold on"},
+				TurnReplying:  {PhaseName: true},
+			},
+		},
+		Words: &TurnWords{
+			HeardColor:    "#88aacc",
+			ReplyColor:    "#ffe082",
+			Weight:        TurnWeightBold,
+			LetterSpacing: 3,
+			Align:         TurnAlignTop,
+		},
+		Phases: base,
+	}
+	if err := ValidTurnPack(&good, nil); err != nil {
+		t.Fatalf("valid turn2 pack refused: %v", err)
+	}
+	if got := good.PhaseFPS(TurnListening); got != 6 {
+		t.Errorf("listening inherits pack fps: got %d, want 6", got)
+	}
+	if got := good.PhaseFPS(TurnThinking); got != 12 {
+		t.Errorf("thinking overrides pack fps: got %d, want 12", got)
+	}
+	if got := good.PhaseFPS(TurnDone); got != 6 {
+		t.Errorf("done borrows replying (loud-only) then falls back to pack fps: got %d, want 6", got)
+	}
+	if got := good.Heading.PositionOr(); got != TurnHeadingAbove {
+		t.Errorf("heading position: %q", got)
+	}
+	if got := (&TurnHeading{}).PositionOr(); got != TurnHeadingAbove {
+		t.Errorf("omitted heading position: %q", got)
+	}
+
+	// JSON round-trip for both words object and words "none".
+	raw, err := Marshal(good)
+	if err != nil {
+		t.Fatalf("marshal turn2 pack: %v", err)
+	}
+	var decoded TurnPack
+	if err := Unmarshal(raw, &decoded); err != nil {
+		t.Fatalf("unmarshal turn2 pack: %v", err)
+	}
+	if err := ValidTurnPack(&decoded, nil); err != nil {
+		t.Fatalf("round-tripped turn2 pack refused: %v", err)
+	}
+	if decoded.FPS != 6 || decoded.Font != "Comic Neue" || decoded.Words == nil || decoded.Words.ReplyColor != "#ffe082" ||
+		decoded.Words.LetterSpacing != 3 || decoded.Words.Align != TurnAlignTop || decoded.Heading == nil ||
+		!decoded.Heading.Phases[TurnListening].PhaseName || decoded.Heading.Phases[TurnThinking].Text != "Hold on" {
+		t.Fatalf("round-tripped pack lost fields: %+v", decoded)
+	}
+
+	picOnly := TurnPack{
+		Place:  TurnAbove,
+		FPS:    4,
+		Words:  &TurnWords{None: true},
+		Phases: map[string]TurnPhase{TurnListening: {Frames: []string{"a"}}},
+	}
+	if err := ValidTurnPack(&picOnly, nil); err != nil {
+		t.Fatalf("words none pack refused: %v", err)
+	}
+	if !picOnly.WordsNone() {
+		t.Error("WordsNone returned false for picture-only pack")
+	}
+	noneJSON, err := Marshal(picOnly)
+	if err != nil {
+		t.Fatalf("marshal words none: %v", err)
+	}
+	if !strings.Contains(string(noneJSON), `"words":"none"`) {
+		t.Errorf("words none JSON = %s", noneJSON)
+	}
+	var decNone TurnPack
+	if err := Unmarshal(noneJSON, &decNone); err != nil {
+		t.Fatalf("unmarshal words none: %v", err)
+	}
+	if !decNone.WordsNone() {
+		t.Errorf("decoded words none = %+v", decNone.Words)
+	}
+
+	// Strict decoding rejects bad string words values and unknown fields inside words.
+	for name, js := range map[string]string{
+		"bad words string":  `{"place":"above","words":"hide","phases":{"listening":{"frames":["a"],"fps":1}}}`,
+		"unknown words key": `{"place":"above","words":{"color":"#ffffff"},"phases":{"listening":{"frames":["a"],"fps":1}}}`,
+		"uppercase key":     `{"place":"above","words":{"Weight":"bold"},"phases":{"listening":{"frames":["a"],"fps":1}}}`,
+	} {
+		var p TurnPack
+		if err := Unmarshal([]byte(js), &p); err == nil {
+			t.Errorf("%s: unmarshaled without error", name)
+		}
+	}
+
+	// Validation rejects every invalid turn2 field.
+	bad := map[string]TurnPack{
+		"pack fps negative":  {Place: TurnAbove, FPS: -1, Phases: map[string]TurnPhase{TurnListening: {Frames: []string{"a"}, FPS: 1}}},
+		"pack fps too high":  {Place: TurnAbove, FPS: MaxTurnFPS + 1, Phases: map[string]TurnPhase{TurnListening: {Frames: []string{"a"}}}},
+		"phase fps negative": {Place: TurnAbove, FPS: 4, Phases: map[string]TurnPhase{TurnListening: {Frames: []string{"a"}, FPS: -2}}},
+		"phase fps too high": {Place: TurnAbove, FPS: 4, Phases: map[string]TurnPhase{TurnListening: {Frames: []string{"a"}, FPS: MaxTurnFPS + 1}}},
+		"heading bad position": {Place: TurnAbove, FPS: 2, Heading: &TurnHeading{
+			Position: "left", Phases: map[string]TurnHeadingPhase{TurnListening: {PhaseName: true}},
+		}, Phases: base},
+		"heading empty": {Place: TurnAbove, FPS: 2, Heading: &TurnHeading{}, Phases: base},
+		"heading done phase": {Place: TurnAbove, FPS: 2, Heading: &TurnHeading{
+			Phases: map[string]TurnHeadingPhase{TurnDone: {Text: "Done"}},
+		}, Phases: base},
+		"heading both text and phase_name": {Place: TurnAbove, FPS: 2, Heading: &TurnHeading{
+			Phases: map[string]TurnHeadingPhase{TurnListening: {Text: "Hi", PhaseName: true}},
+		}, Phases: base},
+		"heading empty entry": {Place: TurnAbove, FPS: 2, Heading: &TurnHeading{
+			Phases: map[string]TurnHeadingPhase{TurnListening: {}},
+		}, Phases: base},
+		"heading blank text": {Place: TurnAbove, FPS: 2, Heading: &TurnHeading{
+			Phases: map[string]TurnHeadingPhase{TurnListening: {Text: "   "}},
+		}, Phases: base},
+		"heading too long": {Place: TurnAbove, FPS: 2, Heading: &TurnHeading{
+			Phases: map[string]TurnHeadingPhase{TurnListening: {Text: strings.Repeat("a", MaxTurnHeading+1)}},
+		}, Phases: base},
+		"heading hidden char": {Place: TurnAbove, FPS: 2, Heading: &TurnHeading{
+			Phases: map[string]TurnHeadingPhase{TurnListening: {Text: "ok\u202ebad"}},
+		}, Phases: base},
+		"heading newline": {Place: TurnAbove, FPS: 2, Heading: &TurnHeading{
+			Phases: map[string]TurnHeadingPhase{TurnListening: {Text: "line1\nline2"}},
+		}, Phases: base},
+		"words none with color":  {Place: TurnAbove, FPS: 2, Words: &TurnWords{None: true, ReplyColor: "#ffffff"}, Phases: base},
+		"words bad heard color":  {Place: TurnAbove, FPS: 2, Words: &TurnWords{HeardColor: "ffffff"}, Phases: base},
+		"words short color":      {Place: TurnAbove, FPS: 2, Words: &TurnWords{ReplyColor: "#fff"}, Phases: base},
+		"words non-hex color":    {Place: TurnAbove, FPS: 2, Words: &TurnWords{ReplyColor: "#12345g"}, Phases: base},
+		"words bad weight":       {Place: TurnAbove, FPS: 2, Words: &TurnWords{Weight: "heavy"}, Phases: base},
+		"words spacing negative": {Place: TurnAbove, FPS: 2, Words: &TurnWords{LetterSpacing: -1}, Phases: base},
+		"words spacing too wide": {Place: TurnAbove, FPS: 2, Words: &TurnWords{LetterSpacing: MaxTurnLetterSpacing + 1}, Phases: base},
+		"words bad align":        {Place: TurnAbove, FPS: 2, Words: &TurnWords{Align: "left"}, Phases: base},
+		"font blank":             {Place: TurnAbove, FPS: 2, Font: "   ", Phases: base},
+		"font too long":          {Place: TurnAbove, FPS: 2, Font: strings.Repeat("f", MaxTurnFont+1), Phases: base},
+		"font hidden char":       {Place: TurnAbove, FPS: 2, Font: "Font\x00Name", Phases: base},
+		"ring only with fps":     {FPS: 4, Ring: map[string]TurnRing{TurnListening: {Frames: [][]string{ring12("4fc3f7")}, FPS: 1}}},
+		"ring only with font":    {Font: "Comic Neue", Ring: map[string]TurnRing{TurnListening: {Frames: [][]string{ring12("4fc3f7")}, FPS: 1}}},
+		"ring only with words":   {Words: &TurnWords{None: true}, Ring: map[string]TurnRing{TurnListening: {Frames: [][]string{ring12("4fc3f7")}, FPS: 1}}},
+		"ring only with heading": {Heading: &TurnHeading{Phases: map[string]TurnHeadingPhase{TurnListening: {PhaseName: true}}},
+			Ring: map[string]TurnRing{TurnListening: {Frames: [][]string{ring12("4fc3f7")}, FPS: 1}}},
+	}
+	for what, p := range bad {
+		if err := ValidTurnPack(&p, nil); err == nil {
+			t.Errorf("%s: taken", what)
+		}
+	}
+
+	// Turn1 compatibility: a phase without frames ignores any stray fps value.
+	for name, fps := range map[string]int{"above max": MaxTurnFPS + 5, "negative": -1} {
+		stray := TurnPack{
+			Place: TurnBeside,
+			Phases: map[string]TurnPhase{
+				TurnListening: {Frames: []string{"a"}, FPS: 5},
+				TurnReplying:  {Loud: []string{"m0", "m1"}, FPS: fps},
+			},
+		}
+		if err := ValidTurnPack(&stray, nil); err != nil {
+			t.Errorf("turn1 frameless phase with stray fps (%s): %v", name, err)
+		}
 	}
 }

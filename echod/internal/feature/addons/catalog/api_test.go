@@ -607,6 +607,48 @@ func TestADevice1Version(t *testing.T) {
 	}
 }
 
+// A version with turn.style may require turn2 for a pack that relies on turn2 fields; a version
+// without turn.style may not; and a device that does not know turn2 skips the version.
+func TestATurn2Version(t *testing.T) {
+	parse := func(change func(v *Version)) error {
+		c := valid()
+		a := meals()
+		change(&a.Versions[0])
+		c.Addons = append(c.Addons, a)
+		b, _ := json.Marshal(c)
+		_, err := ParseKnown(b)
+		return err
+	}
+	if err := parse(func(v *Version) {
+		v.Capabilities = append(v.Capabilities, addonapi.CapTurnStyle)
+		v.Requires = append(v.Requires, addonapi.LevelTurn1, addonapi.LevelTurn2)
+	}); err != nil {
+		t.Errorf("turn.style requiring turn2: %v", err)
+	}
+	if err := parse(func(v *Version) {
+		v.Requires = append(v.Requires, addonapi.LevelTurn2)
+	}); err == nil {
+		t.Error("turn2 required without turn.style: taken")
+	}
+
+	c := valid()
+	a := meals()
+	a.Versions[0].Capabilities = append(a.Versions[0].Capabilities, addonapi.CapTurnStyle)
+	a.Versions[0].Requires = append(a.Versions[0].Requires, addonapi.LevelTurn1, addonapi.LevelTurn2)
+	c.Addons = append(c.Addons, a)
+	b, _ := json.Marshal(c)
+	was := Features
+	Features = slices.DeleteFunc(slices.Clone(Features), func(f string) bool { return f == addonapi.LevelTurn2 })
+	defer func() { Features = was }()
+	got, err := Parse(b)
+	if err != nil {
+		t.Fatalf("refused where turn2 is unknown: %v", err)
+	}
+	if a, _ := got.Find("meals"); !a.NeedsNewer() {
+		t.Errorf("read where turn2 is unknown as %+v", a)
+	}
+}
+
 // The page's options (page1): a version with screen.full, or with "drawer": false, requires page1 beside
 // screen1; neither goes without the screen capability; a device before page1 skips the version; and its
 // addon.json says the same as its catalog entry.
