@@ -292,10 +292,14 @@ func (u *Firmware) Channel() update.Channel {
 //
 // A fetch that fails leaves the last answer in place, so a device that briefly cannot reach the channel
 // keeps reporting what it knew rather than blanking the card.
-func (u *Firmware) Check(ctx context.Context) {
+func (u *Firmware) Check(ctx context.Context) { _ = u.CheckNow(ctx) }
+
+// CheckNow is Check for somebody waiting on the answer: it says why the channel could not be read. The
+// failure is logged here either way.
+func (u *Firmware) CheckNow(ctx context.Context) error {
 	if !update.Published() {
 		askApp(false)
-		return
+		return nil
 	}
 	channel := u.Channel()
 
@@ -304,17 +308,17 @@ func (u *Firmware) Check(ctx context.Context) {
 		// Checking before the clock is set is ordinary just after boot, and the next check follows.
 		if errors.Is(err, update.ErrClock) {
 			slog.Info("update check waits for the clock", "channel", channel.Label())
-			return
+			return err
 		}
 		slog.Error("checking for an update failed", "channel", channel.Label(), "err", err)
-		return
+		return err
 	}
 
 	// Checks can overlap - on connect, on a channel change, on the schedule - and a slow one for the
 	// channel just left must not replace the answer for the one chosen since.
 	if u.Channel() != channel {
 		slog.Info("update check for a channel no longer followed; dropped", "channel", channel.Label())
-		return
+		return nil
 	}
 	u.mu.Lock()
 	u.found = found
@@ -322,6 +326,7 @@ func (u *Firmware) Check(ctx context.Context) {
 
 	slog.Info("update check", "channel", channel.Label(), "running", layout.Version, "offered", found.Version)
 	u.publish(found)
+	return nil
 }
 
 // command is Home Assistant asking for one of the two things it can ask for. Neither has a reply: what

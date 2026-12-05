@@ -282,13 +282,14 @@ func (u *UI) aboutSettings() []setting {
 	status := u.wifi.status
 	u.mu.Unlock()
 	value := func(id, label, v string) setting { return setting{id: id, label: label, kind: "value", value: v} }
-	return []setting{
-		value("version", word("Version", "Versione"), layout.Version),
+	rows := []setting{value("version", word("Version", "Versione"), layout.Version)}
+	rows = append(rows, u.updateRows()...)
+	return append(rows,
 		value("name", word("Name", "Nome"), config.Get().Device.Name),
 		value("network", "Wi-Fi", status.SSID),
 		value("address", word("Address", "Indirizzo"), status.Address),
 		value("licence", word("Licences", "Licenze"), "MIT, Slint GPLv3"),
-	}
+	)
 }
 
 func (u *UI) settingRows(cat int) []setting {

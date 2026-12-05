@@ -103,6 +103,10 @@ rm -rf "$STAGE"
 mkdir -p "$STAGE/bin" "$STAGE/tools" "$STAGE/overlay" "$STAGE/inputs/apks312"
 cp "$ROOT/bin/echod-arm" "$STAGE/bin/techo5"
 for c in fbprobe audioprobe rebootto btbridge; do cp "$ROOT/bin/$c-arm" "$STAGE/bin/$c"; done
+# Polar's screen program (polar-screen/, a static aarch64 build for the Show 8's 64-bit kernel). The daemon draws
+# nothing itself, so an image without it has no screen: not optional.
+[ -e "$ROOT/bin/polar-screen" ] || { echo "bin/polar-screen is missing: build it in polar-screen/ (cargo build --release --target aarch64-unknown-linux-musl)" >&2; exit 1; }
+cp "$ROOT/bin/polar-screen" "$STAGE/bin/polar-screen"
 # The WebRTC echo canceller helper is C++ built separately (tools/linux/build-aec.sh in WSL); ship it when it is there.
 [ -e "$ROOT/bin/techo5-aec-arm" ] && cp "$ROOT/bin/techo5-aec-arm" "$STAGE/bin/techo5-aec"
 # The Spotify Connect receiver (librespot, Rust) is built separately too (tools/linux/build-librespot.sh in WSL).

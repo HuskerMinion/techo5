@@ -73,7 +73,8 @@ type UI struct {
 	wifi     wifiState
 	entry    entryState
 	update   updateState
-	preview  time.Time // an alarm's page shown for a look until then
+	checked  updateCheck // the check asked for in the settings
+	preview  time.Time   // an alarm's page shown for a look until then
 
 	actions map[string]func(text string) // what the view on screen can do, the Run goroutine's
 	frames  frames

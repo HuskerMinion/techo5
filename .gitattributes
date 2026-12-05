@@ -4,7 +4,6 @@
 *.sh text eol=lf
 *.py text eol=lf
 # Run by the unit at boot.
-tools/polar/rc.local text eol=lf
 tools/linux/init text eol=lf
 tools/linux/slotctl text eol=lf
 tools/linux/bootctl text eol=lf

@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Install TECHO5 on an Echo Show running LineageOS 18.1, or straight from TWRP, in one command.
+"""Install Polar on an Echo Show 8 1st gen running LineageOS 18.1, or straight from TWRP, in one command.
+
+This is TECHO5's installer, installing Polar's root filesystem. Polar draws the Show 8's panel only, so the
+other boards described below are refused. The boot image is TECHO5's, pinned by version and SHA-256.
 
 Three boards install the same way and run the same daemon, which tells them apart at run time from the
 panel the bootloader names in the kernel command line: the Echo Show 5 2nd gen (cronos), the Show 5
@@ -66,12 +69,18 @@ import zipfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from techo5lib import (CONSOLE_TECHO5, LET_ADD_HELP, LET_ADD_MARKER, Adb, Console, Fail, Fastboot, Release,  # noqa: E402
-                       ask_name, ask_wifi, check_gift, check_let_add, check_let_add_release, check_serial_access, collect_evidence, confirm,
-                       console_hint, default_dir, fail, fetch_json, let_add_done, list_consoles, md5, need,
+                       ask_name, ask_wifi, check_gift, check_let_add, check_serial_access, collect_evidence, confirm,
+                       console_hint, default_dir, download_checked, fail, let_add_done, list_consoles, md5, need,
                        new_api_key, note, pick_unit, run_main, step, valid_api_key, wait_for, wifi_conf,
                        write_private)
 
-REPO = 'HuskerMinion/techo5'
+# Where Polar's releases (the root filesystem and its signed manifest) come from.
+REPO = 'fraa2a/polar'
+# Polar changes nothing in the kernel, so the boot image is TECHO5's own, from the release below. Polar's
+# screen program draws the 1st gen Echo Show 8's panel only, so that is the one image there is.
+BOOT_IMAGE_URL = 'https://github.com/HuskerMinion/techo5/releases/download/v1.6.64/techo5-boot-crown-v1.6.64.img'
+BOOT_IMAGE_SHA256 = '3ad9c6cfdf6813f6206b21894670e318f010acb4adfddd2ed831c85a70ed104d'
+SUPPORTED_BOARD = 'crown'
 # The LineageOS kernel commit TECHO5's kernel is rebuilt from: the vendor modules only load on it.
 # All three boards run this same commit, which is why one daemon and one installer serve them.
 KERNEL_RELEASE = '4.9.337-g8d928c5176cc'
@@ -497,68 +506,13 @@ def default_key_file(backup):
     return old if os.path.exists(old) and not os.path.exists(new) else new
 
 
-def show_version(tag):
-    m = re.match(r'^v(\d+)\.(\d+)\.(\d+)$', tag)
-    return tuple(int(x) for x in m.groups()) if m else None
-
-
-def boot_name(dev, tag):
-    """What a release calls the boot image for this board: each has its own kernel configuration and
-    device trees, so a 1st gen Show 5 or a Show 8 needs the one built for it. The 2nd gen Show 5 is
-    the unqualified name, because it was the first."""
-    return 'techo5-boot-%s.img' % tag if dev == 'cronos' else 'techo5-boot-%s-%s.img' % (dev, tag)
-
-
-def list_releases():
-    """Every release GitHub lists, newest first. The list comes a page at a time, and there are far
-    more releases than one page holds, so it is read until a page comes back empty."""
-    releases = []
-    page = 1
-    while True:
-        got = fetch_json('https://api.github.com/repos/%s/releases?per_page=100&page=%d' % (REPO, page))
-        if not got:
-            return releases
-        releases += got
-        page += 1
-
-
-def boot_image(rel, work, dev):
-    """The release's boot image for this generation, or, when it carries none (the boot image changes
-    rarely, so most releases don't), the one from the newest earlier Show release that does."""
-    name = boot_name(dev, rel.version)
-    if rel.signed(name):
-        return rel.asset(name)
-    want = show_version(rel.version)
-    try:
-        releases = list_releases()
-    except Exception as e:
-        code = getattr(e, 'code', None)
-        hint = (' GitHub allows an anonymous computer only 60 requests an hour, so wait a while and run '
-                'this again.') if code in (403, 429) else ''
-        fail('release %s has no boot image of its own, and the GitHub list of earlier releases could not '
-             'be read (%s).%s Run this again later, or pass the boot image with --boot.'
-             % (rel.version, e, hint))
-    for r in releases:
-        v = show_version(r['tag_name'])
-        name = boot_name(dev, r['tag_name'])
-        if not (v and want and v < want and any(x['name'] == name for x in r['assets'])):
-            continue
-        # An image is only usable when that release's signed manifest names it. A checksum in
-        # SHA256SUMS is not enough: nothing signs that file, so it proves only that whoever served the
-        # image also served the list. Releases made before the manifest covered boot images are passed
-        # over here rather than trusted, which is why the search keeps going.
-        earlier = Release(REPO, r['tag_name'], work)
-        if not earlier.signed(name):
-            note('release %s has %s but does not name it in its signed manifest; looking further back'
-                 % (r['tag_name'], name))
-            continue
-        note('release %s has no boot image of its own; using %s\'s' % (rel.version, r['tag_name']))
-        return earlier.asset(name)
-    fail('no release up to %s names a boot image for the %s in its signed manifest, so this computer '
-         'has no way to tell the real one from a substitute. Releases before the manifest covered boot '
-         'images carry one only in SHA256SUMS, which nothing signs. Install from a newer release, or '
-         'build the boot image yourself (docs/building.md) and pass it with --boot.'
-         % (rel.version, dev))
+def boot_image(work):
+    """TECHO5's boot image, unchanged (Polar does not touch the kernel), kept only when it matches
+    the SHA-256 above."""
+    out = os.path.join(work, BOOT_IMAGE_URL.rsplit('/', 1)[1])
+    os.makedirs(work, exist_ok=True)
+    download_checked(BOOT_IMAGE_URL, out, BOOT_IMAGE_SHA256)
+    return out
 
 
 # The unlock the Show 5 2nd gen install is tested on, amonet-cronos v2.0.1, as its bootloader names
@@ -908,6 +862,9 @@ def main():
     if dev not in BOARDS:
         fail("%s reports '%s', which is none of: %s"
              % (a.serial, dev, ', '.join('%s (%s)' % (b, n) for b, n in BOARDS.items())))
+    if dev != SUPPORTED_BOARD:
+        fail("Polar runs on the %s only; %s is a %s, whose screen it cannot draw. TECHO5 supports it."
+             % (BOARDS[SUPPORTED_BOARD], a.serial, BOARDS[dev]))
     if twrp:
         zdev = lineage_board(a.lineage_zip)
         if zdev != dev:
@@ -993,7 +950,6 @@ def main():
     step('the release')
     rel = Release(REPO, a.release, a.work)
     version = rel.version
-    check_let_add_release(a, None if a.rootfs else rel.version)
     if a.rootfs:
         rootfs = os.path.abspath(a.rootfs)
         note('root filesystem: your own, %s' % rootfs)
@@ -1004,16 +960,16 @@ def main():
         boot = os.path.abspath(a.boot)
         note('boot image: your own, %s' % boot)
     else:
-        boot = boot_image(rel, a.work, dev)
+        boot = boot_image(a.work)
         note('boot image %s checked' % os.path.basename(boot))
     if a.dry_run:
-        print('\nDry run: TECHO5 %s downloaded and checked in %s; nothing written to the unit.' % (version, rel.dir))
+        print('\nDry run: Polar %s downloaded and checked in %s; nothing written to the unit.' % (version, rel.dir))
         return
 
     if twrp:
         # From TWRP the first thing written is userdata, so the one question comes before it.
         confirm(a.force, [
-            "About to install TECHO5 %s on %s (%s) %s, from TWRP." % (version, a.serial, BOARDS[dev], as_name),
+            "About to install Polar %s on %s (%s) %s, from TWRP." % (version, a.serial, BOARDS[dev], as_name),
             "This formats userdata (Fire OS's data), installs LineageOS for its drivers without starting it,",
             "flashes TECHO5's boot image, then erases the system partition (mmcblk0p12) to make the slot store.",
         ])
@@ -1073,7 +1029,7 @@ def main():
     # a LineageOS unit, so this is the last moment a "no" leaves it as it was.
     if not twrp:
         confirm(a.force, [
-            "About to install TECHO5 %s on %s (%s) %s." % (version, a.serial, BOARDS[dev], as_name),
+            "About to install Polar %s on %s (%s) %s." % (version, a.serial, BOARDS[dev], as_name),
             "This flashes TECHO5's boot image, then erases LineageOS's system partition (mmcblk0p12) to",
             'make the slot store. The way back is in docs/install.md.',
         ])
@@ -1196,9 +1152,9 @@ def main():
         print('before looking for a fault. If its screen says RESCUE instead, see "If the install stops at the slot')
         print('store" in docs/install.md: ' + BY_HAND)
     elif gift:
-        print("\nDone. TECHO5 %s runs from slot a; the slot commits itself after five healthy minutes." % version)
+        print("\nDone. Polar %s runs from slot a; the slot commits itself after five healthy minutes." % version)
     else:
-        print("\nDone. '%s' runs TECHO5 %s from slot a; the slot commits itself after five healthy minutes." % (a.name, version))
+        print("\nDone. '%s' runs Polar %s from slot a; the slot commits itself after five healthy minutes." % (a.name, version))
     if gift:
         print("\nThe Show's screen is now showing its own setup. It can be unplugged and given away as it is.")
         print("Its owner's Home Assistant can add it with nothing typed.")
