@@ -711,9 +711,9 @@ func (s *Server) Touch(id, on, block string, rev uint64) bool {
 
 // Change is a tap that changed one of the add-on's blocks on the screen, as the display found it in the
 // layout of revision rev, and what it made it: a stepper's number (a float64, held to the stepper's range
-// and places) or a toggle's on or off (a bool). The add-on is told (change), when the block is one of
+// and places), a toggle's on or off (a bool), or the dot of page dots it lit (a float64, one of its dots). The add-on is told (change), when the block is one of
 // those in what is in view, unchanged since rev, as for Touch, and value is of its kind. Change says
-// whether it was told. A tap on a stepper is a person asking something of the add-on,
+// whether it was told. A tap on a stepper (or a toggle, or a dot) is a person asking something of the add-on,
 // as a tap on its button is, and nothing more: what the add-on does after it (a patch) is not.
 func (s *Server) Change(id, on, block string, rev uint64, value any) bool {
 	sc, ok := s.shownWith(id, on)
@@ -726,10 +726,19 @@ func (s *Server) Change(id, on, block string, rev uint64, value any) bool {
 	}
 	switch v := value.(type) {
 	case float64:
-		if b.Type != addonapi.BlockStepper {
+		switch b.Type {
+		case addonapi.BlockStepper:
+			value = b.Clamped(v)
+		case addonapi.BlockDots:
+			// One of its dots, or nothing: a dot past the end is no dot a finger was on.
+			n, ok := b.Dot(v)
+			if !ok {
+				return false
+			}
+			value = float64(n)
+		default:
 			return false
 		}
-		value = b.Clamped(v)
 	case bool:
 		if b.Type != addonapi.BlockToggle {
 			return false

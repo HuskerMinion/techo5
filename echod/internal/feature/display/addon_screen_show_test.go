@@ -77,6 +77,8 @@ func TestAddonPreviews(t *testing.T) {
 		// Buttons and chips wider than what they hold: their icon and label in their middle.
 		h.set("meals", addonapi.OnPage, widePage(), addonNow)
 		frame("addon-wide", scene{addonPage: addonPageOf(h, "meals")})
+		h.set("meals", addonapi.OnPage, dotsPage(), addonNow)
+		frame("addon-dots", scene{addonPage: addonPageOf(h, "meals")})
 		// More than a column or a card has room for: what does not fit whole is left out, never drawn
 		// over its neighbors or cut through.
 		h.set("meals", addonapi.OnPage, overflowPage(), addonNow)
@@ -580,6 +582,86 @@ func TestAddonStepperAndToggleFingers(t *testing.T) {
 	// A new scene: what the screen showed of the toggle is dropped.
 	if lay = draw(); value(lay, "warm") != true {
 		t.Error("a new scene kept the toggle as a tap left it")
+	}
+}
+
+// A tap on a page dot lights it on the screen at once and sends the add-on its number, with the revision
+// of the layout the finger was on, as a stepper's − and + do; a tap on the dot lit already does nothing.
+// The add-on's own patch takes over from what the screen showed, and a new scene drops it.
+func TestAddonDotsFingers(t *testing.T) {
+	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	h := sampleHost(t, dotsPage())
+	useHost(t, h)
+	img := image.NewRGBA(image.Rect(0, 0, showWide, showHigh))
+	d := &Display{on: true, poke: make(chan struct{}, 1), r: newRenderer(img)}
+	d.openAddon("meals", "Meals")
+	draw := func() *sceneLayout {
+		s := scene{now: addonNow, phase: "idle"}
+		d.addonScene(&s, addonNow)
+		d.r.draw(s)
+		d.r.zmu.Lock()
+		defer d.r.zmu.Unlock()
+		return d.r.addon.pageAt.lay
+	}
+	tap := func(lay *sceneLayout, n int) {
+		t.Helper()
+		for i, b := range lay.boxes {
+			if b.dot && b.tap == "step_dots" && b.step == n {
+				_, r := lay.at(i, nil, image.Point{})
+				d.gesture(touch.Gesture{Kind: touch.Tap, X: r.Min.X + r.Dx()/2, Y: r.Min.Y + r.Dy()/2})
+				return
+			}
+		}
+		t.Fatalf("no dot %d", n)
+	}
+	lit := func(lay *sceneLayout) any {
+		for _, b := range lay.boxes {
+			if b.dot && b.tap == "step_dots" {
+				return changeValue(b.b)
+			}
+		}
+		return nil
+	}
+	lay := draw()
+	tap(lay, 5)
+	sc, _ := h.Scene("meals", addonapi.OnPage)
+	if !h.said("change meals page step_dots 5") || h.revs[len(h.revs)-1] != sc.Rev {
+		t.Fatalf("a tap on dot 5: %v %v", h.calls, h.revs)
+	}
+	if lay = draw(); lit(lay) != 5.0 {
+		t.Errorf("dot %v is lit after a tap on 5, not 5 at once", lit(lay))
+	}
+	// A tap on the dot lit already sends nothing.
+	n := len(h.calls)
+	tap(lay, 5)
+	if len(h.calls) != n {
+		t.Errorf("a tap on the lit dot sent %v", h.calls[n:])
+	}
+	// The add-on lights another (a patch): that is what shows.
+	page := dotsPage()
+	page.Children[2].Children[1] = addonapi.Dots("step_dots", 8, 6)
+	page.Children[2].Children[1].Weight = 1
+	h.patch("meals", addonapi.OnPage, page, addonNow)
+	if lay = draw(); lit(lay) != 6.0 {
+		t.Errorf("after the add-on's patch dot %v is lit", lit(lay))
+	}
+	// A patch that takes dots away from under a tapped one not yet answered: the held dot would be past
+	// the last and light none, so the add-on's own lit dot shows.
+	tap(lay, 7)
+	if lay = draw(); lit(lay) != 7.0 {
+		t.Fatalf("dot %v is lit after a tap on 7", lit(lay))
+	}
+	page.Children[2].Children[1] = addonapi.Dots("step_dots", 7, 6)
+	page.Children[2].Children[1].Weight = 1
+	h.patch("meals", addonapi.OnPage, page, addonNow)
+	if lay = draw(); lit(lay) != 6.0 {
+		t.Errorf("after a patch down to 7 dots, dot %v is lit, not the add-on's 6", lit(lay))
+	}
+	// A new scene: what the screen showed is dropped.
+	tap(lay, 0)
+	h.set("meals", addonapi.OnPage, dotsPage(), addonNow)
+	if lay = draw(); lit(lay) != 2.0 {
+		t.Errorf("a new scene kept dot %v lit as a tap left it", lit(lay))
 	}
 }
 

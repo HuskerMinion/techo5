@@ -167,7 +167,8 @@ func (d *fake) screenKeys(verb, rest string) {
 			d.say("touch takes the id of a button or a chip on the %s in view: touch ID [page|card]", on)
 		}
 	case "change":
-		// A tap on a stepper's − or + (the number it makes it) or on a toggle (on or off).
+		// A tap on a stepper's − or + (the number it makes it), on a toggle (on or off) or on one of page
+		// dots (the dot's number, from 0).
 		on := arg(2, addonapi.OnPage)
 		sc, _ := d.srv.Scene(d.id, on)
 		var v any
@@ -182,7 +183,7 @@ func (d *fake) screenKeys(verb, rest string) {
 			}
 		}
 		if len(args) == 0 || v == nil || !d.srv.Change(d.id, on, args[0], sc.Rev, v) {
-			d.say("change takes a stepper's id and a number, or a toggle's and on or off, on the %s in view: change ID VALUE [page|card]", on)
+			d.say("change takes a stepper's id and a number, a toggle's and on or off, or page dots' and a dot's number, on the %s in view: change ID VALUE [page|card]", on)
 		}
 	case "swipe":
 		if !d.srv.Swipe(d.id, arg(0, "")) {

@@ -80,6 +80,8 @@ func TestSpotAddonPreviews(t *testing.T) {
 	controls.Children = []addonapi.Block{controls.Children[1], controls.Children[2], controls.Children[4]}
 	h.set("meals", addonapi.OnPage, controls, spotAddonNow)
 	spotFrame(t, dir, "addon-controls", roundScene{addonPage: addonPageOf(h, "meals")})
+	h.set("meals", addonapi.OnPage, dotsPage(), spotAddonNow)
+	spotFrame(t, dir, "addon-dots", roundScene{addonPage: addonPageOf(h, "meals")})
 	h.set("meals", addonapi.OnPage, overflowPage(), spotAddonNow)
 	spotFrame(t, dir, "addon-overflow", roundScene{addonPage: addonPageOf(h, "meals"), timers: sampleTimers()})
 	over := addonPageOf(h, "meals")

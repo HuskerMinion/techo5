@@ -544,7 +544,7 @@ const help = `the keyboard's commands:
   shutdown [WHY]        the add-on is told it is about to be stopped: restart, update, reboot, stop or remove
   tile                  tap the add-on's tile under the Add-ons tab: its page comes up
   touch ID [page|card]  tap the button, chip or list item of this id on the page (or the card) in view
-  change ID VALUE [page|card] a tap on a stepper (VALUE, the number it makes it) or a toggle (on or off)
+  change ID VALUE [page|card] a tap on a stepper (VALUE, the number it makes it), a toggle (on or off) or page dots (the dot's number, from 0)
   swipe left|right      swipe across the page in view
   back                  the back gesture on the page in view
   shown page|card on|off the page or the card comes into view, or goes (a ring covering it, say); the add-on
