@@ -3,6 +3,7 @@ package serve
 import (
 	"bytes"
 	"encoding/json"
+	"slices"
 	"sync"
 	"time"
 
@@ -70,7 +71,24 @@ func (s *Server) AnyGranted(c string) bool {
 
 // Turn is a turn that is over, for the add-ons granted voice.events. It never carries the words.
 func (s *Server) Turn(r addonapi.TurnReport) {
-	s.emitWith(addonapi.CapVoiceEvents, addonapi.EventTurn, r)
+	s.emitDevice1(addonapi.CapVoiceEvents, addonapi.EventTurn, r)
+}
+
+// emitDevice1 is emitWith for stage 4's events under an older capability: only to the add-ons whose
+// listing requires device1, so one installed for that capability before them is not sent more than its
+// owner agreed to.
+func (s *Server) emitDevice1(cap, event string, data any) {
+	s.mu.Lock()
+	var ids []string
+	for id, a := range s.addons {
+		if a.grant.Has(cap) && slices.Contains(a.grant.Levels, addonapi.LevelDevice1) {
+			ids = append(ids, id)
+		}
+	}
+	s.mu.Unlock()
+	for _, id := range ids {
+		s.Emit(id, event, data)
+	}
 }
 
 // NearMiss is a wake word that came close and fell short, for the add-ons granted voice.events: at most
@@ -82,7 +100,7 @@ func (s *Server) NearMiss(m addonapi.NearMiss) {
 	if f.missHeld == nil && now.Sub(f.missAt) >= nearMissEvery {
 		f.missAt = now
 		f.mu.Unlock()
-		s.emitWith(addonapi.CapVoiceEvents, addonapi.EventNearMiss, m)
+		s.emitDevice1(addonapi.CapVoiceEvents, addonapi.EventNearMiss, m)
 		return
 	}
 	if f.missHeld == nil || m.Peak > f.missHeld.Peak {
@@ -104,7 +122,7 @@ func (s *Server) nearMissFlush() {
 	f.missHeld, f.missWait, f.missAt = nil, nil, s.Now()
 	f.mu.Unlock()
 	if held != nil {
-		s.emitWith(addonapi.CapVoiceEvents, addonapi.EventNearMiss, *held)
+		s.emitDevice1(addonapi.CapVoiceEvents, addonapi.EventNearMiss, *held)
 	}
 }
 

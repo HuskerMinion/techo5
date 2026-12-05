@@ -1395,8 +1395,9 @@ Stage 4 tells an add-on more about the device it runs on and the turns it hears,
 clocks, kiosks and add-ons that watch how well the voice works over time (#882). Every part is read
 only: nothing here changes a setting of the device, turns its microphones on, or carries words or
 audio. A version with `buttons`, `device.state` or `alarms.read` requires `device1` beside `api1`, so a
-device before stage 4 skips it. A version with `voice.events` that relies on the `turn` and `near_miss`
-events may require `device1` too, and the catalog takes that. The events below that need no capability
+device before stage 4 skips it. The `turn` and `near_miss` events go only to a version with `voice.events`
+that requires `device1` too: one listed before them (or without `device1`) is never sent them, since its
+owner agreed to less. The events below that need no capability
 (`locale`, `shutdown`) are simply not sent by a device before stage 4; an add-on that does without them
 needs no `device1`. An add-on ignores an event, or a field of an answer, it does not know: a newer
 device may send it.
