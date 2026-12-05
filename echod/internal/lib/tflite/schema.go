@@ -95,6 +95,7 @@ const (
 	OpSoftmax        Op = 25
 	OpConcatenation  Op = 2
 	OpPad            Op = 34
+	OpGather         Op = 36
 	OpTranspose      Op = 39
 	OpMean           Op = 40
 	OpSub            Op = 41
@@ -102,6 +103,7 @@ const (
 	OpSqueeze        Op = 43
 	OpStridedSlice   Op = 45
 	OpExp            Op = 47
+	OpTopK           Op = 48
 	OpMaximum        Op = 55
 	OpMinimum        Op = 57
 	OpExpandDims     Op = 70
@@ -117,6 +119,7 @@ const (
 	OpFill           Op = 94
 	OpLeakyRelu      Op = 98
 	OpSquaredDiff    Op = 99
+	OpAbs            Op = 101
 	OpSplitV         Op = 102
 	OpQuantize       Op = 114
 	OpBatchMatMul    Op = 126
@@ -132,6 +135,7 @@ var opNames = map[Op]string{
 	OpLogistic: "LOGISTIC", OpMaxPool2D: "MAX_POOL_2D", OpMul: "MUL", OpRelu: "RELU",
 	OpRelu6: "RELU6", OpReshape: "RESHAPE", OpSoftmax: "SOFTMAX", OpPad: "PAD",
 	OpTranspose: "TRANSPOSE", OpMean: "MEAN", OpSub: "SUB", OpDiv: "DIV",
+	OpGather: "GATHER", OpTopK: "TOPK_V2", OpAbs: "ABS",
 	OpSqueeze: "SQUEEZE", OpStridedSlice: "STRIDED_SLICE", OpExp: "EXP",
 	OpMaximum: "MAXIMUM", OpMinimum: "MINIMUM", OpExpandDims: "EXPAND_DIMS",
 	OpLog: "LOG", OpSum: "SUM", OpSqrt: "SQRT", OpRsqrt: "RSQRT",
@@ -397,8 +401,15 @@ func (o *OpDesc) decodeOptions(t table, present bool) {
 		o.pool.filterH = int(t.i32f(4, 1))
 		o.pool.act = Activation(t.u8f(5, 0))
 
-	case OpAdd, OpSub, OpMul, OpDiv, OpFullyConnected, OpConcatenation:
+	case OpAdd, OpSub, OpMul, OpDiv, OpFullyConnected:
 		o.act = Activation(t.u8f(0, 0))
+
+	case OpConcatenation:
+		o.axis = int(t.i32f(0, 0))
+		o.act = Activation(t.u8f(1, 0))
+
+	case OpGather:
+		o.axis = int(t.i32f(0, 0))
 
 	case OpMean, OpSum, OpReduceMax, OpReduceProd:
 		o.keepDims = t.boolf(0, false)

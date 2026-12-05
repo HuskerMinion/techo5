@@ -50,6 +50,24 @@ func badInputModel() []byte {
 // is not a model at all. The answer for all of them is microWakeWord, because that engine reports the
 // load failure properly a moment later, and the point here is that there is an answer rather than a
 // panic on whichever goroutine was listing the models.
+func TestJarvisV6ManifestSelectsTheMultiModelEngine(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "jarvis_v6.tflite"), []byte("synthetic"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	manifest := `{"type":"jarvis-v6","wake_word":"Jarvis","model":"jarvis_v6.tflite","trained_languages":["it"]}`
+	if err := os.WriteFile(filepath.Join(dir, "jarvis_v6.json"), []byte(manifest), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	models, err := Installed(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(models) != 1 || models[0].Kind != KindJarvisV6 || models[0].Phrase != "Jarvis" || models[0].Languages[0] != "it" {
+		t.Fatalf("V6 manifest read as %+v", models)
+	}
+}
+
 func TestKindOfAnswersForAnyFile(t *testing.T) {
 	dir := t.TempDir()
 

@@ -35,6 +35,7 @@ type Kind string
 const (
 	KindOpenWakeWord  Kind = "openwakeword"
 	KindMicroWakeWord Kind = "microwakeword"
+	KindJarvisV6      Kind = "jarvis-v6"
 )
 
 type Model struct {
@@ -209,6 +210,11 @@ func load(dir, id string) Model {
 			m.Path = named
 			m.Config.ModelPath = m.Path
 		}
+	}
+	// A V6 manifest is explicit because its conversation head is an
+	// OpenWakeWord-shaped tensor, but it is only one of the six V6 models.
+	if man.Type == string(KindJarvisV6) {
+		m.Kind = KindJarvisV6
 	}
 	m.Retired = !m.Uploaded && !m.FromHomeAssistant && isRetired(hash)
 

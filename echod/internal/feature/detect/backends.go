@@ -43,6 +43,9 @@ type backend interface {
 
 // newBackend builds the engine for one of them.
 func newBackend(k wake.Kind) (backend, error) {
+	if k == wake.KindJarvisV6 {
+		return &jarvisV6Backend{}, nil
+	}
 	if k == wake.KindOpenWakeWord {
 		front, err := oww.New()
 		if err != nil {

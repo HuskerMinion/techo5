@@ -3,6 +3,7 @@ package tflite
 import (
 	"fmt"
 	"math"
+	"sort"
 )
 
 func broadcastShape(a, b []int) ([]int, error) {
@@ -109,6 +110,126 @@ func elementwise(f func(a, b float32) float32) kernel {
 		}
 		return nil
 	}
+}
+
+func concatenate(o *OpDesc, in, out []*Tensor) error {
+	if len(in) == 0 {
+		return fmt.Errorf("concatenation has no inputs")
+	}
+	rank := len(in[0].Shape)
+	axis := o.axis
+	if axis < 0 {
+		axis += rank
+	}
+	if axis < 0 || axis >= rank {
+		return fmt.Errorf("concatenation axis %d out of range", o.axis)
+	}
+	shape := append([]int(nil), in[0].Shape...)
+	shape[axis] = 0
+	for _, x := range in {
+		if x.Type != Float32 || len(x.Shape) != rank {
+			return fmt.Errorf("concatenation inputs must be float32 with equal rank")
+		}
+		for d := range rank {
+			if d != axis && x.Shape[d] != in[0].Shape[d] {
+				return fmt.Errorf("concatenation shapes differ on axis %d", d)
+			}
+		}
+		shape[axis] += x.Shape[axis]
+	}
+	y := out[0]
+	y.resize(shape)
+	outer, inner := 1, 1
+	for _, n := range shape[:axis] {
+		outer *= n
+	}
+	for _, n := range shape[axis+1:] {
+		inner *= n
+	}
+	target := 0
+	for row := 0; row < outer; row++ {
+		for _, x := range in {
+			count := x.Shape[axis] * inner
+			start := row * count
+			for _, value := range x.F32[start : start+count] {
+				y.F32[target] = activate(value, o.act)
+				target++
+			}
+		}
+	}
+	return nil
+}
+
+func gather(o *OpDesc, in, out []*Tensor) error {
+	x, indices, y := in[0], in[1], out[0]
+	if x.Type != Float32 || indices.Type != Int32 {
+		return fmt.Errorf("gather requires float32 data and int32 indices")
+	}
+	rank := len(x.Shape)
+	axis := o.axis
+	if axis < 0 {
+		axis += rank
+	}
+	if axis < 0 || axis >= rank {
+		return fmt.Errorf("gather axis %d out of range", o.axis)
+	}
+	outer, inner := 1, 1
+	for _, n := range x.Shape[:axis] {
+		outer *= n
+	}
+	for _, n := range x.Shape[axis+1:] {
+		inner *= n
+	}
+	shape := append([]int(nil), x.Shape...)
+	shape[axis] = len(indices.I32)
+	y.resize(shape)
+	target := 0
+	for row := 0; row < outer; row++ {
+		for _, raw := range indices.I32 {
+			index := int(raw)
+			if index < 0 {
+				index += x.Shape[axis]
+			}
+			if index < 0 || index >= x.Shape[axis] {
+				return fmt.Errorf("gather index %d out of range", raw)
+			}
+			start := (row*x.Shape[axis] + index) * inner
+			target += copy(y.F32[target:], x.F32[start:start+inner])
+		}
+	}
+	return nil
+}
+
+func topK(o *OpDesc, in, out []*Tensor) error {
+	x, kTensor := in[0], in[1]
+	if x.Type != Float32 || len(x.Shape) == 0 || len(kTensor.I32) != 1 {
+		return fmt.Errorf("invalid top-k inputs")
+	}
+	n := x.Shape[len(x.Shape)-1]
+	k := int(kTensor.I32[0])
+	if k < 0 || k > n {
+		return fmt.Errorf("top-k=%d for %d values", k, n)
+	}
+	shape := append([]int(nil), x.Shape...)
+	shape[len(shape)-1] = k
+	values, indices := out[0], out[1]
+	values.resize(shape)
+	indices.Type = Int32
+	indices.resize(shape)
+	rows := x.Count() / n
+	for row := 0; row < rows; row++ {
+		order := make([]int, n)
+		for i := range order {
+			order[i] = i
+		}
+		data := x.F32[row*n : (row+1)*n]
+		sort.SliceStable(order, func(i, j int) bool { return data[order[i]] > data[order[j]] })
+		for i := 0; i < k; i++ {
+			values.F32[row*k+i] = data[order[i]]
+			indices.I32[row*k+i] = int32(order[i])
+		}
+	}
+	return nil
 }
 
 func leakyRelu(o *OpDesc, in, out []*Tensor) error {
@@ -277,7 +398,10 @@ func reshape(o *OpDesc, in, out []*Tensor) error {
 	x, y := in[0], out[0]
 
 	var target []int
-	if len(in) > 1 && in[1] != nil && len(in[1].I32) > 0 {
+	if len(in) > 1 && in[1] != nil {
+		// An explicitly empty shape vector is a scalar reshape, not a missing
+		// target. V6 uses it after reducing its norm to one value.
+		target = make([]int, 0, len(in[1].I32))
 		for _, v := range in[1].I32 {
 			target = append(target, int(v))
 		}
@@ -399,10 +523,14 @@ func init() {
 		OpSqrt:   unary(func(v float32) float32 { return float32(math.Sqrt(float64(v))) }),
 		OpRsqrt:  unary(func(v float32) float32 { return 1 / float32(math.Sqrt(float64(v))) }),
 		OpSquare: unary(func(v float32) float32 { return v * v }),
+		OpAbs:    unary(func(v float32) float32 { return float32(math.Abs(float64(v))) }),
 		OpRelu:   unary(func(v float32) float32 { return max(v, 0) }),
 		OpRelu6:  unary(func(v float32) float32 { return min(max(v, 0), 6) }),
 
-		OpLeakyRelu: leakyRelu,
+		OpLeakyRelu:     leakyRelu,
+		OpConcatenation: concatenate,
+		OpGather:        gather,
+		OpTopK:          topK,
 
 		OpMean:      reduceOp(0, func(a, v float32) float32 { return a + v }, true),
 		OpSum:       reduceOp(0, func(a, v float32) float32 { return a + v }, false),
