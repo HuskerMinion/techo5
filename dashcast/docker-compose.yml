@@ -3,7 +3,7 @@
 #   docker compose up -d
 services:
   dashcast:
-    image: ghcr.io/huskerminion/techo5-dashcast:latest
+    image: ghcr.io/fraa2a/polar-dashcast:latest
     # or build it from this folder:
     # build: .
     restart: unless-stopped
