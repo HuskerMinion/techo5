@@ -53,6 +53,9 @@ const (
 	// LevelTurn2 extends turn.style packs with per-phase headings, word styling or picture-only mode,
 	// installed font selection, and a pack frame rate overridden per phase (turn.go).
 	LevelTurn2 = "turn2"
+	// LevelPage1 is the page's options: a page on the whole screen (screen.full), and an add-on whose
+	// tile is left out of the drawer's Add-ons tab (addon.json's "drawer": false).
+	LevelPage1 = "page1"
 )
 
 // EnvSocket names the environment variable the daemon gives an add-on the socket's path in.
@@ -105,6 +108,10 @@ const (
 	// with the volume buttons or on the setup page; it is in bold, and needs CapScreen and a command
 	// or a switch from Home Assistant.
 	CapScreenHold = "screen.hold"
+	// CapScreenFull ("page1") has the add-on's page drawn on the whole screen, without the name bar:
+	// the daemon still draws the way out, a × over the scene in a corner, and a swipe down from the top
+	// edge leaves as well. It needs CapScreen.
+	CapScreenFull = "screen.full"
 	// CapPanel ("panel1") lets the add-on take the whole display panel (DRM master or framebuffer) when
 	// asked, receive calibrated touch and Back events while it holds it, and play 48 kHz stereo PCM
 	// through the device's speaker; it is in bold, and needs CapScreen.
@@ -127,7 +134,7 @@ const CapTurnStyle = "turn.style"
 
 // Capabilities is every capability this level knows, in the order the consent screen lists them.
 var Capabilities = []string{CapCommands, CapEvents, CapSpeak, CapSound, CapTimers, CapKeepAwake, CapSettings,
-	CapEntities, CapMedia, CapScreen, CapScreenHold, CapPanel, CapTurnStyle, CapVoiceEvents, CapVoiceTranscripts, CapHARead, CapHACall, CapLibraryRead,
+	CapEntities, CapMedia, CapScreen, CapScreenFull, CapScreenHold, CapPanel, CapTurnStyle, CapVoiceEvents, CapVoiceTranscripts, CapHARead, CapHACall, CapLibraryRead,
 	CapButtons, CapDeviceState, CapAlarmsRead}
 
 // Ops an add-on can ask for.

@@ -218,6 +218,7 @@ type addonPageView struct {
 	sc       hostScene
 	has      bool   // false: the add-on has set no page yet, and the page says it is waited for
 	held     bool   // true: the add-on holds the screen on its page (no way out on the bar, no swipes)
+	full     bool   // true: the page has the whole screen, its way out a × over it in a corner (screen.full)
 	local    uint64 // the generation of the steppers' and toggles' values shown ahead of the add-on, in sc
 	scrolls  [maxSceneLists]int
 	images   sceneImages
@@ -347,6 +348,37 @@ func (p *paint) addonPageRooms() (bar, close, content image.Rectangle) {
 	return bar, close, content
 }
 
+// addonFullRooms are a whole-screen page's (screen.full) way out and content: the content the screen
+// less its margins, the way out over it, in the top right corner on the Show and at the foot of the
+// circle on the Spot, where the page's way out always is there.
+func (p *paint) addonFullRooms() (close, content image.Rectangle) {
+	if p.round {
+		c := p.w / 2
+		return image.Rect(c-26, p.h-62, c+26, p.h-10), image.Rect(76, 56, p.w-76, p.h-74)
+	}
+	in, side := p.s(cardInBase), p.s(44)
+	return image.Rect(p.w-in-side, in, p.w-in, in+side), image.Rect(in, in, p.w-in, p.h-in)
+}
+
+// addonTopEdge is how near the top a swipe down starts to leave a whole-screen page: as tall as the name
+// bar it has in place of, so the finger that would have reached for the bar's way out finds one there.
+func (p *paint) addonTopEdge() int {
+	if p.round {
+		return 96
+	}
+	return p.s(addonBarH)
+}
+
+// addonPageRoomsFor is the page's rooms as it is drawn: under its name bar, or on the whole screen
+// (full) with no bar.
+func (p *paint) addonPageRoomsFor(full bool) (bar, close, content image.Rectangle) {
+	if full {
+		close, content = p.addonFullRooms()
+		return image.Rectangle{}, close, content
+	}
+	return p.addonPageRooms()
+}
+
 // addonBar is the page's name bar: the add-on's mark (the icon its catalog entry gives it, or its
 // initials) and name, and the way out. It is drawn after the scene, over all of it, and nothing in a
 // scene can move, cover or color it.
@@ -386,6 +418,13 @@ func (r *paint) addonBar(name, icon string, bar, closeAt image.Rectangle, pal sc
 		x = cx + rad + 12
 	}
 	r.text(f, r.fit(f, name, room), x, cy+(f.Metrics().Ascent.Ceil()-f.Metrics().Descent.Ceil())/2, pal.text)
+	r.addonClose(closeAt, pal)
+}
+
+// addonClose is the page's way out, a × in a round button: on the name bar, or over a whole-screen
+// page's scene, drawn after it, so nothing in a scene can cover or move it. Nothing for an empty place
+// (a held page has none).
+func (r *paint) addonClose(closeAt image.Rectangle, pal scenePalette) {
 	if !closeAt.Empty() {
 		crad := float64(closeAt.Dy()) / 2
 		r.roundFill(closeAt, crad, pal.surface(7), pal.surface(5))
@@ -678,7 +717,7 @@ func (d *Display) addonPageNow(h screenHost, id, name string) *addonPageView {
 	d.addon.framePage = addonShown{id: id}
 	d.mu.Unlock()
 	local := d.addonChangedIn(id, addonapi.OnPage, &sc)
-	return &addonPageView{id: id, name: name, icon: addonIcon(id), sc: sc, has: has, held: held, scrolls: scrolls, local: local,
+	return &addonPageView{id: id, name: name, icon: addonIcon(id), sc: sc, has: has, held: held, full: addonFull(id), scrolls: scrolls, local: local,
 		images: func(b *addonapi.Block) ([]byte, string, bool) { return h.Image(id, b) }, pics: addonPics.picture}
 }
 
@@ -712,6 +751,7 @@ type addonDrawn struct {
 		scrolls [maxSceneLists]int
 		close   image.Rectangle
 		held    bool
+		full    bool // drawn on the whole screen (screen.full): a swipe down from the top edge leaves
 	}
 	cardAt struct {
 		id  string
@@ -824,7 +864,8 @@ func (d *Display) addonPageHeld() bool {
 	return d.r.addon.pageAt.id != "" && d.r.addon.pageAt.held
 }
 
-// addonGesture is a finger on the add-on's page: the name bar's way out leaves; a tap on one of its
+// addonGesture is a finger on the add-on's page: the name bar's way out leaves (on a whole-screen page,
+// the × over it, and a swipe down from the top edge); a tap on one of its
 // buttons, chips or list items goes to the add-on; a swipe up or down scrolls the list under it; a swipe
 // in from the left edge is the back gesture, and another left or right swipe the add-on's. While the
 // add-on holds the screen, there is no way out on the bar and swipes go nowhere.
@@ -861,6 +902,11 @@ func (d *Display) addonGesture(g touch.Gesture) {
 			h.Touch(at.id, addonapi.OnPage, id, at.lay.rev)
 		}
 	case touch.SwipeUp, touch.SwipeDown:
+		if g.Kind == touch.SwipeDown && at.full && !at.held && g.Y < r.addonTopEdge() {
+			// A whole-screen page has no bar: a swipe down from the top edge leaves, as the way out does.
+			d.closeAddon()
+			return
+		}
 		if at.held || at.lay == nil {
 			return
 		}

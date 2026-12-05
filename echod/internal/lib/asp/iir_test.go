@@ -228,6 +228,23 @@ func TestTheCannoliDriverEQIsTheSpeakerVendors(t *testing.T) {
 			t.Errorf("speaker vendor %q loaded %s, want %s", c.vendor, tun.DriverFile(), c.want)
 		}
 	}
+
+	// Mainline kernels without /proc/idme expose speaker_vendor via device tree (NUL-terminated).
+	dt := filepath.Join(t.TempDir(), "value")
+	wasDT := SpeakerVendorDT
+	SpeakerVendor = filepath.Join(t.TempDir(), "missing")
+	SpeakerVendorDT = dt
+	t.Cleanup(func() { SpeakerVendorDT = wasDT })
+	if err := os.WriteFile(dt, []byte("gse\x00"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	tun, err := LoadSet(dir, Cannoli)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tun.DriverFile() != "GSE_"+Cannoli.IIR {
+		t.Errorf("DT speaker vendor loaded %s, want GSE_%s", tun.DriverFile(), Cannoli.IIR)
+	}
 }
 
 // What would put the lift on the driver unguarded, or is not a filter at all, is refused, and the
@@ -370,7 +387,7 @@ func TestTheCannoliLimitersThrottleAsFireOSDoes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	l := c.comp.(*limited)
+	l := c.comp.(ceilingTester)
 	ceil := func() string {
 		var s []string
 		for _, v := range l.ceilingsDB() {
@@ -412,7 +429,7 @@ func TestTheCannoliLimitersThrottleAsFireOSDoes(t *testing.T) {
 	if c, err = tun.Chain(1024); err != nil {
 		t.Fatal(err)
 	}
-	l = c.comp.(*limited)
+	l = c.comp.(ceilingTester)
 	c.Volume(0.3)
 	c.Throttle(3)
 	if got := ceil(); got != "-0.10 -2.00 -1.00 -1.00 -1.00" {
@@ -463,4 +480,10 @@ func TestTheCannoliKeepsHeadroomForUltrasound(t *testing.T) {
 	if _, ok := tun.UltrasoundLevel(0.5); ok {
 		t.Error("a tuning without the table says it keeps headroom")
 	}
+}
+
+// ceilingTester is either of the Echo Dot 5th gen's limiter stages, ours or the vendor's, as the tests
+// read their ceilings.
+type ceilingTester interface {
+	ceilingsDB() []float64
 }

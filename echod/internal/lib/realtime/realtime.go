@@ -83,6 +83,7 @@ type Event struct {
 type codec interface {
 	address(c Config) (string, http.Header, error)
 	setup(c Config) []any
+	startOfSpeech() []any
 	audio(pcm16k []int16) any
 	endOfSpeech() []any
 	toolResult(callID, name, output string) []any
@@ -213,13 +214,35 @@ var Insecure = false
 // Events is what the session says, until it closes.
 func (s *Session) Events() <-chan Event { return s.events }
 
+// StartOfSpeech opens a new user turn on an already-open session (e.g. a follow-up after EndOfSpeech).
+func (s *Session) StartOfSpeech() error {
+	s.wmu.Lock()
+	defer s.wmu.Unlock()
+	for _, m := range s.codec.startOfSpeech() {
+		if err := s.writeLocked(m); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // Audio sends a piece of the microphone, 16 kHz.
-func (s *Session) Audio(pcm16k []int16) error { return s.write(s.codec.audio(pcm16k)) }
+func (s *Session) Audio(pcm16k []int16) error {
+	s.wmu.Lock()
+	defer s.wmu.Unlock()
+	m := s.codec.audio(pcm16k)
+	if m == nil {
+		return nil
+	}
+	return s.writeLocked(m)
+}
 
 // EndOfSpeech says the person has finished, and asks for the answer.
 func (s *Session) EndOfSpeech() error {
+	s.wmu.Lock()
+	defer s.wmu.Unlock()
 	for _, m := range s.codec.endOfSpeech() {
-		if err := s.write(m); err != nil {
+		if err := s.writeLocked(m); err != nil {
 			return err
 		}
 	}
@@ -260,6 +283,10 @@ func (s *Session) Close() error {
 func (s *Session) write(m any) error {
 	s.wmu.Lock()
 	defer s.wmu.Unlock()
+	return s.writeLocked(m)
+}
+
+func (s *Session) writeLocked(m any) error {
 	select {
 	case <-s.closed:
 		return errors.New("realtime: closed")

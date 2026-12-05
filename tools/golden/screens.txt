@@ -384,7 +384,10 @@ spot/nowplaying-volume.png
 spot/nowplaying-volume-device.png
 show/addon-held-show5.png
 show/addon-held-show8.png
+show/addon-full-show5.png
+show/addon-full-show8.png
 spot/addon-held.png
+spot/addon-full.png
 show/turn-addon-over-rainbow-beside-replying-show5.png
 show/turn-addon-over-rainbow-beside-replying-show8.png
 show/turn-addon-over-rainbow-above-listening-show5.png

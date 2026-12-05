@@ -6,8 +6,9 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
-	"os"
+	"path/filepath"
 
+	"github.com/HuskerMinion/techo5/echod/internal/hardware/privacy"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/alsa"
 )
 
@@ -114,10 +115,10 @@ var cannoliKernel = athenaKernel{
 	refPeriods: 8,
 }
 
-// AK5704 boards: same microphones, another converter (i2c 4-0010). cannoli_hwfixup brings up the one
-// that answers and links the card to it. Its slots 3, 2, 1 carry the TI's channels 1, 2, 3, so ch0..ch2
-// are the same microphones on both boards; slot 0 is unwired.
-const cannoliAKMDriver = "/sys/bus/i2c/drivers/ak5704/4-0010"
+// AK5704 boards: same microphones, another converter (i2c 4-0010 on stock 5.4, 3-0010 on mainline 6.12).
+// cannoli_hwfixup brings up the one that answers and links the card to it. Its slots 3, 2, 1 carry the
+// TI's channels 1, 2, 3, so ch0..ch2 are the same microphones on both boards; slot 0 is unwired.
+var cannoliAKMGlob = "/sys/bus/i2c/drivers/ak5704/*-0010"
 
 var cannoliAKMControls = []athenaControl{
 	{"AK5704 Pull-down Disable bits PSW0N", 1},
@@ -146,10 +147,42 @@ var cannoliAKMKernel = func() athenaKernel {
 	return k
 }()
 
-// cannoliAKM is whether the AK5704's driver is bound.
+// Mainline Linux's tlv320adcx140 driver wakes the converter at codec probe and uses
+// CH1..4_ASI_EN Switch, Digital CH1..4 Out Volume (201 = 0 dB), and Analog CH%d Mic Gain Volume.
+var cannoliTIMainlineGlob = "/sys/bus/i2c/drivers/tlv320adcx140-codec/*-004c"
+
+var cannoliTIMainlineControls = []athenaControl{
+	{"CH1_ASI_EN Switch", 1},
+	{"CH2_ASI_EN Switch", 1},
+	{"CH3_ASI_EN Switch", 1},
+	{"CH4_ASI_EN Switch", 1},
+	{"Digital CH1 Out Volume", 201},
+	{"Digital CH2 Out Volume", 201},
+	{"Digital CH3 Out Volume", 201},
+	{"Digital CH4 Out Volume", 201},
+	{"O26 I42 Switch", 1},
+	{"O27 I43 Switch", 1},
+	{"O28 I44 Switch", 1},
+	{"O29 I45 Switch", 1},
+}
+
+var cannoliTIMainlineKernel = func() athenaKernel {
+	k := cannoliKernel
+	k.controls = cannoliTIMainlineControls
+	k.gainControl = "Analog CH%d Mic Gain Volume"
+	return k
+}()
+
+// cannoliTIMainline is whether mainline Linux's tlv320adcx140 driver is bound.
+func cannoliTIMainline() bool {
+	matches, _ := filepath.Glob(cannoliTIMainlineGlob)
+	return len(matches) > 0
+}
+
+// cannoliAKM is whether the AK5704's driver is bound on any I2C bus.
 func cannoliAKM() bool {
-	_, err := os.Stat(cannoliAKMDriver)
-	return err == nil
+	matches, _ := filepath.Glob(cannoliAKMGlob)
+	return len(matches) > 0
 }
 
 // cannoliBoard is the capture for the converter fitted.
@@ -157,11 +190,20 @@ func cannoliBoard() *athenaKernel {
 	if cannoliAKM() {
 		return &cannoliAKMKernel
 	}
+	if cannoliTIMainline() {
+		return &cannoliTIMainlineKernel
+	}
 	return &cannoliKernel
 }
 
 // boardKernel is the Dot 5's capture, which athenaRunning hands the paired capture.
 var boardKernel = cannoliBoard()
+
+func init() {
+	if boardKernel == &cannoliTIMainlineKernel {
+		privacy.SetCodec(athenaCodecCut, athenaCodecRead)
+	}
+}
 
 // MediaService is the init service that holds the capture on Fire OS: Amazon's mixer daemon.
 const MediaService = "mixer"

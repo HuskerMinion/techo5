@@ -107,11 +107,20 @@ func togglePlay() {
 }
 
 // stepStation plays the station after (or before) the one playing, round the current list. On another
-// room's player it is that player's next or previous track: it has no stations of this device's. On a
-// DLNA song whose controller is listening it is the controller's next or previous (dlna.Skip, through
-// Transport), as the Show's buttons are.
+// room's player it is that player's next or previous track: it has no stations of this device's. So is
+// it for a track this device plays that is not one of its stations and whose source can skip (Music
+// Assistant's queue, a DLNA controller that is listening: SkipReaches), as the Show's buttons are
+// (techo5-spot#20: a Music Assistant queue on the Spot itself swiped to the radio).
 func stepStation(by int) {
-	if home.Following() || (media.Get().Receiving() == home.DLNAName && media.Get().SkipReaches()) {
+	rd := home.Get().Radio()
+	i := -1
+	cur := currentStation(rd)
+	for k, s := range rd.Stations {
+		if strings.EqualFold(s, cur) {
+			i = k
+		}
+	}
+	if home.Following() || (i < 0 && media.Get().SkipReaches()) {
 		if by > 0 {
 			transport(media.TransportNext)
 		} else {
@@ -119,16 +128,8 @@ func stepStation(by int) {
 		}
 		return
 	}
-	rd := home.Get().Radio()
 	if len(rd.Stations) == 0 {
 		return
-	}
-	i := -1
-	cur := currentStation(rd)
-	for k, s := range rd.Stations {
-		if strings.EqualFold(s, cur) {
-			i = k
-		}
 	}
 	i = ((i+by)%len(rd.Stations) + len(rd.Stations)) % len(rd.Stations)
 	home.Get().Play(rd.Stations[i])

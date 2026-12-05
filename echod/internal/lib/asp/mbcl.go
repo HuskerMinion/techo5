@@ -91,6 +91,14 @@ func (l *limiter) pushLow(i int, want float64) {
 	l.tail = (l.tail + 1) % len(l.low)
 }
 
+func (s *mbclState) delay(int) int {
+	n := len(s.full.delay)
+	if len(s.bands) > 0 {
+		n += len(s.bands[0].lim.delay)
+	}
+	return n
+}
+
 func newMBCL(m mbcl, rate int) (*mbclState, error) {
 	if !m.PreFilterBypass {
 		return nil, fmt.Errorf("asp: this tuning wants a prefilter we do not have")

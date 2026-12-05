@@ -64,3 +64,77 @@ func TestSpeechShelfIsBounded(t *testing.T) {
 		t.Errorf("a speech shelf of +5 clamped to %v, expected 0", got)
 	}
 }
+
+// A change of tone redesigns the sections in place and keeps their history: what comes out is what
+// one cascade whose coefficients change at that sample makes, with no restart from silence. The same
+// for words flattening the listener's control under Clearer speech's shelf, and for coming back.
+func TestAToneChangeKeepsTheFiltersHistory(t *testing.T) {
+	q := 1 / math.Sqrt2
+	u, err := readUserEQ(writeUserEQ(t, t.TempDir(), map[string]any{
+		"Bypass": false,
+		"Biquad Definitions": []peqFilter{
+			{FilterType: "LOW_SHELF_CB", Fc: 200, Q: q},
+			{FilterType: "HIGH_SHELF_CB", Fc: 200, Q: q},
+			{FilterType: "HIGH_SHELF_CB", Fc: 2000, Q: q},
+			{FilterType: "HIGH_SHELF_CB", Fc: 2000, Q: q},
+		},
+		"NumBands": 3, "NumBiquadsPerBand": []int{1, 2, 1}, "BiquadGainScaling": []float64{1, 1, -1, 1},
+		"LevelRangeMin": -6, "LevelRangeMax": 6,
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	music := Tone{Bass: 6, Treble: 5}
+	words := Tone{Speech: SpeechCut}
+	steps := []Tone{music, words, music, {}, music}
+	const block, per = 768, 3
+	x := make([]float32, block*per*len(steps))
+	for i := range x {
+		s := float64(i) / Rate
+		x[i] = float32(0.3*math.Sin(2*math.Pi*80*s) + 0.2*math.Sin(2*math.Pi*440*s) + 0.1*math.Sin(2*math.Pi*3000*s))
+	}
+	for _, c := range []struct {
+		name string
+		make func(Tone) *tone
+	}{
+		{"shelves", func(t Tone) *tone { return newTone(t, Rate) }},
+		{"user EQ", func(t Tone) *tone { return newUserTone(t, u, Rate) }},
+	} {
+		got := append([]float32(nil), x...)
+		s := c.make(steps[0])
+		// The reference runs every section at every sample, each coefficient change at its sample.
+		want := append([]float32(nil), x...)
+		var ref []*biquad
+		restart := append([]float32(nil), x...)
+		for i, st := range steps {
+			if i > 0 {
+				s.set(st)
+			}
+			d := c.make(st)
+			for k, f := range d.filters {
+				if k == len(ref) {
+					ref = append(ref, &biquad{})
+				}
+				ref[k].b0, ref[k].b1, ref[k].b2, ref[k].a1, ref[k].a2 = f.b0, f.b1, f.b2, f.a1, f.a2
+			}
+			for b := range per {
+				at := (i*per + b) * block
+				s.process(got[at : at+block])
+				cascade64(ref, want[at:at+block])
+				d.process(restart[at : at+block])
+			}
+		}
+		var worst, jump float64
+		for i := range got {
+			worst = math.Max(worst, math.Abs(float64(got[i]-want[i])))
+			jump = math.Max(jump, math.Abs(float64(restart[i]-want[i])))
+		}
+		if worst > 1e-6 {
+			t.Errorf("%s: %.2g off a cascade that keeps its history", c.name, worst)
+		}
+		// Filters made afresh at each change would have been this far off it.
+		if jump < 1e-2 {
+			t.Errorf("%s: a restart is only %.2g off, so the test cannot tell", c.name, jump)
+		}
+	}
+}

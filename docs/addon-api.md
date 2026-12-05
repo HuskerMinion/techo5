@@ -98,6 +98,7 @@ Each is one line on the consent screen, word for word:
 | `entities` | Adds entities to Home Assistant: *sensor.step*. | `entity.set` |
 | `media` | Plays video and audio from the network on this device. | `media.play`, `media.pause`, `media.resume`, `media.stop`, `media.status` |
 | `screen` | Shows a page of its own under the Add-ons tab, and a small card over the clock, which may stay over the night clock, dimmed. | `scene.set`, `scene.patch`, `screen.open`, `screen.close`, `card.clear`, `image.put`, `image.drop` (stage 2, requires `screen1`) |
+| `screen.full` | Can show its page on the whole screen, without the name bar; the × in its corner and a swipe down from the top always leave it. | none: its page is drawn on the whole screen (requires `screen1` and `page1`; only beside `screen`; not on the Dots) |
 | `screen.hold` | **Holds the screen on its page when Home Assistant asks, with touches going only to its page and swipes nowhere; hold both volume buttons for 5 seconds or use this page to end it.** | `screen.hold`, `screen.release` (requires `screen1` and `hold1`; only beside `screen` and a command or `switch` entity; not on the Dots or the Skylight Calendar 15) |
 | `panel` | **Takes the whole screen to run its own display, receiving touches and playing audio through this device; swipe down from the top edge, hold both volume buttons for 5 seconds, or use this page to leave it.** | `panel.take`, `panel.release`; `panel.state`, `panel.touch`, `panel.key`, `panel.input` events and `audio.sock` (requires `screen1` and `panel1`; only beside `screen`; not on the Dots) |
 | `turn.style` | Adds its own look for voice turns, on the screen or the light ring, shown while you talk to this device. It never sees what is said. | `turn.frame`, `turn.pack`, `turn.clear` (requires `turn1`; the screen look on the Shows and the Spot, the ring look on the Dots) |
@@ -379,6 +380,18 @@ connects later asks `media.status`.
 `{"id": "cooking", "state": true}`, or `{"id": "next", "press": true}` for a button: Home Assistant set
 one of the add-on's entities. The add-on carries it out and sets the state itself with `entity.set`,
 so the entity never says what didn't happen.
+
+### Out of the drawer (`"drawer": false`)
+
+An add-on with the `screen` capability whose page is only ever brought up by a command or an event, never
+opened by hand (a picker that comes up in a voice flow, say), may set `"drawer": false` in both
+`addon.json` and its catalog entry (which must then include `"page1"` in `requires`). It has no tile
+under the drawer's Add-ons tab (on a Spot, no item on the add-ons dial), and with no other add-on with a
+tile the tab is not there. Nothing else changes: it runs, answers its commands and entities, its page
+opens when it brings it up (`screen.open`, in answer to somebody), and the setup page lists it as any
+other add-on, where the owner can always stop or remove it. Without the `screen` capability the field is
+refused, and `"drawer": true` is the same as leaving it out. A catalog reviewer lets it through only for a
+page that is brought up by a command or an event: a page meant to be browsed at leisure keeps its tile.
 
 ## Stage 2: the screen
 
@@ -761,6 +774,21 @@ owner swiped the card away; it is gone until the next `scene.set` of the card. O
 is said: it comes and goes with the clock, and when it is in view would tell an add-on when somebody is
 in the room looking at the clock.
 
+### The whole screen (`screen.full`)
+
+With `screen.full` (which requires `page1` beside `api1` and `screen1` in the catalog, and `screen`
+beside it), the add-on's page is drawn on the whole screen, with no name bar: for a page meant to be
+browsed from across the room, a wall of posters or channels, that would lose a row to a bar that only
+carries the add-on's name. The device still owns the way out. On a Show it draws a × in a round button
+in the top right corner, over the scene, after it, so nothing in a scene can cover or move it; on a Spot
+the way out is at the foot of the circle, as on any page there. A swipe down that starts within a name
+bar's height of the top edge leaves too; one that starts lower scrolls a list, as on any page. The
+device's own pill (the microphone off, a lost connection) goes beside the ×. Everything else is as for any
+page: the scene is laid out in the screen less its margins, the back gesture and the add-on's swipes
+reach it, and a page held with `screen.hold` has no way out drawn and the top swipe does nothing. The
+add-on can put its own title in its scene. It is a line on the consent screen, and a catalog reviewer
+lets it through only for a page that needs the room.
+
 ### What stays
 
 Scenes and images are in memory only, the add-on's own: another add-on can neither see nor patch them,
@@ -772,7 +800,7 @@ sets them again after `hello`. A page that was up is put away then (`screen.stat
 sent: the connection it would go to is gone), and does not come back by itself when the add-on connects
 again: the owner opens it again from its tile, or the add-on with `screen.open` in answer to somebody.
 Only a page opened before the add-on had set one (drawn waiting for it) is in view the moment the add-on
-sets it. Its tile is under the Add-ons tab while it runs.
+sets it. Its tile is under the Add-ons tab while it runs, unless it is out of the drawer (`"drawer": false`).
 
 ## Turn styles (`turn1`)
 

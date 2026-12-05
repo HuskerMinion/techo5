@@ -16,6 +16,13 @@ size so the preloader loads the appended bytes. Nothing else in LK changes.
 
     python3 patch-lk-logo.py lk-amonet-cronos.img lk-techo5.img logo.png [--check]
 
+The Show 8 2nd gen (athena) carries the same wordmark slot in its own lk (p18), loaded at 0x56000000:
+
+    python3 patch-lk-logo.py lk-stock.img lk-techo5.img logo.png --base 0x56000000 --bundle 0x85CBC \
+        --in-place --key 24 --colors 16
+
+(tools/boot-logo/athena-wordmark.bin is that slot as install-athena.py writes it.)
+
 The image is fitted into 315×170 on black, landscape as LK stores it (LK turns
 it onto the portrait panel itself). Flashing LK is NOT recoverable with a
 fastboot command if LK stops working — fastboot lives in LK; amonet's bootrom
@@ -93,6 +100,7 @@ def fit(img, size):
 
 
 def main():
+    global BASE
     ap = argparse.ArgumentParser()
     ap.add_argument("lk_in")
     ap.add_argument("lk_out")
@@ -107,16 +115,20 @@ def main():
     ap.add_argument("--preview", metavar="PNG", help="write the image as LK will draw it")
     ap.add_argument("--colors", type=int, default=0, metavar="N",
                     help="quantize to N colors first (flat colors compress far better)")
+    ap.add_argument("--base", type=lambda v: int(v, 0), default=BASE,
+                    help="LK's load address (default the cronos one; the Show 8 2nd gen's lk is 0x56000000, "
+                         "its wordmark bundle at --bundle 0x85CBC)")
     ap.add_argument("--in-place", action="store_true",
                     help="overwrite the old bundle in its own slot instead of appending; the new "
                          "bundle must fit. Required for the kaeru copy in expdb, whose stage-2 code "
                          "follows the LK payload and whose header size must not change")
     a = ap.parse_args()
+    BASE = a.base
     w, h = (int(v) for v in a.size.split("x"))
 
     d = bytearray(open(a.lk_in, "rb").read())
     magic, size = struct.unpack_from("<II", d, 0)
-    if magic != MAGIC or d[8:10] != b"LK":
+    if magic != MAGIC or d[8:10].upper() != b"LK":  # the Show 8 2nd gen's header names it "lk"
         sys.exit("not an MTK LK image")
     end = HDR + size
     found = {b[0]: b for b in bundles(d)}

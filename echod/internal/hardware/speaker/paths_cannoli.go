@@ -21,15 +21,6 @@ const (
 	OutputBoth      Output = "both"
 )
 
-type kctl struct {
-	name  string
-	value string
-	level int32
-	blob  []byte
-	// ifPresent writes the control only on a unit that has it.
-	ifPresent bool
-}
-
 // The Echo Dot 5th gen (cannoli) plays out of the MT8519's AFE on its card mt-snd-card (Amazon's
 // mendocino machine driver, sound/soc/mediatek/mt8519/mendocino.c in the 6.5.5.5 GPL tree): the DL2
 // memory interface (DAPM inputs I40/I41) through the interconnect into O04/O05, which feed the eTDM2
@@ -43,26 +34,40 @@ type kctl struct {
 // "Speaker Safe Mode A" (1, on, from boot); and a tone through DL2 at 96 kHz plays from the speaker.
 // Which of eTDM2's two slots the mono amplifier plays is not known (both are fed the same).
 //
-// The MAX98396 comes up in "Speaker Safe Mode", which takes about 30 dB off on the 2nd gen Show 5's
-// MAX98396 (paths_cronos.go): cleared at start where the control is there.
+// Mainline Linux's sound/soc/codecs/max98396.c drops the "A" suffix and names those controls
+// "Speaker Volume" (0..17, +4..+21 dB), "Digital Volume" (0..127), and "Safe Mode Switch" (1, on, from
+// boot). Because TI's TAS2764 also uses "Speaker Volume" for its inverted digital volume (0..201), each
+// "Speaker Volume" write is guarded with whenPresent on a control unique to its codec ("Safe Mode Switch"
+// for mainline MAX98396, "Amp Gain Volume" for TAS2764).
+//
+// The MAX98396 comes up in safe mode, which takes about 30 dB off on the 2nd gen Show 5's MAX98396
+// (paths_cronos.go): cleared at start where either control name is there.
 //
 // Some boards have a TI TAS2764 at 3-003e instead (seen on one unit;
 // cannoli_hwfixup brings up whichever answers and points eTDM2 at it). Fire OS's mixer_paths.xml has a
 // path for each ("normal-playback speaker-ti" and "speaker-maxim"), so every amplifier control here is
 // written only where it is: the TAS2764's digital volume at its top (201, 0 dB) and its gain below.
-var initSequence = []kctl{
-	{name: "Speaker Safe Mode A", level: 0, ifPresent: true},
+// cannoliDL2Route routes DL2 (I40/I41) into eTDM2 (O04/O05); applied at init and on every stream open.
+var cannoliDL2Route = []kctl{
 	{name: "O04 I40 Switch", level: 1},
 	{name: "O05 I41 Switch", level: 1},
+}
+
+var initSequence = []kctl{
+	{name: "Speaker Safe Mode A", level: 0, ifPresent: true},
+	cannoliDL2Route[0],
+	cannoliDL2Route[1],
 	{name: "O04 I20 Switch", level: 0, ifPresent: true},
 	{name: "O05 I21 Switch", level: 0, ifPresent: true},
-	{name: tiVolume, level: tiVolumeTop, ifPresent: true},
+	{name: ampSafeModeMainline, level: 0, ifPresent: true},
+	{name: tiVolume, level: tiVolumeTop, ifPresent: true, whenPresent: tiLevel},
 }
 
 // cannoliSpeaker is the one path: the amplifier's own gain at the Speaker gain setting, whichever
 // amplifier the board has.
 var cannoliSpeaker = []kctl{
 	{name: ampLevel, level: ampUnity, ifPresent: true},
+	{name: ampLevelMainline, level: ampUnity, ifPresent: true, whenPresent: ampSafeModeMainline},
 	{name: tiLevel, level: tiUnity, ifPresent: true},
 }
 
@@ -79,9 +84,11 @@ var headphoneOff = []kctl{}
 // read on the unit by echo-dot-assist, 2026-11-15); ampUnity is where Fire OS's normal playback path
 // leaves it (+14 dB), and ampMax is +6 dB over that, as far as anyone has listened.
 const (
-	ampLevel = "Speaker Volume A"
-	ampUnity = 10
-	ampMax   = 16
+	ampLevel            = "Speaker Volume A"
+	ampLevelMainline    = "Speaker Volume"
+	ampSafeModeMainline = "Safe Mode Switch"
+	ampUnity            = 10
+	ampMax              = 16
 )
 
 // tiLevel is the TAS2764's gain, 0 to 20 for +11 to +21 dB at 0.5 dB a step (the driver's TLV);
@@ -102,10 +109,12 @@ const gainOnPath = true
 func withSpeakerGain(seq []kctl, _ Output, db int) []kctl {
 	gained := slices.Clone(seq)
 	for i := range gained {
-		switch gained[i].name {
-		case ampLevel:
+		switch {
+		case gained[i].name == ampLevel:
 			gained[i].level = ampFor(db)
-		case tiLevel:
+		case gained[i].name == ampLevelMainline && gained[i].whenPresent == ampSafeModeMainline:
+			gained[i].level = ampFor(db)
+		case gained[i].name == tiLevel:
 			gained[i].level = tiFor(db)
 		}
 	}
@@ -117,6 +126,7 @@ func withSpeakerGain(seq []kctl, _ Output, db int) []kctl {
 func speakerGainControls(db int) []kctl {
 	return []kctl{
 		{name: ampLevel, level: ampFor(db), ifPresent: true},
+		{name: ampLevelMainline, level: ampFor(db), ifPresent: true, whenPresent: ampSafeModeMainline},
 		{name: tiLevel, level: tiFor(db), ifPresent: true},
 	}
 }
@@ -142,13 +152,11 @@ func DetectOutput() Output { return OutputSpeaker }
 // VolumeSteps is the number of volume steps; the range is config's.
 const VolumeSteps = config.VolumeSteps
 
-// volumeCurves is Fire OS's own speaker music curve on this unit (8349 system.img): VolumeCurves.xml's
-// <speaker><music> gives each of the 31 steps an index from 0 to 100 (0,5,8,15,20,26,32,40,45,51,56,60,
-// 65,68,70,73,78,82,87,89,90..100), and audio_policy's DEFAULT_DEVICE_CATEGORY_SPEAKER_VOLUME_CURVE
-// turns an index into dB between its points 1:-58, 20:-40, 60:-17 and 100:0, linearly. AFE.cfg has no
-// music_volTab here (lib/asp), and VolumeGainTuning's per-speaker-vendor offsets (at most about +-5 dB a
-// step) are left out. Listened to on one unit against the Dot 3's (2026-11-21): this one is
-// better.
+// volumeCurves are only the fallback in front of the tuning, for a unit without its own
+// VolumeCurves.xml: with the file, each step plays at its level's mixer gain (asp.MixerDB,
+// vendor_volume.go), which is what the stock firmware plays. This curve is the file's speaker music row
+// (builtinMusicRows) through the audio policy's default speaker curve, linear in dB between its points
+// 1:-58, 20:-40, 60:-17 and 100:0, without the per-speaker-vendor offsets (at most about 5 dB a step).
 var volumeCurves = map[Output][VolumeSteps + 1]float64{
 	OutputSpeaker:   cannoliCurve,
 	OutputHeadphone: cannoliCurve,
@@ -178,13 +186,17 @@ func gainForStep(out Output, step int) float32 {
 	return float32(math.Pow(10, db/20))
 }
 
-// The playback ring: six periods of 1024 frames at 96 kHz, 64 ms, inside HardwareTail. The MT8519's
-// DL2 buffer size has not been read; the Dot 3's 48 KB rule (paths_donut.go) does not apply to this
-// AFE, but the same size keeps clear of it anyway.
+// The playback ring: eight periods of 768 frames, 128 ms, inside HardwareTail; the card takes them at
+// 96 kHz, 1536 frames each, 48 KB in all. A period of whole 384-sample frames lets the tuning's
+// limiters take it as it comes: with 1024 they re-framed it, 5.3 ms later. The MT8519's DL2 limits
+// have not been read; should the card refuse this ring, it is asked for the six periods of 1024 it
+// ran before (ringFallback), and the write loop keeps its periods of 768.
 const (
-	period  = 1024
-	periods = 6
+	period  = 768
+	periods = 8
 )
+
+func init() { ringFallback.period, ringFallback.periods = 1024, 6 }
 
 // DRAMHold is unused here.
 const DRAMHold = ""
@@ -199,7 +211,7 @@ const softRef = true
 
 // speakerFormat is eTDM2's own rate, 96 kHz, so the AFE has nothing to convert on the way out; the FE
 // gets 16-bit samples and the back end widens them to its 32-bit slots.
-var speakerFormat = cardFormat{rate: 2 * Rate, bits: Bits, open: initSequence[1:3]}
+var speakerFormat = cardFormat{rate: 2 * Rate, bits: Bits, open: cannoliDL2Route}
 
 // formatFor is the one format, whatever the output is called.
 func formatFor(Output) cardFormat { return speakerFormat }
