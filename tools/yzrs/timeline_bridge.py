@@ -209,6 +209,12 @@ class DropInbox:
     def __init__(self, folder=None):
         self.folder = Path(folder) if folder else ROOT / "bridge-drop"
 
+    def put(self, text, now=None):
+        """Leaves a system event for the next take (phase 3C: the A1 watch uses it)."""
+        now = now or datetime.now(JST)
+        name = file_stamp(stamp(now)) + "_" + new_ulid(now.timestamp()) + ".json"
+        write_atomic(self.folder / name, dumps({"from": "system", "kind": "event", "text": clip(text)}).encode("utf-8"))
+
     def take(self, now=None):
         def parse(value):
             if (isinstance(value, dict) and set(value) == {"from", "kind", "text"} and value["from"] == "system"
@@ -430,6 +436,69 @@ def outbox_post(line):
     return post if valid_post(post) else None
 
 
+class A1Watch:
+    """Phase 3C: the A1 mini monitor's local copy (monitor_local/status.json, rewritten
+    every 15 s) becomes short timeline events through bridge-drop. Read only: the
+    monitor and its settings are never touched. Only the job name and the state go out.
+
+    The last state is kept in bridge-data/a1-state.json, so repeats and restarts post
+    nothing twice. The first run ever only remembers what it sees."""
+
+    STARTED = {"PREPARE", "RUNNING", "SLICING", "PAUSE"}  # a pause and its resume are one print
+    STALE = 120  # seconds: an older copy means the monitor is not running
+    TEXT = {"start": "印刷を始めました: ", "finish": "印刷が終わりました: ", "fail": "印刷が止まりました: "}
+
+    def __init__(self, source=None, state=None):
+        self.source = Path(source) if source else Path.home() / "tools" / "bambu" / "monitor_local" / "status.json"
+        self.state = Path(state) if state else ROOT / "bridge-data" / "a1-state.json"
+
+    def read(self, now):
+        try:
+            value = json.loads(self.source.read_text(encoding="utf-8"))
+            printer = value["printer"]
+            updated = parse_stamp(value.get("updated_at"))
+        except (OSError, ValueError, KeyError, TypeError):
+            return None
+        if not isinstance(printer, dict) or updated is None or (now - updated).total_seconds() > self.STALE:
+            return None
+        state = printer.get("state")
+        job = printer.get("job_name") or "名前なし"
+        failed = state == "FAILED" or (state in self.STARTED and printer.get("print_error") not in (0, None))
+        return ("FAILED" if failed else state), str(job)[:80]
+
+    def remembered(self):
+        try:
+            value = json.loads(self.state.read_text(encoding="utf-8"))
+            return value.get("state"), value.get("job")
+        except (OSError, ValueError, AttributeError):
+            return None
+
+    def poll(self, now=None):
+        """The events to post now, each as (kind, text)."""
+        now = now or datetime.now(JST)
+        seen = self.read(now)
+        if seen is None or seen[0] in (None, "OFFLINE"):
+            return []  # nothing known; an offline printer keeps its last state
+        state, job = seen
+        last = self.remembered()
+        if last == (state, job):
+            return []
+        write_atomic(self.state, dumps({"state": state, "job": job}).encode("utf-8"))
+        if last is None:
+            return []  # first run: only remember
+        was, was_job = last
+        same_print = was_job == job and was in self.STARTED
+        if state in self.STARTED:
+            kind = None if same_print else "start"
+        elif state == "FINISH":
+            kind = "finish"
+        elif state == "FAILED":
+            kind = "fail"
+        else:
+            kind = None  # IDLE and anything else
+        return [(kind, self.TEXT[kind] + job)] if kind else []
+
+
 class WakeLog:
     """Phase 3B: one line per wake word turn in wakeword-YYYY-MM.jsonl, beside the
     timeline but never in it. No words and no audio: time, score, how it ended, where
@@ -467,7 +536,7 @@ class Hub:
     """Ties the pieces together for voice_bridge: what to do with a sentence, and the
     messages that go to the device."""
 
-    def __init__(self, timeline=None, drop=None, cc=None, vault=None, cc_import=False):
+    def __init__(self, timeline=None, drop=None, cc=None, vault=None, cc_import=False, a1=None):
         self.timeline = timeline or Timeline()
         self.drop = drop or DropInbox()
         self.cc = cc or CCInbox()
@@ -478,6 +547,7 @@ class Hub:
         self.broken_seen = 0
         self.last_hint = None
         self.wakelog = WakeLog(self.timeline.folder)
+        self.a1 = a1  # phase 3C: an A1Watch, or None
 
     def post(self, post):
         self.timeline.append(post)
@@ -521,6 +591,14 @@ class Hub:
     def take_drops(self, now=None):
         for post in self.drop.take(now):
             self.post(post)
+
+    def watch_a1(self, now=None):
+        """Phase 3C: A1 mini changes go through bridge-drop like any dropped event."""
+        if self.a1 is None:
+            return
+        for kind, text in self.a1.poll(now):
+            self.drop.put(text, now)
+            log("a1 " + kind)
 
     def take_cc_results(self, now=None):
         for post in self.cc.take_results(now):

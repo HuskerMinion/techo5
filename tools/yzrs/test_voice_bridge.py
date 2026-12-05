@@ -12,6 +12,9 @@ class BridgeLoopTests(unittest.IsolatedAsyncioTestCase):
         calls = []
 
         class Hub:
+            def watch_a1(self):
+                calls.append("a1")
+
             def take_drops(self):
                 calls.append("drop")
 
@@ -25,13 +28,13 @@ class BridgeLoopTests(unittest.IsolatedAsyncioTestCase):
         task = asyncio.create_task(bridge_loop(Hub(), drop_every=0.01, vault_every=60))
         # Wait for two rounds, not a fixed time: slow CI runners take longer per round.
         for _ in range(500):
-            if len(calls) >= 5:
+            if len(calls) >= 7:
                 break
             await asyncio.sleep(0.01)
         task.cancel()
         with self.assertRaises(asyncio.CancelledError):
             await task
-        self.assertEqual(calls[:5], ["drop", "cc", "vault", "drop", "cc"])
+        self.assertEqual(calls[:7], ["a1", "drop", "cc", "vault", "a1", "drop", "cc"])
 
 
 class ExitKeyTests(unittest.IsolatedAsyncioTestCase):
@@ -135,7 +138,7 @@ class StartupTests(unittest.TestCase):
                 read_config(path)  # 36 words and 5 keywords exceed 40: stop, do not drop words
             for bad in ({"stt_model": "large-v3"}, {"stt_vocabulary": "Claude"},
                     {"stt_vocabulary": [""]}, {"stt_vocabulary": ["x" * 33]},
-                    {"stt_vocabulary": ["x"] * 41}, {"vault_clone": ""}, {"cc_vault_import": "yes"}):
+                    {"stt_vocabulary": ["x"] * 41}, {"vault_clone": ""}, {"cc_vault_import": "yes"}, {"a1_status": ""}):
                 path.write_text(json.dumps({**base, **bad}))
                 with self.assertRaises(ValueError):
                     read_config(path)

@@ -511,6 +511,10 @@ async def bridge_loop(hub, drop_every=5, vault_every=60):
     last = None
     while True:
         try:
+            hub.watch_a1()
+        except Exception:
+            print("BRIDGE a1 failed", flush=True)
+        try:
             hub.take_drops()
         except Exception:
             print("BRIDGE drop failed", flush=True)
@@ -560,6 +564,10 @@ def read_config(path):
     # Phase 2C: copying Muse's cc requests from the Vault is off until the owner turns it on.
     if not isinstance(cfg.setdefault("cc_vault_import", False), bool):
         raise ValueError("Invalid cc_vault_import")
+    # Phase 3C: where the A1 mini monitor writes its local copy (optional, a path).
+    a1 = cfg.get("a1_status")
+    if a1 is not None and (not isinstance(a1, str) or not a1.strip()):
+        raise ValueError("Invalid a1_status")
     # Whisper keeps only the tail of an overlong prompt; bounded terms stay intact.
     cfg["stt_prompt"] = "、".join(w.strip() for w in words) + "。" if words else None
     return cfg
@@ -594,7 +602,8 @@ async def run(cfg, model, check_startup=False, exit_key=None):
     # read_config sets vault_clone; callers that build cfg themselves get the default.
     # Built before the key hook, so a failure here never leaves the hook registered.
     hub = timeline_bridge.Hub(vault=timeline_bridge.VaultExchange(cfg.get("vault_clone") or timeline_bridge.DEFAULT_CLONE),
-        cc_import=cfg.get("cc_vault_import") is True)
+        cc_import=cfg.get("cc_vault_import") is True,
+        a1=timeline_bridge.A1Watch(cfg.get("a1_status")))
     handle = startup_step("HOTKEY", lambda: keyboard.hook(hook))
     def paste(text):
         pyperclip.copy(text)

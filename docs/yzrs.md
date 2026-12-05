@@ -169,6 +169,13 @@ inbox を読み、返事を書くのはランチャーで、起動した cc は�
 - VOICE タブの「呼びかけ ON/OFF」で止められる（`yzrs-wake.json` に保存、既定は ON）。ミュート中とターン中は待たない
 - 学習用の録音（所有者の決定 2026-12-05）: `python tools/yzrs/wake_record.py start muse 30` の間だけ、F8 で話した音声を `%LOCALAPPDATA%\YZRS-TECHO5\wake-train\muse\` に WAV で残し、文字起こしはしない（`negative` は普段の会話用、`stop` で終わり、`status` で件数）。PTT の音声をファイルにしない決まりの、ここだけの例外
 
+## A1 mini のイベント（フェーズ3C）
+
+- A1 モニター（`C:\Users\human\tools\bambu\monitor.py`、タスクスケジューラで常駐）が 15 秒ごとに書く PC 内の写し `monitor_local\status.json` を、PTT ブリッジが 5 秒ごとに読む。読むだけで、モニター本体と設定（Gist のトークン、プリンターのアクセスコード）には触れない。場所は私用設定 `a1_status` で変えられる
+- 印刷の始まり（PREPARE・RUNNING）、終わり（FINISH）、失敗（FAILED、または印刷中の `print_error`）を、bridge-drop 経由で `from: system, kind: event` の投稿にする。文面は「印刷を始めました: ジョブ名」「印刷が終わりました: ジョブ名」「印刷が止まりました: ジョブ名」で、ジョブ名と状態のほかは出さない
+- 一時停止（PAUSE）は流さず、再開しても同じ印刷として数える。OFFLINE は前の状態のまま。写しが 2 分より古いときはモニターが止まっているとみなして何もしない
+- 直前の状態は `bridge-data\a1-state.json`。同じ状態の繰り返しと再起動で二重に流さない。PTT が止まっていた間に終わった印刷は、次の起動で 1 回だけ流れる。初めて動かしたときは覚えるだけで流さない
+
 ## ビルド・PC検証
 
 Go 1.26.8以上。最初に `echod` へ移動する。
