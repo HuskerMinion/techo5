@@ -165,3 +165,96 @@ func TestTheClassRingIsFoundByItsSuffix(t *testing.T) {
 		t.Error("a ring found where there are no modules")
 	}
 }
+
+// Mainline Linux led-class-multicolor exposes multi_intensity instead of the stock 5.4 color attribute,
+// and multi_index declares the per-module channel order (RGB on is31fl3246, GRB on mainline lp5036).
+func TestTheDot5MainlineMulticolorRingWritesMultiIntensity(t *testing.T) {
+	for _, tc := range []struct {
+		chip       string
+		multiIndex string
+		want0      string
+		want11     string
+	}{
+		{"is31fl3246", "red green blue\n", "12 34 56", "7 8 9"},
+		{"lp5036", "green red blue\n", "34 12 56", "8 7 9"},
+	} {
+		dir := t.TempDir()
+		prefix := filepath.Join(dir, tc.chip+"-ledmod_")
+		for n := range Segments {
+			d := prefix + strconv.Itoa(n)
+			if err := os.MkdirAll(d, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			for name, v := range map[string]string{
+				"multi_intensity": "0 0 0\n",
+				"multi_index":     tc.multiIndex,
+				"brightness":      "0\n",
+				"max_brightness":  "255\n",
+			} {
+				if err := os.WriteFile(filepath.Join(d, name), []byte(v), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		r, ok := findClassRing(dir)
+		if !ok {
+			t.Fatalf("%s: no multicolor ring found", tc.chip)
+		}
+		frame := make([]byte, Channels)
+		frame[0], frame[1], frame[2] = 12, 34, 56
+		frame[33], frame[34], frame[35] = 7, 8, 9
+		if err := r.SetFrame(frame); err != nil {
+			t.Fatalf("%s: SetFrame: %v", tc.chip, err)
+		}
+		if got := readAttr(t, prefix+"0/multi_intensity"); got != tc.want0 {
+			t.Errorf("%s: ledmod_0 multi_intensity %q, want %q", tc.chip, got, tc.want0)
+		}
+		if got := readAttr(t, prefix+"11/multi_intensity"); got != tc.want11 {
+			t.Errorf("%s: ledmod_11 multi_intensity %q, want %q", tc.chip, got, tc.want11)
+		}
+		if got := readAttr(t, prefix+"0/brightness"); got != "255" {
+			t.Errorf("%s: ledmod_0 brightness %q", tc.chip, got)
+		}
+		if err := r.SetBootAnimation(false); err != nil {
+			t.Fatalf("%s: SetBootAnimation(false) without trigger: %v", tc.chip, err)
+		}
+	}
+
+	// Missing or invalid multi_index falls back safely to standard RGB order.
+	for _, bad := range []string{"", "red green\n", "red red blue\n", "amber green blue\n"} {
+		dir := t.TempDir()
+		prefix := filepath.Join(dir, "is31fl3246-ledmod_")
+		for n := range Segments {
+			d := prefix + strconv.Itoa(n)
+			if err := os.MkdirAll(d, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			for name, v := range map[string]string{
+				"multi_intensity": "0 0 0\n",
+				"brightness":      "0\n",
+				"max_brightness":  "255\n",
+			} {
+				if err := os.WriteFile(filepath.Join(d, name), []byte(v), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if bad != "" {
+				if err := os.WriteFile(filepath.Join(d, "multi_index"), []byte(bad), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		r, ok := findClassRing(dir)
+		if !ok {
+			t.Fatalf("multi_index=%q: no ring found", bad)
+		}
+		frame := make([]byte, Channels)
+		frame[0], frame[1], frame[2] = 1, 2, 3
+		if err := r.SetFrame(frame); err != nil {
+			t.Fatalf("multi_index=%q: SetFrame: %v", bad, err)
+		}
+		if got := readAttr(t, prefix+"0/multi_intensity"); got != "1 2 3" {
+			t.Errorf("multi_index=%q: got %q, want RGB fallback \"1 2 3\"", bad, got)
+		}
+	}
+}

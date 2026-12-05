@@ -55,9 +55,10 @@ func addonTile(id string) (addonhost.ScreenTile, bool) {
 	return addonhost.ScreenTile{}, false
 }
 
-// addonItems is the add-ons dial: one item for each running add-on with a page.
+// addonItems is the add-ons dial: one item for each running add-on with a page, but those that leave
+// their tile out (drawerTiles).
 func addonItems() []menuItem {
-	tiles := addonTiles()
+	tiles := drawerTiles()
 	out := make([]menuItem, len(tiles))
 	for i, t := range tiles {
 		out[i] = menuItem{addonItem(t.ID), addonItemColor}
@@ -67,7 +68,7 @@ func addonItems() []menuItem {
 
 // withAddons is the main dial with the Add-ons item before Settings, when an add-on with a page runs.
 func withAddons(items []menuItem) []menuItem {
-	if len(addonTiles()) == 0 {
+	if len(drawerTiles()) == 0 {
 		return items
 	}
 	out := make([]menuItem, 0, len(items)+1)
@@ -100,7 +101,7 @@ func addonItemHint(id itemID) (string, bool) {
 		return "", ok
 	}
 	var names []string
-	for _, t := range addonTiles() {
+	for _, t := range drawerTiles() {
 		names = append(names, t.Name)
 	}
 	return strings.Join(names, " · "), true
@@ -138,7 +139,7 @@ func (r *roundRenderer) addonIcon(id itemID, x, y, u, w float64, c color.RGBA) b
 // actAddons does what the Add-ons item or an add-on's item says: the add-on's page, or with several the
 // dial of them.
 func (d *Display) actAddons(id itemID) bool {
-	tiles := addonTiles()
+	tiles := drawerTiles()
 	switch {
 	case id == itemAddons && len(tiles) == 1:
 		d.addonTileTap(tiles[0].ID)
@@ -227,7 +228,7 @@ func (r *roundRenderer) addonPageSpot(s roundScene) {
 	v := s.addonPage
 	pal := themePalette()
 	fillCanvas(r.dst, walnut)
-	bar, closeAt, content := r.addonPageRooms()
+	bar, closeAt, content := r.addonPageRoomsFor(v.full)
 	if v.held {
 		closeAt = image.Rectangle{}
 	}
@@ -240,7 +241,12 @@ func (r *roundRenderer) addonPageSpot(s roundScene) {
 		msg := r.fit(f, fmt.Sprintf(tr("addon_waiting"), v.name), content.Dx())
 		r.text(f, msg, center-r.width(f, msg)/2, center, dim)
 	}
-	r.addonBar(v.name, v.icon, bar, closeAt, pal, 0)
+	if v.full {
+		// No band across the top: the way out at the foot, over the scene.
+		r.addonClose(closeAt, pal)
+	} else {
+		r.addonBar(v.name, v.icon, bar, closeAt, pal, 0)
+	}
 	if s.showVolume {
 		// The volume being turned, over the page: the page dimmed under it, so its number reads, and
 		// still in view.
@@ -249,7 +255,7 @@ func (r *roundRenderer) addonPageSpot(s roundScene) {
 	}
 	r.zmu.Lock()
 	r.addon.pageAt.id, r.addon.pageAt.lay, r.addon.pageAt.scrolls = v.id, lay, v.scrolls
-	r.addon.pageAt.close, r.addon.pageAt.held = closeAt, v.held
+	r.addon.pageAt.close, r.addon.pageAt.held, r.addon.pageAt.full = closeAt, v.held, v.full
 	r.zmu.Unlock()
 }
 

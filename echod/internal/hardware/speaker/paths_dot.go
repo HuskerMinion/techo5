@@ -25,16 +25,6 @@ const (
 )
 
 // The mixer sequences below come direct from the device.
-type kctl struct {
-	name  string
-	value string
-	level int32
-	blob  []byte
-	// ifPresent writes the control only on a unit that has it: a part that differs between units of
-	// the same model, rather than one that should always be there.
-	ifPresent bool
-}
-
 // One build plays through both boards' codecs, which are the same part on the same card. The Echo
 // 2nd gen (radar) differs behind it: its speaker has an amplifier of its own, gated by the codec's
 // MFP2 pin (MuteSwitch), and its filters and paths are its own (paths_radar_dot.go).

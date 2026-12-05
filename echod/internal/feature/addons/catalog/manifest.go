@@ -42,6 +42,13 @@ type Manifest struct {
 	// /run/techo5-addons/<id>/tmp (named in TECHO5_ADDON_TMP), emptied whenever the add-on stops.
 	TmpMB int `json:"tmp_mb,omitempty"`
 
+	// Drawer false ("page1") leaves the add-on's tile out of the drawer's Add-ons tab: an add-on whose
+	// page is only ever brought up by a command or an event, as a picker in a voice flow is, and is
+	// clutter the rest of the time. It still runs, answers its commands and entities, and its page
+	// opens when it brings it up; the setup page lists it as any other. Only with the screen
+	// capability, and its catalog entry says the same (Version.Drawer).
+	Drawer *bool `json:"drawer,omitempty"`
+
 	// API is the add-on API level it speaks (pkg/addonapi), 0 for none: with one, the daemon makes it a
 	// socket and names it in TECHO5_ADDON_API. Capabilities are what it uses of the API, each a line on
 	// the consent screen; Commands, Settings and Entities declare what the capabilities of those names
@@ -101,6 +108,8 @@ func (m Manifest) Valid() error {
 		return fmt.Errorf("addon.json: tmp_mb %d is not between 0 and %d", m.TmpMB, MaxTmpMB)
 	case m.TmpMB > 0 && m.Root:
 		return errors.New("addon.json: an add-on running as root does not use tmp_mb")
+	case Hidden(m.Drawer) && !slices.Contains(m.Capabilities, addonapi.CapScreen):
+		return errors.New(`addon.json: "drawer": false is for an add-on with a page (the screen capability)`)
 	}
 	for _, a := range append(append([]string(nil), m.Command[1:]...), m.Args...) {
 		if strings.ContainsRune(a, 0) {
@@ -157,6 +166,8 @@ func (m Manifest) Matches(id string, v Version, arch string) error {
 		return errors.New("addon.json and the catalog differ on whether it runs as root")
 	case m.TmpMB != v.TmpMB:
 		return fmt.Errorf("addon.json asks for %d MB of scratch memory, and the catalog lists %d", m.TmpMB, v.TmpMB)
+	case Hidden(m.Drawer) != Hidden(v.Drawer):
+		return errors.New("addon.json and the catalog differ on whether its tile is in the drawer")
 	case !Same(m.Ports, v.Ports):
 		return errors.New("addon.json asks for other ports than the catalog lists")
 	case m.API != v.API:
@@ -313,8 +324,15 @@ func ValidCapabilities(caps []string) error {
 	if slices.Contains(caps, addonapi.CapPanel) && !slices.Contains(caps, addonapi.CapScreen) {
 		return fmt.Errorf("the capability %s needs %s", addonapi.CapPanel, addonapi.CapScreen)
 	}
+	if slices.Contains(caps, addonapi.CapScreenFull) && !slices.Contains(caps, addonapi.CapScreen) {
+		return fmt.Errorf("the capability %s needs %s", addonapi.CapScreenFull, addonapi.CapScreen)
+	}
 	return nil
 }
+
+// Hidden is whether a drawer setting (Manifest.Drawer, Version.Drawer) leaves the tile out: only an
+// explicit false does.
+func Hidden(drawer *bool) bool { return drawer != nil && !*drawer }
 
 // sameSet is whether two lists hold the same names, in any order.
 func sameSet(a, b []string) bool {

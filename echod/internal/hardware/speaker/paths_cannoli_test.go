@@ -3,9 +3,11 @@
 package speaker
 
 import (
+	"fmt"
 	"testing"
 
 	"github.com/HuskerMinion/techo5/echod/internal/config"
+	"github.com/HuskerMinion/techo5/echod/internal/lib/alsa"
 )
 
 // The Speaker gain is the MAX98396's own level, 1 dB a step from Fire OS's +14 dB, held to +6 dB over it.
@@ -23,8 +25,10 @@ func TestTheDot5SpeakerGainIsTheAmplifiers(t *testing.T) {
 		t.Errorf("a negative gain is level %d", got)
 	}
 	seq := withSpeakerGain(pathSequence[OutputSpeaker], OutputSpeaker, 2)
-	if len(seq) != 2 || seq[0].name != ampLevel || seq[0].level != ampUnity+2 ||
-		seq[1].name != tiLevel || seq[1].level != tiUnity+4 {
+	if len(seq) != 3 ||
+		seq[0].name != ampLevel || seq[0].level != ampUnity+2 ||
+		seq[1].name != ampLevelMainline || seq[1].level != ampUnity+2 || seq[1].whenPresent != ampSafeModeMainline ||
+		seq[2].name != tiLevel || seq[2].level != tiUnity+4 {
 		t.Errorf("the speaker's path with 2 dB: %+v", seq)
 	}
 	for _, c := range append(seq, speakerGainControls(2)...) {
@@ -32,7 +36,7 @@ func TestTheDot5SpeakerGainIsTheAmplifiers(t *testing.T) {
 			t.Errorf("%s is written on a board without its amplifier", c.name)
 		}
 	}
-	if pathSequence[OutputSpeaker][0].level != ampUnity {
+	if pathSequence[OutputSpeaker][0].level != ampUnity || pathSequence[OutputSpeaker][1].level != ampUnity {
 		t.Error("withSpeakerGain changed the path it was given")
 	}
 }
@@ -74,10 +78,202 @@ func TestTheDot5TAS2764GainIsItsOwn(t *testing.T) {
 	var volume bool
 	for _, c := range initSequence {
 		if c.name == tiVolume {
-			volume = c.level == tiVolumeTop && c.ifPresent
+			volume = c.level == tiVolumeTop && c.ifPresent && c.whenPresent == tiLevel
 		}
 	}
 	if !volume {
-		t.Error("the TAS2764's digital volume is not set to 0 dB where it is there")
+		t.Error("the TAS2764's digital volume is not set to 0 dB guarded by its gain control")
 	}
+}
+
+// A period of whole 384-sample frames, the tuning's limiters' own, so they take it without re-framing
+// it later; the ring as long as before, and its fallback the ring the card ran before.
+func TestTheDot5RingIsWholeTuningFrames(t *testing.T) {
+	if period%384 != 0 {
+		t.Errorf("a period of %d is not whole frames of 384", period)
+	}
+	if period*periods != 1024*6 {
+		t.Errorf("the ring is %d frames, not the 6144 the card took before", period*periods)
+	}
+	if ringFallback.period*ringFallback.periods != period*periods {
+		t.Errorf("the fallback ring is %d frames", ringFallback.period*ringFallback.periods)
+	}
+}
+
+type fakeMixer struct {
+	controls map[string]int64 // max value per control
+	written  map[string]uint32
+}
+
+func newFakeMixer(controls map[string]int64) *fakeMixer {
+	return &fakeMixer{controls: controls, written: map[string]uint32{}}
+}
+
+func (f *fakeMixer) Find(name string) (alsa.Control, error) {
+	maxVal, ok := f.controls[name]
+	if !ok {
+		return alsa.Control{}, alsa.ErrNoControl
+	}
+	return alsa.Control{Name: name, Max: maxVal}, nil
+}
+
+func (f *fakeMixer) SetEnum(name, _ string) error {
+	if _, ok := f.controls[name]; !ok {
+		return alsa.ErrNoControl
+	}
+	return nil
+}
+
+func (f *fakeMixer) SetBytes(name string, _ []byte) error {
+	if _, ok := f.controls[name]; !ok {
+		return alsa.ErrNoControl
+	}
+	return nil
+}
+
+func (f *fakeMixer) SetInt(name string, v uint32) error {
+	maxVal, ok := f.controls[name]
+	if !ok {
+		return alsa.ErrNoControl
+	}
+	if int64(v) > maxVal {
+		return fmt.Errorf("%s: value %d exceeds max %d", name, v, maxVal)
+	}
+	f.written[name] = v
+	return nil
+}
+
+// Mainline MAX98396 and TI TAS2764 both expose "Speaker Volume" with different ranges (0..17 vs 0..201).
+// Verify initSequence, path routing, and gain updates target only the fitted codec on 5.4 and 6.12.
+func TestTheDot5MainlineMAX98396AndTAS2764DoNotCollide(t *testing.T) {
+	t.Run("mainline_max98396", func(t *testing.T) {
+		m := newFakeMixer(map[string]int64{
+			"O04 I40 Switch":   1,
+			"O05 I41 Switch":   1,
+			"O04 I20 Switch":   1,
+			"O05 I21 Switch":   1,
+			"Speaker Volume":   17,
+			"Digital Volume":   127,
+			"Safe Mode Switch": 1,
+		})
+		if !applyTo(m, initSequence) {
+			t.Fatal("initSequence failed on mainline MAX98396")
+		}
+		if v, ok := m.written["Safe Mode Switch"]; !ok || v != 0 {
+			t.Errorf("Safe Mode Switch = %d (written=%v), want 0", v, ok)
+		}
+		if _, touched := m.written["Speaker Volume"]; touched {
+			t.Errorf("initSequence touched mainline MAX98396 Speaker Volume (%d)", m.written["Speaker Volume"])
+		}
+		if !applyTo(m, withSpeakerGain(pathSequence[OutputSpeaker], OutputSpeaker, 3)) {
+			t.Fatal("path withSpeakerGain failed on mainline MAX98396")
+		}
+		if got := m.written["Speaker Volume"]; got != uint32(ampUnity+3) {
+			t.Errorf("path Speaker Volume = %d, want %d", got, ampUnity+3)
+		}
+		if !applyTo(m, speakerGainControls(5)) {
+			t.Fatal("speakerGainControls failed on mainline MAX98396")
+		}
+		if got := m.written["Speaker Volume"]; got != uint32(ampUnity+5) {
+			t.Errorf("gain Speaker Volume = %d, want %d", got, ampUnity+5)
+		}
+	})
+
+	t.Run("vendor_max98396", func(t *testing.T) {
+		m := newFakeMixer(map[string]int64{
+			"O04 I40 Switch":      1,
+			"O05 I41 Switch":      1,
+			"Speaker Volume A":    17,
+			"Digital Volume A":    127,
+			"Speaker Safe Mode A": 1,
+		})
+		if !applyTo(m, initSequence) {
+			t.Fatal("initSequence failed on vendor 5.4 MAX98396")
+		}
+		if v, ok := m.written["Speaker Safe Mode A"]; !ok || v != 0 {
+			t.Errorf("Speaker Safe Mode A = %d (written=%v), want 0", v, ok)
+		}
+		if !applyTo(m, withSpeakerGain(pathSequence[OutputSpeaker], OutputSpeaker, 2)) {
+			t.Fatal("path withSpeakerGain failed on vendor 5.4 MAX98396")
+		}
+		if got := m.written["Speaker Volume A"]; got != uint32(ampUnity+2) {
+			t.Errorf("Speaker Volume A = %d, want %d", got, ampUnity+2)
+		}
+	})
+
+	t.Run("tas2764", func(t *testing.T) {
+		m := newFakeMixer(map[string]int64{
+			"O04 I40 Switch":  1,
+			"O05 I41 Switch":  1,
+			"Speaker Volume":  201,
+			"Amp Gain Volume": 20,
+		})
+		if !applyTo(m, initSequence) {
+			t.Fatal("initSequence failed on TI TAS2764")
+		}
+		if got := m.written["Speaker Volume"]; got != tiVolumeTop {
+			t.Errorf("init Speaker Volume = %d, want %d", got, tiVolumeTop)
+		}
+		if !applyTo(m, withSpeakerGain(pathSequence[OutputSpeaker], OutputSpeaker, 3)) {
+			t.Fatal("path withSpeakerGain failed on TI TAS2764")
+		}
+		if got := m.written["Amp Gain Volume"]; got != uint32(tiUnity+6) {
+			t.Errorf("Amp Gain Volume = %d, want %d", got, tiUnity+6)
+		}
+		if got := m.written["Speaker Volume"]; got != tiVolumeTop {
+			t.Errorf("path overwrote TAS2764 Speaker Volume to %d, want %d", got, tiVolumeTop)
+		}
+		if !applyTo(m, speakerGainControls(4)) {
+			t.Fatal("speakerGainControls failed on TI TAS2764")
+		}
+		if got := m.written["Amp Gain Volume"]; got != uint32(tiMax) {
+			t.Errorf("gain Amp Gain Volume = %d, want %d", got, tiMax)
+		}
+		if got := m.written["Speaker Volume"]; got != tiVolumeTop {
+			t.Errorf("gain overwrote TAS2764 Speaker Volume to %d, want %d", got, tiVolumeTop)
+		}
+	})
+}
+
+// Runtime SetSpeakerGain via setPathGain must honor whenPresent so changing speaker gain on a
+// TAS2764 board never writes to its inverted digital "Speaker Volume" control.
+func TestSetPathGainHonorsWhenPresent(t *testing.T) {
+	t.Run("tas2764", func(t *testing.T) {
+		m := newFakeMixer(map[string]int64{
+			"Speaker Volume":  201,
+			"Amp Gain Volume": 20,
+		})
+		was := heldPathMixer
+		heldPathMixer = func(*Player) pathGainMixer { return m }
+		t.Cleanup(func() { heldPathMixer = was })
+
+		p := &Player{out: OutputSpeaker}
+		if err := p.SetSpeakerGain(3); err != nil {
+			t.Fatal(err)
+		}
+		if got := m.written["Amp Gain Volume"]; got != uint32(tiUnity+6) {
+			t.Errorf("Amp Gain Volume = %d, want %d", got, tiUnity+6)
+		}
+		if v, touched := m.written["Speaker Volume"]; touched {
+			t.Errorf("setPathGain overwrote TAS2764 Speaker Volume to %d", v)
+		}
+	})
+
+	t.Run("mainline_max98396", func(t *testing.T) {
+		m := newFakeMixer(map[string]int64{
+			"Speaker Volume":   17,
+			"Safe Mode Switch": 1,
+		})
+		was := heldPathMixer
+		heldPathMixer = func(*Player) pathGainMixer { return m }
+		t.Cleanup(func() { heldPathMixer = was })
+
+		p := &Player{out: OutputSpeaker}
+		if err := p.SetSpeakerGain(4); err != nil {
+			t.Fatal(err)
+		}
+		if got := m.written["Speaker Volume"]; got != uint32(ampUnity+4) {
+			t.Errorf("MAX98396 Speaker Volume = %d, want %d", got, ampUnity+4)
+		}
+	})
 }

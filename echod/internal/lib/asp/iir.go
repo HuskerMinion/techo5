@@ -37,8 +37,22 @@ import (
 // one fitted named by /proc/idme/speaker_vendor), with Singleton_DEQ.cfg the default. On 8349 all four
 // files hold the same filter.
 
-// SpeakerVendor is where a unit says which speaker it was built with. A variable for the tests.
-var SpeakerVendor = "/proc/idme/speaker_vendor"
+// SpeakerVendor is where a unit says which speaker it was built with. SpeakerVendorDT is the
+// device-tree fallback on mainline kernels without /proc/idme. Both are variables for tests.
+var (
+	SpeakerVendor   = "/proc/idme/speaker_vendor"
+	SpeakerVendorDT = "/proc/device-tree/idme/speaker_vendor/value"
+)
+
+func readSpeakerVendor() (string, bool) {
+	for _, p := range []string{SpeakerVendor, SpeakerVendorDT} {
+		if b, err := os.ReadFile(p); err == nil {
+			v := strings.ToUpper(strings.TrimSpace(strings.TrimRight(string(b), "\x00")))
+			return v, true
+		}
+	}
+	return "", false
+}
 
 // iirSection is one biquad of a vendor IIR file.
 type iirSection struct{ a1, a2, b0, b1, b2 float64 }
@@ -63,7 +77,10 @@ func readIIR(path string) ([]iirSection, error) {
 	var out []iirSection
 	for set := 0; set < len(c); set += 20 {
 		for k := range 4 {
-			s := iirSection{a1: c[set+k], a2: c[set+4+k], b0: c[set+8+k], b1: c[set+12+k], b2: c[set+16+k]}
+			// The vendor's library keeps the coefficients as float32; at the driver EQ's 17 dB of bass
+			// that rounding alone moves the result by -65 dB, so this filter is the one it runs.
+			f := func(i int) float64 { return float64(float32(c[i])) }
+			s := iirSection{a1: f(set + k), a2: f(set + 4 + k), b0: f(set + 8 + k), b1: f(set + 12 + k), b2: f(set + 16 + k)}
 			// A section whose poles are not inside the unit circle is not a filter, it is an oscillator:
 			// refused, and the tuning with it, rather than let it run away on the driver.
 			if math.Abs(s.a2) >= 1 || math.Abs(s.a1) >= 1+s.a2 {
@@ -319,8 +336,13 @@ type limited struct {
 	inFull float32
 	full   *limiter
 
-	// The ceilings the file sets, and what lowers them (limits): the tables, the volume level, and the
-	// speaker power mode's place in the thermal table (0 is no throttling).
+	ceil ceilings
+}
+
+// ceilings are the two limiters' ceilings as the file sets them, and what lowers them (limits): the
+// tables, the volume level, and the speaker power mode's place in the thermal table (0 is no
+// throttling). limited and the vendor's blockDyn (blocklim.go) share them.
+type ceilings struct {
 	fullDB float64
 	bandDB []float64
 	uspd   []float64
@@ -330,50 +352,88 @@ type limited struct {
 	mode   int
 }
 
+// newCeilings starts, until told otherwise, at the loudest volume level, where the volume EQ starts
+// too (Chain), and cool.
+func newCeilings(l limits) ceilings {
+	return ceilings{
+		fullDB: l.Fullband.ThresholdDB,
+		bandDB: l.Multiband.ThresholdDB,
+		uspd:   l.USPD,
+		modes:  l.Modes,
+		modeDB: l.ModeDB,
+		level:  max(0, len(l.USPD)-1),
+	}
+}
+
 // audioCoolerModes is the audio HAL's speaker power mode for each audio_cooler state (limits).
 var audioCoolerModes = [...]int{5, 3, 1, -1}
 
-// volume sets the full-band ceiling for a volume level, a Volume Dependent EQ step.
-func (s *limited) volume(level int) {
-	if s.uspd == nil {
-		return
+// volume sets the full-band ceiling for a volume level, a Volume Dependent EQ step, and reports
+// whether anything changed.
+func (c *ceilings) volume(level int) bool {
+	if c.uspd == nil {
+		return false
 	}
-	if level = max(0, min(level, len(s.uspd)-1)); level != s.level {
-		s.level = level
+	if level = max(0, min(level, len(c.uspd)-1)); level != c.level {
+		c.level = level
+		return true
+	}
+	return false
+}
+
+// throttle sets the speaker power mode for an audio_cooler state, 0 for none to 3 for the most, and
+// reports whether anything changed. A state past the HAL's four is taken as the last; the kernel's
+// cooler stops at 3 (its max_level).
+func (c *ceilings) throttle(state int) bool {
+	if len(c.modes) == 0 {
+		return false
+	}
+	want := audioCoolerModes[max(0, min(state, len(audioCoolerModes)-1))]
+	if at := max(0, slices.Index(c.modes, want)); at != c.mode {
+		c.mode = at
+		return true
+	}
+	return false
+}
+
+// dB is where the file, the volume and the temperature together put the limiters: the full band and
+// each band.
+func (c *ceilings) dB() (full float64, bands []float64) {
+	full = c.fullDB
+	if c.uspd != nil {
+		full = min(full, c.uspd[c.level])
+	}
+	hot := c.mode > 0
+	if hot {
+		full = min(full, c.modeDB[c.mode])
+	}
+	for _, db := range c.bandDB {
+		if hot {
+			db = min(db, c.modeDB[c.mode])
+		}
+		bands = append(bands, db)
+	}
+	return full, bands
+}
+
+func (s *limited) volume(level int) {
+	if s.ceil.volume(level) {
 		s.ceilings()
 	}
 }
 
-// throttle sets the speaker power mode for an audio_cooler state, 0 for none to 3 for the most. A
-// state past the HAL's four is taken as the last; the kernel's cooler stops at 3 (its max_level).
 func (s *limited) throttle(state int) {
-	if len(s.modes) == 0 {
-		return
-	}
-	want := audioCoolerModes[max(0, min(state, len(audioCoolerModes)-1))]
-	if at := max(0, slices.Index(s.modes, want)); at != s.mode {
-		s.mode = at
+	if s.ceil.throttle(state) {
 		s.ceilings()
 	}
 }
 
 // ceilings puts the limiters where the file, the volume and the temperature together say.
 func (s *limited) ceilings() {
-	full := s.fullDB
-	if s.uspd != nil {
-		full = min(full, s.uspd[s.level])
-	}
-	hot := s.mode > 0
-	if hot {
-		full = min(full, s.modeDB[s.mode])
-	}
+	full, bands := s.ceil.dB()
 	s.full.setCeiling(full)
 	for i, l := range s.bands {
-		db := s.bandDB[i]
-		if hot {
-			db = min(db, s.modeDB[s.mode])
-		}
-		l.setCeiling(db)
+		l.setCeiling(bands[i])
 	}
 }
 
@@ -394,11 +454,7 @@ func newLimited(l limits, rate int) *limited {
 		inFull: float32(dbToLinear(f.InputDB)),
 		full: newLimiterWith(f.ThresholdDB, millis(f.ReleaseMs), millis(f.HoldMs),
 			aheadOr(f.LookAheadMs), rate),
-		fullDB: f.ThresholdDB,
-		bandDB: m.ThresholdDB,
-		uspd:   l.USPD,
-		modes:  l.Modes,
-		modeDB: l.ModeDB,
+		ceil: newCeilings(l),
 	}
 	for i := range m.NumBands {
 		in, hold := 0.0, 0.0
@@ -412,8 +468,6 @@ func newLimited(l limits, rate int) *limited {
 		s.bands = append(s.bands, newLimiterWith(m.ThresholdDB[i], millis(m.ReleaseMs[i]), millis(hold),
 			aheadOr(m.LookAheadMs), rate))
 	}
-	// Until told otherwise: the loudest volume level, where the volume EQ starts too (Chain), and cool.
-	s.level = max(0, len(s.uspd)-1)
 	s.ceilings()
 	return s
 }
@@ -424,6 +478,14 @@ func aheadOr(ms float64) time.Duration {
 		return lookahead
 	}
 	return millis(ms)
+}
+
+func (s *limited) delay(int) int {
+	n := len(s.full.delay)
+	if len(s.bands) > 0 {
+		n += len(s.bands[0].delay)
+	}
+	return n
 }
 
 func (s *limited) process(x []float32) {
@@ -464,8 +526,7 @@ func (s *limited) reset() {
 // of its own, the volume EQs, and the limiters.
 func (t *Tuning) loadCannoli(dir string) error {
 	name := t.set.IIR
-	if b, err := os.ReadFile(SpeakerVendor); err == nil {
-		v := strings.ToUpper(strings.TrimSpace(string(b)))
+	if v, ok := readSpeakerVendor(); ok {
 		if v != "" && !strings.ContainsAny(v, `/\.`) {
 			if _, err := os.Stat(filepath.Join(dir, v+"_"+name)); err == nil {
 				name = v + "_" + name

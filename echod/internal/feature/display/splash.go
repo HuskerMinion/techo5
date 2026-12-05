@@ -59,9 +59,10 @@ const (
 	noAddressWait = 45 * time.Second
 
 	// noHomeAssistantWait is how long a device with no Home Assistant access waits on the splash for
-	// Home Assistant to add it before showing the clock: a device already in a Home Assistant is
-	// usually listening well inside it.
-	noHomeAssistantWait = 60 * time.Second
+	// Home Assistant to add it before showing the clock. Short, since a device used without Home
+	// Assistant waits it on every start (#896); one already in a Home Assistant is often listening
+	// inside it, and if not, the clock shows first and Home Assistant joins it a moment later.
+	noHomeAssistantWait = 15 * time.Second
 
 	// unreachableWait is how long a device with Home Assistant access waits on the splash for a Home
 	// Assistant that does not come (#695): one that moved to a new address, or is down. Well past a

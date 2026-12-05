@@ -9,6 +9,7 @@ import (
 
 	"github.com/HuskerMinion/techo5/echod/internal/config"
 	"github.com/HuskerMinion/techo5/echod/internal/layout"
+	"github.com/HuskerMinion/techo5/echod/internal/lib/alsa"
 )
 
 // The Show's curve is linear in dB: −45 dB at the first step, −24 dB at half, −6 dB at the top.
@@ -361,6 +362,10 @@ func TestSpeakerGainOnAthenaFollowsThePath(t *testing.T) {
 type athenaGainWrites struct {
 	names  []string
 	levels []uint32
+}
+
+func (m *athenaGainWrites) Find(name string) (alsa.Control, error) {
+	return alsa.Control{Name: name}, nil
 }
 
 func (m *athenaGainWrites) SetInt(name string, v uint32) error {

@@ -118,6 +118,18 @@ func TestAddonPreviews(t *testing.T) {
 		h.mu.Unlock()
 		withIcon(h, "")
 
+		// A page on the whole screen (screen.full): no name bar, the way out a × over the scene's corner.
+		h.mu.Lock()
+		h.tiles[0].Full = true
+		h.mu.Unlock()
+		forgetTiles()
+		h.set("meals", addonapi.OnPage, cardsPage(), addonNow)
+		frame("addon-full", scene{addonPage: addonPageOf(h, "meals")})
+		h.mu.Lock()
+		h.tiles[0].Full = false
+		h.mu.Unlock()
+		forgetTiles()
+
 		// Paper, a light theme.
 		applyTheme(themes[themeIndex("Paper")])
 		h.set("meals", addonapi.OnPage, cookingPage(), addonNow)
@@ -408,6 +420,97 @@ func TestAddonTab(t *testing.T) {
 	d.drawerRowTap(rows[0].id)
 	if !h.said("asked meals") || d.addon.page != "meals" || d.drawer {
 		t.Errorf("a tap on the tile: %v, page %q, drawer %v", h.calls, d.addon.page, d.drawer)
+	}
+}
+
+// An add-on whose addon.json says "drawer": false has no tile under the Add-ons tab, and with no other
+// add-on with one the tab is not there; its page still opens when it brings it up, under its own name.
+func TestAddonOutOfTheDrawer(t *testing.T) {
+	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	h := sampleHost(t, cookingPage())
+	h.tiles[1].NoDrawer = true
+	useHost(t, h)
+	rows, _ := addonRows()
+	if len(rows) != 1 || rows[0].id != "addon:meals" {
+		t.Fatalf("rows with Plex out of the drawer: %+v", rows)
+	}
+	h.tiles[0].NoDrawer = true
+	forgetTiles()
+	for _, id := range shownTabIDs() {
+		if id == drawerAddons {
+			t.Fatal("an Add-ons tab with every add-on out of the drawer")
+		}
+	}
+	d := &Display{poke: make(chan struct{}, 1)}
+	d.openAddon("plex", addonName("plex"))
+	if d.addon.page != "plex" || d.addon.name != "Plex Remote" {
+		t.Errorf("an add-on out of the drawer bringing its page up: page %q name %q", d.addon.page, d.addon.name)
+	}
+}
+
+// A page on the whole screen (screen.full) has no name bar: the × over it in the corner leaves, as does a
+// swipe down from the top edge, while a swipe down lower on the page scrolls its list as on any page.
+func TestAddonFullPage(t *testing.T) {
+	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	h := sampleHost(t, listPage())
+	h.tiles[0].Full = true
+	useHost(t, h)
+	img := image.NewRGBA(image.Rect(0, 0, show8Wide, show8High))
+	d := &Display{on: true, poke: make(chan struct{}, 1), r: newRenderer(img)}
+	draw := func() {
+		s := scene{now: addonNow, phase: "idle"}
+		d.addonScene(&s, addonNow)
+		s.addonPage.pics = picturesNow
+		d.r.draw(s)
+	}
+	up := func() string {
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		return d.addon.page
+	}
+	d.openAddon("meals", "Meals")
+	draw()
+	d.r.zmu.Lock()
+	at := d.r.addon.pageAt
+	d.r.zmu.Unlock()
+	wantClose, content := d.r.addonFullRooms()
+	if !at.full || at.close != wantClose || at.lay == nil {
+		t.Fatalf("full pageAt: full=%v close=%v (want %v)", at.full, at.close, wantClose)
+	}
+	if bar, _, _ := d.r.addonPageRooms(); content.Min.Y >= bar.Max.Y {
+		t.Errorf("the full page's content starts at %d, under where the bar would end (%d)", content.Min.Y, bar.Max.Y)
+	}
+	// A swipe down lower on the page is the list's, not the way out.
+	d.mu.Lock()
+	d.addon.scrolls[0] = 40
+	d.mu.Unlock()
+	d.gesture(touch.Gesture{Kind: touch.SwipeDown, X: 400, Y: d.r.addonTopEdge() + 200})
+	if up() != "meals" {
+		t.Fatal("a swipe down in the middle of the page left it")
+	}
+	d.gesture(touch.Gesture{Kind: touch.SwipeDown, X: 400, Y: d.r.addonTopEdge() / 2})
+	if up() != "" {
+		t.Error("a swipe down from the top edge left the full page up")
+	}
+	d.openAddon("meals", "Meals")
+	draw()
+	d.gesture(touch.Gesture{Kind: touch.Tap, X: wantClose.Min.X + 5, Y: wantClose.Min.Y + 5})
+	if up() != "" {
+		t.Error("the × over the full page left it up")
+	}
+	// Held, a full page keeps it: no way out drawn, and the top swipe does nothing.
+	h.setHolding("meals")
+	d.openAddon("meals", "Meals")
+	draw()
+	d.r.zmu.Lock()
+	at = d.r.addon.pageAt
+	d.r.zmu.Unlock()
+	if !at.close.Empty() {
+		t.Errorf("a held full page drew its way out at %v", at.close)
+	}
+	d.gesture(touch.Gesture{Kind: touch.SwipeDown, X: 400, Y: 5})
+	if up() != "meals" {
+		t.Error("a swipe down from the top left a held full page")
 	}
 }
 

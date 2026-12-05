@@ -187,6 +187,9 @@ type sceneLayout struct {
 	// sent with, so a tap on a layout older than a change to what it hit is not sent for what is there
 	// now.
 	rev uint64
+	// thumbClear is a place drawn over the scene that a list's thumb keeps below: the way out of a full
+	// page (screen.full), in its corner, which the thumb at the right edge would otherwise run under.
+	thumbClear image.Rectangle
 }
 
 // sceneImages answers an image block's bytes and their key (addonhost.Host.Image); false while there are
@@ -1181,7 +1184,11 @@ func (p *paint) drawScene(s *sceneLayout, scrolls []int, off image.Point, pal sc
 		if i < len(scrolls) {
 			by = min(max(scrolls[i], 0), most)
 		}
-		p.scrollHints(l.view.Add(off), by, most, pal.ground)
+		view := l.view.Add(off)
+		if c := s.thumbClear; !c.Empty() && c.Max.X > view.Max.X-p.s(24) && c.Min.X < view.Max.X && view.Min.Y < c.Max.Y && c.Max.Y < view.Max.Y {
+			view.Min.Y = c.Max.Y
+		}
+		p.scrollHints(view, by, most, pal.ground)
 	}
 }
 
