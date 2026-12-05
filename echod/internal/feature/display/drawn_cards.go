@@ -322,7 +322,7 @@ func (r *paint) block(b dashboard.Block, x, y, w int, pal dashPal, adj dashAdjus
 		return h
 
 	case b.Graph != nil:
-		h := r.s(graphH)
+		h := r.graphHeight(b.Graph.High)
 		if r.visible(y, y+h) {
 			r.graphCard(image.Rect(x, y, x+w, y+h), *b.Graph, pal)
 		}
@@ -679,6 +679,21 @@ func (r *paint) row(b image.Rectangle, t dashboard.Tile, pal dashPal, adj dashAd
 	r.text(fc.label, r.fit(fc.label, t.Name, right-x), x, b.Min.Y+b.Dy()/2+r.s(10), pal.text)
 }
 
+// graphHeight is a graph card's height in pixels. Home Assistant's default sensor card is two grid
+// rows, which keeps graphH; each row past two adds half a graphH plus the card gap, clamped to the
+// visible panel height.
+func (r *paint) graphHeight(high int) int {
+	one := r.s(graphH)
+	h := one
+	if high > 2 {
+		h += (high - 2) * (one/2 + r.s(dashGap))
+	}
+	if limit := r.h - 2*r.s(dashSide); limit > 0 {
+		h = min(h, limit)
+	}
+	return h
+}
+
 // graphCard draws a sensor card: its icon, name and reading, and its recent history as a line with
 // the ground under it tinted.
 func (r *paint) graphCard(b image.Rectangle, g dashboard.Graph, pal dashPal) {
@@ -706,9 +721,13 @@ func (r *paint) graphCard(b image.Rectangle, g dashboard.Graph, pal dashPal) {
 	yAt := func(v float64) int {
 		return area.Max.Y - int((v-lo)/(hi-lo)*float64(area.Dy()-r.s(4))) - r.s(2)
 	}
+	line := pal.accent
+	if g.Color.A != 0 {
+		line = g.Color
+	}
 	// color.RGBA is premultiplied: a translucent color has its channels scaled by its alpha.
 	const tint = 48
-	fill := color.RGBA{uint8(int(pal.accent.R) * tint / 255), uint8(int(pal.accent.G) * tint / 255), uint8(int(pal.accent.B) * tint / 255), tint}
+	fill := color.RGBA{uint8(int(line.R) * tint / 255), uint8(int(line.G) * tint / 255), uint8(int(line.B) * tint / 255), tint}
 	thick := max(r.s(3), 2)
 	prev := -1
 	for px := area.Min.X; px < area.Max.X; px++ {
@@ -727,7 +746,7 @@ func (r *paint) graphCard(b image.Rectangle, g dashboard.Graph, pal dashPal) {
 		if prev >= 0 {
 			top, bottom = min(prev, y), max(prev, y)
 		}
-		draw.Draw(r.dst, image.Rect(px, top-thick/2, px+1, bottom+thick-thick/2), image.NewUniform(pal.accent), image.Point{}, draw.Src)
+		draw.Draw(r.dst, image.Rect(px, top-thick/2, px+1, bottom+thick-thick/2), image.NewUniform(line), image.Point{}, draw.Src)
 		prev = y
 	}
 }

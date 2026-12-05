@@ -40,13 +40,20 @@ func langLabels() []string {
 }
 
 func langIndex() int {
-	cur := config.Get().Screen.Language
+	cur := screenLang()
 	for i, c := range langCodes {
 		if c == cur {
 			return i
 		}
 	}
 	return 0
+}
+
+func setScreenLang(s *esphome.Select, lang string) {
+	storeScreenLang(lang)
+	if s != nil {
+		s.Set(langOptions[langIndex()])
+	}
 }
 
 // langSelect is Home Assistant's side of the same setting; the screen's row and this one show each
@@ -68,7 +75,7 @@ func langSelect() *esphome.Select {
 					slog.Error("saving the screen language failed", "err", err)
 					return
 				}
-				s.Set(v)
+				setScreenLang(s, langCodes[i])
 				return
 			}
 		}
@@ -79,15 +86,15 @@ func langSelect() *esphome.Select {
 
 // aboutWeather is whether what was heard asked about the weather.
 func aboutWeather(heard string) bool {
-	return triggers.AboutWeather(heard, config.Get().Screen.Language)
+	return triggers.AboutWeather(heard, screenLang())
 }
 
 // aboutRadar is whether what was heard asked for the rain map rather than the forecast.
 func aboutRadar(heard string) bool {
-	return triggers.AboutRadar(heard, config.Get().Screen.Language)
+	return triggers.AboutRadar(heard, screenLang())
 }
 
 // aboutGoingHome is whether what was heard asked for the clock back.
 func aboutGoingHome(heard string) bool {
-	return triggers.AboutGoingHome(heard, config.Get().Screen.Language)
+	return triggers.AboutGoingHome(heard, screenLang())
 }

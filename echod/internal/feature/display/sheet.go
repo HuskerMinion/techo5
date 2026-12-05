@@ -1133,7 +1133,9 @@ func (d *Display) choose(id string, i int) {
 		if i < len(langCodes) {
 			if err := config.Set().Screen().Language(langCodes[i]); err != nil {
 				slog.Warn("saving the screen language failed", "err", err)
+				return
 			}
+			setScreenLang(d.lang, langCodes[i])
 		}
 	default:
 		d.deviceChoose(id, i)

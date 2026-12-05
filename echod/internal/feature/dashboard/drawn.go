@@ -144,6 +144,12 @@ type Section struct {
 type Graph struct {
 	Name, Icon, Value string
 	Points            []float64 // oldest first; NaN where there is nothing yet
+	// Color is the line's color, from the card or the entity entry in a history-graph card.
+	// Zero (no alpha) for the theme's accent.
+	Color color.RGBA
+	// High comes from the card's grid_options.rows, clamped to four (0, 1 and 2 all keep the
+	// default graph height; each row past two makes the card taller).
+	High int
 }
 
 // Forecast is a weather forecast card as Home Assistant draws it: the weather now, as a tile has it,

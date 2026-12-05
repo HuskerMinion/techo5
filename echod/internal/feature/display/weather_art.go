@@ -644,7 +644,12 @@ func sceneArt(now time.Time, w, h int) (*image.RGBA, skyFx) {
 	}
 	cond := weatherNow(hm.Weather(), hm.Forecast(), now)
 	rise, set, ok := hm.SunTimes(now)
-	return artFrame(now, cond, rise, set, ok, moonNow(now), w, h), skyNow(cond)
+	fx := skyNow(cond)
+	if fx.calm() {
+		// Weather art draws its own sun, moon, stars and drifting clouds; only active weather overlays it.
+		fx = fxNone
+	}
+	return artFrame(now, cond, rise, set, ok, moonNow(now), w, h), fx
 }
 
 // artVersion says whether img is the weather art's frame, and which one: it changes once a second at
