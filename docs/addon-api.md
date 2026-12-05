@@ -1239,14 +1239,18 @@ times a second. A faster one's changes are gathered, and the latest is sent with
 Stage 4 tells an add-on more about the device it runs on and the turns it hears, for dashboards,
 clocks, kiosks and add-ons that watch how well the voice works over time (#882). Every part is read
 only: nothing here changes a setting of the device, turns its microphones on, or carries words or
-audio. A version that uses any of it requires `device1` beside `api1`, so a device before stage 4 skips
-it. The events below that need no capability (`locale`, `shutdown`) are simply not sent by a device
-before stage 4; an add-on that does without them needs no `device1`.
+audio. A version with `buttons`, `device.state` or `alarms.read` requires `device1` beside `api1`, so a
+device before stage 4 skips it. A version with `voice.events` that relies on the `turn` and `near_miss`
+events may require `device1` too, and the catalog takes that. The events below that need no capability
+(`locale`, `shutdown`) are simply not sent by a device before stage 4; an add-on that does without them
+needs no `device1`. An add-on ignores an event, or a field of an answer, it does not know: a newer
+device may send it.
 
 ### What a turn was (`voice.events`)
 
-With `voice.events`, the add-on also gets a `turn` event as each turn is over, after the `idle` of the
-`voice` event: what opened it, how it ended, and how long each phase took. It has the fields of the
+With `voice.events`, the add-on also gets a `turn` event as each turn is over, about when the `voice`
+event says `idle` (the two may come in either order; `id` ties a turn event to nothing else an add-on
+sees, only to Home Assistant's): what opened it, how it ended, and how long each phase took. It has the fields of the
 `esphome.techo5_voice` event Home Assistant gets, without the words, even with `voice.transcripts`
 (those stay in the `voice` event):
 
@@ -1279,7 +1283,8 @@ its wake word's score before its event goes, as Home Assistant's does.
 ```
 
 A wake word that came close to waking the device and fell short: its peak, and the score it had to
-reach. It is the device log's "wake near miss" line, numbers only; the stop word's are left out. At most
+reach. It is the device log's "wake near miss" line, numbers only; the stop word's and the command
+words' are left out. At most
 one a second goes to an add-on, the highest of that second kept.
 
 ### Buttons (`buttons`)
@@ -1318,8 +1323,10 @@ field changes, all of it, so an add-on keeps only the latest:
 | `home` | Home Assistant is connected to the device's API now |
 | `wifi` | joined to a network, and the signal in dBm; `signal_dbm` is left out when it is not known |
 
-A change in Wi-Fi signal alone is sent at most once a minute and only when it moved 5 dB or more, so a
-signal wavering by a dB does not wake the add-on every second; every other field goes when it changes.
+The device looks at its state every 2 seconds, in memory, and a mute is told at once: a change reaches
+the add-on within 2 seconds. Wi-Fi is looked at every 30 seconds. A change in Wi-Fi signal alone is sent
+at most once a minute and only when it moved 5 dB or more, so a signal wavering by a dB does not wake
+the add-on every second; every other field goes when it changes.
 
 ### alarms.list and alarms (`alarms.read`)
 
@@ -1348,24 +1355,29 @@ temperatures and text as the device does:
            "text_size": 100}
 ```
 
-`time_zone` is the IANA name the device keeps its clock in; `clock_24` the screen's 24-hour clock
-setting; `units` `F` or `C`, as the device shows temperatures; `text_size` the screen's text size in
+`time_zone` is the IANA name the device keeps its clock in (left out when none was set); `clock_24`
+the screen's 24-hour clock setting; `units` `F` or `C`, as the device shows temperatures; `text_size` the screen's text size in
 percent (100 on a device without a screen). When one of them changes, every add-on gets a `locale`
 event with the four, whatever its capabilities: they are not private, and an add-on drawing a clock
-should not be left an hour off after a time zone change.
+should not be left showing the wrong hours. A change of time zone restarts the daemon, so it reaches
+an add-on as a `shutdown` and a new `hello` rather than as a `locale` event.
 
 ### shutdown
 
 Every add-on gets a `shutdown` event before the daemon stops it, whatever its capabilities:
 
 ```json
-{"why": "update", "in_ms": 3000}
+{"why": "update", "in_ms": 5000}
 ```
 
-`why` is `restart` (the daemon restarts), `update` (an update of TECHO5 or of this add-on is being put
-in), `reboot`, `power_off` or `remove` (the owner removes this add-on). `in_ms` is how long it has before
-it is stopped: about 3 seconds, enough to save its state, not to finish a download. A device that loses
-power sends nothing, so an add-on still saves what matters as it goes.
+`why` is `restart` (the daemon restarts: an update of TECHO5, a change of time zone, or a restart asked
+for), `update` (an update of this add-on is being put in), `stop` (the owner stopped it, or it was
+stopped for the storage it uses), `remove` (the owner removes it) or `reboot` (the device reboots).
+`in_ms` is how long it has: for every stop but a reboot the event comes just before the add-on's
+SIGTERM, and it has 5 seconds from that before it is killed; before a reboot the daemon makes, the
+device waits a second after the event, and then goes down. That is enough to save its state, not to
+finish a download. A device that loses power, or reboots without the daemon (a crash), sends nothing,
+so an add-on still saves what matters as it goes.
 
 ### Limits
 
@@ -1376,6 +1388,7 @@ power sends nothing, so an add-on still saves what matters as it goes.
 | `device.state` | on each change; Wi-Fi signal alone once a minute, only after a 5 dB move |
 | `alarms` | on each change; at most 32 alarms and 32 timers listed, the soonest first |
 | `button` | every press, as Home Assistant gets it |
+| `shutdown` | 5 seconds from the SIGTERM after it; 1 second before a reboot |
 
 ## From Home Assistant
 
