@@ -34,6 +34,9 @@ func (r *renderer) addonPage(s scene) {
 	var lay *sceneLayout
 	if v.has {
 		lay = r.laid(&r.addon.page, v.id, v.sc, v.local, content, false, v.images)
+		if v.full {
+			lay.thumbClear = closeAt
+		}
 		r.drawScene(lay, v.scrolls[:], image.Point{}, pal, timersIn(s.timers), v.pics)
 	} else {
 		f := sceneFace(r.faceKey(), r.sceneMetrics().text[1], false)
