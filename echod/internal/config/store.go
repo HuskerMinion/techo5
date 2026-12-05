@@ -60,8 +60,9 @@ type loaded struct {
 func current() *loaded {
 	once.Do(func() {
 		s, err := Load(layout.StatePath)
+		lang := s.c.Screen.Language // before the store is shared, when nothing else can change it
 		shared.Store(&loaded{s, err})
-		notifyScreenLanguage(s.c.Screen.Language)
+		notifyScreenLanguage(lang)
 	})
 	return shared.Load()
 }
@@ -92,8 +93,9 @@ func Started(d Device) { store().started(d) }
 func Use(path string) {
 	once.Do(func() {})
 	s, err := Load(path)
+	lang := s.c.Screen.Language
 	shared.Store(&loaded{s, err})
-	notifyScreenLanguage(s.c.Screen.Language)
+	notifyScreenLanguage(lang)
 }
 
 // Store reads and writes one file.
@@ -215,11 +217,19 @@ func (st *Store) Update(f func(*Config)) error {
 
 // languageChanged tells those registered with OnScreenLanguage of a new screen language, after an
 // update has let go of the lock, so a listener may read the config.
+// Told one at a time, each with the language as it is when told, so two updates racing each other
+// never leave a listener with the older one.
 func (st *Store) languageChanged(was, now string) {
-	if now != was && isCurrentStore(st) {
-		notifyScreenLanguage(now)
+	if now == was || !isCurrentStore(st) {
+		return
 	}
+	langTell.Lock()
+	defer langTell.Unlock()
+	notifyScreenLanguage(st.Get().Screen.Language)
 }
+
+// langTell keeps languageChanged's tellings in order.
+var langTell sync.Mutex
 
 // HoldWrites keeps what Update changes in memory, off the flash, until the release it returns is
 // called: for a burst of changes, such as a stepper held down on the screen, which is then written
