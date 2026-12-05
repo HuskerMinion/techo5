@@ -54,11 +54,12 @@ const (
 // voice.transcripts capabilities) and Home Assistant reads and calls (ha.read and ha.call), and
 // "hold1", holding the screen (screen.hold), "turn1", a look for the turn screen (turn.style), and
 // "device1", stage 4: the buttons, the device's state and its alarms (buttons, device.state,
-// alarms.read), which a version with voice.events may also require for the turn and near_miss events. A
-// version that
+// alarms.read), which a version with voice.events may also require for the turn and near_miss events,
+// and "page1", the page's options: the whole screen (screen.full) and no tile in the drawer ("drawer":
+// false). A version that
 // requires anything else is for a newer TECHO5, and is skipped. Each feature here is a field a version may use only when it requires the
 // feature: a device before stage 2 does not know the screen capability, and would refuse the catalog.
-var Features = []string{"files", addonapi.LevelAPI1, addonapi.LevelScreen1, addonapi.LevelVoice1, addonapi.LevelHold1, addonapi.LevelPanel1, addonapi.LevelTmp1, addonapi.LevelTurn1, addonapi.LevelLibrary1, addonapi.LevelDevice1}
+var Features = []string{"files", addonapi.LevelAPI1, addonapi.LevelScreen1, addonapi.LevelVoice1, addonapi.LevelHold1, addonapi.LevelPanel1, addonapi.LevelTmp1, addonapi.LevelTurn1, addonapi.LevelLibrary1, addonapi.LevelDevice1, addonapi.LevelPage1}
 
 // Catalog is the whole file.
 type Catalog struct {
@@ -146,6 +147,11 @@ type Version struct {
 	MemoryMB int    `json:"memory_mb"`
 	TmpMB    int    `json:"tmp_mb,omitempty"`
 	DiskMB   int    `json:"disk_mb"`
+
+	// Drawer false leaves the add-on's tile out of the drawer's Add-ons tab, as its addon.json says
+	// (requires "page1"; Manifest.Drawer). A reviewer lets it through only for a page that is brought
+	// up by a command or an event, never one meant to be opened by hand.
+	Drawer *bool `json:"drawer,omitempty"`
 
 	// API is the add-on API level the version speaks, as its addon.json says (requires "api1"), and
 	// Capabilities what it uses of it, each a line on the consent screen. Commands are the names of the
@@ -619,6 +625,8 @@ func (v Version) valid(id string, format int) error {
 		return fmt.Errorf("catalog: %s gives tmp_mb %d, not between 0 and %d", what, v.TmpMB, MaxTmpMB)
 	case v.TmpMB > 0 && v.Root:
 		return fmt.Errorf("catalog: %s runs as root and sets tmp_mb", what)
+	case Hidden(v.Drawer) && !slices.Contains(v.Capabilities, addonapi.CapScreen):
+		return fmt.Errorf(`catalog: %s says "drawer": false, and has no page (the screen capability)`, what)
 	case v.DiskMB <= 0:
 		return fmt.Errorf("catalog: %s gives no disk use", what)
 	}
@@ -653,6 +661,9 @@ func (v Version) uses() []string {
 	}
 	if slices.Contains(v.Capabilities, addonapi.CapTurnStyle) {
 		f = append(f, addonapi.LevelTurn1)
+	}
+	if slices.Contains(v.Capabilities, addonapi.CapScreenFull) || Hidden(v.Drawer) {
+		f = append(f, addonapi.LevelPage1)
 	}
 	if slices.Contains(v.Capabilities, addonapi.CapLibraryRead) || len(v.Libraries) > 0 {
 		f = append(f, addonapi.LevelLibrary1)

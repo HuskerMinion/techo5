@@ -1677,6 +1677,7 @@ type Status struct {
 	Repo                      string
 	Withdrawn                 string // why the catalog no longer lists it, or this version
 	Icon                      string // its mark on the screen, as the catalog's entry for this version gives it ("" for its initials)
+	NoDrawer                  bool   // its addon.json says "drawer": false: no tile under the drawer's Add-ons tab
 	Update                    *Offer
 	RolledBack                string
 	Log                       string // its log file
@@ -1706,7 +1707,7 @@ func (m *Manager) Installed() []Status {
 		m.mu.Lock()
 		s := Status{ID: a.rec.ID, Name: a.rec.Name, Author: a.rec.Author, Version: a.rec.Version, Enabled: a.rec.Enabled,
 			State: a.state, Problem: a.problem, Firewall: a.firewall, AsRoot: RunsAsRoot(a.man.Root),
-			Ports: a.man.Ports, Page: a.man.Page, RolledBack: a.rec.RolledBack,
+			Ports: a.man.Ports, Page: a.man.Page, RolledBack: a.rec.RolledBack, NoDrawer: catalog.Hidden(a.man.Drawer),
 			Log: filepath.Join(m.dir(a.rec.ID), "log")}
 		s.WritesPerDay, s.WritesKnown = a.writes.perDay()
 		s.WritesMuch = s.WritesKnown && s.WritesPerDay > writesWarnMB<<20

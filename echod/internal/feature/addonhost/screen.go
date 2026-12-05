@@ -75,11 +75,18 @@ type ScreenTile struct {
 	ID   string
 	Name string
 	Icon string
+	// NoDrawer leaves the tile out of the drawer's Add-ons tab ("drawer": false); the add-on's page still
+	// opens when it brings it up, and its name and mark are still the page's.
+	NoDrawer bool
+	// Full draws its page on the whole screen, without the name bar (screen.full): the way out is a ×
+	// over the scene in a corner, and a swipe down from the top edge.
+	Full bool
 }
 
-// ScreenTiles is the tiles under the Add-ons tab, by id: there while the add-on runs, gone when it stops.
+// ScreenTiles is every running add-on with a page, by id: there while it runs, gone when it stops. The
+// Add-ons tab shows those not out of the drawer (NoDrawer).
 func (h *Host) ScreenTiles() []ScreenTile {
-	names, icons := h.names(), h.icons()
+	names, icons, hidden := h.names(), h.icons(), h.noDrawer()
 	var out []ScreenTile
 	for _, id := range h.srv.Screens() {
 		// The catalog's name, drawn on the screen: whatever mkcatalog let through, nothing in it that
@@ -88,7 +95,8 @@ func (h *Host) ScreenTiles() []ScreenTile {
 		if name == "" {
 			name = id
 		}
-		out = append(out, ScreenTile{ID: id, Name: name, Icon: icons[id]})
+		g, _ := h.srv.Grant(id)
+		out = append(out, ScreenTile{ID: id, Name: name, Icon: icons[id], NoDrawer: hidden[id], Full: g.Has(addonapi.CapScreenFull)})
 	}
 	return out
 }
