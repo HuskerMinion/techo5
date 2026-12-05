@@ -37,8 +37,22 @@ import (
 // one fitted named by /proc/idme/speaker_vendor), with Singleton_DEQ.cfg the default. On 8349 all four
 // files hold the same filter.
 
-// SpeakerVendor is where a unit says which speaker it was built with. A variable for the tests.
-var SpeakerVendor = "/proc/idme/speaker_vendor"
+// SpeakerVendor is where a unit says which speaker it was built with. SpeakerVendorDT is the
+// device-tree fallback on mainline kernels without /proc/idme. Both are variables for tests.
+var (
+	SpeakerVendor   = "/proc/idme/speaker_vendor"
+	SpeakerVendorDT = "/proc/device-tree/idme/speaker_vendor/value"
+)
+
+func readSpeakerVendor() (string, bool) {
+	for _, p := range []string{SpeakerVendor, SpeakerVendorDT} {
+		if b, err := os.ReadFile(p); err == nil {
+			v := strings.ToUpper(strings.TrimSpace(strings.TrimRight(string(b), "\x00")))
+			return v, true
+		}
+	}
+	return "", false
+}
 
 // iirSection is one biquad of a vendor IIR file.
 type iirSection struct{ a1, a2, b0, b1, b2 float64 }
@@ -512,8 +526,7 @@ func (s *limited) reset() {
 // of its own, the volume EQs, and the limiters.
 func (t *Tuning) loadCannoli(dir string) error {
 	name := t.set.IIR
-	if b, err := os.ReadFile(SpeakerVendor); err == nil {
-		v := strings.ToUpper(strings.TrimSpace(string(b)))
+	if v, ok := readSpeakerVendor(); ok {
 		if v != "" && !strings.ContainsAny(v, `/\.`) {
 			if _, err := os.Stat(filepath.Join(dir, v+"_"+name)); err == nil {
 				name = v + "_" + name

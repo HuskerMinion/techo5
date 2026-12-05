@@ -72,8 +72,11 @@ func (h *heatState) update(zones map[string]int, cooler int) int {
 		h.at = map[string]int{}
 	}
 	if _, ok := zones["cpu_virtual"]; !ok {
-		if t, ok := zones["soc_max"]; ok {
-			zones["cpu_virtual"] = t
+		for _, fallback := range []string{"soc_max", "cpu-thermal"} {
+			if t, ok := zones[fallback]; ok {
+				zones["cpu_virtual"] = t
+				break
+			}
 		}
 	}
 	state := max(cooler, 0)

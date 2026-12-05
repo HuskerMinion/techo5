@@ -112,10 +112,15 @@ type Ring struct {
 	singleMax [3]int
 
 	// class is a ring of twelve RGB LED class devices, the Echo Dot 5th gen's: classDirs are their
-	// directories in segment order, and classLit says each one's brightness (the chip's per-module
-	// dimming, which the kernel zeroes whenever its trigger is taken off) has been put at full.
-	classDirs []string
-	classLit  bool
+	// directories in segment order, classAttr is the RGB attribute ("color" on the stock 5.4 kernel,
+	// "multi_intensity" on mainline Linux led-class-multicolor), classOrder maps output position to
+	// R/G/B (0/1/2) from multi_index (e.g. "green red blue" on mainline lp50xx), and classLit says
+	// each one's brightness (the chip's per-module dimming, which the kernel zeroes whenever its
+	// trigger is taken off) has been put at full.
+	classDirs  []string
+	classAttr  string
+	classOrder [3]int
+	classLit   bool
 }
 
 func New() *Ring {
@@ -146,16 +151,65 @@ func findClassRing(dir string) (*Ring, bool) {
 }
 
 // newClassRing is the Echo Dot 5th gen's ring, when all twelve of its modules are there.
+// Supports both the stock 5.4 "color" attribute and mainline Linux multicolor "multi_intensity".
 func newClassRing(prefix string) (*Ring, bool) {
-	r := &Ring{Path: filepath.Dir(prefix)}
+	attr := ""
+	for _, candidate := range []string{"color", "multi_intensity"} {
+		if _, err := os.Stat(prefix + "0/" + candidate); err == nil {
+			attr = candidate
+			break
+		}
+	}
+	if attr == "" {
+		return nil, false
+	}
+	r := &Ring{Path: filepath.Dir(prefix), classAttr: attr, classOrder: [3]int{0, 1, 2}}
+	if attr == "multi_intensity" {
+		// All 12 ring modules on the same LED driver share one channel wire order.
+		if b, err := os.ReadFile(prefix + "0/multi_index"); err == nil {
+			if order, ok := parseMultiIndex(string(b)); ok {
+				r.classOrder = order
+			}
+		}
+	}
 	for n := range Segments {
 		dir := prefix + strconv.Itoa(n)
-		if _, err := os.Stat(dir + "/color"); err != nil {
+		if _, err := os.Stat(dir + "/" + attr); err != nil {
 			return nil, false
 		}
 		r.classDirs = append(r.classDirs, dir)
 	}
 	return r, true
+}
+
+// parseMultiIndex parses a multicolor LED's multi_index (e.g. "red green blue" or "green red blue")
+// into the [R, G, B] source indices (0, 1, 2) for each output slot.
+func parseMultiIndex(s string) ([3]int, bool) {
+	fields := strings.Fields(s)
+	if len(fields) != 3 {
+		return [3]int{}, false
+	}
+	var order [3]int
+	var seen [3]bool
+	for i, f := range fields {
+		var idx int
+		switch f {
+		case "red":
+			idx = 0
+		case "green":
+			idx = 1
+		case "blue":
+			idx = 2
+		default:
+			return [3]int{}, false
+		}
+		if seen[idx] {
+			return [3]int{}, false
+		}
+		seen[idx] = true
+		order[i] = idx
+	}
+	return order, true
 }
 
 // lightClass puts every module's brightness at its max_brightness, once: the colors are scaled by it in
@@ -188,8 +242,9 @@ func (r *Ring) setClass(vals []byte) error {
 		if r.last != nil && bytes.Equal(vals[at:at+3], r.last[at:at+3]) {
 			continue
 		}
-		c := fmt.Sprintf("%d %d %d", vals[at], vals[at+1], vals[at+2])
-		if err := os.WriteFile(dir+"/color", []byte(c), 0o644); err != nil {
+		c := fmt.Sprintf("%d %d %d",
+			vals[at+r.classOrder[0]], vals[at+r.classOrder[1]], vals[at+r.classOrder[2]])
+		if err := os.WriteFile(dir+"/"+r.classAttr, []byte(c), 0o644); err != nil {
 			// What was written of this frame is not what last says: let the next frame write it all.
 			r.last = nil
 			return err

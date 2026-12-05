@@ -26,15 +26,6 @@ const (
 
 // The mixer sequences below come from the device: Fire OS's mixer_paths.xml on the Echo Dot 3rd gen
 // (donut), unit 1, 2026-10-23.
-type kctl struct {
-	name  string
-	value string
-	level int32
-	blob  []byte
-	// ifPresent writes the control only on a unit that has it.
-	ifPresent bool
-}
-
 // The Dot 3 plays out of the MT8516's AFE two ways, both from the AFE's O03/O04: over I2S to a TI
 // TAS2770 amplifier on the speaker, or through the SoC's own codec to the jack, fed from DL1 (I05/I06)
 // as Fire OS feeds them. (DL2, I07/I08, reaches the jack's codec and the echo reference but not the

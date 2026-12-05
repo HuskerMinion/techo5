@@ -3,6 +3,8 @@
 package mic
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/HuskerMinion/techo5/echod/internal/lib/alsa"
@@ -12,6 +14,11 @@ import (
 // the interconnect set; the three that are microphones go into the frame, in athena's layout: the
 // microphones, then the two reference channels.
 func TestTheDot5ReadsTheConvertersFourChannels(t *testing.T) {
+	empty := filepath.Join(t.TempDir(), "none-*")
+	wasAKM, wasTI := cannoliAKMGlob, cannoliTIMainlineGlob
+	cannoliAKMGlob, cannoliTIMainlineGlob = empty, empty
+	t.Cleanup(func() { cannoliAKMGlob, cannoliTIMainlineGlob = wasAKM, wasTI })
+
 	k := athenaRunning()
 	if k != &cannoliKernel {
 		t.Fatal("the paired capture is not the Dot 5's")
@@ -175,5 +182,54 @@ func TestTheAK5704GainIsHeldToTheControl(t *testing.T) {
 		if got := akmClamp(c.c, c.v); got != c.want {
 			t.Errorf("%d in %d..%d: %d, want %d", c.v, c.c.Min, c.c.Max, got, c.want)
 		}
+	}
+}
+
+// AK5704 detection works regardless of kernel I2C bus numbering (4-0010 on stock 5.4, 3-0010 on 6.12).
+func TestAK5704DetectedOnAnyI2CBus(t *testing.T) {
+	old := cannoliAKMGlob
+	t.Cleanup(func() { cannoliAKMGlob = old })
+
+	dir := t.TempDir()
+	cannoliAKMGlob = filepath.Join(dir, "*-0010")
+	if cannoliAKM() {
+		t.Fatal("detected AK5704 in empty directory")
+	}
+	for _, dev := range []string{"3-0010", "4-0010"} {
+		d := t.TempDir()
+		cannoliAKMGlob = filepath.Join(d, "*-0010")
+		if err := os.Mkdir(filepath.Join(d, dev), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if !cannoliAKM() {
+			t.Errorf("failed to detect AK5704 at %s", dev)
+		}
+	}
+}
+
+// Mainline Linux's tlv320adcx140 driver uses CH1..4_ASI_EN Switch and Analog CH%d Mic Gain Volume.
+func TestMainlineTLV320ADCX140SelectedWhenBound(t *testing.T) {
+	oldAKM, oldTI := cannoliAKMGlob, cannoliTIMainlineGlob
+	t.Cleanup(func() {
+		cannoliAKMGlob = oldAKM
+		cannoliTIMainlineGlob = oldTI
+	})
+
+	empty := t.TempDir()
+	cannoliAKMGlob = filepath.Join(empty, "*-0010")
+	tiDir := t.TempDir()
+	cannoliTIMainlineGlob = filepath.Join(tiDir, "*-004c")
+	if got := cannoliBoard(); got != &cannoliKernel {
+		t.Fatalf("empty dir selected %p, want stock cannoliKernel", got)
+	}
+	if err := os.Mkdir(filepath.Join(tiDir, "3-004c"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	got := cannoliBoard()
+	if got != &cannoliTIMainlineKernel {
+		t.Fatalf("bound 3-004c selected %p, want cannoliTIMainlineKernel", got)
+	}
+	if got.gainControl != "Analog CH%d Mic Gain Volume" {
+		t.Errorf("gainControl = %q", got.gainControl)
 	}
 }

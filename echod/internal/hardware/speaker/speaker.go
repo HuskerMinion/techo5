@@ -808,10 +808,36 @@ func (p *Player) applyAll(seq []kctl) bool {
 	return applyTo(mixer, seq)
 }
 
+type kctl struct {
+	name  string
+	value string
+	level int32
+	blob  []byte
+	// ifPresent writes the control only on a unit that has it: a part that differs between units of
+	// the same model, rather than one that should always be there.
+	ifPresent bool
+	// whenPresent, if non-empty, skips the control unless this companion control exists on the mixer.
+	// Used where two codecs expose the same control name with different semantics.
+	whenPresent string
+}
+
+type kctlMixer interface {
+	Find(name string) (alsa.Control, error)
+	SetEnum(name, item string) error
+	SetBytes(name string, data []byte) error
+	SetInt(name string, v uint32) error
+}
+
 // applyTo is apply on a mixer that is not held yet, reporting whether every write was made.
-func applyTo(mixer *alsa.Mixer, seq []kctl) bool {
+func applyTo(mixer kctlMixer, seq []kctl) bool {
 	ok := true
 	for _, c := range seq {
+		if c.whenPresent != "" {
+			if _, err := mixer.Find(c.whenPresent); err != nil {
+				slog.Debug("mixer guard control not on this unit", "control", c.name, "guard", c.whenPresent)
+				continue
+			}
+		}
 		if c.ifPresent {
 			if _, err := mixer.Find(c.name); err != nil {
 				slog.Debug("mixer control not on this unit", "control", c.name)

@@ -228,6 +228,23 @@ func TestTheCannoliDriverEQIsTheSpeakerVendors(t *testing.T) {
 			t.Errorf("speaker vendor %q loaded %s, want %s", c.vendor, tun.DriverFile(), c.want)
 		}
 	}
+
+	// Mainline kernels without /proc/idme expose speaker_vendor via device tree (NUL-terminated).
+	dt := filepath.Join(t.TempDir(), "value")
+	wasDT := SpeakerVendorDT
+	SpeakerVendor = filepath.Join(t.TempDir(), "missing")
+	SpeakerVendorDT = dt
+	t.Cleanup(func() { SpeakerVendorDT = wasDT })
+	if err := os.WriteFile(dt, []byte("gse\x00"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	tun, err := LoadSet(dir, Cannoli)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tun.DriverFile() != "GSE_"+Cannoli.IIR {
+		t.Errorf("DT speaker vendor loaded %s, want GSE_%s", tun.DriverFile(), Cannoli.IIR)
+	}
 }
 
 // What would put the lift on the driver unguarded, or is not a filter at all, is refused, and the
