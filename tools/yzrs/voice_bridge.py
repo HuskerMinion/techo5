@@ -35,12 +35,44 @@ def startup_step(category, action):
         raise StartupError(category) from None
 
 
+# Phase 3B: a turn the wake word opened ends after this much silence, or this long.
+WAKE_SILENCE = 1.5
+WAKE_LONGEST = 15.0
+CHUNK_SECONDS = 0.02  # one 640-byte PCM message
+
+
+class WakeTurn:
+    """How a wake word turn is going: its score, and whether the room has gone quiet.
+    Voice is told from silence by the loudness of each 20 ms chunk against a slowly
+    tracked noise floor; nothing about the audio is kept."""
+
+    def __init__(self, score):
+        self.score = score
+        self.seconds = 0.0
+        self.quiet = 0.0
+        self.floor = None
+
+    def chunk(self, pcm):
+        """True when the turn should stop."""
+        import array
+        samples = array.array("h", pcm)
+        rms = (sum(s * s for s in samples) / max(len(samples), 1)) ** 0.5
+        self.floor = rms if self.floor is None else self.floor
+        voiced = rms > max(300.0, 3.0 * self.floor)
+        if not voiced:
+            self.floor = 0.95 * self.floor + 0.05 * rms
+        self.seconds += CHUNK_SECONDS
+        self.quiet = 0.0 if voiced else self.quiet + CHUNK_SECONDS
+        return self.quiet >= WAKE_SILENCE or self.seconds >= WAKE_LONGEST
+
+
 class Session:
     def __init__(self):
         self.phase = "IDLE"
         self.id = ""
         self.held = False
         self.pcm = bytearray()
+        self.wake = None  # a WakeTurn while the wake word's turn runs
 
     def key(self, event):
         if event == "down":
@@ -51,6 +83,7 @@ class Session:
                 return None
             self.id = uuid.uuid4().hex
             self.pcm.clear()
+            self.wake = None
             self.phase = "STARTING"
             return {"op": "start", "id": self.id}
         self.held = False
@@ -58,6 +91,23 @@ class Session:
             self.phase = "STOPPING"
             return {"op": "stop", "id": self.id}
         return None
+
+    def start_wake(self, score):
+        """Opens a turn for the wake word, the same start as F8; None when busy."""
+        if self.phase != "IDLE" or self.held:
+            return None
+        self.id = uuid.uuid4().hex
+        self.pcm.clear()
+        self.wake = WakeTurn(score)
+        self.phase = "STARTING"
+        return {"op": "start", "id": self.id}
+
+    def wake_stop(self, pcm):
+        """After a PCM chunk of a wake turn: the stop to send when it is over."""
+        if self.wake is None or self.phase != "LISTENING" or not self.wake.chunk(pcm):
+            return None
+        self.phase = "STOPPING"
+        return {"op": "stop", "id": self.id}
 
     def receive(self, value):
         if isinstance(value, bytes):
@@ -68,8 +118,8 @@ class Session:
             self.pcm.extend(value)
             return None
         message = json.loads(value)
-        if message.get("op") in ("ready", "pong"):
-            return None
+        if message.get("op") in ("ready", "pong", "wake"):
+            return None  # wake is handled by connection() before it gets here
         if message.get("id") != self.id:
             raise ValueError("Session mismatch")
         op = message.get("op")
@@ -284,12 +334,18 @@ def _device_json(message):
     return json.dumps(message, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
 
 
-async def connection(ws, events, session, transcribe, paste, measure=measure_dashboard, hub=None):
+async def connection(ws, events, session, transcribe, paste, measure=measure_dashboard, hub=None, recorder=None):
     """Injected callbacks make the exact production lifecycle testable with fixture PCM.
 
     With a phase 2B hub, the device first gets the latest posts (timeline_sync), then
     each new post and route notice as it happens, and keyword sentences are routed
-    instead of pasted. Without a hub the behaviour is the accepted phase 1 one."""
+    instead of pasted. Without a hub the behaviour is the accepted phase 1 one.
+
+    Phase 3B: a wake op from the device opens a turn like F8 that ends on silence and
+    is never pasted. With an owner-enabled recorder, F8 clips are kept for training
+    the wake word instead of being transcribed."""
+    import timeline_bridge
+
     async def heartbeat():
         while True:
             await ws.send('{"op":"ping"}')
@@ -310,7 +366,15 @@ async def connection(ws, events, session, transcribe, paste, measure=measure_das
     pushes = asyncio.create_task(pump()) if hub is not None else None
     stt = None
     stt_id = None
+    stt_wake = None
     dashboard = None
+
+    def wake_log(turn, outcome, dest="none"):
+        if hub is not None and turn is not None:
+            try:
+                hub.wakelog.write(turn.score, outcome, dest)
+            except Exception:
+                print("BRIDGE wake log failed", flush=True)
     dashboard_id = None
     async def refresh():
         try:
@@ -331,7 +395,18 @@ async def connection(ws, events, session, transcribe, paste, measure=measure_das
             if recv in completed:
                 incoming = recv.result()
                 command = json.loads(incoming) if isinstance(incoming, str) else None
-                if isinstance(command, dict) and command.get("op") == "dashboard_refresh":
+                if isinstance(command, dict) and command.get("op") == "wake":
+                    # Phase 3B: only with the bridge, which can route without pasting.
+                    score = command.get("score")
+                    if not isinstance(score, (int, float)) or isinstance(score, bool) or not 0 <= score <= 1:
+                        raise ValueError("Invalid wake")
+                    start = session.start_wake(float(score)) if hub is not None else None
+                    if start:
+                        await ws.send(json.dumps(start))
+                    elif hub is not None:
+                        wake_log(WakeTurn(float(score)), "cancelled")  # a turn was already running
+                    pcm = None
+                elif isinstance(command, dict) and command.get("op") == "dashboard_refresh":
                     request_id = command.get("id")
                     if not isinstance(request_id, str) or not re.fullmatch(r"[0-9a-f]{32}", request_id):
                         raise ValueError("Invalid dashboard request")
@@ -340,11 +415,25 @@ async def connection(ws, events, session, transcribe, paste, measure=measure_das
                         dashboard = asyncio.create_task(refresh())
                     pcm = None
                 else:
+                    turn = session.wake
                     pcm = session.receive(incoming)
+                    if turn is not None and session.phase == "IDLE":
+                        wake_log(turn, "cancelled")  # aborted, rejected or idle mid-turn
+                        session.wake = None
+                    if isinstance(incoming, bytes):
+                        stop = session.wake_stop(incoming)
+                        if stop:
+                            await ws.send(json.dumps(stop))
                 recv = asyncio.create_task(ws.recv())
                 if pcm is not None:
                     stt_id = session.id
-                    stt = asyncio.create_task(asyncio.to_thread(transcribe, pcm))
+                    stt_wake, session.wake = session.wake, None
+                    if stt_wake is None and recorder is not None and recorder.active():
+                        # Phase 3B training: the owner turned recording on; keep this clip, no text.
+                        recorder.save(pcm)
+                        await ws.send(json.dumps({"op": "done", "id": session.id}))
+                    else:
+                        stt = asyncio.create_task(asyncio.to_thread(transcribe, pcm))
             if key in completed:
                 event = key.result()
                 key = asyncio.create_task(events.get())
@@ -361,7 +450,16 @@ async def connection(ws, events, session, transcribe, paste, measure=measure_das
                     if session.phase == "TRANSCRIBING" and session.id == stt_id:
                         # Return remote state to IDLE before paste; no text leaves this PC.
                         await ws.send(json.dumps({"op": "done", "id": session.id}))
-                        if text and hub is None:
+                        if stt_wake is not None:
+                            # A wake word turn is never pasted (phase 3B).
+                            if text:
+                                dest = hub.utterance(text, wake=True)
+                                wake_log(stt_wake, "routed", timeline_bridge.wake_dest(dest, hub.last_hint))
+                                if dest in ("muse", "memo") and getattr(hub, "kick", None):
+                                    hub.kick()
+                            else:
+                                wake_log(stt_wake, "empty")
+                        elif text and hub is None:
                             paste(text)
                         elif text:
                             # Keyword sentences are recorded and routed; the rest is pasted
@@ -372,11 +470,13 @@ async def connection(ws, events, session, transcribe, paste, measure=measure_das
                             elif dest in ("muse", "memo") and getattr(hub, "kick", None):
                                 hub.kick()
                 except Exception:
+                    wake_log(stt_wake, "cancelled")
                     print("文字起こしに失敗しました。音声は保存されません。", flush=True)
                     if session.phase == "TRANSCRIBING":
                         await ws.send(json.dumps({"op": "cancel", "id": session.id}))
                 finally:
                     stt = None
+                    stt_wake = None
             if dashboard and dashboard in completed:
                 result = dashboard.result()
                 message = {"op": "dashboard_result", "id": dashboard_id}
@@ -397,6 +497,8 @@ async def connection(ws, events, session, transcribe, paste, measure=measure_das
             if task:
                 task.cancel()
         await asyncio.gather(*(t for t in (recv, key, beat, stt, dashboard, pushes) if t), return_exceptions=True)
+        wake_log(session.wake or stt_wake, "cancelled")  # the link went mid-turn
+        session.wake = None
         session.clear()
 
 
@@ -488,6 +590,7 @@ async def run(cfg, model, check_startup=False, exit_key=None):
         elif exit_key and event.name == exit_key and event.event_type == keyboard.KEY_DOWN:
             loop.call_soon_threadsafe(enqueue, "exit")
     import timeline_bridge
+    import wake_record
     # read_config sets vault_clone; callers that build cfg themselves get the default.
     # Built before the key hook, so a failure here never leaves the hook registered.
     hub = timeline_bridge.Hub(vault=timeline_bridge.VaultExchange(cfg.get("vault_clone") or timeline_bridge.DEFAULT_CLONE),
@@ -509,7 +612,8 @@ async def run(cfg, model, check_startup=False, exit_key=None):
                     open_timeout=5, close_timeout=2, max_size=1024, max_queue=8,
                     ping_interval=None) as ws:
                     if not await connection(ws, events, session,
-                        lambda pcm: transcribe_pcm(model, pcm, cfg["stt_prompt"]), paste, hub=hub):
+                        lambda pcm: transcribe_pcm(model, pcm, cfg["stt_prompt"]), paste, hub=hub,
+                        recorder=wake_record.Recorder()):
                         return
             except ssl.SSLCertVerificationError:
                 raise StartupError("TLS_IDENTITY") from None

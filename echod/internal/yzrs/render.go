@@ -53,9 +53,9 @@ const birdFrame, birdSourceFrame = 64, 77
 var birdOrigin = image.Pt(14, -9)
 
 type Renderer struct {
-	normal, small, body, large, latin, latinSmall font.Face
-	bird, museIcon, userIcon                      *image.RGBA
-	timeline                                      timelineCache
+	normal, small, body, large, latin, latinSmall, title font.Face
+	bird, museIcon, userIcon                             *image.RGBA
+	timeline                                             timelineCache
 }
 
 func NewRenderer() (*Renderer, error) {
@@ -101,7 +101,7 @@ func NewRenderer() (*Renderer, error) {
 		size   float64
 		target *font.Face
 	}{
-		{f, 24, &r.normal}, {f, 16, &r.small}, {f, 22, &r.body}, {clockFont, clockSize, &r.large}, {labelFont, 24, &r.latin}, {labelFont, 16, &r.latinSmall},
+		{f, 24, &r.normal}, {f, 16, &r.small}, {f, 22, &r.body}, {clockFont, clockSize, &r.large}, {labelFont, 24, &r.latin}, {labelFont, 16, &r.latinSmall}, {f, 64, &r.title},
 	} {
 		face, err := opentype.NewFace(spec.source, &opentype.FaceOptions{Size: spec.size, DPI: 72, Hinting: font.HintingFull})
 		if err != nil {
@@ -113,7 +113,7 @@ func NewRenderer() (*Renderer, error) {
 	return r, nil
 }
 func (r *Renderer) Close() {
-	for _, face := range []font.Face{r.normal, r.small, r.body, r.large, r.latin, r.latinSmall} {
+	for _, face := range []font.Face{r.normal, r.small, r.body, r.large, r.latin, r.latinSmall, r.title} {
 		if face != nil {
 			face.Close()
 		}
@@ -257,6 +257,8 @@ type Frame struct {
 	Timeline []Post      // newest first
 	Scroll   int         // index of the first post shown
 	Route    RouteNotice // where the last keyword utterance went (phase 2B)
+	WakeOn   bool        // phase 3B: the wake word is listened for
+	WakeWord string      // phase 3B: the phrase on trial, for the VOICE tab
 }
 
 // Draw uses the same native raster path in the daemon and the PC screenshot tool.
@@ -331,6 +333,7 @@ func (r *Renderer) Draw(dst draw.Image, f Frame) {
 			}
 			r.text(dst, contentLeft, 356, contentWidth, line, r.normal, navy)
 		}
+		r.drawWakeToggle(dst, f)
 	}
 	for i, name := range Modes {
 		box := NavBounds(i)
@@ -349,6 +352,9 @@ func (r *Renderer) Draw(dst draw.Image, f Frame) {
 		roundedRect(dst, box.Inset(1), 11, fill)
 		drawNavIcon(dst, i, (box.Min.X+box.Max.X)/2, box.Min.Y+29, iconColor, fill)
 		r.center(dst, box.Min.X, box.Min.Y+69, box.Dx(), name, r.small, labelColor)
+	}
+	if f.Voice.Wake {
+		r.drawListening(dst)
 	}
 }
 

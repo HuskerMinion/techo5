@@ -321,6 +321,33 @@ func scrollHit(dir int) image.Rectangle {
 	return image.Rect(mid, top, 960, 480)
 }
 
+// TimelineAt reports whether a point is on the timeline of a mode: the right
+// rail on CLOCK, the body on MUSE. VOICE has none. Phase 3A: a vertical swipe
+// that starts here scrolls the timeline.
+func TimelineAt(mode, x, y int) bool {
+	switch mode {
+	case ModeClock:
+		return image.Pt(x, y).In(railArea)
+	case ModeMuse:
+		return image.Pt(x, y).In(museArea)
+	}
+	return false
+}
+
+// ScrollIndex is where a scrolled-back timeline stands now. It follows the post
+// it was left on (anchor), so posts arriving on top do not move it; if that post
+// has gone, the old index stays, within the list.
+func ScrollIndex(posts []Post, anchor string, index int) int {
+	if anchor != "" {
+		for i, p := range posts {
+			if p.ID == anchor {
+				return i
+			}
+		}
+	}
+	return min(max(index, 0), max(len(posts)-1, 0))
+}
+
 func ScrollAt(x, y int) (int, bool) {
 	for _, dir := range []int{-1, 1} {
 		if image.Pt(x, y).In(scrollHit(dir)) {
@@ -388,4 +415,34 @@ func (r *Renderer) drawConnection(dst draw.Image, connected, onNavy bool) {
 	}
 	dot(dst, connectionDot.X, connectionDot.Y, 7, off)
 	dot(dst, connectionDot.X, connectionDot.Y, 5, ground)
+}
+
+// Phase 3B: the wake word switch on the VOICE tab, and the big listening sign a
+// turn opened by the wake word shows on every tab.
+var wakeToggle = image.Rect(640, 140, 912, 196)
+
+// WakeToggleAt reports whether a tap on the given tab is on the wake switch.
+func WakeToggleAt(mode, x, y int) bool {
+	return mode == ModeVoice && image.Pt(x, y).In(wakeToggle.Inset(-8))
+}
+
+func (r *Renderer) drawWakeToggle(dst draw.Image, f Frame) {
+	label, fill, fg := "呼びかけ OFF", tile, muted
+	if f.WakeOn {
+		label, fill, fg = "呼びかけ ON", navy, paper
+	}
+	roundedRect(dst, wakeToggle, 12, rule)
+	roundedRect(dst, wakeToggle.Inset(1), 11, fill)
+	r.center(dst, wakeToggle.Min.X, wakeToggle.Min.Y+37, wakeToggle.Dx(), label, r.normal, fg)
+	if f.WakeWord != "" {
+		r.center(dst, wakeToggle.Min.X, wakeToggle.Max.Y+28, wakeToggle.Dx(), "語: "+f.WakeWord+"（試行）", r.small, muted)
+	}
+}
+
+func (r *Renderer) drawListening(dst draw.Image) {
+	box := image.Rect(170, 110, 790, 350)
+	roundedRect(dst, box.Inset(-4), 26, rust)
+	roundedRect(dst, box, 22, navy)
+	r.center(dst, box.Min.X, box.Min.Y+118, box.Dx(), "聞いています", r.title, paper)
+	r.center(dst, box.Min.X, box.Min.Y+182, box.Dx(), "呼びかけで開きました。話し終えると止まります", r.normal, paperDim)
 }

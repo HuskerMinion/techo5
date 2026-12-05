@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"math"
 	"net"
 	"net/http"
 	"regexp"
@@ -23,6 +24,7 @@ type Listen func() (<-chan []int16, func())
 type PTTView struct {
 	Connected bool
 	Phase     string
+	Wake      bool // phase 3B: a turn the wake word opened is listening
 }
 type PTT struct {
 	Token, AllowedIP    string
@@ -38,6 +40,38 @@ type PTT struct {
 	// they are stored (normalizeTimeline), and route text is never logged.
 	OnTimeline func(posts []Post, sync bool)
 	OnRoute    func(dest, text string)
+	// Phase 3B: a wake word detection asks the PC to open a turn.
+	wakeRequests chan float64
+	wakeTurn     bool
+}
+
+// wakeMessage tells the PC the wake word was heard. The PC opens the turn with
+// the same start as F8; nothing about the audio before the detection is sent.
+type wakeMessage struct {
+	Op    string  `json:"op"`
+	ID    string  `json:"id"`
+	Score float64 `json:"score"`
+}
+
+// wakeStartWindow is how soon the PC's start must follow a wake for the turn
+// to count as the wake word's (it shows the big listening sign).
+const wakeStartWindow = 3 * time.Second
+
+// Wake asks the PC to open a turn for a detection. It is false when no PC is
+// connected or one is already pending.
+func (p *PTT) Wake(score float64) bool {
+	p.mu.Lock()
+	ch := p.wakeRequests
+	p.mu.Unlock()
+	if ch == nil {
+		return false
+	}
+	select {
+	case ch <- score:
+		return true
+	default:
+		return false
+	}
 }
 
 // Message size bounds. Commands keep the original 16KiB bound; timeline_sync
@@ -94,7 +128,7 @@ func (p *PTT) View() PTTView {
 	if phase == "" {
 		phase = "IDLE"
 	}
-	return PTTView{p.connected, phase}
+	return PTTView{p.connected, phase, p.wakeTurn && phase == "LISTENING"}
 }
 func (p *PTT) setPhase(s string) { p.mu.Lock(); p.phase = s; p.mu.Unlock() }
 
@@ -186,10 +220,17 @@ func (p *PTT) Handler(ctx context.Context) http.Handler {
 		inner, cancel := context.WithCancel(ctx)
 		defer cancel()
 		requests := make(chan *metricRequest, 1)
+		wakes := make(chan float64, 1)
 		p.mu.Lock()
-		p.metricRequests, p.connectionDone = requests, inner.Done()
+		p.metricRequests, p.connectionDone, p.wakeRequests = requests, inner.Done(), wakes
 		p.mu.Unlock()
-		defer func() { p.mu.Lock(); p.metricRequests = nil; p.connectionDone = nil; p.mu.Unlock() }()
+		defer func() {
+			p.mu.Lock()
+			p.metricRequests, p.connectionDone, p.wakeRequests, p.wakeTurn = nil, nil, nil, false
+			p.mu.Unlock()
+		}()
+		var wakeSent time.Time
+		setWake := func(on bool) { p.mu.Lock(); p.wakeTurn = on; p.mu.Unlock() }
 		commands := make(chan incomingCommand, 8)
 		conn.SetReadLimit(maxSync)
 		go func() {
@@ -258,6 +299,7 @@ func (p *PTT) Handler(ctx context.Context) http.Handler {
 				return
 			case <-deadline:
 				stop()
+				setWake(false)
 				p.setPhase("IDLE")
 				deadline = nil
 				id = ""
@@ -284,6 +326,8 @@ func (p *PTT) Handler(ctx context.Context) http.Handler {
 					}
 					id, lastID = c.ID, c.ID
 					frames, release = p.Listen()
+					setWake(!wakeSent.IsZero() && time.Since(wakeSent) < wakeStartWindow)
+					wakeSent = time.Time{}
 					p.setPhase("LISTENING")
 					if timer != nil {
 						timer.Stop()
@@ -301,6 +345,7 @@ func (p *PTT) Handler(ctx context.Context) http.Handler {
 						continue
 					}
 					stop()
+					setWake(false)
 					p.setPhase("TRANSCRIBING")
 					timer.Stop()
 					timer = time.NewTimer(180 * time.Second)
@@ -318,12 +363,23 @@ func (p *PTT) Handler(ctx context.Context) http.Handler {
 					stop()
 					timer.Stop()
 					deadline = nil
+					setWake(false)
 					p.setPhase("IDLE")
 					id = ""
 					if !send("idle", c.ID) {
 						return
 					}
 				default:
+					return
+				}
+			case score := <-wakes:
+				// A turn already running wins; the detection is dropped, not queued.
+				if id != "" {
+					continue
+				}
+				wakeSent = time.Now()
+				_ = conn.SetWriteDeadline(time.Now().Add(2 * time.Second))
+				if conn.WriteJSON(wakeMessage{"wake", "", math.Round(score*100) / 100}) != nil {
 					return
 				}
 			case job := <-requests:

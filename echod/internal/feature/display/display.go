@@ -1049,6 +1049,10 @@ func (d *Display) gesture(g touch.Gesture) {
 		d.yzrsTap(g.X, g.Y)
 		return
 	}
+	// Phase 3A: a vertical swipe that starts on the YZRS timeline scrolls it.
+	if yzrsUp && (g.Kind == touch.SwipeUp || g.Kind == touch.SwipeDown) && d.yzrsSwipe(g) {
+		return
+	}
 	switch g.Kind {
 	case touch.Tap:
 		d.mu.Lock()

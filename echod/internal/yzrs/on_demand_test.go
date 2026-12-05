@@ -57,7 +57,9 @@ func TestManualRefreshSingleFlightAndOfflineLKG(t *testing.T) {
 	for s.RefreshStatus() == "更新中" && time.Now().Before(until) {
 		time.Sleep(time.Millisecond)
 	}
-	if gets.Load() != 1 || measures.Load() != 1 || s.RefreshStatus() != "PC未更新 / LKG" {
+	// The PC answered with no lanes. Since phase 3A no lane is displayed, so that
+	// counts as updated (see TestRefreshResultIgnoresUndisplayedLanes).
+	if gets.Load() != 1 || measures.Load() != 1 || s.RefreshStatus() != "更新済" {
 		t.Fatal("refresh unbounded or incorrect result")
 	}
 	if s.Refresh(context.Background(), measure) {
@@ -77,7 +79,7 @@ func TestLANMetricsFreshnessAndIndependentLKG(t *testing.T) {
 	ai.Updated = now
 	host := hostFixture(200)
 	host.Measured = now
-	a, b, _, e := s.applyMetrics(Metrics{AI: &ai, Host: host}, started, now)
+	a, b, e := s.applyMetrics(Metrics{AI: &ai, Host: host}, started, now)
 	if !a || !b || e != nil || !s.snapshot.Generated.Equal(fixtureTime) {
 		t.Fatal("fresh lanes or canonical generation corrupted")
 	}
@@ -89,7 +91,7 @@ func TestLANMetricsFreshnessAndIndependentLKG(t *testing.T) {
 		t.Fatal("Vault failure hid successful LAN HOST")
 	}
 	old := hostFixture(0)
-	a, b, _, e = s.applyMetrics(Metrics{Host: old}, now, now.Add(time.Second))
+	a, b, e = s.applyMetrics(Metrics{Host: old}, now, now.Add(time.Second))
 	if a || b || e != nil || *s.snapshot.Host.Temp.Bytes != 200 || !*s.snapshot.Host.Stale || !*s.snapshot.AI.Codex.Stale {
 		t.Fatal("old/omitted metrics regressed LKG")
 	}

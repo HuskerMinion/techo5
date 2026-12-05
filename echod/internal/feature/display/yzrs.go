@@ -8,6 +8,7 @@ import (
 
 	"github.com/HuskerMinion/techo5/echod/internal/feature/phone"
 	feature "github.com/HuskerMinion/techo5/echod/internal/feature/yzrs"
+	"github.com/HuskerMinion/techo5/echod/internal/hardware/touch"
 	core "github.com/HuskerMinion/techo5/echod/internal/yzrs"
 )
 
@@ -41,6 +42,7 @@ func (d *Display) yzrsTap(x, y int) {
 	if dir, ok := core.ScrollAt(x, y); ok {
 		feature.Get().Scroll(dir)
 	}
+	feature.Get().TapWake(x, y)
 	if mode, ok := core.ModeAt(x, y); ok {
 		feature.Get().Select(mode)
 	}
@@ -48,4 +50,24 @@ func (d *Display) yzrsTap(x, y int) {
 		d.showSheet(true)
 	}
 	d.wake()
+}
+
+// yzrsSwipe takes a vertical swipe that starts on the YZRS timeline below the top
+// band (phase 3A). It reports false for anything else, which stays upstream's:
+// the sheet from the top band, the deck from the bottom edge, the volume elsewhere.
+// Swipes arrive per notch with the point the finger went down, and a finger that
+// moved is never a tap, so no tab, SETUP or button fires from a swipe.
+func (d *Display) yzrsSwipe(g touch.Gesture) bool {
+	if g.Y < topEdge {
+		return false
+	}
+	dir := 1 // finger up: older posts come up
+	if g.Kind == touch.SwipeDown {
+		dir = -1
+	}
+	if !feature.Get().Swipe(g.X, g.Y, dir) {
+		return false
+	}
+	d.wake()
+	return true
 }

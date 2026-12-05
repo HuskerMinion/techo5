@@ -132,6 +132,24 @@ class LauncherTests(unittest.TestCase):
         self.assertEqual(launcher.once(), "gone")
         self.assertEqual(len(list(self.cc.outbox.iterdir())), 1)
 
+    def test_model_is_explicit_and_only_from_the_list(self):
+        path = self.dir / "cc-launcher.json"
+        cases = [
+            ({}, "claude-opus-5-5", False),  # no setting: the model used so far, named explicitly
+            ({"model": "claude-sonnet-5-5"}, "claude-sonnet-5-5", False),
+            ({"model": "claude-opus-5-5"}, "claude-opus-5-5", False),
+            ({"model": "claude-haiku-5-5"}, "claude-opus-5-5", True),  # not in the list: default, logged
+            ({"model": ""}, "claude-opus-5-5", True),
+            ({"model": ["x"]}, "claude-opus-5-5", True),
+        ]
+        for extra, want, rejected in cases:
+            path.write_text(json.dumps({"claude": "c.exe", **extra}))
+            cfg = cl.load_config(path)
+            self.assertEqual((cfg["model"], cfg["model_rejected"]), (want, rejected), extra)
+            args = cl.command(cfg)
+            self.assertEqual(args[args.index("--model") + 1], want)
+        self.assertEqual(args.count("--model"), 1)
+
     def test_config_only_tightens_and_work_is_apart(self):
         path = self.dir / "cc-launcher.json"
         path.write_text(json.dumps({"timeout_minutes": 60, "daily_max": 9, "claude": "c.exe", "work": str(self.dir / "w")}))
@@ -140,7 +158,7 @@ class LauncherTests(unittest.TestCase):
         path.write_text(json.dumps({"timeout_minutes": 5, "daily_max": 2, "claude": "c.exe"}))
         cfg = cl.load_config(path)
         self.assertEqual((cfg["minutes"], cfg["runs"]), (5, 2))
-        for bad in ({"daily_max": -1}, {"timeout_minutes": "20"}, {"model": ""}, {"daily_max": True}):
+        for bad in ({"daily_max": -1}, {"timeout_minutes": "20"}, {"daily_max": True}):
             path.write_text(json.dumps({"claude": "c.exe", **bad}))
             with self.assertRaises(ValueError):
                 cl.load_config(path)
