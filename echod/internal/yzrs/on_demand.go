@@ -34,19 +34,8 @@ func (s *Store) Refresh(ctx context.Context, measure func(context.Context) (Metr
 		if measure != nil {
 			m, pcErr = measure(inner)
 		}
-		_, _, shownOK, cacheErr := s.applyMetrics(m, started, time.Now())
-		status := "更新済"
-		// Only lanes the screen shows decide the PC result. The Codex AI and host
-		// lanes are still cached when sent, but are no longer displayed.
-		if pcErr != nil || !shownOK {
-			status = "PC未更新 / LKG"
-		}
-		if cloudErr != nil {
-			status = "VAULT未更新 / LKG"
-		}
-		if cacheErr != nil {
-			status = "保存失敗 / LKG"
-		}
+		_, _, cacheErr := s.applyMetrics(m, started, time.Now())
+		status := refreshResult(cloudErr, pcErr, cacheErr)
 		s.mu.Lock()
 		s.refreshStatus = status
 		s.refreshBusy = false
@@ -54,6 +43,22 @@ func (s *Store) Refresh(ctx context.Context, measure func(context.Context) (Metr
 		s.mu.Unlock()
 	}()
 	return true
+}
+
+// refreshResult is the outcome of one refresh, worst first. Since phase 3A the PC
+// result only says whether the PC answered: no lane it sends is on the screen any
+// more (Claude and Times went in phase 1 and 2A), so their validity no longer
+// decides it. The lanes are still validated and cached as before.
+func refreshResult(cloudErr, pcErr, cacheErr error) string {
+	switch {
+	case cacheErr != nil:
+		return "保存失敗 / LKG"
+	case cloudErr != nil:
+		return "VAULT未更新 / LKG"
+	case pcErr != nil:
+		return "PC未更新 / LKG"
+	}
+	return "更新済"
 }
 
 func (s *Store) RefreshStatus() string {
@@ -64,12 +69,11 @@ func (s *Store) RefreshStatus() string {
 
 // Local measurements retain Vault's generation timestamp and independently monotonic lanes.
 // Omitted, invalid, unhealthy or old results stale the previous validated measurement.
-// shownOK reports that both displayed lanes, Claude and Times, were delivered valid.
-func (s *Store) applyMetrics(m Metrics, started, now time.Time) (aiOK, hostOK, shownOK bool, err error) {
+func (s *Store) applyMetrics(m Metrics, started, now time.Time) (aiOK, hostOK bool, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.snapshot == nil {
-		return false, false, false, errors.New("no validated snapshot")
+		return false, false, errors.New("no validated snapshot")
 	}
 	next := *s.snapshot
 	aiOK = validAI(m.AI, now) && !m.AI.Updated.Before(started) && !m.AI.Updated.After(now) && m.AI.Live(now) &&
@@ -104,8 +108,8 @@ func (s *Store) applyMetrics(m Metrics, started, now time.Time) (aiOK, hostOK, s
 		next.Times = m.Times
 	}
 	if err := saveJSON(s.Cache, &next); err != nil {
-		return false, false, false, err
+		return false, false, err
 	}
 	s.snapshot = &next
-	return aiOK, hostOK, claudeOK && timesOK, nil
+	return aiOK, hostOK, nil
 }

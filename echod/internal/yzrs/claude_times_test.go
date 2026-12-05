@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"image"
 	"net/http"
 	"net/http/httptest"
@@ -73,7 +74,7 @@ func TestClaudeTimesMonotonicAndWorkerCarryOver(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := fixtureTime.Add(time.Minute)
-	if _, _, _, err := s.applyMetrics(Metrics{Claude: claudeFixture(fixtureTime, 77), Times: timesFixture(213)}, now, now); err != nil {
+	if _, _, err := s.applyMetrics(Metrics{Claude: claudeFixture(fixtureTime, 77), Times: timesFixture(213)}, now, now); err != nil {
 		t.Fatal(err)
 	}
 	// Older observations and lower issue numbers never replace newer values.
@@ -124,31 +125,49 @@ func TestClaudeTimesHUD(t *testing.T) {
 	}
 }
 
-// Codex and host lanes are no longer displayed, so their absence must not
-// report the PC as not updated; a missing displayed lane still does.
-func TestRefreshStatusFollowsDisplayedLanes(t *testing.T) {
+// Phase 3A: no lane the PC sends is displayed any more, so the PC result only says
+// whether the PC answered. Fake lanes (missing, invalid, valid) are still applied
+// and cached, and never change the result. No goroutine, no waiting.
+func TestRefreshResultIgnoresUndisplayedLanes(t *testing.T) {
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write(fixture(t)) }))
 	defer srv.Close()
-	for _, tc := range []struct {
-		m    Metrics
-		want string
-	}{
-		{Metrics{Claude: claudeFixture(fixtureTime, 77), Times: timesFixture(213)}, "更新済"},
-		{Metrics{Claude: claudeFixture(fixtureTime, 77)}, "PC未更新 / LKG"},
-		{Metrics{Times: timesFixture(213)}, "PC未更新 / LKG"},
-	} {
+	bad := claudeFixture(fixtureTime, 77)
+	bad.FiveHour = nil
+	lanes := []Metrics{
+		{},
+		{Claude: claudeFixture(fixtureTime, 77)},
+		{Times: timesFixture(213)},
+		{Claude: bad, Times: &Times{}},
+		{Claude: claudeFixture(fixtureTime, 77), Times: timesFixture(213)},
+	}
+	for i, m := range lanes {
 		s, _ := NewStore("https://worker.invalid/dashboard", "test", filepath.Join(t.TempDir(), "cache.json"))
 		s.URL, s.Client = srv.URL, srv.Client()
-		m := tc.m
-		if !s.Refresh(context.Background(), func(context.Context) (Metrics, error) { return m, nil }) {
-			t.Fatal("tap refused")
+		if err := s.Fetch(context.Background(), fixtureTime); err != nil {
+			t.Fatal(err)
 		}
-		until := time.Now().Add(2 * time.Second)
-		for s.RefreshStatus() == "更新中" && time.Now().Before(until) {
-			time.Sleep(time.Millisecond)
+		now := fixtureTime.Add(time.Minute)
+		_, _, cacheErr := s.applyMetrics(m, now, now)
+		if got := refreshResult(nil, nil, cacheErr); got != "更新済" {
+			t.Fatalf("lanes %d: %q, want 更新済", i, got)
 		}
-		if got := s.RefreshStatus(); got != tc.want {
-			t.Fatalf("status %q, want %q", got, tc.want)
+		if got := refreshResult(nil, errors.New("PC unavailable"), cacheErr); got != "PC未更新 / LKG" {
+			t.Fatalf("lanes %d without PC: %q", i, got)
+		}
+	}
+	// Worst first: a save failure, then the Vault, then the PC.
+	e := errors.New("x")
+	for _, tc := range []struct {
+		cloud, pc, cache error
+		want             string
+	}{
+		{e, e, e, "保存失敗 / LKG"},
+		{e, e, nil, "VAULT未更新 / LKG"},
+		{nil, e, nil, "PC未更新 / LKG"},
+		{nil, nil, nil, "更新済"},
+	} {
+		if got := refreshResult(tc.cloud, tc.pc, tc.cache); got != tc.want {
+			t.Fatalf("%v %v %v: %q, want %q", tc.cloud, tc.pc, tc.cache, got, tc.want)
 		}
 	}
 }
