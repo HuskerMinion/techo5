@@ -131,7 +131,8 @@ USERDATA = 23
 
 # Never written, whatever a table says: the unlock (tee1, and the original lk it replaces), the real
 # bootloader and TEE it loads, the boot ROM's area, TWRP, the drivers. misc is written by nothing but the
-# boot layer's record (write_record, clear_record): its 32 bytes at byte 2048, with --boot-layer.
+# boot layer's record (write_record, clear_record): its 32 bytes at byte 2048, with --boot-layer. lk is
+# written by nothing but put_logo: TECHO5's logo into its 6105-byte logo slot, over the one known LK.
 PROTECTED = {'tee1', 'tee2', 'tee1_real', 'tee2_real', 'lk', 'lk2', 'lk_real', 'lk2_real', 'boot0', 'boot1',
              'preloader', 'recovery', 'vendor', 'kb', 'dkb', 'persist', 'misc', 'nvcfg', 'boot_para',
              'metadata', 'spmfw', 'sspm_1', 'userdata'}
@@ -991,6 +992,95 @@ def write_partition(adb, parts, n, image, want):
          '   (see the way back in docs/install-athena.md).' % name)
 
 
+# ------------------------------------------------------------------------------------------ the boot logo
+#
+# What athena's bootloader paints at power-on is compiled into LK itself (lk, p18): the "amazon" wordmark
+# is a 6105-byte zlib bundle at file offset 0x85CBC (docs/hardware.md, "Boot logo"). TECHO5's wordmark
+# goes into that slot in place, the same slot and the same way as on the Show 5 and Show 8 1st gen
+# (tools/linux/patch-lk-logo.py --base 0x56000000 --bundle 0x85CBC --in-place --key 24 --colors 16;
+# done on both of our units on 2026-10-15). tools/boot-logo/athena-wordmark.bin is that slot. LK is the
+# one partition here whose loss cannot be undone from fastboot (fastboot lives in it), so the slot is
+# only ever written over the exact LK it was made for, checked whole before and after.
+LK = 18
+LK_SIZE = 1 << 20
+LK_LOGO_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'boot-logo', 'athena-wordmark.bin')
+LK_LOGO_SHA = '75673b918796eed183860bc275479e5efc82690fc69904c3644c3e4b649ac6b6'
+LK_LOGO_AT = 0x85CBC
+LK_LOGO_SIZE = 6105
+LK_STOCK = '293bdb34869cf331d82dc474d0816bd4fed86535cf4b061fe69fdfc55c97bdba'
+LK_TECHO5 = '61b7a6c738ef498def6ddf62fee0f01bfac996ec80aa1e1ef552cac549ef7a63'
+LK_DD_OK = 'T5-LK-DD-OK'
+
+
+def lk_backup(folder):
+    """The saved copy of lk in the backup, by either name TWRP gives it."""
+    for name in LAYOUT[LK]:
+        path = os.path.join(folder, 'p%d-%s.img' % (LK, name))
+        if os.path.exists(path):
+            return path
+    return None
+
+
+def lk_on_flash(adb):
+    """lk's sha256, read from the flash rather than the page cache."""
+    return first_word(adb.sh('sync; echo 3 > /proc/sys/vm/drop_caches; sha256sum %s' % dev(LK)))
+
+
+def put_logo(adb, folder):
+    """TECHO5's wordmark into LK's logo slot. What it did, as a line for the log; a unit it does not fit
+    keeps Amazon's logo. A read back that is wrong puts the saved lk back at once, before anything
+    restarts the unit."""
+    d = dev(LK)
+    # TWRP points some of the unlock's by-name links at /dev/null; lk must be the real block device.
+    if adb.sh('[ -b %s ] && [ ! -L %s ] && echo yes' % (d, d)) != 'yes':
+        return "kept Amazon's boot logo: %s is not a block device here" % d
+    now = lk_on_flash(adb)
+    if now == LK_TECHO5:
+        return 'the TECHO5 boot logo is already there'
+    if now != LK_STOCK:
+        return "kept Amazon's boot logo: this unit's bootloader (lk) is not the one the logo was made for"
+    backup = lk_backup(folder)
+    if not backup:
+        return "kept Amazon's boot logo: lk (p%d) is not among the partitions saved" % LK
+    with open(backup, 'rb') as f:
+        saved = f.read()
+    with open(LK_LOGO_FILE, 'rb') as f:
+        logo = f.read()
+    if hashlib.sha256(saved).hexdigest() != LK_STOCK or len(saved) != LK_SIZE:
+        return "kept Amazon's boot logo: the saved lk in %s is not the unit's" % backup
+    if len(logo) != LK_LOGO_SIZE or hashlib.sha256(logo).hexdigest() != LK_LOGO_SHA:
+        return "kept Amazon's boot logo: %s is not the one this installer knows" % LK_LOGO_FILE
+    if hashlib.sha256(saved[:LK_LOGO_AT] + logo + saved[LK_LOGO_AT + LK_LOGO_SIZE:]).hexdigest() != LK_TECHO5:
+        return "kept Amazon's boot logo: the patched bootloader would not be the one that has been run"
+
+    remote_logo = '/tmp/techo5-lk-logo.bin'
+    adb.push(LK_LOGO_FILE, remote_logo)
+    if first_word(adb.sh('sha256sum %s' % remote_logo)) != LK_LOGO_SHA:
+        adb.sh('rm -f %s' % remote_logo)
+        return "kept Amazon's boot logo: the logo changed on its way to the unit"
+    out = adb.sh('dd if=%s of=%s bs=1 seek=%d count=%d conv=notrunc && echo %s; sync; rm -f %s'
+                 % (remote_logo, d, LK_LOGO_AT, LK_LOGO_SIZE, LK_DD_OK, remote_logo))
+    after = lk_on_flash(adb)
+    if after == LK_TECHO5:
+        return 'the TECHO5 boot logo written into lk (p%d) and read back from the flash' % LK
+    if after == LK_STOCK and LK_DD_OK not in out:
+        return "kept Amazon's boot logo: writing the logo failed (%s), and lk is unchanged" % (out.strip()[-200:] or 'no answer')
+
+    # Wrong on the flash: the verified backup goes back whole.
+    remote_lk = '/tmp/techo5-lk.img'
+    adb.push(backup, remote_lk)
+    if first_word(adb.sh('sha256sum %s' % remote_lk)) == LK_STOCK:
+        adb.sh('dd if=%s of=%s bs=4096 && sync' % (remote_lk, d))
+        if lk_on_flash(adb) == LK_STOCK:
+            adb.sh('rm -f %s' % remote_lk)
+            return "kept Amazon's boot logo: writing the logo did not read back right, so the saved lk was put back"
+    fail('lk (%s) did not read back right after the boot logo, nor after putting the saved copy back.\n'
+         '   Do not restart the unit: LK is its bootloader. Write the saved copy again:\n'
+         '     adb push %s %s\n'
+         '     adb shell "dd if=%s of=%s bs=4096; sync"\n'
+         '   and check that adb shell sha256sum %s gives %s' % (d, backup, remote_lk, remote_lk, d, d, LK_STOCK))
+
+
 # ------------------------------------------------------------------------------------------ the boot layer
 #
 # The boot layer (opt-in; issue #336, tools/linux/README.md, docs/install-athena.md "The boot layer"):
@@ -1663,6 +1753,8 @@ def main(argv=None):
                     help='the way back from --boot-layer: the kernel saved then back in boot, the record cleared')
     ap.add_argument('--uboot',
                     help='with --boot-layer and --boot: a U-Boot you built (tools/linux/athena/uboot/build.sh)')
+    ap.add_argument('--amazon-logo', action='store_true',
+                    help="keep Amazon's boot logo; by default the bootloader's logo becomes TECHO5's")
     ap.add_argument('--no-watch', action='store_true', help='restart the unit and stop; do not watch the first boot')
     ap.add_argument('--show-amp-tables', metavar='BOOT_IMG',
                     help="print the amp tunings in a Fire OS boot image and their sha256; needs no unit")
@@ -1880,6 +1972,11 @@ def main(argv=None):
         note('tuning in the boot image\'s slot, header id recomputed: sha256 %s' % boot_want)
 
     if a.dry_run:
+        if not a.amazon_logo:
+            lk_now = lk_on_flash(adb)
+            note('boot logo: %s' % ('TECHO5\'s already' if lk_now == LK_TECHO5 else
+                                    'would become TECHO5\'s' if lk_now == LK_STOCK else
+                                    'Amazon\'s stays (an lk this installer does not know)'))
         print('\nDry run: the unit and the images check out; nothing was written to the unit.')
         return
 
@@ -1892,6 +1989,9 @@ def main(argv=None):
     else:
         lines += ['boot, vendor, recovery (TWRP) and the unlock are not touched; userdata only gains settings in its']
     lines += ['techo5 folder. The backup is in %s.' % folder]
+    if not a.amazon_logo:
+        lines += ["The bootloader's Amazon logo becomes TECHO5's (only its logo slot in lk, checked before and",
+                  'after; --amazon-logo keeps it).']
     confirm(a.force, lines)
     for n in targets:
         mounted = mounts_of(adb, dev(n))
@@ -1984,6 +2084,8 @@ def main(argv=None):
     else:
         adb.sh('sync')
     note('%s written to userdata/techo5' % ', '.join(done))
+    if not a.amazon_logo:
+        note('boot logo: %s' % put_logo(adb, folder))
 
     # ------------------------------------------------------------------------------------ 7. boot
     step('first boot')
