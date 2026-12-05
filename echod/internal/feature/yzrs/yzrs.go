@@ -50,6 +50,7 @@ type Feature struct {
 	scrollID     string // the post the timeline was left on, so new posts do not move it
 	scrolledAt   time.Time
 	route        core.RouteNotice
+	wakeWord     string // phase 3B: the phrase the wake listener runs
 	actionBusy   bool
 	actionStatus string
 	ctx          context.Context
@@ -152,6 +153,9 @@ func (f *Feature) Run(ctx context.Context) error {
 	defer func() { f.mu.Lock(); f.enabled = false; f.mu.Unlock() }()
 	// The 更新 button is gone (phase 2): fetch once at each Vault snapshot slot.
 	go core.RunAutoRefresh(inner, core.SystemClock{}, f.autoRefresh)
+	if ptt != nil {
+		go f.runWake(inner, ptt)
+	}
 	if server == nil {
 		<-ctx.Done()
 		return nil
@@ -190,6 +194,9 @@ func (f *Feature) Frame(now time.Time) core.Frame {
 	}
 	v.Timeline = f.posts()
 	v.Route = route
+	f.mu.RLock()
+	v.WakeOn, v.WakeWord = f.WakeOn(), f.wakeWord
+	f.mu.RUnlock()
 	// A scrolled timeline returns to the newest post after a quiet while.
 	if now.Sub(scrolledAt) < scrollHold {
 		v.Scroll = core.ScrollIndex(v.Timeline, scrollID, scroll)
@@ -244,6 +251,18 @@ func (f *Feature) Scroll(dir int) {
 		f.scrollID = posts[f.scroll].ID
 	}
 	f.scrolledAt = now
+}
+
+// TapWake switches the wake word when a tap on the tab on screen is on its switch.
+func (f *Feature) TapWake(x, y int) bool {
+	f.mu.RLock()
+	mode := f.mode
+	f.mu.RUnlock()
+	if !core.WakeToggleAt(mode, x, y) {
+		return false
+	}
+	f.ToggleWake()
+	return true
 }
 
 // Swipe scrolls by one post when a vertical swipe starts on the timeline of the

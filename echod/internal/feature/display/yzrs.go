@@ -42,6 +42,7 @@ func (d *Display) yzrsTap(x, y int) {
 	if dir, ok := core.ScrollAt(x, y); ok {
 		feature.Get().Scroll(dir)
 	}
+	feature.Get().TapWake(x, y)
 	if mode, ok := core.ModeAt(x, y); ok {
 		feature.Get().Select(mode)
 	}
