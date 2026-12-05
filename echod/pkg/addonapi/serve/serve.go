@@ -124,6 +124,10 @@ type Device interface {
 // Server serves every running add-on's socket.
 type Server struct {
 	libChangeMu sync.Mutex // serializes LibraryChanged
+	// alarmsMu and alarmsLast are the alarms last sent (AlarmsChanged), so a change the device says
+	// twice (an alarm's and a timer's listeners both, say) is sent once.
+	alarmsMu   sync.Mutex
+	alarmsLast []byte
 	// Dir is where each add-on's folder is made (DefaultDir).
 	Dir    string
 	Device Device

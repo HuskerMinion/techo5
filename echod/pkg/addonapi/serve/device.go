@@ -1,6 +1,8 @@
 package serve
 
 import (
+	"bytes"
+	"encoding/json"
 	"sync"
 	"time"
 
@@ -116,7 +118,19 @@ func (s *Server) DeviceStateChanged(st addonapi.DeviceState) {
 
 // AlarmsChanged is the device's alarms and timers after any changed, for the add-ons granted
 // alarms.read.
+//
+// A list the same as the one sent last is not sent again.
 func (s *Server) AlarmsChanged(a addonapi.Alarms) {
+	b, err := json.Marshal(a)
+	if err != nil {
+		return
+	}
+	s.alarmsMu.Lock()
+	defer s.alarmsMu.Unlock()
+	if bytes.Equal(b, s.alarmsLast) {
+		return
+	}
+	s.alarmsLast = b
 	s.emitWith(addonapi.CapAlarmsRead, addonapi.EventAlarms, a)
 }
 

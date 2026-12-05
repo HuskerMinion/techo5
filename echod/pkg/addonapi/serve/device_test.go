@@ -104,6 +104,13 @@ func TestDeviceStateAndAlarms(t *testing.T) {
 	if err := nextEvent(t, c, addonapi.EventAlarms).Decode(&a); err != nil || len(a.Timers) != 1 {
 		t.Errorf("alarms: %+v %v", a, err)
 	}
+	// The same list said again (an alarm's and a timer's listeners both) is not sent again: the next
+	// alarms event is the changed one.
+	r.s.AlarmsChanged(addonapi.Alarms{Alarms: []addonapi.DeviceAlarm{}, Timers: []addonapi.DeviceTimer{{ID: "t1", Seconds: 60}}})
+	r.s.AlarmsChanged(addonapi.Alarms{Alarms: []addonapi.DeviceAlarm{}, Timers: []addonapi.DeviceTimer{}})
+	if err := nextEvent(t, c, addonapi.EventAlarms).Decode(&a); err != nil || len(a.Timers) != 0 {
+		t.Errorf("after the same list again and then a changed one, alarms: %+v %v", a, err)
+	}
 }
 
 // A device that cannot say its state answers unavailable rather than something made up.
