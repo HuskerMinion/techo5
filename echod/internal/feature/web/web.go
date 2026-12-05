@@ -166,7 +166,7 @@ func (f *Feature) mux() *http.ServeMux {
 		sort.Slice(on, func(i, j int) bool { return on[i].label < on[j].label })
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		fmt.Fprint(w, "<!doctype html><meta name=viewport content=\"width=device-width,initial-scale=1\">"+
-			"<title>TECHO5</title><h1>TECHO5</h1><ul>")
+			"<title>Polar</title><h1>Polar</h1><ul>")
 		for _, p := range on {
 			fmt.Fprintf(w, `<li><a href="%s">%s</a></li>`, p.path, html.EscapeString(p.label))
 		}

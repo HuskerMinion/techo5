@@ -734,9 +734,9 @@ func defaultGateway(defaultRoute, wan string) string {
 func ssidFor(mac string) string {
 	hex := strings.ToUpper(strings.ReplaceAll(mac, ":", ""))
 	if len(hex) < 4 {
-		return "TECHO5"
+		return "Polar"
 	}
-	return "TECHO5-" + hex[len(hex)-4:]
+	return "Polar-" + hex[len(hex)-4:]
 }
 
 // passwordChars are the characters a password is made of: lowercase letters and digits, which a phone

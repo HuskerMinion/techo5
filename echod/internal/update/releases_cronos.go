@@ -2,5 +2,6 @@
 
 package update
 
-// releases is where the Echo Show 5's releases are published.
-const releases = "https://github.com/HuskerMinion/techo5/releases"
+// releases is where Polar's releases for the Echo Shows would be published. There are none yet, and a
+// manifest is only believed when the key in trust.go signed it, so no update is installed from here.
+const releases = "https://github.com/fraa2a/polar/releases"

@@ -148,7 +148,7 @@ func TestDeviceInfo(t *testing.T) {
 	if len(got) < 3 || got[0] != byte(proto.CmdDeviceInfo) {
 		t.Fatalf("result % x", got)
 	}
-	if !bytes.Contains(got, []byte("TECHO5")) {
+	if !bytes.Contains(got, []byte("Polar")) {
 		t.Fatalf("no firmware name in % x", got)
 	}
 }

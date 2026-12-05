@@ -79,8 +79,8 @@ func deviceXML() string {
 		`<specVersion><major>1</major><minor>0</minor></specVersion><device>` +
 		`<deviceType>` + deviceType + `</deviceType>` +
 		`<friendlyName>` + esc(friendlyName()) + `</friendlyName>` +
-		`<manufacturer>TECHO5</manufacturer><manufacturerURL>https://github.com/HuskerMinion/techo5</manufacturerURL>` +
-		`<modelName>TECHO5</modelName><modelDescription>TECHO5 speaker</modelDescription>` +
+		`<manufacturer>Polar</manufacturer><manufacturerURL>https://github.com/HuskerMinion/techo5</manufacturerURL>` +
+		`<modelName>Polar</modelName><modelDescription>Polar speaker</modelDescription>` +
 		`<UDN>` + udn() + `</UDN>` +
 		`<dlna:X_DLNADOC>DMR-1.50</dlna:X_DLNADOC>` +
 		`<serviceList>` + service("AVTransport", avtType) + service("RenderingControl", rcType) +

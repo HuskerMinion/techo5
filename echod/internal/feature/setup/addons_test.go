@@ -20,7 +20,7 @@ import (
 func TestTheAddonWarningIsTheAgreedText(t *testing.T) {
 	text := strings.Join(strings.Fields(addonWarning()), " ")
 	want := "<p><strong>Add-ons run on this device with access to its microphones, speaker, network and your Home " +
-		"Assistant connection.</strong> They are made and kept by their authors, not by TECHO5. Being listed here means " +
+		"Assistant connection.</strong> They are made and kept by their authors, not by Polar. Being listed here means " +
 		"it was looked over when it was added. It doesn't mean it's safe, that it will keep working, or that later " +
 		"versions were checked. Only install add-ons from people you trust.</p>"
 	if text != want {
@@ -53,7 +53,7 @@ func TestAnAvailableAddonShowsTheWarningAndTheBox(t *testing.T) {
 		`value="addon-install"`, `name="id" value="techo5-plex"`, `name="version" value="0.2.0"`, `name="shown" value="abc123"`,
 		"Add-ons run on this device", "I understand the risk and want to install <strong>Plex player</strong> by <strong>HuskerMinion</strong>.",
 		"32500/tcp (control)", "32410-32414/udp (discovery)", "Runs as a user of its own, not as root.",
-		"about 40 MB of memory and 12 MB of storage", "Needs TECHO5 Echo Show v1.6.52 or later",
+		"about 40 MB of memory and 12 MB of storage", "Needs Polar Echo Show v1.6.52 or later",
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("lacks %q:\n%s", want, body)
@@ -120,7 +120,7 @@ func TestAnAddonForANewerTECHO5IsShownGrayed(t *testing.T) {
 			t.Errorf("lacks %q:\n%s", want, body)
 		}
 	}
-	for _, not := range []string{"<form", "Needs TECHO5 ", "memory", "Runs as"} {
+	for _, not := range []string{"<form", "Needs Polar ", "memory", "Runs as"} {
 		if strings.Contains(body, not) {
 			t.Errorf("has %q:\n%s", not, body)
 		}
@@ -184,7 +184,7 @@ func TestAnAddonsWrites(t *testing.T) {
 		t.Errorf("100 kB a day:\n%s", body)
 	}
 	s.WritesPerDay, s.WritesMuch = 180<<20, true
-	if body := card(s); !strings.Contains(body, "Writes about 180 MB a day to storage, more than TECHO5 itself writes; it wears the device's storage.") {
+	if body := card(s); !strings.Contains(body, "Writes about 180 MB a day to storage, more than Polar itself writes; it wears the device's storage.") {
 		t.Errorf("180 MB a day:\n%s", body)
 	}
 	s.State = addons.StateStopped

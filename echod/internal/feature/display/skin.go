@@ -16,7 +16,7 @@ import (
 // font, and may change what reaches the panel or draw behind the home clock: E-ink turns it to paper and
 // ink. LCARS is a starship's console, with its frame around the home clock; Synthwave a neon sunset over
 // a grid; HAL 9000 black and red with the computer's eye. Commodore 64 is the home computer's blue
-// screen, its border and its READY prompt (skin_c64.go); TECHO5 BASIC is the same screen saying which
+// screen, its border and its READY prompt (skin_c64.go); POLAR BASIC is the same screen saying which
 // TECHO5 it is and how much memory it has. Big and plain, Control room, Prairie and Earthrise
 // are the readable ones (skin_readable.go): full color, no filter, the words at 7:1 or more. While a skin is
 // on, the theme and the font chosen are kept and come back when it is taken off. None until somebody
@@ -47,7 +47,7 @@ var skins = []struct {
 	{"Synthwave", skinSynthwave, "exo"},
 	{"HAL 9000", skinHAL, ""},
 	{"Commodore 64", skinC64, fonts.C64},
-	{"TECHO5 BASIC", skinBASIC, fonts.C64},
+	{"POLAR BASIC", skinBASIC, fonts.C64},
 	{"Prairie", skinPrairie, "overpass"},
 	{"Control room", skinControl, "inter"},
 	{"Big and plain", skinPlain, "inter"},

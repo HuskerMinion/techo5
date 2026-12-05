@@ -510,7 +510,7 @@ func (s *run) command(ctx context.Context, b []byte) (proto.WiFi, bool) {
 			s.setError(proto.ErrNotAuthorized)
 			return proto.WiFi{}, false
 		}
-		s.result(proto.Result(proto.CmdDeviceInfo, "TECHO5", layout.Version, hardware(), deviceName()))
+		s.result(proto.Result(proto.CmdDeviceInfo, "Polar", layout.Version, hardware(), deviceName()))
 	case proto.CmdScan:
 		// Before the press, anyone in range could list the networks around the device.
 		if s.state == proto.AuthorizationRequired {

@@ -11,44 +11,32 @@ import (
 	"image/png"
 	"log/slog"
 	"math"
+	"net"
 	"time"
 
 	xdraw "golang.org/x/image/draw"
 
+	"github.com/HuskerMinion/techo5/echod/internal/config"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/dashboard"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/hastate"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/voice"
 	"github.com/HuskerMinion/techo5/echod/internal/layout"
 )
 
-// The TECHO5 mark, drawn while the device comes up: the same picture the bootloader paints, so
-// the screen does not change identity between power-on and the clock, with the signal arcs
-// pulsing outward both ways until Home Assistant is listening.
+// The Polar mark, drawn while the device comes up, over a bar that fills as each thing the screen
+// waits for is there (splashProgress).
 //
-//go:embed assets/techo5.png
+//go:embed assets/polar.png
 var logoPNG []byte
 
 const (
 	// logoScale is how much larger than the file the mark is drawn; the file is 330×276.
 	logoScale = 1.25
 
-	// arcCenter is where the signal radiates from, in the file's own pixels: the middle of the
-	// arcs drawn on the mark.
-	arcCenterX, arcCenterY = 164, 105
-
-	// The pulse: arcs leave the mark at arcFrom pixels from the center and fade out by arcTo,
-	// arcCount of them in flight, one full sweep every arcPeriod.
-	arcFrom   = 100.0
-	arcTo     = 380.0
-	arcCount  = 3
-	arcPeriod = 2400 * time.Millisecond
-	arcWidth  = 5.0
-	// arcSpread is how far above and below the horizontal the arcs reach, in radians.
-	arcSpread = 38 * math.Pi / 180
-
-	// waitingAfter is when the splash starts saying what it is waiting for: long enough that a
-	// device which is already adopted is up and gone before it shows, short enough that nobody
-	// sits watching a screen that looks stuck.
-	waitingAfter = 12 * time.Second
+	// The bar under the mark, in pixels on a Show, and how much of the way to the real progress it
+	// moves each frame, so a step done is seen to fill rather than jump.
+	barWidth, barHeight, barGap = 320, 8, 40
+	barEase                     = 0.25
 
 	// splashMin is the least the splash is shown, so a fast connection still shows the mark.
 	splashMin = 4 * time.Second
@@ -71,7 +59,7 @@ const (
 )
 
 // splashGivesWay is whether the splash ends now, elapsed since the start, and why, for the log: Home
-// Assistant listening (after splashMin), or, while it is not, something ringing, the Wi-Fi page, a
+// Assistant listening, or with no access to one everything else ready (both after splashMin), or, while it is not, something ringing, the Wi-Fi page, a
 // browser asking to be let into the setup page, Home Assistant having refused the device's access, no
 // Home Assistant access after noHomeAssistantWait, or access to one that has not come after
 // unreachableWait.
@@ -80,9 +68,9 @@ const (
 // the setup page is where new access is given, and a browser asking to be let in waits for a tap on
 // Allow, which the splash covered; and a Home Assistant that refuses the token it has will not come
 // however long the splash waits for it.
-func splashGivesWay(elapsed time.Duration, here, ringing, wifi, access, refused, asking bool) (bool, string) {
+func splashGivesWay(elapsed time.Duration, here, ready, ringing, wifi, access, refused, asking bool) (bool, string) {
 	switch {
-	case here && elapsed >= splashMin:
+	case (here || ready && !access) && elapsed >= splashMin:
 		return true, "done"
 	case ringing:
 		return true, "something is ringing"
@@ -105,15 +93,16 @@ func splashGivesWay(elapsed time.Duration, here, ringing, wifi, access, refused,
 var splashInProportion = layout.Skylight
 
 var (
-	// navy is the mark's own background, so it sits on the screen without a rectangle.
-	navy = color.RGBA{28, 31, 36, 255}
-	teal = color.RGBA{20, 147, 180, 255}
+	// ground is what the mark is drawn on, black as the bootloader's picture is.
+	ground = color.RGBA{0, 0, 0, 255}
+	accent = color.RGBA{124, 196, 232, 255}
+	track  = color.RGBA{42, 42, 42, 255}
 )
 
 // splashScale is how large the mark is drawn on a panel w wide. The Shows keep logoScale: their
 // bootloaders paint the mark at that size, and the splash has to take over without a jump. The
 // Skylight's panel is twice the Show 5's width, and its kernel paints the mark scaled the same way
-// (logoScale × 2, centered on navy), so there it is drawn in proportion, and so it is on a board that
+// (logoScale × 2, centered on black), so there it is drawn in proportion, and so it is on a board that
 // says so (splashInProportion): one where nothing paints the mark before the daemon.
 func splashScale(w int) float64 {
 	if splashInProportion() {
@@ -122,12 +111,12 @@ func splashScale(w int) float64 {
 	return logoScale
 }
 
-// splash is the mark, scaled once, and where its arcs are centered on the canvas.
+// splash is the mark, scaled once, and how full its bar is drawn.
 type splash struct {
-	img    *image.RGBA
-	at     image.Point // top-left on the canvas
-	cx, cy float64     // arc center on the canvas
-	k      float64     // how much larger than on a Show the mark is drawn: the arcs grow with it
+	img  *image.RGBA
+	at   image.Point // top-left on the canvas
+	k    float64     // how much larger than on a Show the mark is drawn: the bar grows with it
+	fill float64     // the bar as drawn, 0 to 1
 }
 
 func newSplash(w, h int) *splash {
@@ -142,101 +131,81 @@ func newSplash(w, h int) *splash {
 	img := image.NewRGBA(image.Rect(0, 0, sw, sh))
 	xdraw.CatmullRom.Scale(img, img.Bounds(), src, src.Bounds(), draw.Src, nil)
 	at := image.Pt((w-sw)/2, (h-sh)/2)
-	return &splash{
-		img: img, at: at,
-		cx: float64(at.X) + arcCenterX*scale,
-		cy: float64(at.Y) + arcCenterY*scale,
-		k:  scale / logoScale,
-	}
+	return &splash{img: img, at: at, k: scale / logoScale}
 }
 
-// draw paints the splash for the moment t into the elapsed animation.
-func (r *renderer) drawSplash(s *splash, elapsed time.Duration) {
-	fillCanvas(r.dst, navy)
-	if s == nil {
-		r.text(r.title, "TECHO5", (r.w-r.width(r.title, "TECHO5"))/2, r.h/2, amber)
-		return
+// splashProgress is how much of what the screen waits for is there, 0 to 1: a network address, the
+// clock set, and then Home Assistant listening where the device has access to one, or else the web
+// interface's first picture where that stands in for the clock.
+func splashProgress(w, h int, access bool) float64 {
+	last := true
+	switch {
+	case access:
+		last = homeAssistantHere()
+	case dashboard.Get().Idle() && dashboard.Get().Mode() == config.DashboardStreamed:
+		// Asking for the stream starts it, so its picture is there when the splash ends.
+		last = dashboard.Get().Stream(w, h).Ready
 	}
-	r.arcs(s, elapsed)
-	draw.Draw(r.dst, s.img.Bounds().Add(s.at), s.img, image.Point{}, draw.Over)
-	if elapsed >= waitingAfter {
-		r.splashWaiting(s)
-	}
-}
-
-// splashWaiting says what the splash is waiting for, once it has been up long enough that waiting is
-// the explanation.
-//
-// The mark stays until Home Assistant subscribes, which does not happen until somebody accepts the
-// device there. Between flashing a unit and adopting it that can be minutes, or as long as it takes
-// to walk to a computer, and the screen said nothing at all - so it reads as a device that has hung
-// on its first boot. Somebody sat in front of one for ten minutes before finding out that accepting
-// the ESPHome prompt was what freed it (techo5-checkers issue #2). It costs two lines to say so.
-//
-// Not said from the first frame: a device that is adopted already reaches Home Assistant in a couple
-// of seconds, and telling that owner to go and do something they did not need to do would be worse
-// than saying nothing.
-func (r *renderer) splashWaiting(s *splash) {
-	// The path is Home Assistant's own menu, which follows Home Assistant's language, not the screen's.
-	const where = "Settings > Devices & services > ESPHome"
-	what := tr("ui_waiting_for_home_assistant")
-	// Below the mark, which reaches within about seventy pixels of the bottom on this panel: the two
-	// lines go in what is left rather than over the wordmark. If a panel ever leaves less room than
-	// they need, they sit on the bottom edge instead of climbing onto the mark.
-	gap, lead := r.s(26), r.s(32)
-	y := s.at.Y + s.img.Bounds().Dy() + gap
-	if bottom := r.h - r.s(6); y+lead > bottom {
-		y = bottom - lead
-	}
-	r.text(r.tiny, what, (r.w-r.width(r.tiny, what))/2, y, teal)
-	r.text(r.tiny, where, (r.w-r.width(r.tiny, where))/2, y+lead, dim)
-}
-
-// arcs draws arcCount rings expanding from the mark to both sides, each fading as it travels.
-// Only the band the arcs can reach is scanned, and only pixels near a ring are touched.
-func (r *renderer) arcs(s *splash, elapsed time.Duration) {
-	phase := math.Mod(elapsed.Seconds()/arcPeriod.Seconds(), 1)
-	var radii [arcCount]float64
-	var fades [arcCount]float64
-	for i := range arcCount {
-		p := math.Mod(phase+float64(i)/arcCount, 1)
-		radii[i] = (arcFrom + p*(arcTo-arcFrom)) * s.k
-		fades[i] = (1 - p) * (1 - p) // brighter near the mark, gone at the edge
-	}
-	to, width := arcTo*s.k, arcWidth*s.k
-	x0 := max(int(s.cx-to-width), 0)
-	x1 := min(int(s.cx+to+width), r.w-1)
-	y0 := max(int(s.cy-to*math.Sin(arcSpread)-width), 0)
-	y1 := min(int(s.cy+to*math.Sin(arcSpread)+width), r.h-1)
-	pix := r.dst.Pix
-	for y := y0; y <= y1; y++ {
-		dy := float64(y) - s.cy
-		for x := x0; x <= x1; x++ {
-			dx := float64(x) - s.cx
-			if math.Abs(dy) > math.Abs(dx)*math.Tan(arcSpread) {
-				continue // outside the two sideways cones
-			}
-			d := math.Hypot(dx, dy)
-			for i := range arcCount {
-				w := math.Abs(d - radii[i])
-				if w > width {
-					continue
-				}
-				a := (1 - w/width) * fades[i]
-				// soften the cone edges
-				edge := 1 - math.Abs(dy)/(math.Abs(dx)*math.Tan(arcSpread)+1e-9)
-				a *= math.Min(edge*4, 1)
-				o := r.dst.PixOffset(x, y)
-				pix[o] = blend(pix[o], teal.R, a)
-				pix[o+1] = blend(pix[o+1], teal.G, a)
-				pix[o+2] = blend(pix[o+2], teal.B, a)
-			}
+	done := 0
+	for _, ok := range []bool{hasAddress(), time.Now().Year() >= 2025, last} {
+		if ok {
+			done++
 		}
 	}
+	return float64(done) / 3
 }
 
-func blend(under, over uint8, a float64) uint8 {
-	return uint8(float64(under)*(1-a) + float64(over)*a + 0.5)
+// hasAddress is whether the device has an IPv4 address on a network.
+func hasAddress() bool {
+	addrs, err := net.InterfaceAddrs()
+	if err != nil {
+		slog.Debug("listing the addresses failed", "err", err)
+		return false
+	}
+	for _, a := range addrs {
+		if ip, ok := a.(*net.IPNet); ok && ip.IP.To4() != nil && ip.IP.IsGlobalUnicast() {
+			return true
+		}
+	}
+	return false
+}
+
+// drawSplash paints one frame of the splash, its bar moving towards progress.
+func (r *renderer) drawSplash(s *splash, progress float64) {
+	fillCanvas(r.dst, ground)
+	if s == nil {
+		r.text(r.title, "POLAR", (r.w-r.width(r.title, "POLAR"))/2, r.h/2, amber)
+		return
+	}
+	draw.Draw(r.dst, s.img.Bounds().Add(s.at), s.img, image.Point{}, draw.Over)
+	s.fill += (progress - s.fill) * barEase
+
+	width, height := barWidth*s.k, barHeight*s.k
+	left := (float64(r.w) - width) / 2
+	top := min(float64(s.at.Y+s.img.Bounds().Dy())+barGap*s.k, float64(r.h)-2*height)
+	r.capsule(left, top, width, height, track)
+	if filled := width * s.fill; filled >= height {
+		r.capsule(left, top, filled, height, accent)
+	}
+}
+
+// capsule fills a bar with round ends, smooth at its edges.
+func (r *renderer) capsule(x, y, w, h float64, c color.RGBA) {
+	radius := h / 2
+	for py := int(y); py <= int(y+h); py++ {
+		for px := int(x); px <= int(x+w); px++ {
+			// The distance from the line down the middle of the bar, from one end's center to the other's.
+			fx, fy := float64(px)+0.5, float64(py)+0.5
+			near := math.Max(x+radius, math.Min(fx, x+w-radius))
+			cover := math.Min(1, radius+0.5-math.Hypot(fx-near, fy-(y+radius)))
+			if cover <= 0 || !(image.Point{px, py}).In(r.dst.Bounds()) {
+				continue
+			}
+			under := r.dst.RGBAAt(px, py)
+			mix := func(a, b uint8) uint8 { return uint8(float64(a) + (float64(b)-float64(a))*cover) }
+			r.dst.SetRGBA(px, py, color.RGBA{mix(under.R, c.R), mix(under.G, c.G), mix(under.B, c.B), 255})
+		}
+	}
 }
 
 // homeAssistantHere is what ends the splash: Home Assistant's voice pipeline listening, or, on a
