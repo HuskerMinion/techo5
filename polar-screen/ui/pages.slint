@@ -18,6 +18,12 @@ export struct MusicInfo {
     title: string,
     artist: string,
     playing: bool,
+    position: float,
+    duration: float,
+    seekable: bool,
+    has-art: bool,
+    elapsed: string,
+    total: string,
 }
 
 export struct Day {
@@ -199,64 +205,174 @@ export component Reminder inherits Rectangle {
     }
 }
 
+// A line that is never wrapped or cut: when it does not fit it slides to its end and back, resting at
+// both.
+component Marquee inherits Rectangle {
+    in property <string> text;
+    property <length> extra: max(0px, label.preferred-width - self.width);
+    // Seconds for one way at 60 px a second, and the rest at each end.
+    property <float> travel: self.extra / 60px;
+    property <float> rest: 1.5;
+    property <float> round: 2 * (self.travel + self.rest);
+    property <float> at: self.extra > 0px ? mod(animation-tick() / 1ms, self.round * 1000) / 1000 : 0;
+    property <float> share: self.extra <= 0px ? 0
+        : self.at < self.rest ? 0
+        : self.at < self.rest + self.travel ? (self.at - self.rest) / self.travel
+        : self.at < 2 * self.rest + self.travel ? 1
+        : 1 - (self.at - 2 * self.rest - self.travel) / self.travel;
+    height: 80px;
+    clip: true;
+    label := Text {
+        x: -root.extra * root.share;
+        width: self.preferred-width;
+        height: 100%;
+        vertical-alignment: center;
+        wrap: no-wrap;
+        text: root.text;
+        font-size: 56px;
+        font-weight: 700;
+        color: Theme.text;
+    }
+}
+
+// How far into the track, with its length. A finger moves it where the source allows.
+component Progress inherits Rectangle {
+    in property <MusicInfo> music;
+    callback seek(float);
+    property <float> held;
+    property <float> share: touch.pressed ? root.held
+        : root.music.duration > 0 ? clamp(root.music.position / root.music.duration, 0, 1) : 0;
+    height: 96px;
+
+    Rectangle {
+        y: 20px;
+        height: 12px;
+        border-radius: 6px;
+        background: Theme.track;
+        Rectangle {
+            x: 0;
+            width: parent.width * root.share;
+            border-radius: 6px;
+            background: Theme.accent;
+        }
+    }
+    if root.music.seekable: Rectangle {
+        x: (parent.width - self.width) * root.share;
+        y: 10px;
+        width: 32px;
+        height: 32px;
+        border-radius: 16px;
+        background: Theme.text;
+    }
+    Text { x: 0; y: 52px; text: root.music.elapsed; font-size: 28px; color: Theme.dim; }
+    Text {
+        x: parent.width - self.width;
+        y: 52px;
+        text: root.music.total;
+        font-size: 28px;
+        color: Theme.dim;
+    }
+    touch := TouchArea {
+        height: 52px;
+        y: 0;
+        enabled: root.music.seekable;
+        function pick() { root.held = clamp(self.mouse-x / self.width, 0, 1); }
+        pointer-event(event) => {
+            if (event.kind == PointerEventKind.down) { self.pick(); }
+            if (event.kind == PointerEventKind.up) { root.seek(root.held); }
+        }
+        moved => { self.pick(); }
+    }
+}
+
 export component Music inherits Rectangle {
     in property <MusicInfo> music;
+    in property <image> art;
     callback toggle;
     callback next;
     callback previous;
     callback end;
+    callback seek(float);
 
     width: 100%;
     height: 100%;
 
-    Text {
-        x: 80px;
-        y: 190px;
-        width: 1120px;
-        height: 170px;
-        horizontal-alignment: center;
-        vertical-alignment: bottom;
+    // The cover, or a plain square where there is none
+    Rectangle {
+        x: 72px;
+        y: 160px;
+        width: 520px;
+        height: 520px;
+        border-radius: 28px;
+        clip: true;
+        background: Theme.surface;
+        if root.music.has-art: Image {
+            width: 100%;
+            height: 100%;
+            source: root.art;
+            image-fit: cover;
+        }
+        if !root.music.has-art: Image {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            width: 200px;
+            height: 200px;
+            source: @image-url("icons/play-bold.svg");
+            opacity: 0.25;
+        }
+    }
+
+    Marquee {
+        x: 656px;
+        y: 180px;
+        width: 552px;
         text: root.music.title;
-        font-size: 60px;
-        font-weight: 700;
-        color: Theme.text;
-        wrap: word-wrap;
-        overflow: elide;
     }
     Text {
-        x: 80px;
-        y: 384px;
-        width: 1120px;
-        horizontal-alignment: center;
+        x: 656px;
+        y: 280px;
+        width: 552px;
         text: root.music.artist;
         font-size: 36px;
         color: Theme.dim;
         overflow: elide;
     }
+
     RoundButton {
-        x: 372px;
-        y: 490px;
+        x: 656px + 72px;
+        y: 394px;
+        width: 112px;
+        height: 112px;
         icon: @image-url("icons/skip-previous-bold.svg");
         clicked => { root.previous(); }
     }
     RoundButton {
-        x: 560px;
-        y: 474px;
-        width: 160px;
-        height: 160px;
+        x: 656px + 212px;
+        y: 386px;
         fill: Theme.accent;
         icon: root.music.playing ? @image-url("icons/pause-bold.svg") : @image-url("icons/play-bold.svg");
         clicked => { root.toggle(); }
     }
     RoundButton {
-        x: 780px;
-        y: 490px;
+        x: 656px + 368px;
+        y: 394px;
+        width: 112px;
+        height: 112px;
         icon: @image-url("icons/skip-next-bold.svg");
         clicked => { root.next(); }
     }
+
+    if root.music.duration > 0: Progress {
+        x: 656px;
+        y: 560px;
+        width: 552px;
+        music: root.music;
+        seek(share) => { root.seek(share); }
+    }
+
     RoundButton {
-        x: 596px;
-        y: 664px;
+        x: 656px + 232px;
+        y: 676px;
         width: 88px;
         height: 88px;
         icon: @image-url("icons/stop-bold.svg");

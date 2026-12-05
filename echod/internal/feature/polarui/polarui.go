@@ -33,6 +33,7 @@ const (
 	// The picture's size, landscape, as the other program lays it out. Video is decoded at half of
 	// it: the unit's software renderer scales it up.
 	videoWidth, videoHeight = 640, 400
+	panelWidth, panelHeight = 1280, 800
 
 	// The least backlight a lit screen is given, and the room light that takes auto brightness from
 	// its dimmest to its fullest.
@@ -76,6 +77,9 @@ type UI struct {
 
 	actions map[string]func(text string) // what the view on screen can do, the Run goroutine's
 	frames  frames
+	held    heldPosition
+	// hadMusic is whether there was music at the last look.
+	hadMusic bool
 }
 
 var (
@@ -144,7 +148,7 @@ func (u *UI) Restore(c config.Config) {
 // Start opens the socket the screen program connects to, and starts that program.
 func (u *UI) Start(context.Context) error {
 	video.Get().UseScreen(video.Screen{W: videoWidth, H: videoHeight, PixFmt: "rgba"}, videoWidth, videoHeight)
-	home.SetPanelSize(videoWidth, videoHeight)
+	home.SetPanelSize(panelWidth, panelHeight) // covers and camera pictures are sized for it
 	firmware.Get().SetProgressListener(u.updateChanged)
 	u.mu.Lock()
 	u.started = time.Now()

@@ -1,17 +1,20 @@
 package polarui
 
 import (
+	"log/slog"
 	"math"
 	"strconv"
 	"time"
 
 	"github.com/HuskerMinion/techo5/echod/internal/config"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/alarm"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/dlna"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/home"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/media"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/remind"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/ring"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/timer"
+	"github.com/HuskerMinion/techo5/echod/internal/lib/safe"
 )
 
 type ringPage struct {
@@ -26,6 +29,16 @@ type musicPage struct {
 	Artist  string `json:"artist"`
 	Playing bool   `json:"playing"`
 	Full    bool   `json:"full"` // the whole screen, rather than a strip under the clock
+
+	// Where the track is, in seconds; Duration is 0 when the source does not say.
+	Position float64 `json:"position"`
+	Duration float64 `json:"duration"`
+	Seekable bool    `json:"seekable"` // a touch on the bar can move the track
+
+	Art       string `json:"art"` // a file of RGBA pixels, "" for no cover
+	ArtWidth  int    `json:"art_width"`
+	ArtHeight int    `json:"art_height"`
+	ArtSeq    uint64 `json:"art_seq"`
 }
 
 type forecastDay struct {
@@ -148,6 +161,7 @@ func (u *UI) ringing(now time.Time) *ringPage {
 
 func (u *UI) music(now time.Time) *musicPage {
 	radio := home.Get().Radio()
+	u.followMusic(radio.Playing || radio.Paused)
 	if !radio.Playing && !radio.Paused {
 		return nil
 	}
@@ -160,7 +174,76 @@ func (u *UI) music(now time.Time) *musicPage {
 	u.mu.Lock()
 	full := u.opened.name == "music"
 	u.mu.Unlock()
-	return &musicPage{Title: title, Artist: radio.Artist, Playing: radio.Playing && !radio.Paused, Full: full}
+	m := &musicPage{Title: title, Artist: radio.Artist, Playing: radio.Playing && !radio.Paused, Full: full}
+	if !full {
+		return m
+	}
+	m.Position, m.Duration = u.trackPosition(radio.Title, m.Playing, now)
+	if m.Duration > 0 {
+		way, _ := dlna.Get().SeekWay()
+		m.Seekable = way != dlna.SeekNone
+	}
+	cover := radio.Thumb
+	if cover == nil {
+		cover = radio.Art
+	}
+	art := &screenOf{}
+	u.picture(art, artFile, cover)
+	m.Art, m.ArtWidth, m.ArtHeight, m.ArtSeq = art.Image, art.Width, art.Height, art.Seq
+	return m
+}
+
+// followMusic puts the music's page up as music starts, and away once there is none.
+func (u *UI) followMusic(there bool) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	switch {
+	case there && !u.hadMusic && u.opened.name == "":
+		u.opened.name = "music"
+	case !there && u.opened.name == "music":
+		u.opened.name = ""
+	}
+	u.hadMusic = there
+}
+
+// trackPosition is how far into the track the music is and how long it lasts, in whole seconds; both
+// 0 when its source does not say. A paused track stays where it was last seen.
+func (u *UI) trackPosition(title string, playing bool, now time.Time) (position, duration float64) {
+	p, ok := media.TrackPosition(title)
+	if !ok || p.Dur <= 0 {
+		return 0, 0
+	}
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if playing || u.held.title != title || u.held.reported != p.At {
+		at := p.Now(now)
+		if !playing {
+			at = p.Pos
+		}
+		u.held = heldPosition{title: title, reported: p.At, at: min(max(at, 0), p.Dur)}
+	}
+	return math.Floor(u.held.at.Seconds()), math.Floor(p.Dur.Seconds())
+}
+
+// heldPosition is where a track was last seen.
+type heldPosition struct {
+	title    string
+	reported time.Time // when its source last said where it was
+	at       time.Duration
+}
+
+// seek moves the track to a share of its length, where its source can be moved.
+func (u *UI) seek(share float64) {
+	p, ok := media.TrackPosition(home.Get().Radio().Title)
+	if !ok || p.Dur <= 0 {
+		return
+	}
+	to := time.Duration(min(max(share, 0), 1) * float64(p.Dur))
+	safe.Go("seek from the screen", func() {
+		if !dlna.Get().SeekFromDevice(0, to) {
+			slog.Info("polar screen: the track could not be moved")
+		}
+	})
 }
 
 func (u *UI) weather() *weatherPage {

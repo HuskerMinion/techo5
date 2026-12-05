@@ -87,6 +87,8 @@ export component Main inherits Window {
     callback cancel-timer(string);
     callback all-settings;
     callback apps;
+    in property <image> music-art;
+    callback seek(float);
 
     // Every other screen, as the daemon describes it; view-modal keeps it over the answer.
     in property <ViewInfo> view;
@@ -108,6 +110,8 @@ export component Main inherits Window {
     }
     if root.page == 0 && !root.weather.shown && root.music.shown && root.music.full: Music {
         music: root.music;
+        art: root.music-art;
+        seek(share) => { root.seek(share); }
         toggle => { root.act("music_toggle"); }
         next => { root.act("music_next"); }
         previous => { root.act("music_previous"); }

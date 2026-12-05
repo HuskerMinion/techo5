@@ -656,6 +656,11 @@ func followAirPlayMetadata(r io.Reader, told func(title, artist, album string), 
 			artist = data
 		case typ == "core" && code == "asal":
 			album = data
+		case typ == "ssnc" && code == "prgr":
+			if p, ok := airplayPosition(title, data, time.Now()); ok {
+				media.SetPosition(p)
+			}
+			continue
 		case typ == "ssnc" && (code == "pend" || code == "disc"):
 			var over bool
 			if code == "disc" {
@@ -687,6 +692,28 @@ func followAirPlayMetadata(r io.Reader, told func(title, artist, album string), 
 	}
 }
 
+// airplayRate is the frames a second AirPlay counts its progress in.
+const airplayRate = 44100
+
+// airplayPosition reads shairport-sync's progress item, "start/current/end" in the stream's frame
+// numbers, which wrap around at 32 bits.
+func airplayPosition(title, data string, at time.Time) (media.Position, bool) {
+	var start, current, end uint32
+	if n, err := fmt.Sscanf(data, "%d/%d/%d", &start, &current, &end); n != 3 || err != nil {
+		return media.Position{}, false
+	}
+	seconds := func(frames uint32) time.Duration { return time.Duration(frames) * time.Second / airplayRate }
+	// A current just before the start is the sender buffering: the track's beginning.
+	played := current - start
+	if int32(played) < 0 {
+		played = 0
+	}
+	if title == "" || end == start {
+		return media.Position{}, false
+	}
+	return media.Position{Title: title, At: at, Pos: seconds(played), Dur: seconds(end - start), Rate: 1}, true
+}
+
 // readErr is a reader that keeps the error its reader last gave, so a decoder's own complaints can be
 // told from the pipe failing, and how much it has read.
 type readErr struct {
@@ -709,7 +736,7 @@ func (e *readErr) Read(p []byte) (int, error) {
 // rest) say all they do by coming.
 func usesData(code string) bool {
 	switch code {
-	case "acre", "daid", "clip", "dapo", "disc", "pvol":
+	case "acre", "daid", "clip", "dapo", "disc", "pvol", "prgr":
 		return true
 	}
 	return false

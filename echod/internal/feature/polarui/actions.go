@@ -71,6 +71,8 @@ func (u *UI) do(c command) {
 		ring.Accept()
 	case "reminder_done":
 		go remind.Get().Stop()
+	case "seek":
+		u.seek(c.Value)
 	case "music_open":
 		u.open("music")
 	case "music_toggle":

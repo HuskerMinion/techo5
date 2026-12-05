@@ -146,6 +146,8 @@ fn listen(ui: &Main, outbox: &Outbox) {
     let send = queue();
     ui.on_all_settings(move || send(Command::Settings));
     let send = queue();
+    ui.on_seek(move |value| send(Command::Seek { value }));
+    let send = queue();
     ui.on_apps(move || send(Command::Apps));
     let send = queue();
     ui.on_view_act(move |id, text| send(Command::Act { id: id.into(), text: text.into() }));
