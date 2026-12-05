@@ -114,6 +114,17 @@ func (e *Events) report(ev buttons.Event) {
 	}
 }
 
+// Reported is what Home Assistant is told of a hardware event: the button's name and the event type,
+// and false for an event it is not told, or a button it has no entity for. The add-ons granted buttons
+// are told the same (addonhost).
+func Reported(ev buttons.Event) (button, kind string, ok bool) {
+	if ev.Kind == buttons.Repeat || !buttons.Here || !slices.Contains(order, ev.Name) {
+		return "", "", false
+	}
+	t, ok := eventType(ev)
+	return string(ev.Name), t, ok
+}
+
 // eventType is what Home Assistant is told for a button's event, and false for one it is not told.
 // A double or triple tap is told for the action button only, the one that lists them: before, a double
 // tap of any button reached Home Assistant as a third press, which no automation could tell from one.

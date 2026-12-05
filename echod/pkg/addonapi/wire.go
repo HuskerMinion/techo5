@@ -124,7 +124,8 @@ const CapTurnStyle = "turn.style"
 
 // Capabilities is every capability this level knows, in the order the consent screen lists them.
 var Capabilities = []string{CapCommands, CapEvents, CapSpeak, CapSound, CapTimers, CapKeepAwake, CapSettings,
-	CapEntities, CapMedia, CapScreen, CapScreenHold, CapPanel, CapTurnStyle, CapVoiceEvents, CapVoiceTranscripts, CapHARead, CapHACall, CapLibraryRead}
+	CapEntities, CapMedia, CapScreen, CapScreenHold, CapPanel, CapTurnStyle, CapVoiceEvents, CapVoiceTranscripts, CapHARead, CapHACall, CapLibraryRead,
+	CapButtons, CapDeviceState, CapAlarmsRead}
 
 // Ops an add-on can ask for.
 const (
@@ -429,4 +430,12 @@ type Device struct {
 	Language string `json:"language"`
 	// Version is the TECHO5 release it runs.
 	Version string `json:"version,omitempty"`
+	// From stage 4 ("device1"): the IANA time zone the device keeps its clock in, its screen's 24-hour
+	// clock setting, how it shows temperatures (UnitsF or UnitsC), and its screen's text size in percent
+	// (100 without a screen). A device before stage 4 leaves them out; a locale event says them again
+	// when one changes.
+	TimeZone string `json:"time_zone,omitempty"`
+	Clock24  bool   `json:"clock_24"`
+	Units    string `json:"units,omitempty"`
+	TextSize int    `json:"text_size,omitempty"`
 }

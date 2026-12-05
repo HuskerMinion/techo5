@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/HuskerMinion/techo5/echod/internal/feature/addons/catalog"
 	"github.com/HuskerMinion/techo5/echod/pkg/addonapi"
@@ -344,5 +345,53 @@ func TestSkylightManagerRefusesScreenHold(t *testing.T) {
 	err := r.m.Install(context.Background(), "kiosk", "0.1.0", avail[0].Shown, true)
 	if err == nil || !strings.Contains(err.Error(), "volume buttons") {
 		t.Fatalf("Install on Skylight: %v", err)
+	}
+}
+
+// stoppingAPI is the fake API that is also told of stops (Stopper).
+type stoppingAPI struct {
+	fakeAPI
+	whys []string
+}
+
+func (f *stoppingAPI) Stopping(id, why string, in time.Duration) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.whys = append(f.whys, id+" "+why+" "+in.String())
+	return false
+}
+
+func (f *stoppingAPI) told() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.whys)
+}
+
+// An add-on is told why it is stopped before its SIGTERM, with the time it then has: the owner's Stop,
+// and a removal, each say so.
+func TestAnAddonIsToldWhyItStops(t *testing.T) {
+	r := newRig(t)
+	api := &stoppingAPI{}
+	r.m.SetAPI(api)
+	v := r.apiVersion("meals", "0.1.0")
+	r.serve(catalog.Catalog{Format: 2, Serial: 1, Addons: []catalog.Addon{entry("meals", v)}})
+	r.run()
+	if err := r.m.Install(context.Background(), "meals", "0.1.0", r.shown("meals", "0.1.0"), true); err != nil {
+		t.Fatal(err)
+	}
+	r.waitState("meals", StateRunning)
+	if err := r.m.Stop("meals"); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.m.Start("meals"); err != nil {
+		t.Fatal(err)
+	}
+	r.waitState("meals", StateRunning)
+	if err := r.m.Remove("meals", false); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"meals stop " + stopGrace.String(), "meals remove " + stopGrace.String()}
+	if got := api.told(); !slices.Equal(got, want) {
+		t.Errorf("told %v, want %v", got, want)
 	}
 }

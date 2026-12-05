@@ -35,6 +35,9 @@ func TestEveryCapabilityHasItsConsentLine(t *testing.T) {
 		"voice.transcripts": "Gets the words of everything said to this device, and its answers, as text: what anyone near it says to it reaches this add-on's code.",
 		"ha.read":           "Reads these from Home Assistant, as they change: light.example, weather.example (its temperature).",
 		"ha.call":           "Asks Home Assistant to run these actions, on the entities it reads and no others: light.turn_on, light.turn_off.",
+		"buttons":           "Is told when this device's buttons are pressed; the device still does what it always does.",
+		"device.state":      "Knows whether the microphones are muted, the volume, the screen, and whether Home Assistant and Wi-Fi are connected.",
+		"alarms.read":       "Sees the alarms and timers set on this device.",
 	}
 	l := plexListing(true, "", false)
 	l.Version.API, l.Version.Capabilities = 1, addonapi.Capabilities

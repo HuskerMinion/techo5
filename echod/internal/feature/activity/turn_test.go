@@ -424,3 +424,27 @@ func TestWakeClarityOnlyWhenMeasured(t *testing.T) {
 		t.Errorf("wake_clarity %q on a turn nothing measured", data)
 	}
 }
+
+// The add-ons are told the same turn, without its words, through Finished.
+func TestFinishedTellsTheTurnWithoutWords(t *testing.T) {
+	reports := make(chan Report, 2)
+	cancel := Finished.Listen(func(r Report) { reports <- r })
+	t.Cleanup(cancel)
+
+	turn := Get().Begin(0, "alexa", WakeWord)
+	turn.Listening()
+	time.Sleep(2 * time.Millisecond)
+	turn.Heard("what time is it")
+	turn.Fails("timeout")
+	turn.Ends(Failed)
+
+	select {
+	case r := <-reports:
+		if r.ID != turn.ID() || r.Trigger != WakeWord || r.WakeWord != "alexa" || r.Ended != Failed || r.Error != "timeout" ||
+			r.ListenMs == 0 {
+			t.Errorf("%+v", r)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("Finished told nothing")
+	}
+}

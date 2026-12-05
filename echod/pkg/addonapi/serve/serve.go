@@ -124,6 +124,10 @@ type Device interface {
 // Server serves every running add-on's socket.
 type Server struct {
 	libChangeMu sync.Mutex // serializes LibraryChanged
+	// alarmsMu and alarmsLast are the alarms last sent (AlarmsChanged), so a change the device says
+	// twice (an alarm's and a timer's listeners both, say) is sent once.
+	alarmsMu   sync.Mutex
+	alarmsLast []byte
 	// Dir is where each add-on's folder is made (DefaultDir).
 	Dir    string
 	Device Device
@@ -158,6 +162,7 @@ type Server struct {
 	panelCancelReason string  // preemption recorded while panelTaking was in flight
 	library           Library // network libraries; nil without one (SetLibrary)
 	voice             voiceFeed
+	device            deviceFeed
 
 	awakeMu   sync.Mutex
 	awakeSent bool

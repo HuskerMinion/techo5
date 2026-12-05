@@ -12,6 +12,7 @@ import (
 
 	"github.com/HuskerMinion/techo5/echod/internal/component"
 	"github.com/HuskerMinion/techo5/echod/internal/config"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/addonhost"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/alarm"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/announce"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/assistant"
@@ -26,6 +27,7 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/screen"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/safe"
 	"github.com/HuskerMinion/techo5/echod/internal/service"
+	"github.com/HuskerMinion/techo5/echod/pkg/addonapi"
 	esphome "github.com/ygelfand/go-esphome-device"
 )
 
@@ -131,7 +133,19 @@ func build() *UI {
 	doorbell.Get().Changed.Listen(func(struct{}) { u.wake() })
 	video.Listen(u.wake)
 	ambient.Get().Lux.Listen(u.lux)
+	addonhost.SetScreenState(u.addonScreen)
 	return u
+}
+
+// addonScreen is the screen as add-ons granted device.state are told of it. Polar has no idle dimming
+// and no night clock, so the screen is on or off and it is never night.
+func (u *UI) addonScreen() (state string, night bool) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if !u.on {
+		return addonapi.ScreenOff, false
+	}
+	return addonapi.ScreenOn, false
 }
 
 // Name is the component's.
