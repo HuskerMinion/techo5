@@ -218,8 +218,10 @@ func useMainlineLatch() bool {
 
 func platformMute() (Mute, error) {
 	if useMainlineLatch() {
+		slog.Info("privacy: mute backend", "backend", "gpio-keys+software")
 		return mainlineLatch{}, nil
 	}
+	slog.Info("privacy: mute backend", "backend", "gpio-privacy")
 	return latch{}, nil
 }
 

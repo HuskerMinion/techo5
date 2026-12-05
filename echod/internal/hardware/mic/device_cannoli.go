@@ -199,6 +199,12 @@ func cannoliBoard() *athenaKernel {
 // boardKernel is the Dot 5's capture, which athenaRunning hands the paired capture.
 var boardKernel = cannoliBoard()
 
+func init() {
+	if boardKernel == &cannoliTIMainlineKernel {
+		privacy.SetCodec(athenaCodecCut, athenaCodecRead)
+	}
+}
+
 // MediaService is the init service that holds the capture on Fire OS: Amazon's mixer daemon.
 const MediaService = "mixer"
 
@@ -255,12 +261,6 @@ func akmGain(m *alsa.Mixer, db int) {
 		}
 	}
 	slog.Info("microphone gain", "db", db, "converter", "ak5704", "amp_db", fmt.Sprint(3*amp), "digital", digital)
-}
-
-func init() {
-	if cannoliTIMainline() {
-		privacy.SetCodec(athenaCodecCut, athenaCodecRead)
-	}
 }
 
 // akmClamp holds v to c's range, as athenaGain does.
