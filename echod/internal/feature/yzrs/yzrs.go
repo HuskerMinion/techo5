@@ -47,6 +47,7 @@ type Feature struct {
 	ptt          *core.PTT
 	mode         int
 	scroll       int
+	scrollID     string // the post the timeline was left on, so new posts do not move it
 	scrolledAt   time.Time
 	route        core.RouteNotice
 	actionBusy   bool
@@ -181,7 +182,7 @@ func (f *Feature) Run(ctx context.Context) error {
 func (f *Feature) Frame(now time.Time) core.Frame {
 	f.mu.RLock()
 	st, p, mode, status, cfg := f.store, f.ptt, f.mode, f.actionStatus, f.cfg
-	scroll, scrolledAt, route := f.scroll, f.scrolledAt, f.route
+	scroll, scrollID, scrolledAt, route := f.scroll, f.scrollID, f.scrolledAt, f.route
 	f.mu.RUnlock()
 	v := core.Frame{Now: now, Mode: mode, Data: core.View{Status: "NO DATA"}, Deck: status}
 	if st != nil {
@@ -191,7 +192,7 @@ func (f *Feature) Frame(now time.Time) core.Frame {
 	v.Route = route
 	// A scrolled timeline returns to the newest post after a quiet while.
 	if now.Sub(scrolledAt) < scrollHold {
-		v.Scroll = min(scroll, max(len(v.Timeline)-1, 0))
+		v.Scroll = core.ScrollIndex(v.Timeline, scrollID, scroll)
 	}
 	if p != nil {
 		v.Voice = p.View()
@@ -207,8 +208,9 @@ func (f *Feature) Frame(now time.Time) core.Frame {
 	return v
 }
 
-// scrollHold is how long the timeline stays scrolled back after the last tap.
-const scrollHold = 3 * time.Minute
+// scrollHold is how long the timeline stays scrolled back after the last tap or
+// swipe (60 seconds, owner decision 2026-12-04; it was 3 minutes).
+const scrollHold = 60 * time.Second
 
 func (f *Feature) posts() []core.Post {
 	f.mu.RLock()
@@ -225,18 +227,37 @@ func (f *Feature) posts() []core.Post {
 // Scroll moves the timeline by one post: -1 newer, +1 older. VOICE has no
 // timeline, so its taps there do nothing.
 func (f *Feature) Scroll(dir int) {
-	count := len(f.posts())
+	posts := f.posts()
 	now := time.Now()
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.mode == core.ModeVoice {
 		return
 	}
-	if now.Sub(f.scrolledAt) >= scrollHold {
-		f.scroll = 0
+	at := 0
+	if now.Sub(f.scrolledAt) < scrollHold {
+		at = core.ScrollIndex(posts, f.scrollID, f.scroll)
 	}
-	f.scroll = min(max(f.scroll+dir, 0), max(count-1, 0))
+	f.scroll = min(max(at+dir, 0), max(len(posts)-1, 0))
+	f.scrollID = ""
+	if f.scroll > 0 {
+		f.scrollID = posts[f.scroll].ID
+	}
 	f.scrolledAt = now
+}
+
+// Swipe scrolls by one post when a vertical swipe starts on the timeline of the
+// tab on screen, and reports whether it did. Finger up shows older posts (+1),
+// down newer (-1), as a list moves under the finger. Phase 3A.
+func (f *Feature) Swipe(x, y, dir int) bool {
+	f.mu.RLock()
+	mode := f.mode
+	f.mu.RUnlock()
+	if !core.TimelineAt(mode, x, y) {
+		return false
+	}
+	f.Scroll(dir)
+	return true
 }
 
 // autoRefresh runs at a snapshot slot and logs the outcome once, without data.
@@ -283,7 +304,7 @@ func (f *Feature) Select(mode int) {
 	}
 	f.mu.Lock()
 	f.mode = mode
-	f.scroll = 0
+	f.scroll, f.scrollID = 0, ""
 	f.mu.Unlock()
 	if mode == core.ModeVoice {
 		f.EnsureVoice()
