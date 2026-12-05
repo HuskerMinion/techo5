@@ -32,7 +32,7 @@ import (
 var alsoOnCards = map[string][]string{
 	"speaker":     {"night_volume", "louder_speech"},
 	"alarm_prefs": {"alarm_sound", "alarm_snooze_length"},
-	"screen": {"screen_clock_style", "screen_font", "screen_clock_style_swipe", "screen_volume_swipe",
+	"screen": {"screen_skin", "screen_clock_style", "screen_font", "screen_clock_style_swipe", "screen_volume_swipe",
 		"screen_clock_tap", "screen_ignores_room_lights", "screen_night_light_level", "slideshow_weather_art",
 		"slideshow_screensaver_overlay", "slideshow_screensaver_position"},
 	"dashpanel":     {"screen_dashboard_idle", "screen_dashboard_handle", "screen_dashboard_return", "screen_dashboard_tiles", "screen_dashboard_layout"},

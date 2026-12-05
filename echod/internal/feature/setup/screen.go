@@ -28,6 +28,12 @@ type ScreenChoices struct {
 	Current func() int
 	Choose  func(int)
 
+	// Skins are the screen's full-screen skins (display/skin.go), where offered (the Show and the Spot),
+	// with the one in force and how to choose one (which saves it and tells Home Assistant).
+	Skins      []string
+	SkinNow    func() int
+	ChooseSkin func(int)
+
 	// Fonts are the fonts the screen's words can be drawn in, with the one in force and how to choose
 	// one (which tells Home Assistant too). Evaluated on each render and save so newly uploaded fonts of
 	// the owner's own appear right away (#839).
@@ -173,6 +179,15 @@ func screenSection(w http.ResponseWriter, token string) {
 		}
 		fmt.Fprintf(w, `</select><input type="hidden" name="was_font" value="%d"><input type="hidden" name="font_count" value="%d">
 	 <p class="note">%s</p>`, now, len(fontList), tr("web_screen_font_note"))
+	}
+	if len(s.Skins) > 0 && s.SkinNow != nil && s.ChooseSkin != nil {
+		fmt.Fprintf(w, `<label for="skin">%s</label><select id="skin" name="skin">`, tr("skin"))
+		now := s.SkinNow()
+		for i, l := range s.Skins {
+			fmt.Fprintf(w, `<option value="%d"%s>%s</option>`, i, selected(i == now), html.EscapeString(opt(l)))
+		}
+		fmt.Fprintf(w, `</select><input type="hidden" name="was_skin" value="%d">
+	 <p class="note">%s</p>`, now, tr("web_screen_skin_note"))
 	}
 	places := strings.Join(config.Get().Screen.WorldClocks, ", ")
 	fmt.Fprintf(w, `<div class="worldonly"><label for="world">%s</label>
@@ -348,6 +363,16 @@ func saveScreen(r *http.Request) string {
 		}
 		fnt = f
 	}
+	sk := -1
+	if skinVals, sent := r.PostForm["skin"]; sent && len(s.Skins) > 0 && s.SkinNow != nil && s.ChooseSkin != nil {
+		v, err := strconv.Atoi(strings.TrimSpace(skinVals[0]))
+		if err != nil || v < 0 || v >= len(s.Skins) {
+			return tr("web_screen_not_a_skin")
+		}
+		if was, ok := r.PostForm["was_skin"]; !ok || strconv.Itoa(v) != strings.TrimSpace(was[0]) {
+			sk = v
+		}
+	}
 	tap := -1
 	if len(s.Taps) > 0 {
 		t, err := strconv.Atoi(r.PostFormValue("clocktap"))
@@ -398,6 +423,9 @@ func saveScreen(r *http.Request) string {
 	}
 	if fnt >= 0 && fnt != s.FontNow() {
 		s.ChooseFont(fnt)
+	}
+	if sk >= 0 && sk != s.SkinNow() {
+		s.ChooseSkin(sk)
 	}
 	if tap >= 0 && tap != s.TapNow() {
 		s.ChooseTap(tap)

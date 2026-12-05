@@ -95,7 +95,7 @@ var findKeywords = map[string][]string{
 	"phonebook": {"contacts", "call", "phone"},
 	"wakewords": {"wake", "hotword"},
 
-	"screen":    {"clock", "display", "slideshow", "screensaver", "banner"},
+	"screen":    {"clock", "display", "skin", "slideshow", "screensaver", "banner"},
 	"themes":    {"night", "dim", "dark", "light", "color", "brightness"},
 	"photos":    {"pictures", "slideshow"},
 	"immich":    {"photos", "pictures", "album", "slideshow"},
@@ -118,6 +118,7 @@ var findKeywords = map[string][]string{
 	"name":         {"rename", "hostname"},
 	"place":        {"location", "weather", "city"},
 	"timezone":     {"zone", "timezone", "time", "clock", "dst"},
+	"calendars":    {"calendar", "calendars", "events", "schedule"},
 	"calendar":     {"calendar", "ical", "ics"},
 	"updates":      {"update", "upgrade", "firmware", "version", "software"},
 	"storage":      {"fsck", "e2fsck", "filesystem", "disk", "ext4", "corrupt", "repair"},
