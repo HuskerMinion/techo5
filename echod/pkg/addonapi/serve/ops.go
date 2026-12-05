@@ -62,6 +62,8 @@ var needs = map[string]string{
 	addonapi.OpLibraryOpen:   addonapi.CapLibraryRead,
 	addonapi.OpLibraryClose:  addonapi.CapLibraryRead,
 	addonapi.OpLibraryForget: addonapi.CapLibraryRead,
+	addonapi.OpDeviceStatus:  addonapi.CapDeviceState,
+	addonapi.OpAlarmsList:    addonapi.CapAlarmsRead,
 }
 
 func bad(format string, a ...any) error {
@@ -358,6 +360,18 @@ func (s *Server) handle(c *conn, req addonapi.Request) (any, error) {
 		return s.panelOp(c, req)
 	case addonapi.OpTurnFrame, addonapi.OpTurnPack, addonapi.OpTurnClear:
 		return s.turnOp(c.a, req)
+
+	case addonapi.OpDeviceStatus:
+		if err := args(req, &addonapi.None{}); err != nil {
+			return nil, err
+		}
+		return s.deviceStatus()
+
+	case addonapi.OpAlarmsList:
+		if err := args(req, &addonapi.None{}); err != nil {
+			return nil, err
+		}
+		return s.alarmsList()
 
 	case addonapi.OpVoiceStatus:
 		if err := args(req, &addonapi.None{}); err != nil {

@@ -130,6 +130,10 @@ type addon struct {
 	cancel context.CancelFunc
 	done   chan struct{} // closed when its supervising loop has ended
 	exits  chan struct{} // a token each time it exits, for an update's trial
+
+	// stopWhy is why it is being stopped, for its shutdown event (addonapi.Shutdown*); empty is the
+	// daemon going down.
+	stopWhy string
 }
 
 // API is the add-on API's server as the supervisor uses it. Open makes an add-on's socket before its
@@ -139,6 +143,12 @@ type API interface {
 	Open(g APIGrant) (string, error)
 	Close(id string)
 	Removed(id string)
+}
+
+// Stopper is an API that tells an add-on it is about to be stopped (stage 4's shutdown event), why
+// and in how long; it is whether a connection of the add-on's was there to be told.
+type Stopper interface {
+	Stopping(id, why string, in time.Duration) bool
 }
 
 // APIGrant is an add-on as the API serves it: who it runs as, its manifest, and what the owner agreed
@@ -520,7 +530,7 @@ func (m *Manager) checkStorage() {
 		why := fmt.Sprintf("it keeps %d MB, and its listing says it uses about %d MB, so it was stopped at %d MB; "+
 			"Start runs it again, and Remove can delete what it keeps", used, rec.DiskMB, limit)
 		slog.Warn("addons: an add-on was stopped for the storage it uses", "id", rec.ID, "mb", used, "limit", limit)
-		m.stop(a)
+		m.stopFor(a, addonapi.ShutdownStop)
 		m.set(a, StateTooBig, why)
 	}
 }
@@ -568,6 +578,39 @@ func (m *Manager) startLocked(a *addon) {
 	a.state, a.problem, a.firewall = StateStarting, "", ""
 	go m.keep(ctx, a, a.done)
 }
+
+// stopFor is stop, with why for the add-on's shutdown event.
+func (m *Manager) stopFor(a *addon, why string) {
+	m.mu.Lock()
+	if a.cancel != nil {
+		a.stopWhy = why
+	}
+	m.mu.Unlock()
+	m.stop(a)
+}
+
+// tellStopping tells the add-on, through the API, that it is about to be stopped and why: the daemon
+// going down unless something else stopped it. It then has stopGrace from the SIGTERM that follows.
+func (m *Manager) tellStopping(a *addon, api API) {
+	m.mu.Lock()
+	why, id := a.stopWhy, a.rec.ID
+	a.stopWhy = ""
+	m.mu.Unlock()
+	if why == "" {
+		why = addonapi.ShutdownRestart
+	}
+	st, ok := api.(Stopper)
+	if !ok {
+		return
+	}
+	if st.Stopping(id, why, stopGrace) {
+		// A moment for the event to go out ahead of the signal.
+		time.Sleep(stopNotice)
+	}
+}
+
+// stopNotice is how long an add-on told it is being stopped has before its SIGTERM; a variable for tests.
+var stopNotice = 100 * time.Millisecond
 
 // stop ends an add-on's supervising loop and waits for its program, and everything its user runs, to
 // be gone.
@@ -743,6 +786,7 @@ func (m *Manager) keep(ctx context.Context, a *addon, done chan struct{}) {
 			go func() { gone <- p.Wait() }()
 			select {
 			case <-ctx.Done():
+				m.tellStopping(a, api)
 				p.Stop()
 				<-gone
 				m.wroteLast(a, p)
@@ -885,7 +929,7 @@ func (m *Manager) enable(id string, on bool) error {
 		m.startLocked(a)
 		m.mu.Unlock()
 	} else {
-		m.stop(a)
+		m.stopFor(a, addonapi.ShutdownStop)
 	}
 	m.changed(false)
 	return nil
@@ -1416,7 +1460,7 @@ func (m *Manager) Update(ctx context.Context, id, shown string, agreed, fromHA b
 	// The switch: the old version stopped and moved aside whole, the new one moved in, and started.
 	m.phase("switching")
 	wasOn := rec.Enabled
-	m.stop(a)
+	m.stopFor(a, addonapi.ShutdownUpdate)
 	if err := os.MkdirAll(old, 0o755); err != nil {
 		m.restart(a, wasOn)
 		return err
@@ -1477,7 +1521,7 @@ func (m *Manager) Update(ctx context.Context, id, shown string, agreed, fromHA b
 	case <-exits:
 		// It did not stay up: back to the version it replaced.
 		slog.Warn("addons: an update did not stay up; going back", "id", id, "tried", v.Version, "back_to", rec.Version)
-		m.stop(a)
+		m.stopFor(a, addonapi.ShutdownUpdate)
 		putBack(dir, old)
 		back, rerr := m.read(id)
 		rec.RolledBack = v.Version
@@ -1583,7 +1627,7 @@ func (m *Manager) Remove(id string, keepState bool) (err error) {
 		return err
 	}
 	defer func() { end(err) }()
-	m.stop(a)
+	m.stopFor(a, addonapi.ShutdownRemove)
 	unmountTmp(RunDir, id)
 	m.fw.closeFor(id)
 	m.mu.Lock()

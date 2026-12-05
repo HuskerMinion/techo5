@@ -83,7 +83,8 @@ func runWith(manifest, values, socket, family string, program []string, in io.Re
 	if _, ok := display.AddonScreens[draw.size]; draw.to != "" && !ok {
 		return fmt.Errorf("-size %q: the PNG is drawn for show5, show8 or spot", draw.size)
 	}
-	d := &fake{out: out, family: family, timers: map[string]*fakeTimer{}, settings: map[string]any{}, draw: draw}
+	d := &fake{out: out, family: family, timers: map[string]*fakeTimer{}, settings: map[string]any{}, draw: draw,
+		state: fakeState(family), alarms: []addonapi.DeviceAlarm{}, locale: fakeLocale}
 	if values != "" {
 		vb, err := os.ReadFile(values)
 		if err != nil {
@@ -187,6 +188,11 @@ type fake struct {
 
 	// What the device's voice is doing, as the keyboard says it: its phase and the turn's words so far.
 	voice addonapi.VoiceEvent
+
+	// Stage 4: the device's state, its alarms and its locale, as the keyboard sets them (device.go).
+	state  addonapi.DeviceState
+	alarms []addonapi.DeviceAlarm
+	locale addonapi.Locale
 }
 
 type fakeTimer struct {
@@ -205,7 +211,11 @@ func (d *fake) say(format string, a ...any) {
 
 func (d *fake) Info() addonapi.Device {
 	s := screens[d.family]
-	return addonapi.Device{Family: d.family, Width: s[0], Height: s[1], Language: "en", Version: "fake"}
+	d.mu.Lock()
+	l := d.locale
+	d.mu.Unlock()
+	return addonapi.Device{Family: d.family, Width: s[0], Height: s[1], Language: "en", Version: "fake",
+		TimeZone: l.TimeZone, Clock24: l.Clock24, Units: l.Units, TextSize: l.TextSize}
 }
 
 func (d *fake) Settings(string) map[string]any {
@@ -503,6 +513,9 @@ func (d *fake) voiceKeys(rest string) {
 	for _, st := range steps {
 		d.srv.Voice(st)
 	}
+	if verb == "turn" {
+		d.turnReport(words != "")
+	}
 	d.say("the voice is %s", steps[len(steps)-1].State)
 }
 
@@ -520,7 +533,15 @@ const help = `the keyboard's commands:
   voice STATE           the device's voice is listening, thinking, replying or idle (listening starts a turn)
   voice heard WORDS     the words heard in this turn, for an add-on granted voice.transcripts
   voice reply WORDS     the reply in this turn, likewise
-  voice turn WORDS      a whole turn: listening, thinking with WORDS heard, replying "Done.", then idle
+  voice turn WORDS      a whole turn: listening, thinking with WORDS heard, replying "Done.", then idle, and its turn event
+  nearmiss WORD PEAK [CUTOFF] a wake word came close (near_miss, to an add-on granted voice.events)
+  button NAME [PRESS]   a button is pressed: action, mute, volume_down or volume_up; press, hold, long_hold,
+                        double_press or triple_press (to an add-on granted buttons)
+  state FIELD VALUE     the device's state changes: muted, night, dnd, quiet or home on|off, volume 0..1,
+                        screen on|dim|off, wifi DBM|off (device.state)
+  alarm HH:MM [DAYS]    an alarm is set on the device, repeating on DAYS (mon tue ...) if given (alarms.read)
+  locale FIELD VALUE    the locale changes: zone NAME, clock24 on|off, units F|C, text PERCENT (to every add-on)
+  shutdown [WHY]        the add-on is told it is about to be stopped: restart, update, reboot, stop or remove
   tile                  tap the add-on's tile under the Add-ons tab: its page comes up
   touch ID [page|card]  tap the button, chip or list item of this id on the page (or the card) in view
   change ID VALUE [page|card] a tap on a stepper (VALUE, the number it makes it) or a toggle (on or off)
@@ -616,6 +637,8 @@ func (d *fake) keyboard(in io.Reader, m catalog.Manifest) error {
 			d.mediaKeys(rest)
 		case "voice":
 			d.voiceKeys(rest)
+		case "button", "nearmiss", "state", "alarm", "locale", "shutdown":
+			d.deviceKeys(verb, rest)
 		case "ha", "actions", "calls":
 			d.ha.keys(verb, rest, m.HARead)
 		case "tile", "touch", "change", "swipe", "back", "shown", "dismiss", "close", "unhold", "scene":

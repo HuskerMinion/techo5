@@ -1578,6 +1578,7 @@ func (d *Display) Start(context.Context) error {
 	fw, fh := dev.FrameSize()
 	w, h := dev.Size()
 	addonhost.SetScreenSize(w, h) // what hello tells an add-on
+	d.tellAddonScreen()
 	d.addonStart()
 	video.Get().UseScreen(video.Screen{W: w, H: h, Rotated: dev.Rotated(), PixFmt: dev.PixFmt()}, fw, fh)
 	d.settleScreen(dev)
