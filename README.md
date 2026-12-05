@@ -7,6 +7,26 @@
   <sub>Bear: <a href="https://www.svgrepo.com/svg/481536/polar-bear-3">Polar Bear 3</a> by Icooon Mono, public domain.</sub>
 </p>
 
+## What Polar changes
+
+Polar is built on TECHO5 and tried on one device, an **Echo Show 8, 1st gen**. On top of it:
+
+| Area | Change |
+|---|---|
+| Name and logo | What people see says Polar, with a bear on the boot screen. Paths, firewall chains, signing and the other TECHO5 products keep their names. The bootloader's picture is not changed. |
+| Boot screen | A progress bar (network, clock, then the web interface or Home Assistant) in place of the arcs and the waiting text. With no Home Assistant it leaves as soon as everything is there, not after a minute. |
+| Gemini realtime voice | Can search the web with Google Search. The device cannot lock out actions after such a search, as it does for its own web tools. |
+| Web interface | [polar-ui](polar-ui/README.md): pages in HTML, CSS and JavaScript drawn on the device by Chromium. The clock runs; the full set of screens is a prototype with simulated data, not yet connected. |
+| dashcast | Runs with no Home Assistant, showing only its web pages, and can serve them itself. |
+| Updates | Looked for in [this repository's releases](https://github.com/fraa2a/polar/releases). There are none yet, so a Polar build installs no updates. |
+
+**Installing:** Polar has no releases of its own. Install TECHO5 with its installer (the steps below,
+which download TECHO5's releases), then build Polar's daemon from this repository and run it as
+[docs/building.md](docs/building.md) describes.
+
+**The rest of this page, and `docs/`, come from TECHO5** with the name changed: version numbers,
+release notes, other devices and download links are TECHO5's.
+
 <h3 align="center">Your Echo, rebuilt. Linux inside, Home Assistant in charge, no Amazon cloud.</h3>
 
 <p align="center">
@@ -36,18 +56,17 @@
 
 ---
 
-> **New: the Echo Dot 4th gen (2020, `brownie`) runs Polar,** installed from stock Fire OS in one
-> run, with Fire OS kept as the way back or, if you choose, Polar in both slots:
+> **New: the Echo Dot 4th gen (2020, `brownie`) runs TECHO5,** installed from stock Fire OS in one
+> run, with Fire OS kept as the way back or, if you choose, TECHO5 in both slots:
 > [TECHO5 Dot](https://github.com/HuskerMinion/techo5-dot#echo-dot-4th-gen).
 
-**Polar** (Tech Echo 5) is open firmware that turns smart displays and speakers into fast, private Home
+**Polar**, like TECHO5, is open firmware that turns smart displays and speakers into fast, private Home
 Assistant devices, voice satellites where they have microphones: **Amazon's Echo Show 5 and Show 8**
 (both generations of each), the **Echo Spot**, the **Echo Dot** 2nd, 3rd, 4th and 5th gen, the **Echo
 2nd gen** and the **Echo Input**, Lenovo's **ThinkSmart View** desk display and the **Skylight Calendar
 15** wall calendar. It replaces Fire OS and Alexa (or the device's own Android) with a small Alpine
 Linux image and one Go daemon: a touch screen of its own on the Shows, the Spot, the ThinkSmart View and
-the Skylight, and its light ring on the Dots. It started on the Show 5, which is where the name comes
-from.
+the Skylight, and its light ring on the Dots.
 
 **No unlock needed: [TECHO5 Panel](https://github.com/HuskerMinion/techo5-panel)** is an Android app
 with the same daemon inside, for the **Meta Portal** and **Android tablets** (Android 7.1 or later: a
