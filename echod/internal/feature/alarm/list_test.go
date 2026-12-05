@@ -186,6 +186,7 @@ func TestSwitchActionsAskOnlyForWhatTheyUse(t *testing.T) {
 	want := map[string]string{
 		"alarm_turn_off": "time label", "alarm_turn_on": "time label",
 		"alarm_turn_off_id": "id", "alarm_turn_on_id": "id",
+		"alarm_update_id": "id time on",
 	}
 	for _, act := range a.Actions() {
 		w, ok := want[act.Name]
@@ -216,6 +217,104 @@ func TestSwitchActionsAskOnlyForWhatTheyUse(t *testing.T) {
 	}
 	if err := a.switchByID(true, ""); err == nil || !strings.Contains(err.Error(), "no alarm id") {
 		t.Errorf("a blank id: %v", err)
+	}
+}
+
+// alarm_update_id changes only the time and/or on state of an existing alarm, keeps everything else
+// (days, label, wake light, wake_with, kind) intact, tells listeners and alarms_list, rejects unknown
+// ids or bad values, and never creates an alarm.
+func TestUpdateByID(t *testing.T) {
+	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	a := build()
+	orig := config.Alarm{
+		ID:      "u1",
+		Hour:    6,
+		Minute:  45,
+		Days:    config.DaysWeekdays,
+		Label:   "Wake up",
+		On:      true,
+		Sunrise: 15,
+		Wake:    config.WakeWith{Kind: config.WakeRadio, Name: "WXYZ", URI: "https://example.invalid/wxyz"},
+	}
+	if err := a.Put(orig); err != nil {
+		t.Fatal(err)
+	}
+
+	changes := 0
+	a.Changed.Listen(func(struct{}) { changes++ })
+
+	// Change time only: on and all other fields stay as they were.
+	if err := a.updateByID(" "+orig.ID+" ", "07:15", ""); err != nil {
+		t.Fatal(err)
+	}
+	got := config.Get().Alarms.List[0]
+	want := orig
+	want.Hour, want.Minute = 7, 15
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("after time update = %+v, want %+v", got, want)
+	}
+	if changes != 1 {
+		t.Errorf("Changed fired %d times after time update, want 1", changes)
+	}
+
+	// Change on only: time and all other fields stay as they were.
+	if err := a.updateByID(orig.ID, "", "false"); err != nil {
+		t.Fatal(err)
+	}
+	got = config.Get().Alarms.List[0]
+	want.On = false
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("after on=false update = %+v, want %+v", got, want)
+	}
+
+	// Change time while off with on empty: alarm stays off and alarms_list sees the new time.
+	if err := a.updateByID(orig.ID, "08:05:00", ""); err != nil {
+		t.Fatal(err)
+	}
+	got = config.Get().Alarms.List[0]
+	want.Hour, want.Minute = 8, 5
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("after time update while off = %+v, want %+v", got, want)
+	}
+	now := time.Date(2026, 9, 23, 14, 0, 0, 0, time.UTC)
+	l := a.Listing(now)
+	if len(l.Alarms) != 1 || l.Alarms[0].Time != "08:05" || l.Alarms[0].On {
+		t.Errorf("alarms_list after update = %+v", l.Alarms)
+	}
+
+	// Change both at once.
+	if err := a.updateByID(orig.ID, "06:30", "True"); err != nil {
+		t.Fatal(err)
+	}
+	got = config.Get().Alarms.List[0]
+	want.Hour, want.Minute, want.On = 6, 30, true
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("after time+on update = %+v, want %+v", got, want)
+	}
+
+	// Both empty on an existing id is a no-op and does not fire Changed.
+	before := changes
+	if err := a.updateByID(orig.ID, "", ""); err != nil {
+		t.Errorf("no-op update: %v", err)
+	}
+	if changes != before {
+		t.Errorf("no-op update fired Changed (%d -> %d)", before, changes)
+	}
+
+	// Errors: blank id, unknown id, bad time, bad on; none creates or alters an alarm.
+	for _, tc := range []struct{ id, clock, on, want string }{
+		{"", "07:00", "true", "no alarm id"},
+		{"nope", "07:00", "true", "no alarm"},
+		{orig.ID, "25:00", "", "not a time"},
+		{orig.ID, "soon", "true", "not a time"},
+		{orig.ID, "", "maybe", "not true or false"},
+	} {
+		if err := a.updateByID(tc.id, tc.clock, tc.on); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%+v: %v, want %q", tc, err, tc.want)
+		}
+	}
+	if list := config.Get().Alarms.List; len(list) != 1 || !reflect.DeepEqual(list[0], want) {
+		t.Errorf("failed updates changed alarms list: %+v", list)
 	}
 }
 

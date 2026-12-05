@@ -1325,6 +1325,19 @@ func (a *Alarms) Actions() []*esphome.Action {
 			},
 		},
 		{
+			// alarm_update_id changes an existing alarm's time and/or on state by its id from
+			// alarms_list, keeping everything else (days, label, wake light, wake_with, kind) as it is.
+			Name: "alarm_update_id",
+			Args: []esphome.Arg{
+				{Name: "id", Type: esphome.ArgString},
+				{Name: "time", Type: esphome.ArgString},
+				{Name: "on", Type: esphome.ArgString},
+			},
+			Run: func(c esphome.Call) (any, error) {
+				return nil, a.updateByID(c.String("id"), c.String("time"), c.String("on"))
+			},
+		},
+		{
 			Name:    "alarms_list",
 			Answers: true,
 			Run: func(esphome.Call) (any, error) {
@@ -1465,6 +1478,59 @@ func (a *Alarms) switchByID(on bool, id string) error {
 		return errors.New("no alarm id: give one from alarms_list")
 	}
 	return a.switchFromHA(on, "", "", id)
+}
+
+// updateByID is alarm_update_id: it changes the time and/or on state of an existing alarm picked by
+// its id from alarms_list, leaving everything else (days, label, wake light, wake_with, kind) as it
+// is. Empty time or on leaves that field unchanged. It never creates an alarm.
+func (a *Alarms) updateByID(id, clock, onStr string) error {
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return errors.New("no alarm id: give one from alarms_list")
+	}
+	var (
+		hasTime      bool
+		hour, minute int
+	)
+	if clock = strings.TrimSpace(clock); clock != "" {
+		var err error
+		if hour, minute, err = parseClock(clock); err != nil {
+			return err
+		}
+		hasTime = true
+	}
+	var hasOn, on bool
+	switch strings.ToLower(strings.TrimSpace(onStr)) {
+	case "":
+	case "true", "on":
+		hasOn, on = true, true
+	case "false", "off":
+		hasOn, on = true, false
+	default:
+		return fmt.Errorf("alarms: %q is not true or false", onStr)
+	}
+	for _, al := range config.Get().Alarms.List {
+		if al.ID != id {
+			continue
+		}
+		next := al
+		if hasTime {
+			next.Hour, next.Minute = hour, minute
+		}
+		if hasOn {
+			next.On = on
+		}
+		if next.Hour == al.Hour && next.Minute == al.Minute && next.On == al.On {
+			return nil
+		}
+		if err := a.Put(next); err != nil {
+			return err
+		}
+		slog.Info("alarm updated from home assistant", "id", id,
+			"time", fmt.Sprintf("%02d:%02d", next.Hour, next.Minute), "on", next.On)
+		return nil
+	}
+	return fmt.Errorf("alarms: no alarm %.64q on this device", id)
 }
 
 // switchFromHA is alarm_turn_on and alarm_turn_off: it turns on or off the alarm id names, or with no

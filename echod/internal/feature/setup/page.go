@@ -378,6 +378,8 @@ func (f *Feature) save(w http.ResponseWriter, r *http.Request) {
 		problem = saveLock(r)
 	case "place":
 		problem = savePlace(r)
+	case "calendars":
+		problem = saveCalendarSources(r)
 	case "calendar":
 		problem = saveCalendarLink(r)
 	case "calendar-remove":
@@ -723,6 +725,7 @@ func (f *Feature) drawTab(ctx context.Context, w http.ResponseWriter, token, tab
 		nameSection(w, token)
 		placeSection(w, token)
 		timezoneSection(w, token)
+		calendarSourcesSection(w, token)
 		calendarLinksSection(w, token)
 		updatesSection(w, token)
 		storageSection(w, token)

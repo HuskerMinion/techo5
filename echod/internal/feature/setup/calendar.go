@@ -6,12 +6,109 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/HuskerMinion/techo5/echod/internal/config"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/home"
+	"github.com/HuskerMinion/techo5/echod/internal/lib/hass"
 )
+
+// haCalendars lists Home Assistant's calendars when access is configured; replaced in tests.
+var haCalendars = func() []hass.Calendar {
+	if !hass.Get().Ready() {
+		return nil
+	}
+	list, _ := hass.Get().Calendars()
+	return list
+}
+
+// calendarSourcesSection is which of Home Assistant's calendars this device shows (config.Calendar.Sources),
+// a box for each. Any Home Assistant calendar chosen that Home Assistant no longer offers is kept in the
+// list so it can be unticked; iCal links live in calendarLinksSection beside this card and stay untouched.
+func calendarSourcesSection(w http.ResponseWriter, token string) {
+	var offered []hass.Calendar
+	if s, ok := w.(*sectionWriter); !ok || !s.finding {
+		offered = haCalendars()
+	}
+	var chosen []string
+	for _, id := range home.Get().CalendarSources() {
+		if !strings.HasPrefix(id, config.CalendarLinkPrefix) {
+			chosen = append(chosen, id)
+		}
+	}
+	for _, id := range chosen {
+		if !slices.ContainsFunc(offered, func(c hass.Calendar) bool { return c.ID == id }) {
+			offered = append(offered, hass.Calendar{ID: id})
+		}
+	}
+	sectionOpen(w, "calendars", tr("web_calendar_ha_title"), calendarSourcesSummary(offered, chosen)...)
+	fmt.Fprint(w, `<form method="post" action="/setup/save">`)
+	hidden(w, token, "calendars")
+	if len(offered) == 0 {
+		fmt.Fprintf(w, `<p style="margin:0">%s</p>`, tr("web_calendar_ha_none"))
+	}
+	for _, c := range offered {
+		name := c.Name
+		if name == "" {
+			name = c.ID
+		}
+		fmt.Fprintf(w, `<p style="margin:.3rem 0"><label><input type="checkbox" name="calendar" value="%s"%s> %s</label></p>`,
+			html.EscapeString(c.ID), checked(slices.Contains(chosen, c.ID)), html.EscapeString(name))
+	}
+	fmt.Fprintf(w, `<p class="note">%s</p>
+	 <p><button type="submit">%s</button></p></form>`, tr("web_calendar_ha_note"), tr("web_save"))
+	sectionClose(w)
+}
+
+// calendarSourcesSummary is the line on the shut card: the chosen Home Assistant calendars by name, or Off
+// for none.
+func calendarSourcesSummary(offered []hass.Calendar, chosen []string) []string {
+	if len(chosen) == 0 {
+		return []string{tr("web_off")}
+	}
+	var names []string
+	for _, id := range chosen {
+		name := id
+		for _, c := range offered {
+			if c.ID == id && c.Name != "" {
+				name = c.Name
+			}
+		}
+		names = append(names, name)
+	}
+	return []string{strings.Join(names, ", ")}
+}
+
+// saveCalendarSources saves the chosen Home Assistant calendars through the same writer the screen uses,
+// keeping any iCal link calendars already shown.
+func saveCalendarSources(r *http.Request) string {
+	if err := r.ParseForm(); err != nil {
+		return tr("web_calendar_ha_could_not_read_form")
+	}
+	ids := make([]string, 0, len(r.PostForm["calendar"]))
+	for _, id := range r.PostForm["calendar"] {
+		id = strings.TrimSpace(id)
+		if id == "" {
+			continue
+		}
+		if !strings.HasPrefix(id, "calendar.") || len(id) == len("calendar.") {
+			return tr("web_calendar_ha_not_a_calendar")
+		}
+		ids = append(ids, id)
+	}
+	for _, existing := range home.Get().CalendarSources() {
+		if strings.HasPrefix(existing, config.CalendarLinkPrefix) {
+			ids = append(ids, existing)
+		}
+	}
+	if err := home.Get().SetCalendarSources(ids); err != nil {
+		return trf("web_calendar_ha_could_not_keep_s", err.Error())
+	}
+	slog.Info("setup page: Home Assistant calendars set", "count", len(r.PostForm["calendar"]))
+	return ""
+}
 
 // calendarLinksSection is the calendars read from their iCal address (config.Calendar.Links). The
 // addresses are secrets, so what is kept is listed by name only.
