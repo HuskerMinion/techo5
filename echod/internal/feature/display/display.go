@@ -3363,6 +3363,7 @@ func (d *Display) frame() (next time.Duration) {
 		s.radar = home.Get().Radar()
 		if !s.showRadar {
 			s.sky = skyNow(weatherNow(s.weather, s.forecast, s.now))
+			s.sunRise, s.sunSet, s.sunOK = home.Get().SunTimes(s.now)
 		}
 	}
 	if !s.showRadar {
@@ -3601,7 +3602,9 @@ func (d *Display) frame() (next time.Duration) {
 		return radarStep
 	}
 	if s.showWeather && s.sky != fxNone && !s.setupAsking {
-		return fxFrame
+		if wait := fxPace(s.sky, now); wait > 0 && wait < idleFrame {
+			return wait
+		}
 	}
 	if d.r.artDrawn {
 		return artFxFrame // rain or snow is falling over the weather art on the screen

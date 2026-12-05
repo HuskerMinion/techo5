@@ -171,13 +171,15 @@ type roundScene struct {
 	// phoneReady is whether the phone is signed in, houseReady whether this device has a house word;
 	// callButton is the face's Call button switched on; contacts are who Call lists (while it is open),
 	// contactCount how many there are.
-	phoneReady   bool
-	contacts     []phone.Callee
-	sky          skyFx // the weather face's sky moving (weatherfx.go)
-	houseReady   bool
-	callButton   bool
-	contactCount int
-	contactTop   int // the first contact shown
+	phoneReady      bool
+	contacts        []phone.Callee
+	sky             skyFx // the weather face's sky moving (weatherfx.go)
+	sunRise, sunSet time.Time
+	sunOK           bool
+	houseReady      bool
+	callButton      bool
+	contactCount    int
+	contactTop      int // the first contact shown
 
 	// slideshow is Background mode's current photo, drawn under the clock face in place of the flat
 	// background. slideshowScreensaver is Screensaver mode's, taking the whole face; slideshowOverlay

@@ -18,14 +18,19 @@ import (
 )
 
 // The weather page's sky: rain falling while it rains, snow while it snows, a flash in a thunderstorm,
-// fog drifting, all drawn over the page while it is up. Nothing is kept from frame to frame: where each
-// drop is comes from the time and the drop's number, so there is nothing to run when the page is not
-// showing and nothing to go out of step. Clear, sunny and cloudy skies stay still, so movement means
-// something is falling.
+// fog drifting, and gentle motion for calm skies (a slowly drifting cloud on cloudy days, an occasional
+// flock of birds on clear days, twinkling stars and a rare shooting star on clear nights, and a warm
+// tint around sunrise and sunset). Nothing is kept from frame to frame: where each drop, bird, star or
+// cloud sits comes from the time and its number, so there is nothing to run when the page is not
+// showing and nothing to go out of step.
 
-// fxFrame is how often the page is drawn while its sky moves: smooth enough for rain, and a fraction of
-// what the panel could do, since the page is up for half a minute at a time.
-const fxFrame = 83 * time.Millisecond
+// fxFrame is how often the page is drawn while active weather moves: smooth enough for rain, and a
+// fraction of what the panel could do, since the page is up for half a minute at a time.
+// calmFxFrame is the slower pace used when only calm skies are moving, to keep CPU load light.
+const (
+	fxFrame     = 83 * time.Millisecond
+	calmFxFrame = 250 * time.Millisecond
+)
 
 // weatherAnimation is the setting, read by each frame without the config's lock (see clock24).
 var weatherAnimation atomic.Bool
@@ -43,7 +48,36 @@ const (
 	fxStorm
 	fxFog
 	fxWind
+	fxClear
+	fxClearNight
+	fxCloudy
 )
+
+// calm is whether fx is one of the gentle clear or cloudy skies rather than precipitation or wind.
+// Weather art already draws its own sun, moon, stars and drifting clouds, so only active weather
+// layers over it.
+func (fx skyFx) calm() bool {
+	return fx == fxClear || fx == fxClearNight || fx == fxCloudy
+}
+
+// fxPace is how often the weather page draws while fx is active. Active weather runs at fxFrame;
+// calm skies stay light at calmFxFrame, and a clear day slows to once a second between passing flocks.
+func fxPace(fx skyFx, now time.Time) time.Duration {
+	switch fx {
+	case fxNone:
+		return 0
+	case fxClear:
+		secs := float64(now.UnixMilli()) / 1000
+		if birdsActive(secs) || birdsActive(secs+1) {
+			return calmFxFrame
+		}
+		return time.Second
+	case fxClearNight, fxCloudy:
+		return calmFxFrame
+	default:
+		return fxFrame
+	}
+}
 
 // fxFor is the sky for one of Home Assistant's weather conditions.
 func fxFor(cond string) skyFx {
@@ -64,6 +98,12 @@ func fxFor(cond string) skyFx {
 		return fxFog
 	case "windy", "windy-variant":
 		return fxWind
+	case "sunny":
+		return fxClear
+	case "clear-night":
+		return fxClearNight
+	case "cloudy", "partlycloudy", home.PartlyCloudyNight:
+		return fxCloudy
 	}
 	return fxNone
 }
@@ -135,6 +175,10 @@ func (p *paint) sky(fx skyFx, t time.Time, area, bolt image.Rectangle) {
 		p.fog(secs, area)
 	case fxWind:
 		p.wind(secs, area, 14)
+	case fxClear:
+		p.birds(secs, area)
+	case fxClearNight:
+		p.stars(secs, area)
 	}
 }
 

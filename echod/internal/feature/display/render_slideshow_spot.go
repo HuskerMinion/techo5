@@ -25,7 +25,7 @@ func (r *roundRenderer) slideshowBackground(img *image.RGBA) {
 
 // artWeather is the rain, snow, storm or fog moving over the weather art, when it is the picture.
 func (r *roundRenderer) artWeather(s roundScene) {
-	if s.artFx != fxNone {
+	if s.artFx != fxNone && !s.artFx.calm() {
 		r.sky(s.artFx, s.now, r.dst.Rect, image.Rect(side/4, side/8, side*3/4, side/2))
 		r.artDrawn = true
 	}

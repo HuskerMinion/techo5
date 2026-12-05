@@ -1903,6 +1903,7 @@ func (d *Display) frame() (next time.Duration) {
 			s.radar = v
 		} else {
 			s.sky = skyNow(weatherNow(s.weather, s.forecast, s.now))
+			s.sunRise, s.sunSet, s.sunOK = home.Get().SunTimes(s.now)
 		}
 	}
 	music := d.showsNowPlaying()
@@ -2133,7 +2134,7 @@ func (d *Display) frame() (next time.Duration) {
 	case s.menuOpen && s.menuMode == modeWeather && s.radarOn:
 		return radarStep
 	case s.menuOpen && s.menuMode == modeWeather && s.sky != fxNone:
-		return fxFrame
+		return fxPace(s.sky, now)
 	case s.sheetOpen:
 		return dialFrame // a finger dragging the page is followed smoothly
 	case s.notifyPulse > 0 && s.showNotification && !s.menuOpen:

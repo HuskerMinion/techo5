@@ -71,6 +71,12 @@ func (r *roundRenderer) weatherFace(s roundScene) (bolt image.Rectangle) {
 	r.clear()
 	days := s.forecast
 	cond := weatherNow(s.weather, days, s.now)
+	if tintCol, tintW := skySunTint(s.now, s.sunRise, s.sunSet, s.sunOK, s.sky); tintW > 0 {
+		r.skyTint(r.dst.Rect, tintCol, tintW)
+	}
+	if s.sky == fxCloudy && (cond == "cloudy" || cond == "partlycloudy" || cond == home.PartlyCloudyNight) {
+		r.driftingCloudBackdrop(s.now)
+	}
 	big := s.weather.Temp
 	if big == "" && len(days) > 0 {
 		big = fmt.Sprintf("%.0f°", days[0].High)
@@ -220,6 +226,46 @@ func (r *roundRenderer) cloud(x, y, u float64, c color.RGBA) {
 	r.discAt(x-0.05*u, y-0.18*u, 0.52*u, c)
 	r.discAt(x+0.55*u, y+0.1*u, 0.4*u, c)
 	r.line(x-0.55*u, y+0.3*u, x+0.55*u, y+0.3*u, 0.4*u, c)
+}
+
+// driftingCloudBackdrop draws a faint drifting cloud behind the Spot's weather face from a single
+// signed-distance pass so overlapping lobes blend evenly with zero allocations.
+func (r *roundRenderer) driftingCloudBackdrop(now time.Time) {
+	cw := float64(side) * 0.72
+	ch := cw / 3
+	cx := float64(center) + float64(cloudDrift(float64(now.UnixMilli())/1000, side))
+	baseY := float64(center) + 64
+	c1x, c1y, r1 := cx-cw/4, baseY-ch/2, ch/2
+	c2x, c2y, r2 := cx+cw/6, baseY-ch/2, ch*2/3
+	c3x, c3y, r3 := cx-cw/16, baseY-ch*5/6, ch*3/5
+	rx0, rx1, ry0, ry1 := cx-cw/4, cx+cw/6+ch*2/3, baseY-ch/2, baseY
+
+	minX := max(0, int(math.Floor(c1x-r1))-2)
+	maxX := min(side, int(math.Ceil(rx1))+2)
+	minY := max(0, int(math.Floor(c3y-r3))-2)
+	maxY := min(side, int(math.Ceil(ry1))+2)
+	const alpha = 36.0 / 255.0
+	const rad2 = float64(center * center)
+	for y := minY; y < maxY; y++ {
+		py := float64(y) + 0.5
+		dyc := py - float64(center)
+		for x := minX; x < maxX; x++ {
+			px := float64(x) + 0.5
+			dxc := px - float64(center)
+			if dxc*dxc+dyc*dyc > rad2 {
+				continue
+			}
+			d1 := math.Hypot(px-c1x, py-c1y) - r1
+			d2 := math.Hypot(px-c2x, py-c2y) - r2
+			d3 := math.Hypot(px-c3x, py-c3y) - r3
+			bx := max(rx0-px, px-rx1)
+			by := max(ry0-py, py-ry1)
+			dBox := math.Hypot(max(bx, 0), max(by, 0)) + min(max(bx, by), 0)
+			if cov := clamp01(0.5 - min(min(d1, d2), min(d3, dBox))); cov > 0 {
+				r.blendAt(x, y, colCloud, cov*alpha)
+			}
+		}
+	}
 }
 
 // forecastDays is the scene's copy of the forecast.

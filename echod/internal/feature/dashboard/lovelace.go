@@ -308,22 +308,29 @@ func (c *compiler) cardItself(card raw) node {
 		}
 		hours := hoursOf(card, 24)
 		c.need.graphs[e] = max(c.need.graphs[e], hours)
-		return graphNode{entity: e, name: str(card, "name"), icon: str(card, "icon"), hours: hours}
+		_, high := gridOf(card)
+		return graphNode{entity: e, name: str(card, "name"), icon: str(card, "icon"), hours: hours, color: cardColorOf(card), high: high}
 
 	case graphCards[kind]:
 		hours := hoursOf(card, 24)
+		_, high := gridOf(card)
+		cardColor := cardColorOf(card)
 		var g group
 		for _, it := range c.items(card["entities"]) {
 			if it.entity == "" {
 				continue
 			}
 			c.need.graphs[it.entity] = max(c.need.graphs[it.entity], hours)
-			g = append(g, graphNode{entity: it.entity, name: it.name, icon: it.icon, hours: hours})
+			col := it.color
+			if col.A == 0 {
+				col = cardColor
+			}
+			g = append(g, graphNode{entity: it.entity, name: it.name, icon: it.icon, hours: hours, color: col, high: high})
 		}
 		if e := str(card, "entity"); e != "" && len(g) == 0 {
 			c.follow(e)
 			c.need.graphs[e] = max(c.need.graphs[e], hours)
-			g = append(g, graphNode{entity: e, name: str(card, "name"), hours: hours})
+			g = append(g, graphNode{entity: e, name: str(card, "name"), icon: str(card, "icon"), hours: hours, color: cardColor, high: high})
 		}
 		if title := str(card, "title"); title != "" && len(g) > 0 {
 			return group{headingNode{text: c.render(title, "")}, g}
@@ -883,6 +890,8 @@ func (t templateNode) blocks(l look) []Block {
 type graphNode struct {
 	entity, name, icon string
 	hours              int
+	color              color.RGBA
+	high               int
 }
 
 // graphPoints is how many points a graph's line has across its card.
@@ -898,7 +907,7 @@ func (g graphNode) blocks(l look) []Block {
 		name, _ = e.Attrs["friendly_name"].(string)
 	}
 	t := describeIn(e, name, l.precision, l.ha)
-	return []Block{{Graph: &Graph{Name: name, Icon: orIcon(g.icon, t.Icon), Value: t.Value, Points: buckets(l.history[g.entity], g.hours, graphPoints)}}}
+	return []Block{{Graph: &Graph{Name: name, Icon: orIcon(g.icon, t.Icon), Value: t.Value, Points: buckets(l.history[g.entity], g.hours, graphPoints), Color: g.color, High: g.high}}}
 }
 
 // gaugeNode is a reading on an arc.
