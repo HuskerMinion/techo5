@@ -2814,6 +2814,7 @@ func (d *Display) Start(context.Context) error {
 	home.SetPanelSize(w, h)
 	tessera.SetPanelSize(w, h)
 	addonhost.SetScreenSize(w, h) // what hello tells an add-on
+	d.tellAddonScreen()
 	d.addonStart()
 	// The calendar's two switches that go by the panel's size are shown for this one from now on.
 	panelWide.Store(wideScreen(w, h))
@@ -3545,6 +3546,10 @@ func (d *Display) frame() (next time.Duration) {
 		// The cue's light breathes and runs over whatever page is up; a page that moves faster (a
 		// photo changing, rain falling) keeps its own pace.
 		defer func() { next = min(next, cueFrame) }()
+	}
+	if every, ok := d.r.packOverEvery(s); ok {
+		// An add-on's pictures over the page, as fast as their frames play (render_pack_over.go).
+		defer func() { next = min(next, every) }()
 	}
 	if rainbowHere(s) && d.r.rainbow.Busy() {
 		// Rainbow moves at the turn screens' pace, and on after the turn while its light goes out. The

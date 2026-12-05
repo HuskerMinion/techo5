@@ -27,6 +27,7 @@ func TestEveryCapabilityHasItsConsentLine(t *testing.T) {
 		"entities":          "Adds entities to Home Assistant: sensor.step.",
 		"media":             "Plays video and audio from the network on this device.",
 		"screen":            "Shows a page of its own under the Add-ons tab, and a small card over the clock, which may stay over the night clock, dimmed.",
+		"screen.full":       "Can show its page on the whole screen, without the name bar; the × in its corner and a swipe down from the top always leave it.",
 		"screen.hold":       "Holds the screen on its page when Home Assistant asks, with touches going only to its page and swipes nowhere; hold both volume buttons for 5 seconds or use this page to end it.",
 		"panel":             "Takes the whole screen to run its own display, receiving touches and playing audio through this device; swipe down from the top edge, hold both volume buttons for 5 seconds, or use this page to leave it.",
 		"turn.style":        "Adds its own look for voice turns, on the screen or the light ring, shown while you talk to this device. It never sees what is said.",
@@ -35,6 +36,9 @@ func TestEveryCapabilityHasItsConsentLine(t *testing.T) {
 		"voice.transcripts": "Gets the words of everything said to this device, and its answers, as text: what anyone near it says to it reaches this add-on's code.",
 		"ha.read":           "Reads these from Home Assistant, as they change: light.example, weather.example (its temperature).",
 		"ha.call":           "Asks Home Assistant to run these actions, on the entities it reads and no others: light.turn_on, light.turn_off.",
+		"buttons":           "Is told when this device's buttons are pressed; the device still does what it always does.",
+		"device.state":      "Knows whether the microphones are muted, the volume, the screen, and whether Home Assistant and Wi-Fi are connected.",
+		"alarms.read":       "Sees the alarms and timers set on this device.",
 	}
 	l := plexListing(true, "", false)
 	l.Version.API, l.Version.Capabilities = 1, addonapi.Capabilities

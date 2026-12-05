@@ -52,6 +52,8 @@ type Host struct {
 	grants func() []addons.APIGrant
 	names  func() map[string]string
 	icons  func() map[string]string
+	// noDrawer is the add-ons whose addon.json leaves their tile out of the drawer ("drawer": false).
+	noDrawer func() map[string]bool
 
 	mu            sync.Mutex
 	entities      map[string]*addonEntities // by add-on id
@@ -59,6 +61,8 @@ type Host struct {
 
 	turnMu     sync.Mutex
 	turnScreen TurnSink // the display's side of add-on looks, where there is a screen (SetTurn)
+
+	watch deviceWatch // stage 4's looks at the device (device1.go)
 }
 
 var (
@@ -88,6 +92,15 @@ func Get() *Host {
 			}
 			return out
 		}
+		shared.noDrawer = func() map[string]bool {
+			out := map[string]bool{}
+			for _, s := range f.Installed() {
+				if s.NoDrawer {
+					out[s.ID] = true
+				}
+			}
+			return out
+		}
 		f.SetAPI(shared)
 		// Add-ons' looks: the ring's side here, the screen's given by the display (SetTurn).
 		shared.startTurn()
@@ -108,6 +121,8 @@ func Get() *Host {
 		// Action sends Back to an add-on that owns the panel.
 		buttons.Claim(shared.actionClaimed)
 		buttons.Get().Events.Listen(shared.buttonEvent)
+		// Stage 4: turns, near misses, buttons, the device's state, its alarms, its locale, reboots.
+		shared.startDevice()
 	})
 	return shared
 }
@@ -115,7 +130,7 @@ func Get() *Host {
 func newHost(dir string, root func() string, allowed func(uint32) bool, d *device) *Host {
 	h := &Host{settings: &settingsStore{root: root}, dev: d, entities: map[string]*addonEntities{},
 		grants: func() []addons.APIGrant { return nil }, names: func() map[string]string { return nil },
-		icons: func() map[string]string { return nil }}
+		icons: func() map[string]string { return nil }, noDrawer: func() map[string]bool { return nil }}
 	d.host = h
 	h.srv = serve.New(dir, d, allowed)
 	h.srv.FetchImage = fetchImage

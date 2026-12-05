@@ -36,9 +36,10 @@ DISK = uuid.UUID('98101b32-bbe2-4bf2-a06e-2bb33d000c20')
 
 # Lenovo's partitions the install looks at, at their stock entries, packed small; the rest of the 52
 # entries are filler, entry 51 free.
-NAMED = {0: 'modem', 20: 'boot', 21: 'recovery', 22: 'devinfo', 23: 'system', 24: 'vendor', 26: 'persist',
-         50: 'userdata'}
-SIZES = {'modem': 2048, 'boot': 8192, 'recovery': 8192, 'system': 4096, 'vendor': 4096, 'persist': 2048}
+NAMED = {0: 'modem', 20: 'boot', 21: 'recovery', 22: 'devinfo', 23: 'system', 24: 'vendor', 25: 'resource',
+         26: 'persist', 50: 'userdata'}
+SIZES = {'modem': 2048, 'boot': 8192, 'recovery': 8192, 'system': 4096, 'vendor': 4096, 'resource': 8448,
+         'persist': 2048}
 USERDATA = it.SYSTEM_SECTORS + it.DATA_MIN_SECTORS + 4096
 
 
@@ -223,6 +224,12 @@ class Parts(unittest.TestCase):
         bad[100] ^= 1
         with self.assertRaises(it.GPTError):
             it.read_table(self.first, bytes(bad))
+
+    def test_model_in_resource(self):
+        self.assertEqual(it.model_in_resource(b'\0' * 200 + b'ZA690000US\0' + b'\0' * 301), 'ZA690000US')
+        self.assertIsNone(it.model_in_resource(b'xZA690000US\0'))
+        self.assertIsNone(it.model_in_resource(b'\0SM8250XX\0'))
+        self.assertIsNone(it.model_in_resource(bytes(512)))
 
     def test_model_from_devinfo(self):
         self.assertEqual(it.model_of(devinfo('TEST0003')), 'ZA690000US')
@@ -575,6 +582,41 @@ class Install(unittest.TestCase):
             f.seek(self.gpt.named('devinfo').first * S)
             f.write(bytes(512))
         with self.assertRaisesRegex(Fail, 'cannot be told apart'):
+            self.install('--name', 'Office')
+        self.assertEqual(self.writes(), [])
+
+    def put_resource_model(self, model):
+        r = self.gpt.named('resource')
+        with open(self.disk, 'r+b') as f:
+            f.seek(r.first * S + it.RESOURCE_MODEL_AT - 6)
+            f.write(b'\0\x01ab\0\0' + model + b'\0')
+
+    def test_model_from_resource_when_devinfo_has_none(self):
+        # A unit that ran LineageOS keeps its serial in devinfo but not the model (#682).
+        with open(self.disk, 'r+b') as f:
+            f.seek(self.gpt.named('devinfo').first * S)
+            f.write(devinfo(SERIAL, ''))
+        self.put_resource_model(b'ZA690000US')
+        out = self.install('--name', 'Office')
+        self.assertIn('its resource partition says ZA690000US', out)
+        self.assertIn('unit: ZA690000US, serial TES***01', out)
+        self.assertFalse(os.path.exists(os.path.join(self.d, 'work', 'thinksmart-resource.bin')))
+
+    def test_no_model_anywhere_writes_nothing(self):
+        with open(self.disk, 'r+b') as f:
+            f.seek(self.gpt.named('devinfo').first * S)
+            f.write(devinfo(SERIAL, ''))
+        self.put_resource_model(b'SM8250XX')
+        with self.assertRaisesRegex(Fail, 'nor its resource partition names its model'):
+            self.install('--name', 'Office')
+        self.assertEqual(self.writes(), [])
+
+    def test_devinfo_model_wins_over_resource(self):
+        with open(self.disk, 'r+b') as f:
+            f.seek(self.gpt.named('devinfo').first * S)
+            f.write(devinfo(SERIAL, 'SM8250XX'))
+        self.put_resource_model(b'ZA690000US')
+        with self.assertRaisesRegex(Fail, 'model SM8250XX, not a Lenovo ThinkSmart View'):
             self.install('--name', 'Office')
         self.assertEqual(self.writes(), [])
 

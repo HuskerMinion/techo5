@@ -152,13 +152,11 @@ func DetectOutput() Output { return OutputSpeaker }
 // VolumeSteps is the number of volume steps; the range is config's.
 const VolumeSteps = config.VolumeSteps
 
-// volumeCurves is Fire OS's own speaker music curve on this unit (8349 system.img): VolumeCurves.xml's
-// <speaker><music> gives each of the 31 steps an index from 0 to 100 (0,5,8,15,20,26,32,40,45,51,56,60,
-// 65,68,70,73,78,82,87,89,90..100), and audio_policy's DEFAULT_DEVICE_CATEGORY_SPEAKER_VOLUME_CURVE
-// turns an index into dB between its points 1:-58, 20:-40, 60:-17 and 100:0, linearly. AFE.cfg has no
-// music_volTab here (lib/asp), and VolumeGainTuning's per-speaker-vendor offsets (at most about +-5 dB a
-// step) are left out. Listened to on one unit against the Dot 3's (2026-11-21): this one is
-// better.
+// volumeCurves are only the fallback in front of the tuning, for a unit without its own
+// VolumeCurves.xml: with the file, each step plays at its level's mixer gain (asp.MixerDB,
+// vendor_volume.go), which is what the stock firmware plays. This curve is the file's speaker music row
+// (builtinMusicRows) through the audio policy's default speaker curve, linear in dB between its points
+// 1:-58, 20:-40, 60:-17 and 100:0, without the per-speaker-vendor offsets (at most about 5 dB a step).
 var volumeCurves = map[Output][VolumeSteps + 1]float64{
 	OutputSpeaker:   cannoliCurve,
 	OutputHeadphone: cannoliCurve,
@@ -188,13 +186,17 @@ func gainForStep(out Output, step int) float32 {
 	return float32(math.Pow(10, db/20))
 }
 
-// The playback ring: six periods of 1024 frames at 96 kHz, 64 ms, inside HardwareTail. The MT8519's
-// DL2 buffer size has not been read; the Dot 3's 48 KB rule (paths_donut.go) does not apply to this
-// AFE, but the same size keeps clear of it anyway.
+// The playback ring: eight periods of 768 frames, 128 ms, inside HardwareTail; the card takes them at
+// 96 kHz, 1536 frames each, 48 KB in all. A period of whole 384-sample frames lets the tuning's
+// limiters take it as it comes: with 1024 they re-framed it, 5.3 ms later. The MT8519's DL2 limits
+// have not been read; should the card refuse this ring, it is asked for the six periods of 1024 it
+// ran before (ringFallback), and the write loop keeps its periods of 768.
 const (
-	period  = 1024
-	periods = 6
+	period  = 768
+	periods = 8
 )
+
+func init() { ringFallback.period, ringFallback.periods = 1024, 6 }
 
 // DRAMHold is unused here.
 const DRAMHold = ""

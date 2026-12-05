@@ -263,6 +263,8 @@ show/addon-controls-show5.png
 show/addon-controls-show8.png
 show/addon-wide-show5.png
 show/addon-wide-show8.png
+show/addon-dots-show5.png
+show/addon-dots-show8.png
 show/addon-demo-comicneue-show5.png
 show/addon-demo-comicneue-show8.png
 show/addon-overflow-show5.png
@@ -320,6 +322,7 @@ show/addon-card-style-words-show5.png
 show/addon-card-style-world-show5.png
 spot/addon-blocks.png
 spot/addon-controls.png
+spot/addon-dots.png
 spot/addon-overflow.png
 spot/addon-overflow-scrolled.png
 spot/addon-card-crowded.png
@@ -381,4 +384,19 @@ spot/nowplaying-volume.png
 spot/nowplaying-volume-device.png
 show/addon-held-show5.png
 show/addon-held-show8.png
+show/addon-full-show5.png
+show/addon-full-show8.png
 spot/addon-held.png
+spot/addon-full.png
+show/turn-addon-over-rainbow-beside-replying-show5.png
+show/turn-addon-over-rainbow-beside-replying-show8.png
+show/turn-addon-over-rainbow-above-listening-show5.png
+show/turn-addon-over-rainbow-above-listening-show8.png
+show/turn-addon-over-captions-beside-replying-show5.png
+show/turn-addon-over-captions-beside-replying-show8.png
+show/turn-addon-over-captions-above-listening-show5.png
+show/turn-addon-over-captions-above-listening-show8.png
+show/turn-addon-over-page-at-replying-show5.png
+show/turn-addon-over-page-at-replying-show8.png
+spot/turn-addon-over-captions-replying-spot.png
+spot/turn-addon-over-cue-replying-spot.png

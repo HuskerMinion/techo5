@@ -86,6 +86,20 @@ func TestTheDot5TAS2764GainIsItsOwn(t *testing.T) {
 	}
 }
 
+// A period of whole 384-sample frames, the tuning's limiters' own, so they take it without re-framing
+// it later; the ring as long as before, and its fallback the ring the card ran before.
+func TestTheDot5RingIsWholeTuningFrames(t *testing.T) {
+	if period%384 != 0 {
+		t.Errorf("a period of %d is not whole frames of 384", period)
+	}
+	if period*periods != 1024*6 {
+		t.Errorf("the ring is %d frames, not the 6144 the card took before", period*periods)
+	}
+	if ringFallback.period*ringFallback.periods != period*periods {
+		t.Errorf("the fallback ring is %d frames", ringFallback.period*ringFallback.periods)
+	}
+}
+
 type fakeMixer struct {
 	controls map[string]int64 // max value per control
 	written  map[string]uint32

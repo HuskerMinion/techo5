@@ -65,3 +65,42 @@ func TestShowAddonTurnPreviews(t *testing.T) {
 		}
 	}
 }
+
+// An add-on's look laid over the page (TurnPack.Over) on the Show 5 and the Show 8: over Rainbow beside
+// its card and above it, over Cue and captions, and over the page alone at a place of the look's own.
+func TestShowAddonTurnOverPreviews(t *testing.T) {
+	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	at := time.Date(2026, 9, 16, 14, 7, 0, 0, time.Local)
+	heard := "What's the weather tomorrow?"
+	reply := "Tomorrow will be sunny, with a high of 74 and a low of 51."
+	blue, green := goldenRing(color.RGBA{79, 195, 247, 255}, 240, 0.62, 0.9), goldenRing(color.RGBA{105, 240, 174, 255}, 240, 0.62, 0.8)
+	for _, c := range []struct {
+		name, place, over, phase string
+		at                       *addonapi.TurnAt
+	}{
+		{"turn-addon-over-rainbow-beside-replying", addonapi.TurnBeside, addonapi.TurnOverRainbow, addonapi.TurnReplying, nil},
+		{"turn-addon-over-rainbow-above-listening", addonapi.TurnAbove, addonapi.TurnOverRainbow, addonapi.TurnListening, nil},
+		{"turn-addon-over-captions-beside-replying", addonapi.TurnBeside, addonapi.TurnOverCaptions, addonapi.TurnReplying, nil},
+		{"turn-addon-over-captions-above-listening", addonapi.TurnAbove, addonapi.TurnOverCaptions, addonapi.TurnListening, nil},
+		{"turn-addon-over-page-at-replying", addonapi.TurnAbove, addonapi.TurnOverPage, addonapi.TurnReplying, &addonapi.TurnAt{X: 0.15, Y: 0.25, Size: 0.35}},
+	} {
+		base := turnOverBase(c.over)
+		if base == "" {
+			continue // no such turn screen on this device
+		}
+		for _, sz := range []struct {
+			name string
+			w, h int
+		}{{"show8", show8Wide, show8High}, {"show5", showWide, showHigh}} {
+			v := &turnPackView{pack: addonapi.TurnPack{Place: c.place, Over: c.over, At: c.at, Phases: map[string]addonapi.TurnPhase{
+				addonapi.TurnListening: {Frames: []string{"blue"}, FPS: 1},
+				addonapi.TurnReplying:  {Frames: []string{"green"}, FPS: 1},
+			}}, frames: map[string]*image.RGBA{"blue": blue, "green": green}, keys: map[*image.RGBA]string{blue: "blue", green: "green"}}
+			addonTurn.mu.Lock()
+			addonTurn.phase, addonTurn.since = "", time.Time{}
+			addonTurn.mu.Unlock()
+			img := renderTurnPackOver(image.Pt(sz.w, sz.h), v, base, c.phase, heard, reply, at)
+			goldenSave(t, c.name+"-"+sz.name, img)
+		}
+	}
+}

@@ -77,6 +77,8 @@ func TestAddonPreviews(t *testing.T) {
 		// Buttons and chips wider than what they hold: their icon and label in their middle.
 		h.set("meals", addonapi.OnPage, widePage(), addonNow)
 		frame("addon-wide", scene{addonPage: addonPageOf(h, "meals")})
+		h.set("meals", addonapi.OnPage, dotsPage(), addonNow)
+		frame("addon-dots", scene{addonPage: addonPageOf(h, "meals")})
 		// More than a column or a card has room for: what does not fit whole is left out, never drawn
 		// over its neighbors or cut through.
 		h.set("meals", addonapi.OnPage, overflowPage(), addonNow)
@@ -115,6 +117,18 @@ func TestAddonPreviews(t *testing.T) {
 		h.tiles[0].Name = "Meals"
 		h.mu.Unlock()
 		withIcon(h, "")
+
+		// A page on the whole screen (screen.full): no name bar, the way out a × over the scene's corner.
+		h.mu.Lock()
+		h.tiles[0].Full = true
+		h.mu.Unlock()
+		forgetTiles()
+		h.set("meals", addonapi.OnPage, cardsPage(), addonNow)
+		frame("addon-full", scene{addonPage: addonPageOf(h, "meals")})
+		h.mu.Lock()
+		h.tiles[0].Full = false
+		h.mu.Unlock()
+		forgetTiles()
 
 		// Paper, a light theme.
 		applyTheme(themes[themeIndex("Paper")])
@@ -409,6 +423,97 @@ func TestAddonTab(t *testing.T) {
 	}
 }
 
+// An add-on whose addon.json says "drawer": false has no tile under the Add-ons tab, and with no other
+// add-on with one the tab is not there; its page still opens when it brings it up, under its own name.
+func TestAddonOutOfTheDrawer(t *testing.T) {
+	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	h := sampleHost(t, cookingPage())
+	h.tiles[1].NoDrawer = true
+	useHost(t, h)
+	rows, _ := addonRows()
+	if len(rows) != 1 || rows[0].id != "addon:meals" {
+		t.Fatalf("rows with Plex out of the drawer: %+v", rows)
+	}
+	h.tiles[0].NoDrawer = true
+	forgetTiles()
+	for _, id := range shownTabIDs() {
+		if id == drawerAddons {
+			t.Fatal("an Add-ons tab with every add-on out of the drawer")
+		}
+	}
+	d := &Display{poke: make(chan struct{}, 1)}
+	d.openAddon("plex", addonName("plex"))
+	if d.addon.page != "plex" || d.addon.name != "Plex Remote" {
+		t.Errorf("an add-on out of the drawer bringing its page up: page %q name %q", d.addon.page, d.addon.name)
+	}
+}
+
+// A page on the whole screen (screen.full) has no name bar: the × over it in the corner leaves, as does a
+// swipe down from the top edge, while a swipe down lower on the page scrolls its list as on any page.
+func TestAddonFullPage(t *testing.T) {
+	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	h := sampleHost(t, listPage())
+	h.tiles[0].Full = true
+	useHost(t, h)
+	img := image.NewRGBA(image.Rect(0, 0, show8Wide, show8High))
+	d := &Display{on: true, poke: make(chan struct{}, 1), r: newRenderer(img)}
+	draw := func() {
+		s := scene{now: addonNow, phase: "idle"}
+		d.addonScene(&s, addonNow)
+		s.addonPage.pics = picturesNow
+		d.r.draw(s)
+	}
+	up := func() string {
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		return d.addon.page
+	}
+	d.openAddon("meals", "Meals")
+	draw()
+	d.r.zmu.Lock()
+	at := d.r.addon.pageAt
+	d.r.zmu.Unlock()
+	wantClose, content := d.r.addonFullRooms()
+	if !at.full || at.close != wantClose || at.lay == nil {
+		t.Fatalf("full pageAt: full=%v close=%v (want %v)", at.full, at.close, wantClose)
+	}
+	if bar, _, _ := d.r.addonPageRooms(); content.Min.Y >= bar.Max.Y {
+		t.Errorf("the full page's content starts at %d, under where the bar would end (%d)", content.Min.Y, bar.Max.Y)
+	}
+	// A swipe down lower on the page is the list's, not the way out.
+	d.mu.Lock()
+	d.addon.scrolls[0] = 40
+	d.mu.Unlock()
+	d.gesture(touch.Gesture{Kind: touch.SwipeDown, X: 400, Y: d.r.addonTopEdge() + 200})
+	if up() != "meals" {
+		t.Fatal("a swipe down in the middle of the page left it")
+	}
+	d.gesture(touch.Gesture{Kind: touch.SwipeDown, X: 400, Y: d.r.addonTopEdge() / 2})
+	if up() != "" {
+		t.Error("a swipe down from the top edge left the full page up")
+	}
+	d.openAddon("meals", "Meals")
+	draw()
+	d.gesture(touch.Gesture{Kind: touch.Tap, X: wantClose.Min.X + 5, Y: wantClose.Min.Y + 5})
+	if up() != "" {
+		t.Error("the × over the full page left it up")
+	}
+	// Held, a full page keeps it: no way out drawn, and the top swipe does nothing.
+	h.setHolding("meals")
+	d.openAddon("meals", "Meals")
+	draw()
+	d.r.zmu.Lock()
+	at = d.r.addon.pageAt
+	d.r.zmu.Unlock()
+	if !at.close.Empty() {
+		t.Errorf("a held full page drew its way out at %v", at.close)
+	}
+	d.gesture(touch.Gesture{Kind: touch.SwipeDown, X: 400, Y: 5})
+	if up() != "meals" {
+		t.Error("a swipe down from the top left a held full page")
+	}
+}
+
 // The card on the clock: a tap on its chip goes to the add-on, anywhere else on it opens the page, and a
 // swipe across it puts it away. Over the night clock it takes no finger.
 func TestAddonCardFingers(t *testing.T) {
@@ -580,6 +685,86 @@ func TestAddonStepperAndToggleFingers(t *testing.T) {
 	// A new scene: what the screen showed of the toggle is dropped.
 	if lay = draw(); value(lay, "warm") != true {
 		t.Error("a new scene kept the toggle as a tap left it")
+	}
+}
+
+// A tap on a page dot lights it on the screen at once and sends the add-on its number, with the revision
+// of the layout the finger was on, as a stepper's − and + do; a tap on the dot lit already does nothing.
+// The add-on's own patch takes over from what the screen showed, and a new scene drops it.
+func TestAddonDotsFingers(t *testing.T) {
+	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	h := sampleHost(t, dotsPage())
+	useHost(t, h)
+	img := image.NewRGBA(image.Rect(0, 0, showWide, showHigh))
+	d := &Display{on: true, poke: make(chan struct{}, 1), r: newRenderer(img)}
+	d.openAddon("meals", "Meals")
+	draw := func() *sceneLayout {
+		s := scene{now: addonNow, phase: "idle"}
+		d.addonScene(&s, addonNow)
+		d.r.draw(s)
+		d.r.zmu.Lock()
+		defer d.r.zmu.Unlock()
+		return d.r.addon.pageAt.lay
+	}
+	tap := func(lay *sceneLayout, n int) {
+		t.Helper()
+		for i, b := range lay.boxes {
+			if b.dot && b.tap == "step_dots" && b.step == n {
+				_, r := lay.at(i, nil, image.Point{})
+				d.gesture(touch.Gesture{Kind: touch.Tap, X: r.Min.X + r.Dx()/2, Y: r.Min.Y + r.Dy()/2})
+				return
+			}
+		}
+		t.Fatalf("no dot %d", n)
+	}
+	lit := func(lay *sceneLayout) any {
+		for _, b := range lay.boxes {
+			if b.dot && b.tap == "step_dots" {
+				return changeValue(b.b)
+			}
+		}
+		return nil
+	}
+	lay := draw()
+	tap(lay, 5)
+	sc, _ := h.Scene("meals", addonapi.OnPage)
+	if !h.said("change meals page step_dots 5") || h.revs[len(h.revs)-1] != sc.Rev {
+		t.Fatalf("a tap on dot 5: %v %v", h.calls, h.revs)
+	}
+	if lay = draw(); lit(lay) != 5.0 {
+		t.Errorf("dot %v is lit after a tap on 5, not 5 at once", lit(lay))
+	}
+	// A tap on the dot lit already sends nothing.
+	n := len(h.calls)
+	tap(lay, 5)
+	if len(h.calls) != n {
+		t.Errorf("a tap on the lit dot sent %v", h.calls[n:])
+	}
+	// The add-on lights another (a patch): that is what shows.
+	page := dotsPage()
+	page.Children[2].Children[1] = addonapi.Dots("step_dots", 8, 6)
+	page.Children[2].Children[1].Weight = 1
+	h.patch("meals", addonapi.OnPage, page, addonNow)
+	if lay = draw(); lit(lay) != 6.0 {
+		t.Errorf("after the add-on's patch dot %v is lit", lit(lay))
+	}
+	// A patch that takes dots away from under a tapped one not yet answered: the held dot would be past
+	// the last and light none, so the add-on's own lit dot shows.
+	tap(lay, 7)
+	if lay = draw(); lit(lay) != 7.0 {
+		t.Fatalf("dot %v is lit after a tap on 7", lit(lay))
+	}
+	page.Children[2].Children[1] = addonapi.Dots("step_dots", 7, 6)
+	page.Children[2].Children[1].Weight = 1
+	h.patch("meals", addonapi.OnPage, page, addonNow)
+	if lay = draw(); lit(lay) != 6.0 {
+		t.Errorf("after a patch down to 7 dots, dot %v is lit, not the add-on's 6", lit(lay))
+	}
+	// A new scene: what the screen showed is dropped.
+	tap(lay, 0)
+	h.set("meals", addonapi.OnPage, dotsPage(), addonNow)
+	if lay = draw(); lit(lay) != 2.0 {
+		t.Errorf("a new scene kept dot %v lit as a tap left it", lit(lay))
 	}
 }
 

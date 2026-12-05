@@ -46,6 +46,7 @@ func (r *roundRenderer) turnCue(s roundScene) {
 	if !cueFace(s) {
 		return
 	}
+	over := r.packOverView() // an add-on's pictures over the face (render_pack_over_spot.go)
 	switch {
 	case s.failed != "" && !s.nightClockFace():
 		r.rim(s) // the failed request's red, over a face that painted the rim out
@@ -67,6 +68,10 @@ func (r *roundRenderer) turnCue(s roundScene) {
 	if line := failedLine(s.failed); line != "" {
 		// A request that failed: why, in the captions' place (turn_failed.go).
 		text, c = line, colTimer
+	}
+	if over != nil {
+		// Under the captions, which are drawn after them: words are never behind a picture.
+		r.packOverCue(s, over, text != "")
 	}
 	if text == "" {
 		return

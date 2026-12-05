@@ -64,6 +64,11 @@ func RenderTurnPack(screen string, tf TurnPackFrames) (map[string]*image.RGBA, e
 	start := time.Date(2026, 12, 3, 20, 0, 0, 0, time.Local)
 	out := map[string]*image.RGBA{}
 	for _, phase := range addonapi.TurnPhases {
+		if base := turnOverBase(v.pack.Over); v.pack.OverPage() && base != "" {
+			resetAddonTurnPhase()
+			out[phase] = renderTurnPackOver(size, v, base, phase, heard, reply, start)
+			continue
+		}
 		level := make([]float64, eqBands)
 		for i := range level {
 			level[i] = 0.55

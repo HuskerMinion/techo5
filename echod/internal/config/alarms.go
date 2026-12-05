@@ -313,6 +313,18 @@ func ParseDays(s string) (uint8, error) {
 	return days, nil
 }
 
+// DayNames is a set of days as their short names ("sun".."sat"), in the week's order; none for an alarm
+// that rings once.
+func DayNames(days uint8) []string {
+	out := []string{}
+	for i, d := range dayNames {
+		if days&(1<<i) != 0 {
+			out = append(out, d)
+		}
+	}
+	return out
+}
+
 // DaysLabel is how a set of days reads on the screen.
 func DaysLabel(days uint8) string {
 	switch days & DaysEvery {

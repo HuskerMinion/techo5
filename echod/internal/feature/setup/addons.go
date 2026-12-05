@@ -107,6 +107,7 @@ var capabilityLines = map[string]string{
 	addonapi.CapMedia:            "web_addon_cap_media",
 	addonapi.CapScreen:           "web_addon_cap_screen",
 	addonapi.CapScreenHold:       "web_addon_cap_screen_hold",
+	addonapi.CapScreenFull:       "web_addon_cap_screen_full",
 	addonapi.CapPanel:            "web_addon_cap_panel",
 	addonapi.CapTurnStyle:        "web_addon_cap_turn_style",
 	addonapi.CapVoiceEvents:      "web_addon_cap_voice_events",
@@ -114,6 +115,9 @@ var capabilityLines = map[string]string{
 	addonapi.CapHARead:           "web_addon_cap_ha_read",
 	addonapi.CapHACall:           "web_addon_cap_ha_call",
 	addonapi.CapLibraryRead:      "web_addon_cap_library_read",
+	addonapi.CapButtons:          "web_addon_cap_buttons",
+	addonapi.CapDeviceState:      "web_addon_cap_device_state",
+	addonapi.CapAlarmsRead:       "web_addon_cap_alarms_read",
 }
 
 // boldCapabilities are the capabilities whose line is in bold, as running as root is: what they let an

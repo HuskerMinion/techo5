@@ -307,7 +307,9 @@ func TestNothingImitatesTheSystem(t *testing.T) {
 		// A stepper's: numbers and words, drawn as the device's own − and +, with no color or place.
 		"min", "max", "step", "unit",
 		// A toggle's: on or off, drawn as the device's own switch.
-		"on"}
+		"on",
+		// Page dots': how many, drawn as the device's own page dots, in its places and its colors.
+		"count"}
 	var got []string
 	bt := reflect.TypeOf(Block{})
 	for i := range bt.NumField() {
@@ -597,6 +599,81 @@ func TestStepped(t *testing.T) {
 }
 
 func ptr(x float64) *float64 { return &x }
+
+// Page dots are from MinDots to MaxDots of them, with an id, and a value that is one of them, counted from
+// 0. They turn an add-on's pages, which a card has none of, so a card holds none; and they are no digit
+// keys and no touch target, as a tap on one sends change.
+func TestDots(t *testing.T) {
+	ok := Dots("step", 6, 2)
+	if err := ValidScene(OnPage, Row(Button("back", "Back", ""), ok, Button("next", "Next", "")), nil); err != nil {
+		t.Fatalf("page dots: %v", err)
+	}
+	for _, n := range []int{MinDots, MaxDots} {
+		if err := ValidScene(OnPage, Dots("d", n, n-1), nil); err != nil {
+			t.Errorf("%d dots, the last lit: %v", n, err)
+		}
+	}
+	with := func(f func(*Block)) Block { b := Dots("d", 6, 2); f(&b); return b }
+	for what, b := range map[string]Block{
+		"no id":              with(func(b *Block) { b.ID = "" }),
+		"no count":           with(func(b *Block) { b.Count = 0 }),
+		"one dot":            with(func(b *Block) { b.Count, b.Value = 1, ptr(0) }),
+		"a count below 0":    with(func(b *Block) { b.Count = -3 }),
+		"no value":           with(func(b *Block) { b.Value = nil }),
+		"a value below 0":    with(func(b *Block) { b.Value = ptr(-1) }),
+		"a value past them":  with(func(b *Block) { b.Value = ptr(6) }),
+		"half a dot":         with(func(b *Block) { b.Value = ptr(1.5) }),
+		"NaN":                with(func(b *Block) { b.Value = ptr(math.NaN()) }),
+		"infinity":           with(func(b *Block) { b.Value = ptr(math.Inf(1)) }),
+		"a label":            with(func(b *Block) { b.Label = "Steps" }),
+		"a min":              with(func(b *Block) { b.Min = ptr(0) }),
+		"a color, say":       with(func(b *Block) { b.Accent = "accent" }),
+		"a weight in a list": List(Section{Items: []Block{with(func(b *Block) { b.Weight = 1 })}}),
+	} {
+		refuses(t, "page dots with "+what, OnPage, b, CodeBadRequest)
+	}
+	refuses(t, "too many page dots", OnPage, with(func(b *Block) { b.Count = MaxDots + 1 }), CodeTooLarge)
+	refuses(t, "page dots on a card", OnCard, Row(Text("Step 3"), ok), CodeBadRequest)
+	refuses(t, "a count on a chip", OnPage, Block{Type: BlockChip, ID: "c", Label: "Plan", Count: 3}, CodeBadRequest)
+	if col := Row(ok); col.TapTarget("step") {
+		t.Error("page dots are a touch target; they send change")
+	}
+	if !Pressable(BlockDots) || !Changes(BlockDots) {
+		t.Error("page dots are pressed and changed by a tap")
+	}
+	// Ten rows of dots are no PIN pad.
+	var many []Block
+	for i := range 10 {
+		many = append(many, Dots(fmt.Sprintf("d%d", i), 10, i))
+	}
+	if err := ValidScene(OnPage, Column(many...), nil); err != nil {
+		t.Errorf("ten rows of dots: %v", err)
+	}
+	// A dot is a whole number from 0 to count - 1.
+	for x, want := range map[float64]bool{0: true, 5: true, 6: false, -1: false, 2.5: false, math.NaN(): false} {
+		if _, got := ok.Dot(x); got != want {
+			t.Errorf("Dot(%v) is %v", x, got)
+		}
+	}
+	text := Text("x")
+	if _, got := text.Dot(0); got {
+		t.Error("a text has a dot")
+	}
+	// A patch sets the dot lit, as for any block, and the patched scene is checked as any scene is.
+	page := Row(Button("back", "Back", ""), ok)
+	out, found, err := page.Patched("step", Dots("step", 6, 4))
+	if err != nil || !found {
+		t.Fatalf("a patch of page dots: %v %v", found, err)
+	}
+	if b, _ := out.Find("step"); *b.Value != 4 || b.Count != 6 {
+		t.Errorf("patched to %+v", b)
+	}
+	if b, _ := page.Find("step"); *b.Value != 2 {
+		t.Error("the scene patched changed under the display")
+	}
+	bad, _, _ := page.Patched("step", Dots("step", 6, 9))
+	refuses(t, "page dots patched past their count", OnPage, bad, CodeBadRequest)
+}
 
 // A toggle has an id and a label, and is on or off; it is no digit key. A chip may be selected, which is
 // the add-on's to set: it is drawn as the theme's picked chip, and a tap on it is still a touch.

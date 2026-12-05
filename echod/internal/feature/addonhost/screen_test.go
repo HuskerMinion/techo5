@@ -90,6 +90,13 @@ func TestAddonScreen(t *testing.T) {
 	if tiles := r.h.ScreenTiles(); len(tiles) != 1 || tiles[0].Icon != "mdi:chef-hat" {
 		t.Errorf("tiles with an icon %+v", tiles)
 	}
+	// "drawer": false is the supervisor's word from addon.json; screen.full is in the grant (not given
+	// here, so the page has its name bar).
+	r.h.noDrawer = func() map[string]bool { return map[string]bool{"meals": true} }
+	if tiles := r.h.ScreenTiles(); len(tiles) != 1 || !tiles[0].NoDrawer || tiles[0].Full {
+		t.Errorf("tiles out of the drawer %+v", tiles)
+	}
+	r.h.noDrawer = func() map[string]bool { return nil }
 	// The catalog's name is drawn with nothing in it that hides or reorders words.
 	names := r.h.names
 	r.h.names = func() map[string]string { return map[string]string{"meals": "Me\u202eals\u200b"} }

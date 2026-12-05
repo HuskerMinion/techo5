@@ -1328,12 +1328,7 @@ func (a *Alarms) Actions() []*esphome.Action {
 			Name:    "alarms_list",
 			Answers: true,
 			Run: func(esphome.Call) (any, error) {
-				now := time.Now()
-				var rung *timer.Rung
-				if r, ok := timer.Get().RingingNow(); ok {
-					rung = &r
-				}
-				return listing(now, a.View(now), timer.Get().List(now), rung), nil
+				return a.Listing(time.Now()), nil
 			},
 		},
 		{
@@ -1525,4 +1520,13 @@ func (a *Alarms) deleteFromHA(id string, timers []timer.Countdown) error {
 	}
 	slog.Info("alarm deleted from home assistant", "id", id)
 	return nil
+}
+
+// Listing is everything on the device that will or might ring, as alarms_list answers Home Assistant.
+func (a *Alarms) Listing(now time.Time) Listing {
+	var rung *timer.Rung
+	if r, ok := timer.Get().RingingNow(); ok {
+		rung = &r
+	}
+	return listing(now, a.View(now), timer.Get().List(now), rung)
 }

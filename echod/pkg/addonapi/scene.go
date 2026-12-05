@@ -51,15 +51,16 @@ const (
 	BlockSpacer   = "spacer"
 	BlockStepper  = "stepper"
 	BlockToggle   = "toggle"
+	BlockDots     = "dots"
 )
 
 // BlockTypes is every block a scene may hold.
 var BlockTypes = []string{BlockColumn, BlockRow, BlockList, BlockCard, BlockText, BlockImage, BlockButton,
-	BlockChip, BlockProgress, BlockDivider, BlockSpacer, BlockStepper, BlockToggle}
+	BlockChip, BlockProgress, BlockDivider, BlockSpacer, BlockStepper, BlockToggle, BlockDots}
 
 // CardBlocks are the blocks a card over the clock may hold: words, a chip, a progress and one image,
 // arranged in rows and columns. Nothing in it scrolls or is a button: the card is a glance at the clock,
-// and the add-on's page is where it is used.
+// and the add-on's page is where it is used. Nor are page dots on it: a card has no pages to turn.
 var CardBlocks = []string{BlockColumn, BlockRow, BlockText, BlockChip, BlockProgress, BlockImage, BlockSpacer, BlockStepper, BlockToggle}
 
 // Text sizes, from the theme's fonts.
@@ -175,6 +176,10 @@ const (
 	MaxStepperDecimals  = 2
 	MaxStepperMagnitude = 1e9
 	MaxUnit             = 16
+	// MinDots and MaxDots are the fewest and the most dots a dots block may have: one dot says nothing,
+	// and a block with more dots than its room shows those around its value.
+	MinDots = 2
+	MaxDots = 50
 )
 
 // ImageCost is what an image counts toward MaxImageBudget: its pixels, four bytes each, which is what it
@@ -242,6 +247,12 @@ type Block struct {
 	// On is a toggle's: on or off, drawn as the device's own switch beside its Label. A tap flips it at
 	// once on the screen and sends the change event; the add-on may patch the block to set it otherwise.
 	On bool `json:"on,omitempty"`
+
+	// Count is a dots block's: how many page dots it has, from MinDots to MaxDots. Its Value is the one
+	// lit, a whole number from 0 to Count - 1. A tap on another dot lights it at once on the screen and
+	// sends the change event with its number, as a stepper's − and + do; the add-on may patch the block to
+	// set it otherwise.
+	Count int `json:"count,omitempty"`
 }
 
 // Section is one part of a list: a heading, if it likes, a color from SectionColors for that heading,
@@ -269,18 +280,21 @@ var blockFields = map[string][]string{
 	BlockSpacer:   {},
 	BlockStepper:  {"label", "value", "min", "max", "step", "unit"},
 	BlockToggle:   {"label", "on"},
+	BlockDots:     {"count", "value"},
 }
 
 // Pressable is whether a block of this type can be tapped, and so must have an id: a button and a chip,
-// whose tap sends touch, and a stepper, whose − and + send change. A list's item of any type can be tapped
-// too, as a whole, when it has an id (TapTarget): a recipe in a list of them.
+// whose tap sends touch, and a stepper, a toggle and page dots, whose taps send change. A list's item of
+// any type can be tapped too, as a whole, when it has an id (TapTarget): a recipe in a list of them.
 func Pressable(blockType string) bool {
-	return blockType == BlockButton || blockType == BlockChip || blockType == BlockStepper || blockType == BlockToggle
+	return blockType == BlockButton || blockType == BlockChip || Changes(blockType)
 }
 
 // Changes is whether a block of this type is changed by a tap on the screen itself, and the add-on told
-// so by the change event: a stepper's number, a toggle's on or off.
-func Changes(blockType string) bool { return blockType == BlockStepper || blockType == BlockToggle }
+// so by the change event: a stepper's number, a toggle's on or off, the dot that is lit.
+func Changes(blockType string) bool {
+	return blockType == BlockStepper || blockType == BlockToggle || blockType == BlockDots
+}
 
 // Thumb is a list row's picture at its start, as an image block (its name or its address, filling a small
 // square), when it has one; an icon instead is the row's Icon.
@@ -483,6 +497,8 @@ func (c *sceneCheck) block(b *Block, depth int, parent string) error {
 		}
 	case BlockStepper:
 		return stepperCheck(b, what)
+	case BlockDots:
+		return dotsCheck(b, what)
 	case BlockToggle:
 		if b.Label == "" {
 			return badScene("%s has a label", what)
@@ -1118,6 +1134,32 @@ func (b *Block) Clamped(x float64) float64 {
 	}
 	p := math.Pow10(MaxStepperDecimals)
 	return math.Round(min(max(x, *b.Min), *b.Max)*p) / p
+}
+
+// dotsCheck checks page dots: from MinDots to MaxDots of them, and a value, the dot lit, that is one of
+// them, counted from 0.
+func dotsCheck(b *Block, what string) error {
+	switch {
+	case b.Count < MinDots:
+		return badScene("%s has a count of at least %d", what, MinDots)
+	case b.Count > MaxDots:
+		return tooLarge("%s has at most %d dots", what, MaxDots)
+	case b.Value == nil:
+		return badScene("%s has a value, the dot that is lit", what)
+	}
+	if _, ok := b.Dot(*b.Value); !ok {
+		return badScene("%s's value is a whole number from 0 to %d, the dot that is lit", what, b.Count-1)
+	}
+	return nil
+}
+
+// Dot is x as one of a dots block's dots, counted from 0, and whether it is one: a whole number from 0
+// to Count - 1.
+func (b *Block) Dot(x float64) (int, bool) {
+	if b.Type != BlockDots || x != math.Trunc(x) || x < 0 || x >= float64(b.Count) {
+		return 0, false
+	}
+	return int(x), true
 }
 
 // URLs is the addresses of the images by address that the scene shows.

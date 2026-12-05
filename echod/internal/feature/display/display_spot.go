@@ -1578,6 +1578,7 @@ func (d *Display) Start(context.Context) error {
 	fw, fh := dev.FrameSize()
 	w, h := dev.Size()
 	addonhost.SetScreenSize(w, h) // what hello tells an add-on
+	d.tellAddonScreen()
 	d.addonStart()
 	video.Get().UseScreen(video.Screen{W: w, H: h, Rotated: dev.Rotated(), PixFmt: dev.PixFmt()}, fw, fh)
 	d.settleScreen(dev)
@@ -2116,6 +2117,10 @@ func (d *Display) frame() (next time.Duration) {
 		// The cue's rim breathes and runs over whatever face is up; a face that moves faster keeps
 		// its own pace.
 		defer func() { next = min(next, cueFrame) }()
+	}
+	if every, ok := d.r.packOverEvery(s); ok {
+		// An add-on's pictures over the face, as fast as their frames play (render_pack_over_spot.go).
+		defer func() { next = min(next, every) }()
 	}
 	switch {
 	case turning || (s.menuOpen && d.isSpinning()):

@@ -102,8 +102,19 @@ func TestReadUserEQ(t *testing.T) {
 	}
 }
 
-// Each band's biquads are designed at the level times their scaling, and a band at level zero puts
-// nothing in the stream at all.
+// filtersFor is the stage's sections at levels that are not flat.
+func (u *userEQ) filtersFor(levels []int, rate int) []*biquad {
+	var out []*biquad
+	u.design(levels, rate, func(f *biquad, flat bool) {
+		if !flat {
+			out = append(out, f)
+		}
+	})
+	return out
+}
+
+// Each band's biquads are designed at the level times their scaling, and a band at level zero is
+// flat.
 func TestUserEQBandsAndScaling(t *testing.T) {
 	u, err := readUserEQ(writeUserEQ(t, t.TempDir(), userEQFile(map[string]any{
 		"NumBiquadsPerBand": []int{1, 1, 1}, "BiquadGainScaling": []float64{1, 0.5, 2, 1},
@@ -150,15 +161,21 @@ func TestTheRadarToneIsTheVendorUserEQ(t *testing.T) {
 		t.Fatal(err)
 	}
 	c.SetTone(Tone{Bass: 4, Treble: 9, Speech: SpeechCut})
-	if n := len(c.tone.filters); n != 3 {
-		t.Fatalf("%d filters, want the two outer bands and the speech shelf", n)
+	if n := len(c.tone.filters); n != 4 {
+		t.Fatalf("%d filters, want the three bands and the speech shelf", n)
 	}
-	for i, d := range []struct{ hz, want float64 }{{1, 4}, {Rate/2 - 1, 5}} {
-		if got := gainAt(c.tone.filters[i], d.hz); math.Abs(got-d.want) > 0.05 {
-			t.Errorf("filter %d at %g Hz: %.2f dB, want %.2f", i, d.hz, got, d.want)
+	if !c.tone.flat[1] {
+		t.Errorf("middle band is not flat when unset")
+	}
+	for _, d := range []struct {
+		i        int
+		hz, want float64
+	}{{0, 1, 4}, {1, 1500, 0}, {2, Rate/2 - 1, 5}} {
+		if got := gainAt(c.tone.filters[d.i], d.hz); math.Abs(got-d.want) > 0.05 {
+			t.Errorf("filter %d at %g Hz: %.2f dB, want %.2f", d.i, d.hz, got, d.want)
 		}
 	}
-	if got := gainAt(c.tone.filters[2], 1); math.Abs(got-SpeechCut) > 0.05 {
+	if got := gainAt(c.tone.filters[3], 1); math.Abs(got-SpeechCut) > 0.05 {
 		t.Errorf("the speech shelf is %.2f dB at DC", got)
 	}
 
@@ -182,5 +199,60 @@ func TestTheRadarToneIsTheVendorUserEQ(t *testing.T) {
 	}
 	if ok, err := tun.UserEQ(); ok || err == nil {
 		t.Errorf("a missing user EQ: %v, %v", ok, err)
+	}
+}
+
+// The cookbook shelves end at their gain on one side and flat on the other, and the peak reaches its
+// gain at its center.
+func TestCookbookShelvesAndPeak(t *testing.T) {
+	q := 1 / math.Sqrt2
+	for _, g := range []float64{-6, 3, 6} {
+		lo, hi := newCookbook("LOW_SHELF_CB", 200, q, g, Rate), newCookbook("HIGH_SHELF_CB", 2000, q, g, Rate)
+		pk := newCookbook("PEAK_CB", 1000, q, g, Rate)
+		for _, c := range []struct {
+			name     string
+			got, low float64
+		}{
+			{"low shelf at DC", gainAt(lo, 1), g}, {"low shelf at Nyquist", gainAt(lo, Rate/2-1), 0},
+			{"high shelf at DC", gainAt(hi, 1), 0}, {"high shelf at Nyquist", gainAt(hi, Rate/2-1), g},
+			{"peak at its center", gainAt(pk, 1000), g}, {"peak at DC", gainAt(pk, 1), 0},
+		} {
+			if math.Abs(c.got-c.low) > 0.05 {
+				t.Errorf("%+g dB %s: %.3f dB", g, c.name, c.got)
+			}
+		}
+	}
+}
+
+// The Echo Dot 5th gen's file: a mid band of two opposite cookbook shelves, 200 Hz up and 2 kHz down,
+// lifts between them and leaves both ends alone.
+func TestACookbookMidBandSitsBetweenItsShelves(t *testing.T) {
+	q := 1 / math.Sqrt2
+	u, err := readUserEQ(writeUserEQ(t, t.TempDir(), map[string]any{
+		"Bypass": false,
+		"Biquad Definitions": []peqFilter{
+			{FilterType: "LOW_SHELF_CB", Fc: 200, Q: q},
+			{FilterType: "HIGH_SHELF_CB", Fc: 200, Q: q},
+			{FilterType: "HIGH_SHELF_CB", Fc: 2000, Q: q},
+			{FilterType: "HIGH_SHELF_CB", Fc: 2000, Q: q},
+		},
+		"NumBands": 3, "NumBiquadsPerBand": []int{1, 2, 1}, "BiquadGainScaling": []float64{1, 1, -1, 1},
+		"LevelRangeMin": -6, "LevelRangeMax": 6,
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	fs := u.filtersFor([]int{0, 6, 0}, Rate)
+	if len(fs) != 2 {
+		t.Fatalf("a mid of 6 designs %d biquads, want its two", len(fs))
+	}
+	at := func(hz float64) float64 { return gainAt(fs[0], hz) + gainAt(fs[1], hz) }
+	if g := at(630); g < 4 {
+		t.Errorf("the mid band lifts 630 Hz by %.2f dB", g)
+	}
+	for _, hz := range []float64{20, 18000} {
+		if g := at(hz); math.Abs(g) > 0.3 {
+			t.Errorf("the mid band moves %g Hz by %.2f dB", hz, g)
+		}
 	}
 }

@@ -50,18 +50,27 @@ type sceneMetrics struct {
 	icon   int    // an icon on a button or a chip
 	bar    int    // a progress bar's thickness
 	stripe int    // a card's accent stripe
+	dot    int    // a page dot's room across: a place to tap, so never under minTap
+	dotR   [2]int // a page dot's radius, and the lit one's
 }
+
+// minTap is the least a place to tap is given either way, in pixels on any screen: a list's tappable
+// item is as tall at the least (listItemHeight), and a page dot as wide and as tall.
+const minTap = 48
 
 // sceneMetrics are the Show 5's sizes scaled to the screen, or the Spot's own, a step smaller, for the
 // round panel.
 func (p *paint) sceneMetrics() sceneMetrics {
 	if p.round {
 		return sceneMetrics{text: [4]int{19, 24, 31, 54}, gap: [4]int{0, 6, 12, 22}, label: 22, pad: 14,
-			button: 50, chip: 40, padX: 16, icon: 24, bar: 8, stripe: 5}
+			button: 50, chip: 40, padX: 16, icon: 24, bar: 8, stripe: 5, dot: minTap, dotR: [2]int{4, 7}}
 	}
 	s := p.s
+	// A page dot's room across and its sizes are the device's own page dots' (the deck's): a small dot,
+	// the lit one larger, each in a place wider than a finger.
 	return sceneMetrics{text: [4]int{s(22), s(28), s(38), s(72)}, gap: [4]int{0, s(8), s(16), s(28)}, label: s(25),
-		pad: s(18), button: s(60), chip: s(46), padX: s(22), icon: s(28), bar: s(10), stripe: s(6)}
+		pad: s(18), button: s(60), chip: s(46), padX: s(22), icon: s(28), bar: s(10), stripe: s(6),
+		dot: max(s(56), minTap), dotR: [2]int{s(5), s(8)}}
 }
 
 // sceneSize is a text size's place in sceneMetrics.text.
@@ -137,7 +146,8 @@ type sceneBox struct {
 	lines     []string // a text's lines, a button's or a chip's one
 	face      font.Face
 	tap       string          // what a tap on it sends: a button's or a chip's id, or a list item's
-	step      int             // a stepper's − (-1) or + (1): a tap on it changes the stepper's number
+	step      int             // a stepper's − (-1) or + (1), or a page dot's number (dot)
+	dot       bool            // one of a dots block's dots: a tap on it lights it
 	pic       scenePic        // an image's
 	head      bool            // a list's section heading
 	headColor string          // a list section heading's named color (addonapi.SectionColors)
@@ -154,6 +164,9 @@ type scenePic struct {
 	data  []byte
 	key   string
 	cover bool
+	// slot is the image block's id, when it has one: while a new picture for it is being made, the
+	// block goes on showing the one it showed last (addonPictures.shown) rather than an empty box.
+	slot string
 }
 
 // sceneList is a list's view on the page, and how tall its content is: how far it can scroll.
@@ -174,6 +187,9 @@ type sceneLayout struct {
 	// sent with, so a tap on a layout older than a change to what it hit is not sent for what is there
 	// now.
 	rev uint64
+	// thumbClear is a place drawn over the scene that a list's thumb keeps below: the way out of a full
+	// page (screen.full), in its corner, which the thumb at the right edge would otherwise run under.
+	thumbClear image.Rectangle
 }
 
 // sceneImages answers an image block's bytes and their key (addonhost.Host.Image); false while there are
@@ -323,7 +339,7 @@ func (l *sceneLayouter) picOf(b *addonapi.Block) (scenePic, image.Point, bool) {
 	if err != nil || addonapi.ImageSize(cfg.Width, cfg.Height) != nil {
 		return scenePic{}, image.Point{}, false
 	}
-	return scenePic{data: data, key: key, cover: b.Fit == "cover"}, image.Pt(cfg.Width, cfg.Height), true
+	return scenePic{data: data, key: key, cover: b.Fit == "cover", slot: b.ID}, image.Pt(cfg.Width, cfg.Height), true
 }
 
 // imageSize is an image's natural size in w: its own pixels at the screen's scale, at most w wide and
@@ -370,6 +386,8 @@ func (l *sceneLayouter) size(b *addonapi.Block, w int) image.Point {
 			lw = l.p.width(l.face(addonapi.SizeBody, false), b.Label) + m.gap[2]
 		}
 		return image.Pt(min(w, lw+l.stepperControls(b)), m.button)
+	case addonapi.BlockDots:
+		return image.Pt(min(w, b.Count*m.dot), l.dotsH())
 	case addonapi.BlockProgress:
 		h := m.bar
 		if b.Timer != "" {
@@ -485,7 +503,7 @@ func (l *sceneLayouter) columnSize(children []addonapi.Block, spacing string, w 
 func (l *sceneLayouter) listItemHeight(it *addonapi.Block, h, pad int) int {
 	ih := h + 2*pad
 	if it.ID != "" {
-		ih = max(ih, l.m.chip, 48)
+		ih = max(ih, l.m.chip, minTap)
 	}
 	return ih
 }
@@ -678,6 +696,8 @@ func (l *sceneLayouter) place(b *addonapi.Block, r image.Rectangle) {
 			label: image.Rect(minus.Max.X, r.Min.Y, plus.Min.X, r.Max.Y)})
 		l.add(sceneBox{b: b, r: minus, tap: b.ID, step: -1})
 		l.add(sceneBox{b: b, r: plus, tap: b.ID, step: 1})
+	case addonapi.BlockDots:
+		l.placeDots(b, r)
 	case addonapi.BlockProgress:
 		box := sceneBox{b: b, r: r, face: l.face(addonapi.SizeBody, false)}
 		if b.Timer != "" {
@@ -717,6 +737,32 @@ func (l *sceneLayouter) place(b *addonapi.Block, r image.Rectangle) {
 		l.within(r, func() { l.placeRow(b, r) })
 	case addonapi.BlockList:
 		l.placeList(b, r)
+	}
+}
+
+// dotsH is how tall page dots are: a chip's height, so they sit in a row of chips without making it
+// taller, and never under minTap.
+func (l *sceneLayouter) dotsH() int { return max(l.m.chip, minTap) }
+
+// placeDots lays page dots out in the middle of r, each in a place a finger finds (sceneMetrics.dot wide,
+// dotsH tall): a tap on one lights it. With more dots than r has room for, it
+// shows as many as fit, around the one lit, as the device's own page dots do, but never fewer than three
+// then, so the lit dot always has a neighbor to tap on either side short of the ends; with room for fewer
+// (or fewer than two when all fit), none, as one dot says nothing.
+func (l *sceneLayouter) placeDots(b *addonapi.Block, r image.Rectangle) {
+	each := l.m.dot
+	n := min(b.Count, r.Dx()/each)
+	if n < addonapi.MinDots || (n < b.Count && n < 3) || b.Value == nil {
+		return
+	}
+	lit, _ := b.Dot(*b.Value)
+	from := min(max(lit-n/2, 0), b.Count-n)
+	h := min(r.Dy(), l.dotsH())
+	top := r.Min.Y + (r.Dy()-h)/2
+	x := r.Min.X + (r.Dx()-n*each)/2
+	for i := from; i < from+n; i++ {
+		l.add(sceneBox{b: b, r: image.Rect(x, top, x+each, top+h), tap: b.ID, step: i, dot: true})
+		x += each
 	}
 }
 
@@ -986,11 +1032,16 @@ func (s *sceneLayout) tapAt(pt image.Point, slop int, scrolls []int, off image.P
 	return id
 }
 
-// tapStepAt is tapAt, and for a stepper's − or + which it is (-1, 1, 0 for anything else) and the
-// stepper's block.
+// tapStepAt is tapAt, and for a stepper's − or + which it is (-1, 1), for a page dot its number (from 0),
+// 0 for anything else, and the block.
 func (s *sceneLayout) tapStepAt(pt image.Point, slop int, scrolls []int, off image.Point) (string, int, *addonapi.Block) {
 	for i := len(s.boxes) - 1; i >= 0; i-- {
 		if s.boxes[i].tap == "" {
+			continue
+		}
+		if s.boxes[i].item && s.boxes[i].b != nil && s.boxes[i].b.Type == addonapi.BlockDots {
+			// Page dots that are a list's item are tapped on their dots only: the rest of the row is no
+			// dot, and would be taken for the first.
 			continue
 		}
 		_, seen := s.shown(i, scrolls, off)
@@ -998,8 +1049,19 @@ func (s *sceneLayout) tapStepAt(pt image.Point, slop int, scrolls []int, off ima
 			continue
 		}
 		reach := seen.Inset(-slop)
+		if s.boxes[i].dot {
+			// Page dots touch, with no gap between them: a dot takes the slop only on a side with no dot
+			// of its own block beside it, so a tap near the edge between two is the dot it is on, not the
+			// later one found first.
+			if i > 0 && s.boxes[i-1].dot && s.boxes[i-1].b == s.boxes[i].b {
+				reach.Min.X = seen.Min.X
+			}
+			if i+1 < len(s.boxes) && s.boxes[i+1].dot && s.boxes[i+1].b == s.boxes[i].b {
+				reach.Max.X = seen.Max.X
+			}
+		}
 		if l := s.boxes[i].list; l > 0 {
-			if s.boxes[i].step == 0 && seen.Dy() >= 48 {
+			if s.boxes[i].step == 0 && !s.boxes[i].dot && seen.Dy() >= minTap {
 				reach.Min.Y, reach.Max.Y = seen.Min.Y, seen.Max.Y
 			}
 			reach = reach.Intersect(s.lists[l-1].view.Add(off))
@@ -1122,7 +1184,11 @@ func (p *paint) drawScene(s *sceneLayout, scrolls []int, off image.Point, pal sc
 		if i < len(scrolls) {
 			by = min(max(scrolls[i], 0), most)
 		}
-		p.scrollHints(l.view.Add(off), by, most, pal.ground)
+		view := l.view.Add(off)
+		if c := s.thumbClear; !c.Empty() && c.Max.X > view.Max.X-p.s(24) && c.Min.X < view.Max.X && view.Min.Y < c.Max.Y && c.Max.Y < view.Max.Y {
+			view.Min.Y = c.Max.Y
+		}
+		p.scrollHints(view, by, most, pal.ground)
 	}
 }
 
@@ -1224,6 +1290,14 @@ func (p *paint) drawBox(box *sceneBox, r image.Rectangle, m sceneMetrics, pal sc
 		if box.step > 0 {
 			p.aaLine(cx, cy-arm, cx, cy+arm, pen, ink)
 		}
+	case addonapi.BlockDots:
+		// A dot in the middle of its place, the lit one larger and in the accent, the others small and
+		// faint: which page is up reads by its size as well as by the theme's colors.
+		rad, ink := m.dotR[0], lerp(pal.dim, pal.text, 0.3)
+		if b.Value != nil && float64(box.step) == *b.Value {
+			rad, ink = m.dotR[1], pal.accent
+		}
+		p.aaDisc(float64(r.Min.X)+float64(r.Dx())/2, float64(r.Min.Y)+float64(r.Dy())/2, float64(rad), ink)
 	case addonapi.BlockButton, addonapi.BlockChip:
 		rad := float64(r.Dy()) / 2
 		ink := pal.text
@@ -1388,6 +1462,16 @@ type addonPicKey struct {
 	cover bool
 }
 
+// addonPicSlot is an image block as it is drawn: its add-on, its id and its size.
+type addonPicSlot struct {
+	addon, id string
+	w, h      int
+}
+
+// addonPicsShown is how many blocks' last pictures are held at most; past it they are all let go, and
+// each is held again as it is next drawn.
+const addonPicsShown = 64
+
 // addon is the add-on whose image it is.
 func (k addonPicKey) addon() string {
 	id, _, _ := strings.Cut(k.key, "/")
@@ -1408,7 +1492,12 @@ type addonPictures struct {
 	asked   map[addonPicKey]bool
 	failed  map[addonPicKey]time.Time
 	budgets map[string]*addonPicBudget // by add-on
-	later   *time.Timer                // a frame drawn when a picture held back may be made
+	// shown is the picture each image block with an id showed last, by add-on, id and size: drawn in
+	// its place while the next one is made, so an add-on that changes a block's picture faster than
+	// pictures are made, or more of them than are kept, never has the block blink empty between them
+	// (a flashing screen). Never another add-on's, and gone with the add-on.
+	shown   map[addonPicSlot]*image.RGBA
+	later   *time.Timer // a frame drawn when a picture held back may be made
 	work    chan addonPicJob
 	changed func() // a picture is ready: draw again
 }
@@ -1448,43 +1537,60 @@ const (
 // addonPics are the screen's add-on images.
 var addonPics = &addonPictures{}
 
-// picture is the image at w by h, if it is ready; otherwise nil, and it is made.
+// picture is the image at w by h, if it is ready; otherwise it is made, and meanwhile the picture the
+// same block showed last, if it has an id and showed one at this size, or nil.
 func (a *addonPictures) picture(p scenePic, w, h int) *image.RGBA {
 	if p.key == "" || w <= 0 || h <= 0 {
 		return nil
 	}
 	k := addonPicKey{p.key, w, h, p.cover}
+	slot := addonPicSlot{k.addon(), p.slot, w, h}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if pic, ok := a.kept[k]; ok {
-		pic.used = time.Now()
-		return pic.img
-	}
-	if a.asked[k] {
-		return nil
-	}
-	if at, ok := a.failed[k]; ok {
-		if time.Since(at) < addonPicRetry {
-			return nil
-		}
-		delete(a.failed, k)
-	}
 	if a.work == nil {
 		a.kept, a.asked, a.failed = map[addonPicKey]*addonPic{}, map[addonPicKey]bool{}, map[addonPicKey]time.Time{}
-		a.budgets = map[string]*addonPicBudget{}
+		a.budgets, a.shown = map[string]*addonPicBudget{}, map[addonPicSlot]*image.RGBA{}
 		a.work = make(chan addonPicJob, 32)
 		go a.worker()
 	}
-	if !a.takeLocked(k.addon()) {
+	if pic, ok := a.kept[k]; ok {
+		pic.used = time.Now()
+		if p.slot != "" {
+			if len(a.shown) >= addonPicsShown {
+				clear(a.shown)
+			}
+			a.shown[slot] = pic.img
+		}
+		return pic.img
+	}
+	a.makeLocked(k, p.data)
+	if p.slot == "" {
 		return nil
 	}
+	return a.shown[slot]
+}
+
+// makeLocked has the picture made, unless it is on its way, would not decode a moment ago, or its
+// add-on has made as many as it may for now. a.mu is held.
+func (a *addonPictures) makeLocked(k addonPicKey, data []byte) {
+	if a.asked[k] {
+		return
+	}
+	if at, ok := a.failed[k]; ok {
+		if time.Since(at) < addonPicRetry {
+			return
+		}
+		delete(a.failed, k)
+	}
+	if !a.takeLocked(k.addon()) {
+		return
+	}
 	select {
-	case a.work <- addonPicJob{k, p.data}:
+	case a.work <- addonPicJob{k, data}:
 		a.asked[k] = true
 	default: // asked for again by the next frame, and not counted
 		a.budgets[k.addon()].left++
 	}
-	return nil
 }
 
 // takeLocked spends one of the add-on's pictures to make, and says whether there was one; with none
@@ -1533,6 +1639,11 @@ func (a *addonPictures) drop(id string) {
 	for k := range a.failed {
 		if k.addon() == id {
 			delete(a.failed, k)
+		}
+	}
+	for k := range a.shown {
+		if k.addon == id {
+			delete(a.shown, k)
 		}
 	}
 	delete(a.budgets, id)

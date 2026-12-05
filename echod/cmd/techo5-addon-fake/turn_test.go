@@ -48,6 +48,19 @@ func TestTheFakeTakesATurnLook(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitFor(t, out, "the turn look is set: above, 2 frames")
+	// The same look over the Rainbow turn screen, and one a device would refuse.
+	shade := 0.8
+	if err := c.SetTurnPack(ctx, addonapi.TurnPack{Place: addonapi.TurnBeside, Over: addonapi.TurnOverRainbow, Shade: &shade,
+		Phases: map[string]addonapi.TurnPhase{addonapi.TurnListening: {Frames: []string{"glow"}, FPS: 1}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, out, "the turn look is set: beside over rainbow, 1 frames")
+	if err := c.SetTurnPack(ctx, addonapi.TurnPack{Place: addonapi.TurnAbove, Over: "Rain bow",
+		Phases: map[string]addonapi.TurnPhase{addonapi.TurnListening: {Frames: []string{"glow"}, FPS: 1}},
+	}); err == nil {
+		t.Error("a look over something misspelt was taken")
+	}
 	if err := c.ClearTurnPack(ctx); err != nil {
 		t.Fatal(err)
 	}

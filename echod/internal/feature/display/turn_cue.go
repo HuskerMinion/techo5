@@ -4,9 +4,11 @@ package display
 
 import (
 	"image"
+	"slices"
 	"time"
 
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/touch"
+	"github.com/HuskerMinion/techo5/echod/pkg/addonapi"
 )
 
 // The cue turn screens, Cue light and Cue and captions (turnStyles): the page on the screen stays as
@@ -29,22 +31,59 @@ import (
 // light breathing and running. A page that moves faster keeps its own pace.
 const cueFrame = 100 * time.Millisecond
 
-// cueOn is whether turns are drawn as a cue over the page: Rainbow is one too, drawn its own way
-// (render_rainbow.go) except at night, when it is Cue and captions. Where the device does not offer it,
-// a saved Rainbow reads as Classic (turnStyleIndexIn).
+// turnPageStyles are the turn screens that leave the page up, by the value the config keeps, and
+// whether each carries the turn's words. Rainbow is one, drawn its own way (render_rainbow.go) except
+// at night, when it is Cue and captions; where the device does not offer it, a saved Rainbow reads as
+// Classic (turnStyleIndexIn). An add-on's look may ask to be laid over any of these by its value
+// (addonapi.TurnPack.Over), so a turn screen added here is one such looks can be drawn over as well.
+var turnPageStyles = map[string]bool{
+	"cue":      false,
+	"captions": true,
+	"rainbow":  true,
+}
+
+// cueOn is whether turns are drawn as a cue over the page.
 func cueOn() bool {
-	v := turnStyleValue()
-	return v == "cue" || v == "captions" || v == "rainbow"
+	_, ok := turnPageStyles[turnBase()]
+	return ok
 }
 
 // captionsOn is whether the cue carries the words.
-func captionsOn() bool {
-	v := turnStyleValue()
-	return v == "captions" || v == "rainbow"
-}
+func captionsOn() bool { return turnPageStyles[turnBase()] }
 
 // rainbowOn is whether turns are drawn as Rainbow.
-func rainbowOn() bool { return turnStyleValue() == "rainbow" }
+func rainbowOn() bool { return turnBase() == "rainbow" }
+
+// turnBase is the built-in turn screen a turn is drawn as: the saved choice's, or for an add-on's look
+// that asks to be laid over the page (addonapi.TurnPack.Over) the turn screen it names, its pictures
+// drawn over the page with that turn screen (render_pack_over.go).
+func turnBase() string {
+	v := turnStyleValue()
+	if o := addonTurnOver(v); o != "" {
+		return o
+	}
+	return v
+}
+
+// turnOverBase is the built-in turn screen a pack that asks to be drawn over a page (over) is drawn
+// with: the one it names, when that leaves the page up and this device offers it; the cue, without its
+// light (turnOverBare), for the page alone; and none, the pack drawn on the turn's own page, for
+// anything else: plain, a name this version does not know, or a screen that lays nothing over a page.
+func turnOverBase(over string) string {
+	if over == "" || over == addonapi.TurnOverPlain {
+		return ""
+	}
+	if over == addonapi.TurnOverPage {
+		return "cue"
+	}
+	if _, ok := turnPageStyles[over]; !ok {
+		return ""
+	}
+	if !slices.ContainsFunc(turnStyles, func(t turnStyle) bool { return t.value == over }) {
+		return "" // not offered on this screen
+	}
+	return over
+}
 
 // pageIdle is whether the page is up for a turn in the phase given: idle, or any phase under a cue,
 // which leaves the page up. What the touch side asks before handing a finger to a page, so it is

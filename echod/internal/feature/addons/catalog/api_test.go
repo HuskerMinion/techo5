@@ -554,3 +554,140 @@ func TestAScreenHoldVersion(t *testing.T) {
 		t.Errorf("valid hold manifest: %v", err)
 	}
 }
+
+// Stage 4: a version with buttons, device.state or alarms.read requires device1; one with voice.events
+// may require it for the turn and near_miss events; any other may not; and a device that does not know
+// device1 skips the version.
+func TestADevice1Version(t *testing.T) {
+	parse := func(change func(v *Version)) error {
+		c := valid()
+		a := meals()
+		change(&a.Versions[0])
+		c.Addons = append(c.Addons, a)
+		b, _ := json.Marshal(c)
+		_, err := ParseKnown(b)
+		return err
+	}
+	for _, cap := range []string{addonapi.CapButtons, addonapi.CapDeviceState, addonapi.CapAlarmsRead} {
+		if err := parse(func(v *Version) {
+			v.Capabilities = append(v.Capabilities, cap)
+			v.Requires = append(v.Requires, addonapi.LevelDevice1)
+		}); err != nil {
+			t.Errorf("%s with device1: %v", cap, err)
+		}
+		if err := parse(func(v *Version) { v.Capabilities = append(v.Capabilities, cap) }); err == nil {
+			t.Errorf("%s without device1: taken", cap)
+		}
+	}
+	if err := parse(func(v *Version) {
+		v.Capabilities = append(v.Capabilities, addonapi.CapVoiceEvents)
+		v.Requires = append(v.Requires, addonapi.LevelVoice1, addonapi.LevelDevice1)
+	}); err != nil {
+		t.Errorf("voice.events requiring device1 for its turn events: %v", err)
+	}
+	if err := parse(func(v *Version) { v.Requires = append(v.Requires, addonapi.LevelDevice1) }); err == nil {
+		t.Error("device1 required by a version that uses none of it: taken")
+	}
+
+	c := valid()
+	a := meals()
+	a.Versions[0].Capabilities = append(a.Versions[0].Capabilities, addonapi.CapButtons)
+	a.Versions[0].Requires = append(a.Versions[0].Requires, addonapi.LevelDevice1)
+	c.Addons = append(c.Addons, a)
+	b, _ := json.Marshal(c)
+	was := Features
+	Features = slices.DeleteFunc(slices.Clone(Features), func(f string) bool { return f == addonapi.LevelDevice1 })
+	defer func() { Features = was }()
+	got, err := Parse(b)
+	if err != nil {
+		t.Fatalf("refused where device1 is unknown: %v", err)
+	}
+	if a, _ := got.Find("meals"); !a.NeedsNewer() {
+		t.Errorf("read where device1 is unknown as %+v", a)
+	}
+}
+
+// The page's options (page1): a version with screen.full, or with "drawer": false, requires page1 beside
+// screen1; neither goes without the screen capability; a device before page1 skips the version; and its
+// addon.json says the same as its catalog entry.
+func TestAPage1Version(t *testing.T) {
+	no := false
+	parse := func(change func(v *Version)) error {
+		c := valid()
+		a := meals()
+		v := &a.Versions[0]
+		v.Capabilities = append(v.Capabilities, addonapi.CapScreen)
+		v.Requires = append(v.Requires, addonapi.LevelScreen1)
+		change(v)
+		c.Addons = append(c.Addons, a)
+		b, _ := json.Marshal(c)
+		_, err := ParseKnown(b)
+		return err
+	}
+	full := func(v *Version) { v.Capabilities = append(v.Capabilities, addonapi.CapScreenFull) }
+	hidden := func(v *Version) { v.Drawer = &no }
+	for name, change := range map[string]func(*Version){"screen.full": full, "drawer false": hidden} {
+		if err := parse(func(v *Version) { change(v); v.Requires = append(v.Requires, addonapi.LevelPage1) }); err != nil {
+			t.Errorf("%s with page1: %v", name, err)
+		}
+		if err := parse(change); err == nil {
+			t.Errorf("%s without page1: taken", name)
+		}
+	}
+	if err := parse(func(v *Version) { v.Requires = append(v.Requires, addonapi.LevelPage1) }); err == nil {
+		t.Error("page1 required by a version that uses none of it: taken")
+	}
+	yes := true
+	if err := parse(func(v *Version) { v.Drawer = &yes }); err != nil {
+		t.Errorf(`"drawer": true, the default, needing nothing: %v`, err)
+	}
+	if err := parse(func(v *Version) {
+		v.Capabilities = slices.DeleteFunc(v.Capabilities, func(c string) bool { return c == addonapi.CapScreen })
+		v.Requires = []string{addonapi.LevelAPI1, addonapi.LevelPage1}
+		v.Drawer = &no
+	}); err == nil || !strings.Contains(err.Error(), "drawer") {
+		t.Errorf(`"drawer": false without a page: %v`, err)
+	}
+	if err := ValidCapabilities([]string{addonapi.CapCommands, addonapi.CapScreenFull}); err == nil {
+		t.Error("screen.full without screen: taken")
+	}
+
+	// A device before page1 skips it rather than refusing the catalog.
+	c := valid()
+	a := meals()
+	v := &a.Versions[0]
+	v.Capabilities = append(v.Capabilities, addonapi.CapScreen, addonapi.CapScreenFull)
+	v.Requires = append(v.Requires, addonapi.LevelScreen1, addonapi.LevelPage1)
+	c.Addons = append(c.Addons, a)
+	b, _ := json.Marshal(c)
+	was := Features
+	Features = slices.DeleteFunc(slices.Clone(Features), func(f string) bool { return f == addonapi.LevelPage1 })
+	got, err := Parse(b)
+	Features = was
+	if err != nil {
+		t.Fatalf("refused where page1 is unknown: %v", err)
+	}
+	if a, _ := got.Find("meals"); !a.NeedsNewer() {
+		t.Errorf("read where page1 is unknown as %+v", a)
+	}
+
+	// addon.json: "drawer": false only with a page, and as the catalog entry says.
+	m := strings.Replace(mealsManifest, `"entities"],`, `"entities"],"drawer":false,`, 1)
+	if _, err := ParseManifest([]byte(m)); err == nil || !strings.Contains(err.Error(), "drawer") {
+		t.Errorf(`manifest "drawer": false without a page: %v`, err)
+	}
+	m = strings.Replace(mealsManifest, `"entities"],`, `"entities","screen"],"drawer":false,`, 1)
+	man, err := ParseManifest([]byte(m))
+	if err != nil {
+		t.Fatalf(`manifest "drawer": false with a page: %v`, err)
+	}
+	mv := mealsVersion("0.1.0")
+	mv.Capabilities = append(mv.Capabilities, addonapi.CapScreen)
+	if err := man.Matches("meals", mv, "arm"); err == nil || !strings.Contains(err.Error(), "drawer") {
+		t.Errorf("manifest hiding its tile against an entry that does not: %v", err)
+	}
+	mv.Drawer = &no
+	if err := man.Matches("meals", mv, "arm"); err != nil && strings.Contains(err.Error(), "drawer") {
+		t.Errorf("manifest and entry agreeing on the drawer: %v", err)
+	}
+}

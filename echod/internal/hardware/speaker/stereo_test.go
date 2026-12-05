@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/HuskerMinion/techo5/echod/internal/lib/asp"
 )
@@ -59,29 +60,7 @@ func TestSpeakerStereoAndMonoUntuned(t *testing.T) {
 // Synthetic 1024-tap identity FIR and conservative four-band limiter: no vendor coefficients checked in.
 func syntheticTunedPlayer(t testing.TB, stereo bool) *Player {
 	t.Helper()
-	dir := t.TempDir()
-	coeffs := "1,\n" + strings.Repeat("0,\n", 1023)
-	if err := os.WriteFile(filepath.Join(dir, "EQ.cfg"), []byte(coeffs), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	mbcl := `{
-		"Bypass":false, "PreFilterBypass":true, "inVol":0,
-		"NumBands":4, "FilterBank FC":[115,1000,5000],
-		"Bands Definition":[
-			{"comp_ratio":2, "comp_thresh":-24, "comp_gainMin":-24,
-			 "lim_thresh":-1, "lim_release":20},
-			{"comp_ratio":1, "comp_thresh":-24, "comp_gainMin":-24,
-			 "lim_thresh":-1, "lim_release":20},
-			{"comp_ratio":1, "comp_thresh":-24, "comp_gainMin":-24,
-			 "lim_thresh":-1, "lim_release":20},
-			{"comp_ratio":1, "comp_thresh":-24, "comp_gainMin":-24,
-			 "lim_thresh":-1, "lim_release":20}
-		],
-		"Full-band limiter":{"lim_thresh":-1, "lim_release":20}
-	}`
-	if err := os.WriteFile(filepath.Join(dir, "MBCL.cfg"), []byte(mbcl), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	dir := syntheticTuningDir(t)
 	set := asp.Set{
 		Name: "stereo-fixture",
 		EQ:   []asp.Bucket{{UpTo: 1, Name: "EQ.cfg"}},
@@ -110,6 +89,88 @@ func syntheticTunedPlayer(t testing.TB, stereo bool) *Player {
 		p.lanes = append(p.lanes, make([]float32, period))
 	}
 	return p
+}
+
+// syntheticTuningDir is a FIR tuning that passes the signal and a compressor that leaves it alone.
+func syntheticTuningDir(t testing.TB) string {
+	t.Helper()
+	dir := t.TempDir()
+	coeffs := "1,\n" + strings.Repeat("0,\n", 1023)
+	if err := os.WriteFile(filepath.Join(dir, "EQ.cfg"), []byte(coeffs), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	mbcl := `{
+		"Bypass":false, "PreFilterBypass":true, "inVol":0,
+		"NumBands":4, "FilterBank FC":[115,1000,5000],
+		"Bands Definition":[
+			{"comp_ratio":2, "comp_thresh":-24, "comp_gainMin":-24,
+			 "lim_thresh":-1, "lim_release":20},
+			{"comp_ratio":1, "comp_thresh":-24, "comp_gainMin":-24,
+			 "lim_thresh":-1, "lim_release":20},
+			{"comp_ratio":1, "comp_thresh":-24, "comp_gainMin":-24,
+			 "lim_thresh":-1, "lim_release":20},
+			{"comp_ratio":1, "comp_thresh":-24, "comp_gainMin":-24,
+			 "lim_thresh":-1, "lim_release":20}
+		],
+		"Full-band limiter":{"lim_thresh":-1, "lim_release":20}
+	}`
+	if err := os.WriteFile(filepath.Join(dir, "MBCL.cfg"), []byte(mbcl), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+// A tuning that runs its channels linked has no chain per lane: both lanes go through it alone, the
+// tuning counts as loaded, its delay is the player's, and a period plays through it.
+func TestALinkedTuningBuildsNoLaneChains(t *testing.T) {
+	tun, err := asp.LoadSet(syntheticTuningDir(t), asp.Set{
+		Name: "linked-fixture",
+		EQ:   []asp.Bucket{{UpTo: 1, Name: "EQ.cfg"}},
+		MBCL: "MBCL.cfg", Taps: 1024, VendorDynamics: true, MixAfter: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := newTestPlayer()
+	p.out = OutputSpeaker
+	p.outNow.Store(OutputSpeaker)
+	p.on.Store(true)
+	p.step.Store(VolumeSteps)
+	p.attachTuning(tun)
+	if p.linked == nil || len(p.chains) != 0 || len(p.lanes) != Channels || !p.hasTuning() {
+		t.Fatalf("linked %v, %d chains, %d lanes", p.linked != nil, len(p.chains), len(p.lanes))
+	}
+	if want := time.Duration(p.linked.Delay()) * time.Second / Rate; p.tuneDelay != want || want == 0 {
+		t.Errorf("the tuning's delay %v, want %v", p.tuneDelay, want)
+	}
+	if !p.SetASP(true) {
+		t.Error("the linked tuning does not turn on")
+	}
+	buf := make([]byte, period*Channels*2)
+	// Even while idle, Latency already counts the tuning's delay so a stream's first frame lands on time.
+	p.fill(buf)
+	if p.tuneLate.Load() != int64(p.tuneDelay) {
+		t.Errorf("idle with tuning enabled, the latency counts %v, want %v", time.Duration(p.tuneLate.Load()), p.tuneDelay)
+	}
+	var heard bool
+	for range 4 {
+		queueChannel(p, 8000, 8000)
+		p.fill(buf)
+		for i := 0; i < len(buf); i += 2 {
+			heard = heard || buf[i] != 0 || buf[i+1] != 0
+		}
+	}
+	if !heard {
+		t.Error("nothing came through the linked tuning")
+	}
+	if p.tuneLate.Load() != int64(p.tuneDelay) {
+		t.Errorf("playing tuned, the latency counts %v", time.Duration(p.tuneLate.Load()))
+	}
+	p.SetASP(false)
+	p.fill(buf)
+	if p.tuneLate.Load() != 0 {
+		t.Errorf("with tuning off, the latency still counts %v", time.Duration(p.tuneLate.Load()))
+	}
 }
 
 func queueChannel(p *Player, left, right int16) {

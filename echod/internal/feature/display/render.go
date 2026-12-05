@@ -487,6 +487,10 @@ type renderer struct {
 	rainbowPageOK bool
 	rainbowReused bool
 
+	// packPreview is an add-on's look drawn over the page in place of the chosen one's, for a preview
+	// (renderTurnPackOver).
+	packPreview *turnPackView
+
 	// customCache is each custom screen's own state between frames, by its id (customCache): a page
 	// kept while it does not change, so a frame draws only what moved.
 	customCache map[string]any

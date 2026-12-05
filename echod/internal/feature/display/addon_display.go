@@ -37,7 +37,7 @@ type addonUI struct {
 	// card is the card over the clock as last taken (addonCardNow), held to a change every
 	// addonCardEvery, or addonCardNightEvery over the night clock.
 	card addonCardKept
-	// changed is what a tap made the add-ons' steppers and toggles, shown at once, ahead of the add-on,
+	// changed is what a tap made the add-ons' steppers, toggles and page dots, shown at once, ahead of the add-on,
 	// until the add-on's scene says otherwise; changedGen goes up with every change to it.
 	changed    map[addonChangedKey]addonChanged
 	changedGen uint64
@@ -47,7 +47,7 @@ type addonUI struct {
 // addonChangedKey is one block of an add-on's page or card.
 type addonChangedKey struct{ addon, on, block string }
 
-// addonChanged is a stepper's number or a toggle's state a tap made it (value), what the add-on's scene
+// addonChanged is a stepper's number, a toggle's state or the dot lit a tap made it (value), what the add-on's scene
 // said when the first such tap came (base), and the scene.set it was in: kept while the scene still says
 // base, so the add-on's own patch (to agree, or to set it otherwise) takes over, and a new scene drops it.
 type addonChanged struct {
@@ -55,7 +55,7 @@ type addonChanged struct {
 	set         uint64
 }
 
-// changeValue is a stepper's number or a toggle's state, as a change event carries it.
+// changeValue is a stepper's number, a toggle's state or the page dot lit, as a change event carries it.
 func changeValue(b *addonapi.Block) any {
 	if b.Type == addonapi.BlockToggle {
 		return b.On
@@ -66,7 +66,7 @@ func changeValue(b *addonapi.Block) any {
 	return nil
 }
 
-// setChangeValue gives a stepper a number or a toggle a state.
+// setChangeValue gives a stepper a number, a toggle a state or page dots the one lit.
 func setChangeValue(b *addonapi.Block, v any) {
 	switch x := v.(type) {
 	case bool:
@@ -88,7 +88,7 @@ func (d *Display) addonChangedIn(id, on string, sc *hostScene) uint64 {
 			continue
 		}
 		b, ok := sc.Root.Find(k.block)
-		if !ok || !addonapi.Changes(b.Type) || sc.Set != c.set || changeValue(b) != c.base {
+		if !ok || !addonapi.Changes(b.Type) || sc.Set != c.set || changeValue(b) != c.base || !heldFits(b, c.value) {
 			delete(d.addon.changed, k)
 			d.addon.changedGen++
 			continue
@@ -110,9 +110,25 @@ func (d *Display) addonChangedIn(id, on string, sc *hostScene) uint64 {
 	return d.addon.changedGen
 }
 
-// addonChange is a tap on one of the add-on's steppers or toggles, found in lay: the number it makes the
-// stepper (step −1 or 1) or the state it makes the toggle, shown at once and sent to the add-on, which
-// may set it otherwise. A − at the min or a + at the max does nothing.
+// heldFits is whether a value a tap made, not yet answered, is still one the block can show. A patch may
+// take page dots away while one of them is held lit: past the last dot it would leave none lit, so it is
+// dropped and the add-on's own value shown, as for any patch the scene has moved on with.
+func heldFits(b *addonapi.Block, v any) bool {
+	if b.Type != addonapi.BlockDots {
+		return true
+	}
+	x, ok := v.(float64)
+	if !ok {
+		return false
+	}
+	_, ok = b.Dot(x)
+	return ok
+}
+
+// addonChange is a tap on one of the add-on's steppers, toggles or page dots, found in lay: the number it
+// makes the stepper (step −1 or 1), the state it makes the toggle, or the dot it lights (step its number),
+// shown at once and sent to the add-on, which may set it otherwise. A − at the min, a + at the max or a
+// tap on the dot lit already does nothing.
 func (d *Display) addonChange(h screenHost, id, on string, lay *sceneLayout, b *addonapi.Block, step int) {
 	var v any
 	switch b.Type {
@@ -127,6 +143,12 @@ func (d *Display) addonChange(h screenHost, id, on string, lay *sceneLayout, b *
 		v = n
 	case addonapi.BlockToggle:
 		v = !b.On
+	case addonapi.BlockDots:
+		// The dot tapped, unless it is the one lit already.
+		if b.Value == nil || float64(step) == *b.Value {
+			return
+		}
+		v = float64(step)
 	default:
 		return
 	}
@@ -196,6 +218,7 @@ type addonPageView struct {
 	sc       hostScene
 	has      bool   // false: the add-on has set no page yet, and the page says it is waited for
 	held     bool   // true: the add-on holds the screen on its page (no way out on the bar, no swipes)
+	full     bool   // true: the page has the whole screen, its way out a × over it in a corner (screen.full)
 	local    uint64 // the generation of the steppers' and toggles' values shown ahead of the add-on, in sc
 	scrolls  [maxSceneLists]int
 	images   sceneImages
@@ -325,6 +348,37 @@ func (p *paint) addonPageRooms() (bar, close, content image.Rectangle) {
 	return bar, close, content
 }
 
+// addonFullRooms are a whole-screen page's (screen.full) way out and content: the content the screen
+// less its margins, the way out over it, in the top right corner on the Show and at the foot of the
+// circle on the Spot, where the page's way out always is there.
+func (p *paint) addonFullRooms() (close, content image.Rectangle) {
+	if p.round {
+		c := p.w / 2
+		return image.Rect(c-26, p.h-62, c+26, p.h-10), image.Rect(76, 56, p.w-76, p.h-74)
+	}
+	in, side := p.s(cardInBase), p.s(44)
+	return image.Rect(p.w-in-side, in, p.w-in, in+side), image.Rect(in, in, p.w-in, p.h-in)
+}
+
+// addonTopEdge is how near the top a swipe down starts to leave a whole-screen page: as tall as the name
+// bar it has in place of, so the finger that would have reached for the bar's way out finds one there.
+func (p *paint) addonTopEdge() int {
+	if p.round {
+		return 96
+	}
+	return p.s(addonBarH)
+}
+
+// addonPageRoomsFor is the page's rooms as it is drawn: under its name bar, or on the whole screen
+// (full) with no bar.
+func (p *paint) addonPageRoomsFor(full bool) (bar, close, content image.Rectangle) {
+	if full {
+		close, content = p.addonFullRooms()
+		return image.Rectangle{}, close, content
+	}
+	return p.addonPageRooms()
+}
+
 // addonBar is the page's name bar: the add-on's mark (the icon its catalog entry gives it, or its
 // initials) and name, and the way out. It is drawn after the scene, over all of it, and nothing in a
 // scene can move, cover or color it.
@@ -364,6 +418,13 @@ func (r *paint) addonBar(name, icon string, bar, closeAt image.Rectangle, pal sc
 		x = cx + rad + 12
 	}
 	r.text(f, r.fit(f, name, room), x, cy+(f.Metrics().Ascent.Ceil()-f.Metrics().Descent.Ceil())/2, pal.text)
+	r.addonClose(closeAt, pal)
+}
+
+// addonClose is the page's way out, a × in a round button: on the name bar, or over a whole-screen
+// page's scene, drawn after it, so nothing in a scene can cover or move it. Nothing for an empty place
+// (a held page has none).
+func (r *paint) addonClose(closeAt image.Rectangle, pal scenePalette) {
 	if !closeAt.Empty() {
 		crad := float64(closeAt.Dy()) / 2
 		r.roundFill(closeAt, crad, pal.surface(7), pal.surface(5))
@@ -656,7 +717,7 @@ func (d *Display) addonPageNow(h screenHost, id, name string) *addonPageView {
 	d.addon.framePage = addonShown{id: id}
 	d.mu.Unlock()
 	local := d.addonChangedIn(id, addonapi.OnPage, &sc)
-	return &addonPageView{id: id, name: name, icon: addonIcon(id), sc: sc, has: has, held: held, scrolls: scrolls, local: local,
+	return &addonPageView{id: id, name: name, icon: addonIcon(id), sc: sc, has: has, held: held, full: addonFull(id), scrolls: scrolls, local: local,
 		images: func(b *addonapi.Block) ([]byte, string, bool) { return h.Image(id, b) }, pics: addonPics.picture}
 }
 
@@ -690,6 +751,7 @@ type addonDrawn struct {
 		scrolls [maxSceneLists]int
 		close   image.Rectangle
 		held    bool
+		full    bool // drawn on the whole screen (screen.full): a swipe down from the top edge leaves
 	}
 	cardAt struct {
 		id  string
@@ -802,7 +864,8 @@ func (d *Display) addonPageHeld() bool {
 	return d.r.addon.pageAt.id != "" && d.r.addon.pageAt.held
 }
 
-// addonGesture is a finger on the add-on's page: the name bar's way out leaves; a tap on one of its
+// addonGesture is a finger on the add-on's page: the name bar's way out leaves (on a whole-screen page,
+// the × over it, and a swipe down from the top edge); a tap on one of its
 // buttons, chips or list items goes to the add-on; a swipe up or down scrolls the list under it; a swipe
 // in from the left edge is the back gesture, and another left or right swipe the add-on's. While the
 // add-on holds the screen, there is no way out on the bar and swipes go nowhere.
@@ -839,6 +902,11 @@ func (d *Display) addonGesture(g touch.Gesture) {
 			h.Touch(at.id, addonapi.OnPage, id, at.lay.rev)
 		}
 	case touch.SwipeUp, touch.SwipeDown:
+		if g.Kind == touch.SwipeDown && at.full && !at.held && g.Y < r.addonTopEdge() {
+			// A whole-screen page has no bar: a swipe down from the top edge leaves, as the way out does.
+			d.closeAddon()
+			return
+		}
 		if at.held || at.lay == nil {
 			return
 		}
