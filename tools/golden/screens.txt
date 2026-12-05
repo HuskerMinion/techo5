@@ -397,3 +397,6 @@ show/turn-addon-over-page-at-replying-show5.png
 show/turn-addon-over-page-at-replying-show8.png
 spot/turn-addon-over-captions-replying-spot.png
 spot/turn-addon-over-cue-replying-spot.png
+show/turn-addon-turn2-replying-show5.png
+show/turn-addon-turn2-replying-show8.png
+spot/turn-addon-turn2-replying-spot.png

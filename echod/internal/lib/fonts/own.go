@@ -62,12 +62,13 @@ type OwnFont struct {
 
 // ownEntry is one in use: its file, as it was when opened, kept open, and the font read from it.
 type ownEntry struct {
-	file string
-	name string
-	size int64
-	mod  time.Time
-	fh   *os.File
-	font *sfnt.Font
+	file   string
+	name   string
+	family string
+	size   int64
+	mod    time.Time
+	fh     *os.File
+	font   *sfnt.Font
 	// color is its color glyphs, nil for a font with none (color.go).
 	color *colorFont
 }
@@ -141,6 +142,33 @@ func ownByValue(value string) (ownEntry, bool) {
 		}
 	}
 	return ownEntry{}, false
+}
+
+// OwnByName looks up an owner-installed font by its display name, family name, file stem or file
+// name (case-insensitively), excluding auto-fetched CJK and emoji helpers, and returns its OwnValue
+// for Face. Used by turn2 packs that request a font the owner has installed on the setup page.
+func OwnByName(name string) (string, bool) {
+	want := strings.TrimSpace(name)
+	if want == "" {
+		return "", false
+	}
+	Refresh()
+	list := userOwnFonts()
+	for _, e := range list {
+		if n := cleanFontName(e.name); n != "" && strings.EqualFold(n, want) {
+			return OwnValue(e.file), true
+		}
+		if fam := cleanFontName(e.family); fam != "" && strings.EqualFold(fam, want) {
+			return OwnValue(e.file), true
+		}
+	}
+	for _, e := range list {
+		stem := strings.TrimSuffix(e.file, filepath.Ext(e.file))
+		if strings.EqualFold(e.file, want) || (stem != "" && strings.EqualFold(stem, want)) {
+			return OwnValue(e.file), true
+		}
+	}
+	return "", false
 }
 
 // refreshEvery is how often Refresh looks at the folder for a change made by hand.
@@ -296,6 +324,9 @@ func load(files []fileSig) {
 				if entry.name == "" {
 					entry.name = safeFontName(entry.font)
 				}
+				if entry.family == "" {
+					entry.family = safeFontFamily(entry.font)
+				}
 				o.Name = entry.name
 				if mine {
 					total += o.Size
@@ -319,7 +350,7 @@ func load(files []fileSig) {
 				// Its glyphs are still drawn, each as its own outline, in the text's color.
 				slog.Warn("fonts: a font of your own's colors cannot be read", "file", o.File, "err", err)
 			}
-			inUse = append(inUse, ownEntry{file: sig.name, name: name, size: sig.size, mod: sig.mod, fh: fh, font: f, color: c})
+			inUse = append(inUse, ownEntry{file: sig.name, name: name, family: safeFontFamily(f), size: sig.size, mod: sig.mod, fh: fh, font: f, color: c})
 		}
 		if o.Problem != "" {
 			slog.Warn("fonts: a font of your own is not used", "file", o.File, "why", o.Problem)
@@ -452,6 +483,20 @@ func safeFontName(f *sfnt.Font) (name string) {
 		}
 	}()
 	return fontName(f)
+}
+
+// safeFontFamily returns f's cleaned SFNT family name, or "" if absent or reading panics.
+func safeFontFamily(f *sfnt.Font) (name string) {
+	defer func() {
+		if recover() != nil {
+			name = ""
+		}
+	}()
+	var b sfnt.Buffer
+	if s, err := f.Name(&b, sfnt.NameIDFamily); err == nil {
+		return cleanFontName(s)
+	}
+	return ""
 }
 
 func parseFont(r io.ReaderAt) (*sfnt.Font, error) {

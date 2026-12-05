@@ -363,7 +363,7 @@ func turnPackFrames(v *turnPackView, phase string, energy float64, night bool, n
 		dim = night
 	}
 	if len(list) > 0 {
-		fps := max(ph.FPS, 1)
+		fps := max(v.pack.PhaseFPS(phase), 1)
 		i := int(now.Sub(since).Milliseconds() * int64(fps) / 1000)
 		if ph.Once {
 			i = min(i, len(list)-1)
@@ -452,8 +452,8 @@ func turnPackEvery(style string) (time.Duration, bool) {
 		return 0, false
 	}
 	fps := 1
-	for _, ph := range v.pack.Phases {
-		fps = max(fps, ph.FPS)
+	for name, ph := range v.pack.Phases {
+		fps = max(fps, v.pack.PhaseFPS(name))
 		if len(ph.Loud) > 0 {
 			fps = max(fps, 10)
 		}
@@ -492,7 +492,7 @@ func turnPackSettled(v *eqView, failed bool, now time.Time) bool {
 		// must not redraw for hours, as the built-in looks do not.
 		return now.Sub(since) >= turnPackLoopFor
 	}
-	fps := max(ph.FPS, 1)
+	fps := max(p.pack.PhaseFPS(phase), 1)
 	return int(now.Sub(since).Milliseconds()*int64(fps)/1000) >= len(list)-1
 }
 

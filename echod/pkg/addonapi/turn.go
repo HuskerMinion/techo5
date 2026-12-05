@@ -1,9 +1,14 @@
 package addonapi
 
 import (
+	"bytes"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"slices"
 	"strconv"
+	"strings"
 )
 
 // Turn styles from add-ons (turn1): an add-on with the turn.style capability gives the device a look
@@ -85,7 +90,109 @@ const (
 	MaxTurnFPS = 30
 	// MaxTurnLoudSteps is how many loudness frames a phase may have.
 	MaxTurnLoudSteps = 8
+	// MaxTurnHeading is the most characters a phase's custom heading text may have (turn2).
+	MaxTurnHeading = 32
+	// MaxTurnLetterSpacing is the widest extra letter spacing a pack's words may ask for, in pixels at
+	// the Show 5 scale (turn2).
+	MaxTurnLetterSpacing = 8
+	// MaxTurnFont is the most characters a pack's installed font name may have (turn2).
+	MaxTurnFont = 80
 )
+
+// Where a pack's heading goes relative to the turn's words (TurnHeading.Position, turn2).
+const (
+	TurnHeadingAbove = "above"
+	TurnHeadingBelow = "below"
+)
+
+// TurnHeadingPhases are the phases a pack's heading may name (turn2).
+var TurnHeadingPhases = []string{TurnListening, TurnThinking, TurnReplying}
+
+// TurnHeadingPhase is the heading shown for one phase (turn2): either the add-on's own short text (at
+// most MaxTurnHeading characters) or PhaseName set to show the device's own translated phase name.
+type TurnHeadingPhase struct {
+	Text      string `json:"text,omitempty"`
+	PhaseName bool   `json:"phase_name,omitempty"`
+}
+
+// TurnHeading is a short heading the device draws above or below the turn's words for listening,
+// thinking and replying (turn2). Position defaults to TurnHeadingAbove when left out.
+type TurnHeading struct {
+	Position string                      `json:"position,omitempty"`
+	Phases   map[string]TurnHeadingPhase `json:"phases,omitempty"`
+}
+
+// PositionOr is where the heading goes: the pack's position, or TurnHeadingAbove when left out.
+func (h *TurnHeading) PositionOr() string {
+	if h == nil || h.Position == "" {
+		return TurnHeadingAbove
+	}
+	return h.Position
+}
+
+// Word weights, vertical alignments, and picture-only mode for a turn2 pack (TurnWords).
+const (
+	TurnWeightRegular = "regular"
+	TurnWeightBold    = "bold"
+
+	TurnAlignTop    = "top"
+	TurnAlignCenter = "center"
+	TurnAlignBottom = "bottom"
+
+	TurnWordsNone = "none"
+)
+
+// TurnWords sets how the device draws what was heard and the answer in a turn2 pack. In JSON it is
+// either the string "none" (a picture-only look: the device draws no heard or answer text) or an object
+// naming colors, weight, letter spacing and vertical alignment beside the picture.
+type TurnWords struct {
+	None          bool   `json:"-"`
+	HeardColor    string `json:"heard_color,omitempty"`
+	ReplyColor    string `json:"reply_color,omitempty"`
+	Weight        string `json:"weight,omitempty"`
+	LetterSpacing int    `json:"letter_spacing,omitempty"`
+	Align         string `json:"align,omitempty"`
+}
+
+type turnWordsObject TurnWords
+
+// MarshalJSON encodes TurnWords as the string "none" when None is set, or as its JSON object otherwise.
+func (w TurnWords) MarshalJSON() ([]byte, error) {
+	if w.None {
+		return []byte(`"none"`), nil
+	}
+	return json.Marshal(turnWordsObject(w))
+}
+
+// UnmarshalJSON decodes either the string "none" or a TurnWords object strictly.
+func (w *TurnWords) UnmarshalJSON(b []byte) error {
+	trimmed := bytes.TrimSpace(b)
+	if bytes.Equal(trimmed, []byte("null")) {
+		return nil
+	}
+	if len(trimmed) > 0 && trimmed[0] == '"' {
+		var s string
+		if err := json.Unmarshal(trimmed, &s); err != nil {
+			return err
+		}
+		if s != TurnWordsNone {
+			return fmt.Errorf("words is %q or an object, not %q", TurnWordsNone, s)
+		}
+		*w = TurnWords{None: true}
+		return nil
+	}
+	var obj turnWordsObject
+	d := json.NewDecoder(bytes.NewReader(trimmed))
+	d.DisallowUnknownFields()
+	if err := d.Decode(&obj); err != nil {
+		return err
+	}
+	if _, err := d.Token(); !errors.Is(err, io.EOF) {
+		return errors.New("something follows words")
+	}
+	*w = TurnWords(obj)
+	return nil
+}
 
 // TurnFrame is a turn.frame: one picture of the add-on's turn pack, a JPEG, a PNG or a WebP of at most
 // MaxImage bytes and MaxTurnFrameSide pixels a side, kept by its name until turn.clear, another put of
@@ -127,7 +234,19 @@ type TurnPack struct {
 	// behind them. Left out, it is DefaultTurnShade.
 	Shade *float64 `json:"shade,omitempty"`
 	// At is where the pictures go over a page, when Place's room is not what the look wants.
-	At     *TurnAt              `json:"at,omitempty"`
+	At *TurnAt `json:"at,omitempty"`
+	// FPS is the pack's default frame rate (1 to MaxTurnFPS) for phases whose own fps is left out
+	// (turn2). A phase's own fps overrides it.
+	FPS int `json:"fps,omitempty"`
+	// Heading is a short heading the device draws above or below the turn's words for listening,
+	// thinking and replying (turn2).
+	Heading *TurnHeading `json:"heading,omitempty"`
+	// Words sets how the device draws what was heard and the answer, or "none" for a picture-only look
+	// (turn2).
+	Words *TurnWords `json:"words,omitempty"`
+	// Font names a font the owner has installed on the setup page (turn2). If the device has no such
+	// font installed, it falls back to its own font silently.
+	Font   string               `json:"font,omitempty"`
 	Phases map[string]TurnPhase `json:"phases,omitempty"`
 	// Ring is the look on the light ring, for devices with one (the Dots): listening, thinking and
 	// replying, the phases the ring shows a turn in. A pack may have only Phases (a screen look), only
@@ -168,6 +287,11 @@ func RingColor(s string) (r, g, b uint8, ok bool) {
 	if len(s) != 6 {
 		return 0, 0, 0, false
 	}
+	for i := range 6 {
+		if !isHexDigit(s[i]) {
+			return 0, 0, 0, false
+		}
+	}
 	var v [3]uint8
 	for i := range 3 {
 		n, err := strconv.ParseUint(s[2*i:2*i+2], 16, 8)
@@ -177,6 +301,34 @@ func RingColor(s string) (r, g, b uint8, ok bool) {
 		v[i] = uint8(n)
 	}
 	return v[0], v[1], v[2], true
+}
+
+// ParseHexColor reads a CSS hex color, "#rrggbb".
+func ParseHexColor(s string) (r, g, b uint8, ok bool) {
+	if len(s) != 7 || s[0] != '#' {
+		return 0, 0, 0, false
+	}
+	return RingColor(s[1:])
+}
+
+func isHexDigit(c byte) bool {
+	return c >= '0' && c <= '9' || c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F'
+}
+
+// WordsNone is whether the pack asks for a picture-only turn with no heard or answer words (turn2).
+func (p *TurnPack) WordsNone() bool {
+	return p != nil && p.Words != nil && p.Words.None
+}
+
+// PhaseFPS is the frame rate a phase plays at: the phase's own fps when set, or the pack's fps (turn2).
+func (p *TurnPack) PhaseFPS(name string) int {
+	if p == nil {
+		return 0
+	}
+	if fps := p.Phase(name).FPS; fps > 0 {
+		return fps
+	}
+	return p.FPS
 }
 
 // OverPage is whether the pack asks for its pictures to be laid over the page that is up, rather than
@@ -269,6 +421,9 @@ func ValidTurnPack(p *TurnPack, has func(string) bool) error {
 		if p.Over != "" || p.Shade != nil || p.At != nil {
 			return bad("a pack with no phases for the screen is drawn over nothing, and has no shade or place")
 		}
+		if p.FPS != 0 || p.Heading != nil || p.Words != nil || p.Font != "" {
+			return bad("a pack with no phases for the screen has no fps, heading, words or font")
+		}
 		return nil
 	}
 	if p.Over != "" && (len(p.Over) > MaxTurnOver || !validTurnOver(p.Over)) {
@@ -291,6 +446,23 @@ func ValidTurnPack(p *TurnPack, has func(string) bool) error {
 	if p.Place != TurnAbove && p.Place != TurnBeside {
 		return bad("a pack's place is %q or %q, not %q", TurnAbove, TurnBeside, p.Place)
 	}
+	if p.FPS < 0 || p.FPS > MaxTurnFPS {
+		return bad("a pack plays 1 to %d frames a second, not %d", MaxTurnFPS, p.FPS)
+	}
+	if err := validTurnHeading(p.Heading); err != nil {
+		return err
+	}
+	if err := validTurnWords(p.Words); err != nil {
+		return err
+	}
+	if p.Font != "" {
+		if err := words("a pack's font", p.Font, MaxTurnFont, false); err != nil {
+			return err
+		}
+		if strings.TrimSpace(p.Font) == "" {
+			return bad("a pack's font is blank")
+		}
+	}
 	if _, ok := p.Phases[TurnListening]; !ok {
 		return bad("a pack needs the %s phase; the others borrow from it", TurnListening)
 	}
@@ -302,8 +474,17 @@ func ValidTurnPack(p *TurnPack, has func(string) bool) error {
 		if len(ph.Frames) == 0 && len(ph.Loud) == 0 {
 			return bad("%s has no frames", what)
 		}
-		if len(ph.Frames) > 0 && (ph.FPS < 1 || ph.FPS > MaxTurnFPS) {
+		if ph.FPS < 0 || ph.FPS > MaxTurnFPS {
 			return bad("%s plays 1 to %d frames a second, not %d", what, MaxTurnFPS, ph.FPS)
+		}
+		if len(ph.Frames) > 0 {
+			fps := ph.FPS
+			if fps == 0 {
+				fps = p.FPS
+			}
+			if fps < 1 || fps > MaxTurnFPS {
+				return bad("%s plays 1 to %d frames a second, not %d", what, MaxTurnFPS, fps)
+			}
 		}
 		if len(ph.Loud) > 0 {
 			if name != TurnListening && name != TurnReplying {
@@ -372,6 +553,69 @@ func validRing(ring map[string]TurnRing) error {
 
 // bad is a bad_request.
 func bad(format string, a ...any) *Error { return Errorf(CodeBadRequest, format, a...) }
+
+// validTurnHeading checks a pack's per-phase heading settings (turn2).
+func validTurnHeading(h *TurnHeading) error {
+	if h == nil {
+		return nil
+	}
+	if h.Position != "" && h.Position != TurnHeadingAbove && h.Position != TurnHeadingBelow {
+		return bad("a pack's heading position is %q or %q, not %q", TurnHeadingAbove, TurnHeadingBelow, h.Position)
+	}
+	if len(h.Phases) == 0 {
+		return bad("a pack's heading names at least one phase (%v)", TurnHeadingPhases)
+	}
+	for name, ph := range h.Phases {
+		if !slices.Contains(TurnHeadingPhases, name) {
+			return bad("a pack's heading phases are %v, not %q", TurnHeadingPhases, name)
+		}
+		if ph.PhaseName && ph.Text != "" {
+			return bad("the %s heading sets text or phase_name, not both", name)
+		}
+		if !ph.PhaseName {
+			if err := words(fmt.Sprintf("the %s heading", name), ph.Text, MaxTurnHeading, false); err != nil {
+				return err
+			}
+			if strings.TrimSpace(ph.Text) == "" {
+				return bad("the %s heading needs text or phase_name", name)
+			}
+		}
+	}
+	return nil
+}
+
+// validTurnWords checks a pack's words styling (turn2).
+func validTurnWords(w *TurnWords) error {
+	if w == nil {
+		return nil
+	}
+	if w.None {
+		if w.HeardColor != "" || w.ReplyColor != "" || w.Weight != "" || w.LetterSpacing != 0 || w.Align != "" {
+			return bad("words %q carries no color, weight, letter_spacing or align", TurnWordsNone)
+		}
+		return nil
+	}
+	if w.HeardColor != "" {
+		if _, _, _, ok := ParseHexColor(w.HeardColor); !ok {
+			return bad("words heard_color is #rrggbb, not %q", w.HeardColor)
+		}
+	}
+	if w.ReplyColor != "" {
+		if _, _, _, ok := ParseHexColor(w.ReplyColor); !ok {
+			return bad("words reply_color is #rrggbb, not %q", w.ReplyColor)
+		}
+	}
+	if w.Weight != "" && w.Weight != TurnWeightRegular && w.Weight != TurnWeightBold {
+		return bad("words weight is %q or %q, not %q", TurnWeightRegular, TurnWeightBold, w.Weight)
+	}
+	if w.LetterSpacing < 0 || w.LetterSpacing > MaxTurnLetterSpacing {
+		return bad("words letter_spacing is 0 to %d, not %d", MaxTurnLetterSpacing, w.LetterSpacing)
+	}
+	if w.Align != "" && w.Align != TurnAlignTop && w.Align != TurnAlignCenter && w.Align != TurnAlignBottom {
+		return bad("words align is %q, %q or %q, not %q", TurnAlignTop, TurnAlignCenter, TurnAlignBottom, w.Align)
+	}
+	return nil
+}
 
 // validTurnOver is whether s is spelled as a turn screen's name is: a lowercase letter, then lowercase
 // letters, digits and underscores.

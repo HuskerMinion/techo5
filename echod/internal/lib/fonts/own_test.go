@@ -453,3 +453,28 @@ func TestOwnFontOfferedAsPrimaryWithFallback(t *testing.T) {
 		t.Fatal("missing glyph did not fall back to Go")
 	}
 }
+
+// OwnByName finds an owner-installed font by display name, file stem or file name, ignores
+// auto-fetched helpers, and reports false for fonts not installed.
+func TestOwnByName(t *testing.T) {
+	dir := ownDir(t)
+	comic, err := files.ReadFile("files/comicneue/Regular.ttf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, dir, "MyDisplay.ttf", comic)
+	write(t, dir, "zz-noto-emoji.ttf", comic)
+	Rescan()
+
+	want := OwnValue("MyDisplay.ttf")
+	for _, query := range []string{"Comic Neue", "comic neue", "Comic Neue Regular", "MyDisplay", "mydisplay.ttf"} {
+		if got, ok := OwnByName(query); !ok || got != want {
+			t.Errorf("OwnByName(%q) = %q, %v; want %q, true", query, got, ok, want)
+		}
+	}
+	for _, miss := range []string{"", "   ", "NotInstalled", "zz-noto-emoji", "zz-noto-emoji.ttf"} {
+		if got, ok := OwnByName(miss); ok {
+			t.Errorf("OwnByName(%q) = %q, true; want false", miss, got)
+		}
+	}
+}

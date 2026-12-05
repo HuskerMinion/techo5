@@ -174,3 +174,90 @@ func TestTurnNoScreen(t *testing.T) {
 		t.Errorf("the pack on a device with no screen: %v %+v", ok, got)
 	}
 }
+
+// turn2 fields (heading, words, font, pack fps and per-phase fps override) pass through SetTurnPack
+// to TurnPack intact, and invalid turn2 fields are refused.
+func TestTurnPackTurn2(t *testing.T) {
+	r := newRig(t, everything)
+	k := &turnSink{}
+	r.s.SetTurn(k)
+	c := r.dial()
+	for _, n := range []string{"a", "b"} {
+		if _, err := c.PutTurnFrame(ctx(t), n, pngBytes(t, 60, 60)); err != nil {
+			t.Fatal(n, err)
+		}
+	}
+	pack := addonapi.TurnPack{
+		Place: addonapi.TurnBeside,
+		FPS:   6,
+		Font:  "Orbitron",
+		Heading: &addonapi.TurnHeading{
+			Position: addonapi.TurnHeadingBelow,
+			Phases: map[string]addonapi.TurnHeadingPhase{
+				addonapi.TurnListening: {PhaseName: true},
+				addonapi.TurnThinking:  {Text: "Working"},
+				addonapi.TurnReplying:  {Text: "Answer"},
+			},
+		},
+		Words: &addonapi.TurnWords{
+			HeardColor:    "#99aabb",
+			ReplyColor:    "#69f0ae",
+			Weight:        addonapi.TurnWeightBold,
+			LetterSpacing: 4,
+			Align:         addonapi.TurnAlignBottom,
+		},
+		Phases: map[string]addonapi.TurnPhase{
+			addonapi.TurnListening: {Frames: []string{"a"}},
+			addonapi.TurnThinking:  {Frames: []string{"b"}, FPS: 15},
+		},
+	}
+	if err := c.SetTurnPack(ctx(t), pack); err != nil {
+		t.Fatalf("valid turn2 pack refused: %v", err)
+	}
+	got, ok := r.s.TurnPack("meals")
+	if !ok {
+		t.Fatal("pack missing after SetTurnPack")
+	}
+	if got.Pack.FPS != 6 || got.Pack.PhaseFPS(addonapi.TurnListening) != 6 || got.Pack.PhaseFPS(addonapi.TurnThinking) != 15 {
+		t.Errorf("fps = %d, listening = %d, thinking = %d", got.Pack.FPS, got.Pack.PhaseFPS(addonapi.TurnListening), got.Pack.PhaseFPS(addonapi.TurnThinking))
+	}
+	if got.Pack.Font != "Orbitron" {
+		t.Errorf("font = %q, want Orbitron", got.Pack.Font)
+	}
+	if got.Pack.Heading == nil || got.Pack.Heading.Position != addonapi.TurnHeadingBelow ||
+		!got.Pack.Heading.Phases[addonapi.TurnListening].PhaseName ||
+		got.Pack.Heading.Phases[addonapi.TurnThinking].Text != "Working" {
+		t.Errorf("heading = %+v", got.Pack.Heading)
+	}
+	if got.Pack.Words == nil || got.Pack.Words.HeardColor != "#99aabb" || got.Pack.Words.ReplyColor != "#69f0ae" ||
+		got.Pack.Words.Weight != addonapi.TurnWeightBold || got.Pack.Words.LetterSpacing != 4 ||
+		got.Pack.Words.Align != addonapi.TurnAlignBottom {
+		t.Errorf("words = %+v", got.Pack.Words)
+	}
+
+	// Picture-only words "none" also carries through.
+	picOnly := addonapi.TurnPack{
+		Place:  addonapi.TurnAbove,
+		FPS:    3,
+		Words:  &addonapi.TurnWords{None: true},
+		Phases: map[string]addonapi.TurnPhase{addonapi.TurnListening: {Frames: []string{"a"}}},
+	}
+	if err := c.SetTurnPack(ctx(t), picOnly); err != nil {
+		t.Fatalf("words none pack refused: %v", err)
+	}
+	got, ok = r.s.TurnPack("meals")
+	if !ok || !got.Pack.WordsNone() {
+		t.Fatalf("words none lost: ok=%v words=%+v", ok, got.Pack.Words)
+	}
+
+	// An invalid turn2 field is refused and leaves the previous pack in place.
+	bad := pack
+	bad.Words = &addonapi.TurnWords{ReplyColor: "notacolor"}
+	if err := c.SetTurnPack(ctx(t), bad); code(err) != addonapi.CodeBadRequest {
+		t.Errorf("bad reply_color: %v", err)
+	}
+	got, ok = r.s.TurnPack("meals")
+	if !ok || !got.Pack.WordsNone() {
+		t.Errorf("refused pack replaced the prior pack: ok=%v words=%+v", ok, got.Pack.Words)
+	}
+}
