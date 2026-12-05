@@ -1,0 +1,59 @@
+import { Theme } from "theme.slint";
+
+// The assistant's turn: bars while it listens or speaks, then what was heard and answered.
+export component Voice inherits Rectangle {
+    in property <string> phase;
+    in property <string> heard;
+    in property <string> reply;
+    in property <bool> failed;
+    callback tapped;
+
+    property <bool> lively: root.phase == "listening" || root.phase == "replying";
+    property <bool> has-words: root.heard != "" || root.reply != "";
+
+    width: 100%;
+    height: 100%;
+    background: black;
+
+    for i in 21: Rectangle {
+        property <float> wave: root.lively ? abs(sin((animation-tick() / 1s) * 220deg + i * 37deg))
+            : root.phase == "thinking" ? 0.15 + 0.15 * sin((animation-tick() / 1s) * 360deg - i * 25deg)
+            : 0;
+        property <float> shape: 1 - abs(i - 10) / 13;
+        property <length> tall: root.has-words ? 120px : 300px;
+        x: 244px + i * 38px;
+        height: 22px + self.tall * self.wave * self.shape;
+        y: (root.has-words ? 150px : 360px) - self.height / 2;
+        width: 22px;
+        border-radius: 11px;
+        background: root.failed ? #e8a07c : Theme.accent;
+    }
+
+    Text {
+        x: 120px;
+        y: root.has-words ? 260px : 620px;
+        width: 1040px;
+        horizontal-alignment: center;
+        text: root.failed ? "Non ho potuto rispondere"
+            : root.heard != "" ? root.heard
+            : root.phase == "thinking" ? "Ci penso" : "Ti ascolto";
+        font-size: 36px;
+        color: Theme.dim;
+        wrap: word-wrap;
+    }
+
+    if root.reply != "": Text {
+        x: 120px;
+        y: 370px;
+        width: 1040px;
+        height: 390px;
+        horizontal-alignment: center;
+        text: root.reply;
+        font-size: 46px;
+        color: Theme.text;
+        wrap: word-wrap;
+        overflow: elide;
+    }
+
+    TouchArea { clicked => { root.tapped(); } }
+}

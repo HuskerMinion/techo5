@@ -1,0 +1,228 @@
+import "../../echod/internal/lib/fonts/files/inter/Regular.ttf";
+import "../../echod/internal/lib/fonts/files/inter/Bold.ttf";
+// The clock's digits: Unbounded, SIL Open Font License (fonts/unbounded/OFL.txt).
+import "fonts/unbounded/Unbounded.ttf";
+import { Theme, IconButton } from "theme.slint";
+import { Voice } from "voice.slint";
+import { Timers, TimerRow } from "timers.slint";
+import { Sheet } from "sheet.slint";
+import { Settings, SettingsRow, SettingsAction, SettingsOption } from "settings.slint";
+
+export { TimerRow, SettingsRow, SettingsAction, SettingsOption }
+
+export component Main inherits Window {
+    width: 1280px;
+    height: 800px;
+    background: black;
+    default-font-family: "Inter";
+
+    // The clock
+    in property <string> time: "00:00";
+    in property <string> date;
+
+    // The daemon's state
+    in property <string> phase: "idle";
+    in property <string> heard;
+    in property <string> reply;
+    in property <bool> failed;
+    in property <float> volume;
+    in property <float> brightness;
+    in property <bool> mic-on: true;
+    in property <[TimerRow]> timers;
+    in property <bool> volume-hint;
+
+    // The full settings
+    in property <bool> settings-open;
+    in property <[string]> categories;
+    in property <int> category;
+    in property <string> settings-title;
+    in property <string> settings-blurb;
+    in property <string> settings-note;
+    in property <[SettingsAction]> settings-actions;
+    in property <[SettingsRow]> settings-rows;
+    in property <string> picker;
+    in property <[SettingsOption]> options;
+    in property <int> chosen;
+    in-out property <length> rows-offset;
+    in-out property <length> options-offset;
+    callback tap(string, int, string, int, int, string);
+
+    // The daemon's words reach the screen as they come, and only characters found in these files are
+    // built into the program: these are the ones its labels and answers can need.
+    property <string> glyphs: "àáâäãåçèéêëìíîïñòóôöõùúûüýÀÁÂÄÇÈÉÊËÌÍÎÏÑÒÓÔÖÙÚÛÜßœŒæÆøØ¿¡°€£¥§©®±×÷•·‘’‚“”„«»‹›\u{2013}\u{2014}−→←↑↓✓`";
+
+    // Which page, and whether the settings are pulled down
+    in-out property <int> page: 0;
+    in-out property <bool> sheet-open;
+
+    callback talk;
+    callback set-volume(float);
+    callback set-brightness(float);
+    callback set-mic(bool);
+    callback start-timer(int);
+    callback cancel-timer(string);
+    callback all-settings;
+
+    // Home: the time
+    if root.page == 0: Rectangle {
+        Text {
+            y: 190px;
+            width: 100%;
+            horizontal-alignment: center;
+            text: root.time;
+            font-family: "Unbounded";
+            font-size: 230px;
+            font-weight: 900;
+            color: Theme.text;
+        }
+        Text {
+            y: 510px;
+            width: 100%;
+            horizontal-alignment: center;
+            text: root.date;
+            font-size: 38px;
+            font-weight: 700;
+            letter-spacing: 5px;
+            color: Theme.dim;
+        }
+        if root.timers.length > 0: Text {
+            y: 620px;
+            width: 100%;
+            horizontal-alignment: center;
+            text: "Timer " + root.timers[0].left;
+            font-size: 36px;
+            color: Theme.accent;
+            TouchArea { clicked => { root.page = 1; } }
+        }
+        // The microphone is off: a red badge, which turns it back on
+        if !root.mic-on: Rectangle {
+            x: 28px;
+            y: 24px;
+            width: 72px;
+            height: 72px;
+            border-radius: 22px;
+            background: #e5484d;
+            Image {
+                source: @image-url("icons/microphone-3-off-bold.svg");
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+            }
+            TouchArea { clicked => { root.set-mic(true); } }
+        }
+    }
+
+    if root.page == 1: Timers {
+        timers: root.timers;
+        start(seconds) => { root.start-timer(seconds); }
+        cancel(id) => { root.cancel-timer(id); }
+    }
+
+    // Small icon buttons, top right: clock, talk, timers, settings
+    IconButton {
+        x: 944px;
+        y: 24px;
+        active: root.page == 0;
+        clicked => { root.page = 0; }
+        Image {
+            source: @image-url("icons/clock-circle-bold.svg");
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+        }
+    }
+    IconButton {
+        x: 1024px;
+        y: 24px;
+        clicked => { root.talk(); }
+        Image {
+            source: @image-url("icons/microphone-3-bold.svg");
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+        }
+    }
+    IconButton {
+        x: 1104px;
+        y: 24px;
+        active: root.page == 1;
+        clicked => { root.page = 1; }
+        Image {
+            source: @image-url("icons/hourglass-bold.svg");
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+        }
+    }
+    IconButton {
+        x: 1184px;
+        y: 24px;
+        active: root.sheet-open;
+        clicked => { root.sheet-open = true; }
+        Image {
+            source: @image-url("icons/tuning-2-bold.svg");
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+        }
+    }
+
+    // The volume, for a moment after it changes
+    if root.volume-hint && !root.sheet-open && root.phase == "idle": Rectangle {
+        x: 390px;
+        y: 740px;
+        width: 500px;
+        height: 12px;
+        border-radius: 6px;
+        background: Theme.track;
+        Rectangle {
+            x: 0;
+            width: parent.width * root.volume;
+            border-radius: 6px;
+            background: Theme.text;
+        }
+    }
+
+    // Swipe down from the top edge opens the settings
+    TouchArea {
+        x: 120px;
+        y: 0;
+        width: 800px;
+        height: 90px;
+        moved => {
+            if (self.mouse-y - self.pressed-y > 50px) {
+                root.sheet-open = true;
+            }
+        }
+    }
+
+    if root.settings-open: Settings {
+        categories: root.categories;
+        category: root.category;
+        title: root.settings-title;
+        blurb: root.settings-blurb;
+        note: root.settings-note;
+        actions: root.settings-actions;
+        rows: root.settings-rows;
+        picker: root.picker;
+        options: root.options;
+        chosen: root.chosen;
+        rows-offset <=> root.rows-offset;
+        options-offset <=> root.options-offset;
+        tap(target, cat, id, part, which, label) => { root.tap(target, cat, id, part, which, label); }
+    }
+
+    if root.phase != "idle": Voice {
+        phase: root.phase;
+        heard: root.heard;
+        reply: root.reply;
+        failed: root.failed;
+        tapped => { root.talk(); }
+    }
+
+    Sheet {
+        open <=> root.sheet-open;
+        volume: root.volume;
+        brightness: root.brightness;
+        mic-on: root.mic-on;
+        set-volume(v) => { root.set-volume(v); }
+        set-brightness(v) => { root.set-brightness(v); }
+        set-mic(on) => { root.set-mic(on); }
+        all-settings => { root.all-settings(); }
+    }
+}
