@@ -1,0 +1,97 @@
+// Colours and the few controls the pages share.
+
+export global Theme {
+    out property <color> text: #f2f4f5;
+    out property <color> dim: #7d868c;
+    out property <color> accent: #7cc4e8;
+    out property <color> surface: #14181b;
+    out property <color> track: #2a3238;
+    out property <color> sheet: #0d1012;
+}
+
+export component IconButton inherits Rectangle {
+    in property <bool> active;
+    callback clicked;
+    width: 72px;
+    height: 72px;
+    border-radius: 36px;
+    background: touch.pressed ? Theme.track : root.active ? Theme.surface : transparent;
+    touch := TouchArea { clicked => { root.clicked(); } }
+}
+
+export component PillButton inherits Rectangle {
+    in property <string> text;
+    callback clicked;
+    height: 84px;
+    border-radius: 42px;
+    background: touch.pressed ? Theme.track : Theme.surface;
+    Text {
+        width: 100%;
+        height: 100%;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        text: root.text;
+        font-size: 32px;
+        color: Theme.text;
+    }
+    touch := TouchArea { clicked => { root.clicked(); } }
+}
+
+// A value from 0 to 1. It follows `source` except while a finger is on it.
+export component Slider inherits Rectangle {
+    in property <float> source;
+    property <float> held;
+    property <float> shown: touch.pressed ? root.held : root.source;
+    callback picked(float);
+    height: 80px;
+    Rectangle {
+        y: (parent.height - self.height) / 2;
+        height: 14px;
+        border-radius: 7px;
+        background: Theme.track;
+        Rectangle {
+            x: 0;
+            width: parent.width * root.shown;
+            border-radius: 7px;
+            background: Theme.accent;
+        }
+    }
+    Rectangle {
+        x: (parent.width - self.width) * root.shown;
+        y: (parent.height - self.height) / 2;
+        width: 44px;
+        height: 44px;
+        border-radius: 22px;
+        background: Theme.text;
+    }
+    touch := TouchArea {
+        function pick() {
+            root.held = clamp(self.mouse-x / self.width, 0, 1);
+            root.picked(root.held);
+        }
+        pointer-event(event) => {
+            if (event.kind == PointerEventKind.down) { self.pick(); }
+        }
+        moved => { self.pick(); }
+    }
+}
+
+export component Switch inherits Rectangle {
+    in property <bool> on;
+    callback toggled(bool);
+    width: 96px;
+    height: 52px;
+    border-radius: 26px;
+    background: root.on ? Theme.accent : Theme.track;
+    animate background { duration: 180ms; }
+    Rectangle {
+        x: root.on ? parent.width - self.width - 6px : 6px;
+        y: 6px;
+        width: 40px;
+        height: 40px;
+        border-radius: 20px;
+        background: Theme.text;
+        animate x { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+    }
+    TouchArea { clicked => { root.toggled(!root.on); } }
+}

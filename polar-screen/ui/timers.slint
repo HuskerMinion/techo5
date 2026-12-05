@@ -1,0 +1,76 @@
+import { ListView } from "std-widgets.slint";
+import { Theme, PillButton } from "theme.slint";
+
+export struct TimerRow {
+    id: string,
+    label: string,
+    left: string,
+}
+
+export component Timers inherits Rectangle {
+    in property <[TimerRow]> timers;
+    callback start(int);
+    callback cancel(string);
+
+    width: 100%;
+    height: 100%;
+
+    Text { x: 80px; y: 36px; text: "Timer"; font-size: 44px; font-weight: 700; color: Theme.text; }
+
+    for minutes[i] in [1, 5, 10, 30]: PillButton {
+        x: 80px + i * 285px;
+        y: 140px;
+        width: 265px;
+        text: minutes + " min";
+        clicked => { root.start(minutes * 60); }
+    }
+
+    if root.timers.length == 0: Text {
+        y: 420px;
+        width: 100%;
+        horizontal-alignment: center;
+        text: "Nessun timer in corso";
+        font-size: 34px;
+        color: Theme.dim;
+    }
+
+    ListView {
+        x: 80px;
+        y: 260px;
+        width: 1120px;
+        height: 520px;
+        for timer in root.timers: Rectangle {
+            height: 120px;
+            Rectangle {
+                height: 106px;
+                border-radius: 22px;
+                background: Theme.surface;
+                Text {
+                    x: 32px;
+                    height: 100%;
+                    vertical-alignment: center;
+                    text: timer.left;
+                    font-size: 56px;
+                    font-weight: 700;
+                    color: Theme.text;
+                }
+                Text {
+                    x: 320px;
+                    height: 100%;
+                    vertical-alignment: center;
+                    text: timer.label;
+                    font-size: 30px;
+                    color: Theme.dim;
+                }
+                PillButton {
+                    x: parent.width - self.width - 16px;
+                    y: 11px;
+                    width: 200px;
+                    background: Theme.track;
+                    text: "Annulla";
+                    clicked => { root.cancel(timer.id); }
+                }
+            }
+        }
+    }
+}

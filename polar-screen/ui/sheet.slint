@@ -1,0 +1,80 @@
+import { Theme, PillButton, Slider, Switch } from "theme.slint";
+
+// The quick settings, pulled down from the top. A swipe up or a tap below shuts them.
+export component Sheet inherits Rectangle {
+    in-out property <bool> open;
+    in property <float> volume;
+    in property <float> brightness;
+    in property <bool> mic-on;
+    callback set-volume(float);
+    callback set-brightness(float);
+    callback set-mic(bool);
+    callback all-settings;
+
+    width: 100%;
+    height: 100%;
+    visible: root.open || panel.y > -panel.height;
+
+    if root.open: TouchArea { clicked => { root.open = false; } }
+
+    panel := Rectangle {
+        x: 0;
+        y: root.open ? 0px : -self.height;
+        width: 100%;
+        height: 540px;
+        background: Theme.sheet;
+        animate y { duration: 320ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+
+        TouchArea {
+            moved => {
+                if (self.pressed-y - self.mouse-y > 60px) {
+                    root.open = false;
+                }
+            }
+        }
+
+        Text { x: 80px; y: 36px; text: "Impostazioni"; font-size: 44px; font-weight: 700; color: Theme.text; }
+        PillButton {
+            x: 880px;
+            y: 24px;
+            width: 320px;
+            height: 72px;
+            text: "Tutte";
+            clicked => {
+                root.open = false;
+                root.all-settings();
+            }
+        }
+        Text { x: 80px; y: 150px; text: "Volume"; font-size: 30px; color: Theme.dim; }
+        Slider {
+            x: 320px;
+            y: 128px;
+            width: 880px;
+            source: root.volume;
+            picked(v) => { root.set-volume(v); }
+        }
+        Text { x: 80px; y: 260px; text: "Luminosità"; font-size: 30px; color: Theme.dim; }
+        Slider {
+            x: 320px;
+            y: 238px;
+            width: 880px;
+            source: root.brightness;
+            picked(v) => { root.set-brightness(v); }
+        }
+        Text { x: 80px; y: 372px; text: "Microfono"; font-size: 30px; color: Theme.dim; }
+        Switch {
+            x: 320px;
+            y: 364px;
+            on: root.mic-on;
+            toggled(on) => { root.set-mic(on); }
+        }
+        Rectangle {
+            x: (parent.width - self.width) / 2;
+            y: 470px;
+            width: 200px;
+            height: 60px;
+            Rectangle { y: 27px; width: 100%; height: 6px; border-radius: 3px; background: #3a444b; }
+            TouchArea { clicked => { root.open = false; } }
+        }
+    }
+}

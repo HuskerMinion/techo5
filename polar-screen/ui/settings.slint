@@ -1,0 +1,370 @@
+// The full settings. What they hold comes from the daemon; a tap goes back as where it landed.
+
+import { ListView } from "std-widgets.slint";
+import { Theme, PillButton, Switch } from "theme.slint";
+
+export struct SettingsRow {
+    id: string,
+    label: string,
+    sub: string,
+    kind: string,
+    value: string,
+    on: bool,
+    button: string,
+    days: [bool],
+    swatches: [color],
+    row-tap: bool,
+    locked: bool,
+}
+
+export struct SettingsAction {
+    id: string,
+    label: string,
+    danger: bool,
+}
+
+export struct SettingsOption {
+    label: string,
+    swatched: bool,
+    ground: color,
+    accent: color,
+}
+
+// Which part of a row, as the daemon counts them.
+global Part {
+    out property <int> main: 0;
+    out property <int> minus: 1;
+    out property <int> plus: 2;
+    out property <int> extra: 3;
+    out property <int> row: 4;
+    out property <int> day: 5;
+}
+
+component Chip inherits Rectangle {
+    in property <string> text;
+    in property <color> ink: Theme.text;
+    in property <color> fill: Theme.track;
+    callback clicked;
+    height: 68px;
+    width: max(68px, words.preferred-width + 44px);
+    border-radius: 34px;
+    background: touch.pressed ? #3a444b : root.fill;
+    words := Text {
+        width: 100%;
+        height: 100%;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        text: root.text;
+        font-size: 28px;
+        color: root.ink;
+    }
+    touch := TouchArea { clicked => { root.clicked(); } }
+}
+
+component SettingLine inherits Rectangle {
+    in property <SettingsRow> data;
+    callback tapped(int, int);
+
+    property <bool> heading: data.kind == "heading";
+    property <bool> stacked: data.kind == "days" || data.kind == "swatches";
+
+    height: root.heading ? 64px : root.stacked ? 170px : 112px;
+
+    if root.heading: Text {
+        x: 8px;
+        height: 100%;
+        vertical-alignment: bottom;
+        text: root.data.label;
+        font-size: 28px;
+        font-weight: 700;
+        color: Theme.accent;
+    }
+
+    if !root.heading: Rectangle {
+        height: parent.height - 12px;
+        y: 0;
+        border-radius: 20px;
+        background: Theme.surface;
+
+        TouchArea {
+            clicked => {
+                if (root.data.id != "") {
+                    root.tapped(root.data.row-tap ? Part.row : Part.main, 0);
+                }
+            }
+        }
+
+        HorizontalLayout {
+            x: 24px;
+            width: parent.width - 40px;
+            height: root.stacked ? 70px : parent.height;
+            spacing: 16px;
+
+            VerticalLayout {
+                alignment: center;
+                horizontal-stretch: 1;
+                Text {
+                    text: (root.data.locked ? "[PIN] " : "") + root.data.label;
+                    font-size: 30px;
+                    color: Theme.text;
+                    overflow: elide;
+                }
+                if root.data.sub != "": Text {
+                    text: root.data.sub;
+                    font-size: 22px;
+                    color: Theme.dim;
+                    overflow: elide;
+                }
+            }
+
+            if root.data.kind == "value" || root.data.kind == "choice": Text {
+                vertical-alignment: center;
+                horizontal-alignment: right;
+                max-width: 340px;
+                text: root.data.value + (root.data.kind == "choice" ? "  ›" : "");
+                font-size: 28px;
+                color: Theme.dim;
+                overflow: elide;
+            }
+            if root.data.kind == "choice" && root.data.button != "": VerticalLayout {
+                alignment: center;
+                Chip { text: root.data.button; clicked => { root.tapped(Part.extra, 0); } }
+            }
+            if root.data.kind == "toggle": VerticalLayout {
+                alignment: center;
+                Switch { on: root.data.on; toggled(on) => { root.tapped(Part.main, 0); } }
+            }
+            if root.data.kind == "stepper": HorizontalLayout {
+                spacing: 12px;
+                VerticalLayout {
+                    alignment: center;
+                    Chip { text: "−"; clicked => { root.tapped(Part.minus, 0); } }
+                }
+                Text {
+                    min-width: 130px;
+                    vertical-alignment: center;
+                    horizontal-alignment: center;
+                    text: root.data.value;
+                    font-size: 28px;
+                    color: Theme.text;
+                }
+                VerticalLayout {
+                    alignment: center;
+                    Chip { text: "+"; clicked => { root.tapped(Part.plus, 0); } }
+                }
+            }
+            if root.data.kind == "button" || root.data.kind == "danger": HorizontalLayout {
+                spacing: 16px;
+                if root.data.value != "": Text {
+                    vertical-alignment: center;
+                    max-width: 280px;
+                    text: root.data.value;
+                    font-size: 26px;
+                    color: Theme.dim;
+                    overflow: elide;
+                }
+                if root.data.button != "": VerticalLayout {
+                    alignment: center;
+                    Chip {
+                        text: root.data.button;
+                        ink: root.data.kind == "danger" ? #ff7a7e : Theme.text;
+                        clicked => { root.tapped(Part.main, 0); }
+                    }
+                }
+            }
+        }
+
+        if root.data.kind == "days": HorizontalLayout {
+            x: 24px;
+            y: 76px;
+            width: self.preferred-width;
+            height: 68px;
+            spacing: 14px;
+            for day[i] in root.data.days: Chip {
+                text: ["D", "L", "M", "M", "G", "V", "S"][i];
+                fill: day ? Theme.accent : Theme.track;
+                ink: day ? black : Theme.text;
+                clicked => { root.tapped(Part.day, i); }
+            }
+        }
+        if root.data.kind == "swatches": HorizontalLayout {
+            x: 24px;
+            y: 80px;
+            width: self.preferred-width;
+            height: 56px;
+            spacing: 6px;
+            for swatch[i] in root.data.swatches: Rectangle {
+                width: 52px;
+                height: 52px;
+                border-radius: 26px;
+                background: swatch;
+                TouchArea { clicked => { root.tapped(Part.day, i); } }
+            }
+        }
+    }
+}
+
+export component Settings inherits Rectangle {
+    in property <[string]> categories;
+    in property <int> category;
+    in property <string> title;
+    in property <string> blurb;
+    in property <string> note;
+    in property <[SettingsAction]> actions;
+    in property <[SettingsRow]> rows;
+    in property <string> picker;
+    in property <[SettingsOption]> options;
+    in property <int> chosen;
+    // Set from outside, to start a new card or list at its top.
+    in-out property <length> rows-offset <=> list.content-y;
+    in-out property <length> options-offset;
+
+    // target, category, row id, part, which, row label
+    callback tap(string, int, string, int, int, string);
+
+    width: 100%;
+    height: 100%;
+    background: black;
+    TouchArea { }
+
+    // The categories down the left, and the way out under them
+    for name[i] in root.categories: Rectangle {
+        x: 20px;
+        y: 24px + i * 100px;
+        width: 270px;
+        height: 88px;
+        border-radius: 22px;
+        background: i == root.category ? Theme.surface : transparent;
+        Text {
+            x: 24px;
+            width: parent.width - 32px;
+            height: 100%;
+            vertical-alignment: center;
+            text: name;
+            font-size: 30px;
+            color: i == root.category ? Theme.text : Theme.dim;
+            overflow: elide;
+        }
+        TouchArea { clicked => { root.tap("category", i, "", 0, 0, name); } }
+    }
+    PillButton {
+        x: 20px;
+        y: 696px;
+        width: 270px;
+        text: "Chiudi";
+        clicked => { root.tap("done", 0, "", 0, 0, ""); }
+    }
+
+    Text {
+        x: 324px;
+        y: 28px;
+        text: root.title;
+        font-size: 40px;
+        font-weight: 700;
+        color: Theme.text;
+    }
+    Text {
+        x: 324px;
+        y: 84px;
+        width: 700px;
+        text: root.blurb;
+        font-size: 22px;
+        color: Theme.dim;
+        overflow: elide;
+    }
+    HorizontalLayout {
+        x: parent.width - self.width - 24px;
+        y: 28px;
+        width: self.preferred-width;
+        height: 68px;
+        spacing: 12px;
+        for action in root.actions: Chip {
+            text: action.label;
+            ink: action.danger ? #ff7a7e : Theme.text;
+            clicked => { root.tap("action", 0, action.id, 0, 0, action.label); }
+        }
+    }
+
+    list := ListView {
+        x: 324px;
+        y: 132px;
+        width: 932px;
+        height: 668px;
+        for row in root.rows: SettingLine {
+            data: row;
+            tapped(part, which) => { root.tap("row", 0, row.id, part, which, row.label); }
+        }
+    }
+    if root.rows.length == 0: Text {
+        x: 324px;
+        y: 360px;
+        width: 932px;
+        horizontal-alignment: center;
+        text: root.note;
+        font-size: 28px;
+        color: Theme.dim;
+        wrap: word-wrap;
+    }
+
+    if root.picker != "": Rectangle {
+        width: 100%;
+        height: 100%;
+        background: #000000e0;
+        TouchArea { clicked => { root.tap("dismiss", 0, "", 0, 0, ""); } }
+        Rectangle {
+            x: 240px;
+            y: 40px;
+            width: 800px;
+            height: 720px;
+            border-radius: 28px;
+            background: Theme.sheet;
+            TouchArea { }
+            Text {
+                x: 36px;
+                y: 28px;
+                width: parent.width - 72px;
+                text: root.picker;
+                font-size: 36px;
+                font-weight: 700;
+                color: Theme.text;
+                overflow: elide;
+            }
+            ListView {
+                x: 24px;
+                y: 96px;
+                width: parent.width - 48px;
+                height: parent.height - 116px;
+                content-y <=> root.options-offset;
+                for option[i] in root.options: Rectangle {
+                    height: 92px;
+                    Rectangle {
+                        height: 82px;
+                        border-radius: 18px;
+                        background: i == root.chosen ? Theme.accent : Theme.surface;
+                        if option.swatched: Rectangle {
+                            x: 22px;
+                            y: 21px;
+                            width: 40px;
+                            height: 40px;
+                            border-radius: 20px;
+                            background: option.ground;
+                            border-width: 6px;
+                            border-color: option.accent;
+                        }
+                        Text {
+                            x: option.swatched ? 84px : 28px;
+                            width: parent.width - self.x - 20px;
+                            height: 100%;
+                            vertical-alignment: center;
+                            text: option.label;
+                            font-size: 30px;
+                            color: i == root.chosen ? black : Theme.text;
+                            overflow: elide;
+                        }
+                        TouchArea { clicked => { root.tap("option", 0, "", 0, i, option.label); } }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -16,7 +16,8 @@ Polar is built on TECHO5 and tried on one device, an **Echo Show 8, 1st gen**. O
 | Name and logo | What people see says Polar, with a bear on the boot screen. Paths, firewall chains, signing and the other TECHO5 products keep their names. The bootloader's picture is not changed. |
 | Boot screen | A progress bar (network, clock, then the web interface or Home Assistant) in place of the arcs and the waiting text. With no Home Assistant it leaves as soon as everything is there, not after a minute. |
 | Gemini realtime voice | Can search the web with Google Search. The device cannot lock out actions after such a search, as it does for its own web tools. |
-| Web interface | [polar-ui](polar-ui/README.md): pages in HTML, CSS and JavaScript drawn on the device by Chromium. The clock runs; the full set of screens is a prototype with simulated data, not yet connected. |
+| Screen | [polar-screen](polar-screen/README.md): the clock, the answers, timers and the settings redrawn with Slint on the Echo Show 8, smooth without a GPU. Other pages are still TECHO5's. |
+| Web interface | [polar-ui](polar-ui/README.md): pages in HTML, CSS and JavaScript drawn on the device by Chromium. An earlier experiment, replaced by polar-screen: too slow on this hardware. |
 | dashcast | Runs with no Home Assistant, showing only its web pages, and can serve them itself. |
 | Updates | Looked for in [this repository's releases](https://github.com/fraa2a/polar/releases). There are none yet, so a Polar build installs no updates. |
 

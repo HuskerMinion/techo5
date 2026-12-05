@@ -136,12 +136,14 @@ func newSplash(w, h int) *splash {
 
 // splashProgress is how much of what the screen waits for is there, 0 to 1: a network address, the
 // clock set, and then Home Assistant listening where the device has access to one, or else the web
-// interface's first picture where that stands in for the clock.
-func splashProgress(w, h int, access bool) float64 {
+// interface's first picture where that stands in for the clock. With the Polar screen connected the
+// web interface is not what comes next, so nothing is waited for there.
+func splashProgress(w, h int, access, polar bool) float64 {
 	last := true
 	switch {
 	case access:
 		last = homeAssistantHere()
+	case polar:
 	case dashboard.Get().Idle() && dashboard.Get().Mode() == config.DashboardStreamed:
 		// Asking for the stream starts it, so its picture is there when the splash ends.
 		last = dashboard.Get().Stream(w, h).Ready

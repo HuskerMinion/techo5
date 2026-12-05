@@ -145,6 +145,7 @@ type Device struct {
 	yielded bool
 	revoked bool
 	granted []savedNode
+	lent    bool // the panel is drawn by another process (Lend)
 }
 
 // SetFilter lays f over every row of the canvas on its way to the panel, a row of four-byte RGBA
@@ -272,7 +273,7 @@ func (d *Device) String() string {
 func (d *Device) Present() error {
 	d.yieldMu.Lock()
 	defer d.yieldMu.Unlock()
-	if d.yielded {
+	if d.yielded || (d.lent && !d.closing) {
 		return nil
 	}
 	err := d.settle()
