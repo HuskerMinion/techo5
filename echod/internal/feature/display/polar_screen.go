@@ -16,17 +16,19 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/feature/mute"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/phone"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/remind"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/ring"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/timer"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/video"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/voice"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/safe"
 )
 
-// The Polar screen (polar-screen/ in the repository) is a second process that draws the everyday
-// pages with Slint: the clock, the voice answer, timers and quick settings. It connects here, and
-// while nothing of the daemon's needs the panel it is lent the screen and takes the touchscreen.
-// Everything else (Wi-Fi setup, alarms, calls, the full settings) is still drawn by the daemon, and so
-// is every page when the other process is not there.
+// The Polar screen (polar-screen/ in the repository) is a second process that draws pages with Slint:
+// the splash, the clock, the voice answer, timers, ringing, reminders, music, the weather and the
+// settings. It connects here, and while nothing of the daemon's needs the panel it is lent the screen
+// and takes the touchscreen. The rest (Wi-Fi setup, the PIN pad, calls, video and more, see
+// polar-screen/README.md) is still drawn by the daemon, and so is every page when the other process is
+// not there.
 //
 // Both ways the messages are JSON, one to a line.
 
@@ -47,6 +49,9 @@ type polarScreen struct {
 	shown        bool
 	sent         string
 	sentSettings string
+	sentPage     string
+	// progress is how full the splash's bar is, also the display goroutine's.
+	progress float64
 }
 
 type polarTimer struct {
@@ -70,6 +75,11 @@ type polarState struct {
 	// SettingsOpen is whether the full settings are up; what they hold comes in messages of their
 	// own (polar_settings.go).
 	SettingsOpen bool `json:"settings_open"`
+	// Boot is the splash being up, with Progress how full its bar is, 0 to 1.
+	Boot     bool    `json:"boot"`
+	Progress float64 `json:"progress"`
+	// Lang is the screen's language, which the other process words itself in.
+	Lang string `json:"lang"`
 }
 
 type polarCommand struct {
@@ -172,6 +182,25 @@ func (d *Display) polarDo(c polarCommand) {
 		d.showSheet(true)
 	case "tap":
 		d.polarTap(c)
+	case "ring_stop":
+		ring.End()
+	case "ring_snooze":
+		// Accept snoozes what can be snoozed and stops the rest.
+		ring.Accept()
+	case "reminder_done":
+		go remind.Get().Stop()
+	case "music_toggle":
+		transport(media.TransportToggle)
+	case "music_next":
+		transport(media.TransportNext)
+	case "music_previous":
+		transport(media.TransportPrevious)
+	case "music_end":
+		d.endMusic()
+	case "weather_close":
+		d.mu.Lock()
+		d.weatherArmed, d.weatherUntil, d.radar = false, time.Time{}, false
+		d.mu.Unlock()
 	case "touch":
 		d.mu.Lock()
 		d.touchedAt = time.Now()
@@ -192,14 +221,13 @@ func (d *Display) polarConnected() bool {
 // polarWanted is whether the panel can be lent: nothing of the daemon's own needs to be seen.
 func (d *Display) polarWanted(now time.Time) bool {
 	d.mu.Lock()
-	busy := !d.on || d.booting || d.wifiOpen || d.camtest != nil || d.qrscan != nil ||
-		d.updateShown(now) || now.Before(d.weatherUntil)
+	busy := !d.on || d.wifiOpen || d.camtest != nil || d.qrscan != nil ||
+		d.updateShown(now)
 	d.mu.Unlock()
 	if busy || d.panelActive() {
 		return false
 	}
-	_, reminding := remind.Get().Showing()
-	boardBusy := reminding || d.ringing(now).any() || phone.Get().State().Phase != phone.Idle ||
+	boardBusy := phone.Get().State().Phase != phone.Idle ||
 		coverClosed() || d.firstRunActive() || doorbell.Get().AtDoor(now) || video.Get().State().Active()
 	// The voice answer is the other screen's to show, so a turn is no reason to keep the panel.
 	return panelPreemptReason(now, "idle", boardBusy) == ""
@@ -227,7 +255,7 @@ func (d *Display) polarTick(now time.Time) bool {
 		default:
 		}
 		d.dev.Lend(true)
-		d.polar.shown, d.polar.sent, d.polar.sentSettings = true, "", ""
+		d.polar.shown, d.polar.sent, d.polar.sentSettings, d.polar.sentPage = true, "", "", ""
 		slog.Info("polar screen: panel lent")
 	}
 	line, err := json.Marshal(d.polarState(now))
@@ -272,10 +300,13 @@ func (d *Display) polarSend(conn net.Conn, line []byte) {
 func (d *Display) polarState(now time.Time) polarState {
 	ceiling := d.ceilingOrDefault()
 	d.mu.Lock()
-	view, at, sheet := d.view, d.viewAt, d.sheet
+	view, at, sheet, booting := d.view, d.viewAt, d.sheet, d.booting
 	d.mu.Unlock()
 	s := polarState{
 		SettingsOpen: sheet,
+		Boot:         booting,
+		Progress:     d.polar.progress,
+		Lang:         screenLang(),
 		Type:         "state",
 		Show:         true,
 		Phase:        view.Phase,

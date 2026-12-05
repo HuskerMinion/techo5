@@ -1,0 +1,33 @@
+// The interface's own words. English unless the screen's language, which the daemon keeps and its
+// settings change, is Italian.
+
+export global Words {
+    in property <bool> italian;
+
+    out property <string> settings: root.italian ? "Impostazioni" : "Settings";
+    out property <string> all: root.italian ? "Tutte" : "All";
+    out property <string> volume: "Volume";
+    out property <string> brightness: root.italian ? "Luminosità" : "Brightness";
+    out property <string> microphone: root.italian ? "Microfono" : "Microphone";
+    out property <string> close: root.italian ? "Chiudi" : "Close";
+    out property <string> cancel: root.italian ? "Annulla" : "Cancel";
+    out property <string> no-timers: root.italian ? "Nessun timer in corso" : "No timers running";
+    out property <string> listening: root.italian ? "Ti ascolto" : "Listening";
+    out property <string> thinking: root.italian ? "Ci penso" : "Thinking";
+    out property <string> no-answer: root.italian ? "Non ho potuto rispondere" : "I could not answer";
+    out property <string> stop: "Stop";
+    out property <string> snooze: root.italian ? "Posponi" : "Snooze";
+    out property <string> silenced: root.italian ? "Silenziato" : "Silenced";
+    out property <string> reminder: root.italian ? "PROMEMORIA" : "REMINDER";
+    out property <string> done: root.italian ? "Fatto" : "Done";
+    out property <string> humidity: root.italian ? "umidità" : "humidity";
+    out property <string> playing: root.italian ? "In riproduzione: " : "Playing: ";
+    out property <string> paused: root.italian ? "In pausa: " : "Paused: ";
+    // From Sunday
+    out property <[string]> day-letters: root.italian ? ["D", "L", "M", "M", "G", "V", "S"] : ["S", "M", "T", "W", "T", "F", "S"];
+
+    pure public function press-to-snooze(minutes: int) -> string {
+        return root.italian ? "Silenziata: premi un tasto per posporre di " + minutes + " min"
+            : "Silenced: press a button to snooze for " + minutes + " min";
+    }
+}

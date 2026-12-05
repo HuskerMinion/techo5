@@ -6,12 +6,13 @@ GPU driver, and this stays close to the panel's 56 frames a second where a brows
 
 ## What it draws
 
-The clock, the assistant's answer, timers, the quick settings (swipe down) and the full settings. The
-daemon's own pages are still used for the rest: Wi-Fi and address setup, the camera test, the PIN pad,
-ringing alarms and timers, calls, video, weather, music, photos, the calendar, first run and updates.
-So are all pages when this program is not running.
+The splash, the clock, the assistant's answer, timers, ringing alarms and timers, reminders, music, the weather,
+the quick settings (swipe down) and the full settings. The daemon's own pages are still used for the
+rest: Wi-Fi and address setup, the camera test, the PIN pad, calls, video, photos, the calendar,
+first run and updates. So are all pages when this program is not running.
 
-The interface's own words are in Italian; the full settings come from the daemon, in its language.
+The words are English, or Italian when Screen language (full settings, General) is Italiano; the full
+settings come from the daemon, which has more languages.
 
 ## How it works with the daemon
 

@@ -1,4 +1,5 @@
 import { Theme, PillButton, Slider, Switch } from "theme.slint";
+import { Words } from "words.slint";
 
 // The quick settings, pulled down from the top. A swipe up or a tap below shuts them.
 export component Sheet inherits Rectangle {
@@ -33,19 +34,19 @@ export component Sheet inherits Rectangle {
             }
         }
 
-        Text { x: 80px; y: 36px; text: "Impostazioni"; font-size: 44px; font-weight: 700; color: Theme.text; }
+        Text { x: 80px; y: 36px; text: Words.settings; font-size: 44px; font-weight: 700; color: Theme.text; }
         PillButton {
             x: 880px;
             y: 24px;
             width: 320px;
             height: 72px;
-            text: "Tutte";
+            text: Words.all;
             clicked => {
                 root.open = false;
                 root.all-settings();
             }
         }
-        Text { x: 80px; y: 150px; text: "Volume"; font-size: 30px; color: Theme.dim; }
+        Text { x: 80px; y: 150px; text: Words.volume; font-size: 30px; color: Theme.dim; }
         Slider {
             x: 320px;
             y: 128px;
@@ -53,7 +54,7 @@ export component Sheet inherits Rectangle {
             source: root.volume;
             picked(v) => { root.set-volume(v); }
         }
-        Text { x: 80px; y: 260px; text: "Luminosità"; font-size: 30px; color: Theme.dim; }
+        Text { x: 80px; y: 260px; text: Words.brightness; font-size: 30px; color: Theme.dim; }
         Slider {
             x: 320px;
             y: 238px;
@@ -61,7 +62,7 @@ export component Sheet inherits Rectangle {
             source: root.brightness;
             picked(v) => { root.set-brightness(v); }
         }
-        Text { x: 80px; y: 372px; text: "Microfono"; font-size: 30px; color: Theme.dim; }
+        Text { x: 80px; y: 372px; text: Words.microphone; font-size: 30px; color: Theme.dim; }
         Switch {
             x: 320px;
             y: 364px;

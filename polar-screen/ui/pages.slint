@@ -1,0 +1,315 @@
+// The pages that come up by themselves: something ringing, a reminder, music and the weather. The
+// daemon says what each holds.
+
+import { Theme } from "theme.slint";
+import { Words } from "words.slint";
+
+export struct RingInfo {
+    shown: bool,
+    title: string,
+    snoozable: bool,
+    silenced: bool,
+    snooze: int,
+}
+
+export struct MusicInfo {
+    shown: bool,
+    full: bool,
+    title: string,
+    artist: string,
+    playing: bool,
+}
+
+export struct Day {
+    name: string,
+    icon: string,
+    high: string,
+    low: string,
+}
+
+export struct WeatherInfo {
+    shown: bool,
+    icon: string,
+    words: string,
+    temp: string,
+    humidity: string,
+}
+
+// The images are built in, so a condition is named and picked here.
+component Sky inherits Image {
+    in property <string> kind;
+    source: root.kind == "sun" ? @image-url("icons/sun-bold.svg")
+        : root.kind == "moon" ? @image-url("icons/moon-bold.svg")
+        : root.kind == "partly" ? @image-url("icons/cloud-sun-bold.svg")
+        : root.kind == "rain" ? @image-url("icons/cloud-rain-bold.svg")
+        : root.kind == "snow" ? @image-url("icons/cloud-snowfall-bold.svg")
+        : root.kind == "storm" ? @image-url("icons/cloud-storm-bold.svg")
+        : root.kind == "fog" ? @image-url("icons/fog-bold.svg")
+        : root.kind == "wind" ? @image-url("icons/wind-bold.svg")
+        : @image-url("icons/cloud-bold.svg");
+}
+
+component RoundButton inherits Rectangle {
+    in property <image> icon;
+    in property <color> fill: Theme.surface;
+    callback clicked;
+    width: 128px;
+    height: 128px;
+    border-radius: self.width / 2;
+    background: touch.pressed ? Theme.track : root.fill;
+    Image {
+        source: root.icon;
+        width: 56px;
+        height: 56px;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+    }
+    touch := TouchArea { clicked => { root.clicked(); } }
+}
+
+component BigButton inherits Rectangle {
+    in property <string> text;
+    in property <color> fill;
+    in property <color> ink: Theme.text;
+    callback clicked;
+    height: 150px;
+    border-radius: 40px;
+    background: touch.pressed ? Theme.track : root.fill;
+    Text {
+        width: 100%;
+        height: 100%;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        text: root.text;
+        font-size: 48px;
+        font-weight: 700;
+        color: touch.pressed ? Theme.text : root.ink;
+    }
+    touch := TouchArea { clicked => { root.clicked(); } }
+}
+
+// A timer or an alarm ringing. As on the daemon's page, a tap anywhere but Snooze stops it.
+export component Ringing inherits Rectangle {
+    in property <RingInfo> ring;
+    in property <string> time;
+    callback stop;
+    callback snooze;
+
+    width: 100%;
+    height: 100%;
+    background: black;
+    TouchArea { clicked => { root.stop(); } }
+
+    Image {
+        source: @image-url("icons/bell-bold.svg");
+        width: 96px;
+        height: 96px;
+        x: (parent.width - self.width) / 2;
+        y: 60px + 14px * sin((animation-tick() / 1s) * 540deg);
+        colorize: Theme.accent;
+    }
+    Text {
+        x: 80px;
+        y: 190px;
+        width: 1120px;
+        horizontal-alignment: center;
+        text: root.ring.title;
+        font-size: 52px;
+        font-weight: 700;
+        color: Theme.accent;
+        overflow: elide;
+    }
+    Text {
+        y: 290px;
+        width: 100%;
+        horizontal-alignment: center;
+        text: root.time;
+        font-family: "Unbounded";
+        font-size: 170px;
+        font-weight: 900;
+        color: Theme.text;
+    }
+    if root.ring.silenced: Text {
+        y: 528px;
+        width: 100%;
+        horizontal-alignment: center;
+        text: root.ring.snoozable ? Words.press-to-snooze(root.ring.snooze) : Words.silenced;
+        font-size: 28px;
+        color: Theme.dim;
+    }
+    BigButton {
+        x: 80px;
+        y: 590px;
+        width: root.ring.snoozable ? 545px : 1120px;
+        text: Words.stop;
+        fill: Theme.accent;
+        ink: black;
+        clicked => { root.stop(); }
+    }
+    if root.ring.snoozable: BigButton {
+        x: 655px;
+        y: 590px;
+        width: 545px;
+        text: Words.snooze;
+        fill: Theme.surface;
+        clicked => { root.snooze(); }
+    }
+}
+
+export component Reminder inherits Rectangle {
+    in property <string> label;
+    callback done;
+
+    width: 100%;
+    height: 100%;
+    background: black;
+    TouchArea { clicked => { root.done(); } }
+
+    Text {
+        y: 110px;
+        width: 100%;
+        horizontal-alignment: center;
+        text: Words.reminder;
+        font-size: 36px;
+        letter-spacing: 6px;
+        color: Theme.accent;
+    }
+    Text {
+        x: 100px;
+        y: 200px;
+        width: 1080px;
+        height: 360px;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        text: root.label;
+        font-size: 64px;
+        font-weight: 700;
+        color: Theme.text;
+        wrap: word-wrap;
+        overflow: elide;
+    }
+    BigButton {
+        x: 340px;
+        y: 590px;
+        width: 600px;
+        text: Words.done;
+        fill: Theme.accent;
+        ink: black;
+        clicked => { root.done(); }
+    }
+}
+
+export component Music inherits Rectangle {
+    in property <MusicInfo> music;
+    callback toggle;
+    callback next;
+    callback previous;
+    callback end;
+
+    width: 100%;
+    height: 100%;
+
+    Text {
+        x: 80px;
+        y: 190px;
+        width: 1120px;
+        height: 170px;
+        horizontal-alignment: center;
+        vertical-alignment: bottom;
+        text: root.music.title;
+        font-size: 60px;
+        font-weight: 700;
+        color: Theme.text;
+        wrap: word-wrap;
+        overflow: elide;
+    }
+    Text {
+        x: 80px;
+        y: 384px;
+        width: 1120px;
+        horizontal-alignment: center;
+        text: root.music.artist;
+        font-size: 36px;
+        color: Theme.dim;
+        overflow: elide;
+    }
+    RoundButton {
+        x: 372px;
+        y: 490px;
+        icon: @image-url("icons/skip-previous-bold.svg");
+        clicked => { root.previous(); }
+    }
+    RoundButton {
+        x: 560px;
+        y: 474px;
+        width: 160px;
+        height: 160px;
+        fill: Theme.accent;
+        icon: root.music.playing ? @image-url("icons/pause-bold.svg") : @image-url("icons/play-bold.svg");
+        clicked => { root.toggle(); }
+    }
+    RoundButton {
+        x: 780px;
+        y: 490px;
+        icon: @image-url("icons/skip-next-bold.svg");
+        clicked => { root.next(); }
+    }
+    RoundButton {
+        x: 596px;
+        y: 664px;
+        width: 88px;
+        height: 88px;
+        icon: @image-url("icons/stop-bold.svg");
+        clicked => { root.end(); }
+    }
+}
+
+export component Weather inherits Rectangle {
+    in property <WeatherInfo> weather;
+    in property <[Day]> days;
+    callback close;
+
+    width: 100%;
+    height: 100%;
+    TouchArea { clicked => { root.close(); } }
+
+    Sky {
+        kind: root.weather.icon;
+        x: 220px;
+        y: 160px;
+        width: 220px;
+        height: 220px;
+    }
+    Text {
+        x: 500px;
+        y: 150px;
+        text: root.weather.temp;
+        font-family: "Unbounded";
+        font-size: 150px;
+        font-weight: 900;
+        color: Theme.text;
+    }
+    Text {
+        x: 506px;
+        y: 350px;
+        text: root.weather.words + (root.weather.humidity == "" ? "" : "  ·  " + Words.humidity + " " + root.weather.humidity);
+        font-size: 36px;
+        color: Theme.dim;
+    }
+    HorizontalLayout {
+        x: (parent.width - self.width) / 2;
+        y: 490px;
+        width: self.preferred-width;
+        height: 250px;
+        spacing: 20px;
+        for day in root.days: Rectangle {
+            width: 200px;
+            border-radius: 28px;
+            background: Theme.surface;
+            Text { y: 24px; width: 100%; horizontal-alignment: center; text: day.name; font-size: 28px; color: Theme.dim; }
+            Sky { kind: day.icon; x: 66px; y: 76px; width: 68px; height: 68px; }
+            Text { y: 160px; width: 100%; horizontal-alignment: center; text: day.high; font-size: 40px; font-weight: 700; color: Theme.text; }
+            Text { y: 208px; width: 100%; horizontal-alignment: center; text: day.low; font-size: 26px; color: Theme.dim; }
+        }
+    }
+}

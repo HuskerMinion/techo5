@@ -1,4 +1,5 @@
 import { Theme } from "theme.slint";
+import { Words } from "words.slint";
 
 // The assistant's turn: bars while it listens or speaks, then what was heard and answered.
 export component Voice inherits Rectangle {
@@ -34,9 +35,9 @@ export component Voice inherits Rectangle {
         y: root.has-words ? 260px : 620px;
         width: 1040px;
         horizontal-alignment: center;
-        text: root.failed ? "Non ho potuto rispondere"
+        text: root.failed ? Words.no-answer
             : root.heard != "" ? root.heard
-            : root.phase == "thinking" ? "Ci penso" : "Ti ascolto";
+            : root.phase == "thinking" ? Words.thinking : Words.listening;
         font-size: 36px;
         color: Theme.dim;
         wrap: word-wrap;

@@ -3,18 +3,25 @@ import "../../echod/internal/lib/fonts/files/inter/Bold.ttf";
 // The clock's digits: Unbounded, SIL Open Font License (fonts/unbounded/OFL.txt).
 import "fonts/unbounded/Unbounded.ttf";
 import { Theme, IconButton } from "theme.slint";
+import { Words } from "words.slint";
 import { Voice } from "voice.slint";
 import { Timers, TimerRow } from "timers.slint";
 import { Sheet } from "sheet.slint";
 import { Settings, SettingsRow, SettingsAction, SettingsOption } from "settings.slint";
+import { Ringing, Reminder, Music, Weather, RingInfo, MusicInfo, WeatherInfo, Day } from "pages.slint";
 
-export { TimerRow, SettingsRow, SettingsAction, SettingsOption }
+export { Words }
+export { TimerRow, SettingsRow, SettingsAction, SettingsOption, RingInfo, MusicInfo, WeatherInfo, Day }
 
 export component Main inherits Window {
     width: 1280px;
     height: 800px;
     background: black;
     default-font-family: "Inter";
+
+    // The splash, while the daemon starts
+    in property <bool> boot;
+    in property <float> progress;
 
     // The clock
     in property <string> time: "00:00";
@@ -51,6 +58,20 @@ export component Main inherits Window {
     // built into the program: these are the ones its labels and answers can need.
     property <string> glyphs: "àáâäãåçèéêëìíîïñòóôöõùúûüýÀÁÂÄÇÈÉÊËÌÍÎÏÑÒÓÔÖÙÚÛÜßœŒæÆøØ¿¡°€£¥§©®±×÷•·‘’‚“”„«»‹›\u{2013}\u{2014}−→←↑↓✓`";
 
+    // What comes up by itself
+    in property <RingInfo> ring;
+    in property <string> reminder;
+    in property <MusicInfo> music;
+    in property <WeatherInfo> weather;
+    in property <[Day]> days;
+    property <bool> home: !root.weather.shown && !(root.music.shown && root.music.full);
+    // ring_stop, ring_snooze, reminder_done, music_toggle, music_next, music_previous, music_end,
+    // weather_close
+    callback act(string);
+
+    // Off the screen: a property nothing reads is dropped before the characters are gathered.
+    Text { y: 900px; text: root.glyphs; }
+
     // Which page, and whether the settings are pulled down
     in-out property <int> page: 0;
     in-out property <bool> sheet-open;
@@ -63,8 +84,21 @@ export component Main inherits Window {
     callback cancel-timer(string);
     callback all-settings;
 
+    if root.page == 0 && root.weather.shown: Weather {
+        weather: root.weather;
+        days: root.days;
+        close => { root.act("weather_close"); }
+    }
+    if root.page == 0 && !root.weather.shown && root.music.shown && root.music.full: Music {
+        music: root.music;
+        toggle => { root.act("music_toggle"); }
+        next => { root.act("music_next"); }
+        previous => { root.act("music_previous"); }
+        end => { root.act("music_end"); }
+    }
+
     // Home: the time
-    if root.page == 0: Rectangle {
+    if root.page == 0 && root.home: Rectangle {
         Text {
             y: 190px;
             width: 100%;
@@ -94,6 +128,19 @@ export component Main inherits Window {
             color: Theme.accent;
             TouchArea { clicked => { root.page = 1; } }
         }
+        // Music still going, with its page put aside
+        if root.music.shown: Text {
+            x: 80px;
+            y: 690px;
+            width: 1120px;
+            horizontal-alignment: center;
+            text: (root.music.playing ? Words.playing : Words.paused) + root.music.title;
+            font-size: 30px;
+            color: Theme.dim;
+            overflow: elide;
+            TouchArea { clicked => { root.act("music_toggle"); } }
+        }
+
         // The microphone is off: a red badge, which turns it back on
         if !root.mic-on: Rectangle {
             x: 28px;
@@ -215,6 +262,11 @@ export component Main inherits Window {
         tapped => { root.talk(); }
     }
 
+    if root.reminder != "": Reminder {
+        label: root.reminder;
+        done => { root.act("reminder_done"); }
+    }
+
     Sheet {
         open <=> root.sheet-open;
         volume: root.volume;
@@ -224,5 +276,42 @@ export component Main inherits Window {
         set-brightness(v) => { root.set-brightness(v); }
         set-mic(on) => { root.set-mic(on); }
         all-settings => { root.all-settings(); }
+    }
+
+    // The mark and the bar where the daemon's own splash has them, so one takes over from the other
+    // without a jump.
+    if root.boot: Rectangle {
+        background: black;
+        TouchArea { }
+        Image {
+            source: @image-url("../../echod/internal/feature/display/assets/polar.png");
+            x: 434px;
+            y: 227px;
+            width: 412px;
+            height: 345px;
+        }
+        Rectangle {
+            x: 480px;
+            y: 612px;
+            width: 320px;
+            height: 8px;
+            border-radius: 4px;
+            background: #2a2a2a;
+            Rectangle {
+                x: 0;
+                width: max(8px, parent.width * root.progress);
+                border-radius: 4px;
+                background: Theme.accent;
+                animate width { duration: 700ms; easing: ease-out; }
+            }
+        }
+    }
+
+    // A ring covers everything.
+    if root.ring.shown: Ringing {
+        ring: root.ring;
+        time: root.time;
+        stop => { root.act("ring_stop"); }
+        snooze => { root.act("ring_snooze"); }
     }
 }

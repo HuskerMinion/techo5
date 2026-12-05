@@ -4,6 +4,7 @@ use std::fs::{File, OpenOptions};
 use std::io::{self, Read};
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::OpenOptionsExt;
+use std::time::{Duration, Instant};
 
 use slint::platform::{PointerEventButton, WindowEvent};
 use slint::LogicalPosition;
@@ -18,6 +19,13 @@ const ABS_MT_POSITION_X: u16 = 0x35;
 const ABS_MT_POSITION_Y: u16 = 0x36;
 const ABS_MT_TRACKING_ID: u16 = 0x39;
 
+/// A finger that has moved this far from where it landed is dragging, not tapping.
+const DRAG: f32 = 12.0;
+/// How long after a drag the lift is told. Slint keeps a list going by itself after a quick drag,
+/// far too fast on this panel and with nothing to set it by; it does not for a finger that has been
+/// still for 100 ms, so a drag ends where the finger left it.
+const SETTLE: Duration = Duration::from_millis(120);
+
 pub struct Touch {
     file: File,
     raw_width: i32,
@@ -27,6 +35,10 @@ pub struct Touch {
     y: i32,
     down: bool,
     was_down: bool,
+    landed: LogicalPosition,
+    dragged: bool,
+    /// The lift of a drag, waiting out SETTLE.
+    lift: Option<(Instant, LogicalPosition)>,
 }
 
 impl Touch {
@@ -50,6 +62,9 @@ impl Touch {
                     y: 0,
                     down: false,
                     was_down: false,
+                    landed: LogicalPosition::new(0.0, 0.0),
+                    dragged: false,
+                    lift: None,
                 });
             }
         }
@@ -72,6 +87,7 @@ impl Touch {
         self.slot = 0;
         self.down = false;
         self.was_down = false;
+        self.lift = None;
     }
 
     pub fn fd(&self) -> i32 {
@@ -96,7 +112,16 @@ impl Touch {
                 _ => {}
             }
         }
+        if self.lift.is_some_and(|(at, _)| at.elapsed() >= SETTLE) {
+            self.finish_lift(&mut events);
+        }
         events
+    }
+
+    fn finish_lift(&mut self, events: &mut Vec<WindowEvent>) {
+        if let Some((_, position)) = self.lift.take() {
+            lifted(position, events);
+        }
     }
 
     fn report(&mut self, width: f32, height: f32, events: &mut Vec<WindowEvent>) {
@@ -105,18 +130,32 @@ impl Touch {
             self.y as f32 * width / self.raw_height as f32,
             (self.raw_width - 1 - self.x) as f32 * height / self.raw_width as f32,
         );
-        let button = PointerEventButton::Left;
         match (self.was_down, self.down) {
-            (false, true) => events.push(WindowEvent::PointerPressed { position, button }),
-            (true, true) => events.push(WindowEvent::PointerMoved { position }),
-            (true, false) => {
-                events.push(WindowEvent::PointerReleased { position, button });
-                events.push(WindowEvent::PointerExited);
+            (false, true) => {
+                // A new finger before the last drag's lift was told: tell it first.
+                self.finish_lift(events);
+                self.landed = position;
+                self.dragged = false;
+                let button = PointerEventButton::Left;
+                events.push(WindowEvent::PointerPressed { position, button });
             }
+            (true, true) => {
+                let (dx, dy) = (position.x - self.landed.x, position.y - self.landed.y);
+                self.dragged |= dx.abs() > DRAG || dy.abs() > DRAG;
+                events.push(WindowEvent::PointerMoved { position });
+            }
+            (true, false) if self.dragged => self.lift = Some((Instant::now(), position)),
+            (true, false) => lifted(position, events),
             (false, false) => {}
         }
         self.was_down = self.down;
     }
+}
+
+fn lifted(position: LogicalPosition, events: &mut Vec<WindowEvent>) {
+    let button = PointerEventButton::Left;
+    events.push(WindowEvent::PointerReleased { position, button });
+    events.push(WindowEvent::PointerExited);
 }
 
 fn axis_maximum(file: &File, axis: u16) -> io::Result<i32> {

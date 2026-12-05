@@ -7,6 +7,7 @@
 mod clock;
 mod fb;
 mod link;
+mod pages;
 mod settings;
 mod touch;
 
@@ -19,7 +20,7 @@ use slint::platform::software_renderer::{
     MinimalSoftwareWindow, PremultipliedRgbaColor, RenderingRotation, RepaintBufferType,
 };
 use slint::platform::{Platform, WindowAdapter, WindowEvent};
-use slint::{ComponentHandle, Model, ModelRc, VecModel};
+use slint::{ComponentHandle, Global, Model, ModelRc, VecModel};
 
 use link::{Command, Link, Message, State};
 
@@ -153,6 +154,12 @@ fn listen(ui: &Main, outbox: &Outbox) {
     let send = queue();
     ui.on_all_settings(move || send(Command::Settings));
     let send = queue();
+    ui.on_act(move |what| {
+        if let Some(command) = pages::command(&what) {
+            send(command);
+        }
+    });
+    let send = queue();
     ui.on_tap(move |target, cat, id, part, opt, label| {
         send(Command::Tap {
             target: target.into(),
@@ -174,7 +181,13 @@ fn countdown(seconds: u64) -> String {
     }
 }
 
+/// Whether the screen's words are Italian; English otherwise.
+fn italian(ui: &Main) -> bool {
+    Words::get(ui).get_italian()
+}
+
 fn apply(ui: &Main, state: &State) {
+    Words::get(ui).set_italian(state.lang == "it");
     ui.set_phase(state.phase.as_str().into());
     ui.set_heard(state.heard.as_str().into());
     ui.set_reply(state.reply.as_str().into());
@@ -183,12 +196,18 @@ fn apply(ui: &Main, state: &State) {
     ui.set_brightness(state.brightness);
     ui.set_mic_on(state.mic_on);
     ui.set_settings_open(state.settings_open);
+    ui.set_boot(state.boot);
+    ui.set_progress(state.progress);
     let rows: Vec<TimerRow> = state
         .timers
         .iter()
         .map(|t| TimerRow {
             id: t.id.as_str().into(),
-            label: if t.active { t.name.as_str().into() } else { "in pausa".into() },
+            label: match (t.active, italian(ui)) {
+                (true, _) => t.name.as_str().into(),
+                (false, true) => "in pausa".into(),
+                (false, false) => "paused".into(),
+            },
             left: countdown(t.left).into(),
         })
         .collect();
@@ -242,6 +261,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     for message in messages {
                         let state = match message {
                             Message::State(state) => state,
+                            Message::Page(page) => {
+                                pages::apply(&ui, &page, italian(&ui));
+                                continue;
+                            }
                             Message::Settings(settings) => {
                                 settings::apply(&ui, &settings);
                                 continue;
@@ -295,6 +318,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             _ => {}
         }
 
+        // Before the events, so Slint times them by now: it reckons a drag's speed from that.
+        slint::platform::update_timers_and_animations();
         if shown {
             for event in touch.events(WIDTH, HEIGHT) {
                 if matches!(event, WindowEvent::PointerPressed { .. }) {
@@ -326,7 +351,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             touched = Instant::now();
         }
         ui.set_volume_hint(volume_changed.is_some_and(|at| at.elapsed() < VOLUME_HINT));
-        let now = clock::now();
+        let now = clock::now(italian(&ui));
         ui.set_time(now.time.into());
         ui.set_date(now.date.into());
 

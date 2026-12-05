@@ -20,21 +20,26 @@ const ringClockBase = 284
 
 // ringingPage is over everything while a timer or an alarm sounds: what it is, the time, and buttons
 // big enough to hit half awake.
-func (r *renderer) ringingPage(s scene) {
-	st := s.ring
-	title := tr("alarm")
+// ringTitle is what the ringing page calls what is ringing.
+func ringTitle(st ringState) string {
 	switch {
 	case st.timer != "" && st.alarm != nil:
-		title = tr("timer_and_alarm")
+		return tr("timer_and_alarm")
 	case st.timer != "":
-		title = st.timer
+		title := st.timer
 		if !namesTimer(title) {
 			title += tr("timer_suffix")
 		}
-		title += tr("is_done")
+		return title + tr("is_done")
 	case st.alarm != nil && st.alarm.Label != "":
-		title = st.alarm.Label
+		return st.alarm.Label
 	}
+	return tr("alarm")
+}
+
+func (r *renderer) ringingPage(s scene) {
+	st := s.ring
+	title := ringTitle(st)
 	// The page is laid out for the Show 5's shape, its words from the top and its buttons from the foot.
 	// A panel taller for its width (the Show 8, a tablet) left the height it has over as a gap between
 	// the two: half of it goes above the words instead, so they sit in the middle of what is theirs.

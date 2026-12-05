@@ -17,12 +17,53 @@ pub struct Timer {
     pub active: bool,
 }
 
-/// What the daemon says. With `show` false the rest is absent.
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum Message {
     State(State),
     Settings(Settings),
+    Page(Page),
+}
+
+#[derive(Deserialize)]
+pub struct Ring {
+    pub title: String,
+    pub snoozable: bool,
+    pub silenced: bool,
+    pub snooze: i32,
+}
+
+#[derive(Deserialize)]
+pub struct Music {
+    pub title: String,
+    pub artist: String,
+    pub playing: bool,
+    pub full: bool,
+}
+
+#[derive(Deserialize)]
+pub struct Day {
+    /// 0 is Sunday.
+    pub weekday: usize,
+    pub condition: String,
+    pub high: String,
+    pub low: String,
+}
+
+#[derive(Deserialize)]
+pub struct Weather {
+    pub condition: String,
+    pub temp: String,
+    pub humidity: String,
+    pub days: Vec<Day>,
+}
+
+#[derive(Deserialize)]
+pub struct Page {
+    pub ring: Option<Ring>,
+    pub reminder: String,
+    pub music: Option<Music>,
+    pub weather: Option<Weather>,
 }
 
 #[derive(Deserialize)]
@@ -69,6 +110,7 @@ pub struct Settings {
     pub chosen: i32,
 }
 
+/// What the daemon says. With `show` false the rest is absent.
 #[derive(Deserialize)]
 #[serde(default)]
 pub struct State {
@@ -82,6 +124,10 @@ pub struct State {
     pub mic_on: bool,
     pub timers: Vec<Timer>,
     pub settings_open: bool,
+    pub boot: bool,
+    pub progress: f32,
+    /// The screen's language: "it", "en", or whatever else the settings offer.
+    pub lang: String,
 }
 
 impl Default for State {
@@ -97,6 +143,9 @@ impl Default for State {
             mic_on: true,
             timers: Vec::new(),
             settings_open: false,
+            boot: false,
+            progress: 0.0,
+            lang: String::new(),
         }
     }
 }
@@ -114,6 +163,14 @@ pub enum Command {
     Settings,
     Touch,
     Tap { target: String, cat: i32, id: String, part: i32, opt: i32, label: String },
+    RingStop,
+    RingSnooze,
+    ReminderDone,
+    MusicToggle,
+    MusicNext,
+    MusicPrevious,
+    MusicEnd,
+    WeatherClose,
 }
 
 pub struct Link {
