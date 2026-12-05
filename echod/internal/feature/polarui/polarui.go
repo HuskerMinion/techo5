@@ -140,10 +140,11 @@ func (u *UI) Name() string { return "screen" }
 // Entities are what Home Assistant sees of the screen.
 func (u *UI) Entities() []esphome.Entity { return []esphome.Entity{u.light, u.auto} }
 
-// Restore puts the saved brightness back.
+// Restore puts the saved brightness back. The screen always starts lit: it is put out for the moment,
+// and one saved as out would start dark, looking like a device that did not come up.
 func (u *UI) Restore(c config.Config) {
 	u.setAuto(c.Screen.Auto, false)
-	u.apply(c.Screen.On, c.Screen.Brightness, false)
+	u.apply(true, c.Screen.Brightness, false)
 }
 
 // Start opens the socket the screen program connects to, and starts that program.

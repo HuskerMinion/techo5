@@ -18,6 +18,10 @@ import (
 // accepts, or a device told to skip certificate checks, hand it a root filesystem.
 var releaseKey = "mOoO0vWT2PCCvWgFjtioDVrrvHsLVe6CVZKXoXOnMJA="
 
+// catalogKey is the public half of the key the add-on catalog is signed with. Polar uses TECHO5's
+// catalog as TECHO5 publishes it (feature/addons), so this is TECHO5's key, not Polar's releaseKey.
+var catalogKey = "KVUuQUbhyKwPBbIneqFEvXYSI+3Hkfu/heCTy5YNVMk="
+
 // client is the updater's own HTTP client. The diagnostics switch that skips certificate checks
 // changes http.DefaultTransport for media and models; it never reaches here.
 var client = &http.Client{
@@ -70,7 +74,7 @@ func verify(manifest, sig []byte, key string) error {
 }
 
 // CatalogDomain is what the add-on catalog's signature is made over, ahead of the catalog's own bytes.
-// The catalog is signed with the same key as the firmware's manifests, and without it a catalog's
+// TECHO5 signs the catalog with the same key as its firmware's manifests, and without it a catalog's
 // signature would be a good signature over those bytes for whatever reads them: a JSON file that parsed
 // as both could be passed off as one where the other was asked for. With it, a signature made for a
 // catalog never verifies a manifest, and a manifest's never verifies a catalog.
@@ -95,12 +99,12 @@ func SignCatalogV2(catalog []byte, seed string) (string, error) {
 // keeps the catalog it last fetched and checks it again when it reads it back, so a copy changed on the
 // device's storage is not believed either.
 func VerifyCatalog(body, sig []byte) error {
-	return verify(append([]byte(CatalogDomain), body...), sig, releaseKey)
+	return verify(append([]byte(CatalogDomain), body...), sig, catalogKey)
 }
 
 // VerifyCatalogV2 is VerifyCatalog for the format 2 catalog.
 func VerifyCatalogV2(body, sig []byte) error {
-	return verify(append([]byte(CatalogDomainV2), body...), sig, releaseKey)
+	return verify(append([]byte(CatalogDomainV2), body...), sig, catalogKey)
 }
 
 // FetchSignedCatalog is Fetch for the add-on catalog (feature/addons). The file is fetched through the
