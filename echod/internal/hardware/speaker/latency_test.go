@@ -29,27 +29,6 @@ func TestLatencyIsWhatTheCardHolds(t *testing.T) {
 	}
 }
 
-// A tuning that says its own delay counts that instead of the estimate, but only while it is in the
-// path: on, and on the internal speaker.
-func TestLatencyCountsTheTuningsOwnDelay(t *testing.T) {
-	p := &Player{chainDelay: 20 * time.Millisecond}
-	p.on.Store(true)
-	p.outNow.Store(OutputSpeaker)
-	p.ring.Store(&ringReading{frames: 0, at: time.Now()})
-	if got, want := p.Latency(), 20*time.Millisecond+afterChain; got != want {
-		t.Fatalf("latency %v, want %v", got, want)
-	}
-	p.on.Store(false)
-	if got := p.Latency(); got != OutputExtra {
-		t.Fatalf("latency with the tuning off %v, want %v", got, OutputExtra)
-	}
-	p.on.Store(true)
-	p.outNow.Store(OutputHeadphone)
-	if got := p.Latency(); got != OutputExtra {
-		t.Fatalf("latency on the headphones %v, want %v", got, OutputExtra)
-	}
-}
-
 // The reading is taken in the write loop and used later from another goroutine: what the card has
 // played since comes off, so an old reading does not put the anchor early.
 func TestLatencyCountsDownFromTheReading(t *testing.T) {
@@ -100,5 +79,21 @@ func TestLatencyForgetsACardThatStopsAnswering(t *testing.T) {
 func TestDefaultLatencyIsNotTheQuietMargin(t *testing.T) {
 	if DefaultLatency >= HardwareTail {
 		t.Fatalf("default latency %v is not below the quiet margin %v", DefaultLatency, HardwareTail)
+	}
+}
+
+// While the tuning plays its delay counts, and the upsampler's where there is one; untuned, only the
+// card's own.
+func TestLatencyCountsTheTuningWhileItPlays(t *testing.T) {
+	p := &Player{}
+	p.ring.Store(&ringReading{frames: 0, at: time.Now()})
+	p.tuneLate.Store(int64(3 * time.Millisecond))
+	p.upLate.Store(int64(500 * time.Microsecond))
+	if got, want := p.Latency(), OutputExtra+3500*time.Microsecond; got != want {
+		t.Fatalf("latency %v, want %v", got, want)
+	}
+	p.ring.Store(nil)
+	if got, want := p.Latency(), DefaultLatency+3500*time.Microsecond; got != want {
+		t.Fatalf("no reading: %v, want %v", got, want)
 	}
 }

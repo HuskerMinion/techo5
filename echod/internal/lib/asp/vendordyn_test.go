@@ -175,7 +175,7 @@ func TestVendorMBCLDelay(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got := s.delay(); got != c.want {
+		if got := s.delay(c.block); got != c.want {
 			t.Errorf("block %d: delay %d samples, want %d", c.block, got, c.want)
 		}
 		x := make([]float32, c.block*3)
