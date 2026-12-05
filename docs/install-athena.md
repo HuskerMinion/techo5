@@ -45,8 +45,9 @@ Known limits:
   [Credits](#credits)), from the XDA thread [[UNLOCK][ROOT][TWRP][UNBRICK] Amazon Echo Show 8 2nd Gen - 2021 (athena)](https://xdaforums.com/t/unlock-root-twrp-unbrick-amazon-echo-show-8-2nd-gen-2021-athena.4804958/). It was tested on Fire OS 7080 (PS7574.1.7080N). The unlock also works on 7082, whose speaker tunings are the same as 7080's ([#263](https://github.com/HuskerMinion/techo5/issues/263)), so the installer takes it too; a full install on 7082 hasn't been reported yet. If your unit is on a version the installer doesn't know, see [A Fire OS version the installer doesn't know](#a-fire-os-version-the-installer-doesnt-know). The
   unlock can take several tries; that's normal. When it's done, the unit has TWRP in `recovery`.
 - **Never write `tee1`, `lk` or the preloader.** That is where the unlock lives, and writing any of
-  them bricks the unit. The installer only ever writes `system` and `boot`, and checks each by name
-  right before it writes.
+  them bricks the unit. The installer writes `system` and `boot`, checking each by name right
+  before it writes, and one thing more: the TECHO5 boot logo into `lk`'s 6 KB logo slot (step 7
+  below), only over the exact `lk` it was made for. Don't write `lk` yourself.
 - The unit is in TWRP (hold Volume Up while it powers on) and `adb devices` lists it as `recovery`.
 - Python 3 and adb on the computer.
 - About 4 GB free for the backup: the installer saves every partition except `cache` and `userdata`
@@ -94,7 +95,13 @@ What it does, each step checked before the next:
    `backups/<serial>/home-assistant.key`), an SSH key (`--ssh-key`, which also turns SSH on) and a
    Wi-Fi network (`--wifi`; only the WPA key reaches the unit, never the passphrase). The network is
    added to the ones the unit has saved; a saved one with the same name is replaced.
-7. **First boot.** TWRP restarts the unit. The first boot grows the store to fill the partition (see
+7. **Boot logo.** The logo the bootloader shows at power-on becomes TECHO5's in place of Amazon's
+   (see [hardware.md](hardware.md), "The TECHO5 boot logo on each model"). Only the logo's 6105-byte
+   slot in `lk` is written, and only when `lk` is, byte for byte, the one the logo was made for and
+   matches the backup; it is then read back from the flash whole, and a wrong read back puts the
+   saved `lk` back at once, before anything restarts the unit. Any other `lk` keeps Amazon's logo.
+   `--amazon-logo` keeps it too.
+8. **First boot.** TWRP restarts the unit. The first boot grows the store to fill the partition (see
    below), then starts slot `a`. The installer watches the USB serial console for the daemon (up to
    five minutes; `--no-watch` skips this).
 
@@ -481,7 +488,8 @@ adb exec-in "dd of=/dev/block/mmcblk1p21 bs=1048576" < p21-system.img
 ```
 
 Restore both. Fire OS's `system` doesn't start on TECHO5's kernel. **Never write `tee1`, `lk` or
-the preloader**, even from a full backup.
+the preloader**, even from a full backup. The TECHO5 boot logo can stay: only its picture in `lk` differs,
+the rest of LK is unchanged.
 
 Fire OS replaces TWRP with Amazon's recovery the first time it starts. If you want TWRP back
 afterward, write `p7-recovery.img` from the same backup to `recovery` with mtkclient

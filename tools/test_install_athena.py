@@ -1320,5 +1320,115 @@ class RealStockBoot(unittest.TestCase):
             self.assertEqual(inst.read_slot(filled), blob)
 
 
+
+class LKLogo(unittest.TestCase):
+    """put_logo on a made-up LK: the shipped slot is checked by its own sha, so these use a synthetic
+    LK and logo of the real sizes, with the module's hashes pointed at them."""
+
+    class FakeLK:
+        def __init__(self, lk, logo_path, flip=False, dd_fails=False, link=False):
+            self.lk = bytearray(lk)
+            self.files = {}
+            self.flip = flip            # the flash reads back one byte wrong after the logo write
+            self.dd_fails = dd_fails
+            self.link = link
+            self.writes = 0
+
+        def sh(self, cmd):
+            d = inst.dev(inst.LK)
+            if cmd.startswith('[ -b %s ]' % d):
+                return '' if self.link else 'yes'
+            if 'drop_caches' in cmd and 'sha256sum %s' % d in cmd:
+                return hashlib.sha256(bytes(self.lk)).hexdigest() + '  ' + d
+            m = re.match(r'sha256sum (\S+)$', cmd)
+            if m:
+                return hashlib.sha256(self.files[m.group(1)]).hexdigest() + '  ' + m.group(1)
+            m = re.match(r'dd if=(\S+) of=%s bs=1 seek=(\d+) count=(\d+) conv=notrunc && echo (\S+)' % re.escape(d), cmd)
+            if m:
+                if self.dd_fails:
+                    return 'dd: write error'
+                src, at, n = self.files[m.group(1)], int(m.group(2)), int(m.group(3))
+                self.lk[at:at + n] = src[:n]
+                if self.flip:
+                    self.lk[at] ^= 1
+                self.writes += 1
+                return m.group(4)
+            m = re.match(r'dd if=(\S+) of=%s bs=4096' % re.escape(d), cmd)
+            if m:
+                self.lk[:] = self.files[m.group(1)]
+                self.writes += 1
+                return ''
+            if cmd.startswith('rm -f'):
+                return ''
+            raise AssertionError('unexpected command: ' + cmd)
+
+        def push(self, local, remote, tries=4, ready=None):
+            with open(local, 'rb') as f:
+                self.files[remote] = f.read()
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp)
+        rnd = bytes((i * 7 + 3) & 0xFF for i in range(inst.LK_SIZE))
+        logo = bytes((i * 13 + 5) & 0xFF for i in range(inst.LK_LOGO_SIZE))
+        at = inst.LK_LOGO_AT
+        self.stock = rnd
+        self.patched = rnd[:at] + logo + rnd[at + len(logo):]
+        logo_path = os.path.join(self.tmp, 'logo.bin')
+        with open(logo_path, 'wb') as f:
+            f.write(logo)
+        self.folder = os.path.join(self.tmp, 'partitions')
+        os.makedirs(self.folder)
+        with open(os.path.join(self.folder, 'p%d-lk.img' % inst.LK), 'wb') as f:
+            f.write(rnd)
+        self.logo_path = logo_path
+        for name in ('LK_LOGO_FILE', 'LK_LOGO_SHA', 'LK_STOCK', 'LK_TECHO5'):
+            self.addCleanup(setattr, inst, name, getattr(inst, name))
+        inst.LK_LOGO_FILE = logo_path
+        inst.LK_LOGO_SHA = hashlib.sha256(logo).hexdigest()
+        inst.LK_STOCK = hashlib.sha256(self.stock).hexdigest()
+        inst.LK_TECHO5 = hashlib.sha256(self.patched).hexdigest()
+
+    def test_shipped_slot_is_known(self):
+        with open(os.path.join(HERE, 'boot-logo', 'athena-wordmark.bin'), 'rb') as f:
+            b = f.read()
+        self.assertEqual(len(b), 6105)
+        self.assertEqual(hashlib.sha256(b).hexdigest(), '75673b918796eed183860bc275479e5efc82690fc69904c3644c3e4b649ac6b6')
+
+    def test_stock_is_written_and_read_back(self):
+        u = self.FakeLK(self.stock, self.logo_path)
+        self.assertIn('written into lk', inst.put_logo(u, self.folder))
+        self.assertEqual(bytes(u.lk), self.patched)
+        self.assertEqual(u.writes, 1)
+
+    def test_already_patched_writes_nothing(self):
+        u = self.FakeLK(self.patched, self.logo_path)
+        self.assertEqual(inst.put_logo(u, self.folder), 'the TECHO5 boot logo is already there')
+        self.assertEqual(u.writes, 0)
+
+    def test_unknown_lk_keeps_amazons(self):
+        other = bytearray(self.stock)
+        other[100] ^= 0xFF
+        u = self.FakeLK(other, self.logo_path)
+        self.assertIn("kept Amazon's", inst.put_logo(u, self.folder))
+        self.assertEqual(u.writes, 0)
+        self.assertEqual(bytes(u.lk), bytes(other))
+
+    def test_by_name_link_is_refused(self):
+        u = self.FakeLK(self.stock, self.logo_path, link=True)
+        self.assertIn('not a block device', inst.put_logo(u, self.folder))
+        self.assertEqual(u.writes, 0)
+
+    def test_wrong_readback_puts_the_saved_lk_back(self):
+        u = self.FakeLK(self.stock, self.logo_path, flip=True)
+        self.assertIn('saved lk was put back', inst.put_logo(u, self.folder))
+        self.assertEqual(bytes(u.lk), self.stock)
+
+    def test_failed_dd_leaves_lk_alone(self):
+        u = self.FakeLK(self.stock, self.logo_path, dd_fails=True)
+        self.assertIn('writing the logo failed', inst.put_logo(u, self.folder))
+        self.assertEqual(bytes(u.lk), self.stock)
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)
