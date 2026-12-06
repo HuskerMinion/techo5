@@ -499,6 +499,9 @@ func (r *renderer) digitHeight() int {
 }
 
 func (r *renderer) fillRect(b image.Rectangle, c color.Color) {
+	if r.over.record {
+		return // readable.go's first pass only notes where the words go; nothing reads its canvas
+	}
 	washOver(r.dst, b, c)
 }
 
@@ -508,6 +511,9 @@ func (r *renderer) fillRect(b image.Rectangle, c color.Color) {
 // same, at a fraction of the cost: a see-through panel over most of a 1920x1080 screen, rasterized
 // whole every second, was over 40% of a Skylight's daemon on the Weather clock style.
 func (r *renderer) roundRect(b image.Rectangle, k int, c color.Color) {
+	if r.over.record {
+		return // as fillRect
+	}
 	if k > 0 && 2*k < b.Dy() && 2*k <= b.Dx() {
 		q := float32(k)
 		top := image.Rect(b.Min.X, b.Min.Y, b.Max.X, b.Min.Y+k)
@@ -545,7 +551,7 @@ func (r *renderer) roundRect(b image.Rectangle, k int, c color.Color) {
 // fillShape fills the path drawn by path, in coordinates within box (w by h), in c, antialiased. The
 // rasterizer is only as big as the box.
 func (r *renderer) fillShape(box image.Rectangle, c color.Color, path func(z *vector.Rasterizer, w, h float32)) {
-	if box.Empty() {
+	if box.Empty() || r.over.record {
 		return
 	}
 	z := vector.NewRasterizer(box.Dx(), box.Dy())
