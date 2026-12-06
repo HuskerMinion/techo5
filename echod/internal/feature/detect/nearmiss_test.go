@@ -199,3 +199,49 @@ func TestNearMissOverAReplyHoldsAndIgnoresTheRest(t *testing.T) {
 		t.Fatalf("no reply, or a command word, should leave the voice alone, got %v", k.quieted)
 	}
 }
+
+// A hush's timer that fired while the next near miss held the lock gets to restoreReply after that near
+// miss pushed the end out or started a new hush: it must not bring the reply back up under it. The same
+// goes for the music's duck.
+func TestAStaleTimerDoesNotUndoANewHush(t *testing.T) {
+	k := newDeck()
+	k.playing, k.replying = false, true
+	k.d.heard(StopSlot, 0.6)
+	stale := k.timer.fire
+
+	// The timer has fired, but before its call takes the lock a near miss starts a new hush.
+	k.tick(nearMissDuck)
+	k.d.heard(StopSlot, 0.6)
+	k.tick(10 * time.Millisecond)
+	stale()
+	if n := len(k.quieted); n == 0 || !k.quieted[n-1] {
+		t.Fatalf("a stale timer brought the reply back up under a live hush: %v", k.quieted)
+	}
+	k.tick(nearMissDuck)
+	k.timer.fire()
+	if n := len(k.quieted); k.quieted[n-1] {
+		t.Fatalf("the hush did not end when it ran out: %v", k.quieted)
+	}
+	// A second call for a hush already undone does nothing.
+	n := len(k.quieted)
+	k.timer.fire()
+	if len(k.quieted) != n {
+		t.Fatalf("a hush already undone was undone again: %v", k.quieted)
+	}
+
+	k = newDeck()
+	k.d.heard(0, 0.7)
+	stale = k.timer.fire
+	k.tick(nearMissDuck - time.Millisecond)
+	k.d.heard(0, 0.7) // pushes the end out (Reset)
+	k.tick(time.Millisecond)
+	stale()
+	if len(k.ducked) != 1 {
+		t.Fatalf("a stale timer let the music up under a duck pushed out: %v", k.ducked)
+	}
+	k.tick(nearMissDuck)
+	k.timer.fire()
+	if len(k.ducked) != 2 || k.ducked[1] {
+		t.Fatalf("the duck did not end when it ran out: %v", k.ducked)
+	}
+}

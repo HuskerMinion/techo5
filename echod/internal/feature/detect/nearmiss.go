@@ -197,8 +197,17 @@ func (d *ducker) quietReply(slot int, peak float64) {
 
 // restoreReply brings the reply back up, always: the turn's end does not, and a reply that ended
 // while it was down leaves the next one to play at its own level.
+//
+// Always, that is, once the hush has run out. A timer that fired while quietReply held the lock waits for
+// it here, and quietReply may meanwhile have pushed the end out or started a new hush (Reset on a timer
+// that fired runs it again later): this stale call must not undo that, so it does nothing while
+// replyUntil is still ahead, and nothing for a hush already undone.
 func (d *ducker) restoreReply() {
 	d.mu.Lock()
+	if d.replyUntil.IsZero() || d.now().Before(d.replyUntil) {
+		d.mu.Unlock()
+		return
+	}
 	d.replyUntil = time.Time{}
 	d.replyAgain = d.now().Add(nearMissQuiet)
 	d.replyStop = nil
@@ -233,8 +242,16 @@ func (d *ducker) hushRing(slot int, peak float64) {
 // the music under a name of its own ("turn"), and the arbiter keeps the deepest ask, so the music stays
 // down for the turn and comes back when the turn lets go. Keeping this one held while a turn ran left it
 // held for good: nothing else lets go of "near miss", and the music stayed down after the turn.
+//
+// A timer that fired while heard held the lock (pushing the end out, or starting a new duck) is stale by
+// the time it gets here, as restoreReply's is: it does nothing while until is still ahead, or once the
+// duck is already let go of.
 func (d *ducker) restore() {
 	d.mu.Lock()
+	if d.until.IsZero() || d.now().Before(d.until) {
+		d.mu.Unlock()
+		return
+	}
 	d.until = time.Time{}
 	d.again = d.now().Add(nearMissQuiet)
 	d.stop = nil
