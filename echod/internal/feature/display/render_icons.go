@@ -91,13 +91,14 @@ func (r *renderer) stroke(x0, y0, x1, y1, thick int, c color.Color) {
 	}
 }
 
-// cloud is the classic shape: three discs on a rounded base, its bottom edge at y, width w.
+// cloud is the classic shape: three discs on a rounded base, its bottom edge at y, width w. The
+// base runs between the two lower discs' centers, so the right disc rounds the cloud's end.
 func (r *renderer) cloud(cx, y, w int, c color.Color) {
 	h := w / 3
 	r.disc(cx-w/4, y-h/2, h/2, c)
 	r.disc(cx+w/6, y-h/2, h*2/3, c)
 	r.disc(cx-w/16, y-h*5/6, h*3/5, c)
-	washOver(r.dst, image.Rect(cx-w/4, y-h/2, cx+w/6+h*2/3, y), c)
+	washOver(r.dst, image.Rect(cx-w/4, y-h/2, cx+w/6, y), c)
 }
 
 func (r *renderer) sun(cx, cy, rad int) {

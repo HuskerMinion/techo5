@@ -238,7 +238,7 @@ func (r *roundRenderer) driftingCloudBackdrop(now time.Time) {
 	c1x, c1y, r1 := cx-cw/4, baseY-ch/2, ch/2
 	c2x, c2y, r2 := cx+cw/6, baseY-ch/2, ch*2/3
 	c3x, c3y, r3 := cx-cw/16, baseY-ch*5/6, ch*3/5
-	rx0, rx1, ry0, ry1 := cx-cw/4, cx+cw/6+ch*2/3, baseY-ch/2, baseY
+	rx0, rx1, ry0, ry1 := cx-cw/4, cx+cw/6, baseY-ch/2, baseY
 
 	minX := max(0, int(math.Floor(c1x-r1))-2)
 	maxX := min(side, int(math.Ceil(rx1))+2)
