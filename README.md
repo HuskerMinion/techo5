@@ -97,6 +97,15 @@ How it compares with EchoLocal, EchoMuse, echo-dot-assist, Kiosk Satellite and V
 
 The bigger changes of September to December 2026. Every release lists the rest.
 
+- 🎨 **The GPU draws the screen on every Echo screen and the Skylight** (v1.6.66, spot-v1.4.66, dot-v1.0.93). The
+  Show 5 1st and 2nd gen, the Show 8 1st gen and the Spot draw on their Mali-T720 and the Skylight on
+  its Mali-G52, as the Show 8 2nd gen already did, so animated screens take much less of the
+  processor; the clock on big screens is drawn again only when something on it changes; "stop" is
+  heard over a loud reply at a normal voice
+  ([#901](https://github.com/HuskerMinion/techo5/issues/901)); Confirm wake works on servers slower
+  than a Pi 5 ([#795](https://github.com/HuskerMinion/techo5/issues/795)); the Skylight's volume
+  buttons work; and a new boot image, flashed by hand, stops the hourly restarts on some 1st gen
+  Show 5 units ([#917](https://github.com/HuskerMinion/techo5/issues/917)).
 - 🧩 **Add-ons that follow the device** (v1.6.65, spot-v1.4.65). With `device1`, an add-on can
   follow voice turns, buttons, the device's state and the alarms, each behind its own consent line
   ([#882](https://github.com/HuskerMinion/techo5/issues/882)); pages can take the whole screen or stay
