@@ -2,8 +2,11 @@ package diag
 
 import (
 	"bufio"
+	"bytes"
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/url"
 	"os"
@@ -325,7 +328,8 @@ func crashList() string {
 			continue
 		}
 		info, err := e.Info()
-		if err != nil {
+		if err != nil || !info.Mode().IsRegular() {
+			// Only the boot script's copies: a link or a device file left there is not read.
 			continue
 		}
 		recs = append(recs, record{e.Name(), fmt.Sprintf("%s (%d bytes, %s)", e.Name(), info.Size(), info.ModTime().Format(time.RFC3339))})
@@ -359,14 +363,25 @@ func crashList() string {
 	return out
 }
 
+// crashRead is the most of a record crashExcerpt reads: its end, where a crash is. A pstore record is
+// tens of kilobytes; this is what a file in the folder that is not one costs the bundle at most.
+const crashRead = 256 << 10
+
 // crashExcerpt is the lines around the first crash line in a pstore record, or "" when it has none
-// (a console record is kept after every warm restart, and most of them say nothing of a crash).
+// (a console record is kept after every warm restart, and most of them say nothing of a crash). Raw
+// memory dumps are left out of it (memoryDump): they are no use without the kernel they came from, and
+// a stack's words can hold whatever was passing through it.
 func crashExcerpt(path string) string {
-	b, err := os.ReadFile(path)
-	if err != nil {
+	b := readEnd(path, crashRead)
+	if b == nil {
 		return ""
 	}
-	lines := strings.Split(strings.TrimRight(string(b), "\n"), "\n")
+	var lines []string
+	for _, l := range strings.Split(strings.TrimRight(string(b), "\n"), "\n") {
+		if !memoryDump(l) {
+			lines = append(lines, l)
+		}
+	}
 	for _, m := range crashMarkers {
 		for i, l := range lines {
 			if strings.Contains(l, m) {
@@ -376,6 +391,65 @@ func crashExcerpt(path string) string {
 		}
 	}
 	return ""
+}
+
+// readEnd is the last n bytes of the regular file at path, from the first whole line in them; nil for
+// anything else or a file it cannot read.
+func readEnd(path string, n int64) []byte {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		return nil
+	}
+	from := max(info.Size()-n, 0)
+	b := make([]byte, info.Size()-from)
+	if _, err := f.ReadAt(b, from); err != nil && !errors.Is(err, io.EOF) {
+		return nil
+	}
+	if from > 0 {
+		if i := bytes.IndexByte(b, '\n'); i >= 0 {
+			b = b[i+1:]
+		}
+	}
+	return b
+}
+
+var (
+	// kernelPrefix is what a kernel line starts with: a log level, its time, and on MediaTek's kernels
+	// the core and the task.
+	kernelPrefix = regexp.MustCompile(`^(?:<\d+>)?\[[^\]]*\]\s*(?:\(\d+\)\[[^\]]*\])?\s*`)
+	// hexWord is a word of a memory dump: 4 to 16 hex digits, with the colon after an address.
+	hexWord = regexp.MustCompile(`^(?:0x)?[0-9a-fA-F]{4,16}:?$`)
+)
+
+// memoryDump is whether a kernel line is a raw dump of memory: the "Stack: (0x... to 0x...)" and
+// "Exception stack(...)" headers, and lines of mostly bare hex words ("ffffffc0: 00000000 ..." or the
+// memory around each register an arm64 4.9 kernel prints). The call trace ("[<ffffff80...>] f+0x1c"),
+// the registers ("x29: ffffffc0..."), "Code:", and the "Unable to handle", "PC is at" and "LR is at"
+// lines are not.
+func memoryDump(line string) bool {
+	l := kernelPrefix.ReplaceAllString(line, "")
+	if strings.HasPrefix(l, "Stack: (") || strings.HasPrefix(l, "Exception stack(") {
+		return true
+	}
+	if strings.HasPrefix(l, "Code:") {
+		return false
+	}
+	words := strings.Fields(l)
+	if len(words) < 4 {
+		return false
+	}
+	hex := 0
+	for _, w := range words {
+		if hexWord.MatchString(w) {
+			hex++
+		}
+	}
+	return hex*4 >= len(words)*3
 }
 
 // tail is the last n lines of a file. With no path it is the kernel's ring buffer instead.
