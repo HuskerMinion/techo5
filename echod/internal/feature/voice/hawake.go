@@ -13,6 +13,7 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/config"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/phone"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/ring"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/wakeword"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/led"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/mic"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/hook"
@@ -616,7 +617,10 @@ func (c *conversation) peerHeardOnHA(word string) {
 	if w == nil || w.closing || w.mode != watchConfirm || w.faint {
 		return
 	}
-	if id := c.wordID(w.slot); word != "" && id != "" && word != id {
+	// The other device's claim names the word without a trial version on the end (wakeword.SharedName),
+	// as feature/nearest compares them; an older release's names it whole, which SharedName leaves the
+	// same or brings to the same.
+	if id := c.wordID(w.slot); word != "" && id != "" && wakeword.SharedName(word) != wakeword.SharedName(id) {
 		return
 	}
 	if confirmedContest.Load() == nil || c.micBusy() {

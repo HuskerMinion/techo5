@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/HuskerMinion/techo5/echod/internal/config"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/wakeword"
 )
 
 // contest stands in for feature/nearest's decision on a confirmed wake (#685): it records what was
@@ -369,5 +370,35 @@ func TestARejectedWakeWhileDecidingOpensNothing(t *testing.T) {
 	w.decision(ct, true)
 	if w.phase != phaseIdle || w.woke {
 		t.Fatalf("a decision after the rejection opened a turn: phase %s, woke %v", w.phase, w.woke)
+	}
+}
+
+// A peer's confirmed claim names the word as feature/nearest sends it, without a trial version on the
+// end (wakeword.SharedName): a device whose own word is a trial build ("hey_alfred_v8test") still joins
+// that decision, and one on another word does not (#832).
+func TestAPeerConfirmationMatchesATrialWord(t *testing.T) {
+	for _, tc := range []struct {
+		peer string
+		join bool
+	}{
+		{wakeword.SharedName("hey_alfred_v7test"), true},
+		{"hey_alfred_v8test", true},
+		{"okay_nabu", false},
+	} {
+		t.Run(tc.peer, func(t *testing.T) {
+			withAsking(t)
+			withContest(t)
+			w := newWatcher(t, config.OnHA{Confirm: true})
+			words := []string{"hey_alfred_v8test"}
+			w.words.Store(&words)
+			w.handle(event{kind: evCandidate, slot: 0, peak: 0.71})
+			if w.watch == nil || w.watch.mode != watchConfirm {
+				t.Fatal("candidate was not asked about")
+			}
+			w.handle(event{kind: evPeerConfirmed, text: tc.peer})
+			if joined := w.deciding != nil; joined != tc.join {
+				t.Fatalf("peer %q: joined %v, want %v", tc.peer, joined, tc.join)
+			}
+		})
 	}
 }
