@@ -207,13 +207,19 @@ static GLuint program(const char *vs, const char *defines, const char *fs)
 	strcat(src, fs);
 	GLuint v = shader(GL_VERTEX_SHADER, vs), f = shader(GL_FRAGMENT_SHADER, src);
 	free(src);
-	if (!v || !f)
+	if (!v || !f) {
+		glDeleteShader(v); // 0 is ignored
+		glDeleteShader(f);
 		return 0;
+	}
 	GLuint p = glCreateProgram();
 	glAttachShader(p, v);
 	glAttachShader(p, f);
 	glBindAttribLocation(p, 0, "pos");
 	glLinkProgram(p);
+	// The program keeps what it linked; the shaders go with it when it is deleted.
+	glDeleteShader(v);
+	glDeleteShader(f);
 	GLint ok;
 	glGetProgramiv(p, GL_LINK_STATUS, &ok);
 	if (!ok) {
@@ -547,6 +553,7 @@ static struct {
 	} fx_iasked[FX_ITEMSETS], fx_items[FX_ITEMSETS];
 	int fx_niasked, fx_nitems;
 	GLuint fx_vbo[FX_ITEMSETS];
+	uint32_t fx_vbo_count[FX_ITEMSETS]; // the items each vertex buffer holds now
 	struct shm fx_imem[FX_ITEMSETS];
 	double fx_t0, fx_every, fx_until;
 
@@ -1344,7 +1351,10 @@ static int fx_items_draw(const struct fx_items *it)
 	GLuint prog = fx_program(it->slot);
 	if (!prog || it->set >= FX_ITEMSETS || !g.fx_vbo[it->set])
 		return -EINVAL;
-	if (!it->count)
+	// A later fx_items_take for the same set may have put fewer items in its buffer than this set
+	// was drawn with: never draw past what the buffer holds.
+	uint32_t count = it->count < g.fx_vbo_count[it->set] ? it->count : g.fx_vbo_count[it->set];
+	if (!count)
 		return 0;
 	glUseProgram(prog);
 	glUniform1f(glGetUniformLocation(prog, "rotated"), g.rotated);
@@ -1377,7 +1387,7 @@ static int fx_items_draw(const struct fx_items *it)
 	glUniform1f(glGetUniformLocation(prog, "since"), (float)((now_ms() - g.fx_t0) / 1000));
 	if (it->n)
 		glUniform4fv(glGetUniformLocation(prog, "p"), it->n, it->p);
-	glDrawArrays(GL_TRIANGLES, 0, it->count * 6);
+	glDrawArrays(GL_TRIANGLES, 0, count * 6);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
 	for (int a = 1; a <= 3; a++)
@@ -1424,6 +1434,7 @@ static int fx_items_take(struct req *r, int *fds)
 		glGenBuffers(1, &g.fx_vbo[set]);
 	glBindBuffer(GL_ARRAY_BUFFER, g.fx_vbo[set]);
 	glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)count * 6 * 14 * sizeof(float), v, GL_STATIC_DRAW);
+	g.fx_vbo_count[set] = count;
 	glBindBuffer(GL_ARRAY_BUFFER, 0);
 	free(v);
 	struct fx_items it = { .slot = slot, .n = n, .reads = reads, .set = set, .count = count };
@@ -2231,7 +2242,8 @@ int main(int argc, char **argv)
 		int out_fd = -1;
 		if (err)
 			out.status = err;
-		else if (deferred && (r.op == OP_SYNC || r.op == OP_PRESENT || r.op == OP_PRESENT_FRAME))
+		else if (deferred && (r.op == OP_SYNC || r.op == OP_PRESENT || r.op == OP_PRESENT_FRAME ||
+					r.op == OP_FX_PRESENT))
 			// The frame presented early did not reach the panel: said to the screen's own next
 			// request (a sync or the next frame), with nothing of it done. Any other request (the
 			// lift, the color) goes on as asked, and the failure waits for the screen.
@@ -2301,8 +2313,11 @@ int main(int argc, char **argv)
 			close(out_fd);
 		if (sent != sizeof(out))
 			break;
+		// A failure already waiting for the screen is kept: a later one does not hide it.
 		if (later) {
-			deferred = later();
+			int e = later();
+			if (!deferred)
+				deferred = e;
 			later = NULL;
 		}
 	}
