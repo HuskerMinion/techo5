@@ -28,12 +28,20 @@ const Confirming = 2 * time.Second
 const ConfirmHistory = 1750 * time.Millisecond
 
 // Held is how far back a turn can reach after a wake word held back while another device asked Home
-// Assistant about one it was not sure of (feature/nearest, #685, #832): the pre-ask audio, the word, the
-// wait, and the request said straight after the word.
-const Held = 4 * time.Second
+// Assistant about one it was not sure of (feature/nearest, #685, #832), or while Home Assistant took its
+// time to confirm one this device was not sure of (#795): the pre-ask audio, the word, the wait, and the
+// request said straight after the word.
+//
+// The longest such wait is the candidate settling (detect's CandidateFor, 0.6 s), Home Assistant's
+// engine starting and hearing it (voice's confirmStartFor and confirmFor, 2 s and 3 s) and the devices
+// deciding which answers (voice's decideMost, 2.5 s), and the turn then reaches ConfirmHistory before the
+// candidate: 9.85 s. At four seconds a confirm that came late lost the lead-in and then the first words
+// of the request. The ring is 16 kHz mono int16, 32 KB a second, and there is one (the one Source), so
+// ten seconds costs 320 KB, 192 KB more than four did, which a Dot's 512 MB does not notice.
+const Held = 10 * time.Second
 
 // The ring holds the longest of these, whatever is being sent of it.
-const historySamples = 4 * Rate
+const historySamples = int(Held/time.Second) * Rate
 
 // history is a ring of the most recently captured mono samples.
 type history struct {

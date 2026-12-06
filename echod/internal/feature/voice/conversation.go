@@ -545,7 +545,7 @@ const historyWait = 120 * time.Millisecond
 //
 // It goes in pieces of confirmChunk samples, as the history of a wake Home Assistant is asked about does
 // (watchAudio): one message of it all broke a turn that had waited on another device's question
-// (#728), since a wake held for the house's decision reaches back mic.Held, three seconds or 96 KB,
+// (#728), since a wake held for the house's decision reaches back up to mic.Held, ten seconds or 320 KB,
 // and one encrypted message to Home Assistant carries at most 65515 bytes, which the wire refuses
 // outright rather than splitting. Single frames would be the other choice, but 150 of them overflow
 // a queue sized for 64. The wait is one for the whole history, so the turn still reads its frames

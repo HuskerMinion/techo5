@@ -73,8 +73,8 @@ func TestATurnsHistoryWaitsForRoom(t *testing.T) {
 // maxNoisePayload); the wire refuses a larger one rather than splitting it.
 const noiseMessage = 65515
 
-// A wake held for the house's decision has the longest history a turn sends, mic.Held: three seconds,
-// 96 KB. It goes up in pieces each well inside one encrypted message, all of it and in order, through
+// A wake held for the house's decision has the longest history a turn sends, mic.Held: ten seconds,
+// 320 KB. It goes up in pieces each well inside one encrypted message, all of it and in order, through
 // a queue the size of the real one with Home Assistant reading as it fills (#728).
 func TestALongHeldHistoryGoesInFramesUnderTheLimit(t *testing.T) {
 	c := newConversation(&esphome.VoiceSatellite{})

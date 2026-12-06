@@ -169,3 +169,17 @@ func TestListenHistoryReachesBackByTheAsk(t *testing.T) {
 		t.Fatalf("history frames %v, want the last 15 ending at the newest", got)
 	}
 }
+
+// The ring holds all of Held, so the longest reach a turn asks for is all there once it has filled.
+func TestHistoryHoldsAllOfHeld(t *testing.T) {
+	var h history
+	frame := make([]int16, FrameSamples)
+	for i := 0; i < historySamples/FrameSamples+10; i++ {
+		frame[0] = int16(i)
+		h.add(frame)
+	}
+	got := h.recent(time.Minute)
+	if want := int(Held/time.Millisecond) * Rate / 1000; len(got) != want {
+		t.Fatalf("recent(a minute) gave %d samples, want all of Held, %d", len(got), want)
+	}
+}
