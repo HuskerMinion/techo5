@@ -175,6 +175,8 @@ func (m *Stream) receive(ctx context.Context, t *track, src PCMSource, conv *toS
 	phone := strings.HasPrefix(t.item, BluetoothPrefix)
 	var on sendingOn
 	var again playingAgain
+	short := &ranShort{item: t.item}
+	defer short.done()
 	for {
 		// A phone is read on while the track is held up, and what it sends goes (offered): left unread,
 		// what a phone that plays again sends piles up in bluez-alsa until it overflows, and the track
@@ -192,6 +194,8 @@ func (m *Stream) receive(ctx context.Context, t *track, src PCMSource, conv *toS
 		// Armed only around the read, as for a url: waiting for a reply to finish is not the remote
 		// going quiet.
 		_ = src.SetReadDeadline(time.Now().Add(receiveQuiet))
+		// What emptied the queue while the track was held up (a pause, a reply) was meant to.
+		short.from(m.out.Splices())
 		n, err := src.Read(buf)
 		var samples []int16
 		in, whole := carry, 0
@@ -227,6 +231,7 @@ func (m *Stream) receive(ctx context.Context, t *track, src PCMSource, conv *toS
 				m.offered(t, samples)
 			}
 			carry = append(carry[:0], in[whole:]...)
+			short.look(m.out.Splices(), m.held(), time.Now())
 			if tell, ok := pendingTo.Load(t.item); ok {
 				tell.(func(time.Duration))(time.Duration(m.out.Queued())*time.Second/speaker.Rate + speaker.OutputLatency)
 			}
@@ -247,6 +252,47 @@ func (m *Stream) receive(ctx context.Context, t *track, src PCMSource, conv *toS
 		default:
 			return err
 		}
+	}
+}
+
+// ranShortEvery is how often a received track running short is logged again while it goes on doing so.
+const ranShortEvery = 30 * time.Second
+
+// ranShort follows the gaps heard in a received track: its queue running dry part way through a buffer
+// (speaker.Bed.Splices) while it plays, which is audio arriving later than it plays out. Without it a
+// stutter left nothing in the log (techo5-dot#96). The first is logged at once, so it can be lined up
+// with what the sender's receiver said around it, then at most once in ranShortEvery, and the count
+// for the whole track as it ends.
+type ranShort struct {
+	item   string
+	seams  uint64    // the speaker's count when last looked at
+	times  int       // gaps in this track so far
+	logged time.Time // when one was last logged
+	told   int       // times as last logged
+}
+
+// from starts counting from the speaker's count seams: whatever came before is not this read's.
+func (r *ranShort) from(seams uint64) { r.seams = seams }
+
+// look takes the speaker's count of seams after a read was queued, and whether the track is held up,
+// which empties its queue on purpose and is not counted.
+func (r *ranShort) look(seams uint64, held bool, now time.Time) {
+	n := seams - r.seams
+	r.seams = seams
+	if held || n == 0 {
+		return
+	}
+	r.times += int(n)
+	if r.logged.IsZero() || now.Sub(r.logged) >= ranShortEvery {
+		slog.Warn("received audio ran short", "item", r.item, "times", r.times)
+		r.logged, r.told = now, r.times
+	}
+}
+
+// done logs the count for the track as it ends, if there were gaps since the last line said so.
+func (r *ranShort) done() {
+	if r.times > r.told {
+		slog.Warn("received audio ran short", "item", r.item, "times", r.times, "track", "ended")
 	}
 }
 

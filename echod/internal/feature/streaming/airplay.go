@@ -71,8 +71,22 @@ func runAirPlayReceiver(ctx context.Context, name string) {
 		slog.Warn("streaming: AirPlay 2 would not start; the classic receiver takes over until AirPlay starts again")
 	}
 	if writeConf(conf, shairportConf(name, meta, false, setsVolume)) {
-		supervise(ctx, program{name: "shairport-sync", path: shairportPath, args: []string{"-c", conf}, stdout: w, cred: cred})
+		supervise(ctx, program{name: "shairport-sync", path: shairportPath, args: []string{"-c", conf}, stdout: w, cred: cred, keep: airplayWorthLogging})
 	}
+}
+
+// airplayWorthLogging keeps what shairport-sync and nqptp say as warnings and errors, which at their default
+// verbosity is all they say beyond starting up: a receiver that falls behind, loses packets or loses its
+// clock says so there, and a stutter a user hears has nothing to show for it in a diagnostics download
+// without it (techo5-dot#96). Each such line goes in at Warn, once in keptEvery.
+func airplayWorthLogging(line string) bool {
+	l := strings.ToLower(line)
+	for _, s := range []string{"warning", "error", "fatal"} {
+		if strings.Contains(l, s) {
+			return true
+		}
+	}
+	return false
 }
 
 // writeConf writes shairport-sync's configuration, and says whether it could.
@@ -139,7 +153,7 @@ func runAirPlay2(ctx context.Context, conf string, out io.Writer, cred *syscall.
 	clockDone := make(chan struct{})
 	safe.Go("nqptp", func() {
 		defer close(clockDone)
-		if superviseTries(ctx, program{name: "nqptp", path: nqptpPath, args: nqptpArgs(cred)}, airplay2Tries) {
+		if superviseTries(ctx, program{name: "nqptp", path: nqptpPath, args: nqptpArgs(cred), keep: airplayWorthLogging}, airplay2Tries) {
 			clockFailed.Store(true)
 			cancel()
 		}
@@ -158,7 +172,7 @@ func runAirPlay2(ctx context.Context, conf string, out io.Writer, cred *syscall.
 		defer func() { airplayPendingOut.Store(nil); f.Close() }()
 	}
 	failed = superviseTries(ctx, program{name: "shairport-sync", path: shairport2Path, args: []string{"-c", conf}, stdout: out, cred: cred,
-		env: []string{"SPS_STDOUT_DELAY_FILE=" + airplayPendingFile}}, airplay2Tries)
+		env: []string{"SPS_STDOUT_DELAY_FILE=" + airplayPendingFile}, keep: airplayWorthLogging}, airplay2Tries)
 	cancel()
 	<-clockDone
 	return failed || clockFailed.Load()

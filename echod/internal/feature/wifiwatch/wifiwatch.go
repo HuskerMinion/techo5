@@ -29,6 +29,7 @@ import (
 	"time"
 
 	"github.com/HuskerMinion/techo5/echod/internal/component"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/media"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/voice"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/wifi"
 )
@@ -86,6 +87,7 @@ type Watch struct {
 	network      func(context.Context) (ssid string, joined bool)
 	renew        func()
 	held         func() bool // whether a setup or the hotspot holds the link (wifi.Held)
+	streaming    func() bool // whether a phone or computer is streaming to the device now (receiving)
 	hasAddress   func() bool
 	restartDHCP  func()
 
@@ -133,6 +135,7 @@ func New() *Watch {
 		},
 		renew:       wifi.RenewLease,
 		held:        wifi.Held,
+		streaming:   receiving,
 		hasAddress:  wifi.HasAddress,
 		restartDHCP: wifi.RestartDHCP,
 		wait:        firstWait,
@@ -145,6 +148,14 @@ func New() *Watch {
 		w.bc.held = func() bool { return !w.tried.IsZero() && w.now().Sub(w.tried) < settle }
 	}
 	return w
+}
+
+// receiving is whether a received track (AirPlay, Spotify Connect and the like) is playing now. One paused is not: a sender that paused sends nothing, and says
+// nothing about the link.
+func receiving() bool {
+	p := media.Get()
+	playing, _ := p.Playing()
+	return playing && p.Receiving() != ""
 }
 
 // record puts the link's evidence in the log, which is what a diagnostics download carries: enough
@@ -176,6 +187,12 @@ func (w *Watch) Run(ctx context.Context) error {
 			if w.held != nil && w.held() {
 				// A setup or the sign-in hotspot holds the link: no watcher reassociates under it, which
 				// on a one-channel radio would take the hotspot down too, as the keeper's moves would.
+				continue
+			}
+			if w.streaming != nil && w.streaming() {
+				// A sender reaching the device is the link working, whatever the signs say: a reassociation
+				// now would only cut its stream for seconds, every hour Home Assistant stays away
+				// (techo5-dot#96). The watchers look again once it stops.
 				continue
 			}
 			w.look(ctx)

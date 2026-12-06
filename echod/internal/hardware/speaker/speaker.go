@@ -147,6 +147,9 @@ type Player struct {
 	voice      Resampler
 	resampling config.Resampling
 	splices    atomic.Uint64
+	// bedSplices is splices for the track's lane (bed): received audio that ran out part way through a
+	// buffer, heard as a gap in the music.
+	bedSplices atomic.Uint64
 
 	// Each internal speaker driver needs its own filter and limiter history. The vendor tuning
 	// is shared and immutable; only the write loop touches either processing chain.
@@ -1139,6 +1142,9 @@ func (p *Player) fill(buf []byte) {
 	if take > 0 && take < period*Channels {
 		p.splices.Add(1)
 	}
+	if bedTake > 0 && bedTake < period*Channels {
+		p.bedSplices.Add(1)
+	}
 
 	// The queue and a Source place audio differently — one in order, one by frame index — so they are
 	// summed rather than one replacing the other, and a reply still sounds over a room stream.
@@ -2048,6 +2054,10 @@ func (b *Bed) Queued() int {
 	defer b.p.mu.Unlock()
 	return len(b.p.bed) / Channels
 }
+
+// Splices counts how many times the track's queue has run dry part way through a buffer: the end of
+// every track, and a gap heard in the music whenever audio arrived later than it played out.
+func (b *Bed) Splices() uint64 { return b.p.bedSplices.Load() }
 
 // Drain discards the track's queue.
 func (b *Bed) Drain() {
