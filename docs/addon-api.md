@@ -99,7 +99,7 @@ Each is one line on the consent screen, word for word:
 | `media` | Plays video and audio from the network on this device. | `media.play`, `media.pause`, `media.resume`, `media.stop`, `media.status` |
 | `screen` | Shows a page of its own under the Add-ons tab, and a small card over the clock, which may stay over the night clock, dimmed. | `scene.set`, `scene.patch`, `screen.open`, `screen.close`, `card.clear`, `image.put`, `image.drop` (stage 2, requires `screen1`) |
 | `screen.full` | Can show its page on the whole screen, without the name bar; the × in its corner and a swipe down from the top always leave it. | none: its page is drawn on the whole screen (requires `screen1` and `page1`; only beside `screen`, never with `screen.hold`; not on the Dots) |
-| `screen.hold` | **Holds the screen on its page when Home Assistant asks, with touches going only to its page and swipes nowhere; hold both volume buttons for 5 seconds or use this page to end it.** | `screen.hold`, `screen.release` (requires `screen1` and `hold1`; only beside `screen` and a command or `switch` entity; not on the Dots, nor on a Skylight Calendar 15 whose kernel has no volume buttons) |
+| `screen.hold` | **Holds the screen on its page when Home Assistant asks, with touches going only to its page and swipes nowhere; hold both volume buttons for 5 seconds or use this page to end it.** | `screen.hold`, `screen.release` (requires `screen1` and `hold1`; only beside `screen` and a command or `switch` entity; not on the Dots or the Skylight Calendar 15) |
 | `panel` | **Takes the whole screen to run its own display, receiving touches and playing audio through this device; swipe down from the top edge, hold both volume buttons for 5 seconds, or use this page to leave it.** | `panel.take`, `panel.release`; `panel.state`, `panel.touch`, `panel.key`, `panel.input` events and `audio.sock` (requires `screen1` and `panel1`; only beside `screen`; not on the Dots) |
 | `turn.style` | Adds its own look for voice turns, on the screen or the light ring, shown while you talk to this device. It never sees what is said. | `turn.frame`, `turn.pack`, `turn.clear` (requires `turn1`; the screen look on the Shows and the Spot, the ring look on the Dots) |
 | `voice.events` | Knows when somebody talks to this device (listening, thinking, answering), never what is said. | `voice.status`; the `voice` event (stage 3, requires `voice1`); the `turn` and `near_miss` events (stage 4, requires `device1`) |
@@ -711,9 +711,9 @@ the add-on was holding the screen).
 
 With `screen.hold` (which requires `hold1` beside `api1` and `screen1` in the catalog, `screen` in
 `capabilities`, and at least one command or `switch` entity so Home Assistant can trigger it; not
-available on the Dots, which have no screen, or on a Skylight Calendar 15 still on a kernel from before
-its volume buttons, which then has none to release a held screen), `screen.hold` brings the add-on's page up and holds
-the screen on it:
+available on the Dots, which have no screen, or on the Skylight Calendar 15, whose two volume buttons
+share one ADC line and are never reported held together, so they cannot release a held screen),
+`screen.hold` brings the add-on's page up and holds the screen on it:
 
 - It is allowed only within 5 seconds of Home Assistant calling one of the add-on's commands
   (`command`) or switching one of its `switch` entities (`entity.command`), and uses up that request as

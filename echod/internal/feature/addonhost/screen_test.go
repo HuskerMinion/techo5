@@ -199,22 +199,20 @@ func TestBothVolumeButtonsEndAScreenHold(t *testing.T) {
 	}
 }
 
-// The Skylight Calendar 15 has no volume buttons in TECHO5's device tree, so screen.hold is stripped from
-// the grant and refused even if an add-on's manifest and record list it.
-// A Skylight whose kernel reports no volume keys is refused screen.hold; one that reports them is granted it.
+// The Skylight Calendar 15's volume keys share one ADC channel and are never reported down together,
+// so the both-buttons release cannot fire there: screen.hold is stripped from the grant and refused even
+// if an add-on's manifest and record list it, whether or not its kernel reports the keys.
 func TestSkylightRefusesScreenHold(t *testing.T) {
 	skipWithoutAddons(t)
 	if !hasScreen() {
 		t.Skip("no screen on a " + addons.Family())
 	}
-	was, wasKeys := isSkylight, volumeKeys
-	isSkylight, volumeKeys = func() bool { return true }, func() bool { return false }
-	t.Cleanup(func() { isSkylight, volumeKeys = was, wasKeys })
-	volumeKeys = func() bool { return true }
-	if !canHoldScreen() {
-		t.Error("a Skylight with volume keys cannot hold the screen")
+	was := isSkylight
+	isSkylight = func() bool { return true }
+	t.Cleanup(func() { isSkylight = was })
+	if canHoldScreen() {
+		t.Error("a Skylight can hold the screen")
 	}
-	volumeKeys = func() bool { return false }
 
 	r, _, c := screenHost(t)
 	for _, cap := range c.Welcome().Capabilities {

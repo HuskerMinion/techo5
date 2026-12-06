@@ -98,8 +98,9 @@ func Missing(n Name) bool { return missing[n] }
 var sysRoot = "/sys"
 
 // VolumeKeys reports whether the kernel reports both volume keys (KEY_VOLUMEDOWN 114, KEY_VOLUMEUP 115)
-// on an input device the buttons read: what lets a held screen be released from the device itself.
-// The Skylight Calendar 15 has them only on a kernel whose device tree carries its adc-keys.
+// on a built-in input device the buttons read; an external remote or keyboard (input.IsExternal) does not
+// count. Reporting both is not enough to hold them together: the Skylight Calendar 15's adc-keys share one
+// ADC channel and are never down at once, so it is refused screen.hold by its model, not by this.
 func VolumeKeys() bool {
 	return input.KeysReported(sysRoot, func(name string) bool { return notButtons[name] }, 114, 115)
 }

@@ -188,18 +188,18 @@ func TestRunsOn(t *testing.T) {
 	if ok, why := w.RunsOn(show); ok || !strings.Contains(why, "manifest") {
 		t.Errorf("no manifest: %v, %q", ok, why)
 	}
-	// A version that holds the screen runs on a device with volume buttons (a Show, a Skylight whose
-	// kernel reports them), never on one without.
+	// A version that holds the screen runs on a Show with volume buttons, never on the Skylight, whose
+	// keys are never reported down together, whatever its kernel reports.
 	hold := v
 	hold.Capabilities = []string{addonapi.CapCommands, addonapi.CapScreen, addonapi.CapScreenHold}
 	if ok, why := hold.RunsOn(show); !ok {
 		t.Errorf("screen.hold on cronos: %s", why)
 	}
 	if ok, why := hold.RunsOn(Device{Family: "show", Board: "skylight", Running: "v1.6.60", Arch: "arm64", NoVolumeKeys: true}); ok || !strings.Contains(why, "volume buttons") {
-		t.Errorf("screen.hold on a skylight without volume keys: %v, %q", ok, why)
+		t.Errorf("screen.hold on a skylight: %v, %q", ok, why)
 	}
-	if ok, why := hold.RunsOn(Device{Family: "show", Board: "skylight", Running: "v1.6.60", Arch: "arm64"}); !ok {
-		t.Errorf("screen.hold on a skylight with volume keys: %s", why)
+	if ok, why := hold.RunsOn(Device{Family: "show", Board: "skylight", Running: "v1.6.60", Arch: "arm64"}); ok || !strings.Contains(why, "volume buttons") {
+		t.Errorf("screen.hold on a skylight not flagged NoVolumeKeys: %v, %q", ok, why)
 	}
 }
 

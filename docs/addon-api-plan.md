@@ -947,9 +947,10 @@ from Home Assistant without adding a device setting:
 
 - **Catalog level and capability.** `requires: ["api1", "screen1", "hold1"]`, capability `screen.hold`
   beside `screen` and at least one command or `switch` entity (not available on the Dots or on the
-  Skylight Calendar 15, which has no volume buttons in TECHO5's device tree). Bold consent line: "Holds
-  the screen on its page when Home Assistant asks, with touches going only to its page and swipes
-  nowhere; hold both volume buttons for 5 seconds or use this page to end it."
+  Skylight Calendar 15, whose volume buttons share one ADC line and are never reported held
+  together). Bold consent line: "Holds the screen on its page when Home Assistant asks, with touches
+  going only to its page and swipes nowhere; hold both volume buttons for 5 seconds or use this page
+  to end it."
 - **Gate.** `screen.hold` succeeds only within 5 seconds of Home Assistant calling one of the add-on's
   commands (`command`) or toggling one of its `switch` entities (`entity.command`), sharing the
   `screen.open` rate limit. Screen taps (`Asked`), non-switch entities, timers and startup cannot start

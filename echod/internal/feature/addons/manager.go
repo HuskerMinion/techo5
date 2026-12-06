@@ -17,7 +17,6 @@ import (
 	"time"
 
 	"github.com/HuskerMinion/techo5/echod/internal/feature/addons/catalog"
-	"github.com/HuskerMinion/techo5/echod/internal/hardware/buttons"
 	"github.com/HuskerMinion/techo5/echod/internal/layout"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/safename"
 	"github.com/HuskerMinion/techo5/echod/internal/update"
@@ -184,15 +183,16 @@ func (g APIGrant) Capabilities() []string {
 	return out
 }
 
-// noVolumeKeys is whether this device cannot release a held screen from its buttons: a Skylight
-// Calendar 15 whose kernel reports no volume keys (one from before its adc-keys). The Shows all have
-// them; a variable for tests.
-var noVolumeKeys = func() bool { return layout.Skylight() && !buttons.VolumeKeys() }
+// noVolumeKeys is whether this device cannot release a held screen from its buttons: the Skylight
+// Calendar 15, whatever its kernel reports. Its two volume keys are adc-keys on one ADC channel (a
+// resistor ladder), and Linux adc-keys reports only the key nearest the voltage read, so both are never
+// down together. The Shows all have both; a variable for tests.
+var noVolumeKeys = layout.Skylight
 
 // capProblem reports why caps cannot be granted on this device, or "" when every capability is supported.
 func (m *Manager) capProblem(caps []string) string {
-	if m.device().NoVolumeKeys && slices.Contains(caps, addonapi.CapScreenHold) {
-		return "holds the screen, and this device has no volume buttons to release it"
+	if d := m.device(); (d.NoVolumeKeys || d.Board == "skylight") && slices.Contains(caps, addonapi.CapScreenHold) {
+		return "holds the screen, and this device's volume buttons cannot release it"
 	}
 	return ""
 }

@@ -407,13 +407,17 @@ func hidUniqFromUevent(path string) string {
 	return ""
 }
 
-// KeysReported says whether every one of codes is reported by some input device under sysRoot
-// (/sys in use) whose name skip does not refuse: from each device's capabilities/key mask, so before
-// any key is pressed.
+// KeysReported says whether every one of codes is reported by some built-in input device under
+// sysRoot (/sys in use) whose name skip does not refuse: from each device's capabilities/key mask, so
+// before any key is pressed. External USB and Bluetooth devices (a remote, a keyboard, a uhid node) are
+// left out, as IsExternal leaves them out of the buttons: a remote's volume keys are not the device's.
 func KeysReported(sysRoot string, skip func(name string) bool, codes ...uint16) bool {
 	dirs, _ := filepath.Glob(filepath.Join(sysRoot, "class", "input", "input*"))
 	found := map[uint16]bool{}
 	for _, dir := range dirs {
+		if bus := inputBusType(dir); bus == BusUSB || bus == BusBluetooth {
+			continue
+		}
 		name, _ := os.ReadFile(filepath.Join(dir, "name"))
 		if skip != nil && skip(strings.TrimSpace(string(name))) {
 			continue
@@ -429,6 +433,19 @@ func KeysReported(sysRoot string, skip func(name string) bool, codes ...uint16) 
 		}
 	}
 	return len(found) == len(codes)
+}
+
+// inputBusType is the bustype of the input device at dir (/sys/class/input/inputN), or 0 when unread.
+func inputBusType(dir string) uint16 {
+	b, err := os.ReadFile(filepath.Join(dir, "id", "bustype"))
+	if err != nil {
+		return 0
+	}
+	v, err := strconv.ParseUint(strings.TrimSpace(string(b)), 16, 16)
+	if err != nil {
+		return 0
+	}
+	return uint16(v)
 }
 
 func capBitSet(raw string, bit int, defaultWordBits int) bool {

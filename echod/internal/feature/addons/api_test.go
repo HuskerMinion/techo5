@@ -321,14 +321,13 @@ func TestAnUpdateRelistsWhenEntityMetadataChanges(t *testing.T) {
 }
 
 // On the Skylight Calendar 15, an add-on asking for screen.hold is refused in Available and Install with a
-// plain reason about missing volume buttons.
-// A Skylight whose kernel reports no volume keys cannot release a held screen from the device: an
-// add-on that holds the screen is listed, not installable.
-func TestManagerRefusesScreenHoldWithoutVolumeKeys(t *testing.T) {
+// plain reason about its volume buttons, whatever its kernel reports: an add-on that holds the screen is
+// listed, not installable.
+func TestSkylightManagerRefusesScreenHold(t *testing.T) {
 	r := newRig(t)
 	r.m.SetAPI(&fakeAPI{})
 	r.m.device = func() catalog.Device {
-		return catalog.Device{Family: "show", Board: "skylight", Running: "v1.6.60", Arch: "arm", NoVolumeKeys: true}
+		return catalog.Device{Family: "show", Board: "skylight", Running: "v1.6.60", Arch: "arm"}
 	}
 	v := r.version("kiosk", "0.1.0", []byte("{}"))
 	v.Requires, v.API = []string{"api1", "screen1", "hold1"}, 1

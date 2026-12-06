@@ -62,4 +62,17 @@ func TestKeysReported(t *testing.T) {
 	if KeysReported(root, func(n string) bool { return n == "adc-keys" }, 114, 115) {
 		t.Fatal("a skipped device counted")
 	}
+	// A Bluetooth remote or a USB keyboard with volume keys is not the device's own buttons.
+	for i, bus := range []string{"0005", "0003"} {
+		root = t.TempDir()
+		n := "input" + strconv.Itoa(i)
+		dev(n, "Remote", "c000000000000 0")
+		if err := os.MkdirAll(filepath.Join(root, "class", "input", n, "id"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		_ = os.WriteFile(filepath.Join(root, "class", "input", n, "id", "bustype"), []byte(bus+"\n"), 0o644)
+		if KeysReported(root, nil, 114, 115) {
+			t.Fatalf("an external device on bus %s counted", bus)
+		}
+	}
 }
