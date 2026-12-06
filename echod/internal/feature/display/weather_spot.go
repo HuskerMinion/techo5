@@ -241,7 +241,7 @@ func (r *roundRenderer) driftingCloudBackdrop(now time.Time) {
 	rx0, rx1, ry0, ry1 := cx-cw/4, cx+cw/6, baseY-ch/2, baseY
 
 	minX := max(0, int(math.Floor(c1x-r1))-2)
-	maxX := min(side, int(math.Ceil(rx1))+2)
+	maxX := min(side, int(math.Ceil(max(rx1, c2x+r2)))+2) // the base ends at the right disc's center: the disc goes on
 	minY := max(0, int(math.Floor(c3y-r3))-2)
 	maxY := min(side, int(math.Ceil(ry1))+2)
 	const alpha = 36.0 / 255.0
