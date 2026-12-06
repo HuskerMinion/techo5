@@ -260,3 +260,13 @@ func (r *renderer) photoCaptions(caps []home.PhotoCaption, top bool) {
 		}
 	}
 }
+
+// falls is whether fx is rain or snow falling: the weather that goes in front of the clock page over
+// the weather art (skyFront).
+func (fx skyFx) falls() bool {
+	switch fx {
+	case fxRain, fxPour, fxSnow, fxSleet, fxHail:
+		return true
+	}
+	return false
+}

@@ -226,7 +226,7 @@ func keyOf(line string) string {
 // digit in it, so a long word of the letters a to f alone is left.
 func scrubIDs(line string) string {
 	return idRE.ReplaceAllStringFunc(line, func(w string) string {
-		if strings.IndexAny(w, "0123456789") < 0 {
+		if !strings.ContainsAny(w, "0123456789") {
 			return w
 		}
 		return "<id>"

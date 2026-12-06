@@ -62,16 +62,6 @@ func (fx skyFx) calm() bool {
 	return fx == fxClear || fx == fxClearNight || fx == fxCloudy
 }
 
-// falls is whether fx is rain or snow falling: the weather that goes in front of the clock page over
-// the weather art (skyFront).
-func (fx skyFx) falls() bool {
-	switch fx {
-	case fxRain, fxPour, fxSnow, fxSleet, fxHail:
-		return true
-	}
-	return false
-}
-
 // fxPace is how often the weather page draws while fx is active. Active weather and a clear-night
 // shooting star run at fxFrame; passing clear-day flocks run at calmFxFrame; cloudy drift and
 // twinkling stars stay light at slowFxFrame; and a clear day slows to once a second between flocks.
