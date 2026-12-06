@@ -70,6 +70,14 @@ func (d *Device) source() *image.RGBA { return d.filter.over(d.canvas) }
 // Settle is for the same calls as on an Echo's panel (screen.go): Present here is done when it returns.
 func (d *Device) Settle() error { return nil }
 
+// Wants is whether the app needs a frame though nothing on the canvas changed: one connected since the
+// last frame went, whose surface starts blank, or none connected, which Present dials. The display's
+// frame loop, which skips the frames of a clock that has not changed, presents then all the same.
+func (d *Device) Wants() bool {
+	c := panelscreen.Current()
+	return c == nil || c != d.sent
+}
+
 // Present sends the smallest rectangle holding every pixel that changed, after the filter.
 func (d *Device) Present() error {
 	img := d.source()

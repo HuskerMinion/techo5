@@ -77,6 +77,14 @@ var (
 	current *Conn
 )
 
+// Current is the connection there is now, nil for none, without dialing: for asking whether the app
+// has connected again since the screen last sent it a frame.
+func Current() *Conn {
+	mu.Lock()
+	defer mu.Unlock()
+	return current
+}
+
 // Get returns the connection, dialing the app and reading its hello if there is none. Both the
 // screen and the touchscreen call it; whichever is first makes the connection.
 func Get() (*Conn, error) {

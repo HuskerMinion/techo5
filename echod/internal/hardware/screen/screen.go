@@ -316,6 +316,15 @@ func (d *Device) Present() error {
 	return err
 }
 
+// Wants is whether the panel needs a Present though nothing on the canvas changed: the GPU helper
+// that drew it gone, or its wait to be tried again over (gpuWants). The display's frame loop, which
+// skips the frames of a clock that has not changed, presents then all the same.
+func (d *Device) Wants() bool {
+	d.yieldMu.Lock()
+	defer d.yieldMu.Unlock()
+	return !d.yielded && d.gpuWants()
+}
+
 // Settle waits for the last Present to reach the panel, and says if it failed: for whatever has to
 // happen only once the frame is showing, such as lighting the backlight over it.
 func (d *Device) Settle() error {

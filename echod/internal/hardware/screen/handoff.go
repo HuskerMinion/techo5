@@ -101,6 +101,9 @@ func (d *Device) Yield(uid uint32) (PanelInfo, error) {
 	defer d.yieldMu.Unlock()
 
 	_ = d.settle()
+	// A frame given the GPU ahead is waited for, as Close does: stopping the helper while its job still
+	// runs ends the job's GPU context under it, which can crash kbase on the vendor kernel (gpu.go).
+	_ = d.settleGPU()
 	d.revoked = false
 	if !d.yielded {
 		gpu.SetYielded(true)

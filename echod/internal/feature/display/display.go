@@ -3583,7 +3583,9 @@ func (d *Display) frame() (next time.Duration) {
 	} else {
 		d.clockKeyAt = 0
 	}
-	if ckey != "" && ckey == d.clockDrawn && d.clockCalm && now.Sub(d.clockDrawnAt) < artStep {
+	// Nor when the screen wants a frame of its own (Wants): a Panel's app connected again, whose surface
+	// is blank until a frame goes, or the GPU helper gone, whose falling back happens in Present.
+	if ckey != "" && ckey == d.clockDrawn && d.clockCalm && now.Sub(d.clockDrawnAt) < artStep && !d.dev.Wants() {
 		if !d.r.skyKept {
 			d.answerShots()
 			d.calmNext = time.Until(now.Truncate(idleFrame).Add(idleFrame))

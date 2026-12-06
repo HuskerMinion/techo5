@@ -119,6 +119,17 @@ func (d *Device) retryGPU() {
 	}
 }
 
+// gpuWants is whether the GPU path needs a Present for itself: the helper drawing the panel gone (the
+// console's framebuffer may be up in its place until leaveGPU writes the pages), or the wait to try the
+// GPU again over, which only a Present does.
+func (d *Device) gpuWants() bool {
+	if d.gpu != nil {
+		return d.gpu.Lost()
+	}
+	g := &d.gpuPath
+	return !d.closing && g.disp != nil && !g.retryAt.IsZero() && !time.Now().Before(g.retryAt)
+}
+
 // pageOnShow reads again which page of the framebuffer is on show. Where the helper draws on the
 // framebuffer's own pages (the 1st gen Show 5, whose kernel has no DRM for it to take the panel with) it
 // pans between them as Present does, so the page this last showed need not be the one showing now, and
@@ -131,9 +142,20 @@ func (d *Device) pageOnShow() {
 	if err := ioctl(d.f.Fd(), fbioGetVScreenInfo, unsafe.Pointer(&v)); err != nil {
 		return
 	}
-	if page := int(v.Yoffset) / max(d.panelH, 1); page < d.pages {
+	if page, ok := pageAt(v.Yoffset, d.panelH, d.pages); ok {
 		d.page, d.v.Yoffset = page, v.Yoffset
 	}
+}
+
+// pageAt is the page of pages, each panelH rows, that a pan to yoffset shows; false for none of them.
+// Worked out unsigned: an offset left by whatever had the framebuffer last (an add-on) can be past
+// what an int holds on 32-bit ARM, where it would turn negative and pass for a page.
+func pageAt(yoffset uint32, panelH, pages int) (int, bool) {
+	page := uint64(yoffset) / uint64(max(panelH, 1))
+	if page >= uint64(max(pages, 0)) {
+		return 0, false
+	}
+	return int(page), true
 }
 
 // gpuSource is what the GPU path shows: the canvas, or, with a filter on, the canvas through it into

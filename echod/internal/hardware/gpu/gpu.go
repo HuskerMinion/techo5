@@ -730,6 +730,24 @@ var errNoColor = errors.New("gpu: the panel's pipeline has no such color block")
 // Panel is the panel's size as the helper drives it.
 func (d *Display) Panel() image.Point { return d.panel }
 
+// Lost is whether the helper d last gave its picture to is no longer the one running: it exited, was
+// stopped, or another took its place, which knows nothing of d. The panel is the kernel's console's
+// meanwhile, or the new helper's, until d is presented again. Asks nothing of the helper.
+func (d *Display) Lost() bool {
+	mu.Lock()
+	defer mu.Unlock()
+	h := running
+	if h == nil || d.shown == nil || d.shown.sent != h {
+		return true
+	}
+	select {
+	case <-h.done:
+		return true
+	default:
+		return false
+	}
+}
+
 // Present shows src, the canvas or the staging picture (or a picture of the canvas's size, copied into
 // the staging one), returning once the page flip is done. A helper that was restarted since is given
 // the display again first.
