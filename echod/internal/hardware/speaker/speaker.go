@@ -120,6 +120,10 @@ type Player struct {
 	// 0 for no limit (SetLaneCeiling). role says what the queue lane carries now (SetRole). See lanes.
 	voiceOff, callOff, ceiling atomic.Int32
 	role                       atomic.Int32
+
+	// voiceHush is how many steps a reply or announcement is turned down for now, 0 for none
+	// (HushVoice): a stop word that nearly fired over it makes room for the second try (#901).
+	voiceHush atomic.Int32
 	// held is how many more periods a lane that sounds louder than the media volume still counts, so
 	// the output level does not jump in the gaps of one reply (fill only).
 	held [2]int
@@ -1889,12 +1893,33 @@ func (p *Player) laneSteps(media int) (queue, under int) {
 	voice, call := LaneStep(media, int(p.voiceOff.Load()), ceil), LaneStep(media, int(p.callOff.Load()), ceil)
 	switch int(p.role.Load()) {
 	case RoleVoice:
-		return voice, call
+		return hushedStep(voice, int(p.voiceHush.Load())), call
 	case RoleCall:
 		return call, call
 	}
 	return media, call
 }
+
+// voiceHushLeast is the lowest step a hush takes a reply to: down, still heard.
+const voiceHushLeast = 2
+
+// hushedStep is a reply's step turned down by hush steps, never under voiceHushLeast unless it was
+// already lower, and never up.
+func hushedStep(step, hush int) int {
+	if hush <= 0 {
+		return step
+	}
+	return max(min(step, voiceHushLeast), step-hush)
+}
+
+// HushVoice turns replies and announcements down by steps from the next block out, and 0 brings them
+// back. It acts on the queue lane's level as the audio goes out, so what is already queued is quieter
+// too, within the output's own buffer. The detector's near miss uses it (#901): a "stop" the device
+// all but heard over its own reply is said again, and the reply gets out of the way for that.
+func (p *Player) HushVoice(steps int) { p.voiceHush.Store(int32(max(0, min(steps, VolumeSteps)))) }
+
+// VoiceSounding is whether a reply or an announcement is what the speaker is playing now.
+func (p *Player) VoiceSounding() bool { return int(p.role.Load()) == RoleVoice && p.Sounding() }
 
 // gainFor is the linear gain for a step on whatever the audio is going to now.
 func (p *Player) gainFor(step int) float32 {

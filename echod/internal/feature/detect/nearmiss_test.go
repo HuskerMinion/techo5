@@ -25,17 +25,22 @@ type deck struct {
 	on      bool
 	ringing bool
 	hushes  int
+
+	replying bool
+	quieted  []bool
 }
 
 func newDeck() *deck {
 	k := &deck{clock: time.Unix(1_000_000, 0), playing: true, on: true}
 	k.d = &ducker{
-		enabled: func() bool { return k.on },
-		playing: func() bool { return k.playing },
-		duck:    func(on bool) { k.ducked = append(k.ducked, on) },
-		ringing: func() bool { return k.ringing },
-		hush:    func() { k.hushes++ },
-		now:     func() time.Time { return k.clock },
+		enabled:   func() bool { return k.on },
+		playing:   func() bool { return k.playing },
+		duck:      func(on bool) { k.ducked = append(k.ducked, on) },
+		ringing:   func() bool { return k.ringing },
+		hush:      func() { k.hushes++ },
+		replying:  func() bool { return k.replying },
+		hushReply: func(on bool) { k.quieted = append(k.quieted, on) },
+		now:       func() time.Time { return k.clock },
 		after: func(_ time.Duration, f func()) interface{ Reset(time.Duration) bool } {
 			k.timer = &fakeTimer{fire: f}
 			return k.timer
@@ -138,5 +143,59 @@ func TestAnExpiredDuckLetsGoDuringATurn(t *testing.T) {
 
 	if len(k.ducked) != 2 || k.ducked[1] {
 		t.Fatalf("the near-miss duck must be let go of when it runs out, got %v", k.ducked)
+	}
+}
+
+// A "stop" that nearly fired over the device's own reply turns the reply down, and it comes back up on
+// its own (#901). A faint one does too, from the ring's floor, and nothing under it.
+func TestNearMissOverAReplyTurnsItDown(t *testing.T) {
+	k := newDeck()
+	k.playing, k.replying = false, true
+	k.d.heard(StopSlot, 0.55)
+	if len(k.quieted) != 1 || !k.quieted[0] {
+		t.Fatalf("a near miss over a reply should turn it down once, got %v", k.quieted)
+	}
+	k.tick(nearMissDuck)
+	k.timer.fire()
+	if len(k.quieted) != 2 || k.quieted[1] {
+		t.Fatalf("the reply should come back up, got %v", k.quieted)
+	}
+
+	// Not again straight away, however the room goes.
+	k.tick(time.Second)
+	k.d.faint(StopSlot, 0.4)
+	if len(k.quieted) != 2 {
+		t.Fatalf("a near miss inside the quiet time should not turn it down, got %v", k.quieted)
+	}
+	k.tick(nearMissQuiet)
+	k.d.faint(StopSlot, ringStopFloor-0.01)
+	if len(k.quieted) != 2 {
+		t.Fatalf("a peak under the floor should do nothing, got %v", k.quieted)
+	}
+	k.d.faint(StopSlot, ringStopFloor)
+	if len(k.quieted) != 3 || !k.quieted[2] {
+		t.Fatalf("a faint stop over a reply should turn it down, got %v", k.quieted)
+	}
+}
+
+// A near miss while the reply is down holds it down rather than starting over, and one with no reply
+// playing, or of a command word, leaves the voice alone.
+func TestNearMissOverAReplyHoldsAndIgnoresTheRest(t *testing.T) {
+	k := newDeck()
+	k.playing, k.replying = false, true
+	k.d.heard(0, 0.6)
+	k.tick(2 * time.Second)
+	k.d.heard(StopSlot, 0.6)
+	if len(k.quieted) != 1 || len(k.timer.resets) != 1 || k.timer.resets[0] != nearMissDuck {
+		t.Fatalf("a second near miss should hold the reply down, got %v resets %v", k.quieted, k.timer.resets)
+	}
+
+	k = newDeck()
+	k.playing = false
+	k.d.heard(StopSlot, 0.6)
+	k.replying = true
+	k.d.heard(CommandSlot, 0.8)
+	if len(k.quieted) != 0 {
+		t.Fatalf("no reply, or a command word, should leave the voice alone, got %v", k.quieted)
 	}
 }

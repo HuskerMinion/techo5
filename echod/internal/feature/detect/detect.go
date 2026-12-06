@@ -243,9 +243,10 @@ func newDetect() *Detect {
 	//
 	// While this device's own ring sounds, the stop word's floor is stopNearMissLeast whatever the
 	// cutoff: a "stop" said into a loud ring can score well under the cutoff's floor, and the ring's
-	// hush acts on these (ringStopFloor, #852).
+	// hush acts on these (ringStopFloor, #852). A reply of its own is the same: its near misses turn it
+	// down for a second try (#901).
 	e.NearMissFloor = func(slot int, cutoff float64) float64 {
-		if slot == StopSlot && ring.IsSounding() {
+		if slot == StopSlot && (ring.IsSounding() || speaker.Get().VoiceSounding()) {
 			return ringStopFloor
 		}
 		return stopNearMissFloor(slot, cutoff, slack(slot))
