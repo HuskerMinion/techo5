@@ -97,9 +97,11 @@ const (
 
 	// unsureFor is how long an unsure claim is waited on. It is made as the unsure device's score
 	// first goes over its confirm threshold, and the question goes once the score has fallen away, up
-	// to 600 ms later (detect's CandidateFor); then Home Assistant has 1.5 s to hear the word (voice's
-	// confirmFor), and the claim that follows crosses the network. The microphones' history
-	// (mic.Held) still reaches back to the word after it.
+	// to 600 ms later (detect's CandidateFor); then Home Assistant hears the word, most often well
+	// inside 1.5 s, and the claim that follows crosses the network. The microphones' history
+	// (mic.Held) still reaches back to the word after it. A question can run longer than this (voice's
+	// confirmStartFor and confirmFor, #795), but a device sure of the word does not wait that out: it
+	// is held this long at most.
 	unsureFor = 2200 * time.Millisecond
 
 	// heldPoll is how often a device waiting on an unsure claim looks again.

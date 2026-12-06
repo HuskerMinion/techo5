@@ -231,6 +231,46 @@ func TestACandidateIsConfirmedOrDropped(t *testing.T) {
 	}
 }
 
+// A question's time runs from Home Assistant's engine saying it is listening, not from the ask, and is
+// set once: a second WAKE_WORD_START does not stretch it (#795). Until then only confirmStartFor.
+func TestAQuestionsTimeRunsFromTheEngineListening(t *testing.T) {
+	w := newWatcher(t, config.OnHA{Confirm: true})
+	w.handle(event{kind: evCandidate, slot: 0, peak: 0.85})
+	if w.watch == nil || w.watch.timeout == nil {
+		t.Fatalf("a candidate: watch %+v", w.watch)
+	}
+	if w.watch.waitFor != confirmStartFor {
+		t.Fatalf("before home assistant listened: waits %v, want %v", w.watch.waitFor, confirmStartFor)
+	}
+	w.handle(event{kind: evWakeStart})
+	if w.watch.waitFor != confirmFor {
+		t.Fatalf("home assistant listening: waits %v, want %v", w.watch.waitFor, confirmFor)
+	}
+	w.watch.waitFor = 0
+	w.handle(event{kind: evWakeStart})
+	if w.watch.waitFor != 0 {
+		t.Error("a second WAKE_WORD_START set the question's time again")
+	}
+	if w.watchTimeout() == nil {
+		t.Error("no deadline for the question")
+	}
+	select {
+	case <-w.watchTimeout():
+		t.Fatal("the question timed out at once")
+	default:
+	}
+}
+
+// A streaming run has no deadline, before or after its engine listens.
+func TestAStreamingRunHasNoQuestionTime(t *testing.T) {
+	w := newWatcher(t, config.OnHA{Stream: true})
+	w.handle(event{kind: evWatch})
+	w.handle(event{kind: evWakeStart})
+	if w.watch == nil || w.watch.timeout != nil || w.watchTimeout() != nil || w.watch.waitFor != 0 {
+		t.Fatalf("streaming: watch %+v", w.watch)
+	}
+}
+
 // With confirming off, a candidate is nothing.
 func TestACandidateIsIgnoredWithConfirmingOff(t *testing.T) {
 	w := newWatcher(t, config.OnHA{})
