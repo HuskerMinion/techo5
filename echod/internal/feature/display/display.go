@@ -463,7 +463,10 @@ type Display struct {
 	clockCalm    bool
 	calmNext     time.Duration
 	poked        bool
-	tintShown    screen.Tint // the night tint last given to the screen (night_warmth.go)
+	// clockKey is clockFrameKey as worked out at the Unix second clockKeyAt.
+	clockKey   string
+	clockKeyAt int64
+	tintShown  screen.Tint // the night tint last given to the screen (night_warmth.go)
 
 	// popup is an event popped up on the screen (calendar_popup.go), until popupUntil or a tap;
 	// popupNext is when the calendar is next looked at (what was shown is kept in the config).
@@ -3565,9 +3568,17 @@ func (d *Display) frame() (next time.Duration) {
 	// that only moves the weather art's rain or snow lays it over the frame kept then (skyAgain), and
 	// one with nothing moving is not drawn at all. Whole again at least every artStep, when the art's
 	// clouds move on anyway, so nothing the key misses stays wrong for longer than that.
+	// The key is worked out once a second: it is the whole scene printed, which a Skylight takes about
+	// 9 ms over, too much for each of the sky's eight frames a second. Within the second, what wakes
+	// the loop draws whole anyway, and nothing else the key holds changes faster than the second.
 	ckey := ""
 	if d.clockUp && !d.poked {
-		ckey = clockFrameKey(s)
+		if now.Unix() != d.clockKeyAt {
+			d.clockKey, d.clockKeyAt = clockFrameKey(s), now.Unix()
+		}
+		ckey = d.clockKey
+	} else {
+		d.clockKeyAt = 0
 	}
 	if ckey != "" && ckey == d.clockDrawn && d.clockCalm && now.Sub(d.clockDrawnAt) < artStep {
 		if !d.r.skyKept {
