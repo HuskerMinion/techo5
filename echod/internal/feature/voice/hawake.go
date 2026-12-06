@@ -382,6 +382,19 @@ func (c *conversation) watchEvent(e event) bool {
 		}
 		return false
 
+	case evWakeRejected:
+		// Home Assistant's check of the word (D912) comes after WAKE_WORD_END, which for a confirmed wake
+		// waiting on the devices' decision leaves the phase idle, where the turn's handling has nothing
+		// to end. The run it rejected is stopped as a cancel stops it, and a decision now opens nothing.
+		if d := c.deciding; d != nil && d.continued {
+			c.deciding = nil
+			slog.Info("Home Assistant's wake word check said no while the devices decided; not answering",
+				"slot", d.w.slot+1)
+			c.closeRun()
+			return true
+		}
+		return false
+
 	case evUnconfirmed:
 		if w := c.watch; w != nil && !w.closing && w.mode == watchConfirm && w.faint {
 			// A faint wake not heard is the setting doing its job, a TV turned down (#503): it holds

@@ -352,3 +352,22 @@ func TestACandidatePromotesOnPeerConfirmationOrDuplicateAndOpensFreshRun(t *test
 		})
 	}
 }
+
+// Home Assistant's check of the word (D912) saying no while the devices decide on a wake it confirmed:
+// the run is stopped and the decision, when it comes, opens nothing.
+func TestARejectedWakeWhileDecidingOpensNothing(t *testing.T) {
+	ct := withContest(t)
+	w := newWatcher(t, config.OnHA{Confirm: true})
+	w.confirmedWake()
+	if w.deciding == nil || w.phase != phaseIdle {
+		t.Fatalf("not deciding: deciding %+v, phase %s", w.deciding, w.phase)
+	}
+	w.handle(event{kind: evWakeRejected})
+	if w.deciding != nil || !w.draining {
+		t.Fatalf("rejected while deciding: deciding %+v, draining %v; want the run stopped", w.deciding, w.draining)
+	}
+	w.decision(ct, true)
+	if w.phase != phaseIdle || w.woke {
+		t.Fatalf("a decision after the rejection opened a turn: phase %s, woke %v", w.phase, w.woke)
+	}
+}
