@@ -1,0 +1,48 @@
+package media
+
+import (
+	"bytes"
+	"log/slog"
+	"strings"
+	"testing"
+	"time"
+)
+
+// A phone's name never reaches the log through a received track's lines: only that it is Bluetooth.
+func TestLoggedKeepsAPhonesNameOut(t *testing.T) {
+	for item, want := range map[string]string{
+		BluetoothPrefix + "Sam's iPhone": "Bluetooth",
+		"AirPlay":                        "AirPlay",
+		"Video":                          "Video",
+	} {
+		if got := logged(item); got != want {
+			t.Errorf("logged(%q) = %q, want %q", item, got, want)
+		}
+	}
+
+	var buf bytes.Buffer
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
+	defer slog.SetDefault(old)
+	r := &ranShort{item: BluetoothPrefix + "Sam's iPhone"}
+	r.look(1, false, time.Unix(1_000_000, 0))
+	r.look(2, false, time.Unix(1_000_001, 0))
+	r.done()
+	if strings.Contains(buf.String(), "Sam") || !strings.Contains(buf.String(), "item=Bluetooth") {
+		t.Fatalf("ran short logged:\n%s", buf.String())
+	}
+}
+
+// A gap counts only when the track was not held up: a look told the track was held counts nothing.
+func TestRanShortSkipsHeldGaps(t *testing.T) {
+	r := &ranShort{item: "AirPlay"}
+	r.from(0)
+	r.look(3, true, time.Unix(1_000_000, 0))
+	if r.times != 0 {
+		t.Fatalf("held gaps counted: %d", r.times)
+	}
+	r.look(4, false, time.Unix(1_000_000, 0))
+	if r.times != 1 {
+		t.Fatalf("times %d, want 1", r.times)
+	}
+}

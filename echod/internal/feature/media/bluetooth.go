@@ -27,6 +27,16 @@ type PCMSource interface {
 // name (feature/btaudio), so whoever names what plays can tell it from the other received tracks.
 const BluetoothPrefix = "Bluetooth: "
 
+// logged is what the log says of the received track named item: the receivers' and the video's names
+// as they are, and only "Bluetooth" for a phone's, whose name (often its owner's: "Sam's iPhone") is
+// not for the log or a diagnostics download.
+func logged(item string) string {
+	if strings.HasPrefix(item, BluetoothPrefix) {
+		return strings.TrimSuffix(BluetoothPrefix, ": ")
+	}
+	return item
+}
+
 // keepWhileHeld names the received tracks whose audio is kept, not dropped, when it arrives while
 // the track is held up (KeepWhileHeld).
 var keepWhileHeld sync.Map
@@ -76,13 +86,13 @@ func (m *Stream) PlayPCM(name string, src PCMSource, rate, channels int) {
 		return
 	}
 	if rate <= 0 || channels < 1 || channels > 2 {
-		slog.Warn("cannot play received audio", "from", name, "rate", rate, "channels", channels)
+		slog.Warn("cannot play received audio", "from", logged(name), "rate", rate, "channels", channels)
 		_ = src.Close()
 		return
 	}
 
 	t, ctx := m.start(&track{item: name, received: true})
-	slog.Info("playing received audio", "from", name, "rate", rate, "channels", channels)
+	slog.Info("playing received audio", "from", logged(name), "rate", rate, "channels", channels)
 
 	safe.Go("received audio", func() {
 		// A phone that stopped sending is not a stream to put back on: it is somebody walking away.
@@ -94,7 +104,7 @@ func (m *Stream) PlayPCM(name string, src PCMSource, rate, channels int) {
 
 		err := m.receive(ctx, t, src, newToSpeaker(rate, channels))
 		if err != nil && ctx.Err() == nil {
-			slog.Warn("received audio ended", "from", name, "err", err)
+			slog.Warn("received audio ended", "from", logged(name), "err", err)
 		}
 	})
 }
@@ -207,6 +217,9 @@ func (m *Stream) receive(ctx context.Context, t *track, src PCMSource, conv *toS
 		_ = src.SetReadDeadline(time.Now().Add(receiveQuiet))
 		// What emptied the queue while the track was held up (a pause, a reply) was meant to.
 		short.from(m.out.Splices())
+		// Held before the read as well as after it: a hold that ended while the read waited emptied the
+		// queue on purpose too.
+		heldBefore := m.held()
 		n, err := src.Read(buf)
 		var samples []int16
 		in, whole := carry, 0
@@ -220,7 +233,7 @@ func (m *Stream) receive(ctx context.Context, t *track, src PCMSource, conv *toS
 			// It took the pause and went on playing: the wrong player was asked, or an app that does not
 			// listen. Paused here it would play to nobody for good; it ends, as for a pause not taken.
 			if m.stopPaused(t.item) {
-				slog.Info("a phone went on playing after it took a pause; its track here ends", "item", t.item)
+				slog.Info("a phone went on playing after it took a pause; its track here ends", "item", logged(t.item))
 				return nil
 			}
 		}
@@ -245,7 +258,7 @@ func (m *Stream) receive(ctx context.Context, t *track, src PCMSource, conv *toS
 				m.offered(t, samples)
 			}
 			carry = append(carry[:0], in[whole:]...)
-			short.look(m.out.Splices(), m.held(), time.Now())
+			short.look(m.out.Splices(), heldBefore || m.held(), time.Now())
 			if tell, ok := pendingTo.Load(t.item); ok {
 				tell.(func(time.Duration))(time.Duration(m.out.Queued())*time.Second/speaker.Rate + speaker.OutputLatency)
 			}
@@ -259,7 +272,7 @@ func (m *Stream) receive(ctx context.Context, t *track, src PCMSource, conv *toS
 			if paused, _ := m.pausedOn(t); receiverControl(t.item) != nil && paused {
 				continue
 			}
-			slog.Info("received audio went quiet", "item", t.item)
+			slog.Info("received audio went quiet", "item", logged(t.item))
 			return nil
 		case errors.Is(err, io.EOF), errors.Is(err, os.ErrClosed):
 			return nil
@@ -298,7 +311,7 @@ func (r *ranShort) look(seams uint64, held bool, now time.Time) {
 	}
 	r.times += int(n)
 	if r.logged.IsZero() || now.Sub(r.logged) >= ranShortEvery {
-		slog.Warn("received audio ran short", "item", r.item, "times", r.times)
+		slog.Warn("received audio ran short", "item", logged(r.item), "times", r.times)
 		r.logged, r.told = now, r.times
 	}
 }
@@ -306,7 +319,7 @@ func (r *ranShort) look(seams uint64, held bool, now time.Time) {
 // done logs the count for the track as it ends, if there were gaps since the last line said so.
 func (r *ranShort) done() {
 	if r.times > r.told {
-		slog.Warn("received audio ran short", "item", r.item, "times", r.times, "track", "ended")
+		slog.Warn("received audio ran short", "item", logged(r.item), "times", r.times, "track", "ended")
 	}
 }
 
