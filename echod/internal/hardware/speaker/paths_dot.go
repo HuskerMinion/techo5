@@ -117,7 +117,8 @@ const gainOnPath = true
 // config.SpeakerGainMax (+6 dB, level 12), well short of where one Dot speaker variant was reported
 // far too loud (+29, EchoMuse #630).
 //
-// The echo canceller needs nothing for it. Its reference is the card's loopback (softRef is off),
+// The echo canceller needs nothing for it. Its reference is the card's loopback (the software one on the
+// Echo 2nd gen, softRef), either way
 // the digital stream ahead of this analog gain, so the reference neither grows nor clips with it;
 // the canceller is normalized to the reference and learns the louder path as it learns any other.
 // What grows is the echo at the microphones, by db at every volume step, with whatever distortion
@@ -212,8 +213,10 @@ const DRAMHold = ""
 // the restart storm the Show's had (paths_cronos.go).
 const startFull = false
 
-// softRef is off: the card's own loopback is the echo reference.
-const softRef = false
+// softRef is on for the Echo 2nd gen, whose loopback carries the room as well as the speaker
+// (mic/softref_radar.go): the speaker feeds the software reference it takes instead. The Echo Dot 2nd
+// gen keeps the card's loopback.
+var softRef = layout.Radar()
 
 // openSequence is empty: the playback device opens with the card as the kernel left it.
 var openSequence []kctl

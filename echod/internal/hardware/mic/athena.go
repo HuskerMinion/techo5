@@ -946,13 +946,6 @@ func putRef(frame []byte, a, b float32, meter *[athenaRefChannels]float64) {
 	putS24(frame[3*(RefFirst+1):], b)
 }
 
-// putS24 writes a sample in [-1, 1) as S24_3LE, held to full scale.
-func putS24(b []byte, v float32) {
-	s := int32(math.Round(float64(v) * (1 << 23)))
-	s = min(max(s, -1<<23), 1<<23-1)
-	b[0], b[1], b[2] = byte(s), byte(s>>8), byte(s>>16)
-}
-
 // readFull reads until buf is full: a read the runtime's signals cut short is carried on.
 func readFull(pcm *alsa.Capture, buf []byte) error {
 	for got := 0; got < len(buf); {

@@ -51,8 +51,15 @@ const vendorBeamformerSkipped = false
 // resetsOnMute is false: the mute here leaves the converter alone.
 func resetsOnMute() bool { return false }
 
-// openDevice is the one capture device, which carries the loopback beside the microphones.
-func openDevice() (capture, error) { return openPlain() }
+// openDevice is the one capture device, which carries the loopback beside the microphones; on the Echo
+// 2nd gen the software reference takes the loopback's place (softref_radar.go).
+func openDevice() (capture, error) {
+	c, err := openPlain()
+	if err != nil {
+		return nil, err
+	}
+	return withSoftRef(c), nil
+}
 
 // setBoardGain is false: the gain is the converters' own PGA controls (applyGain).
 func setBoardGain(*alsa.Mixer, int) bool { return false }
