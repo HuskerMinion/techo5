@@ -224,9 +224,9 @@ func (m *Stream) receive(ctx context.Context, t *track, src PCMSource, conv *toS
 		_ = src.SetReadDeadline(time.Now().Add(receiveQuiet))
 		// What emptied the queue while the track was held up (a pause, a reply) was meant to.
 		short.from(m.out.Splices())
-		// Held before the read as well as after it: a hold that ended while the read waited emptied the
-		// queue on purpose too.
-		heldBefore := m.held()
+		// Held before the read, after it, or at any time between: a hold that ended while the read
+		// waited, or began and ended within it, emptied the queue on purpose too.
+		heldBefore, holds := m.holdState()
 		n, err := src.Read(buf)
 		var samples []int16
 		in, whole := carry, 0
@@ -265,7 +265,7 @@ func (m *Stream) receive(ctx context.Context, t *track, src PCMSource, conv *toS
 				m.offered(t, samples)
 			}
 			carry = append(carry[:0], in[whole:]...)
-			short.look(m.out.Splices(), heldBefore || m.held(), time.Now())
+			short.look(m.out.Splices(), heldBefore || m.heldSince(holds), time.Now())
 			if tell, ok := pendingTo.Load(t.item); ok {
 				tell.(func(time.Duration))(time.Duration(m.out.Queued())*time.Second/speaker.Rate + speaker.OutputLatency)
 			}

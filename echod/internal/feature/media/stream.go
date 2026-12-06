@@ -103,8 +103,10 @@ type Stream struct {
 	// says pause. Ending the duck must not release a hold that a reply put there.
 	duckHeld bool
 
-	// gate is closed to let the stream carry on, and non-nil for as long as it may not.
-	gate chan struct{}
+	// gate is closed to let the stream carry on, and non-nil for as long as it may not. gates counts
+	// the gates made, so a hold that came and went between two looks is seen (heldSince).
+	gate  chan struct{}
+	gates uint64
 
 	// rewind is what was queued but not heard when the speaker was taken away, put back at the
 	// front when playing resumes so the track carries on rather than jumping forward.
@@ -679,6 +681,7 @@ func (m *Stream) forget() {
 func (m *Stream) block() {
 	if m.gate == nil {
 		m.gate = make(chan struct{})
+		m.gates++
 	}
 }
 
@@ -863,6 +866,21 @@ func (m *Stream) held() bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.gate != nil
+}
+
+// holdState is held, and the count of holds so far for heldSince.
+func (m *Stream) holdState() (held bool, holds uint64) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.gate != nil, m.gates
+}
+
+// heldSince is whether the track is held up now, or was at any time since holdState counted holds: a
+// hold that began and ended in between counts too.
+func (m *Stream) heldSince(holds uint64) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.gate != nil || m.gates != holds
 }
 
 // wait holds the stream until it may play and the queue has room for more.

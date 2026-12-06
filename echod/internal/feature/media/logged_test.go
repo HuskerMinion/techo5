@@ -46,3 +46,23 @@ func TestRanShortSkipsHeldGaps(t *testing.T) {
 		t.Fatalf("times %d, want 1", r.times)
 	}
 }
+
+// A hold that began and ended within a read is seen after it, though the track was not held before
+// the read or after it: what it emptied is not a gap.
+func TestAHoldWithinAReadIsSeen(t *testing.T) {
+	m := &Stream{}
+	held, holds := m.holdState()
+	if held || m.heldSince(holds) {
+		t.Fatal("held with no hold")
+	}
+	m.mu.Lock()
+	m.block()
+	m.unblock()
+	m.mu.Unlock()
+	if m.held() || !m.heldSince(holds) {
+		t.Fatal("a hold that came and went was missed")
+	}
+	if _, holds = m.holdState(); m.heldSince(holds) {
+		t.Fatal("a hold over before the count was taken was counted")
+	}
+}
