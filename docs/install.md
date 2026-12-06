@@ -328,6 +328,11 @@ image changes. For the 1st gen Show 5 and the Show 8 it is `techo5-boot-checkers
 headphones plugged in instead of stopping at the logo, and one from before v1.0.1 needs one for the
 camera after a quick tap to unmute. The 2nd gen Show 5 uses `techo5-boot-<version>.img`.
 
+The MT8163 boot images (the 1st and 2nd gen Show 5 and the Show 8) of releases after v1.6.65 carry
+the fix for #917: a late SPI interrupt after a timed out microphone transfer no longer restarts the
+unit, and the microphones keep working after a failed transfer. An update from Home Assistant does
+not bring it; flash the new boot image as below.
+
 Turn **SSH** on, then from the folder you downloaded the image to:
 
 ```

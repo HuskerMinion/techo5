@@ -231,14 +231,16 @@ The `techo5-aec` WebRTC echo canceller is separate from the optional
 [External microphone ASP interface](external-asp.md). Building or installing one does not install or
 enable the other.
 
-## Optional: the GPU helper (every screen model)
+## The GPU helper (every screen model)
 
 [tools/gpu/build.sh](../tools/gpu/build.sh) builds `bin/techo5-gpu-arm`, the helper that draws the
 screen on the GPU, and [tools/linux/build-mesa.sh](../tools/linux/build-mesa.sh) the cut-down Mesa it
 loads (panfrost, EGL, GLES and GBM, no LLVM). Both run in an armv7 Alpine container with Docker (QEMU
 on an x86_64 host: the helper takes a minute, Mesa about an hour), or with `--cross` in an x86_64
-container with clang and no emulation (Mesa in about ten minutes). The daemon draws on the cores
-without them, or where the GPU cannot be used.
+container with clang and no emulation (Mesa in about ten minutes). A release needs them:
+`release.ps1` refuses a Show, Spot, athena or Skylight rootfs without the helper, its board's Mesa
+and Mesa's licenses (the ThinkSmart View's carries neither). A unit still draws on the cores where
+the GPU cannot be used.
 
 | Model | GPU | Kernel driver | Mesa |
 |---|---|---|---|
@@ -251,7 +253,7 @@ and Spot images (no overlay) with the kbase one. With `--kbase`, `build-mesa.sh`
 [tools/linux/patches/mesa](../tools/linux/patches/mesa): a backend for Mesa's `pan_kmod` that talks to
 kbase, so panfrost runs on the vendor kernel's own Mali driver with nothing of Arm's or Amazon's in user
 space, and the helper draws on `/dev/fb0` through EGL surfaceless. Those three patches, the helper's
-framebuffer path and the cross builds are bjakra's, from the
+framebuffer path, the kbase check tools and the `--kbase` and `--cross` builds are bjakra's, from the
 [sauerkraut5](https://github.com/bjakra/sauerkraut5) fork (MIT), first run on a 1st gen Show 5 there;
 a fourth patch ends the helper when kbase ends its context, so the daemon falls back to the cores.
 [tools/gpu/kbase](../tools/gpu/kbase) has the tools that check the path on a unit (a kbase probe, a GL
