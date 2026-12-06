@@ -2963,6 +2963,18 @@ func (d *Display) lightForEvents(now time.Time, on, night bool, call phone.State
 }
 
 // frame draws what the moment calls for and says how long until the next one is due.
+// wanter is what the clock's skip asks of the screen (screen.Device's Wants).
+type wanter interface{ Wants() bool }
+
+// clockKept is whether this frame is the plain clock as the last frame that drew it whole (ckey is
+// clockDrawn), which ended calm within artStep: then frame does not draw it again, only lays the
+// weather on it again where some falls. Not when the screen wants a frame of its own (Wants): a
+// Panel's app connected again, whose surface is blank until a frame goes, or the GPU helper gone,
+// whose falling back happens in Present. Then the frame is drawn and presented.
+func (d *Display) clockKept(ckey string, now time.Time, dev wanter) bool {
+	return ckey != "" && ckey == d.clockDrawn && d.clockCalm && now.Sub(d.clockDrawnAt) < artStep && !dev.Wants()
+}
+
 func (d *Display) frame() (next time.Duration) {
 	began := time.Now()
 	// What of the add-ons is in view is settled as the frame ends, whichever way it ends.
@@ -3583,9 +3595,7 @@ func (d *Display) frame() (next time.Duration) {
 	} else {
 		d.clockKeyAt = 0
 	}
-	// Nor when the screen wants a frame of its own (Wants): a Panel's app connected again, whose surface
-	// is blank until a frame goes, or the GPU helper gone, whose falling back happens in Present.
-	if ckey != "" && ckey == d.clockDrawn && d.clockCalm && now.Sub(d.clockDrawnAt) < artStep && !d.dev.Wants() {
+	if d.clockKept(ckey, now, d.dev) {
 		if !d.r.skyKept {
 			d.answerShots()
 			d.calmNext = time.Until(now.Truncate(idleFrame).Add(idleFrame))
