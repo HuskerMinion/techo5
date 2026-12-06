@@ -48,6 +48,12 @@ func TestAddonPreviews(t *testing.T) {
 	keepPalette(t)
 	h := sampleHost(t, cookingPage())
 	useHost(t, h)
+	// The line by the compact clock sets these for its frames; a test that stops early leaves neither set.
+	was := show8Clock
+	t.Cleanup(func() {
+		show8Clock = was
+		_ = config.Set().Screen().ClockPosition("")
+	})
 	for _, panel := range showPanels()[:2] {
 		frame := func(name string, s scene) (*image.RGBA, *renderer) {
 			s.now, s.phase = addonNow, "idle"
@@ -123,7 +129,6 @@ func TestAddonPreviews(t *testing.T) {
 		if err := config.Set().Screen().ClockPosition("bottom-left"); err != nil {
 			t.Fatal(err)
 		}
-		was := show8Clock
 		show8Clock = func() bool { return panel.name == "show8" } // a Show 8's larger corner clock (#873)
 		frame("addon-line-bottom-left", scene{weather: hassSunny(), addonCard: addonCardOf(h, "meals")})
 		show8Clock = was
