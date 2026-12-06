@@ -247,6 +247,13 @@ var tuningSet = &asp.Cannoli
 // loud tuned or not in the mids, and the limiters see the level they were set for.
 var firstCurves = map[string][VolumeSteps + 1]float64{"cannoli": cannoliCurve}
 
+// builtinMusicRows are the speaker music rows of this board's VolumeCurves.xml by tuning set, for a unit
+// without the file (vendor_volume.go): the tuning still chooses its filters by these levels.
+var builtinMusicRows = map[string][VolumeSteps + 1]int{
+	"cannoli": {0, 5, 8, 15, 20, 26, 32, 40, 45, 51, 56, 60, 65, 68, 70, 73, 78, 82, 87, 89, 90, 91, 92,
+		93, 94, 95, 96, 97, 98, 99, 100},
+}
+
 // HasJack is false: the Dot 5 has no headphone jack.
 const HasJack = false
 

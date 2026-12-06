@@ -193,6 +193,14 @@ type limits struct {
 		HoldMs      float64 `json:"HoldTime_ms"`
 		ReleaseMs   float64 `json:"ReleaseTime_ms"`
 		Excursion   bool    `json:"Enable Excursion Limiter"`
+
+		// The excursion limiter's (the Echo Dot 4th gen's, blockLimiter): the driver's model as two
+		// biquads, each a1, a2, b0, b1, b2 at 48 kHz, the cone travel a full-scale sample out of the
+		// model stands for, and the travel the cone is held to.
+		Model1      []float64 `json:"BiQuad Coeff1"`
+		Model2      []float64 `json:"BiQuad Coeff2"`
+		FullScaleMM float64   `json:"Excursion_Fullscale_mm"`
+		ThresholdMM float64   `json:"Excursion_Threshold_mm"`
 	}
 
 	// USPD is the full-band ceiling per volume level, nil where the chain does not throttle by volume.
@@ -231,8 +239,10 @@ func readLimits(path string) (limits, error) {
 	case m.Bypass || f.Bypass:
 		// Bypassed limiters under a 17 dB bass lift would put it all on the driver.
 		return limits{}, fmt.Errorf("%s: a limiter asks to be bypassed", path)
-	case f.Excursion:
-		return limits{}, fmt.Errorf("%s: the excursion limiter is on, which we do not have", path)
+	case f.Excursion && !travelModel(f.Model1, f.Model2, f.FullScaleMM, f.ThresholdMM):
+		// Asked for and not there to run: nothing would hold the cone.
+		return limits{}, fmt.Errorf("%s: the excursion limiter is on with models %v and %v, %g mm of %g",
+			path, f.Model1, f.Model2, f.ThresholdMM, f.FullScaleMM)
 	case n < 1 || len(m.Crossovers) != n-1 || len(m.ReleaseMs) != n || len(m.ThresholdDB) != n:
 		return limits{}, fmt.Errorf("%s: %d bands, %d crossovers, %d releases, %d thresholds", path, n,
 			len(m.Crossovers), len(m.ReleaseMs), len(m.ThresholdDB))
@@ -256,6 +266,17 @@ func readLimits(path string) (limits, error) {
 		return limits{}, fmt.Errorf("%s: %w", path, err)
 	}
 	return l, nil
+}
+
+// travelModel is whether an excursion limiter can be made of the file's settings: two stable biquads
+// and a threshold inside the scale.
+func travelModel(m1, m2 []float64, fullMM, limitMM float64) bool {
+	for _, m := range [][]float64{m1, m2} {
+		if len(m) != 5 || math.Abs(m[1]) >= 1 || math.Abs(m[0]) >= 1+m[1] {
+			return false
+		}
+	}
+	return limitMM > 0 && fullMM >= limitMM
 }
 
 // readThrottling reads the two throttling tables where the playback chain names them. A table the
@@ -566,6 +587,9 @@ func (t *Tuning) loadCannoli(dir string) error {
 	l, err := readLimits(filepath.Join(dir, t.set.Limits))
 	if err != nil {
 		return err
+	}
+	if l.Fullband.Excursion && !t.set.VendorDynamics {
+		return fmt.Errorf("asp: %s: the excursion limiter is on, which only the vendor's limiters run", t.set.Limits)
 	}
 	// The volume table goes by the volume EQ's steps, so it has to have as many.
 	if l.USPD != nil && len(l.USPD) != len(t.set.VolEQ) {

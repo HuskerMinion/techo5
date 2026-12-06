@@ -2,6 +2,6 @@
 
 package speaker
 
-// untunedCurves is empty: the Echo Dot 4th gen plays untuned (DriverTuning off, paths_brownie.go), so
-// no tuning's firstCurves were matched to a curve here.
-var untunedCurves = map[string][VolumeSteps + 1]float64{}
+// untunedCurves are the curves a tuning's firstCurves were matched to with no tuning in the way: the
+// Echo Dot 4th gen's is Fire OS's own for the board, tuned or not.
+var untunedCurves = map[string][VolumeSteps + 1]float64{"cannoli": brownieCurve}
