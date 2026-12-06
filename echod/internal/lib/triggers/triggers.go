@@ -14,7 +14,11 @@
 // so this has to be set rather than followed.
 package triggers
 
-import "strings"
+import (
+	"strings"
+	"unicode"
+	"unicode/utf8"
+)
 
 // A Set is one language's words. Stems are used where a language inflects: the German "regn" carries
 // regnet, regnerisch and regnen; the Spanish "llov" carries llueve, lloviendo and lloverá.
@@ -243,9 +247,65 @@ func matches(heard string, lang string, pick func(Set) []string) bool {
 // rain map rather than the forecast; AboutGoingHome whether it asked for the clock back; AboutCamera
 // whether it is worth matching against the camera names at all.
 func AboutWeather(heard, lang string) bool {
-	return matches(heard, lang, func(s Set) []string { return s.Weather }) &&
-		!matches(heard, lang, func(s Set) []string { return s.NotWeather })
+	return matches(heard, lang, func(s Set) []string { return s.Weather }) && !notWeather(heard, lang)
 }
+
+// notWeather is whether heard has one of NotWeather's words in it as a word, not inside another: "in
+// here" is not in "the weather in Hereford", nor "room" in "Broomfield", and either took the forecast
+// away from a real weather question. English words are whole words, or with an s on the end ("rooms",
+// "sounds"). A phrase with a space in it, in any language, is whole words at its ends too ("im haus" is
+// not in "im Hausruck"). The other single words stay as they are anywhere: a German compound has the
+// word inside it (Wohnzimmer, Zimmertemperatur), and Polish, Portuguese, Russian and Turkish words
+// change their endings.
+func notWeather(heard, lang string) bool {
+	h := strings.ToLower(heard)
+	for code, s := range Languages {
+		// The tables sets picks: the one named, or all of them for a language with none.
+		if _, ok := Languages[lang]; ok && code != lang {
+			continue
+		}
+		for _, w := range s.NotWeather {
+			switch {
+			case code == "en":
+				if hasWord(h, w, true) {
+					return true
+				}
+			case strings.Contains(w, " "):
+				if hasWord(h, w, false) {
+					return true
+				}
+			case strings.Contains(h, w):
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// hasWord is whether w is in h with no letter or digit on either side of it, or, with plural, an s
+// and then none.
+func hasWord(h, w string, plural bool) bool {
+	for from := 0; from <= len(h); {
+		i := strings.Index(h[from:], w)
+		if i < 0 {
+			return false
+		}
+		at, end := from+i, from+i+len(w)
+		if r, _ := utf8.DecodeLastRuneInString(h[:at]); at == 0 || !wordRune(r) {
+			rest := h[end:]
+			if plural && strings.HasPrefix(rest, "s") {
+				rest = rest[1:]
+			}
+			if r, _ := utf8.DecodeRuneInString(rest); rest == "" || !wordRune(r) {
+				return true
+			}
+		}
+		from = at + 1
+	}
+	return false
+}
+
+func wordRune(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }
 
 func AboutRadar(heard, lang string) bool {
 	return matches(heard, lang, func(s Set) []string { return s.Radar })
