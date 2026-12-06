@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -413,5 +414,33 @@ func TestDailyLimitKeptAcrossRestart(t *testing.T) {
 	b, _ := os.ReadFile(opts.ConfigPath)
 	if strings.Contains(string(b), "daily_limit_mb") {
 		t.Fatal("the default limit was written down")
+	}
+}
+
+// Limits chosen at once leave the cache's budget on the limit that was kept, whichever that is.
+func TestDailyLimitsSetAtOnceAgreeWithTheBudget(t *testing.T) {
+	dir := t.TempDir()
+	m, err := New(Options{ConfigPath: filepath.Join(dir, "libraries.json"), CacheDir: filepath.Join(dir, "cache"),
+		Connector: NewDirConnector(t.TempDir()), FreeSpace: func(string) (int64, error) { return 10 << 30, nil },
+		Chown: func(string, int, int) error { return nil }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.Close()
+	for round := 0; round < 20; round++ {
+		var wg sync.WaitGroup
+		for _, mb := range DailyLimitChoicesMB {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				if err := m.SetDailyLimitMB(mb); err != nil {
+					t.Error(err)
+				}
+			}()
+		}
+		wg.Wait()
+		if got, budget := m.DailyLimitMB(), m.CacheStats().DailyLimit; int64(got)<<20 != budget {
+			t.Fatalf("round %d: limit %d MB, cache budget %d", round, got, budget)
+		}
 	}
 }

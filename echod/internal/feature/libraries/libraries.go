@@ -108,7 +108,8 @@ type Manager struct {
 	gidOf         func(addonID string) (uint32, bool)
 	opTimeout     time.Duration
 
-	fileMu sync.Mutex // serializes libraries.json writes
+	fileMu  sync.Mutex // serializes libraries.json writes
+	limitMu sync.Mutex // serializes SetDailyLimitMB, so its save, undo and cache budget all go by one choice
 
 	mu      sync.Mutex
 	libs    map[string]Library

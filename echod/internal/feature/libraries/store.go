@@ -585,6 +585,10 @@ func (m *Manager) SetDailyLimitMB(mb int) error {
 	if !slices.Contains(DailyLimitChoicesMB, mb) {
 		return errors.New("libraries: not one of the daily limits offered")
 	}
+	// Held to the end: two choices saved at once could otherwise leave the cache on the older one,
+	// or a failed save put back a limit over the newer choice that came after it.
+	m.limitMu.Lock()
+	defer m.limitMu.Unlock()
 	m.mu.Lock()
 	old := m.dailyMB
 	m.dailyMB = mb
