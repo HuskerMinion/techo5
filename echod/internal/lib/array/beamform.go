@@ -27,8 +27,11 @@ type Beamformer struct {
 	n     int
 	rate  float64
 	beams int
-	fft   *fft.FFT
-	win   []float32
+	// fft is the real transform (lib/fft Real): half the work of a complex one over the same block, in
+	// float32 throughout, which is what a 32-bit ARM runs fast. On an Echo Dot 4th gen the complex
+	// transform was 39% of the idle daemon's time (2026-12-05).
+	fft *fft.Real
+	win []float32
 
 	// w[b][k][m] is microphone m's weight in bin k for beam b, conjugated, so a bin of the output is
 	// Σ w·X.
@@ -38,7 +41,8 @@ type Beamformer struct {
 	fill  int         // new samples in since the last block
 	out   []float32   // overlap-add accumulator, n long
 	ready []float32   // finished output waiting to be read
-	buf   []complex64
+	buf   []complex64 // the beam's bins, n/2+1
+	re    []float32   // a block of samples, windowed on the way in and bare on the way out
 	x     [][]complex64
 
 	// Beam is the direction being listened to; it may be changed between calls.
@@ -51,8 +55,8 @@ type Beamformer struct {
 
 // NewBeamformer builds the weights for beams evenly spaced round the circle, beam 0 at bearing 0.
 func NewBeamformer(g Geometry, n int, rate float64, beams int, minWNGdB float64) *Beamformer {
-	b := &Beamformer{g: g, n: n, rate: rate, beams: beams, fft: fft.New(n), win: make([]float32, n),
-		out: make([]float32, n), buf: make([]complex64, n)}
+	b := &Beamformer{g: g, n: n, rate: rate, beams: beams, fft: fft.NewReal(n), win: make([]float32, n),
+		out: make([]float32, n), buf: make([]complex64, n/2+1), re: make([]float32, n)}
 	for i := range b.win {
 		b.win[i] = float32(math.Sqrt(0.5 - 0.5*math.Cos(2*math.Pi*float64(i)/float64(n))))
 	}
@@ -200,11 +204,10 @@ func (b *Beamformer) Process(mics [][]float32) []float32 {
 func (b *Beamformer) block() {
 	half := b.n / 2
 	for m := range b.in {
-		for i := range b.buf {
-			b.buf[i] = complex(b.in[m][i]*b.win[i], 0)
+		for i := range b.re {
+			b.re[i] = b.in[m][i] * b.win[i]
 		}
-		b.fft.Forward(b.buf)
-		copy(b.x[m], b.buf[:half+1])
+		b.fft.Forward(b.re, b.x[m])
 		// Slide the history along for the next block.
 		copy(b.in[m], b.in[m][half:])
 	}
@@ -214,19 +217,24 @@ func (b *Beamformer) block() {
 
 	w := b.w[b.Beam]
 	for k := range half + 1 {
-		var y complex64
+		// Spelled out in float32: Go multiplies complex64 values in float64 (lib/fft Real).
+		var yr, yi float32
 		for m := range b.x {
-			y += w[k][m] * b.x[m][k]
+			wr, wi := real(w[k][m]), imag(w[k][m])
+			xr, xi := real(b.x[m][k]), imag(b.x[m][k])
+			yr += wr*xr - wi*xi
+			yi += wr*xi + wi*xr
 		}
-		b.buf[k] = y
+		b.buf[k] = complex(yr, yi)
 	}
-	for k := 1; k < half; k++ {
-		b.buf[b.n-k] = complex(real(b.buf[k]), -imag(b.buf[k]))
-	}
-	b.fft.Inverse(b.buf)
+	// A real signal's bins at 0 Hz and at the top are real: what the weights left of an imaginary part
+	// there is dropped.
+	b.buf[0] = complex(real(b.buf[0]), 0)
+	b.buf[half] = complex(real(b.buf[half]), 0)
+	b.fft.Inverse(b.buf, b.re)
 
 	for i := range b.out {
-		b.out[i] += real(b.buf[i]) * b.win[i]
+		b.out[i] += b.re[i] * b.win[i]
 	}
 	b.ready = append(b.ready, b.out[:half]...)
 	copy(b.out, b.out[half:])
