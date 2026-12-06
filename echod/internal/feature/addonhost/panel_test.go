@@ -237,7 +237,7 @@ func TestPanelHolderDetectionMatchesUIDCardAndFBDev(t *testing.T) {
 
 	got := panelHolderPIDs(30005)
 	slices.Sort(got)
-	want := []int{101, 104, 105, 106}
+	want := []int{101, 102, 104, 105, 106}
 	if !slices.Equal(got, want) {
 		t.Fatalf("panelHolderPIDs(30005) = %v, want %v", got, want)
 	}

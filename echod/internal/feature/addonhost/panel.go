@@ -161,8 +161,12 @@ func ensurePanelReleased(uid uint32) {
 	}
 }
 
+// isPanelDeviceTarget is whether target is a node Yield hands an add-on (screen/handoff.go): a DRM card,
+// a render node (renderD*, the GPU's on a Skylight with panfrost), a framebuffer or an input node, so
+// a process still holding one after Reclaim is stopped.
 func isPanelDeviceTarget(target string) bool {
 	return strings.HasPrefix(target, "/dev/dri/card") ||
+		strings.HasPrefix(target, "/dev/dri/renderD") ||
 		strings.HasPrefix(target, "/dev/fb") ||
 		strings.HasPrefix(target, "/dev/graphics/fb") ||
 		strings.HasPrefix(target, "/dev/input/event")
