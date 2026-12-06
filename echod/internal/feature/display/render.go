@@ -472,6 +472,9 @@ type renderer struct {
 	skyLast  bool
 	skyKept  bool
 	skyUnder *image.RGBA
+	// plainDrawn is the frame last drawn having been the clock page itself, not a page drawn instead of
+	// it (the sign-in page, a QR scan, a camera test): only such a frame is kept by its key.
+	plainDrawn bool
 
 	// c64Drawn is the Commodore 64 skins' screen in the frame last drawn, whose cursor blinks
 	// (skin_c64.go); c64Faces are its pixel font at the sizes it has drawn in.
@@ -743,7 +746,7 @@ func (r *renderer) draw(s scene) {
 	r.customKept = r.keptCustom(s)
 	defer r.streamingDot(s)  // over everything, the update overlay included: deferred first, drawn last
 	defer r.updateOverlay(s) // Draw update overlay at the end of frame using defer
-	r.skyLast, r.skyKept = false, false
+	r.skyLast, r.skyKept, r.plainDrawn = false, false, false
 	defer r.skyOver(s) // the weather art's rain or snow, over the page but under those two
 
 	// Where an add-on's page or card was is nothing to tap once something else is drawn there.
@@ -1058,7 +1061,9 @@ func (r *renderer) draw(s scene) {
 				behind = s.slideshow
 				onPhoto(func() {
 					r.slideshowBackground(s.slideshow)
-					r.skyLast = true // over the page, as it is done (skyOver)
+					// Rain or snow goes over the page, as it is done (skyOver); a calm sky or a photo
+					// has nothing falling, and nothing to keep the frame for.
+					r.skyLast = s.artFx != fxNone && !s.artFx.calm()
 					page()
 				})
 			} else {
@@ -1068,6 +1073,7 @@ func (r *renderer) draw(s scene) {
 				r.callButtonDraw()
 			}
 			clock = true
+			r.plainDrawn = true
 		}
 	}
 	// The footer's words sit on the photo too, when there is one.

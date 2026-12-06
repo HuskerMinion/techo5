@@ -132,9 +132,9 @@ type patchPart struct {
 // and go, and older ones are let go rather than kept for the rest of the picture.
 const shapesKept = 4
 
-// shapesFresh is how many of the weather art's frames, a second each, the shapes under the words are
-// kept across: a cloud moves at most a pixel a second (cloudFastest).
-const shapesFresh = 30
+// shapesFresh is how many of the weather art's frames, one each artStep, the shapes under the words are
+// kept across, thirty seconds: a cloud moves at most a pixel a second (cloudFastest).
+const shapesFresh = 3
 
 // readableOver draws page over photo, which has already been drawn and washed with ground at wash,
 // with its words kept readable.

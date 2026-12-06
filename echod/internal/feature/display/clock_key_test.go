@@ -76,3 +76,43 @@ func TestSkyAgainIsTheWholeFrame(t *testing.T) {
 		t.Fatal("the sky laid again over the kept frame is not the frame drawn whole")
 	}
 }
+
+// Only rain or snow falling keeps the frame: the art with a calm sky, or a photo, has nothing to lay
+// again, and its frames a second apart are skipped instead.
+func TestNothingFallingKeepsNoFrame(t *testing.T) {
+	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	at := time.Date(2026, 12, 6, 14, 7, 1, 0, time.Local)
+	for name, mod := range map[string]func(*scene){
+		"calm art": func(s *scene) { s.artFx = fxNone },
+		"a photo":  func(s *scene) { s.artFx, s.slideshow = fxNone, image.NewRGBA(image.Rect(0, 0, showWide, showHigh)) },
+	} {
+		s := artScene(t, at)
+		mod(&s)
+		r := newRenderer(image.NewRGBA(image.Rect(0, 0, showWide, showHigh)))
+		r.draw(s)
+		if r.skyKept || r.artDrawn {
+			t.Errorf("%s: a frame was kept for a sky with nothing falling", name)
+		}
+		if !r.plainDrawn {
+			t.Errorf("%s: the clock page was not noted as drawn", name)
+		}
+	}
+}
+
+// A page drawn instead of the clock has no key, so its frames are never skipped.
+func TestPagesInsteadOfTheClockHaveNoKey(t *testing.T) {
+	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	s := artScene(t, time.Date(2026, 12, 6, 14, 7, 1, 0, time.Local))
+	for name, mod := range map[string]func(*scene){
+		"sign-in": func(s *scene) { s.portal = &portalView{} },
+		"qr":      func(s *scene) { s.qrscan = &qrScanView{} },
+		"camtest": func(s *scene) { s.camtest = &camTestView{} },
+		"ask":     func(s *scene) { s.showVideoAsk = true },
+	} {
+		k := s
+		mod(&k)
+		if clockFrameKey(k) != "" {
+			t.Errorf("%s: has a clock key", name)
+		}
+	}
+}

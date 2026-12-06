@@ -23,7 +23,8 @@ import (
 // without a new scene is caught by the frame loop drawing everything at least every artStep.
 func clockFrameKey(s scene) string {
 	if s.phase != "idle" || skyCovered(s) || s.streaming || s.listening || s.notifyPulse > 0 || s.eq != nil ||
-		s.sunrise > 0 || s.redClock || s.nowPlaying || s.showVideo || s.showDeck {
+		s.sunrise > 0 || s.redClock || s.nowPlaying || s.showVideo || s.showDeck || s.showVideoAsk ||
+		s.portal != nil || s.qrscan != nil || s.camtest != nil {
 		return ""
 	}
 	k := s

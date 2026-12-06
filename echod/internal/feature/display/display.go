@@ -2999,7 +2999,7 @@ func (d *Display) frame() (next time.Duration) {
 		// The tint is laid on in Present, so a deck kept as it was would keep the old one: a change
 		// draws it again.
 		if t := d.nightTint(now, night); t != d.tintShown {
-			d.tintShown, d.deckDrawn = t, ""
+			d.tintShown, d.deckDrawn, d.clockDrawn = t, "", ""
 			d.dev.SetTint(t)
 		}
 		d.dev.SetLift(config.Get().Screen.AdaptiveBacklight && liftOffered())
@@ -3577,6 +3577,9 @@ func (d *Display) frame() (next time.Duration) {
 			d.clockKey, d.clockKeyAt = clockFrameKey(s), now.Unix()
 		}
 		ckey = d.clockKey
+		if rainbowHere(s) && d.r.rainbow.Busy() {
+			ckey = "" // Rainbow's light still going out over the clock
+		}
 	} else {
 		d.clockKeyAt = 0
 	}
@@ -3597,6 +3600,9 @@ func (d *Display) frame() (next time.Duration) {
 	}
 	d.clockDrawn, d.clockDrawnAt = ckey, now
 	d.r.draw(s)
+	if !d.r.plainDrawn {
+		d.clockDrawn = "" // something drew instead of the clock: its frames are not the clock's to keep
+	}
 	if light, _ := cueOver(s); light && cueLit(s.cue) {
 		// The cue's light breathes and runs over whatever page is up; a page that moves faster (a
 		// photo changing, rain falling) keeps its own pace.
