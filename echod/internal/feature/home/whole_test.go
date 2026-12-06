@@ -12,3 +12,19 @@ func TestWhole(t *testing.T) {
 		}
 	}
 }
+
+// The clock's temperature has one decimal in Celsius and none in Fahrenheit (#904).
+func TestReadingTemp(t *testing.T) {
+	for _, c := range []struct {
+		in   string
+		f    bool
+		want string
+	}{
+		{"-1.8", false, "-1.8°"}, {"-0.04", false, "0.0°"}, {"21", false, "21.0°"}, {"21.46", false, "21.5°"},
+		{"72.4", true, "72°"}, {"-0.4", true, "0°"}, {"35.6", true, "36°"}, {"n/a", false, "n/a°"},
+	} {
+		if got := readingTemp(c.in, c.f); got != c.want {
+			t.Errorf("readingTemp(%q, %v) = %q, want %q", c.in, c.f, got, c.want)
+		}
+	}
+}

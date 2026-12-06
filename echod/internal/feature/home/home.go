@@ -736,7 +736,8 @@ func (f *Feature) Weather() Weather {
 	if w.Condition == "" {
 		w = f.ownWeather()
 	} else if temp, ok := t.Value(entity, "temperature"); ok && temp != "" && temp != "None" {
-		w.Temp = whole(temp) + "°"
+		unit, _ := t.Value(entity, "temperature_unit")
+		w.Temp = readingTemp(temp, unit == "°F")
 		if h, ok := t.Value(entity, "humidity"); ok && h != "" && h != "None" {
 			w.Humidity = whole(h) + "%"
 		}
@@ -745,14 +746,38 @@ func (f *Feature) Weather() Weather {
 	return w
 }
 
-// whole is a reading from Home Assistant to the nearest whole number, as the device's own weather
-// is shown: -1.8 is -2 and -0.4 is 0, not -1 and -0 (#904). A value that is not a number is kept as it is.
+// whole is a reading from Home Assistant to the nearest whole number: -1.8 is -2 and -0.4 is 0, not -1
+// and -0. A value that is not a number is kept as it is.
 func whole(v string) string {
-	f, err := strconv.ParseFloat(strings.TrimSpace(v), 64)
-	if err != nil || math.IsNaN(f) || math.IsInf(f, 0) {
+	f, ok := number(v)
+	if !ok {
 		return v
 	}
 	return strconv.FormatFloat(math.Round(f)+0, 'f', 0, 64)
+}
+
+// readingTemp is the temperature now as the clock shows it (#904): one decimal in Celsius, where -0.4
+// and -1.8 are different mornings, and whole degrees in Fahrenheit. A value that is not a number is
+// shown as it came.
+func readingTemp(v string, fahrenheit bool) string {
+	f, ok := number(v)
+	if !ok {
+		return v + "°"
+	}
+	return tempText(f, fahrenheit)
+}
+
+// tempText is readingTemp for a number. Adding zero turns the -0 that rounding gives into 0.
+func tempText(f float64, fahrenheit bool) string {
+	if fahrenheit {
+		return strconv.FormatFloat(math.Round(f)+0, 'f', 0, 64) + "°"
+	}
+	return strconv.FormatFloat(math.Round(f*10)/10+0, 'f', 1, 64) + "°"
+}
+
+func number(v string) (float64, bool) {
+	f, err := strconv.ParseFloat(strings.TrimSpace(v), 64)
+	return f, err == nil && !math.IsNaN(f) && !math.IsInf(f, 0)
 }
 
 // Radio is the page's content.

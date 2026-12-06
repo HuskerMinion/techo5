@@ -2,9 +2,7 @@ package home
 
 import (
 	"context"
-	"fmt"
 	"log/slog"
-	"math"
 	"time"
 
 	"github.com/HuskerMinion/techo5/echod/internal/config"
@@ -56,6 +54,5 @@ func (f *Feature) ownWeather() Weather {
 	if f.ownAt.IsZero() || time.Since(f.ownAt) > ownStale || f.own.Condition == "" {
 		return Weather{}
 	}
-	// Adding zero turns the -0 that rounding -0.4 gives into 0, which is what a thermometer says.
-	return Weather{Condition: f.own.Condition, Temp: fmt.Sprintf("%.0f°", math.Round(f.own.Temp)+0)}
+	return Weather{Condition: f.own.Condition, Temp: tempText(f.own.Temp, config.Get().Home.Fahrenheit())}
 }
