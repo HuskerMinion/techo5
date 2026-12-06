@@ -310,8 +310,15 @@ func IsExternalAt(sysRoot, path string) bool {
 	return bus == BusBluetooth || bus == BusUSB
 }
 
+// busTypeAt is the bustype of the event node base (eventN) under sysRoot, or 0 when unread.
 func busTypeAt(sysRoot, base string) uint16 {
-	b, err := os.ReadFile(filepath.Join(sysRoot, "class", "input", base, "device", "id", "bustype"))
+	return busType(filepath.Join(sysRoot, "class", "input", base, "device"))
+}
+
+// busType is the bustype of the input device at dir (/sys/class/input/inputN, which an event node's
+// device is), or 0 when unread.
+func busType(dir string) uint16 {
+	b, err := os.ReadFile(filepath.Join(dir, "id", "bustype"))
 	if err != nil {
 		return 0
 	}
@@ -415,7 +422,7 @@ func KeysReported(sysRoot string, skip func(name string) bool, codes ...uint16) 
 	dirs, _ := filepath.Glob(filepath.Join(sysRoot, "class", "input", "input*"))
 	found := map[uint16]bool{}
 	for _, dir := range dirs {
-		if bus := inputBusType(dir); bus == BusUSB || bus == BusBluetooth {
+		if bus := busType(dir); bus == BusUSB || bus == BusBluetooth {
 			continue
 		}
 		name, _ := os.ReadFile(filepath.Join(dir, "name"))
@@ -433,19 +440,6 @@ func KeysReported(sysRoot string, skip func(name string) bool, codes ...uint16) 
 		}
 	}
 	return len(found) == len(codes)
-}
-
-// inputBusType is the bustype of the input device at dir (/sys/class/input/inputN), or 0 when unread.
-func inputBusType(dir string) uint16 {
-	b, err := os.ReadFile(filepath.Join(dir, "id", "bustype"))
-	if err != nil {
-		return 0
-	}
-	v, err := strconv.ParseUint(strings.TrimSpace(string(b)), 16, 16)
-	if err != nil {
-		return 0
-	}
-	return uint16(v)
 }
 
 func capBitSet(raw string, bit int, defaultWordBits int) bool {

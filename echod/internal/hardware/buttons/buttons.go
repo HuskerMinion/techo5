@@ -94,17 +94,6 @@ var missing map[Name]bool
 // Missing is whether this board is known to lack n, so nothing should be offered for it.
 func Missing(n Name) bool { return missing[n] }
 
-// sysRoot is where VolumeKeys reads the input devices; tests point it elsewhere.
-var sysRoot = "/sys"
-
-// VolumeKeys reports whether the kernel reports both volume keys (KEY_VOLUMEDOWN 114, KEY_VOLUMEUP 115)
-// on a built-in input device the buttons read; an external remote or keyboard (input.IsExternal) does not
-// count. Reporting both is not enough to hold them together: the Skylight Calendar 15's adc-keys share one
-// ADC channel and are never down at once, so it is refused screen.hold by its model, not by this.
-func VolumeKeys() bool {
-	return input.KeysReported(sysRoot, func(name string) bool { return notButtons[name] }, 114, 115)
-}
-
 // Has reports whether this device has the button at all, for listing only the buttons it has.
 func Has(n Name) bool {
 	for _, c := range codes {
