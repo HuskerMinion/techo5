@@ -11,6 +11,8 @@ import (
 	"fmt"
 	"image"
 	"sync"
+	"sync/atomic"
+	"time"
 
 	"github.com/HuskerMinion/techo5/echod/internal/lib/panelscreen"
 )
@@ -36,7 +38,15 @@ type Device struct {
 	// filter is laid over every row on its way to the app (SetFilter, filter.go), as on an Echo's
 	// panel: a skin's one color reaches the app's surface the same way.
 	filter rowFilter
+
+	// dialFailed is when Present last found no app to send to (unix nanoseconds, 0 for never), so
+	// Wants asks for a frame to dial with only every wantRedial.
+	dialFailed atomic.Int64
 }
+
+// wantRedial is how often Wants asks for a frame while no app is connected: each Present then dials
+// the app for up to panelscreen.DialWait holding its lock, too much to do every frame of a still clock.
+const wantRedial = 5 * time.Second
 
 // Open connects to the app and makes a canvas the size it asked for.
 func Open() (*Device, error) {
@@ -71,11 +81,15 @@ func (d *Device) source() *image.RGBA { return d.filter.over(d.canvas) }
 func (d *Device) Settle() error { return nil }
 
 // Wants is whether the app needs a frame though nothing on the canvas changed: one connected since the
-// last frame went, whose surface starts blank, or none connected, which Present dials. The display's
-// frame loop, which skips the frames of a clock that has not changed, presents then all the same.
+// last frame went, whose surface starts blank, or none connected, which Present dials, at most every
+// wantRedial. The display's frame loop, which skips the frames of a clock that has not changed,
+// presents then all the same.
 func (d *Device) Wants() bool {
 	c := panelscreen.Current()
-	return c == nil || c != d.sent
+	if c == nil {
+		return time.Since(time.Unix(0, d.dialFailed.Load())) >= wantRedial
+	}
+	return c != d.sent
 }
 
 // Present sends the smallest rectangle holding every pixel that changed, after the filter.
@@ -84,6 +98,7 @@ func (d *Device) Present() error {
 	w, h, stride := img.Rect.Dx(), img.Rect.Dy(), img.Stride
 	c, err := panelscreen.Get()
 	if err != nil {
+		d.dialFailed.Store(time.Now().UnixNano())
 		return fmt.Errorf("screen: %w", err)
 	}
 	if c != d.sent {
