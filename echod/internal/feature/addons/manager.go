@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/HuskerMinion/techo5/echod/internal/feature/addons/catalog"
+	"github.com/HuskerMinion/techo5/echod/internal/hardware/buttons"
 	"github.com/HuskerMinion/techo5/echod/internal/layout"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/safename"
 	"github.com/HuskerMinion/techo5/echod/internal/update"
@@ -173,7 +174,7 @@ type APIGrant struct {
 func (g APIGrant) Capabilities() []string {
 	var out []string
 	for _, c := range g.Man.Capabilities {
-		if c == addonapi.CapScreenHold && layout.Skylight() {
+		if c == addonapi.CapScreenHold && noVolumeKeys() {
 			continue
 		}
 		if slices.Contains(g.Agreed.Capabilities, c) {
@@ -183,10 +184,15 @@ func (g APIGrant) Capabilities() []string {
 	return out
 }
 
+// noVolumeKeys is whether this device cannot release a held screen from its buttons: a Skylight
+// Calendar 15 whose kernel reports no volume keys (one from before its adc-keys). The Shows all have
+// them; a variable for tests.
+var noVolumeKeys = func() bool { return layout.Skylight() && !buttons.VolumeKeys() }
+
 // capProblem reports why caps cannot be granted on this device, or "" when every capability is supported.
 func (m *Manager) capProblem(caps []string) string {
-	if (layout.Skylight() || m.device().Board == "skylight") && slices.Contains(caps, addonapi.CapScreenHold) {
-		return "holds the screen, and the Skylight Calendar 15 has no volume buttons to release it"
+	if m.device().NoVolumeKeys && slices.Contains(caps, addonapi.CapScreenHold) {
+		return "holds the screen, and this device has no volume buttons to release it"
 	}
 	return ""
 }
@@ -275,7 +281,8 @@ func newManager(root string, c clock, run func(string, ...string) error) *Manage
 
 // thisDevice is what catalog entries are checked against.
 func thisDevice() catalog.Device {
-	return catalog.Device{Family: family, Board: layout.Board, Running: layout.Version, Arch: runtime.GOARCH}
+	return catalog.Device{Family: family, Board: layout.Board, Running: layout.Version, Arch: runtime.GOARCH,
+		NoVolumeKeys: noVolumeKeys()}
 }
 
 func (m *Manager) dir(id string) string { return filepath.Join(m.root, id) }

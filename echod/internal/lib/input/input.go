@@ -407,6 +407,30 @@ func hidUniqFromUevent(path string) string {
 	return ""
 }
 
+// KeysReported says whether every one of codes is reported by some input device under sysRoot
+// (/sys in use) whose name skip does not refuse: from each device's capabilities/key mask, so before
+// any key is pressed.
+func KeysReported(sysRoot string, skip func(name string) bool, codes ...uint16) bool {
+	dirs, _ := filepath.Glob(filepath.Join(sysRoot, "class", "input", "input*"))
+	found := map[uint16]bool{}
+	for _, dir := range dirs {
+		name, _ := os.ReadFile(filepath.Join(dir, "name"))
+		if skip != nil && skip(strings.TrimSpace(string(name))) {
+			continue
+		}
+		mask, err := os.ReadFile(filepath.Join(dir, "capabilities", "key"))
+		if err != nil {
+			continue
+		}
+		for _, c := range codes {
+			if capBitSet(string(mask), int(c), strconv.IntSize) {
+				found[c] = true
+			}
+		}
+	}
+	return len(found) == len(codes)
+}
+
 func capBitSet(raw string, bit int, defaultWordBits int) bool {
 	words := strings.Fields(raw)
 	if len(words) == 0 || bit < 0 {

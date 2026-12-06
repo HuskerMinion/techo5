@@ -614,10 +614,11 @@ func (v Version) valid(id string, format int) error {
 	if _, dot := v.MinTECHO5["dot"]; dot && slices.Contains(v.Capabilities, addonapi.CapLibraryRead) {
 		return fmt.Errorf("catalog: %s uses the %s capability, and names the dot, which has no libraries", what, addonapi.CapLibraryRead)
 	}
-	// The Skylight Calendar 15 has no volume buttons in TECHO5's device tree, so there would be no
-	// button escape on the device if Home Assistant were down while the setup page is off.
+	// A version that names the skylight and holds the screen is refused here still: daemons up to v1.6.65
+	// refuse the whole catalog for one, as the Skylight then had no volume buttons. A version for every
+	// board reaches a Skylight all the same, and the device decides (Device.NoVolumeKeys).
 	if slices.Contains(v.Boards, "skylight") && slices.Contains(v.Capabilities, addonapi.CapScreenHold) {
-		return fmt.Errorf("catalog: %s uses the %s capability, and names the skylight, which has no volume buttons to release a held screen", what, addonapi.CapScreenHold)
+		return fmt.Errorf("catalog: %s uses the %s capability, and names the skylight, which daemons up to v1.6.65 refuse", what, addonapi.CapScreenHold)
 	}
 	switch {
 	case v.MemoryMB <= 0:
@@ -975,6 +976,9 @@ func (a Addon) Version(version string) (Version, bool) {
 // version it runs, and its architecture.
 type Device struct {
 	Family, Board, Running, Arch string
+	// NoVolumeKeys: the device cannot release a held screen from its buttons (a Skylight Calendar 15
+	// on a kernel without its adc-keys), so an add-on that holds the screen is not for it.
+	NoVolumeKeys bool
 }
 
 // RunsOn says whether the version can be installed on the device, and when it cannot, why, in words
@@ -987,8 +991,8 @@ func (v Version) RunsOn(d Device) (bool, string) {
 	if len(v.Boards) > 0 && !slices.Contains(v.Boards, d.Board) {
 		return false, "not made for this model"
 	}
-	if d.Board == "skylight" && slices.Contains(v.Capabilities, addonapi.CapScreenHold) {
-		return false, "holds the screen, and the Skylight Calendar 15 has no volume buttons to release it"
+	if d.NoVolumeKeys && slices.Contains(v.Capabilities, addonapi.CapScreenHold) {
+		return false, "holds the screen, and this device has no volume buttons to release it"
 	}
 	if _, ok := v.Binaries[d.Arch]; !ok {
 		return false, "no build of it for this device's processor (" + d.Arch + ")"
