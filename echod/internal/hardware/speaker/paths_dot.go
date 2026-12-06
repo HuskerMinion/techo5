@@ -39,6 +39,10 @@ func boardPaths(radar bool, files []string) ([]kctl, map[Output][]kctl, []kctl) 
 }
 
 // onRadar picks the Echo 2nd gen's value over the Dot's.
+// The Echo 2nd gen's amplifier hisses for as long as it is awake after a sound (techo5-dot#93), so it
+// sleeps sooner than the other gated boards' (idleAfter).
+func init() { idleAfter = onRadar(idleAfterHiss, idleAfter) }
+
 func onRadar[T any](radar, dot T) T {
 	if layout.Radar() {
 		return radar

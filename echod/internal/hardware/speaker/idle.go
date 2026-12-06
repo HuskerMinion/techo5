@@ -25,7 +25,17 @@ import (
 // arrives (Hold), so a gap inside a turn costs nothing heard; what a longer wait costs is the
 // amplifier's own hiss, which an Echo 2nd gen lets out for as long as it is awake after every sound
 // (techo5-dot#93: ten seconds of static after each one, heard on a unit 2026-12-06).
-const idleAfter = 3 * time.Second
+//
+// idleAfterHiss is the Echo 2nd gen's, set by its paths (paths_dot.go), where three seconds was heard on
+// a unit: no pop, starts intact, a voice turn clean. The other gated boards (the 1st gen Show 5,
+// checkers), and the jack's sleep on every other board (jack.go, a pop at each end), keep the ten seconds
+// they were tried with until a unit of each has been heard on the shorter wait.
+const (
+	idleAfterDefault = 10 * time.Second
+	idleAfterHiss    = 3 * time.Second
+)
+
+var idleAfter = idleAfterDefault
 
 // wakeSettle is how long the amplifier sits enabled behind the muted line-out before the mute is let
 // go, so its own start-up is not heard: muteSettle, the Echo 2nd gen's (paths_radar_dot.go). Tried on
