@@ -14,6 +14,12 @@ import (
 //     after that needs clipping.
 //   - After a peak the gain holds for whole frames (the hold time rounded to frames), then releases
 //     as a one-pole towards the lowest gain any held frame asked for.
+//   - With the excursion limiter on (the Echo Dot 4th gen's full-band one) each channel's frame also
+//     goes through the driver's model, two biquads from what is played to where the cone is, and the
+//     frame's gain is the lower of the peak's and the one that brings the model's largest sample to
+//     the travel allowed. That gain comes of the frame alone, so travel the end of one frame causes in
+//     the next is not seen coming: on bass that starts or changes quickly the cone ends a few percent
+//     past the threshold, which the file's threshold keeps a margin for.
 //
 // The multiband limiter puts the crossover's four bands (the radar's tree, crossover.go) through one
 // such limiter each and sums them; the full-band limiter follows. The volume and the temperature
@@ -46,6 +52,39 @@ type blockLimiter struct {
 	at   int
 
 	tail, gains []float32
+
+	// model is the driver's, one per channel, where the excursion limiter is on (drive), and reach its
+	// output at the travel allowed.
+	model [][2]df2
+	reach float32
+}
+
+// df2 is one of the driver model's biquads as the vendor's library runs it: direct form II in single
+// precision.
+type df2 struct {
+	a1, a2, b0, b1, b2 float32
+	w1, w2             float32
+}
+
+func (f *df2) step(x float32) float32 {
+	w := x - float32(f.a1*f.w1) - float32(f.a2*f.w2)
+	y := float32(f.b0*w) + float32(f.b1*f.w1) + float32(f.b2*f.w2)
+	f.w2, f.w1 = f.w1, w
+	return y
+}
+
+// drive turns the excursion limiter on: m1 and m2 are the driver's model (a1, a2, b0, b1, b2 at
+// 48 kHz), and the model's output at the travel allowed is the threshold over the full scale, both
+// in millimeters, divided in single precision as the vendor's library does.
+func (l *blockLimiter) drive(m1, m2 []float64, thresholdMM, fullScaleMM float64) {
+	bq := func(m []float64) df2 {
+		return df2{a1: float32(m[0]), a2: float32(m[1]), b0: float32(m[2]), b1: float32(m[3]), b2: float32(m[4])}
+	}
+	l.model = make([][2]df2, len(l.delay))
+	for c := range l.model {
+		l.model[c] = [2]df2{bq(m1), bq(m2)}
+	}
+	l.reach = float32(thresholdMM) / float32(fullScaleMM)
 }
 
 // newBlockLimiter takes the file's settings as the vendor's library does: the input gain and the
@@ -97,6 +136,11 @@ func (l *blockLimiter) reset() {
 	for i := range l.ring {
 		l.ring[i] = 1
 	}
+	for c := range l.model {
+		for i := range l.model[c] {
+			l.model[c][i].w1, l.model[c][i].w2 = 0, 0
+		}
+	}
 }
 
 // frame limits one frame of every channel in place; each is the frame long. What comes out is what
@@ -118,6 +162,19 @@ func (l *blockLimiter) frame(xs [][]float32) {
 	want := float32(1)
 	if p > l.ceiling {
 		want = float32(l.ceiling*blockMargin) / p
+	}
+	if l.model != nil {
+		var far float32
+		for c, x := range xs {
+			m := &l.model[c]
+			for _, v := range x[:n] {
+				d := m[1].step(m[0].step(v))
+				far = max(far, d, -d)
+			}
+		}
+		if f := float32(far * l.in); f > l.reach {
+			want = min(want, float32(l.reach*blockMargin)/f)
+		}
 	}
 	l.ring[l.at] = want
 	l.at = (l.at + 1) % len(l.ring)
@@ -217,6 +274,9 @@ func newBlockDyn(l limits, rate, channels, block int) *blockDyn {
 			f.ReleaseMs),
 		ch:   channels,
 		ceil: newCeilings(l),
+	}
+	if f.Excursion {
+		d.full.drive(f.Model1, f.Model2, f.ThresholdMM, f.FullScaleMM)
 	}
 	for range channels {
 		d.split = append(d.split, newCrossover32(vendorCrossovers(m.Crossovers), rate))

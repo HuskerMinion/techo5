@@ -65,23 +65,21 @@ func DetectOutput() Output { return OutputSpeaker }
 // VolumeSteps is the number of volume steps; the range is config's.
 const VolumeSteps = config.VolumeSteps
 
-// volumeCurves is, for now, the Echo Dot 5th gen's: Fire OS's own speaker music curve on that unit (8349 system.img): VolumeCurves.xml's
-// <speaker><music> gives each of the 31 steps an index from 0 to 100 (0,5,8,15,20,26,32,40,45,51,56,60,
-// 65,68,70,73,78,82,87,89,90..100), and audio_policy's DEFAULT_DEVICE_CATEGORY_SPEAKER_VOLUME_CURVE
-// turns an index into dB between its points 1:-58, 20:-40, 60:-17 and 100:0, linearly. AFE.cfg has no
-// music_volTab here (lib/asp), and VolumeGainTuning's per-speaker-vendor offsets (at most about +-5 dB a
-// step) are left out. Listened to on one unit against the Dot 3's (2026-11-21): this one is
-// better.
+// volumeCurves is Fire OS's own speaker music curve for this board (8349 system.img): VolumeCurves.xml's
+// <speaker><music> gives each of the 31 steps an index from 0 to 100 (builtinMusicRows), quieter through
+// the middle than the Echo Dot 5th gen's, and default_volume_tables.xml's
+// DEFAULT_DEVICE_CATEGORY_SPEAKER_VOLUME_CURVE turns an index into dB between its points 1:-58, 20:-40,
+// 60:-17 and 100:0, linearly. VolumeGainTuning's per-speaker-vendor offsets are left out.
 var volumeCurves = map[Output][VolumeSteps + 1]float64{
-	OutputSpeaker:   cannoliCurve,
-	OutputHeadphone: cannoliCurve,
-	OutputBoth:      cannoliCurve,
+	OutputSpeaker:   brownieCurve,
+	OutputHeadphone: brownieCurve,
+	OutputBoth:      brownieCurve,
 }
 
-var cannoliCurve = [VolumeSteps + 1]float64{
-	-90, -54.21, -51.37, -44.74, -40, -36.55, -33.1, -28.5, -25.63, -22.18,
-	-19.3, -17, -14.88, -13.6, -12.75, -11.48, -9.35, -7.65, -5.53, -4.68,
-	-4.25, -3.83, -3.4, -2.98, -2.55, -2.13, -1.7, -1.28, -0.85, -0.43, 0,
+var brownieCurve = [VolumeSteps + 1]float64{
+	-90, -56.11, -54.21, -52.32, -49.47, -43.79, -38.85, -35.4, -32.52, -29.07,
+	-26.2, -23.9, -21.02, -19.3, -18.15, -16.57, -14.45, -12.75, -10.62, -9.35,
+	-8.5, -7.65, -6.8, -5.95, -5.1, -4.25, -3.4, -2.55, -1.7, -0.85, 0,
 }
 
 // mute is the attenuation the curves use for step 0.
@@ -139,22 +137,39 @@ const MuteSwitch = ""
 // idleGate is none: nothing on this card to put to sleep (idle.go).
 var idleGate *ampGate
 
-// mayHaveTAS5805M is true: the amplifier is a TAS5805M (GainAvailable, gain.go).
-const mayHaveTAS5805M = true
+// mayHaveTAS5805M is false though the amplifier is a TAS5805M: its level stays where the driver leaves
+// it (0 dB), the one the tuning's cone limit was set for (DriverTuning), so no Speaker gain is offered
+// (GainAvailable, gain.go).
+const mayHaveTAS5805M = false
 
 // OutputBoost is make-up gain on the output.
 const OutputBoost = 1.0
 
-// DriverTuning is off for now: the Echo Dot 5th gen's chain (asp.Cannoli) was read from its own Fire OS's
-// /vendor/etc/audio-algorithms; brownie's has the same kind of files (AFE.cfg, Singleton_DEQ.cfg, the
-// MBCL limiters) but they are not read or listened to yet, so the speaker plays flat.
-const DriverTuning = false
+// DriverTuning is on: Fire OS's own chain for this board, which is the Echo Dot 5th gen's (lib/asp
+// iir.go, asp.Cannoli) with files of its own in the unit's /vendor/etc/audio-algorithms (8349
+// system.img), which the boot script adopts from system_a into the store. Its AFE.cfg ("Hardware
+// Definition": "Brownie") names the same stages, and besides them a crossover and a second driver EQ
+// (Tuple_DEQ.cfg) for a unit paired with another, which are not run here. Singleton_DEQ.cfg lifts
+// 80-125 Hz some 16 dB over 1 kHz and takes 3-4 kHz down about 8; the multiband limiter splits at 150,
+// 600 and 2400 Hz; the full-band limiter also holds the cone to 2.65 mm by a model of the driver (the
+// vendor's limiters, blocklim.go). The thermal table (0, -4, -10, -15 dB) is not followed: nothing here
+// reads this board's temperature for it yet (heat_other.go). Without the files the speaker plays flat.
+const DriverTuning = true
 
-// tuningSet is none: the speaker plays untuned (DriverTuning).
-var tuningSet *asp.Set
+// tuningSet is asp.Cannoli, by name: no file in the directory says which set it is.
+var tuningSet = &asp.Cannoli
 
-// firstCurves is empty: no tuning to put the volume in front of.
-var firstCurves = map[string][VolumeSteps + 1]float64{}
+// firstCurves puts the volume in front of the tuning, where Fire OS has it: the board's own curve, so
+// the limiters see the level they were set for.
+var firstCurves = map[string][VolumeSteps + 1]float64{"cannoli": brownieCurve}
+
+// builtinMusicRows are the speaker music rows of this board's VolumeCurves.xml by tuning set, for a unit
+// without the file (vendor_volume.go): the tuning chooses its volume EQ and its full-band ceiling by
+// these levels.
+var builtinMusicRows = map[string][VolumeSteps + 1]int{
+	"cannoli": {0, 3, 5, 7, 10, 16, 22, 28, 33, 39, 44, 48, 53, 56, 58, 61, 66, 70, 75, 78, 80, 82, 84,
+		86, 88, 90, 92, 94, 96, 98, 100},
+}
 
 // HasJack is false for now. The Echo Dot 4th gen has a 3.5 mm audio output, but how it is routed on this
 // card (and whether the kernel reports it) has not been read yet, so the speaker is the only output.

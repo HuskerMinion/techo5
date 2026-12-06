@@ -306,6 +306,10 @@ var tuningSet *asp.Set
 // firstCurves is empty: without the tuning, the volume is volumeCurves as they are.
 var firstCurves = map[string][VolumeSteps + 1]float64{}
 
+// builtinMusicRows is empty: no tuning set here chooses its filters by a built-in VolumeCurves.xml row
+// (vendor_volume.go).
+var builtinMusicRows = map[string][VolumeSteps + 1]int{}
+
 // HasJack is whether the device has a headphone jack beside its speaker, and so the Audio output
 // choice: the Dot 3 has one, on the SoC codec. The Echo Input's line out is its only output, so there
 // is nothing to choose (boardPaths).

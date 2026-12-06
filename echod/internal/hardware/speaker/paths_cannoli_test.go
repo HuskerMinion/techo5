@@ -277,3 +277,7 @@ func TestSetPathGainHonorsWhenPresent(t *testing.T) {
 		}
 	})
 }
+
+// Without the unit's file the Echo Dot 5th gen still chooses its volume EQ by its own row's levels,
+// not by the step's share of the dial: step 15 is level 73, the bucket up to 80 rather than 50.
+func TestTheDot5HasBuiltInLevels(t *testing.T) { builtInLevelsAre(t, 0.73) }
