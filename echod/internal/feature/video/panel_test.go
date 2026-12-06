@@ -35,6 +35,24 @@ func TestErrorAboutAVideoGoneIsIgnored(t *testing.T) {
 	}
 }
 
+// The sensor loop reads a video as playing and then clears the error: an error that came in between is
+// that video's, and is not blanked by a clear read before it.
+func TestAnErrorAfterTheStateWasReadStays(t *testing.T) {
+	f := build()
+	f.appState(4, Playing)
+	st := f.State()
+	f.appError(4, "the stream died")
+	f.clearErr(st.ID)
+	if got := f.lastErr.Get(); got != "the stream died" {
+		t.Errorf("error sensor %q, want the video's failure", got)
+	}
+	f.appState(5, Playing)
+	f.clearErr(5)
+	if got := f.lastErr.Get(); got != "" {
+		t.Errorf("error sensor %q once the next video plays, want empty", got)
+	}
+}
+
 // ParseFloat takes "NaN", "Inf" and "-3" for numbers; a player is not owed the courtesy, and a
 // negative duration would make every seek unseekable in a strange way.
 func TestPosThatIsNotANumberIsIgnored(t *testing.T) {

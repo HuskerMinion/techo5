@@ -79,6 +79,9 @@ type Feature struct {
 
 	// publish is a nudge to the goroutine that tells Home Assistant.
 	publish chan struct{}
+	// errMu orders the error sensor's writes, so a failure is never blanked by a clear that read the
+	// video as playing before it failed (clearErr). Taken before f.mu, never while holding it.
+	errMu sync.Mutex
 }
 
 // Frame is a picture of a video. The app draws its own picture over everything, so there are none
@@ -177,7 +180,7 @@ func (f *Feature) tell() {
 		last = st.Phase
 		f.state.Set(string(st.Phase))
 		if st.Phase == Playing {
-			f.lastErr.Set("")
+			f.clearErr(st.ID)
 		}
 		title := st.Title
 		if title == "" {
@@ -298,7 +301,7 @@ func (f *Feature) stalled(id uint64) {
 	f.cur, f.acked = nil, false
 	f.failed, f.err, f.errAt = id, "video: the app did not answer", time.Now()
 	f.mu.Unlock()
-	f.lastErr.Set("video: the app did not answer")
+	f.setErr("video: the app did not answer")
 	slog.Warn("video: the app said nothing about it; giving up", "id", id)
 	f.Changed.Emit(struct{}{})
 }
@@ -565,9 +568,29 @@ func (f *Feature) appError(id uint64, text string) {
 	f.failed, f.err, f.errAt = id, text, time.Now()
 	f.cur = nil
 	f.mu.Unlock()
-	f.lastErr.Set(clip(text, 250))
+	f.setErr(clip(text, 250))
 	slog.Warn("video: the app could not play it", "id", id, "err", text)
 	f.Changed.Emit(struct{}{})
+}
+
+// setErr fills the error sensor with why a video could not be played (appError, stalled).
+func (f *Feature) setErr(text string) {
+	f.errMu.Lock()
+	defer f.errMu.Unlock()
+	f.lastErr.Set(text)
+}
+
+// clearErr empties the error sensor once video id plays, if it still does: tell reads the state before
+// it gets here, and an error that came in between is the video's own, which has to stay.
+func (f *Feature) clearErr(id uint64) {
+	f.errMu.Lock()
+	defer f.errMu.Unlock()
+	f.mu.Lock()
+	playing := f.cur != nil && f.cur.ID == id && f.cur.Phase == Playing
+	f.mu.Unlock()
+	if playing {
+		f.lastErr.Set("")
+	}
 }
 
 // The package's own calls, which the DLNA renderer and the setup page use on every device.
