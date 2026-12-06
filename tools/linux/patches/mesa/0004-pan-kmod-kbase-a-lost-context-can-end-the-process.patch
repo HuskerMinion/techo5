@@ -9,8 +9,8 @@ short driver) now both mark the context lost, and with PAN_KBASE_EXIT_ON_LOSS
 set in the environment the backend ends the process (exit status 70), so
 whatever started it sees it go and can draw some other way.
 ---
- src/panfrost/lib/kmod/kbase_kmod.c | 22 +++++++++++++++++++++-
- 1 file changed, 21 insertions(+), 1 deletion(-)
+ src/panfrost/lib/kmod/kbase_kmod.c | 24 +++++++++++++++++++++++-
+ 1 file changed, 23 insertions(+), 1 deletion(-)
 
 --- a/src/panfrost/lib/kmod/kbase_kmod.c
 +++ b/src/panfrost/lib/kmod/kbase_kmod.c
@@ -34,7 +34,7 @@ whatever started it sees it go and can draw some other way.
     }
  
     u_cnd_monotonic_broadcast(&kdev->cond);
-@@ -1131,9 +1137,23 @@
+@@ -1131,9 +1137,25 @@
     };
  
     ret = kbase_ioctl(dev->fd, KBASE_IOCTL_JOB_SUBMIT, &req);
@@ -50,6 +50,8 @@ whatever started it sees it go and can draw some other way.
 +          submit_errno != ENOMEM) {
 +         mesa_loge("kbase: a job submit failed (%s)", strerror(submit_errno));
 +         kdev->lost = true;
++         /* Whoever waits on the context sees it lost now, not at a timeout. */
++         u_cnd_monotonic_broadcast(&kdev->cond);
 +         if (getenv("PAN_KBASE_EXIT_ON_LOSS"))
 +            _exit(70);
 +      }
