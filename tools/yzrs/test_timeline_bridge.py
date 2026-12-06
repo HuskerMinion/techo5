@@ -352,3 +352,63 @@ class VaultExchangeTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class A1WatchTests(unittest.TestCase):
+    """Phase 3C: start, finish and failure go out once each, through bridge-drop."""
+
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.dir)
+        self.source = self.dir / "monitor_local" / "status.json"
+        self.source.parent.mkdir()
+        self.watch = tb.A1Watch(self.source, self.dir / "data" / "a1-state.json")
+
+    def status(self, state, job=None, error=0, at=NOW):
+        self.source.write_text(json.dumps({"version": 1, "updated_at": tb.stamp(at), "printer": {
+            "state": state, "job_name": job, "progress_pct": 0, "print_error": error, "hms": []}}), encoding="utf-8")
+
+    def step(self, state, job=None, error=0, at=NOW, watch=None):
+        self.status(state, job, error, at)
+        return [kind for kind, _ in (watch or self.watch).poll(at)]
+
+    def test_one_print_and_its_repeats(self):
+        self.assertEqual(self.step("IDLE"), [])  # first run ever: remember only
+        self.assertEqual(self.step("PREPARE", "棚板"), ["start"])
+        self.assertEqual(self.step("RUNNING", "棚板"), [])
+        self.assertEqual(self.step("PAUSE", "棚板"), [])
+        self.assertEqual(self.step("RUNNING", "棚板"), [])  # resume is not a new print
+        self.assertEqual(self.step("RUNNING", "棚板"), [])
+        self.assertEqual(self.step("OFFLINE", "棚板"), [])
+        self.status("FINISH", "棚板")
+        self.assertEqual(self.watch.poll(NOW), [("finish", "印刷が終わりました: 棚板")])
+        self.assertEqual(self.step("FINISH", "棚板"), [])
+        # A restarted bridge (a new watch, the same state file) posts nothing again.
+        self.assertEqual(self.step("FINISH", "棚板", watch=tb.A1Watch(self.source, self.watch.state)), [])
+        self.assertEqual(self.step("IDLE"), [])
+
+    def test_failures_stale_and_restart_catch_up(self):
+        self.step("IDLE")
+        self.assertEqual(self.step("RUNNING", "ふた"), ["start"])
+        self.assertEqual(self.step("RUNNING", "ふた", error=0x07FF8010), ["fail"])
+        self.assertEqual(self.step("FAILED", "ふた"), [])  # the same failure once
+        self.assertEqual(self.step("RUNNING", "箱"), ["start"])
+        # The bridge was down while the print finished: the next start catches it up once.
+        later = tb.A1Watch(self.source, self.watch.state)
+        self.assertEqual(self.step("FINISH", "箱", watch=later), ["finish"])
+        # A copy older than two minutes means the monitor stopped: nothing.
+        self.status("RUNNING", "次", at=NOW - timedelta(minutes=5))
+        self.assertEqual(self.watch.poll(NOW), [])
+        self.source.write_text("{", encoding="utf-8")
+        self.assertEqual(self.watch.poll(NOW), [])
+
+    def test_hub_posts_through_bridge_drop(self):
+        hub = tb.Hub(tb.Timeline(self.dir / "data"), tb.DropInbox(self.dir / "drop"), tb.CCInbox(self.dir / "cc"), a1=self.watch)
+        self.status("IDLE")
+        hub.watch_a1(NOW)
+        self.status("RUNNING", "ミニ棚")
+        hub.watch_a1(NOW)
+        self.assertEqual(len(list((self.dir / "drop").glob("*.json"))), 1)
+        hub.take_drops(NOW)
+        posts = [m["post"] for m in hub.drain() if m["op"] == "timeline_post"]
+        self.assertEqual([(p["from"], p["kind"], p["text"]) for p in posts], [("system", "event", "印刷を始めました: ミニ棚")])
