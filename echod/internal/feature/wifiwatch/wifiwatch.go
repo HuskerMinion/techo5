@@ -29,6 +29,7 @@ import (
 	"time"
 
 	"github.com/HuskerMinion/techo5/echod/internal/component"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/home"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/media"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/voice"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/wifi"
@@ -150,13 +151,20 @@ func New() *Watch {
 	return w
 }
 
-// receiving is whether a received track (AirPlay, Spotify Connect and the like) is playing now. One paused is not: a sender that paused sends nothing, and says
-// nothing about the link.
+// receiving is whether a track a sender on the network plays here (AirPlay, Spotify Connect, DLNA) is
+// playing now. One paused is not: a sender that paused sends nothing, and says nothing about the link. A
+// playing one is audio arriving over Wi-Fi now: one quiet for a few seconds ends (media's receiveQuiet).
 func receiving() bool {
 	p := media.Get()
 	playing, _ := p.Playing()
-	return playing && p.Receiving() != ""
+	return playing && overNetwork(p.Receiving())
 }
+
+// overNetwork is whether the received track named name comes over the network: the receivers' (feature
+// home's Receiver). A phone over Bluetooth (media.BluetoothPrefix) and a video's sound (feature/video)
+// are received tracks too, but say nothing about the Wi-Fi: a phone playing over Bluetooth for hours kept
+// the watchers off for as long.
+func overNetwork(name string) bool { return home.Receiver(name) }
 
 // record puts the link's evidence in the log, which is what a diagnostics download carries: enough
 // to show a rekey was the trigger without anybody having to catch it at the console.
