@@ -489,10 +489,13 @@ librespot, https://github.com/librespot-org/librespot (MIT)
   tools/linux/licenses/librespot and, where it is carried, /usr/share/licenses/librespot.
 
 Mesa, https://mesa3d.org (MIT, with some files under other licenses)
-  The Echo Show 8 2nd gen's (athena) root filesystem carries Mesa 26.1.6's libraries in /usr/lib for its
-  GPU helper (/usr/local/bin/techo5-gpu, TECHO5's own): built with only the panfrost driver, EGL, GLES
-  and GBM, unmodified, by tools/linux/build-mesa.sh from https://mesa.freedesktop.org/archive/mesa-26.1.6.tar.xz
-  (its SHA-512 is in the build script). Most of Mesa is MIT; each source file names its own license, and
+  Every screen model's root filesystem carries Mesa 26.1.6's libraries in /usr/lib for its GPU helper
+  (/usr/local/bin/techo5-gpu, TECHO5's own): built with only the panfrost driver, EGL, GLES and GBM by
+  tools/linux/build-mesa.sh from https://mesa.freedesktop.org/archive/mesa-26.1.6.tar.xz (its SHA-512 is
+  in the build script). The Show 8 2nd gen's and the Skylight's are unmodified; the other Shows' and the
+  Echo Spot's are built with tools/linux/patches/mesa applied (build-mesa.sh --kbase), a backend for
+  Arm's kbase kernel driver. Patches 0001-0003 are bjakra's, from the sauerkraut5 fork of TECHO5
+  (https://github.com/bjakra/sauerkraut5), under the same MIT License as TECHO5; 0004 is TECHO5's. Most of Mesa is MIT; each source file names its own license, and
   the others it uses are with it in tools/linux/licenses/mesa and, where it is carried,
   /usr/share/licenses/mesa.
 
@@ -568,8 +571,9 @@ Alpine Linux packages
   with the source archives at https://dl-cdn.alpinelinux.org/alpine/v3.24/.
 
 Mesa, https://mesa3d.org (MIT License)
-  The 2nd gen Show 8's root filesystem carries a cut-down Mesa (panfrost, EGL, GLES and GBM) for
-  techo5-gpu (tools/gpu), built unmodified from the Mesa release tools/linux/build-mesa.sh names; its source is
+  Every screen model's root filesystem carries a cut-down Mesa (panfrost, EGL, GLES and GBM) for
+  techo5-gpu (tools/gpu), built from the Mesa release tools/linux/build-mesa.sh names, with the kbase
+  patches in tools/linux/patches/mesa for the MT8163 Shows and the Spot; its source is
   https://archive.mesa3d.org.
 
 echod (dependency)

@@ -319,6 +319,10 @@ func (d *Device) Present() error {
 // Settle waits for the last Present to reach the panel, and says if it failed: for whatever has to
 // happen only once the frame is showing, such as lighting the backlight over it.
 func (d *Device) Settle() error {
+	// Under yieldMu, as Present: a frame that failed takes the screen off the GPU (leaveGPU), which
+	// Yield and Reclaim change too.
+	d.yieldMu.Lock()
+	defer d.yieldMu.Unlock()
 	err := d.settle()
 	if e := d.settleGPU(); err == nil {
 		err = e

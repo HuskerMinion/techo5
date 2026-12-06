@@ -286,8 +286,36 @@ if ($AthenaRootfs) {
 }
 foreach ($t in @($Rootfs, $SkylightRootfs, $ThinkSmartRootfs) | Where-Object { $_ }) {
     $names = @(& tar -tzf $t) -replace '^\./', ''
-    if ($names -contains 'usr/local/bin/techo5-gpu') { throw "$t carries the GPU helper, which only athena's rootfs does" }
     if ($names -contains 'usr/local/bin/techo5-jpeg') { throw "$t carries the JPEG decoder, which only athena's rootfs does" }
+}
+if ($ThinkSmartRootfs) {
+    $names = @(& tar -tzf $ThinkSmartRootfs) -replace '^\./', ''
+    if ($names -contains 'usr/local/bin/techo5-gpu') { throw "$ThinkSmartRootfs carries the GPU helper, which the ThinkSmart View's rootfs does not" }
+}
+# The Shows' and the Spot's rootfs (-Rootfs) carry the GPU helper over the Mesa with the kbase backend
+# (build-mesa.sh --kbase: their Mali-T720 is behind Arm's kbase driver); athena's and the Skylight's
+# over plain Mesa (panfrost in their kernels). Each with Mesa's licenses, and the right Mesa for its board:
+# the kbase backend's own message is in the one libgallium and not the other.
+$kbaseMark = 'kbase: the driver speaks UK'
+foreach ($pair in @(@($Rootfs, $true), @($AthenaRootfs, $false), @($SkylightRootfs, $false)) | Where-Object { $_[0] }) {
+    $t, $wantKbase = $pair[0], $pair[1]
+    $names = @(& tar -tzf $t) -replace '^\./', ''
+    $gpu = $names -contains 'usr/local/bin/techo5-gpu'
+    $lib = $names | Where-Object { $_ -match '^usr/lib/libgallium-.*\.so$' } | Select-Object -First 1
+    if ($gpu -ne [bool]$lib) { throw "$t carries the GPU helper or Mesa without the other" }
+    if (-not $gpu) { throw "$t has no GPU helper: build bin/techo5-gpu-arm and the board's Mesa before deploy-rootfs.sh" }
+    if (-not ($names -contains 'usr/share/licenses/mesa/MIT')) { throw "$t carries Mesa without its licenses (usr/share/licenses/mesa)" }
+    $tmp = Join-Path ([System.IO.Path]::GetTempPath()) ("techo5-mesa-" + [guid]::NewGuid())
+    New-Item -ItemType Directory -Path $tmp | Out-Null
+    try {
+        & tar -xzf $t -C $tmp "./$lib" 2>$null
+        if ($LASTEXITCODE -ne 0) { & tar -xzf $t -C $tmp $lib }
+        $hasKbase = [bool](Select-String -Path (Join-Path $tmp $lib) -SimpleMatch $kbaseMark -Quiet)
+    } finally { Remove-Item -Recurse -Force $tmp }
+    if ($hasKbase -ne $wantKbase) {
+        if ($wantKbase) { throw "$t carries Mesa without the kbase backend: build it with tools/linux/build-mesa.sh --kbase" }
+        throw "$t carries the kbase Mesa, which is for the Shows and the Spot: build plain tools/linux/build-mesa.sh"
+    }
 }
 # U-Boot likewise: published only with its source, both from CI.
 if (($AthenaUBoot -and -not $AthenaUBootSource) -or ($AthenaUBootSource -and -not $AthenaUBoot)) {

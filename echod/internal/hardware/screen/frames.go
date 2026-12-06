@@ -7,8 +7,9 @@ import (
 	"time"
 )
 
-// framesEvery is how often the frames shown are summed up in the log, when any were.
-const framesEvery = 30 * time.Second
+// framesEvery is how often the frames shown are summed up in the log, when any were: a line every ten
+// minutes is about 20 KB a day on the flash the log is on.
+const framesEvery = 10 * time.Minute
 
 // frameStats sums up the frames Present put on the panel: how many, how long each kept the screen
 // busy (on the cores the turn onto the page, in the background; on the GPU the call itself, which

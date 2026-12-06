@@ -110,7 +110,8 @@ func (d *Device) Yield(uid uint32) (PanelInfo, error) {
 				slog.Warn("screen: could not reset panel color before handoff", "err", err)
 			}
 			d.gpu = nil
-			// The helper finished a frame given ahead before letting go; none is pending without it.
+			// A frame given ahead goes with the helper (Release stops it): no matter, the add-on takes
+			// the panel. Nothing is pending once it is gone.
 			d.gpuPath.ahead = false
 			useLift(nil)
 			d.tintTable = tintTable(d.tint)
@@ -252,6 +253,9 @@ func (d *Device) Reclaim() {
 			_ = ioctl(d.f.Fd(), fbioBlank, nil)
 		}
 	}
+	// The add-on may have left another of the framebuffer's pages on show: the cores' first frame, if
+	// the GPU is not back at once, goes to one not in view.
+	d.pageOnShow()
 	gpu.SetYielded(false)
 	if d.gpuPath.disp != nil && !d.closing {
 		d.gpuPath.wait = 0

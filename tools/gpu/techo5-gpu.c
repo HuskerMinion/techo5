@@ -688,6 +688,11 @@ static int gl_start(void)
 	g.p_planar = program(vs_quad, "", fs_planar);
 	if (!panel_program(0, 0) || !panel_program(1, 0) || !g.p_unpack || !g.p_develop || !g.p_yuyv || !g.p_planar)
 		return -EINVAL;
+	// The lift's variants now, not at its first step: a step has half a second (echod's liftWait), and a
+	// compile on a cold shader cache on the T720 can take a good part of that. A failure here is left to
+	// panel_program, which tries again when a frame asks.
+	g.p_panel[0][V_LIFT] = program(vs_quad, "#define LIFT\n", fs_canvas);
+	g.p_panel[0][V_LIFT | V_TONE] = program(vs_quad, "#define LIFT\n#define TONE\n", fs_canvas);
 	snprintf(g.gpu, sizeof(g.gpu), "%s", (const char *)glGetString(GL_RENDERER));
 	return 0;
 }
@@ -1726,8 +1731,13 @@ static int fb_start(void)
 	uint32_t pages = v.yres_virtual / v.yres;
 	if (f.smem_len && (size_t)f.smem_len < page * pages)
 		pages = f.smem_len / page;
-	if (pages < 1)
-		pages = 1;
+	if (pages < 3) {
+		// With fewer than three pages the next one can be the page on show, or one the panel has not
+		// left yet: the cores keep the panel rather than the GPU drawing in view.
+		say("the framebuffer has %u pages, three needed", pages);
+		close(fd);
+		return -ENODEV;
+	}
 	void *mem = mmap(NULL, page * pages, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
 	if (mem == MAP_FAILED) {
 		close(fd);
@@ -2221,9 +2231,10 @@ int main(int argc, char **argv)
 		int out_fd = -1;
 		if (err)
 			out.status = err;
-		else if (deferred)
-			// The frame presented early before this request did not reach the panel: said here,
-			// with nothing of this request done.
+		else if (deferred && (r.op == OP_SYNC || r.op == OP_PRESENT || r.op == OP_PRESENT_FRAME))
+			// The frame presented early did not reach the panel: said to the screen's own next
+			// request (a sync or the next frame), with nothing of it done. Any other request (the
+			// lift, the color) goes on as asked, and the failure waits for the screen.
 			out.status = deferred, deferred = 0;
 		else
 			switch (r.op) {

@@ -3,10 +3,12 @@
 package screen
 
 import (
+	"errors"
 	"image"
 	"os"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -204,4 +206,46 @@ func TestGPUFallbackResetsTheTint(t *testing.T) {
 	if d.tintTable == nil {
 		t.Error("the cores do not tint after the fallback")
 	}
+}
+
+// A frame given to the helper ahead that then fails is told to the screen, never lost: at the Settle
+// that waits for it, which takes the screen to the cores, or at the next Present, which the cores draw.
+func TestGPUFrameAheadFails(t *testing.T) {
+	t.Run("settle", func(t *testing.T) {
+		d, log := gpuDevice(t, gputest.Config{Panel: "4x8", Late: syscall.EIO})
+		if err := d.Present(); err != nil {
+			t.Fatal(err)
+		}
+		if err := d.Settle(); !errors.Is(err, syscall.EIO) {
+			t.Fatalf("Settle after a failed frame: %v, want EIO", err)
+		}
+		if d.gpu != nil || DrawnByGPU() {
+			t.Fatal("still on the GPU after its frame failed")
+		}
+		if len(log.Ops("late")) != 1 {
+			t.Fatalf("the failure was told %d times", len(log.Ops("late")))
+		}
+	})
+	t.Run("next present", func(t *testing.T) {
+		d, _ := gpuDevice(t, gputest.Config{Panel: "4x8", Late: syscall.EIO})
+		canvas := d.Canvas()
+		for i := range canvas.Pix {
+			canvas.Pix[i] = 0x80
+		}
+		if err := d.Present(); err != nil {
+			t.Fatal(err)
+		}
+		if err := d.Present(); err != nil { // told of the last frame's failure: the cores draw this one
+			t.Fatal(err)
+		}
+		if err := d.Settle(); err != nil {
+			t.Fatal(err)
+		}
+		if d.gpu != nil {
+			t.Fatal("still on the GPU after its frame failed")
+		}
+		if d.mem[0] != 0x80 {
+			t.Fatalf("the cores did not draw the frame: %x", d.mem[:8])
+		}
+	})
 }

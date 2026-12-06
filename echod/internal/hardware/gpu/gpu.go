@@ -435,11 +435,6 @@ type Display struct {
 
 	// gain is the lift last asked for (SetLift), given again to a restarted helper.
 	gain float64
-
-	// fxParams is an effect's parameters (effect.go); fresh is whether the helper has had no copy of
-	// the canvas since it was last given the display, so that a frame cannot say "as before".
-	fxParams *buffer
-	fresh    bool
 }
 
 // NewDisplay makes a canvas of w x h in memory the helper can share, to be turned a quarter turn onto
@@ -484,7 +479,7 @@ func (d *Display) Release(reason error) {
 	// The screen's lift goes back to none with the helper; a gain kept here would be given to the
 	// next helper, drawing the panel too bright at the backlight asked.
 	d.gain = 1
-	for _, b := range []*buffer{d.canvas, d.staging, d.frame, d.colorBuf, d.fxParams} {
+	for _, b := range []*buffer{d.canvas, d.staging, d.frame, d.colorBuf} {
 		if b != nil {
 			b.sent = nil
 		}
@@ -494,12 +489,12 @@ func (d *Display) Release(reason error) {
 // Close releases the panel and frees the display's buffers, the canvas too: nothing may draw on it after.
 func (d *Display) Close() {
 	d.Release(errors.New("gpu: display closed"))
-	for _, b := range []*buffer{d.canvas, d.staging, d.frame, d.colorBuf, d.fxParams} {
+	for _, b := range []*buffer{d.canvas, d.staging, d.frame, d.colorBuf} {
 		if b != nil {
 			b.close()
 		}
 	}
-	d.canvas, d.staging, d.frame, d.colorBuf, d.fxParams = nil, nil, nil, nil, nil
+	d.canvas, d.staging, d.frame, d.colorBuf = nil, nil, nil, nil
 }
 
 // Staging is a picture of the canvas's size in memory the helper can share, for a copy of the canvas
@@ -588,7 +583,6 @@ func (d *Display) open(b *buffer, start bool) error {
 		}
 	}
 	b.sent, d.shown = h, b
-	d.fresh = true
 	d.panel = image.Pt(int(r.wire.a[0]), int(r.wire.a[1]))
 	if !fresh {
 		return nil
@@ -746,12 +740,27 @@ func (d *Display) PresentAhead(src *image.RGBA) error {
 
 // Sync returns once the frame a PresentAhead began is on the panel, and says if it failed.
 func (d *Display) Sync() error {
-	_, err := doRunning(request{op: opSync}, nil, replyWait)
-	if errors.Is(err, syscall.ENOSYS) || errors.Is(err, ErrNoHelper) {
-		return nil // a helper from before OP_SYNC answers no present ahead; none: nothing to wait for
+	_, h, err := callRunning(request{op: opSync}, nil, replyWait)
+	if errors.Is(err, syscall.ENOSYS) {
+		return nil // a helper from before OP_SYNC answers no present ahead
 	}
-	return err
+	// No helper (ErrNoHelper) is an error too: the frame given ahead went with it.
+	if err != nil {
+		return err
+	}
+	// Another caller may have found the helper gone and started the next one, which knows of no frame
+	// and answers at once: the frame given ahead was the one before's, and is not on the panel.
+	mu.Lock()
+	same := d.shown != nil && d.shown.sent == h
+	mu.Unlock()
+	if !same {
+		return errFrameLost
+	}
+	return nil
 }
+
+// errFrameLost is a frame given ahead to a helper that is gone.
+var errFrameLost = errors.New("gpu: the frame given ahead went with the helper that had it")
 
 // OP_PRESENT's flags.
 const (
@@ -771,7 +780,6 @@ func (d *Display) present(src *image.RGBA, flags uint32) (int, error) {
 	if err != nil {
 		return -1, err
 	}
-	d.fresh = false
 	if flags&presentMeasure == 0 {
 		return -1, nil
 	}
@@ -893,8 +901,6 @@ func (d *Display) PresentFrame(frame []byte, w, h int, layout FrameLayout, over 
 	mu.Unlock()
 	_, err := doRunning(request{op: opPresentFrame, a: [7]uint32{uint32(w), uint32(h),
 		uint32(over.Min.X), uint32(over.Min.Y), uint32(over.Max.X), uint32(over.Max.Y), uint32(layout)}}, fds, replyWait)
-	// The helper copies the canvas only where it lies over the frame: an effect after this copies it anew.
-	d.fresh = true
 	if err == nil {
 		mu.Lock()
 		d.frame.given()

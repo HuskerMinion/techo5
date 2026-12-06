@@ -230,7 +230,7 @@ without them, or where the GPU cannot be used.
 |---|---|---|---|
 | Show 8 2nd gen (athena) | Mali-G72 MP3 | panfrost (mainline) | `build-mesa.sh` → `bin/techo5-mesa-arm.tar.gz` |
 | Skylight Calendar 15 | Mali-G52 2EE | panfrost (mainline) | the same |
-| Show 5 1st and 2nd gen, Show 8 1st gen, Echo Spot (MT8163) | Mali-T720 MP2 | Arm's kbase (`/dev/mali0`, the vendor 4.9 kernel) | `build-mesa.sh --kbase` → `bin/techo5-mesa-arm-kbase.tar.gz` |
+| Show 5 1st and 2nd gen, Show 8 1st gen, Echo Spot (MT8163) | Mali-T720 MP2 | Arm's kbase (`/dev/mali0`, the vendor 4.9 kernel) | `build-mesa.sh --kbase` → `bin/techo5-mesa-arm-kbase.tar.gz` (run on a 1st gen Show 5 and a Spot; every MT8163 unit's kernel reports the same T720 r1p0) |
 
 athena's and the Skylight's images (`DEVICE_OVERLAY`) carry the helper with the first Mesa; the Show
 and Spot images (no overlay) with the kbase one. With `--kbase`, `build-mesa.sh` applies
