@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/HuskerMinion/techo5/echod/internal/config"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/home"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/notify"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/security"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/timer"
@@ -131,6 +132,9 @@ func TestAddonPreviews(t *testing.T) {
 		}
 		show8Clock = func() bool { return panel.name == "show8" } // a Show 8's larger corner clock (#873)
 		frame("addon-line-bottom-left", scene{weather: hassSunny(), addonCard: addonCardOf(h, "meals")})
+		// With news in the glance chips and no timer: the chips keep the foot under the clock.
+		frame("addon-line-bottom-left-chips", scene{weather: hassSunny(), timers: []timer.Countdown{}, glance: lineChips(),
+			addonCard: addonCardOf(h, "meals")})
 		show8Clock = was
 		if err := config.Set().Screen().ClockPosition(""); err != nil {
 			t.Fatal(err)
@@ -1170,6 +1174,72 @@ func TestAddonLineCard(t *testing.T) {
 		for x := 0; x < show8Wide; x += 3 {
 			if c := img.RGBAAt(x, y); c.G > nightRed.R || c.B > nightRed.R || c.R > nightRed.R {
 				t.Fatalf("a pixel at %d,%d is %v, brighter or bluer than the night's red", x, y, c)
+			}
+		}
+	}
+}
+
+// lineChips is news for the glance chips beside a line card.
+func lineChips() []home.Chip {
+	return []home.Chip{{Icon: "mdi:door", Text: "Back door open"}, {Icon: "mdi:thermometer", Text: "Upstairs 74°"}}
+}
+
+// A line by a clock at the foot that keeps its place there sits above the clock and leaves the foot as
+// it is without one: the glance chips stay there, and the frame is the one without the line, the line
+// aside. A line along the foot (a clock across the middle, a style that keeps the whole screen) takes
+// the foot as the card does, and the chips wait.
+func TestAddonLineKeepsTheChipsByACornerClock(t *testing.T) {
+	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	keepPalette(t)
+	h := sampleHost(t, cookingPage())
+	useHost(t, h)
+	h.setLine("meals", lineScene(), addonNow)
+	t.Cleanup(func() {
+		_ = config.Set().Screen().ClockStyle(styleClassic)
+		_ = config.Set().Screen().ClockPosition("")
+	})
+	for _, panel := range showPanels()[:2] {
+		for _, pos := range []string{"", "bottom-left", "bottom-center", "bottom-right"} {
+			for _, style := range []string{styleClassic, styleAnalog, styleLED, styleDashboard} {
+				if err := config.Set().Screen().ClockStyle(style); err != nil {
+					t.Fatal(err)
+				}
+				if err := config.Set().Screen().ClockPosition(pos); err != nil {
+					t.Fatal(err)
+				}
+				what := fmt.Sprintf("%s %s at %q", panel.name, style, pos)
+				img := image.NewRGBA(image.Rect(0, 0, panel.wide, panel.high))
+				d := &Display{on: true, poke: make(chan struct{}, 1), r: newRenderer(img)}
+				s := scene{now: addonNow, phase: "idle", weather: hassSunny(), glance: lineChips()}
+				without, _ := addonFrame(t, "", "", panel.wide, panel.high, s)
+				d.addonCardScene(&s, true)
+				if s.addonCard == nil || !s.addonCard.line() {
+					t.Fatalf("%s: no line on the clock", what)
+				}
+				byClock := pos != "" && style != styleDashboard
+				if kept := len(s.glance) > 0; kept != byClock {
+					t.Errorf("%s: the chips kept %v, want %v", what, kept, byClock)
+					continue
+				}
+				if !byClock {
+					continue
+				}
+				addonCardUnpainted = true
+				unpainted, _ := addonFrame(t, "", "", panel.wide, panel.high, s)
+				addonCardUnpainted = false
+				if !bytes.Equal(without.Pix, unpainted.Pix) {
+					t.Errorf("%s: the clock or the chips moved for the line", what)
+				}
+				_, r := addonFrame(t, "", "", panel.wide, panel.high, s)
+				r.zmu.Lock()
+				box := r.addon.cardAt.box
+				r.zmu.Unlock()
+				if box.Empty() || r.footTop <= 0 || box.Max.Y > r.footTop {
+					t.Errorf("%s: the line %v, the clock's top %d", what, box, r.footTop)
+				}
+				if p, ok := inked(without, box, walnut); ok {
+					t.Errorf("%s: the clock or the chips draw at %v, under the line %v", what, p, box)
+				}
 			}
 		}
 	}

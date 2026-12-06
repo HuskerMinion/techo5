@@ -467,7 +467,8 @@ card. Over a clock across the middle it sits along the foot in the
 middle, where the card goes, under the date, which moves up clear of it as for the card. Over a clock at
 the foot that keeps its place there (Clock position: the compact clock, or a style's small version in a
 corner or between them), it sits just above the clock, on its side, and the clock stays in its corner as
-it is without a card; a style that keeps the whole screen at the foot as well, the big timer and the night
+it is without a card, the glance chips at the foot under it as well (the card and a line along the foot
+have them wait); a style that keeps the whole screen at the foot as well, the big timer and the night
 clock have it along the foot in the middle. On a Spot it is along the foot of the face in the middle, the
 face moving up or drawn smaller above it as for the card. Its words stand on whatever is behind them as
 the clock's own do: on a slideshow photo with the soft patch and the dark edge the clock's small words get,

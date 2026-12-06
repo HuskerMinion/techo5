@@ -150,7 +150,7 @@ func (p *paint) addonCardHeight(v *addonCardView, box, inner image.Rectangle, dr
 // addonCardTop is where the card over the clock begins, as tall as what it holds; 0 with none, and with
 // a line card by a clock at the foot, which keeps its place (addonLineByClock).
 func (r *renderer) addonCardTop(s scene) int {
-	if s.addonCard == nil || r.addonLineByClock(s) {
+	if s.addonCard == nil || addonLineByClock(s) {
 		return 0
 	}
 	if s.addonCard.line() {
@@ -166,7 +166,7 @@ func (r *renderer) addonCardTop(s scene) int {
 // such a clock up and draws it whole; a line is one line, and sits just above it instead. A style that
 // keeps the whole screen at the foot too (cornerStyle), the big timer, the night clock and the C64's
 // screen have the line along the foot, as the card.
-func (r *renderer) addonLineByClock(s scene) bool {
+func addonLineByClock(s scene) bool {
 	if s.addonCard == nil || !s.addonCard.line() || s.redClockFace() || c64Skin() {
 		return false
 	}
@@ -184,7 +184,7 @@ func (r *renderer) addonLineByClock(s scene) bool {
 func (r *renderer) addonLineAt(s scene) (*sceneLayout, image.Rectangle) {
 	foot, _ := r.addonCardRoom(s)
 	lay, sz := r.addonLineLaid(s.addonCard, foot.Dx(), &r.addon, s.redClockFace())
-	if r.addonLineByClock(s) && r.footTop > 0 {
+	if addonLineByClock(s) && r.footTop > 0 {
 		x := max(foot.Min.X, (r.w-sz.X)/2)
 		switch align, _ := clockAlign(); {
 		case align < 0:
@@ -310,8 +310,13 @@ func (d *Display) addonCardScene(s *scene, clock bool) {
 	v := *best
 	v.local = d.addonChangedIn(v.id, addonapi.OnCard, &v.sc)
 	s.addonCard = &v
-	// It takes the foot: the Next up card and the chips wait under it until it goes.
-	s.nextUp, s.glance = nil, nil
+	// It takes the foot: the Next up card and the chips wait under it until it goes. A line by a clock at
+	// the foot that keeps its place there (addonLineByClock) sits above the clock and leaves the foot as
+	// it is without one: the chips stay under the clock, which moves up clear of them as ever (Next up is
+	// not drawn beside such a clock either way).
+	if !addonLineByClock(*s) {
+		s.nextUp, s.glance = nil, nil
+	}
 	d.mu.Lock()
 	d.addon.frameCard = addonShown{best.id, best.sc.Set}
 	d.mu.Unlock()
