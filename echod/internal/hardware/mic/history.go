@@ -27,12 +27,16 @@ const Confirming = 2 * time.Second
 // sound or lent the microphones out.
 const ConfirmHistory = 1750 * time.Millisecond
 
+// CandidateFor is the longest an utterance stays a wake word candidate before detect asks about it
+// anyway (detect's CandidateFor, which is this). Here so voice, which detect imports, can read it too.
+const CandidateFor = 600 * time.Millisecond
+
 // Held is how far back a turn can reach after a wake word held back while another device asked Home
 // Assistant about one it was not sure of (feature/nearest, #685, #832), or while Home Assistant took its
 // time to confirm one this device was not sure of (#795): the pre-ask audio, the word, the wait, and the
 // request said straight after the word.
 //
-// The longest such wait is the candidate settling (detect's CandidateFor, 0.6 s), Home Assistant's
+// The longest such wait is the candidate settling (CandidateFor, 0.6 s), Home Assistant's
 // engine starting and hearing it (voice's confirmStartFor and confirmFor, 2 s and 3 s) and the devices
 // deciding which answers (voice's decideMost, 2.5 s), and the turn then reaches ConfirmHistory before the
 // candidate: 9.85 s. At four seconds a confirm that came late lost the lead-in and then the first words

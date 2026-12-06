@@ -197,8 +197,9 @@ const MinCandidate = 0.5
 
 // CandidateFor is the longest an utterance stays a candidate before it is asked about anyway. A word
 // over the line falls back within a few frames; one that stays there is a sound that goes on, and
-// waiting on it would hold the question back for as long as it lasts.
-const CandidateFor = 600 * time.Millisecond
+// waiting on it would hold the question back for as long as it lasts. Its value is mic's, where voice
+// reads it too.
+const CandidateFor = mic.CandidateFor
 
 // New describes an engine. Nothing is built until Start.
 func New(slots int, source *mic.Source) *Engine {
