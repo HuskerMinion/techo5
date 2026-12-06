@@ -40,7 +40,7 @@ fetch "librespot-$LR.crate" "https://crates.io/api/v1/crates/librespot/$LR/downl
 fetch "mesa-$MESA.tar.xz" "https://mesa.freedesktop.org/archive/mesa-$MESA.tar.xz" "$MESA_SHA" sha512sum
 fetch "libjpeg-turbo-$JT.tar.gz" "https://github.com/libjpeg-turbo/libjpeg-turbo/releases/download/$JT/libjpeg-turbo-$JT.tar.gz" "$JT_SHA" sha512sum
 cp "$L/shairport-sync-stdout-delay.patch" "$L/shairport-sync-ssrc0-fallback.patch" "$L/shairport-sync-ma-format.patch" "$L/nqptp-run-as-user.patch" "$L/librespot-volume-fifo.patch" "$STAGE/patches/"
-cp "$L/build-ffmpeg.sh" "$L/build-ffmpeg-arm64.sh" "$L/build-shairport-sync.sh" "$L/build-librespot.sh" "$L/build-mesa.sh" "$STAGE/build-scripts/"
+cp "$L/build-ffmpeg.sh" "$L/build-ffmpeg-arm64.sh" "$L/build-shairport-sync.sh" "$L/build-librespot.sh" "$L/build-mesa.sh" "$L/mesa-armv7-cross.ini" "$STAGE/build-scripts/"
 cp "$ROOT/tools/jpeg/build.sh" "$STAGE/build-scripts/build-jpeg.sh"
 cp -r "$L/licenses" "$STAGE/licenses"
 mkdir -p "$STAGE/patches/mesa" && cp "$L"/patches/mesa/*.patch "$STAGE/patches/mesa/"
@@ -68,7 +68,8 @@ build script names and checks by SHA-256. Their licenses are in licenses/.
 - Mesa's libraries in /usr/lib (every screen model's images, for its GPU helper): Mesa $MESA, built
   with only panfrost, EGL, GLES and GBM. The Show 8 2nd gen's and the Skylight's unmodified; the other
   Shows' and the Echo Spot's with patches/mesa applied (build-mesa.sh --kbase: a backend for Arm's kbase
-  kernel driver; 0001-0003 by bjakra, from the sauerkraut5 fork of TECHO5, MIT). Mostly MIT, with some
+  kernel driver; 0001-0003 by bjakra, from the sauerkraut5 fork of TECHO5, MIT); build-mesa.sh --cross
+  builds it with build-scripts/mesa-armv7-cross.ini (tools/linux/ in TECHO5). Mostly MIT, with some
   files under the other licenses in licenses/mesa (each source file names its own).
 - techo5-jpeg (/usr/local/bin; the Echo Show 8 2nd gen's images only), TECHO5's JPEG decoder, linked
   statically against libjpeg-turbo $JT, unmodified (build-scripts/build-jpeg.sh, from tools/jpeg/build.sh).
