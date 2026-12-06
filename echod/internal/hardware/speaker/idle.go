@@ -45,6 +45,23 @@ type ampGate struct {
 	mute    string
 	muted   string
 	unmuted string
+	// state, where set, is an amplifier the card has no control to sleep by: its own state, written
+	// behind the driver (the Echo Dot 4th gen's TAS5805M over I2C, amp_brownie.go), with false to
+	// sleep and true to wake. control and mute are empty there, and nothing is written to the mixer.
+	state interface{ set(play bool) error }
+}
+
+// set puts an amplifier with a state of its own (state) to sleep or back to playing, and says whether
+// it went; true where the gate has none.
+func (g *ampGate) set(play bool) bool {
+	if g.state == nil {
+		return true
+	}
+	if err := g.state.set(play); err != nil {
+		slog.Warn("speaker: the amplifier's state was not written", "play", play, "err", err)
+		return false
+	}
+	return true
 }
 
 // muteKctl is the gate's mute set to hold (true) or let go (false).
@@ -64,6 +81,9 @@ func (g *ampGate) muteKctl(hold bool) kctl {
 // sleep is the order that does not pop going down: the line-out muted first, so the amplifier is
 // switched off with nothing reaching it, then the amplifier.
 func (g *ampGate) sleep() []kctl {
+	if g.state != nil {
+		return nil
+	}
 	seq := []kctl{g.muteKctl(true)}
 	if g.control != "" {
 		seq = append(seq, kctl{name: g.control, value: g.off})
@@ -78,7 +98,7 @@ func (g *ampGate) wake(speaker bool) (on, unmute []kctl) {
 	if g.control != "" {
 		on = []kctl{{name: g.control, value: g.on}}
 	}
-	if speaker {
+	if speaker && g.state == nil {
 		unmute = []kctl{g.muteKctl(false)}
 	}
 	return on, unmute
@@ -218,7 +238,7 @@ func (p *Player) ampSleep() {
 	// Asleep even when a write failed: half a sleep (the line-out muted, the amplifier left on, or the
 	// other way round) counted as awake would never be undone, and a ring would play into it unheard.
 	// Asleep, the next sound runs the whole wake, which puts both back.
-	if !gateWrite(p, p.gate.sleep()) {
+	if !gateWrite(p, p.gate.sleep()) || !p.gate.set(false) {
 		slog.Warn("speaker: putting the amplifier to sleep failed; the next sound wakes it in full")
 	}
 	p.idle.settled(ampAsleep)
@@ -231,7 +251,7 @@ func (p *Player) ampWake() {
 	p.pathMu.Lock()
 	defer p.pathMu.Unlock()
 	on, unmute := p.gate.wake(p.out == OutputSpeaker && !p.draining)
-	if !gateWrite(p, on) {
+	if !gateWrite(p, on) || !p.gate.set(true) {
 		// The amplifier may still be off: left awake, a ring or an alarm would play into it unheard.
 		// Asleep, the next period that wants the speaker tries the wake again, the audio held meanwhile;
 		// after wakeTries in a row the audio is let out anyway rather than held for good.

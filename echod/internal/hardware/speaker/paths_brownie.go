@@ -136,8 +136,9 @@ const AmpSwitch = ""
 // MuteSwitch is empty: no separate amplifier mute.
 const MuteSwitch = ""
 
-// idleGate is none: nothing on this card to put to sleep (idle.go).
-var idleGate *ampGate
+// idleGate is the amplifier's own state, Deep Sleep while nothing has wanted the speaker for idleAfter
+// (idle.go, amp_brownie.go): the card has no control for it.
+var idleGate = &ampGate{state: tas5805m{}}
 
 // mayHaveTAS5805M is true: the amplifier is a TAS5805M (GainAvailable, gain.go).
 const mayHaveTAS5805M = true
