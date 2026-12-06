@@ -10,7 +10,9 @@ import (
 	"fmt"
 	"image"
 	"log/slog"
+	"math"
 	neturl "net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -734,19 +736,23 @@ func (f *Feature) Weather() Weather {
 	if w.Condition == "" {
 		w = f.ownWeather()
 	} else if temp, ok := t.Value(entity, "temperature"); ok && temp != "" && temp != "None" {
-		if i := strings.IndexByte(temp, '.'); i > 0 {
-			temp = temp[:i]
-		}
-		w.Temp = temp + "°"
+		w.Temp = whole(temp) + "°"
 		if h, ok := t.Value(entity, "humidity"); ok && h != "" && h != "None" {
-			if i := strings.IndexByte(h, '.'); i > 0 {
-				h = h[:i]
-			}
-			w.Humidity = h + "%"
+			w.Humidity = whole(h) + "%"
 		}
 	}
 	w.Condition = f.SkyAt(w.Condition, time.Now())
 	return w
+}
+
+// whole is a reading from Home Assistant to the nearest whole number, as the device's own weather
+// is shown: -1.8 is -2 and -0.4 is 0, not -1 and -0 (#904). A value that is not a number is kept as it is.
+func whole(v string) string {
+	f, err := strconv.ParseFloat(strings.TrimSpace(v), 64)
+	if err != nil || math.IsNaN(f) || math.IsInf(f, 0) {
+		return v
+	}
+	return strconv.FormatFloat(math.Round(f)+0, 'f', 0, 64)
 }
 
 // Radio is the page's content.
