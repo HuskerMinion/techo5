@@ -473,6 +473,9 @@ class MdevConfParity(unittest.TestCase):
             rules = {line.split()[0]: line.split()[1:] for line in f if line.strip() and not line.startswith('#')}
         for dev in ('null', 'zero', 'full', 'random', 'urandom', 'tty', 'ptmx'):
             self.assertEqual(rules.get(dev), ['0:0', '666'], dev)
+        # The kbase GPU node stays root's only, and first, as mdev applies the first rule that matches.
+        self.assertEqual(rules.get('mali0'), ['0:0', '600'])
+        self.assertEqual(next(iter(rules)), 'mali0')
         for script in (('linux', 'rootfs', 'etc', 'techo5', 'boot.sh'), ('linux', 'techo5-lib.sh')):
             with open(os.path.join(here, *script), encoding='utf-8') as f:
                 self.assertIn('chmod 666 /dev/null /dev/zero /dev/full /dev/random /dev/urandom /dev/tty /dev/ptmx',
