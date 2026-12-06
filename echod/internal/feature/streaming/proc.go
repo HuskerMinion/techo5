@@ -210,10 +210,10 @@ var (
 	stampRE = regexp.MustCompile(`^(?:\[[^\]]*\]\s*|\s*-?[0-9]+\.[0-9]+|\s*"[^"]*:[0-9]+")+\s*`)
 	// digitsRE is any run of digits: a sequence number, a count, a time, a connection number.
 	digitsRE = regexp.MustCompile(`[0-9]+`)
-	// idRE is a bare 12 or 16 hex digit word: nqptp names a PTP clock by its EUI-64, which is a sender's
+	// idRE is a bare word of 12 to 16 hex digits (an id printed without its leading zeros is shorter): nqptp names a PTP clock by its EUI-64, which is a sender's
 	// MAC address with fffe in the middle, and a 12 digit one is a MAC itself. The bundle's redactor knows
 	// a MAC only with its colons.
-	idRE = regexp.MustCompile(`\b(?:0x)?(?:[0-9A-Fa-f]{16}|[0-9A-Fa-f]{12})\b`)
+	idRE = regexp.MustCompile(`\b(?:0x)?[0-9A-Fa-f]{12,16}\b`)
 )
 
 // keyOf is what tells kept lines apart: the line without what it starts with (stampRE), and with every

@@ -23,3 +23,13 @@ func TestBootArgumentIDsGo(t *testing.T) {
 		}
 	}
 }
+
+// A quoted value goes as well.
+func TestQuotedBootIDsGo(t *testing.T) {
+	got := New().Text(`serial="G0K0AB12345678CD" idme.foo='0123456789'`)
+	for _, leak := range []string{"G0K0AB12345678CD", "0123456789"} {
+		if strings.Contains(got, leak) {
+			t.Errorf("%q got out: %s", leak, got)
+		}
+	}
+}

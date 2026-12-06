@@ -83,7 +83,7 @@ var patterns = []struct {
 	// command line, in a crash record): androidboot.serialno=, wifimac= and btmac= (a MAC with no
 	// colons, which the next pattern does not know), and Amazon's idme values. The name stays, the value
 	// goes.
-	{"hwid", regexp.MustCompile(`(?i)(?:^|[^0-9A-Za-z_.])(?:androidboot\.)?(?:serialno|serial|wifimac|btmac|bt_mac|wifi_mac|macaddr|mac_addr|ethaddr|idme[0-9A-Za-z_.]*)=([^\s,;"']+)`), true},
+	{"hwid", regexp.MustCompile(`(?i)(?:^|[^0-9A-Za-z_.])(?:androidboot\.)?(?:serialno|serial|wifimac|btmac|bt_mac|wifi_mac|macaddr|mac_addr|ethaddr|idme[0-9A-Za-z_.]*)=["']?([^\s,;"']+)`), true},
 	{"mac", regexp.MustCompile(`\b(?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}\b`), false},
 	// An address is matched loosely and then confirmed with the parser, because the shapes Go actually
 	// prints are not the eight written-out groups: it compresses the longest run of zeros, so a global

@@ -166,7 +166,10 @@ func receiving() bool {
 const heardWithin = time.Minute
 
 // heardLately is whether audio heard at at is recent enough at now.
-func heardLately(at, now time.Time) bool { return !at.IsZero() && now.Sub(at) < heardWithin }
+func heardLately(at, now time.Time) bool {
+	d := now.Sub(at)
+	return !at.IsZero() && d >= 0 && d < heardWithin // a clock set back makes it look later than now: not heard
+}
 
 // overNetwork is whether the received track named name comes over the network: the receivers' (feature
 // home's Receiver). A phone over Bluetooth (media.BluetoothPrefix) and a video's sound (feature/video)

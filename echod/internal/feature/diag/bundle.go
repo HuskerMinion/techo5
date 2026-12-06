@@ -396,6 +396,10 @@ func crashExcerpt(path string) string {
 // readEnd is the last n bytes of the regular file at path, from the first whole line in them; nil for
 // anything else or a file it cannot read.
 func readEnd(path string, n int64) []byte {
+	// Only a regular file: not one a link points to, nor a FIFO that would block the open.
+	if li, err := os.Lstat(path); err != nil || !li.Mode().IsRegular() {
+		return nil
+	}
 	f, err := os.Open(path)
 	if err != nil {
 		return nil
@@ -407,9 +411,11 @@ func readEnd(path string, n int64) []byte {
 	}
 	from := max(info.Size()-n, 0)
 	b := make([]byte, info.Size()-from)
-	if _, err := f.ReadAt(b, from); err != nil && !errors.Is(err, io.EOF) {
+	got, err := f.ReadAt(b, from)
+	if err != nil && !errors.Is(err, io.EOF) {
 		return nil
 	}
+	b = b[:got] // a file cut short since its size was read
 	if from > 0 {
 		if i := bytes.IndexByte(b, '\n'); i >= 0 {
 			b = b[i+1:]

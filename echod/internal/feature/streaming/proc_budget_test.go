@@ -76,3 +76,10 @@ func TestKeptLinesLoseClockIDs(t *testing.T) {
 		t.Error("a word of letters alone was taken out")
 	}
 }
+
+// An id printed without its leading zeros is shorter than 16 digits, and goes all the same.
+func TestShortClockIDsGo(t *testing.T) {
+	if got := scrubIDs("clock 2c57dcfffe1234 here"); strings.Contains(got, "2c57dc") {
+		t.Fatalf("a 14 digit id got out: %s", got)
+	}
+}

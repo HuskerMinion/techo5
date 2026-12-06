@@ -38,3 +38,11 @@ func TestOnlyAudioHeardLatelyHoldsTheWatchersOff(t *testing.T) {
 		t.Errorf("audio %v ago counted", heardWithin)
 	}
 }
+
+// A clock set back puts the last audio after now: that is not audio heard lately.
+func TestHeardLatelyIgnoresAClockSetBack(t *testing.T) {
+	now := time.Now()
+	if heardLately(now.Add(time.Hour), now) {
+		t.Fatal("audio stamped an hour after now counted as heard")
+	}
+}
