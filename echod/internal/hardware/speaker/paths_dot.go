@@ -38,11 +38,11 @@ func boardPaths(radar bool, files []string) ([]kctl, map[Output][]kctl, []kctl) 
 	return radarInit, radarPaths(speaker, jack), radarHeadphoneOff
 }
 
-// onRadar picks the Echo 2nd gen's value over the Dot's.
 // The Echo 2nd gen's amplifier hisses for as long as it is awake after a sound (techo5-dot#93), so it
-// sleeps sooner than the other gated boards' (idleAfter).
-func init() { idleAfter = onRadar(idleAfterHiss, idleAfter) }
+// sleeps sooner than the other gated boards' (ampIdleAfter).
+func init() { hissingAmp = layout.Radar }
 
+// onRadar picks the Echo 2nd gen's value over the Dot's.
 func onRadar[T any](radar, dot T) T {
 	if layout.Radar() {
 		return radar
@@ -236,7 +236,7 @@ const AmpSwitch = "Ext_Speaker_Amp_Switch"
 var MuteSwitch = onRadar(radarMute, "")
 
 // idleGate is the Echo 2nd gen's amplifier mute (radarMute), held while nothing has wanted the speaker
-// for idleAfter (idle.go) and let go before the next sound. Its amplifier, left unmuted, makes an
+// for ampIdleAfter (idle.go) and let go before the next sound. Its amplifier, left unmuted, makes an
 // audible hiss in a quiet room at any volume; with MFP Gpio Mute On by hand on a unit (2026-11-14,
 // TECHO5 Dot #44) the room was quiet. Ext_Speaker_Amp_Switch is left on: the mute alone ends the hiss.
 // The Dot has no hiss reported and keeps its amplifier as AmpSwitch leaves it.

@@ -11,13 +11,18 @@ import (
 // plays, as the speaker's does, and powered speakers on the jack hiss with the codec's noise floor
 // all the while. Stock firmware let the output go after a few seconds of silence, with a soft pop
 // going down and coming back. Jack sleep is that: off by default, and when it is on, the
-// headphone path comes down (headphoneOff) once nothing has wanted the speaker for idleAfter, and
+// headphone path comes down (headphoneOff) once nothing has wanted the speaker for jackIdleAfter, and
 // goes back up before the next sound, which waits for it. The stream keeps running on silence as
 // before; only the path changes. It trades a pop at each end for quiet in between, which is why it
 // is a choice and not the default.
 //
 // Only Headphones: with Speaker and headphones the speaker is playing too, and its own idle sleep is
 // the speaker's gate (idle.go).
+
+// jackIdleAfter is how long nothing has to want the speaker before the jack sleeps: the ten seconds it
+// was tried with on every board, the Echo 2nd gen's too, whose amplifier sleeps sooner (idleAfterHiss)
+// but whose jack has not been heard on a shorter wait.
+const jackIdleAfter = 10 * time.Second
 
 // jackSettle is how long a woken headphone path is given before the sound held for it goes out, so its
 // start is not lost to the codec powering the path up.
@@ -36,7 +41,7 @@ func JackSleepPossible() bool { return HasJack }
 // one asleep is woken.
 func (p *Player) jackStep() bool {
 	busy := !p.jackSleep.Load() || p.Output() != OutputHeadphone || p.wanted()
-	act, hold := p.jackIdle.step(time.Now(), busy)
+	act, hold := p.jackIdle.step(time.Now(), busy, jackIdleAfter)
 	switch act {
 	case ampSleep:
 		safe.Go("headphone jack sleep", p.jackDown)
@@ -48,7 +53,7 @@ func (p *Player) jackStep() bool {
 
 // jackDown takes the headphone path down, where the jack is still the output, is not draining into a
 // switch, the switch is still on and nothing wants the speaker since: otherwise it counts as awake and
-// is tried again idleAfter later. Asleep even when a write failed, so the next sound's wake writes the
+// is tried again jackIdleAfter later. Asleep even when a write failed, so the next sound's wake writes the
 // whole path back.
 func (p *Player) jackDown() {
 	p.pathMu.Lock()

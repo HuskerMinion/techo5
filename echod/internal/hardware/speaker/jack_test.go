@@ -7,13 +7,13 @@ import (
 )
 
 // With the switch on and the jack the output, the headphone path comes down once nothing has wanted
-// the speaker for idleAfter; a sound then wakes it and is held until the path is back.
+// the speaker for jackIdleAfter; a sound then wakes it and is held until the path is back.
 func TestJackSleepsAndWakes(t *testing.T) {
 	writesWork(t, true)
 	p := &Player{out: OutputHeadphone}
 	p.outNow.Store(OutputHeadphone)
 	p.SetJackSleep(true)
-	p.jackIdle.since = time.Now().Add(-2 * idleAfter)
+	p.jackIdle.since = time.Now().Add(-2 * jackIdleAfter)
 	if p.jackStep() {
 		t.Fatal("going down held the audio")
 	}
@@ -42,7 +42,7 @@ func TestJackStaysUpUnlessAsked(t *testing.T) {
 		p := &Player{out: c.out}
 		p.outNow.Store(c.out)
 		p.SetJackSleep(c.on)
-		p.jackIdle.since = time.Now().Add(-2 * idleAfter)
+		p.jackIdle.since = time.Now().Add(-2 * jackIdleAfter)
 		p.jackStep()
 		if !p.jackIdle.is(ampAwake) {
 			t.Errorf("switch %v on %s: the jack went to sleep", c.on, c.out)

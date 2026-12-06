@@ -7,9 +7,13 @@ import (
 	"time"
 )
 
-// Every board but the Echo 2nd gen keeps the 10 s its amplifier was tried with (techo5-dot#93).
+// Every board but the Echo 2nd gen keeps the 10 s its amplifier was tried with (techo5-dot#93), and the
+// jack's sleep is 10 s everywhere.
 func TestOtherBoardsKeepTenSeconds(t *testing.T) {
-	if idleAfter != idleAfterDefault || idleAfterDefault != 10*time.Second {
-		t.Fatalf("idleAfter %v, want 10s", idleAfter)
+	if got := ampIdleAfter(); got != 10*time.Second {
+		t.Fatalf("ampIdleAfter %v, want 10s", got)
+	}
+	if jackIdleAfter != 10*time.Second {
+		t.Fatalf("jackIdleAfter %v, want 10s", jackIdleAfter)
 	}
 }
