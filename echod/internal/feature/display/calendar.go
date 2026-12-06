@@ -59,6 +59,9 @@ func (d *Display) openCalendar(agenda bool) bool {
 	if !calendarsShown() {
 		return false
 	}
+	// An event added or removed a moment ago is on the page that is opened now, not up to a quarter of
+	// an hour later (#899): a copy over a minute old is read again.
+	home.Get().FreshenCalendar()
 	now := time.Now()
 	d.mu.Lock()
 	d.calUntil, d.calMonth, d.calDay, d.calDetail = now.Add(calendarShow), firstOfMonth(now), time.Time{}, nil

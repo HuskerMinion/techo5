@@ -30,6 +30,9 @@ const (
 	calendarsEvery = 10 * time.Minute
 	eventsEvery    = 15 * time.Minute
 
+	// calendarFreshFor is how old a month's copy may be when the calendar page opens (FreshenCalendar).
+	calendarFreshFor = time.Minute
+
 	// monthsKept is how many months' events are kept at once: this one, the next, and a few looked at.
 	monthsKept = 6
 
@@ -283,6 +286,18 @@ func (f *Feature) MonthRead(month time.Time) ([]hass.Event, bool, CalendarTroubl
 		return nil, false, CalendarFine
 	}
 	return slices.Clone(m.events), true, CalendarFine
+}
+
+// FreshenCalendar has the months read again at their next look when their copy is over a minute old,
+// as when the calendar page is opened: a change made in Home Assistant a moment ago is on it then.
+func (f *Feature) FreshenCalendar() {
+	calendar.Lock()
+	defer calendar.Unlock()
+	for _, m := range calendar.months {
+		if !m.busy && time.Since(m.at) > calendarFreshFor {
+			m.at = time.Time{}
+		}
+	}
 }
 
 // readMonth reads a month's events from each chosen calendar. One calendar failing - a login that ran
