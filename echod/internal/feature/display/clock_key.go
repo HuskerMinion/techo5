@@ -160,7 +160,9 @@ func clockKeyOf(s scene, at time.Time) clockKey {
 		announceRecording: s.announceRecording, tessPage: s.tessPage, addonPage: s.addonPage != nil,
 	}
 	k.slideshow = where(s.slideshow)
-	// The station's pictures by identity too: the strip draws one, and a new song brings new ones.
+	// The station's pictures by identity too: the strip draws one, and a new song brings new ones. Radio
+	// carries no version of its pictures; what they are of (Now, Title, Artist, Album, Logo, Music) is in
+	// radio beside them.
 	k.radioArt, k.radioThumb = where(s.radio.Art), where(s.radio.Thumb)
 	k.radio.Art, k.radio.Thumb = nil, nil
 	k.ring = ringKey{timer: s.ring.timer, preview: s.ring.preview, snoozable: s.ring.snoozable, silenced: s.ring.silenced}
