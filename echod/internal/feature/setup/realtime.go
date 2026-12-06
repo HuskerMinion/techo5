@@ -49,7 +49,7 @@ func realtimeSection(w http.ResponseWriter, token string) {
 	 <label for="rtmodel">%s</label>
 	 <input id="rtmodel" name="model" value="%s" placeholder="%s" autocomplete="off">
 	 <label for="rtvoice">%s</label>
-	 <input id="rtvoice" name="voice" value="%s" placeholder="%s" autocomplete="off">
+	 %s
 	 <label for="rtmin">%s</label>
 	 <input id="rtmin" name="minutes" type="number" min="1" max="%d" value="%d">
 	 <p class="note">%s</p>
@@ -58,7 +58,7 @@ func realtimeSection(w http.ResponseWriter, token string) {
 		secretField("rtkey", tr("web_realtime_key"), "key", rt.Key != "", "nokey"),
 		tr("web_realtime_relay"), html.EscapeString(rt.Endpoint), tr("web_realtime_relay_note"),
 		tr("web_realtime_model"), html.EscapeString(rt.Model), own,
-		tr("web_realtime_voice"), html.EscapeString(rt.Voice), own,
+		tr("web_realtime_voice"), voiceField(rt, own),
 		tr("web_realtime_minutes"), config.MaxDailyMinutes, rt.Daily(),
 		trf("web_realtime_used_today_d_d", usedMinutes(rt), rt.Daily()),
 		secretField("rtmcp", tr("web_realtime_mcp_token"), "mcp", rt.MCPToken != "", "nomcp"),
@@ -77,6 +77,41 @@ func realtimeSection(w http.ResponseWriter, token string) {
 	}
 	fmt.Fprintf(w, `<p><button type="submit">%s</button></p></form>`, tr("web_save"))
 	sectionClose(w)
+}
+
+// geminiVoices are Google's prebuilt voices, each with how Google describes it. Gemini answers to one
+// of these names only, so it is a list to choose from rather than a name to type.
+var geminiVoices = [][2]string{
+	{"Zephyr", "bright"}, {"Puck", "upbeat"}, {"Charon", "informative"}, {"Kore", "firm"},
+	{"Fenrir", "excitable"}, {"Leda", "youthful"}, {"Orus", "firm"}, {"Aoede", "breezy"},
+	{"Callirrhoe", "easy-going"}, {"Autonoe", "bright"}, {"Enceladus", "breathy"}, {"Iapetus", "clear"},
+	{"Umbriel", "easy-going"}, {"Algieba", "smooth"}, {"Despina", "smooth"}, {"Erinome", "clear"},
+	{"Algenib", "gravelly"}, {"Rasalgethi", "informative"}, {"Laomedeia", "upbeat"}, {"Achernar", "soft"},
+	{"Alnilam", "firm"}, {"Schedar", "even"}, {"Gacrux", "mature"}, {"Pulcherrima", "forward"},
+	{"Achird", "friendly"}, {"Zubenelgenubi", "casual"}, {"Vindemiatrix", "gentle"}, {"Sadachbia", "lively"},
+	{"Sadaltager", "knowledgeable"}, {"Sulafat", "warm"},
+}
+
+// voiceField is the voice to choose: a list for Gemini, whose voices are known, and a name to type for
+// the others. A voice saved that is not on the list stays on it, so saving the form does not lose it.
+func voiceField(rt config.Realtime, own string) string {
+	if rt.Provider != "gemini" {
+		return fmt.Sprintf(`<input id="rtvoice" name="voice" value="%s" placeholder="%s" autocomplete="off">`,
+			html.EscapeString(rt.Voice), own)
+	}
+	var b strings.Builder
+	b.WriteString(`<select id="rtvoice" name="voice">`)
+	fmt.Fprintf(&b, `<option value=""%s>%s</option>`, selected(rt.Voice == ""), own)
+	known := rt.Voice == ""
+	for _, v := range geminiVoices {
+		known = known || v[0] == rt.Voice
+		fmt.Fprintf(&b, `<option value="%s"%s>%s (%s)</option>`, v[0], selected(rt.Voice == v[0]), v[0], v[1])
+	}
+	if !known {
+		fmt.Fprintf(&b, `<option value="%s" selected>%s</option>`, html.EscapeString(rt.Voice), html.EscapeString(rt.Voice))
+	}
+	b.WriteString(`</select>`)
+	return b.String()
 }
 
 // realtimeSummary is the line on the shut card: Off until a wake word answers with it; then the

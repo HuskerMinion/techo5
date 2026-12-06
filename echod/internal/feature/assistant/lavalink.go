@@ -86,6 +86,14 @@ func playSong(query string, mix bool) (string, error) {
 	// One song keeps the next two matches behind it only as stand-ins: if the first cannot be played
 	// the next is tried, but the queue ends with the song asked for.
 	songs := found[:min(len(found), mostQueued)]
+	if !mix {
+		// Only a song that holds what was asked for is played: otherwise the nearest one is a different
+		// song, and the person hears the wrong one. What was found is said instead, to ask about.
+		songs = closeMatches(query, songs)
+		if len(songs) == 0 {
+			return noMatchSaid(query, found), nil
+		}
+	}
 	var started lavalink.Track
 	if mix {
 		started, err = player.Play(songs)
@@ -104,6 +112,16 @@ func playSong(query string, mix bool) (string, error) {
 		said += fmt.Sprintf(", with %d more songs after it", len(songs)-1)
 	}
 	return said, nil
+}
+
+// noMatchSaid tells the model that nothing was played, and what the search found instead.
+func noMatchSaid(query string, found []lavalink.Track) string {
+	var near []string
+	for _, s := range found[:min(len(found), 4)] {
+		near = append(near, fmt.Sprintf("%q by %q", sayName(s.Title), sayName(s.Author)))
+	}
+	return fmt.Sprintf("nothing was played: no result is %q. The nearest were %s. Say so, and ask which one is meant "+
+		"or for the title and artist again; do not play another song in its place.", query, strings.Join(near, "; "))
 }
 
 // sayName keeps a name from YouTube short enough to say.
