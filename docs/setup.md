@@ -614,12 +614,14 @@ HTTP.
   Settings → Sound, on the setup page (Sound), or in Home Assistant. What they play shows as
   now playing, with the song's cover from Spotify. The Spotify app's volume slider and the device's
   volume are one: the slider sets the device to where it is, and the device's buttons, Home Assistant
-  and night volume move the slider. With AirPlay, play, pause, next and previous on the device's
-  screen, and play and pause from Home Assistant, reach the iPhone, and the song stays on the screen
-  while it is paused, until half an hour after the iPhone lets go of the device (it does a few seconds
-  after a pause); a pause or a play on the phone shows on the device too, and Stop pauses the phone as
-  well. With Spotify Connect, and with an AirPlay app that gives the device no way back to it, a pause
-  on the device stops the stream there; the phone keeps going until it is paused too. Anyone on the
+  and night volume move the slider. With classic AirPlay (the **AirPlay 2** switch off), play, pause,
+  next and previous on the device's screen, and play and pause from Home Assistant, reach the iPhone,
+  and the song stays on the screen while it is paused, until half an hour after the iPhone lets go of
+  the device (it does a few seconds after a pause); a pause or a play on the phone shows on the device
+  too, and Stop pauses the phone as well. AirPlay 2 gives the device no way back to the phone: next and
+  previous on the device do nothing, and a pause on the device stops the stream there while the phone
+  keeps playing until it is paused too. The phone's volume still reaches the device. The same goes for
+  Spotify Connect, and for an AirPlay app that gives the device no way back to it. Anyone on the
   same network can play to the device while one is on, as with any AirPlay or Spotify speaker, and
   Spotify Connect keeps the login a phone hands it until it is turned off.
 
