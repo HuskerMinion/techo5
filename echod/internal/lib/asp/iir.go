@@ -38,16 +38,29 @@ import (
 // files hold the same filter.
 
 // SpeakerVendor is where a unit says which speaker it was built with. SpeakerVendorDT is the
-// device-tree fallback on mainline kernels without /proc/idme. Both are variables for tests.
+// device-tree fallback on mainline kernels without /proc/idme. SpeakerVendorMix is where the Echo Dot
+// 4th gen says it, as "FullRange:LCH", its speaker_vendor being empty: Fire OS reads that one there
+// (asp.cfg's Speakers, Calibration, Path). All are variables for tests.
 var (
-	SpeakerVendor   = "/proc/idme/speaker_vendor"
-	SpeakerVendorDT = "/proc/device-tree/idme/speaker_vendor/value"
+	SpeakerVendor    = "/proc/idme/speaker_vendor"
+	SpeakerVendorDT  = "/proc/device-tree/idme/speaker_vendor/value"
+	SpeakerVendorMix = "/proc/idme/spk_vendor_mix"
 )
 
 func readSpeakerVendor() (string, bool) {
+	name := func(b []byte) string {
+		return strings.ToUpper(strings.TrimSpace(strings.TrimRight(string(b), "\x00")))
+	}
 	for _, p := range []string{SpeakerVendor, SpeakerVendorDT} {
 		if b, err := os.ReadFile(p); err == nil {
-			v := strings.ToUpper(strings.TrimSpace(strings.TrimRight(string(b), "\x00")))
+			if v := name(b); v != "" {
+				return v, true
+			}
+			break
+		}
+	}
+	if b, err := os.ReadFile(SpeakerVendorMix); err == nil {
+		if driver, v, ok := strings.Cut(name(b), ":"); ok && driver == "FULLRANGE" {
 			return v, true
 		}
 	}

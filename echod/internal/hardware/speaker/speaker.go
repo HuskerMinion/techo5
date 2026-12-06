@@ -443,6 +443,10 @@ func (p *Player) attachTuning(t *asp.Tuning) {
 		p.chains = append(p.chains, c)
 	}
 	p.tuning = t
+	if f := t.DriverFile(); f != "" {
+		// Which vendor's driver EQ a unit took (lib/asp readSpeakerVendor) is otherwise nowhere to be read.
+		slog.Info("the driver tuning", "driver_eq", f)
+	}
 	if p.linked != nil {
 		p.tuneDelay = time.Duration(p.linked.Delay()) * time.Second / Rate
 	} else {
