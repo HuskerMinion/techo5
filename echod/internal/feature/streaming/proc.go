@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"os/user"
+	"regexp"
 	"strconv"
 	"strings"
 	"syscall"
@@ -135,12 +136,22 @@ type logLines struct {
 	name string
 	keep func(string) bool
 	part []byte
-	seen map[string]time.Time // when each kept line was last logged
+	seen map[string]time.Time // when each kept line, as keyOf has it, was last logged
+
+	// The budget: kept lines logged in the minute from minute, and those held back for it since.
+	minute     time.Time
+	logged     int
+	suppressed int
 }
 
 // keptEvery is how often the same kept line is logged again: librespot unable to play skips to the
 // next track and fails again, many times a second.
 const keptEvery = 30 * time.Second
+
+// keptPerMinute is the most kept lines a program puts in the log in a minute, whatever they say: a flaky
+// network, or a host on the LAN sending the receivers rubbish, can make every line a new one, and a line a
+// second is some 13 MB of log a day on flash. What goes over is counted, and said once the minute is out.
+const keptPerMinute = 20
 
 func (l *logLines) Write(p []byte) (int, error) {
 	l.part = append(l.part, p...)
@@ -161,20 +172,16 @@ func (l *logLines) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// log puts a line in the daemon's log. A program that filters what it says (librespot) is left with its
-// warnings and errors, which go in at Warn, where the log a user sends shows them: each line once in
-// keptEvery, its time stamp aside. Everything else is Debug.
+// log puts a line in the daemon's log. A program that filters what it says (librespot, shairport-sync,
+// nqptp) is left with its warnings and errors, which go in at Warn, where the log a user sends shows
+// them: each line once in keptEvery, its time stamps, source line and other numbers aside (keyOf), and
+// no more than keptPerMinute of them a minute. Everything else is Debug.
 func (l *logLines) log(line string, now time.Time) {
 	if l.keep == nil {
 		slog.Debug("streaming: program says", "program", l.name, "line", clip(line, 300))
 		return
 	}
-	key := line
-	if strings.HasPrefix(key, "[") {
-		if i := strings.IndexByte(key, ' '); i > 0 {
-			key = key[i+1:]
-		}
-	}
+	key := keyOf(line)
 	if at, ok := l.seen[key]; ok && now.Sub(at) < keptEvery {
 		return
 	}
@@ -182,7 +189,48 @@ func (l *logLines) log(line string, now time.Time) {
 		l.seen = map[string]time.Time{}
 	}
 	l.seen[key] = now
-	slog.Warn("streaming: program says", "program", l.name, "line", clip(line, 300))
+	if l.minute.IsZero() || now.Sub(l.minute) >= time.Minute {
+		if l.suppressed > 0 {
+			slog.Warn("streaming: program said more than the log keeps", "program", l.name,
+				"lines_suppressed", l.suppressed)
+		}
+		l.minute, l.logged, l.suppressed = now, 0, 0
+	}
+	if l.logged >= keptPerMinute {
+		l.suppressed++
+		return
+	}
+	l.logged++
+	slog.Warn("streaming: program says", "program", l.name, "line", clip(scrubIDs(line), 300))
+}
+
+var (
+	// stampRE is what a program puts ahead of what it says: librespot's "[time LEVEL module] ", and
+	// shairport-sync's and nqptp's elapsed and relative times and "file.c:123" when run verbose.
+	stampRE = regexp.MustCompile(`^(?:\[[^\]]*\]\s*|\s*-?[0-9]+\.[0-9]+|\s*"[^"]*:[0-9]+")+\s*`)
+	// digitsRE is any run of digits: a sequence number, a count, a time, a connection number.
+	digitsRE = regexp.MustCompile(`[0-9]+`)
+	// idRE is a bare 12 or 16 hex digit word: nqptp names a PTP clock by its EUI-64, which is a sender's
+	// MAC address with fffe in the middle, and a 12 digit one is a MAC itself. The bundle's redactor knows
+	// a MAC only with its colons.
+	idRE = regexp.MustCompile(`\b(?:0x)?(?:[0-9A-Fa-f]{16}|[0-9A-Fa-f]{12})\b`)
+)
+
+// keyOf is what tells kept lines apart: the line without what it starts with (stampRE), and with every
+// run of digits the same, so the same message with another number in it is the same line.
+func keyOf(line string) string {
+	return digitsRE.ReplaceAllString(stampRE.ReplaceAllString(line, ""), "#")
+}
+
+// scrubIDs takes the hardware ids out of a kept line (idRE): a word of hex digits with at least one
+// digit in it, so a long word of the letters a to f alone is left.
+func scrubIDs(line string) string {
+	return idRE.ReplaceAllStringFunc(line, func(w string) string {
+		if strings.IndexAny(w, "0123456789") < 0 {
+			return w
+		}
+		return "<id>"
+	})
 }
 
 func indexByte(b []byte, c byte) int {
