@@ -475,7 +475,8 @@ over the night clock in its dim red. A tap anywhere on it brings the add-on's pa
 somebody asking), and a swipe across it puts it away, as on the card. It holds only `row`, `text` (`small`
 or `body`, bold or not, one line: no line break and `max_lines` at most 1), one `image`, no taller than the
 mark, and `spacer`: a `text` or an `image` on its own, or one row of them, and nothing else, so nothing on
-it is a target of its own. Its patches keep the form and are checked in it; a `scene.set` of the card
+it is a target of its own. None of them has a `weight`: a share of the room would stretch the line across
+the card's width, and a line is as wide as what it holds. Its patches keep the form and are checked in it; a `scene.set` of the card
 without one sets it back to the card. A version whose add-on sends a line card declares `"card1"` beside
 `"api1"` and `"screen1"` in its catalog entry's `requires`: because the form is sent at run time rather
 than declared in `addon.json`, the catalog cannot infer `card1` itself, and listing it makes devices from
@@ -674,7 +675,7 @@ free text.
 button, and it has no page dots; it is a glance at the clock, and the page is where the add-on is used. A tap on one of its chips
 sends `touch`, and on a stepper's − or + or a toggle `change`; a swipe puts the card away. Of several add-ons' cards the newest shows, and the others
 keep their place behind it. A line card (`"form": "line"`, above) holds less: a `text` (`small` or `body`,
-one line) or an `image`, or one `row` of them and `spacer`s.
+one line) or an `image`, or one `row` of them and `spacer`s, none with a `weight`.
 
 ### Limits
 

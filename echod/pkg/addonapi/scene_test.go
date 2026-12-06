@@ -297,6 +297,12 @@ func TestCardRefusals(t *testing.T) {
 	}
 }
 
+// weighted is b taking a share of its row's room.
+func weighted(b Block, w float64) Block {
+	b.Weight = w
+	return b
+}
+
 // A line card (FormLine) is words and one picture in one row, a line each in the small or the body size:
 // it is drawn as one line by the clock. Only the card has a form, and only the forms there are.
 func TestLineCard(t *testing.T) {
@@ -304,12 +310,11 @@ func TestLineCard(t *testing.T) {
 	tonight := Block{Type: BlockText, Text: "Tonight: Lentil soup", Bold: true}
 	toBuy := Block{Type: BlockText, Text: "12 to buy", Size: SizeSmall, MaxLines: 1}
 	for what, b := range map[string]Block{
-		"words":                   Text("Tonight: Lentil soup"),
-		"a picture":               img,
-		"a row":                   Row(tonight, toBuy),
-		"a row with a picture":    Row(img, tonight, Spacer(), toBuy),
-		"a row with ids":          {Type: BlockRow, ID: "line", Children: []Block{{Type: BlockText, ID: "dish", Text: "Soup"}}},
-		"words that take a share": Row(Block{Type: BlockText, Text: "Soup", Weight: 1}, toBuy),
+		"words":                Text("Tonight: Lentil soup"),
+		"a picture":            img,
+		"a row":                Row(tonight, toBuy),
+		"a row with a picture": Row(img, tonight, Spacer(), toBuy),
+		"a row with ids":       {Type: BlockRow, ID: "line", Children: []Block{{Type: BlockText, ID: "dish", Text: "Soup"}}},
 	} {
 		if err := ValidSceneForm(OnCard, FormLine, b, nil); err != nil {
 			t.Errorf("a line of %s: %v", what, err)
@@ -326,11 +331,19 @@ func TestLineCard(t *testing.T) {
 		"huge words":     {Type: BlockText, Text: "12:00", Size: SizeHuge},
 		"a line break":   Text("Tonight:\nLentil soup"),
 		"two lines":      {Type: BlockText, Text: "Soup", MaxLines: 2},
+		// A share of the room would draw the line as wide as the card (rowWidths).
+		"words that take a share":  Row(Block{Type: BlockText, Text: "Soup", Weight: 1}, toBuy),
+		"a spacer that takes one":  Row(tonight, Block{Type: BlockSpacer, Weight: 1}, toBuy),
+		"a picture that takes one": Row(weighted(img, 2), tonight),
 	} {
 		err := ValidSceneForm(OnCard, FormLine, b, nil)
-		if CodeOf(err) != CodeBadRequest {
+		if CodeOf(err) != CodeBadRequest || strings.Contains(what, "take") && !strings.Contains(err.Error(), "weight") {
 			t.Errorf("a line of %s: %v", what, err)
 		}
+	}
+	// The same row is a card's, where a share of the room is the card's to give.
+	if err := ValidSceneForm(OnCard, "", Row(weighted(Text("Soup"), 1), toBuy), nil); err != nil {
+		t.Errorf("a card's row with a weight: %v", err)
 	}
 	// What a line holds is a card's anyway: the card's limits still hold.
 	for what, b := range map[string]Block{

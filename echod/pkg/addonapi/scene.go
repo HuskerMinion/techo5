@@ -476,6 +476,11 @@ func (c *sceneCheck) block(b *Block, depth int, parent string) error {
 	if b.Weight < 0 || b.Weight > MaxWeight {
 		return badScene("%s's weight is from 1 to %d", what, MaxWeight)
 	}
+	if c.line && b.Weight != 0 {
+		// A share of the room would stretch the line across the card's whole width, and a line is as wide
+		// as what it holds.
+		return badScene("%s has a weight, which nothing on a line card has: the line is as wide as what it holds", what)
+	}
 	if b.Spacing != "" && !slices.Contains(Spacings, b.Spacing) {
 		return badScene("%s's spacing is one of %s", what, strings.Join(Spacings, ", "))
 	}
