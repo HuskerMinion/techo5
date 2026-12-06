@@ -58,7 +58,7 @@ var Languages = map[string]Set{
 		Radar:   []string{"radar", "rain map", "weather map"},
 		NotWeather: []string{"sound", "noise", "play rain", "play the rain", "put on rain", "put on the rain", "put on some rain",
 			// A temperature indoors is the room's, not the weather's (#900).
-			"room", "kitchen", "office", "basement", "garage", "inside", "indoors", "in here", "in the house",
+			"room", "kitchen", "kitchenette", "office", "basement", "garage", "inside", "indoors", "in here", "in the house",
 			"thermostat", "freezer", "fridge", "water temperature"},
 		GoHome: []string{"go home", "home screen", "main screen"},
 		Camera: []string{"show", "camera"},
@@ -252,11 +252,12 @@ func AboutWeather(heard, lang string) bool {
 
 // notWeather is whether heard has one of NotWeather's words in it as a word, not inside another: "in
 // here" is not in "the weather in Hereford", nor "room" in "Broomfield", and either took the forecast
-// away from a real weather question. English words are whole words, or with an s on the end ("rooms",
-// "sounds"). A phrase with a space in it, in any language, is whole words at its ends too ("im haus" is
-// not in "im Hausruck"). The other single words stay as they are anywhere: a German compound has the
-// word inside it (Wohnzimmer, Zimmertemperatur), and Polish, Portuguese, Russian and Turkish words
-// change their endings.
+// away from a real weather question. An English single word ends where a word ends, or with an s on
+// the end ("rooms", "sounds"), but may have letters before it: "room" is in "bedroom", "bathroom" and
+// "sunroom" (#900), and not in "Broomfield", nor "office" in "Officer". A phrase with a space in it, in
+// any language, is whole words at both ends ("im haus" is not in "im Hausruck"). The other single
+// words stay as they are anywhere: a German compound has the word inside it (Wohnzimmer,
+// Zimmertemperatur), and Polish, Portuguese, Russian and Turkish words change their endings.
 func notWeather(heard, lang string) bool {
 	h := strings.ToLower(heard)
 	for code, s := range Languages {
@@ -265,13 +266,14 @@ func notWeather(heard, lang string) bool {
 			continue
 		}
 		for _, w := range s.NotWeather {
+			phrase := strings.Contains(w, " ")
 			switch {
 			case code == "en":
-				if hasWord(h, w, true) {
+				if hasWord(h, w, phrase, true) {
 					return true
 				}
-			case strings.Contains(w, " "):
-				if hasWord(h, w, false) {
+			case phrase:
+				if hasWord(h, w, true, false) {
 					return true
 				}
 			case strings.Contains(h, w):
@@ -282,16 +284,16 @@ func notWeather(heard, lang string) bool {
 	return false
 }
 
-// hasWord is whether w is in h with no letter or digit on either side of it, or, with plural, an s
-// and then none.
-func hasWord(h, w string, plural bool) bool {
+// hasWord is whether w is in h with no letter or digit after it, or, with plural, an s and then none;
+// with left, also none before it.
+func hasWord(h, w string, left, plural bool) bool {
 	for from := 0; from <= len(h); {
 		i := strings.Index(h[from:], w)
 		if i < 0 {
 			return false
 		}
 		at, end := from+i, from+i+len(w)
-		if r, _ := utf8.DecodeLastRuneInString(h[:at]); at == 0 || !wordRune(r) {
+		if r, _ := utf8.DecodeLastRuneInString(h[:at]); !left || at == 0 || !wordRune(r) {
 			rest := h[end:]
 			if plural && strings.HasPrefix(rest, "s") {
 				rest = rest[1:]
