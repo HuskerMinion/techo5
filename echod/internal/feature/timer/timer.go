@@ -96,6 +96,16 @@ type Timers struct {
 	rangAt  time.Time // when it began, for alarms_list's ringing
 	shown   []led.Color
 
+	// listState is whether the Home Assistant connected now takes the device's actions, as far as the
+	// device found out, and listConn counts its connections, so that an answer from an earlier one is not
+	// taken for this one's. listGone is the stand-ins of timers canceled here that Home Assistant could
+	// not be told about yet, and listQuiet until when what Home Assistant says of a stand-in is what it
+	// had before it went away (mirror.go).
+	listState listState
+	listConn  int
+	listGone  []string
+	listQuiet time.Time
+
 	// Changed fires when a timer starts, changes, ends or rings, and when the ringing stops.
 	Changed hook.Hook[struct{}]
 
@@ -197,6 +207,11 @@ type timer struct {
 	// owner is the add-on that set it (StartOwned), which alone lists and cancels it through the API,
 	// and ownName its name for it; name carries the add-on's name before it, for whoever sees it.
 	owner, ownName string
+
+	// ha is the id of this timer's stand-in in Home Assistant's timer list, for one of the device's own
+	// while it has one, and listing is a stand-in being added (mirror.go).
+	ha      string
+	listing bool
 }
 
 // due is when this timer runs out, as well as the device can tell: from when it was started and how long
@@ -386,7 +401,7 @@ func localList(held map[string]*timer, now time.Time) []config.LocalTimer {
 		if !c.local || c.silent || c.owner != "" {
 			continue
 		}
-		saved := config.LocalTimer{ID: id, Name: c.name, Total: c.total}
+		saved := config.LocalTimer{ID: id, Name: c.name, Total: c.total, HA: c.ha}
 		if c.active {
 			saved.Finish = now.Add(c.remaining(now))
 		} else {
@@ -469,9 +484,9 @@ func (t *Timers) restore(list []config.LocalTimer, now time.Time) {
 			}
 			continue
 		case !s.Finish.IsZero():
-			t.held[s.ID] = &timer{name: s.Name, total: s.Total, left: s.Finish.Sub(now), at: now, active: true, local: true}
+			t.held[s.ID] = &timer{name: s.Name, total: s.Total, left: s.Finish.Sub(now), at: now, active: true, local: true, ha: s.HA}
 		default:
-			t.held[s.ID] = &timer{name: s.Name, total: s.Total, left: s.Left, at: now, local: true}
+			t.held[s.ID] = &timer{name: s.Name, total: s.Total, left: s.Left, at: now, local: true, ha: s.HA}
 		}
 		live = append(live, s)
 	}
@@ -589,6 +604,7 @@ func (t *Timers) start(c *timer, d time.Duration) string {
 	} else {
 		slog.Info("timer set here", "name", c.name, "for", d, "silent", c.silent)
 	}
+	t.listAdd(id)
 
 	select {
 	case t.woke <- struct{}{}:
@@ -612,6 +628,11 @@ func (t *Timers) cancel(id string, tell bool) bool {
 	t.mu.Lock()
 	c, had := t.held[id]
 	delete(t.held, id)
+	haID := ""
+	if had {
+		haID = c.ha
+		t.endedHere(haID, time.Now())
+	}
 	saved := t.saved(time.Now())
 	t.mu.Unlock()
 	if !had {
@@ -623,6 +644,7 @@ func (t *Timers) cancel(id string, tell bool) bool {
 	if c.owner == "" {
 		saveLocal(saved)
 	}
+	t.listDrop(haID)
 	t.show()
 	t.publish()
 	t.Changed.Emit(struct{}{})
@@ -677,11 +699,10 @@ func (t *Timers) end(ids []string, now time.Time) {
 		delete(t.held, id)
 		t.pruneEnded(now)
 		if !local && !dropped {
-			if t.ended == nil {
-				t.ended = map[string]time.Time{}
-			}
-			t.ended[id] = now
+			t.endedHere(id, now)
 		}
+		// Its stand-in in Home Assistant's list finishes too, and its event must not ring it again.
+		t.endedHere(c.ha, now)
 		saved := t.saved(now)
 		t.mu.Unlock()
 
@@ -723,6 +744,13 @@ func (t *Timers) end(ids []string, now time.Time) {
 func (t *Timers) Event(e esphome.TimerEvent) {
 	slog.Info("timer",
 		"event", e.Type, "id", e.TimerID, "name", e.Name, "left", e.SecondsLeft, "total", e.TotalSeconds, "active", e.IsActive)
+
+	if t.listEvent(e) {
+		t.show()
+		t.publish()
+		t.Changed.Emit(struct{}{})
+		return
+	}
 
 	switch e.Type {
 	case api.VoiceAssistantTimerEvent_VOICE_ASSISTANT_TIMER_STARTED,
@@ -853,6 +881,16 @@ func (t *Timers) Keep() {
 		t.forgetWait = nil
 	}
 	t.mu.Unlock()
+
+	// Home Assistant's timer list is brought in line with the device's own timers once it is listening:
+	// a moment later, since it subscribes to the voice satellite before it is done setting up the rest.
+	// Until then what it says of their stand-ins is what it had before it went (listEvent).
+	t.mu.Lock()
+	t.listQuiet = time.Now().Add(listSyncDelay)
+	t.listState = listUnknown
+	t.listConn++
+	t.mu.Unlock()
+	time.AfterFunc(listSyncDelay, t.listSync)
 }
 
 // Ringing reports whether a finished timer is sounding, which is one of the things that makes the
@@ -1019,4 +1057,16 @@ func frame(left, total time.Duration, c led.Color) []led.Color {
 func dim(c led.Color, by float64) led.Color {
 	scale := func(v byte) byte { return byte(math.Round(float64(v) * by)) }
 	return led.Color{R: scale(c.R), G: scale(c.G), B: scale(c.B)}
+}
+
+// endedHere remembers that a timer, or a stand-in, was ended here, so that a late event for it does not
+// ring it again. Nothing for an empty id. Call it with the lock held.
+func (t *Timers) endedHere(id string, now time.Time) {
+	if id == "" {
+		return
+	}
+	if t.ended == nil {
+		t.ended = map[string]time.Time{}
+	}
+	t.ended[id] = now
 }
