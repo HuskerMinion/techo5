@@ -1925,6 +1925,9 @@ func (p *Player) Named(title *Title) (paused, heard bool, at time.Duration, ok b
 // Receiving names what is being played from a remote, empty when nothing is.
 func (p *Player) Receiving() string { return p.stream.Receiving() }
 
+// ReceivedAudibleAt is when a received track last sent something audible (Stream.ReceivedAudibleAt).
+func (p *Player) ReceivedAudibleAt() time.Time { return p.stream.ReceivedAudibleAt() }
+
 // Heard is how far into the received track named name the room has heard, and whether that track is
 // the one loaded now (Stream.Heard).
 func (p *Player) Heard(name string) (time.Duration, bool) { return p.stream.Heard(name) }

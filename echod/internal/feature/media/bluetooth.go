@@ -112,6 +112,17 @@ func (m *Stream) Receiving() string {
 	return m.track.item
 }
 
+// ReceivedAudibleAt is when a received track last sent audio louder than silence, zero if none has.
+func (m *Stream) ReceivedAudibleAt() time.Time {
+	if m == nil {
+		return time.Time{}
+	}
+	if at := m.heardAt.Load(); at != 0 {
+		return time.Unix(0, at)
+	}
+	return time.Time{}
+}
+
 // pausedOn is whether t is the track loaded and the listener has it paused, and when its sender took
 // that pause: zero until it has (pauseTook).
 func (m *Stream) pausedOn(t *track) (paused bool, taken time.Time) {
@@ -217,6 +228,9 @@ func (m *Stream) receive(ctx context.Context, t *track, src PCMSource, conv *toS
 			m.senderPlays(t.item)
 		}
 		if n > 0 {
+			if audible(samples) {
+				m.heardAt.Store(time.Now().UnixNano())
+			}
 			if keepsWhileHeld(t.item) {
 				// Held up between the read and the queue (a pause, or a reply taking the speaker), what was
 				// read waits for the track to go on rather than being dropped: a video's picture follows

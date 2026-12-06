@@ -152,13 +152,21 @@ func New() *Watch {
 }
 
 // receiving is whether a track a sender on the network plays here (AirPlay, Spotify Connect, DLNA) is
-// playing now. One paused is not: a sender that paused sends nothing, and says nothing about the link. A
-// playing one is audio arriving over Wi-Fi now: one quiet for a few seconds ends (media's receiveQuiet).
+// playing now, and sent something audible lately (heardWithin). One paused is not: a sender that paused
+// sends nothing, and says nothing about the link. Nor is one whose sender holds the session open on
+// silence, as a receiver can after its sender's link has gone.
 func receiving() bool {
 	p := media.Get()
 	playing, _ := p.Playing()
-	return playing && overNetwork(p.Receiving())
+	return playing && overNetwork(p.Receiving()) && heardLately(p.ReceivedAudibleAt(), time.Now())
 }
+
+// heardWithin is how recently a received track has to have sent something audible to count: longer than
+// any quiet passage or gap between songs.
+const heardWithin = time.Minute
+
+// heardLately is whether audio heard at at is recent enough at now.
+func heardLately(at, now time.Time) bool { return !at.IsZero() && now.Sub(at) < heardWithin }
 
 // overNetwork is whether the received track named name comes over the network: the receivers' (feature
 // home's Receiver). A phone over Bluetooth (media.BluetoothPrefix) and a video's sound (feature/video)

@@ -85,6 +85,10 @@ type Stream struct {
 	holds  int
 	paused bool
 
+	// heardAt is when a received track last sent something audible (receive), in Unix nanoseconds: a
+	// sender holding its session open on silence is not audio arriving (ReceivedAudibleAt).
+	heardAt atomic.Int64
+
 	// pauseTaken is when the sender of the received track took the listener's pause (pauseTook), zero
 	// until it has: a pause waits for its turn to reach the sender, and can take seconds to.
 	pauseTaken time.Time
