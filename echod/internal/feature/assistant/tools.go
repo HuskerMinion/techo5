@@ -98,6 +98,10 @@ func tools() []tool {
 }
 
 func deviceTools() []tool {
+	return append(append(baseDeviceTools(), timerControlTools()...), turnAlarm())
+}
+
+func baseDeviceTools() []tool {
 	return []tool{
 		{llm.Tool{Name: "start_timer", Description: "Start a countdown timer on this device.",
 			Parameters: object(map[string]any{
@@ -157,10 +161,11 @@ func deviceTools() []tool {
 				return fmt.Sprintf("canceled %d timers", n), nil
 			}},
 
-		{llm.Tool{Name: "set_alarm", Description: "Set an alarm on this device.",
+		{llm.Tool{Name: "set_alarm", Description: "Set an alarm on this device. It answers with when the alarm rings: say that day and time back to the person.",
 			Parameters: object(map[string]any{
 				"time":  str("The time as the person said it: 6:30, 6:30 pm, 18:30, 7 am. Keep am or pm only if said."),
 				"days":  str("once (the next time it comes round), daily, weekdays, weekends, or days like mon,wed,fri. Default once."),
+				"date":  str("For a one-time alarm on another day: tomorrow, a weekday like friday, or YYYY-MM-DD. Empty for the next time the hour comes round."),
 				"label": str("What it is for; empty if not said."),
 			}, "time")},
 			func(a map[string]any) (string, error) {
@@ -168,21 +173,25 @@ func deviceTools() []tool {
 				if err != nil {
 					return "", err
 				}
-				// A one-time alarm goes off the next time its hour comes round, which is what "today"
-				// and "tomorrow" mean whenever they are said; models reach for them.
-				d := argString(a, "days")
-				if l := strings.ToLower(d); l == "today" || l == "tomorrow" {
-					d = "once"
+				now := time.Now()
+				// "Today" is the next time its hour comes round, whenever it is said; "tomorrow" and a date are
+				// that day's, which "once" alone would get wrong for an hour still ahead today.
+				d, date, err := alarmDate(argString(a, "days"), argString(a, "date"), now)
+				if err != nil {
+					return "", err
 				}
 				days, err := config.ParseDays(d)
 				if err != nil {
 					return "", err
 				}
-				al, err := alarm.Get().Set(h, m, days, argString(a, "label"))
+				al, err := alarm.Get().SetOn(h, m, days, argString(a, "label"), date)
 				if err != nil {
 					return "", err
 				}
-				return fmt.Sprintf("alarm set for %02d:%02d (%s)", al.Hour, al.Minute, config.DaysLabel(al.Days)), nil
+				if at, ok := nextRing(al, now); ok {
+					return fmt.Sprintf("alarm set for %02d:%02d (%s); it rings %s", al.Hour, al.Minute, config.DaysLabel(al.Days), ringsWhen(at, now)), nil
+				}
+				return fmt.Sprintf("alarm set for %02d:%02d (%s), but that day has gone, so it will not ring", al.Hour, al.Minute, config.DaysLabel(al.Days)), nil
 			}},
 
 		{llm.Tool{Name: "list_alarms", Description: "List the alarms and reminders set on this device.",
@@ -202,6 +211,9 @@ func deviceTools() []tool {
 					if al.Label != "" {
 						line += fmt.Sprintf(", labeled %q", al.Label)
 					}
+					if at, ok := nextRing(al, time.Now()); ok {
+						line += ", rings " + ringsWhen(at, time.Now())
+					}
 					s = append(s, line)
 				}
 				if len(s) == 0 {
@@ -216,29 +228,9 @@ func deviceTools() []tool {
 				"label": str("Its label; empty to go by the time."),
 			})},
 			func(a map[string]any) (string, error) {
-				list := config.Get().Alarms.List
-				label := strings.ToLower(argString(a, "label"))
-				var h, m int
-				byTime := argString(a, "time") != ""
-				if byTime {
-					var err error
-					if h, m, err = clock(argString(a, "time")); err != nil {
-						return "", err
-					}
-				}
-				var found []config.Alarm
-				for _, al := range list {
-					if byTime && (al.Hour != h || al.Minute != m) {
-						continue
-					}
-					if label != "" && strings.ToLower(al.Label) != label {
-						continue
-					}
-					found = append(found, al)
-				}
-				// "Delete the alarm" with one set means that one.
-				if !byTime && label == "" && len(list) == 1 {
-					found = list
+				found, err := findAlarms(a)
+				if err != nil {
+					return "", err
 				}
 				switch len(found) {
 				case 0:
