@@ -1721,6 +1721,7 @@ func (c *conversation) showPhase(override string) {
 
 func (c *conversation) enter(p phase) {
 	c.phase = p
+	c.adapt()
 	c.visible.Store(int32(p))
 	c.shown.Phase = p.String()
 	Changed.Emit(c.shown)
@@ -1774,6 +1775,19 @@ func (c *conversation) clearPending() {
 	}
 }
 
+// adapt has the echo canceller learn except while a turn listens. Ducked music keeps playing under
+// the whole turn, so while somebody is asking, the canceller has a live reference under their voice,
+// which is the one thing an adaptive filter must not learn from: it stops learning then and goes on
+// canceling with what it knows. It learned the whole turn through before, the reply included, and a
+// device that had not played music since it started had learned nothing: its reply went out with no
+// echo removed at all ("echo cancellation idle best_db=0"), and a "stop" said over it had the device's
+// whole voice to be heard through (#901). The reply is the device talking, so it learns then, and a
+// "stop" over it is a moment of an answer otherwise all echo.
+func (c *conversation) adapt() { setAdapting(!(c.holding && c.phase == phaseListening)) }
+
+// setAdapting is the canceller's switch; a test stands in to watch it.
+var setAdapting = func(on bool) { mic.Get().SetAdapting(on) }
+
 // hold takes the speaker away from a track for as long as a turn needs it, and is what gives it
 // back. A turn is several sounds with listening in between, so it holds it across all of them
 // rather than one claim at a time.
@@ -1783,10 +1797,7 @@ func (c *conversation) hold(on bool) {
 	}
 	c.holding = on
 
-	// Ducked music keeps playing under the whole turn, so the echo canceller has a live reference while
-	// somebody is talking — which is the one thing an adaptive filter must not learn from. Stop it
-	// learning for the duration; it goes on canceling with what it already knows.
-	mic.Get().SetAdapting(!on)
+	c.adapt()
 
 	// Every background, not just the track: a room playing along with the rest of the house is also
 	// something a reply has to be heard over, and it is not the media player's to quieten.
