@@ -34,6 +34,13 @@ type Track struct {
 // ErrPassword is a server that refused the password.
 var ErrPassword = errors.New("the Lavalink server refused the password")
 
+// ErrStream is a server, or a proxy before it, that will not hand over a track's audio. Some public
+// servers search for anybody and block the stream route.
+var ErrStream = errors.New("the Lavalink server does not allow the audio stream, another server is needed")
+
+// errForbidden is a 403: what it means depends on what was asked, so the caller says.
+var errForbidden = errors.New("the Lavalink server forbade the request")
+
 // mostAnswer bounds a JSON answer: a search is a few tens of kilobytes.
 const mostAnswer = 4 << 20
 
@@ -54,14 +61,21 @@ func (c Client) get(ctx context.Context, path string) (*http.Response, error) {
 		return resp, nil
 	}
 	resp.Body.Close()
-	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+	switch resp.StatusCode {
+	case http.StatusUnauthorized:
 		return nil, ErrPassword
+	case http.StatusForbidden:
+		return nil, errForbidden
 	}
 	return nil, fmt.Errorf("the Lavalink server answered %s", resp.Status)
 }
 
 func (c Client) getJSON(ctx context.Context, path string, into any) error {
 	resp, err := c.get(ctx, path)
+	// Lavalink answers a wrong password with 403.
+	if errors.Is(err, errForbidden) {
+		return ErrPassword
+	}
 	if err != nil {
 		return err
 	}
@@ -178,6 +192,10 @@ func (c Client) Audio(ctx context.Context, t Track) (io.ReadCloser, error) {
 		return nil, errors.New("that track has no usable id")
 	}
 	resp, err := c.get(ctx, "/youtube/stream/"+t.ID)
+	// The search before this took the password, so a 403 here is the route being closed.
+	if errors.Is(err, errForbidden) {
+		return nil, ErrStream
+	}
 	if err != nil {
 		return nil, err
 	}

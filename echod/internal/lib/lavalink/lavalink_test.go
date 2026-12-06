@@ -44,3 +44,19 @@ func TestSearch(t *testing.T) {
 		t.Errorf("wrong password: %v", err)
 	}
 }
+
+// A 403 is a wrong password on the API, but a closed route on the stream.
+func TestForbidden(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	defer srv.Close()
+	c := Client{URL: srv.URL, Password: "any"}
+
+	if _, err := c.Search(context.Background(), "x"); !errors.Is(err, ErrPassword) {
+		t.Errorf("search: %v", err)
+	}
+	if _, err := c.Audio(context.Background(), Track{ID: "abc"}); !errors.Is(err, ErrStream) {
+		t.Errorf("stream: %v", err)
+	}
+}

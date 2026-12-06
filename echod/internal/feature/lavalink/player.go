@@ -128,7 +128,8 @@ func playFrom(run, i, step int, onward bool) (lavalink.Track, error) {
 		queue.Unlock()
 
 		err := start(run, song, onward)
-		if err == nil || errors.Is(err, errSuperseded) || errors.Is(err, lavalink.ErrPassword) {
+		// A refusal by the server is the same for every song, so the rest are not tried.
+		if err == nil || errors.Is(err, errSuperseded) || errors.Is(err, lavalink.ErrPassword) || errors.Is(err, lavalink.ErrStream) {
 			return song, err
 		}
 		slog.Warn("lavalink: a song could not be played", "err", err)
