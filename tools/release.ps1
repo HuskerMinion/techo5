@@ -297,8 +297,15 @@ if ($ThinkSmartRootfs) {
 # over plain Mesa (panfrost in their kernels). Each with Mesa's licenses, and the right Mesa for its board:
 # the kbase backend's own message is in the one libgallium and not the other.
 $kbaseMark = 'kbase: the driver speaks UK'
-foreach ($pair in @(@($Rootfs, $true), @($AthenaRootfs, $false), @($SkylightRootfs, $false)) | Where-Object { $_[0] }) {
-    $t, $wantKbase = $pair[0], $pair[1]
+# Objects, not two-element arrays: one array left alone by Where-Object would come out unwrapped, and
+# foreach would walk its two elements as if they were two rootfs.
+$gpuRootfs = @(
+    [pscustomobject]@{ Path = $Rootfs; Kbase = $true },
+    [pscustomobject]@{ Path = $AthenaRootfs; Kbase = $false },
+    [pscustomobject]@{ Path = $SkylightRootfs; Kbase = $false }
+) | Where-Object { $_.Path }
+foreach ($pair in $gpuRootfs) {
+    $t, $wantKbase = $pair.Path, $pair.Kbase
     $names = @(& tar -tzf $t) -replace '^\./', ''
     $gpu = $names -contains 'usr/local/bin/techo5-gpu'
     $lib = $names | Where-Object { $_ -match '^usr/lib/libgallium-.*\.so$' } | Select-Object -First 1
