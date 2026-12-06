@@ -161,7 +161,9 @@ microphone FPGA is read over (#917):
   transfer again instead of stopping the microphones until the stream is reopened, and gives up
   after 25 failures in a row.
 
-Both are the same fixes the LineageOS Echo Kiosk Satellite project shipped (jxlarrea, issue #78).
+Both are the same fixes the LineageOS Echo Kiosk Satellite project shipped (jxlarrea, issue #78),
+apart from what TECHO5 added to the first: clearing a pending interrupt (a read of `SPI_STATUS0`)
+after the controller is reset, and `READ_ONCE()`/`WRITE_ONCE()` on the transfer the handler works on.
 
 Both 1st gen boards have a mute latch that the 2nd gen doesn't, and `tools/linux/patches` holds three
 fixes for it:

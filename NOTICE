@@ -291,14 +291,16 @@ Linux kernel, https://git.kernel.org (GPL-2.0)
     - Changes for every board (cronos, checkers, crown): the patches in tools/linux/patches/mt8163
       (issue #917). mt8163-0001-spi-late-interrupt-after-timeout.patch changes
       drivers/spi/spi-mt65xx.c so an SPI interrupt arriving after its transfer timed out no longer
-      panics the kernel: a backport of upstream Linux commit f83a96e5f033 ("spi: mediatek: Avoid NULL
-      pointer crash in interrupt"), with hardening of TECHO5's (the handler forgets a finished or
-      failed transfer, and a new handle_err hook waits for the handler, resets the controller and
-      clears a pending interrupt). mt8163-0002-mic-capture-survives-a-failed-transfer.patch changes
+      panics the kernel. From upstream Linux: a backport of commit f83a96e5f033 ("spi: mediatek:
+      Avoid NULL pointer crash in interrupt"). The same as the fix shipped by the LineageOS Echo
+      Kiosk Satellite project (jxlarrea): the handler forgets a finished or failed transfer, and a new
+      handle_err hook waits for the handler, turns DMA off and resets the controller. TECHO5's own:
+      handle_err reads SPI_STATUS0 after the reset to clear a pending interrupt, and the handler reads
+      the transfer with READ_ONCE and it is cleared with WRITE_ONCE.
+      mt8163-0002-mic-capture-survives-a-failed-transfer.patch changes
       sound/soc/mediatek/mt_soc_audio_8163_amzn/amzn-spi-pcm/amzn-mt-spi-pcm.c so the microphones
-      keep reading after a failed transfer. They are the same fixes as shipped by the LineageOS Echo
-      Kiosk Satellite project (jxlarrea). They are modifications of that GPL-2.0 source, so they are
-      GPL-2.0 too.
+      keep reading after a failed transfer, the same fix as shipped by that project. They are
+      modifications of that GPL-2.0 source, so they are GPL-2.0 too.
     - Changes for the 1st gen Show 5 and the Show 8: the patches in tools/linux/patches.
       checkers-0001-mic-enable-on-capture.patch changes drivers/misc/gating.c, include/misc/gating.h
       and sound/soc/mediatek/mt_soc_audio_8163_amzn/mt_soc_machine.c so that releasing the mute

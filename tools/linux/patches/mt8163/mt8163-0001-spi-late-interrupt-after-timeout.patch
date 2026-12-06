@@ -21,18 +21,19 @@ master->cur_msg->spi:
    transfer (cur_transfer = NULL) before it finalizes it; a new handle_err()
    hook, which the SPI core calls on a failed message before finalizing it,
    forgets it too, waits with synchronize_irq() for a handler that already
-   has it, turns DMA off, resets the controller and reads SPI_STATUS0 to
-   clear an interrupt raised but not yet handled (the line is level
-   triggered, so it cannot end the next transfer early); and the handler returns
-   early when there is no transfer (reading SPI_STATUS0 has cleared the
-   interrupt). The handler reads cur_transfer once with READ_ONCE(), and
-   it is cleared with WRITE_ONCE().
+   has it, turns DMA off and resets the controller; and the handler returns
+   early when there is no transfer. This part is the same as the fix
+   shipped by the LineageOS Echo Kiosk Satellite project (jxlarrea,
+   issue #78).
+
+3. TECHO5's own, on top of that: handle_err() also reads SPI_STATUS0
+   after the reset to clear an interrupt raised but not yet handled (the
+   line is level triggered, so it cannot end the next transfer early);
+   and the handler reads cur_transfer once with READ_ONCE(), and it is
+   cleared with WRITE_ONCE().
 
 Applies to every MT8163 Show built from this tree (cronos, checkers,
 crown): all three read their microphone FPGA through this driver.
-
-Same fix as shipped by the LineageOS Echo Kiosk Satellite project
-(jxlarrea, issue #78); the READ_ONCE()/WRITE_ONCE() are ours.
 
 Kernel tree: github.com/amazon-oss/android_kernel_amazon_mt8163 at
 8d928c5176cc. License: GPL-2.0, as the kernel.
