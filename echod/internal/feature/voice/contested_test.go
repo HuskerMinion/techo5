@@ -402,3 +402,27 @@ func TestAPeerConfirmationMatchesATrialWord(t *testing.T) {
 		})
 	}
 }
+
+// A WAKE_WORD_REJECTED while the question is still open is its answer: the question closes at once,
+// rather than waiting out confirmFor, and nothing opens.
+func TestARejectionWhileAskingClosesTheQuestion(t *testing.T) {
+	w := newWatcher(t, config.OnHA{Confirm: true})
+	w.handle(event{kind: evCandidate, slot: 0, peak: 0.71})
+	if w.watch == nil || w.watch.mode != watchConfirm {
+		t.Fatal("candidate was not asked about")
+	}
+	unheard := w.unheard
+	w.handle(event{kind: evWakeRejected})
+	if w.watch != nil && !w.watch.closing {
+		t.Fatal("the question stayed open after Home Assistant said no")
+	}
+	if w.phase != phaseIdle || w.woke || w.deciding != nil {
+		t.Fatalf("a rejected question opened something: phase %s, woke %v, deciding %+v", w.phase, w.woke, w.deciding)
+	}
+	if w.unheard != unheard {
+		t.Errorf("a rejection was counted as not heard: %d", w.unheard)
+	}
+	if !w.nextConfirm.After(w.at) {
+		t.Errorf("the next question is not spaced out: next %v, now %v", w.nextConfirm, w.at)
+	}
+}

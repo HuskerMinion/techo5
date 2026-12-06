@@ -394,6 +394,19 @@ func (c *conversation) watchEvent(e event) bool {
 			c.closeRun()
 			return true
 		}
+		// One while the question is still open is its answer, a no: the question closes now rather than
+		// waiting out its time, and the next is spaced out as after one not heard. It is not counted as
+		// not heard (unheardWarn): the engine did hear something, and its wake word list is not at fault.
+		if w := c.watch; w != nil && !w.closing && w.mode == watchConfirm {
+			if !w.faint {
+				c.confirmGap = min(2*c.confirmGap, confirmGapMax)
+				c.nextConfirm = c.now().Add(c.confirmGap)
+			}
+			slog.Info("Home Assistant's wake word check said no to the wake asked about", "slot", w.slot+1,
+				"peak", w.peak, "faint", w.faint)
+			c.closeWatch()
+			return true
+		}
 		return false
 
 	case evUnconfirmed:
