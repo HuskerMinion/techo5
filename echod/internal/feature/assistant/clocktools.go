@@ -122,7 +122,10 @@ func nextRing(al config.Alarm, now time.Time) (time.Time, bool) {
 			return time.Time{}, false
 		}
 		at := time.Date(day.Year(), day.Month(), day.Day(), al.Hour, al.Minute, 0, 0, now.Location())
-		return at, at.After(now)
+		if !at.After(now) {
+			return time.Time{}, false
+		}
+		return at, true
 	}
 	for d := 0; d <= 7; d++ {
 		day := now.AddDate(0, 0, d)
