@@ -85,10 +85,6 @@ type Stream struct {
 	holds  int
 	paused bool
 
-	// heardAt is when a received track last sent something audible (receive), in Unix nanoseconds: a
-	// sender holding its session open on silence is not audio arriving (ReceivedAudibleAt).
-	heardAt atomic.Int64
-
 	// pauseTaken is when the sender of the received track took the listener's pause (pauseTook), zero
 	// until it has: a pause waits for its turn to reach the sender, and can take seconds to.
 	pauseTaken time.Time
@@ -140,6 +136,10 @@ type track struct {
 	// started (MarkLive): fetched again when it drops, and given up on sooner when it goes quiet
 	// (resume.go).
 	live atomic.Bool
+	// heardAt is when a received track last sent something audible (receive), in Unix nanoseconds: a
+	// sender holding its session open on silence is not audio arriving (ReceivedAudibleAt). The
+	// track's own, so a Bluetooth track's audio does not count for a network track after it.
+	heardAt atomic.Int64
 
 	// heard closes when the track's first samples go to the speaker, and done when it has stopped for
 	// good, with failed saying why if it failed: how a caller that has to answer whether it is playing

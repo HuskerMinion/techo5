@@ -122,12 +122,19 @@ func (m *Stream) Receiving() string {
 	return m.track.item
 }
 
-// ReceivedAudibleAt is when a received track last sent audio louder than silence, zero if none has.
+// ReceivedAudibleAt is when the received track loaded now last sent audio louder than silence, zero if
+// it has not, or none is loaded: what a track before it sent does not count.
 func (m *Stream) ReceivedAudibleAt() time.Time {
 	if m == nil {
 		return time.Time{}
 	}
-	if at := m.heardAt.Load(); at != 0 {
+	m.mu.Lock()
+	t := m.track
+	m.mu.Unlock()
+	if t == nil || !t.received {
+		return time.Time{}
+	}
+	if at := t.heardAt.Load(); at != 0 {
 		return time.Unix(0, at)
 	}
 	return time.Time{}
@@ -242,7 +249,7 @@ func (m *Stream) receive(ctx context.Context, t *track, src PCMSource, conv *toS
 		}
 		if n > 0 {
 			if audible(samples) {
-				m.heardAt.Store(time.Now().UnixNano())
+				t.heardAt.Store(time.Now().UnixNano())
 			}
 			if keepsWhileHeld(t.item) {
 				// Held up between the read and the queue (a pause, or a reply taking the speaker), what was
