@@ -97,6 +97,17 @@ How it compares with EchoLocal, EchoMuse, echo-dot-assist, Kiosk Satellite and V
 
 The bigger changes of September to December 2026. Every release lists the rest.
 
+- 🧩 **Add-ons that follow the device** (v1.6.65, spot-v1.4.65). With `device1`, an add-on can
+  follow voice turns, buttons, the device's state and the alarms, each behind its own consent line
+  ([#882](https://github.com/HuskerMinion/techo5/issues/882)); pages can take the whole screen or stay
+  out of the drawer ([#886](https://github.com/HuskerMinion/techo5/issues/886),
+  [#887](https://github.com/HuskerMinion/techo5/issues/887)); turn looks style their words and can lie
+  over the page, with the Show's listening light always on top
+  ([#876](https://github.com/HuskerMinion/techo5/issues/876)); drawn graphs follow their rows and
+  colors and calm skies move a little ([#877](https://github.com/HuskerMinion/techo5/issues/877));
+  Home Assistant can change an alarm in place
+  ([#881](https://github.com/HuskerMinion/techo5/issues/881)); and the installers put the TECHO5 logo
+  at power-on on every screen model.
 - 🔊 **Clearer voice replies, and the Echo Dot 4th gen** (v1.6.64, dot-v1.0.91). Replies and
   announcements play at the sound card's 48 kHz instead of Home Assistant's 16 kHz
   ([#858](https://github.com/HuskerMinion/techo5/issues/858)); "stop" stops Music Assistant too
