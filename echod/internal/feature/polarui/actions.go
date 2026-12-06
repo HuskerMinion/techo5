@@ -50,6 +50,14 @@ func (u *UI) do(c command) {
 		if c.Seconds > 0 {
 			timer.Get().Start("", time.Duration(c.Seconds)*time.Second)
 		}
+	case "timer_pause":
+		if err := timer.Get().Pause(c.ID); err != nil {
+			slog.Warn("polar screen: the timer was not paused", "err", err)
+		}
+	case "timer_resume":
+		if err := timer.Get().Resume(c.ID); err != nil {
+			slog.Warn("polar screen: the timer was not resumed", "err", err)
+		}
 	case "timer_cancel":
 		timer.Get().Cancel(c.ID)
 	case "apps":

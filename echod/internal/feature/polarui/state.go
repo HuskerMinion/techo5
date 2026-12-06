@@ -1,9 +1,11 @@
 package polarui
 
 import (
+	"math"
 	"time"
 
 	"github.com/HuskerMinion/techo5/echod/internal/config"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/alarm"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/media"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/mute"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/timer"
@@ -14,7 +16,9 @@ type timerRow struct {
 	ID     string `json:"id"`
 	Name   string `json:"name"`
 	Left   int    `json:"left"`
+	Total  int    `json:"total"` // what it was set for, which the screen draws what is left against
 	Active bool   `json:"active"`
+	Local  bool   `json:"local"` // set on the device, so the screen may pause and resume it
 }
 
 // state is what is always on the screen's mind: the clock, the assistant, the sliders and timers.
@@ -36,6 +40,11 @@ type state struct {
 	MicOn        bool       `json:"mic_on"`
 	Timers       []timerRow `json:"timers"`
 	SettingsOpen bool       `json:"settings_open"`
+	// The next alarm that will ring, for the badge on the top of the clock: "" when none will.
+	AlarmTime   string `json:"alarm_time"`
+	AlarmDay    string `json:"alarm_day"` // "" for today, else Tomorrow or the weekday
+	AlarmLabel  string `json:"alarm_label"`
+	AlarmSnooze bool   `json:"alarm_snooze"`
 }
 
 // clockText is a time as the screen's clock writes it, with its AM or PM apart.
@@ -57,6 +66,20 @@ func timeOfDay(t time.Time) string {
 		return hours + " " + suffix
 	}
 	return hours
+}
+
+// alarmDay is the day an alarm rings as the badge says it: nothing for today, then Tomorrow, then the
+// weekday.
+func alarmDay(at, now time.Time) string {
+	y, m, d := now.Date()
+	switch days := int(math.Round(time.Date(at.Year(), at.Month(), at.Day(), 0, 0, 0, 0, now.Location()).Sub(time.Date(y, m, d, 0, 0, 0, 0, now.Location())).Hours() / 24)); {
+	case days <= 0:
+		return ""
+	case days == 1:
+		return word("Tomorrow", "Domani")
+	default:
+		return locale.Weekday(at, lang())
+	}
 }
 
 func dateText(t time.Time) string {
@@ -113,7 +136,14 @@ func (u *UI) state(now time.Time) state {
 		if t.Silent {
 			continue
 		}
-		s.Timers = append(s.Timers, timerRow{ID: t.ID, Name: t.Name, Left: int(t.Left.Round(time.Second).Seconds()), Active: t.Active})
+		s.Timers = append(s.Timers, timerRow{
+			ID: t.ID, Name: t.Name, Left: int(t.Left.Round(time.Second).Seconds()),
+			Total: int(t.Total.Round(time.Second).Seconds()), Active: t.Active, Local: t.Local,
+		})
+	}
+	if next := alarm.Get().View(now).NextAlarm; next != nil {
+		s.AlarmTime, s.AlarmDay = timeOfDay(next.At), alarmDay(next.At, now)
+		s.AlarmLabel, s.AlarmSnooze = next.Label, next.Snoozed
 	}
 	return s
 }

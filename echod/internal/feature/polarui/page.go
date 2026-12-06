@@ -48,7 +48,11 @@ type forecastDay struct {
 	Low       string `json:"low"`
 }
 
+// weatherPage is the weather as the screen's own page shows it, whenever there is any to show: a place
+// set on the device, or Home Assistant's. Open is somebody having asked for it by name (from the apps or by
+// voice), so the screen turns to that page.
 type weatherPage struct {
+	Open      bool          `json:"open"`
 	Condition string        `json:"condition"`
 	Temp      string        `json:"temp"`
 	Humidity  string        `json:"humidity"`
@@ -250,11 +254,11 @@ func (u *UI) weather() *weatherPage {
 	u.mu.Lock()
 	up := u.opened.name == "weather"
 	u.mu.Unlock()
-	if !up {
+	now := home.Get().Weather()
+	if now.Condition == "" {
 		return nil
 	}
-	now := home.Get().Weather()
-	w := &weatherPage{Condition: now.Condition, Temp: now.Temp, Humidity: now.Humidity, Days: []forecastDay{}}
+	w := &weatherPage{Open: up, Condition: now.Condition, Temp: now.Temp, Humidity: now.Humidity, Days: []forecastDay{}}
 	days := home.Get().Forecast()
 	for _, d := range days[:min(len(days), forecastDays)] {
 		w.Days = append(w.Days, forecastDay{
