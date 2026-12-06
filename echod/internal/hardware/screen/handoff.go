@@ -113,8 +113,8 @@ func (d *Device) Yield(uid uint32) (PanelInfo, error) {
 				slog.Warn("screen: could not reset panel color before handoff", "err", err)
 			}
 			d.gpu = nil
-			// A frame given ahead goes with the helper (Release stops it): no matter, the add-on takes
-			// the panel. Nothing is pending once it is gone.
+			// No frame is ahead by now: settleGPU above waited for it before the helper was stopped.
+			// Cleared all the same, since nothing can be pending on a helper that is gone.
 			d.gpuPath.ahead = false
 			useLift(nil)
 			d.tintTable = tintTable(d.tint)
