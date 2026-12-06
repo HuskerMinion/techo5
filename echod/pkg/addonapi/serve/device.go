@@ -162,6 +162,15 @@ func (s *Server) AlarmsChanged(a addonapi.Alarms) {
 	s.emitWith(addonapi.CapAlarmsRead, addonapi.EventAlarms, a)
 }
 
+// ForgetAlarms drops the alarms last sent, for a device that stops telling them while no add-on is
+// granted alarms.read: the alarms changed meanwhile, so the first list once one is is sent whatever it
+// is, even one the same as the last sent (A, then B unsent, then A again).
+func (s *Server) ForgetAlarms() {
+	s.alarmsMu.Lock()
+	defer s.alarmsMu.Unlock()
+	s.alarmsLast = nil
+}
+
 // LocaleChanged is the device's time zone, clock, units or text size changed, for every add-on.
 func (s *Server) LocaleChanged(l addonapi.Locale) {
 	s.emitWith("", addonapi.EventLocale, l)

@@ -113,6 +113,22 @@ func TestDeviceStateAndAlarms(t *testing.T) {
 	}
 }
 
+// Once forgotten (no add-on was granted alarms.read while they changed), the list last sent is sent
+// again when it comes back: A, then B told to nobody, then A again is a change.
+func TestForgottenAlarmsAreSentAgain(t *testing.T) {
+	r := newRig(t, voiceGrant(addonapi.CapAlarmsRead))
+	c := r.dial()
+	a := addonapi.Alarms{Timers: []addonapi.DeviceTimer{{ID: "t1", Seconds: 60}}}
+	r.s.AlarmsChanged(a)
+	nextEvent(t, c, addonapi.EventAlarms)
+	r.s.ForgetAlarms()
+	r.s.AlarmsChanged(a)
+	var got addonapi.Alarms
+	if err := nextEvent(t, c, addonapi.EventAlarms).Decode(&got); err != nil || len(got.Timers) != 1 {
+		t.Errorf("after the list was forgotten, alarms: %+v %v", got, err)
+	}
+}
+
 // A device that cannot say its state answers unavailable rather than something made up.
 func TestDeviceWithoutReader(t *testing.T) {
 	r := newRig(t, voiceGrant(addonapi.CapDeviceState, addonapi.CapAlarmsRead))

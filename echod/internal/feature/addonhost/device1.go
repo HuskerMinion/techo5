@@ -146,6 +146,8 @@ func (h *Host) granted(c string) bool { return h.srv.AnyGranted(c) }
 // alarmsChanged tells the add-ons granted alarms.read the device's alarms and timers again.
 func (h *Host) alarmsChanged() {
 	if !h.granted(addonapi.CapAlarmsRead) {
+		// Untold, so the list last sent is no longer the device's: the next one is sent whatever it is.
+		h.srv.ForgetAlarms()
 		return
 	}
 	safe.Go("add-on alarms", func() {
@@ -163,6 +165,11 @@ func (h *Host) lookNow() {
 		h.srv.LocaleChanged(l)
 	}
 	if !h.granted(addonapi.CapDeviceState) {
+		// Untold, so the state last told may be stale by the time an add-on is granted it again, and
+		// a change back to it would be taken for none: the first look then tells whatever it finds.
+		h.watch.mu.Lock()
+		h.watch.toldOnce = false
+		h.watch.mu.Unlock()
 		return
 	}
 	st := h.dev.DeviceState()
