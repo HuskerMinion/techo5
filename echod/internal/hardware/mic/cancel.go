@@ -373,9 +373,9 @@ func referenceInto(raw []byte, dst []int16) {
 }
 
 // Canceling reports whether the canceller is currently running, which it does only while the loopback
-// is carrying audio.
+// is carrying audio. A nil Source, as in tests that never start one, is never canceling.
 func (s *Source) Canceling() bool {
-	return s.cancel != nil && s.cancel.active.Load()
+	return s != nil && s.cancel != nil && s.cancel.active.Load()
 }
 
 // ERLE is how much echo the canceller is removing, in dB, or zero when it is not running.
@@ -413,6 +413,16 @@ func (s *Source) CancelEngine() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.cancel.engine
+}
+
+// SetCancelingForTest forces whether Canceling reports the canceller as active, for a test outside
+// this package that needs a real Source to drive playback-aware logic without a real loopback. A nil
+// Source, or one with no canceller (echo cancellation unavailable), does nothing.
+func (s *Source) SetCancelingForTest(on bool) {
+	if s == nil || s.cancel == nil {
+		return
+	}
+	s.cancel.active.Store(on)
 }
 
 // SetAdapting stops or resumes the canceller learning, while it goes on canceling with what it has.
