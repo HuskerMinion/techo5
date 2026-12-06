@@ -115,8 +115,10 @@ type Upsampler struct {
 	// zeros counts the frames in a row that were silent on every channel, up to a branch's length:
 	// with every window zero the output is silence, written without the products (the speaker's
 	// stream stays open, and idle, between sounds).
-	zeros   int
-	silence []byte // one input frame's output, silent
+	zeros int
+	// same counts the stereo frames in a row where L == R, up to a branch's length: on a mono
+	// speaker both channels share one window, so the products run once per phase.
+	same int
 
 	clipped uint64
 }
@@ -125,8 +127,7 @@ type Upsampler struct {
 // coefficients per output phase, scaled by gain (1 keeps the level).
 func NewUpsampler(factor, tapsPerPhase, channels int, gain float64) *Upsampler {
 	h := lowpass(factor*tapsPerPhase, 0.5/float64(factor), float64(factor)*gain)
-	u := &Upsampler{factor: factor, channels: channels, zeros: tapsPerPhase,
-		silence: make([]byte, 2*channels*factor)}
+	u := &Upsampler{factor: factor, channels: channels, zeros: tapsPerPhase, same: tapsPerPhase}
 	for p := range factor {
 		branch := make([]float32, tapsPerPhase)
 		for k := range branch {
@@ -144,34 +145,105 @@ func NewUpsampler(factor, tapsPerPhase, channels int, gain float64) *Upsampler {
 func (u *Upsampler) S16LE(in, out []byte) []byte {
 	k := len(u.phases[0])
 	frameBytes := 2 * u.channels
-	for f := 0; f+frameBytes <= len(in); f += frameBytes {
+	frames := len(in) / frameBytes
+	if frames == 0 {
+		return out
+	}
+	outBytes := frames * frameBytes * u.factor
+	base := len(out)
+	if cap(out)-base < outBytes {
+		grown := make([]byte, base, base+outBytes)
+		copy(grown, out)
+		out = grown
+	}
+	out = out[:base+outBytes]
+	dst := out[base:]
+	pos := 0
+
+	if u.channels == 2 {
+		h0, h1 := u.hist[0], u.hist[1]
+		for f := 0; f < frames*4; f += 4 {
+			x0 := float32(int16(binary.LittleEndian.Uint16(in[f:])))
+			x1 := float32(int16(binary.LittleEndian.Uint16(in[f+2:])))
+			at := u.at
+			h0[at], h0[at+k] = x0, x0
+			h1[at], h1[at+k] = x1, x1
+			at++
+			if at == k {
+				at = 0
+			}
+			u.at = at
+
+			if x0 != 0 || x1 != 0 {
+				u.zeros = 0
+			} else if u.zeros < k {
+				u.zeros++
+			}
+			if x0 != x1 {
+				u.same = 0
+			} else if u.same < k {
+				u.same++
+			}
+			if u.zeros == k {
+				clear(dst[pos : pos+4*u.factor])
+				pos += 4 * u.factor
+				continue
+			}
+			w0 := h0[at : at+k]
+			if u.same == k {
+				for _, branch := range u.phases {
+					before := u.clipped
+					v := uint16(u.clip(vec.Dot(branch, w0)))
+					if u.clipped > before {
+						u.clipped++
+					}
+					binary.LittleEndian.PutUint16(dst[pos:], v)
+					binary.LittleEndian.PutUint16(dst[pos+2:], v)
+					pos += 4
+				}
+			} else {
+				w1 := h1[at : at+k]
+				for _, branch := range u.phases {
+					v0 := uint16(u.clip(vec.Dot(branch, w0)))
+					v1 := uint16(u.clip(vec.Dot(branch, w1)))
+					binary.LittleEndian.PutUint16(dst[pos:], v0)
+					binary.LittleEndian.PutUint16(dst[pos+2:], v1)
+					pos += 4
+				}
+			}
+		}
+		return out
+	}
+
+	for f := 0; f < frames*frameBytes; f += frameBytes {
 		silent := true
+		at := u.at
 		for c := range u.channels {
 			x := float32(int16(binary.LittleEndian.Uint16(in[f+2*c:])))
-			u.hist[c][u.at] = x
-			u.hist[c][u.at+k] = x
+			u.hist[c][at] = x
+			u.hist[c][at+k] = x
 			silent = silent && x == 0
 		}
-		u.at++
-		if u.at == k {
-			u.at = 0
+		at++
+		if at == k {
+			at = 0
 		}
+		u.at = at
 		if !silent {
 			u.zeros = 0
 		} else if u.zeros < k {
 			u.zeros++
 		}
 		if u.zeros == k {
-			out = append(out, u.silence...)
+			clear(dst[pos : pos+frameBytes*u.factor])
+			pos += frameBytes * u.factor
 			continue
 		}
-		for p := range u.factor {
-			branch := u.phases[p]
+		for _, branch := range u.phases {
 			for c := range u.channels {
-				// The branch's first tap belongs to the newest input, and the branch is stored reversed,
-				// so it runs forward against the oldest-first window.
-				y := vec.Dot(branch, u.hist[c][u.at:u.at+k])
-				out = binary.LittleEndian.AppendUint16(out, uint16(u.clip(y)))
+				v := uint16(u.clip(vec.Dot(branch, u.hist[c][at:at+k])))
+				binary.LittleEndian.PutUint16(dst[pos:], v)
+				pos += 2
 			}
 		}
 	}
@@ -187,7 +259,10 @@ func (u *Upsampler) clip(y float32) int16 {
 		u.clipped++
 		return math.MinInt16
 	}
-	return int16(math.Round(float64(y)))
+	if y >= 0 {
+		return int16(float64(y) + 0.5)
+	}
+	return int16(float64(y) - 0.5)
 }
 
 // Clipped counts output samples that came out past full scale.
@@ -198,5 +273,5 @@ func (u *Upsampler) Reset() {
 	for _, h := range u.hist {
 		clear(h)
 	}
-	u.at, u.zeros = 0, len(u.phases[0])
+	u.at, u.zeros, u.same = 0, len(u.phases[0]), len(u.phases[0])
 }

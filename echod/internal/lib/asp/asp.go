@@ -543,14 +543,34 @@ func cascade64(fs []*biquad, x []float32) {
 	case 0:
 	case 1:
 		f := fs[0]
+		b0, b1, b2, a1, a2 := f.b0, f.b1, f.b2, f.a1, f.a2
+		z1, z2 := f.z1, f.z2
 		for i, v := range x {
-			x[i] = float32(f.step64(float64(v)))
+			in := float64(v)
+			out := b0*in + z1
+			z1 = b1*in - a1*out + z2
+			z2 = b2*in - a2*out
+			x[i] = float32(out)
 		}
+		f.z1, f.z2 = z1, z2
 	case 2:
 		f, g := fs[0], fs[1]
+		fb0, fb1, fb2, fa1, fa2 := f.b0, f.b1, f.b2, f.a1, f.a2
+		fz1, fz2 := f.z1, f.z2
+		gb0, gb1, gb2, ga1, ga2 := g.b0, g.b1, g.b2, g.a1, g.a2
+		gz1, gz2 := g.z1, g.z2
 		for i, v := range x {
-			x[i] = float32(g.step64(f.step64(float64(v))))
+			in := float64(v)
+			y1 := fb0*in + fz1
+			fz1 = fb1*in - fa1*y1 + fz2
+			fz2 = fb2*in - fa2*y1
+			y2 := gb0*y1 + gz1
+			gz1 = gb1*y1 - ga1*y2 + gz2
+			gz2 = gb2*y1 - ga2*y2
+			x[i] = float32(y2)
 		}
+		f.z1, f.z2 = fz1, fz2
+		g.z1, g.z2 = gz1, gz2
 	default:
 		for i, v := range x {
 			y := float64(v)
@@ -568,8 +588,16 @@ func (c *Chain) trimOut(x []float32) {
 	// scale, and a lookahead limiter's overshoot would then pass it. Full scale is the ceiling: past
 	// it the sample is the speaker's to clip (clamp16), and this keeps it from having to.
 	if c.trim != 1 {
+		// max(-1, min(1, v)) to the bit, NaN and signed zeros included, written as comparisons:
+		// float min and max are calls on 32-bit ARM.
 		for i, v := range x {
-			x[i] = max(-1, min(1, v*c.trim))
+			v *= c.trim
+			if v > 1 {
+				v = 1
+			} else if v < -1 {
+				v = -1
+			}
+			x[i] = v
 		}
 	}
 }
