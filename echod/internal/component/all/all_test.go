@@ -135,6 +135,7 @@ var registered = []string{
 	"microphone_end_of_speech",
 	"microphone_end_of_speech_pause",
 	"microphone_gain",
+	"microphone_ha_noise_suppression",
 	"microphone_leveling",
 	"microphone_mixing",
 	"microphone_noise_reduction",

@@ -31,6 +31,7 @@ type Microphone struct {
 	engine      *esphome.Select
 	denoise     *esphome.Switch
 	ends        *esphome.Switch
+	suppress    *esphome.Switch // noise suppression asked of Home Assistant for a turn's audio
 	preroll     *esphome.Switch // the 250 ms before the wake word, with a wake sound too
 	pause       *esphome.Number // how long a pause ends a turn
 	sensitivity *esphome.Number
@@ -104,6 +105,14 @@ func build() *Microphone {
 				Category: esphome.CategoryConfig,
 			},
 		},
+		suppress: &esphome.Switch{
+			Base: esphome.Base{
+				ObjectID: "microphone_ha_noise_suppression",
+				Name:     "Noise suppression on Home Assistant",
+				Icon:     "mdi:blur-off",
+				Category: esphome.CategoryConfig,
+			},
+		},
 		preroll: &esphome.Switch{
 			Base: esphome.Base{
 				ObjectID: "microphone_preroll_with_sound",
@@ -147,7 +156,7 @@ func build() *Microphone {
 	for _, b := range []*esphome.Base{
 		&m.aspSelected.Base, &m.aspActive.Base,
 		&m.mixing.Base, &m.gain.Base, &m.leveling.Base, &m.cancel.Base, &m.engine.Base, &m.denoise.Base,
-		&m.ends.Base, &m.preroll.Base, &m.pause.Base, &m.sensitivity.Base,
+		&m.ends.Base, &m.suppress.Base, &m.preroll.Base, &m.pause.Base, &m.sensitivity.Base,
 	} {
 		b.DeviceID = component.DeviceMicrophone
 	}
@@ -205,6 +214,14 @@ func build() *Microphone {
 		}
 	}
 
+	// Read by each turn as it opens too (voice's audioSettings).
+	m.suppress.OnCommand = func(on bool) {
+		m.suppress.Set(on)
+		if err := config.Set().Microphone().Suppression(on); err != nil {
+			slog.Error("saving the Home Assistant noise suppression setting failed", "err", err)
+		}
+	}
+
 	// Read by each turn as it opens, like the end of speech switch.
 	m.preroll.OnCommand = func(on bool) {
 		m.preroll.Set(on)
@@ -242,7 +259,7 @@ func build() *Microphone {
 func (m *Microphone) Name() string { return "microphone settings" }
 
 func (m *Microphone) Entities() []esphome.Entity {
-	return append([]esphome.Entity{m.aspSelected, m.aspActive, m.mixing, m.gain, m.leveling, m.cancel, m.engine, m.denoise, m.ends, m.preroll,
+	return append([]esphome.Entity{m.aspSelected, m.aspActive, m.mixing, m.gain, m.leveling, m.cancel, m.engine, m.denoise, m.ends, m.suppress, m.preroll,
 		m.pause, m.sensitivity},
 		buildEntities()...)
 }
@@ -279,6 +296,9 @@ func (m *Microphone) Restore(c config.Config) {
 
 	m.ends.Set(!c.Microphone.PipelineEnds)
 	slog.Info("restored", "what", m.ends.ObjectID, "using", !c.Microphone.PipelineEnds)
+
+	m.suppress.Set(!c.Microphone.NoSuppression)
+	slog.Info("restored", "what", m.suppress.ObjectID, "using", !c.Microphone.NoSuppression)
 
 	m.preroll.Set(c.Microphone.PrerollWithSound)
 	slog.Info("restored", "what", m.preroll.ObjectID, "using", c.Microphone.PrerollWithSound)

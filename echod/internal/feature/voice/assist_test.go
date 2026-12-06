@@ -168,3 +168,24 @@ func TestTheNextTurnStartsWhereTheLastLeft(t *testing.T) {
 		t.Error("a turn not on Home Assistant was leveled")
 	}
 }
+
+// A turn asks Home Assistant for noise suppression unless the Microphone device's switch is off, and for
+// the same auto gain either way.
+func TestNoiseSuppressionFollowsTheSetting(t *testing.T) {
+	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	if got := audioSettings(); got.GetNoiseSuppressionLevel() != 2 || got.GetAutoGain() != 31 {
+		t.Fatalf("by default: suppression %d, auto gain %d; want 2 and 31", got.GetNoiseSuppressionLevel(), got.GetAutoGain())
+	}
+	if err := config.Set().Microphone().Suppression(false); err != nil {
+		t.Fatal(err)
+	}
+	if got := audioSettings(); got.GetNoiseSuppressionLevel() != 0 || got.GetAutoGain() != 31 {
+		t.Fatalf("switched off: suppression %d, auto gain %d; want 0 and 31", got.GetNoiseSuppressionLevel(), got.GetAutoGain())
+	}
+	if err := config.Set().Microphone().Suppression(true); err != nil {
+		t.Fatal(err)
+	}
+	if got := audioSettings().GetNoiseSuppressionLevel(); got != 2 {
+		t.Fatalf("switched back on: suppression %d, want 2", got)
+	}
+}

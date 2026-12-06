@@ -40,6 +40,12 @@ type Microphone struct {
 	// is the default, the device ends a turn itself when it hears the speaker stop.
 	PipelineEnds bool `json:"pipeline_ends,omitempty"`
 
+	// NoSuppression asks Home Assistant for no noise suppression on what a turn sends it. Off, which is
+	// the default, it is asked for level 2. With it, on one Echo Dot 4th gen, Home Assistant's
+	// recordings of a voice 4 m away had the speech 15 to 30 dB down above 4 kHz where what the Dot sent
+	// was not, and Whisper read 1 phrase of 10 over a fume extractor (2026-12-05).
+	NoSuppression bool `json:"no_suppression,omitempty"`
+
 	// EndPause is how long the speaker has to stay quiet before the device ends a turn, in tenths of a
 	// second; 0 is DefaultEndPause. Longer lets a pause to think go by, at the cost of a turn that a
 	// television's words keep from ending.
@@ -221,6 +227,11 @@ func (w MicrophoneWriter) Denoise(v bool) error {
 // DeviceEnds is whether the device ends a turn when it hears the speaker stop.
 func (w MicrophoneWriter) DeviceEnds(v bool) error {
 	return w.st.Update(func(c *Config) { c.Microphone.PipelineEnds = !v })
+}
+
+// Suppression is whether Home Assistant is asked to suppress noise in what a turn sends it.
+func (w MicrophoneWriter) Suppression(v bool) error {
+	return w.st.Update(func(c *Config) { c.Microphone.NoSuppression = !v })
 }
 
 // PrerollWithSound is whether a turn with a wake sound keeps the 250 ms before the wake word.

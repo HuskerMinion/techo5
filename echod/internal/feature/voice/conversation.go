@@ -1949,9 +1949,16 @@ func (c *conversation) Busy() bool { return c.Phase() != phaseIdle }
 // Auto gain is a ceiling on how much the far end may apply, not a fixed boost, so it costs nothing
 // when the talker is close and loud. It also sets the level a turn's leveled channel aims for
 // (assist.go), so the two agree.
+//
+// Noise suppression is level 2 unless the Microphone device's Noise suppression on Home Assistant is
+// off (config's Microphone.NoSuppression, which says what it cost on one unit), read as each turn opens.
 func audioSettings() *api.VoiceAssistantAudioSettings {
+	suppression := uint32(2)
+	if config.Get().Microphone.NoSuppression {
+		suppression = 0
+	}
 	return &api.VoiceAssistantAudioSettings{
-		NoiseSuppressionLevel: 2,
+		NoiseSuppressionLevel: suppression,
 		AutoGain:              31,
 		VolumeMultiplier:      1,
 	}
