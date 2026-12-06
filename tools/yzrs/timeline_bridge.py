@@ -265,12 +265,16 @@ class CCInbox:
     def name(self, post):
         return file_stamp(post["ts"]) + "_" + post["id"] + ".json"
 
-    def put(self, post, source="voice"):
-        """False when this request is already here, pending or handled."""
+    def put(self, post, source="voice", turn=None):
+        """False when this request is already here, pending or handled. turn (phase 3C-2):
+        "ptt" or "wake" for a spoken request; only a ptt turn may confirm a print send."""
         name = self.name(post)
         if (self.folder / name).exists() or (self.folder / "done" / name).exists():
             return False
-        write_atomic(self.folder / name, dumps(dict(post, route="cc", source=source)).encode("utf-8"))
+        item = dict(post, route="cc", source=source)
+        if turn:
+            item["turn"] = turn
+        write_atomic(self.folder / name, dumps(item).encode("utf-8"))
         return True
 
     def take_results(self, now=None):
@@ -584,7 +588,7 @@ class Hub:
         elif dest == "muse" and self.vault:
             self.vault.queue_inbox(post, hint)
         elif dest == "cc":
-            self.cc.put(post)
+            self.cc.put(post, turn="wake" if wake else "ptt")
         self.outgoing.append({"op": "route_notice", "dest": dest, "text": post["text"]})
         return dest
 
