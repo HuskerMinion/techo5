@@ -80,10 +80,10 @@ var patterns = []struct {
 	{"login", regexp.MustCompile(`\b[A-Za-z][A-Za-z0-9+.-]*://([^\s/@"'<>]+)@`), true},
 	{"key", regexp.MustCompile(`(?i)\b(?:psk|token|secret|password|passphrase|api[_-]?key)\s*[:=]\s*"?([^\s",}]{6,})"?`), false},
 	// A unit's own ids as the bootloader hands them to the kernel and the kernel prints them back (its
-	// command line, in a crash record): androidboot.serialno=, wifimac= and btmac= (a MAC with no
-	// colons, which the next pattern does not know), and Amazon's idme values. The name stays, the value
-	// goes.
-	{"hwid", regexp.MustCompile(`(?i)(?:^|[^0-9A-Za-z_.])(?:androidboot\.)?(?:serialno|serial|wifimac|btmac|bt_mac|wifi_mac|macaddr|mac_addr|ethaddr|idme[0-9A-Za-z_.]*)=["']?([^\s,;"']+)`), true},
+	// command line, in a crash record): androidboot.serialno=, a MAC with no colons under any name with
+	// "mac" in it (wifimac=, btmac=, bt_mac_addr=, wifi_mac_addr=, nmacaddr=, androidboot.btmacaddr=:
+	// the next pattern does not know it), and Amazon's idme values. The name stays, the value goes.
+	{"hwid", regexp.MustCompile(`(?i)(?:^|[^0-9A-Za-z_.])(?:androidboot\.)?(?:serialno|serial|[A-Za-z_]*mac[A-Za-z_]*|ethaddr|idme[0-9A-Za-z_.]*)=["']?([^\s,;"']+)`), true},
 	{"mac", regexp.MustCompile(`\b(?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}\b`), false},
 	// An address is matched loosely and then confirmed with the parser, because the shapes Go actually
 	// prints are not the eight written-out groups: it compresses the longest run of zeros, so a global

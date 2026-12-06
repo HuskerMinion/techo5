@@ -33,3 +33,19 @@ func TestQuotedBootIDsGo(t *testing.T) {
 		}
 	}
 }
+
+// The MAC keys the idme and the bootloader really use go too, whatever is around "mac" in the name.
+func TestIdmeMACKeysGo(t *testing.T) {
+	line := "bt_mac_addr=0a1b2c3d4e61 wifi_mac_addr=0a1b2c3d4e62 nmacaddr=0a1b2c3d4e63 androidboot.btmacaddr=0A1B2C3D4E64"
+	got := New().Text(line)
+	for _, leak := range []string{"0a1b2c3d4e61", "0a1b2c3d4e62", "0a1b2c3d4e63", "0A1B2C3D4E64"} {
+		if strings.Contains(got, leak) {
+			t.Errorf("%q got out: %s", leak, got)
+		}
+	}
+	for _, keep := range []string{"bt_mac_addr=<hwid-", "wifi_mac_addr=<hwid-", "nmacaddr=<hwid-", "androidboot.btmacaddr=<hwid-"} {
+		if !strings.Contains(got, keep) {
+			t.Errorf("lacks %q: %s", keep, got)
+		}
+	}
+}
