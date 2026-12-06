@@ -176,6 +176,19 @@ inbox を読み、返事を書くのはランチャーで、起動した cc は�
 - 一時停止（PAUSE）は流さず、再開しても同じ印刷として数える。OFFLINE は前の状態のまま。写しが 2 分より古いときはモニターが止まっているとみなして何もしない
 - 直前の状態は `bridge-data\a1-state.json`。同じ状態の繰り返しと再起動で二重に流さない。PTT が止まっていた間に終わった印刷は、次の起動で 1 回だけ流れる。初めて動かしたときは覚えるだけで流さない
 
+## 印刷チェーン（フェーズ3C-2）
+
+声で「クロード、工具掛けの穴の間隔を 26 にして刷って」と頼むと、cc が SolidCraft の設計の名前付きパラメータを変えて 3MF を書き出し、ランチャーがスライスと検査をして、送るかどうかを聞く（所有者の了承 2026-12-06）。`tools/yzrs/print_chain.py`。
+
+- 有効にするのは `cc-launcher.json` の `"print": {"bambu": "<tools\\bambu>", "models": "<Y:\\print-lab\\models>", "solidcraft": "<solidcraft-cli.exe>"}`（任意で `"studio"`、`"python"`）。無ければ今までどおり（印刷の依頼も普通の cc で、何もできずに返る）
+- 印刷の依頼: 本文に「印刷」「プリントして」「刷って」「刷る」「スライス」のどれかがあるもの。cc には今までのファイル操作に加え、`--mcp-config` で SolidCraft だけ（`--allow-path` は作業フォルダ）、`--allowedTools` で open、documents、inspect_design、check_parameters、set_parameter、measure、save、export だけを渡す。batch と execute は渡さない。Bash も渡さない
+- 見張り: SolidCraft はどこの設計でも開け、開いたフォルダに保存できるので、`--settings` に PreToolUse の hook（`print_chain.py guard`）を入れ、作業フォルダの外を指すパスと一覧に無い SolidCraft の操作を拒否する（`--restricted` でも `--settings` は効く）。ランチャーは毎回、hook が外のパスを拒否することを試してから起動し、拒否しなければ起動しない。MCP の設定と hook の設定はランチャーの状態フォルダに置き、cc からは読めない
+- 設計: ランチャーが `models` の各フォルダの .sc と .md を作業フォルダの `models\` に写す。cc が変えてよいのは既存のパラメータの値だけで、新しい形は断る。書き出しは `export\<名前>.3mf`
+- スライスと検査はランチャー: Bambu Studio CLI に `tools\bambu\profiles` を渡し、`--arrange 1`（向きは設計のまま、`--orient` は付けない。`bambu.py slice` は STL を自動で向け直すため使わない）。設計のフォルダに `overrides.json` があれば `bambu.py` と同じ規則で足す。出力は `tools\bambu\out\cc-<名前>-<ID の末尾 6 字>\`。続けて `gcode_check.py`、NG なら断って止める
+- 送る: 返事「〜の準備（50 分、15.7g）が終わりました」と「プリンターに送るなら、10 分以内に F8 で「クロード、送って」と言ってください」が流れる。「送って」「送信して」「プリンターに送って」だけの依頼が F8 のターンから来たときだけ、`bambu.py upload`（ここでも gcode_check）で 1 ファイル送る。呼びかけのターン（依頼ファイルの `"turn": "wake"`）と Vault からの依頼では送らない。1 回の確認で 1 ファイル、10 分で切れる
+- 印刷の開始はしない。送ったあと「本体の画面でファイルを選び、ベッドとフィラメントを確かめてから開始してください」と流す。ベッド、プレート、フィラメント、取り出しは人
+- 上限: 印刷の依頼 1 日 3 回（全体の 5 回に含む）、送信 1 日 3 回。`print_daily_max`、`upload_daily_max` で下げることだけできる。1 回 20 分のうち 5 分はスライスに残す
+
 ## ビルド・PC検証
 
 Go 1.26.8以上。最初に `echod` へ移動する。

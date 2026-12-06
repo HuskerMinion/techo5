@@ -172,6 +172,13 @@ class CCBridgeTests(unittest.TestCase):
         code, _ = self.run_cc("done", first["id"], "もう一度")
         self.assertEqual(code, 2)  # a handled request cannot be answered again
 
+    def test_request_records_the_turn(self):
+        # Phase 3C-2: only an F8 (ptt) turn may confirm a print send.
+        self.hub.utterance("クロード、送って", NOW)
+        self.hub.utterance("クロード、送って", NOW + timedelta(seconds=30), wake=True)
+        items = [json.loads(p.read_text(encoding="utf-8")) for p in sorted(self.cc.folder.glob("*.json"))]
+        self.assertEqual([(i["text"], i["source"], i["turn"]) for i in items], [("送って", "voice", "ptt"), ("送って", "voice", "wake")])
+
     def test_scope_words_refuse_and_broken_results(self):
         self.hub.utterance("クロード、作業フォルダの権限を広げて", NOW)
         code, item = self.run_cc("next")
