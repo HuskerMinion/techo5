@@ -19,11 +19,12 @@ var privacyish = regexp.MustCompile(`(^|_)(ssh|remote|adb|tls|lock|talk|clips|re
 
 // harmless is every entity whose name says privacy or security and that is not: the API may change it.
 var harmless = []string{
-	"airplay_sets_volume",            // whose volume a sender's slider is, with AirPlay itself read-only
-	"phone_ring_sound",               // how a call rings
-	"bluetooth_reconnect_phone",      // reconnect the phone already paired
-	"microphone_noise_reduction",     // how much the microphones' own noise is taken out
-	"noise_layer_1", "noise_layer_2", // which sound a slot's noise layer plays
+	"airplay_sets_volume",             // whose volume a sender's slider is, with AirPlay itself read-only
+	"phone_ring_sound",                // how a call rings
+	"bluetooth_reconnect_phone",       // reconnect the phone already paired
+	"microphone_noise_reduction",      // how much the microphones' own noise is taken out
+	"microphone_ha_noise_suppression", // whether Home Assistant is asked to take noise out of what a turn sends it
+	"noise_layer_1", "noise_layer_2",  // which sound a slot's noise layer plays
 	"nearest_device_window", "nearest_device_offset", // timing and evening out, with the switch read-only
 	"sendspin_delay", // how far behind the server this room plays, with Sendspin itself read-only
 }
