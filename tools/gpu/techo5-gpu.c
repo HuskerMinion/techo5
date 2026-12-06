@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: MIT
 //
 // techo5-gpu: the GPU for echod on the mainline 2nd gen Show 8 (Mali-G72) and 2nd gen Show 5
-// (Mali-T720), through Mesa's panfrost. One process owns the GPU and the panel, and echod asks it, over
-// a SOCK_SEQPACKET socket on fd 3, for two things:
+// (Mali-T720), and on the 1st gen Show 5's vendor kernel (Mali-T720 behind Arm's kbase driver), through
+// Mesa's panfrost. One process owns the GPU and the panel, and echod asks it, over a SOCK_SEQPACKET
+// socket on fd 3, for two things:
 //
 //   - the screen: echod draws its landscape canvas into shared memory as it always has; this uploads
 //     it, draws it rotated onto the portrait panel, and shows it with a page flip at vblank (DRM/KMS
 //     through GBM, so no tearing and no rotation on the cores). A video frame is drawn the same way,
-//     with the canvas's controls blended over it.
+//     with the canvas's controls blended over it. Where the kernel has no DRM (the 1st gen Show 5's)
+//     the panel is the framebuffer device instead: see "the framebuffer's panel" below.
 //   - the camera: a packed 10-bit Bayer frame is unpacked, demosaiced (bilinear, edges mirrored) and
 //     put through echod's tone tables in a fragment shader, and read back as RGBA, or as YUYV for the
 //     Show 8's JPEG encoder.
@@ -26,18 +28,20 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <gbm.h>
+#include <linux/fb.h>
 #include <poll.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <sys/socket.h>
 #include <time.h>
 #include <unistd.h>
 #include <xf86drm.h>
 #include <xf86drmMode.h>
-#if defined(__aarch64__)
+#if defined(__aarch64__) || defined(__ARM_NEON)
 #include <arm_neon.h>
 #endif
 
@@ -45,7 +49,12 @@ enum {
 	OP_HELLO = 1,
 	OP_DISPLAY_OPEN = 2,	// a[0..2] canvas w, h, rotated; fd: the canvas (w*h*4)
 	OP_PRESENT = 3,		// draw the canvas; a[0] bit 0: measure it first, the reply's a[0] then being its
-				// brightest red, green or blue value plus 1
+				// brightest red, green or blue value plus 1; bit 1 (without bit 0): answer as soon
+				// as the canvas has been copied, which frees echod to draw the next frame while
+				// this one is drawn and waits for the panel. The request after it waits for the
+				// frame to be on the panel, and is answered with the frame's error in its own
+				// place if there was one. Only the framebuffer's panel answers early; elsewhere
+				// the bit changes nothing.
 	OP_PRESENT_FRAME = 4,	// a[0..1] frame w, h in panel orientation, a[2..5] overlay rect in canvas
 				// coordinates (x0, y0, x1, y1), a[6] bit 0: the frame's bytes are B, G, R, A (the
 				// framebuffer's order), else R, G, B, A; fd: the frame (w*h*4), passed when it changes
@@ -61,7 +70,34 @@ enum {
 				// GAMMA_LUT): a[0] bit 0 a matrix is given, else the identity; bit 1 curves are given,
 				// else none (the identity, should a curve have been set before); fd: struct color,
 				// passed when it changes. The reply's a[0] is GAMMA_LUT_SIZE, a[1] bit 0 there is a
-				// CTM, bit 1 a GAMMA_LUT. a[0] 0 with no CTM or LUT ever set costs nothing.
+				// CTM, bit 1 a GAMMA_LUT. a[0] 0 with no CTM or LUT ever set costs nothing. On the
+				// framebuffer's panel there are no such blocks: the matrix is applied where the
+				// panel's pixels are drawn (and says so as a CTM), and there are no curves.
+	OP_SYNC = 10,		// nothing of its own: answered once a frame presented early is on the panel
+	// Effects: frames drawn through a fragment shader of echod's own, over the canvas (see "effects").
+	OP_FX_PROGRAM = 11,	// a[0] the program's slot, a[1] 0: a present's, 1: a pass's (OP_FX_PASS), 2:
+				// items' (OP_FX_ITEMS); fd: its source, text. The reply's text is the compiler's
+				// when it is refused (-EINVAL).
+	OP_FX_TEXTURE = 12,	// a[0] a texture's slot, a[1..2] its w, h, a[3] bit 0: read smoothly between its
+				// texels, a[4..5] the rows changed, from and to (0, 0: all); fd: its pixels
+				// (w*h*4, bytes R, G, B, A), passed when the buffer is new. Copied now.
+	OP_FX_PRESENT = 13,	// draw the canvas through a program: a[0] bit 0: the canvas is as it was last
+				// copied (no new copy), bit 1: answer early, as OP_PRESENT's; a[1] the program's
+				// slot, a[2] how many of its parameters (vec4s) are given, a[3] the texture slots
+				// it reads, a bit each; a[4] if not 0, draw the frame again every a[4] ms, its
+				// passes too, for up to a[5] ms or until the next request (an effect that moves by
+				// itself: its programs' `since`); fd: the parameters (floats), passed when the
+				// buffer is new
+	OP_FX_PASS = 14,	// draw a pass's program into a texture now, for a present's program to read: a[0]
+				// the program's slot, a[1] the texture's (one OP_FX_TEXTURE made, not among those
+				// read), a[2] how many parameters, a[3] the textures it reads, as OP_FX_PRESENT's;
+				// a[4], a[5] the rectangle drawn, x0 | y0 << 16 and x1 | y1 << 16 (0, 0: all of
+				// it); fd: the parameters, the same buffer as OP_FX_PRESENT's, taken now
+	OP_FX_ITEMS = 15,	// items for the next present to draw over its frame, each a quad of their own
+				// program's: a[0] the program's slot, a[1] how many items, a[2] how many
+				// parameters, a[3] the textures it reads; a[4] which of FX_ITEMSETS buffers holds
+				// them; a[5] bit 0: fd[0] is the items (12 floats each), bit 1: the next fd is the
+				// parameters' buffer. The items are copied now.
 	OP_LIFT = 9,		// the gain every present from now draws its pixels with, for a backlight turned down
 				// by as much (echod's screen/lift.go): a[0] the gain in 1/65536, 0 or 65536 and
 				// under being none; a[1] bit 0: draw the last canvas again with it now, which is
@@ -142,6 +178,9 @@ static int side_ok(uint32_t v) { return v > 0 && v <= MAX_SIDE; }
 
 // ---- GL ----
 
+// gl_log is what the compiler last said against a shader, for a reply to carry.
+static char gl_log[1024];
+
 static GLuint shader(GLenum type, const char *src)
 {
 	GLuint s = glCreateShader(type);
@@ -150,17 +189,24 @@ static GLuint shader(GLenum type, const char *src)
 	GLint ok;
 	glGetShaderiv(s, GL_COMPILE_STATUS, &ok);
 	if (!ok) {
-		char log[1024];
-		glGetShaderInfoLog(s, sizeof(log), NULL, log);
-		say("shader: %s", log);
+		glGetShaderInfoLog(s, sizeof(gl_log), NULL, gl_log);
+		say("shader: %s", gl_log);
+		glDeleteShader(s);
 		return 0;
 	}
 	return s;
 }
 
-static GLuint program(const char *vs, const char *fs)
+// program links vs and fs, fs with defines ("#define ..." lines, or "") ahead of it.
+static GLuint program(const char *vs, const char *defines, const char *fs)
 {
-	GLuint v = shader(GL_VERTEX_SHADER, vs), f = shader(GL_FRAGMENT_SHADER, fs);
+	char *src = malloc(strlen(defines) + strlen(fs) + 1);
+	if (!src)
+		return 0;
+	strcpy(src, defines);
+	strcat(src, fs);
+	GLuint v = shader(GL_VERTEX_SHADER, vs), f = shader(GL_FRAGMENT_SHADER, src);
+	free(src);
 	if (!v || !f)
 		return 0;
 	GLuint p = glCreateProgram();
@@ -171,9 +217,9 @@ static GLuint program(const char *vs, const char *fs)
 	GLint ok;
 	glGetProgramiv(p, GL_LINK_STATUS, &ok);
 	if (!ok) {
-		char log[1024];
-		glGetProgramInfoLog(p, sizeof(log), NULL, log);
-		say("link: %s", log);
+		glGetProgramInfoLog(p, sizeof(gl_log), NULL, gl_log);
+		say("link: %s", gl_log);
+		glDeleteProgram(p);
 		return 0;
 	}
 	return p;
@@ -183,10 +229,18 @@ static GLuint program(const char *vs, const char *fs)
 // from 0 to 1, bottom-up, interpolated at full precision. Not from gl_FragCoord: OpenGL ES 2.0 gives it
 // only medium precision, a 16-bit float on these GPUs, which cannot hold x + 0.5 past 1024, so on the
 // Show 8 every odd column beyond 1024 came out as its even neighbor.
+//
+// flip turns uv upside down, for a target whose first row in memory is the panel's top one (the
+// framebuffer's panel): the shaders below go on taking uv as a window's, bottom-up.
 static const char *vs_quad =
 	"attribute vec2 pos;\n"
+	"uniform float flip;\n"
 	"varying highp vec2 uv;\n"
-	"void main() { uv = pos * 0.5 + 0.5; gl_Position = vec4(pos, 0.0, 1.0); }\n";
+	"void main() {\n"
+	"  uv = pos * 0.5 + 0.5;\n"
+	"  if (flip > 0.5) uv.y = 1.0 - uv.y;\n"
+	"  gl_Position = vec4(pos, 0.0, 1.0);\n"
+	"}\n";
 
 static void quad(void)
 {
@@ -209,16 +263,28 @@ static void quad(void)
 // not exactly k/255 on every GPU (llvmpipe's is a little under), and the dither's margin is 1/32. A gain of 1 leaves the pixel exactly as it was. Nothing clips that the
 // gain was chosen for (echod keeps the canvas's brightest value times the gain at 255 or under); what is
 // over is held at 255.
+//
+// The two programs that draw the panel's pixels come in variants, picked for each frame by what it
+// needs (panel_program): LIFT when the gain is over 1, TONE when a color matrix is applied here, and,
+// for the canvas, OVER when it is the controls blended over a frame. A shader that tests for these as
+// it runs pays for them on every pixel all the same, a GPU having no cheap branches: on the 1st gen
+// Show 5's Mali-T720 the canvas took 12 ms that way and 3 ms with nothing to test.
 #define LIFT_GLSL \
 	"uniform float gain;\n" \
 	"float bayer2(vec2 a) { return 2.0 * a.x + 3.0 * a.y - 4.0 * a.x * a.y; }\n" \
 	"vec3 lift(vec3 c, vec2 p) {\n" \
-	"  if (gain <= 1.0) return c;\n" \
 	"  vec2 a = mod(floor(p), 4.0);\n" \
 	"  float m = 4.0 * bayer2(mod(a, 2.0)) + bayer2(floor(a / 2.0));\n" \
 	"  vec3 k = floor(c * 255.0 + 0.5);\n" \
 	"  return min(floor(k * gain + (m + 0.5) / 16.0), 255.0) / 255.0;\n" \
 	"}\n"
+
+// The color matrix (OP_COLOR) where the display pipeline has no block for it: applied to what goes to
+// the panel, after the lift. It is linear, so the canvas's controls blended over a frame can each be
+// put through it before the blend.
+#define TONE_GLSL \
+	"uniform mat3 ctm;\n" \
+	"vec3 tone(vec3 c) { return clamp(ctm * c, 0.0, 1.0); }\n"
 
 // The canvas onto the panel: panel pixel (px, py) shows canvas (py, panelW-1-px) when rotated, as
 // hardware/screen's rotate does. The canvas is premultiplied RGBA; the panel has no alpha.
@@ -230,15 +296,32 @@ static const char *fs_canvas =
 	"uniform float panelw;\n"
 	"uniform float panelh;\n"
 	"uniform float rotated;\n"
-	"uniform vec4 clip;\n"		// canvas x0, y0, x1, y1 to draw, or the whole canvas
-	"uniform float blend;\n"	// 1: keep the canvas's alpha, to be blended over a frame
+	"uniform vec4 clip;\n"		// OVER: canvas x0, y0, x1, y1 to draw, its alpha kept for the blend
 	LIFT_GLSL
+	TONE_GLSL
 	"void main() {\n"
 	"  vec2 p = vec2(uv.x * panelw, (1.0 - uv.y) * panelh);\n"
 	"  vec2 c = rotated > 0.5 ? vec2(p.y, panelw - p.x) : p;\n"
+	"#ifdef OVER\n"
 	"  if (c.x < clip.x || c.y < clip.y || c.x >= clip.z || c.y >= clip.w) discard;\n"
+	"#endif\n"
 	"  vec4 t = texture2D(canvas, c / csize);\n"
-	"  gl_FragColor = blend > 0.5 ? vec4(t.rgb * max(gain, 1.0), t.a) : vec4(lift(t.rgb, p), 1.0);\n"
+	"  vec3 v = t.rgb;\n"
+	"#ifdef LIFT\n"
+	"#ifdef OVER\n"
+	"  v *= gain;\n"
+	"#else\n"
+	"  v = lift(v, p);\n"
+	"#endif\n"
+	"#endif\n"
+	"#ifdef TONE\n"
+	"  v = tone(v);\n"
+	"#endif\n"
+	"#ifdef OVER\n"
+	"  gl_FragColor = vec4(v, t.a);\n"
+	"#else\n"
+	"  gl_FragColor = vec4(v, 1.0);\n"
+	"#endif\n"
 	"}\n";
 
 // A video frame, already in the panel's orientation, top row first like the canvas.
@@ -250,10 +333,18 @@ static const char *fs_frame =
 	"uniform float panelh;\n"
 	"uniform float bgra;\n"	// 1: the frame's bytes are B, G, R, A
 	LIFT_GLSL
+	TONE_GLSL
 	"void main() {\n"
 	"  vec2 p = vec2(uv.x * panelw, (1.0 - uv.y) * panelh);\n"
 	"  vec3 c = texture2D(frame, vec2(uv.x, 1.0 - uv.y)).rgb;\n"
-	"  gl_FragColor = vec4(lift(bgra > 0.5 ? c.bgr : c, p), 1.0);\n"
+	"  vec3 v = bgra > 0.5 ? c.bgr : c;\n"
+	"#ifdef LIFT\n"
+	"  v = lift(v, p);\n"
+	"#endif\n"
+	"#ifdef TONE\n"
+	"  v = tone(v);\n"
+	"#endif\n"
+	"  gl_FragColor = vec4(v, 1.0);\n"
 	"}\n";
 
 // The camera, in two passes. Unpack: the raw frame is a LUMINANCE texture of its bytes, bpl wide, four
@@ -363,6 +454,14 @@ static const char *fs_planar =
 	"  gl_FragColor = o;\n"
 	"}\n";
 
+// What an effect may have: programs, textures (its samplers t0 to t7) and parameters (vec4s, p[]).
+#define FX_PROGRAMS 16
+#define FX_TEXTURES 10
+#define FX_PARAMS 32
+#define FX_PASSES 4
+#define FX_ITEMSETS 4
+#define FX_ITEMS 4096
+
 // Extension entry points, looked up at start: the libraries do not export them to link against.
 static PFNEGLCREATEIMAGEKHRPROC create_image;
 static PFNEGLDESTROYIMAGEKHRPROC destroy_image;
@@ -378,6 +477,7 @@ static struct {
 
 	// screen
 	int open;
+	uint32_t pw, ph;	// the panel's size
 	drmModeModeInfo mode;
 	uint32_t conn, crtc;
 	struct gbm_surface *surf;
@@ -388,7 +488,7 @@ static struct {
 	struct shm canvas;
 	GLuint canvas_tex;
 	uint32_t cw, ch, rotated;
-	GLuint p_canvas, p_frame;
+	GLuint p_panel[2][8]; // the canvas's and the frame's programs, by variant (panel_program)
 	struct shm frame;
 	GLuint frame_tex;
 	uint32_t fw, fh;
@@ -400,6 +500,55 @@ static struct {
 	// can draw again from its texture
 	float gain;
 	int canvas_shown;
+
+	// the framebuffer's panel, where there is no DRM: the device (-1 on DRM), its pages mapped, a
+	// line's bytes, how many pages and which is on show, and whether its bytes are B, G, R, A
+	int fb;
+	struct fb_var_screeninfo fb_var;
+	uint8_t *fb_mem;
+	size_t fb_size;
+	uint32_t fb_line, fb_pages, fb_page;
+	int fb_bgra, fb_test;
+	// the picture the panel's pixels are drawn into, and the texture and framebuffer object it is
+	// to GL; page_img when the GPU draws into its memory where it is, else it is read back
+	struct shm page;
+	EGLImageKHR page_img;
+	GLuint page_tex, page_fbo;
+	// the frame as an image the GPU reads where it is (nothing is uploaded), or none
+	EGLImageKHR frame_img;
+	// the color matrix (OP_COLOR), column by column as GL takes it, where the shaders apply it
+	float ctm[9];
+	int ctm_on;
+
+	// effects: each program's source and its variants (by V_LIFT and V_TONE), the textures and their
+	// pixels, the parameters' buffer, and the frame in hand: its program, its parameters as they were
+	// when it was asked for, and the textures it reads
+	char *fx_src[FX_PROGRAMS];
+	int fx_pass[FX_PROGRAMS]; // a pass's program: its one variant is fx_prog[][0]
+	GLuint fx_prog[FX_PROGRAMS][4];
+	GLuint fx_fbo;
+	struct shm fx_mem[FX_TEXTURES];
+	GLuint fx_tex[FX_TEXTURES];
+	uint32_t fx_w[FX_TEXTURES], fx_h[FX_TEXTURES];
+	struct shm fx_params;
+	float fx_p[FX_PARAMS * 4];
+	uint32_t fx_slot, fx_n, fx_reads;
+	// the passes asked for since the last present, and the frame's own, drawn again while it moves by
+	// itself: when it was asked for (`since` counts from then), how often, and until when
+	struct fx_pass {
+		uint32_t slot, to, n, reads, x0, y0, x1, y1;
+		float p[FX_PARAMS * 4];
+	} fx_asked[FX_PASSES], fx_passes[FX_PASSES];
+	int fx_nasked, fx_npasses;
+	// the items asked for since the last present, and the frame's own, by set; each set's vertex buffer
+	struct fx_items {
+		uint32_t slot, n, reads, set, count;
+		float p[FX_PARAMS * 4];
+	} fx_iasked[FX_ITEMSETS], fx_items[FX_ITEMSETS];
+	int fx_niasked, fx_nitems;
+	GLuint fx_vbo[FX_ITEMSETS];
+	struct shm fx_imem[FX_ITEMSETS];
+	double fx_t0, fx_every, fx_until;
 
 	// camera
 	GLuint p_unpack, p_develop, p_yuyv, p_planar;
@@ -414,7 +563,9 @@ static struct {
 	uint32_t dma_w, dma_h;
 	uint32_t dw, dh, dbpl;
 } g = { .drm = -1, .canvas.fd = -1, .frame.fd = -1, .raw.fd = -1, .tables.fd = -1, .out.fd = -1,
-	.color.fd = -1, .gain = 1 };
+	.color.fd = -1, .gain = 1, .fb = -1, .page.fd = -1, .fx_params.fd = -1,
+	.fx_mem = { { .fd = -1 }, { .fd = -1 }, { .fd = -1 }, { .fd = -1 }, { .fd = -1 }, { .fd = -1 }, { .fd = -1 }, { .fd = -1 }, { .fd = -1 }, { .fd = -1 } },
+	.fx_imem = { { .fd = -1 }, { .fd = -1 }, { .fd = -1 }, { .fd = -1 } } };
 
 static GLuint texture(void)
 {
@@ -454,31 +605,68 @@ static int open_card(void)
 	return -ENODEV;
 }
 
+// panel_program is the program that draws the canvas (frame 0) or a video frame (1) onto the panel
+// for what the frame needs now: the lift, the color matrix, and over, the canvas as controls over a
+// frame. Each variant is compiled the first time it is asked for; 0 when it cannot be.
+enum { V_LIFT = 1, V_TONE = 2, V_OVER = 4 };
+
+static GLuint panel_program(int frame, int over)
+{
+	int v = (g.gain > 1 ? V_LIFT : 0) | (g.ctm_on ? V_TONE : 0) | (over && !frame ? V_OVER : 0);
+	if (!g.p_panel[frame][v]) {
+		char defines[64];
+		snprintf(defines, sizeof(defines), "%s%s%s", v & V_LIFT ? "#define LIFT\n" : "",
+			 v & V_TONE ? "#define TONE\n" : "", v & V_OVER ? "#define OVER\n" : "");
+		g.p_panel[frame][v] = program(vs_quad, defines, frame ? fs_frame : fs_canvas);
+	}
+	return g.p_panel[frame][v];
+}
+
+static int fb_start(void);
+static void clock_up(void);
+static void clock_down(void);
+
 static int gl_start(void)
 {
-	g.drm = open_card();
-	if (g.drm < 0) {
-		say("no DRM card with a panel");
-		return g.drm;
-	}
-	g.gbm = gbm_create_device(g.drm);
-	if (!g.gbm)
-		return -ENODEV;
 	PFNEGLGETPLATFORMDISPLAYEXTPROC get = (void *)eglGetProcAddress("eglGetPlatformDisplayEXT");
-	g.dpy = get ? get(EGL_PLATFORM_GBM_KHR, g.gbm, NULL) : eglGetDisplay((EGLNativeDisplayType)g.gbm);
+	// A test's framebuffer is the panel wherever this runs: on a desk too, whose own screen is not
+	// to be taken.
+	g.drm = getenv("TECHO5_GPU_FB_TEST") ? -ENODEV : open_card();
+	if (g.drm < 0 && !getenv("TECHO5_GPU_FB_TEST") && access("/dev/mali0", F_OK)) {
+		// No DRM card and no kbase either: nothing to draw with, and the cores draw (a DRM board whose
+		// card failed to probe stays on them rather than taking its fbdev emulation).
+		say("no DRM card with a panel, and no Mali behind kbase");
+		return -ENODEV;
+	}
+	if (g.drm < 0) {
+		// No DRM: the framebuffer's panel, and GL with no window system under it.
+		int err = fb_start();
+		if (err) {
+			say("no DRM card with a panel, and no framebuffer to draw one on");
+			return err;
+		}
+		clock_up();
+		g.dpy = get ? get(EGL_PLATFORM_SURFACELESS_MESA, EGL_DEFAULT_DISPLAY, NULL) : EGL_NO_DISPLAY;
+	} else {
+		g.gbm = gbm_create_device(g.drm);
+		if (!g.gbm)
+			return -ENODEV;
+		g.dpy = get ? get(EGL_PLATFORM_GBM_KHR, g.gbm, NULL) : eglGetDisplay((EGLNativeDisplayType)g.gbm);
+	}
 	if (g.dpy == EGL_NO_DISPLAY || !eglInitialize(g.dpy, NULL, NULL))
 		return -ENODEV;
 	eglBindAPI(EGL_OPENGL_ES_API);
-	EGLint attrs[] = { EGL_SURFACE_TYPE, EGL_WINDOW_BIT, EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8,
+	EGLint attrs[] = { EGL_SURFACE_TYPE, g.fb >= 0 ? EGL_PBUFFER_BIT : EGL_WINDOW_BIT, EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8,
 		EGL_BLUE_SIZE, 8, EGL_ALPHA_SIZE, 0, EGL_RENDERABLE_TYPE, EGL_OPENGL_ES2_BIT, EGL_NONE };
 	EGLConfig cfgs[64];
 	EGLint n = 0;
 	eglChooseConfig(g.dpy, attrs, cfgs, 64, &n);
-	// The config whose native visual is the scanout format.
+	// The config whose native visual is the scanout format; with no window system, where everything
+	// is drawn into textures, any will do.
 	for (int i = 0; i < n; i++) {
 		EGLint id;
 		eglGetConfigAttrib(g.dpy, cfgs[i], EGL_NATIVE_VISUAL_ID, &id);
-		if (id == GBM_FORMAT_XRGB8888) {
+		if (id == GBM_FORMAT_XRGB8888 || g.fb >= 0) {
 			g.cfg = cfgs[i];
 			break;
 		}
@@ -494,13 +682,11 @@ static int gl_start(void)
 	image_texture = (void *)eglGetProcAddress("glEGLImageTargetTexture2DOES");
 	glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
 	glPixelStorei(GL_PACK_ALIGNMENT, 1);
-	g.p_canvas = program(vs_quad, fs_canvas);
-	g.p_frame = program(vs_quad, fs_frame);
-	g.p_unpack = program(vs_quad, fs_unpack);
-	g.p_develop = program(vs_quad, fs_develop);
-	g.p_yuyv = program(vs_quad, fs_yuyv);
-	g.p_planar = program(vs_quad, fs_planar);
-	if (!g.p_canvas || !g.p_frame || !g.p_unpack || !g.p_develop || !g.p_yuyv || !g.p_planar)
+	g.p_unpack = program(vs_quad, "", fs_unpack);
+	g.p_develop = program(vs_quad, "", fs_develop);
+	g.p_yuyv = program(vs_quad, "", fs_yuyv);
+	g.p_planar = program(vs_quad, "", fs_planar);
+	if (!panel_program(0, 0) || !panel_program(1, 0) || !g.p_unpack || !g.p_develop || !g.p_yuyv || !g.p_planar)
 		return -EINVAL;
 	snprintf(g.gpu, sizeof(g.gpu), "%s", (const char *)glGetString(GL_RENDERER));
 	return 0;
@@ -534,6 +720,72 @@ static uint32_t bo_fb(struct gbm_bo *bo)
 static void color_props(void);
 static int set_color(uint32_t flags, const struct color *c);
 
+// kms_open finds the panel's connector, CRTC and mode, and makes the window the panel is drawn in.
+static int kms_open(void)
+{
+	drmModeRes *res = drmModeGetResources(g.drm);
+	if (!res)
+		return -ENODEV;
+	drmModeConnector *conn = NULL;
+	for (int c = 0; c < res->count_connectors; c++) {
+		conn = drmModeGetConnector(g.drm, res->connectors[c]);
+		if (conn && conn->connection == DRM_MODE_CONNECTED && conn->count_modes)
+			break;
+		drmModeFreeConnector(conn);
+		conn = NULL;
+	}
+	if (!conn) {
+		drmModeFreeResources(res);
+		return -ENODEV;
+	}
+	drmModeEncoder *enc = conn->encoder_id ? drmModeGetEncoder(g.drm, conn->encoder_id) : NULL;
+	uint32_t crtc = enc && enc->crtc_id ? enc->crtc_id : res->count_crtcs > 0 ? res->crtcs[0] : 0;
+	drmModeFreeEncoder(enc);
+	if (!crtc) {
+		drmModeFreeConnector(conn);
+		drmModeFreeResources(res);
+		return -ENODEV;
+	}
+	g.mode = conn->modes[0];
+	for (int m = 0; m < conn->count_modes; m++)
+		if (conn->modes[m].type & DRM_MODE_TYPE_PREFERRED)
+			g.mode = conn->modes[m];
+	g.conn = conn->connector_id;
+	g.crtc = crtc;
+	drmModeFreeConnector(conn);
+	drmModeFreeResources(res);
+	g.surf = gbm_surface_create(g.gbm, g.mode.hdisplay, g.mode.vdisplay, GBM_FORMAT_XRGB8888,
+				    GBM_BO_USE_SCANOUT | GBM_BO_USE_RENDERING);
+	if (!g.surf)
+		return -ENOMEM;
+	g.esurf = eglCreateWindowSurface(g.dpy, g.cfg, (EGLNativeWindowType)g.surf, NULL);
+	if (g.esurf == EGL_NO_SURFACE) {
+		gbm_surface_destroy(g.surf);
+		g.surf = NULL;
+		return -ENOMEM;
+	}
+	g.pw = g.mode.hdisplay, g.ph = g.mode.vdisplay;
+	return 0;
+}
+
+static int fb_open(void);
+static int panel(void);
+static EGLImageKHR image_of(int fd, uint32_t w, uint32_t h, int bgra);
+
+// The canvas is drawn from a copy taken at each present, its texture's own storage, never from echod's
+// memory where it is, on the framebuffer's panel either. echod goes on drawing the next frame while
+// this one is on its way to the panel (an early present), and the lift draws the last one again from
+// the copy. And the kernel driver there (kbase) ends a job by dropping whatever the processor has
+// written, and not yet let out of its caches, to memory it lent the GPU for the job: strokes echod
+// made meanwhile would be lost from the canvas itself. A copy into a buffer of this process's own for
+// the GPU to read in place was tried and is no quicker than the upload (2.3 ms against 2.1 for the
+// Show 5's canvas).
+static void canvas_take(void)
+{
+	glBindTexture(GL_TEXTURE_2D, g.canvas_tex);
+	glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, g.cw, g.ch, GL_RGBA, GL_UNSIGNED_BYTE, g.canvas.p);
+}
+
 static int display_open(struct req *r, int *fd, struct rep *out)
 {
 	uint32_t w = r->a[0], h = r->a[1];
@@ -543,60 +795,29 @@ static int display_open(struct req *r, int *fd, struct rep *out)
 	if (err)
 		return err;
 	if (!g.open) {
-		drmModeRes *res = drmModeGetResources(g.drm);
-		if (!res)
-			return -ENODEV;
-		drmModeConnector *conn = NULL;
-		for (int c = 0; c < res->count_connectors; c++) {
-			conn = drmModeGetConnector(g.drm, res->connectors[c]);
-			if (conn && conn->connection == DRM_MODE_CONNECTED && conn->count_modes)
-				break;
-			drmModeFreeConnector(conn);
-			conn = NULL;
-		}
-		if (!conn) {
-			drmModeFreeResources(res);
-			return -ENODEV;
-		}
-		drmModeEncoder *enc = conn->encoder_id ? drmModeGetEncoder(g.drm, conn->encoder_id) : NULL;
-		uint32_t crtc = enc && enc->crtc_id ? enc->crtc_id : res->count_crtcs > 0 ? res->crtcs[0] : 0;
-		drmModeFreeEncoder(enc);
-		if (!crtc) {
-			drmModeFreeConnector(conn);
-			drmModeFreeResources(res);
-			return -ENODEV;
-		}
-		g.mode = conn->modes[0];
-		for (int m = 0; m < conn->count_modes; m++)
-			if (conn->modes[m].type & DRM_MODE_TYPE_PREFERRED)
-				g.mode = conn->modes[m];
-		g.conn = conn->connector_id;
-		g.crtc = crtc;
-		drmModeFreeConnector(conn);
-		drmModeFreeResources(res);
-		g.surf = gbm_surface_create(g.gbm, g.mode.hdisplay, g.mode.vdisplay, GBM_FORMAT_XRGB8888,
-					    GBM_BO_USE_SCANOUT | GBM_BO_USE_RENDERING);
-		if (!g.surf)
-			return -ENOMEM;
-		g.esurf = eglCreateWindowSurface(g.dpy, g.cfg, (EGLNativeWindowType)g.surf, NULL);
-		if (g.esurf == EGL_NO_SURFACE) {
-			gbm_surface_destroy(g.surf);
-			g.surf = NULL;
-			return -ENOMEM;
-		}
+		if ((err = g.fb >= 0 ? fb_open() : kms_open()))
+			return err;
 		g.canvas_tex = texture();
 		g.open = 1;
-		color_props();
-		if (g.ctm_set || g.lut_set)
-			set_color(0, NULL);
+		if (g.fb < 0) {
+			color_props();
+			if (g.ctm_set || g.lut_set)
+				set_color(0, NULL);
+		}
 	}
 	g.cw = w, g.ch = h, g.rotated = r->a[2] & 1;
-	if (!eglMakeCurrent(g.dpy, g.esurf, g.esurf, g.ctx))
-		return -EIO;
+	if ((err = panel()))
+		return err;
+	if (g.fb >= 0 && !g.fb_test) {
+		// echod may have shown pages of its own since this last did.
+		struct fb_var_screeninfo v;
+		if (!ioctl(g.fb, FBIOGET_VSCREENINFO, &v))
+			g.fb_page = v.yoffset / g.ph < g.fb_pages ? v.yoffset / g.ph : 0;
+	}
 	glBindTexture(GL_TEXTURE_2D, g.canvas_tex);
 	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, g.cw, g.ch, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
 	g.canvas_shown = 0;
-	out->a[0] = g.mode.hdisplay, out->a[1] = g.mode.vdisplay, out->a[2] = g.mode.vrefresh;
+	out->a[0] = g.pw, out->a[1] = g.ph, out->a[2] = g.fb >= 0 ? 60 : g.mode.vrefresh;
 	return 0;
 }
 
@@ -615,8 +836,12 @@ static int vblank_running(void)
 
 // show swaps the drawn buffer onto the panel: the first time with a mode set, after that with a page
 // flip, waiting for it so the caller is paced by the panel and the buffer it frees is truly free.
+static int fb_show(void);
+
 static int show(void)
 {
+	if (g.fb >= 0)
+		return fb_show();
 	if (!eglSwapBuffers(g.dpy, g.esurf))
 		return -EIO;
 	struct gbm_bo *bo = gbm_surface_lock_front_buffer(g.surf);
@@ -654,20 +879,51 @@ static int show(void)
 	return err;
 }
 
-static void draw_canvas(float blend, float x0, float y0, float x1, float y1)
+// panel makes the panel's pixels what is drawn on next: the window on DRM, else the page's picture.
+static int panel(void)
 {
-	glUseProgram(g.p_canvas);
+	if (g.fb >= 0) {
+		if (!eglMakeCurrent(g.dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, g.ctx))
+			return -EIO;
+		glBindFramebuffer(GL_FRAMEBUFFER, g.page_fbo);
+	} else {
+		if (!eglMakeCurrent(g.dpy, g.esurf, g.esurf, g.ctx))
+			return -EIO;
+		glBindFramebuffer(GL_FRAMEBUFFER, 0);
+	}
+	glViewport(0, 0, g.pw, g.ph);
+	glDisable(GL_BLEND);
+	return 0;
+}
+
+// panel_uniforms gives prog, one of the two that draw the panel's pixels, what both take.
+// A variant has only the uniforms it uses; the others' locations are -1, which GL ignores.
+static void panel_uniforms(GLuint prog)
+{
+	glUniform1f(glGetUniformLocation(prog, "panelw"), g.pw);
+	glUniform1f(glGetUniformLocation(prog, "panelh"), g.ph);
+	glUniform1f(glGetUniformLocation(prog, "gain"), g.gain);
+	glUniform1f(glGetUniformLocation(prog, "flip"), g.fb >= 0);
+	glUniformMatrix3fv(glGetUniformLocation(prog, "ctm"), 1, GL_FALSE, g.ctm);
+}
+
+// draw_canvas draws the canvas onto the panel: all of it, or, with over, its rectangle x0, y0 to x1, y1
+// with its alpha, for the blend over a frame. False if the program could not be made.
+static int draw_canvas(int over, float x0, float y0, float x1, float y1)
+{
+	GLuint prog = panel_program(0, over);
+	if (!prog)
+		return 0;
+	glUseProgram(prog);
 	glActiveTexture(GL_TEXTURE0);
 	glBindTexture(GL_TEXTURE_2D, g.canvas_tex);
-	glUniform1i(glGetUniformLocation(g.p_canvas, "canvas"), 0);
-	glUniform2f(glGetUniformLocation(g.p_canvas, "csize"), g.cw, g.ch);
-	glUniform1f(glGetUniformLocation(g.p_canvas, "panelw"), g.mode.hdisplay);
-	glUniform1f(glGetUniformLocation(g.p_canvas, "panelh"), g.mode.vdisplay);
-	glUniform1f(glGetUniformLocation(g.p_canvas, "rotated"), g.rotated);
-	glUniform4f(glGetUniformLocation(g.p_canvas, "clip"), x0, y0, x1, y1);
-	glUniform1f(glGetUniformLocation(g.p_canvas, "blend"), blend);
-	glUniform1f(glGetUniformLocation(g.p_canvas, "gain"), g.gain);
+	glUniform1i(glGetUniformLocation(prog, "canvas"), 0);
+	glUniform2f(glGetUniformLocation(prog, "csize"), g.cw, g.ch);
+	glUniform1f(glGetUniformLocation(prog, "rotated"), g.rotated);
+	glUniform4f(glGetUniformLocation(prog, "clip"), x0, y0, x1, y1);
+	panel_uniforms(prog);
 	quad();
+	return 1;
 }
 
 // brightest is the highest red, green or blue value of n RGBA pixels: what the lift may raise to 255.
@@ -677,7 +933,7 @@ static unsigned brightest(const uint8_t *p, size_t n)
 {
 	size_t i = 0, bytes = n * 4;
 	unsigned top = 0;
-#if defined(__aarch64__)
+#if defined(__aarch64__) || defined(__ARM_NEON)
 	static const uint8_t rgb[16] = { 255, 255, 255, 0, 255, 255, 255, 0, 255, 255, 255, 0, 255, 255, 255, 0 };
 	uint8x16_t m0 = vdupq_n_u8(0), m1 = m0, m2 = m0, m3 = m0;
 	for (; i + 64 <= bytes; i += 64) {
@@ -686,8 +942,16 @@ static unsigned brightest(const uint8_t *p, size_t n)
 		m2 = vmaxq_u8(m2, vld1q_u8(p + i + 32));
 		m3 = vmaxq_u8(m3, vld1q_u8(p + i + 48));
 	}
-	m0 = vmaxq_u8(vmaxq_u8(m0, m1), vmaxq_u8(m2, m3));
-	top = vmaxvq_u8(vandq_u8(m0, vld1q_u8(rgb)));
+	m0 = vandq_u8(vmaxq_u8(vmaxq_u8(m0, m1), vmaxq_u8(m2, m3)), vld1q_u8(rgb));
+#if defined(__aarch64__)
+	top = vmaxvq_u8(m0);
+#else
+	uint8_t each[16]; // 32-bit NEON has no maximum across a vector
+	vst1q_u8(each, m0);
+	for (int k = 0; k < 16; k++)
+		if (each[k] > top)
+			top = each[k];
+#endif
 #endif
 	for (; i < bytes; i++)
 		if (i % 4 != 3 && p[i] > top)
@@ -695,17 +959,19 @@ static unsigned brightest(const uint8_t *p, size_t n)
 	return top;
 }
 
+// later is what a request already answered still has to do (an early present's drawing), run before
+// the next request is read.
+static int (*later)(void);
+
 // redraw draws the canvas last presented again, from its texture, with the gain as it is now.
 static int redraw(void)
 {
 	if (!g.open || !g.canvas_shown)
 		return -EAGAIN;
-	if (!eglMakeCurrent(g.dpy, g.esurf, g.esurf, g.ctx))
+	if (panel())
 		return -EIO;
-	glBindFramebuffer(GL_FRAMEBUFFER, 0);
-	glViewport(0, 0, g.mode.hdisplay, g.mode.vdisplay);
-	glDisable(GL_BLEND);
-	draw_canvas(0, 0, 0, g.cw, g.ch);
+	if (!draw_canvas(0, 0, 0, g.cw, g.ch))
+		return -EINVAL;
 	return show();
 }
 
@@ -722,17 +988,18 @@ static int present(struct req *r, struct rep *out)
 {
 	if (!g.open)
 		return -ENODEV;
-	if (!eglMakeCurrent(g.dpy, g.esurf, g.esurf, g.ctx))
+	if (panel())
 		return -EIO;
 	if (r->a[0] & 1)
 		out->a[0] = brightest(g.canvas.p, (size_t)g.cw * g.ch) + 1;
 	g.canvas_shown = 1;
-	glBindTexture(GL_TEXTURE_2D, g.canvas_tex);
-	glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, g.cw, g.ch, GL_RGBA, GL_UNSIGNED_BYTE, g.canvas.p);
-	glBindFramebuffer(GL_FRAMEBUFFER, 0);
-	glViewport(0, 0, g.mode.hdisplay, g.mode.vdisplay);
-	glDisable(GL_BLEND);
-	draw_canvas(0, 0, 0, g.cw, g.ch);
+	canvas_take();
+	if (g.fb >= 0 && (r->a[0] & 3) == 2) {
+		later = redraw;
+		return 0;
+	}
+	if (!draw_canvas(0, 0, 0, g.cw, g.ch))
+		return -EINVAL;
 	return show();
 }
 
@@ -743,39 +1010,52 @@ static int present_frame(struct req *r, int *fd)
 	uint32_t w = r->a[0], h = r->a[1];
 	if (!side_ok(w) || !side_ok(h))
 		return -EINVAL;
+	int had = g.frame.fd;
 	int err = shm_take(&g.frame, fd, (uint64_t)w * h * 4);
 	if (err)
 		return err;
-	if (!eglMakeCurrent(g.dpy, g.esurf, g.esurf, g.ctx))
+	if (panel())
 		return -EIO;
-	if (!g.frame_tex)
+	// The frame where it is, as the canvas is, when its buffer or size is new; else uploaded.
+	if (g.frame.fd != had || w != g.fw || h != g.fh) {
+		if (g.frame_tex)
+			glDeleteTextures(1, &g.frame_tex);
 		g.frame_tex = texture();
-	glBindTexture(GL_TEXTURE_2D, g.frame_tex);
-	if (w != g.fw || h != g.fh) {
-		glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+		if (g.frame_img != EGL_NO_IMAGE_KHR)
+			destroy_image(g.dpy, g.frame_img);
+		g.frame_img = g.fb >= 0 ? image_of(g.frame.fd, w, h, 0) : EGL_NO_IMAGE_KHR;
+		if (g.frame_img != EGL_NO_IMAGE_KHR) {
+			image_texture(GL_TEXTURE_2D, g.frame_img);
+			if (glGetError() != GL_NO_ERROR) {
+				destroy_image(g.dpy, g.frame_img);
+				g.frame_img = EGL_NO_IMAGE_KHR;
+			}
+		}
+		if (g.frame_img == EGL_NO_IMAGE_KHR)
+			glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
 		g.fw = w, g.fh = h;
 	}
-	glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, g.frame.p);
-	glBindFramebuffer(GL_FRAMEBUFFER, 0);
-	glViewport(0, 0, g.mode.hdisplay, g.mode.vdisplay);
-	glDisable(GL_BLEND);
-	glUseProgram(g.p_frame);
-	glUniform1i(glGetUniformLocation(g.p_frame, "frame"), 0);
-	glUniform2f(glGetUniformLocation(g.p_frame, "fsize"), w, h);
-	glUniform1f(glGetUniformLocation(g.p_frame, "panelw"), g.mode.hdisplay);
-	glUniform1f(glGetUniformLocation(g.p_frame, "panelh"), g.mode.vdisplay);
-	glUniform1f(glGetUniformLocation(g.p_frame, "gain"), g.gain);
-	glUniform1f(glGetUniformLocation(g.p_frame, "bgra"), r->a[6] & 1);
+	glBindTexture(GL_TEXTURE_2D, g.frame_tex);
+	if (g.frame_img == EGL_NO_IMAGE_KHR)
+		glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, g.frame.p);
+	GLuint prog = panel_program(1, 0);
+	if (!prog)
+		return -EINVAL;
+	glUseProgram(prog);
+	glUniform1i(glGetUniformLocation(prog, "frame"), 0);
+	glUniform1f(glGetUniformLocation(prog, "bgra"), r->a[6] & 1);
+	panel_uniforms(prog);
 	g.canvas_shown = 0;
 	quad();
 	if (r->a[4] > r->a[2] && r->a[5] > r->a[3]) {
 		// The controls: the canvas's rectangle, premultiplied, over the frame.
-		glBindTexture(GL_TEXTURE_2D, g.canvas_tex);
-		glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, g.cw, g.ch, GL_RGBA, GL_UNSIGNED_BYTE, g.canvas.p);
+		canvas_take();
 		glEnable(GL_BLEND);
 		glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
-		draw_canvas(1, r->a[2], r->a[3], r->a[4], r->a[5]);
+		int drawn = draw_canvas(1, r->a[2], r->a[3], r->a[4], r->a[5]);
 		glDisable(GL_BLEND);
+		if (!drawn)
+			return -EINVAL;
 	}
 	return show();
 }
@@ -785,6 +1065,8 @@ static int blank(int off)
 {
 	if (!g.open)
 		return -ENODEV;
+	if (g.fb >= 0)
+		return -ENOSYS; // the framebuffer's panel is echod's to switch, as it was
 	drmModeConnector *conn = drmModeGetConnector(g.drm, g.conn);
 	if (!conn)
 		return -ENODEV;
@@ -798,6 +1080,738 @@ static int blank(int off)
 	}
 	drmModeFreeConnector(conn);
 	return err;
+}
+
+// ---- effects ----
+//
+// A frame echod has more to than its canvas: a light moving over the page, a card of frosted glass, a
+// page pushed aside. Drawn on the cores those are most of what a moving screen costs (the Rainbow turn
+// screen takes three of the Show 5's four cores); here they are a fragment shader of echod's own, run
+// for every pixel of the panel over the canvas, which then holds the page alone and is copied only
+// when the page changes. This knows nothing of any one effect: echod gives the shader's source, the
+// pictures it reads and its numbers, and the look stays where the screen's code is.
+//
+// A program's source defines
+//
+//	vec3 fx(vec2 c)
+//
+// the color of the canvas's pixel at c (in canvas pixels, x across and y down, a pixel's middle at .5).
+// It has page(c), the canvas there, read smoothly between pixels; csize, the canvas's size; p[], its
+// parameters; and t0 to t7, its textures. Turning the canvas onto the panel, the lift and the color
+// matrix are done round it here, as for a plain canvas.
+//
+// What need not be worked out at every pixel of the panel can be drawn first into a texture at a size
+// of its own, by a pass: a program whose source defines
+//
+//	vec4 pass(vec2 c)
+//
+// the texture's pixel at c (in its pixels, x across and y down from its first row, a pixel's middle
+// at .5), with the same page(c), csize (the canvas's), p[] and textures. A frame's passes are drawn as
+// they are asked for, before its present.
+static const char *fs_fx_head =
+	"precision highp float;\n"
+	"varying highp vec2 uv;\n"
+	"uniform sampler2D canvas, t0, t1, t2, t3, t4, t5, t6, t7, t8, t9;\n"
+	"uniform vec2 csize;\n"
+	"uniform float panelw, panelh, rotated;\n"
+	"uniform vec4 p[32];\n"
+	"uniform float since;\n"
+	LIFT_GLSL
+	TONE_GLSL
+	"vec3 page(vec2 c) { return texture2D(canvas, c / csize).rgb; }\n"
+	"#line 1\n";
+
+static const char *fs_pass_tail =
+	"\nvoid main() {\n"
+	"  gl_FragColor = pass(gl_FragCoord.xy);\n"
+	"}\n";
+
+static const char *fs_fx_tail =
+	"\nvoid main() {\n"
+	"  vec2 pp = vec2(uv.x * panelw, (1.0 - uv.y) * panelh);\n"
+	"  vec2 c = rotated > 0.5 ? vec2(pp.y, panelw - pp.x) : pp;\n"
+	"  vec3 v = fx(c);\n"
+	"#ifdef LIFT\n"
+	"  v = lift(v, pp);\n"
+	"#endif\n"
+	"#ifdef TONE\n"
+	"  v = tone(v);\n"
+	"#endif\n"
+	"  gl_FragColor = vec4(v, 1.0);\n"
+	"}\n";
+
+// Items: quads drawn over a frame, each placed by its program's vertex half from its own numbers and
+// `since`, and colored by its fragment half, premultiplied, laid over what is there. One source has
+// both halves, the vertex one under #ifdef VERTEX; it defines void item(), which sets gl_Position (at(c)
+// is where the canvas's pixel c is, for it) and whatever it hands on, and vec4 color(). Each item is four
+// vec4s: corner (0 or 1 each way, the same for the item's four corners otherwise) and a0 to a2, its own.
+static const char *vs_items_head =
+	"precision highp float;\n"
+	"attribute vec2 corner;\n"
+	"attribute vec4 a0, a1, a2;\n"
+	"uniform vec2 csize;\n"
+	"uniform float panelw, panelh, rotated, flip, since;\n"
+	"uniform vec4 p[32];\n"
+	"vec4 at(vec2 c) {\n"
+	"  vec2 pp = rotated > 0.5 ? vec2(panelw - c.y, c.x) : c;\n"
+	"  return vec4(2.0 * pp.x / panelw - 1.0, flip > 0.5 ? 2.0 * pp.y / panelh - 1.0 : 1.0 - 2.0 * pp.y / panelh, 0.0, 1.0);\n"
+	"}\n"
+	"#define VERTEX\n"
+	"#line 1\n";
+
+static const char *vs_items_tail = "\nvoid main() { item(); }\n";
+
+static const char *fs_items_tail =
+	"\nvoid main() {\n"
+	"  vec4 c = color();\n"
+	"#ifdef TONE\n"
+	"  c.rgb = tone(c.rgb);\n"
+	"#endif\n"
+	"  gl_FragColor = c;\n"
+	"}\n";
+
+static GLuint items_program(const char *src, int v)
+{
+	size_t nv = strlen(vs_items_head) + strlen(src) + strlen(vs_items_tail) + 1;
+	size_t nf = strlen("#define TONE\n") + strlen(fs_fx_head) + strlen(src) + strlen(fs_items_tail) + 1;
+	char *vs = malloc(nv), *fs = malloc(nf);
+	GLuint p = 0;
+	if (vs && fs) {
+		snprintf(vs, nv, "%s%s%s", vs_items_head, src, vs_items_tail);
+		snprintf(fs, nf, "%s%s%s%s", v & V_TONE ? "#define TONE\n" : "", fs_fx_head, src, fs_items_tail);
+		GLuint a = shader(GL_VERTEX_SHADER, vs), b = shader(GL_FRAGMENT_SHADER, fs);
+		if (a && b) {
+			p = glCreateProgram();
+			glAttachShader(p, a);
+			glAttachShader(p, b);
+			glBindAttribLocation(p, 0, "corner");
+			glBindAttribLocation(p, 1, "a0");
+			glBindAttribLocation(p, 2, "a1");
+			glBindAttribLocation(p, 3, "a2");
+			glLinkProgram(p);
+			GLint ok;
+			glGetProgramiv(p, GL_LINK_STATUS, &ok);
+			if (!ok) {
+				glGetProgramInfoLog(p, sizeof(gl_log), NULL, gl_log);
+				say("link: %s", gl_log);
+				glDeleteProgram(p);
+				p = 0;
+			}
+		}
+	}
+	free(vs);
+	free(fs);
+	return p;
+}
+
+// fx_program is slot's program for the lift and the color matrix as they are now, compiled the first
+// time each is needed; 0 when it cannot be.
+static GLuint fx_program(uint32_t slot)
+{
+	int v = g.fx_pass[slot] == 1 ? 0 : g.fx_pass[slot] == 2 ? (g.ctm_on ? V_TONE : 0) : (g.gain > 1 ? V_LIFT : 0) | (g.ctm_on ? V_TONE : 0);
+	if (!g.fx_src[slot])
+		return 0;
+	if (!g.fx_prog[slot][v] && g.fx_pass[slot] == 2)
+		g.fx_prog[slot][v] = items_program(g.fx_src[slot], v);
+	if (!g.fx_prog[slot][v]) {
+		const char *tail = g.fx_pass[slot] ? fs_pass_tail : fs_fx_tail;
+		size_t n = strlen(fs_fx_head) + strlen(g.fx_src[slot]) + strlen(tail) + 1;
+		char *src = malloc(n);
+		if (!src)
+			return 0;
+		snprintf(src, n, "%s%s%s", fs_fx_head, g.fx_src[slot], tail);
+		g.fx_prog[slot][v] = program(vs_quad, v & V_LIFT ? (v & V_TONE ? "#define LIFT\n#define TONE\n" : "#define LIFT\n")
+								 : (v & V_TONE ? "#define TONE\n" : ""), src);
+		free(src);
+	}
+	return g.fx_prog[slot][v];
+}
+
+// fx_current makes GL's context current for work that draws nothing on the panel.
+static int fx_current(void)
+{
+	if (g.open)
+		return panel();
+	return eglMakeCurrent(g.dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, g.ctx) ? 0 : -EIO;
+}
+
+static int fx_set_program(struct req *r, int *fd, struct rep *out)
+{
+	uint32_t slot = r->a[0];
+	if (slot >= FX_PROGRAMS || *fd < 0)
+		return -EINVAL;
+	off_t size = lseek(*fd, 0, SEEK_END);
+	if (size <= 0 || size > 1 << 20)
+		return -EINVAL;
+	char *src = malloc(size + 1);
+	if (!src)
+		return -ENOMEM;
+	ssize_t n = pread(*fd, src, size, 0);
+	if (n != size) {
+		free(src);
+		return -EIO;
+	}
+	src[size] = 0;
+	if (fx_current()) {
+		free(src);
+		return -EIO;
+	}
+	for (int v = 0; v < 4; v++)
+		if (g.fx_prog[slot][v]) {
+			glDeleteProgram(g.fx_prog[slot][v]);
+			g.fx_prog[slot][v] = 0;
+		}
+	free(g.fx_src[slot]);
+	g.fx_src[slot] = src;
+	g.fx_pass[slot] = r->a[1] <= 2 ? r->a[1] : 0;
+	// Compiled now, so that a shader this GPU's compiler will not take is refused here, with what
+	// the compiler said, and not at the first frame it is wanted for.
+	gl_log[0] = 0;
+	if (!fx_program(slot)) {
+		snprintf(out->text, sizeof(out->text), "%s", gl_log);
+		free(g.fx_src[slot]);
+		g.fx_src[slot] = NULL;
+		return -EINVAL;
+	}
+	return 0;
+}
+
+static int fx_set_texture(struct req *r, int *fd)
+{
+	uint32_t slot = r->a[0], w = r->a[1], h = r->a[2], y0 = r->a[4], y1 = r->a[5];
+	if (slot >= FX_TEXTURES || !side_ok(w) || !side_ok(h) || y0 > y1 || y1 > h)
+		return -EINVAL;
+	int err = shm_take(&g.fx_mem[slot], fd, (uint64_t)w * h * 4);
+	if (err)
+		return err;
+	if (fx_current())
+		return -EIO;
+	int fresh = !g.fx_tex[slot] || w != g.fx_w[slot] || h != g.fx_h[slot];
+	if (!g.fx_tex[slot])
+		g.fx_tex[slot] = texture();
+	glBindTexture(GL_TEXTURE_2D, g.fx_tex[slot]);
+	GLint filter = r->a[3] & 1 ? GL_LINEAR : GL_NEAREST;
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, filter);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, filter);
+	const uint8_t *px = g.fx_mem[slot].p;
+	if (fresh)
+		glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, px);
+	else if (y1 == 0)
+		glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, px);
+	else if (y1 > y0)
+		glTexSubImage2D(GL_TEXTURE_2D, 0, 0, y0, w, y1 - y0, GL_RGBA, GL_UNSIGNED_BYTE, px + (size_t)y0 * w * 4);
+	g.fx_w[slot] = w, g.fx_h[slot] = h;
+	return glGetError() == GL_NO_ERROR ? 0 : -EIO;
+}
+
+// fx_draw_with draws prog over the viewport as it is set, with the textures in reads, the canvas and
+// n parameters.
+static void fx_draw_with(GLuint prog, uint32_t reads, uint32_t n, const float *params)
+{
+	glUseProgram(prog);
+	for (uint32_t i = 0; i < FX_TEXTURES; i++) {
+		if (!(reads >> i & 1))
+			continue;
+		char name[4] = { 't', '0' + i, 0 };
+		glActiveTexture(GL_TEXTURE1 + i);
+		glBindTexture(GL_TEXTURE_2D, g.fx_tex[i]);
+		glUniform1i(glGetUniformLocation(prog, name), 1 + i);
+	}
+	glActiveTexture(GL_TEXTURE0);
+	glBindTexture(GL_TEXTURE_2D, g.canvas_tex);
+	// Smoothly between the canvas's pixels, for an effect that moves the page; at a pixel's middle
+	// that is the pixel itself. A plain present reads it as it is, and says so again (draw_canvas).
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+	glUniform1i(glGetUniformLocation(prog, "canvas"), 0);
+	glUniform2f(glGetUniformLocation(prog, "csize"), g.cw, g.ch);
+	glUniform1f(glGetUniformLocation(prog, "since"), (float)((now_ms() - g.fx_t0) / 1000));
+	if (n)
+		glUniform4fv(glGetUniformLocation(prog, "p"), n, params);
+	quad();
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+}
+
+// fx_items_draw lays a set of items over what the panel's target has.
+static int fx_items_draw(const struct fx_items *it)
+{
+	GLuint prog = fx_program(it->slot);
+	if (!prog || it->set >= FX_ITEMSETS || !g.fx_vbo[it->set])
+		return -EINVAL;
+	if (!it->count)
+		return 0;
+	glUseProgram(prog);
+	glUniform1f(glGetUniformLocation(prog, "rotated"), g.rotated);
+	panel_uniforms(prog);
+	glEnable(GL_BLEND);
+	glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+	glBindBuffer(GL_ARRAY_BUFFER, g.fx_vbo[it->set]);
+	const GLsizei stride = 14 * sizeof(float);
+	glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, stride, (void *)0);
+	for (int a = 1; a <= 3; a++) {
+		glVertexAttribPointer(a, 4, GL_FLOAT, GL_FALSE, stride, (void *)(uintptr_t)((2 + 4 * (a - 1)) * sizeof(float)));
+		glEnableVertexAttribArray(a);
+	}
+	glEnableVertexAttribArray(0);
+	// The textures, the canvas and the numbers, as a frame's program has them; drawn as triangles.
+	for (uint32_t i = 0; i < FX_TEXTURES; i++) {
+		if (!(it->reads >> i & 1))
+			continue;
+		char name[4] = { 't', '0' + i, 0 };
+		glActiveTexture(GL_TEXTURE1 + i);
+		glBindTexture(GL_TEXTURE_2D, g.fx_tex[i]);
+		glUniform1i(glGetUniformLocation(prog, name), 1 + i);
+	}
+	glActiveTexture(GL_TEXTURE0);
+	glBindTexture(GL_TEXTURE_2D, g.canvas_tex);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+	glUniform1i(glGetUniformLocation(prog, "canvas"), 0);
+	glUniform2f(glGetUniformLocation(prog, "csize"), g.cw, g.ch);
+	glUniform1f(glGetUniformLocation(prog, "since"), (float)((now_ms() - g.fx_t0) / 1000));
+	if (it->n)
+		glUniform4fv(glGetUniformLocation(prog, "p"), it->n, it->p);
+	glDrawArrays(GL_TRIANGLES, 0, it->count * 6);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+	for (int a = 1; a <= 3; a++)
+		glDisableVertexAttribArray(a);
+	glBindBuffer(GL_ARRAY_BUFFER, 0); // quad() draws from memory of this process's again
+	glDisable(GL_BLEND);
+	return glGetError() == GL_NO_ERROR ? 0 : -EIO;
+}
+
+static int fx_items_take(struct req *r, int *fds)
+{
+	uint32_t slot = r->a[0], count = r->a[1], n = r->a[2], reads = r->a[3], set = r->a[4], has = r->a[5];
+	if (!g.open)
+		return -ENODEV;
+	if (slot >= FX_PROGRAMS || !g.fx_src[slot] || g.fx_pass[slot] != 2 || count > FX_ITEMS || n > FX_PARAMS ||
+	    reads >> FX_TEXTURES || set >= FX_ITEMSETS)
+		return -EINVAL;
+	for (uint32_t i = 0; i < FX_TEXTURES; i++)
+		if ((reads >> i & 1) && !g.fx_tex[i])
+			return -EINVAL;
+	int k = 0, err = 0;
+	int none = -1;
+	int *items = has & 1 ? &fds[k++] : &none;
+	if (count && (err = shm_take(&g.fx_imem[set], items, (uint64_t)count * 12 * sizeof(float))))
+		return err;
+	int *params = has & 2 ? &fds[k] : &none;
+	if (n && (err = shm_take(&g.fx_params, params, (uint64_t)n * 4 * sizeof(float))))
+		return err;
+	if (fx_current())
+		return -EIO;
+	// Six corners an item, two triangles, each corner with the item's numbers.
+	float *v = count ? malloc((size_t)count * 6 * 14 * sizeof(float)) : NULL;
+	if (count && !v)
+		return -ENOMEM;
+	static const float corners[6][2] = { { 0, 0 }, { 1, 0 }, { 0, 1 }, { 1, 0 }, { 1, 1 }, { 0, 1 } };
+	const float *src = g.fx_imem[set].p;
+	for (uint32_t i = 0; i < count; i++)
+		for (int c = 0; c < 6; c++) {
+			float *o = v + ((size_t)i * 6 + c) * 14;
+			o[0] = corners[c][0], o[1] = corners[c][1];
+			memcpy(o + 2, src + (size_t)i * 12, 12 * sizeof(float));
+		}
+	if (!g.fx_vbo[set])
+		glGenBuffers(1, &g.fx_vbo[set]);
+	glBindBuffer(GL_ARRAY_BUFFER, g.fx_vbo[set]);
+	glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)count * 6 * 14 * sizeof(float), v, GL_STATIC_DRAW);
+	glBindBuffer(GL_ARRAY_BUFFER, 0);
+	free(v);
+	struct fx_items it = { .slot = slot, .n = n, .reads = reads, .set = set, .count = count };
+	if (n)
+		memcpy(it.p, g.fx_params.p, (size_t)n * 4 * sizeof(float));
+	if (g.fx_niasked < FX_ITEMSETS)
+		g.fx_iasked[g.fx_niasked++] = it;
+	return glGetError() == GL_NO_ERROR ? 0 : -EIO;
+}
+
+// fx_draw draws the frame in hand and shows it.
+static int fx_draw(void)
+{
+	if (panel())
+		return -EIO;
+	GLuint prog = fx_program(g.fx_slot);
+	if (!prog || g.fx_pass[g.fx_slot])
+		return -EINVAL;
+	glUseProgram(prog);
+	glUniform1f(glGetUniformLocation(prog, "rotated"), g.rotated);
+	panel_uniforms(prog);
+	fx_draw_with(prog, g.fx_reads, g.fx_n, g.fx_p);
+	for (int i = 0; i < g.fx_nitems; i++) {
+		int err = fx_items_draw(&g.fx_items[i]);
+		if (err)
+			return err;
+	}
+	return show();
+}
+
+// fx_pass_again draws a pass as it was asked for, its `since` from the frame's start.
+static int fx_pass_again(const struct fx_pass *ps)
+{
+	GLuint prog = fx_program(ps->slot);
+	if (!prog || !g.fx_tex[ps->to])
+		return -EINVAL;
+	if (!g.fx_fbo)
+		glGenFramebuffers(1, &g.fx_fbo);
+	glBindFramebuffer(GL_FRAMEBUFFER, g.fx_fbo);
+	glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, g.fx_tex[ps->to], 0);
+	if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
+		return -EIO;
+	glViewport(0, 0, g.fx_w[ps->to], g.fx_h[ps->to]);
+	glDisable(GL_BLEND);
+	// gl_FragCoord's rows are the texture's own from its first: drawn and read in the same order.
+	glEnable(GL_SCISSOR_TEST);
+	glScissor(ps->x0, ps->y0, ps->x1 - ps->x0, ps->y1 - ps->y0);
+	fx_draw_with(prog, ps->reads, ps->n, ps->p);
+	glDisable(GL_SCISSOR_TEST);
+	return glGetError() == GL_NO_ERROR ? 0 : -EIO;
+}
+
+static int fx_pass_draw(struct req *r, int *fd)
+{
+	uint32_t slot = r->a[0], to = r->a[1], n = r->a[2], reads = r->a[3];
+	if (!g.open)
+		return -ENODEV;
+	if (slot >= FX_PROGRAMS || !g.fx_src[slot] || !g.fx_pass[slot] || to >= FX_TEXTURES || !g.fx_tex[to] ||
+	    (reads >> to & 1) || n > FX_PARAMS || reads >> FX_TEXTURES)
+		return -EINVAL;
+	for (uint32_t i = 0; i < FX_TEXTURES; i++)
+		if ((reads >> i & 1) && !g.fx_tex[i])
+			return -EINVAL;
+	uint32_t w = g.fx_w[to], h = g.fx_h[to];
+	uint32_t x0 = r->a[4] & 0xffff, y0 = r->a[4] >> 16, x1 = r->a[5] & 0xffff, y1 = r->a[5] >> 16;
+	if (!r->a[5])
+		x0 = y0 = 0, x1 = w, y1 = h;
+	if (x0 >= x1 || y0 >= y1 || x1 > w || y1 > h)
+		return -EINVAL;
+	int err = n ? shm_take(&g.fx_params, fd, (uint64_t)n * 4 * sizeof(float)) : 0;
+	if (err)
+		return err;
+	// Kept for the frame, should it move by itself (OP_FX_PRESENT's a[4]); more than FX_PASSES and it
+	// is drawn once only.
+	struct fx_pass ps = { .slot = slot, .to = to, .n = n, .reads = reads, .x0 = x0, .y0 = y0, .x1 = x1, .y1 = y1 };
+	if (n)
+		memcpy(ps.p, g.fx_params.p, (size_t)n * 4 * sizeof(float));
+	if (!g.fx_nasked)
+		g.fx_t0 = now_ms(); // the frame's clock starts with its first pass
+	if (g.fx_nasked < FX_PASSES)
+		g.fx_asked[g.fx_nasked] = ps;
+	g.fx_nasked++;
+	if (fx_current())
+		return -EIO;
+	return fx_pass_again(&ps);
+}
+
+static int fx_present(struct req *r, int *fd)
+{
+	uint32_t flags = r->a[0], slot = r->a[1], n = r->a[2], reads = r->a[3];
+	if (!g.open)
+		return -ENODEV;
+	if (slot >= FX_PROGRAMS || !g.fx_src[slot] || n > FX_PARAMS || reads >> FX_TEXTURES)
+		return -EINVAL;
+	for (uint32_t i = 0; i < FX_TEXTURES; i++)
+		if ((reads >> i & 1) && !g.fx_tex[i])
+			return -EINVAL;
+	int err = n ? shm_take(&g.fx_params, fd, (uint64_t)n * 4 * sizeof(float)) : 0;
+	if (err)
+		return err;
+	if (panel())
+		return -EIO;
+	if (!(flags & 1))
+		canvas_take();
+	// The numbers as they are now: echod writes the next frame's while this one is drawn.
+	if (n)
+		memcpy(g.fx_p, g.fx_params.p, (size_t)n * 4 * sizeof(float));
+	g.fx_slot = slot, g.fx_n = n, g.fx_reads = reads;
+	g.canvas_shown = 0; // the panel shows more than the canvas: the lift does not draw it again
+	// The frame's passes, for drawing it again; a frame that moves by itself starts its clock here.
+	g.fx_npasses = g.fx_nasked <= FX_PASSES ? g.fx_nasked : 0;
+	memcpy(g.fx_passes, g.fx_asked, sizeof(g.fx_asked[0]) * g.fx_npasses);
+	int moves = r->a[4] && g.fx_nasked <= FX_PASSES;
+	g.fx_nasked = 0;
+	g.fx_nitems = g.fx_niasked;
+	memcpy(g.fx_items, g.fx_iasked, sizeof(g.fx_iasked[0]) * g.fx_nitems);
+	g.fx_niasked = 0;
+	if (!g.fx_npasses)
+		g.fx_t0 = now_ms();
+	g.fx_every = moves ? r->a[4] : 0;
+	g.fx_until = g.fx_t0 + r->a[5];
+	if (g.fb >= 0 && (flags & 2)) {
+		later = fx_draw;
+		return 0;
+	}
+	return fx_draw();
+}
+
+// fx_again draws the frame in hand again, its passes first, as it is at `since` now: a frame that moves
+// by itself, between requests.
+static int fx_again(void)
+{
+	if (fx_current())
+		return -EIO;
+	for (int i = 0; i < g.fx_npasses; i++) {
+		int err = fx_pass_again(&g.fx_passes[i]);
+		if (err)
+			return err;
+	}
+	return fx_draw();
+}
+
+// fx_wait is how long to wait for a request before the frame in hand is drawn again, in ms; -1: for
+// as long as it takes, nothing moving.
+static int fx_wait(void)
+{
+	if (!g.fx_every)
+		return -1;
+	double t = now_ms();
+	if (t >= g.fx_until) {
+		g.fx_every = 0;
+		return -1;
+	}
+	double next = g.fx_t0 + g.fx_every * (double)(int64_t)((t - g.fx_t0) / g.fx_every + 1);
+	return next > t ? (int)(next - t + 0.999) : 0;
+}
+
+// ---- the framebuffer's panel ----
+//
+// The 1st gen Show 5's kernel is Amazon's 4.9, with no DRM: its GPU is behind Arm's kbase driver
+// (which Mesa's panfrost drives through its kbase backend, tools/linux/patches/mesa) and its panel is
+// /dev/fb0, three pages that echod writes and pans between when it draws on the cores. Here the GPU
+// draws the panel's pixels into a picture in shared memory, a memfd given to GL as an EGL image, which
+// that backend has the GPU write where it is; the finished picture is copied to the page not on show,
+// about a millisecond for the Show 5's 480x960, and panned to, which waits for the panel's refresh. A
+// video frame is given to GL the same
+// way, so the GPU reads it where echod wrote it: echod writes the next one only once this has
+// answered, with the frame on the panel. The canvas is uploaded (canvas_take says why).
+//
+// Should the driver not take a memfd as an image, each falls back on its own to what works anywhere:
+// the frame is uploaded, and the page is read back with glReadPixels (slowly).
+
+#define FOURCC(a, b, c, d) ((uint32_t)(a) | (uint32_t)(b) << 8 | (uint32_t)(c) << 16 | (uint32_t)(d) << 24)
+
+// image_of is an EGL image of the w x h pixels in fd, four bytes each (B, G, R, A when bgra, else R, G,
+// B, A), for the GPU to use where they are. EGL_NO_IMAGE_KHR where that cannot be: a driver that takes
+// only dma-bufs, or pixels that do not fill whole pages.
+static EGLImageKHR image_of(int fd, uint32_t w, uint32_t h, int bgra)
+{
+	const char *ext = eglQueryString(g.dpy, EGL_EXTENSIONS);
+	if (fd < 0 || !create_image || !image_texture || !ext || !strstr(ext, "EGL_EXT_image_dma_buf_import") ||
+	    (uint64_t)w * h * 4 % (uint64_t)sysconf(_SC_PAGESIZE))
+		return EGL_NO_IMAGE_KHR;
+	const EGLint attrs[] = {
+		EGL_WIDTH, (EGLint)w, EGL_HEIGHT, (EGLint)h,
+		EGL_LINUX_DRM_FOURCC_EXT, (EGLint)(bgra ? FOURCC('A', 'R', '2', '4') : FOURCC('A', 'B', '2', '4')),
+		EGL_DMA_BUF_PLANE0_FD_EXT, fd,
+		EGL_DMA_BUF_PLANE0_OFFSET_EXT, 0,
+		EGL_DMA_BUF_PLANE0_PITCH_EXT, (EGLint)(w * 4),
+		EGL_NONE };
+	return create_image(g.dpy, EGL_NO_CONTEXT, EGL_LINUX_DMA_BUF_EXT, NULL, attrs);
+}
+
+// fb_test is TECHO5_GPU_FB_TEST=WxH:file, for tests: the file stands in for the framebuffer, a panel
+// of W x H with as many pages as the file holds, bytes B, G, R, A, and showing a page is nothing
+// more than having written it. With it the whole of this path runs anywhere GL does, on a software
+// renderer too.
+static int fb_test(const char *spec)
+{
+	unsigned w = 0, h = 0;
+	int at = 0;
+	if (sscanf(spec, "%ux%u:%n", &w, &h, &at) < 2 || !at || !side_ok(w) || !side_ok(h))
+		return -EINVAL;
+	int fd = open(spec + at, O_RDWR | O_CLOEXEC);
+	if (fd < 0)
+		return -errno;
+	size_t page = (size_t)w * h * 4;
+	off_t size = lseek(fd, 0, SEEK_END);
+	if (size < (off_t)page) {
+		close(fd);
+		return -EINVAL;
+	}
+	void *mem = mmap(NULL, size - size % page, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+	if (mem == MAP_FAILED) {
+		close(fd);
+		return -ENOMEM;
+	}
+	g.fb = fd, g.fb_mem = mem, g.fb_size = size - size % page, g.fb_test = 1;
+	g.fb_line = w * 4, g.fb_pages = size / page, g.fb_bgra = 1;
+	g.pw = w, g.ph = h;
+	return 0;
+}
+
+// fb_start opens the framebuffer and maps its pages: 32 bits a pixel, bytes B, G, R, A or R, G, B, A.
+// The GPU's clock on the 1st gen Show 5's kernel. Its table (/proc/gpufreq/gpufreq_opp_dump) has 520,
+// 416 and 299 MHz, all at the same voltage, and its frequency follows a utilization that Arm's own
+// user-space driver reports: with Mesa it stays at the lowest. So while this draws, the GPU is kept at
+// the table's highest; the kernel's thermal and power limits still cap it (mt_gpufreq_target), and an
+// idle GPU is powered off whatever its clock. Put back to the lowest when this exits; a reboot does
+// too. TECHO5_GPU_CLOCK=off leaves it alone, and a test's stand-in panel does unless it is set.
+static const char *const gpufreq_keep = "/proc/gpufreq/gpufreq_opp_freq";
+static int gpufreq_low;
+
+static int gpufreq_write(int khz)
+{
+	int fd = open(gpufreq_keep, O_WRONLY | O_CLOEXEC);
+	if (fd < 0)
+		return -errno;
+	char s[16];
+	int n = snprintf(s, sizeof(s), "%d", khz);
+	int err = write(fd, s, n) == n ? 0 : -EIO;
+	close(fd);
+	return err;
+}
+
+static void clock_up(void)
+{
+	// The kernel's own DVFS chooses the clock unless TECHO5_GPU_CLOCK=max asks for the highest (for a
+	// bench): held at the top the T720 runs hotter for no gain at the paces echod draws at.
+	const char *want = getenv("TECHO5_GPU_CLOCK");
+	if (!want || strcmp(want, "max"))
+		return;
+	FILE *f = fopen("/proc/gpufreq/gpufreq_opp_dump", "re");
+	if (!f)
+		return;
+	int hi = 0, lo = 0, khz;
+	char line[128];
+	while (fgets(line, sizeof(line), f)) {
+		const char *at = strstr(line, "freq = ");
+		if (at && sscanf(at, "freq = %d", &khz) == 1 && khz > 0) {
+			hi = khz > hi ? khz : hi;
+			lo = !lo || khz < lo ? khz : lo;
+		}
+	}
+	fclose(f);
+	if (hi && !gpufreq_write(hi)) {
+		gpufreq_low = lo;
+		say("GPU clock kept at %d MHz (lowest %d)", hi / 1000, lo / 1000);
+	}
+}
+
+static void clock_down(void)
+{
+	if (gpufreq_low) {
+		gpufreq_write(gpufreq_low);
+		gpufreq_write(0); // and the kernel's own choice again
+		gpufreq_low = 0;
+	}
+}
+
+static int fb_start(void)
+{
+	const char *test = getenv("TECHO5_GPU_FB_TEST");
+	if (test)
+		return fb_test(test);
+	int fd = open("/dev/fb0", O_RDWR | O_CLOEXEC);
+	if (fd < 0)
+		return -errno;
+	struct fb_var_screeninfo v;
+	struct fb_fix_screeninfo f;
+	if (ioctl(fd, FBIOGET_VSCREENINFO, &v) || ioctl(fd, FBIOGET_FSCREENINFO, &f)) {
+		close(fd);
+		return -ENODEV;
+	}
+	int bgra = v.red.offset == 16 && v.green.offset == 8 && v.blue.offset == 0;
+	int rgba = v.red.offset == 0 && v.green.offset == 8 && v.blue.offset == 16;
+	if (v.bits_per_pixel != 32 || (!bgra && !rgba) || !side_ok(v.xres) || !side_ok(v.yres) ||
+	    f.line_length < v.xres * 4) {
+		say("a framebuffer of %ux%u at %u bits, red at bit %u: not one this draws on", v.xres, v.yres,
+		    v.bits_per_pixel, v.red.offset);
+		close(fd);
+		return -ENODEV;
+	}
+	size_t page = (size_t)f.line_length * v.yres;
+	uint32_t pages = v.yres_virtual / v.yres;
+	if (f.smem_len && (size_t)f.smem_len < page * pages)
+		pages = f.smem_len / page;
+	if (pages < 1)
+		pages = 1;
+	void *mem = mmap(NULL, page * pages, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+	if (mem == MAP_FAILED) {
+		close(fd);
+		return -ENOMEM;
+	}
+	g.fb = fd, g.fb_var = v, g.fb_mem = mem, g.fb_size = page * pages;
+	g.fb_line = f.line_length, g.fb_pages = pages, g.fb_bgra = bgra;
+	g.fb_page = v.yoffset / v.yres < pages ? v.yoffset / v.yres : 0;
+	g.pw = v.xres, g.ph = v.yres;
+	return 0;
+}
+
+// fb_open makes the picture the panel's pixels are drawn into.
+static int fb_open(void)
+{
+	size_t size = (size_t)g.pw * g.ph * 4;
+	int fd = memfd_create("techo5-page", MFD_CLOEXEC);
+	if (fd < 0)
+		return -errno;
+	if (ftruncate(fd, size)) {
+		close(fd);
+		return -ENOMEM;
+	}
+	void *p = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+	if (p == MAP_FAILED) {
+		close(fd);
+		return -ENOMEM;
+	}
+	g.page.fd = fd, g.page.p = p, g.page.size = size;
+	if (!eglMakeCurrent(g.dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, g.ctx))
+		return -EIO;
+	g.page_tex = texture();
+	g.page_img = image_of(fd, g.pw, g.ph, g.fb_bgra);
+	if (g.page_img != EGL_NO_IMAGE_KHR) {
+		image_texture(GL_TEXTURE_2D, g.page_img);
+		if (glGetError() != GL_NO_ERROR) {
+			destroy_image(g.dpy, g.page_img);
+			g.page_img = EGL_NO_IMAGE_KHR;
+		}
+	}
+	if (g.page_img == EGL_NO_IMAGE_KHR) {
+		say("the GPU cannot draw into shared memory here: every frame is read back");
+		glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, g.pw, g.ph, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+	}
+	glGenFramebuffers(1, &g.page_fbo);
+	glBindFramebuffer(GL_FRAMEBUFFER, g.page_fbo);
+	glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, g.page_tex, 0);
+	return glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE ? 0 : -EINVAL;
+}
+
+// fb_show puts the drawn picture on the page not on show, and pans to it.
+static int fb_show(void)
+{
+	double t0 = debug ? now_ms() : 0;
+	if (g.page_img != EGL_NO_IMAGE_KHR) {
+		glFinish(); // the picture is whole in its memory once the GPU is done
+	} else {
+		glReadPixels(0, 0, g.pw, g.ph, GL_RGBA, GL_UNSIGNED_BYTE, g.page.p);
+		if (g.fb_bgra)
+			for (size_t i = 0; i < g.page.size; i += 4) {
+				uint8_t *q = (uint8_t *)g.page.p + i, t = q[0];
+				q[0] = q[2], q[2] = t;
+			}
+	}
+	if (glGetError() != GL_NO_ERROR)
+		return -EIO;
+	double t1 = debug ? now_ms() : 0;
+	uint32_t next = g.fb_pages > 1 ? (g.fb_page + 1) % g.fb_pages : 0;
+	uint8_t *dst = g.fb_mem + (size_t)next * g.ph * g.fb_line;
+	const uint8_t *src = g.page.p;
+	if (g.fb_line == g.pw * 4)
+		memcpy(dst, src, g.page.size);
+	else
+		for (uint32_t y = 0; y < g.ph; y++)
+			memcpy(dst + (size_t)y * g.fb_line, src + (size_t)y * g.pw * 4, (size_t)g.pw * 4);
+	double t2 = debug ? now_ms() : 0;
+	struct fb_var_screeninfo v = g.fb_var;
+	v.xoffset = 0, v.yoffset = next * g.ph;
+	if (!g.fb_test && ioctl(g.fb, FBIOPAN_DISPLAY, &v))
+		return -errno;
+	g.fb_page = next;
+	if (debug)
+		say("show: the GPU %.2f ms, copy to page %u %.2f ms, pan %.2f ms", t1 - t0, next, t2 - t1, now_ms() - t2);
+	return 0;
 }
 
 // ---- color ----
@@ -896,6 +1910,20 @@ static int color(struct req *r, int *fd, struct rep *out)
 	int err = 0;
 	if (flags && (err = shm_take(&g.color, fd, sizeof(struct color))))
 		return err;
+	if (g.fb >= 0) {
+		// No color blocks behind the framebuffer: the matrix goes into the shaders that draw the
+		// panel's pixels, and what is on the panel is drawn again with it, as a block would have
+		// changed it without a new frame.
+		const struct color *c = g.color.p;
+		g.ctm_on = 0;
+		for (int i = 0; (flags & 1) && i < 9; i++) {
+			g.ctm[i % 3 * 3 + i / 3] = c->m[i] / 65536.0f;
+			if (c->m[i] != (i % 4 == 0 ? 65536 : 0))
+				g.ctm_on = 1;
+		}
+		out->a[0] = 0, out->a[1] = 1;
+		return g.canvas_shown ? redraw() : 0;
+	}
 	err = set_color(flags, g.color.p);
 	out->a[0] = g.lut_size;
 	out->a[1] = (g.ctm_prop ? 1 : 0) | (g.lut_prop ? 2 : 0);
@@ -1127,8 +2155,14 @@ static int receive(int sock, struct req *r, int fds[3])
 static int reset_color(void)
 {
 	g.drm = open_card();
-	if (g.drm < 0)
-		return 1;
+	if (g.drm < 0) { // the framebuffer's panel has no color blocks to keep anything
+		if (getenv("TECHO5_GPU_FB_TEST"))
+			return 0;
+		if (access("/dev/mali0", F_OK))
+			return 1; // a DRM board whose card is gone: not the framebuffer path's to answer for
+		gpufreq_write(0); // a helper killed with the clock held leaves it to the kernel again
+		return !access("/dev/fb0", F_OK) ? 0 : 1;
+	}
 	drmModeRes *res = drmModeGetResources(g.drm);
 	if (!res)
 		return 1;
@@ -1159,10 +2193,23 @@ int main(int argc, char **argv)
 		return reset_color();
 	int sock = 3;
 	debug = getenv("TECHO5_GPU_DEBUG") != NULL;
-	int err = gl_start();
+	int err = gl_start(), deferred = 0;
 	struct req r;
 	int fds[3];
 	for (;;) {
+		// A frame that moves by itself is drawn again on its clock until a request comes.
+		int wait = fx_wait();
+		if (wait >= 0) {
+			struct pollfd pf = { sock, POLLIN, 0 };
+			int ready = poll(&pf, 1, wait);
+			if (ready == 0) {
+				// Stopped by a failure, which the next request is told of.
+				if (err || deferred || (deferred = fx_again()))
+					g.fx_every = 0;
+				continue;
+			}
+		}
+		g.fx_every = 0; // any request ends it
 		int got = receive(sock, &r, fds);
 		if (got <= 0)
 			break;
@@ -1170,6 +2217,10 @@ int main(int argc, char **argv)
 		int out_fd = -1;
 		if (err)
 			out.status = err;
+		else if (deferred)
+			// The frame presented early before this request did not reach the panel: said here,
+			// with nothing of this request done.
+			out.status = deferred, deferred = 0;
 		else
 			switch (r.op) {
 			case OP_HELLO:
@@ -1196,6 +2247,23 @@ int main(int argc, char **argv)
 			case OP_LIFT:
 				out.status = lift(&r);
 				break;
+			case OP_SYNC:
+				break;
+			case OP_FX_PROGRAM:
+				out.status = fx_set_program(&r, &fds[0], &out);
+				break;
+			case OP_FX_TEXTURE:
+				out.status = fx_set_texture(&r, &fds[0]);
+				break;
+			case OP_FX_PRESENT:
+				out.status = fx_present(&r, &fds[0]);
+				break;
+			case OP_FX_PASS:
+				out.status = fx_pass_draw(&r, &fds[0]);
+				break;
+			case OP_FX_ITEMS:
+				out.status = fx_items_take(&r, fds);
+				break;
 			default:
 				out.status = -ENOSYS;
 			}
@@ -1218,6 +2286,11 @@ int main(int argc, char **argv)
 			close(out_fd);
 		if (sent != sizeof(out))
 			break;
+		if (later) {
+			deferred = later();
+			later = NULL;
+		}
 	}
+	clock_down();
 	return 0;
 }

@@ -145,10 +145,10 @@ athena|skylight|thinksmart)
 	echo "== ffmpeg64: sha256 $(sha256sum "$F64" | cut -d' ' -f1)"
 	;;
 esac
-# athena's GPU helper and the lean Mesa it loads (tools/gpu/build.sh and tools/linux/build-mesa.sh, both
-# armv7): with them echod draws the screen on the Mali-G72 where the kernel has panfrost, and on the cores
+# athena's and the Skylight's GPU helper and the lean Mesa it loads (tools/gpu/build.sh and
+# tools/linux/build-mesa.sh, both armv7): with them echod draws the screen on the Mali-G72 or G52 where the kernel has panfrost, and on the cores
 # where it has not (hardware/screen). Shipped when both are there; one without the other is a mistake.
-if [ "$board" = athena ]; then
+if [ "$board" = athena ] || [ "$board" = skylight ]; then
 	G=$ROOT/bin/techo5-gpu-arm M=$ROOT/bin/techo5-mesa-arm.tar.gz
 	if [ -e "$G" ] && [ -e "$M" ]; then
 		# An ELF32 for ARM (class 1, e_machine 40), like the rest of the userspace
@@ -163,6 +163,8 @@ if [ "$board" = athena ]; then
 	else
 		echo "== no GPU helper (bin/techo5-gpu-arm, bin/techo5-mesa-arm.tar.gz): the screen is drawn on the cores"
 	fi
+fi
+if [ "$board" = athena ]; then
 	# The JPEG decoder (tools/jpeg/build.sh, armv7, static, libjpeg-turbo in it): photos and camera pictures
 	# decode on it, and with image/jpeg in the daemon where it is not there (lib/fastjpeg).
 	J=$ROOT/bin/techo5-jpeg-arm

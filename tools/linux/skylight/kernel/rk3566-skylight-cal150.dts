@@ -226,6 +226,12 @@
 	};
 };
 
+/* The Mali-G52 2EE, on the RK809's DCDC2 as on the CB2, for panfrost (techo5-gpu). */
+&gpu {
+	mali-supply = <&vdd_gpu>;
+	status = "okay";
+};
+
 &saradc {
 	vref-supply = <&vcca_1v8>;
 	status = "okay";

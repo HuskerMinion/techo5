@@ -7,6 +7,7 @@ import (
 	"image"
 	"log/slog"
 	"time"
+	"unsafe"
 
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/gpu"
 )
@@ -39,6 +40,10 @@ type gpuState struct {
 	since   time.Time     // when it last took the panel
 	retryAt time.Time     // when to try it again, while the cores draw; zero: never
 	wait    time.Duration // the wait after the last failure
+	ahead   bool          // the last frame was presented ahead, and may not be on the panel yet
+	// noEffects: the helper knows no effects (effect.go).
+	noEffects   bool
+	effectShown bool // the last present was an effect (PresentEffect)
 }
 
 // useGPU moves the canvas into the helper's shared memory, and has the helper drive the panel when it
@@ -86,6 +91,7 @@ func (d *Device) enterGPU() error {
 		return errPanelMode
 	}
 	d.gpu = disp
+	d.gpuPath.noEffects = false // another helper, perhaps
 	d.gpuPath.since = time.Now()
 	d.gpuPath.retryAt = time.Time{}
 	d.tintTable = nil // the pipeline tints from now, with the tint as it is now
@@ -117,6 +123,23 @@ func (d *Device) retryGPU() {
 	}
 }
 
+// pageOnShow reads again which page of the framebuffer is on show. Where the helper draws on the
+// framebuffer's own pages (the 1st gen Show 5, whose kernel has no DRM for it to take the panel with) it
+// pans between them as Present does, so the page this last showed need not be the one showing now, and
+// the cores' first frame would be painted in view.
+func (d *Device) pageOnShow() {
+	if d.f == nil || d.out != nil || d.pages <= 1 {
+		return
+	}
+	var v varInfo
+	if err := ioctl(d.f.Fd(), fbioGetVScreenInfo, unsafe.Pointer(&v)); err != nil {
+		return
+	}
+	if page := int(v.Yoffset) / max(d.panelH, 1); page < d.pages {
+		d.page, d.v.Yoffset = page, v.Yoffset
+	}
+}
+
 // gpuSource is what the GPU path shows: the canvas, or, with a filter on, the canvas through it into
 // the display's staging picture, so the helper reads the filtered rows where they were written.
 func (d *Device) gpuSource() *image.RGBA {
@@ -138,6 +161,7 @@ func samePix(a, b *image.RGBA) bool {
 // presentGPU is Present on the GPU; false when there is no GPU path, or it just failed and the
 // framebuffer takes over from this frame.
 func (d *Device) presentGPU() bool {
+	d.gpuPath.effectShown = false
 	d.retryGPU()
 	if d.gpu == nil {
 		return false
@@ -151,7 +175,15 @@ func (d *Device) presentGPU() bool {
 		if measure {
 			return d.gpu.PresentMeasured(src)
 		}
-		return -1, d.gpu.Present(src)
+		if lit.gain != 1 {
+			// The lift is on its way out: each step's backlight is written once its frame is on the
+			// panel (lit.present, whose lock this runs under).
+			return -1, d.gpu.Present(src)
+		}
+		// Nothing waits for this frame: the next is drawn while it goes to the panel, as on the
+		// cores, where the turn onto the page happens meanwhile.
+		d.gpuPath.ahead = true
+		return -1, d.gpu.PresentAhead(src)
 	})
 	if err != nil {
 		d.leaveGPU(err)
@@ -160,9 +192,24 @@ func (d *Device) presentGPU() bool {
 	return true
 }
 
+// settleGPU waits for a frame the GPU was given ahead (presentGPU) to be on the panel. One that did not
+// get there takes the screen back to the cores, and is the error.
+func (d *Device) settleGPU() error {
+	if d.gpu == nil || !d.gpuPath.ahead {
+		return nil
+	}
+	d.gpuPath.ahead = false
+	err := d.gpu.Sync()
+	if err != nil {
+		d.leaveGPU(err)
+	}
+	return err
+}
+
 // presentFrameGPU is PresentFrame on the GPU, frame being in the panel's orientation and laid out as
 // PixFmt says (the framebuffer's order, which the GPU takes as it is).
 func (d *Device) presentFrameGPU(frame []byte, over image.Rectangle) bool {
+	d.gpuPath.effectShown = false
 	d.retryGPU()
 	if d.gpu == nil {
 		return false
@@ -191,6 +238,8 @@ func (d *Device) leaveGPU(err error) {
 		slog.Warn("screen: the panel's color could not be put back; a tint may show twice", "err", err)
 	}
 	d.gpu = nil
+	g.ahead = false
+	d.pageOnShow()
 	useLift(nil)
 	d.tintTable = tintTable(d.tint) // a tint the pipeline was showing is drawn on the cores now
 	if st, err := g.disp.Staging(); err == nil && samePix(d.filter.filtered, st) {

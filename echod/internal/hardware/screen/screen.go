@@ -145,6 +145,9 @@ type Device struct {
 	yielded bool
 	revoked bool
 	granted []savedNode
+
+	// frames sums up what Present showed, for the log (frames.go).
+	frames frameStats
 }
 
 // SetFilter lays f over every row of the canvas on its way to the panel, a row of four-byte RGBA
@@ -276,7 +279,9 @@ func (d *Device) Present() error {
 		return nil
 	}
 	err := d.settle()
+	began := time.Now()
 	if d.presentGPU() {
+		d.frames.add(time.Since(began), true)
 		return err
 	}
 	// The tint is laid on here, on the caller's goroutine: the canvas is put back before the next frame
@@ -291,6 +296,7 @@ func (d *Device) Present() error {
 		if e := d.present(img); e != nil {
 			return e
 		}
+		d.frames.add(time.Since(began), false)
 		return err
 	}
 	if d.staged == nil || d.staged.Rect != img.Rect {
@@ -304,6 +310,7 @@ func (d *Device) Present() error {
 	d.pending = done
 	go func() {
 		d.pendErr = d.present(staged)
+		d.frames.add(time.Since(began), false) // settle is what lets the next Present at it again
 		close(done)
 	}()
 	return err
@@ -311,7 +318,13 @@ func (d *Device) Present() error {
 
 // Settle waits for the last Present to reach the panel, and says if it failed: for whatever has to
 // happen only once the frame is showing, such as lighting the backlight over it.
-func (d *Device) Settle() error { return d.settle() }
+func (d *Device) Settle() error {
+	err := d.settle()
+	if e := d.settleGPU(); err == nil {
+		err = e
+	}
+	return err
+}
 
 // settle waits for the frame being put on the panel, if one is, and says if it failed.
 func (d *Device) settle() error {
@@ -573,6 +586,7 @@ func (d *Device) Blank() {
 // Close unmaps and closes the framebuffer. The last frame stays on the panel; Blank first to clear it.
 func (d *Device) Close() error {
 	_ = d.settle()
+	_ = d.settleGPU() // the last frame stays on the panel: it has to be there first
 	if d.gpuPath.disp != nil {
 		d.gpuPath.disp.Release(errors.New("screen: closed"))
 		d.gpu = nil

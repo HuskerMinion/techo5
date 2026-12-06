@@ -110,6 +110,8 @@ func (d *Device) Yield(uid uint32) (PanelInfo, error) {
 				slog.Warn("screen: could not reset panel color before handoff", "err", err)
 			}
 			d.gpu = nil
+			// The helper finished a frame given ahead before letting go; none is pending without it.
+			d.gpuPath.ahead = false
 			useLift(nil)
 			d.tintTable = tintTable(d.tint)
 		}

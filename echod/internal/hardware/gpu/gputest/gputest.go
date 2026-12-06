@@ -28,6 +28,8 @@ const (
 	envDie    = "TECHO5_FAKE_GPU_DIE"   // a file: while it exists, the helper exits at its Nth present (its content)
 	envRefuse = "TECHO5_FAKE_GPU_REFUSE"
 	envNoDev  = "TECHO5_FAKE_GPU_REFUSE_DEVELOP"
+	envLate   = "TECHO5_FAKE_GPU_LATE"
+	envFX     = "TECHO5_FAKE_GPU_FX"
 )
 
 // Main runs the fake helper when the test binary was started as one, and does not return then. Call
@@ -57,6 +59,12 @@ type Config struct {
 	Refuse syscall.Errno
 	// RefuseDevelop, when not 0, has every development refused with that errno.
 	RefuseDevelop syscall.Errno
+	// NoEffects has the helper know no effects, as one from before them; BadProgram has it refuse
+	// every effect's program, as a compiler would.
+	NoEffects, BadProgram bool
+	// Late, when not 0, has a frame presented ahead fail with that errno after its present was
+	// answered: the request after it is answered with it, as the helper does.
+	Late syscall.Errno
 }
 
 // Log is what the helpers wrote.
@@ -79,6 +87,14 @@ func Use(t testing.TB, cfg Config) *Log {
 	t.Setenv(envDie, l.die)
 	t.Setenv(envRefuse, strconv.Itoa(int(cfg.Refuse)))
 	t.Setenv(envNoDev, strconv.Itoa(int(cfg.RefuseDevelop)))
+	t.Setenv(envLate, strconv.Itoa(int(cfg.Late)))
+	fx := ""
+	if cfg.NoEffects {
+		fx = "none"
+	} else if cfg.BadProgram {
+		fx = "bad"
+	}
+	t.Setenv(envFX, fx)
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -149,6 +165,8 @@ func serve() {
 	fmt.Sscanf(os.Getenv(envPanel), "%dx%d", &pw, &ph)
 	refuse, _ := strconv.Atoi(os.Getenv(envRefuse))
 	refuseDevelop, _ := strconv.Atoi(os.Getenv(envNoDev))
+	late, _ := strconv.Atoi(os.Getenv(envLate))
+	deferred := 0 // the failure of the frame presented ahead, for the next request
 	dieAt := 0
 	if b, err := os.ReadFile(os.Getenv(envDie)); err == nil {
 		dieAt, _ = strconv.Atoi(strings.TrimSpace(string(b)))
@@ -176,7 +194,13 @@ func serve() {
 		}
 		var rep reply
 		replyFD := -1
-		switch req.op {
+		op := req.op
+		if deferred != 0 {
+			rep.status, deferred, op = -int32(deferred), 0, 0
+			say("late")
+		}
+		switch op {
+		case 0: // answered with the last frame's failure
 		case 1: // hello
 			copy(rep.text[:], "Fake GPU")
 			say("hello")
@@ -205,7 +229,11 @@ func serve() {
 				first = fmt.Sprintf("%d,%d,%d", canvas[0], canvas[1], canvas[2])
 			}
 			rep.a[0] = 256
-			say("present first=%s", first)
+			ahead := ""
+			if req.a[0]&3 == 2 {
+				ahead, deferred = " ahead", late
+			}
+			say("present first=%s%s", first, ahead)
 		case 4: // present a frame
 			say("frame %dx%d layout=%d", req.a[0], req.a[1], req.a[6])
 		case 5: // develop
@@ -237,6 +265,36 @@ func serve() {
 			say("color %d", req.a[0])
 		case 9: // lift
 			say("lift %d", req.a[0])
+		case 10: // sync
+			say("sync")
+		case 11, 12, 13, 14, 15: // effects: a program, a texture, a frame, a pass, items
+			fx := os.Getenv(envFX)
+			switch {
+			case fx == "none":
+				rep.status = -int32(syscall.ENOSYS)
+			case req.op == 11 && fx == "bad":
+				rep.status = -int32(syscall.EINVAL)
+				copy(rep.text[:], "0:1(1): error: fake")
+				say("fxprogram slot=%d refused", req.a[0])
+			case req.op == 11:
+				say("fxprogram slot=%d pass=%d fd=%v", req.a[0], req.a[1], len(fds) > 0)
+			case req.op == 15:
+				say("fxitems program=%d count=%d params=%d reads=%d set=%d has=%d", req.a[0], req.a[1], req.a[2], req.a[3], req.a[4], req.a[5])
+			case req.op == 14:
+				say("fxpass program=%d to=%d params=%d reads=%d rect=%x-%x fd=%v", req.a[0], req.a[1], req.a[2], req.a[3], req.a[4], req.a[5], len(fds) > 0)
+			case req.op == 12:
+				say("fxtexture slot=%d %dx%d smooth=%d rows=%d-%d fd=%v", req.a[0], req.a[1], req.a[2], req.a[3]&1, req.a[4], req.a[5], len(fds) > 0)
+			default:
+				ahead := ""
+				if req.a[0]&2 != 0 {
+					ahead, deferred = " ahead", late
+				}
+				moving := ""
+				if req.a[4] != 0 {
+					moving = fmt.Sprintf(" every=%d for=%d", req.a[4], req.a[5])
+				}
+				say("fxpresent program=%d params=%d reads=%d same=%d fd=%v%s%s", req.a[1], req.a[2], req.a[3], req.a[0]&1, len(fds) > 0, ahead, moving)
+			}
 		default:
 			rep.status = -int32(syscall.ENOSYS)
 		}
