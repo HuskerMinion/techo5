@@ -162,8 +162,13 @@ func (l *logLines) Write(p []byte) (int, error) {
 		}
 		line := strings.TrimRight(string(l.part[:i]), "\r")
 		l.part = l.part[i+1:]
-		if line != "" && (l.keep == nil || l.keep(line)) {
+		if line == "" {
+			continue
+		}
+		if l.keep == nil || l.keep(line) {
 			l.log(line, time.Now())
+		} else {
+			l.roll(time.Now())
 		}
 	}
 	if len(l.part) > 4096 {
@@ -181,6 +186,7 @@ func (l *logLines) log(line string, now time.Time) {
 		slog.Debug("streaming: program says", "program", l.name, "line", clip(line, 300))
 		return
 	}
+	l.roll(now)
 	key := keyOf(line)
 	if at, ok := l.seen[key]; ok && now.Sub(at) < keptEvery {
 		return
@@ -189,12 +195,8 @@ func (l *logLines) log(line string, now time.Time) {
 		l.seen = map[string]time.Time{}
 	}
 	l.seen[key] = now
-	if l.minute.IsZero() || now.Sub(l.minute) >= time.Minute {
-		if l.suppressed > 0 {
-			slog.Warn("streaming: program said more than the log keeps", "program", l.name,
-				"lines_suppressed", l.suppressed)
-		}
-		l.minute, l.logged, l.suppressed = now, 0, 0
+	if l.minute.IsZero() {
+		l.minute = now
 	}
 	if l.logged >= keptPerMinute {
 		l.suppressed++
@@ -202,6 +204,20 @@ func (l *logLines) log(line string, now time.Time) {
 	}
 	l.logged++
 	slog.Warn("streaming: program says", "program", l.name, "line", clip(scrubIDs(line), 300))
+}
+
+// roll ends the budget's minute once it is out, saying how many kept lines it held back: at the
+// program's next line of any kind, a repeat or one not kept too, so the count does not wait for the next
+// line that is logged.
+func (l *logLines) roll(now time.Time) {
+	if l.minute.IsZero() || now.Sub(l.minute) < time.Minute {
+		return
+	}
+	if l.suppressed > 0 {
+		slog.Warn("streaming: program said more than the log keeps", "program", l.name,
+			"lines_suppressed", l.suppressed)
+	}
+	l.minute, l.logged, l.suppressed = time.Time{}, 0, 0
 }
 
 var (

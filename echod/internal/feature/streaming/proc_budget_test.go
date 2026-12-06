@@ -61,6 +61,24 @@ func TestKeptLinesHaveABudget(t *testing.T) {
 	}
 }
 
+// The count of what was held back goes in the log with the program's next line once the minute is out,
+// though that line is not one the log keeps.
+func TestTheHeldBackCountDoesNotWaitForAKeptLine(t *testing.T) {
+	buf := captureWarn(t)
+	l := &logLines{name: "nqptp", keep: airplayWorthLogging}
+	l.minute, l.logged, l.suppressed = time.Now().Add(-2*time.Minute), keptPerMinute, 7
+	if airplayWorthLogging("nqptp is running") {
+		t.Fatal("the test's line is one the log keeps")
+	}
+	_, _ = l.Write([]byte("nqptp is running\n"))
+	if !strings.Contains(buf.String(), "lines_suppressed=7") {
+		t.Fatalf("no count after the minute:\n%s", buf.String())
+	}
+	if !l.minute.IsZero() || l.logged != 0 || l.suppressed != 0 {
+		t.Fatalf("the budget did not start over: %v %d %d", l.minute, l.logged, l.suppressed)
+	}
+}
+
 // nqptp names a sender's PTP clock by its EUI-64, its MAC with fffe in the middle: it does not reach the
 // log. The address is left to the bundle's redactor, which knows those.
 func TestKeptLinesLoseClockIDs(t *testing.T) {
