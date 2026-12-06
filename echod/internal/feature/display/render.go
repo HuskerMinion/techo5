@@ -1061,9 +1061,13 @@ func (r *renderer) draw(s scene) {
 				behind = s.slideshow
 				onPhoto(func() {
 					r.slideshowBackground(s.slideshow)
-					// Rain or snow goes over the page, as it is done (skyOver); a calm sky or a photo
-					// has nothing falling, and nothing to keep the frame for.
-					r.skyLast = s.artFx != fxNone && !s.artFx.calm()
+					// Rain or snow goes over the page, as it is done (skyOver); the rest of the art's
+					// weather under it, as it always was; a calm sky or a photo has nothing moving,
+					// and nothing to keep the frame for.
+					r.skyLast = skyFront(s)
+					if skyBehind(s) {
+						r.artWeather(s)
+					}
 					page()
 				})
 			} else {
