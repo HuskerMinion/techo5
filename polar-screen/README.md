@@ -6,8 +6,13 @@ GPU driver, and this stays close to the panel's 56 frames a second where a brows
 
 ## What it draws
 
-The splash, the clock, the assistant's answer, timers, the quick and full settings, ringing alarms,
-reminders, music and the weather have pages of their own. Every other screen takes one of four
+The home screen is a row of pages you swipe between, as on an Alexa: the clock, the weather (once a
+place is set on the web settings page) and the timer to set, with hours, minutes and seconds to raise
+or lower. A blob floats at the top: the soonest timer with what is left of it, or the next alarm with
+the time it rings; a tap opens it to pause, resume or cancel each timer.
+
+The splash, the assistant's answer, the quick and full settings, ringing alarms, reminders and music
+have pages of their own. Every other screen takes one of four
 shapes, filled in by the daemon: a card (calls, notifications, announcements, questions, updates,
 first run), a list (Wi-Fi, calendar, to-do, contacts), an entry with a keyboard (passwords, names,
 the PIN) and a picture (video, cameras, photos, the rain map).
@@ -36,6 +41,6 @@ the settings. `POLAR_SOCKET` points the program at a stand-in for the daemon.
 
 The code here is under the repository's MIT licence. Slint is used under the
 [GPLv3](https://github.com/slint-ui/slint/blob/master/LICENSES/GPL-3.0-only.txt), so a built
-`polar-screen` is distributed under the GPLv3. The clock's font is Unbounded, under the
-[SIL Open Font License](ui/fonts/unbounded/OFL.txt). The icons are Solar by 480 Design,
+`polar-screen` is distributed under the GPLv3. The text is set in Manrope and the big numbers in Unbounded, both under the SIL Open Font License
+([Manrope](ui/fonts/manrope/OFL.txt), [Unbounded](ui/fonts/unbounded/OFL.txt)). The icons are Solar by 480 Design,
 [CC BY 4.0](ui/icons/README.md).

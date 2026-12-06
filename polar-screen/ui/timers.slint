@@ -1,82 +1,159 @@
-import { ListView } from "std-widgets.slint";
-import { Theme, PillButton } from "theme.slint";
+// The page that sets a timer: hours, minutes and seconds to raise or lower, then Start. The timers that
+// are running are not listed here; they live in the notification blob (blob.slint).
+
+import { Theme } from "theme.slint";
 import { Words } from "words.slint";
 
 export struct TimerRow {
     id: string,
     label: string,
     left: string,
+    // What is left of it, from 0 to 1.
+    share: float,
+    active: bool,
+    // Set on the device: the only ones the screen may pause and resume.
+    local: bool,
 }
 
-export component Timers inherits Rectangle {
-    in property <[TimerRow]> timers;
+// An arrow that steps a value once when it is pressed and goes on stepping while it is held.
+component Arrow inherits Rectangle {
+    in property <image> icon;
+    callback step;
+    width: 132px;
+    height: 96px;
+    border-radius: 48px;
+    background: touch.pressed ? Theme.track : transparent;
+    animate background { duration: 120ms; }
+
+    property <bool> held: touch.pressed;
+    property <bool> repeating;
+    changed held => {
+        root.repeating = false;
+        if (root.held) { root.step(); }
+    }
+    // After a moment's hold, every tenth of a second.
+    Timer {
+        interval: 420ms;
+        running: root.held && !root.repeating;
+        triggered => { root.repeating = true; }
+    }
+    Timer {
+        interval: 90ms;
+        running: root.held && root.repeating;
+        triggered => { root.step(); }
+    }
+
+    Image {
+        source: root.icon;
+        width: 56px;
+        height: 56px;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+    }
+    touch := TouchArea { }
+}
+
+// One of the three numbers, with its name above and an arrow on each side of it.
+component Column inherits Rectangle {
+    in property <string> name;
+    in property <int> limit;
+    in-out property <int> value;
+    width: 300px;
+    height: 100%;
+
+    Text {
+        y: 0;
+        width: 100%;
+        horizontal-alignment: center;
+        text: root.name;
+        font-size: 24px;
+        font-weight: 700;
+        letter-spacing: 4px;
+        color: Theme.dim;
+    }
+    Arrow {
+        x: (parent.width - self.width) / 2;
+        y: 44px;
+        icon: @image-url("icons/chevron-up-bold.svg");
+        step => { root.value = Math.mod(root.value + 1, root.limit); }
+    }
+    Text {
+        y: 150px;
+        width: 100%;
+        height: 150px;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        text: (root.value < 10 ? "0" : "") + root.value;
+        font-family: Theme.display;
+        font-size: 120px;
+        font-weight: 900;
+        color: root.value == 0 ? Theme.dim : Theme.text;
+        animate color { duration: 160ms; }
+    }
+    Arrow {
+        x: (parent.width - self.width) / 2;
+        y: 310px;
+        icon: @image-url("icons/chevron-down-bold.svg");
+        step => { root.value = Math.mod(root.value - 1 + root.limit, root.limit); }
+    }
+}
+
+export component TimerSetter inherits Rectangle {
+    // What is set; it stays after Start, so the same timer is one tap away.
+    in-out property <int> hours: 0;
+    in-out property <int> minutes: 5;
+    in-out property <int> seconds: 0;
+    property <int> total: root.hours * 3600 + root.minutes * 60 + root.seconds;
     callback start(int);
-    callback cancel(string);
 
     width: 100%;
     height: 100%;
 
-    Text { x: 80px; y: 36px; text: "Timer"; font-size: 44px; font-weight: 700; color: Theme.text; }
-
-    for minutes[i] in [1, 5, 10, 30]: PillButton {
-        x: 80px + i * 285px;
-        y: 140px;
-        width: 265px;
-        text: minutes + " min";
-        clicked => { root.start(minutes * 60); }
-    }
-
-    if root.timers.length == 0: Text {
-        y: 420px;
+    Text {
+        y: 118px;
         width: 100%;
         horizontal-alignment: center;
-        text: Words.no-timers;
-        font-size: 34px;
-        color: Theme.dim;
+        text: Words.new-timer;
+        font-size: 26px;
+        font-weight: 700;
+        letter-spacing: 6px;
+        color: Theme.accent;
     }
 
-    ListView {
-        // A finger drags the list: it reaches Slint as a mouse, which does not pan unless asked, and
-        // there is no bar to hold.
-        mouse-drag-pan-enabled: true;
-        vertical-scrollbar-policy: ScrollBarPolicy.always-off;
-        horizontal-scrollbar-policy: ScrollBarPolicy.always-off;
-        x: 80px;
-        y: 260px;
-        width: 1120px;
-        height: 520px;
-        for timer in root.timers: Rectangle {
-            height: 120px;
-            Rectangle {
-                height: 106px;
-                border-radius: 22px;
-                background: Theme.surface;
-                Text {
-                    x: 32px;
-                    height: 100%;
-                    vertical-alignment: center;
-                    text: timer.left;
-                    font-size: 56px;
-                    font-weight: 700;
-                    color: Theme.text;
-                }
-                Text {
-                    x: 320px;
-                    height: 100%;
-                    vertical-alignment: center;
-                    text: timer.label;
-                    font-size: 30px;
-                    color: Theme.dim;
-                }
-                PillButton {
-                    x: parent.width - self.width - 16px;
-                    y: 11px;
-                    width: 200px;
-                    background: Theme.track;
-                    text: Words.cancel;
-                    clicked => { root.cancel(timer.id); }
-                }
-            }
+    // Three columns of 300 with a colon in the 40 between them, centred on the screen
+    Rectangle {
+        x: 150px;
+        y: 170px;
+        width: 980px;
+        height: 420px;
+        Column { x: 0; name: Words.hours; limit: 24; value <=> root.hours; }
+        Text { x: 300px; y: 150px; width: 40px; height: 150px; horizontal-alignment: center; vertical-alignment: center; text: ":"; font-family: Theme.display; font-size: 100px; font-weight: 900; color: Theme.dim; }
+        Column { x: 340px; name: Words.minutes; limit: 60; value <=> root.minutes; }
+        Text { x: 640px; y: 150px; width: 40px; height: 150px; horizontal-alignment: center; vertical-alignment: center; text: ":"; font-family: Theme.display; font-size: 100px; font-weight: 900; color: Theme.dim; }
+        Column { x: 680px; name: Words.seconds; limit: 60; value <=> root.seconds; }
+    }
+
+    Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: 624px;
+        width: 480px;
+        height: 104px;
+        border-radius: 52px;
+        background: root.total == 0 ? Theme.surface : go.pressed ? Theme.accent.darker(0.15) : Theme.accent;
+        animate background { duration: 140ms; }
+        Text {
+            width: 100%;
+            height: 100%;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            text: Words.start;
+            font-size: 38px;
+            font-weight: 700;
+            color: root.total == 0 ? Theme.dim : Theme.accent-ink;
+        }
+        go := TouchArea {
+            enabled: root.total > 0;
+            clicked => { root.start(root.total); }
         }
     }
 }

@@ -35,6 +35,8 @@ export struct Day {
 
 export struct WeatherInfo {
     shown: bool,
+    // Asked for by name: the screen turns to its page.
+    open: bool,
     icon: string,
     words: string,
     temp: string,
@@ -130,7 +132,7 @@ export component Ringing inherits Rectangle {
         width: 100%;
         horizontal-alignment: center;
         text: root.time;
-        font-family: "Unbounded";
+        font-family: Theme.display;
         font-size: 170px;
         font-weight: 900;
         color: Theme.text;
@@ -383,11 +385,9 @@ export component Music inherits Rectangle {
 export component Weather inherits Rectangle {
     in property <WeatherInfo> weather;
     in property <[Day]> days;
-    callback close;
 
     width: 100%;
     height: 100%;
-    TouchArea { clicked => { root.close(); } }
 
     Sky {
         kind: root.weather.icon;
@@ -400,7 +400,7 @@ export component Weather inherits Rectangle {
         x: 500px;
         y: 150px;
         text: root.weather.temp;
-        font-family: "Unbounded";
+        font-family: Theme.display;
         font-size: 150px;
         font-weight: 900;
         color: Theme.text;

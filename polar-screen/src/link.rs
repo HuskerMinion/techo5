@@ -14,7 +14,11 @@ pub struct Timer {
     pub id: String,
     pub name: String,
     pub left: u64,
+    /// What it was set for, in seconds.
+    pub total: u64,
     pub active: bool,
+    /// Set on the device, so the screen may pause and resume it.
+    pub local: bool,
 }
 
 #[derive(Deserialize)]
@@ -61,6 +65,8 @@ pub struct Day {
 
 #[derive(Deserialize)]
 pub struct Weather {
+    /// Asked for by name: the screen turns to the weather page.
+    pub open: bool,
     pub condition: String,
     pub temp: String,
     pub humidity: String,
@@ -175,6 +181,12 @@ pub struct State {
     pub time: String,
     pub suffix: String,
     pub date: String,
+    /// The alarm that rings next: "" when none will.
+    pub alarm_time: String,
+    /// Tomorrow or the weekday; "" for today.
+    pub alarm_day: String,
+    pub alarm_label: String,
+    pub alarm_snooze: bool,
 }
 
 #[derive(Serialize)]
@@ -190,6 +202,8 @@ pub enum Command {
     Brightness { value: f32 },
     Mic { on: bool },
     TimerStart { seconds: i32 },
+    TimerPause { id: String },
+    TimerResume { id: String },
     TimerCancel { id: String },
     Settings,
     Touch,

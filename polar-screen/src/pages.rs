@@ -179,6 +179,7 @@ fn apply(ui: &Main, page: &Page, italian: bool) {
             let (icon, words) = sky(&weather.condition);
             WeatherInfo {
                 shown: true,
+                open: weather.open,
                 icon: icon.into(),
                 words: words[language].into(),
                 temp: weather.temp.as_str().into(),

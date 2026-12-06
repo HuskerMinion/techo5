@@ -20,7 +20,7 @@ use slint::platform::software_renderer::{
     MinimalSoftwareWindow, PremultipliedRgbaColor, RenderingRotation, RepaintBufferType,
 };
 use slint::platform::{Platform, WindowAdapter, WindowEvent};
-use slint::{ComponentHandle, Global, Model, ModelRc, VecModel};
+use slint::{ComponentHandle, Global, ModelRc, VecModel};
 
 use link::{Command, Link, Message, State};
 
@@ -142,6 +142,10 @@ fn listen(ui: &Main, outbox: &Outbox) {
     let send = queue();
     ui.on_start_timer(move |seconds| send(Command::TimerStart { seconds }));
     let send = queue();
+    ui.on_pause_timer(move |id| send(Command::TimerPause { id: id.into() }));
+    let send = queue();
+    ui.on_resume_timer(move |id| send(Command::TimerResume { id: id.into() }));
+    let send = queue();
     ui.on_cancel_timer(move |id| send(Command::TimerCancel { id: id.into() }));
     let send = queue();
     ui.on_all_settings(move || send(Command::Settings));
@@ -213,15 +217,25 @@ fn apply(ui: &Main, state: &State) {
         .iter()
         .map(|t| TimerRow {
             id: t.id.as_str().into(),
-            label: match (t.active, italian(ui)) {
-                (true, _) => t.name.as_str().into(),
-                (false, true) => "in pausa".into(),
-                (false, false) => "paused".into(),
+            label: if t.name.is_empty() {
+                Words::get(ui).get_timer()
+            } else {
+                t.name.as_str().into()
             },
             left: countdown(t.left).into(),
+            share: if t.total == 0 { 0.0 } else { (t.left as f32 / t.total as f32).clamp(0.0, 1.0) },
+            active: t.active,
+            local: t.local,
         })
         .collect();
     ui.set_timers(ModelRc::new(VecModel::from(rows)));
+    ui.set_alarm(AlarmInfo {
+        shown: !state.alarm_time.is_empty(),
+        time: state.alarm_time.as_str().into(),
+        day: state.alarm_day.as_str().into(),
+        label: state.alarm_label.as_str().into(),
+        snoozed: state.alarm_snooze,
+    });
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -305,10 +319,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
         if touched.elapsed() >= IDLE_HOME {
             ui.set_sheet_open(false);
-            // A running timer keeps its page up.
-            if ui.get_timers().row_count() == 0 {
-                ui.set_page(0);
-            }
+            // The timers are in the blob, which stays, so the clock comes back whatever is running.
+            ui.set_page(0);
         }
         // From a shell: nothing, the pulled-down settings, the full ones, and shut again.
         if SHEET.swap(false, Ordering::Relaxed) {

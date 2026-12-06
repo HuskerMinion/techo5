@@ -1,11 +1,13 @@
-import "../../echod/internal/lib/fonts/files/inter/Regular.ttf";
-import "../../echod/internal/lib/fonts/files/inter/Bold.ttf";
-// The clock's digits: Unbounded, SIL Open Font License (fonts/unbounded/OFL.txt).
+// The text: Manrope, and the big numbers: Unbounded, both variable fonts under the SIL Open Font
+// License (fonts/manrope/OFL.txt, fonts/unbounded/OFL.txt). Variable, because the weight of a font
+// embedded for the software renderer is read from its name, so a Regular and a Bold file are both 400.
+import "fonts/manrope/Manrope.ttf";
 import "fonts/unbounded/Unbounded.ttf";
 import { Theme, IconButton } from "theme.slint";
 import { Words } from "words.slint";
 import { Voice } from "voice.slint";
-import { Timers, TimerRow } from "timers.slint";
+import { TimerSetter, TimerRow } from "timers.slint";
+import { Blob, AlarmInfo } from "blob.slint";
 import { Sheet } from "sheet.slint";
 import { Settings, SettingsRow, SettingsAction, SettingsOption } from "settings.slint";
 import { Ringing, Reminder, Music, Weather, RingInfo, MusicInfo, WeatherInfo, Day } from "pages.slint";
@@ -14,13 +16,14 @@ import { View, ViewInfo, ViewButton, ViewRow } from "view.slint";
 
 export { Words }
 export { ViewInfo, ViewButton, ViewRow }
-export { TimerRow, SettingsRow, SettingsAction, SettingsOption, RingInfo, MusicInfo, WeatherInfo, Day }
+export { TimerRow, AlarmInfo, SettingsRow, SettingsAction, SettingsOption, RingInfo, MusicInfo, WeatherInfo, Day }
 
 export component Main inherits Window {
     width: 1280px;
     height: 800px;
     background: black;
-    default-font-family: "Inter";
+    default-font-family: "Manrope";
+    default-font-weight: 500;
 
     // The splash, while the daemon starts
     in property <bool> boot;
@@ -39,6 +42,8 @@ export component Main inherits Window {
     in property <float> brightness;
     in property <bool> mic-on: true;
     in property <[TimerRow]> timers;
+    // The alarm that rings next
+    in property <AlarmInfo> alarm;
     in property <bool> volume-hint;
 
     // The full settings
@@ -67,23 +72,31 @@ export component Main inherits Window {
     in property <MusicInfo> music;
     in property <WeatherInfo> weather;
     in property <[Day]> days;
-    property <bool> home: !root.weather.shown && !(root.music.shown && root.music.full);
     // ring_stop, ring_snooze, reminder_done, music_toggle, music_next, music_previous, music_end,
-    // weather_close
+    // music_open, music_close
     callback act(string);
 
     // Off the screen: a property nothing reads is dropped before the characters are gathered.
     Text { y: 900px; text: root.glyphs; }
 
-    // Which page, and whether the settings are pulled down
+    // Which page, and whether the settings are pulled down. The pages go side by side and are swiped
+    // between: the clock, the weather (once there is some), and the timer to set.
     in-out property <int> page: 0;
     in-out property <bool> sheet-open;
+    property <int> pages: root.weather.shown ? 3 : 2;
+    property <int> timer-slot: root.weather.shown ? 2 : 1;
+    // Whether the pages are the thing in front, to be swiped and to show their dots
+    property <bool> pager-live: !root.settings-open && root.view.kind == "" && !root.sheet-open
+        && root.phase == "idle" && !root.ring.shown && root.reminder == "" && !root.boot
+        && !(root.music.shown && root.music.full);
 
     callback talk;
     callback set-volume(float);
     callback set-brightness(float);
     callback set-mic(bool);
     callback start-timer(int);
+    callback pause-timer(string);
+    callback resume-timer(string);
     callback cancel-timer(string);
     callback all-settings;
     callback apps;
@@ -103,12 +116,122 @@ export component Main inherits Window {
     in property <string> suffix;
     in property <bool> screen-on: true;
 
-    if root.page == 0 && root.weather.shown: Weather {
-        weather: root.weather;
-        days: root.days;
-        close => { root.act("weather_close"); }
+    // The pages
+    swipe := SwipeGestureHandler {
+        enabled: root.pager-live && !blob.expanded;
+        handle-swipe-left: root.page < root.pages - 1;
+        handle-swipe-right: root.page > 0;
+        swiped => {
+            if (self.current-position.x < self.pressed-position.x - 150px) {
+                root.page += 1;
+            } else if (self.current-position.x > self.pressed-position.x + 150px) {
+                root.page -= 1;
+            }
+        }
+
+        Rectangle {
+            width: 100%;
+            height: 100%;
+            clip: true;
+            Rectangle {
+                property <length> position: -root.page * root.width;
+                property <length> swipe-offset;
+                x: self.position + self.swipe-offset;
+                width: root.pages * root.width;
+                height: 100%;
+                animate position { duration: 380ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+                states [
+                    swiping when swipe.swiping: {
+                        swipe-offset: swipe.current-position.x - swipe.pressed-position.x;
+                        out { animate swipe-offset { duration: 260ms; easing: cubic-bezier(0.22, 1, 0.36, 1); } }
+                    }
+                ]
+
+                // The clock
+                Rectangle {
+                    x: 0;
+                    width: root.width;
+                    height: 100%;
+                    Text {
+                        y: 190px;
+                        width: 100%;
+                        horizontal-alignment: center;
+                        text: root.time;
+                        font-family: Theme.display;
+                        font-size: 230px;
+                        font-weight: 900;
+                        color: Theme.text;
+                    }
+                    if root.suffix != "": Text {
+                        x: 1100px;
+                        y: 440px;
+                        text: root.suffix;
+                        font-size: 38px;
+                        color: #7d868c;
+                    }
+                    Text {
+                        y: 510px;
+                        width: 100%;
+                        horizontal-alignment: center;
+                        text: root.date;
+                        font-size: 38px;
+                        font-weight: 700;
+                        letter-spacing: 5px;
+                        color: Theme.dim;
+                    }
+                    // Music still going, with its page put aside
+                    if root.music.shown: Text {
+                        x: 80px;
+                        y: 690px;
+                        width: 1120px;
+                        horizontal-alignment: center;
+                        text: (root.music.playing ? Words.playing : Words.paused) + root.music.title;
+                        font-size: 30px;
+                        color: Theme.dim;
+                        overflow: elide;
+                        TouchArea { clicked => { root.act("music_open"); } }
+                    }
+                }
+
+                if root.weather.shown: Weather {
+                    x: root.width;
+                    width: root.width;
+                    weather: root.weather;
+                    days: root.days;
+                }
+
+                TimerSetter {
+                    x: root.timer-slot * root.width;
+                    width: root.width;
+                    start(seconds) => {
+                        root.start-timer(seconds);
+                        // The timer lives in the blob from here on: back to the clock
+                        root.page = 0;
+                    }
+                }
+            }
+        }
     }
-    if root.page == 0 && !root.weather.shown && root.music.shown && root.music.full: Music {
+
+    // A page that was asked for by name (the apps, a voice) is turned to
+    property <bool> weather-open: root.weather.open;
+    changed weather-open => { if (root.weather-open) { root.page = 1; } }
+    // Weather arriving or going moves the timer's page by one: stay where we were
+    property <bool> weather-known: root.weather.shown;
+    changed weather-known => {
+        if (!root.weather.open) {
+            if (root.weather-known && root.page == 1) {
+                root.page = 2;
+            } else if (!root.weather-known && root.page == 2) {
+                root.page = 1;
+            } else if (!root.weather-known && root.page == 1) {
+                root.page = 0;
+            }
+        }
+    }
+
+    // Music's own page covers the pages while it is up
+    if root.music.shown && root.music.full: Music {
         music: root.music;
         art: root.music-art;
         seek(share) => { root.seek(share); }
@@ -118,85 +241,42 @@ export component Main inherits Window {
         end => { root.act("music_end"); }
     }
 
-    // Home: the time
-    if root.page == 0 && root.home: Rectangle {
-        Text {
-            y: 190px;
-            width: 100%;
-            horizontal-alignment: center;
-            text: root.time;
-            font-family: "Unbounded";
-            font-size: 230px;
-            font-weight: 900;
-            color: Theme.text;
-        }
-        if root.suffix != "": Text {
-            x: 1100px;
-            y: 440px;
-            text: root.suffix;
-            font-size: 38px;
-            color: #7d868c;
-        }
-        Text {
-            y: 510px;
-            width: 100%;
-            horizontal-alignment: center;
-            text: root.date;
-            font-size: 38px;
-            font-weight: 700;
-            letter-spacing: 5px;
-            color: Theme.dim;
-        }
-        if root.timers.length > 0: Text {
-            y: 620px;
-            width: 100%;
-            horizontal-alignment: center;
-            text: "Timer " + root.timers[0].left;
-            font-size: 36px;
-            color: Theme.accent;
-            TouchArea { clicked => { root.page = 1; } }
-        }
-        // Music still going, with its page put aside
-        if root.music.shown: Text {
-            x: 80px;
-            y: 690px;
-            width: 1120px;
-            horizontal-alignment: center;
-            text: (root.music.playing ? Words.playing : Words.paused) + root.music.title;
-            font-size: 30px;
-            color: Theme.dim;
-            overflow: elide;
-            TouchArea { clicked => { root.act("music_open"); } }
-        }
-
-        // The microphone is off: a red badge, which turns it back on
-        if !root.mic-on: Rectangle {
-            x: 28px;
-            y: 24px;
-            width: 72px;
-            height: 72px;
-            border-radius: 22px;
-            background: #e5484d;
-            Image {
-                source: @image-url("icons/microphone-3-off-bold.svg");
-                x: (parent.width - self.width) / 2;
-                y: (parent.height - self.height) / 2;
-            }
-            TouchArea { clicked => { root.set-mic(true); } }
+    // Which page is up
+    if root.pager-live: HorizontalLayout {
+        y: 764px;
+        x: (root.width - self.width) / 2;
+        width: self.preferred-width;
+        height: 12px;
+        spacing: 10px;
+        for index in root.pages: Rectangle {
+            width: index == root.page ? 34px : 12px;
+            border-radius: 6px;
+            background: index == root.page ? Theme.text : Theme.track;
+            animate width { duration: 260ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+            animate background { duration: 260ms; }
         }
     }
 
-    if root.page == 1: Timers {
-        timers: root.timers;
-        start(seconds) => { root.start-timer(seconds); }
-        cancel(id) => { root.cancel-timer(id); }
-    }
-
-    // Small icon buttons, top right: clock, talk, timers, settings
-    IconButton {
-        x: 944px;
+    // The microphone is off: a red badge, which turns it back on
+    if !root.mic-on: Rectangle {
+        x: 28px;
         y: 24px;
-        active: root.page == 0;
+        width: 72px;
+        height: 72px;
+        border-radius: 22px;
+        background: Theme.danger;
+        Image {
+            source: @image-url("icons/microphone-3-off-bold.svg");
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+        }
+        TouchArea { clicked => { root.set-mic(true); } }
+    }
+
+    // Small icon buttons, top right: back to the clock (from another page, or the music's), talk, settings
+    if root.page != 0 || (root.music.shown && root.music.full): IconButton {
+        x: 1024px;
+        y: 24px;
         clicked => { root.page = 0; root.act("music_close"); }
         Image {
             source: @image-url("icons/clock-circle-bold.svg");
@@ -205,22 +285,11 @@ export component Main inherits Window {
         }
     }
     IconButton {
-        x: 1024px;
+        x: 1104px;
         y: 24px;
         clicked => { root.talk(); }
         Image {
             source: @image-url("icons/microphone-3-bold.svg");
-            x: (parent.width - self.width) / 2;
-            y: (parent.height - self.height) / 2;
-        }
-    }
-    IconButton {
-        x: 1104px;
-        y: 24px;
-        active: root.page == 1;
-        clicked => { root.page = 1; }
-        Image {
-            source: @image-url("icons/hourglass-bold.svg");
             x: (parent.width - self.width) / 2;
             y: (parent.height - self.height) / 2;
         }
@@ -264,6 +333,15 @@ export component Main inherits Window {
                 root.sheet-open = true;
             }
         }
+    }
+
+    // The timers running and the alarm to come, floating at the top, above the top edge that pulls the settings down
+    blob := Blob {
+        timers: root.timers;
+        alarm: root.alarm;
+        pause(id) => { root.pause-timer(id); }
+        resume(id) => { root.resume-timer(id); }
+        cancel(id) => { root.cancel-timer(id); }
     }
 
     if root.settings-open: Settings {

@@ -1,0 +1,243 @@
+// The notification blob, floating at the top and centre of the screen. It is a pill with the soonest
+// timer's icon and what is left of it; with no timer running it is the alarm that will ring next, with a
+// bell, so the time it rings is always in sight. A tap opens it into a card with every timer (pause,
+// resume, cancel) and the alarm; it shuts by itself, or at a tap outside it.
+
+import { ListView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { Words } from "words.slint";
+import { TimerRow } from "timers.slint";
+
+export struct AlarmInfo {
+    shown: bool,
+    time: string,
+    // Tomorrow or the weekday, empty for today
+    day: string,
+    label: string,
+    snoozed: bool,
+}
+
+// A round button inside the card.
+component Dot inherits Rectangle {
+    in property <image> icon;
+    in property <color> fill: Theme.track;
+    callback clicked;
+    width: 68px;
+    height: 68px;
+    border-radius: 34px;
+    background: touch.pressed ? root.fill.brighter(0.25) : root.fill;
+    animate background { duration: 120ms; }
+    Image {
+        source: root.icon;
+        width: 34px;
+        height: 34px;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+    }
+    touch := TouchArea { clicked => { root.clicked(); } }
+}
+
+export component Blob inherits Rectangle {
+    in property <[TimerRow]> timers;
+    in property <AlarmInfo> alarm;
+    out property <bool> expanded: false;
+    callback pause(string);
+    callback resume(string);
+    callback cancel(string);
+
+    // The pill has a timer to show, or else the alarm.
+    property <bool> has-timers: root.timers.length > 0;
+    property <bool> present: root.has-timers || root.alarm.shown;
+    property <float> open: root.expanded ? 1 : 0;
+    // A card is a timer to a row of its own, and the alarm one more.
+    property <length> list-height: min(root.timers.length * 108px, 432px);
+    property <length> card-height: 24px + root.list-height + (root.alarm.shown ? 104px : 0px) + (root.has-timers && root.alarm.shown ? 12px : 0px) + 24px;
+
+    // Nothing to show, nothing to hold open
+    changed present => { if (!root.present) { root.expanded = false; } }
+
+    width: 100%;
+    height: 100%;
+
+    // A tap outside the card shuts it
+    if root.expanded: TouchArea { clicked => { root.expanded = false; } }
+    Timer {
+        interval: 9s;
+        running: root.expanded;
+        triggered => { root.expanded = false; }
+    }
+
+    pill := Rectangle {
+        property <length> compact-width: pill-row.preferred-width + 56px;
+        x: (parent.width - self.width) / 2;
+        y: root.present ? 24px : -140px;
+        width: root.expanded ? 700px : self.compact-width;
+        height: root.expanded ? root.card-height : 72px;
+        border-radius: root.expanded ? 44px : 36px;
+        background: Theme.sheet;
+        border-width: 2px;
+        border-color: Theme.track;
+        clip: true;
+        animate y { duration: 520ms; easing: cubic-bezier(0.34, 1.4, 0.64, 1); }
+        animate width { duration: 460ms; easing: cubic-bezier(0.34, 1.4, 0.64, 1); }
+        animate height { duration: 460ms; easing: cubic-bezier(0.34, 1.4, 0.64, 1); }
+        animate border-radius { duration: 460ms; easing: cubic-bezier(0.34, 1.4, 0.64, 1); }
+
+        // What is left of the soonest timer, as a tint that shrinks from the right
+        if root.has-timers && !root.expanded: Rectangle {
+            x: 0;
+            width: parent.width * root.timers[0].share;
+            background: Theme.accent.with-alpha(0.22);
+            animate width { duration: 900ms; easing: linear; }
+        }
+
+        // Compact: icon and time. The blob swells a little past where it ends, as a drop would.
+        Rectangle {
+            x: 28px;
+            y: 0;
+            width: pill-row.preferred-width;
+            height: 72px;
+            opacity: 1 - root.open;
+            visible: root.open < 0.99;
+            pill-row := HorizontalLayout {
+                spacing: 14px;
+                Rectangle {
+                    width: 36px;
+                    Image {
+                        source: root.has-timers ? (root.timers[0].active ? @image-url("icons/hourglass-bold.svg") : @image-url("icons/pause-bold.svg")) : @image-url("icons/bell-bold.svg");
+                        colorize: root.has-timers ? Theme.accent : Theme.text;
+                        width: 36px;
+                        height: 36px;
+                        y: (parent.height - self.height) / 2;
+                    }
+                }
+                Text {
+                    text: root.has-timers ? root.timers[0].left : root.alarm.time;
+                    font-size: 38px;
+                    font-weight: 700;
+                    color: Theme.text;
+                    vertical-alignment: center;
+                }
+                if !root.has-timers && root.alarm.day != "": Text {
+                    text: root.alarm.day;
+                    font-size: 26px;
+                    color: Theme.dim;
+                    vertical-alignment: center;
+                }
+                if root.timers.length > 1: Text {
+                    text: "+" + (root.timers.length - 1);
+                    font-size: 26px;
+                    font-weight: 700;
+                    color: Theme.accent;
+                    vertical-alignment: center;
+                }
+            }
+        }
+        // The pill takes the tap that opens it
+        if !root.expanded: TouchArea { clicked => { root.expanded = true; } }
+
+        // Open: every timer, then the alarm
+        Rectangle {
+            x: 0;
+            y: 0;
+            width: 700px;
+            height: root.card-height;
+            opacity: root.open;
+            visible: root.open > 0.01;
+
+            ListView {
+                mouse-drag-pan-enabled: true;
+                vertical-scrollbar-policy: ScrollBarPolicy.always-off;
+                horizontal-scrollbar-policy: ScrollBarPolicy.always-off;
+                x: 24px;
+                y: 24px;
+                width: 652px;
+                height: root.list-height;
+                for timer in root.timers: Rectangle {
+                    height: 108px;
+                    Text {
+                        x: 12px;
+                        y: 4px;
+                        width: 380px;
+                        text: timer.label + (timer.active ? "" : "  ·  " + Words.timer-paused);
+                        font-size: 24px;
+                        color: Theme.dim;
+                        overflow: elide;
+                    }
+                    Text {
+                        x: 12px;
+                        y: 28px;
+                        text: timer.left;
+                        font-size: 44px;
+                        font-weight: 700;
+                        color: timer.active ? Theme.text : Theme.dim;
+                    }
+                    // What is left, as a line under the time
+                    Rectangle {
+                        x: 12px;
+                        y: 96px;
+                        width: 380px;
+                        height: 6px;
+                        border-radius: 3px;
+                        background: Theme.track;
+                        Rectangle {
+                            x: 0;
+                            width: parent.width * timer.share;
+                            border-radius: 3px;
+                            background: timer.active ? Theme.accent : Theme.dim;
+                        }
+                    }
+                    if timer.local: Dot {
+                        x: parent.width - 68px - 12px - 68px - 14px;
+                        y: 18px;
+                        icon: timer.active ? @image-url("icons/pause-bold.svg") : @image-url("icons/play-bold.svg");
+                        clicked => { timer.active ? root.pause(timer.id) : root.resume(timer.id); }
+                    }
+                    Dot {
+                        x: parent.width - 68px - 12px;
+                        y: 18px;
+                        icon: @image-url("icons/close-bold.svg");
+                        fill: Theme.danger.with-alpha(0.55);
+                        clicked => { root.cancel(timer.id); }
+                    }
+                }
+            }
+
+            if root.alarm.shown: Rectangle {
+                x: 24px;
+                y: 24px + root.list-height + (root.has-timers ? 12px : 0px);
+                width: 652px;
+                height: 104px;
+                border-radius: 32px;
+                background: Theme.surface;
+                Image {
+                    source: @image-url("icons/bell-bold.svg");
+                    colorize: Theme.text;
+                    x: 28px;
+                    y: (parent.height - self.height) / 2;
+                    width: 36px;
+                    height: 36px;
+                }
+                Text {
+                    x: 88px;
+                    y: 8px;
+                    text: root.alarm.time;
+                    font-size: 44px;
+                    font-weight: 700;
+                    color: Theme.text;
+                }
+                Text {
+                    x: 88px;
+                    y: 68px;
+                    width: 540px;
+                    text: (root.alarm.snoozed ? Words.alarm-snoozed : Words.alarm)
+                        + (root.alarm.day != "" ? "  ·  " + root.alarm.day : "")
+                        + (root.alarm.label != "" ? "  ·  " + root.alarm.label : "");
+                    font-size: 22px;
+                    color: Theme.dim;
+                    overflow: elide;
+                }
+            }
+        }
+    }
+}
