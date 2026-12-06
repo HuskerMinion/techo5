@@ -286,24 +286,96 @@ func networkSummary(ctx context.Context) string {
 	return strings.Join(out, "\n")
 }
 
-// crashList is what the boot scripts kept from the kernel's own record of a crash, by name and size
-// — the records themselves are too big and too raw for a bundle.
+// crashDir is where the Linux image's boot script (tools/linux/rootfs/etc/techo5/boot.sh) copies what
+// pstore kept from the boot before. It is under /data/techo5-linux on every board, not StateDir: the
+// bundle looked in StateDir/crash, which nothing writes, and said "(nothing)" on every device (#917).
+var crashDir = "/data/techo5-linux/crash"
+
+// crashMarkers are the lines a kernel prints when it dies or is about to, the first line of each
+// report first: an oops prints "Unable to handle" or "Internal error" well before "Kernel panic".
+// A WARNING's "PC is at" is left out: a warning the kernel carries on from is not why it restarted.
+var crashMarkers = []string{
+	"Unable to handle kernel", "Internal error:", "BUG: ", "hard LOCKUP", "soft lockup",
+	"rcu_sched detected stall", "Kernel panic",
+}
+
+// crashExcerptBefore and crashExcerptAfter are how many lines around the first crash line of the
+// newest record that has one go into the bundle: the call trace, and what led up to it.
+const (
+	crashExcerptBefore = 50
+	crashExcerptAfter  = 40
+)
+
+// crashList is what the boot script kept from the kernel's own record of a crash, by name and size,
+// and the lines around the crash in the newest record that holds one. The whole records are too
+// big and too raw for a bundle, but the crash itself is what somebody whose device restarts by itself
+// is asked for, and with SSH off the bundle is the only way to it. The redactor runs over it all.
 func crashList() string {
-	dir := layout.StateDir + "/crash"
-	entries, err := os.ReadDir(dir)
-	if err != nil || len(entries) == 0 {
+	entries, err := os.ReadDir(crashDir)
+	if err != nil {
 		return ""
 	}
-	names := make([]string, 0, len(entries))
+	type record struct {
+		name string
+		line string
+	}
+	var recs []record
 	for _, e := range entries {
+		if e.IsDir() || strings.HasPrefix(e.Name(), ".") {
+			continue
+		}
 		info, err := e.Info()
 		if err != nil {
 			continue
 		}
-		names = append(names, fmt.Sprintf("%s (%d bytes, %s)", e.Name(), info.Size(), info.ModTime().Format(time.RFC3339)))
+		recs = append(recs, record{e.Name(), fmt.Sprintf("%s (%d bytes, %s)", e.Name(), info.Size(), info.ModTime().Format(time.RFC3339))})
 	}
-	sort.Strings(names)
-	return strings.Join(names, "\n") + "\n\nThese are in " + dir + " on the device."
+	if len(recs) == 0 {
+		return ""
+	}
+	// Newest first: the boot script numbers its copies (00042-<boot id>-<record>), and copies from
+	// before it did are named by a date and are older than any numbered one.
+	numbered := func(n string) bool {
+		return len(n) > 6 && n[5] == '-' && strings.Trim(n[:5], "0123456789") == ""
+	}
+	sort.Slice(recs, func(i, j int) bool {
+		a, b := recs[i].name, recs[j].name
+		if numbered(a) != numbered(b) {
+			return numbered(a)
+		}
+		return a > b
+	})
+	lines := make([]string, len(recs))
+	for i, r := range recs {
+		lines[i] = r.line
+	}
+	out := strings.Join(lines, "\n") + "\n\nThese are in " + crashDir + " on the device, newest first."
+	for _, r := range recs {
+		if ex := crashExcerpt(filepath.Join(crashDir, r.name)); ex != "" {
+			out += "\n\n--- the newest crash, from " + r.name + " ---\n" + ex
+			break
+		}
+	}
+	return out
+}
+
+// crashExcerpt is the lines around the first crash line in a pstore record, or "" when it has none
+// (a console record is kept after every warm restart, and most of them say nothing of a crash).
+func crashExcerpt(path string) string {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return ""
+	}
+	lines := strings.Split(strings.TrimRight(string(b), "\n"), "\n")
+	for _, m := range crashMarkers {
+		for i, l := range lines {
+			if strings.Contains(l, m) {
+				from, to := max(0, i-crashExcerptBefore), min(len(lines), i+crashExcerptAfter+1)
+				return strings.Join(lines[from:to], "\n")
+			}
+		}
+	}
+	return ""
 }
 
 // tail is the last n lines of a file. With no path it is the kernel's ring buffer instead.
