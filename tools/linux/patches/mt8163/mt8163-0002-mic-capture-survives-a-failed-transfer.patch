@@ -10,6 +10,8 @@ A failed transfer costs one FPGA frame. Try again, and give up only after
 over 200 ms, so about five seconds; a transfer that fails at once ends the
 loop after 25 quick tries). The loop still stops as soon as the stream
 stops (get_run_thread()), and the count starts over after a good transfer.
+Each try again is logged rate-limited, so a bus failing every other
+transfer does not flood the console.
 
 Same fix as shipped by the LineageOS Echo Kiosk Satellite project
 (jxlarrea, issue #78).
@@ -56,7 +58,7 @@ index 88527c2e..dab2db19 100644
 +					__func__, rx_failures, ret);
 +				goto fail;
 +			}
-+			pr_err("%s: Failed to rx SPI audio (%d), trying again\n",
++			pr_err_ratelimited("%s: Failed to rx SPI audio (%d), trying again\n",
 +				__func__, ret);
 +			continue;
  		}
