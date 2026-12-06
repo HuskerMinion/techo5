@@ -471,8 +471,9 @@ it is without a card; a style that keeps the whole screen at the foot as well, t
 clock have it along the foot in the middle. On a Spot it is along the foot of the face in the middle, the
 face moving up or drawn smaller above it as for the card. Its words stand on whatever is behind them as
 the clock's own do: on a slideshow photo with the soft patch and the dark edge the clock's small words get,
-over the night clock in its dim red. A tap anywhere on it brings the add-on's page up (and counts as
-somebody asking), and a swipe across it puts it away, as on the card. It holds only `row`, `text` (`small`
+over the night clock in its dim red. A tap on it brings the add-on's page up (and counts as somebody
+asking), and a swipe across it puts it away, as on the card; only where the room round the date for a
+finger reaches into the line's top, with a calendar shown, is a tap the date's, which opens the calendar. It holds only `row`, `text` (`small`
 or `body`, bold or not, one line: no line break and `max_lines` at most 1), one `image`, no taller than the
 mark, and `spacer`: a `text` or an `image` on its own, or one row of them, and nothing else, so nothing on
 it is a target of its own. None of them has a `weight`: a share of the room would stretch the line across

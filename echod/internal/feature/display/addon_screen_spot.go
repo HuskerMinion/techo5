@@ -392,6 +392,10 @@ func (d *Display) addonSceneSpot(s *roundScene) {
 	s.addonPage = d.addonPageNow(h, id, name)
 }
 
+// addonLineYields is whether a tap on a line card is the date's, as on the Show: never on the Spot,
+// whose date takes no tap.
+func (d *Display) addonLineYields(image.Point) bool { return false }
+
 // addonCardSceneSpot fills in the newest card, over the clock face or the night clock with nothing over
 // it.
 func (d *Display) addonCardSceneSpot(s *roundScene) {

@@ -1170,6 +1170,74 @@ func TestAddonLineCard(t *testing.T) {
 	}
 }
 
+// A line along the foot sits close under the clock's date, whose tap room reaches a few pixels into the
+// line's top in some styles. There a tap is the date's, which opens the calendar, as without the line;
+// with no calendar shown the date opens nothing, and the tap there is the line's. The rest of the line
+// is the line's either way.
+func TestAddonLineLeavesTheDateItsTaps(t *testing.T) {
+	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	keepPalette(t)
+	h := sampleHost(t, cookingPage())
+	useHost(t, h)
+	h.setLine("meals", lineScene(), addonNow)
+	t.Cleanup(func() { _ = config.Set().Screen().ClockStyle(styleClassic) })
+	met := 0
+	for _, panel := range showPanels()[:2] {
+		for _, style := range []string{styleClassic, styleFlip, styleLED, styleBinary, styleNixie, styleStack, styleWords, styleOverlap} {
+			if err := config.Set().Screen().ClockStyle(style); err != nil {
+				t.Fatal(err)
+			}
+			img := image.NewRGBA(image.Rect(0, 0, panel.wide, panel.high))
+			d := &Display{on: true, poke: make(chan struct{}, 1), r: newRenderer(img)}
+			s := scene{now: addonNow, phase: "idle", weather: hassSunny()}
+			d.addonCardScene(&s, true)
+			if s.addonCard == nil || !s.addonCard.line() {
+				t.Fatal("no line on the clock")
+			}
+			d.r.draw(s)
+			d.r.zmu.Lock()
+			box := d.r.addon.cardAt.box
+			d.r.zmu.Unlock()
+			d.r.weatherMu.Lock()
+			both := box.Intersect(d.r.dateAt)
+			d.r.weatherMu.Unlock()
+			what := panel.name + " " + style
+			if both.Empty() {
+				continue
+			}
+			met++
+			at := image.Pt((both.Min.X+both.Max.X)/2, (both.Min.Y+both.Max.Y)/2)
+			tap := touch.Gesture{Kind: touch.Tap, X: at.X, Y: at.Y}
+			if err := config.Set().Calendar().Sources([]string{"calendar.family"}); err != nil {
+				t.Fatal(err)
+			}
+			h.mu.Lock()
+			h.calls = nil
+			h.mu.Unlock()
+			if d.addonCardGesture(tap) || h.said("asked meals") || !d.r.dateTapped(at) {
+				t.Errorf("%s: a tap at %v, where the line %v meets the date's room, was the line's", what, at, box)
+			}
+			// Under the date's room the line is the line's.
+			if !d.addonCardGesture(touch.Gesture{Kind: touch.Tap, X: at.X, Y: box.Max.Y - 2}) || !h.said("asked meals") {
+				t.Errorf("%s: a tap on the line under the date's room was not the line's", what)
+			}
+			if err := config.Set().Calendar().Sources(nil); err != nil {
+				t.Fatal(err)
+			}
+			h.mu.Lock()
+			h.calls = nil
+			h.mu.Unlock()
+			if !d.addonCardGesture(tap) || !h.said("asked meals") {
+				t.Errorf("%s: with no calendar, a tap at %v on the line was not the line's", what, at)
+			}
+		}
+	}
+	// Flip and LED draw their date at the foot of their box: the case the line has to give way in.
+	if met == 0 {
+		t.Error("no style put the date's tap room into the line's: the test looked at nothing")
+	}
+}
+
 // inked is a pixel in box that is not ground, if there is one.
 func inked(img *image.RGBA, box image.Rectangle, ground color.RGBA) (image.Point, bool) {
 	for y := box.Min.Y; y < box.Max.Y; y++ {

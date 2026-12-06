@@ -203,6 +203,15 @@ func (r *renderer) addonLineAt(s scene) (*sceneLayout, image.Rectangle) {
 	return lay, image.Rect(x, foot.Max.Y-sz.Y, x+sz.X, foot.Max.Y)
 }
 
+// addonLineYields is whether a tap at p on a line card is the date's: a line along the foot sits close
+// under the clock's date, and the date's tap room, a finger's width round it, reaches a few pixels into
+// the line's top (most with a style that draws its date at the foot of its box, as Flip and LED do).
+// There the date opens the calendar, as it does without the line. With no calendar shown the date opens
+// nothing, and the tap is the line's.
+func (d *Display) addonLineYields(p image.Point) bool {
+	return calendarsShown() && d.r.dateTapped(p)
+}
+
 // addonClear forgets where the add-on's page and card were drawn, for a frame that draws neither.
 func (r *renderer) addonClear(s scene) {
 	r.addonForget(&r.addon, s.addonPage == nil, s.addonCard == nil)

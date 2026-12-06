@@ -847,10 +847,11 @@ type addonDrawn struct {
 		full    bool // drawn on the whole screen (screen.full): a swipe down from the top edge leaves
 	}
 	cardAt struct {
-		id  string
-		lay *sceneLayout
-		box image.Rectangle
-		off image.Point
+		id   string
+		lay  *sceneLayout
+		box  image.Rectangle
+		off  image.Point
+		line bool // a line card (addonapi.FormLine), which leaves the date its taps (addonLineYields)
 	}
 }
 
@@ -915,7 +916,7 @@ func (p *paint) addonCardIn(v *addonCardView, box, inner image.Rectangle, drawn 
 		paintCard()
 	}
 	p.zmu.Lock()
-	drawn.cardAt.id, drawn.cardAt.lay, drawn.cardAt.box, drawn.cardAt.off = v.id, lay, box, off
+	drawn.cardAt.id, drawn.cardAt.lay, drawn.cardAt.box, drawn.cardAt.off, drawn.cardAt.line = v.id, lay, box, off, false
 	if night {
 		drawn.cardAt.id = ""
 	}
@@ -971,7 +972,7 @@ func (p *paint) addonLineIn(v *addonCardView, box image.Rectangle, lay *sceneLay
 		paintLine()
 	}
 	p.zmu.Lock()
-	drawn.cardAt.id, drawn.cardAt.lay, drawn.cardAt.box, drawn.cardAt.off = v.id, lay, box, off
+	drawn.cardAt.id, drawn.cardAt.lay, drawn.cardAt.box, drawn.cardAt.off, drawn.cardAt.line = v.id, lay, box, off, true
 	if night {
 		drawn.cardAt.id = ""
 	}
@@ -1115,7 +1116,8 @@ func (d *Display) addonScrolledAt(lay *sceneLayout, pt image.Point) bool {
 
 // addonCardGesture is a finger on the card over the clock, as last drawn: a tap on one of its chips goes
 // to the add-on, a tap anywhere else on it opens the add-on's page, and a swipe across it puts it away.
-// It says whether the finger was the card's.
+// A tap on a line card where the date takes taps is the date's (addonLineYields). It says whether the
+// finger was the card's.
 func (d *Display) addonCardGesture(g touch.Gesture) bool {
 	h := addonHost()
 	r := d.r
@@ -1131,6 +1133,9 @@ func (d *Display) addonCardGesture(g touch.Gesture) bool {
 	}
 	switch g.Kind {
 	case touch.Tap:
+		if at.line && d.addonLineYields(pt) {
+			return false
+		}
 		if at.lay != nil {
 			if id, step, b := at.lay.tapStepAt(pt, r.s(4), nil, at.off); id != "" {
 				if b != nil && addonapi.Changes(b.Type) {
