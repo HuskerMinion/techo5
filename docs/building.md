@@ -149,6 +149,20 @@ microphones instead of their average (`patch-dtb.py`, which needs `python3 -m pi
 | Echo Show 5 1st gen | `checkers_defconfig` | plus `PATCHES=tools/linux/patches` |
 | Echo Show 8 1st gen | `crown_defconfig` | plus `PATCHES=tools/linux/patches` |
 
+Every board also gets [tools/linux/patches/mt8163](../tools/linux/patches/mt8163) without asking
+(`BASE_PATCHES`; set it empty only to build the tree as it is), two fixes for the SPI bus the
+microphone FPGA is read over (#917):
+
+- `mt8163-0001-spi-late-interrupt-after-timeout.patch`: an SPI interrupt that arrives after its
+  transfer timed out panicked the kernel (a NULL `cur_msg` in `mtk_spi_interrupt`), every hour or two
+  on some 1st gen Show 5s. It backports upstream Linux f83a96e5f033 and makes the driver forget a
+  transfer once it ends or times out, so a late interrupt finds nothing to work on.
+- `mt8163-0002-mic-capture-survives-a-failed-transfer.patch`: the microphone driver tries a failed
+  transfer again instead of stopping the microphones until the stream is reopened, and gives up
+  after 25 failures in a row.
+
+Both are the same fixes the LineageOS Echo Kiosk Satellite project shipped (jxlarrea, issue #78).
+
 Both 1st gen boards have a mute latch that the 2nd gen doesn't, and `tools/linux/patches` holds three
 fixes for it:
 

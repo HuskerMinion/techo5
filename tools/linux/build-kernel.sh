@@ -17,12 +17,16 @@
 # Show 5; checkers_defconfig for the 1st gen and crown_defconfig for the Echo Show 8, both of which
 # run the same commit with their own device trees; give each a KOUT of its own), PATCHES (a directory
 # of *.patch applied for this build and taken out again afterwards whatever happens; the release
-# string is then pinned as KPATCHED does, since the vendor modules check it).
+# string is then pinned as KPATCHED does, since the vendor modules check it), BASE_PATCHES
+# (tools/linux/patches/mt8163, applied the same way to every board before PATCHES; set it empty
+# only to build the tree as it is).
 #
-# The 1st gen Show 5 and the Show 8 want PATCHES=tools/linux/patches: the microphone pin back when a
-# capture stream opens, the camera following the mute latch, the button following a short press,
-# and a boot with a plug in the headphone jack (docs/building.md). Their names say checkers; the
-# Show 8 has the same mute latch and jack setup.
+# Every board gets tools/linux/patches/mt8163: a late SPI interrupt after a timed out transfer no
+# longer panics the kernel and the microphones keep reading after a failed transfer (#917).
+# The 1st gen Show 5 and the Show 8 also want PATCHES=tools/linux/patches: the microphone pin back
+# when a capture stream opens, the camera following the mute latch, the button following a short
+# press, and a boot with a plug in the headphone jack (docs/building.md). Their names say checkers;
+# the Show 8 has the same mute latch and jack setup.
 #
 # Afterwards: delete amzn,mic-downmix from the appended device trees the way
 # patch-dtb.py does, then build-image.sh KERNEL=<Image.gz-dtb> (see README.md).
@@ -33,6 +37,7 @@ KCOMMIT=${KCOMMIT:-8d928c5176cc}
 KOUT=${KOUT:-$HOME/kout}
 DEFCONFIG=${DEFCONFIG:-cronos_defconfig}
 PATCHES=${PATCHES:-}
+BASE_PATCHES=${BASE_PATCHES-$(dirname "$(realpath "$0")")/patches/mt8163}
 CROSS_COMPILE=${CROSS_COMPILE:-$HOME/toolchain/gcc-arm-8.3-2019.03-x86_64-aarch64-linux-gnu/bin/aarch64-linux-gnu-}
 OUT=
 while [ $# -gt 0 ]; do
@@ -44,12 +49,17 @@ done
 
 # Both are read after the cd into the kernel tree, so a path relative to here is made absolute first.
 [ -z "$PATCHES" ] || PATCHES=$(realpath "$PATCHES")
+[ -z "$BASE_PATCHES" ] || BASE_PATCHES=$(realpath "$BASE_PATCHES")
 [ -z "$OUT" ] || OUT=$(realpath -m "$OUT")
 
 cd "$KSRC"
-if [ -n "$PATCHES" ]; then
-	set -- "$PATCHES"/*.patch
-	[ -e "$1" ] || { echo "no patches in $PATCHES" >&2; exit 1; }
+set --
+for dir in "$BASE_PATCHES" "$PATCHES"; do
+	[ -n "$dir" ] || continue
+	set -- "$@" "$dir"/*.patch
+	[ -e "${!#}" ] || { echo "no patches in $dir" >&2; exit 1; }
+done
+if [ $# -gt 0 ]; then
 	[ -z "$(git status --porcelain)" ] || { echo "kernel tree is not clean; patches need a clean tree" >&2; exit 1; }
 	# Out again however this ends, so the tree is never left carrying them.
 	trap 'cd "$KSRC" && rm -f .scmversion && git checkout -- . && echo "patches removed"' EXIT
