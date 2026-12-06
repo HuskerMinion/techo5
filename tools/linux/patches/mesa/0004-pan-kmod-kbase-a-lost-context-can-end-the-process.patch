@@ -4,13 +4,13 @@ Subject: [PATCH] pan/kmod: kbase: a lost context can end the process
 Once kbase has ended the context, every wait on it reports done and only a
 submit fails, which the gallium driver does not pass on: a process that only
 draws (TECHO5's techo5-gpu) goes on presenting the same picture and never
-learns. A broken event stream and a refused submit (other than a busy or
+learns. A broken or ended event stream and a refused submit (other than a busy or
 short driver) now both mark the context lost, and with PAN_KBASE_EXIT_ON_LOSS
 set in the environment the backend ends the process (exit status 70), so
 whatever started it sees it go and can draw some other way.
 ---
- src/panfrost/lib/kmod/kbase_kmod.c | 24 +++++++++++++++++++++++-
- 1 file changed, 23 insertions(+), 1 deletion(-)
+ src/panfrost/lib/kmod/kbase_kmod.c | 32 +++++++++++++++++++++++++++++---
+ 1 file changed, 29 insertions(+), 3 deletions(-)
 
 --- a/src/panfrost/lib/kmod/kbase_kmod.c
 +++ b/src/panfrost/lib/kmod/kbase_kmod.c
@@ -22,7 +22,18 @@ whatever started it sees it go and can draw some other way.
  #include <string.h>
  #include <sys/mman.h>
  #include <unistd.h>
-@@ -251,6 +252,11 @@
+@@ -246,11 +247,20 @@
+    if (got > 0) {
+       for (unsigned i = 0; i < got / sizeof(evs[0]); i++)
+          kbase_handle_event(kdev, &evs[i]);
+-   } else if (n < 0 || (n > 0 && got < 0 && errno != EAGAIN)) {
+-      /* EPIPE is the driver saying it has ended the context. */
++   } else if (n < 0 || (n > 0 && got == 0) ||
++              (n > 0 && got < 0 && errno != EAGAIN)) {
++      /* EPIPE is the driver saying it has ended the context; nothing to read
++       * from a descriptor poll called ready (end of file) is the same, and
++       * would otherwise have the waits go round for ever.
++       */
        mesa_loge("kbase: the device stopped reporting events (%s)",
                  strerror(errno));
        kdev->lost = true;
@@ -34,7 +45,7 @@ whatever started it sees it go and can draw some other way.
     }
  
     u_cnd_monotonic_broadcast(&kdev->cond);
-@@ -1131,9 +1137,25 @@
+@@ -1131,9 +1141,25 @@
     };
  
     ret = kbase_ioctl(dev->fd, KBASE_IOCTL_JOB_SUBMIT, &req);
