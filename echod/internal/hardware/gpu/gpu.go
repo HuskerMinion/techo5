@@ -31,6 +31,26 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/layout"
 )
 
+var (
+	// replyWait bounds one request: a page flip waits for vblank, a 13 MP development is the longest.
+	replyWait = 3 * time.Second
+	// liftWait bounds a lift: at most one frame drawn again and its page flip.
+	liftWait = 500 * time.Millisecond
+)
+
+// kbaseWait is both waits where the GPU is behind Arm's kbase driver (/dev/mali0: the MT8163 Shows and
+// the Spot). A helper that does not answer is stopped (SIGKILL), and its GPU context ended with it; kbase
+// hard-stops a job that runs on after 5 s and resets the GPU, and ending a context while that reset is
+// under way can crash the vendor 4.9 kernel's driver (an oops in kbasep_js_kctx_term, seen on a Spot,
+// 2026-12-06). Waiting past the hard stop lets the helper's job be stopped and answered first.
+const kbaseWait = 8 * time.Second
+
+func init() {
+	if _, err := os.Stat("/dev/mali0"); err == nil {
+		replyWait, liftWait = kbaseWait, kbaseWait
+	}
+}
+
 // helperPath is where the root filesystem puts the helper; the 2nd gen Show 8's carries it and Mesa.
 var helperPath = "/usr/local/bin/techo5-gpu"
 
@@ -52,13 +72,9 @@ const (
 	opLift         = 9
 	opSync         = 10
 
-	// replyWait bounds one request: a page flip waits for vblank, a 13 MP development is the longest.
-	replyWait = 3 * time.Second
 	// helloWait bounds the first reply: the helper compiles its shaders before it answers, which with
 	// an empty shader cache (a new unit, or a Mesa update) takes several seconds.
 	helloWait = 30 * time.Second
-	// liftWait bounds a lift: at most one frame drawn again and its page flip.
-	liftWait = 500 * time.Millisecond
 
 	// maxSide is the most a picture's side can be: the helper refuses more.
 	maxSide = 8192
