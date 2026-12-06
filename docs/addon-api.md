@@ -1425,7 +1425,7 @@ sees, only to Home Assistant's): what opened it, how it ended, and how long each
 | `wake_score` | the wake word's peak, 0 to 1, for a turn the device's own wake word engine opened |
 | `wake_clarity` | how far the wake word stood out from the room, in dB, where Nearest device measured it |
 | `ended` | `answered`, `no_speech` (nothing said; a turn woken by mistake ends so), `canceled` or `error` |
-| `reason` | for `canceled`: `stopped`, `interrupted`, `cut_off` or `answered_elsewhere` |
+| `reason` | for `canceled`: `stopped`, `interrupted`, `cut_off`, `answered_elsewhere` or `wake_rejected` |
 | `error` | for `error`: `timeout`, `no_home`, `not_ready`, `no_assistant`, or Home Assistant's code |
 | `listen_ms`, `think_ms`, `reply_ms` | how long each phase the turn reached took; a phase it never reached is left out |
 

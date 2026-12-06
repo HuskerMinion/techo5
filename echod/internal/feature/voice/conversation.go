@@ -98,6 +98,7 @@ const (
 	evEffect                          // an effect asked for the step the turn is in (c.effect, askEffect)
 	evWakeStart                       // Home Assistant's wake word engine is listening (hawake.go)
 	evWakeEnd                         // and has heard the word
+	evWakeRejected                    // Home Assistant's check of the wake word said it wasn't (D912)
 	evUnconfirmed                     // a wake asked about was not heard in time
 	evCandidate                       // a wake the device was not sure of (event.slot, event.peak)
 	evCandidateStart                  // the score of one going over the confirm threshold, before it is known (event.slot)
@@ -1059,6 +1060,24 @@ func (c *conversation) turnEvent(e event) {
 		c.idle("failed", activity.Failed)
 		c.trouble()
 
+	case evWakeRejected:
+		// Home Assistant's own check of the wake word (Next-generation voice with a verifier, D912) heard
+		// something else, and goes on with the run unless the device ends it, as ESPHome's satellite does:
+		// it stops listening and goes back to waiting. Nothing has failed, so no chime and no red ring,
+		// and nothing is answered. A rejection that arrives after the turn has ended has nothing to end.
+		if c.phase == phaseIdle {
+			return
+		}
+		slog.Info("Home Assistant's wake word check said no; ending the turn quietly", "slot", c.slot+1,
+			"phase", c.phase)
+		slot, opened, woke := c.slot, c.opened, c.woke
+		c.clearPending()
+		c.turn.Cancels(activity.WakeRejected)
+		c.idle("wake word rejected", activity.Canceled)
+		if woke {
+			Mistaken.Emit(Mistake{Slot: slot, Opened: opened})
+		}
+
 	case evCancel:
 		c.clearPending()
 
@@ -1888,8 +1907,15 @@ func (c *conversation) pipeline(e esphome.PipelineEvent) {
 		c.post(event{kind: evWakeEnd})
 	case api.VoiceAssistantEvent_VOICE_ASSISTANT_ERROR:
 		c.post(event{kind: evError, code: e.Data["code"], msg: e.Data["message"]})
+	case eventWakeWordRejected:
+		c.post(event{kind: evWakeRejected})
 	}
 }
+
+// eventWakeWordRejected is ESPHome's VOICE_ASSISTANT_WAKE_WORD_REJECTED (13), which the protocol
+// library this is built on predates: Home Assistant sends it when its check of the wake word's audio
+// says it was not the word.
+const eventWakeWordRejected api.VoiceAssistantEvent = 13
 
 // tts is reply audio streamed over the API, as 16 kHz mono.
 func (c *conversation) tts(data []byte, end bool) {

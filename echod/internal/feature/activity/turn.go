@@ -49,6 +49,7 @@ const (
 	Interrupted       Reason = "interrupted"        // a new turn took its place
 	CutOff            Reason = "cut_off"            // another sound took the speaker from the reply
 	AnsweredElsewhere Reason = "answered_elsewhere" // another device heard the wake word first
+	WakeRejected      Reason = "wake_rejected"      // Home Assistant's check of the wake word said no
 )
 
 // Trigger is what opened a turn.

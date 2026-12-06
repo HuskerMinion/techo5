@@ -31,6 +31,8 @@ func TestAFailedTurnSaysWhy(t *testing.T) {
 		{"canceled", []event{{kind: evCancel}}, ""},
 		{"nothing said", []event{{kind: evError, code: errNoText}}, ""},
 		{"answered elsewhere", []event{{kind: evError, code: errDuplicate}}, ""},
+		{"wake word rejected", []event{{kind: evWakeRejected}}, ""},
+		{"rejected while thinking", []event{{kind: evHeard, text: "hey travis"}, {kind: evWakeRejected}}, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			w := newWatcher(t, config.OnHA{})
@@ -137,5 +139,24 @@ func TestAFollowUpThatCannotOpenSaysNothing(t *testing.T) {
 		if s.Failed != "" {
 			t.Errorf("a follow-up that could not open told the screen failed %q", s.Failed)
 		}
+	}
+}
+
+// Home Assistant's check of the wake word saying no ends the turn quietly, and one that arrives with no
+// turn open changes nothing (D912).
+func TestARejectedWakeWordEndsTheTurnQuietly(t *testing.T) {
+	w := newWatcher(t, config.OnHA{})
+	got := shownStates(t)
+	w.handle(event{kind: evWakeRejected})
+	if w.phase != phaseIdle || len(*got) != 0 {
+		t.Fatalf("a rejection with no turn open did something: phase %s, told %v", w.phase, *got)
+	}
+	w.handle(event{kind: evStart, at: w.at})
+	w.handle(event{kind: evWakeRejected})
+	if w.phase != phaseIdle {
+		t.Fatalf("the turn went on after the rejection: phase %s", w.phase)
+	}
+	if last := lastShown(t, got); last.Failed != "" {
+		t.Errorf("a rejection was shown as a failure: %+v", last)
 	}
 }

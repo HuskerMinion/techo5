@@ -371,7 +371,7 @@ Assistant's bus, with:
 | Field | |
 |---|---|
 | `ended` | `answered`, `no_speech` (nothing said, or only what speech-to-text writes for noise), `canceled` (stopped, interrupted, cut off by another sound, or answered by another device), or `error` |
-| `reason` | Only when `ended` is `canceled`: `stopped` (the button, the stop word or Home Assistant ended it), `interrupted` (the wake word again, once it was thinking or answering), `cut_off` (another sound took the speaker from the reply), or `answered_elsewhere` (another device heard the wake word first, which is the nearest device feature working) |
+| `reason` | Only when `ended` is `canceled`: `stopped` (the button, the stop word or Home Assistant ended it), `interrupted` (the wake word again, once it was thinking or answering), `cut_off` (another sound took the speaker from the reply), `answered_elsewhere` (another device heard the wake word first, which is the nearest device feature working), or `wake_rejected` (Home Assistant's check of the wake word, with Next-generation voice and a verifier, said it wasn't the word, and the device ended the turn quietly) |
 | `error` | Only when `ended` is `error`: Home Assistant's error code, like `stt-stream-failed`, or `timeout` when the pipeline took longer than the slot allows |
 | `trigger` | What opened it: `wake_word`, `button`, `follow_up` (listening again after a reply), or `home_assistant` (an announcement that asked for an answer) |
 | `wake_word` | The slot's wake word. It picked the pipeline, so it is there for a button or follow-up too |

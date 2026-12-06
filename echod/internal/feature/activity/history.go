@@ -23,7 +23,7 @@ type Past struct {
 	Reply string
 	// Withheld says the words were left out because Send voice text is off.
 	Withheld bool
-	// End is how it ended: stopped, interrupted, cut_off, answered_elsewhere or completed, and for the
+	// End is how it ended: stopped, interrupted, cut_off, answered_elsewhere, wake_rejected or completed, and for the
 	// turns that were neither, no_speech or error.
 	End string
 	// How long each part took in milliseconds, empty for one the turn never reached.

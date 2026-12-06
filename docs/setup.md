@@ -2335,7 +2335,7 @@ voices: keep them on your own machine.
 The last 10 voice requests the device took are listed on the setup page, under **Voice**, after
 **Record takes of a word**, on a device with microphones. Newest first, each line shows the time, which
 assistant (slot) answered, the wake word's score, what was heard, the reply, how it ended (completed,
-stopped, interrupted, cut_off or answered_elsewhere, or no_speech or error), and how long listening,
+stopped, interrupted, cut_off, answered_elsewhere or wake_rejected, or no_speech or error), and how long listening,
 thinking and replying took, where the device has those times. Refresh brings it up to date, and Clear
 empties it.
 
