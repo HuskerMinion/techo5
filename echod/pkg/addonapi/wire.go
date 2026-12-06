@@ -56,6 +56,10 @@ const (
 	// LevelPage1 is the page's options: a page on the whole screen (screen.full), and an add-on whose
 	// tile is left out of the drawer's Add-ons tab (addon.json's "drawer": false).
 	LevelPage1 = "page1"
+	// LevelCard1 is the card's forms: a card set with "form": "line" (scene.set, FormLine), drawn as one
+	// line by the clock. scene.set is sent at run time, so the catalog cannot infer it: a version whose
+	// add-on sends one requires it beside screen1, and a device from before it skips that version.
+	LevelCard1 = "card1"
 )
 
 // EnvSocket names the environment variable the daemon gives an add-on the socket's path in.
