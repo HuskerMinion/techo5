@@ -64,10 +64,6 @@ func noProxyConnections() []string {
 // can see motion by ultrasound (feature/ultrasound): the Echo Dot 5th gen. So are wake_direction and its
 // switch, send_wake_direction, which need the array's measured geometry (feature/detect/direction.go).
 func presence() []string {
-	if layout.Brownie() {
-		// The Echo Dot 4th gen's array is not measured yet (hardware/mic/geometry_brownie.go): no direction.
-		return []string{"presence", "presence_detection", "presence_sensitivity"}
-	}
 	if layout.Cannoli() {
 		return []string{"presence", "presence_detection", "presence_sensitivity", "wake_direction", "send_wake_direction"}
 	}
