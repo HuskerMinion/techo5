@@ -29,7 +29,8 @@ var codes = map[uint16]Name{
 // power key as KEY_POWER too. The mute button there is KEY_MICMUTE in gpio-keys, so the PMIC's 116 is
 // never the mute, and is not read.
 //
-// The Skylight Calendar 15 has no mute button at all (no microphone) and no adc-keys node in TECHO5's
-// mainline device tree. Its RK809 PMIC's power key ("rk805 pwrkey", the rk808 driver's name for the
-// whole family) reports KEY_POWER, which would read as the mute, so it is not read either.
+// The Skylight Calendar 15 has no mute button at all (no microphone). Its volume buttons are adc-keys
+// in TECHO5's mainline device tree (KEY_VOLUMEUP and KEY_VOLUMEDOWN, read as any other). Its RK809
+// PMIC's power key ("rk805 pwrkey", the rk808 driver's name for the whole family) reports KEY_POWER,
+// which would read as the mute, so it is not read.
 var notButtons = map[string]bool{"fts_ts": true, "mtk-pmic-keys": true, "rk805 pwrkey": true}

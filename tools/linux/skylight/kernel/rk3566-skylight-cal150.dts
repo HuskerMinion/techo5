@@ -69,6 +69,31 @@
 		sound-name-prefix = "Speaker Amp";
 	};
 
+	/*
+	 * Volume up and down on the SARADC's channel 0, a resistor ladder, at the stock tree's thresholds:
+	 * at rest 1.8 V, volume up 0.2975 V, volume down 1.75 mV. (The stock tree's third key, KEY_CALC at
+	 * 2.975 V, is above the rest level and can never be pressed; it is left out.)
+	 */
+	adc-keys {
+		compatible = "adc-keys";
+		io-channels = <&saradc 0>;
+		io-channel-names = "buttons";
+		keyup-threshold-microvolt = <1800000>;
+		poll-interval = <100>;
+
+		button-vol-up {
+			label = "volume up";
+			linux,code = <KEY_VOLUMEUP>;
+			press-threshold-microvolt = <297500>;
+		};
+
+		button-vol-down {
+			label = "volume down";
+			linux,code = <KEY_VOLUMEDOWN>;
+			press-threshold-microvolt = <1750>;
+		};
+	};
+
 	rk809-sound {
 		compatible = "simple-audio-card";
 		simple-audio-card,format = "i2s";
@@ -199,6 +224,11 @@
 		reg = <ROCKCHIP_VOP2_EP_MIPI0>;
 		remote-endpoint = <&dsi0_in_vp1>;
 	};
+};
+
+&saradc {
+	vref-supply = <&vcca_1v8>;
+	status = "okay";
 };
 
 &i2c0 {
