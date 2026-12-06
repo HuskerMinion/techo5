@@ -649,6 +649,49 @@ func TestATurn2Version(t *testing.T) {
 	}
 }
 
+// A version with the screen may require card1 for an add-on that sets its card in a form (a line card),
+// which is sent at run time and so not inferred; a version without the screen may not; and a device that
+// does not know card1 skips the version.
+func TestACard1Version(t *testing.T) {
+	parse := func(change func(v *Version)) error {
+		c := valid()
+		a := meals()
+		change(&a.Versions[0])
+		c.Addons = append(c.Addons, a)
+		b, _ := json.Marshal(c)
+		_, err := ParseKnown(b)
+		return err
+	}
+	if err := parse(func(v *Version) {
+		v.Capabilities = append(v.Capabilities, addonapi.CapScreen)
+		v.Requires = append(v.Requires, addonapi.LevelScreen1, addonapi.LevelCard1)
+	}); err != nil {
+		t.Errorf("the screen requiring card1: %v", err)
+	}
+	if err := parse(func(v *Version) {
+		v.Requires = append(v.Requires, addonapi.LevelCard1)
+	}); err == nil {
+		t.Error("card1 required without the screen: taken")
+	}
+
+	c := valid()
+	a := meals()
+	a.Versions[0].Capabilities = append(a.Versions[0].Capabilities, addonapi.CapScreen)
+	a.Versions[0].Requires = append(a.Versions[0].Requires, addonapi.LevelScreen1, addonapi.LevelCard1)
+	c.Addons = append(c.Addons, a)
+	b, _ := json.Marshal(c)
+	was := Features
+	Features = slices.DeleteFunc(slices.Clone(Features), func(f string) bool { return f == addonapi.LevelCard1 })
+	defer func() { Features = was }()
+	got, err := Parse(b)
+	if err != nil {
+		t.Fatalf("refused where card1 is unknown: %v", err)
+	}
+	if a, _ := got.Find("meals"); !a.NeedsNewer() {
+		t.Errorf("read where card1 is unknown as %+v", a)
+	}
+}
+
 // The page's options (page1): a version with screen.full, or with "drawer": false, requires page1 beside
 // screen1; neither goes without the screen capability; a device before page1 skips the version; and its
 // addon.json says the same as its catalog entry.

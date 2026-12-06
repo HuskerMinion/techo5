@@ -68,7 +68,8 @@ var BlockTypes = []string{BlockColumn, BlockRow, BlockList, BlockCard, BlockText
 var CardBlocks = []string{BlockColumn, BlockRow, BlockText, BlockChip, BlockProgress, BlockImage, BlockSpacer, BlockStepper, BlockToggle}
 
 // Card forms: how the card over the clock is drawn, the form scene.set may ask for it (SceneSet.Form).
-// With none it is the card it has always been, a box along the foot under the add-on's name.
+// With none it is the card it has always been, a box along the foot under the add-on's name. A version
+// whose add-on asks for one requires LevelCard1 in the catalog.
 const (
 	// FormLine is the card as one line by the clock: the add-on's mark at its start in place of its
 	// name, then what it holds, a few words and a picture in one row, with no box around it and as wide

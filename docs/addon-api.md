@@ -476,9 +476,11 @@ somebody asking), and a swipe across it puts it away, as on the card. It holds o
 or `body`, bold or not, one line: no line break and `max_lines` at most 1), one `image`, no taller than the
 mark, and `spacer`: a `text` or an `image` on its own, or one row of them, and nothing else, so nothing on
 it is a target of its own. Its patches keep the form and are checked in it; a `scene.set` of the card
-without one sets it back to the card. A device from before line cards refuses a `scene.set` with a
-`form` (`bad_request`), as it does any key it does not know: an add-on that wants to run on one too can
-check the device's `version` in `hello` and send the card there instead.
+without one sets it back to the card. A version whose add-on sends a line card declares `"card1"` beside
+`"api1"` and `"screen1"` in its catalog entry's `requires`: because the form is sent at run time rather
+than declared in `addon.json`, the catalog cannot infer `card1` itself, and listing it makes devices from
+before line cards skip that version instead of refusing each `scene.set` with a `form` (`bad_request`, as
+for any key they do not know). A version that does not list it sends the card.
 
 A version that uses it requires `screen1` beside `api1` in the catalog, and names no Dot, which has no
 screen; the API level in `addon.json` stays 1.
@@ -703,8 +705,8 @@ faster sender's frames are merged, never queued.
 
 `{"on": "page", "scene": {…}}` sets the whole scene of the add-on's page, or with `"on": "card"` its
 card, which shows over the clock at once. A `progress` tied to a timer must name one of the add-on's
-own. `{"on": "card", "form": "line", "scene": {…}}` sets the card as a line card (above); `form` is
-`line` or left out, and only the card has one.
+own. `{"on": "card", "form": "line", "scene": {…}}` sets the card as a line card (above; its version
+requires `card1` in the catalog); `form` is `line` or left out, and only the card has one.
 
 #### scene.patch
 

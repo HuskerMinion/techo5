@@ -408,7 +408,8 @@ func (c *Client) SetScene(ctx context.Context, on string, root Block) error {
 
 // SetCardForm sets the add-on's card in a form of CardForms: FormLine draws it as one line by the clock.
 // It is checked here first as the device checks it (ValidSceneForm). Its patches keep the form; a
-// SetScene of the card sets it back to none. A device from before card forms refuses it (bad_request).
+// SetScene of the card sets it back to none. A device from before card forms refuses it (bad_request): a
+// version that calls it requires LevelCard1 in the catalog, so such a device skips that version.
 func (c *Client) SetCardForm(ctx context.Context, form string, root Block) error {
 	if err := ValidSceneForm(OnCard, form, root, nil); err != nil {
 		return err
