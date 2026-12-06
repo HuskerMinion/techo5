@@ -30,6 +30,42 @@ func (r *renderer) artWeather(s scene) {
 	}
 }
 
+// skyOver lays the weather art's rain or snow over the clock page once the frame is done, in front of
+// the panels and the time rather than behind them: the frames that only move the sky (skyAgain) then
+// lay it again over the frame kept here, and draw nothing else, where each used to draw the whole page
+// again (a Skylight's 1920x1080 took about 380 ms a frame). Not under anything over the page: a
+// drawer, sheet or card over the clock has no weather falling on it, and that frame moves nothing.
+func (r *renderer) skyOver(s scene) {
+	if !r.skyLast || skyCovered(s) {
+		return
+	}
+	if r.skyUnder == nil || r.skyUnder.Rect != r.dst.Rect {
+		r.skyUnder = image.NewRGBA(r.dst.Rect)
+	}
+	copy(r.skyUnder.Pix, r.dst.Pix)
+	r.skyKept = true
+	onPhoto(func() { r.artWeather(s) })
+}
+
+// skyAgain is a frame that only moves the sky: the frame kept by the last one that drew everything,
+// with the rain or snow laid on it at s.now. It says whether it could: false when no frame was kept.
+func (r *renderer) skyAgain(s scene) bool {
+	if !r.skyKept || r.skyUnder == nil || r.skyUnder.Rect != r.dst.Rect {
+		return false
+	}
+	copy(r.dst.Pix, r.skyUnder.Pix)
+	r.artDrawn = false
+	onPhoto(func() { r.artWeather(s) })
+	return true
+}
+
+// skyCovered is something over the clock page that the weather does not fall on.
+func skyCovered(s scene) bool {
+	return s.showDrawer || s.showSheet || s.popup != nil || s.appsPop || s.showWifi || s.bt.Pairing || s.pin.open ||
+		s.showNotification || s.showReminder || s.showAnnouncement || s.setupAsking || s.showVolume || s.cue != "" ||
+		s.updateActive || s.announceRecording
+}
+
 // slideshowScreensaverPage is Screensaver mode: the photo full-bleed, and — unless the overlay is
 // off — the wash plus a clock, small (cornerClock) or normal size (the same layout bigClock uses,
 // without its weather and timers, which belong to the ordinary idle page).

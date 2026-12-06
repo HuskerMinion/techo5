@@ -466,6 +466,13 @@ type renderer struct {
 	washed   washedArt
 	artDrawn bool
 
+	// skyLast is a frame whose rain or snow over the weather art goes on last, over the page (skyOver);
+	// skyKept is the frame last drawn having kept in skyUnder what it was before the sky went on, so
+	// the frames between that only move the sky lay it again over that, and draw nothing else.
+	skyLast  bool
+	skyKept  bool
+	skyUnder *image.RGBA
+
 	// c64Drawn is the Commodore 64 skins' screen in the frame last drawn, whose cursor blinks
 	// (skin_c64.go); c64Faces are its pixel font at the sizes it has drawn in.
 	c64Drawn bool
@@ -736,6 +743,8 @@ func (r *renderer) draw(s scene) {
 	r.customKept = r.keptCustom(s)
 	defer r.streamingDot(s)  // over everything, the update overlay included: deferred first, drawn last
 	defer r.updateOverlay(s) // Draw update overlay at the end of frame using defer
+	r.skyLast, r.skyKept = false, false
+	defer r.skyOver(s) // the weather art's rain or snow, over the page but under those two
 
 	// Where an add-on's page or card was is nothing to tap once something else is drawn there.
 	r.addonClear(s)
@@ -1049,7 +1058,7 @@ func (r *renderer) draw(s scene) {
 				behind = s.slideshow
 				onPhoto(func() {
 					r.slideshowBackground(s.slideshow)
-					r.artWeather(s)
+					r.skyLast = true // over the page, as it is done (skyOver)
 					page()
 				})
 			} else {

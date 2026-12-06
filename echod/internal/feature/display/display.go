@@ -454,6 +454,15 @@ type Display struct {
 	// what that frame showed, so an unchanged deck isn't drawn again every second.
 	deckOnScreen bool
 	deckDrawn    string
+	// clockDrawn is clockFrameKey of the last frame that drew the plain clock whole, at clockDrawnAt;
+	// clockCalm is that frame having ended on nothing moving but the weather art's sky, so the frames
+	// after it with the same key are drawn as it was (frame). calmNext is what such a frame asked for,
+	// and poked is the loop woken by something happening rather than by the time it asked for.
+	clockDrawn   string
+	clockDrawnAt time.Time
+	clockCalm    bool
+	calmNext     time.Duration
+	poked        bool
 	tintShown    screen.Tint // the night tint last given to the screen (night_warmth.go)
 
 	// popup is an event popped up on the screen (calendar_popup.go), until popupUntil or a tap;
@@ -2880,7 +2889,11 @@ func (d *Display) Run(ctx context.Context) error {
 		}
 	}()
 	for {
+		d.calmNext = -1
 		wait := d.frame()
+		// A frame whose wait something lengthened or shortened on the way out (Rainbow, a cue, an
+		// add-on's pictures) moves more than the clock does.
+		d.clockCalm = wait == d.calmNext
 		if d.boost.on && wait > boostLinger {
 			wait = boostLinger // a dark panel's next frame may be an hour off: it gives the cores back
 		}
@@ -2896,8 +2909,11 @@ func (d *Display) Run(ctx context.Context) error {
 		case <-ctx.Done():
 			return nil
 		case <-d.poke:
+			d.poked = true
+			continue
 		case <-time.After(wait):
 		}
+		d.poked = false
 	}
 }
 
@@ -3545,6 +3561,30 @@ func (d *Display) frame() (next time.Duration) {
 	} else {
 		d.deckDrawn = key
 	}
+	// The plain clock as the last frame that drew it whole, and nothing woke the loop since: a frame
+	// that only moves the weather art's rain or snow lays it over the frame kept then (skyAgain), and
+	// one with nothing moving is not drawn at all. Whole again at least every artStep, when the art's
+	// clouds move on anyway, so nothing the key misses stays wrong for longer than that.
+	ckey := ""
+	if d.clockUp && !d.poked {
+		ckey = clockFrameKey(s)
+	}
+	if ckey != "" && ckey == d.clockDrawn && d.clockCalm && now.Sub(d.clockDrawnAt) < artStep {
+		if !d.r.skyKept {
+			d.answerShots()
+			d.calmNext = time.Until(now.Truncate(idleFrame).Add(idleFrame))
+			return d.calmNext
+		}
+		if d.r.skyAgain(s) {
+			if err := d.dev.Present(); err != nil {
+				slog.Warn("presenting the frame failed", "err", err)
+			}
+			d.answerShots()
+			d.calmNext = skyPace(artFxFrame, time.Since(began))
+			return d.calmNext
+		}
+	}
+	d.clockDrawn, d.clockDrawnAt = ckey, now
 	d.r.draw(s)
 	if light, _ := cueOver(s); light && cueLit(s.cue) {
 		// The cue's light breathes and runs over whatever page is up; a page that moves faster (a
@@ -3610,7 +3650,8 @@ func (d *Display) frame() (next time.Duration) {
 		}
 	}
 	if d.r.artDrawn {
-		return skyPace(artFxFrame, time.Since(began)) // rain or snow is falling over the weather art on the screen
+		d.calmNext = skyPace(artFxFrame, time.Since(began)) // rain or snow is falling over the weather art on the screen
+		return d.calmNext
 	}
 	if (s.slideshow != nil || s.slideshowScreensaver != nil) && home.Get().SlideshowTransitioning() {
 		return home.SlideshowFrame
@@ -3637,7 +3678,8 @@ func (d *Display) frame() (next time.Duration) {
 			return c64Blink - time.Duration(now.UnixMilli()%c64Blink.Milliseconds())*time.Millisecond
 		}
 		// On the next whole second, so the clock changes when the second does.
-		return time.Until(now.Truncate(idleFrame).Add(idleFrame))
+		d.calmNext = time.Until(now.Truncate(idleFrame).Add(idleFrame))
+		return d.calmNext
 	}
 	return activeFrame
 }
