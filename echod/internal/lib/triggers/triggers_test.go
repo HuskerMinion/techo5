@@ -280,3 +280,27 @@ func TestRomanianRainSounds(t *testing.T) {
 		}
 	}
 }
+
+// A temperature indoors is the room's, and the forecast stays down for it (#900); outside it still comes up.
+func TestIndoorTemperatureIsNotWeather(t *testing.T) {
+	for lang, heard := range map[string][]string{
+		"de": {"Wie warm ist es im Zimmer?", "Wie ist die Zimmertemperatur?", "Badtemperatur", "Wie warm ist es in der Küche?"},
+		"en": {"what's the temperature in the living room", "how cold is it in the kitchen", "what's the temperature inside"},
+	} {
+		for _, h := range heard {
+			if AboutWeather(h, lang) {
+				t.Errorf("%q under %q opened the forecast", h, lang)
+			}
+		}
+	}
+	for lang, heard := range map[string][]string{
+		"de": {"Wie warm wird es morgen?", "Wie ist die Temperatur draußen?", "Wird es heute regnen?"},
+		"en": {"what's the temperature outside", "how cold will it be tomorrow", "will it rain in Liverpool"},
+	} {
+		for _, h := range heard {
+			if !AboutWeather(h, lang) {
+				t.Errorf("%q under %q missed the forecast", h, lang)
+			}
+		}
+	}
+}
