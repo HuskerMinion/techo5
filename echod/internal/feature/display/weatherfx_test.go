@@ -334,3 +334,14 @@ func BenchmarkSky(b *testing.B) {
 		})
 	}
 }
+
+// A moving sky keeps its pace where a frame is quick, and waits as long as a slow frame took, so a big
+// screen on slow cores draws at most half the time.
+func TestSkyPaceWaitsAsLongAsTheFrameTook(t *testing.T) {
+	if got := skyPace(artFxFrame, 30*time.Millisecond); got != artFxFrame {
+		t.Errorf("quick frame: %v, want %v", got, artFxFrame)
+	}
+	if got := skyPace(artFxFrame, 400*time.Millisecond); got != 400*time.Millisecond {
+		t.Errorf("slow frame: %v, want 400ms", got)
+	}
+}

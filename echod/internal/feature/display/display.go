@@ -3606,11 +3606,11 @@ func (d *Display) frame() (next time.Duration) {
 	}
 	if s.showWeather && s.sky != fxNone && !s.setupAsking {
 		if wait := fxPace(s.sky, now); wait > 0 && wait < idleFrame {
-			return wait
+			return skyPace(wait, time.Since(began))
 		}
 	}
 	if d.r.artDrawn {
-		return artFxFrame // rain or snow is falling over the weather art on the screen
+		return skyPace(artFxFrame, time.Since(began)) // rain or snow is falling over the weather art on the screen
 	}
 	if (s.slideshow != nil || s.slideshowScreensaver != nil) && home.Get().SlideshowTransitioning() {
 		return home.SlideshowFrame

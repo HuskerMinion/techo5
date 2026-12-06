@@ -1639,6 +1639,7 @@ func (d *Display) Run(ctx context.Context) error {
 }
 
 func (d *Display) frame() (next time.Duration) {
+	began := time.Now()
 	// What of the add-ons is in view is settled as the frame ends, whichever way it ends.
 	d.addonFrameBegin()
 	defer d.addonSettle()
@@ -2139,7 +2140,7 @@ func (d *Display) frame() (next time.Duration) {
 		return radarStep
 	case s.menuOpen && s.menuMode == modeWeather && s.sky != fxNone:
 		if wait := fxPace(s.sky, now); wait > 0 && wait < idleFrame {
-			return wait
+			return skyPace(wait, time.Since(began))
 		}
 		return time.Until(now.Truncate(idleFrame).Add(idleFrame))
 	case s.sheetOpen:
@@ -2151,7 +2152,7 @@ func (d *Display) frame() (next time.Duration) {
 	case s.showDash && !s.menuOpen:
 		return time.Second // what arrives for it wakes the loop itself
 	case d.r.artDrawn:
-		return artFxFrame // rain or snow is falling over the weather art on the screen
+		return skyPace(artFxFrame, time.Since(began)) // rain or snow is falling over the weather art on the screen
 	case s.eq != nil && !s.showVolume && !s.menuOpen && !s.sheetOpen && !s.showCamera && s.call.Phase == phone.Idle &&
 		!s.ringing.any() && !s.setupAsking && !s.announceRecording && !s.showReminder && !s.showAnnouncement && !s.showNotification &&
 		!s.showAlert && !(s.phase == "lingering" && s.eq.quiet && faceSettled(s.eq) && turnPackSettled(s.eq, s.failed != "", s.now)):

@@ -88,6 +88,14 @@ func fxPace(fx skyFx, now time.Time) time.Duration {
 	}
 }
 
+// skyPace is the wait before a moving sky's next frame: its pace, but never less than the frame just
+// drawn took. A screen too big for its cores to keep that pace (a Skylight's 1920x1080 under falling
+// snow took longer than the 125 ms the art asks for) then draws at most half the time, where it drew
+// without a break, and a tap no longer waits behind frame after frame.
+func skyPace(pace, took time.Duration) time.Duration {
+	return max(pace, took)
+}
+
 // fxFor is the sky for one of Home Assistant's weather conditions.
 func fxFor(cond string) skyFx {
 	switch strings.ToLower(cond) {
