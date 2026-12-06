@@ -27,12 +27,13 @@ const (
 
 	maxMics = 4
 
-	// CenterMic: no microphone in the middle and none measured against the speaker yet, so ch0 stands
-	// in until `echod tools echo` says which one hears it least.
-	CenterMic = 0
+	// CenterMic: no microphone in the middle, so ch2 stands in: with ch3 it hears the speaker least,
+	// 5.5 dB under ch0 and ch1 (`echod tools echo`, cannoliStreamRef), which is the most room for a voice
+	// over the music once the canceller has taken what it can.
+	CenterMic = 2
 
 	// CancelOnMix runs the canceller on the chosen mix, so Microphone mixing decides what the wake word
-	// hears over music too: Center mic is ch0 alone, All microphones (the default here,
+	// hears over music too: Center mic is ch2 alone, All microphones (the default here,
 	// config.DefaultMixing) the average of the four.
 	CancelOnMix = true
 
@@ -45,9 +46,13 @@ const (
 // cannoliStreamRef are UL9's channels 4 and 5 (O30, O31), where cannoliRefControls put DL2's two
 // channels (I40, I41): the stream the speaker plays, as the AFE hands it to eTDM2, recorded with the
 // microphones on the same memory interface and clock, as on the Echo Dot 5th gen (device_cannoli.go). It
-// is the digital stream before the TAS5805M, so it does not grow with the amplifier's gain. Its lag
-// behind the microphones and how much of the speaker each microphone hears are not measured on brownie
-// yet (`echod tools echo`).
+// is the digital stream before the TAS5805M, so it does not grow with the amplifier's gain.
+//
+// Measured on one unit (2026-12-05, `echod tools echo`, one run of the sweep and one of white noise,
+// alike): ch0 and ch1 hear the speaker 8 samples at 16 kHz (0.5 ms) after this reference, ch2 and ch3 9
+// (0.56 ms), so the reference leads and the canceller never has to look back. ch0 and ch1 hear the
+// speaker alike (-29.3 dBFS for the sweep at level 0.25), ch2 and ch3 5.5 dB under them. One delayed
+// copy removes only 1 to 3 dB.
 var cannoliStreamRef = []int{4, 5}
 
 var cannoliRefControls = []athenaControl{
