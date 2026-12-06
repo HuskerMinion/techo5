@@ -178,6 +178,30 @@ func TestGPUYieldWaitsForTheFrameAhead(t *testing.T) {
 	}
 }
 
+// A frame presented after one given ahead waited for it, so Settle has nothing left to wait for and
+// asks the helper for no sync.
+func TestGPUSettleAfterAFrameThatWaited(t *testing.T) {
+	d, log := gpuDevice(t, gputest.Config{Panel: "4x8"})
+	if err := d.Present(); err != nil {
+		t.Fatal(err)
+	}
+	if !d.gpuPath.ahead {
+		t.Fatal("the frame was not given ahead")
+	}
+	if err := d.PresentFrame(make([]byte, 4*8*4), image.Rectangle{}); err != nil {
+		t.Fatal(err)
+	}
+	if d.gpuPath.ahead {
+		t.Fatal("a frame that waited for the one ahead left it to settle")
+	}
+	if err := d.Settle(); err != nil {
+		t.Fatal(err)
+	}
+	if s := log.Ops("sync"); len(s) != 0 {
+		t.Fatalf("syncs %q: want none, the frame ahead was waited for already", s)
+	}
+}
+
 // The page on show is one of the framebuffer's pages or none: an offset past them, however large, is
 // none (on 32-bit ARM one past 2^31 used to turn negative and pass for a page).
 func TestPageAt(t *testing.T) {

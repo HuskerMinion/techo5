@@ -189,6 +189,9 @@ func (d *Device) presentGPU() bool {
 	}
 	src := d.gpuSource()
 	err := lit.present(true, func(measure bool) (int, error) {
+		// Any call on the display waits for a frame given ahead before it, and fails if that frame
+		// did: once this one is presented, only a frame given ahead now is left for settleGPU.
+		d.gpuPath.ahead = false
 		if measure {
 			return d.gpu.PresentMeasured(src)
 		}
@@ -235,6 +238,7 @@ func (d *Device) presentFrameGPU(frame []byte, over image.Rectangle) bool {
 		layout = gpu.FrameBGRA
 	}
 	if err := lit.present(false, func(bool) (int, error) {
+		d.gpuPath.ahead = false // this frame waits for one given ahead, as presentGPU's do
 		return -1, d.gpu.PresentFrame(frame, d.panelW, d.panelH, layout, over)
 	}); err != nil {
 		d.leaveGPU(err)
