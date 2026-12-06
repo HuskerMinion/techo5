@@ -164,6 +164,24 @@ if [ "$board" = athena ] || [ "$board" = skylight ]; then
 		echo "== no GPU helper (bin/techo5-gpu-arm, bin/techo5-mesa-arm.tar.gz): the screen is drawn on the cores"
 	fi
 fi
+# The Shows and the Spot (no board: the MT8163 builds): the same helper over the Mesa with the kbase
+# backend (build-mesa.sh --kbase), for the Mali-T720 behind Arm's own kernel driver, which their vendor
+# kernel has instead of DRM. A unit without /dev/mali0 has the helper refuse, and draws on the cores.
+if [ -z "$board" ]; then
+	G=$ROOT/bin/techo5-gpu-arm M=$ROOT/bin/techo5-mesa-arm-kbase.tar.gz
+	if [ -e "$G" ] && [ -e "$M" ]; then
+		[ "$(od -An -tx1 -j4 -N1 "$G" | tr -d ' ')" = 01 ] && [ "$(od -An -tu2 -j18 -N2 "$G" | tr -d ' ')" = 40 ] \
+			|| { echo "bin/techo5-gpu-arm is not an armv7 binary: build it with tools/gpu/build.sh" >&2; exit 1; }
+		cp "$G" "$STAGE/bin/techo5-gpu"
+		cp "$M" "$STAGE/inputs/techo5-mesa.tar.gz"
+		echo "== gpu (kbase): sha256 $(sha256sum "$G" | cut -d' ' -f1), mesa $(sha256sum "$M" | cut -d' ' -f1)"
+	elif [ -e "$G" ] || [ -e "$M" ]; then
+		echo "bin/techo5-gpu-arm and bin/techo5-mesa-arm-kbase.tar.gz go together: build both (tools/gpu/build.sh, tools/linux/build-mesa.sh --kbase)" >&2
+		exit 1
+	else
+		echo "== no GPU helper (bin/techo5-gpu-arm, bin/techo5-mesa-arm-kbase.tar.gz): the screen is drawn on the cores"
+	fi
+fi
 if [ "$board" = athena ]; then
 	# The JPEG decoder (tools/jpeg/build.sh, armv7, static, libjpeg-turbo in it): photos and camera pictures
 	# decode on it, and with image/jpeg in the daemon where it is not there (lib/fastjpeg).

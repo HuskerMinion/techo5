@@ -217,15 +217,31 @@ The `techo5-aec` WebRTC echo canceller is separate from the optional
 [External microphone ASP interface](external-asp.md). Building or installing one does not install or
 enable the other.
 
-## Optional: the GPU helper (Show 8 2nd gen)
+## Optional: the GPU helper (every screen model)
 
 [tools/gpu/build.sh](../tools/gpu/build.sh) builds `bin/techo5-gpu-arm`, the helper that draws the
-screen on the Mali-G72 through the kernel's panfrost driver, and
-[tools/linux/build-mesa.sh](../tools/linux/build-mesa.sh) `bin/techo5-mesa-arm.tar.gz`, the cut-down
-Mesa it loads (panfrost, EGL, GLES and GBM, no LLVM). Both run in an armv7 Alpine container with Docker
-(QEMU on an x86_64 host: the helper takes a minute, Mesa about an hour). An athena image
-(`DEVICE_OVERLAY=tools/linux/athena/overlay`) carries them when both are there, and the daemon draws on
-the cores without them, or on a kernel without panfrost.
+screen on the GPU, and [tools/linux/build-mesa.sh](../tools/linux/build-mesa.sh) the cut-down Mesa it
+loads (panfrost, EGL, GLES and GBM, no LLVM). Both run in an armv7 Alpine container with Docker (QEMU
+on an x86_64 host: the helper takes a minute, Mesa about an hour), or with `--cross` in an x86_64
+container with clang and no emulation (Mesa in about ten minutes). The daemon draws on the cores
+without them, or where the GPU cannot be used.
+
+| Model | GPU | Kernel driver | Mesa |
+|---|---|---|---|
+| Show 8 2nd gen (athena) | Mali-G72 MP3 | panfrost (mainline) | `build-mesa.sh` → `bin/techo5-mesa-arm.tar.gz` |
+| Skylight Calendar 15 | Mali-G52 2EE | panfrost (mainline) | the same |
+| Show 5 1st and 2nd gen, Show 8 1st gen, Echo Spot (MT8163) | Mali-T720 MP2 | Arm's kbase (`/dev/mali0`, the vendor 4.9 kernel) | `build-mesa.sh --kbase` → `bin/techo5-mesa-arm-kbase.tar.gz` |
+
+athena's and the Skylight's images (`DEVICE_OVERLAY`) carry the helper with the first Mesa; the Show
+and Spot images (no overlay) with the kbase one. With `--kbase`, `build-mesa.sh` applies
+[tools/linux/patches/mesa](../tools/linux/patches/mesa): a backend for Mesa's `pan_kmod` that talks to
+kbase, so panfrost runs on the vendor kernel's own Mali driver with nothing of Arm's or Amazon's in user
+space, and the helper draws on `/dev/fb0` through EGL surfaceless. Those three patches, the helper's
+framebuffer path and the cross builds are bjakra's, from the
+[sauerkraut5](https://github.com/bjakra/sauerkraut5) fork (MIT), first run on a 1st gen Show 5 there;
+a fourth patch ends the helper when kbase ends its context, so the daemon falls back to the cores.
+[tools/gpu/kbase](../tools/gpu/kbase) has the tools that check the path on a unit (a kbase probe, a GL
+smoke test, a job the GPU cannot finish).
 
 ## Optional: the JPEG decoder (Show 8 2nd gen)
 

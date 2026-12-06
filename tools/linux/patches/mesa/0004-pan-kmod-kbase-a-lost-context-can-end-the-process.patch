@@ -1,0 +1,37 @@
+From: TECHO5 contributors
+Subject: [PATCH] pan/kmod: kbase: a lost context can end the process
+
+Once kbase has ended the context, every wait on it reports done and only a
+submit fails, which the gallium driver does not pass on: a process that only
+draws (TECHO5's techo5-gpu) goes on presenting the same picture and never
+learns. With PAN_KBASE_EXIT_ON_LOSS set in the environment, the backend ends
+the process (exit status 70) when the context is lost, so whatever started it
+sees it go and can draw some other way.
+---
+ src/panfrost/lib/kmod/kbase_kmod.c | 7 +++++++
+ 1 file changed, 6 insertions(+)
+
+diff --git a/src/panfrost/lib/kmod/kbase_kmod.c b/src/panfrost/lib/kmod/kbase_kmod.c
+--- a/src/panfrost/lib/kmod/kbase_kmod.c
++++ b/src/panfrost/lib/kmod/kbase_kmod.c
+@@ -46,6 +46,7 @@
+ #include <poll.h>
+ #include <stdio.h>
++#include <stdlib.h>
+ #include <string.h>
+ #include <sys/mman.h>
+ #include <unistd.h>
+ 
+@@ -250,7 +251,12 @@
+       /* EPIPE is the driver saying it has ended the context. */
+       mesa_loge("kbase: the device stopped reporting events (%s)",
+                 strerror(errno));
+       kdev->lost = true;
++      /* Nothing this process draws will reach the panel again: a caller
++       * that asked ends here, and is started again by its parent.
++       */
++      if (getenv("PAN_KBASE_EXIT_ON_LOSS"))
++         _exit(70);
+    }
+ 
+    u_cnd_monotonic_broadcast(&kdev->cond);

@@ -2193,6 +2193,10 @@ int main(int argc, char **argv)
 		return reset_color();
 	int sock = 3;
 	debug = getenv("TECHO5_GPU_DEBUG") != NULL;
+	// On kbase (the MT8163 boards), a context the driver ended would otherwise leave this presenting
+	// the same picture for good: the Mesa patch then ends the process (tools/linux/patches/mesa/0004),
+	// echod sees it go, draws on the cores, and starts a helper again later.
+	setenv("PAN_KBASE_EXIT_ON_LOSS", "1", 0);
 	int err = gl_start(), deferred = 0;
 	struct req r;
 	int fds[3];
