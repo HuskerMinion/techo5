@@ -20,10 +20,12 @@ import (
 // idleAfter, and wakes before the next sound is let out. Everything else stays as it was: the stream
 // keeps running on silence, and only the amplifier and the line-out's mute change.
 
-// idleAfter is how long the speaker has to be wanted by nothing before its amplifier sleeps: long
-// enough that the gaps inside a turn (a wake chime, then the reply) and between a ring's chimes do not
-// put it to sleep and wake it again, which would cost a settle at the start of each.
-const idleAfter = 10 * time.Second
+// idleAfter is how long the speaker has to be wanted by nothing before its amplifier sleeps. A ring
+// wants the speaker for as long as it goes, and a reply's claim wakes the amplifier before its audio
+// arrives (Hold), so a gap inside a turn costs nothing heard; what a longer wait costs is the
+// amplifier's own hiss, which an Echo 2nd gen lets out for as long as it is awake after every sound
+// (techo5-dot#93: ten seconds of static after each one, heard on a unit 2026-12-06).
+const idleAfter = 3 * time.Second
 
 // wakeSettle is how long the amplifier sits enabled behind the muted line-out before the mute is let
 // go, so its own start-up is not heard: muteSettle, the Echo 2nd gen's (paths_radar_dot.go). Tried on
