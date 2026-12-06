@@ -39,9 +39,10 @@ type Device struct {
 	// panel: a skin's one color reaches the app's surface the same way.
 	filter rowFilter
 
-	// dialFailed is when Present last found no app to send to (unix nanoseconds, 0 for never), so
-	// Wants asks for a frame to dial with only every wantRedial.
-	dialFailed atomic.Int64
+	// dialFailed is when Present last found no app to send to (nil for never), so Wants asks for a
+	// frame to dial with only every wantRedial. Kept from time.Now with its monotonic reading: a step
+	// back of the wall clock does not hold the redials off until the clock catches up again.
+	dialFailed atomic.Pointer[time.Time]
 }
 
 // wantRedial is how often Wants asks for a frame while no app is connected: each Present then dials
@@ -87,7 +88,8 @@ func (d *Device) Settle() error { return nil }
 func (d *Device) Wants() bool {
 	c := panelscreen.Current()
 	if c == nil {
-		return time.Since(time.Unix(0, d.dialFailed.Load())) >= wantRedial
+		failed := d.dialFailed.Load()
+		return failed == nil || time.Since(*failed) >= wantRedial
 	}
 	return c != d.sent
 }
@@ -98,7 +100,8 @@ func (d *Device) Present() error {
 	w, h, stride := img.Rect.Dx(), img.Rect.Dy(), img.Stride
 	c, err := panelscreen.Get()
 	if err != nil {
-		d.dialFailed.Store(time.Now().UnixNano())
+		now := time.Now()
+		d.dialFailed.Store(&now)
 		return fmt.Errorf("screen: %w", err)
 	}
 	if c != d.sent {

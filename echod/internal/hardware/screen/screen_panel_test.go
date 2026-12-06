@@ -28,7 +28,13 @@ func TestWantsDialsNoMoreThanEveryFewSeconds(t *testing.T) {
 	if d.Wants() {
 		t.Fatal("Wants asks for a frame again straight after a dial that found no app")
 	}
-	d.dialFailed.Store(time.Now().Add(-wantRedial).UnixNano())
+	// Kept with its monotonic reading (which Round(0) strips), so a step of the wall clock does not
+	// move the wait.
+	if p := d.dialFailed.Load(); p == nil || p.Round(0) == *p {
+		t.Fatal("the failed dial was kept without its monotonic reading")
+	}
+	failed := time.Now().Add(-wantRedial)
+	d.dialFailed.Store(&failed)
 	if !d.Wants() {
 		t.Fatalf("Wants does not ask again %v after the failed dial", wantRedial)
 	}
