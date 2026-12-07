@@ -3,9 +3,104 @@
 package speaker
 
 import (
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/HuskerMinion/techo5/echod/internal/layout"
+	"github.com/HuskerMinion/techo5/echod/internal/lib/asp"
 )
+
+// The Dot 3 plays its own tuning, asked for by name; the Echo Input's line out, a speaker of the
+// owner's, plays untuned (techo5-dot#73).
+func TestTheDot3PlaysItsOwnTuning(t *testing.T) {
+	if DriverTuning == layout.Cupcake() {
+		t.Errorf("DriverTuning %v on board %q", DriverTuning, layout.Board)
+	}
+	if tuningSet == nil || tuningSet.Name != asp.Donut.Name {
+		t.Fatalf("tuningSet %v, want the Dot 3's", tuningSet)
+	}
+	curve, ok := firstCurves[asp.Donut.Name]
+	if !ok {
+		t.Fatal("no curve in front of the Dot 3's tuning")
+	}
+	if curve[0] > mute || curve[1] != -55 || curve[VolumeSteps] != 0 {
+		t.Errorf("curve %v: want mute, then -55 dB up to the vendor's own full volume", curve)
+	}
+}
+
+// donutTuningDir is a directory in the shape of the Dot 3's: six 2048-tap filters that pass the signal,
+// the compressor of syntheticTuningDir, a user EQ of the vendor's shape, and an AFE.cfg with a music
+// volume table of table.
+func donutTuningDir(t *testing.T, table string) string {
+	t.Helper()
+	dir := syntheticTuningDir(t)
+	coeffs := "1,\n" + strings.Repeat("0,\n", 2047)
+	for _, b := range asp.Donut.EQ {
+		if err := os.WriteFile(filepath.Join(dir, b.Name), []byte(coeffs), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	user := `{ "Bypass": false, "Biquad Definitions": [
+		{ "FilterType": "LOW_SHELF", "Fc": 200, "Q": 0.707, "GaindB": 0 },
+		{ "FilterType": "PEAK", "Fc": 2000, "Q": 1.0, "GaindB": 0 },
+		{ "FilterType": "HIGH_SHELF", "Fc": 6000, "Q": 0.707, "GaindB": 0 },
+		{ "FilterType": "BYPASS", "Fc": 10, "Q": 0.707, "GaindB": 0 } ],
+		"NumBands": 3, "LevelRangeMin": -6, "LevelRangeMax": 6, "LevelDefaultStep": 3 }`
+	afe := `{ "Noise Dependent Volume Control": { "voip_volTab": [ -200, -38, -2 ], "music_volTab": ` + table + ` } }`
+	for name, body := range map[string]string{"UserEQ.cfg": user, "AFE.cfg": afe} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dir
+}
+
+// The volume in front of the Dot 3's tuning is the unit's own music table, read from its AFE.cfg, and
+// the built-in copy where the file has none; Bass and Treble go through the vendor's user EQ.
+func TestTheDot3sVolumeIsItsOwnTable(t *testing.T) {
+	if layout.Cupcake() {
+		t.Skip("the Echo Input plays untuned")
+	}
+	steps := make([]string, VolumeSteps+1)
+	want := [VolumeSteps + 1]float64{}
+	steps[0], want[0] = "-200", -200
+	for s := 1; s <= VolumeSteps; s++ {
+		want[s] = float64(-2 * (VolumeSteps - s))
+		steps[s] = strconv.Itoa(-2 * (VolumeSteps - s))
+	}
+	for name, c := range map[string]struct {
+		table string
+		want  [VolumeSteps + 1]float64
+	}{
+		"the unit's": {"[" + strings.Join(steps, ", ") + "]", want},
+		"built in":   {"[ -200, -1, 0 ]", donutMusicTable},
+	} {
+		t.Run(name, func(t *testing.T) {
+			tun, err := asp.LoadSet(donutTuningDir(t, c.table), *tuningSet)
+			if err != nil {
+				t.Fatal(err)
+			}
+			p := newTestPlayer()
+			p.attachTuning(tun)
+			if !p.hasTuning() {
+				t.Fatal("the tuning did not attach")
+			}
+			if own, err := tun.UserEQ(); !own {
+				t.Errorf("Bass and Treble are not the vendor's user EQ: %v", err)
+			}
+			if p.first == nil || *p.first != c.want {
+				t.Errorf("curve in front %v, want %v", p.first, c.want)
+			}
+			if p.lifted != nil {
+				t.Error("Louder top volume lifts the Dot 3, whose top is already the vendor's own")
+			}
+		})
+	}
+}
 
 // The speaker plays at 96 kHz 16-bit, as the port's first build did: at 48 kHz the TAS2770 turned the
 // top of speech and music into static (techo5-dot#20). The jack plays at 48 kHz in 32-bit containers,

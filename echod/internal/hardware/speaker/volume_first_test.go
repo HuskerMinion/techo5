@@ -181,6 +181,9 @@ func untunedLevel(src []float32, db float64) float64 {
 //	ECHOLOCAL_VENDOR_DIR=/tmp/coefs ECHOLOCAL_MUSIC_DIR=/tmp/music go test ./internal/hardware/speaker/ -run VolumeInFront -v
 func TestVolumeInFrontKeepsTheLoudness(t *testing.T) {
 	tun, curve := vendorTuning(t)
+	if ownVolumeTable() && len(tun.VolumeTable()) == VolumeSteps+1 {
+		t.Skip("the curve in front is the unit's own table, Fire OS's loudness, not one matched to the old steps")
+	}
 	songs := leveledMusic(t)
 
 	// level is each step's level with c in front of the tuning.

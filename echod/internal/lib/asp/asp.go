@@ -23,7 +23,7 @@ const Rate = 48000
 
 // The filter lengths the tunings use. A file of any other length is a tuning we do not know.
 const (
-	tapsRadar = 2048 // Echo 2nd gen
+	tapsRadar = 2048 // Echo 2nd gen and Echo Dot 3rd gen
 	tapsLong  = 1024 // Dot and Show
 	tapsShort = 512  // Spot
 )
@@ -178,6 +178,35 @@ var (
 		VendorDynamics: true,
 	}
 
+	// Donut is the Echo Dot 3rd gen, the Echo 2nd gen's chain on the Dot's six buckets. Its AFE.cfg's
+	// Playback path, read off unit 1's system partition 2026-10-23, is the volume, UserEQ, the FIR and
+	// MBCL, with no parametric EQ and no trim:
+	//
+	//	"External Coefficients" : [ "EQ_50.cfg", "EQ_60.cfg", "EQ_70.cfg", "EQ_80.cfg", "EQ_90.cfg", "EQ_100.cfg"],
+	//	"Volume Boundary"       : [ 50, 60, 70, 80, 90, 100 ]
+	//	"MBCL": { "External Config" : ["MBCL_throttling_400mW.cfg", "MBCL_throttling_200mW.cfg",
+	//	          "MBCL_throttling_100mW.cfg", "MBCL.cfg"], "Speaker Power Modes" : [-1, 1, 3, 5] }
+	//
+	// Its filters are the Echo 2nd gen's length, not the Dot's, and its UserEQ.cfg is the Echo 2nd gen's
+	// file. Mode 5 is no thermal throttling (iir.go), so MBCL.cfg is the one that plays; the three
+	// throttling files differ from it only in the full-band limiter's input, 1 to 3 dB lower. The MBC,
+	// MBL and FBL LowLatency stages in the same path are the low-latency mode's and do not run with the
+	// FIR. The directory looks like the Dot's to SetFor (EQ_50.cfg), so the board asks for it by name
+	// (LoadSet). The compressor and limiters are the vendor library's (VendorDynamics), as on the Echo
+	// 2nd gen, whose MBCL.cfg is the same format; the cross-fade between filters is not read out of the
+	// Dot 3's library, so it switches at once.
+	Donut = Set{
+		Name: "donut",
+		EQ: []Bucket{
+			{0.5, "EQ_50.cfg"}, {0.6, "EQ_60.cfg"}, {0.7, "EQ_70.cfg"},
+			{0.8, "EQ_80.cfg"}, {0.9, "EQ_90.cfg"}, {1.0, "EQ_100.cfg"},
+		},
+		MBCL:           "MBCL.cfg",
+		UserEQ:         "UserEQ.cfg",
+		Taps:           tapsRadar,
+		VendorDynamics: true,
+	}
+
 	// Cannoli is the Echo Dot 5th gen: sixteen biquads for the driver, a volume EQ of four in front of
 	// them in ten steps ("Volume Levels": [10, 20, ..., 100]), and two limiters (iir.go). Its directory
 	// holds an EQ_100.cfg its AFE.cfg never names, so it is asked for by name too (LoadSet).
@@ -267,7 +296,7 @@ func VendorSet(dir, name string) (*Tuning, error) {
 	if name == "" {
 		return Load(dir)
 	}
-	for _, s := range []Set{Dot, Show, Crown, Spot, Radar, Cannoli} {
+	for _, s := range []Set{Dot, Show, Crown, Spot, Radar, Donut, Cannoli} {
 		if s.Name == name {
 			return LoadSet(dir, s)
 		}
@@ -324,7 +353,7 @@ func (t *Tuning) FlatAlerts() bool { return t.set.FlatAlerts }
 // MixAfter reports whether the vendor mixes a single driver's channels after the tuning (Set.MixAfter).
 func (t *Tuning) MixAfter() bool { return t.set.MixAfter }
 
-// Name is which set this is: "dot", "show", "crown", "spot", "radar" or "cannoli".
+// Name is which set this is: "dot", "show", "crown", "spot", "radar", "donut" or "cannoli".
 func (t *Tuning) Name() string { return t.set.Name }
 
 // Bucket is which filter a fraction of full volume uses: the first one the volume reaches up to, and

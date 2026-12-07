@@ -162,9 +162,10 @@ const VolumeSteps = config.VolumeSteps
 //
 // The speaker's low end is its own. The Dot 2's curve, which it started with, has its first step at
 // -33 dB, and through the Dot 3's TAS2770 that was still far from quiet (the user, 2026-10-25, on
-// dot-v1.0.33). Fire OS's files carry no curve to read: Amazon set the volume in its own audio service.
-// So the first step is -55 dB, and the low steps come up 3 to 4 dB at a time to meet the Dot 2's
-// curve at step 12; from there up it is the Dot 2's, smoothed where that one repeats a value.
+// dot-v1.0.33). So the first step is -55 dB, and the low steps come up 3 to 4 dB at a time to meet the
+// Dot 2's curve at step 12; from there up it is the Dot 2's, smoothed where that one repeats a value.
+// This is the curve the speaker plays by untuned. With the tuning, the unit's own music volume table
+// goes in front of it instead (firstCurves), which also starts at -55 dB.
 //
 // The Echo Input's line out takes the jack's curve for both: it is the same codec output, and a line
 // out drives a speaker that has its own volume, not a speaker of the Echo's own.
@@ -296,15 +297,29 @@ const mayHaveTAS5805M = false
 // OutputBoost is make-up gain on the output.
 const OutputBoost = 1.0
 
-// DriverTuning is off: the Dot 3's vendor tuning (audio-algorithms) is another set than the ones
-// lib/asp reads, and it plays without it until it is.
-const DriverTuning = false
+// DriverTuning is on for the Dot 3: Fire OS's own chain for it (asp.Donut: UserEQ, six 2048-tap
+// filters and the compressor and limiters), read from the unit's /vendor/etc/audio-algorithms, which
+// the boot script adopts from Fire OS's system partition into the store (techo5-dot#73). Without it the
+// speaker plays flat and thin, and Speaker EQ, Bass, Treble and Clearer speech have nothing to work
+// on. The Echo Input's line out drives a speaker of the owner's, which the Dot 3's tuning is not for,
+// so it plays untuned.
+var DriverTuning = !layout.Cupcake()
 
-// tuningSet is nil: no tuning is loaded by name here.
-var tuningSet *asp.Set
+// tuningSet is asp.Donut, by name: its directory looks like the Dot 2's to asp.SetFor.
+var tuningSet = &asp.Donut
 
-// firstCurves is empty: without the tuning, the volume is volumeCurves as they are.
-var firstCurves = map[string][VolumeSteps + 1]float64{}
+// firstCurves puts the volume in front of the tuning, where Fire OS has it: the unit's own music volume
+// table, which its AFE.cfg gives the vendor's chain ("music_volTab", read by ownVolumeTable). This copy
+// of unit 1's table is for a unit whose AFE.cfg has none: 0 dB at the top step, so full volume is
+// Fire OS's own, and the tuning's compressor and limiters see the level they were set for.
+var firstCurves = map[string][VolumeSteps + 1]float64{"donut": donutMusicTable}
+
+// donutMusicTable is the Dot 3's music_volTab (AFE.cfg, unit 1, 2026-10-23), with mute for its -200.
+var donutMusicTable = [VolumeSteps + 1]float64{
+	-90, -55, -50, -46, -43, -40, -38, -35, -32, -31,
+	-28, -25, -24, -22, -21, -20, -18, -16, -13, -13,
+	-12, -11, -10, -9, -8, -6, -5, -4, -2, -1, 0,
+}
 
 // HasJack is whether the device has a headphone jack beside its speaker, and so the Audio output
 // choice: the Dot 3 has one, on the SoC codec. The Echo Input's line out is its only output, so there
@@ -321,6 +336,6 @@ const (
 	hwTrimDB       = 0.0
 )
 
-// ownVolumeTable is whether the unit's AFE.cfg volume table is used in place of firstCurves: only
-// on the 2nd gen Shows (paths_cronos.go).
-func ownVolumeTable() bool { return false }
+// ownVolumeTable is whether the unit's AFE.cfg volume table is used in place of firstCurves: on the
+// Dot 3, whose AFE.cfg gives its chain one ("music_volTab", as the 2nd gen Shows' do, paths_cronos.go).
+func ownVolumeTable() bool { return !layout.Cupcake() }
