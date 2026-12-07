@@ -2,7 +2,18 @@
 
 package display
 
-import "time"
+import (
+	"time"
+
+	"github.com/HuskerMinion/techo5/echod/internal/hardware/ambient"
+)
+
+// roomLux reads the ambient light sensor's latest value; a variable so tests can drive relight with
+// a controlled room brightness.
+var roomLux = func() (float64, bool) {
+	lux, _, ok := ambient.Get().Current()
+	return lux, ok
+}
 
 // dimHold is how long the room has to stay darker before auto-brightness follows it down. A hand
 // reaching for the screen shades the light sensor beside it, and a panel that dimmed under every reach

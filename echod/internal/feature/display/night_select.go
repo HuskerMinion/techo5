@@ -446,7 +446,7 @@ func (d *Display) setAtNight(i int) {
 		}
 		d.mu.Unlock()
 		if glowing {
-			d.relight(true)
+			d.relightNow()
 		}
 	} else if c.red {
 		d.nightClockSoon()
@@ -508,7 +508,7 @@ func (d *Display) setGlow(v int, preview bool) {
 		}
 		d.mu.Unlock()
 	}
-	d.relight(true)
+	d.relightNow()
 	d.wake()
 }
 

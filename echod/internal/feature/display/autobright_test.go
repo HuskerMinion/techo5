@@ -66,3 +66,61 @@ func TestSettleLandsOnTheTarget(t *testing.T) {
 		t.Fatalf("settled=%t at %.3f, want exactly %.3f", settled, got, target)
 	}
 }
+
+// A non-setting jump (such as undimming after idle) keeps the dimLux hold so a hand shading the
+// light sensor does not drop the panel straight to the dark-room level, whereas a setting change
+// (relightNow) or the panel turning off and back on resets the hold and follows the room at once.
+func TestRelightJumpKeepsLuxHoldUntilSettingOrPowerChange(t *testing.T) {
+	config.Use(filepath.Join(t.TempDir(), "config.json"))
+	if err := config.Set().Screen().Night(nightNever); err != nil {
+		t.Fatal(err)
+	}
+	lux := 300.0
+	oldLux := roomLux
+	roomLux = func() (float64, bool) { return lux, true }
+	t.Cleanup(func() { roomLux = oldLux })
+
+	d := &Display{on: true, autoOn: true, ceiling: 100}
+	d.relightNow()
+	d.mu.Lock()
+	bright := d.level
+	d.mu.Unlock()
+
+	// Hand shades the sensor: relight(true) jumps to target without clearing the 3 s hold.
+	lux = 1.0
+	d.relight(true)
+	d.mu.Lock()
+	held, waiting := d.level, d.dimLux.waiting()
+	d.mu.Unlock()
+	if held != bright || !waiting {
+		t.Fatalf("after shaded relight(true): level=%.1f waiting=%v, want %.1f held and waiting", held, waiting, bright)
+	}
+
+	// A setting change (relightNow) resets the hold and follows the current room reading immediately.
+	d.relightNow()
+	d.mu.Lock()
+	dark, waiting := d.level, d.dimLux.waiting()
+	d.mu.Unlock()
+	if dark >= bright || waiting {
+		t.Fatalf("after relightNow: level=%.1f waiting=%v, want under %.1f and not waiting", dark, waiting, bright)
+	}
+
+	// Turning the panel off clears the hold so coming back on starts fresh from the room as it is.
+	lux = 300.0
+	d.relightNow()
+	d.mu.Lock()
+	d.on = false
+	d.mu.Unlock()
+	d.relight(false)
+	lux = 1.0
+	d.mu.Lock()
+	d.on = true
+	d.mu.Unlock()
+	d.relight(true)
+	d.mu.Lock()
+	woke := d.level
+	d.mu.Unlock()
+	if woke >= bright {
+		t.Fatalf("after turning back on in a dark room: level=%.1f, want under %.1f", woke, bright)
+	}
+}

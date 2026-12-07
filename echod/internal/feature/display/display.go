@@ -889,7 +889,7 @@ func (d *Display) apply(on bool, pct int, save bool) {
 	if save && !on {
 		d.turnedOff(time.Now())
 	}
-	d.relight(true)
+	d.relightNow()
 
 	if d.light != nil {
 		d.light.Set(esphome.LightState{On: on, Brightness: float32(pct) / 100, ColorMode: esphome.ColorModeBrightness})
@@ -915,7 +915,7 @@ func (d *Display) setAuto(on bool, save bool) {
 	d.autoOn = on
 	d.mu.Unlock()
 	d.auto.Set(on)
-	d.relight(true)
+	d.relightNow()
 	if save {
 		if err := config.Set().Screen().Auto(on); err != nil {
 			slog.Error("saving the auto-brightness setting failed", "err", err)
@@ -925,8 +925,19 @@ func (d *Display) setAuto(on bool, save bool) {
 }
 
 // relight works out the backlight from the ceiling, the room and whether the panel is on, and
-// applies it. jump skips the smoothing, for a change the user just asked for.
+// applies it. jump skips the smoothing, for a change that should land at once (undimming, lifting
+// the night light, a ramp step), while keeping any active dimLux hold.
 func (d *Display) relight(jump bool) {
+	d.relightMode(jump, false)
+}
+
+// relightNow is relight with jump and a reset dimLux hold, for a setting change that should show
+// itself whole against the room as it is right now rather than waiting out dimHold.
+func (d *Display) relightNow() {
+	d.relightMode(true, true)
+}
+
+func (d *Display) relightMode(jump, resetHold bool) {
 	if jump {
 		presence.Hush() // a sudden change of the screen's light, not somebody
 	}
@@ -936,12 +947,14 @@ func (d *Display) relight(jump bool) {
 	defer d.lightMu.Unlock()
 	d.mu.Lock()
 	target := 0.0
-	if jump || !d.on {
-		// A change asked for is shown whole, and a screen coming on starts from the room as it is.
+	if resetHold || !d.on {
+		// A setting change is shown whole against the room as it is, and a screen coming on starts
+		// fresh. Other jumps (like undimming after idle) keep the hold so a hand reaching for the
+		// screen does not shade the sensor and bring the panel back at the dark-room level.
 		d.dimLux = luxHold{}
 	}
 	if d.on {
-		lux, _, haveLux := ambient.Get().Current()
+		lux, haveLux := roomLux()
 		if haveLux {
 			lux = d.dimLux.lux(lux, time.Now())
 		}
@@ -1057,7 +1070,7 @@ func (d *Display) setDimmest(pct int) {
 		d.dimmestNum.Set(float32(dimmestSetting()))
 	}
 	slog.Info("auto-brightness dimmest", "percent", dimmestSetting())
-	d.relight(true)
+	d.relightNow()
 }
 
 func dimmestNumber(d *Display) *esphome.Number {

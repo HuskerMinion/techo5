@@ -209,3 +209,49 @@ func TestDimScreenPressIsNotSavedUpOverNight(t *testing.T) {
 		t.Fatal("a press from before the night dimmed the screen when it ended")
 	}
 }
+
+// A hand reaching to wake an idle-dimmed screen shades the light sensor: undimming jumps back to
+// the bright-room level held by dimLux instead of resetting the hold and coming up dark.
+func TestIdleUndimKeepsLuxHold(t *testing.T) {
+	config.Use(filepath.Join(t.TempDir(), "config.json"))
+	lux := 300.0
+	oldLux := roomLux
+	roomLux = func() (float64, bool) { return lux, true }
+	t.Cleanup(func() { roomLux = oldLux })
+
+	d := &Display{on: true, autoOn: true, ceiling: 100, poke: make(chan struct{}, 1)}
+	d.relightNow()
+	d.mu.Lock()
+	bright := d.level
+	d.mu.Unlock()
+
+	start := time.Now()
+	d.idleDimTick(start, true, false, false)
+	d.dimScreen()
+	d.mu.Lock()
+	asked := d.dimAskedAt
+	d.mu.Unlock()
+	d.idleDimTick(asked.Add(time.Second), true, false, false)
+	if !d.idleDimmed {
+		t.Fatal("not dimmed by the button")
+	}
+	for range 100 {
+		d.settleStep()
+	}
+	if d.level >= bright {
+		t.Fatalf("dimmed level %.1f did not drop below bright %.1f", d.level, bright)
+	}
+
+	// A hand shades the sensor as it touches the screen to undim.
+	lux = 1.0
+	d.mu.Lock()
+	d.touchedAt = asked.Add(2 * time.Second)
+	d.mu.Unlock()
+	d.idleDimTick(asked.Add(2*time.Second), true, false, false)
+	d.mu.Lock()
+	got, dimmed, waiting := d.level, d.idleDimmed, d.dimLux.waiting()
+	d.mu.Unlock()
+	if dimmed || got != bright || !waiting {
+		t.Fatalf("after shaded undim: dimmed=%v level=%.1f waiting=%v, want undimmed at %.1f with hold waiting", dimmed, got, waiting, bright)
+	}
+}
