@@ -197,8 +197,12 @@ const (
 const airplay2Offset = 1 * time.Millisecond
 
 // airplayLead is how far ahead of its time shairport-sync keeps audio on its way here: the speaker's queue
-// holds about that, less the ring.
-const airplayLead = 300 * time.Millisecond
+// holds about that, less the ring. shairport-sync hands audio over unevenly, up to a tenth of a second
+// short in one second and long in the next; at 300 ms the queue sat near 150 ms and a few short seconds
+// in a row ran it dry, a stutter every few seconds on an Echo 2nd gen (techo5-dot#96: 79 in five minutes
+// of AirPlay, none at 600 ms, where the queue never fell under about 450 ms). It is lead, not delay: the
+// receiver counts it (airplayPending), so the sound stays in step with the sender.
+const airplayLead = 600 * time.Millisecond
 
 // airplayPendingFile is where the daemon says how much AirPlay audio is still to be heard, for the AirPlay 2
 // receiver to read (SPS_STDOUT_DELAY_FILE): nanoseconds pending, and the wall-clock nanosecond it was true
