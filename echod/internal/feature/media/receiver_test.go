@@ -540,11 +540,13 @@ type feedSrc struct {
 	feed   chan []byte
 	closed chan struct{}
 	once   sync.Once
+	reads  atomic.Int64 // calls of Read begun, so a test can tell a chunk was handled (sendHandled)
 }
 
 func newFeedSrc() *feedSrc { return &feedSrc{feed: make(chan []byte), closed: make(chan struct{})} }
 
 func (f *feedSrc) Read(b []byte) (int, error) {
+	f.reads.Add(1)
 	select {
 	case d := <-f.feed:
 		return copy(b, d), nil
@@ -569,6 +571,15 @@ func (f *feedSrc) send(t *testing.T, what string, b []byte) {
 	case <-time.After(5 * time.Second):
 		t.Fatalf("%s was never read", what)
 	}
+}
+
+// sendHandled is send, and then waits for the reader to come back for more: what it was handed has
+// been handled (queued, or read and dropped) by then, not still on its way when the test looks.
+func (f *feedSrc) sendHandled(t *testing.T, what string, b []byte) {
+	t.Helper()
+	n := f.reads.Load()
+	f.send(t, what, b)
+	waitUntil(t, what+" to be handled", func() bool { return f.reads.Load() > n })
 }
 
 // An AirPlay track played again after a pause starts with the sender's own audio, which the receiver
@@ -614,8 +625,8 @@ func TestAResumedAirPlayTrackStartsWithTheSendersAudio(t *testing.T) {
 	p.Pause()
 	// What the receiver wrote between the pause here and the sender's own is read and dropped.
 	before := queued()
-	src.send(t, "what the receiver wrote before the sender paused", audio(150*time.Millisecond))
-	src.send(t, "more of it", audio(10*time.Millisecond))
+	src.sendHandled(t, "what the receiver wrote before the sender paused", audio(150*time.Millisecond))
+	src.sendHandled(t, "more of it", audio(10*time.Millisecond))
 	if got := queued(); got != before {
 		t.Fatalf("%d samples queued while paused", got-before)
 	}
