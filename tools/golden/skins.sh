@@ -30,7 +30,8 @@ for sk in "${skins[@]}"; do
 	(cd echod && PREVIEW_SKIN=$v SPOT_PREVIEW="$tmp/$sk/spot" go test -tags spot ./internal/feature/display >"$tmp/log" 2>&1)
 	if grep -q 'build failed\|setup failed' "$tmp/log"; then echo "skins: the Spot build in $sk failed"; exit 2; fi
 	echo "skins: $sk: $(find "$tmp/$sk" -name '*.png' | wc -l) screens, $(grep -c '^--- FAIL' "$tmp/log") Spot tests failing in it"
-	# The c64-techo5basic screen reads this machine's memory as it is drawn, so it is never the same twice.
+	# TECHO5 BASIC's free memory is held still in the previews when PREVIEW_SKIN is set
+	# (skin_preview_test.go); the c64-techo5basic preview reads it as drawn, so it is left out.
 	(cd "$tmp/$sk" && find show spot -name '*.png' ! -name '*techo5basic*' -exec sha256sum {} +) |
 		awk -v sk="$sk" '{print sk, $2, $1}' >>"$tmp/all"
 	rm -rf "${tmp:?}/$sk"
