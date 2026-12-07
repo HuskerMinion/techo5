@@ -26,7 +26,7 @@ func (d *Display) firstRunActive() bool {
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	return !d.sheet && !d.wifiOpen
+	return !d.sheet && !d.wifiOpen && d.qrscan == nil
 }
 
 // firstRunButtons are a step's buttons, the one to press last.
@@ -39,7 +39,13 @@ func firstRunButtons(v firstRunView) []frButton {
 		return []frButton{frClockButton(v.clock24), {tr("firstrun_next"), "next"}}
 	case frWifi:
 		if v.wifi.Connected {
+			if v.wifiQR {
+				return []frButton{{tr("firstrun_change"), "wifi"}, {tr("ui_wifi_qr_scan"), "wifiqr"}, {tr("firstrun_next"), "next"}}
+			}
 			return []frButton{{tr("firstrun_change"), "wifi"}, {tr("firstrun_next"), "next"}}
+		}
+		if v.wifiQR {
+			return []frButton{{tr("firstrun_not_now"), "next"}, {tr("ui_wifi_qr_scan"), "wifiqr"}, {tr("firstrun_choose_wifi"), "wifi"}}
 		}
 		return []frButton{{tr("firstrun_not_now"), "next"}, {tr("firstrun_choose_wifi"), "wifi"}}
 	case frZone:
@@ -243,6 +249,8 @@ func (d *Display) firstRunDo(step, act string) {
 		d.firstRunClock()
 	case "wifi":
 		d.openWifi()
+	case "wifiqr":
+		d.openWifiQR(true)
 	case "zone":
 		// The settings' own time zone list, over first run: closing it comes back here.
 		d.mu.Lock()

@@ -79,6 +79,7 @@ type firstRunView struct {
 	number   int    // the step's place, 1 for the first counted step; 0 for the hello and done cards
 	of       int
 	wifi     wifi.Status
+	wifiQR   bool // this device can scan a Wi-Fi QR code on the Wi-Fi step
 	home     bool // Home Assistant is connected
 	homeJust bool // and it connected while the step waited: it says so and goes on
 	key      string
@@ -115,6 +116,9 @@ func (d *Display) firstRunView(now time.Time) firstRunView {
 	v.number, v.of = firstrun.Number(v.step)
 	if v.step == frLanguage {
 		v.lang, v.clock24 = firstrun.LanguageNow(), clock24.Load()
+	}
+	if v.step == frWifi {
+		v.wifiQR = wifiQROffered()
 	}
 	if v.name == "" {
 		v.name = "TECHO5"

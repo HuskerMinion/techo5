@@ -865,6 +865,13 @@ func (r *renderer) draw(s scene) {
 		}
 		return
 	}
+	if s.qrscan != nil {
+		r.qrScanPage(s)
+		if s.showVolume {
+			r.volumeBar(s)
+		}
+		return
+	}
 	if s.showWifi {
 		r.wifiPage(s)
 		if s.showVolume {
@@ -896,13 +903,6 @@ func (r *renderer) draw(s scene) {
 		}
 	}()
 
-	if s.qrscan != nil {
-		r.qrScanPage(s)
-		if s.showVolume {
-			r.volumeBar(s)
-		}
-		return
-	}
 	if s.camtest != nil {
 		r.cameraTestPage(s)
 		if s.showVolume {

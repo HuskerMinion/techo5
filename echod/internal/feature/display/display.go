@@ -2470,9 +2470,15 @@ func (d *Display) wifiScan() {
 	d.mu.Lock()
 	d.wifi.scanning = false
 	if err != nil {
-		d.wifi.err = tr("ui_wifi_scan_failed") + ": " + err.Error()
+		// Leave an active join or QR error in place rather than overwriting it with a background scan.
+		if d.wifi.err == "" && d.wifi.busy == "" {
+			d.wifi.err = tr("ui_wifi_scan_failed") + ": " + err.Error()
+		}
 	} else {
-		d.wifi.nets, d.wifi.err = nets, ""
+		d.wifi.nets = nets
+		if strings.HasPrefix(d.wifi.err, tr("ui_wifi_scan_failed")) {
+			d.wifi.err = ""
+		}
 	}
 	d.mu.Unlock()
 	d.wake()
@@ -2500,6 +2506,8 @@ func (d *Display) wifiTap(x, y int) {
 		d.wifi.scanning, d.wifi.err = true, ""
 		d.mu.Unlock()
 		go d.wifiScan()
+	case h.scanQR:
+		d.openWifiQR(false)
 	case h.row >= 0:
 		start, end, more := pageWith(len(w.nets), w.page, wifiRows)
 		if more && h.row == wifiRows-1 {
@@ -2596,7 +2604,7 @@ const (
 
 // wifiJoin joins a network in the background and shows how it went.
 func (d *Display) wifiJoin(n wifi.Network, passphrase string) {
-	d.wifiJoining(n, func() error { return wifi.Join(context.Background(), n.SSID, passphrase) })
+	d.wifiJoining(n, func() error { return wifiJoinFunc(context.Background(), n.SSID, passphrase) })
 }
 
 // wifiJoinLogin is wifiJoin for a school or work network. A failed join starts its login again from

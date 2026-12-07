@@ -9,6 +9,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"golang.org/x/image/font"
+
 	"github.com/HuskerMinion/techo5/echod/internal/lib/wifi"
 )
 
@@ -73,6 +75,7 @@ var (
 type wifiHit struct {
 	row    int // a network row, or -1
 	rescan bool
+	scanQR bool
 	done   bool
 }
 
@@ -81,7 +84,16 @@ func (r *renderer) wifiListHit(x, y int) wifiHit {
 	top, rowH := r.wifiRowTop(), r.wifiRowHeight()
 	switch {
 	case y >= r.h-r.wifiDoneBar():
-		if x < r.w/2 {
+		if wifiQROffered() {
+			switch {
+			case x < r.w/4:
+				h.rescan = true
+			case x < r.w*3/4:
+				h.scanQR = true
+			default:
+				h.done = true
+			}
+		} else if x < r.w/2 {
 			h.rescan = true
 		} else {
 			h.done = true
@@ -216,12 +228,52 @@ func (r *renderer) wifiPage(s scene) {
 		r.text(r.tiny, tr("next"), r.w-r.margin-btnW+(btnW-r.width(r.tiny, tr("next")))/2, top+r.s(29), cream)
 	}
 
-	// The bar: rescan on the left, done on the right.
+	// The bar: rescan on the left, done on the right, with Scan a Wi-Fi QR code in the middle when
+	// this build and board have a camera.
 	top := r.h - r.wifiDoneBar()
 	draw.Draw(r.dst, image.Rect(0, top, r.w, r.h), image.NewUniform(ember), image.Point{}, draw.Src)
-	draw.Draw(r.dst, image.Rect(r.w/2-r.s(1), top+r.s(10), r.w/2+r.s(1), r.h-r.s(10)), image.NewUniform(dim), image.Point{}, draw.Src)
-	r.text(r.body, tr("ui_rescan"), (r.w/2-r.width(r.body, tr("ui_rescan")))/2, top+r.s(45), cream)
-	r.text(r.body, tr("done"), r.w/2+(r.w/2-r.width(r.body, tr("done")))/2, top+r.s(45), cream)
+	if wifiQROffered() {
+		q1, q3 := r.w/4, r.w*3/4
+		draw.Draw(r.dst, image.Rect(q1-r.s(1), top+r.s(10), q1+r.s(1), r.h-r.s(10)), image.NewUniform(dim), image.Point{}, draw.Src)
+		draw.Draw(r.dst, image.Rect(q3-r.s(1), top+r.s(10), q3+r.s(1), r.h-r.s(10)), image.NewUniform(dim), image.Point{}, draw.Src)
+		r.wifiBarLabel(0, q1, top, tr("ui_rescan"))
+		r.wifiBarLabel(q1, q3, top, tr("ui_wifi_qr_scan"))
+		r.wifiBarLabel(q3, r.w, top, tr("done"))
+	} else {
+		draw.Draw(r.dst, image.Rect(r.w/2-r.s(1), top+r.s(10), r.w/2+r.s(1), r.h-r.s(10)), image.NewUniform(dim), image.Point{}, draw.Src)
+		r.text(r.body, tr("ui_rescan"), (r.w/2-r.width(r.body, tr("ui_rescan")))/2, top+r.s(45), cream)
+		r.text(r.body, tr("done"), r.w/2+(r.w/2-r.width(r.body, tr("done")))/2, top+r.s(45), cream)
+	}
+}
+
+// wifiBarLabel draws one label centered in x0..x1 of the Wi-Fi page's bottom bar, stepping down in
+// type size when a longer language needs it.
+func (r *renderer) wifiBarLabel(x0, x1, top int, label string) {
+	maxW := x1 - x0 - r.s(20)
+	face, dy := r.body, r.s(45)
+	if r.width(face, label) > maxW {
+		face, dy = r.small, r.s(41)
+	}
+	if r.width(face, label) > maxW {
+		face, dy = r.tiny, r.s(39)
+	}
+	label = r.fitText(face, label, maxW)
+	r.text(face, label, x0+(x1-x0-r.width(face, label))/2, top+dy, cream)
+}
+
+// fitText trims s with an ellipsis when it is wider than maxW in face.
+func (r *renderer) fitText(face font.Face, s string, maxW int) string {
+	if maxW <= 0 || r.width(face, s) <= maxW {
+		return s
+	}
+	for utf8.RuneCountInString(s) > 1 {
+		_, size := utf8.DecodeLastRuneInString(s)
+		s = s[:len(s)-size]
+		if r.width(face, s+"…") <= maxW {
+			return s + "…"
+		}
+	}
+	return s
 }
 
 // pageWith is pageOf for a page of rows rows: the list's slice, and whether a More row is needed.

@@ -21,10 +21,11 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/lib/safe"
 )
 
-// The QR scan: a page Home Assistant opens (the camera's qr_scan action) to read a QR code held up to
-// the camera, such as a Matter device's setup code. It shows the camera's picture, so whoever holds
-// the code sees where it is, reads every picture it shows, and closes as soon as one has a code in it,
-// after a moment saying so. It holds the camera only while it is up, and Cancel takes it down.
+// The QR scan: a page opened by Home Assistant (the camera's qr_scan action) or from the Wi-Fi screen
+// to read a QR code held up to the camera, such as a Matter setup code or a Wi-Fi share code. It shows
+// the camera's picture, so whoever holds the code sees where it is, reads every picture it shows, and
+// closes as soon as one has a code in it. It holds the camera only while it is up, and Cancel takes it
+// down.
 
 var (
 	// qrScanEvery is how often a frame is developed, shown and read, one at a time. A full-size frame
@@ -51,10 +52,11 @@ var ErrNothingScanned = errors.New("qr scan: no code was read")
 // qrScan is one opening of the page. The frames arrive on the camera's goroutine and are read on one
 // of their own, so what they write is under mu, not the display's lock.
 type qrScan struct {
-	until time.Time
-	done  chan struct{} // closed when the page is taken down
-	once  sync.Once
-	found chan string // the code, once
+	until    time.Time
+	done     chan struct{} // closed when the page is taken down
+	once     sync.Once
+	found    chan string // the code, once
+	hideCode bool        // do not display the read text (e.g. a Wi-Fi code carrying a passphrase)
 
 	// What the frames are read with, taken when the scan starts: a frame still being read after it
 	// ended uses what it began with.
@@ -129,15 +131,41 @@ func (q *qrScan) frame(fr *camera.Frame, wake func()) {
 func (q *qrScan) view(now time.Time) qrScanView {
 	q.mu.Lock()
 	defer q.mu.Unlock()
+	code := q.code
+	if q.hideCode {
+		code = ""
+	}
 	return qrScanView{
 		left: q.until.Sub(now), started: q.started, empty: q.empty,
-		w: q.w, h: q.h, preview: q.preview, code: q.code,
+		w: q.w, h: q.h, preview: q.preview, code: code,
 	}
 }
 
-// readQR is the text of the QR code in img, if it has one.
+// readQR is the text of the QR code in img, if it has one. A frame the reader cannot read whole is
+// tried again averaged down to a third and then a half of its size: a code held close fills much of
+// the camera's full-size frame, and there the sensor's grain breaks its dots apart for the reader
+// (a phone's Wi-Fi share code, maroon round dots on a lit screen, read in none of the frames whole);
+// averaging the grain out makes it read.
 func readQR(img image.Image) (string, bool) {
-	bmp, err := gozxing.NewBinaryBitmap(gozxing.NewHybridBinarizer(luminance(img)))
+	gray, w, h, ok := grayLevels(img)
+	if !ok {
+		return decodeQR(gozxing.NewLuminanceSourceFromImage(img))
+	}
+	for _, k := range []int{1, 3, 2} {
+		g, gw, gh := shrinkGray(gray, w, h, k)
+		src, err := gozxing.NewPlanarYUVLuminanceSource(g, gw, gh, 0, 0, gw, gh, false)
+		if err != nil {
+			continue
+		}
+		if text, ok := decodeQR(src); ok {
+			return text, true
+		}
+	}
+	return "", false
+}
+
+func decodeQR(src gozxing.LuminanceSource) (string, bool) {
+	bmp, err := gozxing.NewBinaryBitmap(gozxing.NewHybridBinarizer(src))
 	if err != nil {
 		return "", false
 	}
@@ -149,13 +177,13 @@ func readQR(img image.Image) (string, bool) {
 	return res.GetText(), true
 }
 
-// luminance is img in the gray levels the reader works on. gozxing's own conversion reads a picture
+// grayLevels is img in the gray levels the reader works on. gozxing's own conversion reads a picture
 // one pixel at a time through image.Image's At, about 280 ms for a full-size frame on a Show 5; for the
 // camera's RGBA pictures the same levels come straight off the pixels in under 20.
-func luminance(img image.Image) gozxing.LuminanceSource {
+func grayLevels(img image.Image) ([]byte, int, int, bool) {
 	rgba, ok := img.(*image.RGBA)
 	if !ok {
-		return gozxing.NewLuminanceSourceFromImage(img)
+		return nil, 0, 0, false
 	}
 	b := rgba.Bounds()
 	w, h := b.Dx(), b.Dy()
@@ -167,31 +195,78 @@ func luminance(img image.Image) gozxing.LuminanceSource {
 			gray[y*w+x] = byte((uint32(p[0]) + 2*uint32(p[1]) + uint32(p[2])) / 4)
 		}
 	}
-	src, err := gozxing.NewPlanarYUVLuminanceSource(gray, w, h, 0, 0, w, h, false)
-	if err != nil {
-		return gozxing.NewLuminanceSourceFromImage(img)
+	return gray, w, h, true
+}
+
+// shrinkGray averages each k by k block of gray (w by h) into one level.
+func shrinkGray(gray []byte, w, h, k int) ([]byte, int, int) {
+	if k <= 1 {
+		return gray, w, h
 	}
-	return src
+	sw, sh := w/k, h/k
+	out := make([]byte, sw*sh)
+	for y := range sh {
+		for x := range sw {
+			sum := 0
+			for j := range k {
+				row := gray[(y*k+j)*w+x*k:]
+				for i := range k {
+					sum += int(row[i])
+				}
+			}
+			out[y*sw+x] = byte(sum / (k * k))
+		}
+	}
+	return out, sw, sh
 }
 
 // ScanQR puts the page up and answers with the first QR code the camera reads within the time given.
 // It answers ErrNothingScanned when the time runs out, or Cancel is pressed, first; and the camera's
 // own refusal (the privacy mute, a closed shutter) at once. One scan at a time.
 func (d *Display) ScanQR(ctx context.Context, within time.Duration) (string, error) {
+	q, err := d.beginQRScan(within, false)
+	if err != nil {
+		return "", err
+	}
+	return d.runQRScan(ctx, q, within)
+}
+
+// startQRScan opens the QR scan page from the device itself and delivers the result to onDone once
+// the page has closed and the camera has been released. It returns false if a scan is already up.
+func (d *Display) startQRScan(within time.Duration, hideCode bool, onDone func(code string, err error)) bool {
+	q, err := d.beginQRScan(within, hideCode)
+	if err != nil {
+		return false
+	}
+	safe.Go("qr scan", func() {
+		code, err := d.runQRScan(context.Background(), q, within)
+		if onDone != nil {
+			onDone(code, err)
+		}
+	})
+	return true
+}
+
+func (d *Display) beginQRScan(within time.Duration, hideCode bool) (*qrScan, error) {
 	q := &qrScan{
 		until: time.Now().Add(within), done: make(chan struct{}), found: make(chan string, 1),
-		every: qrScanEvery, isEmpty: qrEmpty, picture: qrPicture, read: qrRead,
+		hideCode: hideCode,
+		every:    qrScanEvery, isEmpty: qrEmpty, picture: qrPicture, read: qrRead,
 	}
 	d.mu.Lock()
 	if d.qrscan != nil {
 		d.mu.Unlock()
-		return "", errors.New("qr scan: a scan is already on the screen")
+		return nil, errors.New("qr scan: a scan is already on the screen")
 	}
 	d.qrscan = q
 	d.mu.Unlock()
-	defer d.endQRScan(q)
 	slog.Info("qr scan", "open", true, "for", within)
 	d.wake()
+	return q, nil
+}
+
+func (d *Display) runQRScan(ctx context.Context, q *qrScan, within time.Duration) (string, error) {
+	defer d.endQRScan(q)
 
 	release, err := qrScanAcquire()
 	if err != nil {
@@ -213,9 +288,11 @@ func (d *Display) ScanQR(ctx context.Context, within time.Duration) (string, err
 		select {
 		case code := <-q.found:
 			slog.Info("qr scan: read a code", "length", len(code))
-			select { // say so, unless Cancel comes first
-			case <-time.After(qrFoundFor):
-			case <-q.done:
+			if !q.hideCode {
+				select { // say so, unless Cancel comes first
+				case <-time.After(qrFoundFor):
+				case <-q.done:
+				}
 			}
 			return code, nil
 		case <-q.done:
