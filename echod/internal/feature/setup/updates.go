@@ -31,6 +31,10 @@ func updatesSection(w http.ResponseWriter, token string) {
 	}
 	if why := fw.Failed(); why != "" {
 		fmt.Fprintf(w, `</p><div class="banner bad">%s</div><p style="margin:0">`, trf("web_updates_install_failed_s", html.EscapeString(why)))
+		if firmware.VerifierBlocked(why) {
+			// A panel's app turned down by Android's verifier: Meta's on a Portal, Play Protect elsewhere.
+			fmt.Fprintf(w, `</p><p class="note">%s</p><p style="margin:0">`, tr("web_updates_verifier_blocked"))
+		}
 	}
 	if v := fw.Offered(); v != "" {
 		fmt.Fprintf(w, ` %s</p>`, trf("web_updates_ready_s", html.EscapeString(v)))

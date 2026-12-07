@@ -403,6 +403,14 @@ func generalRows(sv sheetView) []settingRow {
 	if !update.Published() {
 		// A panel's app updates it from one place: no channel to choose, only the button.
 		updates.kind, updates.value = ctlButton, ""
+		// Android turned the app's last install down: an Echo's own failures have the update dialog,
+		// a panel's are said here (the Install button stays while the update is still offered).
+		if why := fw.Failed(); why != "" && !st.checking {
+			updates.sub = fmt.Sprintf(tr("update_install_failed"), why)
+			if firmware.VerifierBlocked(why) {
+				updates.sub = tr("update_install_failed_verifier")
+			}
+		}
 	}
 	restart := settingRow{id: "restart", label: tr("restart"), sub: tr("back_in_about_a_minute"), kind: ctlDanger, button: tr("restart")}
 	if !st.restartArm.IsZero() && st.now.Sub(st.restartArm) < restartWindow {

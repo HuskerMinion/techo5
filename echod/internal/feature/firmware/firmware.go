@@ -11,6 +11,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"strings"
 	"sync"
 	"sync/atomic"
 
@@ -87,6 +88,19 @@ func (u *Firmware) Failed() string {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	return u.failed
+}
+
+func (u *Firmware) clearFailed() {
+	u.mu.Lock()
+	u.failed = ""
+	u.mu.Unlock()
+}
+
+// VerifierBlocked says whether a failed install's reason (Failed) is Android's verifier turning the
+// update down: on a panel, Meta's app verifier on a Portal, or Play Protect on other tablets. Both are
+// switched off as techo5-panel's docs/install.md says.
+func VerifierBlocked(why string) bool {
+	return strings.Contains(why, "INSTALL_FAILED_VERIFICATION_FAILURE")
 }
 
 // SetProgressListener registers a listener for the on-device update dialog.
