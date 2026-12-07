@@ -151,6 +151,10 @@ func refreshAddonSkins() {
 		looks: map[string]skinLook{},
 		packs: map[string]*skinpack.Pack{},
 	}
+	taken := make(map[string]bool, len(t.all)+len(list))
+	for _, c := range t.all {
+		taken[c.label] = true
+	}
 	for _, a := range list {
 		value := addonSkinPrefix + a.ID
 		c := skinChoice{label: a.Name, value: value}
@@ -173,6 +177,11 @@ func refreshAddonSkins() {
 		if n := addonSkin.names[a.ID]; n != "" && n != a.Name {
 			c.label = n + " (" + a.Name + ")"
 		}
+		if taken[c.label] {
+			// A built-in skin's name, or another add-on's: the select tells them apart by label.
+			c.label += " [" + a.ID + "]"
+		}
+		taken[c.label] = true
 		t.all = append(t.all, c)
 	}
 	wake, opts := addonSkin.wake, addonSkin.opts

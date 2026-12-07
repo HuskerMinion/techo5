@@ -171,3 +171,23 @@ func TestAddonSkinNewPack(t *testing.T) {
 		t.Errorf("a new generation was not worn: %+v", p)
 	}
 }
+
+// An add-on named as a built-in skin, or as another add-on's skin, is told apart by its id, so
+// choosing it chooses it.
+func TestAddonSkinLabelsAreTheirOwn(t *testing.T) {
+	h, sel := useSkinHost(t)
+	h.mu.Lock()
+	h.addons = []addonhost.SkinAddon{{ID: "fakelcars", Name: skins[1].label}, {ID: "fakelcars2", Name: skins[1].label}}
+	h.mu.Unlock()
+	refreshAddonSkins()
+	opts := component.OptionsOf(sel)
+	n := len(opts)
+	want1, want2 := skins[1].label+" [fakelcars]", skins[1].label+" [fakelcars2]"
+	if opts[n-2] != want1 || opts[n-1] != want2 {
+		t.Fatalf("the two add-ons are listed as %q, %q", opts[n-2], opts[n-1])
+	}
+	sel.OnCommand(want2)
+	if skin() != "addon:fakelcars2" {
+		t.Errorf("chosen, the skin in force is %q", skin())
+	}
+}

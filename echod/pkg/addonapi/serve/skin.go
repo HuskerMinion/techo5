@@ -1,6 +1,9 @@
 package serve
 
 import (
+	"bytes"
+	"time"
+
 	"github.com/HuskerMinion/techo5/echod/internal/lib/skinpack"
 	"github.com/HuskerMinion/techo5/echod/pkg/addonapi"
 )
@@ -25,7 +28,26 @@ type skinStore struct {
 	used  int
 	pack  *skinpack.Pack
 	gen   uint64 // goes up with every change, so the display decodes again
+
+	// The pack in force as it came, what the device set aside of it, and filesGen as it was then
+	// (filesGen goes up with every file put): the same pack given again, nothing put since, is
+	// answered as it was without being checked again.
+	json     []byte
+	warnings []string
+	filesGen uint64
+	packGen  uint64
+	// checking is a pack being checked now; packAt when the last one was taken.
+	checking bool
+	packAt   time.Time
 }
+
+// skinPackEvery is how often an add-on's skin pack is checked: each is checked whole and, taken, has
+// its pictures decoded again on the screen, so one given over and over by a loop is refused for this
+// long after the last was checked (rate_limited), and neither is kept busy.
+const skinPackEvery = time.Second
+
+// skinNow is the clock for skinPackEvery; a variable, for tests.
+var skinNow = time.Now
 
 // SkinPacked is an add-on's parsed pack, as the display reads it, and its generation.
 type SkinPacked struct {
@@ -81,6 +103,7 @@ func (s *Server) skinOp(a *addon, req addonapi.Request) (any, error) {
 		}
 		st.files[f.Name] = &keptImage{data: f.Data, cost: cost}
 		st.used = used
+		st.filesGen++
 		// The pack in force read the old bytes: it stays as checked until the next skin.pack.
 		out := addonapi.ImageBudget{Used: st.used, Budget: addonapi.MaxSkinBudget}
 		s.mu.Unlock()
@@ -95,26 +118,51 @@ func (s *Server) skinOp(a *addon, req addonapi.Request) (any, error) {
 			return nil, bad("a skin.pack needs its pack")
 		}
 		s.mu.Lock()
-		files := make(map[string][]byte, len(a.skin.files))
-		for n, k := range a.skin.files {
+		st := &a.skin
+		if st.pack != nil && st.filesGen == st.packGen && bytes.Equal(st.json, p.Pack) {
+			// The pack in force, again: nothing to check or draw anew.
+			out := addonapi.SkinResult{Warnings: st.warnings}
+			s.mu.Unlock()
+			return out, nil
+		}
+		if st.checking {
+			s.mu.Unlock()
+			return nil, addonapi.Errorf(addonapi.CodeBusy, "a skin pack of this add-on's is being checked; give the next when it is answered")
+		}
+		if wait := skinPackEvery - skinNow().Sub(st.packAt); wait > 0 {
+			s.mu.Unlock()
+			return nil, addonapi.Errorf(addonapi.CodeRateLimited, "a skin pack at most every %v: try again in %v", skinPackEvery, wait.Round(time.Millisecond))
+		}
+		files := make(map[string][]byte, len(st.files))
+		for n, k := range st.files {
 			files[n] = k.data
 		}
-		gen := a.skin.gen
+		gen, filesGen := st.gen, st.filesGen
+		st.checking = true
 		s.mu.Unlock()
 		// Parsed outside mu (a picture's cells are decoded to check them, which takes a moment), into a
 		// map of its own: the files put later do not change a pack once taken.
 		pack, warnings, err := skinpack.Parse(p.Pack, files, skinpack.Options{KnownFont: sink.SkinFont})
+		s.mu.Lock()
+		st = &a.skin
+		if st.gen == gen {
+			st.checking = false
+		}
+		st.packAt = skinNow() // refused or taken, the next waits as long
 		if err != nil {
+			s.mu.Unlock()
 			return nil, bad("the skin pack is refused: %v", err)
 		}
-		s.mu.Lock()
-		if a.skin.gen != gen {
+		if st.gen != gen {
 			// Cleared, or let go with the connection, while it was checked: not kept.
 			s.mu.Unlock()
 			return nil, addonapi.Errorf(addonapi.CodeUnavailable, "the skin's files were cleared while the pack was checked; put them and the pack again")
 		}
-		a.skin.pack = pack
-		a.skin.gen++
+		st.pack = pack
+		st.gen++
+		st.json = append([]byte(nil), p.Pack...)
+		st.warnings = warnings
+		st.packGen = filesGen
 		s.mu.Unlock()
 		sink.SkinChanged(a.grant.ID)
 		return addonapi.SkinResult{Warnings: warnings}, nil
@@ -131,7 +179,8 @@ func (s *Server) skinOp(a *addon, req addonapi.Request) (any, error) {
 func (s *Server) skinDrop(a *addon) {
 	s.mu.Lock()
 	had := a.skin.pack != nil
-	a.skin = skinStore{gen: a.skin.gen + 1}
+	// packAt stays: clearing and giving a pack again in a loop is held to skinPackEvery as well.
+	a.skin = skinStore{gen: a.skin.gen + 1, packAt: a.skin.packAt}
 	sink := s.skin
 	s.mu.Unlock()
 	if had && sink != nil {

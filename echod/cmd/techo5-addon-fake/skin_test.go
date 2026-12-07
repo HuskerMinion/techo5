@@ -73,7 +73,12 @@ func TestTheFakeTakesASkin(t *testing.T) {
 	}
 	waitFor(t, out, `the skin is set: "Paper" (paper)`)
 
+	// As on a device, an add-on's packs are checked at most once a second.
 	pale := strings.Replace(paperSkinPack, `"text": "#1d2430"`, `"text": "#c0c0c0"`, 1)
+	if _, err := c.SetSkinPack(ctx, []byte(pale)); addonapi.CodeOf(err) != addonapi.CodeRateLimited {
+		t.Errorf("another pack at once: %v", err)
+	}
+	time.Sleep(time.Second)
 	if _, err := c.SetSkinPack(ctx, []byte(pale)); addonapi.CodeOf(err) != addonapi.CodeBadRequest || !strings.Contains(err.Error(), "4.5") {
 		t.Errorf("pale text on light ground: %v", err)
 	}

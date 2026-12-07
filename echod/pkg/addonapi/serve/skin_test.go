@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/HuskerMinion/techo5/echod/pkg/addonapi"
 )
@@ -44,6 +45,15 @@ func (k *skinSink) count(id string) int {
 	return k.changed[id]
 }
 
+// skinClock makes skinPackEvery pass between any two packs a test gives, unless it holds the clock
+// still itself (TestSkinPackOverAndOver).
+func skinClock(t *testing.T) *time.Time {
+	at := time.Unix(1000, 0)
+	skinNow = func() time.Time { at = at.Add(time.Hour); return at }
+	t.Cleanup(func() { skinNow = time.Now })
+	return &at
+}
+
 // paperPack is a light pack with a card texture, readable on it (lightPNG).
 const paperPack = `{"skin": 1, "id": "paper", "name": "Paper",
 	"colors": {"ground": "#f6f1e3", "accent": "#1f4fa8", "text": "#1d2430", "dim": "#4a5260", "rules": "#d9d1c4"},
@@ -55,6 +65,7 @@ func paper(font string) []byte { return []byte(strings.Replace(paperPack, "%s", 
 // A pack names files the add-on put; the display reads it parsed, is told when it comes and when it
 // goes with the add-on's last connection, and a font the device lacks is set aside with a warning.
 func TestSkinPack(t *testing.T) {
+	skinClock(t)
 	r := newRig(t, everything)
 	k := &skinSink{fonts: []string{"inter"}}
 	r.s.SetSkin(k)
@@ -94,6 +105,7 @@ func TestSkinPack(t *testing.T) {
 // A pack that fails the readability check is refused whole, with the colors named, and the one in
 // force stays.
 func TestSkinPackUnreadable(t *testing.T) {
+	skinClock(t)
 	r := newRig(t, everything)
 	r.s.SetSkin(&skinSink{})
 	c := r.dial()
@@ -113,8 +125,52 @@ func TestSkinPackUnreadable(t *testing.T) {
 	}
 }
 
+// The same pack given again is answered as it was, not checked or drawn anew; another, too soon after
+// the last, or while one is being checked, is refused for now.
+func TestSkinPackOverAndOver(t *testing.T) {
+	at := skinClock(t)
+	skinNow = func() time.Time { return *at } // held still
+	r := newRig(t, everything)
+	k := &skinSink{fonts: []string{"inter"}}
+	r.s.SetSkin(k)
+	c := r.dial()
+	if _, err := c.PutSkinFile(ctx(t), "grain.png", lightPNG(t, 16, 16)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.SetSkinPack(ctx(t), paper("comic")); err != nil {
+		t.Fatal(err)
+	}
+	for range 3 {
+		warn, err := c.SetSkinPack(ctx(t), paper("comic"))
+		if err != nil || len(warn) != 1 {
+			t.Fatalf("the same pack again: %q %v", warn, err)
+		}
+	}
+	if k.count("meals") != 1 {
+		t.Errorf("the same pack again told the display %d times", k.count("meals"))
+	}
+	if _, err := c.SetSkinPack(ctx(t), paper("inter")); code(err) != addonapi.CodeRateLimited {
+		t.Fatalf("another pack at once: %v", err)
+	}
+	// A file put since makes the same pack a new one, held to the same wait.
+	if _, err := c.PutSkinFile(ctx(t), "grain.png", lightPNG(t, 32, 32)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.SetSkinPack(ctx(t), paper("comic")); code(err) != addonapi.CodeRateLimited {
+		t.Fatalf("the pack again after a file was put, at once: %v", err)
+	}
+	*at = at.Add(skinPackEvery)
+	if _, err := c.SetSkinPack(ctx(t), paper("inter")); err != nil {
+		t.Fatalf("another pack after the wait: %v", err)
+	}
+	if k.count("meals") != 2 {
+		t.Errorf("the display was told %d times, want 2", k.count("meals"))
+	}
+}
+
 // skin.clear lets the pack and files go; files are held to their names, headers, count and budget.
 func TestSkinClearAndLimits(t *testing.T) {
+	skinClock(t)
 	r := newRig(t, everything)
 	k := &skinSink{}
 	r.s.SetSkin(k)
@@ -160,6 +216,7 @@ func TestSkinClearAndLimits(t *testing.T) {
 
 // Without the capability, or on a device with no screen, the ops are refused.
 func TestSkinRefused(t *testing.T) {
+	skinClock(t)
 	r := newRig(t, func(dir string) Grant {
 		g := everything(dir)
 		g.Caps = []string{addonapi.CapCommands}

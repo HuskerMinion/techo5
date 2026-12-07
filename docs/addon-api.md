@@ -1073,8 +1073,9 @@ names `"show"`, `"spot"`, or both in `min_techo5` — never `"dot"`. The catalog
 
 An installed add-on granted `screen.skin` appears after the built-in skins on the **Screen skin**
 select (in Home Assistant and on the device) as `"Pack name (Add-on name)"`, or the add-on's name
-alone before its first pack arrives (and when the pack's name is the same as the add-on's). Files and
-the pack are kept in RAM only, never written to storage, and go with the add-on's last connection,
+alone before its first pack arrives (and when the pack's name is the same as the add-on's). A label
+that is already a built-in skin's or another add-on's has the add-on's id added, `"LCARS [its-id]"`.
+Files and the pack are kept in RAM only, never written to storage, and go with the add-on's last connection,
 when it stops, or on `skin.clear`: put them again after `hello`. While the add-on is restarting or
 stopped (or before its pack arrives), the owner's choice stays selected on **Screen skin** (keeping
 the last pack's label while restarting so the option list does not churn) and the screen wears no
@@ -1113,7 +1114,9 @@ limit). The device checks the pack whole against the files put so far and answer
 input, `null`, or trailing data are refused. If any check fails, the pack is refused whole
 (`bad_request`) with every reason in the error message, and any pack already in force stays as it was.
 If the files are cleared or the connection closes while the pack is checked, the device answers
-`unavailable`.
+`unavailable`. The pack in force given again, with no file put since, is answered as it was, without
+being checked or drawn anew. Otherwise an add-on's packs are checked one at a time (`busy` while one
+is) and at most once a second, taken or refused (`rate_limited`, saying how long to wait).
 
 - `skin` (required): format version; must be `1`.
 - `id` (required): 1 to 24 lowercase ASCII letters and digits (`a-z`, `0-9`). It is the pack's own id;
