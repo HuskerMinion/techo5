@@ -981,8 +981,6 @@ func (d *Display) choose(id string, i int) {
 		d.setFont(i)
 	case "textsize":
 		d.setTextSize(i)
-	case "skin":
-		setSkinAt(d.skinSel(), i)
 	case "clockpos", "weatherpos", "datecolor", "glancesize", "glancemusic":
 		d.chooseClockLayout(id, i)
 	case "clock":
@@ -1179,7 +1177,7 @@ func (d *Display) nextTap(x, y int) {
 		id := d.picker
 		d.picker = ""
 		d.mu.Unlock()
-		d.tapOption(id, z.label, z.opt)
+		d.tapOption(id, z.label, z.opt, z.value)
 	case zoneRow:
 		d.tapRow(z)
 	}
@@ -1198,12 +1196,21 @@ func (d *Display) tapRow(z zone) {
 // while locked only when the lock came back with it up, or when it was opened from afar; the PIN then
 // opens the lock and nothing more, since the list it was chosen from has gone and may read differently
 // when it is opened again.
-func (d *Display) tapOption(id, what string, opt int) {
+//
+// The skins are chosen by drawn, the words of the choice tapped: an add-on's skin coming or going
+// between the frame and the tap moves the others in the list, and its place would pick a neighbor.
+func (d *Display) tapOption(id, what string, opt int, drawn string) {
 	if rowLocked(id) {
 		gate(id, what, d.sheetUp, nil)
 		return
 	}
-	gate(id, what, d.sheetUp, func() { d.choose(id, opt) })
+	gate(id, what, d.sheetUp, func() {
+		if id == "skin" {
+			setSkinNamed(d.skinSel(), drawn)
+			return
+		}
+		d.choose(id, opt)
+	})
 }
 
 // rowTap is a tap on a row's control, past the settings lock: tapRow asks for the PIN first.

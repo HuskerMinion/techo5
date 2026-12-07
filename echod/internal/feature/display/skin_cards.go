@@ -109,8 +109,9 @@ func (r *paint) cardTwo(b image.Rectangle, rad float64, top, bottom color.RGBA) 
 		}
 	}
 	if frosted && r.frost(b, rad) {
-		// The fill over the frost, see-through by as much: a texture's pattern is laid over it as it
-		// is over a plain fill.
+		// The fill over the frost, see-through by as much. A texture is not laid over it: the fill is
+		// made thick enough for the words over the frost (frostReadable), and a pattern laid on after
+		// could take them under 4.5:1 again; the frost is the card's surface instead.
 		bottom := bottom
 		switch p.Card.Fill {
 		case "gradient":
@@ -119,9 +120,6 @@ func (r *paint) cardTwo(b image.Rectangle, rad float64, top, bottom color.RGBA) 
 			bottom = top
 		}
 		r.frostTint(b, rad, top, bottom, p)
-		if tex := cardTexture(p); p.Card.Fill == "texture" && tex != nil {
-			r.cardTextureOverlay(b, rad, tex)
-		}
 		if p.Card.Outline > 0 {
 			r.roundStroke(b, rad, r.sk()*p.Card.Outline, ember)
 		}

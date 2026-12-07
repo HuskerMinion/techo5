@@ -9,7 +9,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/HuskerMinion/techo5/echod/internal/lib/palette"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/skinpack"
 )
 
@@ -55,6 +54,7 @@ type frostKept struct {
 	samples []uint8
 	at      time.Time
 	pix     []uint8
+	fills   map[frostFillKey]float64 // frosted cards' fills worked out over it (frostReadable), under frostMu
 }
 
 var (
@@ -71,18 +71,19 @@ func (r *paint) frostRadius(amount float64) int {
 // frostBegin marks the cards drawn next as sitting on the backdrop drawn so far, which they glow
 // over and, when the skin's cards are frosted, show blurred; frostEnd ends it.
 func (r *paint) frostBegin() {
-	r.frostPix = nil
+	r.frostPix, r.frostKept = nil, nil
 	r.onBackdrop = !r.over.record
 	p := skinPack()
 	if p == nil || p.Card.Blur <= 0 || r.over.record || r.round {
 		return
 	}
 	if radius := r.frostRadius(p.Card.Blur); radius >= 2 {
-		r.frostPix = frostFor(r.dst, radius)
+		r.frostKept = frostKeep(r.dst, radius)
+		r.frostPix = r.frostKept.pix
 	}
 }
 
-func (r *paint) frostEnd() { r.frostPix, r.onBackdrop = nil, false }
+func (r *paint) frostEnd() { r.frostPix, r.frostKept, r.onBackdrop = nil, nil, false }
 
 // frost lays the backdrop's blur inside the rounded rectangle b of corner radius rad, between
 // frostBegin and frostEnd, and answers whether it did.
@@ -152,33 +153,91 @@ func (r *paint) frostTint(b image.Rectangle, rad float64, top, bottom color.RGBA
 // on a plain one.
 const frostReadMin = 4.5
 
+// frostFillKey is what a frosted card's fill was worked out for: its place, colors, pack and opacity
+// before the check. Kept with the blur it was worked out over (frostKept.fills), so a card drawn again
+// over the same blur, as on every frame of a dashboard, is not measured again.
+type frostFillKey struct {
+	b           image.Rectangle
+	top, bottom color.RGBA
+	pack        *skinpack.Pack
+	a           float64
+}
+
+// frostFillsMax bounds the fills kept with one blur: a dashboard scrolled draws its tiles at new
+// places, each a new key, until the blur is made again.
+const frostFillsMax = 256
+
+// linear is each 0 to 255 channel value in linear light, for relative luminance (WCAG) without a
+// power for each pixel measured.
+var linear = func() (t [256]float64) {
+	for i := range t {
+		f := float64(i) / 255
+		if f <= 0.03928 {
+			t[i] = f / 12.92
+		} else {
+			t[i] = math.Pow((f+0.055)/1.055, 2.4)
+		}
+	}
+	return t
+}()
+
+// relLum is c's relative luminance, 0 for black to 1 for white, as palette.Contrast works it out.
+func relLum(c color.RGBA) float64 {
+	return 0.2126*linear[c.R] + 0.7152*linear[c.G] + 0.0722*linear[c.B]
+}
+
 // frostReadable is the fill's opacity over the frost in b, from a up, at which every word color of
 // the pack reads at frostReadMin on the mix of the fill and the frost, measured at a grid of points
-// of the frost as copied into b: a, or more, or 1 (the fill alone, which the validator checked).
+// of the frost as copied into b: a, or more, or 1 (the fill alone, which the validator checked). The
+// answer is kept with the blur in force, for as long as it is kept.
 func (r *paint) frostReadable(b image.Rectangle, top, bottom color.RGBA, p *skinpack.Pack, a float64) float64 {
 	area := b.Intersect(r.dst.Rect)
 	if area.Empty() {
 		return a
 	}
-	words := [...]uint32{p.Colors.Text, p.Colors.Dim, p.Colors.Accent}
+	key := frostFillKey{b: b, top: top, bottom: bottom, pack: p, a: a}
+	k := r.frostKept
+	if k != nil {
+		frostMu.Lock()
+		got, ok := k.fills[key]
+		frostMu.Unlock()
+		if ok {
+			return got
+		}
+	}
+	got := r.frostMeasure(area, b, top, bottom, p, a)
+	if k != nil {
+		frostMu.Lock()
+		if k.fills == nil || len(k.fills) >= frostFillsMax {
+			k.fills = map[frostFillKey]float64{}
+		}
+		k.fills[key] = got
+		frostMu.Unlock()
+	}
+	return got
+}
+
+// frostMeasure is frostReadable's measure, over the part of b on the screen.
+func (r *paint) frostMeasure(area, b image.Rectangle, top, bottom color.RGBA, p *skinpack.Pack, a float64) float64 {
+	words := [...]float64{relLum(rgb(p.Colors.Text)), relLum(rgb(p.Colors.Dim)), relLum(rgb(p.Colors.Accent))}
 	const grid = 8
 	type spot struct{ fill, under color.RGBA }
-	spots := make([]spot, 0, grid*grid)
+	var spots [grid * grid]spot
 	y0, y1 := float64(b.Min.Y), float64(b.Max.Y)
 	for j := range grid {
 		y := area.Min.Y + (2*j+1)*area.Dy()/(2*grid)
 		fill := lerp(top, bottom, clamp01((float64(y)-y0)/(y1-y0)))
 		for i := range grid {
 			x := area.Min.X + (2*i+1)*area.Dx()/(2*grid)
-			spots = append(spots, spot{fill, r.dst.RGBAAt(x, y)})
+			spots[j*grid+i] = spot{fill, r.dst.RGBAAt(x, y)}
 		}
 	}
 	readable := func(a float64) bool {
 		for _, s := range spots {
-			m := lerp(s.under, s.fill, a)
-			mix := uint32(m.R)<<16 | uint32(m.G)<<8 | uint32(m.B)
+			m := relLum(lerp(s.under, s.fill, a))
 			for _, w := range words {
-				if palette.Contrast(w, mix) < frostReadMin {
+				hi, lo := max(w, m), min(w, m)
+				if (hi+0.05)/(lo+0.05) < frostReadMin {
 					return false
 				}
 			}
@@ -203,7 +262,10 @@ func (r *paint) cardGlow(b image.Rectangle, rad float64, p *skinpack.Pack) {
 
 // frostFor is the blur of dst by radius: the one kept, while dst has not changed past frostStale
 // since and it is under frostRefresh old, else made now.
-func frostFor(dst *image.RGBA, radius int) []uint8 {
+func frostFor(dst *image.RGBA, radius int) []uint8 { return frostKeep(dst, radius).pix }
+
+// frostKeep is frostFor's blur with what is kept with it.
+func frostKeep(dst *image.RGBA, radius int) *frostKept {
 	samples := frostSample(dst)
 	now := frostNow()
 	size := dst.Rect.Size()
@@ -211,13 +273,13 @@ func frostFor(dst *image.RGBA, radius int) []uint8 {
 	k := frostLast
 	frostMu.Unlock()
 	if k != nil && k.size == size && k.radius == radius && frostSame(k.samples, samples) && now.Sub(k.at) < frostRefresh {
-		return k.pix
+		return k
 	}
-	pix := blurUnder(dst, dst.Rect, radius)
+	k = &frostKept{size: size, radius: radius, samples: samples, at: now, pix: blurUnder(dst, dst.Rect, radius)}
 	frostMu.Lock()
-	frostLast = &frostKept{size: size, radius: radius, samples: samples, at: now, pix: pix}
+	frostLast = k
 	frostMu.Unlock()
-	return pix
+	return k
 }
 
 // frostDrop lets the kept blur go, when the skin changes.

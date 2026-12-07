@@ -116,16 +116,9 @@ func setSkin(s *esphome.Select, c skinChoice) {
 	}
 }
 
-// setSkinAt saves the choice at i of the list as it is now (the settings sheet's picker, drawn from
-// it a frame ago).
-func setSkinAt(s *esphome.Select, i int) {
-	if list := skinList(); i >= 0 && i < len(list) {
-		setSkin(s, list[i])
-	}
-}
-
 // setSkinNamed saves the choice labeled label, found in one reading of the list (an add-on's skins
-// can change it between two), and whether there was one.
+// can change it between two), and whether there was one. Home Assistant, the setup page and the
+// settings sheet's picker all choose by the label they showed.
 func setSkinNamed(s *esphome.Select, label string) bool {
 	for _, c := range skinList() {
 		if c.label == label {

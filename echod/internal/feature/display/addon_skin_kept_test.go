@@ -157,3 +157,29 @@ func TestSkinPicturesKeepOnePack(t *testing.T) {
 		t.Error("a new pack kept the old one's frost or pictures")
 	}
 }
+
+// A skin chosen on the settings sheet is the one whose words were tapped: an add-on's skin going
+// between the frame and the tap moves the next one into its place, which is not chosen.
+func TestSheetChoosesTheSkinTapped(t *testing.T) {
+	h, _ := useSkinHost(t)
+	h.mu.Lock()
+	h.addons = []addonhost.SkinAddon{{ID: "first", Name: "First"}, {ID: "second", Name: "Second"}}
+	h.mu.Unlock()
+	refreshAddonSkins()
+	list := skinList()
+	at := len(list) - 2 // "First", as drawn
+	drawn := list[at].label
+	h.mu.Lock()
+	h.addons = h.addons[1:] // First goes before the tap: Second is at its place now
+	h.mu.Unlock()
+	refreshAddonSkins()
+	d := &Display{}
+	d.tapOption("skin", "Skin", at, drawn)
+	if got := config.Get().Screen.Skin; got == "addon:second" {
+		t.Fatalf("the tap on %q chose its neighbor", drawn)
+	}
+	d.tapOption("skin", "Skin", at, "Second")
+	if got := config.Get().Screen.Skin; got != "addon:second" {
+		t.Errorf("the tap on Second saved %q", got)
+	}
+}

@@ -1156,7 +1156,9 @@ is) and at most once a second, taken or refused (`rate_limited`, saying how long
   - `shadow`: `0` to `1`, drop shadow strength (`0` or omitted for none); drawn today.
   - `blur`: `0` to `1`, frosted glass: a card that sits on the backdrop (the home clock's panels, the
     drawn dashboard's tiles) shows what is behind it blurred, this far, under its fill made
-    see-through by as much. Drawers, sheets and other cards over a page keep their plain fill.
+    see-through by as much, but never so far that the words read under 4.5:1 over what is behind
+    it (a photo the pack does not carry thickens the fill). A frosted card draws no `texture`.
+    Drawers, sheets and other cards over a page keep their plain fill.
   - `glow`: `0` to `1`, a soft light of `colors.accent` around those same cards.
 - `on` (optional): `{"style": "…"}` — how active dashboard tiles indicate their state: `""`, `"fill"`
   (tints the card toward `colors.on`, or the entity's own color, stepped back if needed to keep text

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"image"
 	"image/color"
+	"math"
 	"path/filepath"
 	"testing"
 	"time"
@@ -224,5 +225,40 @@ func TestFrostKeepsTheWordsReadable(t *testing.T) {
 				t.Errorf("over %s, %06x reads at %.2f:1", tc.name, w, c)
 			}
 		}
+	}
+}
+
+// relLum works out luminance as palette.Contrast does, and a card's fill over a blur is measured once
+// for as long as the blur is kept: a frame drawn again over it reads the fill kept.
+func TestFrostFillKeptWithItsBlur(t *testing.T) {
+	for _, pair := range [][2]uint32{{0x1d2430, 0xfffaf0}, {0x05070a, 0xf6f1e3}, {0x7f7f7f, 0x808080}, {0xff0000, 0x00ff00}} {
+		a, b := relLum(rgb(pair[0])), relLum(rgb(pair[1]))
+		got := (max(a, b) + 0.05) / (min(a, b) + 0.05)
+		if want := palette.Contrast(pair[0], pair[1]); math.Abs(got-want) > 1e-9 {
+			t.Errorf("%06x on %06x: %.6f, palette says %.6f", pair[0], pair[1], got, want)
+		}
+	}
+	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	pack := installTestSkinPack(t, `{
+		"skin": 1, "id": "testkeptfrost", "name": "Kept frost",
+		"colors": {"ground": "#f6f1e3", "accent": "#1f4fa8", "text": "#1d2430", "dim": "#4a5260",
+			"rules": "#d9d1c4", "card": "#fffaf0"},
+		"card": {"blur": 1}
+	}`, nil)
+	card := rgb(pack.Colors.Card)
+	base := 1 - frostAlpha
+	p, img := newTestPaint(280, 160, rgb(0x05070a))
+	p.frostKept = &frostKept{}
+	dark := p.frostReadable(frostBox, card, card, pack, base)
+	if dark <= base {
+		t.Fatalf("over a dark blur the fill stayed at %.2f", dark)
+	}
+	fillCanvas(img, card) // as if measured again, the card's own color would need no more
+	if got := p.frostReadable(frostBox, card, card, pack, base); got != dark {
+		t.Errorf("the same blur measured again: %.2f, kept %.2f", got, dark)
+	}
+	p.frostKept = &frostKept{} // a new blur
+	if got := p.frostReadable(frostBox, card, card, pack, base); got != base {
+		t.Errorf("a new blur kept the old fill: %.2f", got)
 	}
 }

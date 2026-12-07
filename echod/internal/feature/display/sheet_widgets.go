@@ -58,6 +58,7 @@ type paint struct {
 	// frostPix the backdrop's blur, which they show when the skin's cards are frosted (skin_frost.go).
 	onBackdrop bool
 	frostPix   []uint8
+	frostKept  *frostKept // the blur frostPix is, and the fills worked out over it
 
 	// marked is a mark in a color that means something drawn in the frame being drawn: the header's
 	// "microphone off" pill, Talk red while live. The Show takes the skin's filter off for that frame
@@ -434,7 +435,8 @@ type zone struct {
 	opt  int
 
 	label string // a row's name, for the PIN pad when the row is behind the settings lock
-	value string // a row's value as drawn, for a held stepper to see whether its step changed it
+	value string // a row's value as drawn, for a held stepper to see whether its step changed it; an
+	// option's words as drawn, for a list that can change under the finger (the skins)
 }
 
 // pickerView is a list of choices open over the card: one is picked, or a tap elsewhere puts it away.
@@ -731,7 +733,7 @@ func (r *paint) picker(p pickerView, scroll int) int {
 		if scrolls {
 			zr = zr.Intersect(list)
 		}
-		r.addZone(zone{r: zr, kind: zoneOption, opt: i, label: p.title})
+		r.addZone(zone{r: zr, kind: zoneOption, opt: i, label: p.title, value: o})
 	}
 	if scrolls {
 		r.restore(under, image.Rect(card.Min.X, card.Min.Y-optH, card.Max.X, list.Min.Y))

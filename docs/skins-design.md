@@ -77,7 +77,8 @@ pink accent went from 4.3:1 to 4.5:1 on a card, so the built-ins pass the same r
 A frosted card is a mix of the card's own color and the backdrop, which may be a picture the check
 never saw (the house's photos, the weather art). Each card's fill is laid over its frost no thinner
 than keeps the pack's words at 4.5:1 on the mix; at worst the card is its own solid fill, which the
-check passed.
+check passed. A frosted card shows its frost and no texture, which could take the words
+under 4.5:1 again.
 
 ## The rewrite changed nothing
 
