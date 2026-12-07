@@ -296,6 +296,7 @@ var uiEnglish = map[string]string{
 	"louder_speech":                                  "Louder speech",
 	"media_playback":                                 "Playback",
 	"media_library":                                  "Library",
+	"media_album":                                    "Album",
 	"replies_and_announcements":                      "Replies and announcements",
 	"for_timers":                                     "For timers",
 	"forget_device":                                  "Forget %s",
@@ -3628,6 +3629,7 @@ var uiTranslations = map[string]map[string]string{
 		"louder_speech":                                  "Veu més alta",
 		"media_playback":                                 "Reproducció",
 		"media_library":                                  "Biblioteca",
+		"media_album":                                    "Àlbum",
 		"replies_and_announcements":                      "Respostes i anuncis",
 		"for_timers":                                     "Per als temporitzadors",
 		"forget_device":                                  "Oblidar %s",
@@ -6534,6 +6536,7 @@ var uiTranslations = map[string]map[string]string{
 		"louder_speech":                                  "Veu més alta",
 		"media_playback":                                 "Reproducció",
 		"media_library":                                  "Biblioteca",
+		"media_album":                                    "Àlbum",
 		"replies_and_announcements":                      "Respostes i anuncis",
 		"for_timers":                                     "Per als temporitzadors",
 		"forget_device":                                  "Oblidar %s",
@@ -9443,6 +9446,7 @@ var uiTranslations = map[string]map[string]string{
 		"louder_speech":                                  "Voz más alta",
 		"media_playback":                                 "Reproducción",
 		"media_library":                                  "Biblioteca",
+		"media_album":                                    "Álbum",
 		"replies_and_announcements":                      "Respuestas y anuncios",
 		"for_timers":                                     "En los temporizadores",
 		"forget_device":                                  "Olvidar %s",
@@ -12402,6 +12406,7 @@ var uiTranslations = map[string]map[string]string{
 		"lyrics":                        "Paroles",
 		"media_playback":                "Lecture",
 		"media_library":                 "Bibliothèque",
+		"media_album":                   "Album",
 		"microphone":                    "Microphone",
 		"microphone_off":                "MICROPHONE DÉSACTIVÉ",
 		"no_wifi":                       "PAS DE WI-FI",
@@ -15391,6 +15396,7 @@ var uiTranslations = map[string]map[string]string{
 		"louder_speech":                                  "Voz máis alta",
 		"media_playback":                                 "Reprodución",
 		"media_library":                                  "Biblioteca",
+		"media_album":                                    "Álbum",
 		"replies_and_announcements":                      "Respostas e anuncios",
 		"for_timers":                                     "Para temporizadores",
 		"forget_device":                                  "Esquecer %s",
@@ -18307,6 +18313,7 @@ var uiTranslations = map[string]map[string]string{
 		"louder_speech":                                  "Voce più alta",
 		"media_playback":                                 "Riproduzione",
 		"media_library":                                  "Libreria",
+		"media_album":                                    "Album",
 		"replies_and_announcements":                      "Risposte e annunci",
 		"for_timers":                                     "Per i timer",
 		"forget_device":                                  "Dimentica %s",
@@ -21525,6 +21532,7 @@ var uiTranslations = map[string]map[string]string{
 		// Playback
 		"media_playback": "Afspelen",
 		"media_library":  "Bibliotheek",
+		"media_album":    "Album",
 		// Microphone
 		"microphone": "Microfoon",
 		// MICROPHONE OFF
@@ -24894,6 +24902,7 @@ var uiTranslations = map[string]map[string]string{
 		"louder_speech":                                  "音声を大きく",
 		"media_playback":                                 "再生",
 		"media_library":                                  "ライブラリ",
+		"media_album":                                    "アルバム",
 		"replies_and_announcements":                      "応答とアナウンス",
 		"for_timers":                                     "タイマー用",
 		"forget_device":                                  "%sの登録を解除",
@@ -27959,6 +27968,7 @@ var uiTranslations = map[string]map[string]string{
 		// Replies and announcements
 		"media_playback":            "Wiedergabe",
 		"media_library":             "Bibliothek",
+		"media_album":               "Album",
 		"replies_and_announcements": "Antworten und Ansagen",
 		// For timers
 		"for_timers": "Für Timer",
@@ -31271,6 +31281,7 @@ var uiTranslations = map[string]map[string]string{
 		"louder_speech":                                  "Vorbire mai tare",
 		"media_playback":                                 "Redare",
 		"media_library":                                  "Bibliotecă",
+		"media_album":                                    "Album",
 		"replies_and_announcements":                      "Răspunsuri și anunțuri",
 		"for_timers":                                     "Pentru cronometre",
 		"forget_device":                                  "Uită %s",
@@ -34878,6 +34889,7 @@ var uiTranslations = map[string]map[string]string{
 		// The player screen (feature/media/title.go, #348).
 		"media_playback": "Oynatma",
 		"media_library":  "Kütüphane",
+		"media_album":    "Albüm",
 		// Hardcoded strings moved into the catalog (#353).
 		"ui_setup_browser_waiting":       "Bir tarayıcı izin istiyor: eylem düğmesine basın",
 		"ui_setup_open_url":              "Aç: %s",
@@ -37096,6 +37108,7 @@ var uiTranslations = map[string]map[string]string{
 		"louder_speech":                                  "Głośniejsza mowa",
 		"media_playback":                                 "Odtwarzanie",
 		"media_library":                                  "Biblioteka",
+		"media_album":                                    "Album",
 		"replies_and_announcements":                      "Odpowiedzi i ogłoszenia",
 		"for_timers":                                     "Dla minutników",
 		"forget_device":                                  "Zapomnij %s",

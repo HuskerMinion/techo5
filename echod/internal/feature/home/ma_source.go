@@ -30,6 +30,12 @@ import (
 // was given for its music library, the item is asked for by that URI and named by the services it is
 // mapped to (maLibraryService). Without the token, or when that fails, it is Music Assistant, not
 // Library: most library tracks are a service's, and nothing says this one is the server's own files.
+//
+// The server's own files are named Album, the album they are on being what plays, rather than Library,
+// which said nothing to the people listening (#762); a file on no album stays Library. A radio station
+// is Radio by its URI (<provider>://radio/..., library://radio/... included) whatever the provider, and
+// a live stream (no duration) from a service not known here is Radio too (playingSnapshot.maService):
+// it read "Music Assistant · <station>" before (#762).
 
 // MusicAssistantName is what a Music Assistant track is called when where it comes from is not known.
 const MusicAssistantName = "Music Assistant"
@@ -39,6 +45,7 @@ const MusicAssistantName = "Music Assistant"
 const (
 	maServiceRadio   = "Radio"
 	maServiceLibrary = "Library"
+	maServiceAlbum   = "Album"
 )
 
 // maProviders is the service each Music Assistant provider is, by its domain: the part of the URI
@@ -90,8 +97,24 @@ func maScreenName(s string) string {
 		return locale.Text(lang, "drawer_radio")
 	case maServiceLibrary:
 		return locale.Text(lang, "media_library")
+	case maServiceAlbum:
+		return locale.Text(lang, "media_album")
 	}
 	return s
+}
+
+// maKindOf is the kind of item a Music Assistant URI names, the part after "://" up to the next slash
+// ("track", "album", "radio"), lowercased; empty when it is not such a URI.
+func maKindOf(contentID string) string {
+	_, rest, ok := strings.Cut(strings.TrimSpace(contentID), "://")
+	if !ok {
+		return ""
+	}
+	kind, _, ok := strings.Cut(rest, "/")
+	if !ok {
+		return ""
+	}
+	return strings.ToLower(kind)
 }
 
 // maSource is the service of the track Music Assistant plays here, as last found out.
@@ -205,19 +228,28 @@ func maLookupTitle(title string) string {
 }
 
 // maServiceOfContent is maServiceOf, but for an item of Music Assistant's library (library://...), which
-// can be any service's, the service Music Assistant has it from (maLibraryService).
+// can be any service's, the service Music Assistant has it from (maLibraryService). A radio station is
+// Radio from any provider, and a library album Music Assistant cannot say more of is Album.
 func maServiceOfContent(contentID string) string {
+	kind := maKindOf(contentID)
+	if kind == "radio" {
+		return maServiceRadio
+	}
 	scheme, _, _ := strings.Cut(strings.TrimSpace(contentID), "://")
 	if !strings.EqualFold(scheme, "library") {
 		return maServiceOf(contentID)
 	}
-	return maLibraryService(strings.TrimSpace(contentID))
+	s := maLibraryService(strings.TrimSpace(contentID))
+	if s == "" && kind == "album" {
+		return maServiceAlbum
+	}
+	return s
 }
 
 // maLibraryService is the service the library item uri is played from, asked of Music Assistant: the
 // first playable mapping to a service known here, other than the library and the server's own files;
-// Library when the server's own files are all it is mapped to; empty when Music Assistant cannot be
-// asked (no token) or does not say.
+// when the server's own files are all it is mapped to, Album for an album or a track on one, else
+// Library; Radio for a station; empty when Music Assistant cannot be asked (no token) or does not say.
 func maLibraryService(uri string) string {
 	m := config.Get().MusicAssistant
 	if !m.Set() {
@@ -241,7 +273,13 @@ func maLibraryService(uri string) string {
 			return s
 		}
 	}
-	if files > 0 && files == len(item.Mappings) {
+	switch {
+	case strings.EqualFold(item.MediaType, "radio"):
+		return maServiceRadio
+	case files > 0 && files == len(item.Mappings):
+		if strings.EqualFold(item.MediaType, "album") || item.Album != nil && strings.TrimSpace(item.Album.Name) != "" {
+			return maServiceAlbum
+		}
 		return maServiceLibrary
 	}
 	return ""

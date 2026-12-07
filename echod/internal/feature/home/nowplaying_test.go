@@ -159,6 +159,8 @@ func TestTheSnapshotIsWhatThePlayerSays(t *testing.T) {
 		screenPlaying: true,
 		titled:        true,
 		own:           media.Title{Title: "Message from Alex", Subtitle: "today 14:12", Source: "Answering machine"},
+		// The carried track is live and its service not known: a station (#762).
+		maService: maServiceRadio,
 	}
 	if got != want {
 		t.Errorf("%+v, want %+v", got, want)

@@ -55,7 +55,7 @@ func TestMASourceNames(t *testing.T) {
 	if got := maSourceName("Spotify"); got != "Spotify" {
 		t.Errorf("sensor name of Spotify = %q", got)
 	}
-	for s, want := range map[string]string{"": MusicAssistantName, "Spotify": "Spotify", "Radio": "Radio", "Library": "Library"} {
+	for s, want := range map[string]string{"": MusicAssistantName, "Spotify": "Spotify", "Radio": "Radio", "Library": "Library", "Album": "Album"} {
 		if got := maScreenName(s); got != want {
 			t.Errorf("maScreenName(%q) = %q, want %q", s, got, want)
 		}
@@ -313,9 +313,31 @@ func TestMALibraryService(t *testing.T) {
 		item musicassistant.Item
 		want string
 	}{
-		"youtube music":     {mapped("ytmusic"), "YouTube Music"},
-		"files first":       {mapped("filesystem_local", "spotify"), "Spotify"},
-		"files only":        {mapped("filesystem_local"), "Library"},
+		"youtube music": {mapped("ytmusic"), "YouTube Music"},
+		"files first":   {mapped("filesystem_local", "spotify"), "Spotify"},
+		"files only":    {mapped("filesystem_local"), "Library"},
+		"files on an album (#762)": {func() musicassistant.Item {
+			it := mapped("filesystem_local")
+			it.Album = &struct {
+				Name string `json:"name"`
+			}{Name: "Blue Train"}
+			return it
+		}(), "Album"},
+		"files album (#762)": {func() musicassistant.Item {
+			it := mapped("filesystem_smb")
+			it.URI, it.MediaType = "library://album/7", "album"
+			return it
+		}(), "Album"},
+		"spotify album": {func() musicassistant.Item {
+			it := mapped("filesystem_local", "spotify")
+			it.MediaType = "album"
+			return it
+		}(), "Spotify"},
+		"radio by media type": {func() musicassistant.Item {
+			it := mapped("builtin")
+			it.MediaType = "radio"
+			return it
+		}(), "Radio"},
 		"files on shares":   {mapped("filesystem_smb", "filesystem_nfs"), "Library"},
 		"radio":             {mapped("radiobrowser"), "Radio"},
 		"unknown provider":  {mapped("newprovider"), ""},
@@ -363,5 +385,57 @@ func TestMALibraryServiceUnknown(t *testing.T) {
 	}
 	if len(*asked) != 0 {
 		t.Errorf("Music Assistant asked about %v", *asked)
+	}
+}
+
+// A station is Radio by its URI, from any provider and without asking Music Assistant; a library album
+// Music Assistant cannot say more of is Album (#762).
+func TestMAServiceOfContentRadioAndAlbum(t *testing.T) {
+	asked := fakeMALibrary(t, false, func(string) (musicassistant.Item, error) { return mapped("ytmusic"), nil })
+	for id, want := range map[string]string{
+		"library://radio/5":          "Radio",
+		"builtin://radio/abc":        "Radio",
+		"newprovider--x://radio/1":   "Radio",
+		"radiobrowser://radio/abc":   "Radio",
+		"library://album/3":          "Album",
+		"library://track/22":         "",
+		"newprovider--x://album/1":   "",
+		"spotify--a://album/1":       "Spotify",
+		"https://example.com/radio/": "",
+	} {
+		if got := maServiceOfContent(id); got != want {
+			t.Errorf("maServiceOfContent(%q) = %q, want %q", id, got, want)
+		}
+	}
+	if len(*asked) != 0 {
+		t.Errorf("Music Assistant asked without a token: %v", *asked)
+	}
+
+	// With a token, a library album is named by its service when Music Assistant says one.
+	fakeMALibrary(t, true, func(string) (musicassistant.Item, error) { return mapped("ytmusic"), nil })
+	if got := maServiceOfContent("library://album/3"); got != "YouTube Music" {
+		t.Errorf("library album on YouTube Music: %q", got)
+	}
+}
+
+// A live stream from a service not known here is a station: Radio, not Music Assistant (#762). What
+// was found stands, and a track with a duration stays unknown.
+func TestMAServiceShown(t *testing.T) {
+	for _, c := range []struct {
+		found string
+		live  bool
+		want  string
+	}{
+		{"", true, "Radio"},
+		{"", false, ""},
+		{"Spotify", true, "Spotify"},
+		{"Album", false, "Album"},
+	} {
+		if got := maServiceShown(c.found, c.live); got != c.want {
+			t.Errorf("maServiceShown(%q, %v) = %q, want %q", c.found, c.live, got, c.want)
+		}
+	}
+	if got := maSourceLine(maScreenName(maServiceShown("", true)), "Song", "Artist", "80s80s Soul", true); got != "Radio  ·  80s80s Soul" {
+		t.Errorf("station line: %q", got)
 	}
 }

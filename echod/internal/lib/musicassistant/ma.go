@@ -82,6 +82,10 @@ type Item struct {
 	Artists   []struct {
 		Name string `json:"name"`
 	} `json:"artists"`
+	// Album is the album a track is on, nil for none (or for an item that is not a track).
+	Album *struct {
+		Name string `json:"name"`
+	} `json:"album"`
 	// Provider is where the item is held: a service's instance id, or "library"; Mappings are the
 	// services it is found on, a library item's included.
 	Provider string    `json:"provider"`

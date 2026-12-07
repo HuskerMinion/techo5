@@ -101,13 +101,23 @@ func snapshotOf(p nowPlayer) playingSnapshot {
 	}
 	if s.carried || s.held {
 		// The carried track's title, or the held one's while Music Assistant names none.
-		title := s.extTitle
+		title, live := s.extTitle, s.extLive
 		if title == "" {
-			title = s.heldTitle
+			title, live = s.heldTitle, s.heldLive
 		}
-		s.maService = maSourceFor(title)
+		s.maService = maServiceShown(maSourceFor(title), live)
 	}
 	return s
+}
+
+// maServiceShown is the service a Music Assistant track is named by: the one found (maSourceFor), or
+// Radio for a live stream (no duration) whose service is not known here, which is a station, not
+// "Music Assistant" (#762).
+func maServiceShown(found string, live bool) string {
+	if found == "" && live {
+		return maServiceRadio
+	}
+	return found
 }
 
 // playingWhose is whose song the room is playing.
