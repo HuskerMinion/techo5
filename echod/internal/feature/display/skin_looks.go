@@ -99,11 +99,11 @@ var lcarsTheme = preset("LCARS", 0x000000, 0xff9900, 0xffcc99, 0xcc99cc, 0x9999f
 // harder, as on a one-color screen it has to. E-ink is the other way round, dark on light.
 var (
 	eInkTheme      = preset("E-ink", 0xf2f2f2, 0x000000, 0x1e1e1e, 0x5a5a5a, 0xbdbdbd)
-	synthwaveTheme = preset("Synthwave", 0x1a0b2e, 0xff2a6d, 0xfde7ff, 0xb967ff, 0x05d9e8)
+	synthwaveTheme = preset("Synthwave", 0x1a0b2e, 0xff3b79, 0xfde7ff, 0xb967ff, 0x05d9e8)
 	halTheme       = preset("HAL 9000", 0x050505, 0xff2a1a, 0xe2e2e2, 0x8c8c8c, 0x3a3a3a)
 	// c64Theme is the home computer's: light blue on its blue, white for what the theme marks, the
 	// border's lighter blue for the rules.
-	c64Theme = preset("Commodore 64", 0x3e3196, 0xffffff, 0x8f82e0, 0x7a6ccf, 0x7a6ccf)
+	c64Theme = preset("Commodore 64", 0x3e3196, 0xffffff, 0xd8d3f4, 0xc7c1eb, 0x7a6ccf)
 )
 
 // monoSpec is a one-color skin's filter: the color each brightness, 0 to 255, comes out as, and what is

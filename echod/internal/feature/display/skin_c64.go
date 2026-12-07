@@ -37,7 +37,7 @@ import (
 var (
 	c64Border = rgb(0x7a6ccf)
 	c64Screen = rgb(0x3e3196)
-	c64Ink    = rgb(0x8f82e0)
+	c64Ink    = rgb(0xd8d3f4)
 	c64White  = rgb(0xffffff)
 )
 
