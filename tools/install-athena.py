@@ -811,6 +811,31 @@ def userdata_dir(adb, dry_run):
     return OWN_USERDATA
 
 
+# An update downloads its root filesystem (about 85 MB) to userdata before installing it, and Fire OS's
+# own data shares that partition: a unit whose userdata is nearly full installs, then fails every update
+# with "bytes free on /data/techo5-linux" (a 1.1 GB Fire OS update left in ota_package, 2026-12-07).
+LOW_USERDATA_MB = 300
+
+
+def userdata_room(adb, ud):
+    """A warning when userdata has under LOW_USERDATA_MB free, naming Fire OS's downloaded update in
+    ota_package when there is one, or None. Only a warning: nothing of Fire OS's is deleted here."""
+    out = adb.sh("df -k %s 2>/dev/null | tail -n 1 | awk '{print $(NF-2)}'" % quote(ud))
+    if not out.isdigit():
+        return None
+    free = int(out) >> 10
+    if free >= LOW_USERDATA_MB:
+        return None
+    msg = ('userdata has only %d MB free, and an update needs about 100 MB there to download into: until '
+           'there is more room, updates will fail with "bytes free on /data/techo5-linux"' % free)
+    ota = adb.sh('du -sk %s 2>/dev/null' % quote(ud + '/ota_package')).split()
+    if ota and ota[0].isdigit() and int(ota[0]) >> 10 >= 10:
+        msg += ('.\n   Fire OS left a downloaded update of %d MB in ota_package; it can be deleted '
+                '(adb shell "rm -rf %s/ota_package/*"), and Fire OS downloads it again if it is ever needed'
+                % (int(ota[0]) >> 10, ud))
+    return msg
+
+
 def userdata_writable(adb, ud):
     """userdata read-write for the settings, once the install is confirmed. TWRP's own mount is left as
     TWRP made it; the one this installer made read-only is remounted read-write."""
@@ -1858,6 +1883,9 @@ def main(argv=None):
     if ud:
         note('userdata mounted at %s%s; TECHO5 keeps its settings in its techo5 folder'
              % (ud, ' (read-only until you confirm)' if ud == OWN_USERDATA else ''))
+        low = userdata_room(adb, ud)
+        if low:
+            note('WARNING: ' + low)
     else:
         note('dry run: userdata is not mounted in TWRP; the real run mounts it')
     state_dir = ud + '/techo5/misc/techo5' if ud else None

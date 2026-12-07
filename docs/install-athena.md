@@ -349,6 +349,16 @@ The last `e2fsck` should report the filesystem clean. Afterwards the store is ab
 install again. Units installed with v1.2.24's installer or later are grown this way by the installer,
 and the store image it writes no longer gives Amazon's kernel the reason to flag it.
 
+### Userdata is full
+
+TECHO5's `/data` is a folder on Fire OS's userdata partition, and an update downloads its root
+filesystem (about 85 MB) there first. A unit whose userdata Fire OS left nearly full installs fine,
+then fails every update with "bytes free on /data/techo5-linux". The usual cause is an update Fire
+OS downloaded and never installed, in `/store/userdata/ota_package`, often over 1 GB: the update
+card's message names it and its size when it is there, and the installer warns when userdata has
+under 300 MB free. Deleting it is safe (Fire OS downloads it again if it's ever needed):
+`rm -rf /store/userdata/ota_package/*` over SSH, then `sync`, then Install again.
+
 ## Updates
 
 Updates work as on the other Shows: a new root filesystem goes into the slot that isn't running, on

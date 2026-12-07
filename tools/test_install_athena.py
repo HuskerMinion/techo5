@@ -322,6 +322,38 @@ def run_installer(unit, args, tmp, name=True):
 
 # ------------------------------------------------------------------------------------------ tests
 
+class UserdataRoom(unittest.TestCase):
+    """userdata_room: a warning when Fire OS's data leaves no room for an update to download into."""
+
+    class Canned:
+        def __init__(self, free_kb, ota_kb):
+            self.free_kb, self.ota_kb = free_kb, ota_kb
+
+        def sh(self, cmd):
+            if cmd.startswith('df '):
+                return self.free_kb
+            if cmd.startswith('du '):
+                return '%s\t/data/ota_package' % self.ota_kb if self.ota_kb else ''
+            return ''
+
+    def test_room_enough_says_nothing(self):
+        self.assertIsNone(inst.userdata_room(self.Canned('2000000', '1100000'), '/data'))
+
+    def test_full_userdata_names_fire_os_update(self):
+        msg = inst.userdata_room(self.Canned('70656', '1153434'), '/data')
+        self.assertIn('only 69 MB free', msg)
+        self.assertIn('update of 1126 MB in ota_package', msg)
+        self.assertIn('rm -rf /data/ota_package/*', msg)
+
+    def test_full_userdata_without_ota_package(self):
+        msg = inst.userdata_room(self.Canned('70656', ''), '/data')
+        self.assertIn('only 69 MB free', msg)
+        self.assertNotIn('ota_package', msg)
+
+    def test_unreadable_df_says_nothing(self):
+        self.assertIsNone(inst.userdata_room(self.Canned('', ''), '/data'))
+
+
 class SlotAndHeader(unittest.TestCase):
     def test_fill(self):
         shipped = techo5_boot()

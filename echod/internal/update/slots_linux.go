@@ -36,7 +36,30 @@ var (
 
 	// rollbackReboot restarts the device after a rollback (a stand-in in tests).
 	rollbackReboot = rebootIntoSlot
+
+	// fireOSDownloads is where Fire OS keeps an update it has downloaded and not installed. On the 2nd
+	// gen Show 8 its userdata is TECHO5's /data too, so what is there is room a rootfs download lacks.
+	fireOSDownloads = "/store/userdata/ota_package"
 )
+
+// roomHint adds to a refusal for room on /data what Fire OS has left there to download, when it has:
+// the update card is where the owner reads why, and "bytes free" alone does not say what to remove.
+func roomHint(err error) error {
+	var size int64
+	filepath.WalkDir(fireOSDownloads, func(_ string, d os.DirEntry, werr error) error {
+		if werr == nil && d.Type().IsRegular() {
+			if fi, ierr := d.Info(); ierr == nil {
+				size += fi.Size()
+			}
+		}
+		return nil
+	})
+	if mb := size >> 20; mb >= 10 {
+		return fmt.Errorf("%w. Fire OS left a downloaded update of %d MB in %s, which can be deleted "+
+			"(rm -rf %s/*); Fire OS downloads it again if it is ever needed", err, mb, fireOSDownloads, fireOSDownloads)
+	}
+	return err
+}
 
 // rootfsDir is where tarballs land: the data partition survives slot changes.
 const rootfsDir = "/data/techo5-linux"
@@ -75,7 +98,7 @@ func installRootfs(ctx context.Context, m Manifest, progress func(float32), phas
 	// Before the fetch, not after it: a tarball this size arriving on a full data partition is how the
 	// device ends up with no room for its own state either.
 	if err := room(rootfsDir, b.Size-partial(to, b)); err != nil {
-		return err
+		return roomHint(err)
 	}
 	if err := download(ctx, b, to, progress); err != nil {
 		return err
