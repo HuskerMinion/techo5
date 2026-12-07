@@ -3,6 +3,7 @@
 package display
 
 import (
+	"fmt"
 	"log/slog"
 	"slices"
 	"strings"
@@ -178,18 +179,28 @@ func refreshAddonSkins() {
 		if n := addonSkin.names[a.ID]; n != "" && n != a.Name {
 			c.label = n + " (" + a.Name + ")"
 		}
-		if taken[c.label] {
-			// A built-in skin's name, or another add-on's: the select tells them apart by label.
-			c.label += " [" + a.ID + "]"
+		// A built-in skin's name, or another add-on's: the select tells them apart by label.
+		for base, n := c.label, 2; taken[c.label]; n++ {
+			c.label = base + " [" + a.ID + "]"
+			if taken[c.label] {
+				c.label = fmt.Sprintf("%s [%s %d]", base, a.ID, n)
+			}
 		}
 		taken[c.label] = true
 		t.all = append(t.all, c)
 	}
 	// An add-on removed takes its pack, and its pictures, with it.
+	gone := func(id string) bool {
+		return !slices.ContainsFunc(list, func(a addonhost.SkinAddon) bool { return a.ID == id })
+	}
 	for id := range addonSkin.names {
-		if !slices.ContainsFunc(list, func(a addonhost.SkinAddon) bool { return a.ID == id }) {
-			delete(addonSkin.packs, id)
+		if gone(id) {
 			delete(addonSkin.names, id)
+		}
+	}
+	for id := range addonSkin.packs {
+		if gone(id) {
+			delete(addonSkin.packs, id)
 		}
 	}
 	wake, opts := addonSkin.wake, addonSkin.opts

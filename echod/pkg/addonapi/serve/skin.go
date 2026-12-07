@@ -36,9 +36,11 @@ type skinStore struct {
 	warnings []string
 	filesGen uint64
 	packGen  uint64
-	// checking is a pack being checked now; packAt when the last one was taken.
+	// checking is a pack being checked now; packAt when the last one began to be. drops counts the
+	// times all was let go (skinDrop), so a file or pack checked across one is not kept.
 	checking bool
 	packAt   time.Time
+	drops    uint64
 }
 
 // skinPackEvery is how often an add-on's skin pack is checked: each is checked whole and, taken, has
@@ -70,6 +72,9 @@ func (s *Server) skinOp(a *addon, req addonapi.Request) (any, error) {
 	if sink == nil {
 		return nil, addonapi.Errorf(addonapi.CodeUnavailable, "this device has no screen for an add-on's skin")
 	}
+	s.mu.Lock()
+	drops := a.skin.drops
+	s.mu.Unlock()
 	switch req.Op {
 	case addonapi.OpSkinFile:
 		var f addonapi.SkinFile
@@ -82,10 +87,10 @@ func (s *Server) skinOp(a *addon, req addonapi.Request) (any, error) {
 		}
 		cost := addonapi.ImageCost(w, h, len(f.Data))
 		s.mu.Lock()
-		if len(a.conns) == 0 {
-			// Its last connection closed while the file was checked: nothing is kept for it.
+		if len(a.conns) == 0 || a.skin.drops != drops {
+			// Cleared, or its last connection closed, while the file was checked: not kept.
 			s.mu.Unlock()
-			return nil, addonapi.Errorf(addonapi.CodeUnavailable, "the add-on's connection has closed")
+			return nil, addonapi.Errorf(addonapi.CodeUnavailable, "the skin was cleared while the file was checked; put it again")
 		}
 		st := &a.skin
 		if st.files == nil {
@@ -124,15 +129,16 @@ func (s *Server) skinOp(a *addon, req addonapi.Request) (any, error) {
 		}
 		s.mu.Lock()
 		st := &a.skin
+		if st.checking {
+			// Even the pack in force again: the one being checked may yet take its place.
+			s.mu.Unlock()
+			return nil, addonapi.Errorf(addonapi.CodeBusy, "a skin pack of this add-on's is being checked; give the next when it is answered")
+		}
 		if st.pack != nil && st.filesGen == st.packGen && bytes.Equal(st.json, p.Pack) {
 			// The pack in force, again: nothing to check or draw anew.
 			out := addonapi.SkinResult{Warnings: st.warnings}
 			s.mu.Unlock()
 			return out, nil
-		}
-		if st.checking {
-			s.mu.Unlock()
-			return nil, addonapi.Errorf(addonapi.CodeBusy, "a skin pack of this add-on's is being checked; give the next when it is answered")
 		}
 		if wait := skinPackEvery - skinNow().Sub(st.packAt); wait > 0 {
 			s.mu.Unlock()
@@ -144,6 +150,9 @@ func (s *Server) skinOp(a *addon, req addonapi.Request) (any, error) {
 		}
 		gen, filesGen := st.gen, st.filesGen
 		st.checking = true
+		// Counted from the start: cleared while it is checked (which lets checking go), the next pack
+		// still waits.
+		st.packAt = skinNow()
 		s.mu.Unlock()
 		// Parsed outside mu (a picture's cells are decoded to check them, which takes a moment), into a
 		// map of its own: the files put later do not change a pack once taken.
@@ -158,7 +167,7 @@ func (s *Server) skinOp(a *addon, req addonapi.Request) (any, error) {
 			s.mu.Unlock()
 			return nil, bad("the skin pack is refused: %v", err)
 		}
-		if st.gen != gen || len(a.conns) == 0 {
+		if st.gen != gen || st.drops != drops || len(a.conns) == 0 {
 			// Cleared, or let go with the connection, while it was checked: not kept.
 			s.mu.Unlock()
 			return nil, addonapi.Errorf(addonapi.CodeUnavailable, "the skin's files were cleared while the pack was checked; put them and the pack again")
@@ -185,7 +194,7 @@ func (s *Server) skinDrop(a *addon) {
 	s.mu.Lock()
 	had := a.skin.pack != nil
 	// packAt stays: clearing and giving a pack again in a loop is held to skinPackEvery as well.
-	a.skin = skinStore{gen: a.skin.gen + 1, packAt: a.skin.packAt}
+	a.skin = skinStore{gen: a.skin.gen + 1, packAt: a.skin.packAt, drops: a.skin.drops + 1}
 	sink := s.skin
 	s.mu.Unlock()
 	if had && sink != nil {
