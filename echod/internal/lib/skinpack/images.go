@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"image"
+	"image/color"
 	_ "image/jpeg"
 	_ "image/png"
 	"slices"
@@ -107,6 +108,27 @@ func CheckFile(name string, data []byte) (w, h int, err error) {
 		return 0, 0, err
 	}
 	return cfg.Width, cfg.Height, nil
+}
+
+// CheckFileCost checks a file as CheckFile does and says what it takes in RAM decoded: four bytes a
+// pixel, eight for a 16-bit PNG (Go decodes one to RGBA64 or NRGBA64), and never less than its own
+// size.
+func CheckFileCost(name string, data []byte) (int, error) {
+	ext, ok := validFileName(name)
+	if !ok {
+		_, _, err := CheckFile(name, data)
+		return 0, err
+	}
+	cfg, err := imageConfig(name, ext, data)
+	if err != nil {
+		return 0, err
+	}
+	bpp := 4
+	switch cfg.ColorModel {
+	case color.RGBA64Model, color.NRGBA64Model, color.Gray16Model, color.Alpha16Model:
+		bpp = 8
+	}
+	return max(cfg.Width*cfg.Height*bpp, len(data)), nil
 }
 
 // checkImageConfig inspects only the image header so decompression bombs are rejected before any

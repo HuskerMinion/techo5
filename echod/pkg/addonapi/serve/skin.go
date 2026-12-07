@@ -81,11 +81,10 @@ func (s *Server) skinOp(a *addon, req addonapi.Request) (any, error) {
 		if err := args(req, &f); err != nil {
 			return nil, err
 		}
-		w, h, err := addonapi.SkinFileDimensions(f.Name, f.Data)
+		cost, err := addonapi.SkinFileCost(f.Name, f.Data)
 		if err != nil {
 			return nil, err
 		}
-		cost := addonapi.ImageCost(w, h, len(f.Data))
 		s.mu.Lock()
 		if len(a.conns) == 0 || a.skin.drops != drops {
 			// Cleared, or its last connection closed, while the file was checked: not kept.
@@ -108,7 +107,7 @@ func (s *Server) skinOp(a *addon, req addonapi.Request) (any, error) {
 		if used > addonapi.MaxSkinBudget {
 			s.mu.Unlock()
 			return nil, addonapi.Errorf(addonapi.CodeTooLarge,
-				"the add-on's skin files would take %d bytes of its %d with this one (%d, its pixels at four bytes each)",
+				"the add-on's skin files would take %d bytes of its %d with this one (%d: four bytes a pixel, eight for a 16-bit PNG)",
 				used, addonapi.MaxSkinBudget, cost)
 		}
 		st.files[f.Name] = &keptImage{data: f.Data, cost: cost}

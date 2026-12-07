@@ -1073,7 +1073,9 @@ names `"show"`, `"spot"`, or both in `min_techo5` — never `"dot"`. The catalog
 
 An installed add-on granted `screen.skin` appears after the built-in skins on the **Screen skin**
 select (in Home Assistant and on the device) as `"Pack name (Add-on name)"`, or the add-on's name
-alone before its first pack arrives (and when the pack's name is the same as the add-on's). A label
+alone before its first pack arrives (and when the pack's name is the same as the add-on's). The pack
+name is the first pack's: a later pack with another name keeps the label until the device restarts,
+so the list Home Assistant reads does not change with each pack. A label
 that is already a built-in skin's or another add-on's has the add-on's id added, `"LCARS [its-id]"`.
 Files and the pack are kept in RAM only, never written to storage, and go with the add-on's last connection,
 when it stops, or on `skin.clear`: put them again after `hello`. While the add-on is restarting or
@@ -1091,7 +1093,8 @@ updating a pack, call `skin.clear` first, then put the files the new pack uses a
 `{"name": "weave.png", "data": "<base64>"}` keeps one image file of the add-on's skin pack by name,
 checked before any pixels are decoded. It answers `{"used": 65536, "budget": 16777216}`: how much of
 `MaxSkinBudget` (16 MB) the add-on's put skin files take in RAM, each counted as its pixels at four
-bytes each (`width × height × 4`, or its raw byte length when larger).
+bytes each, eight for a 16-bit PNG (`width × height × 4` or `× 8`, or its raw byte length when
+larger; `addonapi.SkinFileCost`).
 
 - **Name**: 1 to 32 lowercase ASCII letters, digits, `-` and `_`, followed by `.png`, `.jpg` or
   `.jpeg` (`^[a-z0-9_-]{1,32}\.(png|jpg|jpeg)$`).
@@ -1188,7 +1191,7 @@ the skin pack is refused: dim #666666 on the ground #000000 reads at 3.66:1; 4.5
 ```
 
 In Go, `addonapi.ValidSkinPack(pack, files)` checks a pack and its files as the device does (all but
-the font, which only the device knows), so an add-on's own tests can hold its pack to it:
+the font, which only the device knows), the files' 16 MB budget included, so an add-on's own tests can hold its pack to it:
 
 ```go
 func TestTheSkinFits(t *testing.T) {

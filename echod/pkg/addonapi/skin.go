@@ -32,8 +32,8 @@ const (
 	OpSkinClear = "skin.clear"
 )
 
-// MaxSkinBudget is the most an add-on's skin pictures may take in RAM, all together, each counted as
-// ImageCost counts an image: four bytes a pixel.
+// MaxSkinBudget is the most an add-on's skin pictures may take in RAM, all together, each counted by
+// SkinFileCost: four bytes a pixel, eight for a 16-bit PNG.
 const MaxSkinBudget = 16 << 20
 
 // SkinFile is a skin.file: one picture of the add-on's skin pack, a PNG or a JPEG of at most MaxImage
@@ -71,14 +71,36 @@ func SkinFileDimensions(name string, b []byte) (int, int, error) {
 	return w, h, nil
 }
 
+// SkinFileCost checks a skin file as SkinFileDimensions does and says what it counts toward
+// MaxSkinBudget: four bytes a pixel, eight for a 16-bit PNG, which decodes to eight.
+func SkinFileCost(name string, b []byte) (int, error) {
+	if _, _, err := SkinFileDimensions(name, b); err != nil {
+		return 0, err
+	}
+	cost, err := skinpack.CheckFileCost(name, b)
+	if err != nil {
+		return 0, bad("%v", err)
+	}
+	return cost, nil
+}
+
 // ValidSkinPack checks a pack and its files, by name, as the device checks them when the pack comes,
 // but for its font, which only the device knows: it answers what the device would set aside, or an
 // error naming every reason it would refuse the pack. An add-on's tests can hold its pack to it.
 func ValidSkinPack(pack []byte, files map[string][]byte) ([]string, error) {
+	if len(files) > skinpack.MaxFiles {
+		return nil, tooLarge("a skin pack has at most %d files", skinpack.MaxFiles)
+	}
+	used := 0
 	for name, b := range files {
-		if _, _, err := SkinFileDimensions(name, b); err != nil {
+		cost, err := SkinFileCost(name, b)
+		if err != nil {
 			return nil, err
 		}
+		used += cost
+	}
+	if used > MaxSkinBudget {
+		return nil, tooLarge("a skin pack's pictures take %d bytes decoded; at most %d", used, MaxSkinBudget)
 	}
 	_, warnings, err := skinpack.Parse(pack, files, skinpack.Options{})
 	if err != nil {
