@@ -1191,7 +1191,13 @@ func (r *paint) icon(c category, cx, cy int, col color.RGBA) {
 }
 
 // surface is the ground raised by level steps: lighter on a dark theme, darker on a light one.
+// When the skin pack in force gives a card color of its own, surface(3) returns it.
 func surface(level int) color.RGBA {
+	if level == 3 {
+		if p := skinPack(); p != nil && p.Colors.CardSet {
+			return rgb(p.Colors.Card)
+		}
+	}
 	if dark() {
 		return shift(walnut, 6*level)
 	}

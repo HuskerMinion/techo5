@@ -196,7 +196,7 @@ func (r *paint) markedCard(b dashboard.Block, x, y, w int, pal dashPal) int {
 	if !r.visible(y, y+h) {
 		return h
 	}
-	r.roundFill(image.Rect(x, y, x+w, y+h), pal.rad, pal.card, pal.card)
+	r.card(image.Rect(x, y, x+w, y+h), pal.rad, pal.card)
 	ty := y + pad
 	if b.Title != "" {
 		r.text(fc.labelBold, r.fit(fc.labelBold, b.Title, w-2*pad), x+pad, ty+r.s(26), pal.text)

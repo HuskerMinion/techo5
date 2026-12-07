@@ -141,13 +141,15 @@ func TestParseFullValidPack(t *testing.T) {
 		t.Errorf("got id=%q name=%q", pack.ID, pack.Name)
 	}
 	wantColors := Colors{
-		Ground: 0xf6f1e3,
-		Accent: 0x1e56b5,
-		Text:   0x1d2430,
-		Dim:    0x5a6270,
-		Rules:  0xd9d1c4,
-		Card:   0xfffaf0,
-		On:     0xf2c94c,
+		Ground:  0xf6f1e3,
+		Accent:  0x1e56b5,
+		Text:    0x1d2430,
+		Dim:     0x5a6270,
+		Rules:   0xd9d1c4,
+		Card:    0xfffaf0,
+		On:      0xf2c94c,
+		CardSet: true,
+		OnSet:   true,
 	}
 	if pack.Colors != wantColors {
 		t.Errorf("Colors = %+v, want %+v", pack.Colors, wantColors)
@@ -282,6 +284,9 @@ func TestParseMinimalValidPack(t *testing.T) {
 			}
 			if pack.Colors.On != tc.wantOn {
 				t.Errorf("On = #%06x, want #%06x", pack.Colors.On, tc.wantOn)
+			}
+			if pack.Colors.CardSet || pack.Colors.OnSet {
+				t.Errorf("CardSet=%v OnSet=%v, want both false", pack.Colors.CardSet, pack.Colors.OnSet)
 			}
 			if pack.Files != nil {
 				t.Errorf("Files = %v, want nil", pack.Files)
@@ -1007,6 +1012,37 @@ func TestRadiusLeftOutKeepsEachCardsCorner(t *testing.T) {
 		}
 		if pack.Card.RadiusSet != tc.set || pack.Card.Radius != tc.radius {
 			t.Errorf("%q: radius %v set %v, want %v set %v", tc.card, pack.Card.Radius, pack.Card.RadiusSet, tc.radius, tc.set)
+		}
+	}
+}
+
+// TestColorsCardAndOnSet checks that CardSet and OnSet distinguish explicit manifest colors from
+// derived defaults.
+func TestColorsCardAndOnSet(t *testing.T) {
+	base := `{"skin":1,"id":"cols","name":"Colors","colors":{"ground":"#000000","accent":"#ffd60a","text":"#ffffff","dim":"#e6e6e6","rules":"#5a5a5a"%s}}`
+	for _, tc := range []struct {
+		extra   string
+		cardSet bool
+		onSet   bool
+		card    uint32
+		on      uint32
+	}{
+		{"", false, false, 0x121212, 0xffd60a},
+		{`,"card":"#181820"`, true, false, 0x181820, 0xffd60a},
+		{`,"on":"#44dd88"`, false, true, 0x121212, 0x44dd88},
+		{`,"card":"#181820","on":"#44dd88"`, true, true, 0x181820, 0x44dd88},
+	} {
+		pack, _, err := Parse([]byte(fmt.Sprintf(base, tc.extra)), nil, Options{})
+		if err != nil {
+			t.Fatalf("%q: %v", tc.extra, err)
+		}
+		if pack.Colors.CardSet != tc.cardSet || pack.Colors.OnSet != tc.onSet {
+			t.Errorf("%q: CardSet=%v OnSet=%v, want CardSet=%v OnSet=%v",
+				tc.extra, pack.Colors.CardSet, pack.Colors.OnSet, tc.cardSet, tc.onSet)
+		}
+		if pack.Colors.Card != tc.card || pack.Colors.On != tc.on {
+			t.Errorf("%q: Card=#%06x On=#%06x, want Card=#%06x On=#%06x",
+				tc.extra, pack.Colors.Card, pack.Colors.On, tc.card, tc.on)
 		}
 	}
 }

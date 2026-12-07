@@ -241,8 +241,8 @@ func (r *renderer) volumeSlider(s scene) {
 		lit, accent, knob = color.RGBA{163, 226, 211, 255}, color.RGBA{163, 226, 211, 255}, ink
 	}
 	rad := float64(r.s(16))
-	r.roundFill(panel, rad, card, card)
-	r.roundStroke(panel, rad, 2, edge)
+	r.card(panel, rad, card)
+	r.roundStroke(panel, r.cardRadius(panel, rad), 2, edge)
 
 	icon := "volume-high"
 	if t.muted {

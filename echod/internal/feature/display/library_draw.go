@@ -394,7 +394,7 @@ func (r *renderer) librarySheet(v *libraryView, th dashboard.Theme) {
 		g.view.Min.Y = g.bar.Max.Y + r.s(10)
 	}
 	washOver(r.dst, whole, color.RGBA{0, 0, 0, 150})
-	r.roundFill(g.card, pal.rad, pal.card, pal.card)
+	r.card(g.card, pal.rad, pal.card)
 	var zones []mediaZone
 	// clip is what a pill's part is kept to: the page for the bar's, the view for those that scroll.
 	clip := whole
@@ -567,7 +567,7 @@ func (r *renderer) libMenuSheet(l *librarySheet, g libGeom, pal dashPal, fc shee
 	}
 	x0 := g.card.Min.X + (g.card.Dx()-w)/2
 	y0 := g.card.Min.Y + max((g.card.Dy()-h)/2, 0)
-	r.roundFill(image.Rect(x0, y0, x0+w, y0+h), pal.rad, pal.card, pal.card)
+	r.card(image.Rect(x0, y0, x0+w, y0+h), pal.rad, pal.card)
 	r.text(fc.labelBold, r.fit(fc.labelBold, l.menu.entry.Name, w-2*pad), x0+pad, y0+pad+r.s(36), pal.text)
 	plain := lerp(pal.card, pal.text, 0.1)
 	y := y0 + pad + titleH

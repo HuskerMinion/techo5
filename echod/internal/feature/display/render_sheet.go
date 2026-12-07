@@ -67,7 +67,7 @@ func (r *paint) nextCard(w, h int) image.Rectangle {
 }
 
 // baseKey is what the settings screen's unchanging part depends on: the category, the card's
-// heading, the palette and the font its words are drawn in.
+// heading, the palette, the skin and the font its words are drawn in.
 type baseKey struct {
 	sel            category
 	title, blurb   string
@@ -75,13 +75,14 @@ type baseKey struct {
 	w, h           int
 	font           fontKey
 	lang           string
+	skin           string
 }
 
 // settingsBase paints the ground, the rail and the empty card with its heading. It is the costly
 // part, soft shadows and gradients a pixel at a time, and the same every frame until the category, the
-// heading, the theme, the font or the language changes, so it is kept and copied.
+// heading, the theme, the skin, the font or the language changes, so it is kept and copied.
 func (r *renderer) settingsBase(sel category, title, blurb string) {
-	key := baseKey{sel, title, blurb, walnut, amber, cream, dim, ember, r.w, r.h, r.faceKey(), screenLang()}
+	key := baseKey{sel, title, blurb, walnut, amber, cream, dim, ember, r.w, r.h, r.faceKey(), screenLang(), skin()}
 	if r.base != nil && r.baseKey == key {
 		copy(r.dst.Pix, r.base.Pix)
 		return
@@ -127,7 +128,7 @@ func (r *renderer) settingsBase(sel category, title, blurb string) {
 // settingsShell paints what every category shares, the ground, Done and the empty card, from a copy
 // kept until the theme, font or language changes: its gradients and the card's shadow are most of the drawing.
 func (r *renderer) settingsShell() {
-	key := baseKey{g: walnut, a: amber, t: cream, d: dim, rl: ember, w: r.w, h: r.h, font: r.faceKey(), lang: screenLang()}
+	key := baseKey{g: walnut, a: amber, t: cream, d: dim, rl: ember, w: r.w, h: r.h, font: r.faceKey(), lang: screenLang(), skin: skin()}
 	if r.shell != nil && r.shellKey == key {
 		copy(r.dst.Pix, r.shell.Pix)
 		return

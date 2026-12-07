@@ -48,8 +48,12 @@ type dashPal struct {
 }
 
 func (r *paint) palette(t dashboard.Theme) dashPal {
-	if !t.Set {
-		return dashPal{bg: walnut, card: surface(3), text: cream, sub: dim, accent: amber, active: amber, rad: r.sf(18)}
+	if !t.Set || skin() != skinNone {
+		active := amber
+		if p := skinPack(); p != nil && p.Colors.OnSet {
+			active = rgb(p.Colors.On)
+		}
+		return dashPal{bg: walnut, card: surface(3), text: cream, sub: dim, accent: amber, active: active, rad: r.sf(18)}
 	}
 	return dashPal{bg: t.Background, card: t.Card, text: t.Text, sub: t.Sub, accent: t.Accent, active: t.Active,
 		rad: float64(r.s(t.Radius))}
@@ -274,7 +278,7 @@ func (r *paint) block(b dashboard.Block, x, y, w int, pal dashPal, adj dashAdjus
 			return h
 		}
 		card := image.Rect(x, y, x+w, y+h)
-		r.roundFill(card, pal.rad, pal.card, pal.card)
+		r.card(card, pal.rad, pal.card)
 		ry := y + pad
 		if b.Title != "" {
 			r.text(fc.labelBold, r.fit(fc.labelBold, b.Title, w-2*pad), x+pad+r.s(4), ry+r.s(28), pal.text)
@@ -309,7 +313,7 @@ func (r *paint) block(b dashboard.Block, x, y, w int, pal dashPal, adj dashAdjus
 		if !r.visible(y, y+h) {
 			return h
 		}
-		r.roundFill(image.Rect(x, y, x+w, y+h), pal.rad, pal.card, pal.card)
+		r.card(image.Rect(x, y, x+w, y+h), pal.rad, pal.card)
 		ty := y + pad
 		if b.Title != "" {
 			r.text(fc.labelBold, r.fit(fc.labelBold, b.Title, w-2*pad), x+pad, ty+r.s(26), pal.text)
@@ -345,7 +349,7 @@ func (r *paint) block(b dashboard.Block, x, y, w int, pal dashPal, adj dashAdjus
 		h = min(h, r.h-2*r.s(dashSide))
 		if r.visible(y, y+h) {
 			box := image.Rect(x, y, x+w, y+h)
-			r.roundFill(box, pal.rad, pal.card, pal.card)
+			r.card(box, pal.rad, pal.card)
 			r.wholePicture(box, *b.Picture, pal, tiles)
 		}
 		return h
@@ -473,9 +477,9 @@ func (r *paint) tileNameFits(b image.Rectangle, t dashboard.Tile) bool {
 // other tiles of its line have theirs. A tile bigger than usual ignores small.
 func (r *paint) tileSized(b image.Rectangle, t dashboard.Tile, pal dashPal, adj dashAdjusting, small bool) {
 	fc := r.faces()
-	card := tileCard(t, pal)
-	r.roundFill(b, pal.rad, card, card)
 	nameInk, valueInk := tileInks(t, pal)
+	sliding := t.Adjust != nil && adj.entity == t.Adjust.Entity
+	r.drawTileCard(b, t, pal, sliding, nameInk)
 
 	// A tile bigger than the usual one, set large or filling the screen, scales its badge and words
 	// with it: by its height, and no further than its width leaves room for the name.
@@ -485,7 +489,6 @@ func (r *paint) tileSized(b image.Rectangle, t dashboard.Tile, pal dashPal, adj 
 
 	// A level: a track along the foot of the tile, the sign that a finger can slide it, with a bar on it
 	// showing where the level is. While one slides it, the whole tile fills to the level instead.
-	sliding := t.Adjust != nil && adj.entity == t.Adjust.Entity
 	if a := t.Adjust; a != nil && a.Max > a.Min {
 		v := a.Value
 		if sliding {
@@ -698,7 +701,7 @@ func (r *paint) graphHeight(high int) int {
 // the ground under it tinted.
 func (r *paint) graphCard(b image.Rectangle, g dashboard.Graph, pal dashPal) {
 	fc := r.faces()
-	r.roundFill(b, pal.rad, pal.card, pal.card)
+	r.card(b, pal.rad, pal.card)
 	pad := r.s(cardPad) + r.s(4)
 	r.mdiIcon(g.Icon, b.Min.X+pad, b.Min.Y+pad, 26, pal.sub)
 	r.text(fc.label, r.fit(fc.label, g.Name, b.Dx()-2*pad-r.s(40)), b.Min.X+pad+r.s(38), b.Min.Y+pad+r.s(22), pal.sub)
@@ -762,7 +765,7 @@ var severity = map[string]color.RGBA{
 // middle and the name under it.
 func (r *paint) gaugeCard(b image.Rectangle, g dashboard.Gauge, pal dashPal) {
 	fc := r.faces()
-	r.roundFill(b, pal.rad, pal.card, pal.card)
+	r.card(b, pal.rad, pal.card)
 	outer := float64(min(b.Dx()/2-r.s(24), r.s(84)))
 	thick := outer * 0.24
 	cx := float64(b.Min.X) + float64(b.Dx())/2
@@ -803,7 +806,7 @@ func (r *paint) gaugeCard(b image.Rectangle, g dashboard.Gauge, pal dashPal) {
 // pictureCard draws a camera's snapshot or a picture, filling the card, with its name along the foot.
 func (r *paint) pictureCard(b image.Rectangle, p dashboard.Picture, pal dashPal) {
 	fc := r.faces()
-	r.roundFill(b, pal.rad, pal.card, pal.card)
+	r.card(b, pal.rad, pal.card)
 	if msg, ok := pictureNote(p); ok {
 		r.text(fc.sub, msg, b.Min.X+(b.Dx()-r.width(fc.sub, msg))/2, b.Min.Y+b.Dy()/2, pal.sub)
 	} else {

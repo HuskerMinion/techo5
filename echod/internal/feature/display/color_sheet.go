@@ -499,7 +499,7 @@ func (r *renderer) colorSheet(c *dashboard.LightColor, th dashboard.Theme) {
 	h += btnH + pad
 	x0, y0 := (r.w-w)/2, max((r.h-h)/2, r.s(8))
 	card := image.Rect(x0, y0, x0+w, y0+h)
-	r.roundFill(card, pal.rad, pal.card, pal.card)
+	r.card(card, pal.rad, pal.card)
 	inner := w - 2*pad
 
 	var zones []colorZone

@@ -69,9 +69,10 @@ type Pack struct {
 
 // Colors holds a pack's palette as 0xRRGGBB values. After Parse succeeds, Card and On are always
 // populated (Card derived from Ground via palette.Preset.Card when omitted; On copied from Accent
-// when omitted).
+// when omitted). CardSet and OnSet report whether the manifest gave colors.card and colors.on.
 type Colors struct {
 	Ground, Accent, Text, Dim, Rules, Card, On uint32
+	CardSet, OnSet                             bool
 }
 
 // Preset converts the five core theme roles into a palette.Preset under name.
@@ -382,7 +383,7 @@ func validateColors(raw rawColors) (c Colors, colorsOK bool, errs []error) {
 			errs = append(errs, fmt.Errorf("colors.card must be #rrggbb, got %q", raw.Card))
 			colorsOK = false
 		} else {
-			c.Card = v
+			c.Card, c.CardSet = v, true
 		}
 	} else if colorsOK {
 		c.Card = c.Preset("").Card()
@@ -393,7 +394,7 @@ func validateColors(raw rawColors) (c Colors, colorsOK bool, errs []error) {
 		if !ok {
 			errs = append(errs, fmt.Errorf("colors.on must be #rrggbb, got %q", raw.On))
 		} else {
-			c.On = v
+			c.On, c.OnSet = v, true
 		}
 	} else {
 		c.On = c.Accent

@@ -389,7 +389,7 @@ func (r *paint) tessTile(b image.Rectangle, t tessera.Placed, pal dashPal, adj d
 	if t.Confirm {
 		card = lerp(pal.card, swatches["red"], 0.3)
 	}
-	r.roundFill(b, pal.rad, card, card)
+	r.card(b, pal.rad, card)
 	if t.Plugin != "" {
 		r.tessPlugin(b, t, pal, card, now)
 		return nil

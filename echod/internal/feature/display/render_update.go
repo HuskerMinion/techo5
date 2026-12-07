@@ -53,10 +53,11 @@ func (r *renderer) updateOverlay(s scene) {
 	// The cards' corner and the strip's shadow, which goes by the theme: the dialog is one more card
 	// over a page, and it looked like another program's with a corner and a shadow of its own.
 	radius := r.cardRad()
+	rad := r.cardRadius(card, radius)
 
-	r.roundShadow(card, radius, r.sf(26), r.s(8), shadowAlpha()*1.2)
-	r.roundFill(card, radius, walnut, walnut)
-	r.roundStroke(card, radius, float64(r.s(2)), ember)
+	r.roundShadow(card, rad, r.sf(26), r.s(8), shadowAlpha()*1.2)
+	r.card(card, radius, walnut)
+	r.roundStroke(card, rad, float64(r.s(2)), ember)
 
 	padding := r.s(42)
 	faces := r.faces()

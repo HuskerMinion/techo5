@@ -236,7 +236,7 @@ func (r *renderer) fanSheet(v *fanView, th dashboard.Theme) {
 	h += ((len(c.Presets) + cols - 1) / cols) * (chipH + gap)
 	x0, y0 := (r.w-w)/2, max((r.h-h)/2, r.s(8))
 	card := image.Rect(x0, y0, x0+w, y0+h)
-	r.roundFill(card, pal.rad, pal.card, pal.card)
+	r.card(card, pal.rad, pal.card)
 
 	var zones []mediaZone
 	y := y0 + pad
