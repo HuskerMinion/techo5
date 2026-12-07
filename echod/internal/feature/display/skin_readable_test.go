@@ -46,7 +46,8 @@ func TestReadableSkinsContrast(t *testing.T) {
 
 // A screen that wore one of the skins taken out wears its readable replacement.
 func TestGoneSkinsReadAsTheirReplacements(t *testing.T) {
-	t.Cleanup(func() { skinPreview = "" })
+	was := skinPreview
+	t.Cleanup(func() { skinPreview = was })
 	for old, want := range map[string]string{"pipboy": skinControl, "amber": skinControl, "matrix": skinControl,
 		"blueprint": skinPrairie, "gameboy": skinPlain, "lcars": skinLCARS} {
 		skinPreview = old

@@ -33,7 +33,8 @@ func TestC64HomeDraws(t *testing.T) {
 		"-call":  {now: at.Add(c64Blink), phase: "idle", weather: sky, callButton: true},
 	}
 	dir := os.Getenv("SHOW_PREVIEW")
-	t.Cleanup(func() { skinPreview = "" })
+	was := skinPreview
+	t.Cleanup(func() { skinPreview = was })
 	for _, sk := range []string{skinC64, skinBASIC} {
 		skinPreview = sk
 		for suffix, s := range scenes {

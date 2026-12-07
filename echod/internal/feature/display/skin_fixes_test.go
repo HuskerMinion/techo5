@@ -163,7 +163,8 @@ func TestTurnPageUnderALightSkin(t *testing.T) {
 // A screenshot shows a one-color skin as the panel does, through its filter, and a frame that went out
 // plain stays plain.
 func TestScreenshotsWearTheSkin(t *testing.T) {
-	t.Cleanup(func() { skinPreview = "" })
+	was := skinPreview
+	t.Cleanup(func() { skinPreview = was })
 	skinPreview = skinEInk
 	src := image.NewRGBA(image.Rect(0, 0, 4, 3))
 	for i := range src.Pix {
