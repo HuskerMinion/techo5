@@ -414,3 +414,7 @@ spot/turn-addon-over-cue-replying-spot.png
 show/turn-addon-turn2-replying-show5.png
 show/turn-addon-turn2-replying-show8.png
 spot/turn-addon-turn2-replying-spot.png
+show/wifi-page-qr.png
+show/wifi-page-qr-show8.png
+show/firstrun-wifi-none-qr.png
+show/firstrun-wifi-none-qr-show8.png
