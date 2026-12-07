@@ -205,18 +205,23 @@ func (m *Stream) receive(ctx context.Context, t *track, src PCMSource, conv *toS
 	var again playingAgain
 	short := &ranShort{item: t.item}
 	defer short.done()
+	// A phone is read on while the track is held up, and what it sends goes (offered): left unread,
+	// what a phone that plays again sends piles up in bluez-alsa until it overflows, and the track
+	// plays again with a piece of it missing, half a second in. The same goes for a hold that is not
+	// a pause (a reply, a timer, an announcement): the phone plays on through it, so what it sends
+	// meanwhile is dropped and the music comes back where the phone has got to, as live audio does.
+	// Left unread instead (as before), it came back late by however much bluez-alsa held, after a
+	// gap where the rest overflowed, and stayed that far behind the phone for the rest of the track.
+	//
+	// Any other received track is read on only while paused with its sender (pausedAtSender): what an
+	// AirPlay receiver writes between the pause here and the sender's own is a tail the sender sends
+	// again as it plays. Left in the pipe, it played first on the resume, and the receiver, counting it
+	// as audio still to be heard, laid less of its own silent lead in front of the sender's first frame.
+	// Held up any other way (a reply over music) the track waits unread, as before.
+	readOn := func() bool { return phone || m.pausedWithSender(t) }
 	for {
-		// A phone is read on while the track is held up, and what it sends goes (offered): left unread,
-		// what a phone that plays again sends piles up in bluez-alsa until it overflows, and the track
-		// plays again with a piece of it missing, half a second in. The same goes for a hold that is not
-		// a pause (a reply, a timer, an announcement): the phone plays on through it, so what it sends
-		// meanwhile is dropped and the music comes back where the phone has got to, as live audio does.
-		// Left unread instead (as before), it came back late by however much bluez-alsa held, after a
-		// gap where the rest overflowed, and stayed that far behind the phone for the rest of the track.
-		if !phone || !m.held() {
-			if err := m.wait(ctx); err != nil {
-				return err
-			}
+		if err := m.waitUnless(ctx, readOn); err != nil {
+			return err
 		}
 
 		// Armed only around the read, as for a url: waiting for a reply to finish is not the remote

@@ -406,26 +406,39 @@ func (q *quietSrc) Close() error {
 
 func (q *quietSrc) SetReadDeadline(time.Time) error { return nil }
 
-// A phone over Bluetooth told of a pause plays on from where it stopped, so what this end set aside to
-// play first on resuming is dropped; an AirPlay track keeps it as before. (The speaker's queue itself
-// needs a playback device; flush and keep are what empty it, and this is which one runs.)
+// A sender that has the pause (told of it, or its own) plays on from where it stopped, a phone over
+// Bluetooth and an AirPlay sender alike, so what this end set aside to play first on resuming is
+// dropped; a received track whose sender knows nothing of the pause keeps it as before. (The speaker's
+// queue itself needs a playback device; flush and keep are what empty it, and this is which one runs.)
 func TestAPausedPhoneLeavesNoTailToReplay(t *testing.T) {
-	for name, wantKept := range map[string]bool{
-		BluetoothPrefix + "Phone (its tail dropped)": false,
-		"AirPlay (its tail kept)":                    true,
+	for _, tc := range []struct {
+		name           string
+		told, bySender bool // a way to the sender (ReceiverControl); the sender's own pause
+		wantKept       bool
+	}{
+		{name: BluetoothPrefix + "Phone (its tail dropped)", told: true},
+		{name: "AirPlay (its tail dropped)", told: true},
+		{name: "AirPlay (paused by its sender, its tail dropped)", bySender: true},
+		{name: "DLNA (no sender to tell, its tail kept)", wantKept: true},
 	} {
-		newSender(t, name, true)
-		_, s := receivedPlayer(name)
+		if tc.told {
+			newSender(t, tc.name, true)
+		}
+		_, s := receivedPlayer(tc.name)
 		s.mu.Lock()
 		s.rewind = make([]int16, speaker.Rate) // set aside by a reply that took the speaker
 		s.mu.Unlock()
 
-		s.Pause()
+		if tc.bySender {
+			s.senderPause()
+		} else {
+			s.Pause()
+		}
 		s.mu.Lock()
 		kept := len(s.rewind) > 0
 		s.mu.Unlock()
-		if kept != wantKept {
-			t.Errorf("%s: kept a tail %v, want %v", name, kept, wantKept)
+		if kept != tc.wantKept {
+			t.Errorf("%s: kept a tail %v, want %v", tc.name, kept, tc.wantKept)
 		}
 		s.Stop()
 	}
@@ -462,26 +475,166 @@ func (f *flowSrc) Close() error {
 func (f *flowSrc) SetReadDeadline(time.Time) error { return nil }
 
 // A phone's track paused here goes on reading what the phone sends, and drops it, so a phone playing
-// again does not overflow bluez-alsa before the track plays on; an AirPlay track waits unread.
+// again does not overflow bluez-alsa before the track plays on. An AirPlay track paused with its sender
+// is read on too, so what the receiver wrote before the sender paused is not left to play first on the
+// resume. Held up by a reply, or paused with no sender to tell, an AirPlay or DLNA track waits unread.
 func TestAPausedPhoneIsReadOn(t *testing.T) {
-	for name, readsOn := range map[string]bool{
-		BluetoothPrefix + "Phone (read on)": true,
-		"AirPlay (left unread)":             false,
+	for _, tc := range []struct {
+		name          string
+		told, byReply bool // a way to the sender (ReceiverControl); held by a reply, not paused
+		readsOn       bool
+	}{
+		{name: BluetoothPrefix + "Phone (read on)", told: true, readsOn: true},
+		{name: "AirPlay (paused, read on)", told: true, readsOn: true},
+		{name: "AirPlay (under a reply, left unread)", told: true, byReply: true},
+		{name: "DLNA (paused, no sender to tell, left unread)"},
 	} {
-		newSender(t, name, true)
+		if tc.told {
+			newSender(t, tc.name, true)
+		}
 		s := NewStream(speaker.NewDriver(speaker.New()), speaker.New(), func() {}, func(string) {})
 		src := &flowSrc{closed: make(chan struct{})}
-		s.PlayPCM(name, src, speaker.Rate, 2)
+		s.PlayPCM(tc.name, src, speaker.Rate, 2)
 		waitUntil(t, "a first read", func() bool { return src.reads.Load() > 0 })
 
-		s.Pause()
+		if tc.byReply {
+			s.Suspend()
+		} else {
+			s.Pause()
+		}
 		time.Sleep(50 * time.Millisecond) // a read under way when it paused ends
 		before := src.reads.Load()
 		time.Sleep(200 * time.Millisecond)
-		if got := src.reads.Load() > before+5; got != readsOn {
-			t.Errorf("%s: read on while paused %v, want %v", name, got, readsOn)
+		if got := src.reads.Load() > before+5; got != tc.readsOn {
+			t.Errorf("%s: read on while held %v, want %v", tc.name, got, tc.readsOn)
 		}
 		s.Stop()
+	}
+}
+
+// A pause that comes while a reply holds an AirPlay track up lets the reader go, to read on through
+// the pause rather than wait unread until the reply ends.
+func TestAPauseUnderAReplyReadsOn(t *testing.T) {
+	const name = "AirPlay (paused under a reply)"
+	newSender(t, name, true)
+	s := NewStream(speaker.NewDriver(speaker.New()), speaker.New(), func() {}, func(string) {})
+	src := &flowSrc{closed: make(chan struct{})}
+	s.PlayPCM(name, src, speaker.Rate, 2)
+	waitUntil(t, "a first read", func() bool { return src.reads.Load() > 0 })
+
+	s.Suspend()
+	time.Sleep(50 * time.Millisecond) // the reader is held up, unread
+	s.Pause()
+	time.Sleep(50 * time.Millisecond)
+	before := src.reads.Load()
+	time.Sleep(200 * time.Millisecond)
+	if src.reads.Load() <= before+5 {
+		t.Error("a track paused under a reply was left unread")
+	}
+	s.Stop()
+}
+
+// feedSrc is a sender whose every read waits for what the test hands it, as a receiver's pipe waits
+// on the receiver.
+type feedSrc struct {
+	feed   chan []byte
+	closed chan struct{}
+	once   sync.Once
+}
+
+func newFeedSrc() *feedSrc { return &feedSrc{feed: make(chan []byte), closed: make(chan struct{})} }
+
+func (f *feedSrc) Read(b []byte) (int, error) {
+	select {
+	case d := <-f.feed:
+		return copy(b, d), nil
+	case <-f.closed:
+		return 0, io.EOF
+	}
+}
+
+func (f *feedSrc) Close() error {
+	f.once.Do(func() { close(f.closed) })
+	return nil
+}
+
+func (f *feedSrc) SetReadDeadline(time.Time) error { return nil }
+
+// send hands the reader b, failing if it is not read: a reader that is not reading leaves a receiver's
+// pipe to fill.
+func (f *feedSrc) send(t *testing.T, what string, b []byte) {
+	t.Helper()
+	select {
+	case f.feed <- b:
+	case <-time.After(5 * time.Second):
+		t.Fatalf("%s was never read", what)
+	}
+}
+
+// An AirPlay track played again after a pause starts with the sender's own audio, which the receiver
+// sends behind a lead of its own, as for a new track (airplayLead), however late after the play its
+// first burst comes. Nothing of the paused song goes ahead of it: not the tail that was queued as it
+// paused, nor what the receiver wrote before the sender took the pause. Either one played on its own
+// for a moment then ran dry before the burst came, a hiccup on every resume, logged as received audio
+// running short; the sender then went on from the paused frame, so it was heard twice as well.
+func TestAResumedAirPlayTrackStartsWithTheSendersAudio(t *testing.T) {
+	const name = "AirPlay (paused and played again)"
+	newSender(t, name, true)
+	p := &Player{stream: NewStream(speaker.NewDriver(speaker.New()), speaker.New(), func() {}, func(string) {})}
+	s := p.stream
+	src := newFeedSrc()
+	s.PlayPCM(name, src, speaker.Rate, 2)
+	defer s.Stop()
+
+	queued := func() uint64 {
+		s.write.Lock()
+		defer s.write.Unlock()
+		s.mu.Lock()
+		tr := s.track
+		s.mu.Unlock()
+		if tr == nil {
+			return 0
+		}
+		return tr.queued
+	}
+	audio := func(d time.Duration) []byte { // loud, so it counts as heard
+		b := make([]byte, int(d*speaker.Rate/time.Second)*frame)
+		for i := 1; i < len(b); i += 2 {
+			b[i] = 0x40
+		}
+		return b
+	}
+
+	src.send(t, "the music", audio(100*time.Millisecond))
+	waitUntil(t, "the music to be queued", func() bool { return queued() > 0 })
+	s.mu.Lock()
+	s.rewind = make([]int16, speaker.Rate/4*speaker.Channels) // the quarter second the queue held
+	s.mu.Unlock()
+
+	p.Pause()
+	// What the receiver wrote between the pause here and the sender's own is read and dropped.
+	before := queued()
+	src.send(t, "what the receiver wrote before the sender paused", audio(150*time.Millisecond))
+	src.send(t, "more of it", audio(10*time.Millisecond))
+	if got := queued(); got != before {
+		t.Fatalf("%d samples queued while paused", got-before)
+	}
+
+	p.Resume()
+	time.Sleep(150 * time.Millisecond) // the sender starting up again
+	s.mu.Lock()
+	tail := len(s.rewind)
+	s.mu.Unlock()
+	if tail != 0 {
+		t.Fatalf("a tail of %d samples was kept to play ahead of the sender", tail)
+	}
+	burst := audio(300 * time.Millisecond)
+	src.send(t, "the sender's first burst", burst[:len(burst)/2])
+	src.send(t, "the rest of it", burst[len(burst)/2:])
+	want := before + uint64(len(burst)/2)
+	waitUntil(t, "the burst to be queued", func() bool { return queued() >= want })
+	if got := queued(); got != want {
+		t.Errorf("queued %d samples after the resume, want the burst's %d alone", got-before, len(burst)/2)
 	}
 }
 
