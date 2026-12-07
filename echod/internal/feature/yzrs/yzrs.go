@@ -96,8 +96,7 @@ func (f *Feature) Run(ctx context.Context) error {
 	defer cancel()
 	if cfg.PTTAddr != "" {
 		host, port, e := net.SplitHostPort(cfg.PTTAddr)
-		ip := net.ParseIP(host)
-		if e != nil || port != "17327" || ip == nil || ip.To4() == nil || !ip.IsPrivate() || net.ParseIP(cfg.PCIP) == nil || net.ParseIP(cfg.PCIP).To4() == nil || !net.ParseIP(cfg.PCIP).IsPrivate() || len(cfg.PTTToken) < 32 {
+		if e != nil || port != "17327" || !privateIPv4(host) || !privateIPv4(cfg.PCIP) || len(cfg.PTTToken) < 32 {
 			return errors.New("invalid trusted LAN PTT configuration")
 		}
 		cert, e := tls.LoadX509KeyPair(cfg.TLSCert, cfg.TLSKey)
@@ -186,7 +185,7 @@ func (f *Feature) Run(ctx context.Context) error {
 func (f *Feature) Frame(now time.Time) core.Frame {
 	f.mu.RLock()
 	st, p, mode, status, cfg := f.store, f.ptt, f.mode, f.actionStatus, f.cfg
-	scroll, scrollID, scrolledAt, route := f.scroll, f.scrollID, f.scrolledAt, f.route
+	scroll, scrollID, scrolledAt, route, wakeWord := f.scroll, f.scrollID, f.scrolledAt, f.route, f.wakeWord
 	f.mu.RUnlock()
 	v := core.Frame{Now: now, Mode: mode, Data: core.View{Status: "NO DATA"}, Deck: status}
 	if st != nil {
@@ -194,9 +193,7 @@ func (f *Feature) Frame(now time.Time) core.Frame {
 	}
 	v.Timeline = f.posts()
 	v.Route = route
-	f.mu.RLock()
-	v.WakeOn, v.WakeWord = f.WakeOn(), f.wakeWord
-	f.mu.RUnlock()
+	v.WakeOn, v.WakeWord = f.WakeOn(), wakeWord
 	// A scrolled timeline returns to the newest post after a quiet while.
 	if now.Sub(scrolledAt) < scrollHold {
 		v.Scroll = core.ScrollIndex(v.Timeline, scrollID, scroll)
@@ -213,6 +210,12 @@ func (f *Feature) Frame(now time.Time) core.Frame {
 		}
 	}
 	return v
+}
+
+// privateIPv4 reports whether s is a private (LAN) IPv4 address.
+func privateIPv4(s string) bool {
+	ip := net.ParseIP(s)
+	return ip != nil && ip.To4() != nil && ip.IsPrivate()
 }
 
 // scrollHold is how long the timeline stays scrolled back after the last tap or

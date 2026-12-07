@@ -111,7 +111,7 @@ func (p *PTT) timelineOp(op string, raw []byte) {
 		if m.Dest == "paste" {
 			m.Text = "" // paste text never reaches the device's screen or logs
 		}
-		if (m.Dest != "muse" && m.Dest != "cc" && m.Dest != "memo" && m.Dest != "paste") || utf8.RuneCountInString(m.Text) > MaxPostText {
+		if !routeDest(m.Dest) || utf8.RuneCountInString(m.Text) > MaxPostText {
 			slog.Warn("yzrs timeline message rejected", "op", op, "reason", "dest or text")
 			return
 		}
@@ -119,6 +119,15 @@ func (p *PTT) timelineOp(op string, raw []byte) {
 			p.OnRoute(m.Dest, m.Text)
 		}
 	}
+}
+
+// routeDest reports whether dest is one the PC bridge routes a spoken turn to.
+func routeDest(dest string) bool {
+	switch dest {
+	case "muse", "cc", "memo", "paste":
+		return true
+	}
+	return false
 }
 
 func (p *PTT) View() PTTView {
@@ -267,10 +276,11 @@ func (p *PTT) Handler(ctx context.Context) http.Handler {
 		}()
 		// Close the socket on daemon shutdown, including a blocked reader.
 		go func() { <-inner.Done(); _ = conn.Close() }()
-		send := func(op, id string) bool {
+		write := func(v any) bool {
 			_ = conn.SetWriteDeadline(time.Now().Add(2 * time.Second))
-			return conn.WriteJSON(command{op, id}) == nil
+			return conn.WriteJSON(v) == nil
 		}
+		send := func(op, id string) bool { return write(command{op, id}) }
 		if !send("ready", "") {
 			return
 		}
@@ -293,16 +303,23 @@ func (p *PTT) Handler(ctx context.Context) http.Handler {
 				timer.Stop()
 			}
 		}()
+		// endTurn returns to IDLE after done, cancel or the turn's deadline.
+		endTurn := func() {
+			stop()
+			if timer != nil {
+				timer.Stop()
+			}
+			deadline = nil
+			setWake(false)
+			p.setPhase("IDLE")
+			id = ""
+		}
 		for {
 			select {
 			case <-inner.Done():
 				return
 			case <-deadline:
-				stop()
-				setWake(false)
-				p.setPhase("IDLE")
-				deadline = nil
-				id = ""
+				endTurn()
 				if !send("aborted", lastID) {
 					return
 				}
@@ -360,12 +377,7 @@ func (p *PTT) Handler(ctx context.Context) http.Handler {
 						}
 						continue
 					}
-					stop()
-					timer.Stop()
-					deadline = nil
-					setWake(false)
-					p.setPhase("IDLE")
-					id = ""
+					endTurn()
 					if !send("idle", c.ID) {
 						return
 					}
@@ -378,8 +390,7 @@ func (p *PTT) Handler(ctx context.Context) http.Handler {
 					continue
 				}
 				wakeSent = time.Now()
-				_ = conn.SetWriteDeadline(time.Now().Add(2 * time.Second))
-				if conn.WriteJSON(wakeMessage{"wake", "", math.Round(score*100) / 100}) != nil {
+				if !write(wakeMessage{"wake", "", math.Round(score*100) / 100}) {
 					return
 				}
 			case job := <-requests:

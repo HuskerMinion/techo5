@@ -90,11 +90,22 @@ func TestAutoRefreshAfterRestartInsideTheDelay(t *testing.T) {
 
 func TestSnapshotSlotsMatchTheFreshnessRule(t *testing.T) {
 	// The freshness deadline (store.go) stays the next slot plus 60 minutes.
-	for _, at := range []string{"2026-12-03T00:00:00+09:00", "2026-12-03T08:00:00+09:00", "2026-12-03T15:59:59+09:00",
-		"2026-12-03T23:55:00+09:00", "2026-12-03T23:59:00+09:00"} {
-		ts, _ := time.Parse(time.RFC3339, at)
-		if got, want := vaultSnapshotDeadline(ts), NextSnapshotSlot(ts).Add(time.Hour); !got.Equal(want) {
-			t.Fatalf("%s: deadline %v, slot+60 %v", at, got, want)
+	for _, tc := range []struct{ at, want string }{
+		{"2026-12-03T00:00:00+09:00", "2026-12-03T09:00:00+09:00"},
+		{"2026-12-03T08:00:00+09:00", "2026-12-03T13:00:00+09:00"},
+		{"2026-12-03T15:59:59+09:00", "2026-12-03T17:00:00+09:00"},
+		{"2026-12-03T20:00:00+09:00", "2026-12-04T00:55:00+09:00"},
+		{"2026-12-03T23:55:00+09:00", "2026-12-04T09:00:00+09:00"},
+		{"2026-12-03T23:59:00+09:00", "2026-12-04T09:00:00+09:00"},
+		{"2026-12-03T14:30:00Z", "2026-12-04T00:55:00+09:00"}, // 23:30 JST
+	} {
+		ts, _ := time.Parse(time.RFC3339, tc.at)
+		want, _ := time.Parse(time.RFC3339, tc.want)
+		if got := vaultSnapshotDeadline(ts); !got.Equal(want) {
+			t.Fatalf("%s: deadline %v, want %v", tc.at, got, want)
+		}
+		if got := NextSnapshotSlot(ts).Add(time.Hour); !got.Equal(want) {
+			t.Fatalf("%s: slot+60 %v, want %v", tc.at, got, want)
 		}
 	}
 }

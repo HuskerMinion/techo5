@@ -107,6 +107,7 @@ func TestStoreLKGAndRecovery(t *testing.T) {
 		t.Fatal("missing scheduled snapshot deadline")
 	}
 }
+
 // Scheduled Vault snapshots are published at 08:00, 12:00, 16:00,
 // 20:00 and 23:55 JST. An extra hour is a bounded operational grace,
 // not a guarantee that GitHub Actions runs within that time.

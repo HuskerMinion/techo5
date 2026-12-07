@@ -39,6 +39,9 @@ type wakeSettings struct {
 const (
 	defaultWakeModel = "hey_jarvis" // the owner's trial word (2026-12-05) until the custom one is ready
 	wakeHold         = 800 * time.Millisecond
+	// wakeDefaultCutoff is upstream's default sensitivity, so the trial starts
+	// where upstream does (the owner changes it, not this code).
+	wakeDefaultCutoff = 0.85
 )
 
 var (
@@ -49,24 +52,20 @@ var (
 )
 
 func loadWakeSettings() wakeSettings {
-	s := wakeSettings{Model: defaultWakeModel, Cutoff: wakeDefaultCutoff()}
+	s := wakeSettings{Model: defaultWakeModel, Cutoff: wakeDefaultCutoff}
 	raw, err := os.ReadFile(wakeFile)
 	if err == nil && json.Unmarshal(raw, &s) != nil {
 		slog.Warn("yzrs wake settings unreadable, using the defaults")
-		s = wakeSettings{Model: defaultWakeModel, Cutoff: wakeDefaultCutoff()}
+		s = wakeSettings{Model: defaultWakeModel, Cutoff: wakeDefaultCutoff}
 	}
 	if s.Model == "" {
 		s.Model = defaultWakeModel
 	}
 	if s.Cutoff <= 0 || s.Cutoff >= 1 {
-		s.Cutoff = wakeDefaultCutoff()
+		s.Cutoff = wakeDefaultCutoff
 	}
 	return s
 }
-
-// wakeDefaultCutoff is upstream's default sensitivity, so the trial starts where
-// upstream does (the owner changes it, not this code).
-func wakeDefaultCutoff() float64 { return 0.85 }
 
 func saveWakeSettings(s wakeSettings) error {
 	raw, err := json.Marshal(s)
