@@ -1,6 +1,7 @@
 package metrics
 
 import (
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -86,36 +87,104 @@ func (r Reader) FlashSpareBlocks(dev string) int {
 // gigabytes written to the chip unless its bytes are subtracted.
 const statFieldsWithDiscards = 15
 
-// flashTrimmed is the bytes trimmed since this daemon started, held in RAM only because the
-// kernel's stat counter resets at reboot too. flashFloor is the highest adjusted reading returned
-// for each stat path so a trim whose reported length slightly exceeds the sectors added to field 7
-// never makes Home Assistant's total_increasing sensor dip backwards.
+// flashTrimPath keeps the bytes trimmed since boot under /run (a tmpfs cleared at reboot, matching
+// the kernel's block stat counter), keyed by the kernel boot ID from flashBootIDPath. Both are
+// variables so tests can point them at temporary files.
 var (
-	flashTrimMu  sync.Mutex
-	flashTrimmed uint64
-	flashFloor   = map[string]uint64{}
+	flashTrimPath   = "/run/techo5/flash-trimmed"
+	flashBootIDPath = "/proc/sys/kernel/random/boot_id"
 )
 
-// AddFlashTrimmed adds bytes to the process-wide trimmed-since-boot offset subtracted from
-// FlashWritten on kernels whose block stat counts discards as writes.
-func AddFlashTrimmed(bytes uint64) {
-	if bytes == 0 {
-		return
+// flashTrimmed is the bytes trimmed since boot, loaded lazily from flashTrimPath and updated there
+// after each trim so restarting echod without a reboot does not lose the offset and make
+// FlashWritten jump by gigabytes. flashFloor is the highest adjusted reading returned for each stat
+// path in this process so a trim whose reported length slightly exceeds the sectors added to field 7
+// never makes Home Assistant's total_increasing sensor dip backwards.
+var (
+	flashTrimMu     sync.Mutex
+	flashTrimLoaded bool
+	flashTrimming   int // trims running (WithFlashTrim), whose bytes are not in flashTrimmed yet
+	flashTrimmed    uint64
+	flashFloor      = map[string]uint64{}
+)
+
+// currentBootID returns the kernel's per-boot UUID from flashBootIDPath, or empty if unavailable.
+func currentBootID() string {
+	id, err := text(flashBootIDPath)
+	if err != nil {
+		return ""
 	}
-	flashTrimMu.Lock()
-	flashTrimmed += bytes
-	flashTrimMu.Unlock()
+	return id
 }
 
-// WithFlashTrim runs fn while holding off FlashWritten reads, and adds the bytes fn reports to
-// the trimmed-since-boot offset before letting reads through again. That keeps a diagnostic sample
-// that lands during a trim from seeing the discarded sectors before the offset that cancels them.
+// loadFlashTrimLocked restores flashTrimmed from flashTrimPath on first use if the file's boot ID
+// matches this boot. Caller holds flashTrimMu.
+func loadFlashTrimLocked() {
+	if flashTrimLoaded {
+		return
+	}
+	flashTrimLoaded = true
+	if flashTrimPath == "" {
+		return
+	}
+	bootID := currentBootID()
+	if bootID == "" {
+		return
+	}
+	body, err := text(flashTrimPath)
+	if err != nil {
+		return
+	}
+	fields := strings.Fields(body)
+	if len(fields) != 2 || fields[0] != bootID {
+		return
+	}
+	if v, err := strconv.ParseUint(fields[1], 10, 64); err == nil {
+		flashTrimmed = v
+	}
+}
+
+// saveFlashTrimLocked writes the current boot ID and flashTrimmed to flashTrimPath so a daemon
+// restart within the same boot keeps the offset. Errors are ignored because /run may be unavailable
+// or read-only in tests and non-Linux environments. Caller holds flashTrimMu.
+func saveFlashTrimLocked() {
+	if flashTrimPath == "" {
+		return
+	}
+	bootID := currentBootID()
+	if bootID == "" {
+		return
+	}
+	if err := os.MkdirAll(filepath.Dir(flashTrimPath), 0o755); err != nil {
+		return
+	}
+	tmp := flashTrimPath + ".tmp"
+	body := []byte(bootID + " " + strconv.FormatUint(flashTrimmed, 10) + "\n")
+	if err := os.WriteFile(tmp, body, 0o644); err != nil {
+		return
+	}
+	if err := os.Rename(tmp, flashTrimPath); err != nil {
+		_ = os.Remove(tmp)
+	}
+}
+
+// WithFlashTrim runs fn, a trim, and adds the bytes it reports to the trimmed-since-boot offset.
+// While it runs, FlashWritten answers the last reading it gave on a kernel that counts discards as
+// writes, so a diagnostic sample that lands during a trim never sees the discarded sectors before
+// the offset that cancels them. The lock is not held across fn: a first weekly trim can take
+// minutes, and every diagnostic sample would wait behind it.
 func WithFlashTrim(fn func() (uint64, error)) (uint64, error) {
 	flashTrimMu.Lock()
-	defer flashTrimMu.Unlock()
+	loadFlashTrimLocked()
+	flashTrimming++
+	flashTrimMu.Unlock()
 	n, err := fn()
+	flashTrimMu.Lock()
+	defer flashTrimMu.Unlock()
+	flashTrimming--
 	if err == nil && n > 0 {
 		flashTrimmed += n
+		saveFlashTrimLocked()
 	}
 	return n, err
 }
@@ -126,8 +195,8 @@ func WithFlashTrim(fn func() (uint64, error)) (uint64, error) {
 // a kernel or bootloader update; everything the system writes as it runs goes to the user area.
 //
 // On kernels older than 4.18 (fewer than 15 stat fields) discards are counted in field 7, so the
-// bytes trimmed by this process since boot are subtracted, clamped so the reading never goes
-// negative or backwards. On 4.18 and later discards have their own fields and nothing is subtracted.
+// bytes trimmed since boot are subtracted, clamped so the reading never goes negative or backwards.
+// On 4.18 and later discards have their own fields and nothing is subtracted.
 func (r Reader) FlashWritten(dev string) Reading {
 	if dev == "" {
 		return Reading{}
@@ -151,6 +220,14 @@ func (r Reader) FlashWritten(dev string) Reading {
 	}
 	written := sectors * 512
 	if len(fields) < statFieldsWithDiscards {
+		if flashTrimming > 0 {
+			// A trim is running and its bytes are not in the offset yet: the last reading stands.
+			if prev, ok := flashFloor[statPath]; ok {
+				return known(float64(prev))
+			}
+			return Reading{}
+		}
+		loadFlashTrimLocked()
 		if written > flashTrimmed {
 			written -= flashTrimmed
 		} else {
