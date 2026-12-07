@@ -3361,6 +3361,14 @@ var uiEnglish = map[string]string{
 	"web_calendar_ha_could_not_read_form": "could not read the form",
 	"web_calendar_ha_not_a_calendar":      "that is not a Home Assistant calendar",
 	"web_calendar_ha_could_not_keep_s":    "could not keep the calendars: %s",
+
+	// Wi-Fi QR code scanning (display/wifi_qr.go, #577).
+	"ui_wifi_qr_scan":       "Scan a Wi-Fi QR code",
+	"ui_wifi_qr_not_wifi":   "That isn't a Wi-Fi code",
+	"ui_wifi_qr_invalid":    "Couldn't read that Wi-Fi code",
+	"ui_wifi_qr_wpa3":       "WPA3-only networks aren't supported",
+	"ui_wifi_qr_wep":        "WEP networks aren't supported",
+	"ui_wifi_qr_enterprise": "Enterprise networks aren't supported",
 }
 
 var uiTranslations = map[string]map[string]string{
@@ -6270,6 +6278,13 @@ var uiTranslations = map[string]map[string]string{
 		"turn_phase_listening":                   "Escoltant",
 		"turn_phase_thinking":                    "Pensant",
 		"turn_phase_replying":                    "Responent",
+
+		"ui_wifi_qr_scan":       "Escaneja un codi QR de Wi-Fi",
+		"ui_wifi_qr_not_wifi":   "Això no és un codi de Wi-Fi",
+		"ui_wifi_qr_invalid":    "No s'ha pogut llegir aquest codi de Wi-Fi",
+		"ui_wifi_qr_wpa3":       "Les xarxes només WPA3 no són compatibles",
+		"ui_wifi_qr_wep":        "Les xarxes WEP no són compatibles",
+		"ui_wifi_qr_enterprise": "Les xarxes empresarials no són compatibles",
 	},
 	"ca-valencia": {
 		"show_microphone_off":                 "Mostra Micròfon apagat",
@@ -9177,6 +9192,13 @@ var uiTranslations = map[string]map[string]string{
 		"turn_phase_listening":                   "Escoltant",
 		"turn_phase_thinking":                    "Pensant",
 		"turn_phase_replying":                    "Responent",
+
+		"ui_wifi_qr_scan":       "Escaneja un codi QR de Wi-Fi",
+		"ui_wifi_qr_not_wifi":   "Això no és un codi de Wi-Fi",
+		"ui_wifi_qr_invalid":    "No s'ha pogut llegir este codi de Wi-Fi",
+		"ui_wifi_qr_wpa3":       "Les xarxes només WPA3 no són compatibles",
+		"ui_wifi_qr_wep":        "Les xarxes WEP no són compatibles",
+		"ui_wifi_qr_enterprise": "Les xarxes empresarials no són compatibles",
 	},
 	"es": {
 		"show_microphone_off":                 "Mostrar Micrófono apagado",
@@ -12103,6 +12125,13 @@ var uiTranslations = map[string]map[string]string{
 		"turn_phase_listening":                   "Escuchando",
 		"turn_phase_thinking":                    "Pensando",
 		"turn_phase_replying":                    "Respondiendo",
+
+		"ui_wifi_qr_scan":       "Escanear un código QR de Wi-Fi",
+		"ui_wifi_qr_not_wifi":   "Eso no es un código de Wi-Fi",
+		"ui_wifi_qr_invalid":    "No se pudo leer ese código de Wi-Fi",
+		"ui_wifi_qr_wpa3":       "Las redes solo WPA3 no son compatibles",
+		"ui_wifi_qr_wep":        "Las redes WEP no son compatibles",
+		"ui_wifi_qr_enterprise": "Las redes empresariales no son compatibles",
 	},
 	"fr": {
 		"show_microphone_off":                 "Afficher Micro désactivé",
@@ -15024,6 +15053,13 @@ var uiTranslations = map[string]map[string]string{
 		"turn_phase_listening":                   "À l'écoute",
 		"turn_phase_thinking":                    "Réflexion",
 		"turn_phase_replying":                    "Réponse",
+
+		"ui_wifi_qr_scan":       "Scanner un code QR Wi-Fi",
+		"ui_wifi_qr_not_wifi":   "Ce n'est pas un code Wi-Fi",
+		"ui_wifi_qr_invalid":    "Impossible de lire ce code Wi-Fi",
+		"ui_wifi_qr_wpa3":       "Les réseaux WPA3 uniquement ne sont pas pris en charge",
+		"ui_wifi_qr_wep":        "Les réseaux WEP ne sont pas pris en charge",
+		"ui_wifi_qr_enterprise": "Les réseaux d'entreprise ne sont pas pris en charge",
 	},
 	"gl": {
 		"show_microphone_off":                 "Mostrar Micrófono apagado",
@@ -17941,6 +17977,13 @@ var uiTranslations = map[string]map[string]string{
 		"turn_phase_listening":                   "Escoitando",
 		"turn_phase_thinking":                    "Pensando",
 		"turn_phase_replying":                    "Respondendo",
+
+		"ui_wifi_qr_scan":       "Escanear un código QR de Wi-Fi",
+		"ui_wifi_qr_not_wifi":   "Iso non é un código de Wi-Fi",
+		"ui_wifi_qr_invalid":    "Non se puido ler ese código de Wi-Fi",
+		"ui_wifi_qr_wpa3":       "As redes só WPA3 non son compatibles",
+		"ui_wifi_qr_wep":        "As redes WEP non son compatibles",
+		"ui_wifi_qr_enterprise": "As redes empresariais non son compatibles",
 	},
 	"it": {
 		"show_microphone_off":                 "Mostra Microfono disattivato",
@@ -20862,6 +20905,13 @@ var uiTranslations = map[string]map[string]string{
 		"turn_phase_listening":                   "In ascolto",
 		"turn_phase_thinking":                    "Sto pensando",
 		"turn_phase_replying":                    "In risposta",
+
+		"ui_wifi_qr_scan":       "Scansiona un codice QR Wi-Fi",
+		"ui_wifi_qr_not_wifi":   "Non è un codice Wi-Fi",
+		"ui_wifi_qr_invalid":    "Impossibile leggere questo codice Wi-Fi",
+		"ui_wifi_qr_wpa3":       "Le reti solo WPA3 non sono supportate",
+		"ui_wifi_qr_wep":        "Le reti WEP non sono supportate",
+		"ui_wifi_qr_enterprise": "Le reti aziendali non sono supportate",
 	},
 	"nl": {
 		"show_microphone_off":                 "Microfoon uit tonen",
@@ -24530,6 +24580,13 @@ var uiTranslations = map[string]map[string]string{
 		"turn_phase_listening":                   "Luisteren",
 		"turn_phase_thinking":                    "Denken",
 		"turn_phase_replying":                    "Antwoorden",
+
+		"ui_wifi_qr_scan":       "Wifi-QR-code scannen",
+		"ui_wifi_qr_not_wifi":   "Dat is geen wificode",
+		"ui_wifi_qr_invalid":    "Kon die wificode niet lezen",
+		"ui_wifi_qr_wpa3":       "Alleen-WPA3-netwerken worden niet ondersteund",
+		"ui_wifi_qr_wep":        "WEP-netwerken worden niet ondersteund",
+		"ui_wifi_qr_enterprise": "Bedrijfsnetwerken worden niet ondersteund",
 	},
 	"ja": {
 		"show_microphone_off":                 "マイクオフを表示",
@@ -27451,6 +27508,13 @@ var uiTranslations = map[string]map[string]string{
 		"turn_phase_listening":                   "聞き取り中",
 		"turn_phase_thinking":                    "考え中",
 		"turn_phase_replying":                    "応答中",
+
+		"ui_wifi_qr_scan":       "Wi-FiのQRコードをスキャン",
+		"ui_wifi_qr_not_wifi":   "Wi-Fiのコードではありません",
+		"ui_wifi_qr_invalid":    "Wi-Fiのコードを読み取れませんでした",
+		"ui_wifi_qr_wpa3":       "WPA3専用ネットワークには対応していません",
+		"ui_wifi_qr_wep":        "WEPネットワークには対応していません",
+		"ui_wifi_qr_enterprise": "エンタープライズネットワークには対応していません",
 	},
 
 	// de is the German catalog. The English of every entry is above it, so a
@@ -31015,6 +31079,13 @@ var uiTranslations = map[string]map[string]string{
 		"turn_phase_listening":                   "Hört zu",
 		"turn_phase_thinking":                    "Denkt nach",
 		"turn_phase_replying":                    "Antwortet",
+
+		"ui_wifi_qr_scan":       "WLAN-QR-Code scannen",
+		"ui_wifi_qr_not_wifi":   "Das ist kein WLAN-Code",
+		"ui_wifi_qr_invalid":    "WLAN-Code konnte nicht gelesen werden",
+		"ui_wifi_qr_wpa3":       "Reine WPA3-Netzwerke werden nicht unterstützt",
+		"ui_wifi_qr_wep":        "WEP-Netzwerke werden nicht unterstützt",
+		"ui_wifi_qr_enterprise": "Unternehmensnetzwerke werden nicht unterstützt",
 	},
 	"ro": {
 		"show_microphone_off":                 "Afișează Microfon oprit",
@@ -33922,6 +33993,13 @@ var uiTranslations = map[string]map[string]string{
 		"turn_phase_listening":                   "Ascultă",
 		"turn_phase_thinking":                    "Se gândește",
 		"turn_phase_replying":                    "Răspunde",
+
+		"ui_wifi_qr_scan":       "Scanează un cod QR Wi-Fi",
+		"ui_wifi_qr_not_wifi":   "Acesta nu este un cod Wi-Fi",
+		"ui_wifi_qr_invalid":    "Nu s-a putut citi codul Wi-Fi",
+		"ui_wifi_qr_wpa3":       "Rețelele doar WPA3 nu sunt acceptate",
+		"ui_wifi_qr_wep":        "Rețelele WEP nu sunt acceptate",
+		"ui_wifi_qr_enterprise": "Rețelele enterprise nu sunt acceptate",
 	},
 	"tr": {
 		"show_microphone_off":                 "Mikrofon kapalı yazısını göster",
@@ -36844,6 +36922,13 @@ var uiTranslations = map[string]map[string]string{
 		"turn_phase_listening":                   "Dinleniyor",
 		"turn_phase_thinking":                    "Düşünüyor",
 		"turn_phase_replying":                    "Yanıtlıyor",
+
+		"ui_wifi_qr_scan":       "Wi-Fi QR kodu tara",
+		"ui_wifi_qr_not_wifi":   "Bu bir Wi-Fi kodu değil",
+		"ui_wifi_qr_invalid":    "Bu Wi-Fi kodu okunamadı",
+		"ui_wifi_qr_wpa3":       "Yalnızca WPA3 ağları desteklenmiyor",
+		"ui_wifi_qr_wep":        "WEP ağları desteklenmiyor",
+		"ui_wifi_qr_enterprise": "Kurumsal ağlar desteklenmiyor",
 	},
 	"pl": {
 		"show_microphone_off":                 "Pokaż Mikrofon wyłączony",
@@ -39749,5 +39834,12 @@ var uiTranslations = map[string]map[string]string{
 		"turn_phase_listening":                   "Słucham",
 		"turn_phase_thinking":                    "Myślę",
 		"turn_phase_replying":                    "Odpowiadam",
+
+		"ui_wifi_qr_scan":       "Zeskanuj kod QR Wi-Fi",
+		"ui_wifi_qr_not_wifi":   "To nie jest kod Wi-Fi",
+		"ui_wifi_qr_invalid":    "Nie udało się odczytać tego kodu Wi-Fi",
+		"ui_wifi_qr_wpa3":       "Sieci tylko WPA3 nie są obsługiwane",
+		"ui_wifi_qr_wep":        "Sieci WEP nie są obsługiwane",
+		"ui_wifi_qr_enterprise": "Sieci korporacyjne nie są obsługiwane",
 	},
 }

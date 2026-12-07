@@ -83,15 +83,16 @@ func (r *renderer) firstRun(s scene, v firstRunView) {
 			return frRooms[i] == v.room || (frRooms[i] == "Other" && v.room != "" && !isListedRoom(v.room))
 		})
 	}
-	for i, b := range r.frButtonRects(buttons) {
+	rects, face := r.frButtonLayout(buttons)
+	for i, b := range rects {
 		last := i == len(buttons)-1
 		fill, ink := shift(walnut, 30), cream
 		if last {
 			fill, ink = amber, walnut
 		}
 		r.bevel(b, fill, true)
-		label := buttons[i].label
-		r.text(r.body, label, b.Min.X+(b.Dx()-r.width(r.body, label))/2, b.Min.Y+b.Dy()/2+r.s(12), ink)
+		label := r.fitText(face, buttons[i].label, b.Dx()-r.s(16))
+		r.text(face, label, b.Min.X+(b.Dx()-r.width(face, label))/2, b.Min.Y+b.Dy()/2+r.s(12), ink)
 	}
 }
 
@@ -251,18 +252,70 @@ func (r *renderer) frKeyRects(n int) []image.Rectangle {
 // frButtonRects are where a step's buttons go: along the card's foot, from the right, the last one
 // rightmost, each as wide as its label needs. Taps are read against the same rectangles.
 func (r *renderer) frButtonRects(buttons []frButton) []image.Rectangle {
+	rects, _ := r.frButtonLayout(buttons)
+	return rects
+}
+
+// frButtonLayout places buttons along the card's foot in the largest type that keeps the whole row
+// inside the card, so a three-button step or a longer language never runs past its left edge.
+func (r *renderer) frButtonLayout(buttons []frButton) ([]image.Rectangle, font.Face) {
 	r.useFont()
+	if len(buttons) == 0 {
+		return nil, r.body
+	}
+	left := r.margin + r.s(40)
+	rightEdge := r.w - r.margin - r.s(40)
+	room := rightEdge - left
 	bottom := r.h - r.s(64)
 	top := bottom - r.s(72)
-	gap := r.s(24)
-	right := r.w - r.margin - r.s(40)
-	out := make([]image.Rectangle, len(buttons))
-	for i := len(buttons) - 1; i >= 0; i-- {
-		w := max(r.s(180), r.width(r.body, buttons[i].label)+r.s(56))
-		out[i] = image.Rect(right-w, top, right, bottom)
-		right -= w + gap
+
+	tiers := []struct {
+		face font.Face
+		pad  int
+		minW int
+		gap  int
+	}{
+		{r.body, r.s(56), r.s(180), r.s(24)},
+		{r.small, r.s(36), r.s(120), r.s(16)},
+		{r.tiny, r.s(24), r.s(90), r.s(12)},
 	}
-	return out
+
+	widths := make([]int, len(buttons))
+	var chosen font.Face
+	gap := 0
+	for ti, t := range tiers {
+		total := (len(buttons) - 1) * t.gap
+		for i, b := range buttons {
+			w := max(t.minW, r.width(t.face, b.label)+t.pad)
+			widths[i] = w
+			total += w
+		}
+		if total <= room || ti == len(tiers)-1 {
+			chosen, gap = t.face, t.gap
+			if total > room {
+				avail := room - (len(buttons)-1)*gap
+				sum := total - (len(buttons)-1)*gap
+				used := 0
+				for i := range widths {
+					if i == len(widths)-1 {
+						widths[i] = max(1, avail-used)
+					} else {
+						widths[i] = max(1, widths[i]*avail/sum)
+						used += widths[i]
+					}
+				}
+			}
+			break
+		}
+	}
+
+	out := make([]image.Rectangle, len(buttons))
+	right := rightEdge
+	for i := len(buttons) - 1; i >= 0; i-- {
+		out[i] = image.Rect(right-widths[i], top, right, bottom)
+		right -= widths[i] + gap
+	}
+	return out, chosen
 }
 
 // frKeyView is whether the Home Assistant step shows the key and its QR code.
