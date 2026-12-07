@@ -1508,7 +1508,10 @@ func (d *Display) gesture(g touch.Gesture) {
 	// One that arrived: a tap on the strip puts it away, the same as on the round face. It does not
 	// have to be put away here — the clock and the music are carrying on behind it and it goes by
 	// itself — but having to wait out something already heard is the same annoyance on any screen.
-	if _, showing := announce.Get().Showing(); showing && g.Kind == touch.Tap &&
+	// The QR scan page is drawn over the strip and the cards (render.go), so none of them takes a tap
+	// while it is up: a tap there is the page's, not a put-away of something out of sight.
+	qrUp := d.qrScanUp()
+	if _, showing := announce.Get().Showing(); showing && !qrUp && g.Kind == touch.Tap &&
 		d.r != nil && onAnnounceStrip(g.X, g.Y, d.r.w, d.r.h) && !d.cardAt(image.Pt(g.X, g.Y)) {
 		go announce.Get().Dismiss()
 		d.wake()
@@ -1533,7 +1536,7 @@ func (d *Display) gesture(g touch.Gesture) {
 	}
 
 	n, noticeUp := notify.Get().Card()
-	if _, showing := remind.Get().Showing(); showing && !criticalOnTop(noticeUp, n) && g.Kind == touch.Tap &&
+	if _, showing := remind.Get().Showing(); showing && !qrUp && !criticalOnTop(noticeUp, n) && g.Kind == touch.Tap &&
 		d.r != nil && image.Pt(g.X, g.Y).In(d.r.reminderBox()) {
 		go remind.Get().Stop()
 		d.wake()
@@ -1543,7 +1546,7 @@ func (d *Display) gesture(g touch.Gesture) {
 	// A notification's card, the same way: a tap on the card puts it away and tells Home Assistant;
 	// anywhere else is a tap on what is behind it. Under the reminder, which is drawn over it, but for a
 	// critical one, which is drawn over the reminder (criticalOnTop).
-	if noticeUp && g.Kind == touch.Tap && d.r != nil && image.Pt(g.X, g.Y).In(d.r.notifyBoxFor(n)) {
+	if noticeUp && !qrUp && g.Kind == touch.Tap && d.r != nil && image.Pt(g.X, g.Y).In(d.r.notifyBoxFor(n)) {
 		d.r.tapNotifyCard(n, image.Pt(g.X, g.Y))
 		d.wake()
 		return
