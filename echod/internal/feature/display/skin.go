@@ -39,9 +39,6 @@ type skinChoice struct {
 	font         string
 }
 
-// skins are the choices, None first followed by the built-in packs loaded in skin_packs.go.
-var skins []skinChoice
-
 // skinsGone are the one-color skins taken out in v1.6.9, hard to read on some screens, and the
 // readable skin a screen that wore one wears now.
 var skinsGone = map[string]string{

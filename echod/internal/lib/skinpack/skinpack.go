@@ -464,7 +464,7 @@ func validateBackground(raw rawBackground) (Background, []error) {
 	if raw.Kind == "image" && raw.Image == "" {
 		errs = append(errs, errors.New("background.image is required when background.kind is \"image\""))
 	}
-	return Background{Kind: raw.Kind, Image: raw.Image}, errs
+	return Background(raw), errs
 }
 
 // parseHexColor parses an exact "#rrggbb" hex color string into 0xRRGGBB.

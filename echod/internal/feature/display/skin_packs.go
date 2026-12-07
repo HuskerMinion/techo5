@@ -36,9 +36,6 @@ var builtinSkinOrder = []string{
 	skinFieldNotes,
 }
 
-// skinPacks holds each parsed built-in skin pack by its config id.
-var skinPacks map[string]*skinpack.Pack
-
 // skinKnownFont reports whether a skin pack may draw in name: every font on offer in the picker,
 // plus the skin-only fonts (fonts.Antonio, fonts.C64) that fonts.Face supports.
 func skinKnownFont(name string) bool {
@@ -87,12 +84,35 @@ func loadSkinPackFromFS(fsys fs.FS, id string, opt skinpack.Options) (*skinpack.
 	return skinpack.Parse(data, files, opt)
 }
 
-func init() {
-	skins = make([]skinChoice, 0, len(builtinSkinOrder)+1)
-	skins = append(skins, skinChoice{label: "None", value: skinNone})
-	skinLooks = make(map[string]skinLook, len(builtinSkinOrder))
-	skinPacks = make(map[string]*skinpack.Pack, len(builtinSkinOrder))
+// builtinSkins are the built-in packs, loaded when the package's variables are, not in an init: the
+// Screen skin select is made while variables are set up (skinOptions reads skins), and Go sets each
+// variable after those it reads, so the skins are there for it.
+var builtinSkins = loadBuiltinSkins()
 
+// The skins table, the looks and the packs, from builtinSkins.
+var (
+	skins     = builtinSkins.choices
+	skinLooks = builtinSkins.looks
+	skinPacks = builtinSkins.packs
+)
+
+// skinSet is what the built-in packs make: the select's choices, None first, and each one's look and
+// pack by id.
+type skinSet struct {
+	choices []skinChoice
+	looks   map[string]skinLook
+	packs   map[string]*skinpack.Pack
+}
+
+// loadBuiltinSkins parses every built-in pack; one that does not parse, or warns, is a bug that every
+// test run catches, so it panics.
+func loadBuiltinSkins() skinSet {
+	set := skinSet{
+		choices: make([]skinChoice, 0, len(builtinSkinOrder)+1),
+		looks:   make(map[string]skinLook, len(builtinSkinOrder)),
+		packs:   make(map[string]*skinpack.Pack, len(builtinSkinOrder)),
+	}
+	set.choices = append(set.choices, skinChoice{label: "None", value: skinNone})
 	opt := skinpack.Options{KnownFont: skinKnownFont}
 	for _, id := range builtinSkinOrder {
 		pack, warnings, err := loadSkinPackFromFS(embeddedSkinPacks, id, opt)
@@ -105,17 +125,16 @@ func init() {
 		if pack.ID != id {
 			panic(fmt.Sprintf("display: built-in skin pack %q has id %q", id, pack.ID))
 		}
-
-		skins = append(skins, skinChoice{label: pack.Name, value: pack.ID, font: pack.Font})
-		skinPacks[pack.ID] = pack
-
+		set.choices = append(set.choices, skinChoice{label: pack.Name, value: pack.ID, font: pack.Font})
+		set.packs[pack.ID] = pack
 		th := preset(pack.Name, pack.Colors.Ground, pack.Colors.Accent, pack.Colors.Text, pack.Colors.Dim, pack.Colors.Rules)
 		look := skinLook{theme: &th}
 		if pack.Filter == "eink" {
 			look.mono = &eInkSpec
 		}
-		skinLooks[pack.ID] = look
+		set.looks[pack.ID] = look
 	}
+	return set
 }
 
 // skinPack is the parsed skin pack for the skin in force, or nil when no skin is on.

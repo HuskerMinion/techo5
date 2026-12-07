@@ -55,9 +55,6 @@ type skinLook struct {
 	mono  *monoSpec
 }
 
-// skinLooks are the skins' looks, by the value the config keeps, populated from the packs in skin_packs.go.
-var skinLooks map[string]skinLook
-
 // skinFilterFor is the skin in force's filter for a panel w by h, or nil for none.
 func skinFilterFor(w, h int) func(row []byte, y int) {
 	sk := skin()
