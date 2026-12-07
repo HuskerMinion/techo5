@@ -84,14 +84,19 @@ func TestParse(t *testing.T) {
 			want: Network{SSID: "ModernNet", Passphrase: "passphrase", Type: TypeWPA},
 		},
 		{
-			name:    "WPA3-only SAE refused",
-			raw:     "WIFI:T:SAE;S:ModernOnly;P:passphrase;;",
-			wantErr: ErrWPA3,
+			name: "marked WPA3 (SAE) joins as WPA2",
+			raw:  "WIFI:T:SAE;S:ModernNet;P:passphrase;;",
+			want: Network{SSID: "ModernNet", Passphrase: "passphrase", Type: TypeWPA, WPA3: true},
 		},
 		{
-			name:    "WPA3-only explicit WPA3 refused",
-			raw:     "WIFI:T:WPA3;S:ModernOnly;P:passphrase;;",
-			wantErr: ErrWPA3,
+			name: "marked WPA3 by name joins as WPA2",
+			raw:  "WIFI:T:WPA3;S:ModernNet;P:passphrase;;",
+			want: Network{SSID: "ModernNet", Passphrase: "passphrase", Type: TypeWPA, WPA3: true},
+		},
+		{
+			name:    "marked WPA3 without a passphrase refused",
+			raw:     "WIFI:T:SAE;S:ModernNet;;",
+			wantErr: ErrInvalid,
 		},
 		{
 			name:    "WEP refused",

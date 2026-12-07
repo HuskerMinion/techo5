@@ -3,6 +3,7 @@
 package display
 
 import (
+	"context"
 	"errors"
 	"log/slog"
 	"time"
@@ -75,11 +76,21 @@ func (d *Display) finishWifiQR(code string, err error, fromFirstRun bool) {
 		return
 	}
 
-	slog.Info("wifi qr: joining", "ssid", net.SSID, "type", net.Type, "hidden", net.Hidden)
-	d.wifiJoin(wifi.Network{
-		SSID:    net.SSID,
-		Secured: net.Type != wifiqr.TypeOpen,
-	}, net.Passphrase)
+	slog.Info("wifi qr: joining", "ssid", net.SSID, "type", net.Type, "hidden", net.Hidden, "wpa3", net.WPA3)
+	n := wifi.Network{SSID: net.SSID, Secured: net.Type != wifiqr.TypeOpen}
+	if !net.WPA3 {
+		d.wifiJoin(n, net.Passphrase)
+		return
+	}
+	// Marked WPA3: joined as WPA2, which a WPA2/WPA3 router takes. A failure says the network may be
+	// WPA3-only, which these devices cannot join, rather than suggest the passphrase is wrong.
+	d.wifiJoining(n, func() error {
+		if err := wifiJoinFunc(context.Background(), n.SSID, net.Passphrase); err != nil {
+			slog.Info("wifi qr: join of a code marked WPA3 failed", "err", err)
+			return errors.New(wifiQRErrorText(wifiqr.ErrWPA3))
+		}
+		return nil
+	})
 }
 
 func (d *Display) setWifiQRError(msg string) {

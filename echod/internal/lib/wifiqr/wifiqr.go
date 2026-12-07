@@ -20,7 +20,8 @@ var (
 	ErrInvalid = errors.New("invalid Wi-Fi QR code")
 	// ErrMissingSSID is a Wi-Fi QR string with no network name (S:).
 	ErrMissingSSID = errors.New("Wi-Fi QR code has no network name")
-	// ErrWPA3 is a WPA3-only (SAE) network, which this device does not join from a QR code yet.
+	// ErrWPA3 is what a join of a code marked WPA3 (SAE) answers when it fails: the device joins WPA2
+	// only, so the network may be WPA3-only. Parse never returns it.
 	ErrWPA3 = errors.New("WPA3-only networks are not supported")
 	// ErrWEP is a WEP network, which this device does not support.
 	ErrWEP = errors.New("WEP networks are not supported")
@@ -34,6 +35,10 @@ type Network struct {
 	Passphrase string
 	Type       string // TypeOpen or TypeWPA
 	Hidden     bool
+	// WPA3 is a code marked WPA3 (T:SAE). Android marks a network it reached by WPA3 so even when the
+	// router takes WPA2 beside it, as most WPA3 home routers do, so it is joined as WPA2; a failed
+	// join of one may be a WPA3-only network (ErrWPA3).
+	WPA3 bool
 }
 
 // Parse reads a standard Wi-Fi share QR string. Fields may appear in any order and values unescape
@@ -107,20 +112,20 @@ func Parse(raw string) (Network, error) {
 	if (hasEAP && eap != "") || strings.Contains(auth, "EAP") || strings.Contains(auth, "802.1X") {
 		return Network{}, ErrEnterprise
 	}
-	if auth == "SAE" || auth == "WPA3" || strings.Contains(auth, "SAE") {
-		return Network{}, ErrWPA3
-	}
 	if auth == "WEP" {
 		return Network{}, ErrWEP
 	}
 
 	var typ string
+	var wpa3 bool
 	switch {
 	case !hasType || auth == "" || auth == "NOPASS":
 		typ = TypeOpen
 		pass = "" // open networks join without a passphrase
 	case auth == "WPA" || auth == "WPA2" || auth == "WPA/WPA2":
 		typ = TypeWPA
+	case auth == "SAE" || auth == "WPA3" || strings.Contains(auth, "SAE"):
+		typ, wpa3 = TypeWPA, true
 	default:
 		return Network{}, ErrInvalid
 	}
@@ -137,6 +142,7 @@ func Parse(raw string) (Network, error) {
 		Passphrase: pass,
 		Type:       typ,
 		Hidden:     hidden,
+		WPA3:       wpa3,
 	}, nil
 }
 

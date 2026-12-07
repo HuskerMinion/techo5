@@ -3,6 +3,7 @@
 package display
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"image"
@@ -100,6 +101,7 @@ func TestWifiQRScanJoinsNetwork(t *testing.T) {
 		wantSSID string
 		wantPass string
 		joinErr  error
+		wantErr  string // shown for joinErr; its own text when empty
 	}{
 		{
 			name:     "WPA with escapes and hidden",
@@ -119,6 +121,20 @@ func TestWifiQRScanJoinsNetwork(t *testing.T) {
 			wantSSID: "WrongPass",
 			wantPass: "not-the-pass",
 			joinErr:  errors.New("wrong passphrase"),
+		},
+		{
+			name:     "code marked WPA3 joined as WPA2",
+			qr:       "WIFI:T:SAE;S:MixedNet;P:passphrase;;",
+			wantSSID: "MixedNet",
+			wantPass: "passphrase",
+		},
+		{
+			name:     "code marked WPA3 that fails says it may be WPA3-only",
+			qr:       "WIFI:T:SAE;S:ModernOnly;P:passphrase;;",
+			wantSSID: "ModernOnly",
+			wantPass: "passphrase",
+			joinErr:  errors.New("no answer"),
+			wantErr:  tr("ui_wifi_qr_wpa3"),
 		},
 	}
 
@@ -163,14 +179,14 @@ func TestWifiQRScanJoinsNetwork(t *testing.T) {
 				waitUntil(t, "join error was not shown on Wi-Fi page", func() bool {
 					d.mu.Lock()
 					defer d.mu.Unlock()
-					return d.wifi.busy == "" && d.wifi.err == tc.joinErr.Error()
+					return d.wifi.busy == "" && d.wifi.err == cmp.Or(tc.wantErr, tc.joinErr.Error())
 				})
 			}
 		})
 	}
 }
 
-// Non-Wi-Fi codes, malformed Wi-Fi codes, WPA3-only, WEP and enterprise networks are refused
+// Non-Wi-Fi codes, malformed Wi-Fi codes, WEP and enterprise networks are refused
 // without calling wifi.Join, and their reason is shown on the Wi-Fi page.
 func TestWifiQRScanRefusalsAndErrors(t *testing.T) {
 	config.Use(filepath.Join(t.TempDir(), "state.json"))
@@ -190,11 +206,6 @@ func TestWifiQRScanRefusalsAndErrors(t *testing.T) {
 			name:    "malformed Wi-Fi code",
 			qr:      "WIFI:T:WPA;S:NoPass;;",
 			wantErr: tr("ui_wifi_qr_invalid"),
-		},
-		{
-			name:    "WPA3-only refused",
-			qr:      "WIFI:T:SAE;S:ModernOnly;P:passphrase;;",
-			wantErr: tr("ui_wifi_qr_wpa3"),
 		},
 		{
 			name:    "WEP refused",
