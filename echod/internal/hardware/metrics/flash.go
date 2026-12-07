@@ -4,6 +4,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 // Flash is the eMMC the device boots from, by its name under /sys/block ("mmcblk0"), or empty where
@@ -79,15 +80,64 @@ func (r Reader) FlashSpareBlocks(dev string) int {
 	return int(v)
 }
 
+// statFieldsWithDiscards is the field count of /sys/block/<dev>/stat starting with Linux 4.18,
+// when discards gained columns of their own (fields 12-15; Linux 5.5 added flush columns for 17).
+// Earlier kernels add discarded sectors to field 7 (sectors written), so a trim would look like
+// gigabytes written to the chip unless its bytes are subtracted.
+const statFieldsWithDiscards = 15
+
+// flashTrimmed is the bytes trimmed since this daemon started, held in RAM only because the
+// kernel's stat counter resets at reboot too. flashFloor is the highest adjusted reading returned
+// for each stat path so a trim whose reported length slightly exceeds the sectors added to field 7
+// never makes Home Assistant's total_increasing sensor dip backwards.
+var (
+	flashTrimMu  sync.Mutex
+	flashTrimmed uint64
+	flashFloor   = map[string]uint64{}
+)
+
+// AddFlashTrimmed adds bytes to the process-wide trimmed-since-boot offset subtracted from
+// FlashWritten on kernels whose block stat counts discards as writes.
+func AddFlashTrimmed(bytes uint64) {
+	if bytes == 0 {
+		return
+	}
+	flashTrimMu.Lock()
+	flashTrimmed += bytes
+	flashTrimMu.Unlock()
+}
+
+// WithFlashTrim runs fn while holding off FlashWritten reads, and adds the bytes fn reports to
+// the trimmed-since-boot offset before letting reads through again. That keeps a diagnostic sample
+// that lands during a trim from seeing the discarded sectors before the offset that cancels them.
+func WithFlashTrim(fn func() (uint64, error)) (uint64, error) {
+	flashTrimMu.Lock()
+	defer flashTrimMu.Unlock()
+	n, err := fn()
+	if err == nil && n > 0 {
+		flashTrimmed += n
+	}
+	return n, err
+}
+
 // FlashWritten is what has been written to the eMMC since boot, in bytes: field 7 of the device's
 // stat, which counts 512-byte sectors whatever the chip's own sector size, written to any partition
 // of its user area. The boot areas are devices of their own and are not in it, which leaves out only
 // a kernel or bootloader update; everything the system writes as it runs goes to the user area.
+//
+// On kernels older than 4.18 (fewer than 15 stat fields) discards are counted in field 7, so the
+// bytes trimmed by this process since boot are subtracted, clamped so the reading never goes
+// negative or backwards. On 4.18 and later discards have their own fields and nothing is subtracted.
 func (r Reader) FlashWritten(dev string) Reading {
 	if dev == "" {
 		return Reading{}
 	}
-	body, err := text(r.path("sys/block/" + dev + "/stat"))
+	statPath := r.path("sys/block/" + dev + "/stat")
+
+	flashTrimMu.Lock()
+	defer flashTrimMu.Unlock()
+
+	body, err := text(statPath)
 	if err != nil {
 		return Reading{}
 	}
@@ -99,7 +149,20 @@ func (r Reader) FlashWritten(dev string) Reading {
 	if err != nil {
 		return Reading{}
 	}
-	return known(float64(sectors) * 512)
+	written := sectors * 512
+	if len(fields) < statFieldsWithDiscards {
+		if written > flashTrimmed {
+			written -= flashTrimmed
+		} else {
+			written = 0
+		}
+		if prev := flashFloor[statPath]; written < prev {
+			written = prev
+		} else {
+			flashFloor[statPath] = written
+		}
+	}
+	return known(float64(written))
 }
 
 // hexByte reads a value the mmc driver prints in hex, with or without its 0x.

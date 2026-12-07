@@ -170,6 +170,10 @@ func Get() *Busy {
 
 func (b *Busy) Name() string { return "busy" }
 
+// Look asks each part of the device what it is doing now, so background work (such as weekly
+// flash trimming) can wait for a quiet moment without wiring into every feature itself.
+func Look(now time.Time) Snapshot { return look(now) }
+
 // look asks each part of the device what it is doing.
 func look(now time.Time) Snapshot {
 	playing, _ := media.Get().Playing()
