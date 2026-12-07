@@ -157,6 +157,9 @@ func (h *Host) Open(g addons.APIGrant) (string, error) {
 	if err == nil && has(g.Capabilities(), addonapi.CapTurnStyle) {
 		h.notifyTurnStyles()
 	}
+	if err == nil && has(g.Capabilities(), addonapi.CapScreenSkin) {
+		SkinsChanged.Emit(struct{}{})
+	}
 	return path, err
 }
 

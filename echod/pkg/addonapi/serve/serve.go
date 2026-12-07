@@ -160,6 +160,7 @@ type Server struct {
 	screen            Screen  // the display's side of the add-on screen; nil without one (SetScreen)
 	panel             Panel   // direct panel handoff; nil without one (SetPanel)
 	turn              Turn    // the display's side of add-on turn styles; nil without one (SetTurn)
+	skin              Skin    // the display's side of add-on skins; nil without one (SetSkin)
 	panelTaking       string  // add-on id currently inside Panel.Take
 	panelReleasing    int     // count of Panel.Release calls currently in flight
 	panelCancelReason string  // preemption recorded while panelTaking was in flight
@@ -219,6 +220,7 @@ type addon struct {
 	sceneMu sync.Mutex // held across reading a scene and keeping the next, so a patch cannot be lost
 	images  imageStore // under mu
 	turn    turnStore  // under mu
+	skin    skinStore  // under mu
 
 	ha  haWatch      // ha.state events waiting their turn, and calls waiting for Home Assistant; under mu
 	lib libraryState // open library handles and data socket; under mu
@@ -335,6 +337,7 @@ func (s *Server) Close(id string) {
 	s.panelDrop(a, true)
 	s.screenDrop(a)
 	s.turnDrop(a)
+	s.skinDrop(a)
 	s.haClose(a)
 	s.libraryClose(a)
 	_ = os.Remove(filepath.Join(a.dir, SocketName))
@@ -514,6 +517,7 @@ func (c *conn) close() {
 			c.s.panelDrop(c.a, false)
 			c.s.screenDrop(c.a)
 			c.s.turnDrop(c.a)
+			c.s.skinDrop(c.a)
 			c.s.libraryDrop(c.a)
 		}
 	})
@@ -566,7 +570,7 @@ func (c *conn) reader() {
 		// messages that never parse costs the add-on its rate as much as one of good ones.
 		allowed := c.tokens.take(c.s.Now())
 		big := n > addonapi.MaxMessage && n <= addonapi.MaxImageMessage &&
-			(c.a.grant.Has(addonapi.CapScreen) || c.a.grant.Has(addonapi.CapTurnStyle))
+			(c.a.grant.Has(addonapi.CapScreen) || c.a.grant.Has(addonapi.CapTurnStyle) || c.a.grant.Has(addonapi.CapScreenSkin))
 		if big {
 			// One at a time: wait for the last to be answered before reading this one.
 			_ = c.nc.SetReadDeadline(time.Time{})
@@ -614,9 +618,9 @@ func (c *conn) reader() {
 		}
 		var req addonapi.Request
 		err = addonapi.Unmarshal(b, &req)
-		if big && (err != nil || (req.Op != addonapi.OpImagePut && req.Op != addonapi.OpTurnFrame)) {
+		if big && (err != nil || (req.Op != addonapi.OpImagePut && req.Op != addonapi.OpTurnFrame && req.Op != addonapi.OpSkinFile)) {
 			done()
-			c.refuse(req.ID, addonapi.Errorf(addonapi.CodeTooLarge, "a message is at most %d bytes; only image.put and turn.frame may be longer", addonapi.MaxMessage))
+			c.refuse(req.ID, addonapi.Errorf(addonapi.CodeTooLarge, "a message is at most %d bytes; only image.put, turn.frame and skin.file may be longer", addonapi.MaxMessage))
 			c.s.strike(c.a)
 			continue
 		}

@@ -58,7 +58,7 @@ type skinLook struct {
 // skinFilterFor is the skin in force's filter for a panel w by h, or nil for none.
 func skinFilterFor(w, h int) func(row []byte, y int) {
 	sk := skin()
-	if spec := skinLooks[sk].mono; spec != nil {
+	if spec := skinLookOf(sk).mono; spec != nil {
 		return monoFilter(sk, spec, w, h)
 	}
 	return nil

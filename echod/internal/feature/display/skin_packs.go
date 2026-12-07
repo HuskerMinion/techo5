@@ -127,19 +127,24 @@ func loadBuiltinSkins() skinSet {
 		}
 		set.choices = append(set.choices, skinChoice{label: pack.Name, value: pack.ID, font: pack.Font})
 		set.packs[pack.ID] = pack
-		th := preset(pack.Name, pack.Colors.Ground, pack.Colors.Accent, pack.Colors.Text, pack.Colors.Dim, pack.Colors.Rules)
-		look := skinLook{theme: &th}
-		if pack.Filter == "eink" {
-			look.mono = &eInkSpec
-		}
-		set.looks[pack.ID] = look
+		set.looks[pack.ID] = packLook(pack)
 	}
 	return set
 }
 
+// packLook is a pack's look: its theme from its five colors, and the e-ink filter when it asks.
+func packLook(pack *skinpack.Pack) skinLook {
+	th := preset(pack.Name, pack.Colors.Ground, pack.Colors.Accent, pack.Colors.Text, pack.Colors.Dim, pack.Colors.Rules)
+	look := skinLook{theme: &th}
+	if pack.Filter == "eink" {
+		look.mono = &eInkSpec
+	}
+	return look
+}
+
 // skinPack is the parsed skin pack for the skin in force, or nil when no skin is on.
 func skinPack() *skinpack.Pack {
-	return skinPacks[skin()]
+	return skinPackOf(skin())
 }
 
 // skinBackdropName is the home clock backdrop name for the skin in force, or "" for none.

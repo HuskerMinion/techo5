@@ -145,7 +145,7 @@ func categoryRows(sv sheetView) (rows []settingRow, note string) {
 		// The light first, then each group under its name: what is changed most near the top.
 		rows = append(rows, settingRow{label: tr("look"), kind: ctlHeading})
 		if hasSkins {
-			rows = append(rows, settingRow{id: "skin", label: tr("skin"), sub: tr("a_whole_look_over_the_theme_and_font"), kind: ctlChoice, value: skins[skinIndex()].label})
+			rows = append(rows, settingRow{id: "skin", label: tr("skin"), sub: tr("a_whole_look_over_the_theme_and_font"), kind: ctlChoice, value: skinList()[skinIndex()].label})
 		}
 		rows = append(rows, themeRows()...)
 		rows = append(rows,

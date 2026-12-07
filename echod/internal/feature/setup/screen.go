@@ -33,6 +33,9 @@ type ScreenChoices struct {
 	Skins      []string
 	SkinNow    func() int
 	ChooseSkin func(int)
+	// SkinList, when set, is the skins as they are now, read in place of Skins: an add-on's skins
+	// come and go with it (display/addon_skin.go).
+	SkinList func() []string
 
 	// Fonts are the fonts the screen's words can be drawn in, with the one in force and how to choose
 	// one (which tells Home Assistant too). Evaluated on each render and save so newly uploaded fonts of
@@ -180,10 +183,10 @@ func screenSection(w http.ResponseWriter, token string) {
 		fmt.Fprintf(w, `</select><input type="hidden" name="was_font" value="%d"><input type="hidden" name="font_count" value="%d">
 	 <p class="note">%s</p>`, now, len(fontList), tr("web_screen_font_note"))
 	}
-	if len(s.Skins) > 0 && s.SkinNow != nil && s.ChooseSkin != nil {
+	if skins := s.skinNames(); len(skins) > 0 && s.SkinNow != nil && s.ChooseSkin != nil {
 		fmt.Fprintf(w, `<label for="skin">%s</label><select id="skin" name="skin">`, tr("skin"))
 		now := s.SkinNow()
-		for i, l := range s.Skins {
+		for i, l := range skins {
 			fmt.Fprintf(w, `<option value="%d"%s>%s</option>`, i, selected(i == now), html.EscapeString(opt(l)))
 		}
 		fmt.Fprintf(w, `</select><input type="hidden" name="was_skin" value="%d">
@@ -364,9 +367,9 @@ func saveScreen(r *http.Request) string {
 		fnt = f
 	}
 	sk := -1
-	if skinVals, sent := r.PostForm["skin"]; sent && len(s.Skins) > 0 && s.SkinNow != nil && s.ChooseSkin != nil {
+	if skinVals, sent := r.PostForm["skin"]; sent && len(s.skinNames()) > 0 && s.SkinNow != nil && s.ChooseSkin != nil {
 		v, err := strconv.Atoi(strings.TrimSpace(skinVals[0]))
-		if err != nil || v < 0 || v >= len(s.Skins) {
+		if err != nil || v < 0 || v >= len(s.skinNames()) {
 			return tr("web_screen_not_a_skin")
 		}
 		if was, ok := r.PostForm["was_skin"]; !ok || strconv.Itoa(v) != strings.TrimSpace(was[0]) {
@@ -510,4 +513,12 @@ func worldZones(typed string) ([]string, string) {
 		return nil, trf("web_screen_world_room_d", maxWorldPlaces)
 	}
 	return out, ""
+}
+
+// skinNames is the skins on offer now: SkinList's, or Skins where it is not set.
+func (s *ScreenChoices) skinNames() []string {
+	if s.SkinList != nil {
+		return s.SkinList()
+	}
+	return s.Skins
 }

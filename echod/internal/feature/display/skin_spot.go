@@ -21,7 +21,7 @@ var spotColors = struct{ ground, text, dim, track, accent, timer color.RGBA }{
 func applySkin(p skinPanel, w, h int) {
 	b := spotColors
 	colBackground, colText, colDim, colTrack, colAccent, colTimer = b.ground, b.text, b.dim, b.track, b.accent, b.timer
-	if t := skinLooks[skin()].theme; t != nil {
+	if t := skinLookOf(skin()).theme; t != nil {
 		c := t.colors
 		colBackground, colText, colDim, colTrack = c[roleGround], c[roleText], c[roleDim], c[roleRules]
 		colAccent, colTimer = c[roleAccent], c[roleAccent]

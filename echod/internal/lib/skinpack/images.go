@@ -94,28 +94,49 @@ func validFileName(name string) (string, bool) {
 	return ext, true
 }
 
+// CheckFile checks one file of a pack as Parse will: its name, and its image header (format, sides
+// and pixels), reading no pixels. It answers the image's width and height. An add-on's files come one
+// at a time before the pack that names them (skin.file), and each is checked as it comes.
+func CheckFile(name string, data []byte) (w, h int, err error) {
+	ext, ok := validFileName(name)
+	if !ok {
+		return 0, 0, fmt.Errorf("file %q has an invalid name (lowercase letters, digits, - and _, at most %d, then .png, .jpg or .jpeg)", name, maxFileStemLen)
+	}
+	cfg, err := imageConfig(name, ext, data)
+	if err != nil {
+		return 0, 0, err
+	}
+	return cfg.Width, cfg.Height, nil
+}
+
 // checkImageConfig inspects only the image header so decompression bombs are rejected before any
 // pixel allocation happens.
 func checkImageConfig(name, ext string, data []byte) error {
+	_, err := imageConfig(name, ext, data)
+	return err
+}
+
+// imageConfig is the image's header, checked against the pack's limits.
+func imageConfig(name, ext string, data []byte) (image.Config, error) {
 	cfg, format, err := image.DecodeConfig(bytes.NewReader(data))
 	if err != nil {
-		return fmt.Errorf("file %q: invalid image header: %w", name, err)
+		return cfg, fmt.Errorf("file %q: invalid image header: %w", name, err)
 	}
 	want := "png"
 	if ext == "jpg" || ext == "jpeg" {
 		want = "jpeg"
 	}
 	if format != want {
-		return fmt.Errorf("file %q: image format is %q, expected %q for .%s", name, format, want, ext)
+		return cfg, fmt.Errorf("file %q: image format is %q, expected %q for .%s", name, format, want, ext)
 	}
 	if cfg.Width < 1 || cfg.Width > maxImageSide || cfg.Height < 1 || cfg.Height > maxImageSide {
-		return fmt.Errorf("file %q: image dimensions %dx%d exceed %dx%d limit",
+		return cfg, fmt.Errorf("file %q: image dimensions %dx%d exceed %dx%d limit",
 			name, cfg.Width, cfg.Height, maxImageSide, maxImageSide)
 	}
 	if pixels := int64(cfg.Width) * int64(cfg.Height); pixels > maxImagePixels {
-		return fmt.Errorf("file %q: image has %d pixels; at most %d allowed", name, pixels, maxImagePixels)
+		return cfg, fmt.Errorf("file %q: image has %d pixels; at most %d allowed", name, pixels, maxImagePixels)
 	}
-	return nil
+	return cfg, nil
 }
 
 // decodeImage fully decodes an image whose header has already passed checkImageConfig.

@@ -22,8 +22,13 @@ const (
 	// (text, dim, accent) and every surface behind them.
 	MinContrast = 4.5
 
-	defaultMaxBytes = 4 << 20
-	defaultMaxFiles = 8
+	// MaxBytes is the most a pack may be, its JSON and its files together.
+	MaxBytes = 4 << 20
+	// MaxFiles is how many files a pack may have.
+	MaxFiles = 8
+
+	defaultMaxBytes = MaxBytes
+	defaultMaxFiles = MaxFiles
 	maxIDLen        = 24
 	maxNameLen      = 24
 	maxCardRadius   = 40

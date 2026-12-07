@@ -47,8 +47,9 @@ var skinsGone = map[string]string{
 }
 
 func skinOptions() []string {
-	out := make([]string, len(skins))
-	for i, s := range skins {
+	list := skinList()
+	out := make([]string, len(list))
+	for i, s := range list {
 		out[i] = s.label
 	}
 	return out
@@ -67,7 +68,7 @@ func skinIndex() int {
 	if to, ok := skinsGone[v]; ok {
 		v = to
 	}
-	for i, s := range skins {
+	for i, s := range skinList() {
 		if s.value == v {
 			return i
 		}
@@ -84,11 +85,11 @@ const skinKeeps = "Kept for when the skin is off"
 var skinPreview string
 
 // skin is the skin in force.
-func skin() string { return skins[skinIndex()].value }
+func skin() string { return skinList()[skinIndex()].value }
 
 // drawnFont is the font the screen draws in: the skin's, or the one chosen.
 func drawnFont() string {
-	if f := skins[skinIndex()].font; f != "" {
+	if f := skinList()[skinIndex()].font; f != "" {
 		return f
 	}
 	return screenFont()
@@ -96,15 +97,16 @@ func drawnFont() string {
 
 // setSkin saves the choice at i and shows it in Home Assistant.
 func setSkin(s *esphome.Select, i int) {
-	if i < 0 || i >= len(skins) {
+	list := skinList()
+	if i < 0 || i >= len(list) {
 		return
 	}
-	if err := config.Set().Screen().Skin(skins[i].value); err != nil {
+	if err := config.Set().Screen().Skin(list[i].value); err != nil {
 		slog.Error("saving the skin failed", "err", err)
 		return
 	}
 	if s != nil {
-		s.Set(skins[i].label)
+		s.Set(list[i].label)
 	}
 }
 
@@ -120,7 +122,7 @@ func skinSelect(wake func()) *esphome.Select {
 		Options: skinOptions(),
 	}
 	s.OnCommand = func(v string) {
-		for i, sk := range skins {
+		for i, sk := range skinList() {
 			if sk.label == v {
 				setSkin(s, i)
 				wake()
