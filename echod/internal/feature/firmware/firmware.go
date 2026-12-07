@@ -90,12 +90,6 @@ func (u *Firmware) Failed() string {
 	return u.failed
 }
 
-func (u *Firmware) clearFailed() {
-	u.mu.Lock()
-	u.failed = ""
-	u.mu.Unlock()
-}
-
 // VerifierBlocked says whether a failed install's reason (Failed) is Android's verifier turning the
 // update down: on a panel, Meta's app verifier on a Portal, or Play Protect on other tablets. Both are
 // switched off as techo5-panel's docs/install.md says.

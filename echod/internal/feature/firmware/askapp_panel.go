@@ -104,3 +104,10 @@ func failedReason(status, message string) string {
 	}
 	return "status unknown"
 }
+
+// clearFailed forgets the last install's failure: only the panel's app reports one of its own.
+func (u *Firmware) clearFailed() {
+	u.mu.Lock()
+	u.failed = ""
+	u.mu.Unlock()
+}
