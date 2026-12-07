@@ -79,8 +79,9 @@ type Feature struct {
 
 	// publish is a nudge to the goroutine that tells Home Assistant.
 	publish chan struct{}
-	// errMu orders the error sensor's writes, so a failure is never blanked by a clear that read the
-	// video as playing before it failed (clearErr). Taken before f.mu, never while holding it.
+	// errMu orders the error sensor's writes, so a failure is never blanked by a stale clear
+	// (clearErr) and a newer video is never overwritten by a stale failure (setErr). Taken before
+	// f.mu, never while holding it.
 	errMu sync.Mutex
 }
 
@@ -301,7 +302,7 @@ func (f *Feature) stalled(id uint64) {
 	f.cur, f.acked = nil, false
 	f.failed, f.err, f.errAt = id, "video: the app did not answer", time.Now()
 	f.mu.Unlock()
-	f.setErr("video: the app did not answer")
+	f.setErr(id, "video: the app did not answer")
 	slog.Warn("video: the app said nothing about it; giving up", "id", id)
 	f.Changed.Emit(struct{}{})
 }
@@ -568,16 +569,22 @@ func (f *Feature) appError(id uint64, text string) {
 	f.failed, f.err, f.errAt = id, text, time.Now()
 	f.cur = nil
 	f.mu.Unlock()
-	f.setErr(clip(text, 250))
+	f.setErr(id, clip(text, 250))
 	slog.Warn("video: the app could not play it", "id", id, "err", text)
 	f.Changed.Emit(struct{}{})
 }
 
-// setErr fills the error sensor with why a video could not be played (appError, stalled).
-func (f *Feature) setErr(text string) {
+// setErr fills the error sensor with why video id could not be played (appError, stalled), unless
+// a different video has already taken over in the gap after f.mu was released.
+func (f *Feature) setErr(id uint64, text string) {
 	f.errMu.Lock()
 	defer f.errMu.Unlock()
-	f.lastErr.Set(text)
+	f.mu.Lock()
+	stale := (f.cur != nil && f.cur.ID != id) || (f.failed != 0 && f.failed != id)
+	f.mu.Unlock()
+	if !stale {
+		f.lastErr.Set(text)
+	}
 }
 
 // clearErr empties the error sensor once video id plays, if it still does: tell reads the state before

@@ -53,6 +53,27 @@ func TestAnErrorAfterTheStateWasReadStays(t *testing.T) {
 	}
 }
 
+// appError and stalled release f.mu before calling setErr: if a newer video starts playing and
+// clearErr runs in that gap, the older video's late setErr must not overwrite the sensor.
+func TestStaleSetErrDoesNotOverwriteANewerVideo(t *testing.T) {
+	f := build()
+	f.appState(4, Playing)
+	f.appError(4, "old failure")
+	f.appState(5, Playing)
+	f.clearErr(5)
+	// Video 4's setErr lands after video 5 is already playing and cleared the sensor.
+	f.setErr(4, "old failure")
+	if got := f.lastErr.Get(); got != "" {
+		t.Errorf("stale setErr overwrote a playing video's sensor with %q", got)
+	}
+	// If video 5 then fails on its own, a late setErr from video 4 must not replace video 5's error.
+	f.appError(5, "new failure")
+	f.setErr(4, "old failure")
+	if got := f.lastErr.Get(); got != "new failure" {
+		t.Errorf("stale setErr replaced newer failure with %q, want %q", got, "new failure")
+	}
+}
+
 // ParseFloat takes "NaN", "Inf" and "-3" for numbers; a player is not owed the courtesy, and a
 // negative duration would make every seek unseekable in a strange way.
 func TestPosThatIsNotANumberIsIgnored(t *testing.T) {
