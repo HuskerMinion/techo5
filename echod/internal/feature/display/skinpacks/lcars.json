@@ -1,0 +1,16 @@
+{
+  "skin": 1,
+  "id": "lcars",
+  "name": "LCARS",
+  "colors": {
+    "ground": "#000000",
+    "accent": "#ff9900",
+    "text": "#ffcc99",
+    "dim": "#cc99cc",
+    "rules": "#9999ff"
+  },
+  "font": "antonio",
+  "clock": {
+    "backdrop": "lcars"
+  }
+}

@@ -92,7 +92,7 @@ func (r *renderer) halBackdrop(s scene) {
 // over a photo, not while an alert's badge is there, and not behind the Overlap style, whose figures
 // reach up into its corner. The Corner timer's badge goes under it (timerCorner).
 func (r *renderer) halEyeAt(s scene) image.Rectangle {
-	if skin() != skinHAL || s.slideshow != nil || len(s.alerts.Here) > 0 || s.style.style() == styleOverlap {
+	if skinBackdropName() != "hal" || s.slideshow != nil || len(s.alerts.Here) > 0 || s.style.style() == styleOverlap {
 		return image.Rectangle{}
 	}
 	d, right := 2*r.s(44), r.w-r.margin

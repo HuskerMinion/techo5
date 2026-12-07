@@ -1,0 +1,16 @@
+{
+  "skin": 1,
+  "id": "controlroom",
+  "name": "Control room",
+  "colors": {
+    "ground": "#111418",
+    "accent": "#52e07c",
+    "text": "#f4f6f8",
+    "dim": "#bcc3cc",
+    "rules": "#3b434d"
+  },
+  "font": "inter",
+  "clock": {
+    "backdrop": "controlroom"
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "skin": 1,
+  "id": "hal9000",
+  "name": "HAL 9000",
+  "colors": {
+    "ground": "#050505",
+    "accent": "#ff2a1a",
+    "text": "#e2e2e2",
+    "dim": "#8c8c8c",
+    "rules": "#3a3a3a"
+  },
+  "clock": {
+    "backdrop": "hal"
+  }
+}

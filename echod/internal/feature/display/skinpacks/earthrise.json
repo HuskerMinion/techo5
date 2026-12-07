@@ -1,0 +1,16 @@
+{
+  "skin": 1,
+  "id": "earthrise",
+  "name": "Earthrise",
+  "colors": {
+    "ground": "#000000",
+    "accent": "#7fb2ff",
+    "text": "#ffffff",
+    "dim": "#d2d8e2",
+    "rules": "#39424f"
+  },
+  "font": "inter",
+  "clock": {
+    "backdrop": "earthrise"
+  }
+}

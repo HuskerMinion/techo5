@@ -8,18 +8,13 @@ import (
 	esphome "github.com/ygelfand/go-esphome-device"
 
 	"github.com/HuskerMinion/techo5/echod/internal/config"
-	"github.com/HuskerMinion/techo5/echod/internal/lib/fonts"
 )
 
 // Skins: a whole look for the screen, over and above the theme: the Show's (skin_show.go), which the
-// Panel app wears too, and the Spot's (skin_spot.go). A skin brings its own colors and often its own
-// font, and may change what reaches the panel or draw behind the home clock: E-ink turns it to paper and
-// ink. LCARS is a starship's console, with its frame around the home clock; Synthwave a neon sunset over
-// a grid; HAL 9000 black and red with the computer's eye. Commodore 64 is the home computer's blue
-// screen, its border and its READY prompt (skin_c64.go); TECHO5 BASIC is the same screen saying which
-// TECHO5 it is and how much memory it has. Big and plain, Control room, Prairie and Earthrise
-// are the readable ones (skin_readable.go): full color, no filter, the words at 7:1 or more. While a skin is
-// on, the theme and the font chosen are kept and come back when it is taken off. None until somebody
+// Panel app wears too, and the Spot's (skin_spot.go). The built-in skins are embedded JSON skin packs
+// in skinpacks/, loaded at package init (skin_packs.go). A skin brings its own colors and often its
+// own font, and may filter what reaches the panel or draw behind the home clock. While a skin is on,
+// the theme and the font chosen are kept and come back when it is taken off. None until somebody
 // chooses.
 
 const (
@@ -36,23 +31,15 @@ const (
 	skinEarthrise = "earthrise"
 )
 
-// skins are the choices, as the screen and Home Assistant name them, with what the config keeps.
-var skins = []struct {
+// skinChoice is one option in the screen skin select: the label shown, the id saved in config, and
+// the font the skin draws in (empty to keep the screen's chosen font).
+type skinChoice struct {
 	label, value string
-	font         string // the font the skin draws in
-}{
-	{"None", skinNone, ""},
-	{"LCARS", skinLCARS, fonts.Antonio},
-	{"E-ink", skinEInk, ""},
-	{"Synthwave", skinSynthwave, "exo"},
-	{"HAL 9000", skinHAL, ""},
-	{"Commodore 64", skinC64, fonts.C64},
-	{"TECHO5 BASIC", skinBASIC, fonts.C64},
-	{"Prairie", skinPrairie, "overpass"},
-	{"Control room", skinControl, "inter"},
-	{"Big and plain", skinPlain, "inter"},
-	{"Earthrise", skinEarthrise, "inter"},
+	font         string
 }
+
+// skins are the choices, None first followed by the built-in packs loaded in skin_packs.go.
+var skins []skinChoice
 
 // skinsGone are the one-color skins taken out in v1.6.9, hard to read on some screens, and the
 // readable skin a screen that wore one wears now.
