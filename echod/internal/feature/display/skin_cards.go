@@ -126,8 +126,11 @@ func skinBgImage(p *skinpack.Pack, w, h int) *image.RGBA {
 	var out *image.RGBA
 	if raw := p.Files[p.Background.Image]; len(raw) > 0 {
 		if src, _, err := image.Decode(bytes.NewReader(raw)); err == nil && !src.Bounds().Empty() {
+			// Over the pack's ground, as the readability check measured it: a see-through picture
+			// drawn with draw.Src came out over black, dark under a light skin's dark words.
 			dst := image.NewRGBA(image.Rect(0, 0, w, h))
-			picscale.CatmullRom.Scale(dst, dst.Rect, src, cover(src.Bounds(), dst.Rect), draw.Src)
+			fillCanvas(dst, rgb(p.Colors.Ground))
+			picscale.CatmullRom.Scale(dst, dst.Rect, src, cover(src.Bounds(), dst.Rect), draw.Over)
 			out = dst
 		}
 	}

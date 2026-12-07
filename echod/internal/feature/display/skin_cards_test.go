@@ -818,3 +818,22 @@ func TestLoadSkinPackFiles(t *testing.T) {
 		t.Errorf("plain pack has unexpected files: %v", plain.Files)
 	}
 }
+
+// TestSeeThroughBackgroundSitsOnTheGround: a background picture's clear parts show the pack's ground,
+// as the readability check measured them, not black.
+func TestSeeThroughBackgroundSitsOnTheGround(t *testing.T) {
+	clear := image.NewNRGBA(image.Rect(0, 0, 8, 8))
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, clear); err != nil {
+		t.Fatal(err)
+	}
+	p := installTestSkinPack(t, `{"skin":1,"id":"seethrough","name":"See through","colors":{"ground":"#efe8d8","accent":"#1d4f91","text":"#1f2328","dim":"#4f5661","rules":"#cfc5b0"},"background":{"kind":"image","image":"clear.png"}}`,
+		map[string][]byte{"clear.png": buf.Bytes()})
+	img := skinBgImage(p, 64, 32)
+	if img == nil {
+		t.Fatal("no background image")
+	}
+	if got, want := img.RGBAAt(10, 10), rgb(0xefe8d8); got != want {
+		t.Errorf("a clear part of the picture is %v, want the ground %v", got, want)
+	}
+}

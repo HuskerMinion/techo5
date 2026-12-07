@@ -3,6 +3,7 @@ package skinpack
 import (
 	"fmt"
 	"image"
+	"math"
 
 	"github.com/HuskerMinion/techo5/echod/internal/lib/palette"
 )
@@ -32,11 +33,20 @@ func checkSolidContrast(c Colors, card Card, gradientOK bool) []error {
 		{"the ground", c.Ground},
 		{"the card", c.Card},
 	}
+	var gradErrs []error
 	if card.Fill == "gradient" && gradientOK {
-		surfaces = append(surfaces, namedColor{"the card gradient", card.Gradient})
+		// The card is drawn from its color to the second stop, a channel at a time, so every color on
+		// the way is under the words somewhere: two stops either side of the words' own lightness each
+		// read, while the middle of the card is the words' color itself.
+		// Only the worst color on the way is reported, not each one.
+		stops := make([]uint32, gradientSteps)
+		for i := range stops {
+			stops[i] = mixColor(c.Card, card.Gradient, float64(i+1)/gradientSteps)
+		}
+		gradErrs = checkCellsContrast(foregrounds(c), "the card gradient", stops)
 	}
 
-	var errs []error
+	errs := gradErrs
 	fgs := foregrounds(c)
 	for _, bg := range surfaces {
 		for _, fg := range fgs {
@@ -169,4 +179,15 @@ func cellMeans(img image.Image, backdrop uint32) []uint32 {
 func contrastError(fgName string, fg uint32, bgName string, bg uint32, ratio float64) error {
 	return fmt.Errorf("%s #%06x on %s #%06x reads at %.2f:1; %.1f is needed",
 		fgName, fg&0xffffff, bgName, bg&0xffffff, ratio, MinContrast)
+}
+
+// gradientSteps is how many colors along a card's gradient are checked, its second stop the last.
+const gradientSteps = 16
+
+// mixColor is a moved t of the way to b, a channel at a time, as the screen draws a gradient.
+func mixColor(a, b uint32, t float64) uint32 {
+	ch := func(x, y uint32) uint32 {
+		return uint32(math.Round(float64(x&0xff) + (float64(y&0xff)-float64(x&0xff))*t))
+	}
+	return ch(a>>16, b>>16)<<16 | ch(a>>8, b>>8)<<8 | ch(a, b)
 }

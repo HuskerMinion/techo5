@@ -787,8 +787,8 @@ func TestParseContrastFailures(t *testing.T) {
 		}
 		for _, want := range []string{
 			"text #ffffff on the card gradient #e0e0e0",
-			"dim #cccccc on the card gradient #e0e0e0",
-			"accent #ffd60a on the card gradient #e0e0e0",
+			"dim #cccccc on the card gradient",
+			"accent #ffd60a on the card gradient",
 		} {
 			if !strings.Contains(err.Error(), want) {
 				t.Errorf("error %q does not contain %q", err.Error(), want)
@@ -1044,5 +1044,18 @@ func TestColorsCardAndOnSet(t *testing.T) {
 			t.Errorf("%q: Card=#%06x On=#%06x, want Card=#%06x On=#%06x",
 				tc.extra, pack.Colors.Card, pack.Colors.On, tc.card, tc.on)
 		}
+	}
+}
+
+// TestGradientMiddleIsChecked: a gradient whose two stops each read can pass through the words' own
+// color on the way, so the colors between are checked too.
+func TestGradientMiddleIsChecked(t *testing.T) {
+	m := `{"skin":1,"id":"grad","name":"Grad","colors":{"ground":"#000000","card":"#000000","accent":"#767676","text":"#767676","dim":"#767676","rules":"#333333"},"card":{"fill":"gradient","gradient":"#ffffff"}}`
+	_, _, err := Parse([]byte(m), nil, Options{})
+	if err == nil || !strings.Contains(err.Error(), "on the card gradient") {
+		t.Fatalf("a gradient through the words' color was taken: %v", err)
+	}
+	if n := strings.Count(err.Error(), "on the card gradient"); n != 3 {
+		t.Errorf("the gradient's failures reported %d times, want once for each of text, dim and accent", n)
 	}
 }
