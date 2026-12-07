@@ -59,6 +59,9 @@ func run(manifest, values, socket, family string, program []string, in io.Reader
 	return runWith(manifest, values, socket, family, program, in, out, draw, nil)
 }
 
+// maxLoggedArgs is the most of a request's arguments the log shows.
+const maxLoggedArgs = 400
+
 func runWith(manifest, values, socket, family string, program []string, in io.Reader, out io.Writer, draw drawing, libs map[string]string) error {
 	b, err := os.ReadFile(manifest)
 	if err != nil {
@@ -111,7 +114,12 @@ func runWith(manifest, values, socket, family string, program []string, in io.Re
 		if err != nil {
 			result = err.Error()
 		}
-		d.say("request %s %s: %s", req.Op, string(req.Args), result)
+		args := string(req.Args)
+		if len(args) > maxLoggedArgs {
+			// A picture's bytes (image.put, turn.frame, skin.file) say nothing in a log.
+			args = fmt.Sprintf("%s... (%d bytes)", args[:maxLoggedArgs], len(args))
+		}
+		d.say("request %s %s: %s", req.Op, args, result)
 	}
 	d.srv = s
 	d.ha = newFakeHA(d)
