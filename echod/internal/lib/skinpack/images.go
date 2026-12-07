@@ -1,0 +1,132 @@
+package skinpack
+
+import (
+	"bytes"
+	"fmt"
+	"image"
+	_ "image/jpeg"
+	_ "image/png"
+	"slices"
+	"strings"
+)
+
+const (
+	maxFileStemLen = 32
+	maxImageSide   = 2560
+	maxImagePixels = 2_304_000 // 1920 by 1200: more than any of our screens, and a decode a Spot can hold
+)
+
+// validateFiles checks that every file named by the pack exists, no extra files are included, all
+// file names are valid, and every referenced image passes header checks before any full decode.
+// The returned map holds the raw bytes of files that passed header validation.
+func validateFiles(pack *Pack, files map[string][]byte) (map[string][]byte, []error) {
+	var errs []error
+	referenced := map[string]bool{}
+	if pack.Card.Texture != "" {
+		referenced[pack.Card.Texture] = true
+	}
+	if pack.Background.Image != "" {
+		referenced[pack.Background.Image] = true
+	}
+
+	presentNames := make([]string, 0, len(files))
+	for name := range files {
+		presentNames = append(presentNames, name)
+	}
+	slices.Sort(presentNames)
+
+	for _, name := range presentNames {
+		if _, ok := validFileName(name); !ok {
+			errs = append(errs, fmt.Errorf("file %q has an invalid name", name))
+			continue
+		}
+		if !referenced[name] {
+			errs = append(errs, fmt.Errorf("file %q is not referenced by the pack", name))
+		}
+	}
+
+	refNames := make([]string, 0, len(referenced))
+	for name := range referenced {
+		refNames = append(refNames, name)
+	}
+	slices.Sort(refNames)
+
+	validImages := map[string][]byte{}
+	for _, name := range refNames {
+		ext, ok := validFileName(name)
+		if !ok {
+			if _, exists := files[name]; !exists {
+				errs = append(errs, fmt.Errorf("file %q has an invalid name", name))
+			}
+			continue
+		}
+		data, exists := files[name]
+		if !exists {
+			errs = append(errs, fmt.Errorf("file %q is referenced by the pack but missing", name))
+			continue
+		}
+		if err := checkImageConfig(name, ext, data); err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		validImages[name] = data
+	}
+
+	return validImages, errs
+}
+
+// validFileName reports whether name matches ^[a-z0-9_-]{1,32}\.(png|jpg|jpeg)$ and returns its
+// extension when valid.
+func validFileName(name string) (string, bool) {
+	stem, ext, ok := strings.Cut(name, ".")
+	if !ok || len(stem) < 1 || len(stem) > maxFileStemLen {
+		return "", false
+	}
+	if ext != "png" && ext != "jpg" && ext != "jpeg" {
+		return "", false
+	}
+	for i := 0; i < len(stem); i++ {
+		c := stem[i]
+		if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '_' || c == '-') {
+			return "", false
+		}
+	}
+	return ext, true
+}
+
+// checkImageConfig inspects only the image header so decompression bombs are rejected before any
+// pixel allocation happens.
+func checkImageConfig(name, ext string, data []byte) error {
+	cfg, format, err := image.DecodeConfig(bytes.NewReader(data))
+	if err != nil {
+		return fmt.Errorf("file %q: invalid image header: %w", name, err)
+	}
+	want := "png"
+	if ext == "jpg" || ext == "jpeg" {
+		want = "jpeg"
+	}
+	if format != want {
+		return fmt.Errorf("file %q: image format is %q, expected %q for .%s", name, format, want, ext)
+	}
+	if cfg.Width < 1 || cfg.Width > maxImageSide || cfg.Height < 1 || cfg.Height > maxImageSide {
+		return fmt.Errorf("file %q: image dimensions %dx%d exceed %dx%d limit",
+			name, cfg.Width, cfg.Height, maxImageSide, maxImageSide)
+	}
+	if pixels := int64(cfg.Width) * int64(cfg.Height); pixels > maxImagePixels {
+		return fmt.Errorf("file %q: image has %d pixels; at most %d allowed", name, pixels, maxImagePixels)
+	}
+	return nil
+}
+
+// decodeImage fully decodes an image whose header has already passed checkImageConfig.
+func decodeImage(name string, data []byte) (image.Image, error) {
+	img, _, err := image.Decode(bytes.NewReader(data))
+	if err != nil {
+		return nil, fmt.Errorf("file %q: decoding image failed: %w", name, err)
+	}
+	b := img.Bounds()
+	if b.Dx() < 1 || b.Dy() < 1 {
+		return nil, fmt.Errorf("file %q: decoded image is empty", name)
+	}
+	return img, nil
+}
