@@ -64,6 +64,7 @@ type Config struct {
 	WifiBand       WifiBand       `json:"wifi_band,omitempty"`
 	WallClock      WallClock      `json:"wall_clock,omitempty"`
 	FirstRun       FirstRun       `json:"first_run,omitempty"`
+	Maintenance    Maintenance    `json:"maintenance,omitzero"`
 }
 
 // Defaults is a device nobody has set anything on.
@@ -140,6 +141,7 @@ func (w Writer) Tessera() TesseraWriter               { return TesseraWriter(w) 
 func (w Writer) WifiQuiet() WifiQuietWriter           { return WifiQuietWriter(w) }
 func (w Writer) WifiBand() WifiBandWriter             { return WifiBandWriter(w) }
 func (w Writer) WallClock() WallClockWriter           { return WallClockWriter(w) }
+func (w Writer) Maintenance() MaintenanceWriter       { return MaintenanceWriter(w) }
 
 // Wake names one slot, since every wake word setting belongs to one.
 func (w Writer) Wake(slot int) WakeWriter { return WakeWriter{st: w.st, slot: slot} }

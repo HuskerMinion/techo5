@@ -1,6 +1,8 @@
 package metrics
 
 import (
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -106,5 +108,129 @@ func TestFlashReadingsWithNothingToRead(t *testing.T) {
 	short := fakeSys(t, map[string]string{"sys/block/mmcblk0/stat": "1 2 3\n"})
 	if got := short.FlashWritten("mmcblk0"); got.Known {
 		t.Errorf("short stat: written = %+v, want none", got)
+	}
+}
+
+// resetFlashTrim clears the process-wide trim offset and floor for a test and restores them after.
+func resetFlashTrim(t *testing.T) {
+	t.Helper()
+	flashTrimMu.Lock()
+	oldTrimmed := flashTrimmed
+	oldFloor := flashFloor
+	flashTrimmed = 0
+	flashFloor = map[string]uint64{}
+	flashTrimMu.Unlock()
+	t.Cleanup(func() {
+		flashTrimMu.Lock()
+		flashTrimmed = oldTrimmed
+		flashFloor = oldFloor
+		flashTrimMu.Unlock()
+	})
+}
+
+func statLine(fields int, sectors uint64) string {
+	switch fields {
+	case 11:
+		return fmt.Sprintf("1 0 2 3 4 0 %d 5 0 6 7\n", sectors)
+	case 15:
+		return fmt.Sprintf("1 0 2 3 4 0 %d 5 0 6 7 8 9 10 11\n", sectors)
+	case 17:
+		return fmt.Sprintf("1 0 2 3 4 0 %d 5 0 6 7 8 9 10 11 12 13\n", sectors)
+	default:
+		panic(fmt.Sprintf("unexpected field count %d", fields))
+	}
+}
+
+// On pre-4.18 kernels (11 stat fields) discarded sectors are added to field 7 and must be
+// subtracted; on 4.18+ (15 or 17 fields) discards have their own columns and nothing is subtracted.
+func TestFlashWrittenSubtractsTrimOnlyBefore418(t *testing.T) {
+	resetFlashTrim(t)
+
+	// Exact figures measured on a Show 5 (kernel 4.9): a 3,100,348,416-byte trim added 6,055,368 sectors.
+	const (
+		beforeSectors uint64 = 10_000_000
+		trimBytes     uint64 = 3_100_348_416
+		trimSectors   uint64 = 6_055_368
+	)
+
+	r11 := fakeSys(t, map[string]string{"sys/block/mmcblk0/stat": statLine(11, beforeSectors)})
+	if got := r11.FlashWritten("mmcblk0"); got != known(float64(beforeSectors*512)) {
+		t.Fatalf("11-field before trim = %+v, want %v", got, float64(beforeSectors*512))
+	}
+
+	AddFlashTrimmed(trimBytes)
+	if err := os.WriteFile(filepath.Join(r11.Root, "sys/block/mmcblk0/stat"), []byte(statLine(11, beforeSectors+trimSectors)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := r11.FlashWritten("mmcblk0"); got != known(float64(beforeSectors*512)) {
+		t.Errorf("11-field after trim = %+v, want %v (discards subtracted)", got, float64(beforeSectors*512))
+	}
+
+	// 15-field (4.18+) and 17-field (5.5+) kernels count discards separately, so field 7 is untouched.
+	for _, n := range []int{15, 17} {
+		r := fakeSys(t, map[string]string{"sys/block/mmcblk0/stat": statLine(n, beforeSectors)})
+		if got := r.FlashWritten("mmcblk0"); got != known(float64(beforeSectors*512)) {
+			t.Errorf("%d-field with trim recorded = %+v, want %v (nothing subtracted)", n, got, float64(beforeSectors*512))
+		}
+	}
+}
+
+// Subtracting trimmed bytes must never produce a negative value or let the reported total go
+// backwards on a total_increasing sensor.
+func TestFlashWrittenNeverNegativeOrDecreasing(t *testing.T) {
+	resetFlashTrim(t)
+
+	// Trimmed bytes larger than field 7 before any reading was taken clamps at zero.
+	AddFlashTrimmed(10 * 1024 * 1024)
+	rSmall := fakeSys(t, map[string]string{"sys/block/mmcblk0/stat": statLine(11, 2048)}) // 1 MiB
+	if got := rSmall.FlashWritten("mmcblk0"); got != known(0) {
+		t.Errorf("trimmed > raw = %+v, want 0", got)
+	}
+
+	// If a trim reports more bytes than the kernel added to field 7, the reading holds steady at the
+	// previous value and resumes rising once real writes catch up.
+	resetFlashTrim(t)
+	r := fakeSys(t, map[string]string{"sys/block/mmcblk0/stat": statLine(11, 4096)}) // 2 MiB
+	if got := r.FlashWritten("mmcblk0"); got != known(2<<20) {
+		t.Fatalf("before trim = %+v, want 2 MiB", got)
+	}
+	AddFlashTrimmed(5 << 20)
+	// Field 7 only rose by 4 MiB (to 6 MiB), so raw - trimmed is 1 MiB < 2 MiB.
+	if err := os.WriteFile(filepath.Join(r.Root, "sys/block/mmcblk0/stat"), []byte(statLine(11, 12288)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.FlashWritten("mmcblk0"); got != known(2<<20) {
+		t.Errorf("after over-subtracted trim = %+v, want held at 2 MiB", got)
+	}
+	// Another 2 MiB of real writes brings field 7 to 8 MiB (raw - trimmed = 3 MiB > 2 MiB).
+	if err := os.WriteFile(filepath.Join(r.Root, "sys/block/mmcblk0/stat"), []byte(statLine(11, 16384)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.FlashWritten("mmcblk0"); got != known(3<<20) {
+		t.Errorf("after writes catch up = %+v, want 3 MiB", got)
+	}
+}
+
+// WithFlashTrim records trimmed bytes only when the trim succeeds.
+func TestWithFlashTrim(t *testing.T) {
+	resetFlashTrim(t)
+
+	if _, err := WithFlashTrim(func() (uint64, error) { return 4 << 20, errors.New("unsupported") }); err == nil {
+		t.Fatal("failed trim returned nil error")
+	}
+	r := fakeSys(t, map[string]string{"sys/block/mmcblk0/stat": statLine(11, 16384)}) // 8 MiB
+	if got := r.FlashWritten("mmcblk0"); got != known(8<<20) {
+		t.Errorf("after failed trim = %+v, want 8 MiB (nothing subtracted)", got)
+	}
+
+	n, err := WithFlashTrim(func() (uint64, error) { return 4 << 20, nil })
+	if err != nil || n != 4<<20 {
+		t.Fatalf("WithFlashTrim = %d, %v; want 4 MiB, nil", n, err)
+	}
+	if err := os.WriteFile(filepath.Join(r.Root, "sys/block/mmcblk0/stat"), []byte(statLine(11, 24576)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.FlashWritten("mmcblk0"); got != known(8<<20) {
+		t.Errorf("after succeeded trim = %+v, want 8 MiB", got)
 	}
 }

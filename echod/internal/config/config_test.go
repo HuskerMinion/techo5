@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func load(t *testing.T) *Store {
@@ -366,5 +367,36 @@ func TestAMissingFileIsWritten(t *testing.T) {
 	}
 	if got := again.Get().Speaker.Volume; got != 7 {
 		t.Errorf("read back volume %d, want 7", got)
+	}
+}
+
+// Maintenance.LastTrim stays out of state.json until written and round-trips in UTC once saved.
+func TestMaintenanceLastTrimRoundTrips(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.json")
+	st, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Set().Speaker().Volume(5); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(b), "maintenance") || strings.Contains(string(b), "last_trim") {
+		t.Errorf("unset maintenance appeared in state.json: %s", b)
+	}
+
+	at := time.Date(2026, 12, 7, 3, 15, 0, 0, time.FixedZone("MST", -7*3600))
+	if err := st.Set().Maintenance().LastTrim(at); err != nil {
+		t.Fatal(err)
+	}
+	again, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := again.Get().Maintenance.LastTrim; !got.Equal(at) || got.Location() != time.UTC {
+		t.Errorf("LastTrim = %v (%v), want %v UTC", got, got.Location(), at.UTC())
 	}
 }
