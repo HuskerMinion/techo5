@@ -327,7 +327,7 @@ func (r *renderer) calChipsList(v calendarView) {
 	if !dark() {
 		fill = shift(walnut, -10)
 	}
-	r.roundRect(card, r.s(18), fill)
+	r.cardRect(card, r.s(18), fill)
 	r.calHitAdd(calHit{r: card, kind: calInside})
 	r.text(r.small, tr("ui_calendars"), card.Min.X+r.s(28), card.Min.Y+r.s(48), cream)
 	done := image.Rect(card.Max.X-r.s(130), card.Min.Y+r.s(14), card.Max.X-r.s(22), card.Min.Y+r.s(62))

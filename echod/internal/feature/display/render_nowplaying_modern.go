@@ -47,11 +47,11 @@ func (r *renderer) modernNowPlaying(s scene) {
 	cover, details := r.modernMusicLayout()
 	if art := s.radio.Thumb; art != nil && art.Bounds().Size() == cover.Size() {
 		if s.radio.Logo {
-			r.roundRect(cover, r.s(12), surface)
+			r.cardRect(cover, r.s(12), surface)
 		}
 		draw.Draw(r.dst, cover, art, art.Bounds().Min, draw.Over)
 	} else {
-		r.roundRect(cover, r.s(12), surface)
+		r.cardRect(cover, r.s(12), surface)
 		r.iconIn(cover, "music-note", 88, quiet)
 	}
 

@@ -133,7 +133,7 @@ func (r *renderer) monthCell(v calendarView, l calLook, day time.Time, in image.
 	case !inMonth:
 		bg = calWash(4)
 	}
-	r.roundRect(in, r.s(8), bg)
+	r.cardRect(in, r.s(8), bg)
 
 	nf, nb := r.monthNumber(l)
 	num, nx, base := strconv.Itoa(day.Day()), in.Min.X+r.s(8), in.Min.Y+nb

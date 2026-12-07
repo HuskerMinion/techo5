@@ -140,7 +140,7 @@ func (r *renderer) calendarTimeline(v calendarView, l calLook) {
 			w, label = room, clipText(r, r.tiny, label, room-r.s(28))
 		}
 		b := image.Rect(ax, sy0, ax+w, sy1)
-		r.roundRect(b, r.s(8), evFill(c))
+		r.cardRect(b, r.s(8), evFill(c))
 		r.roundRect(image.Rect(b.Min.X, b.Min.Y+r.s(5), b.Min.X+r.s(5), b.Max.Y-r.s(5)), r.s(2), c)
 		r.text(r.tiny, label, b.Min.X+r.s(16), b.Max.Y-r.s(9), cream)
 		r.calHitAdd(calHit{r: b, kind: calEvent, ev: e})
@@ -311,7 +311,7 @@ func (r *renderer) timeBlock(v calendarView, l calLook, e hass.Event, b image.Re
 		return
 	}
 	c := v.color(e.Calendar)
-	r.roundRect(b, r.s(min(8, b.Dy()/2)), evFill(c))
+	r.cardRect(b, r.s(min(8, b.Dy()/2)), evFill(c))
 	sub := evSub(c)
 	if week {
 		r.roundRect(image.Rect(b.Min.X+r.s(4), b.Min.Y+r.s(4), b.Min.X+r.s(8), b.Max.Y-r.s(4)), r.s(2), c)

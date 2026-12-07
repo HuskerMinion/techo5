@@ -76,7 +76,7 @@ func (r *renderer) calTrouble(v calendarView, area image.Rectangle) bool {
 	if !dark() {
 		fill = shift(walnut, -10)
 	}
-	r.roundRect(box, r.s(18), fill)
+	r.cardRect(box, r.s(18), fill)
 	for i, line := range lines {
 		r.text(face, line, box.Min.X+(w-r.width(face, line))/2, box.Min.Y+pad+r.s(28)+i*lineH, cream)
 	}
@@ -252,7 +252,7 @@ func (r *renderer) calendarDay(v calendarView) {
 	for i, e := range shown {
 		row := image.Rect(r.margin, top+i*rowH, r.w-r.margin, top+(i+1)*rowH-r.s(6))
 		c := v.color(e.Calendar)
-		r.roundRect(row, r.s(10), color.NRGBA{255, 255, 255, 12})
+		r.cardRect(row, r.s(10), color.NRGBA{255, 255, 255, 12})
 		r.roundRect(image.Rect(row.Min.X+r.s(10), row.Min.Y+r.s(10), row.Min.X+r.s(18), row.Max.Y-r.s(10)), r.s(4), c)
 		textX := row.Min.X + r.s(34)
 		r.text(r.small, clipText(r, r.small, e.Summary, row.Dx()-r.s(60)), textX, row.Min.Y+r.s(30), cream)
@@ -367,7 +367,7 @@ func (r *renderer) calendarAgenda(v calendarView) {
 			e := *row.ev
 			box := image.Rect(r.margin, y+r.s(4), r.w-r.margin, y+h-r.s(2))
 			c := v.color(e.Calendar)
-			r.roundRect(box, r.s(10), color.NRGBA{255, 255, 255, 12})
+			r.cardRect(box, r.s(10), color.NRGBA{255, 255, 255, 12})
 			r.roundRect(image.Rect(box.Min.X+r.s(10), box.Min.Y+r.s(10), box.Min.X+r.s(18), box.Max.Y-r.s(10)), r.s(4), c)
 			textX := box.Min.X + r.s(34)
 			r.text(r.small, clipText(r, r.small, e.Summary, box.Dx()-r.s(60)), textX, box.Min.Y+r.s(28), cream)
@@ -452,7 +452,7 @@ func (r *renderer) calendarDetail(v calendarView, e hass.Event) {
 	r.calHitAdd(calHit{r: r.dst.Rect, kind: calOutside})
 	w, h := r.w*76/100, r.h*80/100
 	card := image.Rect((r.w-w)/2, (r.h-h)/2, (r.w+w)/2, (r.h+h)/2)
-	r.roundRect(card, r.s(18), color.RGBA{walnut.R/2 + 20, walnut.G/2 + 20, walnut.B/2 + 20, 255})
+	r.cardRect(card, r.s(18), color.RGBA{walnut.R/2 + 20, walnut.G/2 + 20, walnut.B/2 + 20, 255})
 	r.calHitAdd(calHit{r: card, kind: calInside})
 	c := v.color(e.Calendar)
 	r.fillRect(image.Rect(card.Min.X+r.s(18), card.Min.Y+r.s(22), card.Min.X+r.s(24), card.Min.Y+r.s(74)), c)

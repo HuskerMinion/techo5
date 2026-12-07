@@ -4,17 +4,21 @@ package display
 
 import (
 	"embed"
+	"errors"
 	"fmt"
+	"io/fs"
+	"path"
 	"strings"
 
 	"github.com/HuskerMinion/techo5/echod/internal/lib/fonts"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/skinpack"
 )
 
-// The built-in skins live as JSON skin packs in skinpacks/, embedded in the binary and parsed at
-// package init through lib/skinpack so they go through the same validation as any uploaded pack.
+// The built-in skins live as JSON skin packs in skinpacks/, with optional per-pack assets in
+// skinpacks/<id>/, embedded in the binary and parsed at package init through lib/skinpack so they
+// go through the same validation as any uploaded pack.
 
-//go:embed skinpacks/*.json
+//go:embed skinpacks
 var embeddedSkinPacks embed.FS
 
 // builtinSkinOrder sets the order the built-in skins appear after None in skins.
@@ -29,6 +33,7 @@ var builtinSkinOrder = []string{
 	skinControl,
 	skinPlain,
 	skinEarthrise,
+	skinFieldNotes,
 }
 
 // skinPacks holds each parsed built-in skin pack by its config id.
@@ -40,6 +45,48 @@ func skinKnownFont(name string) bool {
 	return fonts.Known(name) || name == fonts.Antonio || name == fonts.C64
 }
 
+// loadSkinPackFiles reads extra files bundled for pack id from skinpacks/<id>/ in fsys, keyed by
+// each file's base name. A missing directory is not an error and returns nil.
+func loadSkinPackFiles(fsys fs.FS, id string) (map[string][]byte, error) {
+	dir := path.Join("skinpacks", id)
+	entries, err := fs.ReadDir(fsys, dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	files := make(map[string][]byte, len(entries))
+	for _, e := range entries {
+		if e.IsDir() {
+			continue
+		}
+		data, err := fs.ReadFile(fsys, path.Join(dir, e.Name()))
+		if err != nil {
+			return nil, err
+		}
+		files[e.Name()] = data
+	}
+	if len(files) == 0 {
+		return nil, nil
+	}
+	return files, nil
+}
+
+// loadSkinPackFromFS reads skinpacks/<id>.json and any files in skinpacks/<id>/ from fsys and
+// parses them through skinpack.Parse.
+func loadSkinPackFromFS(fsys fs.FS, id string, opt skinpack.Options) (*skinpack.Pack, []string, error) {
+	data, err := fs.ReadFile(fsys, path.Join("skinpacks", id+".json"))
+	if err != nil {
+		return nil, nil, err
+	}
+	files, err := loadSkinPackFiles(fsys, id)
+	if err != nil {
+		return nil, nil, err
+	}
+	return skinpack.Parse(data, files, opt)
+}
+
 func init() {
 	skins = make([]skinChoice, 0, len(builtinSkinOrder)+1)
 	skins = append(skins, skinChoice{label: "None", value: skinNone})
@@ -48,11 +95,7 @@ func init() {
 
 	opt := skinpack.Options{KnownFont: skinKnownFont}
 	for _, id := range builtinSkinOrder {
-		data, err := embeddedSkinPacks.ReadFile("skinpacks/" + id + ".json")
-		if err != nil {
-			panic(fmt.Sprintf("display: read built-in skin pack %q: %v", id, err))
-		}
-		pack, warnings, err := skinpack.Parse(data, nil, opt)
+		pack, warnings, err := loadSkinPackFromFS(embeddedSkinPacks, id, opt)
 		if err != nil {
 			panic(fmt.Sprintf("display: parse built-in skin pack %q: %v", id, err))
 		}

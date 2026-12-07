@@ -3516,6 +3516,15 @@ func (d *Display) frame() (next time.Duration) {
 		if s.slideshow == nil {
 			s.slideshowTrouble = home.Get().SlideshowTrouble()
 		}
+	} else if s.showDash && s.dashMode == config.DashboardDrawn {
+		if p := skinPack(); p != nil && p.Background.Kind == "slideshow" {
+			s.slideshow = d.bgSized.of(home.Get().SlideshowBackground(), d.r.w, d.r.h)
+			if home.Get().SlideshowMode() == config.SlideshowBackground && !s.redClock {
+				if art, _ := sceneArt(now, d.r.w, d.r.h); art != nil {
+					s.slideshow = art
+				}
+			}
+		}
 	}
 	wait := home.Get().SlideshowIdleTimeout()
 	d.mu.Lock()

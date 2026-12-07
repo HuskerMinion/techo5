@@ -9,6 +9,7 @@ import (
 	"image/png"
 	"path/filepath"
 	"testing"
+	"testing/fstest"
 
 	"github.com/HuskerMinion/techo5/echod/internal/config"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/dashboard"
@@ -92,6 +93,18 @@ func makeCheckerPNG(t *testing.T, a, b color.RGBA) []byte {
 	var buf bytes.Buffer
 	if err := png.Encode(&buf, img); err != nil {
 		t.Fatalf("encode checker png: %v", err)
+	}
+	return buf.Bytes()
+}
+
+// makeSolidPNG encodes a w-by-h PNG filled with a single opaque color c.
+func makeSolidPNG(t *testing.T, w, h int, c color.RGBA) []byte {
+	t.Helper()
+	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	fillCanvas(img, c)
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatalf("encode solid png: %v", err)
 	}
 	return buf.Bytes()
 }
@@ -574,4 +587,234 @@ func TestTileOnStylesAndReadability(t *testing.T) {
 			t.Errorf("drawn brightness fill %v contrast against %v = %.2f, want >= 4.5", px, ink, c)
 		}
 	})
+}
+
+// With no skin, or with a built-in skin whose pack sets no card fields, cardTwo() draws
+// byte-for-byte identically to roundFill().
+func TestCardTwoNoPackMatchesRoundFill(t *testing.T) {
+	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	old := skinPreview
+	t.Cleanup(func() { skinPreview = old })
+
+	bg := rgb(0x101824)
+	top := rgb(0x283a52)
+	bot := rgb(0x1a2636)
+	box := image.Rect(20, 20, 220, 120)
+
+	for _, sk := range []string{skinNone, skinPrairie} {
+		skinPreview = sk
+		pGot, got := newTestPaint(260, 160, bg)
+		pGot.cardTwo(box, 18, top, bot)
+
+		pWant, want := newTestPaint(260, 160, bg)
+		pWant.roundFill(box, 18, top, bot)
+
+		if !bytes.Equal(got.Pix, want.Pix) {
+			t.Errorf("skin %q: cardTwo() differs from roundFill()", sk)
+		}
+	}
+}
+
+// cardTwo applies a pack's radius, outline, gradient, and solid flat-fill overrides to two-color
+// cards.
+func TestCardTwoRadiusOutlineGradientAndSolid(t *testing.T) {
+	box := image.Rect(40, 40, 200, 120)
+	bg := rgb(0x101824)
+	top := rgb(0x284060)
+	bot := rgb(0x385878)
+
+	t.Run("radius and outline", func(t *testing.T) {
+		installTestSkinPack(t, `{
+			"skin": 1,
+			"id": "testtwoout",
+			"name": "Two Outline",
+			"colors": {
+				"ground": "#101824",
+				"accent": "#f4c45a",
+				"text": "#f5f7fa",
+				"dim": "#b8c4d4",
+				"rules": "#6699cc",
+				"card": "#284060"
+			},
+			"card": {
+				"radius": 0,
+				"outline": 2
+			}
+		}`, nil)
+		p, img := newTestPaint(260, 180, bg)
+		p.cardTwo(box, 18, top, bot)
+		if got, want := img.RGBAAt(40, 80), rgb(0x6699cc); got != want {
+			t.Errorf("cardTwo outline edge = %v, want rules color %v", got, want)
+		}
+		if got := img.RGBAAt(42, 42); got == bg {
+			t.Errorf("cardTwo radius 0 corner = %v, want filled", got)
+		}
+	})
+
+	t.Run("gradient uses pack gradient color", func(t *testing.T) {
+		installTestSkinPack(t, `{
+			"skin": 1,
+			"id": "testtwograd",
+			"name": "Two Gradient",
+			"colors": {
+				"ground": "#101824",
+				"accent": "#f4c45a",
+				"text": "#f5f7fa",
+				"dim": "#b8c4d4",
+				"rules": "#4b6484",
+				"card": "#284060"
+			},
+			"card": {
+				"radius": 6,
+				"fill": "gradient",
+				"gradient": "#0a1018"
+			}
+		}`, nil)
+		p, img := newTestPaint(260, 180, bg)
+		p.cardTwo(box, 18, top, bot)
+		topPx := img.RGBAAt(120, 41)
+		botPx := img.RGBAAt(120, 119)
+		if botPx.B >= topPx.B {
+			t.Errorf("cardTwo gradient bottom %v is not darker than top %v", botPx, topPx)
+		}
+		if botPx.B >= bot.B {
+			t.Errorf("cardTwo gradient bottom %v did not replace caller bottom %v", botPx, bot)
+		}
+	})
+
+	t.Run("solid flattens two-color card to top", func(t *testing.T) {
+		installTestSkinPack(t, `{
+			"skin": 1,
+			"id": "testtwosolid",
+			"name": "Two Solid",
+			"colors": {
+				"ground": "#101824",
+				"accent": "#f4c45a",
+				"text": "#f5f7fa",
+				"dim": "#b8c4d4",
+				"rules": "#4b6484",
+				"card": "#284060"
+			},
+			"card": {
+				"fill": "solid"
+			}
+		}`, nil)
+		p, img := newTestPaint(260, 180, bg)
+		p.cardTwo(box, 18, top, bot)
+		topPx := img.RGBAAt(120, 41)
+		botPx := img.RGBAAt(120, 119)
+		if topPx != top || botPx != top {
+			t.Errorf("cardTwo solid pixels top=%v bot=%v, want both %v", topPx, botPx, top)
+		}
+	})
+}
+
+// A skin pack with background.kind "image" draws its scaled image behind the drawn dashboard on
+// rectangular screens while leaving the round Spot screen's plain background unchanged.
+func TestDashBackgroundImage(t *testing.T) {
+	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	bgImgCol := rgb(0x14263a)
+	bgPNG := makeSolidPNG(t, 16, 16, bgImgCol)
+
+	installTestSkinPack(t, `{
+		"skin": 1,
+		"id": "testdashbgimg",
+		"name": "Dash Image",
+		"colors": {
+			"ground": "#101824",
+			"accent": "#f4c45a",
+			"text": "#f5f7fa",
+			"dim": "#b8c4d4",
+			"rules": "#4b6484",
+			"card": "#1f334d"
+		},
+		"background": {
+			"kind": "image",
+			"image": "bg.png"
+		}
+	}`, map[string][]byte{"bg.png": bgPNG})
+
+	drawn := dashboard.Drawn{
+		Sections: []dashboard.Section{
+			{Blocks: []dashboard.Block{{Tiles: []dashboard.Tile{{Name: "Desk", On: false}}}}},
+		},
+	}
+
+	p, img := newTestPaint(320, 200, rgb(0x000000))
+	p.dashPage(drawn, 0, dashAdjusting{}, img.Rect, "", "")
+	if got := img.RGBAAt(4, 4); got != bgImgCol {
+		t.Errorf("dashPage image background pixel = %v, want %v", got, bgImgCol)
+	}
+
+	pSpot, imgSpot := newTestPaint(320, 200, rgb(0x000000))
+	pSpot.round = true
+	pSpot.dashPage(drawn, 0, dashAdjusting{}, imgSpot.Rect, "", "")
+	if got, want := imgSpot.RGBAAt(4, 4), rgb(0x101824); got != want {
+		t.Errorf("Spot dashPage background pixel = %v, want plain ground %v", got, want)
+	}
+}
+
+// loadSkinPackFromFS reads pack files from skinpacks/<id>/ keyed by base name and passes them
+// through skinpack.Parse, while packs without a directory load with nil files.
+func TestLoadSkinPackFiles(t *testing.T) {
+	texPNG := makeSolidPNG(t, 8, 8, rgb(0x1c2a3e))
+	manifest := `{
+		"skin": 1,
+		"id": "sample",
+		"name": "Sample",
+		"colors": {
+			"ground": "#101824",
+			"accent": "#f4c45a",
+			"text": "#f5f7fa",
+			"dim": "#b8c4d4",
+			"rules": "#4b6484",
+			"card": "#1c2a3e"
+		},
+		"card": {
+			"radius": 4,
+			"fill": "texture",
+			"texture": "grain.png"
+		}
+	}`
+	plainManifest := `{
+		"skin": 1,
+		"id": "plain",
+		"name": "Plain",
+		"colors": {
+			"ground": "#101824",
+			"accent": "#f4c45a",
+			"text": "#f5f7fa",
+			"dim": "#b8c4d4",
+			"rules": "#4b6484"
+		}
+	}`
+
+	fsys := fstest.MapFS{
+		"skinpacks/sample.json":      &fstest.MapFile{Data: []byte(manifest)},
+		"skinpacks/sample/grain.png": &fstest.MapFile{Data: texPNG},
+		"skinpacks/plain.json":       &fstest.MapFile{Data: []byte(plainManifest)},
+	}
+	opt := skinpack.Options{KnownFont: skinKnownFont}
+
+	pack, warnings, err := loadSkinPackFromFS(fsys, "sample", opt)
+	if err != nil {
+		t.Fatalf("loadSkinPackFromFS(sample): %v", err)
+	}
+	if len(warnings) > 0 {
+		t.Errorf("loadSkinPackFromFS(sample) warnings = %v", warnings)
+	}
+	if !bytes.Equal(pack.Files["grain.png"], texPNG) {
+		t.Errorf("pack.Files[grain.png] len = %d, want %d", len(pack.Files["grain.png"]), len(texPNG))
+	}
+
+	plain, warnings, err := loadSkinPackFromFS(fsys, "plain", opt)
+	if err != nil {
+		t.Fatalf("loadSkinPackFromFS(plain): %v", err)
+	}
+	if len(warnings) > 0 {
+		t.Errorf("loadSkinPackFromFS(plain) warnings = %v", warnings)
+	}
+	if len(plain.Files) != 0 {
+		t.Errorf("plain pack has unexpected files: %v", plain.Files)
+	}
 }

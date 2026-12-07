@@ -21,20 +21,32 @@ func TestEmbeddedSkinPacksMatchConstants(t *testing.T) {
 		t.Fatalf("read embedded skinpacks dir: %v", err)
 	}
 
+	constants := []string{
+		skinLCARS, skinEInk, skinSynthwave, skinHAL, skinC64,
+		skinBASIC, skinControl, skinPrairie, skinPlain, skinEarthrise,
+		skinFieldNotes,
+	}
+	allowed := make(map[string]bool, len(constants))
+	for _, id := range constants {
+		allowed[id] = true
+	}
+
 	opt := skinpack.Options{KnownFont: skinKnownFont}
 	embedded := make(map[string]bool, len(entries))
 	for _, e := range entries {
 		name := e.Name()
-		if e.IsDir() || !strings.HasSuffix(name, ".json") {
+		if e.IsDir() {
+			if !allowed[name] {
+				t.Errorf("unexpected directory %q in skinpacks/", name)
+			}
+			continue
+		}
+		if !strings.HasSuffix(name, ".json") {
 			t.Errorf("unexpected entry %q in skinpacks/", name)
 			continue
 		}
-		data, err := embeddedSkinPacks.ReadFile("skinpacks/" + name)
-		if err != nil {
-			t.Errorf("read %q: %v", name, err)
-			continue
-		}
-		pack, warnings, err := skinpack.Parse(data, nil, opt)
+		id := strings.TrimSuffix(name, ".json")
+		pack, warnings, err := loadSkinPackFromFS(embeddedSkinPacks, id, opt)
 		if err != nil {
 			t.Errorf("%s: Parse failed: %v", name, err)
 			continue
@@ -48,13 +60,7 @@ func TestEmbeddedSkinPacksMatchConstants(t *testing.T) {
 		embedded[pack.ID] = true
 	}
 
-	constants := []string{
-		skinLCARS, skinEInk, skinSynthwave, skinHAL, skinC64,
-		skinBASIC, skinControl, skinPrairie, skinPlain, skinEarthrise,
-	}
-	allowed := make(map[string]bool, len(constants))
 	for _, id := range constants {
-		allowed[id] = true
 		if !embedded[id] {
 			t.Errorf("skin constant %q has no embedded pack", id)
 		}
@@ -89,6 +95,7 @@ func TestBuiltinSkinsTableAndLooks(t *testing.T) {
 		{label: "Control room", value: skinControl, font: "inter"},
 		{label: "Big and plain", value: skinPlain, font: "inter"},
 		{label: "Earthrise", value: skinEarthrise, font: "inter"},
+		{label: "Field notes", value: skinFieldNotes, font: "googlesansflex"},
 	}
 	if len(skins) != len(wantSkins) {
 		t.Fatalf("len(skins) = %d, want %d", len(skins), len(wantSkins))
@@ -115,6 +122,7 @@ func TestBuiltinSkinsTableAndLooks(t *testing.T) {
 		{skinControl, preset("Control room", 0x111418, 0x52e07c, 0xf4f6f8, 0xbcc3cc, 0x3b434d), nil, "controlroom"},
 		{skinPlain, preset("Big and plain", 0x000000, 0xffd60a, 0xffffff, 0xe6e6e6, 0x5a5a5a), nil, ""},
 		{skinEarthrise, preset("Earthrise", 0x000000, 0x7fb2ff, 0xffffff, 0xd2d8e2, 0x39424f), nil, "earthrise"},
+		{skinFieldNotes, preset("Field notes", 0xefe8d8, 0x1d4f91, 0x1f2328, 0x4f5661, 0xcfc5b0), nil, ""},
 	}
 	if len(skinLooks) != len(wantLooks) {
 		t.Fatalf("len(skinLooks) = %d, want %d", len(skinLooks), len(wantLooks))

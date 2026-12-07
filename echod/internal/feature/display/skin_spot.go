@@ -10,7 +10,7 @@ import "image/color"
 // palette never takes the muted reds (colMuted, colMutedSoft) or the camera's green, and while the
 // microphones are off, the camera is on or the red night clock is up, the filter is off too
 // (unskinned), so that red stays red. Listening, thinking and replying turn to the skin's color with
-// everything else.
+// everything else. The Spot leaves its background as it is for all skin pack background kinds.
 
 // spotColors are the round screen's colors as they are without a skin.
 var spotColors = struct{ ground, text, dim, track, accent, timer color.RGBA }{

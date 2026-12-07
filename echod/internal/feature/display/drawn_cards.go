@@ -59,6 +59,46 @@ func (r *paint) palette(t dashboard.Theme) dashPal {
 		rad: float64(r.s(t.Radius))}
 }
 
+// dashBackground fills the drawn dashboard's canvas behind its cards according to the active skin
+// pack's background kind. The Spot keeps its plain background for all kinds so the round screen's
+// layout and contrast stay unchanged.
+func (r *paint) dashBackground(pal dashPal) {
+	if r.round {
+		fillCanvas(r.dst, pal.bg)
+		return
+	}
+	p := skinPack()
+	if p == nil {
+		fillCanvas(r.dst, pal.bg)
+		return
+	}
+	switch p.Background.Kind {
+	case "image":
+		if img := skinBgImage(p, r.w, r.h); img != nil {
+			draw.Draw(r.dst, r.dst.Rect, img, image.Point{}, draw.Src)
+			return
+		}
+	case "slideshow":
+		if r.dashSlideshow != nil {
+			if r.dashSlideshow.Bounds().Size() == r.dst.Rect.Size() {
+				draw.Draw(r.dst, r.dst.Rect, r.dashSlideshow, r.dashSlideshow.Bounds().Min, draw.Src)
+			} else {
+				picscale.CatmullRom.Scale(r.dst, r.dst.Rect, r.dashSlideshow, cover(r.dashSlideshow.Bounds(), r.dst.Rect), draw.Src)
+			}
+			// Dim the photo with the same 90-alpha wash the home clock lays behind words, using
+			// the dark ground even when a light theme is active (as onPhoto does).
+			ground := walnut
+			if !dark() {
+				ground = cream
+			}
+			wash := color.RGBAModel.Convert(color.NRGBA{ground.R, ground.G, ground.B, 90}).(color.RGBA)
+			washOver(r.dst, r.dst.Rect, wash)
+			return
+		}
+	}
+	fillCanvas(r.dst, pal.bg)
+}
+
 // dashPage draws a drawn dashboard into area, scrolled down by scroll: the whole panel on the Show,
 // the part of the Spot's round one a column fits in. size is the Dashboard tiles setting: "" for the
 // usual size, "large" for taller tiles across the whole width, and "fill" for a view of a few tiles laid out
@@ -68,7 +108,7 @@ func (r *paint) dashPage(v dashboard.Drawn, scroll int, adj dashAdjusting, area 
 	pal := r.palette(v.Theme)
 	r.bigTiles = size == "large" || size == "fill"
 	r.nameBelow = layout == "below"
-	fillCanvas(r.dst, pal.bg)
+	r.dashBackground(pal)
 	fc := r.faces()
 	if len(v.Sections) == 0 {
 		msg := v.Problem

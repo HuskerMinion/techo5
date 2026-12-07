@@ -73,11 +73,13 @@ type paint struct {
 
 	// The drawn dashboard's tiles where they were last drawn, and how far it can scroll; bigTiles is
 	// the Dashboard tiles setting asking for them larger, and nameBelow the Dashboard tile layout asking
-	// for the name under the badge, for the frame being drawn.
-	dashTiles   []dashTile
-	dashContent int
-	bigTiles    bool
-	nameBelow   bool
+	// for the name under the badge, for the frame being drawn. dashSlideshow holds the Show's active
+	// slideshow photo while drawing a dashboard whose skin asks for a slideshow background.
+	dashTiles     []dashTile
+	dashContent   int
+	bigTiles      bool
+	nameBelow     bool
+	dashSlideshow *image.RGBA
 
 	// The color sheet's parts and the sheet itself where they were last drawn, under zmu: empty while
 	// no sheet is up (color_sheet.go).
@@ -682,9 +684,10 @@ func (r *paint) picker(p pickerView, scroll int) int {
 		scroll = 0
 	}
 
-	r.roundShadow(card, r.cardRad(), r.sf(26), r.s(10), shadowAlpha()*1.2)
-	r.roundFill(card, r.cardRad(), surface(4), surface(3))
-	r.roundHighlight(card, r.cardRad())
+	crad := r.cardRadius(card, r.cardRad())
+	r.roundShadow(card, crad, r.sf(26), r.s(10), shadowAlpha()*1.2)
+	r.cardTwo(card, r.cardRad(), surface(4), surface(3))
+	r.roundHighlight(card, crad)
 	// The card before its choices go on, to clip a scrolled list back to its window after.
 	var under []uint8
 	if scrolls {

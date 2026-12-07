@@ -103,7 +103,8 @@ func (r *renderer) settingsBase(sel category, title, blurb string) {
 			// The card floats above the rail: its shadow falls across the raised one's end, which the
 			// kept shell (drawn before the rail) cannot hold, so that sliver is laid on again here.
 			px0, py0, px1, py1 := rectF(pill)
-			r.roundShadowIn(r.nextCard(r.w, r.h), r.cardRad(), r.sf(22), r.s(8), shadowAlpha(), pill.Inset(-1), func(x, y int) float64 {
+			next := r.nextCard(r.w, r.h)
+			r.roundShadowIn(next, r.cardRadius(next, r.cardRad()), r.sf(22), r.s(8), shadowAlpha(), pill.Inset(-1), func(x, y int) float64 {
 				return clamp01(0.5 - rrDist(float64(x)+0.5, float64(y)+0.5, px0, py0, px1, py1, rad))
 			})
 			fg, face = onAccent(), fc.navBold
@@ -136,17 +137,18 @@ func (r *renderer) settingsShell() {
 	fc := r.faces()
 	r.vgradient(r.dst.Bounds(), shift(walnut, 7), shift(walnut, -3))
 	done := image.Rect(r.s(12), r.h-r.s(66), r.railW()-r.s(10), r.h-r.s(16))
-	rad := r.sf(25)
+	rad := r.cardRadius(done, r.sf(25))
 	r.roundShadow(done, rad, r.sf(8), r.s(3), shadowAlpha()*0.6)
-	r.roundFill(done, rad, surface(3), surface(2))
+	r.cardTwo(done, r.sf(25), surface(3), surface(2))
 	r.roundStroke(done, rad, r.sf(100)/100*1.2, ember)
 	r.text(fc.button, tr("done"), done.Min.X+(done.Dx()-r.width(fc.button, tr("done")))/2, done.Min.Y+r.s(33), cream)
 
 	// The card, floating over the ground.
 	card := r.nextCard(r.w, r.h)
-	r.roundShadow(card, r.cardRad(), r.sf(22), r.s(8), shadowAlpha())
-	r.roundFill(card, r.cardRad(), surface(2), surface(1))
-	r.roundHighlight(card, r.cardRad())
+	crad := r.cardRadius(card, r.cardRad())
+	r.roundShadow(card, crad, r.sf(22), r.s(8), shadowAlpha())
+	r.cardTwo(card, r.cardRad(), surface(2), surface(1))
+	r.roundHighlight(card, crad)
 
 	if r.shell == nil || r.shell.Rect != r.dst.Rect {
 		r.shell = image.NewRGBA(r.dst.Rect)

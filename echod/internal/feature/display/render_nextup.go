@@ -99,7 +99,7 @@ func (r *renderer) drawNextUp(s scene) {
 		defer func() { r.over.photo = photo }()
 	}
 	box, two := r.nextUpRect(s)
-	r.roundRect(box, r.s(18), calWash(16))
+	r.cardRect(box, r.s(18), calWash(16))
 	col := c.color
 	if s.nightDim {
 		// The night light: no filled accent or bright calendar color to light the room.

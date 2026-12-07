@@ -18,17 +18,18 @@ import (
 // chooses.
 
 const (
-	skinNone      = ""
-	skinLCARS     = "lcars"
-	skinEInk      = "eink"
-	skinSynthwave = "synthwave"
-	skinHAL       = "hal9000"
-	skinC64       = "c64"
-	skinBASIC     = "techo5basic"
-	skinControl   = "controlroom"
-	skinPrairie   = "prairie"
-	skinPlain     = "bigplain"
-	skinEarthrise = "earthrise"
+	skinNone       = ""
+	skinLCARS      = "lcars"
+	skinEInk       = "eink"
+	skinSynthwave  = "synthwave"
+	skinHAL        = "hal9000"
+	skinC64        = "c64"
+	skinBASIC      = "techo5basic"
+	skinControl    = "controlroom"
+	skinPrairie    = "prairie"
+	skinPlain      = "bigplain"
+	skinEarthrise  = "earthrise"
+	skinFieldNotes = "fieldnotes"
 )
 
 // skinChoice is one option in the screen skin select: the label shown, the id saved in config, and

@@ -13,6 +13,7 @@ import (
 	"sync"
 
 	"github.com/HuskerMinion/techo5/echod/internal/feature/dashboard"
+	"github.com/HuskerMinion/techo5/echod/internal/lib/picscale"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/skinpack"
 )
 
@@ -31,10 +32,25 @@ var cardTextures struct {
 	by map[string]cardTexEntry
 }
 
+type skinBgKey struct {
+	id, name string
+	w, h     int
+}
+
+type skinBgEntry struct {
+	pack *skinpack.Pack
+	img  *image.RGBA
+}
+
+var skinBgImages struct {
+	mu sync.Mutex
+	by map[skinBgKey]skinBgEntry
+}
+
 // cardHasLook reports whether c overrides any card rendering attribute handled on the CPU.
 // Glow and blur are ignored here and left for stage 3.
 func cardHasLook(c skinpack.Card) bool {
-	return c.RadiusSet || c.Fill == "gradient" || c.Fill == "texture" || c.Outline > 0 || c.Shadow > 0
+	return c.RadiusSet || c.Fill == "solid" || c.Fill == "gradient" || c.Fill == "texture" || c.Outline > 0 || c.Shadow > 0
 }
 
 // cardRadius returns the corner radius to draw b with: the skin pack's scaled radius capped at
@@ -48,13 +64,19 @@ func (r *paint) cardRadius(b image.Rectangle, rad float64) float64 {
 	return min(cr, float64(min(b.Dx(), b.Dy()))/2)
 }
 
-// card draws a rounded card panel in b using the active skin pack's card fields (shadow, radius,
-// fill gradient or tiled texture, and outline). With no pack, or a pack whose card fields are all
-// unset, it calls roundFill(b, rad, c, c) directly.
+// card draws a rounded single-color card panel in b using the active skin pack's card fields.
 func (r *paint) card(b image.Rectangle, rad float64, c color.RGBA) {
+	r.cardTwo(b, rad, c, c)
+}
+
+// cardTwo draws a rounded two-color card panel in b using the active skin pack's card fields
+// (shadow, radius, fill solid/gradient/texture, and outline). With no pack, or a pack whose card
+// fields are all unset, it calls roundFill(b, rad, top, bottom) directly so built-in skins and
+// the default look stay byte-for-byte identical.
+func (r *paint) cardTwo(b image.Rectangle, rad float64, top, bottom color.RGBA) {
 	p := skinPack()
 	if p == nil || !cardHasLook(p.Card) {
-		r.roundFill(b, rad, c, c)
+		r.roundFill(b, rad, top, bottom)
 		return
 	}
 	if b.Empty() {
@@ -73,18 +95,47 @@ func (r *paint) card(b image.Rectangle, rad float64, c color.RGBA) {
 	}
 	switch p.Card.Fill {
 	case "gradient":
-		r.roundFill(b, rad, c, rgb(p.Card.Gradient))
+		r.roundFill(b, rad, top, rgb(p.Card.Gradient))
+	case "solid":
+		r.roundFill(b, rad, top, top)
 	case "texture":
-		r.roundFill(b, rad, c, c)
+		r.roundFill(b, rad, top, bottom)
 		if tex := cardTexture(p); tex != nil {
 			r.cardTextureOverlay(b, rad, tex)
 		}
 	default:
-		r.roundFill(b, rad, c, c)
+		r.roundFill(b, rad, top, bottom)
 	}
 	if p.Card.Outline > 0 {
 		r.roundStroke(b, rad, r.sk()*p.Card.Outline, ember)
 	}
+}
+
+// skinBgImage decodes a skin pack's background image, crops it to cover a w-by-h canvas, and
+// caches the scaled RGBA image per pack id, image name, and screen size so it is scaled once.
+func skinBgImage(p *skinpack.Pack, w, h int) *image.RGBA {
+	if p == nil || p.Background.Kind != "image" || p.Background.Image == "" || w <= 0 || h <= 0 {
+		return nil
+	}
+	key := skinBgKey{id: p.ID, name: p.Background.Image, w: w, h: h}
+	skinBgImages.mu.Lock()
+	defer skinBgImages.mu.Unlock()
+	if e, ok := skinBgImages.by[key]; ok && e.pack == p {
+		return e.img
+	}
+	var out *image.RGBA
+	if raw := p.Files[p.Background.Image]; len(raw) > 0 {
+		if src, _, err := image.Decode(bytes.NewReader(raw)); err == nil && !src.Bounds().Empty() {
+			dst := image.NewRGBA(image.Rect(0, 0, w, h))
+			picscale.CatmullRom.Scale(dst, dst.Rect, src, cover(src.Bounds(), dst.Rect), draw.Src)
+			out = dst
+		}
+	}
+	if skinBgImages.by == nil {
+		skinBgImages.by = make(map[skinBgKey]skinBgEntry)
+	}
+	skinBgImages.by[key] = skinBgEntry{pack: p, img: out}
+	return out
 }
 
 // cardTexture decodes a pack's card texture image once per pack id and caches it as NRGBA so

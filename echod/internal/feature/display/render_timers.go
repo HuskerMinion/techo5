@@ -196,7 +196,7 @@ func (r *renderer) timerBanner(s scene, y int) {
 	r.setTimersAt(image.Rect(x, top, end, bot).Inset(-r.s(8)))
 	for _, t := range shown {
 		b := image.Rect(x, top, x+cw, bot)
-		r.roundRect(b, r.s(12), surface(4))
+		r.cardRect(b, r.s(12), surface(4))
 		left := timer.LeftText(t.Left)
 		lw := r.width(r.body, left)
 		base := b.Max.Y - r.s(18)

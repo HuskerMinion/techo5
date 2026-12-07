@@ -1,0 +1,28 @@
+{
+  "skin": 1,
+  "id": "fieldnotes",
+  "name": "Field notes",
+  "colors": {
+    "ground": "#efe8d8",
+    "card": "#f8f3e7",
+    "text": "#1f2328",
+    "dim": "#4f5661",
+    "accent": "#1d4f91",
+    "rules": "#cfc5b0",
+    "on": "#b5562a"
+  },
+  "font": "googlesansflex",
+  "card": {
+    "radius": 4,
+    "outline": 1,
+    "shadow": 0.35,
+    "fill": "texture",
+    "texture": "paper.png"
+  },
+  "on": {
+    "style": "outline"
+  },
+  "background": {
+    "kind": "color"
+  }
+}

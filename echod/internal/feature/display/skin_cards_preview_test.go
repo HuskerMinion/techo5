@@ -13,6 +13,9 @@ import (
 
 	"github.com/HuskerMinion/techo5/echod/internal/config"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/dashboard"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/home"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/timer"
+	"github.com/HuskerMinion/techo5/echod/internal/lib/hass"
 )
 
 // TestSkinCardsPreviews renders the drawn dashboard (in each of the four on styles) and a settings
@@ -102,6 +105,192 @@ func TestSkinCardsPreviews(t *testing.T) {
 			},
 		}, nil, 0)
 		writePNG("skin-cards-settings.png", img)
+	})
+}
+
+// TestFieldNotesPreviews renders the Field notes built-in skin across the home clock (classic with
+// a timer banner, weather with a next-up calendar card, and dashboard with upcoming events), the
+// calendar page, the settings sheet, the drawer, and the drawn dashboard. With SHOW_PREVIEW set,
+// each PNG is written there as skin-fieldnotes-*.png.
+func TestFieldNotesPreviews(t *testing.T) {
+	dir := os.Getenv("SHOW_PREVIEW")
+	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	oldPreview := skinPreview
+	t.Cleanup(func() {
+		skinPreview = oldPreview
+		_ = config.Set().Screen().TimerStyle(timerLine)
+		applyTheme(current())
+	})
+
+	skinPreview = skinFieldNotes
+	applyTheme(current())
+
+	at := time.Date(2026, 10, 4, 14, 7, 0, 0, time.Local)
+	weather := home.Weather{Condition: "partlycloudy", Temp: "72°", Humidity: "48%"}
+	forecast := []hass.Day{
+		{When: at, Condition: "partlycloudy", High: 75, Low: 54, HasHigh: true, HasLow: true, Rain: 10},
+		{When: at.AddDate(0, 0, 1), Condition: "sunny", High: 78, Low: 55, HasHigh: true, HasLow: true, Rain: 0},
+		{When: at.AddDate(0, 0, 2), Condition: "cloudy", High: 70, Low: 52, HasHigh: true, HasLow: true, Rain: 20},
+		{When: at.AddDate(0, 0, 3), Condition: "rainy", High: 64, Low: 49, HasHigh: true, HasLow: true, Rain: 70},
+		{When: at.AddDate(0, 0, 4), Condition: "sunny", High: 72, Low: 51, HasHigh: true, HasLow: true, Rain: 5},
+	}
+	events := []hass.Event{
+		{
+			Calendar: "calendar.home",
+			Summary:  "Field notes review",
+			Start:    at.Add(35 * time.Minute),
+			End:      at.Add(95 * time.Minute),
+		},
+		{
+			Calendar: "calendar.work",
+			Summary:  "Dinner with friends",
+			Start:    at.Add(4 * time.Hour),
+			End:      at.Add(6 * time.Hour),
+		},
+	}
+	timers := []timer.Countdown{
+		{ID: "t1", Name: "Sourdough", Left: 12*time.Minute + 34*time.Second, Total: 30 * time.Minute, Active: true, Local: true},
+		{ID: "t2", Name: "Tea", Left: 2*time.Minute + 15*time.Second, Total: 5 * time.Minute, Active: true, Local: true},
+	}
+
+	writePNG := func(name string, img *image.RGBA) {
+		if dir == "" {
+			return
+		}
+		f, err := os.Create(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := png.Encode(f, img); err != nil {
+			f.Close()
+			t.Fatal(err)
+		}
+		if err := f.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	t.Run("clock-classic", func(t *testing.T) {
+		_ = config.Set().Screen().TimerStyle(timerBanner)
+		img := image.NewRGBA(image.Rect(0, 0, showWide, showHigh))
+		r := newRenderer(img)
+		r.draw(scene{
+			now:     at,
+			phase:   "idle",
+			weather: weather,
+			timers:  timers,
+			style:   styleFacts{kind: styleClassic, chosen: true},
+		})
+		writePNG("skin-fieldnotes-clock-classic.png", img)
+	})
+
+	t.Run("clock-weather", func(t *testing.T) {
+		_ = config.Set().Screen().TimerStyle(timerCorner)
+		img := image.NewRGBA(image.Rect(0, 0, showWide, showHigh))
+		r := newRenderer(img)
+		r.draw(scene{
+			now:     at,
+			phase:   "idle",
+			weather: weather,
+			timers:  timers[:1],
+			style:   styleFacts{kind: styleWeather, chosen: true, days: forecast},
+			nextUp: &nextUpCard{
+				ev:    events[0],
+				color: color.RGBA{0x1d, 0x4f, 0x91, 0xff},
+				then:  &events[1],
+			},
+		})
+		writePNG("skin-fieldnotes-clock-weather.png", img)
+	})
+
+	t.Run("clock-dashboard", func(t *testing.T) {
+		_ = config.Set().Screen().TimerStyle(timerBanner)
+		img := image.NewRGBA(image.Rect(0, 0, showWide, showHigh))
+		r := newRenderer(img)
+		r.draw(scene{
+			now:     at,
+			phase:   "idle",
+			weather: weather,
+			timers:  timers[:1],
+			style: styleFacts{
+				kind:     styleDashboard,
+				chosen:   true,
+				days:     forecast,
+				next:     events,
+				calOrder: []string{"calendar.home", "calendar.work"},
+			},
+		})
+		writePNG("skin-fieldnotes-clock-dashboard.png", img)
+	})
+
+	t.Run("calendar", func(t *testing.T) {
+		img := image.NewRGBA(image.Rect(0, 0, showWide, showHigh))
+		r := newRenderer(img)
+		r.draw(scene{
+			now:          at,
+			phase:        "idle",
+			showCalendar: true,
+			cal: calendarView{
+				month:    time.Date(at.Year(), at.Month(), 1, 0, 0, 0, 0, at.Location()),
+				events:   events,
+				loaded:   true,
+				names:    map[string]string{"calendar.home": "Home", "calendar.work": "Work"},
+				order:    []string{"calendar.home", "calendar.work"},
+				now:      at,
+				forecast: forecast,
+			},
+		})
+		writePNG("skin-fieldnotes-calendar.png", img)
+	})
+
+	t.Run("settings", func(t *testing.T) {
+		img := image.NewRGBA(image.Rect(0, 0, showWide, showHigh))
+		r := newRenderer(img)
+		r.settingsPage(catDisplay, cardView{
+			title: categoryTitles[catDisplay],
+			blurb: categoryBlurbs[catDisplay],
+			rows: []settingRow{
+				{id: "skin", label: "Screen skin", kind: ctlChoice, value: "Field notes"},
+				{id: "bright", label: "Brightness", kind: ctlStepper, value: "80%"},
+				{id: "night", label: "Night clock", sub: "Dim the screen after bedtime", kind: ctlToggle, on: true},
+				{id: "font", label: "Font", kind: ctlChoice, value: "Google Sans Flex"},
+				{id: "weather", label: "Weather", kind: ctlToggle, on: false},
+			},
+		}, nil, 0)
+		writePNG("skin-fieldnotes-settings.png", img)
+	})
+
+	t.Run("drawer", func(t *testing.T) {
+		img := image.NewRGBA(image.Rect(0, 0, showWide, showHigh))
+		r := newRenderer(img)
+		r.draw(scene{
+			now:        at,
+			phase:      "idle",
+			weather:    weather,
+			showDrawer: true,
+			drawerTab:  drawerRadio,
+			radio: home.Radio{
+				Configured: true,
+				Source:     config.RadioFavorites,
+				Stations:   []string{"KEXP 90.3", "SomaFM Groove Salad", "BBC Radio 6 Music"},
+				Now:        "KEXP 90.3",
+				Playing:    true,
+			},
+		})
+		writePNG("skin-fieldnotes-drawer.png", img)
+	})
+
+	t.Run("dash", func(t *testing.T) {
+		img := image.NewRGBA(image.Rect(0, 0, showWide, showHigh))
+		r := newRenderer(img)
+		r.draw(scene{
+			now:      at,
+			phase:    "idle",
+			showDash: true,
+			dashMode: config.DashboardDrawn,
+			drawn:    skinCardsPreviewDashboard(),
+		})
+		writePNG("skin-fieldnotes-dash.png", img)
 	})
 }
 
