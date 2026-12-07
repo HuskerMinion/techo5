@@ -114,7 +114,7 @@ func (t *trimmer) step() bool {
 
 // trimDue reports whether a trim should run at now: the wall clock is set, it is inside the
 // overnight quiet hours, nothing is keeping the device busy, and at least a week has passed since
-// the last attempt (or none has run yet).
+// the last attempt (or none has run yet, or the saved time lies in the future from a wrong clock).
 func trimDue(now, last time.Time, busy bool) bool {
 	if busy || !clockSet(now) {
 		return false
@@ -122,7 +122,7 @@ func trimDue(now, last time.Time, busy bool) bool {
 	if h := now.Hour(); h < trimFrom || h >= trimTo {
 		return false
 	}
-	return last.IsZero() || now.Sub(last) >= trimEvery
+	return last.IsZero() || last.After(now) || now.Sub(last) >= trimEvery
 }
 
 // clockSet reports whether the wall clock can be trusted, matching diag and wifiquiet: until NTP

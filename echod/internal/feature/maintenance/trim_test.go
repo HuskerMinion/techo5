@@ -49,6 +49,8 @@ func TestTrimDue(t *testing.T) {
 		{at(7, 3, 15), at(7, 3, 0), false, false, "trimmed earlier tonight"},
 		{at(14, 2, 59), at(7, 3, 0), false, false, "one minute short of a week"},
 		{at(14, 3, 0), at(7, 3, 0), false, true, "one week later"},
+		{at(7, 3, 0), at(8, 3, 0), false, true, "last trim in the future"},
+		{at(7, 14, 0), at(8, 3, 0), false, false, "last trim in the future outside quiet hours"},
 	}
 	for _, c := range cases {
 		if got := trimDue(c.now, c.last, c.busy); got != c.want {
