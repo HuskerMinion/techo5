@@ -288,6 +288,7 @@ func (f *Feature) Run(ctx context.Context) error {
 // watch reads the camera until the switch goes off or the camera is taken away (the mute, the
 // shutter), and asks again after a while in the second case.
 func (f *Feature) watch(ctx context.Context) {
+	saidOff := false
 	for On() && ctx.Err() == nil {
 		// Listening from before the ask: a mute button held between a refusal and the listening
 		// would otherwise go unheard, and the room unwatched until the next restart.
@@ -311,6 +312,11 @@ func (f *Feature) watch(ctx context.Context) {
 				continue
 			}
 			stop()
+			if errCameraOff != nil && errors.Is(err, errCameraOff) && !saidOff {
+				// Said once until the camera comes: the retry below asks again every few seconds.
+				slog.Info("presence: the panel's camera is off; motion, person and turning the screen on for somebody near need Camera streaming switched on in Home Assistant")
+				saidOff = true
+			}
 			slog.Debug("presence: the camera is not available", "err", err)
 			if !f.pause(ctx, retry) {
 				return
@@ -318,6 +324,7 @@ func (f *Feature) watch(ctx context.Context) {
 			continue
 		}
 		stop()
+		saidOff = false
 		f.watchFor(ctx, release)
 	}
 }

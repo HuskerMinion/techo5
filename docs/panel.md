@@ -49,6 +49,9 @@ Android does for the app instead:
 - **Android camera.** Where Android exposes a front camera, Home Assistant gets a camera entity and
   a **Camera streaming** switch without a permission prompt at app start. Turning the switch on asks
   for camera access on the panel screen; turning it off ends capture and discards the cached still.
+  Everything that watches the room through the camera needs **Camera streaming** on as well: the
+  **Motion** and **Person** sensors, and the screen coming on when somebody comes near. With it off
+  they see nothing, and the log says so once.
   With a camera login and the switch on, it serves RTP/JPEG over RTSP on port 8554. The app selects
   1280×720 preview where advertised, falling back to 640×480, and sends Android's JPEG without decoding and
   re-encoding it in the daemon. A separate full-size still request uses the camera's largest
