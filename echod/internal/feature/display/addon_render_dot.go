@@ -31,3 +31,6 @@ func RenderAddonSceneHeld(string, string, string, bool, addonapi.Block, func(*ad
 	func(string) (time.Duration, time.Duration, bool)) (*image.RGBA, error) {
 	return nil, errors.New("display: a Dot's build draws no screen")
 }
+
+// SkinFontKnown reports false on a Dot's build, which has no screen.
+func SkinFontKnown(string) bool { return false }

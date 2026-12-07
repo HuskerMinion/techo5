@@ -5,7 +5,8 @@
 // command from Home Assistant, a button press, a timer ringing, new settings, a settings test, what
 // the media it started is doing (media.state), taps, swipes and the back gesture on its page and card,
 // somebody talking to the device (voice), and the Home Assistant values it reads (ha.state), with its
-// Home Assistant calls logged. Its scenes are checked as the device checks them, and said in the log.
+// Home Assistant calls logged. Its scenes and skin are checked as the device checks them, and said in
+// the log.
 //
 //	techo5-addon-fake -manifest addon.json [-settings values.json] [-socket path] [-library use=DIR] [-- program args...]
 //
@@ -118,6 +119,7 @@ func runWith(manifest, values, socket, family string, program []string, in io.Re
 	// A dot has no screen, and refuses the screen's and libraries' ops as a device does.
 	if family != "dot" {
 		s.SetScreen(fakeScreen{d: d})
+		s.SetSkin(fakeSkin{d: d})
 		s.SetPanel(serve.NopPanel{})
 		s.SetLibrary(&fakeLibrary{dirs: libs})
 	}

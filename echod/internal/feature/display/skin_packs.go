@@ -42,6 +42,10 @@ func skinKnownFont(name string) bool {
 	return fonts.Known(name) || name == fonts.Antonio || name == fonts.C64
 }
 
+// SkinFontKnown reports whether a skin pack may draw in name: every font on offer in the picker
+// plus the skin-only fonts that the display supports.
+func SkinFontKnown(name string) bool { return skinKnownFont(name) }
+
 // loadSkinPackFiles reads extra files bundled for pack id from skinpacks/<id>/ in fsys, keyed by
 // each file's base name. A missing directory is not an error and returns nil.
 func loadSkinPackFiles(fsys fs.FS, id string) (map[string][]byte, error) {
