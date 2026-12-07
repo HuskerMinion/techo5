@@ -23,12 +23,13 @@ for sk in "${skins[@]}"; do
 	[ "$v" = none ] && v=
 	mkdir -p "$tmp/$sk/show" "$tmp/$sk/spot"
 	echo "skins: rendering $sk..."
-	if ! (cd echod && PREVIEW_SKIN=$v SHOW_PREVIEW="$tmp/$sk/show" go test ./internal/feature/display >/dev/null 2>&1); then
-		echo "skins: the Show render in $sk failed"; exit 2
-	fi
-	if ! (cd echod && PREVIEW_SKIN=$v SPOT_PREVIEW="$tmp/$sk/spot" go test -tags spot ./internal/feature/display >/dev/null 2>&1); then
-		echo "skins: the Spot render in $sk failed"; exit 2
-	fi
+	# Some of the package's tests check the plain look and fail in a skin; the previews are drawn
+	# either way, so only a build that fails stops the run.
+	(cd echod && PREVIEW_SKIN=$v SHOW_PREVIEW="$tmp/$sk/show" go test ./internal/feature/display >"$tmp/log" 2>&1)
+	if grep -q 'build failed\|setup failed' "$tmp/log"; then echo "skins: the Show build in $sk failed"; exit 2; fi
+	(cd echod && PREVIEW_SKIN=$v SPOT_PREVIEW="$tmp/$sk/spot" go test -tags spot ./internal/feature/display >"$tmp/log" 2>&1)
+	if grep -q 'build failed\|setup failed' "$tmp/log"; then echo "skins: the Spot build in $sk failed"; exit 2; fi
+	echo "skins: $sk: $(find "$tmp/$sk" -name '*.png' | wc -l) screens, $(grep -c '^--- FAIL' "$tmp/log") Spot tests failing in it"
 	# The c64-techo5basic screen reads this machine's memory as it is drawn, so it is never the same twice.
 	(cd "$tmp/$sk" && find show spot -name '*.png' ! -name '*techo5basic*' -exec sha256sum {} +) |
 		awk -v sk="$sk" '{print sk, $2, $1}' >>"$tmp/all"
