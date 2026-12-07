@@ -71,6 +71,22 @@ func SkinFileDimensions(name string, b []byte) (int, int, error) {
 	return w, h, nil
 }
 
+// ValidSkinPack checks a pack and its files, by name, as the device checks them when the pack comes,
+// but for its font, which only the device knows: it answers what the device would set aside, or an
+// error naming every reason it would refuse the pack. An add-on's tests can hold its pack to it.
+func ValidSkinPack(pack []byte, files map[string][]byte) ([]string, error) {
+	for name, b := range files {
+		if _, _, err := SkinFileDimensions(name, b); err != nil {
+			return nil, err
+		}
+	}
+	_, warnings, err := skinpack.Parse(pack, files, skinpack.Options{})
+	if err != nil {
+		return warnings, bad("the skin pack is refused: %v", err)
+	}
+	return warnings, nil
+}
+
 // PutSkinFile gives the device one picture of the add-on's skin pack, by the name the pack gives it;
 // it is checked here first as the device checks it. It answers how much of MaxSkinBudget the add-on's
 // skin pictures take now.
