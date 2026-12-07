@@ -47,10 +47,14 @@ type dashPal struct {
 	rad                                 float64
 }
 
+// palette is the page's colors: the skin's when one is worn, else the house's theme. A skin is worn
+// while it has its pack: an add-on's skin chosen while the add-on is stopped wears none, so the
+// house's theme stays, as on the rest of the screen.
 func (r *paint) palette(t dashboard.Theme) dashPal {
-	if !t.Set || skin() != skinNone {
+	p := skinPack()
+	if !t.Set || p != nil {
 		active := amber
-		if p := skinPack(); p != nil && p.Colors.OnSet {
+		if p != nil && p.Colors.OnSet {
 			active = rgb(p.Colors.On)
 		}
 		return dashPal{bg: walnut, card: surface(3), text: cream, sub: dim, accent: amber, active: active, rad: r.sf(18)}

@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/HuskerMinion/techo5/echod/internal/lib/palette"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/skinpack"
 )
 
@@ -25,8 +26,11 @@ import (
 // blurred again at most every frostRefresh, and one that changes past frostStale (another photo) at
 // once. A blur is a quarter-size box blur, three passes, laid back at full size between its pixels.
 //
-// No skin depends on it to be read: the validator holds every word color to the card's own colors
-// and to the backdrop picture's, and the frost is only ever a mix of what it checked.
+// No skin depends on it to be read. The validator holds every word color to the card's own colors,
+// but the backdrop under a card may be a picture it never saw (the house's photos, the weather art),
+// so each card's fill is laid over its frost no thinner than keeps the pack's words at 4.5:1 on the
+// mix (frostReadable): over a dark photo a light card thickens, and at worst is its own solid fill,
+// which the validator checked.
 
 // frostSamples is how many points of the backdrop it is compared at, each way.
 const frostSamples = 32
@@ -128,7 +132,7 @@ func (r *paint) frost(b image.Rectangle, rad float64) bool {
 // frostTint lays a frosted card's fill over its frost: top to bottom down b, rounded by rad, at
 // 1 - frostAlpha*blur of its opacity.
 func (r *paint) frostTint(b image.Rectangle, rad float64, top, bottom color.RGBA, p *skinpack.Pack) {
-	a := 1 - frostAlpha*min(p.Card.Blur, 1)
+	a := r.frostReadable(b, top, bottom, p, 1-frostAlpha*min(p.Card.Blur, 1))
 	x0, y0, x1, y1 := rectF(b)
 	rad = min(rad, float64(min(b.Dx(), b.Dy()))/2)
 	corner := min(int(math.Ceil(rad))+1, b.Dx()/2)
@@ -142,6 +146,51 @@ func (r *paint) frostTint(b image.Rectangle, rad float64, top, bottom color.RGBA
 		}
 		r.blendSpan(y, max(b.Min.X+corner, r.dst.Rect.Min.X), min(b.Max.X-corner, r.dst.Rect.Max.X), c, a)
 	}
+}
+
+// frostReadMin is the contrast the pack's words keep on a frosted card, as the validator holds them to
+// on a plain one.
+const frostReadMin = 4.5
+
+// frostReadable is the fill's opacity over the frost in b, from a up, at which every word color of
+// the pack reads at frostReadMin on the mix of the fill and the frost, measured at a grid of points
+// of the frost as copied into b: a, or more, or 1 (the fill alone, which the validator checked).
+func (r *paint) frostReadable(b image.Rectangle, top, bottom color.RGBA, p *skinpack.Pack, a float64) float64 {
+	area := b.Intersect(r.dst.Rect)
+	if area.Empty() {
+		return a
+	}
+	words := [...]uint32{p.Colors.Text, p.Colors.Dim, p.Colors.Accent}
+	const grid = 8
+	type spot struct{ fill, under color.RGBA }
+	spots := make([]spot, 0, grid*grid)
+	y0, y1 := float64(b.Min.Y), float64(b.Max.Y)
+	for j := range grid {
+		y := area.Min.Y + (2*j+1)*area.Dy()/(2*grid)
+		fill := lerp(top, bottom, clamp01((float64(y)-y0)/(y1-y0)))
+		for i := range grid {
+			x := area.Min.X + (2*i+1)*area.Dx()/(2*grid)
+			spots = append(spots, spot{fill, r.dst.RGBAAt(x, y)})
+		}
+	}
+	readable := func(a float64) bool {
+		for _, s := range spots {
+			m := lerp(s.under, s.fill, a)
+			mix := uint32(m.R)<<16 | uint32(m.G)<<8 | uint32(m.B)
+			for _, w := range words {
+				if palette.Contrast(w, mix) < frostReadMin {
+					return false
+				}
+			}
+		}
+		return true
+	}
+	for ; a < 1; a = min(a+0.05, 1) {
+		if readable(a) {
+			return a
+		}
+	}
+	return 1
 }
 
 // cardGlow lays the accent's soft light around b for card.glow, before the card is drawn over it.

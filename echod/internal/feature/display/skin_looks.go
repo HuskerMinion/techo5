@@ -57,11 +57,21 @@ type skinLook struct {
 
 // skinFilterFor is the skin in force's filter for a panel w by h, or nil for none.
 func skinFilterFor(w, h int) func(row []byte, y int) {
+	_, f := skinFilterOn(w, h)
+	return f
+}
+
+// skinFilterOn is the skin in force's filter for a panel w by h and its name for SetFilter: the skin's
+// value when it has a filter, "" and nil when it has none. The panel keeps a filter whose name is
+// unchanged, so an add-on's skin, always "addon:<id>", names its filter only while its pack carries
+// one: a pack with the E-ink filter coming after the first frame lays it on, and the add-on stopping,
+// or a new pack without it, takes it off.
+func skinFilterOn(w, h int) (string, func(row []byte, y int)) {
 	sk := skin()
 	if spec := skinLookOf(sk).mono; spec != nil {
-		return monoFilter(sk, spec, w, h)
+		return sk, monoFilter(sk, spec, w, h)
 	}
-	return nil
+	return "", nil
 }
 
 // monoSpec is a one-color skin's filter: the color each brightness, 0 to 255, comes out as, and what is

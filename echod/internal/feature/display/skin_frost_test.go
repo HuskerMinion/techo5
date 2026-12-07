@@ -5,12 +5,14 @@ package display
 import (
 	"fmt"
 	"image"
+	"image/color"
 	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/HuskerMinion/techo5/echod/internal/config"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/dashboard"
+	"github.com/HuskerMinion/techo5/echod/internal/lib/palette"
 )
 
 // frostPack installs a dark pack whose cards are frosted by blur and glow by glow.
@@ -184,5 +186,43 @@ func TestFrostedCardHalfOffTheScreen(t *testing.T) {
 	o := img.PixOffset(42, 0)
 	if got, want := img.Pix[o:o+3], blur[o:o+3]; got[0] != want[0] || got[1] != want[1] || got[2] != want[2] {
 		t.Errorf("the top row by the card's edge is %v, the frost %v", got, want)
+	}
+}
+
+// A light pack's frosted card over a dark picture the validator never saw (a photo, the weather art)
+// is filled no thinner than keeps its words at 4.5:1; over its own color the fill stays as see-through
+// as card.blur makes it.
+func TestFrostKeepsTheWordsReadable(t *testing.T) {
+	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	frostDrop()
+	t.Cleanup(frostDrop)
+	pack := installTestSkinPack(t, `{
+		"skin": 1, "id": "testlightfrost", "name": "Light frost",
+		"colors": {"ground": "#f6f1e3", "accent": "#1f4fa8", "text": "#1d2430", "dim": "#4a5260",
+			"rules": "#d9d1c4", "card": "#fffaf0"},
+		"card": {"blur": 1}
+	}`, nil)
+	card := rgb(pack.Colors.Card)
+	base := 1 - frostAlpha
+	for _, tc := range []struct {
+		name  string
+		under color.RGBA
+		more  bool
+	}{
+		{"a dark photo", rgb(0x05070a), true},
+		{"its own card color", card, false},
+	} {
+		p, _ := newTestPaint(280, 160, tc.under)
+		a := p.frostReadable(frostBox, card, card, pack, base)
+		if tc.more != (a > base) {
+			t.Errorf("over %s the fill is %.2f (from %.2f)", tc.name, a, base)
+		}
+		m := lerp(tc.under, card, a)
+		mix := uint32(m.R)<<16 | uint32(m.G)<<8 | uint32(m.B)
+		for _, w := range []uint32{pack.Colors.Text, pack.Colors.Dim, pack.Colors.Accent} {
+			if c := palette.Contrast(w, mix); c < frostReadMin {
+				t.Errorf("over %s, %06x reads at %.2f:1", tc.name, w, c)
+			}
+		}
 	}
 }

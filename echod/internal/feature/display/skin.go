@@ -57,10 +57,6 @@ func skinOptionsIn(list []skinChoice) []string {
 	return out
 }
 
-// skinIndex is the saved choice's place in skins; a value no choice has, or any skin on a screen that
-// has none, reads as None.
-func skinIndex() int { return skinIndexIn(skinList()) }
-
 // skinChosen is the skin in force, from one reading of the list: an add-on's skins can come and go
 // between two readings (refreshAddonSkins), so an index found in one is never used in another.
 func skinChosen() skinChoice {
@@ -68,7 +64,8 @@ func skinChosen() skinChoice {
 	return list[skinIndexIn(list)]
 }
 
-// skinIndexIn is the skin in force's place in list.
+// skinIndexIn is the skin in force's place in list; a value no choice has, or any skin on a screen
+// that has none, reads as None.
 func skinIndexIn(list []skinChoice) int {
 	if !hasSkins {
 		return 0
@@ -107,20 +104,43 @@ func drawnFont() string {
 	return screenFont()
 }
 
-// setSkin saves the choice at i and shows it in Home Assistant.
-func setSkin(s *esphome.Select, i int) {
-	list := skinList()
-	if i < 0 || i >= len(list) {
-		return
-	}
-	if err := config.Set().Screen().Skin(list[i].value); err != nil {
+// setSkin saves the choice c and shows it in Home Assistant.
+func setSkin(s *esphome.Select, c skinChoice) {
+	if err := config.Set().Screen().Skin(c.value); err != nil {
 		slog.Error("saving the skin failed", "err", err)
 		return
 	}
-	frostDrop() // the last skin's frosted cards
+	skinKeptDrop()
 	if s != nil {
-		s.Set(list[i].label)
+		s.Set(c.label)
 	}
+}
+
+// setSkinAt saves the choice at i of the list as it is now (the settings sheet's picker, drawn from
+// it a frame ago).
+func setSkinAt(s *esphome.Select, i int) {
+	if list := skinList(); i >= 0 && i < len(list) {
+		setSkin(s, list[i])
+	}
+}
+
+// setSkinNamed saves the choice labeled label, found in one reading of the list (an add-on's skins
+// can change it between two), and whether there was one.
+func setSkinNamed(s *esphome.Select, label string) bool {
+	for _, c := range skinList() {
+		if c.label == label {
+			setSkin(s, c)
+			return true
+		}
+	}
+	return false
+}
+
+// skinKeptDrop lets go what was kept for the skin that was in force, or for an add-on's pack that
+// has changed: the frosted backdrop and the pack's pictures.
+func skinKeptDrop() {
+	frostDrop()
+	skinPicturesDrop()
 }
 
 // skinSelect is the Home Assistant setting; wake redraws the screen in the new skin.
@@ -135,12 +155,8 @@ func skinSelect(wake func()) *esphome.Select {
 		Options: skinOptions(),
 	}
 	s.OnCommand = func(v string) {
-		for i, sk := range skinList() {
-			if sk.label == v {
-				setSkin(s, i)
-				wake()
-				return
-			}
+		if setSkinNamed(s, v) {
+			wake()
 		}
 	}
 	return s

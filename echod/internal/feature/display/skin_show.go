@@ -24,7 +24,7 @@ var skinBackdrops = map[string]func(r *renderer, s scene){
 func applySkin(p skinPanel, w, h int) {
 	applyTheme(current()) // the skin's palette, if it has one (applyTheme)
 	if p != nil {
-		p.SetFilter(skin(), skinFilterFor(w, h))
+		p.SetFilter(skinFilterOn(w, h))
 	}
 }
 

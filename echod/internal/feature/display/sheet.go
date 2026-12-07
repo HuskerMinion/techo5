@@ -982,7 +982,7 @@ func (d *Display) choose(id string, i int) {
 	case "textsize":
 		d.setTextSize(i)
 	case "skin":
-		setSkin(d.skinSel(), i)
+		setSkinAt(d.skinSel(), i)
 	case "clockpos", "weatherpos", "datecolor", "glancesize", "glancemusic":
 		d.chooseClockLayout(id, i)
 	case "clock":

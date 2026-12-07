@@ -21,6 +21,10 @@ import (
 // is active, or the active pack leaves every card field unset, card calls roundFill unchanged so
 // built-in skins and the default look stay byte-for-byte identical.
 
+// cardTextures and skinBgImages keep the pictures of one pack only, the last drawn, so a pack let go
+// (another skin, an add-on's new pack, an add-on removed) takes its pictures and its files with it:
+// an add-on sending packs that differ each time costs one pack's pictures, not one for each.
+// skinPicturesDrop lets them go at once when the skin or an add-on's pack changes.
 type cardTexEntry struct {
 	pack *skinpack.Pack
 	name string
@@ -28,23 +32,30 @@ type cardTexEntry struct {
 }
 
 var cardTextures struct {
-	mu sync.Mutex
-	by map[string]cardTexEntry
-}
-
-type skinBgKey struct {
-	id, name string
-	w, h     int
+	mu   sync.Mutex
+	last cardTexEntry
 }
 
 type skinBgEntry struct {
 	pack *skinpack.Pack
+	name string
+	w, h int
 	img  *image.RGBA
 }
 
 var skinBgImages struct {
-	mu sync.Mutex
-	by map[skinBgKey]skinBgEntry
+	mu   sync.Mutex
+	last skinBgEntry
+}
+
+// skinPicturesDrop lets the kept pack pictures go.
+func skinPicturesDrop() {
+	cardTextures.mu.Lock()
+	cardTextures.last = cardTexEntry{}
+	cardTextures.mu.Unlock()
+	skinBgImages.mu.Lock()
+	skinBgImages.last = skinBgEntry{}
+	skinBgImages.mu.Unlock()
 }
 
 // cardHasLook reports whether c overrides any card rendering attribute.
@@ -135,15 +146,14 @@ func (r *paint) cardTwo(b image.Rectangle, rad float64, top, bottom color.RGBA) 
 }
 
 // skinBgImage decodes a skin pack's background image, crops it to cover a w-by-h canvas, and
-// caches the scaled RGBA image per pack id, image name, and screen size so it is scaled once.
+// keeps the scaled RGBA image for the last pack, image name and screen size so it is scaled once.
 func skinBgImage(p *skinpack.Pack, w, h int) *image.RGBA {
 	if p == nil || p.Background.Kind != "image" || p.Background.Image == "" || w <= 0 || h <= 0 {
 		return nil
 	}
-	key := skinBgKey{id: p.ID, name: p.Background.Image, w: w, h: h}
 	skinBgImages.mu.Lock()
 	defer skinBgImages.mu.Unlock()
-	if e, ok := skinBgImages.by[key]; ok && e.pack == p {
+	if e := skinBgImages.last; e.pack == p && e.name == p.Background.Image && e.w == w && e.h == h {
 		return e.img
 	}
 	var out *image.RGBA
@@ -157,14 +167,11 @@ func skinBgImage(p *skinpack.Pack, w, h int) *image.RGBA {
 			out = dst
 		}
 	}
-	if skinBgImages.by == nil {
-		skinBgImages.by = make(map[skinBgKey]skinBgEntry)
-	}
-	skinBgImages.by[key] = skinBgEntry{pack: p, img: out}
+	skinBgImages.last = skinBgEntry{pack: p, name: p.Background.Image, w: w, h: h, img: out}
 	return out
 }
 
-// cardTexture decodes a pack's card texture image once per pack id and caches it as NRGBA so
+// cardTexture decodes a pack's card texture image once for the last pack and keeps it as NRGBA so
 // pixels can be blended directly over a card's base fill.
 func cardTexture(p *skinpack.Pack) *image.NRGBA {
 	if p == nil || p.Card.Texture == "" {
@@ -172,7 +179,7 @@ func cardTexture(p *skinpack.Pack) *image.NRGBA {
 	}
 	cardTextures.mu.Lock()
 	defer cardTextures.mu.Unlock()
-	if e, ok := cardTextures.by[p.ID]; ok && e.pack == p && e.name == p.Card.Texture {
+	if e := cardTextures.last; e.pack == p && e.name == p.Card.Texture {
 		return e.img
 	}
 	var out *image.NRGBA
@@ -186,10 +193,7 @@ func cardTexture(p *skinpack.Pack) *image.NRGBA {
 			}
 		}
 	}
-	if cardTextures.by == nil {
-		cardTextures.by = make(map[string]cardTexEntry)
-	}
-	cardTextures.by[p.ID] = cardTexEntry{pack: p, name: p.Card.Texture, img: out}
+	cardTextures.last = cardTexEntry{pack: p, name: p.Card.Texture, img: out}
 	return out
 }
 

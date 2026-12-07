@@ -50,6 +50,8 @@ func RenderSkinPack(screen string, p *skinpack.Pack) (map[string]*image.RGBA, er
 		packs: map[string]*skinpack.Pack{previewID: &cp},
 	}
 
+	skinKeptDrop() // another pack's frost and pictures, drawn under this one's cards
+	defer skinKeptDrop()
 	oldTable := addonSkinsNow.Swap(t)
 	oldPreview := skinPreview
 	skinPreview = previewID

@@ -60,7 +60,10 @@ var addonSkin struct {
 	wake  func()
 	opts  *component.Options // the Screen skin select's options
 	packs map[string]addonSkinPack
-	names map[string]string // each add-on's pack name, kept while it restarts for its label
+	// names is each add-on's pack name as its first pack gave it, for its label: kept while the
+	// add-on restarts, and not taken again from a later pack, so an add-on renaming its pack cannot
+	// change the list (which has Home Assistant connect again) as often as it likes.
+	names map[string]string
 }
 
 // addonSkinPack is an add-on's pack as the display keeps it: renamed to its skin value so the
@@ -153,6 +156,7 @@ func refreshAddonSkins() {
 		looks: map[string]skinLook{},
 		packs: map[string]*skinpack.Pack{},
 	}
+	changed := false // a pack came, changed or went: what was kept for the old one is let go
 	taken := make(map[string]bool, len(t.all)+len(list))
 	for _, c := range t.all {
 		taken[c.label] = true
@@ -167,13 +171,17 @@ func refreshAddonSkins() {
 				p.ID = value
 				kept = addonSkinPack{gen: sp.Gen, pack: &p}
 				addonSkin.packs[a.ID] = kept
+				changed = true
 			}
 			t.packs[value] = kept.pack
 			t.looks[value] = packLook(kept.pack)
 			c.font = kept.pack.Font
-			addonSkin.names[a.ID] = kept.pack.Name
-		} else {
-			delete(addonSkin.packs, a.ID) // its pictures are let go with it
+			if _, named := addonSkin.names[a.ID]; !named {
+				addonSkin.names[a.ID] = kept.pack.Name
+			}
+		} else if _, had := addonSkin.packs[a.ID]; had {
+			delete(addonSkin.packs, a.ID)
+			changed = true
 		}
 		// The pack's name stays in the label while the add-on restarts, so the list does not change.
 		if n := addonSkin.names[a.ID]; n != "" && n != a.Name {
@@ -201,6 +209,7 @@ func refreshAddonSkins() {
 	for id := range addonSkin.packs {
 		if gone(id) {
 			delete(addonSkin.packs, id)
+			changed = true
 		}
 	}
 	wake, opts := addonSkin.wake, addonSkin.opts
@@ -209,6 +218,9 @@ func refreshAddonSkins() {
 		return
 	}
 	addonSkinsNow.Store(t)
+	if changed {
+		skinKeptDrop() // the old pack's frost and pictures, and with them the pack itself
+	}
 	if opts != nil {
 		labels := make([]string, len(t.all))
 		for i, c := range t.all {
