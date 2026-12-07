@@ -47,7 +47,7 @@ root filesystem are downloaded and checked. Each step is checked before the next
 
 From TWRP the steps before the flash differ: the unit's small partitions are saved into
 backups/<serial>/partitions/ first, and after the one question userdata is formatted, LineageOS's zip is
-installed and its Wi-Fi driver checked against the kernel TECHO5's is built from. On a Show 5 2nd gen or
+installed and its Wi-Fi driver checked against the kernel TECHO5's is built from. On a Show 5 (1st or 2nd gen) or
 a Show 8 the TECHO5 logo then replaces Amazon's at boot (--amazon-logo keeps Amazon's); see put_logo.
 
 The Home Assistant key is kept in backups/<serial>/home-assistant.key (api.psk on a unit installed
@@ -845,7 +845,7 @@ def main():
     ap.add_argument('--wifi', help="a Wi-Fi network to join (its passphrase is asked for); otherwise LineageOS's saved one, or the Show's screen")
     ap.add_argument('--wifi-passphrase-file', help='a file holding the --wifi passphrase, for running from a script')
     ap.add_argument('--amazon-logo', action='store_true',
-                    help="on a Show 5 2nd gen or a Show 8: keep Amazon's logo at boot rather than put TECHO5's in")
+                    help="on a Show 5 (1st or 2nd gen) or a Show 8: keep Amazon's logo at boot rather than put TECHO5's in")
     ap.add_argument('--for-someone-else', action='store_true',
                     help='a gift install: no Wi-Fi, name or key is asked for or written; the Show starts its own setup when next powered on')
     ap.add_argument('--let-home-assistant-add', action='store_true', help=LET_ADD_HELP)
