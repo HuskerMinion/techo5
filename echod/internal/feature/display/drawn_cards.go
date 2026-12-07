@@ -109,6 +109,9 @@ func (r *paint) dashPage(v dashboard.Drawn, scroll int, adj dashAdjusting, area 
 	r.bigTiles = size == "large" || size == "fill"
 	r.nameBelow = layout == "below"
 	r.dashBackground(pal)
+	// The tiles and the dashboard's other cards sit on that backdrop: frosted, they show it blurred.
+	r.frostBegin()
+	defer r.frostEnd()
 	fc := r.faces()
 	if len(v.Sections) == 0 {
 		msg := v.Problem

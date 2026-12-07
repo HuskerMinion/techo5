@@ -105,6 +105,7 @@ func setSkin(s *esphome.Select, i int) {
 		slog.Error("saving the skin failed", "err", err)
 		return
 	}
+	frostDrop() // the last skin's frosted cards
 	if s != nil {
 		s.Set(list[i].label)
 	}

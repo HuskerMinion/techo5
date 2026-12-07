@@ -47,10 +47,10 @@ var skinBgImages struct {
 	by map[skinBgKey]skinBgEntry
 }
 
-// cardHasLook reports whether c overrides any card rendering attribute handled on the CPU.
-// Glow and blur are ignored here and left for stage 3.
+// cardHasLook reports whether c overrides any card rendering attribute.
 func cardHasLook(c skinpack.Card) bool {
-	return c.RadiusSet || c.Fill == "solid" || c.Fill == "gradient" || c.Fill == "texture" || c.Outline > 0 || c.Shadow > 0
+	return c.RadiusSet || c.Fill == "solid" || c.Fill == "gradient" || c.Fill == "texture" || c.Outline > 0 ||
+		c.Shadow > 0 || c.Glow > 0 || c.Blur > 0
 }
 
 // cardRadius returns the corner radius to draw b with: the skin pack's scaled radius capped at
@@ -83,6 +83,10 @@ func (r *paint) cardTwo(b image.Rectangle, rad float64, top, bottom color.RGBA) 
 		return
 	}
 	rad = r.cardRadius(b, rad)
+	frosted := r.frostPix != nil
+	if frosted {
+		r.cardGlow(b, rad, p)
+	}
 	if p.Card.Shadow > 0 {
 		drop := b.Add(image.Pt(0, r.s(3)))
 		step := r.s(2)
@@ -92,6 +96,25 @@ func (r *paint) cardTwo(b image.Rectangle, rad float64, top, bottom color.RGBA) 
 			grow := i * step
 			r.roundBlend(drop.Inset(-grow), rad+float64(grow), black, alpha)
 		}
+	}
+	if frosted && r.frost(b, rad) {
+		// The fill over the frost, see-through by as much: a texture's pattern is laid over it as it
+		// is over a plain fill.
+		bottom := bottom
+		switch p.Card.Fill {
+		case "gradient":
+			bottom = rgb(p.Card.Gradient)
+		case "solid":
+			bottom = top
+		}
+		r.frostTint(b, rad, top, bottom, p)
+		if tex := cardTexture(p); p.Card.Fill == "texture" && tex != nil {
+			r.cardTextureOverlay(b, rad, tex)
+		}
+		if p.Card.Outline > 0 {
+			r.roundStroke(b, rad, r.sk()*p.Card.Outline, ember)
+		}
+		return
 	}
 	switch p.Card.Fill {
 	case "gradient":

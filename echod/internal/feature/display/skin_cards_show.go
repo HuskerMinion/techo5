@@ -25,6 +25,12 @@ func (r *renderer) cardRect(b image.Rectangle, k int, c color.Color) {
 		rad := max(int(math.Round(r.sk()*p.Card.Radius)), 0)
 		k = min(rad, min(b.Dx(), b.Dy())/2)
 	}
+	if r.frostPix != nil {
+		r.cardGlow(b, float64(k), p)
+		if r.frost(b, float64(k)) {
+			c = frostFill(c, p)
+		}
+	}
 	r.roundRect(b, k, c)
 	if p.Card.Outline > 0 {
 		r.roundStroke(b, float64(k), r.sk()*p.Card.Outline, ember)

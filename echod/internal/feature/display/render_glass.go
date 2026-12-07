@@ -100,27 +100,6 @@ func (r *paint) glassRim(b image.Rectangle, rad, w float64, c color.RGBA, a floa
 	}
 }
 
-// glassGlow is a soft light around a rounded rectangle, spread wide, fading out from its edge.
-func (r *paint) glassGlow(b image.Rectangle, rad, spread float64, c color.RGBA, a float64) {
-	x0, y0, x1, y1 := rectF(b)
-	s := int(math.Ceil(spread))
-	for y := b.Min.Y - s; y < b.Max.Y+s; y++ {
-		inside := y > b.Min.Y+int(rad) && y < b.Max.Y-int(rad)
-		for x := b.Min.X - s; x < b.Max.X+s; x++ {
-			if inside && x > b.Min.X && x < b.Max.X {
-				x = b.Max.X - 1
-				continue
-			}
-			d := rrDist(float64(x)+0.5, float64(y)+0.5, x0, y0, x1, y1, rad)
-			if d <= 0 || d >= spread {
-				continue
-			}
-			f := 1 - d/spread
-			r.blendAt(x, y, c, a*f*f)
-		}
-	}
-}
-
 // glassBevel is the raised edge of a button: a band w wide just inside its outline, lit along the
 // top and shaded along the foot, fading toward the middle, so the face reads as standing off the page.
 func (r *paint) glassBevel(b image.Rectangle, rad, w, a float64) {

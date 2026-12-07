@@ -47,9 +47,11 @@
 //   - filter: "" or a named panel filter from Filters ("eink").
 //   - clock.backdrop: "", "none", or a named backdrop from Backdrops.
 //   - card: radius (0 to 40, in pixels at the Show 5's 960px width; 0 is square, left out keeps each
-//     card's own corner), outline (0 to 4), shadow, glow,
-//     and blur (each 0 to 1), and fill ("", "solid", "gradient" requiring card.gradient, or "texture"
-//     requiring card.texture).
+//     card's own corner), outline (0 to 4), shadow, glow, and blur (each 0 to 1), and fill ("",
+//     "solid", "gradient" requiring card.gradient, or "texture" requiring card.texture). blur is
+//     frosted glass and glow a soft light of the accent around the card, for the cards that sit on
+//     the backdrop (the home clock's panels, the drawn dashboard's tiles): the card shows what is
+//     behind it blurred, under its fill made see-through by as much. They are drawn on every screen.
 //   - on.style: "", "fill", "glow", "brightness", or "outline".
 //   - background.kind: "", "color", "image" (requiring background.image), or "slideshow".
 //
