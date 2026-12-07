@@ -191,3 +191,22 @@ func TestAddonSkinLabelsAreTheirOwn(t *testing.T) {
 		t.Errorf("chosen, the skin in force is %q", skin())
 	}
 }
+
+// An add-on removed takes its pack with it: nothing of it is kept.
+func TestAddonSkinRemovedIsLetGo(t *testing.T) {
+	h, _ := useSkinHost(t)
+	h.mu.Lock()
+	h.addons = []addonhost.SkinAddon{{ID: "fieldkit", Name: "Field kit"}}
+	h.packs["fieldkit"] = addonhost.SkinPacked{Pack: paperSkin(t), Gen: 1}
+	h.mu.Unlock()
+	refreshAddonSkins()
+	h.mu.Lock()
+	h.addons = nil
+	h.mu.Unlock()
+	refreshAddonSkins()
+	addonSkin.mu.Lock()
+	defer addonSkin.mu.Unlock()
+	if len(addonSkin.packs) != 0 || len(addonSkin.names) != 0 {
+		t.Errorf("a removed add-on's skin is kept: %d packs, %d names", len(addonSkin.packs), len(addonSkin.names))
+	}
+}

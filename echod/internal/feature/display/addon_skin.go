@@ -4,6 +4,7 @@ package display
 
 import (
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -184,6 +185,13 @@ func refreshAddonSkins() {
 		taken[c.label] = true
 		t.all = append(t.all, c)
 	}
+	// An add-on removed takes its pack, and its pictures, with it.
+	for id := range addonSkin.names {
+		if !slices.ContainsFunc(list, func(a addonhost.SkinAddon) bool { return a.ID == id }) {
+			delete(addonSkin.packs, id)
+			delete(addonSkin.names, id)
+		}
+	}
 	wake, opts := addonSkin.wake, addonSkin.opts
 	addonSkin.mu.Unlock()
 	if len(list) == 0 && addonSkinsNow.Load() == nil {
@@ -197,7 +205,7 @@ func refreshAddonSkins() {
 		}
 		relist := opts.Set(labels)
 		if sel := opts.Select(); sel != nil {
-			sel.Set(t.all[skinIndex()].label)
+			sel.Set(t.all[skinIndexIn(t.all)].label)
 		}
 		if relist {
 			slog.Info("display: the skins on offer changed", "addons", len(list))

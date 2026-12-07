@@ -53,7 +53,7 @@ func fontFace(name string, bold bool, px float64) font.Face {
 // the row says the one chosen waits for the skin to come off.
 func fontRow() settingRow {
 	sub := tr("font_description")
-	if skinList()[skinIndex()].font != "" {
+	if skinChosen().font != "" {
 		sub = tr("skin_keeps")
 	}
 	return settingRow{id: "font", label: tr("font_label"), sub: sub, kind: ctlChoice, value: fonts.Names()[fontIndex()]}

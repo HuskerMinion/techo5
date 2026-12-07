@@ -64,10 +64,11 @@ func (r *paint) frostRadius(amount float64) int {
 	return max(int(math.Round(amount*float64(r.s(28)))), 0)
 }
 
-// frostBegin takes the backdrop drawn so far as what the frosted cards drawn next show, blurred,
-// when the skin's cards are frosted; frostEnd lets it go.
+// frostBegin marks the cards drawn next as sitting on the backdrop drawn so far, which they glow
+// over and, when the skin's cards are frosted, show blurred; frostEnd ends it.
 func (r *paint) frostBegin() {
 	r.frostPix = nil
+	r.onBackdrop = !r.over.record
 	p := skinPack()
 	if p == nil || p.Card.Blur <= 0 || r.over.record || r.round {
 		return
@@ -77,7 +78,7 @@ func (r *paint) frostBegin() {
 	}
 }
 
-func (r *paint) frostEnd() { r.frostPix = nil }
+func (r *paint) frostEnd() { r.frostPix, r.onBackdrop = nil, false }
 
 // frost lays the backdrop's blur inside the rounded rectangle b of corner radius rad, between
 // frostBegin and frostEnd, and answers whether it did.
@@ -87,26 +88,31 @@ func (r *paint) frost(b image.Rectangle, rad float64) bool {
 	if pix == nil || r.over.record || len(pix) != dw*r.dst.Rect.Dy()*4 {
 		return false
 	}
-	b = b.Intersect(r.dst.Rect)
-	if b.Empty() {
-		return false
-	}
+	// The card's shape is b's, drawn only where the screen is: a tile scrolled half off keeps its
+	// corners where they are, off the screen.
 	x0, y0, x1, y1 := rectF(b)
 	rad = min(rad, float64(min(b.Dx(), b.Dy()))/2)
 	corner := int(math.Ceil(rad)) + 1
-	for y := b.Min.Y; y < b.Max.Y; y++ {
-		o := r.dst.PixOffset(b.Min.X, y)
-		po := ((y-r.dst.Rect.Min.Y)*dw + b.Min.X - r.dst.Rect.Min.X) * 4 // the same pixel in pix
+	area := b.Intersect(r.dst.Rect)
+	if area.Empty() {
+		return false
+	}
+	for y := area.Min.Y; y < area.Max.Y; y++ {
+		o := r.dst.PixOffset(area.Min.X, y)
+		po := ((y-r.dst.Rect.Min.Y)*dw + area.Min.X - r.dst.Rect.Min.X) * 4 // the same pixel in pix
 		edge := y < b.Min.Y+corner || y >= b.Max.Y-corner
-		if !edge && b.Dx() > 2*corner {
-			copy(r.dst.Pix[o+4*corner:o+4*(b.Dx()-corner)], pix[po+4*corner:po+4*(b.Dx()-corner)])
+		// The columns, of area's, clear of b's corners: copied whole on a row clear of them too.
+		mid0 := max(b.Min.X+corner, area.Min.X) - area.Min.X
+		mid1 := min(b.Max.X-corner, area.Max.X) - area.Min.X
+		if !edge && mid1 > mid0 {
+			copy(r.dst.Pix[o+4*mid0:o+4*mid1], pix[po+4*mid0:po+4*mid1])
 		}
-		for x := 0; x < b.Dx(); x++ {
-			if !edge && x == corner && b.Dx() > 2*corner {
-				x = b.Dx() - corner - 1 // the middle is copied
+		for x := 0; x < area.Dx(); x++ {
+			if !edge && x == mid0 && mid1 > mid0 {
+				x = mid1 - 1 // the middle is copied
 				continue
 			}
-			cov := clamp01(0.5 - rrDist(float64(b.Min.X+x)+0.5, float64(y)+0.5, x0, y0, x1, y1, rad))
+			cov := clamp01(0.5 - rrDist(float64(area.Min.X+x)+0.5, float64(y)+0.5, x0, y0, x1, y1, rad))
 			if cov <= 0 {
 				continue
 			}

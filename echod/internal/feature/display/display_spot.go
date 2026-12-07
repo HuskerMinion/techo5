@@ -573,7 +573,7 @@ func (d *Display) Restore(c config.Config) {
 	d.camTime.Set(cameraTimes[cameraTimeIndex()].label)
 	d.answerTime.Set(answerTimes[answerTimeIndex()].label)
 	d.turnStyle.Set(currentTurnStyle().label)
-	d.skinSl.Set(skinList()[skinIndex()].label)
+	d.skinSl.Set(skinChosen().label)
 	setCallButton(d.callBtn, c.Screen.CallButton)
 	setMicOffPill(d.micOffSw, !c.Screen.NoMicOffPill)
 	d.styleSwipeSw.Set(!c.Screen.NoStyleSwipe)

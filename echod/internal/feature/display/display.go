@@ -832,7 +832,7 @@ func (d *Display) Restore(c config.Config) {
 	d.glanceMus.Set(glanceMusic[glanceMusicIndex()].label)
 	d.turnStyle.Set(currentTurnStyle().label)
 	d.timerStyle.Set(timerStyles[timerStyleIndex()].label)
-	d.skinSl.Set(skinList()[skinIndex()].label)
+	d.skinSl.Set(skinChosen().label)
 	d.clockTap.Set(clockTapChoices()[clockTapIndex()].label)
 	setCallButton(d.callBtn, c.Screen.CallButton)
 	setMicOffPill(d.micOffSw, !c.Screen.NoMicOffPill)

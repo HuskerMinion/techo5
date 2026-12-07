@@ -82,6 +82,11 @@ func (s *Server) skinOp(a *addon, req addonapi.Request) (any, error) {
 		}
 		cost := addonapi.ImageCost(w, h, len(f.Data))
 		s.mu.Lock()
+		if len(a.conns) == 0 {
+			// Its last connection closed while the file was checked: nothing is kept for it.
+			s.mu.Unlock()
+			return nil, addonapi.Errorf(addonapi.CodeUnavailable, "the add-on's connection has closed")
+		}
 		st := &a.skin
 		if st.files == nil {
 			st.files = map[string]*keptImage{}
@@ -153,7 +158,7 @@ func (s *Server) skinOp(a *addon, req addonapi.Request) (any, error) {
 			s.mu.Unlock()
 			return nil, bad("the skin pack is refused: %v", err)
 		}
-		if st.gen != gen {
+		if st.gen != gen || len(a.conns) == 0 {
 			// Cleared, or let go with the connection, while it was checked: not kept.
 			s.mu.Unlock()
 			return nil, addonapi.Errorf(addonapi.CodeUnavailable, "the skin's files were cleared while the pack was checked; put them and the pack again")

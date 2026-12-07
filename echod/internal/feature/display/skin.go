@@ -46,8 +46,10 @@ var skinsGone = map[string]string{
 	"blueprint": skinPrairie, "gameboy": skinPlain,
 }
 
-func skinOptions() []string {
-	list := skinList()
+func skinOptions() []string { return skinOptionsIn(skinList()) }
+
+// skinOptionsIn is list's labels.
+func skinOptionsIn(list []skinChoice) []string {
 	out := make([]string, len(list))
 	for i, s := range list {
 		out[i] = s.label
@@ -57,7 +59,17 @@ func skinOptions() []string {
 
 // skinIndex is the saved choice's place in skins; a value no choice has, or any skin on a screen that
 // has none, reads as None.
-func skinIndex() int {
+func skinIndex() int { return skinIndexIn(skinList()) }
+
+// skinChosen is the skin in force, from one reading of the list: an add-on's skins can come and go
+// between two readings (refreshAddonSkins), so an index found in one is never used in another.
+func skinChosen() skinChoice {
+	list := skinList()
+	return list[skinIndexIn(list)]
+}
+
+// skinIndexIn is the skin in force's place in list.
+func skinIndexIn(list []skinChoice) int {
 	if !hasSkins {
 		return 0
 	}
@@ -68,7 +80,7 @@ func skinIndex() int {
 	if to, ok := skinsGone[v]; ok {
 		v = to
 	}
-	for i, s := range skinList() {
+	for i, s := range list {
 		if s.value == v {
 			return i
 		}
@@ -85,11 +97,11 @@ const skinKeeps = "Kept for when the skin is off"
 var skinPreview string
 
 // skin is the skin in force.
-func skin() string { return skinList()[skinIndex()].value }
+func skin() string { return skinChosen().value }
 
 // drawnFont is the font the screen draws in: the skin's, or the one chosen.
 func drawnFont() string {
-	if f := skinList()[skinIndex()].font; f != "" {
+	if f := skinChosen().font; f != "" {
 		return f
 	}
 	return screenFont()

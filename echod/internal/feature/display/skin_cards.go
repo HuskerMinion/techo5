@@ -83,10 +83,10 @@ func (r *paint) cardTwo(b image.Rectangle, rad float64, top, bottom color.RGBA) 
 		return
 	}
 	rad = r.cardRadius(b, rad)
-	frosted := r.frostPix != nil
-	if frosted {
+	if r.onBackdrop {
 		r.cardGlow(b, rad, p)
 	}
+	frosted := r.frostPix != nil
 	if p.Card.Shadow > 0 {
 		drop := b.Add(image.Pt(0, r.s(3)))
 		step := r.s(2)

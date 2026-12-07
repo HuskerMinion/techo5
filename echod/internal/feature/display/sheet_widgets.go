@@ -54,9 +54,10 @@ type paint struct {
 
 	// glass holds what is behind a raindrop on the glass while it is drawn (weatherfx_glass.go).
 	glass []uint8
-	// frostPix is the backdrop's blur, which the frosted cards drawn on it show, between frostBegin
-	// and frostEnd (skin_frost.go).
-	frostPix []uint8
+	// onBackdrop is drawing the cards that sit on the backdrop, between frostBegin and frostEnd, and
+	// frostPix the backdrop's blur, which they show when the skin's cards are frosted (skin_frost.go).
+	onBackdrop bool
+	frostPix   []uint8
 
 	// marked is a mark in a color that means something drawn in the frame being drawn: the header's
 	// "microphone off" pill, Talk red while live. The Show takes the skin's filter off for that frame

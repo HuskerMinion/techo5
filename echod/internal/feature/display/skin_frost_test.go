@@ -30,9 +30,12 @@ var frostBox = image.Rect(40, 40, 240, 120)
 
 // frostTile draws a tile's card in frostBox over stripes 40 pixels wide, as the dashboard does:
 // the backdrop, then the cards over it.
-func frostTile(t *testing.T) *image.RGBA {
+func frostTile(t *testing.T) *image.RGBA { return frostTileRound(t, false) }
+
+func frostTileRound(t *testing.T, round bool) *image.RGBA {
 	t.Helper()
 	p, img := newTestPaint(280, 160, rgb(0x000000))
+	p.round = round
 	for y := 0; y < 160; y++ {
 		for x := 0; x < 280; x++ {
 			c := rgb(0x14263a)
@@ -138,5 +141,48 @@ func BenchmarkBlurUnderShow8(b *testing.B) {
 	b.ResetTimer()
 	for range b.N {
 		blurUnder(img, img.Rect, 28*4/3)
+	}
+}
+
+// A skin whose cards glow and are not frosted still glows, on the Spot's round screen too.
+func TestGlowWithoutFrost(t *testing.T) {
+	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	for _, round := range []bool{false, true} {
+		frostPack(t, 0, 0)
+		plain := frostTileRound(t, round)
+		frostPack(t, 0, 1)
+		lit := frostTileRound(t, round)
+		at := image.Pt(frostBox.Min.X+frostBox.Dx()/2, frostBox.Min.Y-2)
+		p, g := plain.RGBAAt(at.X, at.Y), lit.RGBAAt(at.X, at.Y)
+		if int(g.R)+int(g.G) <= int(p.R)+int(p.G) {
+			t.Errorf("round %v: above the tile %v with glow, %v without", round, g, p)
+		}
+	}
+}
+
+// A frosted card scrolled half off the top keeps its shape: the part on the screen is frosted to its
+// top row, corners and all, as its corners are off the screen.
+func TestFrostedCardHalfOffTheScreen(t *testing.T) {
+	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	frostPack(t, 1, 0)
+	p, img := newTestPaint(280, 160, rgb(0x000000))
+	for y := 0; y < 160; y++ {
+		for x := 0; x < 280; x++ {
+			c := rgb(0x14263a)
+			if x/40%2 == 1 {
+				c = rgb(0x2a1a10)
+			}
+			img.SetRGBA(x, y, c)
+		}
+	}
+	b := image.Rect(40, -60, 240, 60)
+	p.frostBegin()
+	blur := p.frostPix
+	p.frost(b, 18)
+	p.frostEnd()
+	// Two pixels in from the card's left edge on the top row: inside the card, so frosted.
+	o := img.PixOffset(42, 0)
+	if got, want := img.Pix[o:o+3], blur[o:o+3]; got[0] != want[0] || got[1] != want[1] || got[2] != want[2] {
+		t.Errorf("the top row by the card's edge is %v, the frost %v", got, want)
 	}
 }
