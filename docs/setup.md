@@ -1071,7 +1071,11 @@ other Shows don't have the switches.
 - **Auto-brightness** (Settings > Display, or **Screen auto-brightness** in Home Assistant): on a
   device with a light sensor, the screen follows the room's light, up to the brightness you set. On
   the Show, **Dimmest** (**Auto-brightness dimmest** in Home Assistant) sets how dark it goes in a
-  dark room.
+  dark room. Both are shares of **Brightness**, not levels of their own: with the **Screen** light at
+  10%, the screen stays at or under 10% however bright the room is. A brighter room is followed at
+  once, a darker one only once it has lasted three seconds, so a hand reaching for the screen and
+  shading the sensor doesn't dim it. It is the backlight itself that changes, not a layer drawn over
+  the picture.
 - **Dim after idle** (Show and Panel, Never by default; Settings > Display, or **Dim after idle** in Home
   Assistant): after 1 to 30 minutes with no touch, no voice turn and, with Presence detection on,
   nobody seen near, the screen fades down to its **Dimmest** share of the brightness. A touch, a turn
