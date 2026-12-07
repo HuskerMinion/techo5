@@ -164,6 +164,63 @@ func TestSceneSetAndPatch(t *testing.T) {
 	}
 }
 
+// A card set in a line (FormLine) keeps its form through its patches, each checked in it, until a
+// scene.set of the card without one. Only the card has a form, and a line holds only what a line may.
+func TestLineCardForm(t *testing.T) {
+	r, k, c := screenRig(t)
+	line := addonapi.Row(addonapi.Block{Type: addonapi.BlockText, ID: "dish", Text: "Tonight: Soup", Bold: true},
+		addonapi.Block{Type: addonapi.BlockText, ID: "buy", Text: "12 to buy", Size: addonapi.SizeSmall})
+	if err := c.SetCardForm(ctx(t), addonapi.FormLine, line); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the display to be told of the card", func() bool { return k.count("card meals") == 1 })
+	if sc, ok := r.s.Scene("meals", addonapi.OnCard); !ok || sc.Form != addonapi.FormLine {
+		t.Fatalf("the card is %+v %v", sc, ok)
+	}
+	if err := c.PatchScene(ctx(t), addonapi.OnCard, "buy", addonapi.Block{Type: addonapi.BlockText, Text: "11 to buy", Size: addonapi.SizeSmall}); err != nil {
+		t.Fatal(err)
+	}
+	patched, _ := r.s.Scene("meals", addonapi.OnCard)
+	if b, _ := patched.Root.Find("buy"); b.Text != "11 to buy" || patched.Form != addonapi.FormLine {
+		t.Errorf("the patched line is %+v", patched)
+	}
+	// A patch is checked in the card's form: what a card may hold but a line may not is refused, and the
+	// line stays as it was.
+	for what, b := range map[string]addonapi.Block{
+		"a chip":      addonapi.Chip("buy", "Shop", ""),
+		"title words": {Type: addonapi.BlockText, Text: "11 to buy", Size: addonapi.SizeTitle},
+		"a column":    addonapi.Column(addonapi.Text("11"), addonapi.Text("to buy")),
+	} {
+		if err := c.PatchScene(ctx(t), addonapi.OnCard, "buy", b); code(err) != addonapi.CodeBadRequest {
+			t.Errorf("a patch of the line with %s: %v", what, err)
+		}
+	}
+	if now, _ := r.s.Scene("meals", addonapi.OnCard); now.Rev != patched.Rev {
+		t.Error("a refused patch changed the line")
+	}
+	// By hand, as the client checks first: a line of what a line may not hold, a form on the page, and a
+	// form there is not.
+	for what, set := range map[string]addonapi.SceneSet{
+		"a line with a chip": {On: addonapi.OnCard, Form: addonapi.FormLine, Scene: addonapi.Row(addonapi.Text("x"), addonapi.Chip("go", "Go", ""))},
+		"a page in a line":   {On: addonapi.OnPage, Form: addonapi.FormLine, Scene: addonapi.Text("x")},
+		"a form there isn't": {On: addonapi.OnCard, Form: "pill", Scene: addonapi.Text("x")},
+	} {
+		if err := c.Call(ctx(t), addonapi.OpSceneSet, set, nil); code(err) != addonapi.CodeBadRequest {
+			t.Errorf("%s: %v", what, err)
+		}
+	}
+	if _, ok := r.s.Scene("meals", addonapi.OnPage); ok {
+		t.Error("a page in a line was kept")
+	}
+	// The card set again with no form is the card it has always been.
+	if err := c.SetScene(ctx(t), addonapi.OnCard, addonapi.Column(addonapi.Title("Soup"), addonapi.Chip("go", "Go", ""))); err != nil {
+		t.Fatal(err)
+	}
+	if sc, _ := r.s.Scene("meals", addonapi.OnCard); sc.Form != "" {
+		t.Errorf("the card set with no form is in %q", sc.Form)
+	}
+}
+
 // Every limit, as the device answers it: the client checks first, so these go by hand.
 func TestSceneLimitsOnTheWire(t *testing.T) {
 	r, _, c := screenRig(t)

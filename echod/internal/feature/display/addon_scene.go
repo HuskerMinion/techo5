@@ -183,6 +183,9 @@ type sceneLayout struct {
 	// laid out, which nothing of it is drawn outside.
 	height int
 	room   image.Rectangle
+	// width is how wide a line card's scene is (addonapi.FormLine): as wide as what it holds, at most
+	// room's width. 0 for anything else, which is as wide as its room.
+	width int
 	// rev is the scene's revision it was laid out from (serve.Scene.Rev), which a tap found in it is
 	// sent with, so a tap on a layout older than a change to what it hit is not sent for what is there
 	// now.
@@ -202,6 +205,7 @@ type sceneLayouter struct {
 	m      sceneMetrics
 	k      fontKey
 	card   bool
+	line   bool // a line card's: each text one line
 	imgs   sceneImages
 	out    *sceneLayout
 	list   int // the list being laid out, 1 and up
@@ -218,7 +222,13 @@ var unbounded = image.Rect(-1<<20, -1<<20, 1<<20, 1<<20)
 // layoutScene lays a scene out in room: a page's whole content, or a card's width (its height is what it
 // holds, at most room's).
 func (p *paint) layoutScene(root *addonapi.Block, room image.Rectangle, card bool, imgs sceneImages) *sceneLayout {
-	l := &sceneLayouter{p: p, m: p.sceneMetrics(), k: p.faceKey(), card: card, imgs: imgs, out: &sceneLayout{}}
+	return p.layoutSceneAs(root, room, card, false, imgs)
+}
+
+// layoutSceneAs is layoutScene for a line card as well (line, addonapi.FormLine): each of its texts one
+// line, and the layout as wide as what it holds (sceneLayout.width), for the line to be no wider.
+func (p *paint) layoutSceneAs(root *addonapi.Block, room image.Rectangle, card, line bool, imgs sceneImages) *sceneLayout {
+	l := &sceneLayouter{p: p, m: p.sceneMetrics(), k: p.faceKey(), card: card, line: line, imgs: imgs, out: &sceneLayout{}}
 	l.imageH = room.Dy() * 6 / 10
 	if card {
 		l.imageH = room.Dy()
@@ -228,6 +238,12 @@ func (p *paint) layoutScene(root *addonapi.Block, room image.Rectangle, card boo
 		h = min(l.size(root, room.Dx()).Y, room.Dy())
 	}
 	r := image.Rect(room.Min.X, room.Min.Y, room.Max.X, room.Min.Y+h)
+	if line {
+		// A line is as wide as what it holds, and what it holds is laid out in that, not in all the room:
+		// a picture or centered words on their own would otherwise stand off past the line's end.
+		l.out.width = min(l.size(root, room.Dx()).X, room.Dx())
+		r.Max.X = r.Min.X + l.out.width
+	}
 	l.clip = r
 	l.place(root, r)
 	if card {
@@ -263,6 +279,9 @@ func (l *sceneLayouter) textLines(b *addonapi.Block, f font.Face, w int) []strin
 	most := b.MaxLines
 	if l.card && (most == 0 || most > addonapi.MaxCardLines) {
 		most = addonapi.MaxCardLines
+	}
+	if l.line {
+		most = 1 // a line card's words, as addonapi checks them, are one line each
 	}
 	var lines []string
 	for _, para := range strings.Split(b.Text, "\n") {

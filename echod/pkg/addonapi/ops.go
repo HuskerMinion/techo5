@@ -286,9 +286,13 @@ type EntityCommand struct {
 
 // Stage 2: the screen. Scenes and their blocks are in scene.go.
 
-// SceneSet is scene.set: the whole scene for the add-on's page or its card (OnPage, OnCard).
+// SceneSet is scene.set: the whole scene for the add-on's page or its card (OnPage, OnCard). Form is
+// the card's, how it is drawn (CardForms): FormLine for one line by the clock, none for the card it has
+// always been. Its patches keep it. A device from before card forms refuses a scene.set with a form
+// (bad_request), as it refuses any key it does not know.
 type SceneSet struct {
 	On    string `json:"on"`
+	Form  string `json:"form,omitempty"`
 	Scene Block  `json:"scene"`
 }
 

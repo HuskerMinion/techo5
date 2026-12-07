@@ -97,7 +97,7 @@ func (d *fake) drawScene(on string, sc serve.Scene) {
 	held := on == addonapi.OnPage && d.srv.Holding() == d.id
 	g, _ := d.srv.Grant(d.id)
 	full := on == addonapi.OnPage && g.Has(addonapi.CapScreenFull)
-	img, err := display.RenderAddonScenePage(d.draw.size, d.name, on, held, full, sc.Root,
+	img, err := display.RenderAddonSceneAs(d.draw.size, d.name, on, sc.Form, held, full, sc.Root,
 		func(b *addonapi.Block) ([]byte, string, bool) { return d.srv.Image(d.id, b) }, d.timerLeft)
 	if err != nil {
 		d.say("the %s could not be drawn: %v", on, err)
