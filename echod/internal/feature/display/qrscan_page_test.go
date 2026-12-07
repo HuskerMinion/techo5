@@ -11,6 +11,7 @@ import (
 	"image/color"
 	"image/draw"
 	"image/png"
+	"math"
 	"math/rand/v2"
 	"os"
 	"path/filepath"
@@ -19,6 +20,7 @@ import (
 	"time"
 
 	"github.com/makiuchi-d/gozxing"
+	"github.com/makiuchi-d/gozxing/qrcode"
 	"rsc.io/qr"
 
 	"github.com/HuskerMinion/techo5/echod/internal/config"
@@ -197,9 +199,78 @@ func TestQRLuminanceMatchesGozxings(t *testing.T) {
 		"whole": pic,
 		"part":  pic.SubImage(image.Rect(5, 7, 50, 40)).(*image.RGBA),
 	} {
-		got, want := luminance(img).GetMatrix(), gozxing.NewLuminanceSourceFromImage(img).GetMatrix()
-		if !bytes.Equal(got, want) {
+		got, _, _, ok := grayLevels(img)
+		want := gozxing.NewLuminanceSourceFromImage(img).GetMatrix()
+		if !ok || !bytes.Equal(got, want) {
 			t.Errorf("%s: the levels differ from gozxing's", name)
 		}
+	}
+}
+
+// styledQR draws text as a phone's styled share code: maroon round dots, ringed corner marks, on
+// white, each module px pixels across, as a camera close up sees Android's Wi-Fi share.
+func styledQR(t *testing.T, text string, px int) *image.RGBA {
+	t.Helper()
+	m, err := qrcode.NewQRCodeWriter().Encode(text, gozxing.BarcodeFormat_QR_CODE, 0, 0, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The writer's matrix carries a 4-module quiet zone.
+	n := m.GetWidth()
+	img := image.NewRGBA(image.Rect(0, 0, n*px, n*px))
+	white, ink := color.RGBA{240, 236, 232, 255}, color.RGBA{120, 40, 40, 255}
+	draw.Draw(img, img.Bounds(), &image.Uniform{white}, image.Point{}, draw.Src)
+	inFinder := func(x, y int) (int, int, bool) {
+		for _, c := range [][2]int{{4, 4}, {n - 11, 4}, {4, n - 11}} {
+			if x >= c[0] && x < c[0]+7 && y >= c[1] && y < c[1]+7 {
+				return c[0], c[1], true
+			}
+		}
+		return 0, 0, false
+	}
+	disc := func(cx, cy, r0, r1 float64) {
+		for y := int(cy - r1 - 1); y <= int(cy+r1+1); y++ {
+			for x := int(cx - r1 - 1); x <= int(cx+r1+1); x++ {
+				d := math.Hypot(float64(x)+0.5-cx, float64(y)+0.5-cy)
+				if d >= r0 && d <= r1 {
+					img.Set(x, y, ink)
+				}
+			}
+		}
+	}
+	for y := range n {
+		for x := range n {
+			if _, _, f := inFinder(x, y); f || !m.Get(x, y) {
+				continue
+			}
+			disc((float64(x)+0.5)*float64(px), (float64(y)+0.5)*float64(px), 0, 0.42*float64(px))
+		}
+	}
+	for _, c := range [][2]int{{4, 4}, {n - 11, 4}, {4, n - 11}} {
+		cx, cy, u := (float64(c[0])+3.5)*float64(px), (float64(c[1])+3.5)*float64(px), float64(px)
+		disc(cx, cy, 2.5*u, 3.5*u)
+		disc(cx, cy, 0, 1.5*u)
+	}
+	return img
+}
+
+// A phone's styled share code held close to the camera, with the sensor's grain on it, reads by the
+// averaged-down tries, where the whole frame does not.
+func TestAStyledQRCodeHeldCloseReads(t *testing.T) {
+	const text = "WIFI:T:WPA;S:Example net;P:not a real key;;"
+	img := styledQR(t, text, 32)
+	rng := rand.New(rand.NewPCG(3, 4))
+	for i := range img.Pix {
+		if i%4 != 3 {
+			img.Pix[i] = uint8(min(max(int(img.Pix[i])+rng.IntN(121)-60, 0), 255))
+		}
+	}
+	gray, w, h, _ := grayLevels(img)
+	src, _ := gozxing.NewPlanarYUVLuminanceSource(gray, w, h, 0, 0, w, h, false)
+	if _, whole := decodeQR(src); whole {
+		t.Fatal("the whole grainy frame reads: the test no longer shows the averaged tries are needed")
+	}
+	if got, ok := readQR(img); !ok || got != text {
+		t.Fatalf("readQR = %q, %v; want the code read", got, ok)
 	}
 }

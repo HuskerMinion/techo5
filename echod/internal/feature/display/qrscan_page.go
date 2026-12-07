@@ -141,9 +141,31 @@ func (q *qrScan) view(now time.Time) qrScanView {
 	}
 }
 
-// readQR is the text of the QR code in img, if it has one.
+// readQR is the text of the QR code in img, if it has one. A frame the reader cannot read whole is
+// tried again averaged down to a third and then a half of its size: a code held close fills much of
+// the camera's full-size frame, and there the sensor's grain breaks its dots apart for the reader
+// (a phone's Wi-Fi share code, maroon round dots on a lit screen, read in none of the frames whole);
+// averaging the grain out makes it read.
 func readQR(img image.Image) (string, bool) {
-	bmp, err := gozxing.NewBinaryBitmap(gozxing.NewHybridBinarizer(luminance(img)))
+	gray, w, h, ok := grayLevels(img)
+	if !ok {
+		return decodeQR(gozxing.NewLuminanceSourceFromImage(img))
+	}
+	for _, k := range []int{1, 3, 2} {
+		g, gw, gh := shrinkGray(gray, w, h, k)
+		src, err := gozxing.NewPlanarYUVLuminanceSource(g, gw, gh, 0, 0, gw, gh, false)
+		if err != nil {
+			continue
+		}
+		if text, ok := decodeQR(src); ok {
+			return text, true
+		}
+	}
+	return "", false
+}
+
+func decodeQR(src gozxing.LuminanceSource) (string, bool) {
+	bmp, err := gozxing.NewBinaryBitmap(gozxing.NewHybridBinarizer(src))
 	if err != nil {
 		return "", false
 	}
@@ -155,13 +177,13 @@ func readQR(img image.Image) (string, bool) {
 	return res.GetText(), true
 }
 
-// luminance is img in the gray levels the reader works on. gozxing's own conversion reads a picture
+// grayLevels is img in the gray levels the reader works on. gozxing's own conversion reads a picture
 // one pixel at a time through image.Image's At, about 280 ms for a full-size frame on a Show 5; for the
 // camera's RGBA pictures the same levels come straight off the pixels in under 20.
-func luminance(img image.Image) gozxing.LuminanceSource {
+func grayLevels(img image.Image) ([]byte, int, int, bool) {
 	rgba, ok := img.(*image.RGBA)
 	if !ok {
-		return gozxing.NewLuminanceSourceFromImage(img)
+		return nil, 0, 0, false
 	}
 	b := rgba.Bounds()
 	w, h := b.Dx(), b.Dy()
@@ -173,11 +195,29 @@ func luminance(img image.Image) gozxing.LuminanceSource {
 			gray[y*w+x] = byte((uint32(p[0]) + 2*uint32(p[1]) + uint32(p[2])) / 4)
 		}
 	}
-	src, err := gozxing.NewPlanarYUVLuminanceSource(gray, w, h, 0, 0, w, h, false)
-	if err != nil {
-		return gozxing.NewLuminanceSourceFromImage(img)
+	return gray, w, h, true
+}
+
+// shrinkGray averages each k by k block of gray (w by h) into one level.
+func shrinkGray(gray []byte, w, h, k int) ([]byte, int, int) {
+	if k <= 1 {
+		return gray, w, h
 	}
-	return src
+	sw, sh := w/k, h/k
+	out := make([]byte, sw*sh)
+	for y := range sh {
+		for x := range sw {
+			sum := 0
+			for j := range k {
+				row := gray[(y*k+j)*w+x*k:]
+				for i := range k {
+					sum += int(row[i])
+				}
+			}
+			out[y*sw+x] = byte(sum / (k * k))
+		}
+	}
+	return out, sw, sh
 }
 
 // ScanQR puts the page up and answers with the first QR code the camera reads within the time given.
