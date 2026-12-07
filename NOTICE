@@ -510,7 +510,7 @@ Mesa, https://mesa3d.org (MIT, with some files under other licenses)
   in the build script). The Show 8 2nd gen's and the Skylight's are unmodified; the other Shows' and the
   Echo Spot's are built with tools/linux/patches/mesa applied (build-mesa.sh --kbase), a backend for
   Arm's kbase kernel driver. Patches 0001-0003 are bjakra's, from the sauerkraut5 fork of TECHO5
-  (https://github.com/bjakra/sauerkraut5), under the same MIT License as TECHO5; 0004 is TECHO5's.
+  (https://github.com/bjakra/sauerkraut5), under the same MIT License as TECHO5; 0004 and 0005 are TECHO5's.
   So are, from the same fork and under the same terms, the GPU helper's framebuffer path (EGL
   surfaceless onto /dev/fb0 on the kbase boards), the tools that check the kbase path on a unit
   (tools/gpu/kbase) and the --kbase and --cross builds of build-mesa.sh (with
