@@ -223,6 +223,7 @@ type Display struct {
 	autoOn          bool
 	level           float64 // backlight actually applied, 0..BacklightMax, as a running average
 	settled         bool    // level has reached the target; settle steps it there between readings
+	dimLux          luxHold // the room's light auto-brightness goes by, held a moment before it dims
 	// lightMu makes each relight one step, from working out the level to writing it.
 	lightMu sync.Mutex
 	// sunriseLit is the light before an alarm having been on at the last settle tick (autobright.go).
@@ -935,8 +936,15 @@ func (d *Display) relight(jump bool) {
 	defer d.lightMu.Unlock()
 	d.mu.Lock()
 	target := 0.0
+	if jump || !d.on {
+		// A change asked for is shown whole, and a screen coming on starts from the room as it is.
+		d.dimLux = luxHold{}
+	}
 	if d.on {
 		lux, _, haveLux := ambient.Get().Current()
+		if haveLux {
+			lux = d.dimLux.lux(lux, time.Now())
+		}
 		target = dayBacklight(d.ceiling, d.autoOn && haveLux, lux, dimmest())
 		if d.idleDimmed {
 			target = idleDimLevel(target, d.ceiling)

@@ -39,7 +39,8 @@ func (d *Display) settleStep() {
 	ended := d.sunriseLit && !rising
 	d.sunriseLit = rising
 	// Dim after idle fades down the same way, auto-brightness or not (idle_dim_show.go).
-	due := (d.autoOn || d.idleDimmed) && d.on && !d.settled
+	// A darker room being held (luxHold) keeps it going too, so the hold ends without a new reading.
+	due := (d.autoOn || d.idleDimmed) && d.on && (!d.settled || d.dimLux.waiting())
 	// A critical notification's light climbs and comes back the same way (notify_buttons.go).
 	critical := d.on && d.crit.moving()
 	d.mu.Unlock()

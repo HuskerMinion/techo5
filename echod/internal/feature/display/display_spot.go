@@ -230,7 +230,8 @@ type Display struct {
 	dashHoldPt    image.Point
 	autoOn        bool
 	level         float64
-	settled       bool // level has reached the target; settle steps it there between readings
+	settled       bool    // level has reached the target; settle steps it there between readings
+	dimLux        luxHold // the room's light auto-brightness goes by, held a moment before it dims
 	view          voice.State
 	viewAt        time.Time
 	link          linkWatch // whether Home Assistant and the Wi-Fi are there, for the clock faces to say
@@ -666,6 +667,10 @@ func (d *Display) relight(jump bool) {
 	}
 	d.wasNight = night
 	target := 0.0
+	if jump || !d.on {
+		// A change asked for is shown whole, and a screen coming on starts from the room as it is.
+		d.dimLux = luxHold{}
+	}
 	if d.on {
 		pct := float64(d.ceiling)
 		if night {
@@ -673,7 +678,7 @@ func (d *Display) relight(jump bool) {
 		}
 		if d.autoOn {
 			if lux, _, ok := ambient.Get().Current(); ok {
-				pct *= allowed(lux)
+				pct *= allowed(d.dimLux.lux(lux, time.Now()))
 			}
 		}
 		target = backlightMin + (screen.BacklightMax-backlightMin)*math.Min(math.Max(pct, 0), 100)/100
