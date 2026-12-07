@@ -144,15 +144,6 @@ func (r *paint) frostTint(b image.Rectangle, rad float64, top, bottom color.RGBA
 	}
 }
 
-// frostFill is a frosted card's fill c, a color with its own opacity, made see-through by card.blur
-// so the frost shows under it: c premultiplied, scaled.
-func frostFill(c color.Color, p *skinpack.Pack) color.RGBA {
-	k := 1 - frostAlpha*min(p.Card.Blur, 1)
-	r, g, b, a := c.RGBA()
-	return color.RGBA{uint8(float64(r>>8)*k + 0.5), uint8(float64(g>>8)*k + 0.5), uint8(float64(b>>8)*k + 0.5),
-		uint8(float64(a>>8)*k + 0.5)}
-}
-
 // cardGlow lays the accent's soft light around b for card.glow, before the card is drawn over it.
 func (r *paint) cardGlow(b image.Rectangle, rad float64, p *skinpack.Pack) {
 	if p == nil || p.Card.Glow <= 0 || r.over.record || b.Empty() {
