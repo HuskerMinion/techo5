@@ -27,7 +27,11 @@ func contrast(a, b color.RGBA) float64 {
 // The readable skins keep their words at 7:1 or more on their ground, quiet words included, and what
 // they mark at 4.5:1.
 func TestReadableSkinsContrast(t *testing.T) {
-	for _, th := range []theme{prairieTheme, earthriseTheme, controlTheme, plainTheme} {
+	for _, id := range []string{skinPrairie, skinEarthrise, skinControl, skinPlain} {
+		th := skinLooks[id].theme
+		if th == nil {
+			t.Fatalf("%s: missing theme", id)
+		}
 		c := th.colors
 		for _, w := range []struct {
 			role int
@@ -42,7 +46,8 @@ func TestReadableSkinsContrast(t *testing.T) {
 
 // A screen that wore one of the skins taken out wears its readable replacement.
 func TestGoneSkinsReadAsTheirReplacements(t *testing.T) {
-	t.Cleanup(func() { skinPreview = "" })
+	was := skinPreview
+	t.Cleanup(func() { skinPreview = was })
 	for old, want := range map[string]string{"pipboy": skinControl, "amber": skinControl, "matrix": skinControl,
 		"blueprint": skinPrairie, "gameboy": skinPlain, "lcars": skinLCARS} {
 		skinPreview = old

@@ -9,7 +9,8 @@ import (
 )
 
 // The skins' looks (skin.go), on the Show and the Spot alike: each one's palette and the filter it lays
-// over the rows on their way to the panel. What a skin draws on the Show's home clock is the Show's
+// over the rows on their way to the panel. The built-in palettes and filter choices come from the skin
+// packs in skinpacks/ (skin_packs.go). What a skin draws on the Show's home clock is the Show's
 // (skin_show.go, skin_backdrops.go, skin_lcars.go); the Spot takes its palette into its own colors
 // (skin_spot.go).
 
@@ -54,57 +55,24 @@ type skinLook struct {
 	mono  *monoSpec
 }
 
-// skinLooks are the skins' looks, by the value the config keeps.
-var skinLooks = map[string]skinLook{
-	skinLCARS:     {theme: &lcarsTheme},
-	skinEInk:      {theme: &eInkTheme, mono: &eInkSpec},
-	skinSynthwave: {theme: &synthwaveTheme},
-	skinHAL:       {theme: &halTheme},
-	skinC64:       {theme: &c64Theme},
-	skinBASIC:     {theme: &c64Theme},
-	skinPrairie:   {theme: &prairieTheme},
-	skinControl:   {theme: &controlTheme},
-	skinPlain:     {theme: &plainTheme},
-	skinEarthrise: {theme: &earthriseTheme},
-}
-
-// The readable skins: full color, no filter over the panel, the words at 7:1 or more on their ground
-// (TestReadableSkinsContrast) so they read across a room on every screen.
-var (
-	// earthriseTheme is space as Apollo 8 saw it: white on black, the blue of the Earth for marks.
-	earthriseTheme = preset("Earthrise", 0x000000, 0x7fb2ff, 0xffffff, 0xd2d8e2, 0x39424f)
-	// prairieTheme is the Sandhills at sunrise: warm white on an evening blue, wheat gold marks.
-	prairieTheme = preset("Prairie", 0x0e1a30, 0xf4c45a, 0xfbf5e6, 0xcdd3e0, 0x2f4266)
-	// controlTheme is a console: near-white on dark gray, status green marks.
-	controlTheme = preset("Control room", 0x111418, 0x52e07c, 0xf4f6f8, 0xbcc3cc, 0x3b434d)
-	// plainTheme is as readable as a screen gets: white on black, yellow marks, quiet words nearly white.
-	plainTheme = preset("Big and plain", 0x000000, 0xffd60a, 0xffffff, 0xe6e6e6, 0x5a5a5a)
-)
-
 // skinFilterFor is the skin in force's filter for a panel w by h, or nil for none.
 func skinFilterFor(w, h int) func(row []byte, y int) {
-	sk := skin()
-	if spec := skinLooks[sk].mono; spec != nil {
-		return monoFilter(sk, spec, w, h)
-	}
-	return nil
+	_, f := skinFilterOn(w, h)
+	return f
 }
 
-// lcarsTheme is the console's palette on black: orange for what the theme marks, peach for the words,
-// lavender for what is said quietly and blue for the rules.
-var lcarsTheme = preset("LCARS", 0x000000, 0xff9900, 0xffcc99, 0xcc99cc, 0x9999ff)
-
-// The one-color skins are drawn in grays, which their filter turns to their color: a near-black ground,
-// bright text, the accent brightest of all so that what the theme marks stands out by being lit
-// harder, as on a one-color screen it has to. E-ink is the other way round, dark on light.
-var (
-	eInkTheme      = preset("E-ink", 0xf2f2f2, 0x000000, 0x1e1e1e, 0x5a5a5a, 0xbdbdbd)
-	synthwaveTheme = preset("Synthwave", 0x1a0b2e, 0xff2a6d, 0xfde7ff, 0xb967ff, 0x05d9e8)
-	halTheme       = preset("HAL 9000", 0x050505, 0xff2a1a, 0xe2e2e2, 0x8c8c8c, 0x3a3a3a)
-	// c64Theme is the home computer's: light blue on its blue, white for what the theme marks, the
-	// border's lighter blue for the rules.
-	c64Theme = preset("Commodore 64", 0x3e3196, 0xffffff, 0x8f82e0, 0x7a6ccf, 0x7a6ccf)
-)
+// skinFilterOn is the skin in force's filter for a panel w by h and its name for SetFilter: the skin's
+// value when it has a filter, "" and nil when it has none. The panel keeps a filter whose name is
+// unchanged, so an add-on's skin, always "addon:<id>", names its filter only while its pack carries
+// one: a pack with the E-ink filter coming after the first frame lays it on, and the add-on stopping,
+// or a new pack without it, takes it off.
+func skinFilterOn(w, h int) (string, func(row []byte, y int)) {
+	sk := skin()
+	if spec := skinLookOf(sk).mono; spec != nil {
+		return sk, monoFilter(sk, spec, w, h)
+	}
+	return "", nil
+}
 
 // monoSpec is a one-color skin's filter: the color each brightness, 0 to 255, comes out as, and what is
 // laid over it.

@@ -190,6 +190,23 @@ func TestALibraryVersionRefusesDot(t *testing.T) {
 	if _, err := ParseKnown(bTurn); err != nil {
 		t.Errorf("turn.style on dot: %v", err)
 	}
+
+	cSkin := valid()
+	aSkin := meals()
+	aSkin.Versions[0].Capabilities = append(aSkin.Versions[0].Capabilities, addonapi.CapScreenSkin)
+	aSkin.Versions[0].Requires = append(aSkin.Versions[0].Requires, addonapi.LevelSkin1)
+	aSkin.Versions[0].MinTECHO5["dot"] = "v1.7.0"
+	cSkin.Addons = append(cSkin.Addons, aSkin)
+	bSkin, _ := json.Marshal(cSkin)
+	if _, err := ParseKnown(bSkin); err == nil {
+		t.Error("screen.skin naming dot: taken")
+	}
+	delete(aSkin.Versions[0].MinTECHO5, "dot")
+	cSkin.Addons[len(cSkin.Addons)-1] = aSkin
+	bSkin, _ = json.Marshal(cSkin)
+	if _, err := ParseKnown(bSkin); err != nil {
+		t.Errorf("screen.skin without the dot: %v", err)
+	}
 }
 
 func TestAnAPIManifest(t *testing.T) {

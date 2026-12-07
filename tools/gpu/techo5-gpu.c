@@ -1176,6 +1176,10 @@ static const char *vs_items_tail = "\nvoid main() { item(); }\n";
 static const char *fs_items_tail =
 	"\nvoid main() {\n"
 	"  vec4 c = color();\n"
+	// Laid over a lifted frame, lifted as the canvas's controls are over one (fs_canvas's OVER).
+	"#ifdef LIFT\n"
+	"  c.rgb *= gain;\n"
+	"#endif\n"
 	"#ifdef TONE\n"
 	"  c.rgb = tone(c.rgb);\n"
 	"#endif\n"
@@ -1185,12 +1189,13 @@ static const char *fs_items_tail =
 static GLuint items_program(const char *src, int v)
 {
 	size_t nv = strlen(vs_items_head) + strlen(src) + strlen(vs_items_tail) + 1;
-	size_t nf = strlen("#define TONE\n") + strlen(fs_fx_head) + strlen(src) + strlen(fs_items_tail) + 1;
+	size_t nf = strlen("#define LIFT\n#define TONE\n") + strlen(fs_fx_head) + strlen(src) + strlen(fs_items_tail) + 1;
 	char *vs = malloc(nv), *fs = malloc(nf);
 	GLuint p = 0;
 	if (vs && fs) {
 		snprintf(vs, nv, "%s%s%s", vs_items_head, src, vs_items_tail);
-		snprintf(fs, nf, "%s%s%s%s", v & V_TONE ? "#define TONE\n" : "", fs_fx_head, src, fs_items_tail);
+		snprintf(fs, nf, "%s%s%s%s%s", v & V_LIFT ? "#define LIFT\n" : "", v & V_TONE ? "#define TONE\n" : "",
+			 fs_fx_head, src, fs_items_tail);
 		GLuint a = shader(GL_VERTEX_SHADER, vs), b = shader(GL_FRAGMENT_SHADER, fs);
 		if (a && b) {
 			p = glCreateProgram();
@@ -1220,11 +1225,15 @@ static GLuint items_program(const char *src, int v)
 // time each is needed; 0 when it cannot be.
 static GLuint fx_program(uint32_t slot)
 {
-	int v = g.fx_pass[slot] == 1 ? 0 : g.fx_pass[slot] == 2 ? (g.ctm_on ? V_TONE : 0) : (g.gain > 1 ? V_LIFT : 0) | (g.ctm_on ? V_TONE : 0);
+	int v = g.fx_pass[slot] == 1 ? 0 : (g.gain > 1 ? V_LIFT : 0) | (g.ctm_on ? V_TONE : 0);
 	if (!g.fx_src[slot])
 		return 0;
-	if (!g.fx_prog[slot][v] && g.fx_pass[slot] == 2)
-		g.fx_prog[slot][v] = items_program(g.fx_src[slot], v);
+	if (g.fx_pass[slot] == 2) {
+		// Its compiler's complaint stays in gl_log for the reply: nothing else is tried.
+		if (!g.fx_prog[slot][v])
+			g.fx_prog[slot][v] = items_program(g.fx_src[slot], v);
+		return g.fx_prog[slot][v];
+	}
 	if (!g.fx_prog[slot][v]) {
 		const char *tail = g.fx_pass[slot] ? fs_pass_tail : fs_fx_tail;
 		size_t n = strlen(fs_fx_head) + strlen(g.fx_src[slot]) + strlen(tail) + 1;
@@ -1492,7 +1501,7 @@ static int fx_pass_draw(struct req *r, int *fd)
 	uint32_t slot = r->a[0], to = r->a[1], n = r->a[2], reads = r->a[3];
 	if (!g.open)
 		return -ENODEV;
-	if (slot >= FX_PROGRAMS || !g.fx_src[slot] || !g.fx_pass[slot] || to >= FX_TEXTURES || !g.fx_tex[to] ||
+	if (slot >= FX_PROGRAMS || !g.fx_src[slot] || g.fx_pass[slot] != 1 || to >= FX_TEXTURES || !g.fx_tex[to] ||
 	    (reads >> to & 1) || n > FX_PARAMS || reads >> FX_TEXTURES)
 		return -EINVAL;
 	for (uint32_t i = 0; i < FX_TEXTURES; i++)
@@ -1527,7 +1536,7 @@ static int fx_present(struct req *r, int *fd)
 	uint32_t flags = r->a[0], slot = r->a[1], n = r->a[2], reads = r->a[3];
 	if (!g.open)
 		return -ENODEV;
-	if (slot >= FX_PROGRAMS || !g.fx_src[slot] || n > FX_PARAMS || reads >> FX_TEXTURES)
+	if (slot >= FX_PROGRAMS || !g.fx_src[slot] || g.fx_pass[slot] || n > FX_PARAMS || reads >> FX_TEXTURES)
 		return -EINVAL;
 	for (uint32_t i = 0; i < FX_TEXTURES; i++)
 		if ((reads >> i & 1) && !g.fx_tex[i])
@@ -1560,7 +1569,10 @@ static int fx_present(struct req *r, int *fd)
 		later = fx_draw;
 		return 0;
 	}
-	return fx_draw();
+	err = fx_draw();
+	if (err)
+		g.fx_every = 0; // refused: it is not drawn again by itself either
+	return err;
 }
 
 // fx_again draws the frame in hand again, its passes first, as it is at `since` now: a frame that moves

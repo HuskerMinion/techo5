@@ -46,9 +46,10 @@ func (r *renderer) announcementStrip(s scene) {
 
 	box := announceBox(r.w, r.h)
 	in := stripPaint(r.w, r.h) // the strip's own lines (announceBox)
-	r.roundShadow(box, r.cardRad(), r.sf(26), r.s(8), shadowAlpha()*1.2)
-	r.roundFill(box, r.cardRad(), surface(4), surface(2))
-	r.roundHighlight(box, r.cardRad())
+	crad := r.cardRadius(box, r.cardRad())
+	r.roundShadow(box, crad, r.sf(26), r.s(8), shadowAlpha()*1.2)
+	r.cardTwo(box, r.cardRad(), surface(4), surface(2))
+	r.roundHighlight(box, crad)
 
 	// The way out, on the right of the heading rather than on a line of its own: the strip is a
 	// hundred and thirty pixels and the message has first claim on them.
@@ -79,10 +80,11 @@ func (r *renderer) announcementStrip(s scene) {
 func (r *renderer) recordingStrip(s scene) {
 	box := announceBox(r.w, r.h)
 	in := stripPaint(r.w, r.h)
-	r.roundShadow(box, r.cardRad(), r.sf(26), r.s(8), shadowAlpha()*1.2)
-	r.roundFill(box, r.cardRad(), shift(surface(4), 6), surface(2))
-	r.roundStroke(box, r.cardRad(), r.sf(2), amber)
-	r.roundHighlight(box, r.cardRad())
+	crad := r.cardRadius(box, r.cardRad())
+	r.roundShadow(box, crad, r.sf(26), r.s(8), shadowAlpha()*1.2)
+	r.cardTwo(box, r.cardRad(), shift(surface(4), 6), surface(2))
+	r.roundStroke(box, crad, r.sf(2), amber)
+	r.roundHighlight(box, crad)
 
 	r.text(r.tiny, tr("drawer_speaking_house"), box.Min.X+r.rowIn(), box.Min.Y+in.s(40), amber)
 	r.text(r.title, tr("drawer_go_ahead"), box.Min.X+r.rowIn(), box.Min.Y+in.s(84), cream)

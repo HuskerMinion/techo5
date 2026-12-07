@@ -882,8 +882,9 @@ func (p *paint) addonCardIn(v *addonCardView, box, inner image.Rectangle, drawn 
 	rad := float64(m.pad)
 	paintCard := func() {
 		pal := themePalette()
-		p.roundShadow(box, rad, rad*0.8, p.s(3), shadowAlpha()*0.7)
-		p.roundFill(box, rad, pal.surface(3), pal.surface(2))
+		crad := p.cardRadius(box, rad)
+		p.roundShadow(box, crad, rad*0.8, p.s(3), shadowAlpha()*0.7)
+		p.cardTwo(box, rad, pal.surface(3), pal.surface(2))
 		nameInk := pal.dim
 		if night {
 			nameInk = color.RGBA{255, 255, 255, 255} // toned, the night clock's red itself

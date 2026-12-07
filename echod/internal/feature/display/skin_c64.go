@@ -37,7 +37,7 @@ import (
 var (
 	c64Border = rgb(0x7a6ccf)
 	c64Screen = rgb(0x3e3196)
-	c64Ink    = rgb(0x8f82e0)
+	c64Ink    = rgb(0xd8d3f4)
 	c64White  = rgb(0xffffff)
 )
 
@@ -51,10 +51,10 @@ const (
 	c64ClockMin, c64ClockMax = 4, 10
 )
 
-// c64Skin is whether a Commodore 64 skin is on.
+// c64Skin is whether a Commodore 64 backdrop is on.
 func c64Skin() bool {
-	sk := skin()
-	return sk == skinC64 || sk == skinBASIC
+	b := skinBackdropName()
+	return b == "c64" || b == "basic"
 }
 
 // c64Grid is the screen's characters on a panel w by h inside a border b: the top left of the first,
@@ -148,7 +148,7 @@ func (r *renderer) c64Home(s scene) {
 		return image.Rect(x, y, x+n*cell*scale, y+cell*scale)
 	}
 
-	top, second := c64Banner(skin())
+	top, second := c64Banner(skinBackdropName())
 	put(1, -1, top, c64Ink, 1)
 	put(3, -1, second, c64Ink, 1)
 	put(5, 0, "READY.", c64Ink, 1)
@@ -199,10 +199,10 @@ func c64Left(d time.Duration) string {
 	return fmt.Sprintf("%d:%02d", int(d.Minutes()), int(d.Seconds())%60)
 }
 
-// c64Banner is the start-up banner's two lines: the computer's own, or TECHO5's with the version
-// running and this device's memory.
-func c64Banner(sk string) (string, string) {
-	if sk != skinBASIC {
+// c64Banner is the start-up banner's two lines for backdrop: the computer's own, or TECHO5's with
+// the version running and this device's memory when backdrop is "basic".
+func c64Banner(backdrop string) (string, string) {
+	if backdrop != "basic" {
 		return "**** COMMODORE 64 BASIC V2 ****", "64K RAM SYSTEM  38911 BASIC BYTES FREE"
 	}
 	top := "**** TECHO5 BASIC " + upper(layout.Version) + " ****"

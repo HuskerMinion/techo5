@@ -102,6 +102,7 @@ Each is one line on the consent screen, word for word:
 | `screen.hold` | **Holds the screen on its page when Home Assistant asks, with touches going only to its page and swipes nowhere; hold both volume buttons for 5 seconds or use this page to end it.** | `screen.hold`, `screen.release` (requires `screen1` and `hold1`; only beside `screen` and a command or `switch` entity; not on the Dots or the Skylight Calendar 15) |
 | `panel` | **Takes the whole screen to run its own display, receiving touches and playing audio through this device; swipe down from the top edge, hold both volume buttons for 5 seconds, or use this page to leave it.** | `panel.take`, `panel.release`; `panel.state`, `panel.touch`, `panel.key`, `panel.input` events and `audio.sock` (requires `screen1` and `panel1`; only beside `screen`; not on the Dots) |
 | `turn.style` | Adds its own look for voice turns, on the screen or the light ring, shown while you talk to this device. It never sees what is said. | `turn.frame`, `turn.pack`, `turn.clear` (requires `turn1`; the screen look on the Shows and the Spot, the ring look on the Dots) |
+| `screen.skin` | Adds its own skin for the whole screen: colors, cards and a picture behind them, chosen with the Skin setting. It sees nothing on the screen. | `skin.file`, `skin.pack`, `skin.clear` (requires `skin1`; the Shows and the Spot; refused on the Dots) |
 | `voice.events` | Knows when somebody talks to this device (listening, thinking, answering), never what is said. | `voice.status`; the `voice` event (stage 3, requires `voice1`); the `turn` and `near_miss` events (stage 4, requires `device1`) |
 | `voice.transcripts` | **Gets the words of everything said to this device, and its answers, as text: what anyone near it says to it reaches this add-on's code.** | the words in the `voice` event (stage 3, requires `voice1`; only beside `voice.events`) |
 | `ha.read` | **Reads these from Home Assistant, as they change: *light.example, weather.example (its temperature)*.** | `ha.get`; `ha.state` events (stage 3, requires `voice1`) |
@@ -211,9 +212,9 @@ at all is answered with id 0.
 ## Limits
 
 - 64 KB a message; one that says it is longer is answered `too_large` and skipped, and one claiming
-  more than 1 MB is hung up on. An `image.put`, from an add-on with the screen, may be up to 352 KB
-  (256 KB of image in base64, and the rest of the request); a connection has one of those read and
-  answered at a time, the next waiting for it.
+  more than 1 MB is hung up on. An `image.put` (with `screen`), `turn.frame` (with `turn.style`) or
+  `skin.file` (with `screen.skin`) may be up to 352 KB (256 KB of image in base64, and the rest of the
+  request); a connection has one of those read and answered at a time, the next waiting for it.
 - 20 requests a second on a connection, with a burst of 40, counted as each message arrives, before
   it is read.
 - 4 connections per add-on, 64 requests waiting for their answers on each.
@@ -1079,6 +1080,241 @@ draw a light ring rather than words, `turn2`'s screen fields are ignored.
 Lets the pack and every frame go; turns in the add-on's look are drawn as Classic until the next
 `turn.pack`.
 
+## Skins (`skin1`)
+
+An add-on with `screen.skin` gives the device a whole-screen look written as data: a JSON skin pack
+and optional PNG or JPEG images covering the palette, a built-in font, card shapes and fills, how
+active tiles show their state, an optional panel filter, an optional home clock backdrop, and a
+background behind the clock and drawn dashboard. Nothing of the add-on runs while the screen is drawn,
+a skin pack carries no font files (only fonts the device already ships) and no sounds, and the add-on
+sees nothing on the screen.
+
+A version that uses `screen.skin` declares `"api": 1` and `"capabilities": ["screen.skin"]` in
+`addon.json`, repeats both in its catalog entry with `"skin1"` beside `"api1"` in `"requires"`, and
+names `"show"`, `"spot"`, or both in `min_techo5` — never `"dot"`. The catalog refuses a version with
+`screen.skin` that names the Dot, and on a device without a screen every skin op is answered
+`unavailable`.
+
+```json
+{"version": "0.1.0", "requires": ["api1", "skin1"], "api": 1,
+ "capabilities": ["screen.skin"], "min_techo5": {"show": "v1.7.0", "spot": "v1.7.0"},
+ "...": "the rest as for any version"}
+```
+
+An installed add-on granted `screen.skin` appears after the built-in skins on the **Screen skin**
+select (in Home Assistant and on the device) as `"Pack name (Add-on name)"`, or the add-on's name
+alone before its first pack arrives (and when the pack's name is the same as the add-on's). The pack
+name is the first pack's: a later pack with another name keeps the label until the device restarts,
+so the list Home Assistant reads does not change with each pack. A label
+that is already a built-in skin's or another add-on's has the add-on's id added, `"LCARS [its-id]"`.
+Files and the pack are kept in RAM only, never written to storage, and go with the add-on's last connection,
+when it stops, or on `skin.clear`: put them again after `hello`. While the add-on is restarting or
+stopped (or before its pack arrives), the owner's choice stays selected on **Screen skin** (keeping
+the last pack's label while restarting so the option list does not churn) and the screen wears no
+skin until the pack is back. Removing the add-on takes the choice away, and the setting reads None.
+
+Put every image file the pack names first with `skin.file`, one at a time, then send the pack JSON
+with `skin.pack`. Every file the pack names must have been put, and every file put must be named by
+the pack: an extra file not referenced by the pack makes `skin.pack` refused. To drop a file when
+updating a pack, call `skin.clear` first, then put the files the new pack uses and send `skin.pack`.
+
+### skin.file
+
+`{"name": "weave.png", "data": "<base64>"}` keeps one image file of the add-on's skin pack by name,
+checked before any pixels are decoded. It answers `{"used": 65536, "budget": 16777216}`: how much of
+`MaxSkinBudget` (16 MB) the add-on's put skin files take in RAM, each counted as its pixels at four
+bytes each, eight for a 16-bit PNG (`width × height × 4` or `× 8`, or its raw byte length when
+larger; `addonapi.SkinFileCost`).
+
+- **Name**: 1 to 32 lowercase ASCII letters, digits, `-` and `_`, followed by `.png`, `.jpg` or
+  `.jpeg` (`^[a-z0-9_-]{1,32}\.(png|jpg|jpeg)$`).
+- **Format**: PNG or JPEG only (no WebP), matching the file extension (`.png` must be a PNG header;
+  `.jpg` and `.jpeg` must be a JPEG header).
+- **Dimensions**: 1 to 2560 pixels on each side, and at most 2,304,000 pixels in all (1920 by 1200).
+- **Size and count**: at most 256 KB (`MaxImage`, 262,144 bytes) of image data per file, at most 8
+  files in a pack, at most 16 MB (`MaxSkinBudget`) of decoded pixel budget across all put files, and
+  at most 4 MB (4 MiB) across the manifest JSON and all raw file bytes together when `skin.pack` runs.
+- Like `image.put` and `turn.frame`, a `skin.file` message may be longer than the 64 KB of other
+  messages (up to 352 KB), read and answered one at a time per connection and held to the 20 requests
+  a second limit. Putting a name again replaces its bytes; a pack already in force keeps the bytes it
+  was checked with until the next `skin.pack` is accepted.
+
+### skin.pack
+
+`{"pack": {…}}` gives the device the pack's JSON manifest (as a JSON object, within the 64 KB message
+limit). The device checks the pack whole against the files put so far and answers
+`{"warnings": […]}` (with `warnings` omitted when empty). Unknown fields anywhere in the JSON, empty
+input, `null`, or trailing data are refused. If any check fails, the pack is refused whole
+(`bad_request`) with every reason in the error message, and any pack already in force stays as it was.
+If the files are cleared or the connection closes while the pack is checked, the device answers
+`unavailable`. The pack in force given again, with no file put since, is answered as it was, without
+being checked or drawn anew. Otherwise an add-on's packs are checked one at a time (`busy` while one
+is) and at most once a second, taken or refused (`rate_limited`, saying how long to wait).
+
+- `skin` (required): format version; must be `1`.
+- `id` (required): 1 to 24 lowercase ASCII letters and digits (`a-z`, `0-9`). It is the pack's own id;
+  the device keys an add-on's choice on **Screen skin** by the add-on's id, so it never collides with
+  a built-in skin or another add-on.
+- `name` (required): 1 to 24 printable characters after trimming leading and trailing whitespace, with
+  no control characters.
+- `colors` (required): every color is an exact `#rrggbb` hex string:
+  - Required: `ground` (screen background), `accent` (primary highlight), `text` (main text), `dim`
+    (secondary text) and `rules` (dividers and card outlines).
+  - Optional: `card` (card and tile surface; omitted, derived from `ground` by adding 18 per channel
+    on dark grounds or subtracting 12 on light grounds, clamped to 0..255) and `on` (active tile
+    color; omitted, copied from `accent`).
+- `font` (optional): one of the fonts the device ships: `""` (Go, the default), `inter`,
+  `museomoderno`, `exo`, `overpass`, `saira`, `comicneue`, `opensans`, `googlesansflex`, `gomono`, or
+  the skin fonts `antonio` and `c64`. An unknown font name does not fail validation: the device clears
+  `font` to `""`, draws in the default font, and returns a warning in `warnings`.
+- `filter` (optional): `""` (none) or `"eink"` (monochrome paper-and-ink filter applied to panel rows;
+  lifted on frames with status or safety colors such as the red night clock, muted-microphone mark,
+  live Talk, or Spot camera mark).
+- `clock` (optional): `{"backdrop": "…"}` — `""`, `"none"`, or one of the device's built-in home clock
+  backdrops (`lcars`, `c64`, `basic`, `synthwave`, `hal`, `prairie`, `earthrise`, `controlroom`),
+  drawn on Echo Show home clocks.
+- `card` (optional):
+  - `radius`: `0` to `40`, in pixels at the Show 5's 960 px width (scaled to other screens and capped
+    at half the card's shorter side). `0` draws square corners; leaving `radius` out keeps each card's
+    own default corner radius.
+  - `outline`: `0` to `4`, stroke width in Show 5 pixels, drawn in `colors.rules` (`0` or omitted for
+    none).
+  - `fill`: `""` (default fill), `"solid"` (flat `colors.card`), `"gradient"` (top-to-bottom from
+    `colors.card` to `card.gradient`, which is required as `#rrggbb`), or `"texture"` (tiles
+    `card.texture`, required as a file name put with `skin.file`, at its own pixel size over the card
+    fill).
+  - `shadow`: `0` to `1`, drop shadow strength (`0` or omitted for none); drawn today.
+  - `blur`: `0` to `1`, frosted glass: a card that sits on the backdrop (the home clock's panels, the
+    drawn dashboard's tiles) shows what is behind it blurred, this far, under its fill made
+    see-through by as much, but never so far that the words read under 4.5:1 over what is behind
+    it (a photo the pack does not carry thickens the fill). A frosted card draws no `texture`.
+    Drawers, sheets and other cards over a page keep their plain fill.
+  - `glow`: `0` to `1`, a soft light of `colors.accent` around those same cards.
+- `on` (optional): `{"style": "…"}` — how active dashboard tiles indicate their state: `""`, `"fill"`
+  (tints the card toward `colors.on`, or the entity's own color, stepped back if needed to keep text
+  at 4.5:1), `"glow"` (soft outer halo plus tinted fill), `"brightness"` (fills adjustable tiles from
+  the left to their level; falls back to `"fill"` on non-adjustable tiles), or `"outline"` (stroked
+  border in the active color).
+- `background` (optional): `{"kind": "…", "image": "…"}` — what sits behind the home clock and drawn
+  dashboard on Echo Shows: `""` or `"color"` (plain `colors.ground`), `"image"` (scales
+  `background.image`, required as a file name put with `skin.file`, to cover over `colors.ground`; on
+  the home clock a named `clock.backdrop` or an active slideshow wins), or `"slideshow"` (places the
+  active photo slideshow behind the drawn dashboard as well as the clock, with a dark wash). On the
+  Echo Spot, the round screen keeps its plain ground for all background kinds.
+
+**Readability.** Every foreground role — `text`, `dim` and `accent` — must reach at least **4.5:1**
+WCAG contrast against every surface it can sit on:
+
+- `colors.ground`,
+- `colors.card` (explicit or derived),
+- all 16 steps of the card gradient (channel by channel from `colors.card` to `card.gradient`) when
+  `card.fill` is `"gradient"`,
+- every cell mean in a 16 by 16 grid (or fewer cells along a side shorter than 16 px) of
+  `card.texture` (with semi-transparent pixels composited over `colors.card`), and
+- every cell mean in a 16 by 16 grid of `background.image` (with semi-transparent pixels composited
+  over `colors.ground`).
+
+Solid surfaces report every failing pair; gradients and images report the worst failing step or cell
+per failing foreground color. Each failure reads `<role> #<rrggbb> on <surface> #<rrggbb> reads at
+<ratio>:1; 4.5 is needed`, for example:
+
+```
+the skin pack is refused: dim #666666 on the ground #000000 reads at 3.66:1; 4.5 is needed
+```
+
+In Go, `addonapi.ValidSkinPack(pack, files)` checks a pack and its files as the device does (all but
+the font, which only the device knows), the files' 16 MB budget included, so an add-on's own tests can hold its pack to it:
+
+```go
+func TestTheSkinFits(t *testing.T) {
+	if _, err := addonapi.ValidSkinPack([]byte(packJSON), map[string][]byte{"weave.png": weavePNG}); err != nil {
+		t.Fatal(err)
+	}
+}
+```
+
+### skin.clear
+
+Arguments: `{}`. Lets the add-on's skin pack and every file it put go; the screen wears no skin until
+the next `skin.pack`.
+
+### Example
+
+A complete pack JSON (with a dark pine-and-brass palette and a tiled card texture):
+
+```json
+{
+  "skin": 1,
+  "id": "pinebrass",
+  "name": "Pine & Brass",
+  "colors": {
+    "ground": "#0f1a16",
+    "card": "#192923",
+    "text": "#eef2eb",
+    "dim": "#a6b8ae",
+    "accent": "#e0b65c",
+    "rules": "#2f473e",
+    "on": "#f0c96e"
+  },
+  "font": "opensans",
+  "card": {
+    "radius": 12,
+    "outline": 1,
+    "shadow": 0.3,
+    "fill": "texture",
+    "texture": "weave.png"
+  },
+  "on": {
+    "style": "brightness"
+  },
+  "background": {
+    "kind": "color"
+  }
+}
+```
+
+In Go, using `Client.PutSkinFile`, `Client.SetSkinPack` and `Client.ClearSkin`:
+
+```go
+c, err := addonapi.Dial(ctx, "")
+if err != nil {
+	return err
+}
+defer c.Close()
+
+if _, err := c.PutSkinFile(ctx, "weave.png", weavePNG); err != nil {
+	return err
+}
+warnings, err := c.SetSkinPack(ctx, packJSON)
+if err != nil {
+	return err
+}
+for _, w := range warnings {
+	log.Printf("skin warning: %s", w)
+}
+// Keep the connection open while the skin is offered; closing it drops the pack.
+for ev := range c.Events() {
+	if ev.Event == addonapi.EventShutdown {
+		_ = c.ClearSkin(ctx)
+		return nil
+	}
+}
+```
+
+### Testing with the fake daemon
+
+Run the add-on against `techo5-addon-fake` to validate files, readability and JSON rules without a
+device, and pass `-png` to render previews of the skin across four screens:
+
+```
+cd echod
+go run ./cmd/techo5-addon-fake -manifest ../path/to/addon.json -png preview.png -- ../path/to/your-addon
+```
+
+The fake logs the skin pack as accepted (or every reason a device would refuse it) and writes
+`preview-skin-clock.png`, `preview-skin-dashboard.png`, `preview-skin-settings.png` and
+`preview-skin-drawer.png`.
+
 ## Libraries (`library1`)
 
 With `library.read`, an add-on reads files from folders of the owner's network libraries (SMB shares
@@ -1615,7 +1851,8 @@ The daemon writes nothing per message, and logs nothing per message or connectio
 `0600`) only when Save changes them. Its timers, queues, holds, entity states, scenes, what its
 media is doing and the voice's events are in memory only; nothing about `media.state` is logged above
 Debug, and nothing about the voice or a scene at all. What it reads from Home Assistant, and its calls,
-are in memory only too, and logged at Debug at most. Its images, put or fetched, are in memory only too, never written; a fetch that fails
+are in memory only too, and logged at Debug at most. Its images, put or fetched, and its skin pack
+and files are in memory only too, never written; a fetch that fails
 is said in the log at most once a minute for each add-on.
 
 ## The fake daemon
@@ -1647,6 +1884,12 @@ its place, how many frames and bytes it takes, and which phases are its own and 
 frame a device would refuse. With `-png`, it also draws each phase as a Show draws it (`-size show5` or
 `show8`), beside the page's PNG as `NAME-turn-PHASE.png`, with a turn's words under the pictures; a look
 laid over the page (`over`) is drawn over a home page with the turn screen it names.
+
+A skin pack (`skin.pack`) is checked as a device checks it: each file on `skin.file`, and the whole
+pack on `skin.pack` (including readability and known fonts). The log says the skin's details, or
+every reason a device would refuse it. With `-png`, it also draws four screens wearing the skin beside
+the `-png` path: `NAME-skin-clock.png`, `NAME-skin-dashboard.png`, `NAME-skin-settings.png` and
+`NAME-skin-drawer.png`.
 
 Somebody talking to the device: `voice listening`, `thinking`, `replying` or `idle` moves the device's
 voice to that phase, `voice heard WORDS` and `voice reply WORDS` give the open turn its words, and
@@ -1687,4 +1930,5 @@ ops, `Client.WatchScreen` has its events arrive decoded on a channel of their ow
 `Card`, `List`, `Text`, `Title`, `Button`, `Chip`, `Stepper`, `Toggle`, `Dots`, `Progress`, `Countdown`, `Image`, `ImageNamed`,
 `ImageData`, `Divider` and `Spacer` build blocks; a `change` event's `Number` (a stepper's or page dots') and `Bool` read its value. `SetScene` and `SetCardForm` check a scene as the device does before sending it.
 `Client.WatchVoice` has `voice` events arrive decoded on a channel of their own, and `Client.VoiceStatus`
-asks `voice.status`.
+asks `voice.status`. `Client.PutSkinFile`, `SetSkinPack` and `ClearSkin` send and clear an add-on's
+skin pack (`skin1`).

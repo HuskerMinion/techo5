@@ -82,9 +82,10 @@ func (r *renderer) noticeCard(box image.Rectangle, base, top int, icon, heading,
 // noticeCardIn is noticeCard with the words in face, lineH apart (in the Show 5's pixels): a note of the
 // device's own has more to say than a notification, and is read from closer.
 func (r *renderer) noticeCardIn(box image.Rectangle, base, top int, icon, heading, text string, n int, face font.Face, lineH int) {
-	r.roundShadow(box, r.cardRad(), float64(r.s(34)), r.s(12), shadowAlpha()*1.3)
-	r.roundFill(box, r.cardRad(), surface(4), surface(2))
-	r.roundHighlight(box, r.cardRad())
+	crad := r.cardRadius(box, r.cardRad())
+	r.roundShadow(box, crad, float64(r.s(34)), r.s(12), shadowAlpha()*1.3)
+	r.cardTwo(box, r.cardRad(), surface(4), surface(2))
+	r.roundHighlight(box, crad)
 
 	in := r.rowIn()
 	width := box.Dx() - 2*in

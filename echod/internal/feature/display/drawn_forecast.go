@@ -52,7 +52,7 @@ func (r *paint) forecastCard(f dashboard.Forecast, x, y, w int, pal dashPal, til
 	if !r.visible(y, y+h) {
 		return h
 	}
-	r.roundFill(image.Rect(x, y, x+w, y+h), pal.rad, pal.card, pal.card)
+	r.card(image.Rect(x, y, x+w, y+h), pal.rad, pal.card)
 	top := y
 	if now {
 		head := image.Rect(x, y, x+w, y+r.s(forecastNowH))

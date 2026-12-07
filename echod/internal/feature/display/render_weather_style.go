@@ -38,15 +38,19 @@ func (r *renderer) weatherStyle(s scene, box image.Rectangle) {
 		box.Max.Y += r.s(22)
 	}
 	gap, rad := r.s(16), r.s(22)
+	// The panels sit on the backdrop (the weather art, a photo, the skin's picture): frosted, they show
+	// it blurred.
+	r.frostBegin()
+	defer r.frostEnd()
 	left := box
 	if w := s.weather; w.Temp != "" || conditionWords(w.Condition) != "" {
 		right := image.Rect(box.Max.X-box.Dx()*2/5+gap/2, box.Min.Y, box.Max.X, box.Max.Y)
 		left.Max.X = right.Min.X - gap
-		r.roundRect(right, rad, ink)
+		r.cardRect(right, rad, ink)
 		r.weatherPanel(s, right.Inset(min(r.s(18), right.Dy()/6)))
 		r.setWeatherAt(right)
 	}
-	r.roundRect(left, rad, ink)
+	r.cardRect(left, rad, ink)
 	in := left.Inset(min(r.s(22), left.Dy()/6))
 	if in.Dx() <= 0 || in.Dy() <= 0 {
 		return

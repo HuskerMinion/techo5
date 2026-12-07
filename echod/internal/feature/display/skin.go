@@ -8,50 +8,35 @@ import (
 	esphome "github.com/ygelfand/go-esphome-device"
 
 	"github.com/HuskerMinion/techo5/echod/internal/config"
-	"github.com/HuskerMinion/techo5/echod/internal/lib/fonts"
 )
 
 // Skins: a whole look for the screen, over and above the theme: the Show's (skin_show.go), which the
-// Panel app wears too, and the Spot's (skin_spot.go). A skin brings its own colors and often its own
-// font, and may change what reaches the panel or draw behind the home clock: E-ink turns it to paper and
-// ink. LCARS is a starship's console, with its frame around the home clock; Synthwave a neon sunset over
-// a grid; HAL 9000 black and red with the computer's eye. Commodore 64 is the home computer's blue
-// screen, its border and its READY prompt (skin_c64.go); TECHO5 BASIC is the same screen saying which
-// TECHO5 it is and how much memory it has. Big and plain, Control room, Prairie and Earthrise
-// are the readable ones (skin_readable.go): full color, no filter, the words at 7:1 or more. While a skin is
-// on, the theme and the font chosen are kept and come back when it is taken off. None until somebody
+// Panel app wears too, and the Spot's (skin_spot.go). The built-in skins are embedded JSON skin packs
+// in skinpacks/, loaded at package init (skin_packs.go). A skin brings its own colors and often its
+// own font, and may filter what reaches the panel or draw behind the home clock. While a skin is on,
+// the theme and the font chosen are kept and come back when it is taken off. None until somebody
 // chooses.
 
 const (
-	skinNone      = ""
-	skinLCARS     = "lcars"
-	skinEInk      = "eink"
-	skinSynthwave = "synthwave"
-	skinHAL       = "hal9000"
-	skinC64       = "c64"
-	skinBASIC     = "techo5basic"
-	skinControl   = "controlroom"
-	skinPrairie   = "prairie"
-	skinPlain     = "bigplain"
-	skinEarthrise = "earthrise"
+	skinNone       = ""
+	skinLCARS      = "lcars"
+	skinEInk       = "eink"
+	skinSynthwave  = "synthwave"
+	skinHAL        = "hal9000"
+	skinC64        = "c64"
+	skinBASIC      = "techo5basic"
+	skinControl    = "controlroom"
+	skinPrairie    = "prairie"
+	skinPlain      = "bigplain"
+	skinEarthrise  = "earthrise"
+	skinFieldNotes = "fieldnotes"
 )
 
-// skins are the choices, as the screen and Home Assistant name them, with what the config keeps.
-var skins = []struct {
+// skinChoice is one option in the screen skin select: the label shown, the id saved in config, and
+// the font the skin draws in (empty to keep the screen's chosen font).
+type skinChoice struct {
 	label, value string
-	font         string // the font the skin draws in
-}{
-	{"None", skinNone, ""},
-	{"LCARS", skinLCARS, fonts.Antonio},
-	{"E-ink", skinEInk, ""},
-	{"Synthwave", skinSynthwave, "exo"},
-	{"HAL 9000", skinHAL, ""},
-	{"Commodore 64", skinC64, fonts.C64},
-	{"TECHO5 BASIC", skinBASIC, fonts.C64},
-	{"Prairie", skinPrairie, "overpass"},
-	{"Control room", skinControl, "inter"},
-	{"Big and plain", skinPlain, "inter"},
-	{"Earthrise", skinEarthrise, "inter"},
+	font         string
 }
 
 // skinsGone are the one-color skins taken out in v1.6.9, hard to read on some screens, and the
@@ -61,17 +46,27 @@ var skinsGone = map[string]string{
 	"blueprint": skinPrairie, "gameboy": skinPlain,
 }
 
-func skinOptions() []string {
-	out := make([]string, len(skins))
-	for i, s := range skins {
+func skinOptions() []string { return skinOptionsIn(skinList()) }
+
+// skinOptionsIn is list's labels.
+func skinOptionsIn(list []skinChoice) []string {
+	out := make([]string, len(list))
+	for i, s := range list {
 		out[i] = s.label
 	}
 	return out
 }
 
-// skinIndex is the saved choice's place in skins; a value no choice has, or any skin on a screen that
-// has none, reads as None.
-func skinIndex() int {
+// skinChosen is the skin in force, from one reading of the list: an add-on's skins can come and go
+// between two readings (refreshAddonSkins), so an index found in one is never used in another.
+func skinChosen() skinChoice {
+	list := skinList()
+	return list[skinIndexIn(list)]
+}
+
+// skinIndexIn is the skin in force's place in list; a value no choice has, or any skin on a screen
+// that has none, reads as None.
+func skinIndexIn(list []skinChoice) int {
 	if !hasSkins {
 		return 0
 	}
@@ -82,7 +77,7 @@ func skinIndex() int {
 	if to, ok := skinsGone[v]; ok {
 		v = to
 	}
-	for i, s := range skins {
+	for i, s := range list {
 		if s.value == v {
 			return i
 		}
@@ -99,28 +94,46 @@ const skinKeeps = "Kept for when the skin is off"
 var skinPreview string
 
 // skin is the skin in force.
-func skin() string { return skins[skinIndex()].value }
+func skin() string { return skinChosen().value }
 
 // drawnFont is the font the screen draws in: the skin's, or the one chosen.
 func drawnFont() string {
-	if f := skins[skinIndex()].font; f != "" {
+	if f := skinChosen().font; f != "" {
 		return f
 	}
 	return screenFont()
 }
 
-// setSkin saves the choice at i and shows it in Home Assistant.
-func setSkin(s *esphome.Select, i int) {
-	if i < 0 || i >= len(skins) {
-		return
-	}
-	if err := config.Set().Screen().Skin(skins[i].value); err != nil {
+// setSkin saves the choice c and shows it in Home Assistant.
+func setSkin(s *esphome.Select, c skinChoice) {
+	if err := config.Set().Screen().Skin(c.value); err != nil {
 		slog.Error("saving the skin failed", "err", err)
 		return
 	}
+	skinKeptDrop()
 	if s != nil {
-		s.Set(skins[i].label)
+		s.Set(c.label)
 	}
+}
+
+// setSkinNamed saves the choice labeled label, found in one reading of the list (an add-on's skins
+// can change it between two), and whether there was one. Home Assistant, the setup page and the
+// settings sheet's picker all choose by the label they showed.
+func setSkinNamed(s *esphome.Select, label string) bool {
+	for _, c := range skinList() {
+		if c.label == label {
+			setSkin(s, c)
+			return true
+		}
+	}
+	return false
+}
+
+// skinKeptDrop lets go what was kept for the skin that was in force, or for an add-on's pack that
+// has changed: the frosted backdrop and the pack's pictures.
+func skinKeptDrop() {
+	frostDrop()
+	skinPicturesDrop()
 }
 
 // skinSelect is the Home Assistant setting; wake redraws the screen in the new skin.
@@ -135,12 +148,8 @@ func skinSelect(wake func()) *esphome.Select {
 		Options: skinOptions(),
 	}
 	s.OnCommand = func(v string) {
-		for i, sk := range skins {
-			if sk.label == v {
-				setSkin(s, i)
-				wake()
-				return
-			}
+		if setSkinNamed(s, v) {
+			wake()
 		}
 	}
 	return s

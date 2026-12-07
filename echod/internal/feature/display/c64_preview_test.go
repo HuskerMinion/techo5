@@ -33,7 +33,8 @@ func TestC64HomeDraws(t *testing.T) {
 		"-call":  {now: at.Add(c64Blink), phase: "idle", weather: sky, callButton: true},
 	}
 	dir := os.Getenv("SHOW_PREVIEW")
-	t.Cleanup(func() { skinPreview = "" })
+	was := skinPreview
+	t.Cleanup(func() { skinPreview = was })
 	for _, sk := range []string{skinC64, skinBASIC} {
 		skinPreview = sk
 		for suffix, s := range scenes {
@@ -70,7 +71,7 @@ func TestC64HomeDraws(t *testing.T) {
 
 // TECHO5 BASIC's banner says the version and the memory, and both lines fit the screen's 40 columns.
 func TestBASICBanner(t *testing.T) {
-	top, second := c64Banner(skinBASIC)
+	top, second := c64Banner("basic")
 	if !strings.Contains(top, "TECHO5 BASIC") || !strings.Contains(second, "BYTES FREE") {
 		t.Errorf("banner %q / %q", top, second)
 	}
@@ -79,7 +80,7 @@ func TestBASICBanner(t *testing.T) {
 			t.Errorf("%q is wider than the screen", l)
 		}
 	}
-	if top, _ := c64Banner(skinC64); top != "**** COMMODORE 64 BASIC V2 ****" {
+	if top, _ := c64Banner("c64"); top != "**** COMMODORE 64 BASIC V2 ****" {
 		t.Errorf("Commodore 64 banner %q", top)
 	}
 }

@@ -420,21 +420,21 @@ func TestTheScreenSectionSavesMuteIndicators(t *testing.T) {
 	}
 }
 
-// Screen skin sits on the Screen tab where offered (Show and Spot), saves through the display's
-// callback into config, skips stale was_skin values so an open browser tab does not overwrite a change
-// made on the device, and rejects out-of-range values.
+// Screen skin sits on the Screen tab where offered (Show and Spot), saves by name through the
+// display's callback into config, skips stale was_skin values so an open browser tab does not
+// overwrite a change made on the device, and rejects a name the device does not offer.
 func TestTheScreenSectionSavesSkin(t *testing.T) {
 	f, c := in(t)
 	skins := []string{"None", "LCARS", "E-ink"}
-	values := []string{"", "lcars", "eink"}
-	chosen := 0
+	values := map[string]string{"None": "", "LCARS": "lcars", "E-ink": "eink"}
+	chosen := "None"
 	SetScreen(&ScreenChoices{
 		Styles:     []string{"Classic"},
 		Current:    func() int { return 0 },
 		Choose:     func(int) {},
 		Skins:      skins,
-		SkinNow:    func() int { return chosen },
-		ChooseSkin: func(i int) { chosen = i; _ = config.Set().Screen().Skin(values[i]) },
+		SkinNow:    func() string { return chosen },
+		ChooseSkin: func(l string) { chosen = l; _ = config.Set().Screen().Skin(values[l]) },
 	})
 	t.Cleanup(func() { SetScreen(nil) })
 
@@ -443,10 +443,10 @@ func TestTheScreenSectionSavesSkin(t *testing.T) {
 	body := w.Body.String()
 	for _, want := range []string{
 		`<label for="skin">Skin</label><select id="skin" name="skin">`,
-		`<option value="0" selected>None</option>`,
-		`<option value="1">LCARS</option>`,
-		`<option value="2">E-ink</option>`,
-		`<input type="hidden" name="was_skin" value="0">`,
+		`<option value="None" selected>None</option>`,
+		`<option value="LCARS">LCARS</option>`,
+		`<option value="E-ink">E-ink</option>`,
+		`<input type="hidden" name="was_skin" value="None">`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("missing %q in screen section", want)
@@ -460,40 +460,57 @@ func TestTheScreenSectionSavesSkin(t *testing.T) {
 
 	v := screenForm("0", "", false)
 	v.Set("what", "screen")
-	v.Set("skin", "1")
-	v.Set("was_skin", "0")
+	v.Set("skin", "LCARS")
+	v.Set("was_skin", "None")
 	to := post(t, f, c, v)
 	if to.Query().Get("tab") != formTab("screen") || to.Query().Get("saved") != "1" || to.Query().Get("at") != "screen" {
 		t.Fatalf("unexpected redirect %s", to)
 	}
-	if chosen != 1 || config.Get().Screen.Skin != "lcars" {
-		t.Fatalf("saved skin index=%d config=%q, want 1 / lcars", chosen, config.Get().Screen.Skin)
+	if chosen != "LCARS" || config.Get().Screen.Skin != "lcars" {
+		t.Fatalf("saved skin %q config=%q, want LCARS / lcars", chosen, config.Get().Screen.Skin)
 	}
 
-	// Simulate an external change to E-ink while an older browser tab still had LCARS/was_skin=1:
+	// Simulate an external change to E-ink while an older browser tab still had LCARS/was_skin=LCARS:
 	// saving another screen setting must not overwrite E-ink.
-	chosen = 2
+	chosen = "E-ink"
 	_ = config.Set().Screen().Skin("eink")
 	v = screenForm("0", "", false)
-	v.Set("skin", "1")
-	v.Set("was_skin", "1")
-	if p := saveScreen(form(v)); p != "" || chosen != 2 || config.Get().Screen.Skin != "eink" {
-		t.Fatalf("stale was_skin overwrote external change: chosen=%d config=%q err=%q", chosen, config.Get().Screen.Skin, p)
+	v.Set("skin", "LCARS")
+	v.Set("was_skin", "LCARS")
+	if p := saveScreen(form(v)); p != "" || chosen != "E-ink" || config.Get().Screen.Skin != "eink" {
+		t.Fatalf("stale was_skin overwrote external change: chosen=%q config=%q err=%q", chosen, config.Get().Screen.Skin, p)
 	}
 
 	// A form from before skin was added leaves skin untouched.
-	if p := saveScreen(form(screenForm("0", "", false))); p != "" || chosen != 2 || config.Get().Screen.Skin != "eink" {
-		t.Fatalf("legacy form changed skin: chosen=%d config=%q err=%q", chosen, config.Get().Screen.Skin, p)
+	if p := saveScreen(form(screenForm("0", "", false))); p != "" || chosen != "E-ink" || config.Get().Screen.Skin != "eink" {
+		t.Fatalf("legacy form changed skin: chosen=%q config=%q err=%q", chosen, config.Get().Screen.Skin, p)
 	}
 
-	// Invalid skin values are rejected without changing skin.
-	for _, bad := range []string{"-1", "3", "lcars", ""} {
+	// Names the device does not offer are rejected without changing skin.
+	for _, bad := range []string{"1", "lcars", "Gone (Add-on)", ""} {
 		v = screenForm("0", "", false)
 		v.Set("skin", bad)
-		v.Set("was_skin", "2")
-		if p := saveScreen(form(v)); p == "" || chosen != 2 || config.Get().Screen.Skin != "eink" {
-			t.Errorf("bad skin=%q accepted (chosen=%d config=%q err=%q)", bad, chosen, config.Get().Screen.Skin, p)
+		v.Set("was_skin", "E-ink")
+		if p := saveScreen(form(v)); p == "" || chosen != "E-ink" || config.Get().Screen.Skin != "eink" {
+			t.Errorf("bad skin=%q accepted (chosen=%q config=%q err=%q)", bad, chosen, config.Get().Screen.Skin, p)
 		}
+	}
+
+	// The list changing between the page and the save (an add-on's skin coming before LCARS) still
+	// saves the skin picked, by its name, not the one now in its place.
+	skins = []string{"None", "Paper (Field kit)", "LCARS", "E-ink"}
+	values["Paper (Field kit)"] = "addon:fieldkit"
+	SetScreen(&ScreenChoices{
+		Styles: []string{"Classic"}, Current: func() int { return 0 }, Choose: func(int) {},
+		Skins: skins[:1], SkinList: func() []string { return skins },
+		SkinNow:    func() string { return chosen },
+		ChooseSkin: func(l string) { chosen = l; _ = config.Set().Screen().Skin(values[l]) },
+	})
+	v = screenForm("0", "", false)
+	v.Set("skin", "LCARS")
+	v.Set("was_skin", "E-ink")
+	if p := saveScreen(form(v)); p != "" || chosen != "LCARS" || config.Get().Screen.Skin != "lcars" {
+		t.Fatalf("a changed list saved chosen=%q config=%q err=%q, want LCARS", chosen, config.Get().Screen.Skin, p)
 	}
 
 	// When no skins are offered, the control is not rendered.

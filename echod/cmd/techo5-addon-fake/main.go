@@ -5,7 +5,8 @@
 // command from Home Assistant, a button press, a timer ringing, new settings, a settings test, what
 // the media it started is doing (media.state), taps, swipes and the back gesture on its page and card,
 // somebody talking to the device (voice), and the Home Assistant values it reads (ha.state), with its
-// Home Assistant calls logged. Its scenes are checked as the device checks them, and said in the log.
+// Home Assistant calls logged. Its scenes and skin are checked as the device checks them, and said in
+// the log.
 //
 //	techo5-addon-fake -manifest addon.json [-settings values.json] [-socket path] [-library use=DIR] [-- program args...]
 //
@@ -57,6 +58,9 @@ var screens = map[string][2]int{"show": {960, 480}, "spot": {480, 480}, "dot": {
 func run(manifest, values, socket, family string, program []string, in io.Reader, out io.Writer, draw drawing) error {
 	return runWith(manifest, values, socket, family, program, in, out, draw, nil)
 }
+
+// maxLoggedArgs is the most of a request's arguments the log shows.
+const maxLoggedArgs = 400
 
 func runWith(manifest, values, socket, family string, program []string, in io.Reader, out io.Writer, draw drawing, libs map[string]string) error {
 	b, err := os.ReadFile(manifest)
@@ -110,7 +114,12 @@ func runWith(manifest, values, socket, family string, program []string, in io.Re
 		if err != nil {
 			result = err.Error()
 		}
-		d.say("request %s %s: %s", req.Op, string(req.Args), result)
+		args := string(req.Args)
+		if len(args) > maxLoggedArgs {
+			// A picture's bytes (image.put, turn.frame, skin.file) say nothing in a log.
+			args = fmt.Sprintf("%s... (%d bytes)", args[:maxLoggedArgs], len(args))
+		}
+		d.say("request %s %s: %s", req.Op, args, result)
 	}
 	d.srv = s
 	d.ha = newFakeHA(d)
@@ -118,6 +127,7 @@ func runWith(manifest, values, socket, family string, program []string, in io.Re
 	// A dot has no screen, and refuses the screen's and libraries' ops as a device does.
 	if family != "dot" {
 		s.SetScreen(fakeScreen{d: d})
+		s.SetSkin(fakeSkin{d: d})
 		s.SetPanel(serve.NopPanel{})
 		s.SetLibrary(&fakeLibrary{dirs: libs})
 	}

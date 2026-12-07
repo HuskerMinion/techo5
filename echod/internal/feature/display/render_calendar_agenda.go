@@ -93,7 +93,7 @@ func (r *renderer) calendarAgendaRefined(v calendarView, l calLook) {
 		e := *row.ev
 		c := v.color(e.Calendar)
 		box := image.Rect(r.margin, y+r.s(2), right, y+h-r.s(1))
-		r.roundRect(box, r.s(8), calWash(10))
+		r.cardRect(box, r.s(8), calWash(10))
 		cy := (box.Min.Y + box.Max.Y) / 2
 		r.roundRect(image.Rect(box.Min.X+r.s(8), cy-r.s(9), box.Min.X+r.s(13), cy+r.s(9)), r.s(2), c)
 		base := cy + capHeight(r.tiny)/2

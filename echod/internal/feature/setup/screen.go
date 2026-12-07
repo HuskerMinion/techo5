@@ -29,10 +29,15 @@ type ScreenChoices struct {
 	Choose  func(int)
 
 	// Skins are the screen's full-screen skins (display/skin.go), where offered (the Show and the Spot),
-	// with the one in force and how to choose one (which saves it and tells Home Assistant).
+	// with the one in force and how to choose one (which saves it and tells Home Assistant), each by
+	// its name: an add-on's skins can change the list between the page being drawn and saved, so a
+	// place in it could name another skin by then.
 	Skins      []string
-	SkinNow    func() int
-	ChooseSkin func(int)
+	SkinNow    func() string
+	ChooseSkin func(string)
+	// SkinList, when set, is the skins as they are now, read in place of Skins: an add-on's skins
+	// come and go with it (display/addon_skin.go).
+	SkinList func() []string
 
 	// Fonts are the fonts the screen's words can be drawn in, with the one in force and how to choose
 	// one (which tells Home Assistant too). Evaluated on each render and save so newly uploaded fonts of
@@ -180,14 +185,14 @@ func screenSection(w http.ResponseWriter, token string) {
 		fmt.Fprintf(w, `</select><input type="hidden" name="was_font" value="%d"><input type="hidden" name="font_count" value="%d">
 	 <p class="note">%s</p>`, now, len(fontList), tr("web_screen_font_note"))
 	}
-	if len(s.Skins) > 0 && s.SkinNow != nil && s.ChooseSkin != nil {
+	if skins := s.skinNames(); len(skins) > 0 && s.SkinNow != nil && s.ChooseSkin != nil {
 		fmt.Fprintf(w, `<label for="skin">%s</label><select id="skin" name="skin">`, tr("skin"))
 		now := s.SkinNow()
-		for i, l := range s.Skins {
-			fmt.Fprintf(w, `<option value="%d"%s>%s</option>`, i, selected(i == now), html.EscapeString(opt(l)))
+		for _, l := range skins {
+			fmt.Fprintf(w, `<option value="%s"%s>%s</option>`, html.EscapeString(l), selected(l == now), html.EscapeString(opt(l)))
 		}
-		fmt.Fprintf(w, `</select><input type="hidden" name="was_skin" value="%d">
-	 <p class="note">%s</p>`, now, tr("web_screen_skin_note"))
+		fmt.Fprintf(w, `</select><input type="hidden" name="was_skin" value="%s">
+	 <p class="note">%s</p>`, html.EscapeString(now), tr("web_screen_skin_note"))
 	}
 	places := strings.Join(config.Get().Screen.WorldClocks, ", ")
 	fmt.Fprintf(w, `<div class="worldonly"><label for="world">%s</label>
@@ -363,13 +368,15 @@ func saveScreen(r *http.Request) string {
 		}
 		fnt = f
 	}
-	sk := -1
-	if skinVals, sent := r.PostForm["skin"]; sent && len(s.Skins) > 0 && s.SkinNow != nil && s.ChooseSkin != nil {
-		v, err := strconv.Atoi(strings.TrimSpace(skinVals[0]))
-		if err != nil || v < 0 || v >= len(s.Skins) {
-			return tr("web_screen_not_a_skin")
-		}
-		if was, ok := r.PostForm["was_skin"]; !ok || strconv.Itoa(v) != strings.TrimSpace(was[0]) {
+	sk := ""
+	if skinVals, sent := r.PostForm["skin"]; sent && s.SkinNow != nil && s.ChooseSkin != nil {
+		// By name, from one reading of the list: the skin the page offered or none, never the one
+		// that has come to its place since.
+		v := skinVals[0]
+		if was, ok := r.PostForm["was_skin"]; !ok || v != was[0] {
+			if !slices.Contains(s.skinNames(), v) {
+				return tr("web_screen_not_a_skin")
+			}
 			sk = v
 		}
 	}
@@ -424,7 +431,7 @@ func saveScreen(r *http.Request) string {
 	if fnt >= 0 && fnt != s.FontNow() {
 		s.ChooseFont(fnt)
 	}
-	if sk >= 0 && sk != s.SkinNow() {
+	if sk != "" && sk != s.SkinNow() {
 		s.ChooseSkin(sk)
 	}
 	if tap >= 0 && tap != s.TapNow() {
@@ -510,4 +517,12 @@ func worldZones(typed string) ([]string, string) {
 		return nil, trf("web_screen_world_room_d", maxWorldPlaces)
 	}
 	return out, ""
+}
+
+// skinNames is the skins on offer now: SkinList's, or Skins where it is not set.
+func (s *ScreenChoices) skinNames() []string {
+	if s.SkinList != nil {
+		return s.SkinList()
+	}
+	return s.Skins
 }

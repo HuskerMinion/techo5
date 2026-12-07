@@ -53,7 +53,8 @@ const (
 // "screen1", its screen (the screen capability), "voice1", stage 3: its voice (the voice.events and
 // voice.transcripts capabilities) and Home Assistant reads and calls (ha.read and ha.call), and
 // "hold1", holding the screen (screen.hold), "turn1", a look for the turn screen (turn.style),
-// "turn2", turn2 pack fields beside turn.style (heading, words, font, pack fps),
+// "turn2", turn2 pack fields beside turn.style (heading, words, font, pack fps), "skin1", a skin for
+// the whole screen (screen.skin),
 // "device1", stage 4: the buttons, the device's state and its alarms (buttons, device.state,
 // alarms.read), which a version with voice.events may also require for the turn and near_miss events,
 // "page1", the page's options: the whole screen (screen.full) and no tile in the drawer ("drawer":
@@ -61,7 +62,7 @@ const (
 // may require. A version that
 // requires anything else is for a newer TECHO5, and is skipped. Each feature here is a field a version may use only when it requires the
 // feature: a device before stage 2 does not know the screen capability, and would refuse the catalog.
-var Features = []string{"files", addonapi.LevelAPI1, addonapi.LevelScreen1, addonapi.LevelVoice1, addonapi.LevelHold1, addonapi.LevelPanel1, addonapi.LevelTmp1, addonapi.LevelTurn1, addonapi.LevelTurn2, addonapi.LevelLibrary1, addonapi.LevelDevice1, addonapi.LevelPage1, addonapi.LevelCard1}
+var Features = []string{"files", addonapi.LevelAPI1, addonapi.LevelScreen1, addonapi.LevelVoice1, addonapi.LevelHold1, addonapi.LevelPanel1, addonapi.LevelTmp1, addonapi.LevelTurn1, addonapi.LevelTurn2, addonapi.LevelSkin1, addonapi.LevelLibrary1, addonapi.LevelDevice1, addonapi.LevelPage1, addonapi.LevelCard1}
 
 // Catalog is the whole file.
 type Catalog struct {
@@ -610,6 +611,9 @@ func (v Version) valid(id string, format int) error {
 	if _, dot := v.MinTECHO5["dot"]; dot && slices.Contains(v.Capabilities, addonapi.CapScreen) {
 		return fmt.Errorf("catalog: %s uses the screen capability, and names the dot, which has no screen", what)
 	}
+	if _, dot := v.MinTECHO5["dot"]; dot && slices.Contains(v.Capabilities, addonapi.CapScreenSkin) {
+		return fmt.Errorf("catalog: %s uses the screen.skin capability, and names the dot, which has no screen", what)
+	}
 	// A Dot serves no network libraries (addonhost): a version that uses library.read is not for it,
 	// and its owner would be asked to agree to folders the device never mounts.
 	if _, dot := v.MinTECHO5["dot"]; dot && slices.Contains(v.Capabilities, addonapi.CapLibraryRead) {
@@ -665,6 +669,9 @@ func (v Version) uses() []string {
 	}
 	if slices.Contains(v.Capabilities, addonapi.CapTurnStyle) {
 		f = append(f, addonapi.LevelTurn1)
+	}
+	if slices.Contains(v.Capabilities, addonapi.CapScreenSkin) {
+		f = append(f, addonapi.LevelSkin1)
 	}
 	if slices.Contains(v.Capabilities, addonapi.CapScreenFull) || Hidden(v.Drawer) {
 		f = append(f, addonapi.LevelPage1)

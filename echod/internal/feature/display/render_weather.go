@@ -431,7 +431,7 @@ func (r *renderer) weatherBody(s scene, cond string) {
 			x := left + i*colW
 			// Each day in a filled box with rounded corners, as every other box on the screen is: these
 			// were outlines in the rules' color, 1.2:1 on the ground and square, the one page that drew so.
-			r.roundRect(image.Rect(x+r.s(3), at.boxTop, x+colW-r.s(3), at.boxFoot), r.s(12), calWash(12))
+			r.cardRect(image.Rect(x+r.s(3), at.boxTop, x+colW-r.s(3), at.boxFoot), r.s(12), calWash(12))
 			name := locale.ShortWeekday(d.When, screenLang())
 			if d.When.IsZero() {
 				name = fmt.Sprintf("+%d", i+1)

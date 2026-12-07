@@ -1,0 +1,13 @@
+{
+  "skin": 1,
+  "id": "eink",
+  "name": "E-ink",
+  "colors": {
+    "ground": "#f2f2f2",
+    "accent": "#000000",
+    "text": "#1e1e1e",
+    "dim": "#5a5a5a",
+    "rules": "#bdbdbd"
+  },
+  "filter": "eink"
+}

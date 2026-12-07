@@ -80,7 +80,7 @@ func savedCustom(light bool) (theme, bool) {
 // applyTheme sets the palette the renderer draws with. Called from the display's goroutine only.
 func applyTheme(t theme) {
 	// A skin's palette wins over any theme while it is on (skin_show.go).
-	if st := skinLooks[skin()].theme; st != nil {
+	if st := skinLookOf(skin()).theme; st != nil {
 		t = *st
 	}
 	walnut, amber, cream, dim, ember = t.colors[roleGround], t.colors[roleAccent], t.colors[roleText], t.colors[roleDim], t.colors[roleRules]

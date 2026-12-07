@@ -181,5 +181,5 @@ func (r *paint) criticalScreen(a float64) { fillCanvas(r.dst, pulseColor(a)) }
 
 // criticalEdge is the card's red edge while it pulses, drawn over the card.
 func (r *paint) criticalEdge(box image.Rectangle) {
-	r.roundStroke(box, r.cardRad(), float64(r.s(8)), danger)
+	r.roundStroke(box, r.cardRadius(box, r.cardRad()), float64(r.s(8)), danger)
 }

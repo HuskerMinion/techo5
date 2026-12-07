@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // PREVIEW_SKIN draws every preview in that skin: its palette, font and backdrops. Its filter, which the
@@ -18,6 +19,9 @@ func init() {
 	if v := os.Getenv("PREVIEW_SKIN"); v != "" {
 		skinPreview = v
 		applyTheme(current())
+		// TECHO5 BASIC prints this machine's free memory; held still, so its previews are the same each
+		// run and tools/golden/skins.sh can tell a change from the memory moving.
+		mem.total, mem.free, mem.at = 2<<30, 1<<30, time.Now().Add(100*365*24*time.Hour)
 	}
 }
 

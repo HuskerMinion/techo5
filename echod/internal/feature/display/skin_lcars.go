@@ -39,7 +39,7 @@ const lcarsEdge, lcarsBarH = 8, 13
 // badgeTop is where the badges at the top right of the home clock start, the alert's and the Corner
 // timer's: under the console's top bar while LCARS is on, as the frame is drawn last.
 func (r *renderer) badgeTop() int {
-	if skin() == skinLCARS {
+	if skinBackdropName() == "lcars" {
 		return r.s(lcarsEdge + lcarsBarH + 8)
 	}
 	return r.s(18)
@@ -47,7 +47,7 @@ func (r *renderer) badgeTop() int {
 
 // lcarsFrame is the console's frame around the home clock.
 func (r *renderer) lcarsFrame() {
-	if skin() != skinLCARS {
+	if skinBackdropName() != "lcars" {
 		return
 	}
 	r.lcarsDrawn = true

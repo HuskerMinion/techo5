@@ -27,9 +27,10 @@ func (r *renderer) sizedBox(s notify.Size) image.Rectangle {
 // sizedNoticeCardFoot draws the card as noticeCard does, with the heading and message at size s, and
 // foot pixels kept free along the card's foot for its buttons: the words are fitted above them.
 func (r *renderer) sizedNoticeCardFoot(box image.Rectangle, foot int, s notify.Size, icon, heading, text string) {
-	r.roundShadow(box, r.cardRad(), float64(r.s(34)), r.s(12), shadowAlpha()*1.3)
-	r.roundFill(box, r.cardRad(), surface(4), surface(2))
-	r.roundHighlight(box, r.cardRad())
+	crad := r.cardRadius(box, r.cardRad())
+	r.roundShadow(box, crad, float64(r.s(34)), r.s(12), shadowAlpha()*1.3)
+	r.cardTwo(box, r.cardRad(), surface(4), surface(2))
+	r.roundHighlight(box, crad)
 
 	in := r.rowIn()
 	x := box.Min.X + in

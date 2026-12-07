@@ -1404,7 +1404,7 @@ func (p *paint) drawBox(box *sceneBox, r image.Rectangle, m sceneMetrics, pal sc
 		draw.Draw(p.dst, r, img, img.Rect.Min, draw.Over)
 	case addonapi.BlockCard:
 		rad := float64(p.s(18))
-		p.roundFill(r, rad, pal.surface(2), pal.surface(1))
+		p.cardTwo(r, rad, pal.surface(2), pal.surface(1))
 		col := pal.rules
 		switch b.Accent {
 		case "accent":

@@ -54,6 +54,11 @@ type paint struct {
 
 	// glass holds what is behind a raindrop on the glass while it is drawn (weatherfx_glass.go).
 	glass []uint8
+	// onBackdrop is drawing the cards that sit on the backdrop, between frostBegin and frostEnd, and
+	// frostPix the backdrop's blur, which they show when the skin's cards are frosted (skin_frost.go).
+	onBackdrop bool
+	frostPix   []uint8
+	frostKept  *frostKept // the blur frostPix is, and the fills worked out over it
 
 	// marked is a mark in a color that means something drawn in the frame being drawn: the header's
 	// "microphone off" pill, Talk red while live. The Show takes the skin's filter off for that frame
@@ -73,11 +78,13 @@ type paint struct {
 
 	// The drawn dashboard's tiles where they were last drawn, and how far it can scroll; bigTiles is
 	// the Dashboard tiles setting asking for them larger, and nameBelow the Dashboard tile layout asking
-	// for the name under the badge, for the frame being drawn.
-	dashTiles   []dashTile
-	dashContent int
-	bigTiles    bool
-	nameBelow   bool
+	// for the name under the badge, for the frame being drawn. dashSlideshow holds the Show's active
+	// slideshow photo while drawing a dashboard whose skin asks for a slideshow background.
+	dashTiles     []dashTile
+	dashContent   int
+	bigTiles      bool
+	nameBelow     bool
+	dashSlideshow *image.RGBA
 
 	// The color sheet's parts and the sheet itself where they were last drawn, under zmu: empty while
 	// no sheet is up (color_sheet.go).
@@ -428,7 +435,8 @@ type zone struct {
 	opt  int
 
 	label string // a row's name, for the PIN pad when the row is behind the settings lock
-	value string // a row's value as drawn, for a held stepper to see whether its step changed it
+	value string // a row's value as drawn, for a held stepper to see whether its step changed it; an
+	// option's words as drawn, for a list that can change under the finger (the skins)
 }
 
 // pickerView is a list of choices open over the card: one is picked, or a tap elsewhere puts it away.
@@ -682,9 +690,10 @@ func (r *paint) picker(p pickerView, scroll int) int {
 		scroll = 0
 	}
 
-	r.roundShadow(card, r.cardRad(), r.sf(26), r.s(10), shadowAlpha()*1.2)
-	r.roundFill(card, r.cardRad(), surface(4), surface(3))
-	r.roundHighlight(card, r.cardRad())
+	crad := r.cardRadius(card, r.cardRad())
+	r.roundShadow(card, crad, r.sf(26), r.s(10), shadowAlpha()*1.2)
+	r.cardTwo(card, r.cardRad(), surface(4), surface(3))
+	r.roundHighlight(card, crad)
 	// The card before its choices go on, to clip a scrolled list back to its window after.
 	var under []uint8
 	if scrolls {
@@ -724,7 +733,7 @@ func (r *paint) picker(p pickerView, scroll int) int {
 		if scrolls {
 			zr = zr.Intersect(list)
 		}
-		r.addZone(zone{r: zr, kind: zoneOption, opt: i, label: p.title})
+		r.addZone(zone{r: zr, kind: zoneOption, opt: i, label: p.title, value: o})
 	}
 	if scrolls {
 		r.restore(under, image.Rect(card.Min.X, card.Min.Y-optH, card.Max.X, list.Min.Y))
@@ -1191,7 +1200,13 @@ func (r *paint) icon(c category, cx, cy int, col color.RGBA) {
 }
 
 // surface is the ground raised by level steps: lighter on a dark theme, darker on a light one.
+// When the skin pack in force gives a card color of its own, surface(3) returns it.
 func surface(level int) color.RGBA {
+	if level == 3 {
+		if p := skinPack(); p != nil && p.Colors.CardSet {
+			return rgb(p.Colors.Card)
+		}
+	}
 	if dark() {
 		return shift(walnut, 6*level)
 	}
