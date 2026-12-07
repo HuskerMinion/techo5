@@ -1,4 +1,5 @@
 import asyncio
+from datetime import datetime
 import json
 import os
 from pathlib import Path
@@ -140,7 +141,8 @@ class ClaudeTimesLaneTests(unittest.IsolatedAsyncioTestCase):
             line = render({'model': {'display_name': 'Opus'}, 'context_window': {'used_percentage': 23.4},
                 'rate_limits': {'five_hour': {'used_percentage': 23, 'resets_at': 1761382800},
                                 'seven_day': {'used_percentage': 'bad', 'resets_at': 1}}}, out)
-            self.assertEqual(line, 'Opus · ctx 23% · 5h 77% left')
+            reset = datetime.fromtimestamp(1761382800).strftime('%H:%M')  # local time, as the line shows it
+            self.assertEqual(line, f'Opus · ctx 23% · 5h 23% ({chr(0x2192)}{reset})')
             saved = json.loads(out.read_text(encoding='utf-8'))
             self.assertEqual(saved['fiveHour'], {'remainingPercent': 77.0, 'resetsAt': '2025-10-25T09:00:00+00:00'})
             self.assertNotIn('sevenDay', saved)

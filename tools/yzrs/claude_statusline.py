@@ -11,6 +11,7 @@ from pathlib import Path
 import sys
 import tempfile
 
+ARROW = chr(0x2192)  # rightwards arrow, before each reset time
 OUT = Path(os.environ.get("LOCALAPPDATA", "")) / "YZRS-TECHO5" / "claude-usage.json"
 
 
@@ -50,11 +51,15 @@ def render(data, path=OUT):
     context = data.get("context_window") if isinstance(data.get("context_window"), dict) else {}
     if isinstance(context.get("used_percentage"), (int, float)):
         parts.append(f"ctx {context['used_percentage']:.0f}%")
+    # Shown as used percent and the local reset time: 5h by clock time, 7d by date.
     for key, name, label in (("five_hour", "fiveHour", "5h"), ("seven_day", "sevenDay", "7d")):
         value = window(limits.get(key)) if isinstance(limits.get(key), dict) else None
         if value:
             snapshot[name] = value
-            parts.append(f"{label} {value['remainingPercent']:.0f}% left")
+            used = 100 - value["remainingPercent"]
+            reset = datetime.fromisoformat(value["resetsAt"]).astimezone()
+            stamp = reset.strftime("%H:%M") if key == "five_hour" else f"{reset.month}/{reset.day}"
+            parts.append(f"{label} {used:.0f}% ({ARROW}{stamp})")
     if len(snapshot) > 2:
         try:
             save(snapshot, path)
