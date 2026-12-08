@@ -97,6 +97,11 @@ How it compares with EchoLocal, EchoMuse, echo-dot-assist, Kiosk Satellite and V
 
 The bigger changes of September to December 2026. Every release lists the rest.
 
+- 🗣️ **Home Assistant's Voice Support** (v1.6.68, spot-v1.4.68, dot-v1.0.95). With Home Assistant
+  2026.12's Next-generation voice and the Voice Support app, a device sends the two seconds before its
+  wake word so Home Assistant can check the word a second time and, when several satellites hear it,
+  let the clearest answer ([#795](https://github.com/HuskerMinion/techo5/issues/795)). Nothing to set;
+  it only turns on for wake words the app checks.
 - 🖌️ **Skins as packs, and skins from add-ons** (v1.6.67, spot-v1.4.67, dot-v1.0.94). Every skin is
   a pack of colors, fonts, card shapes and pictures that must read at 4.5:1 before it is used, with a
   new Field notes skin; an add-on can offer a skin of its own, with frosted or glowing cards kept
