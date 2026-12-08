@@ -2004,11 +2004,11 @@ func (d *Display) gesture(g touch.Gesture) {
 			case spokenOn && at.In(next):
 				spokenSkipBy(spokenSkip)
 			case at.In(back):
-				transport(media.TransportPrevious)
+				d.skipMusic(-1)
 			case at.In(play):
 				d.toggleMusic()
 			case at.In(next):
-				transport(media.TransportNext)
+				d.skipMusic(+1)
 			case at.In(d.r.stripSong()):
 				d.mu.Lock()
 				d.stripFullUntil = time.Now().Add(stripFull)
@@ -2046,9 +2046,9 @@ func (d *Display) gesture(g touch.Gesture) {
 				case spokenOn && at.In(next):
 					spokenSkipBy(spokenSkip)
 				case at.In(back):
-					transport(media.TransportPrevious)
+					d.skipMusic(-1)
 				case at.In(next):
-					transport(media.TransportNext)
+					d.skipMusic(+1)
 				case seekOn && at.In(d.r.buttonReach(seekBackBtn)):
 					spokenSkipBy(-seekBack)
 				case seekOn && at.In(d.r.buttonReach(seekFwdBtn)):
