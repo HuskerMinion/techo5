@@ -751,6 +751,7 @@ the backup. Every step: **[docs/install-skylight.md](docs/install-skylight.md)**
 | Home Assistant | The native ESPHome API: voice satellite, media player, camera, update entity, dozens of settings |
 
 - [docs/overview.md](docs/overview.md): the one-page description of how it all fits.
+- [docs/devices.md](docs/devices.md): master hardware, capability, and known-hazard matrix for every supported device.
 - [docs/porting-plan.md](docs/porting-plan.md): how it was built, step by step, dead ends included.
 - [docs/hardware.md](docs/hardware.md): the `cronos` hardware and the unlock path.
 - [docs/camera-research.md](docs/camera-research.md): driving the camera's ISP from userspace.
