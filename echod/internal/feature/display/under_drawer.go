@@ -16,8 +16,13 @@ import (
 // and the time is never older than that. Taps on the page are the drawer's while it is up (drawer
 // starts its zones over), so the page's own are not missed.
 
-// underFor is how long the page kept under the drawer is put back before it is drawn again.
-const underFor = time.Second
+// underFor is how long the page kept under the drawer is put back before it is drawn again, and
+// underDim how much the drawer dims the page: it is kept dimmed, so the dimming is not done again each
+// frame either.
+const (
+	underFor = time.Second
+	underDim = 0.55
+)
 
 // underKept is the page under the drawer as it was last drawn, when, and what it was drawn for.
 type underKept struct {
@@ -35,11 +40,13 @@ func (r *renderer) underDrawer(s scene, page func()) {
 		return
 	}
 	key := underKey(s, r.dst.Rect)
+	r.underDimmed = true // drawer leaves the page as it is put back
 	if r.under.key == key && len(r.under.pix) == len(r.dst.Pix) && !s.now.Before(r.under.at) && s.now.Sub(r.under.at) < underFor {
 		copy(r.dst.Pix, r.under.pix)
 		return
 	}
 	page()
+	r.dimAll(underDim)
 	r.under = underKept{pix: append(r.under.pix[:0], r.dst.Pix...), at: s.now, key: key}
 }
 

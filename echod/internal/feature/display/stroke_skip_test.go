@@ -65,3 +65,74 @@ func BenchmarkRoundStroke(b *testing.B) {
 		})
 	}
 }
+
+// roundShadowInFull is roundShadowIn as it was, rrDist worked out at every pixel.
+func (r *paint) roundShadowInFull(b image.Rectangle, rad, blur float64, dy int, alpha float64, clip image.Rectangle, mask func(x, y int) float64) {
+	x0, y0, x1, y1 := rectF(b.Add(image.Pt(0, dy)))
+	pad := int(blur) + 1
+	black := color.RGBA{0, 0, 0, 255}
+	covered := b.Inset(int(rad) + 2)
+	area := image.Rect(b.Min.X-pad, b.Min.Y+dy-pad, b.Max.X+pad, b.Max.Y+dy+pad).Intersect(clip)
+	for y := area.Min.Y; y < area.Max.Y; y++ {
+		for x := area.Min.X; x < area.Max.X; x++ {
+			if y >= covered.Min.Y && y < covered.Max.Y && x == covered.Min.X {
+				x = covered.Max.X
+			}
+			d := rrDist(float64(x)+0.5, float64(y)+0.5, x0, y0, x1, y1, rad)
+			f := 1 - clamp01((d+blur*0.3)/(blur*1.3))
+			a := alpha * f * f
+			if mask != nil {
+				a *= mask(x, y)
+			}
+			r.blendAt(x, y, black, a)
+		}
+	}
+}
+
+// A shadow worked out once along each row's straight stretch is the very shadow working out every
+// pixel gives: pills, cards, tiny and huge corners, clipped and masked, on the screen and off it.
+func TestAShadowAlongItsStraightStretchIsTheSame(t *testing.T) {
+	rng := rand.New(rand.NewSource(11))
+	for i := 0; i < 3000; i++ {
+		b := image.Rect(rng.Intn(220)-40, rng.Intn(140)-30, 0, 0)
+		b.Max = b.Min.Add(image.Pt(rng.Intn(200)+1, rng.Intn(110)+1))
+		rad := []float64{0, 2, 6.5, 12, 23, float64(min(b.Dx(), b.Dy())) / 2, 80}[rng.Intn(7)]
+		blur := []float64{2, 6, 8, 22, 26}[rng.Intn(5)]
+		dy := rng.Intn(10)
+		alpha := rng.Float64()
+		clip := image.Rect(0, 0, 160, 110)
+		if rng.Intn(3) == 0 {
+			clip = b.Inset(-rng.Intn(6))
+		}
+		var mask func(x, y int) float64
+		if rng.Intn(2) == 0 {
+			mask = func(x, y int) float64 { return float64((x*7+y*3)%11) / 10 }
+		}
+		base := image.NewRGBA(image.Rect(0, 0, 160, 110))
+		rng.Read(base.Pix)
+		a := &paint{dst: image.NewRGBA(base.Rect)}
+		c := &paint{dst: image.NewRGBA(base.Rect)}
+		copy(a.dst.Pix, base.Pix)
+		copy(c.dst.Pix, base.Pix)
+		a.roundShadowIn(b, rad, blur, dy, alpha, clip, mask)
+		c.roundShadowInFull(b, rad, blur, dy, alpha, clip, mask)
+		if !bytes.Equal(a.dst.Pix, c.dst.Pix) {
+			t.Fatalf("%v rad %v blur %v dy %d: the shadow differs", b, rad, blur, dy)
+		}
+	}
+}
+
+func BenchmarkRoundShadow(b *testing.B) {
+	p := &paint{dst: image.NewRGBA(image.Rect(0, 0, 960, 480))}
+	pill := image.Rect(500, 200, 640, 246)
+	b.Run("every pixel", func(b *testing.B) {
+		for i := 0; i < b.N; i++ {
+			p.roundShadowInFull(pill, 23, 8, 3, 0.4, p.dst.Rect, nil)
+		}
+	})
+	b.Run("straight stretch", func(b *testing.B) {
+		for i := 0; i < b.N; i++ {
+			p.roundShadowIn(pill, 23, 8, 3, 0.4, p.dst.Rect, nil)
+		}
+	})
+}

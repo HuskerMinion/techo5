@@ -1423,11 +1423,23 @@ func (r *paint) roundShadowIn(b image.Rectangle, rad, blur float64, dy int, alph
 	covered := b.Inset(int(rad) + 2)
 	area := image.Rect(b.Min.X-pad, b.Min.Y+dy-pad, b.Max.X+pad, b.Max.Y+dy+pad).Intersect(clip)
 	for y := area.Min.Y; y < area.Max.Y; y++ {
+		// Along the straight stretch of the row the distance is the row's alone (shadowFlat): it is
+		// worked out once, by rrDist at the stretch's first pixel, rather than at every pixel of it.
+		flatFrom, flatTo := shadowFlat(float64(y)+0.5, x0, y0, x1, y1, rad)
+		flatD := 0.0
+		if flatFrom <= flatTo {
+			flatD = rrDist(float64(flatFrom)+0.5, float64(y)+0.5, x0, y0, x1, y1, rad)
+		}
 		for x := area.Min.X; x < area.Max.X; x++ {
 			if y >= covered.Min.Y && y < covered.Max.Y && x == covered.Min.X {
 				x = covered.Max.X // jump the covered middle of the row
 			}
-			d := rrDist(float64(x)+0.5, float64(y)+0.5, x0, y0, x1, y1, rad)
+			var d float64
+			if x >= flatFrom && x <= flatTo {
+				d = flatD
+			} else {
+				d = rrDist(float64(x)+0.5, float64(y)+0.5, x0, y0, x1, y1, rad)
+			}
 			f := 1 - clamp01((d+blur*0.3)/(blur*1.3))
 			a := alpha * f * f
 			if mask != nil {
@@ -1436,6 +1448,24 @@ func (r *paint) roundShadowIn(b image.Rectangle, rad, blur float64, dy int, alph
 			r.blendAt(x, y, black, a)
 		}
 	}
+}
+
+// shadowFlat is the run of pixels x, flatFrom up to and including flatTo, on the row whose pixel
+// centers are at py, where rrDist is the same for every pixel: where qx is at most qy and at most 0,
+// it is qy - rad whatever qx is (the square root of qy squared being qy exactly). A pixel short at each
+// end, so a rounding of qx at the edge of the run cannot take in one where it is not. flatFrom is past
+// flatTo when the row has no such run.
+func shadowFlat(py, x0, y0, x1, y1, rad float64) (flatFrom, flatTo int) {
+	if math.IsNaN(rad) {
+		return 1, 0
+	}
+	qy := math.Abs(py-(y0+y1)/2) - ((y1-y0)/2 - rad)
+	m := (x1-x0)/2 - rad + min(qy, 0) - 1
+	if m < 0 || math.IsNaN(m) {
+		return 1, 0
+	}
+	cx := (x0 + x1) / 2
+	return int(math.Ceil(cx-m-0.5)) + 1, int(math.Floor(cx+m-0.5)) - 1
 }
 
 // rule is a thin horizontal line in the rules color.

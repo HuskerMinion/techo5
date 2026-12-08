@@ -154,6 +154,7 @@ func BenchmarkDashboardFrame(b *testing.B) {
 		dashMode: config.DashboardDrawn, drawn: skinCardsPreviewDashboard()}
 	b.Run("drawer/drawn", func(b *testing.B) { benchDrawer(b, true) })
 	b.Run("drawer/kept", func(b *testing.B) { benchDrawer(b, false) })
+	b.Run("drawer scrolling cameras", benchDrawerScroll)
 	for _, scroll := range []bool{false, true} {
 		for _, off := range []bool{true, false} {
 			name := "slide/kept"
@@ -192,6 +193,25 @@ func benchDrawer(b *testing.B, off bool) {
 	r.draw(s)
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
+		r.draw(s)
+	}
+}
+
+// benchDrawerScroll is a frame of the drawer's Cameras tab, twelve of them, scrolling a little each
+// frame over the drawn dashboard in Field notes.
+func benchDrawerScroll(b *testing.B) {
+	var cams []config.Camera
+	for i := 0; i < 12; i++ {
+		cams = append(cams, config.Camera{Entity: "camera.c" + string(rune('a'+i)), Name: "Camera " + string(rune('A'+i))})
+	}
+	s := scene{now: time.Date(2026, 10, 4, 14, 7, 0, 0, time.Local), phase: "idle", showDash: true,
+		dashMode: config.DashboardDrawn, drawn: skinCardsPreviewDashboard(), showDrawer: true,
+		drawerTab: drawerCameras, cameras: cams}
+	r := newRenderer(image.NewRGBA(image.Rect(0, 0, showWide, showHigh)))
+	r.draw(s)
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		s.drawerScroll = (i * 9) % 300
 		r.draw(s)
 	}
 }

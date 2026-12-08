@@ -385,8 +385,11 @@ type scene struct {
 // renderer draws scenes onto one canvas. Faces are made once: parsing a font is cheap, but
 // building a face at each size is not something to do per frame.
 type renderer struct {
-	// under is the page kept under the drawer (under_drawer.go).
-	under underKept
+	// under is the page kept under the drawer (under_drawer.go), underDimmed whether the frame under
+	// way has it put back dimmed already, and drawerUnder the drawer's copy of the frame before its rows.
+	under       underKept
+	underDimmed bool
+	drawerUnder []byte
 	// sheetFrames counts the settings screens drawn, under zmu, for a held stepper to tell a frame
 	// drawn since its step from one that was under way already (zoneFrameAt). The Show's alone: the
 	// Spot's settings have no held stepper.
