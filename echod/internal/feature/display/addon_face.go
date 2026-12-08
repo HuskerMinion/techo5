@@ -21,6 +21,7 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/feature/media"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/touch"
 	"github.com/HuskerMinion/techo5/echod/pkg/addonapi"
+	"golang.org/x/image/font"
 )
 
 // Home faces from add-ons (face1, pkg/addonapi/face.go): an installed add-on granted screen.face is
@@ -384,6 +385,24 @@ func (d *Display) addonFaceNow(h screenHost, id string, now time.Time) *addonFac
 	}
 }
 
+// faceTimeBox places the small time overlay for txt: the face it is set in, its backing box and
+// the padding inside that box.
+func (p *paint) faceTimeBox(txt string) (font.Face, image.Rectangle, int, int) {
+	size, padX, padY := p.s(26), p.s(14), p.s(6)
+	if p.round {
+		size, padX, padY = 20, 12, 4
+	}
+	f := sceneFace(p.faceKey(), size, true)
+	tw, lh := p.width(f, txt), lineH(f)
+	w, h := tw+2*padX, lh+2*padY
+	if p.round {
+		x := (p.w - w) / 2
+		return f, image.Rect(x, 30, x+w, 30+h), padX, padY
+	}
+	x, y := p.s(cardInBase), p.s(cardInBase)
+	return f, image.Rect(x, y, x+w, y+h), padX, padY
+}
+
 // drawFaceTime draws the small time overlay requested by addon.json "face": {"time": true}, in the
 // skin's text color on a soft dark rounded backing: top left on a Show, centered at the top of the
 // circle on the Spot.
@@ -393,23 +412,8 @@ func (p *paint) drawFaceTime(now time.Time) {
 		return
 	}
 	pal := themePalette()
-	size, padX, padY := p.s(26), p.s(14), p.s(6)
-	if p.round {
-		size, padX, padY = 20, 12, 4
-	}
-	f := sceneFace(p.faceKey(), size, true)
-	tw, lh := p.width(f, txt), lineH(f)
-	w, h := tw+2*padX, lh+2*padY
-	var box image.Rectangle
-	if p.round {
-		x := (p.w - w) / 2
-		y := 30
-		box = image.Rect(x, y, x+w, y+h)
-	} else {
-		x, y := p.s(cardInBase), p.s(cardInBase)
-		box = image.Rect(x, y, x+w, y+h)
-	}
-	rad := float64(h) / 2
+	f, box, padX, padY := p.faceTimeBox(txt)
+	rad := float64(box.Dy()) / 2
 	x0, y0, x1, y1 := rectF(box)
 	back := color.RGBA{0, 0, 0, 255}
 	for y := box.Min.Y - 1; y <= box.Max.Y; y++ {
@@ -435,7 +439,23 @@ func (p *paint) addonFaceDraw(v *addonFaceView, now time.Time, drawn *addonDrawn
 		content = image.Rect(0, 0, p.w, p.h)
 	} else {
 		_, content = p.addonFullRooms()
+		if p.round {
+			// A face has no way out to keep room for, so on the Spot it takes the square inside the
+			// circle's bezel: its corners, and so the page's first letters, stay on the glass.
+			c, half := p.w/2, 160
+			content = image.Rect(c-half, p.h/2-half, c+half, p.h/2+half)
+		}
 		chips, content = p.addonBarChips(&drawn.faceBar, v.id, v.name, v.sc, image.Rectangle{}, image.Rectangle{}, content, pillX)
+		// A plain page starts below the small time, so the time never covers its first line. A
+		// canvas places its own slots and leaves room for the time itself.
+		if v.showTime {
+			if txt := clockText(now); txt != "" {
+				_, box, _, _ := p.faceTimeBox(txt)
+				if top := box.Max.Y + p.s(6); top > content.Min.Y && top < content.Max.Y {
+					content.Min.Y = top
+				}
+			}
+		}
 	}
 	lay := p.laid(&drawn.face, v.id, v.sc, v.local, content, false, v.images)
 	p.drawScene(lay, v.scrolls[:], image.Point{}, pal, timers, v.pics)
