@@ -514,6 +514,35 @@ func TestTurnStylesNotifyOnAddonListChange(t *testing.T) {
 	}
 }
 
+// Two add-ons with the same display name must keep a stable order regardless of the order grants
+// arrive in, so neither swaps between the plain label and the "[id]" suffix on a refresh.
+func TestSkinAddonsTieBreaksOnID(t *testing.T) {
+	r := newHostRig(t)
+	grant := func(id string) addons.APIGrant {
+		caps := []string{addonapi.CapScreenSkin}
+		return addons.APIGrant{
+			ID:     id,
+			Man:    catalog.Manifest{ID: id, Capabilities: caps},
+			Agreed: catalog.Asks{Capabilities: caps},
+		}
+	}
+	alpha, beta := grant("alpha"), grant("beta")
+	r.h.names = func() map[string]string {
+		return map[string]string{"alpha": "Paper", "beta": "paper"}
+	}
+	want := []SkinAddon{{ID: "alpha", Name: "Paper"}, {ID: "beta", Name: "paper"}}
+
+	for name, order := range map[string][]addons.APIGrant{
+		"alpha then beta": {alpha, beta},
+		"beta then alpha": {beta, alpha},
+	} {
+		r.h.grants = func() []addons.APIGrant { return order }
+		if got := r.h.SkinAddons(); !slices.Equal(got, want) {
+			t.Errorf("%s: SkinAddons() = %+v, want %+v", name, got, want)
+		}
+	}
+}
+
 // skipWithoutAddons skips a test of what only a device that runs add-ons offers: the Panel build has no
 // add-ons (Android does not let an app run a program it downloaded), so the API there makes no entities
 // and no addon_command action, and has nothing to serve.

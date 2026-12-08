@@ -48,8 +48,9 @@ type SkinAddon struct {
 	Name string
 }
 
-// SkinAddons is the installed add-ons granted screen.skin, by name: there while installed, whether
-// running or not, so the owner's choice stays while one restarts.
+// SkinAddons is the installed add-ons granted screen.skin, sorted by lower-cased name with the id
+// breaking ties so two same-name add-ons stay in one order across refreshes. They stay listed while
+// installed, whether running or not, so the owner's choice stays while one restarts.
 func (h *Host) SkinAddons() []SkinAddon {
 	names := h.names()
 	var out []SkinAddon
@@ -63,6 +64,11 @@ func (h *Host) SkinAddons() []SkinAddon {
 		}
 		out = append(out, SkinAddon{ID: g.ID, Name: name})
 	}
-	slices.SortFunc(out, func(a, b SkinAddon) int { return strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)) })
+	slices.SortFunc(out, func(a, b SkinAddon) int {
+		if c := strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)); c != 0 {
+			return c
+		}
+		return strings.Compare(a.ID, b.ID)
+	})
 	return out
 }
