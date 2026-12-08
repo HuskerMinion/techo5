@@ -111,6 +111,7 @@ const (
 	evScored                          // the peak a wake word reached (event.slot, event.peak)
 	evContested                       // the devices decided on a wake Home Assistant confirmed (event.gen, event.answer)
 	evPeerConfirmed                   // another device's wake was confirmed by Home Assistant (event.text)
+	evWakeDropped                     // wake word audio could not be queued in time; text is the turn's id
 )
 
 type event struct {
@@ -553,7 +554,8 @@ func (c *conversation) sendAudio(be backend, b []byte) {
 const historyWait = 120 * time.Millisecond
 
 // sendHistory queues a turn's history as sendAudio does a frame, but waits up to historyWait for room
-// rather than dropping it at once.
+// rather than dropping it at once. It reports whether the leading wakeBytes of pre-detection wake
+// word audio all made it into the queue (always true when wakeBytes is zero).
 //
 // It goes in pieces of confirmChunk samples, as the history of a wake Home Assistant is asked about does
 // (watchAudio): one message of it all broke a turn that had waited on another device's question
@@ -562,15 +564,18 @@ const historyWait = 120 * time.Millisecond
 // outright rather than splitting. Single frames would be the other choice, but 150 of them overflow
 // a queue sized for 64. The wait is one for the whole history, so the turn still reads its frames
 // in time; what found no room by then is counted once, and its length logged.
-func (c *conversation) sendHistory(ctx context.Context, be backend, b []byte) {
-	c.sendPieces(ctx, len(b), func(from, to int) func() error {
+func (c *conversation) sendHistory(ctx context.Context, be backend, b []byte, wakeBytes int) bool {
+	return c.sendPieces(ctx, len(b), wakeBytes, func(from, to int) func() error {
 		chunk := append([]byte(nil), b[from:to]...)
 		return func() error { return be.Audio(chunk) }
 	})
 }
 
 // sendPieces queues size bytes of history as sendHistory does, piece making the message for each.
-func (c *conversation) sendPieces(ctx context.Context, size int, piece func(from, to int) func() error) {
+// It returns false when a piece overlapping the leading wakeBytes could not be queued within
+// historyWait: continuing would shift where Home Assistant thinks the wake word ends, so the caller
+// ends the turn quietly instead. Drops after wakeBytes behave as before and return true.
+func (c *conversation) sendPieces(ctx context.Context, size, wakeBytes int, piece func(from, to int) func() error) bool {
 	t := time.NewTimer(historyWait)
 	defer t.Stop()
 	for at := 0; at < size; {
@@ -580,12 +585,19 @@ func (c *conversation) sendPieces(ctx context.Context, size int, piece func(from
 			at += n
 			continue
 		case <-ctx.Done():
+			return true
 		case <-t.C:
 		}
 		c.audioDropped.Add(1)
+		if at < wakeBytes {
+			slog.Warn("ending turn quietly: wake word audio could not be queued to home assistant",
+				"sent_ms", at*1000/(2*mic.Rate), "wake_ms", wakeBytes*1000/(2*mic.Rate))
+			return false
+		}
 		slog.Warn("a turn's history was not sent: the queue to home assistant stayed full", "ms", (size-at)*1000/(2*mic.Rate))
-		return
+		return true
 	}
+	return true
 }
 
 // sends drains the queue. A failure ends the turn through the same path a pipeline error takes, and
@@ -1078,9 +1090,9 @@ func (c *conversation) turnEvent(e event) {
 		// it stops listening and goes back to waiting. Nothing has failed, so no chime and no red ring,
 		// and nothing is answered. A rejection that arrives after the turn has ended has nothing to end.
 		//
-		// Wait for the rejected run's RUN_END (or graceStart) before letting a new turn open, as a
-		// mistaken turn does: otherwise an immediate retry wake opens before the old RUN_END arrives and
-		// gets closed by it.
+		// Wait for the rejected run's RUN_END (or drainFor) before letting a new turn open, as every
+		// mistaken-turn path does: otherwise a RUN_END arriving later than graceStart could close a
+		// retry turn.
 		if c.phase == phaseIdle {
 			return
 		}
@@ -1092,11 +1104,23 @@ func (c *conversation) turnEvent(e event) {
 		c.idle("wake word rejected", activity.Canceled)
 		if !c.stopsAtOnce() {
 			c.draining = true
-			c.grace = time.NewTimer(graceStart)
+			c.grace = time.NewTimer(drainFor)
 		}
 		if woke {
 			Mistaken.Emit(Mistake{Slot: slot, Opened: opened})
 		}
+
+	case evWakeDropped:
+		// A piece of the pre-detection wake word audio could not be queued in time, so continuing
+		// would stream audio shifted past wake_word_audio_bytes. End the turn quietly and stop the
+		// run, as a canceled turn does without an error or cancel chime; the id keeps a late event
+		// from an earlier turn from ending this one.
+		if c.phase == phaseIdle || c.turn == nil || e.text != c.turn.ID() {
+			return
+		}
+		c.clearPending()
+		c.turn.Cancels(activity.Stopped)
+		c.idle("wake audio dropped", activity.Canceled)
 
 	case evCancel:
 		c.clearPending()
@@ -1387,41 +1411,46 @@ func (c *conversation) start(n nextTurn) (started bool) {
 				c.send("start", func() error { return rt.startFrom(gen) })
 			}
 		} else if h, ok := be.(ha); ok && c.wantsWakeAudio(n, phrase, slot) {
-			// Take the history and subscribe to live frames before queueing the start request, so
-			// wake_word_audio_bytes matches the exact samples in pre even when the ring is only
-			// partially filled.
+			conn, want := c.wakeAudioSub()
 			now := c.now()
 			after := max(now.Sub(c.opened), 0)
-			wakeDur := c.wakeAudioDuration(c.opened, after)
-			reqDur := wakeDur.Truncate(time.Millisecond) + after.Truncate(time.Millisecond)
-			frames, pre, unlisten := c.listenHistory("turn", reqDur)
-			afterSamples := int(after/time.Millisecond) * mic.Rate / 1000
-			wakeSamples = max(len(pre)-afterSamples, 0)
-			lv := c.assistLeveler(be)
-			preAudio = &preOpenedAudio{
-				frames:      frames,
-				pre:         pre,
-				unlisten:    unlisten,
-				wakeSamples: wakeSamples,
-				lv:          lv,
-				at:          now,
-			}
-			if wakeSamples > 0 {
-				prob, cutoff := c.crossingFor(slot, c.opened)
-				bytes := uint32(wakeSamples * 2)
-				var bytes2 uint32
-				if lv != nil {
-					bytes2 = bytes
+			if wakeDur := c.wakeAudioDuration(c.opened, after); want && wakeDur > 0 {
+				// Take the history and subscribe to live frames before queueing the start request, so
+				// wake_word_audio_bytes matches the exact samples in pre even when the ring is only
+				// partially filled.
+				reqDur := wakeDur.Truncate(time.Millisecond) + after.Truncate(time.Millisecond)
+				frames, pre, unlisten := c.listenHistory("turn", reqDur)
+				afterSamples := int(after/time.Millisecond) * mic.Rate / 1000
+				wakeSamples = max(len(pre)-afterSamples, 0)
+				lv := c.assistLeveler(be)
+				preAudio = &preOpenedAudio{
+					frames:      frames,
+					pre:         pre,
+					unlisten:    unlisten,
+					wakeSamples: wakeSamples,
+					lv:          lv,
+					at:          now,
 				}
-				w := wakeStart{
-					phrase:      asked,
-					id:          c.wordID(slot),
-					audioBytes:  bytes,
-					audioBytes2: bytes2,
-					probability: prob,
-					cutoff:      cutoff,
+				if wakeSamples > 0 {
+					prob, cutoff := c.crossingFor(slot, c.opened)
+					bytes := uint32(wakeSamples * 2)
+					var bytes2 uint32
+					if lv != nil {
+						bytes2 = bytes
+					}
+					w := wakeStart{
+						conn:        conn,
+						phrase:      asked,
+						id:          c.wordID(slot),
+						audioBytes:  bytes,
+						audioBytes2: bytes2,
+						probability: prob,
+						cutoff:      cutoff,
+					}
+					c.send("start", func() error { return h.StartWake(w) })
+				} else {
+					c.send("start", func() error { return be.Start(asked) })
 				}
-				c.send("start", func() error { return h.StartWake(w) })
 			} else {
 				c.send("start", func() error { return be.Start(asked) })
 			}
@@ -2462,18 +2491,26 @@ func (c *conversation) pumpWake(ctx context.Context, be backend, slot int, follo
 		buf = encode(buf, wakePre)
 		wakeBytes := len(buf)
 		buf = encode(buf, cmdPre)
-		if len(buf) > wakeBytes {
-			recording.Get().Frame(buf[wakeBytes:])
-		}
 
+		var ok bool
 		if lv != nil {
 			leveled = append(leveled[:0], wakePre...)
 			leveled = append(leveled, cmdPre...)
 			lv.Process(leveled)
 			lbuf = encode(lbuf[:0], leveled)
-			c.sendHistory2(ctx, be.(ha), lbuf, buf)
+			ok = c.sendHistory2(ctx, be.(ha), lbuf, buf, wakeBytes)
 		} else {
-			c.sendHistory(ctx, be, buf)
+			ok = c.sendHistory(ctx, be, buf, wakeBytes)
+		}
+		if !ok {
+			c.post(event{kind: evWakeDropped, text: id})
+			return
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		if len(buf) > wakeBytes {
+			recording.Get().Frame(buf[wakeBytes:])
 		}
 		slog.Debug("sent audio history", "ms", (len(wakePre)+len(cmdPre))*1000/mic.Rate)
 	}

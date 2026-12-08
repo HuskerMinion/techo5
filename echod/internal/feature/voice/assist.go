@@ -102,8 +102,8 @@ func (c *conversation) sendAudio2(h ha, leveled, heard []byte) {
 }
 
 // sendHistory2 is sendHistory for a history on both channels, in the same pieces of each.
-func (c *conversation) sendHistory2(ctx context.Context, h ha, leveled, heard []byte) {
-	c.sendPieces(ctx, len(heard), func(from, to int) func() error {
+func (c *conversation) sendHistory2(ctx context.Context, h ha, leveled, heard []byte, wakeBytes int) bool {
+	return c.sendPieces(ctx, len(heard), wakeBytes, func(from, to int) func() error {
 		l, r := append([]byte(nil), leveled[from:to]...), append([]byte(nil), heard[from:to]...)
 		return func() error { return h.Audio2(l, r) }
 	})

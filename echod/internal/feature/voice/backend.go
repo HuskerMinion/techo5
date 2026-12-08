@@ -38,6 +38,7 @@ type ha struct {
 	start     func(phrase string) error
 	startWake func(wakeStart) error
 	send      func(data, data2 []byte) error
+	stop      func() error
 	finished  func(ok bool) error
 }
 
@@ -79,8 +80,13 @@ func (h ha) Audio2(data, data2 []byte) error {
 	return h.send(data, data2)
 }
 
-func (h ha) End() error   { return h.vs.EndAudio() }
-func (h ha) Stop() error  { return h.vs.StopTurn() }
+func (h ha) End() error { return h.vs.EndAudio() }
+func (h ha) Stop() error {
+	if h.stop != nil {
+		return h.stop()
+	}
+	return h.vs.StopTurn()
+}
 func (h ha) Name() string { return "home assistant" }
 
 func (h ha) ReplyFinished(ok bool) error {

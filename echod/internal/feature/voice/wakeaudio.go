@@ -1,6 +1,7 @@
 package voice
 
 import (
+	"errors"
 	"log/slog"
 	"math"
 	"time"
@@ -23,6 +24,12 @@ const subscribeWakeWordAudio uint32 = 1 << 3
 // at the detection with no margin after it.
 const wakeWordAudioDuration = mic.Confirming
 
+// wakeAudioMin is the shortest clamped pre-detection window still worth sending to Voice Support:
+// the length of a wake word with a little before it. When busyAt (for instance during or right
+// after a phone call) or the ring's remaining room clamps the window below this, sending only the
+// word's tail invites a false rejection, so the turn falls back to a plain start instead.
+const wakeAudioMin = 1 * time.Second
+
 // crossingWindow is how far apart a wake word's crossing and its turn's opening time may be and
 // still match: long enough to cover a nearest-device or command-word wait, short enough not to reuse
 // an earlier wake's score.
@@ -38,10 +45,12 @@ const (
 	fieldWakeWordAudioBytes2       protowire.Number = 10
 )
 
-// wakeStart is the turn-start request when Home Assistant asked for wake word audio: the phrase and
-// active model id of the slot that fired, the exact wake-audio byte counts at the start of channel 0
-// and (when dual-channel) channel 1, and the detector's score and cutoff at crossing.
+// wakeStart is the turn-start request when Home Assistant asked for wake word audio: the connection
+// the decision was made for, the phrase and active model id of the slot that fired, the exact
+// wake-audio byte counts at the start of channel 0 and (when dual-channel) channel 1, and the
+// detector's score and cutoff at crossing.
 type wakeStart struct {
+	conn        *esphome.Conn
 	phrase      string
 	id          string
 	audioBytes  uint32
@@ -152,6 +161,15 @@ func (c *conversation) setWakeWordAudio(on bool) {
 	}
 }
 
+// wakeAudioSub returns the active Home Assistant connection and whether it asked for wake word
+// audio, read together under subMu so a concurrent subscribe cannot pair a new connection with the
+// old flag.
+func (c *conversation) wakeAudioSub() (*esphome.Conn, bool) {
+	c.subMu.Lock()
+	defer c.subMu.Unlock()
+	return c.conn.Load(), c.wakeWordAudio.Load()
+}
+
 // wantsWakeAudio reports whether a turn opened by n on Home Assistant should prepend wake word audio.
 // Only local wake words with a phrase and active model id qualify: follow-ups, HA start_conversation,
 // button starts, and runs that continued or waited on an HA wake-word run never send wake audio.
@@ -163,13 +181,18 @@ func (c *conversation) wantsWakeAudio(n nextTurn, phrase string, slot int) bool 
 
 // wakeAudioDuration is how much pre-detection wake audio may be sent for a detection at at that is
 // starting after later: up to wakeWordAudioDuration, never reaching back past busyAt (a call, a
-// camera talkback, or a mute) or past what the ring can hold ahead of after.
+// camera talkback, or a mute) or past what the ring can hold ahead of after. When that clamp leaves
+// less than wakeAudioMin, it returns zero so the turn sends a plain start instead of a clipped word.
 func (c *conversation) wakeAudioDuration(at time.Time, after time.Duration) time.Duration {
 	d := wakeWordAudioDuration
 	if !c.busyAt.IsZero() {
 		d = min(d, max(at.Sub(c.busyAt), 0))
 	}
-	return min(d, max(mic.Held-after, 0))
+	d = min(d, max(mic.Held-after, 0))
+	if d < wakeAudioMin {
+		return 0
+	}
+	return d
 }
 
 // encodeWakeRequestFields wire-encodes VoiceAssistantRequest fields 6 through 10, omitting zero
@@ -212,17 +235,33 @@ func wakeStartRequest(w wakeStart) *api.VoiceAssistantRequest {
 	return req
 }
 
+// errWakeAudioChanged is returned by startWithWake when Home Assistant stopped asking for wake
+// word audio or a new connection replaced the old one after start already decided to prepend wake
+// audio. Returning an error lets the usual start-failure path discard the queued wake audio rather
+// than streaming it to a subscriber that did not ask.
+var errWakeAudioChanged = errors.New("wake word audio subscription changed before turn start")
+
+// sendWakeRequest writes a wake-audio VoiceAssistantRequest on conn; a test stands in for it.
+var sendWakeRequest = func(conn *esphome.Conn, req *api.VoiceAssistantRequest) error {
+	return conn.Send(req)
+}
+
 // startWithWake sends VoiceAssistantRequest with wake word audio fields 6 through 10 on Home
 // Assistant's connection directly, as startWatch sends its own request. When no wake audio is being
 // sent it delegates to VoiceSatellite.StartTurn so the request is byte-for-byte what it has always
-// been.
+// been. When wake audio was prepared, it sends only if wake word audio is still on and the
+// connection matches the one start decided for; otherwise it returns an error so the queued wake
+// audio is discarded instead of sent without its fields.
 func (c *conversation) startWithWake(w wakeStart) error {
 	if w.audioBytes == 0 || w.id == "" {
 		return c.vs.StartTurn(w.phrase, audioSettings())
 	}
-	conn := c.conn.Load()
+	conn, want := c.wakeAudioSub()
 	if conn == nil || !c.vs.Subscribed() {
 		return esphome.ErrNoSubscriber
 	}
-	return conn.Send(wakeStartRequest(w))
+	if !want || conn != w.conn {
+		return errWakeAudioChanged
+	}
+	return sendWakeRequest(conn, wakeStartRequest(w))
 }

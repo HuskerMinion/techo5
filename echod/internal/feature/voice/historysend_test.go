@@ -49,7 +49,7 @@ func TestATurnsHistoryWaitsForRoom(t *testing.T) {
 		time.Sleep(historyWait / 5)
 		_ = (<-c.out)()
 	}()
-	c.sendHistory(context.Background(), be, []byte{5, 6, 7, 8})
+	c.sendHistory(context.Background(), be, []byte{5, 6, 7, 8}, 0)
 	if c.audioDropped.Load() != 1 {
 		t.Fatal("the history was dropped although room came within historyWait")
 	}
@@ -63,7 +63,7 @@ func TestATurnsHistoryWaitsForRoom(t *testing.T) {
 	for range outDepth {
 		c.sendAudio(be, []byte{1, 2})
 	}
-	c.sendHistory(context.Background(), be, []byte{5, 6})
+	c.sendHistory(context.Background(), be, []byte{5, 6}, 0)
 	if c.audioDropped.Load() != 2 {
 		t.Fatalf("dropped %d, want the history that found no room counted", c.audioDropped.Load())
 	}
@@ -100,7 +100,7 @@ func TestALongHeldHistoryGoesInFramesUnderTheLimit(t *testing.T) {
 	for i := range history {
 		history[i] = byte(i * 7)
 	}
-	c.sendHistory(context.Background(), be, history)
+	c.sendHistory(context.Background(), be, history, 0)
 	stop()
 	<-done
 
