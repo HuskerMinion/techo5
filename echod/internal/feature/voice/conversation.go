@@ -133,6 +133,10 @@ type event struct {
 	// woke is an evStart from the wake word (Woke), not a button or Home Assistant (Start).
 	woke bool
 
+	// unsent is an evWakeDropped whose start request never went out (the subscription changed
+	// first), so Home Assistant has no run whose end is to be waited out.
+	unsent bool
+
 	// asked is an evStart Home Assistant asked for, by an announcement that wants an answer.
 	asked bool
 
@@ -1155,8 +1159,9 @@ func (c *conversation) turnEvent(e event) {
 		}
 		c.idle(why, activity.Canceled)
 		// Home Assistant may already have started the run: its RUN_END is waited out, as a rejected
-		// one's is, so the wake word said again at once is not closed by it.
-		if !c.stopsAtOnce() {
+		// one's is, so the wake word said again at once is not closed by it. A start that was never
+		// sent (the subscription changed first) started no run, and there is nothing to wait out.
+		if !c.stopsAtOnce() && !e.unsent {
 			c.draining = true
 			c.grace = time.NewTimer(drainFor)
 		}
@@ -1503,7 +1508,7 @@ func (c *conversation) start(n nextTurn) (started bool) {
 							cancelAudio()
 							<-audioDone
 							c.clearOut()
-							c.post(event{kind: evWakeDropped, text: id, msg: "wake audio subscription changed"})
+							c.post(event{kind: evWakeDropped, text: id, msg: "wake audio subscription changed", unsent: true})
 							return nil
 						}
 						return err

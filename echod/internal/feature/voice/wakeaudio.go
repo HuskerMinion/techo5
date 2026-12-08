@@ -179,7 +179,8 @@ func (c *conversation) wakeAudioSub() (*esphome.Conn, bool) {
 // Only local wake words with a phrase and active model id qualify: follow-ups, HA start_conversation,
 // button starts, and runs that continued or waited on an HA wake-word run never send wake audio.
 func (c *conversation) wantsWakeAudio(n nextTurn, phrase string, slot int) bool {
-	return c.wakeWordAudio.Load() &&
+	// Microphones that are a call's, a camera talkback's or muted now send nothing from just before.
+	return c.wakeWordAudio.Load() && !c.micBusy() &&
 		n.woke && !n.followUp && !n.asked && !n.continued && !n.afterWatch && !n.confirmed &&
 		phrase != "" && c.wordID(slot) != ""
 }

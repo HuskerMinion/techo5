@@ -203,6 +203,9 @@ func build() *Voice {
 	}
 	// A stream to Home Assistant stops the moment the microphones are cut, not at the next look.
 	mute.Get().Changed.Listen(func(bool) { v.turn.post(event{kind: evWatch}) })
+	// A call taking the microphones is seen at once, not at the next tick, so the wake word audio sent
+	// after it starts from its end (busyAt).
+	phone.Get().Changed.Listen(func(phone.State) { v.turn.post(event{kind: evWatch}) })
 
 	wakeword.Requested.Listen(v.Start)
 	wakeword.CancelRequested.Listen(func(struct{}) { v.CancelRequest() })

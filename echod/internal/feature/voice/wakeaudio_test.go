@@ -1476,8 +1476,8 @@ func TestStartWithWakeRejectsChangedSubscription(t *testing.T) {
 		if r.phase != phaseIdle {
 			t.Fatalf("phase after subscription change = %s, want idle", r.phase)
 		}
-		if !r.draining || r.grace == nil {
-			t.Fatalf("after subscription change: draining=%v grace=%v, want drainFor active", r.draining, r.grace != nil)
+		if r.draining {
+			t.Fatal("after subscription change: draining, but no start went out, so no run's end is coming")
 		}
 		if r.shown.Failed != "" {
 			t.Fatalf("shown.Failed = %q, want empty (quiet cancel)", r.shown.Failed)
@@ -1697,5 +1697,21 @@ func TestBusyAtKeptWithWakeAudioOff(t *testing.T) {
 	r.watchEvent(event{kind: evWatch})
 	if r.busyAt.IsZero() || !r.busyAt.Equal(r.at) {
 		t.Fatalf("busyAt = %v with the microphones busy and wake audio off, want %v", r.busyAt, r.at)
+	}
+}
+
+// Microphones that are busy when the turn opens send no wake word audio, whatever busyAt says.
+func TestNoWakeAudioWhileTheMicrophonesAreBusy(t *testing.T) {
+	r := newWakeRig(t, "")
+	r.wakeWordAudio.Store(true)
+	n := nextTurn{woke: true, at: r.at}
+	if !r.wantsWakeAudio(n, "okay nabu", 0) {
+		t.Fatal("a plain local wake doesn't want wake audio; this test proves nothing")
+	}
+	r.mu.Lock()
+	r.busyMic = true
+	r.mu.Unlock()
+	if r.wantsWakeAudio(n, "okay nabu", 0) {
+		t.Fatal("wake audio wanted while the microphones are busy")
 	}
 }
