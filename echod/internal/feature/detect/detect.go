@@ -305,8 +305,11 @@ func newDetect() *Detect {
 			// The other devices that heard it may be asked first which of them heard it best
 			// (feature/nearest); with that off, or nobody to ask, the turn opens at once as it always
 			// has.
-			// Before the turn opens, so that whatever the turn sets off already reads where it came from.
+			// Before the turn opens, so that whatever the turn sets off already reads where it came from
+			// and carries the score and cutoff the word crossed at.
 			d.direction.set()
+			prob, cutoff := d.engine.Detection(slot)
+			voice.Get().WakeCrossed(slot, prob, cutoff, time.Now())
 			d.wakeHeard(slot)
 		default:
 			slog.Debug("wake word ignored during a call or a talk through a camera", "slot", slot+1)

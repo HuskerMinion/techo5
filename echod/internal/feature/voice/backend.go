@@ -32,12 +32,13 @@ type backend interface {
 // request that opens a turn. send carries a frame on two channels (Audio2); nil, as in a test's bare
 // one, sends the one channel through the satellite.
 type ha struct {
-	vs       *esphome.VoiceSatellite
-	watch    func(phrase string) error
-	ready    func() bool
-	start    func(phrase string) error
-	send     func(data, data2 []byte) error
-	finished func(ok bool) error
+	vs        *esphome.VoiceSatellite
+	watch     func(phrase string) error
+	ready     func() bool
+	start     func(phrase string) error
+	startWake func(wakeStart) error
+	send      func(data, data2 []byte) error
+	finished  func(ok bool) error
 }
 
 func (h ha) Ready() bool {
@@ -52,6 +53,14 @@ func (h ha) Start(phrase string) error {
 		return h.start(phrase)
 	}
 	return h.vs.StartTurn(phrase, audioSettings())
+}
+
+// StartWake opens a turn on Home Assistant with wake word audio metadata (wakeaudio.go).
+func (h ha) StartWake(w wakeStart) error {
+	if h.startWake != nil {
+		return h.startWake(w)
+	}
+	return h.Start(w.phrase)
 }
 
 func (h ha) Audio(frame []byte) error {

@@ -1,0 +1,228 @@
+package voice
+
+import (
+	"log/slog"
+	"math"
+	"time"
+
+	esphome "github.com/ygelfand/go-esphome-device"
+	"github.com/ygelfand/go-esphome-device/api"
+	"google.golang.org/protobuf/encoding/protowire"
+
+	"github.com/HuskerMinion/techo5/echod/internal/hardware/mic"
+	"github.com/HuskerMinion/techo5/echod/internal/lib/agc"
+)
+
+// subscribeWakeWordAudio is ESPHome's VOICE_ASSISTANT_SUBSCRIBE_WAKE_WORD_AUDIO (1 << 3), which the
+// protocol library this is built on predates: Home Assistant sets it on
+// SubscribeVoiceAssistantRequest when it wants local wake word audio prepended to each turn.
+const subscribeWakeWordAudio uint32 = 1 << 3
+
+// wakeWordAudioDuration is how much microphone history leading up to a local wake word is sent ahead
+// of the command when Home Assistant asks for it: the same two-second window confirming uses, ending
+// at the detection with no margin after it.
+const wakeWordAudioDuration = mic.Confirming
+
+// crossingWindow is how far apart a wake word's crossing and its turn's opening time may be and
+// still match: long enough to cover a nearest-device or command-word wait, short enough not to reuse
+// an earlier wake's score.
+const crossingWindow = 5 * time.Second
+
+// Field numbers on VoiceAssistantRequest (ID 90) added for Home Assistant 2026.12 Voice Support,
+// encoded as unknown fields until go-esphome-device carries them.
+const (
+	fieldWakeWordID                protowire.Number = 6
+	fieldWakeWordAudioBytes        protowire.Number = 7
+	fieldWakeWordProbability       protowire.Number = 8
+	fieldWakeWordProbabilityCutoff protowire.Number = 9
+	fieldWakeWordAudioBytes2       protowire.Number = 10
+)
+
+// wakeStart is the turn-start request when Home Assistant asked for wake word audio: the phrase and
+// active model id of the slot that fired, the exact wake-audio byte counts at the start of channel 0
+// and (when dual-channel) channel 1, and the detector's score and cutoff at crossing.
+type wakeStart struct {
+	phrase      string
+	id          string
+	audioBytes  uint32
+	audioBytes2 uint32
+	probability float32
+	cutoff      float32
+}
+
+// wakeCrossing is the score and cutoff a wake word slot crossed at, kept briefly until its turn opens.
+type wakeCrossing struct {
+	probability float32
+	cutoff      float32
+	at          time.Time
+}
+
+// preOpenedAudio is a turn's history and live-frame subscription taken in start before queueing the
+// VoiceAssistantRequest, so wake_word_audio_bytes matches the exact samples in pre even when the
+// ring is only partially filled.
+type preOpenedAudio struct {
+	frames      <-chan []int16
+	pre         []int16
+	unlisten    func()
+	wakeSamples int
+	lv          *agc.AGC
+	at          time.Time
+}
+
+// WakeCrossed records the score and cutoff slot crossed its threshold at, so the turn that opens a
+// moment later (after any nearest-device or command-word wait) can report them to Home Assistant.
+func (v *Voice) WakeCrossed(slot int, probability, cutoff float64, at time.Time) {
+	v.turn.wakeCrossed(slot, probability, cutoff, at)
+}
+
+func (c *conversation) wakeCrossed(slot int, probability, cutoff float64, at time.Time) {
+	c.crossingMu.Lock()
+	defer c.crossingMu.Unlock()
+	if c.crossings == nil {
+		c.crossings = map[int]wakeCrossing{}
+	}
+	c.crossings[slot] = wakeCrossing{
+		probability: float32(probability),
+		cutoff:      float32(cutoff),
+		at:          at,
+	}
+}
+
+// crossingFor returns the crossing score and cutoff recorded for slot near at, or zeros when none
+// matches.
+func (c *conversation) crossingFor(slot int, at time.Time) (probability, cutoff float32) {
+	c.crossingMu.Lock()
+	defer c.crossingMu.Unlock()
+	cr, ok := c.crossings[slot]
+	if !ok || cr.at.IsZero() {
+		return 0, 0
+	}
+	d := at.Sub(cr.at)
+	if d < 0 {
+		d = -d
+	}
+	if d > crossingWindow {
+		return 0, 0
+	}
+	delete(c.crossings, slot)
+	return cr.probability, cr.cutoff
+}
+
+// subscribe updates the active Home Assistant connection and whether it asked for wake word audio.
+// Serialized under subMu so an older connection unsubscribing or closing cannot clear a newer
+// connection's subscription.
+func (c *conversation) subscribe(conn *esphome.Conn, on bool, flags uint32) (old *esphome.Conn) {
+	c.subMu.Lock()
+	defer c.subMu.Unlock()
+
+	if on {
+		if prev := c.conn.Swap(conn); prev != nil && prev != conn {
+			old = prev
+		}
+		c.setWakeWordAudio(flags&subscribeWakeWordAudio != 0)
+		return old
+	}
+	if c.conn.Load() == conn {
+		c.setWakeWordAudio(false)
+	}
+	return nil
+}
+
+// unsubscribe clears the active connection and its wake word audio state when conn closes, leaving a
+// newer connection untouched.
+func (c *conversation) unsubscribe(conn *esphome.Conn) {
+	c.subMu.Lock()
+	defer c.subMu.Unlock()
+
+	if c.conn.CompareAndSwap(conn, nil) {
+		c.setWakeWordAudio(false)
+	}
+}
+
+// setWakeWordAudio records whether Home Assistant wants wake word audio on local wakes and logs once
+// whenever that changes. Held with subMu.
+func (c *conversation) setWakeWordAudio(on bool) {
+	if c.wakeWordAudio.Swap(on) == on {
+		return
+	}
+	if on {
+		slog.Info("home assistant requested wake word audio")
+	} else {
+		slog.Info("home assistant stopped requesting wake word audio")
+	}
+}
+
+// wantsWakeAudio reports whether a turn opened by n on Home Assistant should prepend wake word audio.
+// Only local wake words with a phrase and active model id qualify: follow-ups, HA start_conversation,
+// button starts, and runs that continued or waited on an HA wake-word run never send wake audio.
+func (c *conversation) wantsWakeAudio(n nextTurn, phrase string, slot int) bool {
+	return c.wakeWordAudio.Load() &&
+		n.woke && !n.followUp && !n.asked && !n.continued && !n.afterWatch && !n.confirmed &&
+		phrase != "" && c.wordID(slot) != ""
+}
+
+// wakeAudioDuration is how much pre-detection wake audio may be sent for a detection at at that is
+// starting after later: up to wakeWordAudioDuration, never reaching back past busyAt (a call, a
+// camera talkback, or a mute) or past what the ring can hold ahead of after.
+func (c *conversation) wakeAudioDuration(at time.Time, after time.Duration) time.Duration {
+	d := wakeWordAudioDuration
+	if !c.busyAt.IsZero() {
+		d = min(d, max(at.Sub(c.busyAt), 0))
+	}
+	return min(d, max(mic.Held-after, 0))
+}
+
+// encodeWakeRequestFields wire-encodes VoiceAssistantRequest fields 6 through 10, omitting zero
+// values as proto3 does.
+func encodeWakeRequestFields(w wakeStart) []byte {
+	var b []byte
+	if w.id != "" {
+		b = protowire.AppendTag(b, fieldWakeWordID, protowire.BytesType)
+		b = protowire.AppendString(b, w.id)
+	}
+	if w.audioBytes > 0 {
+		b = protowire.AppendTag(b, fieldWakeWordAudioBytes, protowire.VarintType)
+		b = protowire.AppendVarint(b, uint64(w.audioBytes))
+	}
+	if w.probability > 0 {
+		b = protowire.AppendTag(b, fieldWakeWordProbability, protowire.Fixed32Type)
+		b = protowire.AppendFixed32(b, math.Float32bits(w.probability))
+	}
+	if w.cutoff > 0 {
+		b = protowire.AppendTag(b, fieldWakeWordProbabilityCutoff, protowire.Fixed32Type)
+		b = protowire.AppendFixed32(b, math.Float32bits(w.cutoff))
+	}
+	if w.audioBytes2 > 0 {
+		b = protowire.AppendTag(b, fieldWakeWordAudioBytes2, protowire.VarintType)
+		b = protowire.AppendVarint(b, uint64(w.audioBytes2))
+	}
+	return b
+}
+
+// wakeStartRequest builds the VoiceAssistantRequest for a turn with wake word audio.
+func wakeStartRequest(w wakeStart) *api.VoiceAssistantRequest {
+	req := &api.VoiceAssistantRequest{
+		Start:          true,
+		WakeWordPhrase: w.phrase,
+		AudioSettings:  audioSettings(),
+	}
+	if extra := encodeWakeRequestFields(w); len(extra) > 0 {
+		req.ProtoReflect().SetUnknown(extra)
+	}
+	return req
+}
+
+// startWithWake sends VoiceAssistantRequest with wake word audio fields 6 through 10 on Home
+// Assistant's connection directly, as startWatch sends its own request. When no wake audio is being
+// sent it delegates to VoiceSatellite.StartTurn so the request is byte-for-byte what it has always
+// been.
+func (c *conversation) startWithWake(w wakeStart) error {
+	if w.audioBytes == 0 || w.id == "" {
+		return c.vs.StartTurn(w.phrase, audioSettings())
+	}
+	conn := c.conn.Load()
+	if conn == nil || !c.vs.Subscribed() {
+		return esphome.ErrNoSubscriber
+	}
+	return conn.Send(wakeStartRequest(w))
+}

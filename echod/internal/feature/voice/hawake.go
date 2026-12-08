@@ -332,7 +332,7 @@ func (c *conversation) startWatch(phrase string) error {
 func (c *conversation) watchEvent(e event) bool {
 	switch e.kind {
 	case evWatch:
-		if config.Get().Wake.OnHA.Confirm && c.micBusy() {
+		if (config.Get().Wake.OnHA.Confirm || c.wakeWordAudio.Load()) && c.micBusy() {
 			c.busyAt = c.now()
 		}
 		return true

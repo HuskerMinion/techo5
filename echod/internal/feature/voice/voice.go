@@ -40,16 +40,23 @@ func init() {
 	component.Register(component.Device, Get(), component.Order(30))
 }
 
+// featureWakeWordAudio is ESPHome's VOICE_ASSISTANT_FEATURE_WAKE_WORD_AUDIO (1 << 7), which the
+// protocol library this is built on predates: it tells Home Assistant this satellite can send wake
+// word audio ahead of the command when asked (wakeaudio.go).
+const featureWakeWordAudio = esphome.VoiceFeature(1 << 7)
+
 // Features is what the device claims it can do with a voice pipeline. Announce and
 // StartConversation go together and both need a media player, which this device has. Multichannel
 // audio is a turn's microphones on two channels, leveled and as heard, for Home Assistant to choose
-// between by what its speech-to-text prefers (assist.go).
+// between by what its speech-to-text prefers (assist.go). Wake word audio sends the audio leading up
+// to a local wake word ahead of the command when Home Assistant asks for it (wakeaudio.go).
 const Features = esphome.DefaultVoiceFeatures |
 	esphome.FeatureSpeaker |
 	esphome.FeatureAnnounce |
 	esphome.FeatureStartConversation |
 	esphome.FeatureTimers |
-	esphome.FeatureMultiChannelAudio
+	esphome.FeatureMultiChannelAudio |
+	featureWakeWordAudio
 
 // FeaturesFor is Features as offered to Home Assistant: without the speaker flag, unless streamed asks
 // for replies over the API.
@@ -275,8 +282,8 @@ func (v *Voice) ShowEffect(name string) error {
 // not yet seen to close (the device's Wi-Fi dropped under it) would hold voice with nothing to take it
 // back when it finally goes.
 func (v *Voice) Handle(ctx context.Context, c *esphome.Conn, msg proto.Message) error {
-	if m, ok := msg.(*api.SubscribeVoiceAssistantRequest); ok && m.GetSubscribe() {
-		if old := v.turn.conn.Swap(c); old != nil && old != c {
+	if m, ok := msg.(*api.SubscribeVoiceAssistantRequest); ok {
+		if old := v.turn.subscribe(c, m.GetSubscribe(), m.GetFlags()); old != nil {
 			v.vs.ConnClosed(old)
 		}
 	}
@@ -286,7 +293,7 @@ func (v *Voice) Handle(ctx context.Context, c *esphome.Conn, msg proto.Message) 
 // ConnClosed lets go of a closed connection's subscription, so Home Assistant's next one, on its new
 // connection, takes it. The server tells the handlers of each connection that closes.
 func (v *Voice) ConnClosed(c *esphome.Conn) {
-	v.turn.conn.CompareAndSwap(c, nil)
+	v.turn.unsubscribe(c)
 	v.vs.ConnClosed(c)
 }
 
