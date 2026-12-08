@@ -5,7 +5,6 @@ package display
 import (
 	"fmt"
 	"image"
-	"slices"
 	"strconv"
 	"strings"
 
@@ -108,7 +107,11 @@ func tabLabel(id int) string {
 func (r *renderer) drawer(s scene) {
 	fc := r.faces()
 	r.pending = r.pending[:0]
-	r.dimAll(0.55)
+	if r.underDimmed {
+		r.underDimmed = false // put back dimmed already (under_drawer.go)
+	} else {
+		r.dimAll(underDim)
+	}
 	// The press is the drawer's now (draw kept it off the page under it), and under an open list not
 	// its rows' buttons'.
 	r.press = s.press
@@ -168,8 +171,10 @@ func (r *renderer) drawer(s scene) {
 			y += r.s(36)
 		}
 	}
-	under := slices.Clone(r.dst.Pix)
-	maxScroll := r.rowList(panel, list, rows, s.drawerScroll, surface(2), under)
+	// The frame as it is before the rows, to put back over what of them falls outside the list: kept in
+	// a buffer of the renderer's own, not a new copy of the screen each frame.
+	r.drawerUnder = append(r.drawerUnder[:0], r.dst.Pix...)
+	maxScroll := r.rowList(panel, list, rows, s.drawerScroll, surface(2), r.drawerUnder)
 
 	pickMax := 0
 	if s.drawerPick != "" {

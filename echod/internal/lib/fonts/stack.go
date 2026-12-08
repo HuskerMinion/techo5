@@ -53,6 +53,8 @@ type Stack struct {
 	size float64
 	// colored is whether a layer has color glyphs.
 	colored bool
+	// glyphs are the masks Glyph made lately (glyph_keep.go).
+	glyphs glyphKeep
 }
 
 // NewStack makes a Stack of layers, in the order they are tried, with metrics' line metrics (nil for
@@ -72,6 +74,7 @@ func (s *Stack) guard(i int, fn func()) (ok bool) {
 		if p := recover(); p != nil {
 			l := s.layers[i]
 			s.layers = slices.Delete(slices.Clone(s.layers), i, i+1)
+			s.glyphs.drop() // a character's layer may be another one now
 			why := fmt.Sprint(p)
 			slog.Error("fonts: a font panicked while drawing; it is dropped", "err", why)
 			if l.Broke != nil {
@@ -157,7 +160,7 @@ func (s *Stack) Glyph(dot fixed.Point26_6, r rune) (dr image.Rectangle, mask ima
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.with(r, func(f font.Face) { dr, mask, maskp, advance, ok = f.Glyph(dot, r) })
+	s.with(r, func(f font.Face) { dr, mask, maskp, advance, ok = s.glyphs.glyph(f, dot, r) })
 	return
 }
 
