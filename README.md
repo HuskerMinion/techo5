@@ -97,6 +97,14 @@ How it compares with EchoLocal, EchoMuse, echo-dot-assist, Kiosk Satellite and V
 
 The bigger changes of September to December 2026. Every release lists the rest.
 
+- 🧩 **Add-on home faces, room audio and tone** (v1.6.69, spot-v1.4.69, dot-v1.0.96). An add-on can
+  offer its page as the home screen, picked in Clock style, draw picture layouts and drive the
+  built-in radio (`face1`, `look1`, `radio1`); one you allow can hear the room for sound alerts, never
+  while muted and always with a mark on screen and a Home Assistant sensor (`mic1`); and one can shape
+  the sound with tone filters (`sound1`), as the new Mid EQ add-on does with gitze's three mid bands
+  ([#927](https://github.com/HuskerMinion/techo5/issues/927)). Also: Ogg radio streams, the Show's
+  back and forward stepping through stations, and a Wi-Fi fix for the MT7668 Shows against nearby
+  phones' sharing traffic ([#917](https://github.com/HuskerMinion/techo5/issues/917)).
 - 🗣️ **Home Assistant's Voice Support** (v1.6.68, spot-v1.4.68, dot-v1.0.95). With Home Assistant
   2026.12's Next-generation voice and the Voice Support app, a device sends the two seconds before its
   wake word so Home Assistant can check the word a second time and, when several satellites hear it,
