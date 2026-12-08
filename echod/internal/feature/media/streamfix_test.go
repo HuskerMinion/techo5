@@ -50,3 +50,22 @@ func TestTakeAtRateChangeKeepsFlowing(t *testing.T) {
 		t.Fatal("what was held at the old rate was not played")
 	}
 }
+
+// A WAVE header whose rate or channels no speech has is refused before anything is sized from it: a
+// rate near 4 GHz on 65535 channels once asked for terabytes of buffer and took the daemon down.
+func TestStreamWAVRefusesAHeaderNoSpeechHas(t *testing.T) {
+	for _, c := range []struct{ channels, rate int }{
+		{1, 0}, {1, 1000}, {1, 4_000_000_000}, {65535, 48000}, {65535, 4_000_000_000}, {9, 16000},
+	} {
+		body := append(wavHeader(c.channels, c.rate), make([]byte, 64)...)
+		if err := streamWAV(bytes.NewReader(body), func([]byte, int) {}); err == nil {
+			t.Errorf("%d channels at %d Hz were taken", c.channels, c.rate)
+		}
+	}
+	for _, c := range []struct{ channels, rate int }{{1, 8000}, {2, 192000}, {8, 48000}} {
+		body := append(wavHeader(c.channels, c.rate), make([]byte, 64)...)
+		if err := streamWAV(bytes.NewReader(body), func([]byte, int) {}); err != nil {
+			t.Errorf("%d channels at %d Hz were refused: %v", c.channels, c.rate, err)
+		}
+	}
+}
