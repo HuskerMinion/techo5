@@ -43,7 +43,7 @@ func TestAFaintWinCarriesItsClarity(t *testing.T) {
 	h := newHouse(t)
 	confirmBelow(t, true, 8)
 	var got []float64
-	h.n.faint = func(_ int, _ time.Time, clarity float64) { got = append(got, clarity) }
+	h.n.faint = func(_ int, _ time.Time, clarity float64, _ bool) { got = append(got, clarity) }
 	h.n.score = func() float64 { return 3.7 }
 	h.n.Woke(0)
 	h.wait(300 * time.Millisecond)
@@ -56,7 +56,7 @@ func TestAFaintWinCarriesItsClarity(t *testing.T) {
 func TestAConfirmedWakeSaysWhetherItWasClaimed(t *testing.T) {
 	h := newHouse(t)
 	var answer, claimed *bool
-	h.n.Confirmed(0, h.now, 11, 11, nil, func(a, c bool) { answer, claimed = &a, &c })
+	h.n.Confirmed(0, h.now, 11, 11, nil, func(a, c, _ bool) { answer, claimed = &a, &c })
 	h.wait(300 * time.Millisecond)
 	if answer == nil || !*answer || !*claimed {
 		t.Fatalf("won: answer %v, claimed %v; want both", answer, claimed)
@@ -65,7 +65,7 @@ func TestAConfirmedWakeSaysWhetherItWasClaimed(t *testing.T) {
 	h = newHouse(t)
 	h.n.enabled = false
 	answer, claimed = nil, nil
-	h.n.Confirmed(0, h.now, 11, 11, nil, func(a, c bool) { answer, claimed = &a, &c })
+	h.n.Confirmed(0, h.now, 11, 11, nil, func(a, c, _ bool) { answer, claimed = &a, &c })
 	if answer == nil || !*answer || *claimed {
 		t.Fatalf("off: answer %v, claimed %v; want an answer and no claim", answer, claimed)
 	}

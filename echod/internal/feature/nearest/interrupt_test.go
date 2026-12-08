@@ -1,6 +1,8 @@
 package nearest
 
 import (
+	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 )
@@ -291,5 +293,169 @@ func TestCommandWordOverATurnStillActsAtOnce(t *testing.T) {
 		if acted != 1 || len(h.sent) != 0 {
 			t.Errorf("interrupting %v: acted %d, claims %v; want acted at once with no claim", interrupting, acted, h.sent)
 		}
+	}
+}
+
+// Over is omitted from JSON when false (keeping idle claims unchanged on the wire), round-trips when
+// true, and decodes as false for an older device's claim that lacks the field (#102).
+func TestOverClaimJSONOmitsFalseAndDecodesOldClaims(t *testing.T) {
+	plain, err := json.Marshal(claim{From: "Office", Turn: "t", Word: "okay_nabu", Score: 20})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(plain), "over") {
+		t.Fatalf("claim without Over carried \"over\" on the wire: %s", plain)
+	}
+
+	busy, err := json.Marshal(claim{From: "Kitchen", Turn: "t", Word: "okay_nabu", Score: 7, Over: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(busy), `"over":true`) {
+		t.Fatalf("claim with Over=true missing \"over\":true on the wire: %s", busy)
+	}
+	var decodedBusy claim
+	if err := json.Unmarshal(busy, &decodedBusy); err != nil || !decodedBusy.Over {
+		t.Fatalf("unmarshal Over=true: %+v, err=%v", decodedBusy, err)
+	}
+
+	var old claim
+	if err := json.Unmarshal([]byte(`{"from":"Kitchen","turn":"t","word":"okay_nabu","score":12}`), &old); err != nil {
+		t.Fatal(err)
+	}
+	if old.Over {
+		t.Fatalf("old claim without \"over\" decoded with Over=true: %+v", old)
+	}
+}
+
+// A claiming device sets Over when it has a turn running (listening, thinking or replying) and leaves it
+// false when idle, without changing Score semantics (#102).
+func TestBusyClaimSetsOverAndIdleDoesNot(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		busy         bool
+		interrupting bool
+		wantOver     bool
+		wantScore    float64
+	}{
+		{"idle", false, false, false, 20},
+		{"listening", true, false, true, 20},
+		{"replying", true, true, true, 20 + overTurnLead},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHouse(t)
+			h.n.busy = func() bool { return tc.busy }
+			h.n.interrupting = func() bool { return tc.interrupting }
+			h.n.Woke(0)
+			if len(h.sent) != 1 || h.sent[0].Over != tc.wantOver || h.sent[0].Score != tc.wantScore {
+				t.Fatalf("claims sent %+v, want one with Over=%v Score=%v", h.sent, tc.wantOver, tc.wantScore)
+			}
+		})
+	}
+}
+
+// A claim from a busy peer marks the contest so this device, winning it while idle, opens its turn
+// without wake word audio — even when a third idle peer outscored the busy one, when the busy claim
+// arrived just before the wake word, or through WokeGated (#102).
+func TestWinningOverABusyPeerOpensWithoutWakeAudio(t *testing.T) {
+	t.Run("busy peer in window", func(t *testing.T) {
+		h := newHouse(t)
+		h.n.Woke(0)
+		h.n.took(claim{From: "Kitchen", Turn: "t", Word: "okay_nabu", Score: 7, Over: true})
+		h.wait(300 * time.Millisecond)
+		if len(h.opened) != 1 || len(h.overTurn) != 1 || !h.overTurn[0] {
+			t.Fatalf("opened=%d overTurn=%v, want one turn with overTurn=true", len(h.opened), h.overTurn)
+		}
+	})
+
+	t.Run("busy peer outscored by another idle peer", func(t *testing.T) {
+		h := newHouse(t)
+		h.n.Woke(0) // scores 20
+		h.n.took(claim{From: "Kitchen", Turn: "t1", Word: "okay_nabu", Score: 7, Over: true})
+		h.n.took(claim{From: "Lounge", Turn: "t2", Word: "okay_nabu", Score: 15})
+		h.wait(300 * time.Millisecond)
+		if len(h.opened) != 1 || len(h.overTurn) != 1 || !h.overTurn[0] {
+			t.Fatalf("opened=%d overTurn=%v, want one turn with overTurn=true", len(h.opened), h.overTurn)
+		}
+	})
+
+	t.Run("busy peer claimed just before this wake", func(t *testing.T) {
+		h := newHouse(t)
+		h.n.took(claim{From: "Kitchen", Turn: "t", Word: "okay_nabu", Score: 7, Over: true})
+		h.now = h.now.Add(150 * time.Millisecond)
+		h.n.Woke(0)
+		h.wait(300 * time.Millisecond)
+		if len(h.opened) != 1 || len(h.overTurn) != 1 || !h.overTurn[0] {
+			t.Fatalf("opened=%d overTurn=%v, want one turn with overTurn=true", len(h.opened), h.overTurn)
+		}
+	})
+
+	t.Run("gated wake won against a busy peer", func(t *testing.T) {
+		h := newHouse(t)
+		h.n.WokeGated(0, h.now, func(open func()) { open() })
+		h.n.took(claim{From: "Kitchen", Turn: "t", Word: "okay_nabu", Score: 7, Over: true})
+		h.wait(300 * time.Millisecond)
+		if len(h.opened) != 1 || len(h.overTurn) != 1 || !h.overTurn[0] {
+			t.Fatalf("opened=%d overTurn=%v, want one turn with overTurn=true", len(h.opened), h.overTurn)
+		}
+	})
+}
+
+// Winning with no busy claim in the contest keeps wake word audio: an idle peer, an old busy claim from
+// before the window, and a busy peer on a different wake word do not suppress wake audio (#102).
+func TestWinningWithNoBusyClaimKeepsWakeAudio(t *testing.T) {
+	t.Run("idle peer", func(t *testing.T) {
+		h := newHouse(t)
+		h.n.Woke(0)
+		h.claimFrom("Kitchen", 12)
+		h.wait(300 * time.Millisecond)
+		if len(h.opened) != 1 || len(h.overTurn) != 1 || h.overTurn[0] {
+			t.Fatalf("opened=%d overTurn=%v, want one turn with overTurn=false", len(h.opened), h.overTurn)
+		}
+	})
+
+	t.Run("old busy claim outside window", func(t *testing.T) {
+		h := newHouse(t)
+		h.n.took(claim{From: "Kitchen", Turn: "t", Word: "okay_nabu", Score: 7, Over: true})
+		h.now = h.now.Add(2 * time.Second)
+		h.n.Woke(0)
+		h.wait(300 * time.Millisecond)
+		if len(h.opened) != 1 || len(h.overTurn) != 1 || h.overTurn[0] {
+			t.Fatalf("opened=%d overTurn=%v, want one turn with overTurn=false", len(h.opened), h.overTurn)
+		}
+	})
+
+	t.Run("busy peer on another wake word", func(t *testing.T) {
+		h := newHouse(t)
+		h.n.Woke(0)
+		h.n.took(claim{From: "Kitchen", Turn: "t", Word: "hey_jarvis", Score: 7, Over: true})
+		h.wait(300 * time.Millisecond)
+		if len(h.opened) != 1 || len(h.overTurn) != 1 || h.overTurn[0] {
+			t.Fatalf("opened=%d overTurn=%v, want one turn with overTurn=false", len(h.opened), h.overTurn)
+		}
+	})
+}
+
+// This device winning while busy itself (wonOver, listening or replying) also opens without wake word
+// audio (#102).
+func TestWinningWhileBusyItselfOpensWithoutWakeAudio(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		interrupting bool
+	}{
+		{"listening", false},
+		{"replying", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHouse(t)
+			h.n.busy = func() bool { return true }
+			h.n.interrupting = func() bool { return tc.interrupting }
+			h.n.Woke(0)
+			h.claimFrom("Kitchen", 10)
+			h.wait(300 * time.Millisecond)
+			if len(h.opened) != 1 || len(h.overTurn) != 1 || !h.overTurn[0] {
+				t.Fatalf("opened=%d overTurn=%v, want one turn with overTurn=true", len(h.opened), h.overTurn)
+			}
+		})
 	}
 }

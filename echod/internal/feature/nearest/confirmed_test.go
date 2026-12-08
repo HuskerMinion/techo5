@@ -16,7 +16,7 @@ func TestAConfirmedWakeWithNoBetterClaimAnswers(t *testing.T) {
 	heard := h.now
 	h.now = h.now.Add(900 * time.Millisecond) // Home Assistant took most of a second to hear it
 	var answer *bool
-	h.n.Confirmed(0, heard, 11, 11, nil, func(a, _ bool) { answer = &a })
+	h.n.Confirmed(0, heard, 11, 11, nil, func(a, _, _ bool) { answer = &a })
 	if len(h.sent) != 1 || h.sent[0].Score != 11 {
 		t.Fatalf("claims sent: %+v, want one at the clarity measured at the candidate", h.sent)
 	}
@@ -38,7 +38,7 @@ func TestAConfirmedWakeLosesToABetterClaimFromBeforeIt(t *testing.T) {
 	h.claimFrom("Lounge", 30) // the device somebody stands next to claimed it as it heard it
 	h.now = h.now.Add(900 * time.Millisecond)
 	var answer *bool
-	h.n.Confirmed(0, heard, 4, 4, nil, func(a, _ bool) { answer = &a })
+	h.n.Confirmed(0, heard, 4, 4, nil, func(a, _, _ bool) { answer = &a })
 	h.wait(300 * time.Millisecond)
 	if answer == nil || *answer {
 		t.Fatalf("a better claim from before: answer %v, want false", answer)
@@ -50,7 +50,7 @@ func TestAConfirmedWakeStandsDownForOneAlreadyAnswered(t *testing.T) {
 	heard := h.now
 	h.now = h.now.Add(900 * time.Millisecond)
 	var answer *bool
-	h.n.Confirmed(0, heard, 25, 25, nil, func(a, _ bool) { answer = &a })
+	h.n.Confirmed(0, heard, 25, 25, nil, func(a, _, _ bool) { answer = &a })
 	h.n.answeredElsewhere(h.mine, "Lounge")
 	h.wait(300 * time.Millisecond)
 	if answer == nil || *answer {
@@ -63,7 +63,7 @@ func TestAConfirmedWakeAnswersAtOnceWithNobodyToAsk(t *testing.T) {
 	h := newHouse(t)
 	h.n.enabled = false
 	var answer *bool
-	h.n.Confirmed(0, h.now, 4, 4, nil, func(a, _ bool) { answer = &a })
+	h.n.Confirmed(0, h.now, 4, 4, nil, func(a, _, _ bool) { answer = &a })
 	if answer == nil || !*answer || len(h.sent) != 0 {
 		t.Fatalf("off: answer %v, claims %+v; want an answer at once and no claim", answer, h.sent)
 	}
@@ -74,7 +74,7 @@ func TestAConfirmedWakeIsNotFaint(t *testing.T) {
 	h := newHouse(t)
 	confirmBelow(t, true, 15)
 	var answer *bool
-	h.n.Confirmed(0, h.now, 4, 4, nil, func(a, _ bool) { answer = &a })
+	h.n.Confirmed(0, h.now, 4, 4, nil, func(a, _, _ bool) { answer = &a })
 	h.wait(300 * time.Millisecond)
 	if answer == nil || !*answer || len(h.faint) != 0 {
 		t.Fatalf("answer %v, faint %v; want an answer and no second question", answer, h.faint)
@@ -86,7 +86,7 @@ func TestAConfirmedWakeIsNotFaint(t *testing.T) {
 func TestASupersededConfirmedWakeIsTold(t *testing.T) {
 	h := newHouse(t)
 	var answer *bool
-	h.n.Confirmed(0, h.now, 11, 11, nil, func(a, _ bool) { answer = &a })
+	h.n.Confirmed(0, h.now, 11, 11, nil, func(a, _, _ bool) { answer = &a })
 	h.n.Woke(0)
 	h.wait(300 * time.Millisecond)
 	if answer == nil || *answer {
@@ -103,7 +103,7 @@ func TestAConfirmedWakeAnsweredAtOnceTakesBackItsUnsureClaim(t *testing.T) {
 	h := newHouse(t)
 	h.n.canAnswer = func(int) bool { return false }
 	var took, answer *bool
-	h.n.Confirmed(0, h.now, 11, 11, func(c bool) { took = &c }, func(a, _ bool) { answer = &a })
+	h.n.Confirmed(0, h.now, 11, 11, func(c bool) { took = &c }, func(a, _, _ bool) { answer = &a })
 	if answer == nil || !*answer {
 		t.Fatal("a device that could not answer did not pass the confirmed wake on at once")
 	}
@@ -115,12 +115,12 @@ func TestAConfirmedWakeAnsweredAtOnceTakesBackItsUnsureClaim(t *testing.T) {
 // A confirmed wake's claim carries the mean measured at the candidate, and none when nothing measured it.
 func TestAConfirmedWakeSendsItsMean(t *testing.T) {
 	h := newHouse(t)
-	h.n.Confirmed(0, h.now, 11, 7, nil, func(bool, bool) {})
+	h.n.Confirmed(0, h.now, 11, 7, nil, func(bool, bool, bool) {})
 	if len(h.sent) != 1 || h.sent[0].Mean == nil || *h.sent[0].Mean != 7 {
 		t.Fatalf("claims sent: %+v, want one with mean 7", h.sent)
 	}
 	h = newHouse(t)
-	h.n.Confirmed(0, h.now, 11, math.NaN(), nil, func(bool, bool) {})
+	h.n.Confirmed(0, h.now, 11, math.NaN(), nil, func(bool, bool, bool) {})
 	if len(h.sent) != 1 || h.sent[0].Mean != nil {
 		t.Fatalf("claims sent: %+v, want one with no mean", h.sent)
 	}
@@ -165,7 +165,7 @@ func TestConfirmedCandidatesContestByClarityNotAskOrder(t *testing.T) {
 	}
 
 	var faintAnswer, clearAnswer *bool
-	faint.n.Confirmed(0, heard, 3.4, 2.0, faintSettled, func(a, _ bool) { faintAnswer = &a })
+	faint.n.Confirmed(0, heard, 3.4, 2.0, faintSettled, func(a, _, _ bool) { faintAnswer = &a })
 	if len(faint.sent) != 1 || !faint.sent[0].Confirmed {
 		t.Fatalf("faint sent %+v, want Confirmed=true", faint.sent)
 	}
@@ -185,7 +185,7 @@ func TestConfirmedCandidatesContestByClarityNotAskOrder(t *testing.T) {
 
 	// Clear promotes into Confirmed (16.5); clear wins after its window and faint stands down on next poll.
 	clear.now = faint.now
-	clear.n.Confirmed(0, heard, 16.5, 12.0, clearSettled, func(a, _ bool) { clearAnswer = &a })
+	clear.n.Confirmed(0, heard, 16.5, 12.0, clearSettled, func(a, _, _ bool) { clearAnswer = &a })
 	faint.until(heldPoll)
 	clear.until(300 * time.Millisecond)
 
@@ -194,5 +194,26 @@ func TestConfirmedCandidatesContestByClarityNotAskOrder(t *testing.T) {
 	}
 	if clearAnswer == nil || !*clearAnswer {
 		t.Fatalf("clear answer=%v, want true (16.5 beat 3.4)", clearAnswer)
+	}
+}
+
+// A confirmed wake won in a contest where a peer had a turn running reports overTurn=true; one with no
+// busy claim reports overTurn=false (#102).
+func TestConfirmedWinReportsOverTurn(t *testing.T) {
+	for _, peerBusy := range []bool{true, false} {
+		h := newHouse(t)
+		heard := h.now
+		h.n.took(claim{From: "Kitchen", Turn: "t", Word: "okay_nabu", Score: 7, Over: peerBusy})
+		h.now = h.now.Add(200 * time.Millisecond)
+		var answer, claimed, overTurn bool
+		var decided bool
+		h.n.Confirmed(0, heard, 20, 12, nil, func(a, c, o bool) {
+			answer, claimed, overTurn, decided = a, c, o, true
+		})
+		h.wait(300 * time.Millisecond)
+		if !decided || !answer || !claimed || overTurn != peerBusy {
+			t.Errorf("peerBusy=%v: decided=%v answer=%v claimed=%v overTurn=%v, want true/true/true/%v",
+				peerBusy, decided, answer, claimed, overTurn, peerBusy)
+		}
 	}
 }

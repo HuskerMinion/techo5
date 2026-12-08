@@ -106,7 +106,7 @@ func TestNoEarlyChimeWhereTheTurnMayNotOpen(t *testing.T) {
 	t.Run("not sure, confirmed by Home Assistant", func(t *testing.T) {
 		h := newHouse(t)
 		var answered bool
-		h.n.Confirmed(0, h.now, 20, 5, nil, func(answer, _ bool) { answered = answer })
+		h.n.Confirmed(0, h.now, 20, 5, nil, func(answer, _, _ bool) { answered = answer })
 		h.wait(300 * time.Millisecond)
 		if len(h.chimes) != 0 || !answered {
 			t.Errorf("chimed %v, answered %v; want no early chime", h.chimes, answered)

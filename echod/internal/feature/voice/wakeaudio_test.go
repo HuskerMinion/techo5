@@ -1715,3 +1715,113 @@ func TestNoWakeAudioWhileTheMicrophonesAreBusy(t *testing.T) {
 		t.Fatal("wake audio wanted while the microphones are busy")
 	}
 }
+
+// A wake word won while a device in the contest had a turn running (overTurn) opens its turn without
+// wake word audio and logs why once in "turn started", while an idle wake with no busy device keeps
+// sending wake word audio (#102).
+func TestWakeAudioSkippedOverATurn(t *testing.T) {
+	setup := func(t *testing.T) (*Voice, *wakeRig, *lockedBuffer) {
+		t.Helper()
+		var logs lockedBuffer
+		prev := slog.Default()
+		slog.SetDefault(slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelInfo})))
+		t.Cleanup(func() { slog.SetDefault(prev) })
+
+		r := newWakeRig(t, "Home Assistant 2026.12.1")
+		r.at = time.Now().Truncate(time.Millisecond)
+		r.wakeWordAudio.Store(true)
+		r.ring = filledSamples(2*mic.Rate, 200)
+		r.live = taggedFrames(1, 400)
+		r.wakeCrossed(0, 0.92, 0.85, r.at)
+		v := &Voice{vs: r.vs, turn: r.conversation}
+		return v, r, &logs
+	}
+
+	t.Run("wantsWakeAudio checks overTurn", func(t *testing.T) {
+		_, r, _ := setup(t)
+		if !r.wantsWakeAudio(nextTurn{woke: true, at: r.at}, "okay nabu", 0) {
+			t.Fatal("idle local wake did not want wake audio")
+		}
+		if r.wantsWakeAudio(nextTurn{woke: true, at: r.at, overTurn: true}, "okay nabu", 0) {
+			t.Fatal("overTurn wake still wanted wake audio")
+		}
+	})
+
+	t.Run("WokeOver opens plain start and logs reason", func(t *testing.T) {
+		v, r, logs := setup(t)
+		v.WokeOver(0, r.at, 14.5, time.Time{})
+		e := next(t, r.conversation, evStart)
+		if !e.overTurn {
+			t.Fatal("WokeOver posted evStart with overTurn=false")
+		}
+		r.handle(e)
+		r.drain()
+
+		if len(r.wakeStarts) != 0 || len(r.plainStarts) != 1 {
+			t.Fatalf("wakeStarts=%d plainStarts=%d, want 0 and 1", len(r.wakeStarts), len(r.plainStarts))
+		}
+		gotLogs := logs.String()
+		if !strings.Contains(gotLogs, `msg="turn started"`) ||
+			!strings.Contains(gotLogs, "wake_audio=false") ||
+			!strings.Contains(gotLogs, `reason="said over a turn"`) {
+			t.Fatalf("expected turn started log with wake_audio=false reason=\"said over a turn\", got:\n%s", gotLogs)
+		}
+	})
+
+	t.Run("WokeChimed without busy peer keeps wake audio", func(t *testing.T) {
+		v, r, logs := setup(t)
+		v.WokeChimed(0, r.at, 14.5, time.Time{})
+		e := next(t, r.conversation, evStart)
+		if e.overTurn {
+			t.Fatal("WokeChimed posted evStart with overTurn=true")
+		}
+		r.handle(e)
+		r.drain()
+
+		if len(r.wakeStarts) != 1 || len(r.plainStarts) != 0 {
+			t.Fatalf("wakeStarts=%d plainStarts=%d, want 1 and 0", len(r.wakeStarts), len(r.plainStarts))
+		}
+		gotLogs := logs.String()
+		if strings.Contains(gotLogs, "said over a turn") {
+			t.Fatalf("idle wake logged said over a turn:\n%s", gotLogs)
+		}
+	})
+
+	t.Run("interrupting this device's own replying turn keeps overTurn across pending", func(t *testing.T) {
+		v, r, logs := setup(t)
+		r.handle(event{kind: evStart, slot: 0, woke: true, at: r.at})
+		r.drain()
+		r.think()
+		r.enter(phaseReplying)
+
+		r.mu.Lock()
+		r.wakeStarts = nil
+		r.plainStarts = nil
+		r.mu.Unlock()
+		logs.mu.Lock()
+		logs.buf.Reset()
+		logs.mu.Unlock()
+
+		v.WokeOver(0, r.at, 8.0, time.Time{})
+		r.handle(next(t, r.conversation, evStart))
+		if r.phase != phaseIdle || r.pending == nil || !r.pending.overTurn {
+			t.Fatalf("after interrupt: phase=%s pending=%+v, want idle with pending overTurn=true", r.phase, r.pending)
+		}
+
+		r.handle(event{kind: evRunEnd})
+		r.drain()
+
+		if r.phase != phaseListening {
+			t.Fatalf("phase after old run ended = %s, want listening", r.phase)
+		}
+		if len(r.wakeStarts) != 0 || len(r.plainStarts) != 1 {
+			t.Fatalf("wakeStarts=%d plainStarts=%d, want 0 and 1", len(r.wakeStarts), len(r.plainStarts))
+		}
+		gotLogs := logs.String()
+		if !strings.Contains(gotLogs, `msg="turn started"`) ||
+			!strings.Contains(gotLogs, "wake_audio=false") ||
+			!strings.Contains(gotLogs, `reason="said over a turn"`) {
+			t.Fatalf("expected turn started log with wake_audio=false reason=\"said over a turn\", got:\n%s", gotLogs)
+		}
+	})
+}

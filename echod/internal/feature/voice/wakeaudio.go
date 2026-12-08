@@ -177,11 +177,12 @@ func (c *conversation) wakeAudioSub() (*esphome.Conn, bool) {
 
 // wantsWakeAudio reports whether a turn opened by n on Home Assistant should prepend wake word audio.
 // Only local wake words with a phrase and active model id qualify: follow-ups, HA start_conversation,
-// button starts, and runs that continued or waited on an HA wake-word run never send wake audio.
+// button starts, runs that continued or waited on an HA wake-word run, and wake words won while a
+// device in the contest had a turn running (#102) never send wake audio.
 func (c *conversation) wantsWakeAudio(n nextTurn, phrase string, slot int) bool {
 	// Microphones that are a call's, a camera talkback's or muted now send nothing from just before.
 	return c.wakeWordAudio.Load() && !c.micBusy() &&
-		n.woke && !n.followUp && !n.asked && !n.continued && !n.afterWatch && !n.confirmed &&
+		n.woke && !n.followUp && !n.asked && !n.continued && !n.afterWatch && !n.confirmed && !n.overTurn &&
 		phrase != "" && c.wordID(slot) != ""
 }
 

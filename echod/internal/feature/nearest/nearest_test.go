@@ -30,10 +30,13 @@ type house struct {
 	later  []func()
 	opened []time.Time
 	faint  []time.Time
-	// clarity is what each turn opened by wokeClear was told the wake was heard with, and chimedAt when
-	// its sound had played (zero: the turn plays it).
-	clarity  []float64
-	chimedAt []time.Time
+	// clarity is what each turn opened by wokeClear was told the wake was heard with, chimedAt when
+	// its sound had played (zero: the turn plays it), and overTurn whether any claim in the contest
+	// was made over a running turn (#102).
+	clarity   []float64
+	chimedAt  []time.Time
+	overTurn  []bool
+	faintOver []bool
 	// chimes is the wake sounds played as the word was heard (#727), by slot; noChime makes chime play
 	// none, as the voice feature does over a ring, a call slot or a muted microphone.
 	chimes  []int
@@ -72,10 +75,11 @@ func newHouse(t *testing.T) *house {
 	n.after = func(_ time.Duration, f func()) { h.later = append(h.later, f) }
 	n.woke = func(_ int, at time.Time) { h.opened = append(h.opened, at) }
 	n.wokeNow = func(int) { h.at0++ }
-	n.wokeClear = func(_ int, at time.Time, clarity float64, chimed time.Time) {
+	n.wokeClear = func(_ int, at time.Time, clarity float64, chimed time.Time, overTurn bool) {
 		h.opened = append(h.opened, at)
 		h.clarity = append(h.clarity, clarity)
 		h.chimedAt = append(h.chimedAt, chimed)
+		h.overTurn = append(h.overTurn, overTurn)
 	}
 	n.chime = func(slot int) time.Time {
 		if h.noChime {
@@ -84,7 +88,10 @@ func newHouse(t *testing.T) *house {
 		h.chimes = append(h.chimes, slot)
 		return h.now
 	}
-	n.faint = func(_ int, at time.Time, _ float64) { h.faint = append(h.faint, at) }
+	n.faint = func(_ int, at time.Time, _ float64, overTurn bool) {
+		h.faint = append(h.faint, at)
+		h.faintOver = append(h.faintOver, overTurn)
+	}
 	h.n = n
 	return h
 }
@@ -396,7 +403,7 @@ func TestAPanicDecidingStillAnswers(t *testing.T) {
 	h := newHouse(t)
 	h.n.Woke(0)
 	answered := 0
-	h.n.wokeClear = func(int, time.Time, float64, time.Time) {
+	h.n.wokeClear = func(int, time.Time, float64, time.Time, bool) {
 		answered++
 		if answered == 1 {
 			panic("boom")

@@ -121,6 +121,12 @@ type claim struct {
 	Withdrawn bool    `json:"withdrawn,omitempty"`
 	Confirmed bool    `json:"confirmed,omitempty"`
 
+	// Over says this device had a turn running (listening, thinking or replying) when it heard the wake
+	// word (#102). A device that wins a contest with any Over claim in it opens its turn without wake
+	// word audio, since another device's reply may be underneath the word in its microphones and Home
+	// Assistant's verifier would reject it. Older devices ignore the field.
+	Over bool `json:"over,omitempty"`
+
 	// Mean is how far the word stood over this device's floor on average, in dB, which breaks a near-tie
 	// in score (better). An older device does not send it, and nor does a word that is not a wake word.
 	Mean *float64 `json:"mean,omitempty"`
@@ -176,15 +182,16 @@ type Nearest struct {
 	// The device, replaced in tests: which wakes open a turn, whether one could, how well this device
 	// heard the word, whether it hears at all, the others, how a claim reaches them, and the clock.
 	// wokeClear is woke for a wake this device won against the others, with how clearly it heard it
-	// (pending.clarity), which the turn's event reports (#727), and when its wake sound played if that
-	// was as it was heard (chime), zero if the turn is to play it; woke is for one nothing measured.
+	// (pending.clarity), which the turn's event reports (#727), when its wake sound played if that was
+	// as it was heard (chimed), zero if the turn is to play it, and whether any device in the contest
+	// had a turn running when the word was heard (overTurn, #102); woke is for one nothing measured.
 	woke      func(slot int, at time.Time)
-	wokeClear func(slot int, at time.Time, clarity float64, chimed time.Time)
+	wokeClear func(slot int, at time.Time, clarity float64, chimed time.Time, overTurn bool)
 	// chime plays the wake sound for a wake word as it is heard, ahead of the decision, and says when,
 	// zero when it did not (voice's ChimeNow, #727).
 	chime     func(slot int) time.Time
 	wokeNow   func(slot int)
-	faint     func(slot int, at time.Time, clarity float64) // a faint win (won): asked about first, else wokeClear's (#503)
+	faint     func(slot int, at time.Time, clarity float64, overTurn bool) // a faint win (won): asked about first, else wokeClear's (#503)
 	busy      func() bool
 	cancel    func() // ends the turn running here (cutOff)
 	canAnswer func(slot int) bool
@@ -251,11 +258,21 @@ func build() *Nearest {
 		},
 		woke:    func(slot int, at time.Time) { voice.Get().WokeAt(slot, at) },
 		wokeNow: func(slot int) { voice.Get().Woke(slot) },
-		wokeClear: func(slot int, at time.Time, clarity float64, chimed time.Time) {
+		wokeClear: func(slot int, at time.Time, clarity float64, chimed time.Time, overTurn bool) {
+			if overTurn {
+				voice.Get().WokeOver(slot, at, clarity, chimed)
+				return
+			}
 			voice.Get().WokeChimed(slot, at, clarity, chimed)
 		},
-		chime:     func(slot int) time.Time { return voice.Get().ChimeNow(slot) },
-		faint:     func(slot int, at time.Time, clarity float64) { voice.Get().WokeFaint(slot, at, clarity) },
+		chime: func(slot int) time.Time { return voice.Get().ChimeNow(slot) },
+		faint: func(slot int, at time.Time, clarity float64, overTurn bool) {
+			if overTurn {
+				voice.Get().WokeFaintOver(slot, at, clarity)
+				return
+			}
+			voice.Get().WokeFaint(slot, at, clarity)
+		},
 		busy:      func() bool { return voice.Get().Busy() },
 		cancel:    func() { voice.Get().Cancel() },
 		canAnswer: func(slot int) bool { return voice.Get().CanAnswer(slot) },
@@ -392,9 +409,11 @@ func (n *Nearest) Woke(slot int) {
 	if !over {
 		early = func(clarity float64) time.Time { return n.chimeAtOnce(slot, clarity) }
 	}
-	n.contend(n.wakeWord(slot), n.now(), true,
+	n.contend(n.wakeWord(slot), n.now(), true, over,
 		func() bool { return n.canAnswer(slot) },
-		func(at time.Time, score float64, chimed time.Time) { n.wonOver(over, slot, at, score, chimed) },
+		func(at time.Time, score float64, chimed time.Time, overTurn bool) {
+			n.wonOver(over, overTurn, slot, at, score, chimed)
+		},
 		func() { n.wokeNow(slot) }, lost, early)
 }
 
@@ -443,10 +462,10 @@ func (n *Nearest) WokeGated(slot int, at time.Time, gate func(open func())) {
 	}
 	// No sound before the gate: the command word may yet be what was said, and then nothing opens. The
 	// turn chimes as it opens, as it always has.
-	n.contend(n.wakeWord(slot), at, true,
+	n.contend(n.wakeWord(slot), at, true, over,
 		func() bool { return n.canAnswer(slot) },
-		func(at time.Time, score float64, _ time.Time) {
-			gate(func() { n.wonOver(over, slot, at, score, time.Time{}) })
+		func(at time.Time, score float64, _ time.Time, overTurn bool) {
+			gate(func() { n.wonOver(over, overTurn, slot, at, score, time.Time{}) })
 		},
 		func() { gate(func() { n.woke(slot, at) }) }, lost, nil)
 }
@@ -457,49 +476,51 @@ func (n *Nearest) WokeGated(slot int, at time.Time, gate func(open func())) {
 // another room scores low here too, so it is asked about rather than dropped. Only the first wake word's:
 // Home Assistant is asked about that one alone. A word with nobody to compare with never gets here.
 // chimed is when its wake sound played as it was heard, zero if it did not: never for a faint one
-// (chimeAtOnce).
-func (n *Nearest) won(slot int, at time.Time, score float64, chimed time.Time) {
+// (chimeAtOnce). overTurn is whether any claim weighed in the contest had Over set (#102).
+func (n *Nearest) won(slot int, at time.Time, score float64, chimed time.Time, overTurn bool) {
 	if isFaint(slot, score) {
 		slog.Info("nearest device: heard it faintly, asking home assistant", "score", round(score),
 			"below", config.Get().Wake.OnHA.FaintBelow())
-		n.faint(slot, at, score)
+		n.faint(slot, at, score, overTurn)
 		return
 	}
-	n.wokeClear(slot, at, score, chimed)
+	n.wokeClear(slot, at, score, chimed, overTurn)
 }
 
 // wonOver is won for a wake word claimed over a turn of this device's own (over: busy when it was
 // heard), which is never asked about: while listening, the voice feature ignores the word as part of
 // what is being said (#102); while thinking or replying, how clearly it stood out was measured over
 // this device's own reply, and a wake word that interrupts one has always opened at once. Nor did it
-// chime as it was heard.
-func (n *Nearest) wonOver(over bool, slot int, at time.Time, score float64, chimed time.Time) {
+// chime as it was heard, and it opens without wake word audio (overTurn).
+func (n *Nearest) wonOver(over, overTurn bool, slot int, at time.Time, score float64, chimed time.Time) {
 	if over {
-		n.wokeClear(slot, at, score, time.Time{})
+		n.wokeClear(slot, at, score, time.Time{}, true)
 		return
 	}
-	n.won(slot, at, score, chimed)
+	n.won(slot, at, score, chimed, overTurn)
 }
 
 // Confirmed is a wake this device was not sure of that Home Assistant then heard too (#685), heard at at
 // with clarity and mean, measured then. It takes part in the decision as a wake over the threshold does, claimed
 // only now that Home Assistant has heard it: a candidate it turned down never makes the device somebody
-// is talking to stand down. decide is told whether this device answers. Home Assistant has already
-// confirmed it, so a faint one is not asked about again (#503). claimed says the answer came of a claim,
-// clarity weighed against the others: only then is it the turn's to report (#727).
-func (n *Nearest) Confirmed(slot int, at time.Time, clarity, mean float64, settled func(confirmed bool), decide func(answer, claimed bool)) {
-	n.contendHeard(n.wakeWord(slot), at, clarity, finite(mean), true, true,
+// is talking to stand down. decide is told whether this device answers, whether that came of a claim,
+// clarity weighed against the others (only then is it the turn's to report, #727), and whether any claim
+// weighed in the contest had Over set (#102). Home Assistant has already confirmed it, so a faint one is
+// not asked about again (#503).
+func (n *Nearest) Confirmed(slot int, at time.Time, clarity, mean float64, settled func(confirmed bool), decide func(answer, claimed, overTurn bool)) {
+	over := n.busy()
+	n.contendHeard(n.wakeWord(slot), at, clarity, finite(mean), true, true, over,
 		func() bool { return n.canAnswer(slot) },
-		func(time.Time, float64, time.Time) { decide(true, true) },
+		func(_ time.Time, _ float64, _ time.Time, overTurn bool) { decide(true, true, overTurn) },
 		func() {
 			// Answered without a claim for the word (off, unable, nobody to ask): the unsure claim
 			// is taken back, or a device that heard it for sure would wait unsureFor on it for nothing.
 			if settled != nil {
 				settled(false)
 			}
-			decide(true, false)
+			decide(true, false, over)
 		},
-		func() { decide(false, true) }, nil)
+		func() { decide(false, true, false) }, nil)
 }
 
 // PeerWake reports whether another device in the house has an active unsure claim or a Home Assistant-
@@ -560,7 +581,7 @@ func (n *Nearest) Asking(slot int, clarity, mean float64) (settled func(confirme
 	}
 	c := config.Get()
 	u := claim{From: c.Device.Name, Turn: newTurn(), Word: unsurePrefix + n.wakeWord(slot),
-		Score: clarity + float64(c.Nearest.Offset) + n.lead(true), Mean: finite(mean)}
+		Score: clarity + float64(c.Nearest.Offset) + n.lead(true), Over: n.busy(), Mean: finite(mean)}
 	n.tell(peers, u)
 	return func(confirmed bool) {
 		if confirmed {
@@ -577,22 +598,24 @@ func (n *Nearest) Asking(slot int, clarity, mean float64) (settled func(confirme
 // after the window, and the others hear nothing of it. Word names what was said, so it is not taken for
 // a wake word or for another word.
 func (n *Nearest) Answer(word string, can func() bool, act func()) {
-	n.contend(word, n.now(), false, can, func(time.Time, float64, time.Time) { act() }, act, nil, nil)
+	n.contend(word, n.now(), false, false, can, func(time.Time, float64, time.Time, bool) { act() }, act, nil, nil)
 }
 
-// contend is the claim every word goes through; wake is whether it is a wake word. open runs after the
-// window, with the time the word was heard and this device's score for it, if this device is the
-// nearest; now runs in its place when there is nobody to ask. A wake word is claimed even while a turn
-// of this device's own is running (#102), while another word (Answer) still passes without a claim
-// while busy. lost, if not nil, runs when another device has the word instead. early, if not nil, plays
-// the wake sound once the word is claimed and says when (#727), which open is then given; open's third
-// argument is zero otherwise.
-func (n *Nearest) contend(word string, at time.Time, wake bool, can func() bool, open func(time.Time, float64, time.Time), now, lost func(), early func(clarity float64) time.Time) {
+// contend is the claim every word goes through; wake is whether it is a wake word, and over whether a
+// turn of this device's own was running as the word was heard (#102). open runs after the window, with
+// the time the word was heard, this device's clarity for it, when its wake sound played (zero if it did
+// not), and whether any claim weighed in the contest had Over set, if this device is the nearest; now
+// runs in its place when there is nobody to ask. A wake word is claimed even while a turn of this
+// device's own is running (#102), while another word (Answer) still passes without a claim while busy.
+// lost, if not nil, runs when another device has the word instead. early, if not nil, plays the wake
+// sound once the word is claimed and says when (#727), which open is then given; open's third argument
+// is zero otherwise.
+func (n *Nearest) contend(word string, at time.Time, wake, over bool, can func() bool, open func(time.Time, float64, time.Time, bool), now, lost func(), early func(clarity float64) time.Time) {
 	if n.passes(wake, can) {
 		now()
 		return
 	}
-	n.contendHeard(word, at, n.score(), n.measured(wake), wake, false, can, open, now, lost, early)
+	n.contendHeard(word, at, n.score(), n.measured(wake), wake, false, over, can, open, now, lost, early)
 }
 
 // measured is this device's mean standout for a wake word's claim, or nil for any other word or when it is
@@ -674,9 +697,10 @@ func (n *Nearest) lastPeerHeard() time.Time {
 }
 
 // contendHeard is contend with how clearly this device heard the word already measured, and its mean
-// standout, nil when it was not measured; confirmed marks a wake Home Assistant confirmed (#832); lost, if
-// not nil, runs when another device has it instead, and early, if not nil, chimes as the word is claimed.
-func (n *Nearest) contendHeard(word string, at time.Time, clarity float64, mean *float64, wake, confirmed bool, can func() bool, open func(time.Time, float64, time.Time), now, lost func(), early func(clarity float64) time.Time) {
+// standout, nil when it was not measured; confirmed marks a wake Home Assistant confirmed (#832), over
+// marks a turn running here as the word was heard (#102), lost, if not nil, runs when another device has
+// it instead, and early, if not nil, chimes as the word is claimed.
+func (n *Nearest) contendHeard(word string, at time.Time, clarity float64, mean *float64, wake, confirmed, over bool, can func() bool, open func(time.Time, float64, time.Time, bool), now, lost func(), early func(clarity float64) time.Time) {
 	if n.passes(wake, can) {
 		now()
 		return
@@ -698,7 +722,7 @@ func (n *Nearest) contendHeard(word string, at time.Time, clarity float64, mean 
 	c := config.Get()
 	window := c.Nearest.Window()
 	mine := &pending{
-		claim: claim{From: c.Device.Name, Turn: newTurn(), Word: word, Confirmed: confirmed,
+		claim: claim{From: c.Device.Name, Turn: newTurn(), Word: word, Confirmed: confirmed, Over: over,
 			Score: clarity + float64(c.Nearest.Offset) + n.lead(wake), Mean: mean},
 		at:      at,
 		window:  window,
@@ -742,15 +766,16 @@ func repeats(prev *pending, word string, at time.Time) bool {
 // Whether this device can still answer is asked again here: the window is long enough for Home Assistant
 // to go, or a call to start. One that cannot does not claim the word as answered, so a later device that
 // can is not told to stand down for it, and it is passed on all the same, to say so in the usual way.
-func (n *Nearest) decide(word string, mine *pending, can func() bool, open func(time.Time, float64, time.Time)) {
+func (n *Nearest) decide(word string, mine *pending, can func() bool, open func(time.Time, float64, time.Time, bool)) {
 	n.mu.Lock()
 	chimed := mine.chimed
 	n.mu.Unlock()
+	overTurn := mine.Over
 	defer func() {
 		// Whatever went wrong here, the wake word is still somebody talking to a device.
 		if r := recover(); r != nil {
 			slog.Error("nearest device: deciding failed, answering", "panic", r)
-			open(mine.at, mine.clarity, chimed)
+			open(mine.at, mine.clarity, chimed, overTurn)
 		}
 	}()
 
@@ -764,10 +789,12 @@ func (n *Nearest) decide(word string, mine *pending, can func() bool, open func(
 		if current = n.mine == mine; !current {
 			return
 		}
-		best, beaten = n.bestSince(mine.at.Add(-mine.window), mine.claim)
+		from := mine.at.Add(-mine.window)
+		best, beaten = n.bestSince(from, mine.claim)
+		overTurn = n.overSince(from, mine.claim)
 		elsewhere = mine.elsewhere
 		if !beaten && !elsewhere && able {
-			unsure, hold = n.unsureSince(mine.at.Add(-mine.window), mine.claim, now)
+			unsure, hold = n.unsureSince(from, mine.claim, now)
 			// However many unsure claims come, the wake word is held unsureFor at most in all: each new
 			// one would otherwise start the wait again, and a device that kept sending them (a broken
 			// one, or one that has lost track of its turns) would keep this one from ever answering.
@@ -819,12 +846,12 @@ func (n *Nearest) decide(word string, mine *pending, can func() bool, open func(
 		}
 	case !able:
 		slog.Info("nearest device: could not answer after all, passing it on", "word", word)
-		open(mine.at, mine.clarity, chimed)
+		open(mine.at, mine.clarity, chimed, overTurn)
 	default:
 		slog.Info("nearest device: answering", "word", word, "score", round(mine.Score), "clarity", round(mine.clarity),
 			"waited", now.Sub(mine.at).Round(time.Millisecond), "held", !mine.held.IsZero(), "peers", mine.peers,
-			"chimed_early", !chimed.IsZero())
-		open(mine.at, mine.clarity, chimed)
+			"chimed_early", !chimed.IsZero(), "over_turn", overTurn)
+		open(mine.at, mine.clarity, chimed, overTurn)
 	}
 }
 
@@ -880,6 +907,23 @@ func (n *Nearest) bestSince(from time.Time, mine claim) (arrived, bool) {
 		}
 	}
 	return best, found && better(best.claim, mine, measured)
+}
+
+// overSince reports whether any claim weighed in this contest since from — this device's own or a
+// peer's for the same word, unsure claims included — was made while that device had a turn running
+// (#102). Called with the lock held. When true, another device's reply may be underneath the wake word
+// in the winning device's microphones, so the turn opens without wake word audio.
+func (n *Nearest) overSince(from time.Time, mine claim) bool {
+	if mine.Over {
+		return true
+	}
+	unsure := unsurePrefix + mine.Word
+	for _, a := range n.others {
+		if !a.at.Before(from) && (a.Word == mine.Word || a.Word == unsure) && a.Over {
+			return true
+		}
+	}
+	return false
 }
 
 // unsureSince is the best unsure claim from another device since from that beats mine and is still

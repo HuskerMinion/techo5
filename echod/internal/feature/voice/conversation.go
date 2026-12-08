@@ -154,6 +154,11 @@ type event struct {
 	// (Voice.ChimeNow, #727); zero for a turn that chimes as it opens, as every other does.
 	chimed time.Time
 
+	// overTurn is an evStart or evContested won while a device in the contest had a turn running
+	// (#102): the turn opens without wake word audio so another device's reply underneath the word
+	// cannot get it turned down by Home Assistant's verifier.
+	overTurn bool
+
 	// claimed is an evContested whose answer came of a claim, the wake's clarity weighed by the devices.
 	claimed bool
 
@@ -468,6 +473,11 @@ type nextTurn struct {
 	// a turn that chimes as it opens.
 	chimed time.Time
 
+	// overTurn is a wake word won while a device in the contest had a turn running (#102): the turn
+	// opens without wake word audio, since another device's reply may be underneath the word in the
+	// microphones and Home Assistant's verifier would reject it.
+	overTurn bool
+
 	// rtResume is a realtime follow-up that keeps the session the last turn opened, rather than opening
 	// one of its own, so the provider still has the conversation (#487). idle keeps the session for it
 	// instead of closing it, and start reuses it rather than dialing.
@@ -754,7 +764,7 @@ func (c *conversation) turnEvent(e event) {
 		// A turn that could not open (no pipeline, the microphones on a camera call) leaves no answer
 		// to follow an announced question, so the question goes as a cut-off one does. One only put off
 		// (a wake word run or a mistaken turn still closing) opens in a moment: the question stays.
-		if !c.start(nextTurn{slot: e.slot, woke: e.woke, asked: e.asked, at: e.at, waited: e.waited, clarity: e.clarity, chimed: e.chimed}) && c.pending == nil {
+		if !c.start(nextTurn{slot: e.slot, woke: e.woke, asked: e.asked, at: e.at, waited: e.waited, clarity: e.clarity, chimed: e.chimed, overTurn: e.overTurn}) && c.pending == nil {
 			c.dropQuestion()
 		}
 
@@ -1309,11 +1319,13 @@ func (c *conversation) start(n nextTurn) (started bool) {
 		}
 
 		// Held back before the turn ends, so that ending it does not hand the speaker back to a track
-		// for the moment it takes the next turn to open.
+		// for the moment it takes the next turn to open. A wake word interrupting this device's own
+		// turn also marks overTurn (#102), so its turn opens without wake word audio even with nearest
+		// device off or alone.
 		c.pending = &nextTurn{
 			slot: slot, woke: n.woke, asked: n.asked, at: n.at, waited: n.waited,
 			afterWatch: n.afterWatch, confirmed: n.confirmed, candidate: n.candidate, peak: n.peak,
-			clarity: n.clarity, chimed: chimed,
+			clarity: n.clarity, chimed: chimed, overTurn: n.overTurn || n.woke,
 		}
 		c.turn.Cancels(activity.Interrupted)
 		c.idle("interrupted", activity.Canceled)
@@ -1566,10 +1578,14 @@ func (c *conversation) start(n nextTurn) (started bool) {
 	c.startAudio(slot, n.followUp, hadAudio(n), history, afterAsk, n.chimed, preAudio)
 	// The phrase is logged for a follow-up too, because it is what chose the pipeline — not because
 	// anyone said it.
-	if wakeSamples > 0 {
+	switch {
+	case wakeSamples > 0:
 		slog.Info("turn started", "slot", slot+1, "phrase", phrase, "follow_up", n.followUp, "on_ha", n.continued,
 			"chimed_early", !n.chimed.IsZero(), "wake_ms", wakeSamples*1000/mic.Rate)
-	} else {
+	case n.overTurn:
+		slog.Info("turn started", "slot", slot+1, "phrase", phrase, "follow_up", n.followUp, "on_ha", n.continued,
+			"chimed_early", !n.chimed.IsZero(), "wake_audio", false, "reason", "said over a turn")
+	default:
 		slog.Info("turn started", "slot", slot+1, "phrase", phrase, "follow_up", n.followUp, "on_ha", n.continued,
 			"chimed_early", !n.chimed.IsZero())
 	}
@@ -2119,8 +2135,14 @@ func (c *conversation) WokeAt(slot int, at time.Time) { c.wokeAt(slot, at, wakeC
 // wokeAt is WokeAt with how clearly Nearest device heard the word, if it measured, and when its wake
 // sound played if that was as it was heard (chimed, #727), zero if the turn is to play it.
 func (c *conversation) wokeAt(slot int, at time.Time, heard wakeClarity, chimed time.Time) {
+	c.postWoke(slot, at, heard, chimed, false)
+}
+
+// postWoke posts a wake word start event with its measured clarity, any early chime time, and whether
+// the wake was won while a device in the contest had a turn running (#102).
+func (c *conversation) postWoke(slot int, at time.Time, heard wakeClarity, chimed time.Time, overTurn bool) {
 	c.post(event{kind: evStart, slot: slot, woke: true, at: at, waited: max(time.Since(at), 0), clarity: heard,
-		chimed: chimed})
+		chimed: chimed, overTurn: overTurn})
 }
 
 // wakeChime plays a turn's wake sound; a test stands in to count them.

@@ -324,7 +324,7 @@ func (v *Voice) HomeAssistant() bool { return v.vs.Subscribed() }
 // A wake word said over a ringing alarm or timer silences it first, the way a button press does:
 // whoever says it at a ringing alarm wants it quiet, and should not have to know the one word that
 // stops it. The turn goes on, over a quiet room, and "stop" in it ends the ring (see stopsRing).
-func (v *Voice) Start(slot int) { v.open(slot, false, time.Time{}, wakeClarity{}, time.Time{}) }
+func (v *Voice) Start(slot int) { v.open(slot, false, time.Time{}, wakeClarity{}, time.Time{}, false) }
 
 // CancelRequest is the Cancel request button: it ends a request that is running, whichever
 // assistant it is for and whatever step it is at, as a tap on the action button ends one, and like
@@ -341,11 +341,13 @@ func (v *Voice) CancelRequest() {
 
 // Woke is Start for the wake word itself, which is the one way a turn can be opened by mistake: by a
 // sound that was not the word (see Mistaken).
-func (v *Voice) Woke(slot int) { v.open(slot, true, time.Time{}, wakeClarity{}, time.Time{}) }
+func (v *Voice) Woke(slot int) { v.open(slot, true, time.Time{}, wakeClarity{}, time.Time{}, false) }
 
 // WokeAt is Woke for a wake word heard at at and acted on later, once the devices that heard it agreed
 // which answers (feature/nearest). The turn sends what was said in between, from the history.
-func (v *Voice) WokeAt(slot int, at time.Time) { v.open(slot, true, at, wakeClarity{}, time.Time{}) }
+func (v *Voice) WokeAt(slot int, at time.Time) {
+	v.open(slot, true, at, wakeClarity{}, time.Time{}, false)
+}
 
 // WokeClear is WokeAt for a wake word Nearest device weighed against the other devices, having heard it
 // stand out by dB here: the turn's event reports it (#727). A wake it did not weigh has no such reading.
@@ -356,7 +358,14 @@ func (v *Voice) WokeClear(slot int, at time.Time, dB float64) {
 // WokeChimed is WokeClear for a wake word whose sound ChimeNow played as it was heard, at chimed (#727):
 // the turn opens without a second one, and times what it sends from that one. Zero chimed is WokeClear.
 func (v *Voice) WokeChimed(slot int, at time.Time, dB float64, chimed time.Time) {
-	v.open(slot, true, at, wakeClarity{dB: dB, measured: true}, chimed)
+	v.open(slot, true, at, wakeClarity{dB: dB, measured: true}, chimed, false)
+}
+
+// WokeOver is WokeChimed for a wake word won while a device in the contest had a turn running (#102):
+// the turn opens without wake word audio, since another device's reply may be underneath the word in
+// the microphones and Home Assistant's verifier would reject it.
+func (v *Voice) WokeOver(slot int, at time.Time, dB float64, chimed time.Time) {
+	v.open(slot, true, at, wakeClarity{dB: dB, measured: true}, chimed, true)
 }
 
 // ChimeNow plays the wake sound for a wake word in slot heard just now, ahead of the turn it may open,
@@ -418,7 +427,7 @@ func (v *Voice) CanAnswer(slot int) bool {
 	return slot >= 0 && slot < len(v.ActiveWakeWords())
 }
 
-func (v *Voice) open(slot int, woke bool, at time.Time, heard wakeClarity, chimed time.Time) {
+func (v *Voice) open(slot int, woke bool, at time.Time, heard wakeClarity, chimed time.Time, overTurn bool) {
 	if micTaken() {
 		slog.Info("wake word ignored: the microphones are taken", "by", heldBy())
 		return
@@ -438,10 +447,13 @@ func (v *Voice) open(slot int, woke bool, at time.Time, heard wakeClarity, chime
 		return
 	}
 	if woke {
-		if at.IsZero() {
+		if at.IsZero() && !overTurn {
 			v.turn.Woke(slot)
 		} else {
-			v.turn.wokeAt(slot, at, heard, chimed)
+			if at.IsZero() {
+				at = time.Now()
+			}
+			v.turn.postWoke(slot, at, heard, chimed, overTurn)
 		}
 		return
 	}

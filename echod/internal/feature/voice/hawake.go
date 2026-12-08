@@ -152,7 +152,9 @@ type watching struct {
 
 	// weighed is clarity having been weighed by Nearest device in its decision, so the turn reports it
 	// (#727): a faint wake's, measured as it was claimed, or a confirmed one's that was claimed.
-	weighed bool
+	// overTurn is that a device in that contest had a turn running when the word was heard (#102).
+	weighed  bool
+	overTurn bool
 
 	at      time.Time
 	stop    func()
@@ -204,13 +206,14 @@ type Confirmation struct {
 
 // The nearest-device decision for a wake Home Assistant confirmed (#685). feature/nearest sets it, which
 // this package cannot import; without it the turn opens at once. decide is told whether this device
-// answers, and whether that came of a claim made with clarity (claimed), which the turn then reports.
-var confirmedContest atomic.Pointer[func(slot int, at time.Time, clarity, mean float64, settled func(confirmed bool), decide func(answer, claimed bool))]
+// answers, whether that came of a claim made with clarity (claimed), which the turn then reports, and
+// whether any device in the contest had a turn running when the word was heard (overTurn, #102).
+var confirmedContest atomic.Pointer[func(slot int, at time.Time, clarity, mean float64, settled func(confirmed bool), decide func(answer, claimed, overTurn bool))]
 
 // SetConfirmedContest is feature/nearest putting a confirmed wake through its decision. settled is the
 // unsure claim's, if one was made (nil if not): the decision takes it back when it answers without
 // claiming the word, so a device waiting on the unsure claim is not left waiting.
-func SetConfirmedContest(f func(slot int, at time.Time, clarity, mean float64, settled func(confirmed bool), decide func(answer, claimed bool))) {
+func SetConfirmedContest(f func(slot int, at time.Time, clarity, mean float64, settled func(confirmed bool), decide func(answer, claimed, overTurn bool))) {
 	confirmedContest.Store(&f)
 }
 
@@ -618,8 +621,8 @@ func (c *conversation) contestConfirmed(w *watching, settled func(bool), continu
 	}
 	c.deciding = &deciding{w: w, at: c.now(), gen: gen, continued: continued}
 	safe.Go("confirmed wake claim", func() {
-		(*f)(slot, from, clarity, mean, settled, func(answer, claimed bool) {
-			c.post(event{kind: evContested, gen: gen, answer: answer, claimed: claimed})
+		(*f)(slot, from, clarity, mean, settled, func(answer, claimed, overTurn bool) {
+			c.post(event{kind: evContested, gen: gen, answer: answer, claimed: claimed, overTurn: overTurn})
 		})
 	})
 	return true
@@ -684,6 +687,7 @@ func (c *conversation) contested(e event) {
 	}
 	c.deciding = nil
 	d.w.weighed = e.claimed
+	d.w.overTurn = e.overTurn
 	if !e.answer {
 		slog.Info("another device answers the wake home assistant confirmed", "slot", d.w.slot+1)
 		c.leds.Busy().Flash(led.WorkElsewhere, yieldFlash)
@@ -710,7 +714,7 @@ func (c *conversation) answerHeard(w *watching, continued bool) {
 	if ring.IsSounding() && ring.Silence() {
 		slog.Info("wake word over a ring, silencing it")
 	}
-	n := nextTurn{slot: w.slot, woke: true, at: c.now(), continued: continued, afterWatch: !continued}
+	n := nextTurn{slot: w.slot, woke: true, at: c.now(), continued: continued, afterWatch: !continued, overTurn: w.overTurn}
 	if w.mode == watchConfirm {
 		// The request went on from the word while Home Assistant was asked: the turn reaches back to
 		// when the device scored it (historyFor, #477, #832).
@@ -1078,12 +1082,30 @@ func (v *Voice) Candidate(slot int, peak float64) {
 // Not over a ringing alarm or timer: the ring is what made the word sound faint, Home Assistant may not
 // hear it over the ring either, and a wake word over a ring has always silenced it.
 func (v *Voice) WokeFaint(slot int, at time.Time, dB float64) {
-	if micTaken() || slot != 0 || wakeCallApplies(slot) || ring.IsSounding() {
+	v.wokeFaint(slot, at, dB, false)
+}
+
+// WokeFaintOver is WokeFaint for a wake word won while a device in the contest had a turn running
+// (#102): when Home Assistant cannot be asked and the turn opens directly, it opens without wake word
+// audio.
+func (v *Voice) WokeFaintOver(slot int, at time.Time, dB float64) {
+	v.wokeFaint(slot, at, dB, true)
+}
+
+func (v *Voice) wokeFaint(slot int, at time.Time, dB float64, overTurn bool) {
+	fallback := func() {
+		if overTurn {
+			v.WokeOver(slot, at, dB, time.Time{})
+			return
+		}
 		v.WokeClear(slot, at, dB)
+	}
+	if micTaken() || slot != 0 || wakeCallApplies(slot) || ring.IsSounding() {
+		fallback()
 		return
 	}
 	v.turn.post(event{kind: evFaint, slot: slot, at: at, clarity: wakeClarity{dB: dB, measured: true},
-		then: func() { v.WokeClear(slot, at, dB) }})
+		then: fallback})
 }
 
 // WakeOnHAChanged says a Home Assistant wake word setting changed, so a stream starts or stops now

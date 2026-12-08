@@ -14,13 +14,13 @@ type contest struct {
 	slot    int
 	at      time.Time
 	clarity float64
-	decide  chan func(bool, bool)
+	decide  chan func(bool, bool, bool)
 }
 
 func withContest(t *testing.T) *contest {
 	t.Helper()
-	ct := &contest{decide: make(chan func(bool, bool), 1)}
-	SetConfirmedContest(func(slot int, at time.Time, clarity, _ float64, settled func(bool), decide func(bool, bool)) {
+	ct := &contest{decide: make(chan func(bool, bool, bool), 1)}
+	SetConfirmedContest(func(slot int, at time.Time, clarity, _ float64, settled func(bool), decide func(bool, bool, bool)) {
 		ct.slot, ct.at, ct.clarity = slot, at, clarity
 		ct.decide <- decide
 	})
@@ -39,7 +39,7 @@ func (w *watcher) decisionClaimed(ct *contest, answer, claimed bool) {
 	w.t.Helper()
 	select {
 	case decide := <-ct.decide:
-		decide(answer, claimed)
+		decide(answer, claimed, false)
 	case <-time.After(2 * time.Second):
 		w.t.Fatal("the confirmed wake was never claimed")
 	}
