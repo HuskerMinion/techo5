@@ -3,6 +3,7 @@
 package display
 
 import (
+	"bytes"
 	"fmt"
 	"image"
 	"strings"
@@ -10,8 +11,10 @@ import (
 	"time"
 
 	"github.com/HuskerMinion/techo5/echod/internal/config"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/addonhost"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/home"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/touch"
+	"github.com/HuskerMinion/techo5/echod/internal/lib/skinpack"
 )
 
 func testRenderer() *renderer { return newRenderer(image.NewRGBA(image.Rect(0, 0, 960, 480))) }
@@ -392,5 +395,71 @@ func TestNoMicrophoneRows(t *testing.T) {
 		if tab == "Announce" || tab == "Call" {
 			t.Errorf("without a microphone, the drawer has a %s tab", tab)
 		}
+	}
+}
+
+// An add-on skin keeps the same skin id when it sends a revised pack. If the five base colors stay
+// the same while the card styling changes, the settings base and shell cache keys must still change
+// so the card is redrawn instead of showing the old cached shell.
+func TestSettingsBaseRedrawsWhenAddonSkinPackChanges(t *testing.T) {
+	oldWalnut, oldAmber, oldCream, oldDim, oldEmber := walnut, amber, cream, dim, ember
+	t.Cleanup(func() {
+		walnut, amber, cream, dim, ember = oldWalnut, oldAmber, oldCream, oldDim, oldEmber
+	})
+	h, _ := useSkinHost(t)
+	h.addons = []addonhost.SkinAddon{{ID: "kit", Name: "Field kit"}}
+
+	parse := func(cardJSON string) *skinpack.Pack {
+		t.Helper()
+		raw := `{"skin": 1, "id": "paper", "name": "Paper",
+			"colors": {"ground": "#f6f1e3", "accent": "#1f4fa8", "text": "#1d2430", "dim": "#4a5260", "rules": "#d9d1c4"},
+			"font": "inter", "card": ` + cardJSON + `}`
+		p, _, err := skinpack.Parse([]byte(raw), nil, skinpack.Options{KnownFont: skinKnownFont})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+
+	h.packs["kit"] = addonhost.SkinPacked{Pack: parse(`{"radius": 0, "fill": "solid"}`), Gen: 1}
+	refreshAddonSkins()
+	if err := config.Set().Screen().Skin(addonSkinPrefix + "kit"); err != nil {
+		t.Fatal(err)
+	}
+	applyTheme(current())
+
+	r := testRenderer()
+	r.settingsBase(catDisplay, "Display", "Look")
+	firstBaseKey, firstShellKey := r.baseKey, r.shellKey
+	firstBasePix := bytes.Clone(r.base.Pix)
+	firstShellPix := bytes.Clone(r.shell.Pix)
+
+	// Refreshing at the same generation keeps the same pack pointer and cache keys.
+	refreshAddonSkins()
+	r.settingsBase(catDisplay, "Display", "Look")
+	if r.baseKey != firstBaseKey || r.shellKey != firstShellKey {
+		t.Fatal("refreshing the same add-on pack generation changed the settings cache keys")
+	}
+
+	// A new generation with the same five base colors and a different card look changes both keys
+	// and redraws the cached shell and base.
+	h.packs["kit"] = addonhost.SkinPacked{
+		Pack: parse(`{"radius": 28, "outline": 3, "fill": "gradient", "gradient": "#fffaf0"}`),
+		Gen:  2,
+	}
+	refreshAddonSkins()
+	applyTheme(current())
+	r.settingsBase(catDisplay, "Display", "Look")
+	if r.baseKey == firstBaseKey {
+		t.Error("settingsBase kept the same cache key after the add-on pack changed")
+	}
+	if r.shellKey == firstShellKey {
+		t.Error("settingsShell kept the same cache key after the add-on pack changed")
+	}
+	if bytes.Equal(r.shell.Pix, firstShellPix) {
+		t.Error("settingsShell pixels did not change after the add-on card look changed")
+	}
+	if bytes.Equal(r.base.Pix, firstBasePix) {
+		t.Error("settingsBase pixels did not change after the add-on card look changed")
 	}
 }
