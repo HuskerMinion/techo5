@@ -382,6 +382,29 @@ func (d *device) liveOf(slots func() map[string]*played) []string {
 	return ids
 }
 
+// OwnsAudio reports whether id started the audio track currently loaded in the device's media
+// player (media.play). Used by display's face1 Now Playing exception so an add-on home face stays
+// on screen while its own audio plays.
+func (h *Host) OwnsAudio(id string) bool { return h.dev.ownsAudio(id) }
+
+func (d *device) ownsAudio(id string) bool {
+	if id == "" {
+		return false
+	}
+	d.mu.Lock()
+	rec := d.audio[id]
+	var title *media.Title
+	if rec != nil && rec.final == nil {
+		title = rec.title
+	}
+	d.mu.Unlock()
+	if title == nil {
+		return false
+	}
+	_, _, _, ok := d.players().audioNamed(title)
+	return ok
+}
+
 // forget drops what a removed add-on was playing, and stops it.
 func (d *device) forget(id string) {
 	_, _ = d.Media(id, addonapi.OpMediaStop, addonapi.MediaPlay{})

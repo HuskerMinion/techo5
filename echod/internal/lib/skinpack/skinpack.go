@@ -472,6 +472,9 @@ func validateBackground(raw rawBackground) (Background, []error) {
 	return Background(raw), errs
 }
 
+// ParseHexColor parses an exact "#rrggbb" hex color string into 0xRRGGBB.
+func ParseHexColor(s string) (uint32, bool) { return parseHexColor(s) }
+
 // parseHexColor parses an exact "#rrggbb" hex color string into 0xRRGGBB.
 func parseHexColor(s string) (uint32, bool) {
 	if len(s) != 7 || s[0] != '#' {

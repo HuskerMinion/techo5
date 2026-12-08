@@ -1209,6 +1209,10 @@ func (d *Display) tapOption(id, what string, opt int, drawn string) {
 			setSkinNamed(d.skinSel(), drawn)
 			return
 		}
+		if id == "clockstyle" {
+			d.setClockStyleDrawn(drawn)
+			return
+		}
 		d.choose(id, opt)
 	})
 }

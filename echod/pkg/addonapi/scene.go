@@ -56,11 +56,12 @@ const (
 	BlockStepper  = "stepper"
 	BlockToggle   = "toggle"
 	BlockDots     = "dots"
+	BlockCanvas   = "canvas"
 )
 
 // BlockTypes is every block a scene may hold.
 var BlockTypes = []string{BlockColumn, BlockRow, BlockList, BlockCard, BlockText, BlockImage, BlockButton,
-	BlockChip, BlockProgress, BlockDivider, BlockSpacer, BlockStepper, BlockToggle, BlockDots}
+	BlockChip, BlockProgress, BlockDivider, BlockSpacer, BlockStepper, BlockToggle, BlockDots, BlockCanvas}
 
 // CardBlocks are the blocks a card over the clock may hold: words, a chip, a progress and one image,
 // arranged in rows and columns. Nothing in it scrolls or is a button: the card is a glance at the clock,
@@ -293,6 +294,14 @@ type Block struct {
 	// do not fit whole beside the way out (a long name, the Spot's round face), the daemon draws them
 	// instead as a row at the top of the page, as the add-on would have, and the page starts under it.
 	Bar []Block `json:"bar,omitempty"`
+
+	// Image, Font and Slots are a canvas block's (look1, look.go): only valid as the root of a home
+	// face (screen.face) or a full-screen page (screen.full). Image names a background put with
+	// image.put (drawn cover), Font picks one of the device's shipped fonts (LookFonts), and Slots
+	// place existing simple blocks in fractional screen boxes.
+	Image string `json:"image,omitempty"`
+	Font  string `json:"font,omitempty"`
+	Slots []Slot `json:"slots,omitempty"`
 }
 
 // Section is one part of a list: a heading, if it likes, a color from SectionColors for that heading,
@@ -321,6 +330,7 @@ var blockFields = map[string][]string{
 	BlockStepper:  {"label", "value", "min", "max", "step", "unit", "size"},
 	BlockToggle:   {"label", "on"},
 	BlockDots:     {"count", "value"},
+	BlockCanvas:   {"image", "font", "slots"},
 }
 
 // Pressable is whether a block of this type can be tapped, and so must have an id: a button and a chip,
@@ -369,6 +379,7 @@ type sceneCheck struct {
 	line   bool // the card in FormLine
 	timer  func(string) bool
 	ids    map[string]bool
+	slotID string // direct canvas slot's id, so slot.id == slot.block.id is not flagged as duplicate
 	blocks int
 	images int
 }
@@ -421,6 +432,8 @@ func ValidSceneForm(on, form string, root Block, timer func(string) bool) error 
 }
 
 func (c *sceneCheck) block(b *Block, depth int, parent string) error {
+	ownSlot := parent == BlockCanvas && b.ID != "" && b.ID == c.slotID
+	c.slotID = ""
 	what := "a " + b.Type
 	if b.Type == BlockImage {
 		what = "an image"
@@ -463,7 +476,7 @@ func (c *sceneCheck) block(b *Block, depth int, parent string) error {
 		if !ValidName(b.ID) {
 			return badScene("the block id %q is not a name (lowercase letters, digits and underscores, starting with a letter)", b.ID)
 		}
-		if c.ids[b.ID] {
+		if !ownSlot && c.ids[b.ID] {
 			return badScene("the block id %s is given twice in one scene", b.ID)
 		}
 		c.ids[b.ID] = true
@@ -589,6 +602,8 @@ func (c *sceneCheck) block(b *Block, depth int, parent string) error {
 		case b.Timer != "" && c.timer != nil && !c.timer(b.Timer):
 			return badScene("%s names %q, which is not one of the add-on's timers", what, b.Timer)
 		}
+	case BlockCanvas:
+		return c.canvas(b, depth)
 	}
 	return nil
 }
@@ -758,11 +773,16 @@ func digitKeys(root *Block) error {
 				n++
 			}
 		}
-		if digitKeypad(barFirst(b.Bar, b.Children)) {
+		if digitKeypad(barFirst(b.Bar, b.Children)) || canvasDigitKeypad(b.Slots) {
 			return badScene("a scene may not have %d rows of three buttons or chips, %d or more of them digits or drawn like digits: that is a PIN pad, which is the device's own", MaxKeypadRows, MinKeypadDigits)
 		}
 		for i := range b.Children {
 			if err := walk(&b.Children[i]); err != nil {
+				return err
+			}
+		}
+		for i := range b.Slots {
+			if err := walk(&b.Slots[i].Block); err != nil {
 				return err
 			}
 		}
@@ -830,6 +850,51 @@ func digitKeypad(blocks []Block) bool {
 			rows++
 			digits += inRow
 		}
+	}
+	return rows >= MaxKeypadRows && digits >= MinKeypadDigits
+}
+
+// canvasDigitKeypad reports whether a canvas's slots form a keypad of digits: MaxKeypadRows or
+// more horizontal rows of three short-labeled button or chip keys (icon-only keys aside), with
+// MinKeypadDigits or more of those keys digit-like. Slots whose vertical spans overlap belong to
+// the same row.
+func canvasDigitKeypad(slots []Slot) bool {
+	var keys []Slot
+	for _, s := range slots {
+		b := &s.Block
+		if (b.Type == BlockButton || b.Type == BlockChip) && keyLabel(b.Label) {
+			keys = append(keys, s)
+		}
+	}
+	if len(keys) < MaxKeypadRows*3 {
+		return false
+	}
+	slices.SortFunc(keys, func(a, b Slot) int {
+		if c := cmp.Compare(a.Box[1], b.Box[1]); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.Box[0], b.Box[0])
+	})
+	const eps = 1e-9
+	rows, digits := 0, 0
+	for i := 0; i < len(keys); {
+		rowEnd := keys[i].Box[1] + keys[i].Box[3]
+		j := i + 1
+		for j < len(keys) && keys[j].Box[1] < rowEnd-eps {
+			if end := keys[j].Box[1] + keys[j].Box[3]; end > rowEnd {
+				rowEnd = end
+			}
+			j++
+		}
+		if j-i == 3 {
+			rows++
+			for _, k := range keys[i:j] {
+				if digitLike(k.Block.Label) {
+					digits++
+				}
+			}
+		}
+		i = j
 	}
 	return rows >= MaxKeypadRows && digits >= MinKeypadDigits
 }
@@ -1087,6 +1152,14 @@ func (b *Block) Find(id string) (*Block, bool) {
 			return f, true
 		}
 	}
+	for i := range b.Slots {
+		if b.Slots[i].ID == id {
+			return &b.Slots[i].Block, true
+		}
+		if f, ok := b.Slots[i].Block.Find(id); ok {
+			return f, true
+		}
+	}
 	for s := range b.Sections {
 		for i := range b.Sections[s].Items {
 			if f, ok := b.Sections[s].Items[i].Find(id); ok {
@@ -1113,6 +1186,14 @@ func (b Block) Clone() Block {
 			bar[i] = b.Bar[i].Clone()
 		}
 		b.Bar = bar
+	}
+	if b.Slots != nil {
+		slots := make([]Slot, len(b.Slots))
+		for i, s := range b.Slots {
+			s.Block = s.Block.Clone()
+			slots[i] = s
+		}
+		b.Slots = slots
 	}
 	if b.Sections != nil {
 		ss := make([]Section, len(b.Sections))
@@ -1168,6 +1249,11 @@ func (b *Block) isItem(id string) bool {
 			return true
 		}
 	}
+	for i := range b.Slots {
+		if b.Slots[i].Block.isItem(id) {
+			return true
+		}
+	}
 	for s := range b.Sections {
 		for i := range b.Sections[s].Items {
 			it := &b.Sections[s].Items[i]
@@ -1187,8 +1273,14 @@ func (b *Block) Images() []string {
 		if x.Name != "" && !slices.Contains(out, x.Name) {
 			out = append(out, x.Name)
 		}
+		if x.Image != "" && !slices.Contains(out, x.Image) {
+			out = append(out, x.Image)
+		}
 		for i := range x.Children {
 			walk(&x.Children[i])
+		}
+		for i := range x.Slots {
+			walk(&x.Slots[i].Block)
 		}
 		for s := range x.Sections {
 			for i := range x.Sections[s].Items {
@@ -1307,6 +1399,9 @@ func (b *Block) URLs() []string {
 		for i := range x.Children {
 			walk(&x.Children[i])
 		}
+		for i := range x.Slots {
+			walk(&x.Slots[i].Block)
+		}
 		for s := range x.Sections {
 			for i := range x.Sections[s].Items {
 				walk(&x.Sections[s].Items[i])
@@ -1327,6 +1422,9 @@ func (b *Block) Timers() []string {
 		}
 		for i := range x.Children {
 			walk(&x.Children[i])
+		}
+		for i := range x.Slots {
+			walk(&x.Slots[i].Block)
 		}
 		for s := range x.Sections {
 			for i := range x.Sections[s].Items {

@@ -138,19 +138,22 @@ func stepStation(by int) {
 // showsNowPlaying is whether the idle face belongs to music: something playing or paused, or a
 // station Home Assistant just named that is still on its way.
 func (d *Display) showsNowPlaying() bool {
-	if playing, paused := media.Get().Playing(); playing || paused {
-		return true
-	}
 	// A stream this player is only carrying is still what the room is doing, so the face is its as
 	// much as the radio's: the state it draws was already being worked out and only this gate was
 	// missing, because a carried stream never satisfies Playing().
-	if media.Get().ExternalShowing() {
+	if media.Get().ExternalShowing() || home.Following() {
 		return true
 	}
 	if _, _, _, ok := media.Get().Held(); ok {
 		return true
 	}
-	if home.Following() {
+	// An add-on home face stays up over audio it started itself (media.play), and (with radio1)
+	// built-in radio when it also holds radio.control. External streams, followed rooms and held
+	// streams still win above.
+	if faceID, ok := addonFaceID(clockStyle()); ok && faceShowsMedia(faceID) {
+		return false
+	}
+	if playing, paused := media.Get().Playing(); playing || paused {
 		return true
 	}
 	d.mu.Lock()

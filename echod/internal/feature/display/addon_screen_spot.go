@@ -234,10 +234,15 @@ func (r *roundRenderer) addonPageSpot(s roundScene) {
 	}
 	var lay, chips *sceneLayout
 	if v.has {
-		// The round face's bar has no room beside the name: bar chips are a row at the top of the
-		// content.
-		chips, content = r.addonBarChips(&r.addon.bar, v.id, v.name, v.sc, bar, closeAt, content, 0)
-		lay = r.laid(&r.addon.page, v.id, v.sc, v.local, content, false, v.images)
+		if v.full && v.sc.Root.Type == addonapi.BlockCanvas {
+			content = image.Rect(0, 0, r.w, r.h)
+			lay = r.laidCanvas(&r.addon.page, v.id, v.sc, v.local, content, canvasSurface{full: true}, v.images)
+		} else {
+			// The round face's bar has no room beside the name: bar chips are a row at the top of the
+			// content.
+			chips, content = r.addonBarChips(&r.addon.bar, v.id, v.name, v.sc, bar, closeAt, content, 0)
+			lay = r.laid(&r.addon.page, v.id, v.sc, v.local, content, false, v.images)
+		}
 		r.drawScene(lay, v.scrolls[:], image.Point{}, pal, timersIn(s.timers), v.pics)
 	} else {
 		f := sceneFace(r.faceKey(), r.sceneMetrics().text[1], false)
@@ -396,8 +401,50 @@ func (d *Display) addonSceneSpot(s *roundScene) {
 // whose date takes no tap.
 func (d *Display) addonLineYields(image.Point) bool { return false }
 
+// addonFaceSpot draws the chosen add-on's page as the round home face: whole circle, no name bar,
+// no ×, with the status rim and optional small time overlay.
+func (r *roundRenderer) addonFaceSpot(s roundScene) {
+	r.addonFaceDraw(s.addonFace, s.now, &r.addon, timersIn(s.timers), 0)
+	r.rim(s)
+	r.styleNameTag(s)
+}
+
+// addonFaceSceneSpot fills in the chosen add-on's home face when the round face is on the daytime
+// clock slot and reports face.state (shown / night / preempted) for addonSettle.
+func (d *Display) addonFaceSceneSpot(s *roundScene, now time.Time) {
+	chosen, ok := addonFaceID(clockStyle())
+	if !ok {
+		d.addonFaceClearDue()
+		return
+	}
+	if s.nightClockFace() {
+		d.addonFaceClearDue()
+		d.addonFaceReason(addonapi.FaceReasonNight)
+		return
+	}
+	covered := s.redClock || s.phase != "idle" || s.call.Phase != phone.Idle || s.ringing.any() ||
+		s.showVolume || s.showCamera || s.nowPlaying || s.sheetOpen || s.showDash ||
+		s.slideshowScreensaver != nil || s.sunrise > 0 || s.pin.open || s.setupAsking ||
+		s.portal != nil || s.showVideoAsk || s.showVideo || s.firstRunUp || s.announceRecording ||
+		s.showNotification || s.showReminder || s.showAnnouncement || s.showAlert || s.btPairing ||
+		s.addonPage != nil
+	if covered {
+		d.addonFaceClearDue()
+		d.addonFaceReason(addonapi.FaceReasonPreempted)
+		return
+	}
+	if v := d.addonFaceNow(addonHost(), chosen, now); v != nil {
+		s.addonFace = v
+	}
+	if s.menuOpen {
+		d.addonFaceReason(addonapi.FaceReasonPreempted)
+		return
+	}
+	d.addonFaceShown(chosen)
+}
+
 // addonCardSceneSpot fills in the newest card, over the clock face or the night clock with nothing over
-// it.
+// it. An add-on's own card is not drawn over its own home face.
 func (d *Display) addonCardSceneSpot(s *roundScene) {
 	h := addonHost()
 	if h == nil || s.addonPage != nil {
@@ -411,7 +458,11 @@ func (d *Display) addonCardSceneSpot(s *roundScene) {
 	if !night && !day {
 		return
 	}
-	if best := d.addonCardNow(h, night); best != nil {
+	skip := ""
+	if !night && s.addonFace != nil {
+		skip = s.addonFace.id
+	}
+	if best := d.addonCardNowSkip(h, night, skip); best != nil {
 		v := *best
 		v.local = d.addonChangedIn(v.id, addonapi.OnCard, &v.sc)
 		s.addonCard = &v

@@ -98,8 +98,10 @@ Each is one line on the consent screen, word for word:
 | `settings` | Has settings of its own on this page. | `settings.get`, `settings.reply` |
 | `entities` | Adds entities to Home Assistant: *sensor.step*. | `entity.set` |
 | `media` | Plays video and audio from the network on this device. | `media.play`, `media.pause`, `media.resume`, `media.stop`, `media.status` |
+| `radio.control` | Sees this device's radio stations and plays them on its radio. | `radio.list`, `radio.play`, `radio.stop`, `radio.status`; the `radio.state` event (requires `radio1`; the Shows and the Spot; refused on the Dots) |
 | `screen` | Shows a page of its own under the Add-ons tab, and a small card over the clock, which may stay over the night clock, dimmed. | `scene.set`, `scene.patch`, `screen.open`, `screen.close`, `card.clear`, `image.put`, `image.drop` (stage 2, requires `screen1`) |
 | `screen.full` | Can show its page on the whole screen, without the name bar; the × in its corner and a swipe down from the top always leave it. | none: its page is drawn on the whole screen (requires `screen1` and `page1`; only beside `screen`, never with `screen.hold`; not on the Dots) |
+| `screen.face` | Can be chosen as the home screen, shown instead of the clock when nothing else is on the screen. | `face.status`; the `face.state` event (requires `screen1` and `face1`; only beside `screen`, never with `screen.hold` or `panel`; the Shows and the Spot; refused on the Dots) |
 | `screen.hold` | **Holds the screen on its page when Home Assistant asks, with touches going only to its page and swipes nowhere; hold both volume buttons for 5 seconds or use this page to end it.** | `screen.hold`, `screen.release` (requires `screen1` and `hold1`; only beside `screen` and a command or `switch` entity; not on the Dots or the Skylight Calendar 15) |
 | `panel` | **Takes the whole screen to run its own display, receiving touches and playing audio through this device; swipe down from the top edge, hold both volume buttons for 5 seconds, or use this page to leave it.** | `panel.take`, `panel.release`; `panel.state`, `panel.touch`, `panel.key`, `panel.input` events and `audio.sock` (requires `screen1` and `panel1`; only beside `screen`; not on the Dots) |
 | `turn.style` | Adds its own look for voice turns, on the screen or the light ring, shown while you talk to this device. It never sees what is said. | `turn.frame`, `turn.pack`, `turn.clear` (requires `turn1`; the screen look on the Shows and the Spot, the ring look on the Dots) |
@@ -207,7 +209,7 @@ at all is answered with id 0.
 | `rate_limited` | past a rate limit |
 | `busy` | a queue is full, a count is reached, or it is quiet hours; for `screen.open`, nobody asked for the page, or another add-on holds the screen; for `screen.hold`, Home Assistant has not just called one of the add-on's commands or switches; for `tone.set`, another add-on already holds `sound.tone` |
 | `unavailable` | Home Assistant is not connected, or what it needs isn't there; for `ha.call`, also that Home Assistant does not let the device perform actions; for library ops, no folder chosen or share unreachable |
-| `not_found` | a library path does not exist (`library1`) |
+| `not_found` | a library path does not exist (`library1`), or `radio.play` names a station not on the device's radio list (`radio1`) |
 | `internal` | the device could not do it (the reason stays in the device's log) |
 
 ## Limits
@@ -1316,6 +1318,306 @@ The fake logs the skin pack as accepted (or every reason a device would refuse i
 `preview-skin-clock.png`, `preview-skin-dashboard.png`, `preview-skin-settings.png` and
 `preview-skin-drawer.png`.
 
+## Home faces (`face1`)
+
+An add-on with `screen.face` lets the owner choose its page as the device's home screen instead of the
+clock during the day: its page scene (`scene.set`, `scene.patch`, its images) is drawn on the whole
+screen whenever the clock would be drawn, with no name bar and no × close button. It takes the clock's
+place and nothing else: everything that outranks the clock outranks the face too.
+
+A version that uses `screen.face` declares `"api": 1` and `"capabilities": ["screen", "screen.face"]`
+in `addon.json`, repeats both in its catalog entry with `"screen1"` and `"face1"` beside `"api1"` in
+`"requires"`, and names `"show"`, `"spot"`, or both in `min_techo5` — never `"dot"`. The catalog
+refuses `screen.face` on the Dots, refuses it without `screen`, and refuses it beside `screen.hold` or
+`panel` (a face yields to everything the clock yields to, the opposite of a held screen).
+
+```json
+{"version": "0.1.0", "requires": ["api1", "screen1", "face1"], "api": 1,
+ "capabilities": ["screen", "screen.face"], "min_techo5": {"show": "v1.6.70", "spot": "v1.4.70"},
+ "...": "the rest as for any version"}
+```
+
+An optional `"face"` object in `addon.json` (`"face": {"time": true}`, allowed only with
+`screen.face`) asks the device to draw a small time over the face in the owner's 12- or 24-hour
+**Clock format**: top left on a Show, at the top of the circle on the Spot, in the skin's text color
+on a soft backing in the theme's ground color. Absent or `false`, the add-on draws its own time or none.
+
+Only the owner chooses a home face; there is no op by which an add-on chooses itself. Every installed
+add-on granted `screen.face` is listed at the end of **Clock style** (on-screen settings, the setup
+page and Home Assistant's select) as `"Name (Add-on)"`, stored as `clock_style` = `"addon:<id>"`. It
+stays listed while installed (running or not) so restarts keep the choice. Removing the add-on, or
+taking `screen.face` back, sets **Clock style** back to Classic. **Clock position** does not apply to
+a face, and **Swipe between clock styles** steps onto and off a face like any built-in style.
+
+### Drawing, fallback and outranking
+
+- The device draws the add-on's page scene on the whole screen with no name bar and no ×. The device's
+  own status pill (microphones off, connection lost) stays where the clock has it, and the add-on's own
+  card (`screen`) is not drawn over its own face. On a Show, a running timer in the `"big"` style
+  outranks the face, while the other timer styles, the weather alert badge, and the missed-call/missed-alarm
+  line draw over the face as they do over the clock (the Spot keeps its timer rim over the face).
+- **Fallback**: while the add-on is not running, has crashed, or has not set a page scene (including if
+  none arrives within 10 seconds of the face being due), the device draws the Classic clock and keeps the
+  owner's choice. The face returns as soon as the add-on sets a page scene.
+- **Outranking**: rings (alarms, timers), the doorbell, calls, voice turns, notices, PIN and network
+  sign-in prompts, settings, the drawer, the Dashboard, Cast, other add-ons' pages, slideshow and
+  screensaver, sunrise wake light, camera views, video and the night clock all outrank the face,
+  unchanged. Dimming and screen-off follow the clock's rules; a face does not keep the screen awake.
+- **Now Playing**: wins over a face as it does over the clock, except for audio the face's add-on
+  started itself (`media.play`), and for the device's built-in radio when the face's add-on is also
+  granted `radio.control` (`radio1`), where the face stays up so it can show what plays. External
+  streams (Sendspin, Spotify, AirPlay) and followed rooms still win over the face.
+- **Touch**: taps on the add-on's blocks reach it as `touch` and `change` on `page`, and vertical
+  swipes scroll its lists; taps elsewhere do nothing (no voice turn starts, no play/pause). Swiping
+  down from the top edge (and edge swipes on a Show, or a long press on the Spot) still opens the
+  device's own overlays as on the clock. Sideways swipes step **Clock style** while **Swipe between
+  clock styles** is on, or go to the add-on as `swipe` when it is off.
+
+### `face.status` and `face.state`
+
+`face.status` (takes `{}`) answers whether this add-on is chosen on **Clock style**, whether its face
+is shown now, and why:
+
+```json
+{"chosen": true, "shown": true, "reason": "shown"}
+```
+
+The `face.state` event sends the same fields whenever any of them changes. `reason` is one of:
+
+| `reason` | Meaning |
+| --- | --- |
+| `unchosen` | **Clock style** is set to something else (`chosen` and `shown` are `false`) |
+| `shown` | The add-on's face is the active home screen (`chosen` and `shown` are `true`) |
+| `preempted` | Chosen, but something that outranks the clock is on the screen |
+| `night` | Chosen, but the night clock is showing |
+| `off` | Chosen, but the screen is off |
+
+An add-on can stop updating its scene while `shown` is `false`. While shown as a face, `scene.patch`
+on `page` is held to one a second: patches arriving faster are merged and applied on the next second
+rather than refused, so a ticking face cannot keep the device busy all day.
+
+In Go, `Client.FaceStatus` calls `face.status` and `Event.Decode` reads `addonapi.EventFaceState`
+into `addonapi.FaceStatus`.
+
+### Testing a home face with the fake daemon
+
+When `addon.json` grants `screen.face`, `-png page.png` also writes `page-face.png` (whole screen, no
+name bar, no ×, and the small time overlay when `"face": {"time": true}` is set) each time the page
+changes. From the keyboard, `face shown`, `face preempted`, `face night`, `face off` and
+`face unchosen` move the home face between states and send `face.state`.
+
+## The device's radio (`radio1`)
+
+An add-on with `radio.control` sees the stations on the device's Radio page, starts any of them on
+the device's own radio, stops the built-in radio, and follows what it is playing. It is only the
+built-in radio: it never sees or controls Bluetooth, AirPlay, Spotify, Music Assistant, a followed
+room, or another add-on's audio, and it cannot invent URLs or station names outside the device's
+station list.
+
+A version that uses `radio.control` declares `"api": 1` and `"capabilities": ["radio.control"]` in
+`addon.json`, repeats both in its catalog entry with `"radio1"` beside `"api1"` in `"requires"`, and
+names `"show"`, `"spot"`, or both in `min_techo5` — never `"dot"`. A Dot has no Radio page, so the
+catalog refuses `radio.control` on the Dots and every `radio.*` op answers `unavailable` there.
+
+```json
+{"version": "0.1.0", "requires": ["api1", "radio1"], "api": 1,
+ "capabilities": ["radio.control"], "min_techo5": {"show": "v1.6.71", "spot": "v1.4.71"},
+ "...": "the rest as for any version"}
+```
+
+When an add-on holds both `screen.face` (`face1`) and `radio.control` (`radio1`) and is chosen as
+the home face, its face stays over Now Playing while a built-in radio station is playing.
+
+### `radio.list`
+
+Arguments: `{}`. Answers the stations currently on the device's Radio page:
+
+```json
+{"stations": [
+  {"name": "KEXP 90.3", "source": "favorite"},
+  {"name": "BBC Radio 6 Music", "source": "favorite"}
+]}
+```
+
+`source` is `"favorite"` (Home Assistant favorites), `"saved"` (stations kept on the device), or
+`"nearby"` (Radio Browser's local or popular worldwide list). Because the Radio page shows one
+configured source list at a time, every entry in `stations` carries that list's source. When no
+stations are listed, `stations` is `[]`.
+
+### `radio.play`
+
+`{"station": "KEXP 90.3"}` starts the named station on the device's built-in radio, the same way a
+tap on the Radio page does.
+
+- Returns `not_found` when `station` is not on the list `radio.list` returns, and `bad_request` when
+  empty or containing control characters.
+- Returns `busy` during quiet hours unless the owner tapped the add-on's tile, card, page or face on
+  this device within the last 5 seconds (the same window as `media.play`).
+- Rate limited to at most 3 plays at once, then one every 5 seconds (`rate_limited`).
+
+### `radio.stop`
+
+Arguments: `{}`. Stops the built-in radio. Allowed in quiet hours. Returns `bad_request` when no
+built-in radio station is playing (so it never stops Bluetooth, AirPlay, Spotify, Music Assistant, a
+followed room, or another add-on's media).
+
+### `radio.status` and `radio.state`
+
+`radio.status` (takes `{}`) answers what the built-in radio is doing now:
+
+```json
+{"playing": true, "station": "KEXP 90.3", "title": "Take It Easy", "artist": "Eagles", "live": true}
+```
+
+When no built-in radio station is active (or while something other than the built-in radio is
+playing), `radio.status` answers `{"playing": false, "station": "", "title": "", "artist": "", "live": false}`.
+
+The `radio.state` event sends the same fields to every add-on granted `radio.control` whenever the
+built-in radio's state or now-playing metadata changes. Bursts of changes are coalesced (at most
+every 250 ms) and duplicate states are not re-sent.
+
+In Go, `Client.RadioList`, `Client.RadioPlay`, `Client.RadioStop` and `Client.RadioStatus` call the
+ops, and `Event.Decode` reads `addonapi.EventRadioState` into `addonapi.RadioState`.
+
+### Testing the built-in radio with the fake daemon
+
+`techo5-addon-fake` exposes a small built-in station list covering `favorite`, `saved` and `nearby`
+(omitted on `-family dot`, where every `radio.*` op answers `unavailable`). From the keyboard,
+`radio list`, `radio play NAME`, `radio stop`, `radio pause`, `radio resume`, `radio title TEXT` and
+`radio artist TEXT` change the fake radio's state and send `radio.state`.
+
+## Looks (`look1`)
+
+A `canvas` root block lets an add-on with `screen.face` (`face1`) or `screen.full` (`page1`) draw a
+picture layout — a background image drawn `cover` across the whole screen, with existing simple blocks
+placed in fractional boxes over it (such as a vintage radio face, a photo clock, or an instrument
+panel). It uses no new capability: the add-on puts its images with `image.put` and sends the `canvas`
+as its page scene with `scene.set`, updating individual slots with `scene.patch`.
+
+A `canvas` is allowed **only** as the root block of a home face (`screen.face`) or of a full-screen
+page (`screen.full`). Anywhere else — on a card (`card`), on an ordinary name-bar page (an add-on with
+only `screen`), or nested inside another block — the daemon refuses it with `bad_request`.
+
+A version that sends `canvas` scenes sets `"looks": true` in `addon.json` (allowed only with
+`screen.face` or `screen.full`), repeats `"looks": true` in its catalog entry, and lists `"look1"` in
+`"requires"` beside `"api1"`, `"screen1"`, and `"face1"` or `"page1"`. Without `"looks": true` in
+`addon.json`, the daemon refuses `canvas` scenes with `bad_request`. The catalog also infers `"look1"`
+from `"looks": true`, so devices built before `look1` skip the version cleanly rather than refusing its
+scenes at runtime.
+
+```json
+{"version": "0.1.0", "requires": ["api1", "screen1", "face1", "look1"], "api": 1,
+ "capabilities": ["screen", "screen.face"], "looks": true,
+ "min_techo5": {"show": "v1.6.72", "spot": "v1.4.72"},
+ "...": "the rest as for any version"}
+```
+
+### The `canvas` block
+
+```json
+{
+  "type": "canvas",
+  "image": "bg",
+  "font": "saira",
+  "slots": [
+    {
+      "id": "station",
+      "box": [0.08, 0.16, 0.84, 0.14],
+      "color": "#f4e3c1",
+      "block": {"type": "text", "size": "title", "bold": true, "align": "center", "text": "KXYZ 101.1 FM"}
+    },
+    {
+      "id": "play",
+      "box": [0.40, 0.68, 0.20, 0.16],
+      "block": {"type": "button", "id": "play", "label": "Play", "icon": "mdi:play"}
+    }
+  ]
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `image` | Optional. Name of a background image previously put with `image.put` (`ValidName`), drawn `cover` across the whole screen. Omit or `""` for the theme's ground. |
+| `font` | Optional. One of the fonts the device ships (the same names skin packs accept): `""` (screen default), `"inter"`, `"museomoderno"`, `"exo"`, `"overpass"`, `"saira"`, `"comicneue"`, `"opensans"`, `"googlesansflex"`, `"gomono"`, `"antonio"`, or `"c64"`. Unknown fonts are refused with `bad_request`. |
+| `slots` | Ordered list of slots drawn over the background. |
+
+Each entry in `slots` has:
+
+| Field | Meaning |
+| --- | --- |
+| `id` | Required unique slot name (`ValidName`: lowercase letters, digits and underscores, starting with a letter). Used by `scene.patch` and validation errors. May match `block.id` on a pressable block (for example, slot `"play"` holding button `"play"`). |
+| `box` | Required `[x, y, w, h]` as finite fractions `0..1` of the screen (`w > 0`, `h > 0`, `x >= 0`, `y >= 0`, `x + w <= 1`, `y + h <= 1`). |
+| `block` | Required existing block of type `text`, `button`, `chip`, `image`, `progress`, `dots`, `stepper`, or `list`, with its normal fields and limits. Containers (`column`, `row`, `card`), `divider`, `spacer`, `toggle`, and nested `canvas` are refused. |
+| `color` | Optional `"#rrggbb"` hex color for a `text` slot's ink. Allowed only on `text` slots (buttons and chips always keep the device's own theme colors). |
+
+`scene.patch` replaces a slot's `block` by its slot `id`, keeping the slot's `id`, `box` and `color`.
+The whole resulting canvas is re-checked at every `scene.patch`, and the one-a-second patch merge still
+applies while shown as a home face.
+
+### Guardrails and readability
+
+The daemon validates the whole canvas at `scene.set` and `scene.patch` and refuses any violation with
+`bad_request` naming the offending slot and reason:
+
+- **Screen bounds**: every slot's `box` must stay inside `[0, 1]` in both axes.
+- **No overlap with device chrome**: no slot may overlap the device's status pill (top center on a Show
+  home face; top right beside the `×` close button on a Show `screen.full` page), the `×` close button
+  (top right on Show `screen.full`; foot center on Spot `screen.full`), or the face's small time
+  overlay when `addon.json` sets `"face": {"time": true}` (top left on Show; top center on Spot).
+- **Spot circle**: on the Echo Spot (`480x480`), `box` fractions are of the circle's square and every
+  corner of every slot must lie inside the inscribed circle (center `(0.5, 0.5)`, radius `0.5`). Slots
+  extending into the clipped corners are refused.
+- **Minimum tap size**: at draw time, any tappable slot (`button`, `chip`, `stepper`, `dots`, or a
+  `list` with tappable items) smaller than the device's button height is grown around its center to at
+  least the button height in both directions, clamped inside the screen, inside the Spot's circle, and
+  clear of device chrome and the small time overlay (shifting inside rather than shrinking below button
+  size where possible).
+- **Readability fallback (4.5:1)**: at draw time, every `text` slot is checked at WCAG 4.5:1 contrast
+  against the decoded background pixels under its box at the screen's size (the same 16×16 cell-mean
+  rule skin packs use). Any text slot that fails 4.5:1 is drawn in the theme's text color on a soft
+  rounded backing in the theme's ground color, re-fitting the text inside the backing's padding so text
+  is never unreadable or clipped.
+- **System screen guardrails**: the PIN-pad digit-key checks (including across canvas slots),
+  block/image/byte limits, and hidden character checks apply across all slots as on any scene.
+
+### Look pack folder format
+
+Add-ons that ship or load user-provided looks use a shared look pack folder format:
+
+```text
+my-radio-look/
+├── look.json        # the canvas block JSON without embedded image bytes
+├── bg.png           # background named "bg" in look.json (PNG or JPEG)
+└── badge.jpg        # optional extra image for an image slot named "badge"
+```
+
+- `look.json` is the `canvas` block itself (strict JSON, no unknown keys), naming its background and
+  any `image` slots by `image.put` name (`ValidName`, without file extension).
+- Each image file beside `look.json` is a PNG or JPEG named `<name>.png`, `<name>.jpg`, or
+  `<name>.jpeg`, where `<name>` is a lowercase `ValidName` matching `look.json`. Two files may not
+  share the same stem (for example `bg.png` and `bg.jpg`).
+- All image files in the folder together must decode to at most **8 MB** (`addonapi.MaxLookBudget`,
+  matching `addonapi.MaxImageBudget`), counted at 4 bytes per pixel (8 for 16-bit PNG).
+- At runtime, the add-on puts each file with `image.put` under its stem name and sends `look.json` to
+  `scene.set`.
+
+### Checking a look before sending (`ValidLook`)
+
+In Go, `addonapi.ValidLook(lookJSON, files, opts)` checks a look pack offline in an add-on's tests or a
+look editor, modeled on `addonapi.ValidSkinPack`. It parses `look.json` strictly, checks every image
+file's header and the 8 MB decoded budget, validates the canvas against `opts` (screen dimensions, Spot
+circle, face/full pill and close button, face small time, known font, slot block types), and checks
+every `text` slot at 4.5:1 against the decoded background under its box, returning every failure
+together. `addonapi.ValidCanvas(root, opts, timer)` runs the runtime validation rules on a `Block`
+directly.
+
+### Testing a canvas with the fake daemon
+
+`techo5-addon-fake` supports `look1` canvases out of the box when `addon.json` sets `"looks": true`
+and grants `screen.face` or `screen.full`. With `-png out.png`, it renders the canvas using the
+device's own layout and readability fallback code for `-size show5`, `-size show8` or `-size spot`
+(writing `out-face.png` as well for `screen.face`).
+
 ## Libraries (`library1`)
 
 With `library.read`, an add-on reads files from folders of the owner's network libraries (SMB shares
@@ -1990,5 +2292,8 @@ ops, `Client.WatchScreen` has its events arrive decoded on a channel of their ow
 `ImageData`, `Divider` and `Spacer` build blocks; a `change` event's `Number` (a stepper's or page dots') and `Bool` read its value. `SetScene` and `SetCardForm` check a scene as the device does before sending it.
 `Client.WatchVoice` has `voice` events arrive decoded on a channel of their own, and `Client.VoiceStatus`
 asks `voice.status`. `Client.PutSkinFile`, `SetSkinPack` and `ClearSkin` send and clear an add-on's
-skin pack (`skin1`). `Client.SetTone` and `ClearTone` set and clear peaking filters (`sound1`), which
+skin pack (`skin1`). `Client.FaceStatus` asks `face.status` (`face1`), and `face shown|preempted|night|off|unchosen`
+in `techo5-addon-fake` sends `face.state` and draws `NAME-face.png` with `-png`. `Client.RadioList`,
+`RadioPlay`, `RadioStop` and `RadioStatus` drive the built-in radio (`radio1`), and `radio list|play NAME|stop|pause|resume|title TEXT|artist TEXT`
+in `techo5-addon-fake` exercises `radio.state` against a small fake station list. `Client.SetTone` and `ClearTone` set and clear peaking filters (`sound1`), which
 `techo5-addon-fake` checks and logs on every family including `dot`.

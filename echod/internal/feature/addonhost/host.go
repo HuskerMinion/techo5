@@ -54,6 +54,8 @@ type Host struct {
 	icons  func() map[string]string
 	// noDrawer is the add-ons whose addon.json leaves their tile out of the drawer ("drawer": false).
 	noDrawer func() map[string]bool
+	// loaded reports whether the supervisor has finished reading installed add-ons from disk.
+	loaded func() bool
 
 	mu            sync.Mutex
 	entities      map[string]*addonEntities // by add-on id
@@ -101,6 +103,7 @@ func Get() *Host {
 			}
 			return out
 		}
+		shared.loaded = f.Loaded
 		f.SetAPI(shared)
 		// Add-ons' looks: the ring's side here, the screen's given by the display (SetTurn).
 		shared.startTurn()
@@ -116,6 +119,8 @@ func Get() *Host {
 			})
 			shared.srv.SetLibrary(lib)
 			lib.SetOnStateChange(func(id string, _ addonapi.LibraryStatus) { shared.srv.LibraryChanged(id) })
+			// Built-in radio (radio1), on the Shows and the Spot (the devices with a Radio page).
+			shared.startRadio()
 		}
 		// The device's voice, for the add-ons granted voice.events: once, for the one host that serves.
 		voice.Changed.Listen(shared.voiceChanged)
@@ -155,12 +160,16 @@ func (h *Host) Open(g addons.APIGrant) (string, error) {
 	h.ensureEntities(g)
 	path, err := h.srv.Open(serve.Grant{ID: g.ID, UID: g.UID, Caps: screenCaps(g.Capabilities()), Commands: g.Man.Commands,
 		Entities: g.Man.Entities, Settings: g.Man.Settings, Files: g.Man.Files, BinDir: g.BinDir,
-		HARead: haReads(g), HACall: haCalls(g), Libraries: g.Man.Libraries, Levels: g.Requires})
+		HARead: haReads(g), HACall: haCalls(g), Libraries: g.Man.Libraries, Levels: g.Requires,
+		FaceTime: g.Man.Face != nil && g.Man.Face.Time, Looks: g.Man.Looks})
 	if err == nil && has(g.Capabilities(), addonapi.CapTurnStyle) {
 		h.notifyTurnStyles()
 	}
 	if err == nil && has(g.Capabilities(), addonapi.CapScreenSkin) {
 		SkinsChanged.Emit(struct{}{})
+	}
+	if err == nil && has(g.Capabilities(), addonapi.CapScreenFace) {
+		FacesChanged.Emit(struct{}{})
 	}
 	return path, err
 }
@@ -187,6 +196,7 @@ func (h *Host) Removed(id string) {
 		}
 	}
 	h.notifyTurnStyles()
+	FacesChanged.Emit(struct{}{})
 }
 
 // timerEvent tells an add-on what became of its timer.

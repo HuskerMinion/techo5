@@ -25,6 +25,7 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/feature/timer"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/voice"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/hass"
+	"github.com/HuskerMinion/techo5/echod/pkg/addonapi"
 )
 
 // The dials: each item's rest puts it at the top, a tap lands on the item under it or the middle, and
@@ -215,6 +216,36 @@ func TestRoundScenesDraw(t *testing.T) {
 			s := spotScene(catAlarms)
 			s.sheet.st.cardScroll = 1000
 			return s
+		}(),
+		// Home faces (face1): an add-on's page on the round screen (plain and with top time), plus
+		// the Classic fallback when no scene is set.
+		"addon-face": {now: at, phase: "idle", addonFace: &addonFaceView{
+			id: "radio", name: "Radio",
+			sc: hostScene{Root: addonapi.Column(
+				addonapi.Title("KXYZ 101.1"),
+				addonapi.Text("Take It Easy"),
+				addonapi.Row(addonapi.Button("prev", "Prev", ""), addonapi.Button("play", "Play", ""), addonapi.Button("next", "Next", "")),
+			), Rev: 1, Set: 1},
+		}},
+		"addon-face-time": {now: at, phase: "idle", addonFace: &addonFaceView{
+			id: "radio", name: "Radio", showTime: true,
+			sc: hostScene{Root: addonapi.Column(
+				addonapi.Title("KXYZ 101.1"),
+				addonapi.Text("Take It Easy"),
+				addonapi.Row(addonapi.Button("prev", "Prev", ""), addonapi.Button("play", "Play", ""), addonapi.Button("next", "Next", "")),
+			), Rev: 1, Set: 1},
+		}},
+		"addon-face-fallback": {now: at, phase: "idle", weather: sky,
+			style: styleFacts{kind: "addon:radio", chosen: true}},
+		// Picture layout face (look1): a classic-radio-like canvas on the round screen with a
+		// programmatically drawn background (no binary assets).
+		"addon-face-canvas": func() roundScene {
+			radioCanvas, _, radioImgs := previewRadioCanvas(true)
+			return roundScene{now: at, phase: "idle", addonFace: &addonFaceView{
+				id: "radio", name: "Radio", showTime: true,
+				sc:     hostScene{Root: radioCanvas, Rev: 1, Set: 1},
+				images: radioImgs, pics: picturesNow,
+			}}
 		}(),
 	}
 	// Bluetooth's rows, Secure Connections among them (#183): on, as it comes, and turned off.

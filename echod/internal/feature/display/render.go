@@ -201,9 +201,11 @@ type scene struct {
 	// showDeck is the deck page, deck what it shows (render_deck.go).
 	showDeck bool
 	custom   customView // a custom screen, when custom.name is set (custom_screens.go)
-	// addonPage is an add-on's page, when one is up and nothing more pressing is; addonCard the newest
+	// addonPage is an add-on's page, when one is up and nothing more pressing is; addonFace is an
+	// add-on's page drawn in the clock's place as the home screen (face1); addonCard the newest
 	// add-on's card over the clock or the night clock (addon_screen.go).
 	addonPage *addonPageView
+	addonFace *addonFaceView
 	addonCard *addonCardView
 	deck      deckView
 
@@ -772,6 +774,7 @@ func (r *renderer) draw(s scene) {
 	// A video is over everything it is not covered by (video.go decides which), the night clock
 	// included, and has no header: the picture is the screen.
 	if s.showVideo {
+		r.addonForgetFace(&r.addon, true)
 		r.videoOver = r.videoPage(s)
 		return
 	}
@@ -792,6 +795,14 @@ func (r *renderer) draw(s scene) {
 		}
 	}
 	defer r.turnCue(s)
+	// Clear faceAt whenever this frame does not actually draw the home face (e.g. an early return,
+	// Now Playing, or a big timer), while preserving it across rainbowKept above.
+	faceDrawn := false
+	defer func() {
+		if !faceDrawn {
+			r.addonForgetFace(&r.addon, true)
+		}
+	}()
 	r.artDrawn, r.c64Drawn = false, false
 	r.weatherRight, r.weatherDrawn = false, false
 	r.setWeatherAt(image.Rectangle{})
@@ -1057,6 +1068,22 @@ func (r *renderer) draw(s scene) {
 				// What slides in over the page takes the fingers there: its bar is not one to seek on.
 				r.seekBars.begin()
 			}
+		} else if s.addonFace != nil && !(timerStyle() == timerBig && len(runningTimers(s)) > 0) {
+			r.addonFace(s)
+			faceDrawn = true
+			r.addonCard(s)
+			r.alertBadge(s)
+			r.timerCorner(s, timerStyle() == timerCorner)
+			if timersAtFoot(s) {
+				bottom := r.h - r.s(50)
+				if s.strip {
+					bottom = r.stripRect().Min.Y - r.s(14)
+				}
+				if top := r.addonCardTop(s); top > 0 {
+					bottom = min(bottom, top-r.s(14))
+				}
+				r.timersFoot(s, bottom-r.s(16))
+			}
 		} else {
 			// walnut is read inside, so the patches are made of the palette onPhoto puts in force.
 			page := func() { r.readableOver(behind, walnut, slideshowWash, func() { r.bigClock(s) }) }
@@ -1083,11 +1110,16 @@ func (r *renderer) draw(s scene) {
 			r.plainDrawn = true
 		}
 	}
-	// The footer's words sit on the photo too, when there is one.
-	if behind != nil {
-		onPhoto(func() { r.readableOver(behind, walnut, slideshowWash, func() { r.footer(s) }) })
-	} else {
-		r.footer(s)
+	// The footer's words sit on the photo too, when there is one. An add-on home face owns the
+	// whole screen, so only the missed-call/missed-alarm line is drawn over it.
+	if !faceDrawn {
+		if behind != nil {
+			onPhoto(func() { r.readableOver(behind, walnut, slideshowWash, func() { r.footer(s) }) })
+		} else {
+			r.footer(s)
+		}
+	} else if s.missed != "" {
+		r.text(r.tiny, s.missed, r.margin, r.h-r.s(24), amber)
 	}
 	if clock {
 		r.pressClock(s)
@@ -1287,8 +1319,9 @@ func (r *renderer) bigClock(s scene) {
 		return
 	}
 	defer r.timerCorner(s, timerStyle() == timerCorner)
-	// The Sun without sunrise and sunset yet is the classic face, drawn as the classic face is.
-	if style := s.style.style(); style != styleClassic && !(style == styleSun && !s.style.sunOK) {
+	// The Sun without sunrise and sunset yet is the classic face, drawn as the classic face is. An
+	// add-on face whose add-on is not running or has no scene yet falls back to the classic face too.
+	if style := s.style.style(); style != styleClassic && !isAddonFace(style) && !(style == styleSun && !s.style.sunOK) {
 		r.styledClock(s, style)
 		return
 	}
@@ -1673,6 +1706,21 @@ const headerH = 36
 // The strip is filled before the words are drawn, so the line stays readable over a photo, a camera
 // view or a sunrise. On an ordinary page that fill is the background and nothing shows but the words.
 func (r *renderer) header(s scene) { r.headerAt(s, r.s(4)) }
+
+// headerPillAt returns where header(s) draws the centered status pill when no add-on page is up
+// (such as on the clock or an add-on home face), or empty when there is no pill.
+func (r *renderer) headerPillAt(s scene) image.Rectangle {
+	if s.showSheet {
+		return image.Rectangle{}
+	}
+	line := headerLine(s)
+	if line == "" {
+		return image.Rectangle{}
+	}
+	w, pad, y := r.width(r.tiny, line), r.s(14), r.s(4)
+	x := (r.w - w) / 2
+	return image.Rect(x-pad, y, x+w+pad, y+r.s(28))
+}
 
 // headerAt is the header's pill with its top at y.
 func (r *renderer) headerAt(s scene, y int) {

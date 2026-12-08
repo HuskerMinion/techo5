@@ -1054,7 +1054,9 @@ other Shows don't have the switches.
   (three under a running timer or a missed alarm) and, when more are coming, turns to the next ones
   every 10 seconds. Swipe left or right
   across the clock for the next style or the one before; its name shows for a moment, and a swipe
-  the other way puts the last style back. The night clock keeps its own look. Also in Home Assistant
+  the other way puts the last style back. Installed add-ons that offer a home face (`screen.face`)
+  appear at the end of the list as *Name (Add-on)*, falling back to *Classic* whenever the add-on is
+  not running. The night clock keeps its own look. Also in Home Assistant
   and on the setup page's Screen tab.
 - **Sunrise entity** and **Sunset entity** (setup page, Screen tab, under Clock style; empty by
   default): Home Assistant timestamp sensors with the times the sun really comes up and goes down at

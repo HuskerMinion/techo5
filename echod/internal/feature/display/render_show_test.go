@@ -26,6 +26,7 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/feature/takes"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/voice"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/hass"
+	"github.com/HuskerMinion/techo5/echod/pkg/addonapi"
 )
 
 // The panel's own size, so a preview is what the device draws rather than something like it.
@@ -373,6 +374,31 @@ func TestShowScenesDraw(t *testing.T) {
 	for name, s := range calendarScenes() {
 		scenes[name] = s
 	}
+
+	// Home faces (face1): an add-on's page as the home screen (plain and with small time overlay),
+	// plus the Classic fallback when no scene is set.
+	faceScene := hostScene{Root: addonapi.Column(
+		addonapi.Title("KXYZ 101.1 FM"),
+		addonapi.Text("Take It Easy · Eagles"),
+		addonapi.Row(
+			addonapi.Button("prev", "Prev", ""),
+			addonapi.Button("play", "Play", ""),
+			addonapi.Button("next", "Next", ""),
+		),
+	), Rev: 1, Set: 1}
+	scenes["addon-face"] = scene{now: at, phase: "idle",
+		addonFace: &addonFaceView{id: "radio", name: "Radio", sc: faceScene}}
+	scenes["addon-face-time"] = scene{now: at, phase: "idle",
+		addonFace: &addonFaceView{id: "radio", name: "Radio", sc: faceScene, showTime: true}}
+	scenes["addon-face-fallback"] = scene{now: at, phase: "idle", weather: sky,
+		style: styleFacts{kind: "addon:radio", chosen: true}}
+	// Picture layout face (look1): a classic-radio-like canvas with a programmatically drawn
+	// background (no binary assets).
+	radioCanvas, _, radioImgs := previewRadioCanvas(false)
+	scenes["addon-face-canvas"] = scene{now: at, phase: "idle",
+		addonFace: &addonFaceView{id: "radio", name: "Radio",
+			sc: hostScene{Root: radioCanvas, Rev: 1, Set: 1}, showTime: true,
+			images: radioImgs, pics: picturesNow}}
 
 	dir := os.Getenv("SHOW_PREVIEW")
 	// Every panel this build draws on. The Show 8 and the Skylight are not layouts of their own: they

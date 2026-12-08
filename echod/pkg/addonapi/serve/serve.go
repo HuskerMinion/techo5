@@ -82,6 +82,12 @@ type Grant struct {
 	// Levels are the API levels its listing requires (device1 and the rest). Some events go only to an
 	// add-on listed as using them: the turn and near_miss events need device1 beside voice.events.
 	Levels []string
+	// FaceTime is true when addon.json sets "face": {"time": true} beside screen.face, so canvas
+	// scenes reserve the face's small time overlay when validated.
+	FaceTime bool
+	// Looks is true when addon.json sets "looks": true (look1), allowing canvas root blocks on a
+	// home face (screen.face) or full-screen page (screen.full).
+	Looks bool
 }
 
 // Has is whether the grant includes the capability.
@@ -161,6 +167,9 @@ type Server struct {
 	panel             Panel  // direct panel handoff; nil without one (SetPanel)
 	turn              Turn   // the display's side of add-on turn styles; nil without one (SetTurn)
 	skin              Skin   // the display's side of add-on skins; nil without one (SetSkin)
+	faceChosen        string // add-on id chosen on Clock style, "" for none
+	faceShown         bool   // whether the chosen face is on the screen now
+	faceReason        string // addonapi.FaceReason* for faceChosen
 	tone              Tone   // the speaker's side of add-on tone filters; nil without one (SetTone)
 	toneOwner         string // add-on id holding sound.tone, "" when none does
 	toneFilters       []addonapi.ToneFilter
@@ -168,12 +177,15 @@ type Server struct {
 	panelReleasing    int     // count of Panel.Release calls currently in flight
 	panelCancelReason string  // preemption recorded while panelTaking was in flight
 	library           Library // network libraries; nil without one (SetLibrary)
+	radio             Radio   // the device's built-in radio; nil without one (SetRadio)
+	radioWatch        radioWatch
 	voice             voiceFeed
 	device            deviceFeed
 
 	awakeMu   sync.Mutex
 	awakeSent bool
 	toneMu    sync.Mutex // serializes Tone.SetTone calls
+	faceMu    sync.Mutex // serializes SetFaceState compute, flush and face.state emits
 
 	logs logLimit
 }
@@ -204,14 +216,15 @@ type addon struct {
 	speech   []string
 	speaking bool
 
-	soundAt time.Time
-	events  bucket
-	states  bucket             // every entity's sets together
-	sets    map[string]*bucket // each entity's
-	shown   map[string]string  // each entity's last state, as JSON, so one set again is not sent on
-	timerOp bucket             // timer.start and timer.cancel together
-	plays   bucket             // media.play
-	timerMu sync.Mutex         // held across the count and the start, so connections cannot pass MaxTimers together
+	soundAt    time.Time
+	events     bucket
+	states     bucket             // every entity's sets together
+	sets       map[string]*bucket // each entity's
+	shown      map[string]string  // each entity's last state, as JSON, so one set again is not sent on
+	timerOp    bucket             // timer.start and timer.cancel together
+	plays      bucket             // media.play
+	radioPlays bucket             // radio.play
+	timerMu    sync.Mutex         // held across the count and the start, so connections cannot pass MaxTimers together
 
 	holds    map[string]*hold
 	calls    map[uint64]*pending
@@ -225,6 +238,7 @@ type addon struct {
 	images  imageStore // under mu
 	turn    turnStore  // under mu
 	skin    skinStore  // under mu
+	face    faceState  // under mu
 
 	ha  haWatch      // ha.state events waiting their turn, and calls waiting for Home Assistant; under mu
 	lib libraryState // open library handles and data socket; under mu
@@ -292,17 +306,21 @@ func (s *Server) Open(g Grant) (string, error) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	a := &addon{grant: g, ln: ln, dir: dir, conns: map[*conn]bool{}, ctx: ctx, cancel: cancel,
-		events:  bucket{rate: addonapi.EventsPerSecond, burst: addonapi.EventsPerSecond},
-		states:  bucket{rate: addonapi.StatesPerSecond, burst: addonapi.StatesPerSecond},
-		timerOp: bucket{rate: 1 / addonapi.TimerOpEvery.Seconds(), burst: addonapi.TimerOpBurst},
-		plays:   bucket{rate: 1 / addonapi.MediaPlayEvery.Seconds(), burst: addonapi.MediaPlayBurst},
-		screen:  screenState{opens: bucket{rate: 1 / addonapi.ScreenOpenEvery.Seconds(), burst: addonapi.ScreenOpenBurst}},
-		ha:      haWatch{calls: bucket{rate: 1 / addonapi.HACallEvery.Seconds(), burst: addonapi.HACallBurst}},
-		lib:     libraryState{ln: libLn},
-		sets:    map[string]*bucket{}, shown: map[string]string{}, holds: map[string]*hold{}, calls: map[uint64]*pending{}}
+		events:     bucket{rate: addonapi.EventsPerSecond, burst: addonapi.EventsPerSecond},
+		states:     bucket{rate: addonapi.StatesPerSecond, burst: addonapi.StatesPerSecond},
+		timerOp:    bucket{rate: 1 / addonapi.TimerOpEvery.Seconds(), burst: addonapi.TimerOpBurst},
+		plays:      bucket{rate: 1 / addonapi.MediaPlayEvery.Seconds(), burst: addonapi.MediaPlayBurst},
+		radioPlays: bucket{rate: 1 / addonapi.RadioPlayEvery.Seconds(), burst: addonapi.RadioPlayBurst},
+		screen:     screenState{opens: bucket{rate: 1 / addonapi.ScreenOpenEvery.Seconds(), burst: addonapi.ScreenOpenBurst}},
+		ha:         haWatch{calls: bucket{rate: 1 / addonapi.HACallEvery.Seconds(), burst: addonapi.HACallBurst}},
+		lib:        libraryState{ln: libLn},
+		sets:       map[string]*bucket{}, shown: map[string]string{}, holds: map[string]*hold{}, calls: map[uint64]*pending{}}
 	s.mu.Lock()
 	if s.addons == nil {
 		s.addons = map[string]*addon{}
+	}
+	if g.Has(addonapi.CapScreenFace) {
+		a.face.status = s.faceStatusForLocked(g.ID)
 	}
 	s.addons[g.ID] = a
 	s.mu.Unlock()
@@ -345,6 +363,7 @@ func (s *Server) Close(id string) {
 	s.toneDrop(a)
 	s.haClose(a)
 	s.libraryClose(a)
+	s.radioClose()
 	_ = os.Remove(filepath.Join(a.dir, SocketName))
 	_ = os.Remove(filepath.Join(a.dir, AudioSocketName))
 	_ = os.Remove(filepath.Join(a.dir, addonapi.LibrarySocketName))

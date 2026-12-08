@@ -628,12 +628,15 @@ func build() *Display {
 	// First run's language step sets the clock too, on the screen or the setup page.
 	firstrun.OnClock(func(on bool) { setClockFormat(d.clock, on, config.Get().Screen.NoAMPM); d.wake() })
 	d.clockStyleSel = clockStyleSelect(d)
+	d.addonFaceStart(component.NewOptions(d.clockStyleSel))
 	d.idleScreenSel = idleScreenSelect(d)
 	d.fontSel, d.fontOpts = fontSelect(d)
 	fonts.Changed.Listen(func(struct{}) { d.syncFonts(); d.wake() })
 	d.textSizeSel = textSizeSelect(d)
 	setup.SetScreen(&setup.ScreenChoices{Todo: true, Styles: clockStyleOptions(), Current: clockStyleIndex, Choose: d.setClockStyle,
-		Skins: skinOptions(), SkinList: skinOptions, SkinNow: func() string { return skinChosen().label }, ChooseSkin: func(l string) {
+		StyleList: clockStyleOptions, StyleNow: func() string { return clockStyleChosen().label },
+		ChooseStyle: func(l string) { d.setClockStyleNamed(l) },
+		Skins:       skinOptions(), SkinList: skinOptions, SkinNow: func() string { return skinChosen().label }, ChooseSkin: func(l string) {
 			if setSkinNamed(d.skinSl, l) {
 				d.wake()
 			}
@@ -830,7 +833,7 @@ func (d *Display) Restore(c config.Config) {
 	setScreenLang(d.lang, c.Screen.Language)
 	d.roomSw.Set(c.Screen.IgnoreRoomLights)
 	d.describeScreen()
-	d.clockStyleSel.Set(clockStyles[clockStyleIndex()].label)
+	d.clockStyleSel.Set(clockStyleChosen().label)
 	d.idleScreenSel.Set(idleScreenOptions()[idleScreenIndex()])
 	d.restoreFonts()
 	d.textSizeSel.Set(textSizeOptions()[textSizeIndex()])
@@ -1854,6 +1857,50 @@ func (d *Display) gesture(g touch.Gesture) {
 	if d.addonCardGesture(g) {
 		return
 	}
+	// An add-on home face: edge swipes keep opening the sheet, drawer and dashboard as on the clock;
+	// taps on clock overlays drawn over the face (weather alert badge, running timers, music strip)
+	// keep acting on them; taps on the face go to the add-on's blocks and do nothing elsewhere;
+	// sideways swipes step Clock style when "Swipe between clock styles" is on, or go to the add-on
+	// as swipe when it is off.
+	if d.addonFaceShowing() {
+		pt := image.Pt(g.X, g.Y)
+		switch {
+		case g.Kind == touch.SwipeDown && g.Y < topEdge:
+			// Top edge swipe opens the settings sheet, as on the clock.
+		case g.Kind == touch.SwipeLeft && d.r != nil && g.X >= d.r.w-d.r.drawerEdge():
+			// Right edge swipe opens the drawer, as on the clock.
+		case g.Kind == touch.SwipeRight && d.r != nil && g.X < d.r.drawerEdge():
+			if d.openDashboard() || d.openCustom("") {
+				return
+			}
+			if d.addonFaceGesture(g) {
+				return
+			}
+		case g.Kind == touch.Tap && d.r != nil && d.r.badgeTapped(pt):
+			if !d.OpenAlert(0) {
+				d.addonFaceGesture(g)
+			}
+			return
+		case g.Kind == touch.Tap && d.r != nil && d.r.timersTapped(pt):
+			if d.OpenSheet("alarms") {
+				slog.Info("screen: timers by touch")
+				return
+			}
+			d.addonFaceGesture(g)
+			return
+		case g.Kind == touch.Tap && d.r != nil && func() bool {
+			d.mu.Lock()
+			strip := d.showingStrip
+			d.mu.Unlock()
+			return strip && pt.In(d.r.stripRect())
+		}():
+			// Music strip along the foot takes its own taps over the face, as over the clock.
+		default:
+			if d.addonFaceGesture(g) || g.Kind == touch.Hold {
+				return
+			}
+		}
+	}
 	switch g.Kind {
 	case touch.Hold:
 		d.clockHeld()
@@ -2288,6 +2335,12 @@ func (d *Display) nowPlaying() bool {
 	}
 	if _, _, _, ok := media.Get().Held(); ok {
 		return true
+	}
+	// An add-on home face stays up over media it started itself (media.play), and (with radio1)
+	// built-in radio when it also holds radio.control. External streams, followed rooms and held
+	// streams still win above.
+	if faceID, ok := addonFaceID(clockStyle()); ok && faceShowsMedia(faceID) {
+		return false
 	}
 	// Music asked for here (a play in the library, a resume) and not heard yet: the page stays up for it
 	// rather than the clock showing for the second or two the stream takes (musicPending).
@@ -3172,6 +3225,7 @@ func (d *Display) frame() (next time.Duration) {
 		lit := d.on
 		d.mu.Unlock()
 		if !lit {
+			d.addonFaceOff()
 			d.saverDown()
 			return time.Minute
 		}
@@ -3222,6 +3276,9 @@ func (d *Display) frame() (next time.Duration) {
 			return 250 * time.Millisecond
 		}
 		return time.Second
+	}
+	if !on {
+		d.addonFaceOff()
 	}
 	if !on && !video.Get().State().Active() {
 		d.vp.drop() // a video that ended while the panel was dark: its frame goes with it
@@ -3676,16 +3733,18 @@ func (d *Display) frame() (next time.Duration) {
 	d.saverUp = s.slideshowScreensaver != nil && !home.Get().SlideshowArt()
 	d.clockUp = d.clockUp && s.slideshowScreensaver == nil
 	d.mu.Unlock()
+	// An add-on home face in the clock's place (addon_face.go), before its own card is suppressed.
+	d.addonFaceScene(&s, boring && !s.nowPlaying, now)
 	// The newest add-on card, on the clock or the night clock (addon_screen.go).
 	d.addonCardScene(&s, boring && !s.nowPlaying && !s.strip)
 	// Holds go to Home Assistant only on the plain clock: not over the screensaver, the light before an
 	// alarm, the night clock, a card, an answer, an announcement or any page of its own.
 	d.recordHoldScene(s.announceRecording)
-	d.clockHoldScene(plainClock(&s, boring) && !d.overDashboard(&s) && !d.answerUp(now) && d.wakeLight(now) == 0)
+	d.clockHoldScene(plainClock(&s, boring) && s.addonFace == nil && !d.overDashboard(&s) && !d.answerUp(now) && d.wakeLight(now) == 0)
 
 	// The Call button is on the clock itself and only there: on any other page a tap where it would be
 	// still does what that page does.
-	s.callButton = callButton.Load() && hasMicrophone() && s.call.Phase == phone.Idle && s.phase == "idle" && !s.nowPlaying && !s.strip && !s.showWeather && !s.showCalendar && !s.showDeck && s.custom.name == "" && s.addonPage == nil &&
+	s.callButton = callButton.Load() && hasMicrophone() && s.call.Phase == phone.Idle && s.phase == "idle" && !s.nowPlaying && !s.strip && !s.showWeather && !s.showCalendar && !s.showDeck && s.custom.name == "" && s.addonPage == nil && s.addonFace == nil &&
 		s.sunrise == 0 && s.slideshowScreensaver == nil && !s.showDrawer && !s.showSheet
 	d.mu.Lock()
 	d.callShown = s.callButton

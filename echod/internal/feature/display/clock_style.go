@@ -43,10 +43,15 @@ const (
 	styleWeather   = "weather"
 )
 
-// clockStyles are the choices, as the screen and Home Assistant name them, with what the config keeps.
-var clockStyles = []struct {
+// clockStyleChoice is one choice on Clock style: its English label (for Home Assistant and the
+// setup page) and what config.Screen.ClockStyle stores.
+type clockStyleChoice struct {
 	label, value string
-}{
+}
+
+// clockStyles are the built-in choices, as the screen and Home Assistant name them, with what the
+// config keeps. Installed add-ons granted screen.face are appended after these (addon_face.go).
+var clockStyles = []clockStyleChoice{
 	{"Classic", styleClassic},
 	{"Big", styleBig},
 	{"Flip", styleFlip},
@@ -65,9 +70,18 @@ var clockStyles = []struct {
 	{"Weather", styleWeather},
 }
 
-func clockStyleIndex() int {
+// clockStyleList is every Clock style choice now: the built-in styles, then installed add-ons
+// granted screen.face (addon_face.go).
+func clockStyleList() []clockStyleChoice {
+	if t := addonFacesNow.Load(); t != nil {
+		return t.all
+	}
+	return clockStyles
+}
+
+func clockStyleIndexIn(list []clockStyleChoice) int {
 	v := config.Get().Screen.ClockStyle
-	for i, s := range clockStyles {
+	for i, s := range list {
 		if s.value == v {
 			return i
 		}
@@ -75,22 +89,31 @@ func clockStyleIndex() int {
 	return 0
 }
 
-// clockStyle is the style in force; an unknown one, from a newer build, is the classic face.
-func clockStyle() string { return clockStyles[clockStyleIndex()].value }
+func clockStyleIndex() int { return clockStyleIndexIn(clockStyleList()) }
+
+func clockStyleChosen() clockStyleChoice {
+	list := clockStyleList()
+	return list[clockStyleIndexIn(list)]
+}
+
+// clockStyle is the style in force; an unknown one, from a newer build or a removed add-on, is the
+// classic face.
+func clockStyle() string { return clockStyleChosen().value }
 
 // clockStyleOptions are the styles' names for Home Assistant and the setup page, which stay in English
 // whatever the screen's language: Home Assistant chooses one by its name.
 func clockStyleOptions() []string {
-	out := make([]string, len(clockStyles))
-	for i, s := range clockStyles {
+	list := clockStyleList()
+	out := make([]string, len(list))
+	for i, s := range list {
 		out[i] = s.label
 	}
 	return out
 }
 
-// clockStyleName is a style's name as the screen says it, in the screen's language.
-func clockStyleName(i int) string {
-	switch clockStyles[i].value {
+// clockStyleNameFor is a style's name as the screen says it, in the screen's language.
+func clockStyleNameFor(c clockStyleChoice) string {
+	switch c.value {
 	case styleClassic:
 		return tr("clock_style_classic")
 	case styleBig:
@@ -124,14 +147,24 @@ func clockStyleName(i int) string {
 	case styleWeather:
 		return tr("weather")
 	}
-	return clockStyles[i].label
+	return c.label
+}
+
+// clockStyleName is a style's name as the screen says it, by its place in clockStyleList.
+func clockStyleName(i int) string {
+	list := clockStyleList()
+	if i < 0 || i >= len(list) {
+		return clockStyleNameFor(clockStyles[0])
+	}
+	return clockStyleNameFor(list[i])
 }
 
 // clockStyleNames are the styles' names for the screen's picker.
 func clockStyleNames() []string {
-	out := make([]string, len(clockStyles))
-	for i := range clockStyles {
-		out[i] = clockStyleName(i)
+	list := clockStyleList()
+	out := make([]string, len(list))
+	for i, c := range list {
+		out[i] = clockStyleNameFor(c)
 	}
 	return out
 }
@@ -139,26 +172,61 @@ func clockStyleNames() []string {
 // clockStyleRow is the setting on the screen, under Display.
 func clockStyleRow() settingRow {
 	return settingRow{id: "clockstyle", label: tr("clock_style_label"), sub: tr("clock_style_description"), kind: ctlChoice,
-		value: clockStyleName(clockStyleIndex())}
+		value: clockStyleNameFor(clockStyleChosen())}
 }
 
 func clockStylePicker() (pickerView, bool) {
-	return pickerView{title: tr("clock_style_label"), opts: clockStyleNames(), cur: clockStyleIndex()}, true
+	list := clockStyleList()
+	opts := make([]string, len(list))
+	for i, c := range list {
+		opts[i] = clockStyleNameFor(c)
+	}
+	return pickerView{title: tr("clock_style_label"), opts: opts, cur: clockStyleIndexIn(list)}, true
 }
 
-// setClockStyle saves the clock's look and shows it at once, so it can be chosen while looking.
-func (d *Display) setClockStyle(i int) {
-	if i < 0 || i >= len(clockStyles) {
-		return
-	}
-	if err := config.Set().Screen().ClockStyle(clockStyles[i].value); err != nil {
+// setClockStyleChoice saves c and shows it at once, so it can be chosen while looking.
+func (d *Display) setClockStyleChoice(c clockStyleChoice) bool {
+	if err := config.Set().Screen().ClockStyle(c.value); err != nil {
 		slog.Error("saving the clock style failed", "err", err)
-		return
+		return false
 	}
 	if d.clockStyleSel != nil {
-		d.clockStyleSel.Set(clockStyles[i].label)
+		d.clockStyleSel.Set(c.label)
 	}
 	d.wake()
+	return true
+}
+
+// setClockStyle saves the clock's look by its place in clockStyleList.
+func (d *Display) setClockStyle(i int) {
+	list := clockStyleList()
+	if i < 0 || i >= len(list) {
+		return
+	}
+	d.setClockStyleChoice(list[i])
+}
+
+// setClockStyleNamed chooses the style whose English label is v (from Home Assistant or the setup
+// page). Choosing by label keeps add-on faces coming or going from shifting a choice onto its
+// neighbor.
+func (d *Display) setClockStyleNamed(v string) bool {
+	for _, c := range clockStyleList() {
+		if c.label == v {
+			return d.setClockStyleChoice(c)
+		}
+	}
+	return false
+}
+
+// setClockStyleDrawn chooses the style whose on-screen picker label is drawn (in the screen's
+// language or English).
+func (d *Display) setClockStyleDrawn(drawn string) bool {
+	for _, c := range clockStyleList() {
+		if clockStyleNameFor(c) == drawn || c.label == drawn {
+			return d.setClockStyleChoice(c)
+		}
+	}
+	return false
 }
 
 // styleNameFor is how long a swipe's new style says its name.
@@ -167,13 +235,15 @@ const styleNameFor = 1500 * time.Millisecond
 // stepClockStyle turns to the next style (+1) or the one before (-1), from a swipe across the clock,
 // and says its name for a moment.
 func (d *Display) stepClockStyle(step int) {
-	n := len(clockStyles)
-	i := ((clockStyleIndex()+step)%n + n) % n
+	list := clockStyleList()
+	n := len(list)
+	i := ((clockStyleIndexIn(list)+step)%n + n) % n
+	c := list[i]
 	d.mu.Lock()
-	d.styleNamed, d.styleNamedUntil = clockStyleName(i), time.Now().Add(styleNameFor)
+	d.styleNamed, d.styleNamedUntil = clockStyleNameFor(c), time.Now().Add(styleNameFor)
 	d.mu.Unlock()
-	slog.Info("screen: clock style by a swipe", "style", clockStyles[i].label)
-	d.setClockStyle(i)
+	slog.Info("screen: clock style by a swipe", "style", c.label)
+	d.setClockStyleChoice(c)
 	// Once more when the name is due to go, as the clock's next frame might be the second after.
 	time.AfterFunc(styleNameFor+50*time.Millisecond, d.wake)
 }
@@ -199,14 +269,7 @@ func clockStyleSelect(d *Display) *esphome.Select {
 		},
 		Options: clockStyleOptions(),
 	}
-	s.OnCommand = func(v string) {
-		for i, o := range clockStyles {
-			if o.label == v {
-				d.setClockStyle(i)
-				return
-			}
-		}
-	}
+	s.OnCommand = func(v string) { d.setClockStyleNamed(v) }
 	return s
 }
 

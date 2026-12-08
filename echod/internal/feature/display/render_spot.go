@@ -75,9 +75,11 @@ func (r *roundRenderer) timeLine(now time.Time, baseline int) {
 const ampmEdge = 48
 
 type roundScene struct {
-	// addonPage is an add-on's page, when one is up and nothing more pressing is; addonCard the newest
+	// addonPage is an add-on's page, when one is up and nothing more pressing is; addonFace is an
+	// add-on's page drawn in the clock's place as the home screen (face1); addonCard the newest
 	// add-on's card over the clock face or the night clock (addon_screen_spot.go).
 	addonPage *addonPageView
+	addonFace *addonFaceView
 	addonCard *addonCardView
 
 	// notifyPulse is how strongly a ringing critical notification pulses red (notifyPulse), 0 for none.
@@ -398,8 +400,14 @@ func (r *roundRenderer) draw(s roundScene) {
 	}
 	r.videoOver = image.Rectangle{}
 	r.setCaptionsAt(image.Rectangle{}) // until a frame draws them (render_cue_spot.go)
-	// Where an add-on's page or card was is nothing to tap once something else is drawn there.
+	// Where an add-on's page, face or card was is nothing to tap once something else is drawn there.
 	r.addonForget(&r.addon, s.addonPage == nil, s.addonCard == nil)
+	faceDrawn := false
+	defer func() {
+		if !faceDrawn {
+			r.addonForgetFace(&r.addon, true)
+		}
+	}()
 	r.zmu.Lock()
 	r.secrets = r.secrets[:0]
 	r.zmu.Unlock()
@@ -547,6 +555,12 @@ func (r *roundRenderer) draw(s roundScene) {
 			r.sunriseFace(s, s.sunrise, s.sunriseFace)
 			break
 		}
+		if s.addonFace != nil {
+			r.addonFaceSpot(s)
+			faceDrawn = true
+			r.addonCardSpot(s)
+			break
+		}
 		if s.slideshow != nil {
 			r.slideshowBackground(s.slideshow)
 			r.artWeather(s)
@@ -630,10 +644,14 @@ func (r *roundRenderer) rim(s roundScene) {
 
 func (r *roundRenderer) clockFace(s roundScene) {
 	defer r.styleNameTag(s)
+	style := s.style.style()
+	if isAddonFace(style) {
+		style = styleClassic
+	}
 	// An add-on's card along the foot of the face: the classic face moves its time and date up clear of
 	// it (classicClockFace); every other face, laid out for the whole circle, is drawn whole and smaller
 	// above the card (addonSqueezed), so nothing of it is under the card.
-	if top := r.addonCardTop(s); top > 0 && (s.style.style() != styleClassic || (clockAtFoot() && footStyle(s.style.style()))) {
+	if top := r.addonCardTop(s); top > 0 && (style != styleClassic || (clockAtFoot() && footStyle(style))) {
 		r.addonSqueezed(top-10, func() { r.clockFaceWhole(s) })
 		return
 	}
@@ -642,11 +660,15 @@ func (r *roundRenderer) clockFace(s roundScene) {
 
 // clockFaceWhole is the clock face in the style in force, laid out for the whole circle.
 func (r *roundRenderer) clockFaceWhole(s roundScene) {
-	if style := s.style.style(); clockAtFoot() && footStyle(style) {
+	style := s.style.style()
+	if isAddonFace(style) {
+		style = styleClassic
+	}
+	if clockAtFoot() && footStyle(style) {
 		r.footClockFace(s, style)
 		return
 	}
-	if style := s.style.style(); style != styleClassic {
+	if style != styleClassic {
 		r.styledClockFace(s, style)
 		return
 	}

@@ -431,3 +431,11 @@ show/wifi-page-qr.png
 show/wifi-page-qr-show8.png
 show/firstrun-wifi-none-qr.png
 show/firstrun-wifi-none-qr-show8.png
+show/addon-face.png
+show/addon-face-time.png
+show/addon-face-fallback.png
+show/addon-face-canvas.png
+show/addon-face-canvas-show8.png
+spot/addon-face.png
+spot/addon-face-time.png
+spot/addon-face-canvas.png

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"image"
+	"image/color"
 	"image/png"
 	"io"
 	"os"
@@ -190,6 +191,13 @@ func fakeWith(t *testing.T, caps, family string) (*addonapi.Client, *io.PipeWrit
 // fakeDrawing is fakeWith, drawing the add-on's scenes as draw says.
 func fakeDrawing(t *testing.T, caps, family string, draw drawing) (*addonapi.Client, *io.PipeWriter, *syncBuffer, chan error) {
 	t.Helper()
+	return fakeDrawingManifest(t, caps, "", family, draw)
+}
+
+// fakeDrawingManifest is fakeDrawing with extra top-level JSON fields (e.g. `,"looks":true`) in
+// addon.json.
+func fakeDrawingManifest(t *testing.T, caps, extra, family string, draw drawing) (*addonapi.Client, *io.PipeWriter, *syncBuffer, chan error) {
+	t.Helper()
 	if os.Getuid() == 0 {
 		t.Skip("the API refuses root")
 	}
@@ -200,7 +208,7 @@ func fakeDrawing(t *testing.T, caps, family string, draw drawing) (*addonapi.Cli
 	t.Cleanup(func() { os.RemoveAll(dir) })
 	man := filepath.Join(dir, "addon.json")
 	if err := os.WriteFile(man, []byte(`{"id":"meals","version":"0.1.0","command":["meals"],"ports":[],"root":false,
-	 "memory_mb":10,"api":1,"capabilities":[`+caps+`]}`), 0o644); err != nil {
+	 "memory_mb":10,"api":1,"capabilities":[`+caps+`]`+extra+`}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	in, keys := io.Pipe()
@@ -486,5 +494,158 @@ func TestTheFakeTalks(t *testing.T) {
 		if err := <-done; err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+// The fake serves a small built-in station list on show and spot, plays/stops stations and sends
+// radio.state on changes, and refuses radio.* ops as unavailable on a dot.
+func TestTheFakeRadio(t *testing.T) {
+	c, keys, _, done := fakeWith(t, `"radio.control"`, "show")
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	list, err := c.RadioList(ctx)
+	if err != nil || len(list) == 0 {
+		t.Fatalf("radio.list = %+v, err = %v", list, err)
+	}
+	if err := c.RadioPlay(ctx, "No Such Station"); addonapi.CodeOf(err) != addonapi.CodeNotFound {
+		t.Fatalf("radio.play(unknown) = %v, want not_found", err)
+	}
+	if err := c.RadioPlay(ctx, list[0].Name); err != nil {
+		t.Fatalf("radio.play(%q) = %v", list[0].Name, err)
+	}
+	select {
+	case ev := <-c.Events():
+		if ev.Event != addonapi.EventRadioState {
+			t.Fatalf("got event %q, want %q", ev.Event, addonapi.EventRadioState)
+		}
+		var st addonapi.RadioState
+		if err := ev.Decode(&st); err != nil {
+			t.Fatal(err)
+		}
+		if !st.Playing || !st.Live || st.Station != list[0].Name {
+			t.Fatalf("radio.state = %+v", st)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("waited too long for radio.state")
+	}
+	if err := c.RadioStop(ctx); err != nil {
+		t.Fatalf("radio.stop = %v", err)
+	}
+	_, _ = io.WriteString(keys, "quit\n")
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+
+	cDot, keysDot, _, doneDot := fakeWith(t, `"radio.control"`, "dot")
+	if _, err := cDot.RadioList(ctx); addonapi.CodeOf(err) != addonapi.CodeUnavailable {
+		t.Fatalf("radio.list on a dot = %v, want unavailable", err)
+	}
+	_, _ = io.WriteString(keysDot, "quit\n")
+	if err := <-doneDot; err != nil {
+		t.Fatal(err)
+	}
+}
+
+// With -png, the fake draws a look1 canvas scene on a face (screen.face) and on a full-screen page
+// (screen.full) for Show and Spot screens.
+func TestTheFakeDrawsCanvas(t *testing.T) {
+	if len(display.AddonScreens) == 0 {
+		t.Skip("a Dot's build draws no screen")
+	}
+	dir := t.TempDir()
+	for _, tc := range []struct {
+		name   string
+		caps   string
+		family string
+		size   string
+		wantW  int
+		wantH  int
+		canvas addonapi.Block
+	}{
+		{
+			name:   "show5-face",
+			caps:   `"screen","screen.face"`,
+			family: "show",
+			size:   "show5",
+			wantW:  960,
+			wantH:  480,
+			canvas: addonapi.Canvas("bg", "saira",
+				addonapi.CanvasSlot("station", 0.10, 0.22, 0.80, 0.14, addonapi.Title("KXYZ 101.1"), "#f5e6c8"),
+				addonapi.CanvasSlot("play", 0.40, 0.64, 0.20, 0.16, addonapi.Button("play", "Play", "")),
+			),
+		},
+		{
+			name:   "spot-face",
+			caps:   `"screen","screen.face"`,
+			family: "spot",
+			size:   "spot",
+			wantW:  480,
+			wantH:  480,
+			canvas: addonapi.Canvas("bg", "inter",
+				addonapi.CanvasSlot("station", 0.20, 0.24, 0.60, 0.14, addonapi.Title("KXYZ"), "#f5e6c8"),
+				addonapi.CanvasSlot("play", 0.35, 0.58, 0.30, 0.16, addonapi.Button("play", "Play", "")),
+			),
+		},
+		{
+			name:   "show5-full",
+			caps:   `"screen","screen.full"`,
+			family: "show",
+			size:   "show5",
+			wantW:  960,
+			wantH:  480,
+			canvas: addonapi.Canvas("bg", "",
+				addonapi.CanvasSlot("station", 0.10, 0.24, 0.80, 0.14, addonapi.Title("Full Canvas"), "#f5e6c8"),
+			),
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			to := filepath.Join(dir, tc.name+".png")
+			c, keys, out, done := fakeDrawingManifest(t, tc.caps, `,"looks":true`, tc.family, drawing{to: to, size: tc.size})
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+
+			var b bytes.Buffer
+			bg := image.NewRGBA(image.Rect(0, 0, 120, 60))
+			for y := range 60 {
+				for x := range 120 {
+					bg.SetRGBA(x, y, color.RGBA{0x18, 0x15, 0x12, 0xff})
+				}
+			}
+			_ = png.Encode(&b, bg)
+			if _, err := c.PutImage(ctx, "bg", b.Bytes()); err != nil {
+				t.Fatal(err)
+			}
+			if err := c.SetScene(ctx, addonapi.OnPage, tc.canvas); err != nil {
+				t.Fatal(err)
+			}
+			waitFor(t, out, "as a "+tc.size+" draws it")
+			f, err := os.Open(to)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := png.Decode(f)
+			f.Close()
+			if err != nil || got.Bounds().Dx() != tc.wantW || got.Bounds().Dy() != tc.wantH {
+				t.Errorf("%s: got %v, err %v; want %dx%d", to, got.Bounds(), err, tc.wantW, tc.wantH)
+			}
+			_, _ = io.WriteString(keys, "quit\n")
+			if err := <-done; err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+
+	// Without "looks": true in addon.json, a canvas scene is refused with bad_request.
+	cNoLooks, keysNoLooks, _, doneNoLooks := fakeDrawing(t, `"screen","screen.face"`, "show", drawing{})
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	canvas := addonapi.Canvas("", "", addonapi.CanvasSlot("station", 0.10, 0.24, 0.80, 0.14, addonapi.Title("No Looks"), "#f5e6c8"))
+	if err := cNoLooks.SetScene(ctx, addonapi.OnPage, canvas); addonapi.CodeOf(err) != addonapi.CodeBadRequest {
+		t.Fatalf("canvas without looks=true in fake: want bad_request, got %v", err)
+	}
+	_, _ = io.WriteString(keysNoLooks, "quit\n")
+	if err := <-doneNoLooks; err != nil {
+		t.Fatal(err)
 	}
 }

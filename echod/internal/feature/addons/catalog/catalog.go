@@ -54,15 +54,17 @@ const (
 // voice.transcripts capabilities) and Home Assistant reads and calls (ha.read and ha.call), and
 // "hold1", holding the screen (screen.hold), "turn1", a look for the turn screen (turn.style),
 // "turn2", turn2 pack fields beside turn.style (heading, words, font, pack fps), "skin1", a skin for
-// the whole screen (screen.skin),
+// the whole screen (screen.skin), "face1", an add-on's page as the home screen (screen.face),
 // "device1", stage 4: the buttons, the device's state and its alarms (buttons, device.state,
 // alarms.read), which a version with voice.events may also require for the turn and near_miss events,
 // "page1", the page's options: the whole screen (screen.full) and no tile in the drawer ("drawer":
 // false), "card1", the card's forms (a line card, "form": "line"), which a version with the screen
-// may require, and "sound1", add-on tone filters (sound.tone, #927), on every device. A version that
+// may require, "sound1", add-on tone filters (sound.tone, #927), on every device, "radio1", the
+// device's built-in radio (radio.control), on the Shows and the Spot, and "look1", picture layouts
+// (canvas root blocks on screen.face or screen.full pages, "looks": true). A version that
 // requires anything else is for a newer TECHO5, and is skipped. Each feature here is a field a version may use only when it requires the
 // feature: a device before stage 2 does not know the screen capability, and would refuse the catalog.
-var Features = []string{"files", addonapi.LevelAPI1, addonapi.LevelScreen1, addonapi.LevelVoice1, addonapi.LevelHold1, addonapi.LevelPanel1, addonapi.LevelTmp1, addonapi.LevelTurn1, addonapi.LevelTurn2, addonapi.LevelSkin1, addonapi.LevelLibrary1, addonapi.LevelDevice1, addonapi.LevelPage1, addonapi.LevelCard1, addonapi.LevelSound1}
+var Features = []string{"files", addonapi.LevelAPI1, addonapi.LevelScreen1, addonapi.LevelVoice1, addonapi.LevelHold1, addonapi.LevelPanel1, addonapi.LevelTmp1, addonapi.LevelTurn1, addonapi.LevelTurn2, addonapi.LevelSkin1, addonapi.LevelFace1, addonapi.LevelLibrary1, addonapi.LevelDevice1, addonapi.LevelPage1, addonapi.LevelCard1, addonapi.LevelSound1, addonapi.LevelRadio1, addonapi.LevelLook1}
 
 // Catalog is the whole file.
 type Catalog struct {
@@ -155,6 +157,12 @@ type Version struct {
 	// (requires "page1"; Manifest.Drawer). A reviewer lets it through only for a page that is brought
 	// up by a command or an event, never one meant to be opened by hand.
 	Drawer *bool `json:"drawer,omitempty"`
+
+	// Looks true ("look1") says the add-on sends canvas root blocks on its home face (screen.face)
+	// or full-screen page (screen.full), as its addon.json says (Manifest.Looks). Having it on the
+	// version lets Version.uses infer "look1" directly so older firmware skips the version rather
+	// than refusing its canvas scenes at runtime.
+	Looks bool `json:"looks,omitempty"`
 
 	// API is the add-on API level the version speaks, as its addon.json says (requires "api1"), and
 	// Capabilities what it uses of it, each a line on the consent screen. Commands are the names of the
@@ -614,10 +622,18 @@ func (v Version) valid(id string, format int) error {
 	if _, dot := v.MinTECHO5["dot"]; dot && slices.Contains(v.Capabilities, addonapi.CapScreenSkin) {
 		return fmt.Errorf("catalog: %s uses the screen.skin capability, and names the dot, which has no screen", what)
 	}
+	if _, dot := v.MinTECHO5["dot"]; dot && slices.Contains(v.Capabilities, addonapi.CapScreenFace) {
+		return fmt.Errorf("catalog: %s uses the %s capability, and names the dot, which has no screen", what, addonapi.CapScreenFace)
+	}
 	// A Dot serves no network libraries (addonhost): a version that uses library.read is not for it,
 	// and its owner would be asked to agree to folders the device never mounts.
 	if _, dot := v.MinTECHO5["dot"]; dot && slices.Contains(v.Capabilities, addonapi.CapLibraryRead) {
 		return fmt.Errorf("catalog: %s uses the %s capability, and names the dot, which has no libraries", what, addonapi.CapLibraryRead)
+	}
+	// A Dot has no Radio page to list or play stations from: a version that uses radio.control is
+	// not for it, and its owner would be asked to agree to a radio the device does not have.
+	if _, dot := v.MinTECHO5["dot"]; dot && slices.Contains(v.Capabilities, addonapi.CapRadioControl) {
+		return fmt.Errorf("catalog: %s uses the %s capability, and names the dot, which has no radio page", what, addonapi.CapRadioControl)
 	}
 	// A version that names the skylight and holds the screen is refused: the Skylight's volume keys share
 	// one ADC channel and are never reported down together, so a held screen could not be released from
@@ -635,6 +651,8 @@ func (v Version) valid(id string, format int) error {
 		return fmt.Errorf("catalog: %s runs as root and sets tmp_mb", what)
 	case Hidden(v.Drawer) && !slices.Contains(v.Capabilities, addonapi.CapScreen):
 		return fmt.Errorf(`catalog: %s says "drawer": false, and has no page (the screen capability)`, what)
+	case v.Looks && !slices.Contains(v.Capabilities, addonapi.CapScreenFace) && !slices.Contains(v.Capabilities, addonapi.CapScreenFull):
+		return fmt.Errorf(`catalog: %s says "looks": true, which needs %s or %s`, what, addonapi.CapScreenFace, addonapi.CapScreenFull)
 	case v.DiskMB <= 0:
 		return fmt.Errorf("catalog: %s gives no disk use", what)
 	}
@@ -676,8 +694,17 @@ func (v Version) uses() []string {
 	if slices.Contains(v.Capabilities, addonapi.CapScreenSkin) {
 		f = append(f, addonapi.LevelSkin1)
 	}
+	if slices.Contains(v.Capabilities, addonapi.CapScreenFace) {
+		f = append(f, addonapi.LevelFace1)
+	}
+	if slices.Contains(v.Capabilities, addonapi.CapRadioControl) {
+		f = append(f, addonapi.LevelRadio1)
+	}
 	if slices.Contains(v.Capabilities, addonapi.CapScreenFull) || Hidden(v.Drawer) {
 		f = append(f, addonapi.LevelPage1)
+	}
+	if v.Looks {
+		f = append(f, addonapi.LevelLook1)
 	}
 	if slices.Contains(v.Capabilities, addonapi.CapLibraryRead) || len(v.Libraries) > 0 {
 		f = append(f, addonapi.LevelLibrary1)
