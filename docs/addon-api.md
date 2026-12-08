@@ -1097,7 +1097,7 @@ names `"show"`, `"spot"`, or both in `min_techo5` — never `"dot"`. The catalog
 
 ```json
 {"version": "0.1.0", "requires": ["api1", "skin1"], "api": 1,
- "capabilities": ["screen.skin"], "min_techo5": {"show": "v1.7.0", "spot": "v1.7.0"},
+ "capabilities": ["screen.skin"], "min_techo5": {"show": "v1.6.67", "spot": "v1.4.67"},
  "...": "the rest as for any version"}
 ```
 
