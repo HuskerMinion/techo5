@@ -790,6 +790,7 @@ func TestMicDropDoesNotClearReconnectedStart(t *testing.T) {
 
 	// Let c1 finish toneDrop and run micDrop.
 	release()
+	//lint:ignore SA2001 taking and releasing the lock waits for c1's toneDrop to let it go.
 	r.s.toneMu.Lock()
 	r.s.toneMu.Unlock()
 	time.Sleep(20 * time.Millisecond)
