@@ -23,7 +23,11 @@ import (
 // new one. Nothing is a guess: the pixels under it are compared whole, not by a hash.
 //
 // Not kept: a card over the frost (it reads the blur of the whole backdrop, not its patch), one with a
-// glow (its light reaches past the patch), and one whose patch is larger than cardKeepMost.
+// glow (its light reaches past the patch), and one whose patch is larger than cardKeepMost. A card is
+// kept only when it is asked for alike twice running, within cardSeenWithin cards of each other: one
+// that moves every frame (a page scrolling, the drawer sliding in, or scrolled back and forth over the
+// same places) is drawn as before, with nothing copied or kept for it. What is
+// kept is the pack in force's alone: another pack lets every card go, and with them the old pack.
 
 // cardKeepBudget is the most the kept cards hold, before and after together, for one renderer: a Show
 // 5 dashboard's cards are a few MB. Past it, the cards used longest ago are let go first.
@@ -33,13 +37,20 @@ const cardKeepBudget = 12 << 20
 // is drawn each time.
 const cardKeepMost = 1280 * 800
 
+// cardSeenWithin is how many cards may be drawn between a card asked for and the same card asked for
+// again for it to be kept: more than a page draws in a frame, far fewer than a page scrolled a while.
+// cardSeenMost is the most keys remembered as seen once; past it they are forgotten together.
+const (
+	cardSeenWithin = 64
+	cardSeenMost   = 512
+)
+
 type cardKey struct {
 	patch, b    image.Rectangle
-	rad, sk     float64
-	px          int
+	rad         float64
+	sNum, sDen  int
 	top, bottom color.RGBA
 	rules       color.RGBA
-	pack        *skinpack.Pack
 	dark        bool
 	backdrop    bool
 }
@@ -50,7 +61,9 @@ type cardKept struct {
 }
 
 type cardKeep struct {
+	pack  *skinpack.Pack // the pack the cards are of
 	cards map[cardKey]*cardKept
+	seen  map[cardKey]uint64 // asked for once, not kept yet: when, in cards drawn
 	bytes int
 	ticks uint64 // cards drawn, kept or not: the clock used goes by
 	hits  uint64 // cards copied back rather than drawn
@@ -75,29 +88,52 @@ func (r *paint) cardPatch(b image.Rectangle, p *skinpack.Pack) image.Rectangle {
 // cardKeptDraw draws the card cardTwo draws from what is kept, or draws it and keeps it. It reports
 // false for a card it does not keep, which cardTwo then draws itself.
 func (r *paint) cardKeptDraw(b image.Rectangle, rad float64, top, bottom color.RGBA, p *skinpack.Pack) bool {
-	if r.kept.off || r.frostPix != nil || (r.onBackdrop && p.Card.Glow > 0) {
+	if r.kept.off || rad < 0 || r.frostPix != nil || (r.onBackdrop && p.Card.Glow > 0) {
 		return false
+	}
+	if p != r.kept.pack {
+		r.kept = cardKeep{pack: p, off: r.kept.off, ticks: r.kept.ticks, hits: r.kept.hits}
 	}
 	patch := r.cardPatch(b, p)
 	if patch.Empty() || patch.Dx()*patch.Dy()*4 > cardKeepMost {
 		return false
 	}
-	key := cardKey{patch: patch, b: b, rad: rad, sk: r.sk(), px: r.s(100), top: top, bottom: bottom, rules: ember,
-		pack: p, dark: dark(), backdrop: r.onBackdrop}
+	key := cardKey{patch: patch, b: b, rad: rad, sNum: r.sNum, sDen: r.sDen, top: top, bottom: bottom, rules: ember,
+		dark: dark(), backdrop: r.onBackdrop}
 	r.kept.ticks++
-	if k := r.kept.cards[key]; k != nil && patchIs(r.dst, patch, k.before) {
+	k := r.kept.cards[key]
+	if k != nil && patchIs(r.dst, patch, k.before) {
 		patchPut(r.dst, patch, k.after)
 		k.used = r.kept.ticks
 		r.kept.hits++
 		return true
 	}
-	before := patchGet(r.dst, patch)
-	work := &image.RGBA{Pix: append([]byte(nil), before...), Stride: 4 * patch.Dx(), Rect: patch}
+	if k == nil {
+		if at, seen := r.kept.seen[key]; !seen || r.kept.ticks-at > cardSeenWithin {
+			if r.kept.seen == nil || len(r.kept.seen) >= cardSeenMost {
+				r.kept.seen = map[cardKey]uint64{}
+			}
+			r.kept.seen[key] = r.kept.ticks
+			return false // not asked for alike just before: drawn as it always was
+		}
+		delete(r.kept.seen, key)
+	}
+	// Kept now, or again over other pixels: the kept card's own buffers are written over.
+	var before, after []byte
+	if k != nil {
+		before, after = k.before[:0], k.after[:0]
+	}
+	before = patchGet(before, r.dst, patch)
+	work := &image.RGBA{Pix: append(after, before...), Stride: 4 * patch.Dx(), Rect: patch}
 	dst := r.dst
 	r.dst = work
 	r.cardTwoDraw(b, rad, top, bottom, p)
 	r.dst = dst
 	patchPut(r.dst, patch, work.Pix)
+	if k != nil {
+		k.before, k.after, k.used = before, work.Pix, r.kept.ticks
+		return true
+	}
 	r.keepCard(key, &cardKept{before: before, after: work.Pix, used: r.kept.ticks})
 	return true
 }
@@ -131,10 +167,9 @@ func (r *paint) keepCard(key cardKey, k *cardKept) {
 	r.kept.bytes += size
 }
 
-// patchGet copies the pixels of patch, inside dst, row after row.
-func patchGet(dst *image.RGBA, patch image.Rectangle) []byte {
+// patchGet appends the pixels of patch, inside dst, row after row, to out.
+func patchGet(out []byte, dst *image.RGBA, patch image.Rectangle) []byte {
 	w := 4 * patch.Dx()
-	out := make([]byte, 0, w*patch.Dy())
 	for y := patch.Min.Y; y < patch.Max.Y; y++ {
 		i := dst.PixOffset(patch.Min.X, y)
 		out = append(out, dst.Pix[i:i+w]...)
