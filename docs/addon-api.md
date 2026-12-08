@@ -1863,9 +1863,15 @@ Sets up to 5 peaking filters:
 | `gain_db` | `-6` to `+6` | gain in dB, in `0.5` dB steps (`0` is flat) |
 | `q` | `0.3` to `8` | peaking filter Q factor |
 
-Every filter is validated before anything changes: any out-of-range, non-finite, or off-step value
-rejects the whole request (`bad_request`, or `too_large` past 5 filters) and leaves any previously
-active filters untouched.
+The filters together may boost no frequency by more than 6 dB: filters that overlap add up, so two
+`+6` filters at one frequency, or wide ones an octave apart, are refused with `bad_request`, which
+names the frequency and the boost. The device measures the filters' combined response over 20 Hz to
+20 kHz. Cuts may add up, since they only make the sound quieter. This keeps an add-on from clipping the
+output, or pushing a small speaker past what it takes, on top of the listener's own Bass and Treble.
+
+Every filter is validated before anything changes: any out-of-range, non-finite, or off-step value,
+or a combined boost over 6 dB, rejects the whole request (`bad_request`, or `too_large` past 5
+filters) and leaves any previously active filters untouched.
 
 ### tone.clear
 
