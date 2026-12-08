@@ -9,6 +9,7 @@ import (
 	"image"
 	"image/color"
 	"log/slog"
+	"math"
 	"strconv"
 	"strings"
 	"sync"
@@ -369,6 +370,56 @@ type pending struct {
 	on    bool
 	// keepOn leaves whether the tile is lit alone: a level that is not the thing being on.
 	keepOn bool
+	// kind and level are a slide's: the level asked for, of that kind (Adjust.Kind), which the tile's
+	// bar shows until Home Assistant says the entity has come to it (levelReached) or levelHold runs
+	// out. A light fading to it, or one that answers first with the level it had, would otherwise
+	// pull the bar back the moment the finger lifts, and walk it to the new level over a second.
+	kind  string
+	level float64
+}
+
+// asked notes what a call asks of entity, to show until Home Assistant says it is done: p, or with no p
+// (a sheet's slider, a turn off) nothing, as what a slide asked before is not what to wait for and the
+// next state says where it is. With s.mu held.
+func (s *session) asked(entity string, p *pending) {
+	if entity == "" {
+		return
+	}
+	if p == nil {
+		delete(s.pending, entity)
+		return
+	}
+	p.at = time.Now()
+	s.pending[entity] = *p
+}
+
+// heard keeps e as its entity's state, and lets go of what was asked of it once e says it is done.
+// With s.mu held.
+func (s *session) heard(e hass.LiveEntity) {
+	s.states[e.ID] = e
+	if p, ok := s.pending[e.ID]; !ok || levelReached(p, e) {
+		delete(s.pending, e.ID)
+	}
+}
+
+// levelHold is how long a slide's level is shown while Home Assistant says the entity is elsewhere.
+const levelHold = 4 * time.Second
+
+// levelReached is whether e says its entity has come to the level p asked for, or it never will be
+// told: nothing of that kind to read, or levelHold gone by. Within half a step of it, or 1.5% of the
+// range, is there: a light set to 54% reports 137 of 255, which reads 53.7, and a fan of three speeds
+// set to 66.67% reports 67; a whole step would take the level it had, one step away, as come to.
+func levelReached(p pending, e hass.LiveEntity) bool {
+	if p.kind == "" || time.Since(p.at) > levelHold {
+		return true
+	}
+	domain, _, _ := strings.Cut(e.ID, ".")
+	a := adjustOf(e, domain)
+	if a == nil || a.Kind != p.kind {
+		return true
+	}
+	near := max(a.Step/2, (a.Max-a.Min)*0.015)
+	return math.Abs(a.Value-p.level) <= near
 }
 
 // Drawn is the drawn dashboard for a screen width wide, connecting to Home Assistant if it is not
@@ -635,7 +686,18 @@ func (f *Feature) SetLevel(a Adjust, v float64) {
 		return
 	}
 	// A player's volume says nothing about whether it is playing: the tile keeps that.
-	s.call(a.Entity, domain, service, data, &pending{value: a.Label(v), on: v > a.Min, keepOn: a.Kind == "volume"})
+	s.call(a.Entity, domain, service, data, &pending{value: a.Label(v), on: v > a.Min, keepOn: a.Kind == "volume",
+		kind: a.Kind, level: v})
+	// Drawn again once the hold is over, so a level Home Assistant never confirmed does not stay on the
+	// bar until something else redraws the page.
+	time.AfterFunc(levelHold+100*time.Millisecond, func() {
+		s.mu.Lock()
+		stopped := s.stopped
+		s.mu.Unlock()
+		if !stopped {
+			s.publish()
+		}
+	})
 }
 
 // call runs a service for a tile, showing what it asked for until Home Assistant says otherwise.
@@ -654,10 +716,7 @@ var callService = func(live *hass.Live, ctx context.Context, domain, service str
 func (s *session) callVia(entity, domain, service string, data map[string]any, p *pending, route func() string) {
 	s.mu.Lock()
 	live := s.live
-	if p != nil && entity != "" {
-		p.at = time.Now()
-		s.pending[entity] = *p
-	}
+	s.asked(entity, p)
 	s.mu.Unlock()
 	s.publish()
 	if live == nil {
@@ -832,8 +891,7 @@ func (s *session) once() error {
 	if len(ids) > 0 {
 		err = live.FollowEntities(fctx, ids, func(e hass.LiveEntity) {
 			s.mu.Lock()
-			s.states[e.ID] = e
-			delete(s.pending, e.ID)
+			s.heard(e)
 			if hours, graphed := s.graphs[e.ID]; graphed {
 				if v, err := strconv.ParseFloat(e.State, 64); err == nil {
 					s.history[e.ID] = keep(append(s.history[e.ID], point{at: time.Now(), v: v}), hours)
@@ -1029,6 +1087,14 @@ func (s *session) pendingOn(t *Tile) {
 	p, ok := s.pending[entity]
 	if entity == "" || !ok || time.Since(p.at) > 10*time.Second {
 		return
+	}
+	if p.kind != "" {
+		if time.Since(p.at) > levelHold {
+			return
+		}
+		if t.Adjust != nil && t.Adjust.Entity == entity && t.Adjust.Kind == p.kind {
+			t.Adjust.Value = p.level
+		}
 	}
 	switch {
 	case p.flip:
