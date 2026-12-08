@@ -102,13 +102,41 @@ So an add-on can be a face and a remote for the device's own radio, instead of a
   "live": bool}`, from the same place the Radio page reads (home.Feature.Radio), when it changes.
   Also an op `radio.status` answering the same.
 
+## look1: picture layouts (look packs) for faces and full pages
+
+Approved by the owner on 2026-12-08: users can make their own looks (a classic radio, a boom box, a
+kids' radio) as data, share them, and pick them in an add-on such as TECHO5-Radio.
+
+- A new root block, `canvas`, allowed only as the root of a face (`screen.face`) or of a full-screen
+  page (`screen.full`). Requires `look1` beside `api1` and `screen1` in the catalog.
+- `canvas` fields: `image` (the background, by `name` from `image.put`, drawn `cover`), `font` (one of
+  the fonts the device ships, as a skin pack names them; default the skin's), and `slots`.
+- A slot: `id`, `box` (`[x, y, w, h]` as fractions 0..1 of the screen), and one block of `text`,
+  `button`, `chip`, `image`, `progress`, `dots`, `stepper` or `list` (the existing blocks, with their
+  existing fields), plus an optional `color` for its text (`#rrggbb`).
+- The device keeps the drawing: text in its fonts, buttons as its buttons. Every text slot must read at
+  4.5:1 against the background pixels under its box (the skin pack rule, measured on the decoded image
+  at the screen's size); a slot that fails is drawn in the theme's text color on the theme's soft dark
+  backing, never unreadable. A tappable slot is at least the device's button height in both directions
+  (smaller is grown around its center). Slots may not overlap the device's own pill or a face's small
+  time. No slot draws outside the screen.
+- `canvas` is checked whole at `scene.set` (`bad_request` with the slot and the reason), and
+  `scene.patch` replaces a slot by `id`, as for any block.
+- `pkg/addonapi` gets `ValidLook` so an author's tests and a look editor can check a look before
+  sending it, as `ValidSkinPack` does for skins; the fake device draws a canvas with `-png`.
+- A look pack (for add-ons that load user looks) is a folder: `look.json` (the canvas without image
+  data) and its PNG or JPEG files, at most 8 MB decoded; the format is documented in
+  docs/addon-api.md so other add-ons can use it too.
+- On the Spot the box fractions are of the circle's square, and a slot outside the circle is refused.
+
 ## Order of work
 
 1. face1 in echod (addonapi wire types, serve ops, addonhost, display for Show and Spot, setup page
    and HA select, catalog, locale), the fake device (`-png` draws the face), docs/addon-api.md.
 2. radio1, the same layers.
-3. Tests: serve op tests, catalog tests, display tests for face drawn / fallback / outranked / time
+3. look1 (after radio1), the same layers.
+4. Tests: serve op tests, catalog tests, display tests for face drawn / fallback / outranked / time
    corner, golden images for the face and its fallback on Show 5, Show 8 and Spot.
-4. TECHO5-Radio add-on in its own repository: stations default to the device's list (radio1), with
+5. TECHO5-Radio add-on in its own repository: stations default to the device's list (radio1), with
   an option for its own list (media.play); layouts Modern, Dial and Retro; commands next station,
   previous station, play station.
