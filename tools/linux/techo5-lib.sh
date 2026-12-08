@@ -496,7 +496,7 @@ t5_wifi_p2p_on() {
 	while [ $_t5_n -lt 20 ] && [ ! -e /sys/class/net/ap0 ]; do
 		sleep 1; _t5_n=$((_t5_n + 1))
 	done
-	rm -f "$_t5_run/wifi.cfg"
+	rm -f "$_t5_run/wifi.cfg" "$_t5_run/wifi-cfg.err" "$_t5_run/rmmod.err"
 	rm -rf "$_t5_lk"
 	if [ -e /sys/class/net/ap0 ]; then
 		log "wifi: mt76x8_wlan reloaded; ap0 is present"
