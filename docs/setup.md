@@ -832,7 +832,8 @@ HTTP.
 - **Radio.** The Radio drawer and its favorites are set with
   [the radio actions](actions.md#wire-up-the-radio-page). While a station plays, the **Radio station**,
   **Radio artist** and **Radio title** sensors say what's on (the artist and title when the station's
-  service reports them), for an automation or a dashboard to use.
+  service reports them), for an automation or a dashboard to use. On a Show, the previous and next
+  buttons on Now Playing and the music strip step through the current station list.
 - **Now playing.** What the device is playing has sensors of its own, for an automation or a dashboard
   to use, since the media player itself cannot carry a song's name: **Now playing source** (AirPlay,
   Spotify, DLNA, Music Assistant, Bluetooth or Radio), **Now playing title**, **Now playing artist**,
