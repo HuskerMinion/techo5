@@ -1347,12 +1347,51 @@ func (r *paint) roundStroke(b image.Rectangle, rad, w float64, c color.RGBA) {
 }
 
 func (r *paint) roundStrokeF(x0, y0, x1, y1, rad, w float64, c color.RGBA) {
+	// Only the pixels near the edge can be covered by a stroke w wide inside it. Each row skips the
+	// middle stretch whose pixels are all deeper inside than w and a pixel and a half (strokeSkip),
+	// where the coverage below works out to nothing and the pixel is left alone anyway: the same
+	// pixels as working every one out, at the cost of the edge rather than of the whole card.
 	for y := int(y0) - 1; y <= int(y1)+1; y++ {
+		skipFrom, skipTo := strokeSkip(float64(y)+0.5, x0, y0, x1, y1, rad, w)
 		for x := int(x0) - 1; x <= int(x1)+1; x++ {
+			if x == skipFrom && skipTo >= skipFrom {
+				x = skipTo
+				continue
+			}
 			d := rrDist(float64(x)+0.5, float64(y)+0.5, x0, y0, x1, y1, rad)
 			r.blendAt(x, y, c, clamp01(0.5-(math.Abs(d+w/2)-w/2)))
 		}
 	}
+}
+
+// strokeSkip is the run of pixels x, skipFrom up to and including skipTo, on the row whose pixel
+// centers are at py, that lie deeper inside the rounded rectangle than w and a pixel and a half
+// (rrDist at most -(w+1.5)), so that a stroke w wide inside its edge covers none of them; skipFrom is
+// past skipTo when there is no such run. Where qy (rrDist's) is not positive, the distance is
+// max(qx, qy) - rad for any qx; where it is positive, only for qx not positive: so a pixel is that
+// deep when qx and qy are both at most rad - (w+1.5), and one of them is not positive.
+func strokeSkip(py, x0, y0, x1, y1, rad, w float64) (skipFrom, skipTo int) {
+	if w < 0 || math.IsNaN(w) || math.IsNaN(rad) {
+		return 1, 0
+	}
+	limit := rad - (w + 1.5)
+	qy := math.Abs(py-(y0+y1)/2) - ((y1-y0)/2 - rad)
+	if qy > limit {
+		return 1, 0
+	}
+	lx := limit
+	if qy > 0 {
+		lx = min(limit, 0)
+	}
+	// qx at most lx: |px - cx| at most m.
+	m := (x1-x0)/2 - rad + lx
+	if m < 0 {
+		return 1, 0
+	}
+	cx := (x0 + x1) / 2
+	// px = x + 0.5 within [cx-m, cx+m]; a whole pixel short at each end, so rounding cannot take in
+	// one that is covered.
+	return int(math.Ceil(cx-m-0.5)) + 1, int(math.Floor(cx+m-0.5)) - 1
 }
 
 // roundHighlight is the light catching a raised surface's top edge.
