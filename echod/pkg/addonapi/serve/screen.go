@@ -108,6 +108,7 @@ type screenState struct {
 	facePatchIDs   []string
 	facePatchAt    time.Time
 	facePatchTimer *time.Timer
+	facePatchGen   uint64
 
 	opens bucket // screen.open and screen.hold
 	// askedAt is the last time a person asked something of the add-on (Asked): screen.open is allowed
@@ -129,6 +130,18 @@ const maxVoiceAskHold = 30 * time.Second
 
 func (sc *screenState) clearAsked() {
 	sc.askedAt, sc.homeAskedAt, sc.tappedAt, sc.askedInVoice = time.Time{}, time.Time{}, time.Time{}, false
+}
+
+// stopFacePatchLocked stops any active face patch timer, bumps its generation so a timer already
+// firing cannot flush a later batch, and clears any buffered face patch. s.mu is held.
+func (sc *screenState) stopFacePatchLocked() {
+	if sc.facePatchTimer != nil {
+		sc.facePatchTimer.Stop()
+		sc.facePatchTimer = nil
+	}
+	sc.facePatchGen++
+	sc.facePatchRoot = nil
+	sc.facePatchIDs = nil
 }
 
 func (sc *screenState) askedOpen(now time.Time, inVoice bool) bool {
@@ -276,8 +289,9 @@ func (s *Server) screenSink() Screen {
 }
 
 // validSceneFor validates a page or card scene for addon a. A canvas root block (look1) is
-// allowed only as the root of a face (screen.face) or full-screen page (screen.full) and is
-// checked against this device's screen dimensions, Spot circle, and reserved pill/time areas.
+// allowed only when addon.json declares "looks": true, only as the root of a face (screen.face)
+// or full-screen page (screen.full), and is checked against this device's screen dimensions,
+// Spot circle, and reserved pill/time areas.
 func (s *Server) validSceneFor(a *addon, on, form string, root addonapi.Block, timer func(string) bool) error {
 	if root.Type != addonapi.BlockCanvas {
 		return addonapi.ValidSceneForm(on, form, root, timer)
@@ -285,6 +299,9 @@ func (s *Server) validSceneFor(a *addon, on, form string, root addonapi.Block, t
 	if on != addonapi.OnPage || (!a.grant.Has(addonapi.CapScreenFace) && !a.grant.Has(addonapi.CapScreenFull)) {
 		return bad("a canvas scene is only allowed as the root of a face (%s) or full-screen page (%s)",
 			addonapi.CapScreenFace, addonapi.CapScreenFull)
+	}
+	if !a.grant.Looks {
+		return bad("a canvas scene requires \"looks\": true in addon.json")
 	}
 	if form != "" {
 		return bad("only the card has a form, not the %s", on)
@@ -562,12 +579,7 @@ func (s *Server) keepSceneLocked(a *addon, on, form string, root addonapi.Block,
 		taps.reset(st.rev)
 		if on == addonapi.OnPage {
 			// A full scene.set replaces the page immediately, dropping any older buffered face patch.
-			if st.facePatchTimer != nil {
-				st.facePatchTimer.Stop()
-				st.facePatchTimer = nil
-			}
-			st.facePatchRoot = nil
-			st.facePatchIDs = nil
+			st.stopFacePatchLocked()
 		}
 	}
 	*cur = sc
@@ -653,12 +665,7 @@ func (s *Server) screenDrop(a *addon) {
 		sc.timer.Stop()
 		sc.timer = nil
 	}
-	if sc.facePatchTimer != nil {
-		sc.facePatchTimer.Stop()
-		sc.facePatchTimer = nil
-	}
-	sc.facePatchRoot = nil
-	sc.facePatchIDs = nil
+	sc.stopFacePatchLocked()
 	sc.facePatchAt = time.Time{}
 	sink := s.screen
 	s.mu.Unlock()

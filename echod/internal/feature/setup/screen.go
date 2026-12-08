@@ -327,15 +327,7 @@ func sunSensors(w http.ResponseWriter) {
 		tr("web_screen_sunset_entity"), html.EscapeString(h.SunsetEntity), tr("web_screen_sun_note"))
 }
 
-// screenSummary is the line on the shut card: the clock style, and what the slideshow does.
-func screenSummary(styles []string, cur int, slideshow string, art bool) []string {
-	name := ""
-	if cur >= 0 && cur < len(styles) {
-		name = styles[cur]
-	}
-	return screenSummaryName(name, slideshow, art)
-}
-
+// screenSummaryName is the line on the shut card: the clock style, and what the slideshow does.
 func screenSummaryName(style, slideshow string, art bool) []string {
 	var out []string
 	if style != "" {

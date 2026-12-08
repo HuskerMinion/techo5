@@ -523,9 +523,9 @@ func ValidLook(look []byte, files map[string][]byte, opts LookOptions) error {
 	}
 	for i := range root.Slots {
 		s := &root.Slots[i]
-		if s.Block.Type == BlockImage && s.Block.Name != "" {
-			if _, ok := byName[s.Block.Name]; !ok {
-				errs = append(errs, badScene("slot %q names image %q, which is missing from the look's files", cmp.Or(s.ID, fmt.Sprintf("#%d", i)), s.Block.Name))
+		for _, imgName := range s.Block.Images() {
+			if _, ok := byName[imgName]; !ok {
+				errs = append(errs, badScene("slot %q names image %q, which is missing from the look's files", cmp.Or(s.ID, fmt.Sprintf("#%d", i)), imgName))
 			}
 		}
 	}

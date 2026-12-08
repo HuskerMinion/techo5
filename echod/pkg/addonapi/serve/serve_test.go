@@ -163,7 +163,7 @@ func everything(dir string) Grant {
 		Commands: []addonapi.Command{{Name: "next"}, {Name: "step", Args: map[string]addonapi.Arg{"to": {Type: addonapi.TypeString, Max: 4, Required: true}}}},
 		Entities: []addonapi.Entity{{Domain: addonapi.DomainSensor, ID: "step", Name: "Step", Text: true}, {Domain: addonapi.DomainButton, ID: "go", Name: "Go"}, {Domain: addonapi.DomainSwitch, ID: "lock", Name: "Lock"}},
 		Settings: &addonapi.Settings{Test: true, Fields: []addonapi.Setting{{Key: "token", Label: "Token", Type: addonapi.TypeSecret}}},
-		Files:    []string{"ding.wav", "notes.txt"}, BinDir: dir}
+		Files:    []string{"ding.wav", "notes.txt"}, BinDir: dir, Looks: true}
 }
 
 type rig struct {

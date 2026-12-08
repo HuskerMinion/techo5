@@ -114,24 +114,31 @@ func (r *deviceRadio) RadioStop() error {
 }
 
 // RadioStatus returns what the built-in radio is doing now, or the zero RadioState when nothing of
-// the built-in radio is playing.
+// the built-in radio is playing. When not live (only claiming), it returns only the chosen station
+// so overlaid metadata from other audio sources cannot leak through home.Get().Radio().
 func (r *deviceRadio) RadioStatus() addonapi.RadioState {
-	if !r.builtInActive() {
+	if r.b.following() || r.b.carried() {
 		return addonapi.RadioState{}
 	}
-	hr := r.b.radio()
 	live := r.b.live()
+	if !live {
+		if !r.b.claiming() {
+			return addonapi.RadioState{}
+		}
+		return addonapi.RadioState{Station: r.b.radio().Chosen}
+	}
+	hr := r.b.radio()
 	ownPlaying, _ := r.b.playing()
 	station := hr.Now
 	if station == "" {
 		station = hr.Chosen
 	}
 	return addonapi.RadioState{
-		Playing: live && ownPlaying,
+		Playing: ownPlaying,
 		Station: station,
 		Title:   hr.Title,
 		Artist:  hr.Artist,
-		Live:    live,
+		Live:    true,
 	}
 }
 

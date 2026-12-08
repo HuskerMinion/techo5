@@ -773,7 +773,7 @@ func digitKeys(root *Block) error {
 				n++
 			}
 		}
-		if digitKeypad(barFirst(b.Bar, b.Children)) {
+		if digitKeypad(barFirst(b.Bar, b.Children)) || canvasDigitKeypad(b.Slots) {
 			return badScene("a scene may not have %d rows of three buttons or chips, %d or more of them digits or drawn like digits: that is a PIN pad, which is the device's own", MaxKeypadRows, MinKeypadDigits)
 		}
 		for i := range b.Children {
@@ -850,6 +850,51 @@ func digitKeypad(blocks []Block) bool {
 			rows++
 			digits += inRow
 		}
+	}
+	return rows >= MaxKeypadRows && digits >= MinKeypadDigits
+}
+
+// canvasDigitKeypad reports whether a canvas's slots form a keypad of digits: MaxKeypadRows or
+// more horizontal rows of three short-labeled button or chip keys (icon-only keys aside), with
+// MinKeypadDigits or more of those keys digit-like. Slots whose vertical spans overlap belong to
+// the same row.
+func canvasDigitKeypad(slots []Slot) bool {
+	var keys []Slot
+	for _, s := range slots {
+		b := &s.Block
+		if (b.Type == BlockButton || b.Type == BlockChip) && keyLabel(b.Label) {
+			keys = append(keys, s)
+		}
+	}
+	if len(keys) < MaxKeypadRows*3 {
+		return false
+	}
+	slices.SortFunc(keys, func(a, b Slot) int {
+		if c := cmp.Compare(a.Box[1], b.Box[1]); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.Box[0], b.Box[0])
+	})
+	const eps = 1e-9
+	rows, digits := 0, 0
+	for i := 0; i < len(keys); {
+		rowEnd := keys[i].Box[1] + keys[i].Box[3]
+		j := i + 1
+		for j < len(keys) && keys[j].Box[1] < rowEnd-eps {
+			if end := keys[j].Box[1] + keys[j].Box[3]; end > rowEnd {
+				rowEnd = end
+			}
+			j++
+		}
+		if j-i == 3 {
+			rows++
+			for _, k := range keys[i:j] {
+				if digitLike(k.Block.Label) {
+					digits++
+				}
+			}
+		}
+		i = j
 	}
 	return rows >= MaxKeypadRows && digits >= MinKeypadDigits
 }

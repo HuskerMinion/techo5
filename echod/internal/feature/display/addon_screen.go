@@ -36,10 +36,11 @@ func (r *renderer) addonPage(s scene) {
 	if v.has {
 		if v.full && v.sc.Root.Type == addonapi.BlockCanvas {
 			content = image.Rect(0, 0, r.w, r.h)
+			lay = r.laidCanvas(&r.addon.page, v.id, v.sc, v.local, content, canvasSurface{full: true}, v.images)
 		} else {
 			chips, content = r.addonBarChips(&r.addon.bar, v.id, v.name, v.sc, bar, closeAt, content, pill)
+			lay = r.laid(&r.addon.page, v.id, v.sc, v.local, content, false, v.images)
 		}
-		lay = r.laid(&r.addon.page, v.id, v.sc, v.local, content, false, v.images)
 		if v.full {
 			lay.thumbClear = closeAt
 		}
@@ -219,7 +220,7 @@ func (d *Display) addonLineYields(p image.Point) bool {
 // addonFace draws the chosen add-on's page as the home screen: whole screen, no name bar, no ×,
 // with the optional small time overlay and the temporary style name tag after a swipe.
 func (r *renderer) addonFace(s scene) {
-	r.addonFaceDraw(s.addonFace, s.now, &r.addon, timersIn(s.timers), 0)
+	r.addonFaceDraw(s.addonFace, s.now, &r.addon, timersIn(s.timers), r.headerPillAt(s).Min.X)
 	r.styleNameTag(s)
 }
 
@@ -314,8 +315,9 @@ func (d *Display) addonFaceScene(s *scene, boring bool, now time.Time) {
 		d.addonFaceReason(addonapi.FaceReasonNight)
 		return
 	}
-	fullCover := !boring || s.redClock || s.sunrise > 0 || s.slideshowScreensaver != nil ||
-		s.pin.open || s.setupAsking || s.showVideoAsk || s.portal != nil || s.qrscan != nil || s.camtest != nil
+	fullCover := !boring || s.nowPlaying || s.redClock || s.sunrise > 0 || s.slideshowScreensaver != nil ||
+		s.pin.open || s.setupAsking || s.showVideoAsk || s.portal != nil || s.qrscan != nil || s.camtest != nil ||
+		(timerStyle() == timerBig && len(runningTimers(*s)) > 0)
 	if fullCover {
 		d.addonFaceClearDue()
 		d.addonFaceReason(addonapi.FaceReasonPreempted)

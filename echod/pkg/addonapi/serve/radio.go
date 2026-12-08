@@ -143,9 +143,6 @@ func (s *Server) radioOp(a *addon, req addonapi.Request) (any, error) {
 		if strings.TrimSpace(p.Station) == "" || strings.ContainsFunc(p.Station, control) {
 			return nil, bad("radio.play names a station from radio.list")
 		}
-		if s.Device.Quiet() && !s.consumeTapForMedia(a) {
-			return nil, addonapi.Errorf(addonapi.CodeBusy, "it is quiet hours on this device")
-		}
 		s.mu.Lock()
 		ok := a.radioPlays.take(s.Now())
 		s.mu.Unlock()
@@ -153,6 +150,9 @@ func (s *Server) radioOp(a *addon, req addonapi.Request) (any, error) {
 			s.strike(a)
 			return nil, addonapi.Errorf(addonapi.CodeRateLimited, "radio.play %d at once, then once every %v",
 				addonapi.RadioPlayBurst, addonapi.RadioPlayEvery)
+		}
+		if s.Device != nil && s.Device.Quiet() && !s.consumeTapForMedia(a) {
+			return nil, addonapi.Errorf(addonapi.CodeBusy, "it is quiet hours on this device")
 		}
 		if err := sink.RadioPlay(p.Station); err != nil {
 			return nil, err

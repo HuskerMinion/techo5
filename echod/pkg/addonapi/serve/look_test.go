@@ -34,11 +34,38 @@ func TestCanvasCapabilityAndSurface(t *testing.T) {
 		t.Fatalf("canvas on plain page: want bad_request, got %v", err)
 	}
 
-	// Face add-on (screen.face): accepted on page, refused on card.
+	// Face add-on without "looks": true in addon.json is refused with bad_request.
+	rNoLooksFace := newRig(t, func(dir string) Grant {
+		g := everything(dir)
+		g.Caps = []string{addonapi.CapScreen, addonapi.CapScreenFace}
+		g.Looks = false
+		return g
+	})
+	rNoLooksFace.s.SetScreen(&sink{})
+	cNoLooksFace := rNoLooksFace.dial()
+	if err := cNoLooksFace.SetScene(ctx(t), addonapi.OnPage, sampleCanvas()); code(err) != addonapi.CodeBadRequest {
+		t.Fatalf("canvas on face without looks=true: want bad_request, got %v", err)
+	}
+
+	// Full-screen add-on without "looks": true in addon.json is refused with bad_request.
+	rNoLooksFull := newRig(t, func(dir string) Grant {
+		g := everything(dir)
+		g.Caps = []string{addonapi.CapScreen, addonapi.CapScreenFull}
+		g.Looks = false
+		return g
+	})
+	rNoLooksFull.s.SetScreen(&sink{})
+	cNoLooksFull := rNoLooksFull.dial()
+	if err := cNoLooksFull.SetScene(ctx(t), addonapi.OnPage, sampleCanvas()); code(err) != addonapi.CodeBadRequest {
+		t.Fatalf("canvas on full page without looks=true: want bad_request, got %v", err)
+	}
+
+	// Face add-on (screen.face) with looks=true: accepted on page, refused on card.
 	rFace := newRig(t, func(dir string) Grant {
 		g := everything(dir)
 		g.Caps = []string{addonapi.CapScreen, addonapi.CapScreenFace}
 		g.FaceTime = true
+		g.Looks = true
 		return g
 	})
 	rFace.s.SetScreen(&sink{})

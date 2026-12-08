@@ -237,8 +237,13 @@ func (p *paint) layoutScene(root *addonapi.Block, room image.Rectangle, card boo
 // layoutSceneAs is layoutScene for a line card as well (line, addonapi.FormLine): each of its texts one
 // line, and the layout as wide as what it holds (sceneLayout.width), for the line to be no wider.
 func (p *paint) layoutSceneAs(root *addonapi.Block, room image.Rectangle, card, line bool, imgs sceneImages) *sceneLayout {
+	return p.layoutSceneFor(root, room, card, line, canvasSurface{}, imgs)
+}
+
+// layoutSceneFor is layoutSceneAs with explicit canvas surface constraints for look1 canvas roots.
+func (p *paint) layoutSceneFor(root *addonapi.Block, room image.Rectangle, card, line bool, surf canvasSurface, imgs sceneImages) *sceneLayout {
 	if root.Type == addonapi.BlockCanvas {
-		return p.layoutCanvas(root, room, imgs)
+		return p.layoutCanvasFor(root, room, surf, imgs)
 	}
 	l := &sceneLayouter{p: p, m: p.sceneMetrics(), k: p.faceKey(), card: card, line: line, imgs: imgs, out: &sceneLayout{font: p.faceKey()}}
 	l.imageH = room.Dy() * 6 / 10
@@ -295,20 +300,26 @@ func (l *sceneLayouter) textLines(b *addonapi.Block, f font.Face, w int) []strin
 	if l.line {
 		most = 1 // a line card's words, as addonapi checks them, are one line each
 	}
+	return l.p.wrapBlockText(b, f, w, most)
+}
+
+// wrapBlockText wraps b.Text into lines at most w pixels wide in f, preserving explicit newlines
+// and capping to most lines (when most > 0) with an ellipsis on the last line.
+func (p *paint) wrapBlockText(b *addonapi.Block, f font.Face, w, most int) []string {
 	var lines []string
 	for _, para := range strings.Split(b.Text, "\n") {
 		if strings.TrimSpace(para) == "" {
 			lines = append(lines, "")
 			continue
 		}
-		lines = append(lines, l.p.wrapLines(f, para, max(w, 1))...)
+		lines = append(lines, p.wrapLines(f, para, max(w, 1))...)
 	}
 	if most > 0 && len(lines) > most {
 		rest := strings.Join(lines[most-1:], " ")
-		lines = append(lines[:most-1], l.p.fit(f, rest+" …", w))
+		lines = append(lines[:most-1], p.fit(f, rest+" …", w))
 	}
 	for i, ln := range lines {
-		lines[i] = l.p.fit(f, ln, w)
+		lines[i] = p.fit(f, ln, w)
 	}
 	return lines
 }

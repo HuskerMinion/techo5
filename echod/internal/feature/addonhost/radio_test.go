@@ -110,9 +110,16 @@ func TestDeviceRadioAndHostGrant(t *testing.T) {
 	if err := dr.RadioPlay("KEXP 90.3"); err != nil {
 		t.Fatalf("RadioPlay(listed): %v", err)
 	}
-	// Claiming (station asked, stream not yet live): active so status names Chosen and stop works.
-	if st := dr.RadioStatus(); st.Playing || st.Live || st.Station != "KEXP 90.3" {
-		t.Fatalf("status while claiming = %+v", st)
+	// Claiming (station asked, stream not yet live): active so status names Chosen and stop works,
+	// and never leaks another source's overlaid Now/Title/Artist metadata.
+	fb.mu.Lock()
+	fb.hr.Now = "Bluetooth Phone"
+	fb.hr.Title = "Private Podcast"
+	fb.hr.Artist = "Other Source"
+	fb.mu.Unlock()
+	wantClaim := addonapi.RadioState{Station: "KEXP 90.3"}
+	if st := dr.RadioStatus(); st != wantClaim {
+		t.Fatalf("status while claiming = %+v, want %+v (must not leak overlaid metadata)", st, wantClaim)
 	}
 
 	// Live built-in radio playing: full metadata reported.

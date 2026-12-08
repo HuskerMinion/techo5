@@ -261,11 +261,18 @@ type addonLayKey struct {
 	card            bool
 	night           bool
 	line            bool
+	canvas          canvasSurface
 }
 
 // laid is the layout of sc in room, made again only when something it was made for changed.
 func (r *paint) laid(kept *addonLaid, id string, sc hostScene, local uint64, room image.Rectangle, card bool, imgs sceneImages) *sceneLayout {
-	return r.laidAt(kept, id, sc, local, room, card, false, imgs)
+	return r.laidAtFor(kept, id, sc, local, room, card, false, canvasSurface{}, imgs)
+}
+
+// laidCanvas is laid with explicit canvas surface constraints (face / full / showTime) for look1
+// canvas roots.
+func (r *paint) laidCanvas(kept *addonLaid, id string, sc hostScene, local uint64, room image.Rectangle, surf canvasSurface, imgs sceneImages) *sceneLayout {
+	return r.laidAtFor(kept, id, sc, local, room, false, false, surf, imgs)
 }
 
 // laidAt is laid for a card over the night clock as well (night): laid out without what can be
@@ -274,14 +281,18 @@ func (r *paint) laid(kept *addonLaid, id string, sc hostScene, local uint64, roo
 // local is the generation of the numbers the screen shows for its steppers ahead of the add-on
 // (addonUI.steppers), which sc has in it already: a tap's new number is laid out at once.
 func (r *paint) laidAt(kept *addonLaid, id string, sc hostScene, local uint64, room image.Rectangle, card, night bool, imgs sceneImages) *sceneLayout {
+	return r.laidAtFor(kept, id, sc, local, room, card, night, canvasSurface{}, imgs)
+}
+
+func (r *paint) laidAtFor(kept *addonLaid, id string, sc hostScene, local uint64, room image.Rectangle, card, night bool, surf canvasSurface, imgs sceneImages) *sceneLayout {
 	line := card && sc.Form == addonapi.FormLine
-	k := addonLayKey{id, sc.Rev, sc.Images, local, room, r.faceKey(), card, night, line}
+	k := addonLayKey{id, sc.Rev, sc.Images, local, room, r.faceKey(), card, night, line, surf}
 	if kept.lay == nil || kept.key != k {
 		root := sc.Root
 		if night {
 			root = withoutPressable(root)
 		}
-		kept.key, kept.lay = k, r.layoutSceneAs(&root, room, card, line, imgs)
+		kept.key, kept.lay = k, r.layoutSceneFor(&root, room, card, line, surf, imgs)
 		// A tap found in this layout is a tap on this revision of the scene (serve.Server.Touch).
 		kept.lay.rev = sc.Rev
 	}
@@ -462,7 +473,9 @@ func (r *paint) addonBarChips(kept *addonLaid, id, name string, sc hostScene, ba
 				room.Max.X = stop
 			} else if stop < room.Max.X {
 				corner, _ := r.addonFullRooms()
-				room = room.Add(image.Pt(0, corner.Max.Y+gap-room.Min.Y))
+				if below := corner.Max.Y + gap; below > room.Min.Y {
+					room = room.Add(image.Pt(0, below-room.Min.Y))
+				}
 			}
 		}
 		if r.round && want < content.Dx() {

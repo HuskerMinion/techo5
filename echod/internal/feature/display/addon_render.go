@@ -93,12 +93,14 @@ func RenderAddonSceneAs(screen, name, on, form string, held, full bool, root add
 			closeAt = image.Rectangle{}
 		}
 		var chips *sceneLayout
+		var lay *sceneLayout
 		if full && root.Type == addonapi.BlockCanvas {
 			content = image.Rect(0, 0, size.X, size.Y)
+			lay = p.laidCanvas(&drawn.page, "addon", sc, 0, content, canvasSurface{full: true}, images)
 		} else {
 			chips, content = p.addonBarChips(&drawn.bar, "addon", name, sc, bar, closeAt, content, 0)
+			lay = p.laid(&drawn.page, "addon", sc, 0, content, false, images)
 		}
-		lay := p.laid(&drawn.page, "addon", sc, 0, content, false, images)
 		p.drawScene(lay, nil, image.Point{}, pal, timers, picturesNow)
 		if full {
 			// The chips' row first: the way out is drawn after everything on the page.

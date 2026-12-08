@@ -1,6 +1,7 @@
 package serve
 
 import (
+	"sync"
 	"testing"
 	"time"
 
@@ -182,5 +183,118 @@ func TestFacePatchMergedAndTouch(t *testing.T) {
 	scAfter, _ := r.s.Scene("meals", addonapi.OnPage)
 	if a, _ := scAfter.Root.Find("a"); a.Text != "a3" {
 		t.Fatalf("buffered face patch not flushed on leaving shown: a=%q", a.Text)
+	}
+}
+
+// A patch arriving after SetFaceState(Shown=false) flips status but before flushFacePatch takes
+// a.sceneMu folds the pending patch's ids, clears the pending patch and timer, and is not
+// overwritten by the later flush; and a stale timer generation does not flush a newer batch early.
+func TestFacePatchLeaveRaceAndStaleTimer(t *testing.T) {
+	oldEvery := facePatchEvery
+	facePatchEvery = 10 * time.Second
+	t.Cleanup(func() { facePatchEvery = oldEvery })
+
+	r, _, c := screenRig(t)
+	r.freeze()
+	// The rig's hello ran on the real clock: move the frozen one past it, so the rate limit's
+	// window does not see this test's requests as made before those.
+	r.advance(time.Since(r.s.Now()) + time.Hour)
+	root := addonapi.Column(
+		addonapi.Block{Type: addonapi.BlockText, ID: "a", Text: "a0"},
+		addonapi.Block{Type: addonapi.BlockText, ID: "b", Text: "b0"},
+		addonapi.Button("play", "Play", ""),
+	)
+	if err := c.SetScene(ctx(t), addonapi.OnPage, root); err != nil {
+		t.Fatal(err)
+	}
+	r.s.SetFaceState("meals", true, addonapi.FaceReasonShown)
+	_ = nextFaceEvent(t, c, addonapi.EventFaceState)
+
+	// First patch commits immediately; second patch is buffered with a timer.
+	if err := c.PatchScene(ctx(t), addonapi.OnPage, "a", addonapi.Block{Type: addonapi.BlockText, ID: "a", Text: "a1"}); err != nil {
+		t.Fatal(err)
+	}
+	r.advance(time.Millisecond)
+	if err := c.PatchScene(ctx(t), addonapi.OnPage, "a", addonapi.Block{Type: addonapi.BlockText, ID: "a", Text: "a2"}); err != nil {
+		t.Fatal(err)
+	}
+
+	r.s.mu.Lock()
+	a := r.s.addons["meals"]
+	oldGen := a.screen.facePatchGen
+	// Simulate the window after SetFaceState flipped Shown=false and released s.mu, before
+	// flushFacePatch acquires a.sceneMu: a newer patch ("b") arrives and commits via !Shown.
+	a.face.status.Shown = false
+	r.s.mu.Unlock()
+
+	if err := c.PatchScene(ctx(t), addonapi.OnPage, "b", addonapi.Block{Type: addonapi.BlockText, ID: "b", Text: "b2"}); err != nil {
+		t.Fatal(err)
+	}
+	// Now the racing flushFacePatch runs and must NOT overwrite the newer patch.
+	r.s.flushFacePatch(a)
+	sc, _ := r.s.Scene("meals", addonapi.OnPage)
+	if av, _ := sc.Root.Find("a"); av.Text != "a2" {
+		t.Fatalf("after racing flush, a = %q, want a2", av.Text)
+	}
+	if bv, _ := sc.Root.Find("b"); bv.Text != "b2" {
+		t.Fatalf("after racing flush, b = %q, want b2 (newer patch was lost)", bv.Text)
+	}
+
+	// Re-enter shown and buffer a new batch; firing the stale oldGen timer must not flush it early.
+	r.s.SetFaceState("meals", true, addonapi.FaceReasonShown)
+	_ = nextFaceEvent(t, c, addonapi.EventFaceState)
+	r.advance(time.Millisecond)
+	if err := c.PatchScene(ctx(t), addonapi.OnPage, "a", addonapi.Block{Type: addonapi.BlockText, ID: "a", Text: "a3"}); err != nil {
+		t.Fatal(err)
+	}
+	revBefore := sc.Rev
+	r.s.flushFacePatchGen(a, oldGen)
+	scStill, _ := r.s.Scene("meals", addonapi.OnPage)
+	if scStill.Rev != revBefore {
+		t.Fatalf("stale timer generation flushed newer batch early: rev %d -> %d", revBefore, scStill.Rev)
+	}
+}
+
+// Concurrent SetFaceState calls emit face.state events in serialized order matching the final
+// face.status.
+func TestSetFaceStateSerializedOrder(t *testing.T) {
+	r, _, c := screenRig(t)
+	var wg sync.WaitGroup
+	for i := range 20 {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			if i%2 == 0 {
+				r.s.SetFaceState("meals", true, addonapi.FaceReasonShown)
+			} else {
+				r.s.SetFaceState("meals", false, addonapi.FaceReasonPreempted)
+			}
+		}(i)
+	}
+	wg.Wait()
+	// Set a final distinct state (night) and verify the last face.state event matches face.status.
+	r.s.SetFaceState("meals", false, addonapi.FaceReasonNight)
+	want := addonapi.FaceStatus{Chosen: true, Shown: false, Reason: addonapi.FaceReasonNight}
+	var last addonapi.FaceStatus
+	deadline := time.After(5 * time.Second)
+	for last != want {
+		select {
+		case ev := <-c.Events():
+			if ev.Event != addonapi.EventFaceState {
+				continue
+			}
+			if err := ev.Decode(&last); err != nil {
+				t.Fatal(err)
+			}
+		case <-deadline:
+			t.Fatalf("last face.state = %+v, never reached %+v", last, want)
+		}
+	}
+	got, err := c.FaceStatus(ctx(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != want {
+		t.Fatalf("face.status = %+v, want %+v", got, want)
 	}
 }

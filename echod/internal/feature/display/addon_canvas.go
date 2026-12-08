@@ -24,8 +24,23 @@ import (
 //     decoded background pixels under its box at the screen's size; any slot that fails is drawn
 //     in the theme's text color on a soft dark rounded backing so it is never unreadable.
 
-// layoutCanvas lays out a root BlockCanvas filling room (the whole screen on a face or full page).
+// canvasSurface describes which device-owned areas a canvas layout must keep grown tap targets
+// clear of: a home face, a full-screen page, and/or the face's small time overlay.
+type canvasSurface struct {
+	face     bool
+	full     bool
+	showTime bool
+}
+
+// layoutCanvas lays out a root BlockCanvas filling room with default home-face constraints.
 func (p *paint) layoutCanvas(root *addonapi.Block, room image.Rectangle, imgs sceneImages) *sceneLayout {
+	return p.layoutCanvasFor(root, room, canvasSurface{face: true}, imgs)
+}
+
+// layoutCanvasFor lays out a root BlockCanvas filling room (the whole screen on a face or full
+// page), keeping grown tap targets inside room (and the Spot's circle) and clear of surf's
+// device-owned zones.
+func (p *paint) layoutCanvasFor(root *addonapi.Block, room image.Rectangle, surf canvasSurface, imgs sceneImages) *sceneLayout {
 	k := p.faceKey()
 	if root.Font != "" && skinKnownFont(root.Font) {
 		k.name = root.Font
@@ -46,11 +61,12 @@ func (p *paint) layoutCanvas(root *addonapi.Block, room image.Rectangle, imgs sc
 		pic.slot = "__canvas_bg__"
 		l.out.bg = pic
 	}
+	zones := p.canvasReservedZones(room, surf)
 	for i := range root.Slots {
 		s := &root.Slots[i]
 		box := slotPixelRect(room, s.Box)
 		if isTappableSlot(&s.Block) {
-			box = growTappableBox(box, room, l.m.button)
+			box = growTappableBox(box, room, l.m.button, p.round, zones)
 		}
 		start := len(l.out.boxes)
 		l.within(box, func() { l.place(&s.Block, box) })
@@ -104,15 +120,42 @@ func isTappableSlot(b *addonapi.Block) bool {
 	return false
 }
 
-// growTappableBox enlarges r around its center to at least minSide pixels in both width and height,
-// shifted as needed to stay completely inside room.
-func growTappableBox(r, room image.Rectangle, minSide int) image.Rectangle {
-	w := min(max(r.Dx(), minSide), room.Dx())
-	h := min(max(r.Dy(), minSide), room.Dy())
-	cx := r.Min.X + r.Dx()/2
-	cy := r.Min.Y + r.Dy()/2
-	x0 := cx - w/2
-	y0 := cy - h/2
+// canvasReservedZones returns the device-owned pixel rectangles that grown tap targets must stay
+// clear of on surf, matching pkg/addonapi/look.go's reservedZones.
+func (p *paint) canvasReservedZones(room image.Rectangle, surf canvasSurface) []image.Rectangle {
+	if !surf.face && !surf.full {
+		surf.face = true
+	}
+	var zones []image.Rectangle
+	if p.round {
+		if surf.showTime {
+			zones = append(zones, slotPixelRect(room, [4]float64{166.0 / 480.0, 28.0 / 480.0, 148.0 / 480.0, 38.0 / 480.0}))
+		}
+		if surf.full {
+			zones = append(zones, slotPixelRect(room, [4]float64{214.0 / 480.0, 418.0 / 480.0, 52.0 / 480.0, 52.0 / 480.0}))
+		}
+		return zones
+	}
+	if surf.face {
+		halfW := p.s(220)
+		mid := room.Min.X + room.Dx()/2
+		zones = append(zones, image.Rect(mid-halfW, room.Min.Y, mid+halfW, room.Min.Y+p.s(36)))
+	}
+	if surf.full {
+		rw := p.s(460)
+		zones = append(zones, image.Rect(room.Max.X-rw, room.Min.Y, room.Max.X, room.Min.Y+p.s(60)))
+	}
+	if surf.showTime {
+		in := p.s(14)
+		zones = append(zones, image.Rect(room.Min.X+in, room.Min.Y+in, room.Min.X+in+p.s(184), room.Min.Y+in+p.s(48)))
+	}
+	return zones
+}
+
+// clampToRoom shifts r inside room without shrinking it unless it exceeds room's size.
+func clampToRoom(r, room image.Rectangle) image.Rectangle {
+	w, h := min(r.Dx(), room.Dx()), min(r.Dy(), room.Dy())
+	x0, y0 := r.Min.X, r.Min.Y
 	if x0 < room.Min.X {
 		x0 = room.Min.X
 	}
@@ -126,6 +169,168 @@ func growTappableBox(r, room image.Rectangle, minSide int) image.Rectangle {
 		y0 = room.Max.Y - h
 	}
 	return image.Rect(x0, y0, x0+w, y0+h)
+}
+
+// rectInCircle reports whether all four corners of r lie inside the circle inscribed in room.
+func rectInCircle(r, room image.Rectangle) bool {
+	cx := float64(room.Min.X) + float64(room.Dx())/2
+	cy := float64(room.Min.Y) + float64(room.Dy())/2
+	rad := float64(min(room.Dx(), room.Dy())) / 2
+	maxR2 := rad*rad + 1e-6
+	for _, pt := range [4][2]float64{
+		{float64(r.Min.X), float64(r.Min.Y)},
+		{float64(r.Max.X), float64(r.Min.Y)},
+		{float64(r.Min.X), float64(r.Max.Y)},
+		{float64(r.Max.X), float64(r.Max.Y)},
+	} {
+		dx, dy := pt[0]-cx, pt[1]-cy
+		if dx*dx+dy*dy > maxR2 {
+			return false
+		}
+	}
+	return true
+}
+
+// shiftIntoCircle shifts r radially toward room's center so all four corners lie inside the
+// inscribed circle without shrinking r when its dimensions fit inside the circle.
+func shiftIntoCircle(r, room image.Rectangle) image.Rectangle {
+	if rectInCircle(r, room) {
+		return r
+	}
+	cx := float64(room.Min.X) + float64(room.Dx())/2
+	cy := float64(room.Min.Y) + float64(room.Dy())/2
+	rad := float64(min(room.Dx(), room.Dy())) / 2
+	w, h := r.Dx(), r.Dy()
+	hw, hh := float64(w)/2, float64(h)/2
+	if hw*hw+hh*hh > rad*rad {
+		x0 := int(math.Round(cx - hw))
+		y0 := int(math.Round(cy - hh))
+		return clampToRoom(image.Rect(x0, y0, x0+w, y0+h), room)
+	}
+	bx := float64(r.Min.X) + hw
+	by := float64(r.Min.Y) + hh
+	ux, uy := bx-cx, by-cy
+	ox, oy := math.Abs(ux), math.Abs(uy)
+	a := ox*ox + oy*oy
+	b := ox*hw + oy*hh
+	c := hw*hw + hh*hh - rad*rad
+	t := 0.0
+	if a > 0 {
+		disc := max(b*b-a*c, 0)
+		t = min(max((-b+math.Sqrt(disc))/a, 0), 1)
+	}
+	x0 := int(math.Round(cx + ux*t - hw))
+	y0 := int(math.Round(cy + uy*t - hh))
+	out := clampToRoom(image.Rect(x0, y0, x0+w, y0+h), room)
+	// Step 1 px toward center if integer rounding put a corner just outside the circle.
+	for range 4 {
+		if rectInCircle(out, room) {
+			break
+		}
+		dx, dy := 0, 0
+		if out.Min.X+w/2 > int(cx) {
+			dx = -1
+		} else if out.Min.X+w/2 < int(cx) {
+			dx = 1
+		}
+		if out.Min.Y+h/2 > int(cy) {
+			dy = -1
+		} else if out.Min.Y+h/2 < int(cy) {
+			dy = 1
+		}
+		if dx == 0 && dy == 0 {
+			break
+		}
+		out = out.Add(image.Pt(dx, dy))
+	}
+	return out
+}
+
+func overlapsAny(r image.Rectangle, zones []image.Rectangle) bool {
+	for _, z := range zones {
+		if r.Overlaps(z) {
+			return true
+		}
+	}
+	return false
+}
+
+func rectShiftDist(a, b image.Rectangle) int {
+	dx := (a.Min.X + a.Max.X) - (b.Min.X + b.Max.X)
+	dy := (a.Min.Y + a.Max.Y) - (b.Min.Y + b.Max.Y)
+	return dx*dx + dy*dy
+}
+
+// growTappableBox enlarges r around its center to at least minSide pixels in both width and height,
+// shifting it inside room (and inside the Spot's circle when round is true) and clear of every
+// reserved zone rather than shrinking below minSide where possible.
+func growTappableBox(r, room image.Rectangle, minSide int, round bool, zones []image.Rectangle) image.Rectangle {
+	w := min(max(r.Dx(), minSide), room.Dx())
+	h := min(max(r.Dy(), minSide), room.Dy())
+	cx := r.Min.X + r.Dx()/2
+	cy := r.Min.Y + r.Dy()/2
+	box := clampToRoom(image.Rect(cx-w/2, cy-h/2, cx-w/2+w, cy-h/2+h), room)
+	if round {
+		box = shiftIntoCircle(box, room)
+	}
+	valid := func(cand image.Rectangle) bool {
+		return cand.In(room) && (!round || rectInCircle(cand, room)) && !overlapsAny(cand, zones)
+	}
+	if valid(box) {
+		return box
+	}
+	// Try shifting box edge-adjacent to reserved zones (and combinations) so the full grown button
+	// size stays inside the allowed area with the smallest displacement from box.
+	best := image.Rectangle{}
+	bestDist := math.MaxInt
+	tryCand := func(x0, y0 int) {
+		cand := image.Rect(x0, y0, x0+w, y0+h)
+		if round && !rectInCircle(cand, room) {
+			cand = shiftIntoCircle(cand, room)
+		}
+		if !valid(cand) {
+			return
+		}
+		if d := rectShiftDist(cand, box); d < bestDist {
+			best, bestDist = cand, d
+		}
+	}
+	xs := []int{box.Min.X}
+	ys := []int{box.Min.Y}
+	for _, z := range zones {
+		xs = append(xs, z.Min.X-w, z.Max.X)
+		ys = append(ys, z.Min.Y-h, z.Max.Y)
+	}
+	for _, x0 := range xs {
+		for _, y0 := range ys {
+			tryCand(x0, y0)
+		}
+	}
+	if !best.Empty() {
+		return best
+	}
+	// No full-size shift fits (e.g. a narrow gap between reserved zones or near the circle rim):
+	// trim grown edges back toward the already-valid original r.
+	trimmed := box
+	for _, z := range zones {
+		if !trimmed.Overlaps(z) {
+			continue
+		}
+		switch {
+		case r.Max.Y <= z.Min.Y:
+			trimmed.Max.Y = min(trimmed.Max.Y, z.Min.Y)
+		case r.Min.Y >= z.Max.Y:
+			trimmed.Min.Y = max(trimmed.Min.Y, z.Max.Y)
+		case r.Max.X <= z.Min.X:
+			trimmed.Max.X = min(trimmed.Max.X, z.Min.X)
+		case r.Min.X >= z.Max.X:
+			trimmed.Min.X = max(trimmed.Min.X, z.Max.X)
+		}
+	}
+	if valid(trimmed) {
+		return trimmed
+	}
+	return r
 }
 
 // rgb24 packs a color.RGBA into 0xRRGGBB for palette/skinpack contrast helpers.
@@ -186,11 +391,19 @@ func (p *paint) drawCanvasText(box *sceneBox, r, room image.Rectangle, pal scene
 	}
 	inner := image.Rect(r.Min.X+padX, r.Min.Y, r.Max.X-padX, r.Max.Y)
 	lh, asc := lineH(box.face), box.face.Metrics().Ascent.Ceil()
+	lines := box.lines
+	if padX > 0 {
+		most := box.b.MaxLines
+		if most == 0 && lh > 0 {
+			most = max(inner.Dy()/lh, 1)
+		}
+		lines = p.wrapBlockText(box.b, box.face, inner.Dx(), most)
+	}
 	top := inner.Min.Y
-	if totalH := len(box.lines) * lh; totalH < inner.Dy() {
+	if totalH := len(lines) * lh; totalH < inner.Dy() {
 		top += (inner.Dy() - totalH) / 2
 	}
-	for i, ln := range box.lines {
+	for i, ln := range lines {
 		w := p.width(box.face, ln)
 		x := inner.Min.X
 		switch box.b.Align {

@@ -5,7 +5,6 @@ package display
 import (
 	"fmt"
 	"image"
-	"image/color"
 	"log/slog"
 	"slices"
 	"strings"
@@ -278,8 +277,13 @@ type addonFaceFrame struct {
 	reason string
 }
 
-// addonFaceOff records that the screen is off in this frame.
-func (d *Display) addonFaceOff() { d.addonFaceReason(addonapi.FaceReasonOff) }
+// addonFaceOff records that the screen is off in this frame and forgets any drawn face tap map.
+func (d *Display) addonFaceOff() {
+	d.addonFaceReason(addonapi.FaceReasonOff)
+	if d.r != nil {
+		d.r.addonForgetFace(&d.r.addon, true)
+	}
+}
 
 // addonFaceReason records why the chosen face is not shown in this frame (off, night, preempted).
 func (d *Display) addonFaceReason(reason string) {
@@ -404,8 +408,8 @@ func (p *paint) faceTimeBox(txt string) (font.Face, image.Rectangle, int, int) {
 }
 
 // drawFaceTime draws the small time overlay requested by addon.json "face": {"time": true}, in the
-// skin's text color on a soft dark rounded backing: top left on a Show, centered at the top of the
-// circle on the Spot.
+// theme's text color on a soft rounded backing in the theme's ground color: top left on a Show,
+// centered at the top of the circle on the Spot.
 func (p *paint) drawFaceTime(now time.Time) {
 	txt := clockText(now)
 	if txt == "" {
@@ -415,12 +419,11 @@ func (p *paint) drawFaceTime(now time.Time) {
 	f, box, padX, padY := p.faceTimeBox(txt)
 	rad := float64(box.Dy()) / 2
 	x0, y0, x1, y1 := rectF(box)
-	back := color.RGBA{0, 0, 0, 255}
 	for y := box.Min.Y - 1; y <= box.Max.Y; y++ {
 		for x := box.Min.X - 1; x <= box.Max.X; x++ {
 			cov := clamp01(0.5 - rrDist(float64(x)+0.5, float64(y)+0.5, x0, y0, x1, y1, rad))
 			if cov > 0 {
-				p.blendAt(x, y, back, cov*0.58)
+				p.blendAt(x, y, pal.ground, cov*0.80)
 			}
 		}
 	}
@@ -445,9 +448,8 @@ func (p *paint) addonFaceDraw(v *addonFaceView, now time.Time, drawn *addonDrawn
 			c, half := p.w/2, 160
 			content = image.Rect(c-half, p.h/2-half, c+half, p.h/2+half)
 		}
-		chips, content = p.addonBarChips(&drawn.faceBar, v.id, v.name, v.sc, image.Rectangle{}, image.Rectangle{}, content, pillX)
-		// A plain page starts below the small time, so the time never covers its first line. A
-		// canvas places its own slots and leaves room for the time itself.
+		// A plain page starts below the small time, so the time never covers its bar chips or its
+		// first line. A canvas places its own slots and leaves room for the time itself.
 		if v.showTime {
 			if txt := clockText(now); txt != "" {
 				_, box, _, _ := p.faceTimeBox(txt)
@@ -456,8 +458,15 @@ func (p *paint) addonFaceDraw(v *addonFaceView, now time.Time, drawn *addonDrawn
 				}
 			}
 		}
+		// If the small time already pushed content below the Show's top status pill band (36 px),
+		// bar chips sit clear of the pill and may use the full width.
+		chipPillX := pillX
+		if !p.round && content.Min.Y >= p.s(36) {
+			chipPillX = 0
+		}
+		chips, content = p.addonBarChips(&drawn.faceBar, v.id, v.name, v.sc, image.Rectangle{}, image.Rectangle{}, content, chipPillX)
 	}
-	lay := p.laid(&drawn.face, v.id, v.sc, v.local, content, false, v.images)
+	lay := p.laidCanvas(&drawn.face, v.id, v.sc, v.local, content, canvasSurface{face: true, showTime: v.showTime}, v.images)
 	p.drawScene(lay, v.scrolls[:], image.Point{}, pal, timers, v.pics)
 	if chips != nil {
 		p.drawScene(chips, nil, image.Point{}, pal, nil, nil)

@@ -236,12 +236,13 @@ func (r *roundRenderer) addonPageSpot(s roundScene) {
 	if v.has {
 		if v.full && v.sc.Root.Type == addonapi.BlockCanvas {
 			content = image.Rect(0, 0, r.w, r.h)
+			lay = r.laidCanvas(&r.addon.page, v.id, v.sc, v.local, content, canvasSurface{full: true}, v.images)
 		} else {
 			// The round face's bar has no room beside the name: bar chips are a row at the top of the
 			// content.
 			chips, content = r.addonBarChips(&r.addon.bar, v.id, v.name, v.sc, bar, closeAt, content, 0)
+			lay = r.laid(&r.addon.page, v.id, v.sc, v.local, content, false, v.images)
 		}
-		lay = r.laid(&r.addon.page, v.id, v.sc, v.local, content, false, v.images)
 		r.drawScene(lay, v.scrolls[:], image.Point{}, pal, timersIn(s.timers), v.pics)
 	} else {
 		f := sceneFace(r.faceKey(), r.sceneMetrics().text[1], false)

@@ -1858,9 +1858,12 @@ func (d *Display) gesture(g touch.Gesture) {
 		return
 	}
 	// An add-on home face: edge swipes keep opening the sheet, drawer and dashboard as on the clock;
-	// taps go to the add-on's blocks and do nothing elsewhere; sideways swipes step Clock style when
-	// "Swipe between clock styles" is on, or go to the add-on as swipe when it is off.
+	// taps on clock overlays drawn over the face (weather alert badge, running timers, music strip)
+	// keep acting on them; taps on the face go to the add-on's blocks and do nothing elsewhere;
+	// sideways swipes step Clock style when "Swipe between clock styles" is on, or go to the add-on
+	// as swipe when it is off.
 	if d.addonFaceShowing() {
+		pt := image.Pt(g.X, g.Y)
 		switch {
 		case g.Kind == touch.SwipeDown && g.Y < topEdge:
 			// Top edge swipe opens the settings sheet, as on the clock.
@@ -1873,6 +1876,25 @@ func (d *Display) gesture(g touch.Gesture) {
 			if d.addonFaceGesture(g) {
 				return
 			}
+		case g.Kind == touch.Tap && d.r != nil && d.r.badgeTapped(pt):
+			if !d.OpenAlert(0) {
+				d.addonFaceGesture(g)
+			}
+			return
+		case g.Kind == touch.Tap && d.r != nil && d.r.timersTapped(pt):
+			if d.OpenSheet("alarms") {
+				slog.Info("screen: timers by touch")
+				return
+			}
+			d.addonFaceGesture(g)
+			return
+		case g.Kind == touch.Tap && d.r != nil && func() bool {
+			d.mu.Lock()
+			strip := d.showingStrip
+			d.mu.Unlock()
+			return strip && pt.In(d.r.stripRect())
+		}():
+			// Music strip along the foot takes its own taps over the face, as over the clock.
 		default:
 			if d.addonFaceGesture(g) || g.Kind == touch.Hold {
 				return
@@ -3712,7 +3734,7 @@ func (d *Display) frame() (next time.Duration) {
 	d.clockUp = d.clockUp && s.slideshowScreensaver == nil
 	d.mu.Unlock()
 	// An add-on home face in the clock's place (addon_face.go), before its own card is suppressed.
-	d.addonFaceScene(&s, boring, now)
+	d.addonFaceScene(&s, boring && !s.nowPlaying, now)
 	// The newest add-on card, on the clock or the night clock (addon_screen.go).
 	d.addonCardScene(&s, boring && !s.nowPlaying && !s.strip)
 	// Holds go to Home Assistant only on the plain clock: not over the screensaver, the light before an

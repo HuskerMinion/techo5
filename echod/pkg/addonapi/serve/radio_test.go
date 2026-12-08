@@ -271,6 +271,44 @@ func TestRadioPlayRateLimit(t *testing.T) {
 	}
 }
 
+// A radio.play refused as rate_limited during quiet hours must not spend the owner's tap window,
+// and radio.play must not panic when Server.Device is nil.
+func TestRadioPlayRateLimitPreservesQuietTapAndNilDevice(t *testing.T) {
+	r := newRig(t, everything)
+	r.freeze()
+	r.s.SetRadio(newFakeRadioSink())
+	c := r.dial()
+
+	// Exhaust the burst while not quiet.
+	for i := range addonapi.RadioPlayBurst {
+		if err := c.RadioPlay(ctx(t), "KEXP 90.3"); err != nil {
+			t.Fatalf("burst play %d: %v", i+1, err)
+		}
+	}
+	// Turn on quiet hours and register an on-device tap.
+	r.d.mu.Lock()
+	r.d.quiet = true
+	r.d.mu.Unlock()
+	r.s.Asked("meals")
+
+	// A rate-limited call must return rate_limited without consuming the quiet-hours tap.
+	if err := c.RadioPlay(ctx(t), "KEXP 90.3"); code(err) != addonapi.CodeRateLimited {
+		t.Fatalf("rate-limited play in quiet hours: %v, want rate_limited", err)
+	}
+	// Advance until the rate-limit bucket refills (still within the 5 s tap window: 5 s == 5 s).
+	r.advance(addonapi.RadioPlayEvery)
+	if err := c.RadioPlay(ctx(t), "KCRW 89.9"); err != nil {
+		t.Fatalf("radio.play after refill with unspent quiet tap: %v", err)
+	}
+
+	// Nil Device must not panic in OpRadioPlay.
+	r.s.Device = nil
+	r.advance(addonapi.RadioPlayEvery)
+	if err := c.RadioPlay(ctx(t), "KEXP 90.3"); err != nil {
+		t.Fatalf("radio.play with nil Device: %v", err)
+	}
+}
+
 // radio.state coalesces bursts of changes, suppresses unchanged duplicates, and is delivered only
 // to add-ons granted radio.control.
 func TestRadioStateCoalescingAndCapabilityGate(t *testing.T) {

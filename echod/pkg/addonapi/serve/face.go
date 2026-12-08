@@ -63,6 +63,8 @@ func (s *Server) SetFaceState(chosenID string, shown bool, reason string) {
 		id string
 		st addonapi.FaceStatus
 	}
+	s.faceMu.Lock()
+	defer s.faceMu.Unlock()
 	var tell []notice
 	var flush []*addon
 	s.mu.Lock()
@@ -101,32 +103,41 @@ func (s *Server) keepFacePatchLocked(a *addon, form string, root addonapi.Block,
 		s.mu.Unlock()
 		return
 	}
-	if !a.face.status.Shown {
-		s.mu.Unlock()
-		s.keepSceneLocked(a, addonapi.OnPage, form, root, patched)
-		return
-	}
 	st := &a.screen
 	now := s.Now()
+	if !a.face.status.Shown {
+		// Fold any pending face patch ids into this commit and clear the buffered patch and timer
+		// so a flush racing with leaving shown cannot overwrite this newer patch.
+		ids := append(st.facePatchIDs, patched)
+		st.stopFacePatchLocked()
+		st.rev++
+		sc := &Scene{Root: root, Form: form, Rev: st.rev, At: now, Set: st.page.Set}
+		for _, id := range ids {
+			st.pageTaps.patched(&sc.Root, id, st.rev)
+		}
+		st.page = sc
+		s.screenDirtyLocked(a, true)
+		tell := s.stateToldLocked(a)
+		s.mu.Unlock()
+		s.tellState(a.grant.ID, tell)
+		return
+	}
 	if !st.facePatchAt.IsZero() {
 		if wait := facePatchEvery - now.Sub(st.facePatchAt); wait > 0 {
 			out := root
 			st.facePatchRoot = &out
 			st.facePatchIDs = append(st.facePatchIDs, patched)
 			if st.facePatchTimer == nil {
-				st.facePatchTimer = time.AfterFunc(wait, func() { s.flushFacePatch(a) })
+				st.facePatchGen++
+				gen := st.facePatchGen
+				st.facePatchTimer = time.AfterFunc(wait, func() { s.flushFacePatchGen(a, gen) })
 			}
 			s.mu.Unlock()
 			return
 		}
 	}
-	if st.facePatchTimer != nil {
-		st.facePatchTimer.Stop()
-		st.facePatchTimer = nil
-	}
 	ids := append(st.facePatchIDs, patched)
-	st.facePatchRoot = nil
-	st.facePatchIDs = nil
+	st.stopFacePatchLocked()
 	st.facePatchAt = now
 	st.rev++
 	sc := &Scene{Root: root, Form: form, Rev: st.rev, At: now, Set: st.page.Set}
@@ -143,26 +154,30 @@ func (s *Server) keepFacePatchLocked(a *addon, form string, root addonapi.Block,
 // flushFacePatch commits any merged face patch waiting on its timer. Lock order matches
 // OpScenePatch and keepScene: a.sceneMu first, then s.mu.
 func (s *Server) flushFacePatch(a *addon) {
+	s.flushFacePatchGen(a, 0)
+}
+
+// flushFacePatchGen commits any pending face patch when gen is 0 (an explicit flush on leaving
+// shown) or matches st.facePatchGen (the active timer firing); a stale timer firing after its
+// batch was already flushed or replaced is ignored so it cannot flush a newer batch early.
+func (s *Server) flushFacePatchGen(a *addon, gen uint64) {
 	a.sceneMu.Lock()
 	defer a.sceneMu.Unlock()
 	s.mu.Lock()
 	st := &a.screen
+	if gen != 0 && st.facePatchGen != gen {
+		s.mu.Unlock()
+		return
+	}
 	if s.addons[a.grant.ID] != a || st.facePatchRoot == nil || st.page == nil {
-		if st.facePatchTimer != nil {
-			st.facePatchTimer.Stop()
-			st.facePatchTimer = nil
-		}
-		st.facePatchRoot = nil
-		st.facePatchIDs = nil
+		st.stopFacePatchLocked()
 		s.mu.Unlock()
 		return
 	}
 	root := *st.facePatchRoot
 	ids := st.facePatchIDs
 	form := st.page.Form
-	st.facePatchRoot = nil
-	st.facePatchIDs = nil
-	st.facePatchTimer = nil
+	st.stopFacePatchLocked()
 	now := s.Now()
 	st.facePatchAt = now
 	st.rev++

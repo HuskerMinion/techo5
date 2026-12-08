@@ -313,3 +313,111 @@ func TestCanvasSpotCircleAndSurfaceRefusal(t *testing.T) {
 		t.Fatalf("RenderAddonSceneAs(show5, full): unexpected error %v", err)
 	}
 }
+
+// A grown tappable canvas slot stays clear of the Show's status pill and small time overlay, and
+// stays inside the Spot's inscribed circle, shifting rather than shrinking below button size where
+// possible.
+func TestCanvasGrownTappableStaysInAllowedArea(t *testing.T) {
+	// Show 5 face with small time: tiny button right below status pill and tiny button right beside
+	// small time must both grow to full button size without overlapping either reserved zone.
+	img := image.NewRGBA(image.Rect(0, 0, 960, 480))
+	p := &paint{dst: img, w: 960, h: 480, sNum: 960, sDen: 960}
+	m := p.sceneMetrics()
+	room := image.Rect(0, 0, 960, 480)
+	surf := canvasSurface{face: true, showTime: true}
+	zones := p.canvasReservedZones(room, surf)
+	root := addonapi.Canvas("", "",
+		// Valid slot just below Show's 36 px status pill (y = 38/480).
+		addonapi.CanvasSlot("below_pill", 0.49, 38.0/480.0, 0.02, 0.03, addonapi.Button("below_pill", "P", "")),
+		// Valid slot just right of Show's small time (x = 200/960).
+		addonapi.CanvasSlot("by_time", 200.0/960.0, 20.0/480.0, 0.02, 0.03, addonapi.Button("by_time", "T", "")),
+	)
+	if err := addonapi.ValidCanvas(root, addonapi.LookOptions{Width: 960, Height: 480, Face: true, ShowTime: true}, nil); err != nil {
+		t.Fatalf("test canvas failed ValidCanvas: %v", err)
+	}
+	lay := p.layoutCanvasFor(&root, room, surf, nil)
+	found := 0
+	for _, b := range lay.boxes {
+		if b.tap != "below_pill" && b.tap != "by_time" {
+			continue
+		}
+		found++
+		if b.r.Dx() < m.button || b.r.Dy() < m.button {
+			t.Errorf("%s shrank below button size: %v (want >= %d)", b.tap, b.r, m.button)
+		}
+		for _, z := range zones {
+			if b.r.Overlaps(z) {
+				t.Errorf("%s grown box %v overlaps reserved zone %v", b.tap, b.r, z)
+			}
+		}
+	}
+	if found != 2 {
+		t.Fatalf("laid out %d buttons, want 2", found)
+	}
+
+	// Spot face: tiny button near the circle's inner rim must grow to full button size and stay
+	// completely inside the 480x480 circle.
+	spotImg := image.NewRGBA(image.Rect(0, 0, 480, 480))
+	sp := &paint{dst: spotImg, w: 480, h: 480, round: true}
+	sm := sp.sceneMetrics()
+	sRoom := image.Rect(0, 0, 480, 480)
+	spotRoot := addonapi.Canvas("", "",
+		addonapi.CanvasSlot("rim", 74.0/480.0, 100.0/480.0, 10.0/480.0, 10.0/480.0, addonapi.Button("rim", "R", "")),
+	)
+	if err := addonapi.ValidCanvas(spotRoot, addonapi.LookOptions{Width: 480, Height: 480, Round: true, Face: true}, nil); err != nil {
+		t.Fatalf("spot rim test canvas failed ValidCanvas: %v", err)
+	}
+	sLay := sp.layoutCanvasFor(&spotRoot, sRoom, canvasSurface{face: true}, nil)
+	var rimBox *sceneBox
+	for i := range sLay.boxes {
+		if sLay.boxes[i].tap == "rim" {
+			rimBox = &sLay.boxes[i]
+			break
+		}
+	}
+	if rimBox == nil {
+		t.Fatal("spot rim button not laid out")
+	}
+	if rimBox.r.Dx() < sm.button || rimBox.r.Dy() < sm.button {
+		t.Errorf("spot rim button shrank: %v (want >= %d)", rimBox.r, sm.button)
+	}
+	if !rectInCircle(rimBox.r, sRoom) {
+		t.Errorf("spot rim button %v extends outside the 480x480 circle", rimBox.r)
+	}
+}
+
+// When drawCanvasText adds readability backing padding (padX), lines are re-wrapped/fitted to the
+// inner width rather than overflowing into the padding or getting clipped at the box edge.
+func TestCanvasTextBackingRefitsToInnerWidth(t *testing.T) {
+	light := color.RGBA{0xf0, 0xec, 0xe4, 0xff}
+	bg := solidTestPNG(t, 480, 240, light)
+	imgs := func(b *addonapi.Block) ([]byte, string, bool) {
+		if b != nil && b.Name == "light_bg" {
+			return bg, "test/light_bg", true
+		}
+		return nil, "", false
+	}
+	// Narrow slot with low-contrast text that fills the full width; readability backing adds padX=8
+	// on both sides, so refitted text must stay clear of the right padding band.
+	txt := addonapi.Text("WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW")
+	txt.MaxLines = 1
+	txt.Align = "start"
+	root := addonapi.Canvas("light_bg", "",
+		addonapi.CanvasSlot("wide", 0.20, 0.30, 0.25, 0.14, txt, "#dcd8d0"),
+	)
+	img, err := RenderAddonFace("show5", "Radio", false, time.Time{}, root, imgs, nil)
+	if err != nil {
+		t.Fatalf("RenderAddonFace: %v", err)
+	}
+	// Slot pixel rect on 960x480: x in [192, 432), y in [144, 211), padX = 8 -> right padding x in [424, 432).
+	// Every pixel in the inner right padding strip [426, 430) around vertical mid should match the
+	// uniform backing color (no bright cream text glyphs spilling into the right padding).
+	backing := img.RGBAAt(194, 177) // inside left padding strip [192, 200)
+	for x := 426; x <= 429; x++ {
+		for y := 160; y <= 195; y++ {
+			if px := img.RGBAAt(x, y); px != backing {
+				t.Fatalf("text glyph spilled into right backing padding at (%d,%d): got %v, backing %v", x, y, px, backing)
+			}
+		}
+	}
+}

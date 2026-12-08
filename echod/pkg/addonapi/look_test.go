@@ -198,6 +198,73 @@ func TestValidLook(t *testing.T) {
 			t.Fatalf("expected missing background file error, got: %v", err)
 		}
 	})
+
+	t.Run("missing nested image in list slot reported", func(t *testing.T) {
+		withList := Canvas("bg", "",
+			CanvasSlot("stations", 0.10, 0.20, 0.80, 0.65, List(Section{
+				Heading: "Stations",
+				Items: []Block{
+					{Type: BlockRow, ID: "st_a", Name: "thumb_missing", Children: []Block{Text("KEXP")}},
+					ImageNamed("art_missing"),
+				},
+			})),
+		)
+		err := ValidLook(mustLookJSON(t, withList), map[string][]byte{"bg.png": darkBg}, LookOptions{})
+		if err == nil || !strings.Contains(err.Error(), `"thumb_missing"`) || !strings.Contains(err.Error(), `"art_missing"`) {
+			t.Fatalf("expected missing nested list images reported, got: %v", err)
+		}
+		// Providing both files makes the look valid.
+		if err := ValidLook(mustLookJSON(t, withList), map[string][]byte{
+			"bg.png":            darkBg,
+			"thumb_missing.png": darkBg,
+			"art_missing.png":   darkBg,
+		}, LookOptions{}); err != nil {
+			t.Fatalf("expected valid look with nested list images present, got: %v", err)
+		}
+	})
+
+	t.Run("canvas PIN pad refused (ten digits and 3x3 keypad)", func(t *testing.T) {
+		// Ten digit slots 0-9 are refused.
+		tenSlots := make([]Slot, 0, 10)
+		for i := range 10 {
+			x := 0.04 + float64(i%5)*0.18
+			y := 0.25 + float64(i/5)*0.25
+			d := string(rune('0' + i))
+			tenSlots = append(tenSlots, CanvasSlot("k"+d, x, y, 0.14, 0.16, Button("k"+d, d, "")))
+		}
+		tenPad := Canvas("bg", "", tenSlots...)
+		if err := ValidCanvas(tenPad, LookOptions{}, nil); CodeOf(err) != CodeBadRequest || !strings.Contains(err.Error(), "PIN pad") {
+			t.Fatalf("10 digit canvas slots: want PIN pad bad_request, got %v", err)
+		}
+
+		// A 3x3 canvas keypad of 6 digits + 3 short labels (under 10 digits) is also refused.
+		labels := []string{"1", "2", "3", "4", "5", "6", "A", "B", "C"}
+		gridSlots := make([]Slot, 0, 9)
+		for i, lbl := range labels {
+			x := 0.20 + float64(i%3)*0.20
+			y := 0.20 + float64(i/3)*0.22
+			id := "g" + string(rune('a'+i))
+			gridSlots = append(gridSlots, CanvasSlot(id, x, y, 0.15, 0.16, Button(id, lbl, "")))
+		}
+		gridPad := Canvas("bg", "", gridSlots...)
+		if err := ValidCanvas(gridPad, LookOptions{}, nil); CodeOf(err) != CodeBadRequest || !strings.Contains(err.Error(), "PIN pad") {
+			t.Fatalf("3x3 canvas keypad: want PIN pad bad_request, got %v", err)
+		}
+
+		// Six radio preset buttons in one row plus three band buttons in another are not a 3x3 keypad.
+		var presets []Slot
+		for i := range 6 {
+			d := string(rune('1' + i))
+			presets = append(presets, CanvasSlot("p"+d, 0.04+float64(i)*0.15, 0.72, 0.12, 0.14, Button("p"+d, d, "")))
+		}
+		for i, lbl := range []string{"AM", "FM", "BT"} {
+			id := "b" + string(rune('a'+i))
+			presets = append(presets, CanvasSlot(id, 0.20+float64(i)*0.20, 0.48, 0.15, 0.14, Button(id, lbl, "")))
+		}
+		if err := ValidCanvas(Canvas("bg", "", presets...), LookOptions{}, nil); err != nil {
+			t.Fatalf("radio presets row + band row refused: %v", err)
+		}
+	})
 }
 
 func TestCanvasSceneMethods(t *testing.T) {

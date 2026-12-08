@@ -191,6 +191,13 @@ func fakeWith(t *testing.T, caps, family string) (*addonapi.Client, *io.PipeWrit
 // fakeDrawing is fakeWith, drawing the add-on's scenes as draw says.
 func fakeDrawing(t *testing.T, caps, family string, draw drawing) (*addonapi.Client, *io.PipeWriter, *syncBuffer, chan error) {
 	t.Helper()
+	return fakeDrawingManifest(t, caps, "", family, draw)
+}
+
+// fakeDrawingManifest is fakeDrawing with extra top-level JSON fields (e.g. `,"looks":true`) in
+// addon.json.
+func fakeDrawingManifest(t *testing.T, caps, extra, family string, draw drawing) (*addonapi.Client, *io.PipeWriter, *syncBuffer, chan error) {
+	t.Helper()
 	if os.Getuid() == 0 {
 		t.Skip("the API refuses root")
 	}
@@ -201,7 +208,7 @@ func fakeDrawing(t *testing.T, caps, family string, draw drawing) (*addonapi.Cli
 	t.Cleanup(func() { os.RemoveAll(dir) })
 	man := filepath.Join(dir, "addon.json")
 	if err := os.WriteFile(man, []byte(`{"id":"meals","version":"0.1.0","command":["meals"],"ports":[],"root":false,
-	 "memory_mb":10,"api":1,"capabilities":[`+caps+`]}`), 0o644); err != nil {
+	 "memory_mb":10,"api":1,"capabilities":[`+caps+`]`+extra+`}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	in, keys := io.Pipe()
@@ -594,7 +601,7 @@ func TestTheFakeDrawsCanvas(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			to := filepath.Join(dir, tc.name+".png")
-			c, keys, out, done := fakeDrawing(t, tc.caps, tc.family, drawing{to: to, size: tc.size})
+			c, keys, out, done := fakeDrawingManifest(t, tc.caps, `,"looks":true`, tc.family, drawing{to: to, size: tc.size})
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
 
@@ -627,5 +634,18 @@ func TestTheFakeDrawsCanvas(t *testing.T) {
 				t.Fatal(err)
 			}
 		})
+	}
+
+	// Without "looks": true in addon.json, a canvas scene is refused with bad_request.
+	cNoLooks, keysNoLooks, _, doneNoLooks := fakeDrawing(t, `"screen","screen.face"`, "show", drawing{})
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	canvas := addonapi.Canvas("", "", addonapi.CanvasSlot("station", 0.10, 0.24, 0.80, 0.14, addonapi.Title("No Looks"), "#f5e6c8"))
+	if err := cNoLooks.SetScene(ctx, addonapi.OnPage, canvas); addonapi.CodeOf(err) != addonapi.CodeBadRequest {
+		t.Fatalf("canvas without looks=true in fake: want bad_request, got %v", err)
+	}
+	_, _ = io.WriteString(keysNoLooks, "quit\n")
+	if err := <-doneNoLooks; err != nil {
+		t.Fatal(err)
 	}
 }

@@ -137,9 +137,13 @@ func runWith(manifest, values, socket, family string, program []string, in io.Re
 	s.SetTurn(fakeTurn{d: d})
 	// sound.tone (sound1, #927) is available on every device family, including dots.
 	s.SetTone(fakeTone{d: d})
+	// The name bar says the name the add-on's catalog entry gives it; the fake has only its id.
+	// Assigned before s.Open starts accepting so request/draw goroutines never race on them.
+	d.id, d.name = m.ID, m.ID
+	d.faceTime = m.Face != nil && m.Face.Time
 	path, err := s.Open(serve.Grant{ID: m.ID, UID: uid, Caps: m.Capabilities, Commands: m.Commands, Entities: m.Entities,
 		Settings: m.Settings, Files: m.Files, BinDir: filepath.Dir(manifest), HARead: m.HARead, HACall: m.HACall,
-		Libraries: libUses, FaceTime: m.Face != nil && m.Face.Time,
+		Libraries: libUses, FaceTime: m.Face != nil && m.Face.Time, Looks: m.Looks,
 		Levels: []string{addonapi.LevelDevice1, addonapi.LevelSound1, addonapi.LevelFace1, addonapi.LevelRadio1, addonapi.LevelLook1}}) // as a listing that requires device1, sound1, face1, radio1 and look1 would be
 	if err != nil {
 		return err
@@ -154,9 +158,6 @@ func runWith(manifest, values, socket, family string, program []string, in io.Re
 		defer os.RemoveAll(dir)
 		tmpDir = dir
 	}
-	// The name bar says the name the add-on's catalog entry gives it; the fake has only its id.
-	d.id, d.name = m.ID, m.ID
-	d.faceTime = m.Face != nil && m.Face.Time
 	fmt.Fprintf(out, "serving %s on %s\n", m.ID, path)
 	if len(program) > 0 {
 		cmd := exec.Command(program[0], program[1:]...)

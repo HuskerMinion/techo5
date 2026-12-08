@@ -1340,7 +1340,7 @@ refuses `screen.face` on the Dots, refuses it without `screen`, and refuses it b
 An optional `"face"` object in `addon.json` (`"face": {"time": true}`, allowed only with
 `screen.face`) asks the device to draw a small time over the face in the owner's 12- or 24-hour
 **Clock format**: top left on a Show, at the top of the circle on the Spot, in the skin's text color
-on a soft dark backing. Absent or `false`, the add-on draws its own time or none.
+on a soft backing in the theme's ground color. Absent or `false`, the add-on draws its own time or none.
 
 Only the owner chooses a home face; there is no op by which an add-on chooses itself. Every installed
 add-on granted `screen.face` is listed at the end of **Clock style** (on-screen settings, the setup
@@ -1353,7 +1353,9 @@ a face, and **Swipe between clock styles** steps onto and off a face like any bu
 
 - The device draws the add-on's page scene on the whole screen with no name bar and no ×. The device's
   own status pill (microphones off, connection lost) stays where the clock has it, and the add-on's own
-  card (`screen`) is not drawn over its own face.
+  card (`screen`) is not drawn over its own face. On a Show, a running timer in the `"big"` style
+  outranks the face, while the other timer styles, the weather alert badge, and the missed-call/missed-alarm
+  line draw over the face as they do over the clock (the Spot keeps its timer rim over the face).
 - **Fallback**: while the add-on is not running, has crashed, or has not set a page scene (including if
   none arrives within 10 seconds of the face being due), the device draws the Classic clock and keeps the
   owner's choice. The face returns as soon as the add-on sets a page scene.
@@ -1498,7 +1500,8 @@ only `screen`), or nested inside another block — the daemon refuses it with `b
 
 A version that sends `canvas` scenes sets `"looks": true` in `addon.json` (allowed only with
 `screen.face` or `screen.full`), repeats `"looks": true` in its catalog entry, and lists `"look1"` in
-`"requires"` beside `"api1"`, `"screen1"`, and `"face1"` or `"page1"`. The catalog infers `"look1"`
+`"requires"` beside `"api1"`, `"screen1"`, and `"face1"` or `"page1"`. Without `"looks": true` in
+`addon.json`, the daemon refuses `canvas` scenes with `bad_request`. The catalog also infers `"look1"`
 from `"looks": true`, so devices built before `look1` skip the version cleanly rather than refusing its
 scenes at runtime.
 
@@ -1566,13 +1569,16 @@ The daemon validates the whole canvas at `scene.set` and `scene.patch` and refus
   extending into the clipped corners are refused.
 - **Minimum tap size**: at draw time, any tappable slot (`button`, `chip`, `stepper`, `dots`, or a
   `list` with tappable items) smaller than the device's button height is grown around its center to at
-  least the button height in both directions (clamped inside the screen).
+  least the button height in both directions, clamped inside the screen, inside the Spot's circle, and
+  clear of device chrome and the small time overlay (shifting inside rather than shrinking below button
+  size where possible).
 - **Readability fallback (4.5:1)**: at draw time, every `text` slot is checked at WCAG 4.5:1 contrast
   against the decoded background pixels under its box at the screen's size (the same 16×16 cell-mean
   rule skin packs use). Any text slot that fails 4.5:1 is drawn in the theme's text color on a soft
-  rounded backing in the theme's ground color, so text is never unreadable.
-- **System screen guardrails**: the PIN-pad digit-key limit, block/image/byte limits, and hidden
-  character checks apply across all slots as on any scene.
+  rounded backing in the theme's ground color, re-fitting the text inside the backing's padding so text
+  is never unreadable or clipped.
+- **System screen guardrails**: the PIN-pad digit-key checks (including across canvas slots),
+  block/image/byte limits, and hidden character checks apply across all slots as on any scene.
 
 ### Look pack folder format
 
@@ -1607,10 +1613,10 @@ directly.
 
 ### Testing a canvas with the fake daemon
 
-`techo5-addon-fake` supports `look1` canvases out of the box when `addon.json` grants `screen.face` or
-`screen.full`. With `-png out.png`, it renders the canvas using the device's own layout and readability
-fallback code for `-size show5`, `-size show8` or `-size spot` (writing `out-face.png` as well for
-`screen.face`).
+`techo5-addon-fake` supports `look1` canvases out of the box when `addon.json` sets `"looks": true`
+and grants `screen.face` or `screen.full`. With `-png out.png`, it renders the canvas using the
+device's own layout and readability fallback code for `-size show5`, `-size show8` or `-size spot`
+(writing `out-face.png` as well for `screen.face`).
 
 ## Libraries (`library1`)
 

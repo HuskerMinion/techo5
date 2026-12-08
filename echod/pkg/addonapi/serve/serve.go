@@ -85,6 +85,9 @@ type Grant struct {
 	// FaceTime is true when addon.json sets "face": {"time": true} beside screen.face, so canvas
 	// scenes reserve the face's small time overlay when validated.
 	FaceTime bool
+	// Looks is true when addon.json sets "looks": true (look1), allowing canvas root blocks on a
+	// home face (screen.face) or full-screen page (screen.full).
+	Looks bool
 }
 
 // Has is whether the grant includes the capability.
@@ -182,6 +185,7 @@ type Server struct {
 	awakeMu   sync.Mutex
 	awakeSent bool
 	toneMu    sync.Mutex // serializes Tone.SetTone calls
+	faceMu    sync.Mutex // serializes SetFaceState compute, flush and face.state emits
 
 	logs logLimit
 }

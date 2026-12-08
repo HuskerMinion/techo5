@@ -402,7 +402,12 @@ func (r *roundRenderer) draw(s roundScene) {
 	r.setCaptionsAt(image.Rectangle{}) // until a frame draws them (render_cue_spot.go)
 	// Where an add-on's page, face or card was is nothing to tap once something else is drawn there.
 	r.addonForget(&r.addon, s.addonPage == nil, s.addonCard == nil)
-	r.addonForgetFace(&r.addon, s.addonFace == nil)
+	faceDrawn := false
+	defer func() {
+		if !faceDrawn {
+			r.addonForgetFace(&r.addon, true)
+		}
+	}()
 	r.zmu.Lock()
 	r.secrets = r.secrets[:0]
 	r.zmu.Unlock()
@@ -552,6 +557,7 @@ func (r *roundRenderer) draw(s roundScene) {
 		}
 		if s.addonFace != nil {
 			r.addonFaceSpot(s)
+			faceDrawn = true
 			r.addonCardSpot(s)
 			break
 		}
