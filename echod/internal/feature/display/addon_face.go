@@ -390,8 +390,9 @@ func (d *Display) addonFaceNow(h screenHost, id string, now time.Time) *addonFac
 }
 
 // faceTimeBox places the small time overlay for txt: the face it is set in, its backing box and
-// the padding inside that box.
-func (p *paint) faceTimeBox(txt string) (font.Face, image.Rectangle, int, int) {
+// the padding inside that box. On the Spot, when a top pill is showing, the small time sits below
+// the pill so they never overlap.
+func (p *paint) faceTimeBox(txt string, pill image.Rectangle) (font.Face, image.Rectangle, int, int) {
 	size, padX, padY := p.s(26), p.s(14), p.s(6)
 	if p.round {
 		size, padX, padY = 20, 12, 4
@@ -400,8 +401,12 @@ func (p *paint) faceTimeBox(txt string) (font.Face, image.Rectangle, int, int) {
 	tw, lh := p.width(f, txt), lineH(f)
 	w, h := tw+2*padX, lh+2*padY
 	if p.round {
+		top := 30
+		if !pill.Empty() && pill.Max.Y+4 > top {
+			top = pill.Max.Y + 4
+		}
 		x := (p.w - w) / 2
-		return f, image.Rect(x, 30, x+w, 30+h), padX, padY
+		return f, image.Rect(x, top, x+w, top+h), padX, padY
 	}
 	x, y := p.s(cardInBase), p.s(cardInBase)
 	return f, image.Rect(x, y, x+w, y+h), padX, padY
@@ -409,14 +414,14 @@ func (p *paint) faceTimeBox(txt string) (font.Face, image.Rectangle, int, int) {
 
 // drawFaceTime draws the small time overlay requested by addon.json "face": {"time": true}, in the
 // theme's text color on a soft rounded backing in the theme's ground color: top left on a Show,
-// centered at the top of the circle on the Spot.
-func (p *paint) drawFaceTime(now time.Time) {
+// centered at the top of the circle (or below any top pill) on the Spot.
+func (p *paint) drawFaceTime(now time.Time, pill image.Rectangle) {
 	txt := clockText(now)
 	if txt == "" {
 		return
 	}
 	pal := themePalette()
-	f, box, padX, padY := p.faceTimeBox(txt)
+	f, box, padX, padY := p.faceTimeBox(txt, pill)
 	rad := float64(box.Dy()) / 2
 	x0, y0, x1, y1 := rectF(box)
 	for y := box.Min.Y - 1; y <= box.Max.Y; y++ {
@@ -432,8 +437,9 @@ func (p *paint) drawFaceTime(now time.Time) {
 }
 
 // addonFaceDraw renders an add-on's page scene as a whole-screen home face: no name bar, no close
-// button, optional bar chips, and optional small time overlay.
-func (p *paint) addonFaceDraw(v *addonFaceView, now time.Time, drawn *addonDrawn, timers sceneTimers, pillX int) {
+// button, optional bar chips, and optional small time overlay. pill is the device status pill rect
+// drawn at the top of the screen, or empty when none is up.
+func (p *paint) addonFaceDraw(v *addonFaceView, now time.Time, drawn *addonDrawn, timers sceneTimers, pill image.Rectangle) {
 	pal := themePalette()
 	fillCanvas(p.dst, pal.ground)
 	var chips *sceneLayout
@@ -447,12 +453,17 @@ func (p *paint) addonFaceDraw(v *addonFaceView, now time.Time, drawn *addonDrawn
 			// circle's bezel: its corners, and so the page's first letters, stay on the glass.
 			c, half := p.w/2, 160
 			content = image.Rect(c-half, p.h/2-half, c+half, p.h/2+half)
+			if !pill.Empty() {
+				if top := pill.Max.Y + p.s(6); top > content.Min.Y && top < content.Max.Y {
+					content.Min.Y = top
+				}
+			}
 		}
-		// A plain page starts below the small time, so the time never covers its bar chips or its
-		// first line. A canvas places its own slots and leaves room for the time itself.
+		// A plain page starts below the small time (and any top pill above it), so neither covers
+		// its bar chips or its first line. A canvas places its own slots and leaves room itself.
 		if v.showTime {
 			if txt := clockText(now); txt != "" {
-				_, box, _, _ := p.faceTimeBox(txt)
+				_, box, _, _ := p.faceTimeBox(txt, pill)
 				if top := box.Max.Y + p.s(6); top > content.Min.Y && top < content.Max.Y {
 					content.Min.Y = top
 				}
@@ -460,7 +471,7 @@ func (p *paint) addonFaceDraw(v *addonFaceView, now time.Time, drawn *addonDrawn
 		}
 		// If the small time already pushed content below the Show's top status pill band (36 px),
 		// bar chips sit clear of the pill and may use the full width.
-		chipPillX := pillX
+		chipPillX := pill.Min.X
 		if !p.round && content.Min.Y >= p.s(36) {
 			chipPillX = 0
 		}
@@ -472,7 +483,7 @@ func (p *paint) addonFaceDraw(v *addonFaceView, now time.Time, drawn *addonDrawn
 		p.drawScene(chips, nil, image.Point{}, pal, nil, nil)
 	}
 	if v.showTime {
-		p.drawFaceTime(now)
+		p.drawFaceTime(now, pill)
 	}
 	p.zmu.Lock()
 	drawn.faceAt.id = v.id

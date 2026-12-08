@@ -97,8 +97,10 @@ const (
 	shownFor  = 15 * time.Second
 	failedFor = 2 * time.Minute
 	// wifiAPTimeout is how long wifiAPScript has to reload mt76x8_wlan, rejoin Wi-Fi and bring up ap0.
-	// A reload takes about half a minute offline; 90 s leaves room for a slow association or DHCP lease.
-	wifiAPTimeout = 90 * time.Second
+	// t5_wifi_p2p_on's worst case runs ~120-130 s (up to 11 s stopping wpa_supplicant/udhcpc, driver
+	// reload, 45 s association + 25 s DHCP wait, and 20 s waiting for ap0), so 150 s avoids killing
+	// it mid-reload.
+	wifiAPTimeout = 150 * time.Second
 )
 
 // Phase is where a hotspot is.

@@ -36,11 +36,23 @@ func currentStation(rd home.Radio) string {
 	return rd.Chosen
 }
 
+// stationListed reports whether name matches one of stations without regard to case.
+func stationListed(stations []string, name string) bool {
+	for _, s := range stations {
+		if strings.EqualFold(s, name) {
+			return true
+		}
+	}
+	return false
+}
+
 // stepFrom is the station a step counts from: the one tapped last while it is still on its way
-// (Chosen, until Now catches up), so two quick taps go two stations on rather than asking for the same
-// one twice; what is playing otherwise.
+// (Chosen, until Now catches up), so two quick taps go two stations on rather than asking for the
+// same one twice; what is playing otherwise. Chosen is only used when Now is empty or is one of the
+// device's stations, so a stale Chosen never makes Next/Previous step stations while non-station
+// audio is playing.
 func stepFrom(rd home.Radio) string {
-	if rd.Chosen != "" {
+	if rd.Chosen != "" && (rd.Now == "" || stationListed(rd.Stations, rd.Now)) {
 		return rd.Chosen
 	}
 	return rd.Now

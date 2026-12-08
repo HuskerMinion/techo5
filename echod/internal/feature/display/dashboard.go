@@ -99,7 +99,7 @@ func (d *Display) overNight() bool {
 }
 
 // leaveDashboard is the user leaving the dashboard by a left-edge swipe or a tap on its handle.
-// When a secondary view is up (opened by dashboard_show in a mode different from the saved setting),
+// When a secondary view is up (opened by dashboard_show_view in a mode different from the saved setting),
 // the first swipe closes that view and returns to the saved mode's dashboard; the next swipe then
 // goes to the clock as today (#931). When the saved mode is Off, Secondary is false and the swipe
 // goes straight to the clock.
@@ -131,8 +131,8 @@ func (d *Display) closeDashboard() {
 	d.wake()
 }
 
-// dashboardAsked is Home Assistant's dashboard_show and dashboard_hide. Shown in the saved mode (or
-// when the saved mode is Off), it stays until it is hidden or put away by hand, rather than the ten
+// dashboardAsked is Home Assistant's dashboard_show, dashboard_show_view and dashboard_hide. Shown in
+// the saved mode (or when the saved mode is Off), it stays until it is hidden or put away by hand, rather than the ten
 // minutes one opened by a finger stays. A secondary view opened in another mode (Secondary) follows
 // the dashboard's own ReturnAfter timeout so walking away returns to the clock too (#931). Whatever
 // else has the screen - the settings, the drawer, a camera - keeps it until it is done, the

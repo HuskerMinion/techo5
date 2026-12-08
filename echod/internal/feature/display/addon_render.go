@@ -165,7 +165,7 @@ func RenderAddonFace(screen, name string, showTime bool, at time.Time, root addo
 		images:   images,
 		pics:     picturesNow,
 	}
-	p.addonFaceDraw(v, at, &drawn, timers, 0)
+	p.addonFaceDraw(v, at, &drawn, timers, image.Rectangle{})
 	if p.round {
 		c := float64(size.X) / 2
 		for y := range size.Y {

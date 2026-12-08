@@ -30,9 +30,11 @@ as a catalog add-on, as its own user, and never touches the audio pipeline.
 - **Muted means nothing.** While the microphones are muted (the button, Home Assistant's switch, or
   the hardware switch where the device has one), no frames are sent at all, not zeroed frames, and
   `mic.state` says `muted`. The SoftwareCut boundary applies as it does to everything else downstream.
-- **The owner can see it.** While any add-on receives audio, the device's pill shows a small
-  listening mark (Shows and Spot), and a Home Assistant binary sensor *Add-on listening* is on (every
-  device, the Dots included). Its attributes name the add-ons.
+- **The owner can see it.** While any add-on receives audio, the listening mark is shown everywhere
+  room audio flows (Shows and Spot) — in the device pill (including over the settings sheet) and
+  dimmed in the night clock's own red on the red night clock so it does not light a dark bedroom —
+  and a Home Assistant binary sensor *Add-on listening* is on (every device, the Dots included). Its
+  companion text sensor names the add-ons.
 - **Never stored by TECHO5.** The device keeps nothing of what it sends; the frames go out of a ring of
   a few frames and are dropped if the add-on is slow (it never backs up the audio pipeline or delays
   wake word detection).

@@ -51,4 +51,18 @@ func TestSpotAddonListeningMark(t *testing.T) {
 	if spotHasColor(dst, pillArea, colAddonListening, 16) {
 		t.Error("muted Spot face drew listening mark")
 	}
+
+	// Red night clock: draw a dim listening mark in nightRed while room audio flows, never bright
+	// amber, and nothing while muted.
+	r.draw(roundScene{now: at, phase: "idle", redClock: true, addonListening: true})
+	if !spotHasColor(dst, pillArea, nightRed, 16) {
+		t.Error("Spot red night clock did not draw dim nightRed listening mark")
+	}
+	if spotHasColor(dst, pillArea, colAddonListening, 16) {
+		t.Error("Spot red night clock drew bright amber listening mark instead of dim nightRed")
+	}
+	r.draw(roundScene{now: at, phase: "idle", redClock: true, muted: true, addonListening: true})
+	if spotHasColor(dst, pillArea, nightRed, 16) {
+		t.Error("muted Spot red night clock drew listening mark")
+	}
 }

@@ -325,3 +325,85 @@ func TestHostMicWatchesMuteBeforeInitialRead(t *testing.T) {
 		t.Fatalf("MicStart after startup mute transition = %+v, %v, want {false, muted}", st, err)
 	}
 }
+
+// Interleaved micActiveChanged calls must be serialized end-to-end so an earlier stop pausing
+// during teardown can never overwrite a later start's HA sensors with false/empty while the tap is
+// active.
+func TestHostMicActiveChangedSerialized(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("the API refuses root")
+	}
+	r := newHostRig(t)
+	r.h.names = func() map[string]string { return map[string]string{"soundai": "Sound AI"} }
+
+	var tapCount atomic.Int32
+	inUnlisten := make(chan struct{})
+	releaseUnlisten := make(chan struct{})
+	var unlistenOnce atomic.Bool
+
+	r.h.startMicWith(micDevice{
+		listen: func(string) (<-chan []int16, func()) {
+			ch := make(chan []int16, 4)
+			tapCount.Add(1)
+			return ch, func() {
+				if unlistenOnce.CompareAndSwap(false, true) {
+					close(inUnlisten)
+					<-releaseUnlisten
+				}
+				tapCount.Add(-1)
+				close(ch)
+			}
+		},
+		muted: func() bool { return false },
+	})
+
+	// Start listening first.
+	r.h.micActiveChanged([]string{"soundai"})
+	if tapCount.Load() != 1 || !r.h.mic.listeningSensor.Get() || r.h.mic.namesSensor.Get() != "Sound AI" {
+		t.Fatalf("after start: tap=%d sensor=(%v,%q)", tapCount.Load(), r.h.mic.listeningSensor.Get(), r.h.mic.namesSensor.Get())
+	}
+
+	// Call 1 stops listening and pauses inside unlisten; while paused, Call 2 starts listening again.
+	stopDone := make(chan struct{})
+	go func() {
+		defer close(stopDone)
+		r.h.micActiveChanged(nil)
+	}()
+	select {
+	case <-inUnlisten:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for stop to enter unlisten")
+	}
+
+	startDone := make(chan struct{})
+	go func() {
+		defer close(startDone)
+		r.h.micActiveChanged([]string{"soundai"})
+	}()
+	// Give Call 2 a chance to run; it must block behind Call 1's update lock.
+	select {
+	case <-startDone:
+		t.Fatal("concurrent micActiveChanged ran while stop was still in progress")
+	case <-time.After(30 * time.Millisecond):
+	}
+
+	close(releaseUnlisten)
+	for _, ch := range []chan struct{}{stopDone, startDone} {
+		select {
+		case <-ch:
+		case <-time.After(2 * time.Second):
+			t.Fatal("timed out waiting for micActiveChanged goroutine")
+		}
+	}
+
+	// Final state must reflect Call 2 (listening), never Call 1's stale false/empty.
+	if tapCount.Load() != 1 {
+		t.Errorf("tapCount = %d, want 1", tapCount.Load())
+	}
+	if !r.h.mic.listeningSensor.Get() || r.h.mic.namesSensor.Get() != "Sound AI" {
+		t.Errorf("HA sensors = (%v, %q), want (true, \"Sound AI\")", r.h.mic.listeningSensor.Get(), r.h.mic.namesSensor.Get())
+	}
+	if got := r.h.MicListeners(); !slices.Equal(got, []string{"Sound AI"}) {
+		t.Errorf("MicListeners = %v, want [Sound AI]", got)
+	}
+}

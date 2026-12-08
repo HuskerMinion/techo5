@@ -312,8 +312,8 @@ func TestAddonFaceTimeLightThemeAndBarChipsPlacement(t *testing.T) {
 	// Paint a dark background underneath so the backing's light ground stands out clearly.
 	r := newRenderer(img)
 	fillCanvas(img, color.RGBA{0x10, 0x10, 0x10, 0xff})
-	r.drawFaceTime(at)
-	_, box, _, _ := r.faceTimeBox(clockText(at))
+	r.drawFaceTime(at, image.Rectangle{})
+	_, box, _, _ := r.faceTimeBox(clockText(at), image.Rectangle{})
 	// Inside the left padding of the time pill, the blended backing must be light (pal.ground at
 	// 0.80 alpha over #101010 gives ~#c6c3bd), never hard-coded black.
 	sample := img.RGBAAt(box.Min.X+4, box.Min.Y+box.Dy()/2)
@@ -339,7 +339,7 @@ func TestAddonFaceTimeLightThemeAndBarChipsPlacement(t *testing.T) {
 	if barLay == nil || len(barLay.boxes) == 0 {
 		t.Fatal("face bar chips were not laid out")
 	}
-	_, timeBox, _, _ := rChips.faceTimeBox(clockText(at))
+	_, timeBox, _, _ := rChips.faceTimeBox(clockText(at), image.Rectangle{})
 	for _, b := range barLay.boxes {
 		if b.r.Overlaps(timeBox) {
 			t.Errorf("face bar chip %v overlaps small time box %v", b.r, timeBox)

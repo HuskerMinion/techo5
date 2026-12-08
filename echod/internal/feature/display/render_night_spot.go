@@ -30,7 +30,14 @@ func (s roundScene) nightClockFace() bool {
 // nightFace draws the night clock in its style.
 func (r *roundRenderer) nightFace(s roundScene) {
 	r.oneTint = true
-	defer func() { r.oneTint = false }()
+	defer func() {
+		// While an add-on is receiving room audio on the red night clock, draw a small listening
+		// mark in the night clock's own dim red so it stays visible without lighting a dark room.
+		if s.addonListening && !s.muted {
+			r.drawAddonListeningMark(center, 38, 14, nightRed)
+		}
+		r.oneTint = false
+	}()
 	fillCanvas(r.dst, color.Black)
 	if s.nightInfo && s.showNotification {
 		// Night clock shows Next up and notifications: the card takes the face, as by day, in the

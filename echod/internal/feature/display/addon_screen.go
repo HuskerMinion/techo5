@@ -220,7 +220,7 @@ func (d *Display) addonLineYields(p image.Point) bool {
 // addonFace draws the chosen add-on's page as the home screen: whole screen, no name bar, no ×,
 // with the optional small time overlay and the temporary style name tag after a swipe.
 func (r *renderer) addonFace(s scene) {
-	r.addonFaceDraw(s.addonFace, s.now, &r.addon, timersIn(s.timers), r.headerPillAt(s).Min.X)
+	r.addonFaceDraw(s.addonFace, s.now, &r.addon, timersIn(s.timers), r.headerPillAt(s))
 	r.styleNameTag(s)
 }
 

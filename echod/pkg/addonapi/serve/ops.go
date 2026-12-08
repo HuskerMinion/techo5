@@ -380,7 +380,7 @@ func (s *Server) handle(c *conn, req addonapi.Request) (any, error) {
 	case addonapi.OpRadioList, addonapi.OpRadioPlay, addonapi.OpRadioStop, addonapi.OpRadioStatus:
 		return s.radioOp(c.a, req)
 	case addonapi.OpToneSet, addonapi.OpToneClear:
-		return s.toneOp(c.a, req)
+		return s.toneOp(c, req)
 
 	case addonapi.OpDeviceStatus:
 		if err := args(req, &addonapi.None{}); err != nil {

@@ -818,3 +818,190 @@ func TestFetchDecodesOggOpusAndOggVorbis(t *testing.T) {
 		}
 	})
 }
+
+// Vorbis I §4.3.9 places center at channel 1 and front-right at channel 2 for 3, 5, 6, 7 and 8
+// channels, and front-right at channel 1 for stereo and quad.
+func TestVorbisRightChannelMapping(t *testing.T) {
+	want := map[int]int{
+		1: 0,
+		2: 1,
+		3: 2,
+		4: 1,
+		5: 2,
+		6: 2,
+		7: 2,
+		8: 2,
+	}
+	for ch, w := range want {
+		if got := vorbisRightChannel(ch); got != w {
+			t.Errorf("vorbisRightChannel(%d) = %d, want %d", ch, got, w)
+		}
+	}
+}
+
+// A fresh Opus page with oggFlagContinued cleared resets discardCont after a lost continuation so
+// the first packet of the fresh page is decoded instead of dropped.
+func TestOpusFreshPageClearsDiscardCont(t *testing.T) {
+	enc, err := opus.NewEncoder(
+		opus.WithSampleRate(speaker.Rate),
+		opus.WithChannels(2),
+		opus.WithBitrate(64000),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const frameSamples = 960
+	in := make([]float32, frameSamples*2)
+	for i := range frameSamples {
+		v := float32(0.4 * math.Sin(2*math.Pi*440*float64(i)/speaker.Rate))
+		in[i*2], in[i*2+1] = v, v
+	}
+	pktBuf := make([]byte, 1276)
+	n, err := enc.EncodeFloat32(in, pktBuf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pkt := append([]byte(nil), pktBuf[:n]...)
+
+	const serial = 9001
+	var stream []byte
+	stream = append(stream, buildOggPage(serial, 0, oggFlagBOS, 0, [][]byte{
+		opusHeadPacket(2, 0, speaker.Rate, 0),
+	})...)
+	stream = append(stream, buildOggPage(serial, 1, 0, 0, [][]byte{opusTagsPacket(0)})...)
+
+	// Page 2: continued page whose lacing is all 255-byte segments (unterminated continuation),
+	// leaving discardCont set when queueSegments returns.
+	broken := make([]byte, 27+2+510)
+	copy(broken[0:4], "OggS")
+	broken[5] = oggFlagContinued
+	binary.LittleEndian.PutUint64(broken[6:14], oggNoGranule)
+	binary.LittleEndian.PutUint32(broken[14:18], serial)
+	binary.LittleEndian.PutUint32(broken[18:22], 2)
+	broken[26] = 2
+	broken[27], broken[28] = 255, 255
+	binary.LittleEndian.PutUint32(broken[22:26], oggCRC(broken))
+	stream = append(stream, broken...)
+
+	// Page 3: fresh page (continued flag cleared) holding one valid Opus packet.
+	stream = append(stream, buildOggPage(serial, 3, oggFlagEOS, frameSamples, [][]byte{pkt})...)
+
+	src, err := newOggSamples(bytes.NewReader(stream), "audio/ogg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := io.ReadAll(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if frames := len(got) / 4; frames != frameSamples {
+		t.Fatalf("got %d frames after fresh page following lost continuation, want %d", frames, frameSamples)
+	}
+}
+
+// buildUnfinishedOggPage constructs one valid-CRC Ogg page whose lacing consists solely of 255-byte
+// segments (an unfinished packet continuing onto the next page).
+func buildUnfinishedOggPage(serial, seq uint32, headerType byte, segs int) []byte {
+	bodyLen := segs * 255
+	page := make([]byte, 27+segs+bodyLen)
+	copy(page[0:4], "OggS")
+	page[5] = headerType
+	binary.LittleEndian.PutUint64(page[6:14], oggNoGranule)
+	binary.LittleEndian.PutUint32(page[14:18], serial)
+	binary.LittleEndian.PutUint32(page[18:22], seq)
+	page[26] = byte(segs)
+	for i := range segs {
+		page[27+i] = 255
+	}
+	binary.LittleEndian.PutUint32(page[22:26], oggCRC(page))
+	return page
+}
+
+// Vorbis logicalPageReader rejects header packets continuing past oggMaxHeaderBytes and audio
+// packets continuing past oggMaxVorbisAudioPacket.
+func TestVorbisPacketBounds(t *testing.T) {
+	t.Run("header packet past oggMaxHeaderBytes fails", func(t *testing.T) {
+		const serial = 9010
+		id := make([]byte, 30)
+		id[0] = 1
+		copy(id[1:7], "vorbis")
+		id[11] = 2
+		binary.LittleEndian.PutUint32(id[12:16], 44100)
+		id[28] = (8 << 4) | 6
+		id[29] = 1
+
+		var stream bytes.Buffer
+		stream.Write(buildOggPage(serial, 0, oggFlagBOS, 0, [][]byte{id}))
+		// Unbroken continuation pages for packet 2 (comment header) exceeding oggMaxHeaderBytes.
+		pagesNeeded := oggMaxHeaderBytes/(255*255) + 2
+		for i := range pagesNeeded {
+			flags := byte(oggFlagContinued)
+			if i == 0 {
+				flags = 0
+			}
+			stream.Write(buildUnfinishedOggPage(serial, uint32(1+i), flags, 255))
+		}
+
+		_, err := newOggSamples(&stream, "audio/ogg")
+		if err == nil || !strings.Contains(err.Error(), "maximum allowed size") {
+			t.Fatalf("oversized Vorbis header: got %v, want maximum allowed size error", err)
+		}
+	})
+
+	t.Run("audio packet past oggMaxVorbisAudioPacket fails", func(t *testing.T) {
+		const serial = 9011
+		var stream bytes.Buffer
+		stream.Write(buildMinimalOggVorbis(serial, 44100, 2, 0, true))
+		// Unbroken audio packet pages exceeding oggMaxVorbisAudioPacket.
+		pagesNeeded := oggMaxVorbisAudioPacket/(255*255) + 2
+		for i := range pagesNeeded {
+			flags := byte(oggFlagContinued)
+			if i == 0 {
+				flags = 0
+			}
+			stream.Write(buildUnfinishedOggPage(serial, uint32(2+i), flags, 255))
+		}
+
+		// oggvorbis reads the first audio packet as it opens, so the bound may stop the stream on
+		// opening or on the first read: either way it must stop with the size error.
+		src, err := newOggSamples(&stream, "audio/ogg")
+		if err == nil {
+			_, err = io.ReadAll(src)
+		}
+		if err == nil || !strings.Contains(err.Error(), "maximum allowed size") {
+			t.Fatalf("oversized Vorbis audio packet: got %v, want maximum allowed size error", err)
+		}
+	})
+}
+
+// oggPageReader bounds total CRC-32 work spent resyncing across crafted overlapping "OggS"
+// candidates claiming ~65 KB pages, failing the stream well below oggSyncMost bytes scanned.
+func TestOggResyncCRCBound(t *testing.T) {
+	// Pack fake "OggS" version-0 headers claiming 255 segments of 255 bytes each (~65 KB per page),
+	// with invalid CRCs, inside a buffer smaller than oggSyncMost.
+	fake := make([]byte, 27+255)
+	copy(fake[0:4], "OggS")
+	fake[4] = 0
+	fake[26] = 255
+	for i := 27; i < len(fake); i++ {
+		fake[i] = 255
+	}
+	var crafted bytes.Buffer
+	for range 80 {
+		crafted.Write(fake)
+	}
+	// Pad enough trailing bytes so every candidate's full ~65 KB page fits in the buffer.
+	crafted.Write(make([]byte, 255*255+512))
+	if crafted.Len() >= oggSyncMost {
+		t.Fatalf("test fixture size %d must stay below oggSyncMost (%d)", crafted.Len(), oggSyncMost)
+	}
+
+	pr := &oggPageReader{r: &crafted}
+	_, err := pr.nextPage()
+	if err == nil || !strings.Contains(err.Error(), "too many invalid Ogg pages") {
+		t.Fatalf("crafted resync flood: got %v, want resync CRC limit error", err)
+	}
+	if pr.resyncCRC < oggResyncCRCMost {
+		t.Errorf("resyncCRC = %d, expected at least %d", pr.resyncCRC, oggResyncCRCMost)
+	}
+}

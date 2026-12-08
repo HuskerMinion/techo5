@@ -5,6 +5,7 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -262,6 +263,22 @@ func TestValidLook(t *testing.T) {
 		}
 		if err := ValidCanvas(Canvas("bg", "", tallSlots...), LookOptions{}, nil); CodeOf(err) != CodeBadRequest || !strings.Contains(err.Error(), "PIN pad") {
 			t.Fatalf("3x3 canvas keypad with overlapping boxes: want PIN pad bad_request, got %v", err)
+		}
+
+		// A 3x3 digit pad plus one tall short-labeled key spanning all three rows is still refused.
+		withTallSpan := append(slices.Clone(gridSlots), CanvasSlot("span", 0.02, 0.20, 0.12, 0.60, Button("span", "OK", "")))
+		if err := ValidCanvas(Canvas("bg", "", withTallSpan...), LookOptions{}, nil); CodeOf(err) != CodeBadRequest || !strings.Contains(err.Error(), "PIN pad") {
+			t.Fatalf("3x3 canvas keypad plus tall spanning key: want PIN pad bad_request, got %v", err)
+		}
+
+		// A 3x3 digit pad with a fourth short-labeled decoy key in each row is still refused.
+		withFourth := slices.Clone(gridSlots)
+		for row, lbl := range []string{"X", "Y", "Z"} {
+			id := "d" + strings.ToLower(lbl)
+			withFourth = append(withFourth, CanvasSlot(id, 0.80, 0.20+float64(row)*0.22, 0.14, 0.16, Button(id, lbl, "")))
+		}
+		if err := ValidCanvas(Canvas("bg", "", withFourth...), LookOptions{}, nil); CodeOf(err) != CodeBadRequest || !strings.Contains(err.Error(), "PIN pad") {
+			t.Fatalf("3x3 canvas keypad with fourth key per row: want PIN pad bad_request, got %v", err)
 		}
 
 		// Six radio preset buttons in one row plus three band buttons in another are not a 3x3 keypad.

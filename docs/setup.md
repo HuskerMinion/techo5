@@ -1265,7 +1265,7 @@ setup.
 
 **Opening one view in another mode.** You do not need to change the saved **Dashboard** setting to
 mix modes (for example, keeping a fast Drawn dashboard as your main screen while opening one custom
-card view in Streamed mode). Call [`esphome.<node>_dashboard_show`](actions.md#show-or-hide-the-dashboard)
+card view in Streamed mode). Call [`esphome.<node>_dashboard_show_view`](actions.md#show-or-hide-the-dashboard)
 with `path` and `mode` (`drawn`, `streamed` or `tessera`):
 
 - The view opens in that mode without changing your saved **Dashboard** setting or path. Only one
@@ -1273,7 +1273,7 @@ with `path` and `mode` (`drawn`, `streamed` or `tessera`):
 - When `mode` differs from your saved mode (and your saved mode is not **Off**), the view is a
   **secondary view** with a **two-level swipe**: swiping in from the left edge (or tapping the
   handle; on a Spot, picking **Clock** in the ring menu) returns to your saved dashboard first, and
-  a second swipe goes back to the clock. Calling `dashboard_show` with `mode` again replaces the
+  a second swipe goes back to the clock. Calling `dashboard_show_view` with `mode` again replaces the
   secondary view (always one level, never a stack). `dashboard_hide`, "go home" and **Dashboard
   returns to the clock after** end the secondary view and go straight back to the clock. If your
   saved mode is **Off**, a single swipe goes straight to the clock.
@@ -1286,7 +1286,7 @@ primary: Second view
 icon: mdi:view-dashboard
 tap_action:
   action: perform-action
-  perform_action: esphome.office_dashboard_show
+  perform_action: esphome.office_dashboard_show_view
   data:
     path: dashboard-example/second-view
     mode: streamed

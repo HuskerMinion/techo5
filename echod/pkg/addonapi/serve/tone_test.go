@@ -1,11 +1,13 @@
 package serve
 
 import (
+	"encoding/json"
 	"os"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/HuskerMinion/techo5/echod/pkg/addonapi"
 )
@@ -232,5 +234,60 @@ func TestSoundToneUnavailableWithoutSink(t *testing.T) {
 	c := r.dial()
 	if err := c.SetTone(ctx(t), []addonapi.ToneFilter{{FreqHz: 1000, GainDB: 1, Q: 1}}); code(err) != addonapi.CodeUnavailable {
 		t.Errorf("SetTone with no sink: err=%v, want CodeUnavailable", err)
+	}
+}
+
+// tone.set from a closed connection or when the add-on has no connections is refused, toneDrop
+// leaves filters intact if a new connection is already open, and flooding tone.set is rate limited
+// with a strike.
+func TestSoundToneCloseRaceAndRateLimit(t *testing.T) {
+	r := newRig(t, everything)
+	r.freeze()
+	r.advance(time.Since(r.s.Now()) + time.Hour)
+	sink := &toneSink{}
+	r.s.SetTone(sink)
+
+	c := r.dial()
+	r.s.mu.Lock()
+	a := r.s.addons["meals"]
+	r.s.mu.Unlock()
+
+	// A stale tone.set from a closed connection must be refused and leave no filters applied.
+	gone := make(chan struct{})
+	close(gone)
+	stale := &conn{s: r.s, a: a, gone: gone}
+	rawArgs := json.RawMessage(`{"filters":[{"freq_hz":1000,"gain_db":2,"q":1}]}`)
+	if _, err := r.s.toneOp(stale, addonapi.Request{Op: addonapi.OpToneSet, Args: rawArgs}); code(err) != addonapi.CodeUnavailable {
+		t.Fatalf("tone.set on closed conn: err=%v, want CodeUnavailable", err)
+	}
+	if r.s.ToneOwner() != "" || len(r.s.ToneFilters()) != 0 {
+		t.Fatalf("stale tone.set applied filters: owner=%q filters=%+v", r.s.ToneOwner(), r.s.ToneFilters())
+	}
+
+	// toneDrop called while a connection is still open must NOT clear active filters.
+	f := []addonapi.ToneFilter{{FreqHz: 1000, GainDB: 2, Q: 1}}
+	if err := c.SetTone(ctx(t), f); err != nil {
+		t.Fatalf("SetTone: %v", err)
+	}
+	r.s.toneDrop(a)
+	if r.s.ToneOwner() != "meals" || !slices.Equal(r.s.ToneFilters(), f) {
+		t.Fatalf("toneDrop cleared filters while connection was open: owner=%q filters=%+v", r.s.ToneOwner(), r.s.ToneFilters())
+	}
+
+	// Flooding tone.set past ToneSetBurst is refused with CodeRateLimited and records a strike.
+	r.advance(10 * time.Second)
+	for i := range addonapi.ToneSetBurst {
+		if err := c.SetTone(ctx(t), f); err != nil {
+			t.Fatalf("SetTone #%d within burst: %v", i+1, err)
+		}
+	}
+	if err := c.SetTone(ctx(t), f); code(err) != addonapi.CodeRateLimited {
+		t.Fatalf("SetTone past burst: err=%v, want CodeRateLimited", err)
+	}
+	r.s.mu.Lock()
+	strikes := len(a.strikes)
+	r.s.mu.Unlock()
+	if strikes == 0 {
+		t.Error("rate-limited tone.set did not record a strike")
 	}
 }

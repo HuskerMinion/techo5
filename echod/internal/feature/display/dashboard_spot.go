@@ -41,8 +41,8 @@ func spotDashForgotten(touched time.Time) bool {
 }
 
 // toggleDashboard is the menu's Dashboard item: up if it is down, down if it is up. From a secondary
-// view opened by dashboard_show in another mode, leaving returns to the saved mode's dashboard first,
-// and a second pick goes back to the clock (#931).
+// view opened by dashboard_show_view in another mode, leaving returns to the saved mode's dashboard
+// first, and a second pick goes back to the clock (#931).
 func (d *Display) toggleDashboard() {
 	f := dashboard.Get()
 	secondary := f.Secondary()
@@ -80,10 +80,10 @@ func (d *Display) listenDashboard() {
 	f.Changed.Listen(func(struct{}) { d.wake() })
 }
 
-// dashboardAsked is dashboard_show and dashboard_hide, as on the Show: shown in the saved mode (or
-// when the saved mode is Off), the dashboard stays until it is hidden or put away from the menu; a
-// secondary view opened in another mode follows ReturnAfter so walking away returns to the clock
-// too (#931). The settings, a camera or a call keep the face until they are done.
+// dashboardAsked is dashboard_show, dashboard_show_view and dashboard_hide, as on the Show: shown in
+// the saved mode (or when the saved mode is Off), the dashboard stays until it is hidden or put away
+// from the menu; a secondary view opened in another mode follows ReturnAfter so walking away returns
+// to the clock too (#931). The settings, a camera or a call keep the face until they are done.
 func (d *Display) dashboardAsked(up bool) {
 	f := dashboard.Get()
 	if up {

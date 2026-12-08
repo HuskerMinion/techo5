@@ -228,6 +228,7 @@ type addon struct {
 	timerOp    bucket             // timer.start and timer.cancel together
 	plays      bucket             // media.play
 	radioPlays bucket             // radio.play
+	toneSets   bucket             // tone.set
 	timerMu    sync.Mutex         // held across the count and the start, so connections cannot pass MaxTimers together
 
 	holds    map[string]*hold
@@ -331,6 +332,7 @@ func (s *Server) Open(g Grant) (string, error) {
 		timerOp:    bucket{rate: 1 / addonapi.TimerOpEvery.Seconds(), burst: addonapi.TimerOpBurst},
 		plays:      bucket{rate: 1 / addonapi.MediaPlayEvery.Seconds(), burst: addonapi.MediaPlayBurst},
 		radioPlays: bucket{rate: 1 / addonapi.RadioPlayEvery.Seconds(), burst: addonapi.RadioPlayBurst},
+		toneSets:   bucket{rate: addonapi.ToneSetsPerSecond, burst: addonapi.ToneSetBurst},
 		screen:     screenState{opens: bucket{rate: 1 / addonapi.ScreenOpenEvery.Seconds(), burst: addonapi.ScreenOpenBurst}},
 		ha:         haWatch{calls: bucket{rate: 1 / addonapi.HACallEvery.Seconds(), burst: addonapi.HACallBurst}},
 		lib:        libraryState{ln: libLn},

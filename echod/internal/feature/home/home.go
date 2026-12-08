@@ -416,32 +416,40 @@ func (f *Feature) played(url string) {
 	}()
 }
 
-// nameStream finds a station name for a stream URL in the lists Home Assistant keeps —
-// favorites and the last search — and falls back to the stream's host.
-func (f *Feature) nameStream(url string) {
-	name := ""
-	if hass.Get().Ready() {
-		for _, entity := range []string{"sensor.radio_favorites", "sensor.radio_search_results"} {
-			st, err := hass.Get().State(entity)
-			if err != nil {
-				continue
-			}
-			for _, key := range []string{"favorites", "results"} {
-				items, _ := st.Attributes[key].([]any)
-				for _, it := range items {
-					m, _ := it.(map[string]any)
-					if u, _ := m["url"].(string); u == url {
-						if n, _ := m["name"].(string); n != "" {
-							name = n
-						}
+// findListedStation looks up a stream URL in Home Assistant's radio favorites and search result
+// entities; a variable for tests.
+var findListedStation = func(url string) string {
+	if !hass.Get().Ready() {
+		return ""
+	}
+	for _, entity := range []string{"sensor.radio_favorites", "sensor.radio_search_results"} {
+		st, err := hass.Get().State(entity)
+		if err != nil {
+			continue
+		}
+		var name string
+		for _, key := range []string{"favorites", "results"} {
+			items, _ := st.Attributes[key].([]any)
+			for _, it := range items {
+				m, _ := it.(map[string]any)
+				if u, _ := m["url"].(string); u == url {
+					if n, _ := m["name"].(string); n != "" {
+						name = n
 					}
 				}
 			}
-			if name != "" {
-				break
-			}
+		}
+		if name != "" {
+			return name
 		}
 	}
+	return ""
+}
+
+// nameStream finds a station name for a stream URL in the lists Home Assistant keeps —
+// favorites and the last search — and falls back to the stream's host.
+func (f *Feature) nameStream(url string) {
+	name := findListedStation(url)
 	fromList := name != ""
 	// A file of Home Assistant's own - rain to sleep to - is not a station, and without a name of
 	// its own the page would fall back to the house's "last station" text: the rain named after
@@ -460,8 +468,11 @@ func (f *Feature) nameStream(url string) {
 	f.mu.Unlock()
 	if same && fromList {
 		// A URL found in Home Assistant's radio station lists is a station even when it started
-		// without a prior claim here: mark the track live so the poller follows it too.
-		markLive(url)
+		// without a prior claim here: mark the track live and wake the metadata poller so it fills
+		// title and artist right away.
+		if markLive(url) {
+			f.pokeMeta()
+		}
 	}
 	f.Changed.Emit(struct{}{})
 }
@@ -919,6 +930,7 @@ func carriedFrom(r Radio, s playingSnapshot) Radio {
 	case playingHeld:
 		// A remote's track paused from here is still the page's, with play on it, after the remote
 		// has let it go.
+		r.Chosen = ""
 		r.Playing, r.Now = false, maSourceLine(maScreenName(s.maService), s.heldTitle, s.heldArtist, s.heldAlbum, s.heldLive)
 		r.NowBase, r.MA = maScreenName(s.maService), true
 		r.Title, r.Artist, r.Album = s.heldTitle, byline(s.heldArtist, s.heldAlbum), s.heldAlbum

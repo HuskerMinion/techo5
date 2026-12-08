@@ -12,9 +12,10 @@ import (
 )
 
 // Add-on room audio listening mark (mic1, docs/mic1-plan.md): while any add-on is receiving room
-// audio, the Show and Spot screens show a small amber microphone mark in their device pill so the
-// owner can tell at a glance. Never shown while muted (no frames are sent while muted) and never
-// drawn over the red night clock so it does not light a dark bedroom.
+// audio, the Show and Spot screens show a small listening mark everywhere room audio flows — in the
+// device pill (including over the settings sheet) in amber, and dimmed in the night clock's own red
+// on the red night clock so it stays visible without lighting a dark bedroom. Never shown while
+// muted (no frames are sent while muted).
 
 // colAddonListening is the listening mark's amber, matching the room-heard amber on both Show and
 // Spot.

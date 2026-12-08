@@ -38,6 +38,10 @@ const (
 	// MinToneQ and MaxToneQ bound each filter's Q factor.
 	MinToneQ = 0.3
 	MaxToneQ = 8.0
+	// ToneSetsPerSecond and ToneSetBurst bound how fast an add-on may call tone.set so its
+	// frequency-response sweep cannot be flooded.
+	ToneSetsPerSecond = 4
+	ToneSetBurst      = 10
 )
 
 // ToneFilter is one peaking EQ filter in a tone.set request (sound1, #927).

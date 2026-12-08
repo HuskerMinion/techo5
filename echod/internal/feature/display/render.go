@@ -1733,13 +1733,12 @@ func (r *renderer) headerPillAt(s scene) image.Rectangle {
 	if s.showSheet {
 		return image.Rectangle{}
 	}
-	line := headerLine(s)
-	if line == "" {
+	pw := r.headerPillWidth(s)
+	if pw == 0 {
 		return image.Rectangle{}
 	}
-	w, pad, y := r.width(r.tiny, line), r.s(14), r.s(4)
-	x := (r.w - w) / 2
-	return image.Rect(x-pad, y, x+w+pad, y+r.s(28))
+	y := r.s(4)
+	return image.Rect((r.w-pw)/2, y, (r.w+pw)/2, y+r.s(28))
 }
 
 // headerAt is the header's pill with its top at y.
@@ -1748,6 +1747,16 @@ func (r *renderer) headerAt(s scene, y int) {
 	// reading "Muted" or "Listening", with the switch that changes it. A strip over the top of the
 	// sheet would say the same thing worse and cut the top off its card.
 	if s.showSheet {
+		if !s.addonMicShown() {
+			return
+		}
+		// Keep the compact listening mark visible over the settings sheet while room audio flows
+		// to an add-on, without drawing the mute/link text strip that the sheet already shows.
+		pw := r.s(36)
+		pill := image.Rect((r.w-pw)/2, y, (r.w+pw)/2, y+r.s(28))
+		r.roundButton(pill, float64(r.s(14)), walnut)
+		r.drawAddonListeningMark(pill.Min.X+pill.Dx()/2, pill.Min.Y+pill.Dy()/2, r.s(16), colAddonListening)
+		r.marked = true
 		return
 	}
 

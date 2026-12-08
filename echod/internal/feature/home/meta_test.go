@@ -318,3 +318,34 @@ func TestProxyStationStillFollowsViaNowEntity(t *testing.T) {
 		t.Errorf("Radio().Now = %q after stationStarted adopted the replacement proxy stream, want %q", got, "WNEW")
 	}
 }
+
+// When nameStream matches a stream URL in Home Assistant's radio station lists and markLive
+// succeeds, it wakes the radio metadata poller so title and artist are filled right away.
+func TestNameStreamWakesMetaPollerWhenMarkedLive(t *testing.T) {
+	oldLookup, oldMark := findListedStation, markLive
+	t.Cleanup(func() { findListedStation, markLive = oldLookup, oldMark })
+
+	const streamURL = "http://198.51.100.9/radio.mp3"
+	findListedStation = func(u string) string {
+		if u == streamURL {
+			return "KXYZ"
+		}
+		return ""
+	}
+	markOK := true
+	markLive = func(u string) bool { return u == streamURL && markOK }
+
+	f := &Feature{metaPoke: make(chan struct{}, 2)}
+	f.url = streamURL
+	f.nameStream(streamURL)
+	waitMetaPoke(t, f.metaPoke)
+
+	// When markLive reports false (e.g. the stream already stopped), the poller is not poked.
+	markOK = false
+	f.nameStream(streamURL)
+	select {
+	case <-f.metaPoke:
+		t.Error("nameStream poked the metadata poller even though markLive returned false")
+	default:
+	}
+}

@@ -1,6 +1,7 @@
 package serve
 
 import (
+	"slices"
 	"time"
 
 	"github.com/HuskerMinion/techo5/echod/pkg/addonapi"
@@ -14,6 +15,38 @@ import (
 // face: patches arriving sooner are merged and applied on the next second, never refused, so a
 // ticking face cannot keep the device busy all day. A variable, for tests.
 var facePatchEvery = time.Second
+
+// maxFacePatchIDs caps how many distinct patched block ids are tracked inside one face-patch
+// coalescing window; past this cap the commit falls back to resetting tap revisions for the whole
+// scene so a patch flood cannot grow memory or CPU.
+const maxFacePatchIDs = 64
+
+// noteFacePatchIDLocked adds id to the pending face patch batch, deduplicating ids and switching
+// to whole-scene tap invalidation (facePatchAll) once more than maxFacePatchIDs distinct ids arrive.
+func (sc *screenState) noteFacePatchIDLocked(id string) {
+	if sc.facePatchAll || id == "" {
+		return
+	}
+	if slices.Contains(sc.facePatchIDs, id) {
+		return
+	}
+	if len(sc.facePatchIDs) >= maxFacePatchIDs {
+		sc.facePatchAll = true
+		sc.facePatchIDs = nil
+		return
+	}
+	sc.facePatchIDs = append(sc.facePatchIDs, id)
+}
+
+func (sc *screenState) applyFacePatchTapsLocked(root *addonapi.Block, ids []string, all bool) {
+	if all {
+		sc.pageTaps.reset(sc.rev)
+		return
+	}
+	for _, id := range ids {
+		sc.pageTaps.patched(root, id, sc.rev)
+	}
+}
 
 // faceState is one add-on's last reported face status, under the server's mu.
 type faceState struct {
@@ -108,13 +141,12 @@ func (s *Server) keepFacePatchLocked(a *addon, form string, root addonapi.Block,
 	if !a.face.status.Shown {
 		// Fold any pending face patch ids into this commit and clear the buffered patch and timer
 		// so a flush racing with leaving shown cannot overwrite this newer patch.
-		ids := append(st.facePatchIDs, patched)
+		st.noteFacePatchIDLocked(patched)
+		ids, all := st.facePatchIDs, st.facePatchAll
 		st.stopFacePatchLocked()
 		st.rev++
 		sc := &Scene{Root: root, Form: form, Rev: st.rev, At: now, Set: st.page.Set}
-		for _, id := range ids {
-			st.pageTaps.patched(&sc.Root, id, st.rev)
-		}
+		st.applyFacePatchTapsLocked(&sc.Root, ids, all)
 		st.page = sc
 		s.screenDirtyLocked(a, true)
 		tell := s.stateToldLocked(a)
@@ -126,7 +158,7 @@ func (s *Server) keepFacePatchLocked(a *addon, form string, root addonapi.Block,
 		if wait := facePatchEvery - now.Sub(st.facePatchAt); wait > 0 {
 			out := root
 			st.facePatchRoot = &out
-			st.facePatchIDs = append(st.facePatchIDs, patched)
+			st.noteFacePatchIDLocked(patched)
 			if st.facePatchTimer == nil {
 				st.facePatchGen++
 				gen := st.facePatchGen
@@ -136,14 +168,13 @@ func (s *Server) keepFacePatchLocked(a *addon, form string, root addonapi.Block,
 			return
 		}
 	}
-	ids := append(st.facePatchIDs, patched)
+	st.noteFacePatchIDLocked(patched)
+	ids, all := st.facePatchIDs, st.facePatchAll
 	st.stopFacePatchLocked()
 	st.facePatchAt = now
 	st.rev++
 	sc := &Scene{Root: root, Form: form, Rev: st.rev, At: now, Set: st.page.Set}
-	for _, id := range ids {
-		st.pageTaps.patched(&sc.Root, id, st.rev)
-	}
+	st.applyFacePatchTapsLocked(&sc.Root, ids, all)
 	st.page = sc
 	s.screenDirtyLocked(a, true)
 	tell := s.stateToldLocked(a)
@@ -175,16 +206,14 @@ func (s *Server) flushFacePatchGen(a *addon, gen uint64) {
 		return
 	}
 	root := *st.facePatchRoot
-	ids := st.facePatchIDs
+	ids, all := st.facePatchIDs, st.facePatchAll
 	form := st.page.Form
 	st.stopFacePatchLocked()
 	now := s.Now()
 	st.facePatchAt = now
 	st.rev++
 	sc := &Scene{Root: root, Form: form, Rev: st.rev, At: now, Set: st.page.Set}
-	for _, id := range ids {
-		st.pageTaps.patched(&sc.Root, id, st.rev)
-	}
+	st.applyFacePatchTapsLocked(&sc.Root, ids, all)
 	st.page = sc
 	s.screenDirtyLocked(a, true)
 	tell := s.stateToldLocked(a)

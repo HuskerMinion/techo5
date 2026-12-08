@@ -27,14 +27,14 @@ func findAction(t *testing.T, f *Feature, name string) *esphome.Action {
 	return nil
 }
 
-// runShow calls the dashboard_show action with path and mode through esphome.NewCall.
+// runShow calls the dashboard_show_view action with path and mode through esphome.NewCall.
 func runShow(t *testing.T, f *Feature, path, mode string) error {
 	t.Helper()
 	c, err := esphome.NewCall(map[string]any{"path": path, "mode": mode})
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = findAction(t, f, "dashboard_show").Run(c)
+	_, err = findAction(t, f, "dashboard_show_view").Run(c)
 	return err
 }
 
@@ -44,9 +44,9 @@ func TestDashboardShowEmptyModeKeepsTodaysBehavior(t *testing.T) {
 	config.Use(filepath.Join(t.TempDir(), "state.json"))
 	f := pickerFeature()
 
-	act := findAction(t, f, "dashboard_show")
+	act := findAction(t, f, "dashboard_show_view")
 	if len(act.Args) != 2 || act.Args[0].Name != "path" || act.Args[1].Name != "mode" {
-		t.Fatalf("dashboard_show args = %+v, want path and mode", act.Args)
+		t.Fatalf("dashboard_show_view args = %+v, want path and mode", act.Args)
 	}
 
 	var asked []bool
@@ -382,5 +382,16 @@ func TestNavigateInsideTemporaryDrawnViewDoesNotWriteConfig(t *testing.T) {
 	f.ClearOverride()
 	if f.ActiveMode() != config.DashboardStreamed || f.ActivePath() != "home/stream" {
 		t.Errorf("after leaving temporary drawn view: (%q, %q), want (streamed, home/stream)", f.ActiveMode(), f.ActivePath())
+	}
+}
+
+// dashboard_show keeps no arguments for good: Home Assistant registers an action's arguments as all
+// required, so adding one would break every automation already calling it (v1.6.68 and before).
+// Opening one view in a mode is dashboard_show_view's.
+func TestDashboardShowKeepsNoArguments(t *testing.T) {
+	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	f := pickerFeature()
+	if act := findAction(t, f, "dashboard_show"); len(act.Args) != 0 {
+		t.Fatalf("dashboard_show args = %+v, want none", act.Args)
 	}
 }

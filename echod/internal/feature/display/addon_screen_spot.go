@@ -404,7 +404,11 @@ func (d *Display) addonLineYields(image.Point) bool { return false }
 // addonFaceSpot draws the chosen add-on's page as the round home face: whole circle, no name bar,
 // no ×, with the status rim and optional small time overlay.
 func (r *roundRenderer) addonFaceSpot(s roundScene) {
-	r.addonFaceDraw(s.addonFace, s.now, &r.addon, timersIn(s.timers), 0)
+	var pill image.Rectangle
+	if s.addonListening && !s.muted {
+		pill = spotListeningPillRect
+	}
+	r.addonFaceDraw(s.addonFace, s.now, &r.addon, timersIn(s.timers), pill)
 	r.rim(s)
 	r.styleNameTag(s)
 }

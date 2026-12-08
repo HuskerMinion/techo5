@@ -45,7 +45,14 @@ func (s scene) redClockFace() bool {
 // redClockPage is the night as a clock alone.
 func (r *renderer) redClockPage(s scene) {
 	r.oneTint = true
-	defer func() { r.oneTint = false }()
+	defer func() {
+		// While an add-on is receiving room audio on the red night clock, draw a small listening
+		// mark in the night clock's own dim red so it stays visible without lighting a dark room.
+		if s.addonMicShown() {
+			r.drawAddonListeningMark(r.w/2, r.s(18), r.s(14), nightRed)
+		}
+		r.oneTint = false
+	}()
 	fillCanvas(r.dst, color.Black)
 	if s.ring.any() {
 		r.nightRingingPage(s)

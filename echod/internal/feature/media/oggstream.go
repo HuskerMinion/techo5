@@ -53,13 +53,23 @@ const (
 	// syncMost for MP3 so garbage labeled audio/ogg does not scan forever.
 	oggSyncMost = 256 << 10
 
-	// oggMaxHeaderBytes bounds an OpusTags comment packet skipped on the wire, so a lying stream of
-	// unbroken 255-byte lacing segments cannot keep the reader spinning forever.
+	// oggResyncCRCMost bounds the total bytes hashed by failed CRC-32 checks since the last valid
+	// Ogg page, so a crafted stream packed with overlapping "OggS" headers claiming ~65 KB pages
+	// cannot amplify CPU work by ~10,000x.
+	oggResyncCRCMost = 4 << 20
+
+	// oggMaxHeaderBytes bounds an OpusTags or Vorbis header packet, so a lying stream of unbroken
+	// 255-byte lacing segments cannot keep the reader spinning or allocating forever.
 	oggMaxHeaderBytes = 8 << 20
 
 	// oggMaxAudioPacket bounds one reassembled Opus audio packet. RFC 6716 caps a 120 ms packet well
 	// under 64 KB; 128 KB leaves headroom while refusing unbounded malformed lacing.
 	oggMaxAudioPacket = 128 << 10
+
+	// oggMaxVorbisAudioPacket bounds one Vorbis audio packet fed to oggvorbis. Real Vorbis audio
+	// packets are a few KB even at high multichannel bitrates; 1 MiB leaves generous headroom while
+	// stopping an unbounded continuing packet.
+	oggMaxVorbisAudioPacket = 1 << 20
 
 	// mostOggChannels and the rate bounds keep a Vorbis stream claiming something absurd from being
 	// taken on, matching FLAC's bounds (flacstream.go).
@@ -154,13 +164,14 @@ func firstPacket(pg *oggPage) ([]byte, bool) {
 // across damaged bytes and holding a one-page pushback slot so a chained stream that begins without
 // an EOS page on the previous one is never lost.
 type oggPageReader struct {
-	r       io.Reader
-	buf     []byte
-	pos     int
-	eof     bool
-	seenAny bool
-	scanned int
-	pending *oggPage
+	r         io.Reader
+	buf       []byte
+	pos       int
+	eof       bool
+	seenAny   bool
+	scanned   int
+	resyncCRC int
+	pending   *oggPage
 }
 
 func (p *oggPageReader) avail() int { return len(p.buf) - p.pos }
@@ -310,6 +321,10 @@ func (p *oggPageReader) nextPage() (*oggPage, error) {
 		}
 		raw := p.buf[p.pos : p.pos+pageLen]
 		if oggCRC(raw) != binary.LittleEndian.Uint32(raw[22:26]) {
+			p.resyncCRC += pageLen
+			if p.resyncCRC >= oggResyncCRCMost {
+				return nil, errors.New("ogg: too many invalid Ogg pages while resyncing")
+			}
 			p.discard(1)
 			p.scanned++
 			continue
@@ -318,6 +333,7 @@ func (p *oggPageReader) nextPage() (*oggPage, error) {
 		copy(cp, raw)
 		p.discard(pageLen)
 		p.scanned = 0
+		p.resyncCRC = 0
 		p.seenAny = true
 		return &oggPage{
 			raw:        cp,
@@ -387,10 +403,15 @@ func (l *logicalPages) nextPage() (*oggPage, error) {
 
 // logicalPageReader exposes one logical bitstream's raw Ogg page bytes as an io.Reader for
 // oggvorbis.NewReader. Because it stops at EOF as soon as the logical stream ends, oggvorbis never
-// reads ahead into the next song of a chained Icecast stream.
+// reads ahead into the next song of a chained Icecast stream. It also enforces packet-size bounds
+// (oggMaxHeaderBytes for the three Vorbis header packets, oggMaxVorbisAudioPacket for audio
+// packets) so a malformed stream with unbroken 255-byte lacing cannot make oggvorbis allocate or
+// spin without bound.
 type logicalPageReader struct {
-	lp  *logicalPages
-	buf []byte
+	lp       *logicalPages
+	buf      []byte
+	pktsDone int
+	pktBytes int
 }
 
 func (r *logicalPageReader) Read(p []byte) (int, error) {
@@ -398,6 +419,23 @@ func (r *logicalPageReader) Read(p []byte) (int, error) {
 		pg, err := r.lp.nextPage()
 		if err != nil {
 			return 0, err
+		}
+		if pg.headerType&oggFlagContinued == 0 {
+			r.pktBytes = 0
+		}
+		for _, l := range pg.lacing {
+			r.pktBytes += int(l)
+			limit := oggMaxVorbisAudioPacket
+			if r.pktsDone < 3 {
+				limit = oggMaxHeaderBytes
+			}
+			if r.pktBytes > limit {
+				return 0, errors.New("vorbis: packet exceeds maximum allowed size")
+			}
+			if l < 255 {
+				r.pktsDone++
+				r.pktBytes = 0
+			}
 		}
 		r.buf = pg.raw
 	}
@@ -585,6 +623,20 @@ func (v *vorbisLogical) sampleRate() int { return v.rate }
 func (v *vorbisLogical) channels() int   { return v.ch }
 func (v *vorbisLogical) codec() string   { return "ogg/vorbis" }
 
+// vorbisRightChannel returns the index of the front-right channel in a Vorbis I (§4.3.9) frame of
+// ch channels: channel 0 for mono, channel 2 for 3, 5, 6, 7 and 8 channels (where center sits at
+// channel 1), and channel 1 for stereo and quad.
+func vorbisRightChannel(ch int) int {
+	switch ch {
+	case 1:
+		return 0
+	case 3, 5, 6, 7, 8:
+		return 2
+	default:
+		return 1
+	}
+}
+
 func (v *vorbisLogical) readSamples() (out []int16, err error) {
 	if v.err != nil {
 		return nil, v.err
@@ -606,15 +658,7 @@ func (v *vorbisLogical) readSamples() (out []int16, err error) {
 		}
 		return nil, nil
 	}
-	// Vorbis I (§4.3.9) places center between front-left and front-right for 3, 5 and 6 channels,
-	// so front-right is channel 2 there and channel 1 for stereo, quad and 7.1.
-	rightCh := 1
-	switch v.ch {
-	case 1:
-		rightCh = 0
-	case 3, 5, 6:
-		rightCh = 2
-	}
+	rightCh := vorbisRightChannel(v.ch)
 	samples := make([]int16, frames*2)
 	for i := range frames {
 		base := i * v.ch
@@ -842,6 +886,9 @@ func (o *opusLogical) readSamples() ([]int16, error) {
 		continued := pg.headerType&oggFlagContinued != 0
 		consecutive := !o.hasLastSeq || pg.seq == o.lastSeq+1
 		o.hasLastSeq, o.lastSeq = true, pg.seq
+		if !continued {
+			o.discardCont = false
+		}
 		if len(o.partial) > 0 || o.oversized {
 			if !continued || !consecutive {
 				o.partial = o.partial[:0]

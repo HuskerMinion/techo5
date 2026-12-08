@@ -1,6 +1,7 @@
 package serve
 
 import (
+	"fmt"
 	"sync"
 	"testing"
 	"time"
@@ -296,5 +297,79 @@ func TestSetFaceStateSerializedOrder(t *testing.T) {
 	}
 	if got != want {
 		t.Fatalf("face.status = %+v, want %+v", got, want)
+	}
+}
+
+// Buffered face patches deduplicate repeated block ids and fall back to resetting tap revisions for
+// the whole scene once more than maxFacePatchIDs distinct ids pile up inside one coalescing window.
+func TestFacePatchIDsDeduplicatedAndCapped(t *testing.T) {
+	oldEvery := facePatchEvery
+	facePatchEvery = 10 * time.Second
+	t.Cleanup(func() { facePatchEvery = oldEvery })
+
+	r, _, c := screenRig(t)
+	r.freeze()
+	r.advance(time.Since(r.s.Now()) + time.Hour)
+
+	const total = maxFacePatchIDs + 10
+	children := make([]addonapi.Block, 0, total+1)
+	for i := range total {
+		id := fmt.Sprintf("t%d", i)
+		children = append(children, addonapi.Block{Type: addonapi.BlockText, ID: id, Text: "v0"})
+	}
+	children = append(children, addonapi.Button("untouched", "Go", ""))
+	if err := c.SetScene(ctx(t), addonapi.OnPage, addonapi.Column(children...)); err != nil {
+		t.Fatal(err)
+	}
+	r.s.SetFaceState("meals", true, addonapi.FaceReasonShown)
+	_ = nextFaceEvent(t, c, addonapi.EventFaceState)
+
+	// First patch commits immediately; subsequent patches inside facePatchEvery buffer.
+	if err := c.PatchScene(ctx(t), addonapi.OnPage, "t0", addonapi.Block{Type: addonapi.BlockText, ID: "t0", Text: "v1"}); err != nil {
+		t.Fatal(err)
+	}
+	scBefore, _ := r.s.Scene("meals", addonapi.OnPage)
+	oldRev := scBefore.Rev
+
+	// Patching the same id repeatedly keeps only one entry in facePatchIDs.
+	r.advance(time.Millisecond)
+	for i := range 20 {
+		if err := c.PatchScene(ctx(t), addonapi.OnPage, "t0", addonapi.Block{Type: addonapi.BlockText, ID: "t0", Text: fmt.Sprintf("r%d", i)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r.s.mu.Lock()
+	a := r.s.addons["meals"]
+	dedupLen := len(a.screen.facePatchIDs)
+	allBefore := a.screen.facePatchAll
+	r.s.mu.Unlock()
+	if dedupLen != 1 || allBefore {
+		t.Fatalf("after 20 patches to same id: len(facePatchIDs)=%d facePatchAll=%v, want 1, false", dedupLen, allBefore)
+	}
+
+	// Patching more than maxFacePatchIDs distinct ids trips facePatchAll and drops the id slice.
+	for i := 1; i <= maxFacePatchIDs+2; i++ {
+		id := fmt.Sprintf("t%d", i)
+		// Refill the connection's request bucket without crossing facePatchEvery (10 s).
+		if i%15 == 1 {
+			r.advance(time.Second)
+		}
+		if err := c.PatchScene(ctx(t), addonapi.OnPage, id, addonapi.Block{Type: addonapi.BlockText, ID: id, Text: "v2"}); err != nil {
+			t.Fatalf("patch %s: %v", id, err)
+		}
+	}
+	r.s.mu.Lock()
+	cappedAll := a.screen.facePatchAll
+	cappedLen := len(a.screen.facePatchIDs)
+	r.s.mu.Unlock()
+	if !cappedAll || cappedLen != 0 {
+		t.Fatalf("past cap: facePatchAll=%v len(facePatchIDs)=%d, want true, 0", cappedAll, cappedLen)
+	}
+
+	// Flushing commits with whole-scene tap reset, so a stale tap from oldRev on an untouched
+	// button is rejected.
+	r.s.flushFacePatch(a)
+	if r.s.Touch("meals", addonapi.OnPage, "untouched", oldRev) {
+		t.Error("stale tap from before whole-scene face patch flush was accepted")
 	}
 }

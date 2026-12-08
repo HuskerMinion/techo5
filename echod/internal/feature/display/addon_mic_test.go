@@ -6,6 +6,7 @@ import (
 	"image"
 	"image/color"
 	"testing"
+	"time"
 )
 
 func hasColorInRect(img *image.RGBA, b image.Rectangle, want color.RGBA, tol int) bool {
@@ -47,6 +48,11 @@ func TestShowHeaderAddonListeningMark(t *testing.T) {
 	if !r.marked {
 		t.Error("listening pill did not set r.marked")
 	}
+	// headerPillAt matches headerPillWidth even when only the listening mark is shown, so plain
+	// add-on face bar chips stop clear of the listening pill.
+	if got := r.headerPillAt(listening); got != pillArea {
+		t.Errorf("headerPillAt(listening) = %v, want %v", got, pillArea)
+	}
 
 	// Combined with link-down text: pill widens to fit both mark and text without overlap.
 	linkOnly := scene{linkDown: linkNoHome}
@@ -54,6 +60,9 @@ func TestShowHeaderAddonListeningMark(t *testing.T) {
 	if r.headerPillWidth(both) <= r.headerPillWidth(linkOnly) {
 		t.Errorf("pill with linkDown + listening (%d) did not widen beyond linkDown alone (%d)",
 			r.headerPillWidth(both), r.headerPillWidth(linkOnly))
+	}
+	if r.headerPillAt(both).Dx() != r.headerPillWidth(both) {
+		t.Errorf("headerPillAt(both).Dx() = %d, want %d", r.headerPillAt(both).Dx(), r.headerPillWidth(both))
 	}
 
 	// Muted: listening mark is never shown even if addonListening were set.
@@ -65,5 +74,30 @@ func TestShowHeaderAddonListeningMark(t *testing.T) {
 	r.header(muted)
 	if hasColorInRect(dst, image.Rect(0, 0, showWide, headerH), colAddonListening, 10) {
 		t.Error("amber listening mark was drawn while muted")
+	}
+
+	// Settings sheet open: keep the compact listening mark visible while room audio flows, without
+	// drawing the text strip.
+	sheetListening := scene{showSheet: true, addonListening: true, linkDown: linkNoHome}
+	fillCanvas(dst, walnut)
+	r.header(sheetListening)
+	if !hasColorInRect(dst, pillArea, colAddonListening, 16) {
+		t.Error("listening mark amber pixel not drawn over open settings sheet")
+	}
+
+	// Red night clock: draw a dim listening mark in nightRed while room audio flows, and never
+	// draw bright amber or draw anything while muted.
+	at := time.Date(2026, 12, 8, 2, 15, 0, 0, time.Local)
+	nightTop := image.Rect(showWide/2-r.s(18), 0, showWide/2+r.s(18), r.s(36))
+	r.redClockPage(scene{now: at, redClock: true, addonListening: true})
+	if !hasColorInRect(dst, nightTop, nightRed, 16) {
+		t.Error("red night clock did not draw dim nightRed listening mark")
+	}
+	if hasColorInRect(dst, nightTop, colAddonListening, 16) {
+		t.Error("red night clock drew bright amber listening mark instead of dim nightRed")
+	}
+	r.redClockPage(scene{now: at, redClock: true, muted: true, addonListening: true})
+	if hasColorInRect(dst, nightTop, nightRed, 16) {
+		t.Error("muted red night clock drew listening mark")
 	}
 }

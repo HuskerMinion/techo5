@@ -607,11 +607,14 @@ func (r *roundRenderer) mutedRim(subtle bool) {
 	r.arc(rimIn, rimOut, 0, 2*math.Pi, colMuted)
 }
 
+// spotListeningPillRect is where the Spot's compact listening mark pill sits inside the top rim.
+var spotListeningPillRect = image.Rect(center-16, 26, center+16, 50)
+
 // addonListeningPill draws the compact listening mark pill just inside the top of the Spot's rim
-// while an add-on is receiving room audio (mic1). Never drawn while muted or over the red night
-// clock so it cannot light a dark bedroom.
+// while an add-on is receiving room audio (mic1). Never drawn while muted; on the red night clock
+// nightFace draws a small dimmed mark in the night clock's own red instead.
 func (r *roundRenderer) addonListeningPill() {
-	pill := image.Rect(center-16, 26, center+16, 50)
+	pill := spotListeningPillRect
 	r.roundButton(pill, 12, colTrack)
 	r.drawAddonListeningMark(center, 38, 14, colAddonListening)
 }

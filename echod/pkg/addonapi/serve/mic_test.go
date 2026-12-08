@@ -823,3 +823,35 @@ func waitForLock(mu *sync.Mutex) {
 	mu.Lock()
 	defer mu.Unlock()
 }
+
+// A stale mic.stop from a closed connection must be refused under s.mu so it cannot stop a mic
+// session started on a newer connection.
+func TestMicStopFromClosedConnRefused(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("the API refuses root")
+	}
+	r := newRig(t, micGrant("soundai", addonapi.CapMicListen))
+	t.Cleanup(func() { r.s.Close("soundai") })
+	r.s.SetMic(&stubMic{})
+
+	cctx := ctx(t)
+	c := r.dial()
+	if st, err := c.MicStart(cctx); err != nil || !st.Flowing {
+		t.Fatalf("MicStart = %+v, %v", st, err)
+	}
+
+	r.s.mu.Lock()
+	a := r.s.addons["soundai"]
+	r.s.mu.Unlock()
+
+	gone := make(chan struct{})
+	close(gone)
+	stale := &conn{s: r.s, a: a, gone: gone}
+	if _, err := r.s.micOp(stale, addonapi.Request{Op: addonapi.OpMicStop}); code(err) != addonapi.CodeUnavailable {
+		t.Fatalf("stale mic.stop = %v, want CodeUnavailable", err)
+	}
+
+	if st, err := c.MicStatus(cctx); err != nil || !st.Flowing || st.Reason != addonapi.MicReasonStarted {
+		t.Fatalf("MicStatus after stale mic.stop = %+v, %v, want {true, started}", st, err)
+	}
+}

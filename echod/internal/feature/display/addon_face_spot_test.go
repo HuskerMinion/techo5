@@ -117,3 +117,50 @@ func TestAddonFaceSpotBehavior(t *testing.T) {
 		t.Fatalf("Spot face.state when screen off = %+v", st)
 	}
 }
+
+// On the Spot, when an add-on is receiving room audio (addonListening && !muted), the listening
+// pill at the top does not overlap the add-on face's small time overlay, and plain face content
+// starts below the shifted small time.
+func TestAddonFaceSpotClearsListeningPill(t *testing.T) {
+	previewFont(t)
+	at := time.Date(2026, 9, 16, 14, 7, 0, 0, time.Local)
+	dst := image.NewRGBA(image.Rect(0, 0, side, side))
+	r := newRoundRenderer(dst)
+
+	txt := clockText(at)
+	_, boxIdle, _, _ := r.faceTimeBox(txt, image.Rectangle{})
+	_, boxListen, _, _ := r.faceTimeBox(txt, spotListeningPillRect)
+	if !boxListen.Intersect(spotListeningPillRect).Empty() {
+		t.Errorf("Spot faceTimeBox %v overlaps listening pill %v", boxListen, spotListeningPillRect)
+	}
+	if boxListen.Min.Y <= spotListeningPillRect.Max.Y {
+		t.Errorf("Spot faceTimeBox.Min.Y = %d, want > pill Max.Y (%d)", boxListen.Min.Y, spotListeningPillRect.Max.Y)
+	}
+	if boxIdle.Min.Y != 30 {
+		t.Errorf("Spot idle faceTimeBox.Min.Y = %d, want 30", boxIdle.Min.Y)
+	}
+
+	// Draw a plain add-on face while listening and verify laid-out content starts below boxListen.
+	v := &addonFaceView{
+		id:       "radio",
+		name:     "Radio",
+		sc:       hostScene{Root: sampleFacePage(), Rev: 1},
+		showTime: true,
+	}
+	r.addonFaceSpot(roundScene{now: at, phase: "idle", addonFace: v, addonListening: true})
+	r.zmu.Lock()
+	lay := r.addon.faceAt.lay
+	r.zmu.Unlock()
+	if lay == nil || len(lay.boxes) == 0 {
+		t.Fatal("Spot add-on face produced no layout boxes")
+	}
+	minY := side
+	for _, b := range lay.boxes {
+		if b.r.Min.Y < minY {
+			minY = b.r.Min.Y
+		}
+	}
+	if minY < boxListen.Max.Y {
+		t.Errorf("Spot face content starts at y=%d, overlapping shifted small time Max.Y=%d", minY, boxListen.Max.Y)
+	}
+}

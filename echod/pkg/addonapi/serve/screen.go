@@ -104,8 +104,11 @@ type screenState struct {
 
 	// facePatchRoot holds a pending merged scene.patch on the page while shown as a home face:
 	// patches beyond one a second are merged onto it and committed on the next second.
+	// facePatchIDs holds deduplicated patched block ids up to maxFacePatchIDs; past that cap
+	// facePatchAll is set so the commit falls back to resetting tap revisions for the whole scene.
 	facePatchRoot  *addonapi.Block
 	facePatchIDs   []string
+	facePatchAll   bool
 	facePatchAt    time.Time
 	facePatchTimer *time.Timer
 	facePatchGen   uint64
@@ -142,6 +145,7 @@ func (sc *screenState) stopFacePatchLocked() {
 	sc.facePatchGen++
 	sc.facePatchRoot = nil
 	sc.facePatchIDs = nil
+	sc.facePatchAll = false
 }
 
 func (sc *screenState) askedOpen(now time.Time, inVoice bool) bool {

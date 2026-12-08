@@ -65,23 +65,41 @@ func (s *Server) syncTone() {
 }
 
 // toneOp answers tone.set and tone.clear.
-func (s *Server) toneOp(a *addon, req addonapi.Request) (any, error) {
+func (s *Server) toneOp(c *conn, req addonapi.Request) (any, error) {
 	if s.toneSink() == nil {
 		return nil, addonapi.Errorf(addonapi.CodeUnavailable, "this device has no tone control for an add-on")
 	}
+	a := c.a
 	switch req.Op {
 	case addonapi.OpToneSet:
 		var set addonapi.ToneSet
 		if err := args(req, &set); err != nil {
 			return nil, err
 		}
+		s.mu.Lock()
+		ok := a.toneSets.take(s.Now())
+		s.mu.Unlock()
+		if !ok {
+			s.strike(a)
+			return nil, addonapi.Errorf(addonapi.CodeRateLimited, "tone.set at most %d times a second", addonapi.ToneSetsPerSecond)
+		}
 		if err := addonapi.ValidToneFilters(set.Filters); err != nil {
 			return nil, err
 		}
 		s.mu.Lock()
-		if s.addons[a.grant.ID] != a {
+		select {
+		case <-c.gone:
+			s.mu.Unlock()
+			return nil, addonapi.Errorf(addonapi.CodeUnavailable, "the connection has closed")
+		default:
+		}
+		if s.addons[a.grant.ID] != a || a.ctx.Err() != nil {
 			s.mu.Unlock()
 			return nil, addonapi.Errorf(addonapi.CodeUnavailable, "the add-on stopped")
+		}
+		if len(a.conns) == 0 {
+			s.mu.Unlock()
+			return nil, addonapi.Errorf(addonapi.CodeUnavailable, "the connection has closed")
 		}
 		if s.toneOwner != "" && s.toneOwner != a.grant.ID {
 			s.mu.Unlock()
@@ -118,11 +136,12 @@ func (s *Server) toneOp(a *addon, req addonapi.Request) (any, error) {
 }
 
 // toneDrop clears an add-on's tone filters and releases sound.tone when its last connection closes
-// or the add-on stops, is removed, or is reopened without sound.tone.
+// (and none has reconnected since) or the add-on stops, is removed, or is reopened without
+// sound.tone.
 func (s *Server) toneDrop(a *addon) {
 	s.mu.Lock()
 	changed := false
-	if s.toneOwner == a.grant.ID {
+	if s.toneOwner == a.grant.ID && (s.addons[a.grant.ID] != a || len(a.conns) == 0) {
 		s.toneOwner = ""
 		s.toneFilters = nil
 		changed = true

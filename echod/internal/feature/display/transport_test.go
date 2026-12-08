@@ -139,4 +139,36 @@ func TestStepCountsFromTheStationOnItsWay(t *testing.T) {
 	if got := stationIndex(rd); got != 0 {
 		t.Fatalf("stationIndex with nothing on its way = %d, want 0", got)
 	}
+	// When Now is empty, Chosen is still used.
+	rd = home.Radio{Stations: []string{"A", "B", "C", "D"}, Chosen: "B"}
+	if got := stationIndex(rd); got != 1 {
+		t.Fatalf("stationIndex with empty Now and Chosen B = %d, want 1", got)
+	}
+}
+
+// When non-station audio is playing (Now is not in Stations), a stale Chosen station does not
+// hijack stationIndex or stepStation away from TransportNext and TransportPrevious.
+func TestStaleChosenIgnoredWhileNonStationPlays(t *testing.T) {
+	st := &stationStepState{
+		radio: home.Radio{
+			Now:      "Music Assistant",
+			Chosen:   "KAAA 90.1",
+			Stations: []string{"KAAA 90.1", "KBBB 104.3"},
+		},
+		skipReaches: true,
+	}
+	stubStationStep(t, st)
+
+	if got := stationIndex(st.radio); got != -1 {
+		t.Fatalf("stationIndex with non-station Now and stale Chosen = %d, want -1", got)
+	}
+	stepStation(+1)
+	stepStation(-1)
+	want := []media.Transport{media.TransportNext, media.TransportPrevious}
+	if !slices.Equal(st.transports, want) {
+		t.Errorf("transports = %v, want %v", st.transports, want)
+	}
+	if len(st.played) != 0 {
+		t.Errorf("played stations %v while non-station audio was playing", st.played)
+	}
 }

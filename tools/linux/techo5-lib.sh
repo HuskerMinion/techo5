@@ -448,7 +448,14 @@ t5_wifi_p2p_on() {
 	printf '%s %s\n' "$$" "$(cut -d. -f1 /proc/uptime 2>/dev/null || echo 0)" > "$_t5_lk/owner"
 	_t5_mounted=0
 	_t5_wifi_cfg_mounted && _t5_mounted=1
-	if grep -q '^mt76x8_wlan ' /proc/modules 2>/dev/null && [ ! -e /sys/class/net/p2p0 ] && [ "$_t5_mounted" = 0 ]; then
+	_t5_had_override=0
+	if [ "$_t5_mounted" = 1 ] || [ -e "$_t5_run/wifi.cfg" ]; then
+		_t5_had_override=1
+	fi
+	# Guard against the iw-deleted-p2p0 case that panics rmmod in p2pNetUnregister: refuse unload
+	# only when neither the bind mount nor /run/techo5/wifi.cfg is present (the file stays until a
+	# switch finishes, so a retry after a reload killed post-umount is still allowed).
+	if grep -q '^mt76x8_wlan ' /proc/modules 2>/dev/null && [ ! -e /sys/class/net/p2p0 ] && [ "$_t5_had_override" = 0 ]; then
 		log "wifi: p2p0 is missing without the RegP2pIfAtProbe 0 override; refusing rmmod"
 		rm -rf "$_t5_lk"
 		return 1
@@ -476,7 +483,7 @@ t5_wifi_p2p_on() {
 	if grep -q '^mt76x8_wlan ' /proc/modules 2>/dev/null; then
 		if ! rmmod mt76x8_wlan 2>"$_t5_run/rmmod.err"; then
 			log "wifi: rmmod mt76x8_wlan failed: $(cat "$_t5_run/rmmod.err")"
-			[ "$_t5_mounted" = 1 ] && [ -e "$_t5_run/wifi.cfg" ] && mount --bind "$_t5_run/wifi.cfg" /vendor/firmware/wifi.cfg 2>/dev/null
+			[ "$_t5_had_override" = 1 ] && [ -e "$_t5_run/wifi.cfg" ] && ! _t5_wifi_cfg_mounted && mount --bind "$_t5_run/wifi.cfg" /vendor/firmware/wifi.cfg 2>/dev/null
 			_t5_ww=${WIFI_WAIT:-}; _t5_lw=${WIFI_LEASE_WAIT:-}
 			WIFI_WAIT=${_t5_ww:-45}; WIFI_LEASE_WAIT=${_t5_lw:-25}
 			t5_wifi_up "$_t5_mod" "$_t5_conf"

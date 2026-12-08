@@ -48,6 +48,7 @@ type micDevice struct {
 }
 
 type hostMic struct {
+	updateMu        sync.Mutex // serializes micActiveChanged (names, tap swap, HA sensor writes)
 	mu              sync.Mutex
 	dev             micDevice
 	stopTap         func()
@@ -134,6 +135,10 @@ func (h *Host) startMicWith(dev micDevice) {
 }
 
 func (h *Host) micActiveChanged(ids []string) {
+	// Serialize the whole update (display names, tap start/stop, and both Home Assistant sensors)
+	// so concurrent ActiveChanged calls can never apply out of order and leave the sensors stale.
+	h.mic.updateMu.Lock()
+
 	nameMap := h.names()
 	displayNames := make([]string, 0, len(ids))
 	for _, id := range ids {
@@ -161,7 +166,6 @@ func (h *Host) micActiveChanged(ids []string) {
 		listen = dev.listen
 		startTap = listen != nil
 		if startTap {
-			// Placeholder replaced below once Listen returns, preventing concurrent starts.
 			done := make(chan struct{})
 			frames, unlisten := listen("add-on mic")
 			var once sync.Once
@@ -188,6 +192,8 @@ func (h *Host) micActiveChanged(ids []string) {
 	if namesSensor != nil {
 		namesSensor.Set(fitHAState(strings.Join(displayNames, ", "), 255))
 	}
+	h.mic.updateMu.Unlock()
+
 	MicListeningChanged.Emit(struct{}{})
 }
 

@@ -333,6 +333,12 @@ func (s *Server) micOp(c *conn, req addonapi.Request) (any, error) {
 
 	case addonapi.OpMicStop:
 		s.mu.Lock()
+		select {
+		case <-c.gone:
+			s.mu.Unlock()
+			return nil, addonapi.Errorf(addonapi.CodeUnavailable, "the connection has closed")
+		default:
+		}
 		if s.addons[a.grant.ID] != a || a.ctx.Err() != nil {
 			s.mu.Unlock()
 			return nil, addonapi.Errorf(addonapi.CodeUnavailable, "the add-on has stopped")

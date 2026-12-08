@@ -855,10 +855,10 @@ func digitKeypad(blocks []Block) bool {
 }
 
 // canvasDigitKeypad reports whether a canvas's slots form a keypad of digits: MaxKeypadRows or
-// more horizontal rows of three short-labeled button or chip keys (icon-only keys aside), with
-// MinKeypadDigits or more of those keys digit-like. A row is the keys whose centers lie within half a
-// key's height of the first one's, so boxes drawn taller than the gap to the next row, overlapping it,
-// do not run every row into one.
+// more horizontal rows of three or more short-labeled button or chip keys (icon-only keys aside),
+// with MinKeypadDigits or more of those keys digit-like. A key joins a row when its center lies
+// within half the shorter key's height of the first key's center, so overlapping boxes or a tall
+// decoy key spanning rows cannot merge rows together, and extra keys in a row cannot hide a keypad.
 func canvasDigitKeypad(slots []Slot) bool {
 	var keys []Slot
 	for _, s := range slots {
@@ -879,12 +879,11 @@ func canvasDigitKeypad(slots []Slot) bool {
 	})
 	rows, digits := 0, 0
 	for i := 0; i < len(keys); {
-		band := keys[i].Box[3] / 2
 		j := i + 1
-		for j < len(keys) && mid(keys[j])-mid(keys[i]) <= band {
+		for j < len(keys) && mid(keys[j])-mid(keys[i]) <= min(keys[i].Box[3], keys[j].Box[3])/2 {
 			j++
 		}
-		if j-i == 3 {
+		if j-i >= 3 {
 			rows++
 			for _, k := range keys[i:j] {
 				if digitLike(k.Block.Label) {

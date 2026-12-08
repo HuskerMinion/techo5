@@ -56,8 +56,8 @@ type Feature struct {
 	// Changed fires when there is something new to draw; listeners must not block.
 	Changed hook.Hook[struct{}]
 
-	// Asked fires when Home Assistant asks for the dashboard: true to put it up (dashboard_show),
-	// false to take it down (dashboard_hide). The screen does the rest.
+	// Asked fires when Home Assistant asks for the dashboard: true to put it up (dashboard_show or
+	// dashboard_show_view), false to take it down (dashboard_hide). The screen does the rest.
 	Asked hook.Hook[bool]
 
 	mode  *esphome.Select
@@ -85,7 +85,7 @@ type Feature struct {
 	// recent is the last few pictures the drawn page showed, kept between its views.
 	recent recent
 
-	// tempActive, tempMode and tempPath hold a one-shot view opened by dashboard_show with a mode
+	// tempActive, tempMode and tempPath hold a one-shot view opened by dashboard_show_view with a mode
 	// or path argument, without writing the saved config (#931). While tempActive is true, tempMode
 	// (when not DashboardOff) replaces the saved mode and tempPath (when non-empty) replaces the
 	// saved path until the view is left, replaced, hidden, or a dashboard setting changes.
@@ -553,8 +553,8 @@ func (f *Feature) Idle() bool {
 	return config.Get().Dashboard.Idle && f.Mode() != config.DashboardOff
 }
 
-// ActiveMode is the mode currently shown on the screen: the temporary mode opened by dashboard_show
-// while one is up, or the saved Dashboard setting otherwise (#931).
+// ActiveMode is the mode currently shown on the screen: the temporary mode opened by
+// dashboard_show_view while one is up, or the saved Dashboard setting otherwise (#931).
 func (f *Feature) ActiveMode() config.DashboardMode {
 	f.mu.Lock()
 	active, tm := f.tempActive, f.tempMode
@@ -565,7 +565,7 @@ func (f *Feature) ActiveMode() config.DashboardMode {
 	return f.Mode()
 }
 
-// ActivePath is the dashboard path currently shown: the temporary path from dashboard_show (or a
+// ActivePath is the dashboard path currently shown: the temporary path from dashboard_show_view (or a
 // navigate tap made inside a temporary drawn view) while one is up, or the saved path otherwise (#931).
 func (f *Feature) ActivePath() string {
 	f.mu.Lock()
@@ -577,8 +577,8 @@ func (f *Feature) ActivePath() string {
 	return config.Get().Dashboard.Path
 }
 
-// Secondary reports whether a view opened by dashboard_show is up in a different mode from the saved
-// setting (#931). Leaving a secondary view returns to the saved mode's dashboard rather than going
+// Secondary reports whether a view opened by dashboard_show_view is up in a different mode from the
+// saved setting (#931). Leaving a secondary view returns to the saved mode's dashboard rather than going
 // straight to the clock; when the saved mode is Off there is no saved dashboard to return to, so it
 // is not secondary.
 func (f *Feature) Secondary() bool {
@@ -592,8 +592,8 @@ func (f *Feature) Secondary() bool {
 	return saved != config.DashboardOff && modeOf(tm) != saved
 }
 
-// ClearOverride ends any temporary view opened by dashboard_show and closes its renderer so only one
-// renderer is ever open and the saved mode's state comes back cleanly (#931). It reports whether a
+// ClearOverride ends any temporary view opened by dashboard_show_view and closes its renderer so only
+// one renderer is ever open and the saved mode's state comes back cleanly (#931). It reports whether a
 // temporary view was active.
 func (f *Feature) ClearOverride() bool {
 	f.mu.Lock()
@@ -608,10 +608,10 @@ func (f *Feature) ClearOverride() bool {
 	return was
 }
 
-// Show handles the dashboard_show action (#931). With mode empty it keeps today's behavior (using
-// the saved Dashboard setting, refused when Off). With mode set ("drawn", "streamed" or "tessera"),
-// it opens path in that mode without changing the saved setting or writing to flash. Modes this
-// device does not offer (Modes) and streamed mode without a dashcast server are refused without
+// Show handles dashboard_show (empty path and mode) and dashboard_show_view (#931). With mode empty
+// it uses the saved Dashboard setting and refuses when Off. With mode set ("drawn", "streamed" or
+// "tessera"), it opens path in that mode without changing the saved setting or writing to flash. Modes
+// this device does not offer (Modes) and streamed mode without a dashcast server are refused without
 // touching what is currently showing.
 func (f *Feature) Show(path, mode string) error {
 	rawMode := strings.ToLower(strings.TrimSpace(mode))
@@ -695,10 +695,20 @@ func (f *Feature) Actions() []*esphome.Action {
 			},
 		},
 		{
-			// The dashboard up, as a swipe in from the left puts it up, until dashboard_hide or a
-			// finger takes it away: an automation that put it up says when it goes. Optional path
-			// and mode open one view in that mode without changing the saved setting (#931).
+			// The saved dashboard up, as a swipe in from the left puts it up, until dashboard_hide or
+			// a finger takes it away: an automation that put it up says when it goes. Kept without
+			// arguments because Home Assistant treats every ESPHome action argument as required; see
+			// dashboard_show_view for choosing a path or mode.
 			Name: "dashboard_show",
+			Run: func(esphome.Call) (any, error) {
+				return nil, f.Show("", "")
+			},
+		},
+		{
+			// Open one dashboard view in a chosen mode without changing the saved Dashboard setting or
+			// path (#931). Empty path or mode falls back to the saved setting. Separate from
+			// dashboard_show so automations calling dashboard_show with no data keep working.
+			Name: "dashboard_show_view",
 			Args: []esphome.Arg{
 				{Name: "path", Type: esphome.ArgString},
 				{Name: "mode", Type: esphome.ArgString},
