@@ -39,11 +39,13 @@ type house struct {
 	faintOver []bool
 	// chimes is the wake sounds played as the word was heard (#727), by slot; noChime makes chime play
 	// none, as the voice feature does over a ring, a call slot or a muted microphone.
-	chimes  []int
-	noChime bool
-	at0     int
-	sent    []claim
-	mine    *pending
+	chimes     []int
+	noChime    bool
+	at0        int
+	sent       []claim
+	sentTurns  []turnState
+	refreshers []func()
+	mine       *pending
 }
 
 func newHouse(t *testing.T) *house {
@@ -71,8 +73,18 @@ func newHouse(t *testing.T) *house {
 	n.interrupting = func() bool { return false }
 	n.peers = func() []announce.Peer { return []announce.Peer{{Name: "Kitchen", Address: "192.0.2.1", Port: 8181}} }
 	n.fanout = func(_ []announce.Peer, mine *pending) { h.sent = append(h.sent, mine.claim); h.mine = mine }
+	n.tellTurn = func(_ []announce.Peer, ts turnState) { h.sentTurns = append(h.sentTurns, ts) }
 	n.now = func() time.Time { return h.now }
 	n.after = func(_ time.Duration, f func()) { h.later = append(h.later, f) }
+	n.afterRefresh = func(_ time.Duration, f func()) func() {
+		active := true
+		h.refreshers = append(h.refreshers, func() {
+			if active {
+				f()
+			}
+		})
+		return func() { active = false }
+	}
 	n.woke = func(_ int, at time.Time) { h.opened = append(h.opened, at) }
 	n.wokeNow = func(int) { h.at0++ }
 	n.wokeClear = func(_ int, at time.Time, clarity float64, chimed time.Time, overTurn bool) {

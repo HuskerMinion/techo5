@@ -49,6 +49,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -74,6 +75,18 @@ func init() {
 const (
 	// path is where claims arrive, on the device's web port, which the Wi-Fi firewall already lets in.
 	path = "/nearest"
+
+	// turnPath is where turn-state messages arrive (#102): separate from path so devices on older
+	// releases answer 404 and are otherwise untouched.
+	turnPath = path + "/turn"
+
+	// turnTTL is how long a peer's running turn state is believed without a refresh (#102), so a
+	// device that restarts or goes quiet cannot leave peers believing it is mid-turn forever.
+	turnTTL = 60 * time.Second
+
+	// turnRefresh is how often a device with a running turn re-sends its running state (#102), well
+	// inside turnTTL so a long reply stays fresh even if one message is dropped.
+	turnRefresh = 20 * time.Second
 
 	// heard is how far back the loudness is read at a wake: the word, which has just ended.
 	heard = 1200 * time.Millisecond
@@ -138,11 +151,29 @@ type arrived struct {
 	at time.Time
 }
 
+// turnState is what a device tells the others when a turn of its own opens, runs or ends (#102).
+// Seq increases monotonically on the sender, so a late "ended" arriving out of order cannot clear a
+// newer "started".
+type turnState struct {
+	From    string `json:"from"`
+	Running bool   `json:"running"`
+	Seq     uint64 `json:"seq"`
+}
+
+// peerTurn is the latest turn-state message accepted from one peer (#102).
+type peerTurn struct {
+	from    string
+	running bool
+	seq     uint64
+	at      time.Time
+}
+
 // pending is this device's own claim for the wake word it heard last.
 type pending struct {
 	claim
 	at     time.Time // when the word was heard
 	window time.Duration
+	wake   bool // a wake word rather than a command word (Answer, #102)
 
 	// peers is how many devices were told of it, for the log.
 	peers int
@@ -209,17 +240,32 @@ type Nearest struct {
 	peers        func() []announce.Peer
 	// peersHeard is when any other device was last heard on the network (announce.LastHeard), for the
 	// line a wake word with nobody to ask writes.
-	peersHeard    func() time.Time
-	fanout        func(peers []announce.Peer, mine *pending)
-	tell          func(peers []announce.Peer, c claim) // an unsure claim, or its withdrawal: nothing comes back
-	peerConfirmed func(word string)                    // another device's wake confirmed by Home Assistant (#832)
+	peersHeard func() time.Time
+	fanout     func(peers []announce.Peer, mine *pending)
+	tell       func(peers []announce.Peer, c claim) // an unsure claim, or its withdrawal: nothing comes back
+	// tellTurn sends a turn-state update to peers; fire-and-forget, nothing comes back (#102).
+	tellTurn      func(peers []announce.Peer, ts turnState)
+	peerConfirmed func(word string) // another device's wake confirmed by Home Assistant (#832)
 	now           func() time.Time
 	after         func(d time.Duration, f func())
+	// afterRefresh schedules the periodic turn-state refresh while a turn runs, returning a stop func (#102).
+	afterRefresh func(d time.Duration, f func()) func()
 
-	mu      sync.Mutex
-	enabled bool
-	others  []arrived
-	mine    *pending
+	mu        sync.Mutex
+	enabled   bool
+	others    []arrived
+	peerTurns map[string]peerTurn // latest turn-state per peer, keyed by lowercase name (#102)
+	mine      *pending
+
+	// Local turn-state broadcasting (#102): turnRunning is whether this device currently has a turn
+	// running, turnAnnounced whether peers were told it started, turnSeq numbers every message
+	// monotonically, turnGen distinguishes turns for the periodic refresh timer, and stopTurnRefresh
+	// cancels the pending refresh timer when the turn ends.
+	turnRunning     bool
+	turnAnnounced   bool
+	turnSeq         uint64
+	turnGen         uint64
+	stopTurnRefresh func()
 
 	// skipped is why the last wake word went to its turn at once, without a decision, and "" once one
 	// has taken part since. Each of those ways was silent, so a device that answered over the one
@@ -234,7 +280,14 @@ var (
 
 // Get is the one.
 func Get() *Nearest {
-	once.Do(func() { shared = build() })
+	once.Do(func() {
+		shared = build()
+		// Watch this device's own turns so peers know when a turn is running here even if this device's
+		// own reply drowns a wake word and it never sends a claim (#102).
+		voice.Changed.Listen(func(s voice.State) {
+			shared.turnStateChanged(s.Phase != "" && s.Phase != "idle")
+		})
+	})
 	return shared
 }
 
@@ -293,6 +346,10 @@ func build() *Nearest {
 		after: func(d time.Duration, f func()) {
 			time.AfterFunc(d, func() { safe.Go("nearest device decision", f) })
 		},
+		afterRefresh: func(d time.Duration, f func()) func() {
+			t := time.AfterFunc(d, func() { safe.Go("nearest turn state refresh", f) })
+			return func() { t.Stop() }
+		},
 	}
 	n.fanout = func(peers []announce.Peer, mine *pending) {
 		if len(peers) > maxPeers {
@@ -332,8 +389,17 @@ func build() *Nearest {
 			safe.Go("nearest unsure claim", func() { post(p, c) })
 		}
 	}
+	n.tellTurn = func(peers []announce.Peer, ts turnState) {
+		if len(peers) > maxPeers {
+			peers = peers[:maxPeers]
+		}
+		for _, p := range peers {
+			safe.Go("nearest turn state", func() { postTurn(p, ts) })
+		}
+	}
 	n.peerConfirmed = func(word string) { voice.Get().PeerConfirmed(word) }
 	web.Handle(path, "", n.open, n.receive)
+	web.Handle(turnPath, "", n.open, n.receiveTurn)
 	voice.SetConfirmedContest(n.Confirmed)
 	voice.SetAskingClaim(n.Asking)
 	voice.SetPeerWake(n.PeerWake)
@@ -367,6 +433,7 @@ func (n *Nearest) set(on bool) {
 	n.enabled = on
 	if !on {
 		n.others = nil
+		n.peerTurns = nil
 	}
 	n.mu.Unlock()
 	web.Wake()
@@ -726,6 +793,7 @@ func (n *Nearest) contendHeard(word string, at time.Time, clarity float64, mean 
 			Score: clarity + float64(c.Nearest.Offset) + n.lead(wake), Mean: mean},
 		at:      at,
 		window:  window,
+		wake:    wake,
 		clarity: clarity,
 		peers:   len(peers),
 		lost:    lost,
@@ -782,6 +850,7 @@ func (n *Nearest) decide(word string, mine *pending, can func() bool, open func(
 	able := can()
 	now := n.now()
 	var best, unsure arrived
+	var overBy string
 	var beaten, elsewhere, current, hold, first bool
 	func() {
 		n.mu.Lock()
@@ -791,7 +860,12 @@ func (n *Nearest) decide(word string, mine *pending, can func() bool, open func(
 		}
 		from := mine.at.Add(-mine.window)
 		best, beaten = n.bestSince(from, mine.claim)
-		overTurn = n.overSince(from, mine.claim)
+		overTurn, overBy = n.overSince(from, mine.claim)
+		if !overTurn && mine.wake {
+			if by := n.runningPeer(now); by != "" {
+				overTurn, overBy = true, by
+			}
+		}
 		elsewhere = mine.elsewhere
 		if !beaten && !elsewhere && able {
 			unsure, hold = n.unsureSince(from, mine.claim, now)
@@ -848,9 +922,15 @@ func (n *Nearest) decide(word string, mine *pending, can func() bool, open func(
 		slog.Info("nearest device: could not answer after all, passing it on", "word", word)
 		open(mine.at, mine.clarity, chimed, overTurn)
 	default:
-		slog.Info("nearest device: answering", "word", word, "score", round(mine.Score), "clarity", round(mine.clarity),
+		args := []any{
+			"word", word, "score", round(mine.Score), "clarity", round(mine.clarity),
 			"waited", now.Sub(mine.at).Round(time.Millisecond), "held", !mine.held.IsZero(), "peers", mine.peers,
-			"chimed_early", !chimed.IsZero(), "over_turn", overTurn)
+			"chimed_early", !chimed.IsZero(), "over_turn", overTurn,
+		}
+		if overBy != "" {
+			args = append(args, "over_by", overBy)
+		}
+		slog.Info("nearest device: answering", args...)
 		open(mine.at, mine.clarity, chimed, overTurn)
 	}
 }
@@ -910,20 +990,225 @@ func (n *Nearest) bestSince(from time.Time, mine claim) (arrived, bool) {
 }
 
 // overSince reports whether any claim weighed in this contest since from — this device's own or a
-// peer's for the same word, unsure claims included — was made while that device had a turn running
-// (#102). Called with the lock held. When true, another device's reply may be underneath the wake word
-// in the winning device's microphones, so the turn opens without wake word audio.
-func (n *Nearest) overSince(from time.Time, mine claim) bool {
+// peer's for the same word, unsure claims included — was made while that device had a turn running,
+// and names the device (#102). Called with the lock held. When true, another device's reply may be
+// underneath the wake word in the winning device's microphones, so the turn opens without wake word
+// audio.
+func (n *Nearest) overSince(from time.Time, mine claim) (bool, string) {
 	if mine.Over {
-		return true
+		return true, mine.From
 	}
 	unsure := unsurePrefix + mine.Word
 	for _, a := range n.others {
 		if !a.at.Before(from) && (a.Word == mine.Word || a.Word == unsure) && a.Over {
-			return true
+			return true, a.From
 		}
 	}
-	return false
+	return false, ""
+}
+
+// runningPeer returns the name of a peer known to be running a turn at now (whose latest turn-state
+// message said Running and has not expired after turnTTL), or "" if none is (#102). Nearest device has
+// no per-room hearing-range map, so any peer in the house whose turn is running counts. Called with the
+// lock held. When more than one peer is running, the name that sorts first is returned so logs are
+// stable.
+func (n *Nearest) runningPeer(now time.Time) string {
+	best := ""
+	for _, pt := range n.peerTurns {
+		if !pt.running || now.Sub(pt.at) >= turnTTL {
+			continue
+		}
+		if best == "" || pt.from < best {
+			best = pt.from
+		}
+	}
+	return best
+}
+
+// tookTurn records a verified turn-state message from another device (#102). A message with an older
+// or equal sequence number is ignored so a late "ended" arriving out of order cannot clear a newer
+// "started". Receiving a peer's turn state never stops a turn running here: two people may be talking
+// to two devices in different rooms, and a running turn still ends only through cutOff when this device
+// claimed and lost.
+func (n *Nearest) tookTurn(ts turnState) {
+	now := n.now()
+	key := strings.ToLower(ts.From)
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if n.peerTurns == nil {
+		n.peerTurns = map[string]peerTurn{}
+	}
+	for k, pt := range n.peerTurns {
+		if now.Sub(pt.at) >= turnTTL {
+			delete(n.peerTurns, k)
+		}
+	}
+	if prev, ok := n.peerTurns[key]; ok && ts.Seq <= prev.seq {
+		slog.Debug("nearest device: ignoring stale peer turn state", "from", ts.From,
+			"running", ts.Running, "seq", ts.Seq, "have_seq", prev.seq)
+		return
+	}
+	n.peerTurns[key] = peerTurn{
+		from:    ts.From,
+		running: ts.Running,
+		seq:     ts.Seq,
+		at:      now,
+	}
+	slog.Debug("nearest device: peer turn state", "from", ts.From, "running", ts.Running, "seq", ts.Seq)
+}
+
+// nextTurnSeqLocked returns the next strictly increasing turn-state sequence number (#102). Seeding
+// from wall-clock milliseconds keeps the sequence advancing across restarts (a peer whose clock is off
+// by more than auth's skew is refused anyway), while n.turnSeq+1 keeps it strictly increasing even if
+// two transitions happen in the same millisecond or the clock steps back. Called with the lock held.
+func (n *Nearest) nextTurnSeqLocked(now time.Time) uint64 {
+	n.turnSeq++
+	if ms := now.UnixMilli(); ms > 0 && uint64(ms) > n.turnSeq {
+		n.turnSeq = uint64(ms)
+	}
+	return n.turnSeq
+}
+
+// turnStateChanged is called when this device's own voice turn opens (running=true) or ends
+// (running=false) (#102). It notifies the same peers claims go to so a neighbor winning a wake word
+// while this device is mid-turn opens without wake word audio even when this device's own reply drowned
+// the word and it sent no claim. Sending is fire-and-forget and never blocks the voice path.
+func (n *Nearest) turnStateChanged(running bool) {
+	if running {
+		n.turnStarted()
+	} else {
+		n.turnEnded()
+	}
+}
+
+func (n *Nearest) turnStarted() {
+	now := n.now()
+	if !n.open() {
+		n.mu.Lock()
+		n.turnRunning = true
+		n.mu.Unlock()
+		return
+	}
+	peers := hearing(n.peers())
+	var (
+		gen      uint64
+		seq      uint64
+		send     bool
+		prevStop func()
+	)
+	n.mu.Lock()
+	if n.turnRunning {
+		n.mu.Unlock()
+		return
+	}
+	n.turnRunning = true
+	n.turnGen++
+	gen = n.turnGen
+	prevStop = n.stopTurnRefresh
+	n.stopTurnRefresh = nil
+	if len(peers) > 0 && n.enabled && n.hears() && config.Get().Home.HouseWord != "" {
+		send = true
+		n.turnAnnounced = true
+		seq = n.nextTurnSeqLocked(now)
+	}
+	n.mu.Unlock()
+
+	if prevStop != nil {
+		prevStop()
+	}
+	if send {
+		n.tellTurn(peers, turnState{From: config.Get().Device.Name, Running: true, Seq: seq})
+	}
+	n.scheduleTurnRefresh(gen)
+}
+
+func (n *Nearest) turnEnded() {
+	now := n.now()
+	var (
+		seq       uint64
+		announced bool
+		prevStop  func()
+	)
+	n.mu.Lock()
+	if !n.turnRunning {
+		n.mu.Unlock()
+		return
+	}
+	n.turnRunning = false
+	n.turnGen++
+	prevStop = n.stopTurnRefresh
+	n.stopTurnRefresh = nil
+	announced = n.turnAnnounced
+	n.turnAnnounced = false
+	if announced && config.Get().Home.HouseWord != "" {
+		seq = n.nextTurnSeqLocked(now)
+	}
+	n.mu.Unlock()
+
+	if prevStop != nil {
+		prevStop()
+	}
+	if seq == 0 {
+		return
+	}
+	if peers := hearing(n.peers()); len(peers) > 0 {
+		n.tellTurn(peers, turnState{From: config.Get().Device.Name, Running: false, Seq: seq})
+	}
+}
+
+// scheduleTurnRefresh arms the periodic refresh for turn generation gen, stopping it at once if the
+// turn ended before the timer was stored (#102).
+func (n *Nearest) scheduleTurnRefresh(gen uint64) {
+	if n.afterRefresh == nil {
+		return
+	}
+	stop := n.afterRefresh(turnRefresh, func() { n.refreshTurn(gen) })
+	n.mu.Lock()
+	still := n.turnRunning && n.turnGen == gen
+	var prevStop func()
+	if still {
+		prevStop = n.stopTurnRefresh
+		n.stopTurnRefresh = stop
+	}
+	n.mu.Unlock()
+	if prevStop != nil {
+		prevStop()
+	}
+	if !still && stop != nil {
+		stop()
+	}
+}
+
+// refreshTurn re-sends Running=true while turn generation gen is still active (#102), keeping peers
+// from expiring a long turn after turnTTL.
+func (n *Nearest) refreshTurn(gen uint64) {
+	if !n.open() {
+		return
+	}
+	peers := hearing(n.peers())
+	now := n.now()
+	var (
+		seq  uint64
+		send bool
+		keep bool
+	)
+	n.mu.Lock()
+	if n.turnRunning && n.turnGen == gen {
+		keep = true
+		if len(peers) > 0 && n.enabled && n.hears() && config.Get().Home.HouseWord != "" {
+			send = true
+			n.turnAnnounced = true
+			seq = n.nextTurnSeqLocked(now)
+		}
+	}
+	n.mu.Unlock()
+	if !keep {
+		return
+	}
+	if send {
+		n.tellTurn(peers, turnState{From: config.Get().Device.Name, Running: true, Seq: seq})
+	}
+	n.scheduleTurnRefresh(gen)
 }
 
 // unsureSince is the best unsure claim from another device since from that beats mine and is still
@@ -1042,33 +1327,44 @@ func newTurn() string {
 	return hex.EncodeToString(b[:])
 }
 
-// receive takes a claim from another device of this house.
-func (n *Nearest) receive(w http.ResponseWriter, r *http.Request) {
+// readSigned checks an incoming house request's method, local-network origin, signature header and body
+// before returning the verified bytes and current config (#102). Claims and turn-state updates share
+// this exact check so neither has a weaker path.
+func (n *Nearest) readSigned(w http.ResponseWriter, r *http.Request, what string) ([]byte, config.Config, bool) {
 	if r.Method != http.MethodPost {
-		web.Refuse(w, "post a claim", http.StatusMethodNotAllowed)
-		return
+		web.Refuse(w, "post "+what, http.StatusMethodNotAllowed)
+		return nil, config.Config{}, false
 	}
-	// A claim is this house's only: never one from away, over the tailnet.
+	// A house message is this house's only: never one from away, over the tailnet.
 	if web.AwayRequest(r) {
 		http.NotFound(w, r)
-		return
+		return nil, config.Config{}, false
 	}
 	// The header first, and the body only with a deadline: nothing that has not signed is waited on.
 	if err := looksSigned(r.Header.Get(authHeader), time.Now()); err != nil {
-		warn(n.now(), "nearest device: a claim that does not check out", "from", r.RemoteAddr, "err", err)
+		warn(n.now(), "nearest device: "+what+" that does not check out", "from", r.RemoteAddr, "err", err)
 		web.Refuse(w, "not this house", http.StatusForbidden)
-		return
+		return nil, config.Config{}, false
 	}
 	_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(bodyWithin))
 	body, err := readBody(r)
 	if err != nil {
-		web.Refuse(w, "not a claim", http.StatusBadRequest)
-		return
+		web.Refuse(w, "not "+what, http.StatusBadRequest)
+		return nil, config.Config{}, false
 	}
 	c := config.Get()
 	if err := verify(c.Home.HouseWord, c.Device.Name, r.Header.Get(authHeader), body, time.Now()); err != nil {
-		warn(n.now(), "nearest device: a claim that does not check out", "from", r.RemoteAddr, "err", err)
+		warn(n.now(), "nearest device: "+what+" that does not check out", "from", r.RemoteAddr, "err", err)
 		web.Refuse(w, "not this house", http.StatusForbidden)
+		return nil, config.Config{}, false
+	}
+	return body, c, true
+}
+
+// receive takes a claim from another device of this house.
+func (n *Nearest) receive(w http.ResponseWriter, r *http.Request) {
+	body, c, ok := n.readSigned(w, r, "a claim")
+	if !ok {
 		return
 	}
 	var cl claim
@@ -1085,6 +1381,25 @@ func (n *Nearest) receive(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "answered here already", http.StatusConflict)
 		return
 	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// receiveTurn takes a turn-state update from another device of this house (#102).
+func (n *Nearest) receiveTurn(w http.ResponseWriter, r *http.Request) {
+	body, c, ok := n.readSigned(w, r, "a turn state")
+	if !ok {
+		return
+	}
+	var ts turnState
+	if err := json.Unmarshal(body, &ts); err != nil || ts.From == "" || ts.Seq == 0 {
+		web.Refuse(w, "not a turn state", http.StatusBadRequest)
+		return
+	}
+	if strings.EqualFold(ts.From, c.Device.Name) {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	n.tookTurn(ts)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -1182,6 +1497,40 @@ func post(p announce.Peer, c claim) (answeredThere bool) {
 		slog.Debug("nearest device: claim refused", "to", p.Name, "status", resp.Status)
 	}
 	return false
+}
+
+// postTurn sends a turn-state update to one other device (#102). Signed and bounded like post; an older
+// device answering 404 or any network failure logs at debug only and is otherwise ignored.
+func postTurn(p announce.Peer, ts turnState) {
+	body, err := json.Marshal(ts)
+	if err != nil {
+		slog.Debug("nearest device: turn state could not be written", "err", err)
+		return
+	}
+	word := config.Get().Home.HouseWord
+	if word == "" {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), client.Timeout)
+	defer cancel()
+	url := "http://" + net.JoinHostPort(p.Address, fmt.Sprint(p.Port)) + turnPath
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
+	if err != nil {
+		return
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set(authHeader, sign(word, p.Name, body, time.Now()))
+	resp, err := client.Do(req)
+	if err != nil {
+		slog.Debug("nearest device: turn state not delivered", "to", p.Name, "running", ts.Running, "err", err)
+		return
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode >= 300 {
+		slog.Debug("nearest device: turn state refused", "to", p.Name, "running", ts.Running, "status", resp.Status)
+		return
+	}
+	slog.Debug("nearest device: turn state sent", "to", p.Name, "running", ts.Running, "seq", ts.Seq)
 }
 
 // wordName is a wake word as the devices compare it (wakeword.SharedName): voice compares another
