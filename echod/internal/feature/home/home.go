@@ -378,7 +378,16 @@ func Get() *Feature {
 		})
 		media.Get().OnEnd.Listen(shared.ended)
 		media.Get().OnUnplayable.Listen(shared.unplayable)
-		media.Get().OnNowPlaying.Listen(func(struct{}) { shared.pokeNowPlaying() })
+		media.Get().OnNowPlaying.Listen(func(struct{}) {
+			shared.pokeNowPlaying()
+			// If a station was being followed and the player stopped or switched to something that is
+			// not live radio (Bluetooth, AirPlay, DLNA, Spotify, Music Assistant, white noise, or an
+			// add-on track, none of which fires OnPlay or OnStop), wake the metadata loop so it clears
+			// the stale station and radio sensors at once rather than waiting for the next poll.
+			if !mediaLive() && shared.followingMeta() {
+				shared.pokeMeta()
+			}
+		})
 		media.Get().OnResumeRemote.Listen(func(struct{}) { safe.Go("resume music assistant", resumeMusicAssistant) })
 		media.Get().OnTakeOver.Listen(func(struct{}) { safe.Go("leave the group", leaveGroup) })
 	})
@@ -433,6 +442,7 @@ func (f *Feature) nameStream(url string) {
 			}
 		}
 	}
+	fromList := name != ""
 	// A file of Home Assistant's own - rain to sleep to - is not a station, and without a name of
 	// its own the page would fall back to the house's "last station" text: the rain named after
 	// whatever some other speaker last played.
@@ -443,10 +453,16 @@ func (f *Feature) nameStream(url string) {
 	// own address, which is not a station. Unknown stays unknown and the page falls back to the
 	// "last station" text or what was tapped.
 	f.mu.Lock()
-	if f.url == url {
+	same := f.url == url
+	if same {
 		f.urlName = name
 	}
 	f.mu.Unlock()
+	if same && fromList {
+		// A URL found in Home Assistant's radio station lists is a station even when it started
+		// without a prior claim here: mark the track live so the poller follows it too.
+		markLive(url)
+	}
 	f.Changed.Emit(struct{}{})
 }
 
@@ -818,14 +834,24 @@ func (f *Feature) Radio() Radio {
 	// the group, and a Stop only reaches Music Assistant's player while this device is carrying its
 	// stream. A grouped Music Assistant player with a station of this device's playing is not reached.
 	r.Grouped = f.Grouped() && media.Get().Carried()
+	ownPlaying, ownPaused := mediaPlaying()
+	ownActive := ownPlaying || ownPaused
+	live := mediaLive()
 	f.mu.Lock()
 	r.Chosen = f.chosen
-	r.Now = f.urlName
-	r.Title, r.Artist, r.Album = f.meta.now.Title, f.meta.now.Artist, f.meta.now.Album
-	r.Art, r.Thumb, r.Logo, r.Music = f.meta.art, f.meta.thumb, f.meta.artLogo, f.meta.st.Music
+	if !ownActive || live || (!media.Get().NoisePlaying() && f.url != "" && f.url != f.ownURL) {
+		r.Now = f.urlName
+	}
+	if !ownActive || live {
+		r.Title, r.Artist, r.Album = f.meta.now.Title, f.meta.now.Artist, f.meta.now.Album
+		r.Art, r.Thumb, r.Logo, r.Music = f.meta.art, f.meta.thumb, f.meta.artLogo, f.meta.st.Music
+	}
 	f.mu.Unlock()
-	// The stream's own name wins; Home Assistant's "last station" text is the fallback.
-	if r.Now == "" && h.Now != "" {
+	// The stream's own name wins; Home Assistant's "last station" text is the fallback while the
+	// radio is what plays (or while nothing of this player's own is loaded yet, as during the cue
+	// before a station's stream arrives). A non-radio stream on this player — a plain media URL from
+	// play_media, a TTS file, or generated noise — must not inherit whatever station played last.
+	if r.Now == "" && h.Now != "" && (!ownActive || live) {
 		r.Now = t.State(h.Now)
 		if r.Now == "unknown" || r.Now == "unavailable" {
 			r.Now = ""
@@ -834,6 +860,10 @@ func (f *Feature) Radio() Radio {
 
 	return withFollowed(carried(r))
 }
+
+// mediaPlaying is whether this player's own track is playing or paused (media.Player.Playing); a
+// variable for the tests.
+var mediaPlaying = func() (playing, paused bool) { return media.Get().Playing() }
 
 // carried puts what a remote is playing on the page, over whatever this device chose. It is the last
 // word wherever the page is built: everything before it says what this device picked, and that is what

@@ -342,7 +342,9 @@ func (m *Stream) play(url string, handOff bool, title *Title, guarded bool) *tra
 		return nil
 	}
 
-	live := liveURL(url)
+	// A track explicitly titled (media_title, news update) or played for an add-on on the device is
+	// never live radio, so it neither takes a pending station claim nor gets fetched again when it ends.
+	live := title == nil && !guarded && liveURL(url)
 	t := &track{item: url, heard: make(chan struct{}), done: make(chan struct{}), handOff: handOff, title: title, guarded: guarded}
 	t.live.Store(live)
 	t, ctx := m.start(t)
@@ -452,7 +454,7 @@ func (m *Stream) markLive(url string) bool {
 	m.mu.Lock()
 	t := m.track
 	m.mu.Unlock()
-	if t == nil || t.item != url {
+	if t == nil || t.received || len(t.sounds) > 0 || t.title != nil || t.guarded || t.item != url {
 		return false
 	}
 	select {
@@ -462,6 +464,18 @@ func (m *Stream) markLive(url string) bool {
 	}
 	t.live.Store(true)
 	return true
+}
+
+// Live reports whether the track loaded now (playing or paused) is live radio: marked by SetLive
+// when it started or by MarkLive as it started. Generated noise, received audio and plain media
+// tracks are not live.
+func (m *Stream) Live() bool {
+	if m == nil {
+		return false
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.track != nil && m.track.live.Load()
 }
 
 // start makes a track the one being played, dropping whatever was.

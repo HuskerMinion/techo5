@@ -266,6 +266,10 @@ func (f *Feature) stationStarted(u hastate.Update) {
 			marked := markLive(url)
 			slog.Info("radio: the stream that had just started is the station Home Assistant started",
 				"station", station, "live", marked)
+			if marked {
+				f.Changed.Emit(struct{}{})
+				f.pokeMeta()
+			}
 		})
 		return
 	}

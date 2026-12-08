@@ -69,6 +69,15 @@ func (p *Player) MarkLive(url string) bool {
 	return p.stream.markLive(url)
 }
 
+// Live reports whether the track loaded on this player (playing or paused) is live radio: marked by
+// SetLive when it started or by MarkLive as it started.
+func (p *Player) Live() bool {
+	if p == nil {
+		return false
+	}
+	return p.stream.Live()
+}
+
 // liveURL asks the radio feature about url, as its track starts.
 func liveURL(url string) bool {
 	f := liveCheck.Load()

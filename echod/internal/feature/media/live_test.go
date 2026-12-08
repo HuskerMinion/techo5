@@ -11,6 +11,7 @@ import (
 
 	"github.com/HuskerMinion/techo5/echod/internal/config"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/speaker"
+	"github.com/HuskerMinion/techo5/echod/internal/lib/noise"
 )
 
 // endingStream serves a converted stream that ends cleanly at once, and counts how often it was fetched.
@@ -163,5 +164,68 @@ func TestATrackMarkedLiveAsItStartsIsLive(t *testing.T) {
 	}
 	if s.markLive(other) {
 		t.Fatal("a track that has ended was marked live")
+	}
+}
+
+// Live reports whether the track currently loaded on the player (playing or paused) is live radio:
+// false when idle, stopped, playing a plain URL, generated noise, or a titled or guarded track, and
+// true while a live station plays or sits paused (or after MarkLive marks it).
+func TestLiveReportsOnlyALoadedLiveTrack(t *testing.T) {
+	var nilPlayer *Player
+	if nilPlayer.Live() {
+		t.Fatal("a nil player reported live")
+	}
+
+	station := overStream(t)
+	other := overStream(t)
+	liveOnly(t, station)
+	p := &Player{stream: liveStream(t)}
+	t.Cleanup(p.stream.Stop)
+
+	if p.Live() {
+		t.Fatal("an idle player reported live")
+	}
+
+	p.stream.play(other, false, nil, false)
+	if p.Live() {
+		t.Fatal("a non-radio stream reported live")
+	}
+
+	p.stream.play(station, false, nil, false)
+	if !p.Live() {
+		t.Fatal("a live station did not report live")
+	}
+	p.stream.Pause()
+	if !p.Live() {
+		t.Fatal("a paused live station stopped reporting live")
+	}
+
+	p.stream.play(other, false, nil, false)
+	if p.Live() {
+		t.Fatal("a non-radio stream replacing a station still reported live")
+	}
+	if !p.MarkLive(other) || !p.Live() {
+		t.Fatal("a stream marked live did not report live")
+	}
+
+	p.stream.Stop()
+	if p.Live() {
+		t.Fatal("a stopped player still reported live")
+	}
+
+	p.stream.play(station, false, &Title{Title: "Message"}, false)
+	if p.Live() || p.MarkLive(station) {
+		t.Fatal("a titled track was treated as live radio")
+	}
+
+	p.stream.play(station, false, nil, true)
+	if p.Live() || p.MarkLive(station) {
+		t.Fatal("a guarded add-on track was treated as live radio")
+	}
+
+	sound := noise.Names()[0]
+	p.stream.PlayNoise(sound)
+	if p.Live() || p.MarkLive(sound) {
+		t.Fatal("generated noise was treated as live radio")
 	}
 }

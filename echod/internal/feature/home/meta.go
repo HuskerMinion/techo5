@@ -53,9 +53,20 @@ type meta struct {
 // not: named as the stream is (useragent, #730).
 var artClient = &http.Client{Timeout: 10 * time.Second, Transport: useragent.Transport(nil)}
 
+// mediaLive is whether the track loaded on this player (playing or paused) is live radio
+// (media.Player.Live); a variable for the tests.
+var mediaLive = func() bool { return media.Get().Live() }
+
 // playingStation is the station name to follow, or empty when the radio is not running.
+//
+// Only a track the media player carries as live radio counts (media.Player.Live: marked by SetLive
+// when it started for a station, or by MarkLive as Home Assistant named it). A plain media URL from
+// Home Assistant's play_media, a TTS file, a local sound file, generated noise, or received audio
+// (DLNA, AirPlay, Spotify, Bluetooth) can all leave Playing() true while Home Assistant's "last
+// station" text still holds whatever station played last; none of those is the radio, so the poller
+// must follow nothing while they play.
 func (f *Feature) playingStation() string {
-	if playing, paused := media.Get().Playing(); !playing && !paused {
+	if !mediaLive() {
 		return ""
 	}
 	f.mu.Lock()
@@ -96,6 +107,13 @@ func (f *Feature) pokeMeta() {
 	case f.metaPoke <- struct{}{}:
 	default:
 	}
+}
+
+// followingMeta reports whether the metadata poller currently holds a station.
+func (f *Feature) followingMeta() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.meta.station != ""
 }
 
 func (f *Feature) refreshMeta(ctx context.Context) {
