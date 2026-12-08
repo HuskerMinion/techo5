@@ -427,6 +427,7 @@ func TestWakeClarityOnlyWhenMeasured(t *testing.T) {
 
 // The add-ons are told the same turn, without its words, through Finished.
 func TestFinishedTellsTheTurnWithoutWords(t *testing.T) {
+	ownSender(t, 8, func(component.Event) {})
 	reports := make(chan Report, 2)
 	cancel := Finished.Listen(func(r Report) { reports <- r })
 	t.Cleanup(cancel)

@@ -4,6 +4,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/HuskerMinion/techo5/echod/internal/component"
 	"github.com/HuskerMinion/techo5/echod/internal/config"
 )
 
@@ -12,6 +13,7 @@ import (
 func TestSendVoiceTextOffKeepsTheWords(t *testing.T) {
 	config.Use(filepath.Join(t.TempDir(), "state.json"))
 	l := Get()
+	t.Cleanup(func() { l.sendText(true) })
 	l.Heard("turn on the porch light")
 	l.Replied("Turned on the porch light.")
 
@@ -28,14 +30,44 @@ func TestSendVoiceTextOffKeepsTheWords(t *testing.T) {
 		t.Errorf("Last heard %q and Last reply %q, want both empty", l.heard.Get(), l.reply.Get())
 	}
 
+	// Give this test its own sender so undelivered events left in the shared outbox by earlier tests
+	// cannot arrive here, and drain it with a sentinel so every event this turn posted is checked
+	// without waiting on a clock.
+	var got []component.Event
+	drained := make(chan struct{})
+	const drain = "test.drain"
+	s := ownSender(t, 8, func(e component.Event) {
+		if e.Name == drain {
+			close(drained)
+			return
+		}
+		got = append(got, e)
+	})
+
+	turn := l.Begin(1, "okay nabu", WakeWord)
+	turn.Listening()
+	turn.Heard("what time is it")
+	turn.Replying("It's noon.")
+	turn.Ends(Answered)
+	s.post(component.Event{Name: drain})
+	<-drained
+
+	if len(got) != 2 {
+		t.Errorf("got %d events (%v), want 2", len(got), got)
+	}
+	byName := make(map[string]map[string]string, len(got))
+	for _, e := range got {
+		if _, dup := byName[e.Name]; dup {
+			t.Errorf("%s fired more than once: %v", e.Name, e.Data)
+		}
+		byName[e.Name] = e.Data
+	}
 	for _, name := range []string{TurnEvent, LegacyTurnEvent} {
-		got := caught(t, name)
-		turn := l.Begin(1, "okay nabu", WakeWord)
-		turn.Listening()
-		turn.Heard("what time is it")
-		turn.Replying("It's noon.")
-		turn.Ends(Answered)
-		data := one(t, got)
+		data, ok := byName[name]
+		if !ok {
+			t.Errorf("%s did not fire", name)
+			continue
+		}
 		if data["heard"] != "" || data["reply"] != "" {
 			t.Errorf("%s carries heard %q and reply %q", name, data["heard"], data["reply"])
 		}
@@ -55,6 +87,7 @@ func TestSendVoiceTextOffKeepsTheWords(t *testing.T) {
 // bundle that may be posted.
 func TestSaidIsLeftOutOfTheLogWhileOff(t *testing.T) {
 	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	t.Cleanup(func() { Get().sendText(true) })
 	if got := Said("what time is it"); got != "what time is it" {
 		t.Errorf("Said is %q with Send voice text on", got)
 	}
