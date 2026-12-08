@@ -790,9 +790,7 @@ func TestMicDropDoesNotClearReconnectedStart(t *testing.T) {
 
 	// Let c1 finish toneDrop and run micDrop.
 	release()
-	//lint:ignore SA2001 taking and releasing the lock waits for c1's toneDrop to let it go.
-	r.s.toneMu.Lock()
-	r.s.toneMu.Unlock()
+	waitForLock(&r.s.toneMu) // c1's toneDrop holds it until it is done
 	time.Sleep(20 * time.Millisecond)
 
 	// c2's mic session must still be flowing, have stateSent set, and receive frames.
@@ -818,4 +816,10 @@ func TestMicDropDoesNotClearReconnectedStart(t *testing.T) {
 	if !slices.Equal(f.Samples, want) {
 		t.Errorf("c2 frame sample[0] = %d, want %d", f.Samples[0], want[0])
 	}
+}
+
+// waitForLock returns once whoever holds mu has let it go.
+func waitForLock(mu *sync.Mutex) {
+	mu.Lock()
+	defer mu.Unlock()
 }
