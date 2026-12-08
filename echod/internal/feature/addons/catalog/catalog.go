@@ -59,10 +59,11 @@ const (
 // alarms.read), which a version with voice.events may also require for the turn and near_miss events,
 // "page1", the page's options: the whole screen (screen.full) and no tile in the drawer ("drawer":
 // false), "card1", the card's forms (a line card, "form": "line"), which a version with the screen
-// may require, and "sound1", add-on tone filters (sound.tone, #927), on every device. A version that
+// may require, "sound1", add-on tone filters (sound.tone, #927), on every device, and "radio1", the
+// device's built-in radio (radio.control), on the Shows and the Spot. A version that
 // requires anything else is for a newer TECHO5, and is skipped. Each feature here is a field a version may use only when it requires the
 // feature: a device before stage 2 does not know the screen capability, and would refuse the catalog.
-var Features = []string{"files", addonapi.LevelAPI1, addonapi.LevelScreen1, addonapi.LevelVoice1, addonapi.LevelHold1, addonapi.LevelPanel1, addonapi.LevelTmp1, addonapi.LevelTurn1, addonapi.LevelTurn2, addonapi.LevelSkin1, addonapi.LevelFace1, addonapi.LevelLibrary1, addonapi.LevelDevice1, addonapi.LevelPage1, addonapi.LevelCard1, addonapi.LevelSound1}
+var Features = []string{"files", addonapi.LevelAPI1, addonapi.LevelScreen1, addonapi.LevelVoice1, addonapi.LevelHold1, addonapi.LevelPanel1, addonapi.LevelTmp1, addonapi.LevelTurn1, addonapi.LevelTurn2, addonapi.LevelSkin1, addonapi.LevelFace1, addonapi.LevelLibrary1, addonapi.LevelDevice1, addonapi.LevelPage1, addonapi.LevelCard1, addonapi.LevelSound1, addonapi.LevelRadio1}
 
 // Catalog is the whole file.
 type Catalog struct {
@@ -622,6 +623,11 @@ func (v Version) valid(id string, format int) error {
 	if _, dot := v.MinTECHO5["dot"]; dot && slices.Contains(v.Capabilities, addonapi.CapLibraryRead) {
 		return fmt.Errorf("catalog: %s uses the %s capability, and names the dot, which has no libraries", what, addonapi.CapLibraryRead)
 	}
+	// A Dot has no Radio page to list or play stations from: a version that uses radio.control is
+	// not for it, and its owner would be asked to agree to a radio the device does not have.
+	if _, dot := v.MinTECHO5["dot"]; dot && slices.Contains(v.Capabilities, addonapi.CapRadioControl) {
+		return fmt.Errorf("catalog: %s uses the %s capability, and names the dot, which has no radio page", what, addonapi.CapRadioControl)
+	}
 	// A version that names the skylight and holds the screen is refused: the Skylight's volume keys share
 	// one ADC channel and are never reported down together, so a held screen could not be released from
 	// the device, and daemons up to v1.6.65 refuse the whole catalog for one. A version for every board
@@ -681,6 +687,9 @@ func (v Version) uses() []string {
 	}
 	if slices.Contains(v.Capabilities, addonapi.CapScreenFace) {
 		f = append(f, addonapi.LevelFace1)
+	}
+	if slices.Contains(v.Capabilities, addonapi.CapRadioControl) {
+		f = append(f, addonapi.LevelRadio1)
 	}
 	if slices.Contains(v.Capabilities, addonapi.CapScreenFull) || Hidden(v.Drawer) {
 		f = append(f, addonapi.LevelPage1)

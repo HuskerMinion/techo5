@@ -41,6 +41,10 @@ var needs = map[string]string{
 	addonapi.OpMediaResume:   addonapi.CapMedia,
 	addonapi.OpMediaStop:     addonapi.CapMedia,
 	addonapi.OpMediaStatus:   addonapi.CapMedia,
+	addonapi.OpRadioList:     addonapi.CapRadioControl,
+	addonapi.OpRadioPlay:     addonapi.CapRadioControl,
+	addonapi.OpRadioStop:     addonapi.CapRadioControl,
+	addonapi.OpRadioStatus:   addonapi.CapRadioControl,
 	addonapi.OpSceneSet:      addonapi.CapScreen,
 	addonapi.OpScenePatch:    addonapi.CapScreen,
 	addonapi.OpScreenOpen:    addonapi.CapScreen,
@@ -370,6 +374,8 @@ func (s *Server) handle(c *conn, req addonapi.Request) (any, error) {
 		return s.skinOp(c.a, req)
 	case addonapi.OpFaceStatus:
 		return s.faceOp(c.a, req)
+	case addonapi.OpRadioList, addonapi.OpRadioPlay, addonapi.OpRadioStop, addonapi.OpRadioStatus:
+		return s.radioOp(c.a, req)
 	case addonapi.OpToneSet, addonapi.OpToneClear:
 		return s.toneOp(c.a, req)
 

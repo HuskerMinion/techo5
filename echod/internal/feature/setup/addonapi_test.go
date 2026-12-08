@@ -26,6 +26,7 @@ func TestEveryCapabilityHasItsConsentLine(t *testing.T) {
 		"settings":          "Has settings of its own on this page.",
 		"entities":          "Adds entities to Home Assistant: sensor.step.",
 		"media":             "Plays video and audio from the network on this device.",
+		"radio.control":     "Sees this device's radio stations and plays them on its radio.",
 		"screen":            "Shows a page of its own under the Add-ons tab, and a small card over the clock, which may stay over the night clock, dimmed.",
 		"screen.full":       "Can show its page on the whole screen, without the name bar; the × in its corner and a swipe down from the top always leave it.",
 		"screen.hold":       "Holds the screen on its page when Home Assistant asks, with touches going only to its page and swipes nowhere; hold both volume buttons for 5 seconds or use this page to end it.",

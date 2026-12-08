@@ -88,7 +88,7 @@ func runWith(manifest, values, socket, family string, program []string, in io.Re
 		return fmt.Errorf("-size %q: the PNG is drawn for show5, show8 or spot", draw.size)
 	}
 	d := &fake{out: out, family: family, timers: map[string]*fakeTimer{}, settings: map[string]any{}, draw: draw,
-		state: fakeState(family), alarms: []addonapi.DeviceAlarm{}, locale: fakeLocale}
+		state: fakeState(family), alarms: []addonapi.DeviceAlarm{}, locale: fakeLocale, radioStations: defaultFakeStations()}
 	if values != "" {
 		vb, err := os.ReadFile(values)
 		if err != nil {
@@ -124,12 +124,13 @@ func runWith(manifest, values, socket, family string, program []string, in io.Re
 	d.srv = s
 	d.ha = newFakeHA(d)
 	s.HA = d.ha
-	// A dot has no screen, and refuses the screen's and libraries' ops as a device does.
+	// A dot has no screen, and refuses the screen's, libraries' and radio's ops as a device does.
 	if family != "dot" {
 		s.SetScreen(fakeScreen{d: d})
 		s.SetSkin(fakeSkin{d: d})
 		s.SetPanel(serve.NopPanel{})
 		s.SetLibrary(&fakeLibrary{dirs: libs})
+		s.SetRadio(fakeRadio{d: d})
 	}
 	// A dot keeps only a look's ring, as a Dot does.
 	s.NoTurnScreen = family == "dot"
@@ -138,7 +139,7 @@ func runWith(manifest, values, socket, family string, program []string, in io.Re
 	s.SetTone(fakeTone{d: d})
 	path, err := s.Open(serve.Grant{ID: m.ID, UID: uid, Caps: m.Capabilities, Commands: m.Commands, Entities: m.Entities,
 		Settings: m.Settings, Files: m.Files, BinDir: filepath.Dir(manifest), HARead: m.HARead, HACall: m.HACall,
-		Libraries: libUses, Levels: []string{addonapi.LevelDevice1, addonapi.LevelSound1, addonapi.LevelFace1}}) // as a listing that requires device1, sound1 and face1 would be
+		Libraries: libUses, Levels: []string{addonapi.LevelDevice1, addonapi.LevelSound1, addonapi.LevelFace1, addonapi.LevelRadio1}}) // as a listing that requires device1, sound1, face1 and radio1 would be
 	if err != nil {
 		return err
 	}
@@ -207,6 +208,10 @@ type fake struct {
 	state  addonapi.DeviceState
 	alarms []addonapi.DeviceAlarm
 	locale addonapi.Locale
+
+	// The built-in radio (radio1, radio.go), as the add-on or the keyboard drives it.
+	radioStations []addonapi.RadioStation
+	radio         addonapi.RadioState
 }
 
 type fakeTimer struct {
@@ -544,6 +549,8 @@ const help = `the keyboard's commands:
   media STATE [SECONDS] the add-on's media is playing, paused or buffering (at SECONDS in), as media.state says
   media duration SECONDS the add-on's media says how long it is
   media REASON          the add-on's media ends: ended, device (the Stop button), replaced (other media), error
+  radio list|play NAME|stop|pause|resume|title TEXT|artist TEXT
+                        drive the fake built-in radio and send radio.state (radio.control)
   voice STATE           the device's voice is listening, thinking, replying or idle (listening starts a turn)
   voice heard WORDS     the words heard in this turn, for an add-on granted voice.transcripts
   voice reply WORDS     the reply in this turn, likewise
@@ -650,6 +657,8 @@ func (d *fake) keyboard(in io.Reader, m catalog.Manifest) error {
 			}
 		case "media":
 			d.mediaKeys(rest)
+		case "radio":
+			d.radioKeys(rest)
 		case "voice":
 			d.voiceKeys(rest)
 		case "button", "nearmiss", "state", "alarm", "locale", "shutdown":

@@ -119,6 +119,8 @@ func Get() *Host {
 			})
 			shared.srv.SetLibrary(lib)
 			lib.SetOnStateChange(func(id string, _ addonapi.LibraryStatus) { shared.srv.LibraryChanged(id) })
+			// Built-in radio (radio1), on the Shows and the Spot (the devices with a Radio page).
+			shared.startRadio()
 		}
 		// The device's voice, for the add-ons granted voice.events: once, for the one host that serves.
 		voice.Changed.Listen(shared.voiceChanged)

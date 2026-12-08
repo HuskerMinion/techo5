@@ -488,3 +488,53 @@ func TestTheFakeTalks(t *testing.T) {
 		}
 	}
 }
+
+// The fake serves a small built-in station list on show and spot, plays/stops stations and sends
+// radio.state on changes, and refuses radio.* ops as unavailable on a dot.
+func TestTheFakeRadio(t *testing.T) {
+	c, keys, _, done := fakeWith(t, `"radio.control"`, "show")
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	list, err := c.RadioList(ctx)
+	if err != nil || len(list) == 0 {
+		t.Fatalf("radio.list = %+v, err = %v", list, err)
+	}
+	if err := c.RadioPlay(ctx, "No Such Station"); addonapi.CodeOf(err) != addonapi.CodeNotFound {
+		t.Fatalf("radio.play(unknown) = %v, want not_found", err)
+	}
+	if err := c.RadioPlay(ctx, list[0].Name); err != nil {
+		t.Fatalf("radio.play(%q) = %v", list[0].Name, err)
+	}
+	select {
+	case ev := <-c.Events():
+		if ev.Event != addonapi.EventRadioState {
+			t.Fatalf("got event %q, want %q", ev.Event, addonapi.EventRadioState)
+		}
+		var st addonapi.RadioState
+		if err := ev.Decode(&st); err != nil {
+			t.Fatal(err)
+		}
+		if !st.Playing || !st.Live || st.Station != list[0].Name {
+			t.Fatalf("radio.state = %+v", st)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("waited too long for radio.state")
+	}
+	if err := c.RadioStop(ctx); err != nil {
+		t.Fatalf("radio.stop = %v", err)
+	}
+	_, _ = io.WriteString(keys, "quit\n")
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+
+	cDot, keysDot, _, doneDot := fakeWith(t, `"radio.control"`, "dot")
+	if _, err := cDot.RadioList(ctx); addonapi.CodeOf(err) != addonapi.CodeUnavailable {
+		t.Fatalf("radio.list on a dot = %v, want unavailable", err)
+	}
+	_, _ = io.WriteString(keysDot, "quit\n")
+	if err := <-doneDot; err != nil {
+		t.Fatal(err)
+	}
+}

@@ -56,10 +56,22 @@ func isAddonFace(v string) bool {
 // throughout whenever no scene is set so the screen is never blank. A variable, for tests.
 var faceFallbackWait = 10 * time.Second
 
+// builtInRadioActive reports whether what is playing on this device is a built-in radio station
+// (never a followed room and never a carried external stream); a variable for tests.
+var builtInRadioActive = func() bool {
+	return !home.Following() && !media.Get().Carried() && (media.Get().Live() || home.Get().StationClaiming())
+}
+
 // faceKeepsRadio is the hook for radio1: when an add-on granted both screen.face and radio.control
 // is the chosen home face and a built-in radio station is playing, the face stays up instead of
-// yielding to Now Playing. Wired by radio1; false until then.
-var faceKeepsRadio = func(faceID string) bool { return false }
+// yielding to Now Playing.
+var faceKeepsRadio = func(faceID string) bool {
+	if faceID == "" || !builtInRadioActive() {
+		return false
+	}
+	h := addonFaceHost()
+	return h != nil && h.HasRadioControl(faceID)
+}
 
 // faceHost is the part of addonhost.Host add-on home faces read and update.
 type faceHost interface {
@@ -67,6 +79,7 @@ type faceHost interface {
 	FacesLoaded() bool
 	SetFaceState(chosenID string, shown bool, reason string)
 	OwnsAudio(id string) bool
+	HasRadioControl(id string) bool
 }
 
 // addonFaceHost is the device's add-on host, or nil where add-ons do not run; a variable for tests.

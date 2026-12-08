@@ -940,3 +940,67 @@ func TestScreenFaceVersion(t *testing.T) {
 		t.Errorf("manifest matching screen.face entry: %v", err)
 	}
 }
+
+// radio.control (radio1) requires api1 and radio1, runs on Shows and Spot only (refused on Dots,
+// which have no Radio page), and is skipped on devices built before radio1.
+func TestRadioControlVersion(t *testing.T) {
+	if !slices.Contains(Features, addonapi.LevelRadio1) {
+		t.Fatalf("Features does not include %q", addonapi.LevelRadio1)
+	}
+	radio := func(v *Version) {
+		v.Capabilities = append(v.Capabilities, addonapi.CapRadioControl)
+		v.Requires = append(v.Requires, addonapi.LevelRadio1)
+		v.MinTECHO5["spot"] = "v1.7.0"
+	}
+	c := valid()
+	a := meals()
+	radio(&a.Versions[0])
+	c.Addons = append(c.Addons, a)
+	b, _ := json.Marshal(c)
+	if _, err := ParseKnown(b); err != nil {
+		t.Fatalf("a radio.control version on show and spot: %v", err)
+	}
+	for name, change := range map[string]func(v *Version){
+		"names dot": func(v *Version) { v.MinTECHO5["dot"] = "v1.7.0" },
+		"no radio1 in requires": func(v *Version) {
+			v.Requires = []string{addonapi.LevelAPI1}
+		},
+		"radio1 without radio.control": func(v *Version) {
+			v.Capabilities = slices.DeleteFunc(v.Capabilities, func(c string) bool { return c == addonapi.CapRadioControl })
+		},
+	} {
+		c := valid()
+		a := meals()
+		radio(&a.Versions[0])
+		change(&a.Versions[0])
+		c.Addons = append(c.Addons, a)
+		b, _ := json.Marshal(c)
+		if _, err := ParseKnown(b); err == nil {
+			t.Errorf("%s: taken", name)
+		}
+	}
+
+	// A device built before radio1 skips the version rather than refusing the catalog.
+	was := Features
+	Features = slices.DeleteFunc(slices.Clone(Features), func(f string) bool { return f == addonapi.LevelRadio1 })
+	got, err := Parse(b)
+	Features = was
+	if err != nil {
+		t.Fatalf("refused where radio1 is unknown: %v", err)
+	}
+	if a, _ := got.Find("meals"); !a.NeedsNewer() {
+		t.Errorf("read where radio1 is unknown as %+v", a)
+	}
+
+	// addon.json with radio.control parses and matches the catalog entry.
+	m := strings.Replace(mealsManifest, `"entities"]`, `"entities","radio.control"]`, 1)
+	man, err := ParseManifest([]byte(m))
+	if err != nil {
+		t.Fatalf("manifest with radio.control: %v", err)
+	}
+	mv := mealsVersion("0.1.0")
+	mv.Capabilities = append(mv.Capabilities, addonapi.CapRadioControl)
+	if err := man.Matches("meals", mv, "arm"); err != nil {
+		t.Errorf("manifest matching radio.control entry: %v", err)
+	}
+}

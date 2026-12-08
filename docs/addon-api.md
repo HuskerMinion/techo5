@@ -98,6 +98,7 @@ Each is one line on the consent screen, word for word:
 | `settings` | Has settings of its own on this page. | `settings.get`, `settings.reply` |
 | `entities` | Adds entities to Home Assistant: *sensor.step*. | `entity.set` |
 | `media` | Plays video and audio from the network on this device. | `media.play`, `media.pause`, `media.resume`, `media.stop`, `media.status` |
+| `radio.control` | Sees this device's radio stations and plays them on its radio. | `radio.list`, `radio.play`, `radio.stop`, `radio.status`; the `radio.state` event (requires `radio1`; the Shows and the Spot; refused on the Dots) |
 | `screen` | Shows a page of its own under the Add-ons tab, and a small card over the clock, which may stay over the night clock, dimmed. | `scene.set`, `scene.patch`, `screen.open`, `screen.close`, `card.clear`, `image.put`, `image.drop` (stage 2, requires `screen1`) |
 | `screen.full` | Can show its page on the whole screen, without the name bar; the × in its corner and a swipe down from the top always leave it. | none: its page is drawn on the whole screen (requires `screen1` and `page1`; only beside `screen`, never with `screen.hold`; not on the Dots) |
 | `screen.face` | Can be chosen as the home screen, shown instead of the clock when nothing else is on the screen. | `face.status`; the `face.state` event (requires `screen1` and `face1`; only beside `screen`, never with `screen.hold` or `panel`; the Shows and the Spot; refused on the Dots) |
@@ -208,7 +209,7 @@ at all is answered with id 0.
 | `rate_limited` | past a rate limit |
 | `busy` | a queue is full, a count is reached, or it is quiet hours; for `screen.open`, nobody asked for the page, or another add-on holds the screen; for `screen.hold`, Home Assistant has not just called one of the add-on's commands or switches; for `tone.set`, another add-on already holds `sound.tone` |
 | `unavailable` | Home Assistant is not connected, or what it needs isn't there; for `ha.call`, also that Home Assistant does not let the device perform actions; for library ops, no folder chosen or share unreachable |
-| `not_found` | a library path does not exist (`library1`) |
+| `not_found` | a library path does not exist (`library1`), or `radio.play` names a station not on the device's radio list (`radio1`) |
 | `internal` | the device could not do it (the reason stays in the device's log) |
 
 ## Limits
@@ -1361,7 +1362,9 @@ a face, and **Swipe between clock styles** steps onto and off a face like any bu
   screensaver, sunrise wake light, camera views, video and the night clock all outrank the face,
   unchanged. Dimming and screen-off follow the clock's rules; a face does not keep the screen awake.
 - **Now Playing**: wins over a face as it does over the clock, except for audio the face's add-on
-  started itself (`media.play`), where the face stays up so it can show what plays.
+  started itself (`media.play`), and for the device's built-in radio when the face's add-on is also
+  granted `radio.control` (`radio1`), where the face stays up so it can show what plays. External
+  streams (Sendspin, Spotify, AirPlay) and followed rooms still win over the face.
 - **Touch**: taps on the add-on's blocks reach it as `touch` and `change` on `page`, and vertical
   swipes scroll its lists; taps elsewhere do nothing (no voice turn starts, no play/pause). Swiping
   down from the top edge (and edge swipes on a Show, or a long press on the Spot) still opens the
@@ -1400,6 +1403,86 @@ When `addon.json` grants `screen.face`, `-png page.png` also writes `page-face.p
 name bar, no ×, and the small time overlay when `"face": {"time": true}` is set) each time the page
 changes. From the keyboard, `face shown`, `face preempted`, `face night`, `face off` and
 `face unchosen` move the home face between states and send `face.state`.
+
+## The device's radio (`radio1`)
+
+An add-on with `radio.control` sees the stations on the device's Radio page, starts any of them on
+the device's own radio, stops the built-in radio, and follows what it is playing. It is only the
+built-in radio: it never sees or controls Bluetooth, AirPlay, Spotify, Music Assistant, a followed
+room, or another add-on's audio, and it cannot invent URLs or station names outside the device's
+station list.
+
+A version that uses `radio.control` declares `"api": 1` and `"capabilities": ["radio.control"]` in
+`addon.json`, repeats both in its catalog entry with `"radio1"` beside `"api1"` in `"requires"`, and
+names `"show"`, `"spot"`, or both in `min_techo5` — never `"dot"`. A Dot has no Radio page, so the
+catalog refuses `radio.control` on the Dots and every `radio.*` op answers `unavailable` there.
+
+```json
+{"version": "0.1.0", "requires": ["api1", "radio1"], "api": 1,
+ "capabilities": ["radio.control"], "min_techo5": {"show": "v1.6.71", "spot": "v1.4.71"},
+ "...": "the rest as for any version"}
+```
+
+When an add-on holds both `screen.face` (`face1`) and `radio.control` (`radio1`) and is chosen as
+the home face, its face stays over Now Playing while a built-in radio station is playing.
+
+### `radio.list`
+
+Arguments: `{}`. Answers the stations currently on the device's Radio page:
+
+```json
+{"stations": [
+  {"name": "KEXP 90.3", "source": "favorite"},
+  {"name": "BBC Radio 6 Music", "source": "favorite"}
+]}
+```
+
+`source` is `"favorite"` (Home Assistant favorites), `"saved"` (stations kept on the device), or
+`"nearby"` (Radio Browser's local or popular worldwide list). Because the Radio page shows one
+configured source list at a time, every entry in `stations` carries that list's source. When no
+stations are listed, `stations` is `[]`.
+
+### `radio.play`
+
+`{"station": "KEXP 90.3"}` starts the named station on the device's built-in radio, the same way a
+tap on the Radio page does.
+
+- Returns `not_found` when `station` is not on the list `radio.list` returns, and `bad_request` when
+  empty or containing control characters.
+- Returns `busy` during quiet hours unless the owner tapped the add-on's tile, card, page or face on
+  this device within the last 5 seconds (the same window as `media.play`).
+- Rate limited to at most 3 plays at once, then one every 5 seconds (`rate_limited`).
+
+### `radio.stop`
+
+Arguments: `{}`. Stops the built-in radio. Allowed in quiet hours. Returns `bad_request` when no
+built-in radio station is playing (so it never stops Bluetooth, AirPlay, Spotify, Music Assistant, a
+followed room, or another add-on's media).
+
+### `radio.status` and `radio.state`
+
+`radio.status` (takes `{}`) answers what the built-in radio is doing now:
+
+```json
+{"playing": true, "station": "KEXP 90.3", "title": "Take It Easy", "artist": "Eagles", "live": true}
+```
+
+When no built-in radio station is active (or while something other than the built-in radio is
+playing), `radio.status` answers `{"playing": false, "station": "", "title": "", "artist": "", "live": false}`.
+
+The `radio.state` event sends the same fields to every add-on granted `radio.control` whenever the
+built-in radio's state or now-playing metadata changes. Bursts of changes are coalesced (at most
+every 250 ms) and duplicate states are not re-sent.
+
+In Go, `Client.RadioList`, `Client.RadioPlay`, `Client.RadioStop` and `Client.RadioStatus` call the
+ops, and `Event.Decode` reads `addonapi.EventRadioState` into `addonapi.RadioState`.
+
+### Testing the built-in radio with the fake daemon
+
+`techo5-addon-fake` exposes a small built-in station list covering `favorite`, `saved` and `nearby`
+(omitted on `-family dot`, where every `radio.*` op answers `unavailable`). From the keyboard,
+`radio list`, `radio play NAME`, `radio stop`, `radio pause`, `radio resume`, `radio title TEXT` and
+`radio artist TEXT` change the fake radio's state and send `radio.state`.
 
 ## Libraries (`library1`)
 
@@ -2076,5 +2159,7 @@ ops, `Client.WatchScreen` has its events arrive decoded on a channel of their ow
 `Client.WatchVoice` has `voice` events arrive decoded on a channel of their own, and `Client.VoiceStatus`
 asks `voice.status`. `Client.PutSkinFile`, `SetSkinPack` and `ClearSkin` send and clear an add-on's
 skin pack (`skin1`). `Client.FaceStatus` asks `face.status` (`face1`), and `face shown|preempted|night|off|unchosen`
-in `techo5-addon-fake` sends `face.state` and draws `NAME-face.png` with `-png`. `Client.SetTone` and `ClearTone` set and clear peaking filters (`sound1`), which
+in `techo5-addon-fake` sends `face.state` and draws `NAME-face.png` with `-png`. `Client.RadioList`,
+`RadioPlay`, `RadioStop` and `RadioStatus` drive the built-in radio (`radio1`), and `radio list|play NAME|stop|pause|resume|title TEXT|artist TEXT`
+in `techo5-addon-fake` exercises `radio.state` against a small fake station list. `Client.SetTone` and `ClearTone` set and clear peaking filters (`sound1`), which
 `techo5-addon-fake` checks and logs on every family including `dot`.

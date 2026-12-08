@@ -24,6 +24,7 @@ type fakeFaceHost struct {
 	addons []addonhost.FaceAddon
 	loaded bool
 	audio  map[string]bool
+	radio  map[string]bool
 	states []addonFaceFrame
 }
 
@@ -51,6 +52,12 @@ func (h *fakeFaceHost) OwnsAudio(id string) bool {
 	return h.audio[id]
 }
 
+func (h *fakeFaceHost) HasRadioControl(id string) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.radio[id]
+}
+
 func (h *fakeFaceHost) lastState() (addonFaceFrame, bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -63,7 +70,7 @@ func (h *fakeFaceHost) lastState() (addonFaceFrame, bool) {
 func useFaceHost(t *testing.T) (*fakeFaceHost, *Display, *esphome.Select) {
 	t.Helper()
 	config.Use(filepath.Join(t.TempDir(), "state.json"))
-	h := &fakeFaceHost{loaded: true, audio: map[string]bool{}}
+	h := &fakeFaceHost{loaded: true, audio: map[string]bool{}, radio: map[string]bool{}}
 	d := &Display{poke: make(chan struct{}, 1)}
 	sel := clockStyleSelect(d)
 	d.clockStyleSel = sel
@@ -214,6 +221,55 @@ func TestAddonFaceMediaExceptionAndRadioHook(t *testing.T) {
 	}
 	if faceKeepsMedia("other") {
 		t.Fatal("faceKeepsRadio hook matched another add-on")
+	}
+}
+
+// faceKeepsRadio returns true only when the face add-on is granted radio.control AND what plays is
+// the built-in radio, keeping its face over Now Playing once it has an active scene.
+func TestFaceKeepsRadio(t *testing.T) {
+	fh, _, _ := useFaceHost(t)
+	sh := &fakeHost{tiles: []addonhost.ScreenTile{{ID: "radio", Name: "Radio"}}}
+	useHost(t, sh)
+
+	active := false
+	oldActive := builtInRadioActive
+	builtInRadioActive = func() bool { return active }
+	t.Cleanup(func() { builtInRadioActive = oldActive })
+
+	// Granted radio.control, but built-in radio is not active -> false.
+	fh.mu.Lock()
+	fh.radio["radio"] = true
+	fh.mu.Unlock()
+	if faceKeepsRadio("radio") || faceKeepsMedia("radio") {
+		t.Fatal("faceKeepsRadio returned true while built-in radio was inactive")
+	}
+
+	// Built-in radio active, but add-on lacks radio.control -> false.
+	active = true
+	fh.mu.Lock()
+	fh.radio["radio"] = false
+	fh.mu.Unlock()
+	if faceKeepsRadio("radio") || faceKeepsMedia("radio") {
+		t.Fatal("faceKeepsRadio returned true without radio.control")
+	}
+
+	// Built-in radio active and add-on has radio.control -> true for that add-on only.
+	fh.mu.Lock()
+	fh.radio["radio"] = true
+	fh.mu.Unlock()
+	if !faceKeepsRadio("radio") || !faceKeepsMedia("radio") {
+		t.Fatal("faceKeepsRadio returned false with radio.control and active built-in radio")
+	}
+	if faceKeepsRadio("") || faceKeepsRadio("other") {
+		t.Fatal("faceKeepsRadio matched empty or ungranted add-on")
+	}
+	// Without a scene, Now Playing still shows; with a scene, the face stays over Now Playing.
+	if faceShowsMedia("radio") {
+		t.Fatal("faceShowsMedia suppressed Now Playing without a face scene")
+	}
+	sh.set("radio", addonapi.OnPage, sampleFacePage(), time.Now())
+	if !faceShowsMedia("radio") {
+		t.Fatal("faceShowsMedia did not keep the face over Now Playing for built-in radio")
 	}
 }
 

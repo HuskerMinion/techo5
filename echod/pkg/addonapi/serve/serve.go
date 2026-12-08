@@ -171,6 +171,8 @@ type Server struct {
 	panelReleasing    int     // count of Panel.Release calls currently in flight
 	panelCancelReason string  // preemption recorded while panelTaking was in flight
 	library           Library // network libraries; nil without one (SetLibrary)
+	radio             Radio   // the device's built-in radio; nil without one (SetRadio)
+	radioWatch        radioWatch
 	voice             voiceFeed
 	device            deviceFeed
 
@@ -207,14 +209,15 @@ type addon struct {
 	speech   []string
 	speaking bool
 
-	soundAt time.Time
-	events  bucket
-	states  bucket             // every entity's sets together
-	sets    map[string]*bucket // each entity's
-	shown   map[string]string  // each entity's last state, as JSON, so one set again is not sent on
-	timerOp bucket             // timer.start and timer.cancel together
-	plays   bucket             // media.play
-	timerMu sync.Mutex         // held across the count and the start, so connections cannot pass MaxTimers together
+	soundAt    time.Time
+	events     bucket
+	states     bucket             // every entity's sets together
+	sets       map[string]*bucket // each entity's
+	shown      map[string]string  // each entity's last state, as JSON, so one set again is not sent on
+	timerOp    bucket             // timer.start and timer.cancel together
+	plays      bucket             // media.play
+	radioPlays bucket             // radio.play
+	timerMu    sync.Mutex         // held across the count and the start, so connections cannot pass MaxTimers together
 
 	holds    map[string]*hold
 	calls    map[uint64]*pending
@@ -296,14 +299,15 @@ func (s *Server) Open(g Grant) (string, error) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	a := &addon{grant: g, ln: ln, dir: dir, conns: map[*conn]bool{}, ctx: ctx, cancel: cancel,
-		events:  bucket{rate: addonapi.EventsPerSecond, burst: addonapi.EventsPerSecond},
-		states:  bucket{rate: addonapi.StatesPerSecond, burst: addonapi.StatesPerSecond},
-		timerOp: bucket{rate: 1 / addonapi.TimerOpEvery.Seconds(), burst: addonapi.TimerOpBurst},
-		plays:   bucket{rate: 1 / addonapi.MediaPlayEvery.Seconds(), burst: addonapi.MediaPlayBurst},
-		screen:  screenState{opens: bucket{rate: 1 / addonapi.ScreenOpenEvery.Seconds(), burst: addonapi.ScreenOpenBurst}},
-		ha:      haWatch{calls: bucket{rate: 1 / addonapi.HACallEvery.Seconds(), burst: addonapi.HACallBurst}},
-		lib:     libraryState{ln: libLn},
-		sets:    map[string]*bucket{}, shown: map[string]string{}, holds: map[string]*hold{}, calls: map[uint64]*pending{}}
+		events:     bucket{rate: addonapi.EventsPerSecond, burst: addonapi.EventsPerSecond},
+		states:     bucket{rate: addonapi.StatesPerSecond, burst: addonapi.StatesPerSecond},
+		timerOp:    bucket{rate: 1 / addonapi.TimerOpEvery.Seconds(), burst: addonapi.TimerOpBurst},
+		plays:      bucket{rate: 1 / addonapi.MediaPlayEvery.Seconds(), burst: addonapi.MediaPlayBurst},
+		radioPlays: bucket{rate: 1 / addonapi.RadioPlayEvery.Seconds(), burst: addonapi.RadioPlayBurst},
+		screen:     screenState{opens: bucket{rate: 1 / addonapi.ScreenOpenEvery.Seconds(), burst: addonapi.ScreenOpenBurst}},
+		ha:         haWatch{calls: bucket{rate: 1 / addonapi.HACallEvery.Seconds(), burst: addonapi.HACallBurst}},
+		lib:        libraryState{ln: libLn},
+		sets:       map[string]*bucket{}, shown: map[string]string{}, holds: map[string]*hold{}, calls: map[uint64]*pending{}}
 	s.mu.Lock()
 	if s.addons == nil {
 		s.addons = map[string]*addon{}
@@ -352,6 +356,7 @@ func (s *Server) Close(id string) {
 	s.toneDrop(a)
 	s.haClose(a)
 	s.libraryClose(a)
+	s.radioClose()
 	_ = os.Remove(filepath.Join(a.dir, SocketName))
 	_ = os.Remove(filepath.Join(a.dir, AudioSocketName))
 	_ = os.Remove(filepath.Join(a.dir, addonapi.LibrarySocketName))
