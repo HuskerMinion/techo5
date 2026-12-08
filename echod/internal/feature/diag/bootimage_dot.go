@@ -69,8 +69,14 @@ func messageKept(msg []byte) bool {
 	return string(bytes.TrimRight(msg, "\x00")) == "boot-fastboot"
 }
 
-// kaeruKeeps reports whether the loader in expdb is a kaeru that knows boot-fastboot. It is read once,
-// at start-up; a partition that can't be read says no, so no update is asked for on a guess.
+// kaeruKeepsBuilds are the kaeru builds seen keeping boot-fastboot, by their version string, as the boot
+// image's init lists them (techo5-dot tools/linux/init, KAERU_KEEPS). The string boot-fastboot in expdb
+// says nothing: some 2.0.0 builds carry it and stop in fastboot for it on every boot (techo5-dot#101),
+// and the fixed boot image writes boot-recovery there, which must not read as an old boot image.
+var kaeruKeepsBuilds = [][]byte{[]byte("2.0.0-g7673aa2")}
+
+// kaeruKeeps reports whether the loader in expdb is a kaeru build seen keeping boot-fastboot. It is read
+// once, at start-up; a partition that can't be read says no, so no update is asked for on a guess.
 func kaeruKeeps() bool {
 	f, err := os.Open(expdbPath)
 	if err != nil {
@@ -79,7 +85,12 @@ func kaeruKeeps() bool {
 	defer f.Close()
 	b := make([]byte, kaeruLooked)
 	n, _ := f.ReadAt(b, 0)
-	return bytes.Contains(b[:n], []byte("kaeru")) && bytes.Contains(b[:n], []byte("boot-fastboot"))
+	for _, build := range kaeruKeepsBuilds {
+		if bytes.Contains(b[:n], build) {
+			return true
+		}
+	}
+	return false
 }
 
 // crumbSaysOld reads one breadcrumb block: "TECHO5-DOT 01 …" (the Dot 2nd gen and the Echo 2nd gen) or

@@ -65,12 +65,14 @@ func TestAnImageThatDoesNotUseKaerusKeptMessageIsOld(t *testing.T) {
 	miscPath, expdbPath = filepath.Join(dir, "misc"), filepath.Join(dir, "expdb")
 	for _, c := range []struct {
 		name, msg string
-		kaeru     bool
+		kaeru     string
 		old       bool
 	}{
-		{"boot-recovery under a kaeru that keeps boot-fastboot", "boot-recovery", true, true},
-		{"boot-fastboot under it", "boot-fastboot", true, false},
-		{"boot-recovery under a loader without it", "boot-recovery", false, false},
+		{"boot-recovery under a kaeru that keeps boot-fastboot", "boot-recovery", "2.0.0-g7673aa2-dirty", true},
+		{"boot-fastboot under it", "boot-fastboot", "2.0.0-g7673aa2-dirty", false},
+		{"boot-recovery under a loader without it", "boot-recovery", "", false},
+		// techo5-dot#101: a 2.0.0 build that carries boot-fastboot but stops in fastboot for it.
+		{"boot-recovery under a kaeru build not seen keeping it", "boot-recovery", "2.0.0", false},
 	} {
 		b := make([]byte, 64*512)
 		copy(b, c.msg)
@@ -79,8 +81,8 @@ func TestAnImageThatDoesNotUseKaerusKeptMessageIsOld(t *testing.T) {
 			t.Fatal(err)
 		}
 		e := make([]byte, 4096)
-		if c.kaeru {
-			copy(e[100:], "kaeru-version")
+		if c.kaeru != "" {
+			copy(e[100:], "kaeru\x00kaeru-version\x00"+c.kaeru+"\x00")
 			copy(e[900:], "boot-fastboot")
 		}
 		if err := os.WriteFile(expdbPath, e, 0o600); err != nil {
