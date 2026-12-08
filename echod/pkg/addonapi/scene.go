@@ -856,8 +856,9 @@ func digitKeypad(blocks []Block) bool {
 
 // canvasDigitKeypad reports whether a canvas's slots form a keypad of digits: MaxKeypadRows or
 // more horizontal rows of three short-labeled button or chip keys (icon-only keys aside), with
-// MinKeypadDigits or more of those keys digit-like. Slots whose vertical spans overlap belong to
-// the same row.
+// MinKeypadDigits or more of those keys digit-like. A row is the keys whose centers lie within half a
+// key's height of the first one's, so boxes drawn taller than the gap to the next row, overlapping it,
+// do not run every row into one.
 func canvasDigitKeypad(slots []Slot) bool {
 	var keys []Slot
 	for _, s := range slots {
@@ -869,21 +870,18 @@ func canvasDigitKeypad(slots []Slot) bool {
 	if len(keys) < MaxKeypadRows*3 {
 		return false
 	}
+	mid := func(s Slot) float64 { return s.Box[1] + s.Box[3]/2 }
 	slices.SortFunc(keys, func(a, b Slot) int {
-		if c := cmp.Compare(a.Box[1], b.Box[1]); c != 0 {
+		if c := cmp.Compare(mid(a), mid(b)); c != 0 {
 			return c
 		}
 		return cmp.Compare(a.Box[0], b.Box[0])
 	})
-	const eps = 1e-9
 	rows, digits := 0, 0
 	for i := 0; i < len(keys); {
-		rowEnd := keys[i].Box[1] + keys[i].Box[3]
+		band := keys[i].Box[3] / 2
 		j := i + 1
-		for j < len(keys) && keys[j].Box[1] < rowEnd-eps {
-			if end := keys[j].Box[1] + keys[j].Box[3]; end > rowEnd {
-				rowEnd = end
-			}
+		for j < len(keys) && mid(keys[j])-mid(keys[i]) <= band {
 			j++
 		}
 		if j-i == 3 {

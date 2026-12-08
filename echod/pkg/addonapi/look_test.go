@@ -251,6 +251,19 @@ func TestValidLook(t *testing.T) {
 			t.Fatalf("3x3 canvas keypad: want PIN pad bad_request, got %v", err)
 		}
 
+		// The same keypad with each key's box taller than the gap to the next row, so the boxes overlap
+		// row to row while the keys are still drawn as a 3x3 grid, is refused too.
+		var tallSlots []Slot
+		for i, lbl := range []string{"1", "2", "3", "4", "5", "6", "7", "8", "9"} {
+			x := 0.20 + float64(i%3)*0.20
+			y := 0.20 + float64(i/3)*0.22
+			id := "t" + string(rune('a'+i))
+			tallSlots = append(tallSlots, CanvasSlot(id, x, y, 0.15, 0.25, Button(id, lbl, "")))
+		}
+		if err := ValidCanvas(Canvas("bg", "", tallSlots...), LookOptions{}, nil); CodeOf(err) != CodeBadRequest || !strings.Contains(err.Error(), "PIN pad") {
+			t.Fatalf("3x3 canvas keypad with overlapping boxes: want PIN pad bad_request, got %v", err)
+		}
+
 		// Six radio preset buttons in one row plus three band buttons in another are not a 3x3 keypad.
 		var presets []Slot
 		for i := range 6 {
