@@ -214,7 +214,7 @@ func TestFrostKeepsTheWordsReadable(t *testing.T) {
 		{"its own card color", card, false},
 	} {
 		p, _ := newTestPaint(280, 160, tc.under)
-		a := p.frostReadable(frostBox, card, card, pack, base)
+		a := p.frostReadable(frostBox, 18, card, card, pack, base)
 		if tc.more != (a > base) {
 			t.Errorf("over %s the fill is %.2f (from %.2f)", tc.name, a, base)
 		}
@@ -249,16 +249,63 @@ func TestFrostFillKeptWithItsBlur(t *testing.T) {
 	base := 1 - frostAlpha
 	p, img := newTestPaint(280, 160, rgb(0x05070a))
 	p.frostKept = &frostKept{}
-	dark := p.frostReadable(frostBox, card, card, pack, base)
+	dark := p.frostReadable(frostBox, 18, card, card, pack, base)
 	if dark <= base {
 		t.Fatalf("over a dark blur the fill stayed at %.2f", dark)
 	}
 	fillCanvas(img, card) // as if measured again, the card's own color would need no more
-	if got := p.frostReadable(frostBox, card, card, pack, base); got != dark {
+	if got := p.frostReadable(frostBox, 18, card, card, pack, base); got != dark {
 		t.Errorf("the same blur measured again: %.2f, kept %.2f", got, dark)
 	}
 	p.frostKept = &frostKept{} // a new blur
-	if got := p.frostReadable(frostBox, card, card, pack, base); got != base {
+	if got := p.frostReadable(frostBox, 18, card, card, pack, base); got != base {
 		t.Errorf("a new blur kept the old fill: %.2f", got)
+	}
+}
+
+// A frosted card with a large corner radius ignores dark pixels outside its rounded corners so a
+// dark backdrop, shadow or glow outside the card does not push its fill toward opaque. If every
+// grid point falls outside the rounded corners, the center samples are kept so the fill still
+// thickens over a dark backdrop.
+func TestFrostReadableIgnoresDarkOutsideRoundedCorners(t *testing.T) {
+	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	frostDrop()
+	t.Cleanup(frostDrop)
+	pack := installTestSkinPack(t, `{
+		"skin": 1, "id": "testroundfrost", "name": "Round frost",
+		"colors": {"ground": "#f6f1e3", "accent": "#1f4fa8", "text": "#1d2430", "dim": "#4a5260",
+			"rules": "#d9d1c4", "card": "#fffaf0"},
+		"card": {"blur": 1, "radius": 40}
+	}`, nil)
+	card := rgb(pack.Colors.Card)
+	dark := rgb(0x05070a)
+	base := 1 - frostAlpha
+	const rad = 40.0
+
+	p, img := newTestPaint(280, 160, card)
+	x0, y0, x1, y1 := rectF(frostBox)
+	for y := frostBox.Min.Y; y < frostBox.Max.Y; y++ {
+		for x := frostBox.Min.X; x < frostBox.Max.X; x++ {
+			if rrDist(float64(x)+0.5, float64(y)+0.5, x0, y0, x1, y1, rad) > 0 {
+				img.SetRGBA(x, y, dark)
+			}
+		}
+	}
+
+	// A square card samples the dark corners and thickens; the rounded card skips them and keeps
+	// its see-through fill.
+	if got := p.frostReadable(frostBox, 0, card, card, pack, base); got <= base {
+		t.Fatalf("square card over dark corners kept %.2f (from %.2f), want thicker", got, base)
+	}
+	if got := p.frostReadable(frostBox, rad, card, card, pack, base); got != base {
+		t.Errorf("rounded card over dark corners thickened to %.2f, want %.2f", got, base)
+	}
+
+	// A card scrolled so only a corner sliver outside its rounded arc intersects the screen still
+	// keeps the center samples instead of measuring zero points.
+	pDark, _ := newTestPaint(280, 160, dark)
+	sliver := image.Rect(-70, -70, 10, 10)
+	if got := pDark.frostReadable(sliver, rad, card, card, pack, base); got <= base {
+		t.Errorf("card sliver with all grid points outside the arc kept %.2f, want thicker", got)
 	}
 }

@@ -26,7 +26,7 @@ func TestHomePanelFrostKeepsTheWordsReadable(t *testing.T) {
 	r := testRenderer()
 	fillCanvas(r.dst, rgb(0x05070a))
 	panel := color.RGBA{0xff, 0xfa, 0xf0, 0xff}
-	got := r.frostFill(frostBox, panel, pack)
+	got := r.frostFill(frostBox, 0, panel, pack)
 	base := 1 - frostAlpha
 	if a := float64(got.A) / 255; a <= base+0.01 {
 		t.Fatalf("over a dark picture the panel stayed at %.2f", a)

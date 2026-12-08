@@ -133,9 +133,9 @@ func (r *paint) frost(b image.Rectangle, rad float64) bool {
 // frostTint lays a frosted card's fill over its frost: top to bottom down b, rounded by rad, at
 // 1 - frostAlpha*blur of its opacity.
 func (r *paint) frostTint(b image.Rectangle, rad float64, top, bottom color.RGBA, p *skinpack.Pack) {
-	a := r.frostReadable(b, top, bottom, p, 1-frostAlpha*min(p.Card.Blur, 1))
+	rad = max(0, min(rad, float64(min(b.Dx(), b.Dy()))/2))
+	a := r.frostReadable(b, rad, top, bottom, p, 1-frostAlpha*min(p.Card.Blur, 1))
 	x0, y0, x1, y1 := rectF(b)
-	rad = min(rad, float64(min(b.Dx(), b.Dy()))/2)
 	corner := min(int(math.Ceil(rad))+1, b.Dx()/2)
 	for y := max(b.Min.Y, r.dst.Rect.Min.Y); y < min(b.Max.Y, r.dst.Rect.Max.Y); y++ {
 		c := lerp(top, bottom, clamp01((float64(y)-y0)/(y1-y0)))
@@ -153,11 +153,12 @@ func (r *paint) frostTint(b image.Rectangle, rad float64, top, bottom color.RGBA
 // on a plain one.
 const frostReadMin = 4.5
 
-// frostFillKey is what a frosted card's fill was worked out for: its place, colors, pack and opacity
-// before the check. Kept with the blur it was worked out over (frostKept.fills), so a card drawn again
-// over the same blur, as on every frame of a dashboard, is not measured again.
+// frostFillKey is what a frosted card's fill was worked out for: its place, corner radius, colors,
+// pack and opacity before the check. Kept with the blur it was worked out over (frostKept.fills),
+// so a card drawn again over the same blur, as on every frame of a dashboard, is not measured again.
 type frostFillKey struct {
 	b           image.Rectangle
+	rad         float64
 	top, bottom color.RGBA
 	pack        *skinpack.Pack
 	a           float64
@@ -186,16 +187,17 @@ func relLum(c color.RGBA) float64 {
 	return 0.2126*linear[c.R] + 0.7152*linear[c.G] + 0.0722*linear[c.B]
 }
 
-// frostReadable is the fill's opacity over the frost in b, from a up, at which every word color of
-// the pack reads at frostReadMin on the mix of the fill and the frost, measured at a grid of points
-// of the frost as copied into b: a, or more, or 1 (the fill alone, which the validator checked). The
-// answer is kept with the blur in force, for as long as it is kept.
-func (r *paint) frostReadable(b image.Rectangle, top, bottom color.RGBA, p *skinpack.Pack, a float64) float64 {
+// frostReadable is the fill's opacity over the frost in b rounded by rad, from a up, at which every
+// word color of the pack reads at frostReadMin on the mix of the fill and the frost, measured at a
+// grid of points inside the rounded card: a, or more, or 1 (the fill alone, which the validator
+// checked). The answer is kept with the blur in force, for as long as it is kept.
+func (r *paint) frostReadable(b image.Rectangle, rad float64, top, bottom color.RGBA, p *skinpack.Pack, a float64) float64 {
 	area := b.Intersect(r.dst.Rect)
 	if area.Empty() {
 		return a
 	}
-	key := frostFillKey{b: b, top: top, bottom: bottom, pack: p, a: a}
+	rad = max(0, min(rad, float64(min(b.Dx(), b.Dy()))/2))
+	key := frostFillKey{b: b, rad: rad, top: top, bottom: bottom, pack: p, a: a}
 	k := r.frostKept
 	if k != nil {
 		frostMu.Lock()
@@ -205,7 +207,7 @@ func (r *paint) frostReadable(b image.Rectangle, top, bottom color.RGBA, p *skin
 			return got
 		}
 	}
-	got := r.frostMeasure(area, b, top, bottom, p, a)
+	got := r.frostMeasure(area, b, rad, top, bottom, p, a)
 	if k != nil {
 		frostMu.Lock()
 		if k.fills == nil || len(k.fills) >= frostFillsMax {
@@ -217,19 +219,36 @@ func (r *paint) frostReadable(b image.Rectangle, top, bottom color.RGBA, p *skin
 	return got
 }
 
-// frostMeasure is frostReadable's measure, over the part of b on the screen.
-func (r *paint) frostMeasure(area, b image.Rectangle, top, bottom color.RGBA, p *skinpack.Pack, a float64) float64 {
+// frostMeasure is frostReadable's measure, over the part of b on the screen inside its rounded
+// corners of radius rad. Points outside the rounded rectangle are skipped so a dark backdrop,
+// shadow or glow in the corners does not push the fill toward opaque; if every point would be
+// excluded, the center samples are kept.
+func (r *paint) frostMeasure(area, b image.Rectangle, rad float64, top, bottom color.RGBA, p *skinpack.Pack, a float64) float64 {
 	words := [...]float64{relLum(rgb(p.Colors.Text)), relLum(rgb(p.Colors.Dim)), relLum(rgb(p.Colors.Accent))}
 	const grid = 8
 	type spot struct{ fill, under color.RGBA }
-	var spots [grid * grid]spot
-	y0, y1 := float64(b.Min.Y), float64(b.Max.Y)
+	var buf [grid * grid]spot
+	spots := buf[:0]
+	x0, y0, x1, y1 := rectF(b)
 	for j := range grid {
 		y := area.Min.Y + (2*j+1)*area.Dy()/(2*grid)
 		fill := lerp(top, bottom, clamp01((float64(y)-y0)/(y1-y0)))
 		for i := range grid {
 			x := area.Min.X + (2*i+1)*area.Dx()/(2*grid)
-			spots[j*grid+i] = spot{fill, r.dst.RGBAAt(x, y)}
+			if rad > 0 && rrDist(float64(x)+0.5, float64(y)+0.5, x0, y0, x1, y1, rad) > 0 {
+				continue
+			}
+			spots = append(spots, spot{fill, r.dst.RGBAAt(x, y)})
+		}
+	}
+	if len(spots) == 0 {
+		for j := grid/2 - 1; j <= grid/2; j++ {
+			y := area.Min.Y + (2*j+1)*area.Dy()/(2*grid)
+			fill := lerp(top, bottom, clamp01((float64(y)-y0)/(y1-y0)))
+			for i := grid/2 - 1; i <= grid/2; i++ {
+				x := area.Min.X + (2*i+1)*area.Dx()/(2*grid)
+				spots = append(spots, spot{fill, r.dst.RGBAAt(x, y)})
+			}
 		}
 	}
 	readable := func(a float64) bool {
