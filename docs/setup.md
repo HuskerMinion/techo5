@@ -2483,6 +2483,26 @@ A bridge to another system's satellites can take part too: it advertises itself 
 part in Nearest device and nothing else: no device offers it for intercom calls, announcements or
 settings sharing, and the setup pages don't list it among the house's devices.
 
+### Voice Support (Home Assistant 2026.12)
+
+Home Assistant 2026.12's Voice Support app checks a satellite's wake word a second time on the
+server: it hears the wake word again and ends a wake that wasn't the word, and when several
+satellites of any make hear one wake word, it lets the one that heard it most clearly answer and
+quiets the others. There is nothing to set on the device. Every TECHO5 device with microphones tells
+Home Assistant it can take part. Home Assistant asks for it only when the Voice Support app is
+running and every wake word active on the device is one the app checks ("Okay Nabu", "Hey Jarvis"
+and "Hey Mycroft" in its 0.3.0). A device whose wake word the app doesn't know works exactly as
+before.
+
+When Home Assistant asks, a turn opened by the device's own wake word sends the two seconds that led
+up to the word ahead of the command, with the word's id and how surely the device heard it. The
+device's own end of speech, its "did you say anything" check and turn recordings leave those two
+seconds out. A wake the app turns down ends quietly, with no error sound or red light. During a call,
+or just after one, the device sends no wake audio when less than a second of it is free of the call.
+The log says "home assistant requested wake word audio" when Home Assistant asks for it and "stopped
+requesting" when it no longer does. Nearest device answers keeps working beside it: the devices
+still decide among themselves first, so Voice Support sees one of them.
+
 ### Adding a device to the house
 
 Instead of typing the house word on every device, type it on one and hand it to the others from there.
