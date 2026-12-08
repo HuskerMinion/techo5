@@ -2654,8 +2654,9 @@ With `mode` set (`drawn`, `streamed` or `tessera`), `dashboard_show` opens `path
 **without changing the saved Dashboard setting or path** (and without writing to the device's
 storage). Only one dashboard renderer runs at a time: opening the view closes whichever renderer was
 up, and leaving it closes it again and restores the saved mode. A mode the device does not offer
-(such as `tessera` on a Spot), or `streamed` with no dashcast server set, is refused with an error
-and leaves whatever is on the screen untouched.
+(such as `tessera` on a Spot), `streamed` with no dashcast server set, or a mode that isn't one of
+the three is refused and leaves whatever is on the screen untouched. The reason is in the device's
+log; Home Assistant shows the action as run, as it does for every ESPHome action.
 
 When `mode` differs from the saved **Dashboard** setting (and the saved setting is not **Off**),
 the view opens as a **secondary view**:
