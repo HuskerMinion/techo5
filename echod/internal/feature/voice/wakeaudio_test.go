@@ -1175,6 +1175,9 @@ func TestWakeAudioDropInFullQueue(t *testing.T) {
 			if r.phase != phaseIdle {
 				t.Fatalf("phase after wake audio drop = %s, want idle", r.phase)
 			}
+			if !r.draining || r.grace == nil {
+				t.Fatalf("after wake audio drop: draining=%v grace=%v, want the run's RUN_END waited out", r.draining, r.grace != nil)
+			}
 			if r.stops != 1 {
 				t.Fatalf("stops = %d, want 1", r.stops)
 			}

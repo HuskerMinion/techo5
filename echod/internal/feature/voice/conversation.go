@@ -1121,6 +1121,12 @@ func (c *conversation) turnEvent(e event) {
 		c.clearPending()
 		c.turn.Cancels(activity.Stopped)
 		c.idle("wake audio dropped", activity.Canceled)
+		// Home Assistant may already have started the run: its RUN_END is waited out, as a rejected
+		// one's is, so the wake word said again at once is not closed by it.
+		if !c.stopsAtOnce() {
+			c.draining = true
+			c.grace = time.NewTimer(drainFor)
+		}
 
 	case evCancel:
 		c.clearPending()
