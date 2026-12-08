@@ -33,8 +33,11 @@ const (
 // "stop"s and logged none of them, so none reached the 0.45 floor a 0.6 cutoff gives, and the hush,
 // which then waited for NearMiss, never opened the gap a second try needs (#852). A hush for nothing
 // costs HushFor of quiet, no more often than ringHushQuiet, and the ring ends anyway; one that comes
-// when needed is the difference between an alarm stopped by voice and one that rings on.
-const ringStopFloor = stopNearMissLeast
+// when needed is the difference between an alarm stopped by voice and one that rings on. It sits under
+// stopNearMissLeast: with a ring that never goes quiet (a "Your own" sound like a bell or beeper), a
+// Dot 3 at ring volume 12 logged no near miss at all in a 43 s ring though "stop" was said several
+// times, so no try ever came within 0.30 and none hushed it (#852, 2026-12-08); a faint one now does.
+const ringStopFloor = 0.20
 
 // stopNearMissFloor is the lowest peak of the stop word worth a "wake near miss" line, against the
 // cutoff in force, with slack saying whether that cutoff has the allowance for the speaker taken off
