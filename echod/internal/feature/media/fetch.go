@@ -148,6 +148,9 @@ func toSpeechRate(in []int16, rate int) []int16 {
 	if rate == to || rate <= 0 || len(in) == 0 {
 		return in
 	}
+	if rate < minSpeechRate || rate > maxSpeechRate {
+		return nil // no speech is at that rate, and converted it would be sized from it
+	}
 	c := audio.NewConverter(rate, to, 1)
 	if c == nil {
 		return toRate(in, rate, to)
@@ -296,6 +299,9 @@ func monoPCM(body []byte) ([]int16, wavFormat, error) {
 	if err != nil {
 		return nil, f, err
 	}
+	if err := checkWAV(f.channels, f.rate); err != nil {
+		return nil, f, err
+	}
 	return toSpeechRate(mono, f.rate), f, nil
 }
 
@@ -310,6 +316,9 @@ func toVoiceRate(in []int16, rate int) []int16 { return toRate(in, rate, speaker
 func toRate(in []int16, rate, to int) []int16 {
 	if rate == to || rate <= 0 || len(in) < 2 {
 		return in
+	}
+	if rate < minSpeechRate || rate > maxSpeechRate {
+		return nil // no speech is at that rate, and its length at to would be sized from it
 	}
 	n := int(int64(len(in)) * int64(to) / int64(rate))
 	out := make([]int16, n)
