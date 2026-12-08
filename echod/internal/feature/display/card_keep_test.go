@@ -1,0 +1,125 @@
+//go:build !dot && !spot
+
+package display
+
+import (
+	"bytes"
+	"image"
+	"testing"
+	"time"
+
+	"github.com/HuskerMinion/techo5/echod/internal/config"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/dashboard"
+)
+
+// A drawn dashboard's cards copied back from what was kept are the very pixels drawing them gives, in
+// every built-in skin whose cards have a look of their own and in a pack with every card field: on the
+// first frame, again unchanged, and after a slide moved a tile's level and turned a tile off.
+func TestKeptCardsAreTheCardsDrawn(t *testing.T) {
+	oldPreview := skinPreview
+	t.Cleanup(func() {
+		skinPreview = oldPreview
+		applyTheme(current())
+	})
+	at := time.Date(2026, 10, 4, 14, 7, 0, 0, time.Local)
+	sceneOf := func(d dashboard.Drawn, adj dashAdjusting) scene {
+		return scene{now: at, phase: "idle", showDash: true, dashMode: config.DashboardDrawn, drawn: d, dashAdjust: adj}
+	}
+	moved := skinCardsPreviewDashboard()
+	tiles := moved.Sections[0].Blocks[1].Tiles
+	tiles[1].On, tiles[1].Value = false, "Off"
+	frames := []scene{
+		sceneOf(skinCardsPreviewDashboard(), dashAdjusting{}),
+		sceneOf(skinCardsPreviewDashboard(), dashAdjusting{}),
+		sceneOf(skinCardsPreviewDashboard(), dashAdjusting{entity: "light.floor_lamp", value: 30}),
+		sceneOf(moved, dashAdjusting{}),
+	}
+
+	check := func(t *testing.T) {
+		applyTheme(current())
+		kept := newRenderer(image.NewRGBA(image.Rect(0, 0, showWide, showHigh)))
+		for i, s := range frames {
+			fresh := newRenderer(image.NewRGBA(image.Rect(0, 0, showWide, showHigh)))
+			fresh.kept.off = true
+			fresh.draw(s)
+			kept.draw(s)
+			if !bytes.Equal(fresh.dst.Pix, kept.dst.Pix) {
+				t.Fatalf("frame %d: the kept cards differ from the cards drawn", i)
+			}
+			if i == 1 && kept.kept.hits == 0 {
+				t.Error("the same page again drew every card rather than copying them back")
+			}
+		}
+		if p := skinPack(); p != nil && cardHasLook(p.Card) && p.Card.Blur == 0 && len(kept.kept.cards) == 0 {
+			t.Error("no card was kept")
+		}
+	}
+
+	for _, id := range builtinSkinOrder {
+		p := builtinSkins.packs[id]
+		if p == nil || !cardHasLook(p.Card) {
+			continue
+		}
+		t.Run(id, func(t *testing.T) {
+			skinPreview = id
+			check(t)
+		})
+	}
+	t.Run("every card field", func(t *testing.T) {
+		skinPreview = ""
+		installTestSkinPack(t, `{
+			"skin": 1, "id": "keptcards", "name": "Kept cards",
+			"colors": {"ground": "#101824", "accent": "#f4c45a", "text": "#f5f7fa", "dim": "#b8c4d4",
+				"rules": "#4f6d94", "card": "#1e2e44", "on": "#52e07c"},
+			"card": {"radius": 6, "outline": 1.5, "fill": "gradient", "gradient": "#131f30", "shadow": 0.8},
+			"on": {"style": "outline"}
+		}`, nil)
+		check(t)
+	})
+}
+
+// The kept cards stay within their budget, letting go of the ones used longest ago.
+func TestKeptCardsStayWithinTheirBudget(t *testing.T) {
+	r := newRenderer(image.NewRGBA(image.Rect(0, 0, showWide, showHigh)))
+	big := make([]byte, cardKeepBudget/4)
+	for i := 0; i < 6; i++ {
+		r.kept.ticks++
+		r.keepCard(cardKey{px: i}, &cardKept{before: big, after: big, used: r.kept.ticks})
+		if r.kept.bytes > cardKeepBudget {
+			t.Fatalf("after %d cards: %d bytes kept, over the budget", i+1, r.kept.bytes)
+		}
+	}
+	if _, has := r.kept.cards[cardKey{px: 5}]; !has {
+		t.Error("the card kept last was let go")
+	}
+	if _, has := r.kept.cards[cardKey{px: 0}]; has {
+		t.Error("the card used longest ago was kept over newer ones")
+	}
+}
+
+// BenchmarkDashboardFrame is a frame of the drawn dashboard in Field notes, the cards drawn each time
+// and copied back.
+func BenchmarkDashboardFrame(b *testing.B) {
+	oldPreview := skinPreview
+	defer func() { skinPreview = oldPreview; applyTheme(current()) }()
+	skinPreview = skinFieldNotes
+	applyTheme(current())
+	s := scene{now: time.Date(2026, 10, 4, 14, 7, 0, 0, time.Local), phase: "idle", showDash: true,
+		dashMode: config.DashboardDrawn, drawn: skinCardsPreviewDashboard()}
+	for _, off := range []bool{true, false} {
+		name := "kept"
+		if off {
+			name = "drawn"
+		}
+		b.Run(name, func(b *testing.B) {
+			r := newRenderer(image.NewRGBA(image.Rect(0, 0, showWide, showHigh)))
+			r.kept.off = off
+			r.draw(s)
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				s.dashAdjust = dashAdjusting{entity: "light.floor_lamp", value: float64(i % 100)}
+				r.draw(s)
+			}
+		})
+	}
+}

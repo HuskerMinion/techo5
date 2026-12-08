@@ -59,6 +59,8 @@ type paint struct {
 	onBackdrop bool
 	frostPix   []uint8
 	frostKept  *frostKept // the blur frostPix is, and the fills worked out over it
+	// kept is the skin pack cards drawn lately, to copy back rather than draw again (card_keep.go).
+	kept cardKeep
 
 	// marked is a mark in a color that means something drawn in the frame being drawn: the header's
 	// "microphone off" pill, Talk red while live. The Show takes the skin's filter off for that frame
