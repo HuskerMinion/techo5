@@ -33,22 +33,6 @@ const (
 
 var colCameraOn = color.RGBA{60, 203, 127, 255}
 
-// stepCamera shows the camera after (or before) the one up, round the list.
-func stepCamera(current string, by int) {
-	cams := home.Get().Cameras()
-	if len(cams) == 0 {
-		return
-	}
-	i := 0
-	for k, c := range cams {
-		if c.Entity == current {
-			i = k
-		}
-	}
-	i = ((i+by)%len(cams) + len(cams)) % len(cams)
-	home.Get().ShowCamera(cams[i].Entity, cameraScreenTime())
-}
-
 // cameraView fills the circle with the camera's latest frame.
 func (r *roundRenderer) cameraView(s roundScene) {
 	r.clear()

@@ -1107,14 +1107,14 @@ func (d *Display) gesture(g touch.Gesture) {
 			return
 		case touch.SwipeLeft:
 			// A captioned view is a notification's, and stepping to the next camera would replace it
-			// without a word to Home Assistant; it stays, and a tap still dismisses it.
-			if v.Caption == nil {
-				go stepCamera(v.Entity, +1)
+			// without a word to Home Assistant; it stays, and a tap still dismisses it (canStepCamera).
+			if canStepCamera(v) {
+				go stepCameraView(v, +1)
 			}
 			return
 		case touch.SwipeRight:
-			if v.Caption == nil {
-				go stepCamera(v.Entity, -1)
+			if canStepCamera(v) {
+				go stepCameraView(v, -1)
 			}
 			return
 		case touch.Hold:

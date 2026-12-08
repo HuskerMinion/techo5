@@ -128,6 +128,13 @@ type Display struct {
 	// camButtons is the camera page's action buttons between taps: the one armed (camera_buttons.go).
 	camButtons cameraButtons
 
+	// camClosedFrom and camClosedAt remember a vertical swipe that closed the camera page (#930):
+	// touch.Screen reports one SwipeUp or SwipeDown per notch from the same starting point while the
+	// finger keeps moving, and the remaining notches of that finger must not change the volume or
+	// open the settings or deck once the view is gone.
+	camClosedFrom image.Point
+	camClosedAt   time.Time
+
 	// customs is the custom screens between frames (custom_screens.go).
 	customs customState
 
@@ -686,6 +693,11 @@ func build() *Display {
 	touch.Get().Contacts.Listen(d.panelContact)
 	touch.Get().Landed.Listen(d.fingerLanded)
 	touch.Get().Down.Listen(d.fingerDown)
+	touch.Get().Down.Listen(func(down bool) {
+		if !down {
+			d.clearCameraClose()
+		}
+	})
 	d.listenPowerKey()
 	mute.Get().LiftedByButton.Listen(func(struct{}) { muteLiftedNote() })
 	go d.watchLink()
@@ -1187,10 +1199,81 @@ func (d *Display) volumeMoved(step int) {
 // toggleTalk and toggleSound are what the camera page's Talk and sound controls do; variables only so
 // that a test can see a tap reach them.
 var (
-	toggleTalk      = func(entity string) { talkback.Get().Toggle(entity) }
-	toggleSound     = func() { home.Get().ToggleCameraSound() }
-	showCameraAlone = func(entity string) { home.Get().ShowCamera(entity, cameraScreenTime()) }
+	toggleTalk  = func(entity string) { talkback.Get().Toggle(entity) }
+	toggleSound = func() { home.Get().ToggleCameraSound() }
 )
+
+// camSameFinger is how long after a vertical notch that closed the camera page another notch from the
+// same starting point is still that finger's; matches calSameFinger.
+const camSameFinger = 1500 * time.Millisecond
+
+// camFingerDown is whether a finger is on the panel, which is when a vertical swipe's further notches
+// arrive; a variable for the tests, which have no touchscreen.
+var camFingerDown = func() bool { return touch.Get().Touched() }
+
+// clearCameraClose forgets a vertical swipe that closed the camera page once its finger lifts.
+func (d *Display) clearCameraClose() {
+	d.mu.Lock()
+	d.camClosedAt = time.Time{}
+	d.mu.Unlock()
+}
+
+// swallowCameraClose reports whether g is a further vertical notch from the swipe that just closed
+// the camera page (#930), and should be ignored rather than reaching the page underneath (the volume,
+// the settings sheet, the deck or a scrollable page).
+func (d *Display) swallowCameraClose(g touch.Gesture, now time.Time) bool {
+	if g.Kind != touch.SwipeUp && g.Kind != touch.SwipeDown {
+		d.clearCameraClose()
+		return false
+	}
+	from := image.Pt(g.X, g.Y)
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.camClosedAt.IsZero() {
+		return false
+	}
+	if camFingerDown() && from == d.camClosedFrom && now.Sub(d.camClosedAt) < camSameFinger {
+		d.camClosedAt = now
+		return true
+	}
+	d.camClosedAt = time.Time{}
+	return false
+}
+
+// cameraGesture is a finger on the camera page for view v (#930): taps reach the page's buttons, Talk
+// and Mute before closing it (cameraTap); a sideways swipe in the full camera view steps to the next
+// or previous camera in the Camera list order, leaving a captioned notification view and the grid
+// alone (canStepCamera); and a swipe up or down closes the view the same way a tap does. It reports
+// whether the gesture was handled, so on the night light a long press still falls through to lift it.
+func (d *Display) cameraGesture(g touch.Gesture, v home.CameraView, now time.Time) bool {
+	switch g.Kind {
+	case touch.Tap:
+		d.cameraTap(g, v)
+		return true
+	case touch.SwipeLeft:
+		if canStepCamera(v) {
+			go stepCameraView(v, +1)
+		}
+		return true
+	case touch.SwipeRight:
+		if canStepCamera(v) {
+			go stepCameraView(v, -1)
+		}
+		return true
+	case touch.SwipeUp, touch.SwipeDown:
+		// A vertical swipe keeps reporting notches from the same starting point until the finger
+		// lifts (touch.Screen.moved); remember it so the remaining notches do not change the volume
+		// or open the settings or deck once the view is gone.
+		d.mu.Lock()
+		d.camClosedFrom, d.camClosedAt = image.Pt(g.X, g.Y), now
+		d.mu.Unlock()
+		// Off the touch goroutine, as in cameraTap: closing a notification's picture ends in a
+		// network write.
+		go closeCamera(v)
+		return true
+	}
+	return false
+}
 
 // cameraTap is a tap on the camera page for view v: it takes the view down, unless it lands on the
 // sound's control — that silences what the camera is saying and leaves the view up, which is the whole
@@ -1355,18 +1438,22 @@ func (d *Display) gesture(g touch.Gesture) {
 		if g.Kind == touch.Tap {
 			// What a touch released on the night light is tapped away like any other, and the red clock
 			// comes back; without this it stayed until the notification ended. A text card only by its
-			// own box; a camera view (a picture notification's, or one somebody asked for) as by day, where
-			// Talk and the sound's control keep the view up and anywhere else takes it down.
+			// own box.
 			if n, up := notify.Get().Card(); up && (!holding || keptOverHeld(n)) && d.r != nil && image.Pt(g.X, g.Y).In(d.r.notifyBoxFor(n)) {
 				d.r.tapNotifyCard(n, image.Pt(g.X, g.Y))
 				d.wake()
 				return
 			}
-			if v, up := home.Get().Camera(); up && !holding {
-				d.cameraTap(g, v) // Talk and Mute first, as by day
-				d.wake()
-				return
-			}
+		}
+		// A camera view (a picture notification's, or one somebody asked for) works as by day: Talk,
+		// Mute and action buttons keep the view up, a sideways swipe steps between cameras, and a tap
+		// elsewhere or a vertical swipe takes it down (#930). A long press is not consumed here so it
+		// still lifts the night light below.
+		if v, up := home.Get().Camera(); up && !holding && d.cameraGesture(g, v, now) {
+			d.wake()
+			return
+		}
+		if g.Kind == touch.Tap {
 			if nightTapLifts() {
 				// Set to: the tap lifts the night light as a long press does, and is not a tap on
 				// anything, since nobody could see what was under the finger.
@@ -1616,6 +1703,12 @@ func (d *Display) gesture(g touch.Gesture) {
 		return
 	}
 
+	// Further vertical notches from the swipe that just closed the camera page do nothing rather than
+	// reaching the page underneath (#930).
+	if d.swallowCameraClose(g, now) {
+		return
+	}
+
 	// The deck: every finger is its while it is up. A custom screen, the same way (custom_screens.go).
 	if d.customShowing() {
 		d.customGesture(g)
@@ -1680,12 +1773,10 @@ func (d *Display) gesture(g touch.Gesture) {
 		return
 	}
 
-	// A live camera: see cameraTap. Not while the settings are open: they are drawn over the camera, so
-	// the tap is for them, as on the Spot.
+	// A live camera: see cameraGesture. Not while the settings are open: they are drawn over the
+	// camera, so the touch is for them, as on the Spot.
 	if v, up := home.Get().Camera(); up && !d.sheetUp() {
-		if g.Kind == touch.Tap {
-			d.cameraTap(g, v)
-		}
+		d.cameraGesture(g, v, now)
 		d.wake()
 		return
 	}
