@@ -153,6 +153,15 @@ class Language(unittest.TestCase):
         self.assertIn('Silenciar (solo este dispositivo)', words)
         self.assertFalse([w for w in words if 'this device only' in w])
 
+    def test_valencian_words(self):
+        dash = es.build(*self.args, language='ca-valencia')[1]
+        words = texts(dash)
+        self.assertEqual(dash['title'], 'Ajustos dels Echo')
+        self.assertEqual([v['title'] for v in dash['views']], ['Ajustos', 'Comparar'])
+        self.assertIn('Micròfon', words)
+        self.assertIn('Silenciar (només este dispositiu)', words)
+        self.assertEqual(es.build(*self.args, language='ca-valencia')[0], es.build(*self.args)[0])
+
     def test_compare_has_no_this_device_only(self):
         compare = es.to_yaml(es.build(*self.args, language='es')[1]['views'][1])
         self.assertIn('| Ajuste |', compare)
@@ -171,7 +180,8 @@ class Language(unittest.TestCase):
             return recording
         es.translator = spy
         try:
-            es.build(*self.args, language='es')
+            for language in es.LANGUAGES:
+                es.build(*self.args, language=language)
         finally:
             es.translator = real
         missing = sorted(t for t in asked
