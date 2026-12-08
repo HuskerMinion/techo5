@@ -32,11 +32,6 @@ type canvasSurface struct {
 	showTime bool
 }
 
-// layoutCanvas lays out a root BlockCanvas filling room with default home-face constraints.
-func (p *paint) layoutCanvas(root *addonapi.Block, room image.Rectangle, imgs sceneImages) *sceneLayout {
-	return p.layoutCanvasFor(root, room, canvasSurface{face: true}, imgs)
-}
-
 // layoutCanvasFor lays out a root BlockCanvas filling room (the whole screen on a face or full
 // page), keeping grown tap targets inside room (and the Spot's circle) and clear of surf's
 // device-owned zones.
