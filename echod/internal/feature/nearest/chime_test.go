@@ -85,6 +85,15 @@ func TestNoEarlyChimeWhereTheTurnMayNotOpen(t *testing.T) {
 			t.Errorf("chimed %v, opened %v told %v; want no early chime and a turn that plays its own", h.chimes, h.opened, h.chimedAt)
 		}
 	})
+	t.Run("over this device's own listening turn", func(t *testing.T) {
+		h := newHouse(t)
+		h.n.busy = func() bool { return true }
+		h.n.Woke(0)
+		h.wait(300 * time.Millisecond)
+		if len(h.chimes) != 0 || len(h.opened) != 1 || !h.chimedAt[0].IsZero() {
+			t.Errorf("chimed %v, opened %v told %v; want no early chime while listening", h.chimes, h.opened, h.chimedAt)
+		}
+	})
 	t.Run("held for a command word", func(t *testing.T) {
 		h := newHouse(t)
 		var opened int

@@ -97,15 +97,15 @@ func TestASupersededConfirmedWakeIsTold(t *testing.T) {
 	}
 }
 
-// A confirmed wake answered at once, with no claim for the word (the device is busy), takes back the
-// unsure claim it made while asking, so a device waiting on it is not kept waiting.
+// A confirmed wake answered at once, with no claim for the word (this device could not answer), takes
+// back the unsure claim it made while asking, so a device waiting on it is not kept waiting.
 func TestAConfirmedWakeAnsweredAtOnceTakesBackItsUnsureClaim(t *testing.T) {
 	h := newHouse(t)
-	h.n.busy = func() bool { return true }
+	h.n.canAnswer = func(int) bool { return false }
 	var took, answer *bool
 	h.n.Confirmed(0, h.now, 11, 11, func(c bool) { took = &c }, func(a, _ bool) { answer = &a })
 	if answer == nil || !*answer {
-		t.Fatal("a busy device did not answer at once")
+		t.Fatal("a device that could not answer did not pass the confirmed wake on at once")
 	}
 	if took == nil || *took {
 		t.Fatalf("the unsure claim was not taken back: settled %v", took)

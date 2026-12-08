@@ -82,11 +82,10 @@ func TestTheOtherWaysPastTheDecisionSayWhy(t *testing.T) {
 	buf := logged(t)
 
 	h.n.busy = func() bool { return true }
-	h.n.Woke(0)
-	h.n.Woke(0)
 	h.n.Answer("next", func() bool { return true }, func() {})
 	h.n.busy = func() bool { return false }
 	h.n.canAnswer = func(int) bool { return false }
+	h.n.Woke(0)
 	h.n.Woke(0)
 	h.n.canAnswer = func(int) bool { return true }
 	h.n.enabled = false
@@ -94,7 +93,6 @@ func TestTheOtherWaysPastTheDecisionSayWhy(t *testing.T) {
 
 	out := buf.String()
 	for line, want := range map[string]int{
-		"answering at once, a turn is running here":          1,
 		"answering at once, this device could not answer it": 1,
 		"answering at once, nearest device answers is off":   1,
 	} {
@@ -102,7 +100,7 @@ func TestTheOtherWaysPastTheDecisionSayWhy(t *testing.T) {
 			t.Errorf("%q logged %d times, want %d:\n%s", line, got, want, out)
 		}
 	}
-	if h.at0 != 4 {
-		t.Errorf("answered at once %d times, want 4", h.at0)
+	if h.at0 != 3 {
+		t.Errorf("answered at once %d times, want 3", h.at0)
 	}
 }

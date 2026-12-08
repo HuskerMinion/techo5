@@ -59,6 +59,7 @@ func newHouse(t *testing.T) *house {
 	n := build()
 	n.enabled = true
 	n.busy = func() bool { return false }
+	n.cancel = func() {}
 	n.canAnswer = func(int) bool { return true }
 	n.wakeWord = func(int) string { return "okay_nabu" }
 	n.score = func() float64 { return 20 }
@@ -168,12 +169,14 @@ func TestNoHouseWordAnswersAtOnce(t *testing.T) {
 	}
 }
 
-func TestBusyAnswersAsBefore(t *testing.T) {
+// A wake word heard while a turn is running here (listening) is claimed with no lead (#102), rather
+// than passed straight to the turn without a decision.
+func TestBusyWakeWordIsClaimed(t *testing.T) {
 	h := newHouse(t)
 	h.n.busy = func() bool { return true }
 	h.n.Woke(0)
-	if h.at0 != 1 || len(h.sent) != 0 {
-		t.Error("in the middle of a turn, the wake word was claimed")
+	if h.at0 != 0 || len(h.sent) != 1 || h.sent[0].Score != 20 {
+		t.Errorf("busy wake: answered at once %d times, claims %+v; want one claim at 20", h.at0, h.sent)
 	}
 }
 
@@ -633,20 +636,31 @@ func TestASlowClaimIsAnsweredAndLetGo(t *testing.T) {
 	}
 }
 
-// A device on a call leads by onCallLead: it wins a wake word another device heard about as well, the
-// call being what somebody most likely meant, but not one another device heard clearly better, which
-// was somebody in that room talking to that device.
+// A device on a call leads by onCallLead (6 dB): it wins a wake word another device heard about as well,
+// the call being what somebody most likely meant, but not one another device heard clearly better, which
+// was somebody in that room talking to that device. That lead stays 6 dB even if a turn is also
+// thinking or replying here (#102).
 func TestOnCallLeadsByAMargin(t *testing.T) {
+	if onCallLead != 6 {
+		t.Fatalf("onCallLead = %v, want 6", onCallLead)
+	}
 	for _, c := range []struct {
-		name   string
-		theirs float64
-		opened bool
+		name         string
+		interrupting bool
+		theirs       float64
+		opened       bool
 	}{
-		{"heard about as well elsewhere", 20 + onCallLead - 1, true},
-		{"heard clearly better elsewhere", 20 + onCallLead + 1, false},
+		{"heard about as well elsewhere", false, 20 + onCallLead - 1, true},
+		{"heard clearly better elsewhere", false, 20 + onCallLead + 1, false},
+		{"on a call while replying, heard about as well elsewhere", true, 20 + onCallLead - 1, true},
+		{"on a call while replying, heard clearly better elsewhere", true, 20 + onCallLead + 1, false},
 	} {
 		h := newHouse(t)
 		h.n.onCall = func() bool { return true }
+		if c.interrupting {
+			h.n.busy = func() bool { return true }
+			h.n.interrupting = func() bool { return true }
+		}
 		h.n.Woke(0)
 		if len(h.sent) != 1 || h.sent[0].Score != 20+onCallLead {
 			t.Fatalf("%s: claims sent %+v, want one at %v", c.name, h.sent, 20+onCallLead)
