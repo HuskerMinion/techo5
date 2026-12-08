@@ -356,6 +356,156 @@ t5_wifi_mac() {
 	log "wifi: factory address set"
 }
 
+# _t5_wifi_cfg_mounted: whether /vendor/firmware/wifi.cfg has a bind mount over it.
+# Checks /proc/mounts rather than mountpoint(1), because busybox mountpoint rejects regular files.
+_t5_wifi_cfg_mounted() {
+	awk '$2 == "/vendor/firmware/wifi.cfg" { ok = 1 } END { exit !ok }' "${T5_MOUNTS:-/proc/mounts}" 2>/dev/null
+}
+
+# t5_wifi_reloading: whether a Wi-Fi driver reload currently holds /run/techo5/wifi-reload.lock.
+# A lock older than 180 s or whose holder process is gone is cleared as stale so the network keeper
+# never stalls for good after a killed reload. Only touches _t5_* variables.
+t5_wifi_reloading() {
+	_t5_lk="$(t5_tmp)/wifi-reload.lock"
+	[ -d "$_t5_lk" ] || return 1
+	if [ ! -r "$_t5_lk/owner" ]; then
+		# Give a holder that just ran mkdir a moment to write its owner stamp.
+		sleep 1
+		[ -d "$_t5_lk" ] || return 1
+		if [ ! -r "$_t5_lk/owner" ]; then
+			log "wifi: clearing stale reload lock (no owner stamp)"
+			rm -rf "$_t5_lk"
+			return 1
+		fi
+	fi
+	_t5_now=$(cut -d. -f1 /proc/uptime 2>/dev/null)
+	case "$_t5_now" in ''|*[!0-9]*) _t5_now=0 ;; esac
+	read -r _t5_pid _t5_at < "$_t5_lk/owner" 2>/dev/null
+	case "$_t5_pid" in ''|*[!0-9]*) _t5_pid= ;; esac
+	case "$_t5_at" in ''|*[!0-9]*) _t5_at=0 ;; esac
+	if [ $(( _t5_now - _t5_at )) -lt 180 ] && [ -n "$_t5_pid" ] && kill -0 "$_t5_pid" 2>/dev/null; then
+		return 0
+	fi
+	log "wifi: clearing stale reload lock (pid=${_t5_pid:-?}, age=$(( _t5_now - _t5_at ))s)"
+	rm -rf "$_t5_lk"
+	return 1
+}
+
+# t5_wifi_p2p_off <module.ko>: on MT7668 boards (mt76x8_wlan.ko), bind-mount a copy of
+# /vendor/firmware/wifi.cfg with RegP2pIfAtProbe set to 0 before the driver loads so it creates
+# wlan0 alone without p2p0 or ap0. Nearby Apple devices' AirDrop/AWDL action frames otherwise flood
+# p2p0 and panic the kernel (#917). Everything lives under /run (no eMMC writes); skipped once
+# /run/techo5/wifi-p2p-on marks that the sign-in hotspot switched P2P/AP back on for this boot.
+t5_wifi_p2p_off() {
+	case "$(basename "${1:-}")" in mt76x8_wlan.ko) ;; *) return 0 ;; esac
+	_t5_run=$(t5_tmp)
+	[ -e "$_t5_run/wifi-p2p-on" ] && return 0
+	_t5_wifi_cfg_mounted && return 0
+	grep -q '^mt76x8_wlan ' /proc/modules 2>/dev/null && return 0
+	[ -r /vendor/firmware/wifi.cfg ] || return 0
+	grep -Eq '^[[:space:]]*RegP2pIfAtProbe[[:space:]]+1([[:space:]]|$)' /vendor/firmware/wifi.cfg || return 0
+	_t5_cfg="$_t5_run/wifi.cfg"
+	if ! sed -E 's/^([[:space:]]*RegP2pIfAtProbe[[:space:]]+)1([[:space:]]|$)/\10\2/' /vendor/firmware/wifi.cfg > "$_t5_cfg.tmp" ||
+		! grep -Eq '^[[:space:]]*RegP2pIfAtProbe[[:space:]]+0([[:space:]]|$)' "$_t5_cfg.tmp"; then
+		rm -f "$_t5_cfg.tmp"
+		log "wifi: could not prepare $_t5_cfg with RegP2pIfAtProbe 0"
+		return 1
+	fi
+	chmod 644 "$_t5_cfg.tmp" 2>/dev/null
+	mv -f "$_t5_cfg.tmp" "$_t5_cfg"
+	if mount --bind "$_t5_cfg" /vendor/firmware/wifi.cfg 2>"$_t5_run/wifi-cfg.err"; then
+		log "wifi: RegP2pIfAtProbe 0 active for mt76x8_wlan (bind-mounted $_t5_cfg)"
+		return 0
+	fi
+	log "wifi: could not bind-mount $_t5_cfg over /vendor/firmware/wifi.cfg: $(cat "$_t5_run/wifi-cfg.err")"
+	rm -f "$_t5_cfg"
+	return 1
+}
+
+# t5_wifi_p2p_on <module.ko> <wpa.conf>: switch mt76x8_wlan back to RegP2pIfAtProbe 1 for the
+# sign-in hotspot so the driver registers ap0 again. Unmounts the /run/techo5/wifi.cfg override,
+# unloads and reloads the driver (~30 s offline), and waits up to 20 s for /sys/class/net/ap0.
+# Holds /run/techo5/wifi-reload.lock so the network keeper skips its round while this runs.
+# Never unloads mt76x8_wlan when p2p0 is missing unless the RegP2pIfAtProbe 0 override was active
+# (deleting p2p0 with iw after RegP2pIfAtProbe 1 makes rmmod panic in p2pNetUnregister).
+t5_wifi_p2p_on() {
+	_t5_mod=$1; _t5_conf=$2
+	[ -e /sys/class/net/ap0 ] && return 0
+	case "$(basename "${_t5_mod:-}")" in
+	mt76x8_wlan.ko) ;;
+	*) log "wifi: p2p_on is only for mt76x8_wlan, not ${_t5_mod:-none}"; return 1 ;;
+	esac
+	if t5_wifi_reloading; then
+		log "wifi: another Wi-Fi reload is already in progress"
+		return 1
+	fi
+	_t5_run=$(t5_tmp)
+	_t5_lk="$_t5_run/wifi-reload.lock"
+	if ! mkdir "$_t5_lk" 2>/dev/null; then
+		log "wifi: could not acquire reload lock"
+		return 1
+	fi
+	printf '%s %s\n' "$$" "$(cut -d. -f1 /proc/uptime 2>/dev/null || echo 0)" > "$_t5_lk/owner"
+	_t5_mounted=0
+	_t5_wifi_cfg_mounted && _t5_mounted=1
+	if grep -q '^mt76x8_wlan ' /proc/modules 2>/dev/null && [ ! -e /sys/class/net/p2p0 ] && [ "$_t5_mounted" = 0 ]; then
+		log "wifi: p2p0 is missing without the RegP2pIfAtProbe 0 override; refusing rmmod"
+		rm -rf "$_t5_lk"
+		return 1
+	fi
+	: > "$_t5_run/wifi-p2p-on"
+	if [ "$_t5_mounted" = 1 ]; then
+		if ! umount /vendor/firmware/wifi.cfg 2>"$_t5_run/wifi-cfg.err"; then
+			log "wifi: could not unmount /vendor/firmware/wifi.cfg: $(cat "$_t5_run/wifi-cfg.err")"
+			rm -rf "$_t5_lk"
+			return 1
+		fi
+	fi
+	log "wifi: reloading mt76x8_wlan with RegP2pIfAtProbe 1 for sign-in hotspot"
+	killall udhcpc wpa_supplicant 2>/dev/null
+	rm -f "$_t5_run/prefer5-pin" "$_t5_run/prefer5-pin.miss"
+	_t5_n=0
+	while [ $_t5_n -lt 10 ] && { pidof wpa_supplicant >/dev/null || pidof udhcpc >/dev/null; }; do
+		sleep 1; _t5_n=$((_t5_n + 1))
+	done
+	if pidof wpa_supplicant >/dev/null || pidof udhcpc >/dev/null; then
+		killall -9 udhcpc wpa_supplicant 2>/dev/null
+		sleep 1
+	fi
+	ip link set wlan0 down 2>/dev/null
+	if grep -q '^mt76x8_wlan ' /proc/modules 2>/dev/null; then
+		if ! rmmod mt76x8_wlan 2>"$_t5_run/rmmod.err"; then
+			log "wifi: rmmod mt76x8_wlan failed: $(cat "$_t5_run/rmmod.err")"
+			[ "$_t5_mounted" = 1 ] && [ -e "$_t5_run/wifi.cfg" ] && mount --bind "$_t5_run/wifi.cfg" /vendor/firmware/wifi.cfg 2>/dev/null
+			_t5_ww=${WIFI_WAIT:-}; _t5_lw=${WIFI_LEASE_WAIT:-}
+			WIFI_WAIT=${_t5_ww:-45}; WIFI_LEASE_WAIT=${_t5_lw:-25}
+			t5_wifi_up "$_t5_mod" "$_t5_conf"
+			if [ -n "$_t5_ww" ]; then WIFI_WAIT=$_t5_ww; else unset WIFI_WAIT; fi
+			if [ -n "$_t5_lw" ]; then WIFI_LEASE_WAIT=$_t5_lw; else unset WIFI_LEASE_WAIT; fi
+			rm -rf "$_t5_lk"
+			return 1
+		fi
+	fi
+	sleep 2
+	_t5_ww=${WIFI_WAIT:-}; _t5_lw=${WIFI_LEASE_WAIT:-}
+	WIFI_WAIT=${_t5_ww:-45}; WIFI_LEASE_WAIT=${_t5_lw:-25}
+	t5_wifi_up "$_t5_mod" "$_t5_conf"
+	if [ -n "$_t5_ww" ]; then WIFI_WAIT=$_t5_ww; else unset WIFI_WAIT; fi
+	if [ -n "$_t5_lw" ]; then WIFI_LEASE_WAIT=$_t5_lw; else unset WIFI_LEASE_WAIT; fi
+	_t5_n=0
+	while [ $_t5_n -lt 20 ] && [ ! -e /sys/class/net/ap0 ]; do
+		sleep 1; _t5_n=$((_t5_n + 1))
+	done
+	rm -f "$_t5_run/wifi.cfg" "$_t5_run/wifi-cfg.err" "$_t5_run/rmmod.err"
+	rm -rf "$_t5_lk"
+	if [ -e /sys/class/net/ap0 ]; then
+		log "wifi: mt76x8_wlan reloaded; ap0 is present"
+		return 0
+	fi
+	log "wifi: mt76x8_wlan reloaded but ap0 did not appear"
+	return 1
+}
+
 # t5_wifi_up <module.ko> <wpa.conf>: load the vendor driver if wlan0 is not
 # there yet, associate, and take a DHCP lease (udhcpc stays running to renew
 # it). Sets IP. The vendor driver's first full scan alone takes several

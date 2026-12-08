@@ -65,6 +65,14 @@ const (
 	// madeAP marks an ap0 the session made itself (a radio that has none from the start, as the Show 8
 	// 2nd gen's MT7663), so the teardown, or the cleanup after a daemon that died, takes it away again.
 	madeAP = runDir + "/made-ap0"
+
+	// wifiCfgFile is the RegP2pIfAtProbe 0 copy of wifi.cfg that boot.sh bind-mounts over
+	// /vendor/firmware/wifi.cfg on MT7668 boards so nearby Apple devices' AirDrop/AWDL frames do not
+	// flood p2p0 (#917). While it is in place the driver creates no ap0 until wifiAPScript reloads it.
+	wifiCfgFile = "/run/techo5/wifi.cfg"
+
+	// wifiAPScript reloads mt76x8_wlan with RegP2pIfAtProbe 1 so ap0 appears for the sign-in hotspot.
+	wifiAPScript = "/etc/techo5/wifi-ap.sh"
 )
 
 // apWay is how a device opens its access point: on which interface, and whether by hostapd or by

@@ -39,8 +39,8 @@ What the bench test showed (Show 5 1st gen, with a fake portal on a second Show)
 
 | Device | Hotspot (`ap0`) | Status |
 |---|---|---|
-| Echo Show 5 1st gen | Yes | Tested |
-| Echo Show 8 1st gen | Yes (same chip) | Check before release |
+| Echo Show 5 1st gen | Yes | Tested; on MT7668 boards the driver runs without its Wi-Fi Direct side by default (which nearby Apple devices' AirDrop flooded, #917) and switches it on for the hotspot, taking about half a minute |
+| Echo Show 8 1st gen | Yes (same chip) | Check before release (same MT7668 driver reload behavior as Show 5) |
 | Echo Spot (bcmdhd, BCM43569) | Yes: ap0 made from the link's phy, on the link's channel only (same channel concurrency, whatever iw says) | Tried by hand with a phone (2026-11-30); needs the driver's `disable_proptx=1` in `config.txt` beside its NVRAM (device.conf `WIFI_DRIVER_CONF`, written by boot.sh, its mark `/run/techo5/wifi-ap-ready`): with packet flow control on, the Spot's own packets on ap0 stall its Wi-Fi link. Never put ap0 in a bridge: the driver panics (skb_under_panic) |
 | Echo Show 8 2nd gen (mt7663s) | Unknown | Check `iw list` |
 | Skylight | Unknown (brcmfmac) | Check `iw list` |
