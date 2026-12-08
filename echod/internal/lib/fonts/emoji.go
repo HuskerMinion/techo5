@@ -38,6 +38,7 @@ var nothing = image.NewAlpha(image.Rectangle{})
 type watched struct {
 	font.Face
 	font *sfnt.Font
+	kept *glyphLocked // the glyphs it drew lately (glyph_keep.go)
 }
 
 // missed notes r as missed when it is an emoji f has no glyph for.
@@ -56,7 +57,10 @@ func (w watched) Glyph(dot fixed.Point26_6, r rune) (image.Rectangle, image.Imag
 		return image.Rectangle{}, nothing, image.Point{}, 0, true
 	}
 	missed(w.font, r)
-	return w.Face.Glyph(dot, r)
+	if w.kept == nil {
+		return w.Face.Glyph(dot, r)
+	}
+	return w.kept.glyph(w.Face, dot, r)
 }
 
 func (w watched) GlyphBounds(r rune) (fixed.Rectangle26_6, fixed.Int26_6, bool) {

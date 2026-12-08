@@ -5,6 +5,7 @@
 """
 import importlib.util
 import os
+import re
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -96,6 +97,111 @@ class Build(unittest.TestCase):
         self.assertNotIn('card_mod', es.to_yaml(self.dash))
         dash = es.build(self.names, self.panels, self.table, card_mod=True)[1]
         self.assertIn('card_mod', es.to_yaml(dash))
+
+
+def every_setting():
+    """A registry with every setting the dashboard knows: a Show, a Dot (no screen) and a Panel."""
+    devices = [dev('d1', 'Kitchen'), dev('d2', 'Office', model='TECHO5 Echo Dot'),
+               dev('d3', 'Hall Panel', model='TECHO5 Panel')]
+    entities = [ent(d, 'x.%s_%s' % (d, es.slug(key)), key)
+                for _, _, _, rows in es.SECTIONS for key, _, _ in rows
+                for d in ('d1', 'd2', 'd3') if not (d == 'd2' and key.startswith('0/'))]
+    return es.find_devices(devices, entities)
+
+
+def texts(o):
+    """Every heading, name and title in a dashboard, and every markdown card."""
+    out = []
+    if isinstance(o, dict):
+        for k, v in o.items():
+            if k in ('heading', 'name', 'title', 'content', 'text') and isinstance(v, str):
+                out.append(v)
+            else:
+                out += texts(v)
+    elif isinstance(o, list):
+        for v in o:
+            out += texts(v)
+    return out
+
+
+class Language(unittest.TestCase):
+    def setUp(self):
+        self.args = every_setting()
+
+    def test_english_is_the_default(self):
+        self.assertEqual(es.build(*self.args), es.build(*self.args, language='en'))
+        words = texts(es.build(*self.args)[1])
+        self.assertIn('Mute (this device only)', words)
+        self.assertIn('Microphone', words)
+
+    def test_only_the_dashboard_changes(self):
+        en_pkg, en_dash = es.build(*self.args)
+        es_pkg, es_dash = es.build(*self.args, language='es')
+        self.assertEqual(en_pkg, es_pkg)
+        self.assertNotEqual(en_dash, es_dash)
+        # What Home Assistant matches stays as it is: entity ids, the device names in the selector's
+        # conditions and the views' addresses.
+        ids = lambda d: [v for v in es.to_yaml(d).splitlines() if 'entity' in v or 'state:' in v or 'path:' in v]
+        self.assertEqual(ids(en_dash), ids(es_dash))
+
+    def test_spanish_words(self):
+        dash = es.build(*self.args, language='es')[1]
+        words = texts(dash)
+        self.assertEqual(dash['title'], 'Ajustes de los Echo')
+        self.assertEqual([v['title'] for v in dash['views']], ['Ajustes', 'Comparar'])
+        self.assertIn('Micrófono', words)
+        self.assertIn('Silenciar (solo este dispositivo)', words)
+        self.assertFalse([w for w in words if 'this device only' in w])
+
+    def test_valencian_words(self):
+        dash = es.build(*self.args, language='ca-valencia')[1]
+        words = texts(dash)
+        self.assertEqual(dash['title'], 'Ajustos dels Echo')
+        self.assertEqual([v['title'] for v in dash['views']], ['Ajustos', 'Comparar'])
+        self.assertIn('Micròfon', words)
+        self.assertIn('Silenciar (només este dispositiu)', words)
+        self.assertEqual(es.build(*self.args, language='ca-valencia')[0], es.build(*self.args)[0])
+
+    def test_compare_has_no_this_device_only(self):
+        compare = es.to_yaml(es.build(*self.args, language='es')[1]['views'][1])
+        self.assertIn('| Ajuste |', compare)
+        self.assertIn("else '' }}Silenciar |", compare)
+        self.assertNotIn('solo este dispositivo', compare)
+
+    def test_every_text_in_every_language(self):
+        asked, real = set(), es.translator
+
+        def spy(language):
+            tr = real(language)
+
+            def recording(text):
+                asked.add(text)
+                return tr(text)
+            return recording
+        es.translator = spy
+        try:
+            for language in es.LANGUAGES:
+                es.build(*self.args, language=language)
+        finally:
+            es.translator = real
+        missing = sorted(t for t in asked
+                         if len(es.LABELS.get(t, [])) != len(es.LANGUAGES) or not all(es.LABELS[t]))
+        self.assertEqual(missing, [])
+        self.assertEqual(sorted(set(es.LABELS) - asked), [], 'rows the dashboard no longer uses')
+
+    def test_placeholders_kept(self):
+        marks = lambda s: sorted(re.findall(r'%\(\w+\)s|%s|\*\*|\{\{|\}\}', s))
+        for english, row in es.LABELS.items():
+            for lang, text in zip(es.LANGUAGES, row):
+                self.assertEqual(marks(english), marks(text), '%s: %r' % (lang, english))
+
+    def test_unknown_language(self):
+        with self.assertRaises(es.Fail):
+            es.build(*self.args, language='xx')
+
+    def test_accents_in_yaml(self):
+        self.assertEqual(es.scalar('Micrófono'), '"Micrófono"')
+        self.assertEqual(es.scalar('«Sonando ahora» sigue a'), '"«Sonando ahora» sigue a"')
 
 
 class Yaml(unittest.TestCase):

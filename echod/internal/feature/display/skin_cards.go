@@ -93,6 +93,15 @@ func (r *paint) cardTwo(b image.Rectangle, rad float64, top, bottom color.RGBA) 
 	if b.Empty() {
 		return
 	}
+	if r.cardKeptDraw(b, rad, top, bottom, p) {
+		return
+	}
+	r.cardTwoDraw(b, rad, top, bottom, p)
+}
+
+// cardTwoDraw is cardTwo's drawing of a skin pack's card, pixel by pixel (card_keep.go keeps what it
+// draws).
+func (r *paint) cardTwoDraw(b image.Rectangle, rad float64, top, bottom color.RGBA, p *skinpack.Pack) {
 	rad = r.cardRadius(b, rad)
 	if r.onBackdrop {
 		r.cardGlow(b, rad, p)

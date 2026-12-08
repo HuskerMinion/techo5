@@ -107,6 +107,12 @@ kept while it stays the same, and each frosted card copies its part. A backdrop 
 Only the cards on the backdrop are frosted (the home clock's panels, the drawn dashboard's tiles);
 drawers and sheets keep their plain fill.
 
+A card with a look of its own (shadow, gradient, texture, outline) that is drawn alike twice running, at
+the same place over the same pixels, is kept and copied back after that (`card_keep.go`): byte for
+byte what drawing it gives, at most 12 MB of them, and only the pack in force's. Frosted and glowing
+cards, and cards that move every frame, are drawn each time. On a drawn dashboard in Field notes this
+takes a frame from about 33 ms to under 4 ms on a PC, so a sliding finger is followed on a Show 5.
+
 Cost, measured over 2 minutes of the daemon on a weather home with its moving sky: on a Show 8 2nd
 gen, 28.0% of one core frosted against 26.3% plain; on a Show 5 1st gen (the slowest screen),
 46.1% against 45.5%.

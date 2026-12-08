@@ -390,6 +390,11 @@ type scene struct {
 // renderer draws scenes onto one canvas. Faces are made once: parsing a font is cheap, but
 // building a face at each size is not something to do per frame.
 type renderer struct {
+	// under is the page kept under the drawer (under_drawer.go), underDimmed whether the frame under
+	// way has it put back dimmed already, and drawerUnder the drawer's copy of the frame before its rows.
+	under       underKept
+	underDimmed bool
+	drawerUnder []byte
 	// sheetFrames counts the settings screens drawn, under zmu, for a held stepper to tell a frame
 	// drawn since its step from one that was under way already (zoneFrameAt). The Show's alone: the
 	// Spot's settings have no held stepper.
@@ -729,6 +734,11 @@ func (r *renderer) useFont() {
 // draw composes a whole frame. Everything is repainted: the canvas is small and a full paint is
 // simpler than tracking what changed.
 func (r *renderer) draw(s scene) {
+	if !s.showDrawer {
+		// What the drawer keeps (under_drawer.go, its copy of the frame) is let go with it, whichever
+		// page comes up after.
+		r.under, r.drawerUnder = underKept{}, nil
+	}
 	// Published at the very end, after every overlay: cleared here, it left the list without its
 	// fingers for as long as each frame took to draw. A finger coming down asks for a frame (the press,
 	// press.go), and a tap lifts before a slow page (the Dashboard style on a Fire tablet) is done, so
@@ -1003,7 +1013,12 @@ func (r *renderer) draw(s scene) {
 		return
 	}
 	if s.showDash {
-		r.dashboardPage(s)
+		if s.showDrawer {
+			// Off before the page, as over the clock: a tile pressed under the drawer would be drawn
+			// pressed, and kept so for as long as the page is (under_drawer.go).
+			r.press.on = false
+		}
+		r.underDrawer(s, func() { r.dashboardPage(s) })
 		if s.showDrawer {
 			// Over the dashboard as over the clock: the page stays behind it.
 			r.press.on = false
@@ -1042,95 +1057,97 @@ func (r *renderer) draw(s scene) {
 		// it covers (drawer takes the press back).
 		r.press.on = false
 	}
-	var behind *image.RGBA // the photo behind the idle page, when it has one
-	clock := false         // the clock's own page, whose places to tap show a press (pressClock)
-	switch s.phase {
-	case "listening":
-		r.status(s, tr("ui_listening_turn"), true)
-	case "thinking":
-		r.status(s, tr("ui_thinking_turn"), true)
-		r.words(s.heard, "", 0, r.s(200))
-	case "replying", "lingering":
-		r.cornerClock(s)
-		if line := failedLine(s.failed); line != "" {
-			r.wordsIn(s.heard, line, 1, r.s(70), amber)
-		} else {
-			r.words(s.heard, s.reply, s.said, r.s(70))
-		}
-	default:
-		if s.sunrise > 0 {
-			// The light before an alarm takes the whole screen: the panel is the lamp in the room, and
-			// a screen filled with warm color is worth more than the backlight on its own.
-			r.sunrisePage(s, s.sunrise, s.sunriseFace)
-		} else if s.slideshowScreensaver != nil {
-			// Over a photo, captions and all, a light theme draws as a dark one would (onPhoto).
-			onPhoto(func() { r.slideshowScreensaverPage(s) })
-		} else if s.nowPlaying {
-			r.nowPlaying(s)
-			if s.showDrawer || s.appsPop {
-				// What slides in over the page takes the fingers there: its bar is not one to seek on.
-				r.seekBars.begin()
-			}
-		} else if s.addonFace != nil && !(timerStyle() == timerBig && len(runningTimers(s)) > 0) {
-			r.addonFace(s)
-			faceDrawn = true
-			r.addonCard(s)
-			r.alertBadge(s)
-			r.timerCorner(s, timerStyle() == timerCorner)
-			if timersAtFoot(s) {
-				bottom := r.h - r.s(50)
-				if s.strip {
-					bottom = r.stripRect().Min.Y - r.s(14)
-				}
-				if top := r.addonCardTop(s); top > 0 {
-					bottom = min(bottom, top-r.s(14))
-				}
-				r.timersFoot(s, bottom-r.s(16))
-			}
-		} else {
-			// walnut is read inside, so the patches are made of the palette onPhoto puts in force.
-			page := func() { r.readableOver(behind, walnut, slideshowWash, func() { r.bigClock(s) }) }
-			if s.slideshow != nil {
-				behind = s.slideshow
-				onPhoto(func() {
-					r.slideshowBackground(s.slideshow)
-					// Rain or snow goes over the page, as it is done (skyOver); the rest of the art's
-					// weather under it, as it always was; a calm sky or a photo has nothing moving,
-					// and nothing to keep the frame for.
-					r.skyLast = skyFront(s)
-					if skyBehind(s) {
-						r.artWeather(s)
-					}
-					page()
-				})
+	r.underDrawer(s, func() {
+		var behind *image.RGBA // the photo behind the idle page, when it has one
+		clock := false         // the clock's own page, whose places to tap show a press (pressClock)
+		switch s.phase {
+		case "listening":
+			r.status(s, tr("ui_listening_turn"), true)
+		case "thinking":
+			r.status(s, tr("ui_thinking_turn"), true)
+			r.words(s.heard, "", 0, r.s(200))
+		case "replying", "lingering":
+			r.cornerClock(s)
+			if line := failedLine(s.failed); line != "" {
+				r.wordsIn(s.heard, line, 1, r.s(70), amber)
 			} else {
-				page()
+				r.words(s.heard, s.reply, s.said, r.s(70))
 			}
-			if s.callButton {
-				r.callButtonDraw()
+		default:
+			if s.sunrise > 0 {
+				// The light before an alarm takes the whole screen: the panel is the lamp in the room, and
+				// a screen filled with warm color is worth more than the backlight on its own.
+				r.sunrisePage(s, s.sunrise, s.sunriseFace)
+			} else if s.slideshowScreensaver != nil {
+				// Over a photo, captions and all, a light theme draws as a dark one would (onPhoto).
+				onPhoto(func() { r.slideshowScreensaverPage(s) })
+			} else if s.nowPlaying {
+				r.nowPlaying(s)
+				if s.showDrawer || s.appsPop {
+					// What slides in over the page takes the fingers there: its bar is not one to seek on.
+					r.seekBars.begin()
+				}
+			} else if s.addonFace != nil && !(timerStyle() == timerBig && len(runningTimers(s)) > 0) {
+				r.addonFace(s)
+				faceDrawn = true
+				r.addonCard(s)
+				r.alertBadge(s)
+				r.timerCorner(s, timerStyle() == timerCorner)
+				if timersAtFoot(s) {
+					bottom := r.h - r.s(50)
+					if s.strip {
+						bottom = r.stripRect().Min.Y - r.s(14)
+					}
+					if top := r.addonCardTop(s); top > 0 {
+						bottom = min(bottom, top-r.s(14))
+					}
+					r.timersFoot(s, bottom-r.s(16))
+				}
+			} else {
+				// walnut is read inside, so the patches are made of the palette onPhoto puts in force.
+				page := func() { r.readableOver(behind, walnut, slideshowWash, func() { r.bigClock(s) }) }
+				if s.slideshow != nil {
+					behind = s.slideshow
+					onPhoto(func() {
+						r.slideshowBackground(s.slideshow)
+						// Rain or snow goes over the page, as it is done (skyOver); the rest of the art's
+						// weather under it, as it always was; a calm sky or a photo has nothing moving,
+						// and nothing to keep the frame for.
+						r.skyLast = skyFront(s)
+						if skyBehind(s) {
+							r.artWeather(s)
+						}
+						page()
+					})
+				} else {
+					page()
+				}
+				if s.callButton {
+					r.callButtonDraw()
+				}
+				clock = true
+				r.plainDrawn = true
 			}
-			clock = true
-			r.plainDrawn = true
 		}
-	}
-	// The footer's words sit on the photo too, when there is one. An add-on home face owns the
-	// whole screen, so only the missed-call/missed-alarm line is drawn over it.
-	if !faceDrawn {
-		if behind != nil {
-			onPhoto(func() { r.readableOver(behind, walnut, slideshowWash, func() { r.footer(s) }) })
-		} else {
-			r.footer(s)
+		// The footer's words sit on the photo too, when there is one. An add-on home face owns the
+		// whole screen, so only the missed-call/missed-alarm line is drawn over it.
+		if !faceDrawn {
+			if behind != nil {
+				onPhoto(func() { r.readableOver(behind, walnut, slideshowWash, func() { r.footer(s) }) })
+			} else {
+				r.footer(s)
+			}
+		} else if s.missed != "" {
+			r.text(r.tiny, s.missed, r.margin, r.h-r.s(24), amber)
 		}
-	} else if s.missed != "" {
-		r.text(r.tiny, s.missed, r.margin, r.h-r.s(24), amber)
-	}
-	if clock {
-		r.pressClock(s)
-		r.addonCard(s)
-	}
-	if s.strip && s.phase == "idle" && s.sunrise == 0 {
-		r.musicStrip(s)
-	}
+		if clock {
+			r.pressClock(s)
+			r.addonCard(s)
+		}
+		if s.strip && s.phase == "idle" && s.sunrise == 0 {
+			r.musicStrip(s)
+		}
+	})
 	if s.showDrawer {
 		r.drawer(s)
 	}

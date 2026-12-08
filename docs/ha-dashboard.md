@@ -205,6 +205,12 @@ copy.
 
 It uses only standard cards. For frosted-glass cards, install **card_mod** from HACS and add `--card-mod`.
 
+Add `--language es` for the dashboard's titles, rows and notes in Spanish, or `--language ca-valencia`
+for Valencian ([#673](https://github.com/HuskerMinion/techo5/issues/673)). Only the dashboard's own words
+change: the entities keep their names and the select options their values, since Home Assistant and your
+automations match them, so the package is the same in every language. The words are in one table,
+`LABELS` in the script, with a column for each language; a new language is a new column.
+
 ### After you add a device
 
 Run the script again, replace the package file, restart Home Assistant (or reload scripts, automations
