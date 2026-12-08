@@ -1,0 +1,246 @@
+package addonapi
+
+import (
+	"bytes"
+	"image"
+	"image/color"
+	"image/png"
+	"strings"
+	"testing"
+)
+
+// solidPNG encodes a solid w by h PNG of color c for ValidLook tests.
+func solidPNG(t *testing.T, w, h int, c color.RGBA) []byte {
+	t.Helper()
+	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	for y := range h {
+		for x := range w {
+			img.SetRGBA(x, y, c)
+		}
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+// mustLookJSON marshals a Block for ValidLook.
+func mustLookJSON(t *testing.T, b Block) []byte {
+	t.Helper()
+	raw, err := Marshal(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
+
+func TestValidLook(t *testing.T) {
+	darkBg := solidPNG(t, 480, 240, color.RGBA{0x18, 0x16, 0x14, 0xff})
+	lightBg := solidPNG(t, 480, 240, color.RGBA{0xf2, 0xee, 0xe8, 0xff})
+
+	goodCanvas := Canvas("bg", "saira",
+		CanvasSlot("station", 0.10, 0.20, 0.80, 0.14, Title("KXYZ 101.1 FM"), "#f5e6c8"),
+		CanvasSlot("song", 0.10, 0.38, 0.80, 0.10, Text("Take It Easy"), "#d8ccb8"),
+		CanvasSlot("play", 0.40, 0.65, 0.20, 0.18, Button("play", "Play", "")),
+	)
+
+	t.Run("good look on show face", func(t *testing.T) {
+		if err := ValidLook(mustLookJSON(t, goodCanvas), map[string][]byte{"bg.png": darkBg}, LookOptions{}); err != nil {
+			t.Fatalf("expected valid look, got: %v", err)
+		}
+		// Bare image name key in files map is also accepted.
+		if err := ValidLook(mustLookJSON(t, goodCanvas), map[string][]byte{"bg": darkBg}, LookOptions{}); err != nil {
+			t.Fatalf("expected valid look with bare key, got: %v", err)
+		}
+	})
+
+	t.Run("bad box outside screen and non-positive size", func(t *testing.T) {
+		badRight := Canvas("bg", "",
+			CanvasSlot("over", 0.70, 0.25, 0.40, 0.15, Title("Wide"), "#ffffff"),
+		)
+		err := ValidLook(mustLookJSON(t, badRight), map[string][]byte{"bg.png": darkBg}, LookOptions{})
+		if err == nil || !strings.Contains(err.Error(), `"over"`) || !strings.Contains(err.Error(), "outside") {
+			t.Fatalf("expected out-of-bounds box error for over, got: %v", err)
+		}
+
+		badNeg := Canvas("bg", "",
+			CanvasSlot("neg", -0.05, 0.25, 0.30, 0.15, Title("Left"), "#ffffff"),
+		)
+		err = ValidLook(mustLookJSON(t, badNeg), map[string][]byte{"bg.png": darkBg}, LookOptions{})
+		if err == nil || !strings.Contains(err.Error(), `"neg"`) {
+			t.Fatalf("expected negative x box error, got: %v", err)
+		}
+
+		badZero := Canvas("bg", "",
+			CanvasSlot("zero", 0.20, 0.25, 0, 0.15, Title("Zero"), "#ffffff"),
+		)
+		err = ValidLook(mustLookJSON(t, badZero), map[string][]byte{"bg.png": darkBg}, LookOptions{})
+		if err == nil || !strings.Contains(err.Error(), `"zero"`) {
+			t.Fatalf("expected zero-width box error, got: %v", err)
+		}
+	})
+
+	t.Run("overlap with device status pill on show face", func(t *testing.T) {
+		onPill := Canvas("bg", "",
+			CanvasSlot("top_banner", 0.35, 0.01, 0.30, 0.10, Title("Top"), "#ffffff"),
+		)
+		err := ValidLook(mustLookJSON(t, onPill), map[string][]byte{"bg.png": darkBg}, LookOptions{Face: true})
+		if err == nil || !strings.Contains(err.Error(), `"top_banner"`) || !strings.Contains(err.Error(), "pill") {
+			t.Fatalf("expected pill overlap error, got: %v", err)
+		}
+	})
+
+	t.Run("overlap with face small time on show", func(t *testing.T) {
+		onTime := Canvas("bg", "",
+			CanvasSlot("corner", 0.02, 0.04, 0.15, 0.10, Title("Hi"), "#ffffff"),
+		)
+		// Allowed when ShowTime is false.
+		if err := ValidLook(mustLookJSON(t, onTime), map[string][]byte{"bg.png": darkBg}, LookOptions{Face: true, ShowTime: false}); err != nil {
+			t.Fatalf("expected top-left slot allowed without ShowTime, got: %v", err)
+		}
+		// Refused when ShowTime is true.
+		err := ValidLook(mustLookJSON(t, onTime), map[string][]byte{"bg.png": darkBg}, LookOptions{Face: true, ShowTime: true})
+		if err == nil || !strings.Contains(err.Error(), `"corner"`) || !strings.Contains(err.Error(), "small time") {
+			t.Fatalf("expected small time overlap error, got: %v", err)
+		}
+	})
+
+	t.Run("overlap with full-page close button and pill on show", func(t *testing.T) {
+		onClose := Canvas("bg", "",
+			CanvasSlot("top_right", 0.85, 0.02, 0.12, 0.10, Title("X"), "#ffffff"),
+		)
+		err := ValidLook(mustLookJSON(t, onClose), map[string][]byte{"bg.png": darkBg}, LookOptions{Full: true})
+		if err == nil || !strings.Contains(err.Error(), `"top_right"`) || !strings.Contains(err.Error(), "close") {
+			t.Fatalf("expected full-page pill/close overlap error, got: %v", err)
+		}
+	})
+
+	t.Run("spot circle and spot small time rules", func(t *testing.T) {
+		spotBg := solidPNG(t, 480, 480, color.RGBA{0x14, 0x18, 0x20, 0xff})
+		goodSpot := Canvas("bg", "inter",
+			CanvasSlot("station", 0.20, 0.22, 0.60, 0.12, Title("KXYZ"), "#f5f5f5"),
+			CanvasSlot("play", 0.35, 0.58, 0.30, 0.16, Button("play", "Play", "")),
+		)
+		if err := ValidLook(mustLookJSON(t, goodSpot), map[string][]byte{"bg.png": spotBg}, LookOptions{Round: true, Face: true, ShowTime: true}); err != nil {
+			t.Fatalf("expected valid Spot look, got: %v", err)
+		}
+
+		// Top-left corner of square sits outside the 480x480 circle.
+		outside := Canvas("bg", "",
+			CanvasSlot("corner", 0.02, 0.02, 0.20, 0.15, Title("Out"), "#ffffff"),
+		)
+		err := ValidLook(mustLookJSON(t, outside), map[string][]byte{"bg.png": spotBg}, LookOptions{Round: true, Face: true})
+		if err == nil || !strings.Contains(err.Error(), `"corner"`) || !strings.Contains(err.Error(), "circle") {
+			t.Fatalf("expected Spot circle error, got: %v", err)
+		}
+
+		// Top center inside circle overlaps Spot's small time overlay when ShowTime is true.
+		onSpotTime := Canvas("bg", "",
+			CanvasSlot("top_mid", 0.36, 0.08, 0.28, 0.08, Title("Top"), "#ffffff"),
+		)
+		err = ValidLook(mustLookJSON(t, onSpotTime), map[string][]byte{"bg.png": spotBg}, LookOptions{Round: true, Face: true, ShowTime: true})
+		if err == nil || !strings.Contains(err.Error(), `"top_mid"`) || !strings.Contains(err.Error(), "small time") {
+			t.Fatalf("expected Spot small time overlap error, got: %v", err)
+		}
+	})
+
+	t.Run("unreadable text slot reported", func(t *testing.T) {
+		// Light gray text on a light background fails the 4.5:1 contrast rule.
+		lowContrast := Canvas("bg", "",
+			CanvasSlot("faint", 0.10, 0.25, 0.80, 0.15, Title("Hard to read"), "#d8d4ce"),
+		)
+		err := ValidLook(mustLookJSON(t, lowContrast), map[string][]byte{"bg.png": lightBg}, LookOptions{})
+		if err == nil || !strings.Contains(err.Error(), `"faint"`) || !strings.Contains(err.Error(), "4.5:1") {
+			t.Fatalf("expected 4.5:1 readability error for faint, got: %v", err)
+		}
+
+		// Dark text on the same light background passes.
+		readable := Canvas("bg", "",
+			CanvasSlot("crisp", 0.10, 0.25, 0.80, 0.15, Title("Easy to read"), "#1a1816"),
+		)
+		if err := ValidLook(mustLookJSON(t, readable), map[string][]byte{"bg.png": lightBg}, LookOptions{}); err != nil {
+			t.Fatalf("expected dark text on light bg to pass, got: %v", err)
+		}
+	})
+
+	t.Run("unknown font refused", func(t *testing.T) {
+		badFont := Canvas("bg", "papyrus",
+			CanvasSlot("title", 0.10, 0.25, 0.80, 0.15, Title("Hello"), "#ffffff"),
+		)
+		err := ValidLook(mustLookJSON(t, badFont), map[string][]byte{"bg.png": darkBg}, LookOptions{})
+		if err == nil || !strings.Contains(err.Error(), `"papyrus"`) {
+			t.Fatalf("expected unknown font error, got: %v", err)
+		}
+	})
+
+	t.Run("disallowed slot block and color on button refused", func(t *testing.T) {
+		badBlock := Canvas("bg", "",
+			CanvasSlot("nested", 0.10, 0.25, 0.80, 0.30, Column(Text("nope"))),
+		)
+		err := ValidLook(mustLookJSON(t, badBlock), map[string][]byte{"bg.png": darkBg}, LookOptions{})
+		if err == nil || !strings.Contains(err.Error(), `"nested"`) {
+			t.Fatalf("expected disallowed slot block error, got: %v", err)
+		}
+
+		colorOnBtn := Canvas("bg", "",
+			CanvasSlot("accept", 0.10, 0.50, 0.30, 0.15, Button("accept", "Accept", ""), "#2e7d32"),
+		)
+		err = ValidLook(mustLookJSON(t, colorOnBtn), map[string][]byte{"bg.png": darkBg}, LookOptions{})
+		if err == nil || !strings.Contains(err.Error(), `"accept"`) || !strings.Contains(err.Error(), "color") {
+			t.Fatalf("expected button color refusal, got: %v", err)
+		}
+	})
+
+	t.Run("missing background file reported", func(t *testing.T) {
+		err := ValidLook(mustLookJSON(t, goodCanvas), map[string][]byte{}, LookOptions{})
+		if err == nil || !strings.Contains(err.Error(), `"bg"`) {
+			t.Fatalf("expected missing background file error, got: %v", err)
+		}
+	})
+}
+
+func TestCanvasSceneMethods(t *testing.T) {
+	c := Canvas("bg", "saira",
+		CanvasSlot("station", 0.10, 0.20, 0.80, 0.12, Title("KXYZ"), "#ffffff"),
+		CanvasSlot("play", 0.40, 0.65, 0.20, 0.15, Button("play", "Play", "")),
+		CanvasSlot("cover", 0.10, 0.40, 0.20, 0.20, ImageNamed("art")),
+	)
+
+	// Refused on a card and refused nested inside another block.
+	if err := ValidScene(OnCard, c, nil); CodeOf(err) != CodeBadRequest {
+		t.Fatalf("canvas on card: want bad_request, got %v", err)
+	}
+	if err := ValidScene(OnPage, Column(c), nil); CodeOf(err) != CodeBadRequest {
+		t.Fatalf("nested canvas: want bad_request, got %v", err)
+	}
+
+	// Images includes both canvas background and slot image names.
+	imgs := c.Images()
+	if len(imgs) != 2 || imgs[0] != "bg" || imgs[1] != "art" {
+		t.Fatalf("Images() = %v, want [bg art]", imgs)
+	}
+
+	// TapTarget finds button in a slot.
+	if !c.TapTarget("play") {
+		t.Fatal("TapTarget(play) = false, want true")
+	}
+	if c.TapTarget("station") {
+		t.Fatal("TapTarget(station) = true, want false")
+	}
+
+	// Patched replaces a slot's block by slot id, keeping slot box and color.
+	patched, ok, err := c.Patched("station", Title("WABC"))
+	if err != nil || !ok {
+		t.Fatalf("Patched(station): ok=%v err=%v", ok, err)
+	}
+	if patched.Slots[0].Block.Text != "WABC" || patched.Slots[0].Color != "#ffffff" || patched.Slots[0].Box != c.Slots[0].Box {
+		t.Fatalf("Patched did not preserve slot box/color or update text: %+v", patched.Slots[0])
+	}
+	if c.Slots[0].Block.Text != "KXYZ" {
+		t.Fatal("Patched mutated original canvas")
+	}
+	if err := ValidCanvas(patched, LookOptions{}, nil); err != nil {
+		t.Fatalf("patched canvas failed ValidCanvas: %v", err)
+	}
+}

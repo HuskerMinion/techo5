@@ -132,8 +132,16 @@ func checkCellsContrast(fgs [3]namedColor, surface string, means []uint32) []err
 // shorter than contrastGrid) and returns the mean 0xRRGGBB color of each cell. Semi-transparent
 // pixels are composited over backdrop so translucent textures reflect what sits behind them.
 func cellMeans(img image.Image, backdrop uint32) []uint32 {
-	b := img.Bounds()
+	return regionCellMeans(img, img.Bounds(), backdrop)
+}
+
+// regionCellMeans is cellMeans over region, intersected with img.Bounds().
+func regionCellMeans(img image.Image, region image.Rectangle, backdrop uint32) []uint32 {
+	b := region.Intersect(img.Bounds())
 	w, h := b.Dx(), b.Dy()
+	if w <= 0 || h <= 0 {
+		return nil
+	}
 	cols := min(w, contrastGrid)
 	rows := min(h, contrastGrid)
 
@@ -172,6 +180,66 @@ func cellMeans(img image.Image, backdrop uint32) []uint32 {
 		}
 	}
 	return means
+}
+
+// RegionContrast measures the worst WCAG contrast ratio of fg (0xRRGGBB) against the pixels of img
+// inside region, using the same 16x16 cell-mean grid as skin packs (cellMeans). Semi-transparent
+// pixels are composited over backdrop. Both display (on the scaled screen-sized background) and
+// addonapi.ValidLook call this so they agree on readability.
+func RegionContrast(img image.Image, region image.Rectangle, fg, backdrop uint32) (worstRatio float64, worstBg uint32) {
+	if img == nil {
+		return palette.Contrast(fg, backdrop), backdrop
+	}
+	means := regionCellMeans(img, region, backdrop)
+	if len(means) == 0 {
+		return palette.Contrast(fg, backdrop), backdrop
+	}
+	worstRatio = math.Inf(1)
+	for _, bg := range means {
+		ratio := palette.Contrast(fg, bg)
+		if ratio < worstRatio {
+			worstRatio = ratio
+			worstBg = bg
+		}
+	}
+	return worstRatio, worstBg
+}
+
+// CoverRegionContrast measures RegionContrast for a fractional screen box [x, y, w, h] over img
+// as img would be drawn cover onto a screen of screenW by screenH pixels: img is center-cropped to
+// the screen's aspect ratio first, then box selects the subrectangle of that crop.
+func CoverRegionContrast(img image.Image, screenW, screenH int, box [4]float64, fg, backdrop uint32) (worstRatio float64, worstBg uint32) {
+	if img == nil {
+		return palette.Contrast(fg, backdrop), backdrop
+	}
+	crop := coverCrop(img.Bounds(), screenW, screenH)
+	cw, ch := float64(crop.Dx()), float64(crop.Dy())
+	x0 := crop.Min.X + int(math.Floor(box[0]*cw))
+	y0 := crop.Min.Y + int(math.Floor(box[1]*ch))
+	x1 := crop.Min.X + int(math.Ceil((box[0]+box[2])*cw))
+	y1 := crop.Min.Y + int(math.Ceil((box[1]+box[3])*ch))
+	x0 = min(max(x0, crop.Min.X), crop.Max.X-1)
+	y0 = min(max(y0, crop.Min.Y), crop.Max.Y-1)
+	x1 = min(max(x1, x0+1), crop.Max.X)
+	y1 = min(max(y1, y0+1), crop.Max.Y)
+	return RegionContrast(img, image.Rect(x0, y0, x1, y1), fg, backdrop)
+}
+
+// coverCrop is the centered subrectangle of src with the aspect ratio of dw by dh, matching
+// display's coverPart.
+func coverCrop(src image.Rectangle, dw, dh int) image.Rectangle {
+	sw, sh := src.Dx(), src.Dy()
+	if sw <= 0 || sh <= 0 || dw <= 0 || dh <= 0 {
+		return src
+	}
+	if sw*dh > sh*dw {
+		w := max(1, sh*dw/dh)
+		x := src.Min.X + (sw-w)/2
+		return image.Rect(x, src.Min.Y, x+w, src.Max.Y)
+	}
+	hh := max(1, sw*dh/dw)
+	y := src.Min.Y + (sh-hh)/2
+	return image.Rect(src.Min.X, y, src.Max.X, y+hh)
 }
 
 // contrastError formats a readability failure naming both colors, the measured ratio, and the

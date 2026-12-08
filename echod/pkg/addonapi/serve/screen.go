@@ -199,6 +199,12 @@ func touchedBy(root *addonapi.Block, id string) []string {
 		for i := range b.Children {
 			all(&b.Children[i])
 		}
+		for i := range b.Slots {
+			if b.Slots[i].ID != "" {
+				out = append(out, b.Slots[i].ID)
+			}
+			all(&b.Slots[i].Block)
+		}
 		for s := range b.Sections {
 			for i := range b.Sections[s].Items {
 				all(&b.Sections[s].Items[i])
@@ -222,6 +228,16 @@ func touchedBy(root *addonapi.Block, id string) []string {
 		}
 		for i := range b.Children {
 			if find(&b.Children[i]) {
+				return true
+			}
+		}
+		for i := range b.Slots {
+			if b.Slots[i].ID == id {
+				out = append(out, b.Slots[i].ID)
+				all(&b.Slots[i].Block)
+				return true
+			}
+			if find(&b.Slots[i].Block) {
 				return true
 			}
 		}
@@ -259,6 +275,33 @@ func (s *Server) screenSink() Screen {
 	return s.screen
 }
 
+// validSceneFor validates a page or card scene for addon a. A canvas root block (look1) is
+// allowed only as the root of a face (screen.face) or full-screen page (screen.full) and is
+// checked against this device's screen dimensions, Spot circle, and reserved pill/time areas.
+func (s *Server) validSceneFor(a *addon, on, form string, root addonapi.Block, timer func(string) bool) error {
+	if root.Type != addonapi.BlockCanvas {
+		return addonapi.ValidSceneForm(on, form, root, timer)
+	}
+	if on != addonapi.OnPage || (!a.grant.Has(addonapi.CapScreenFace) && !a.grant.Has(addonapi.CapScreenFull)) {
+		return bad("a canvas scene is only allowed as the root of a face (%s) or full-screen page (%s)",
+			addonapi.CapScreenFace, addonapi.CapScreenFull)
+	}
+	if form != "" {
+		return bad("only the card has a form, not the %s", on)
+	}
+	opts := addonapi.LookOptions{
+		Face:     a.grant.Has(addonapi.CapScreenFace),
+		Full:     a.grant.Has(addonapi.CapScreenFull),
+		ShowTime: a.grant.FaceTime,
+	}
+	if s.Device != nil {
+		info := s.Device.Info()
+		opts.Width, opts.Height = info.Width, info.Height
+		opts.Round = info.Family == "spot"
+	}
+	return addonapi.ValidCanvas(root, opts, timer)
+}
+
 // screenOp answers scene.set, scene.patch, screen.open, screen.close and card.clear.
 func (s *Server) screenOp(c *conn, req addonapi.Request) (any, error) {
 	a := c.a
@@ -272,7 +315,7 @@ func (s *Server) screenOp(c *conn, req addonapi.Request) (any, error) {
 		if err := args(req, &set); err != nil {
 			return nil, err
 		}
-		if err := addonapi.ValidSceneForm(set.On, set.Form, set.Scene, s.ownTimer(a.grant.ID)); err != nil {
+		if err := s.validSceneFor(a, set.On, set.Form, set.Scene, s.ownTimer(a.grant.ID)); err != nil {
 			return nil, err
 		}
 		s.keepScene(a, set.On, set.Form, set.Scene, "")
@@ -315,7 +358,7 @@ func (s *Server) screenOp(c *conn, req addonapi.Request) (any, error) {
 		}
 		// The whole scene is held to its limits again, in its form, and the timers of what is new to it
 		// checked: one the rest of it was tied to may have ended since, which is not this patch's fault.
-		if err := addonapi.ValidSceneForm(p.On, cur.Form, out, nil); err != nil {
+		if err := s.validSceneFor(a, p.On, cur.Form, out, nil); err != nil {
 			return nil, err
 		}
 		own := s.ownTimer(a.grant.ID)

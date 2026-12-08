@@ -59,11 +59,12 @@ const (
 // alarms.read), which a version with voice.events may also require for the turn and near_miss events,
 // "page1", the page's options: the whole screen (screen.full) and no tile in the drawer ("drawer":
 // false), "card1", the card's forms (a line card, "form": "line"), which a version with the screen
-// may require, "sound1", add-on tone filters (sound.tone, #927), on every device, and "radio1", the
-// device's built-in radio (radio.control), on the Shows and the Spot. A version that
+// may require, "sound1", add-on tone filters (sound.tone, #927), on every device, "radio1", the
+// device's built-in radio (radio.control), on the Shows and the Spot, and "look1", picture layouts
+// (canvas root blocks on screen.face or screen.full pages, "looks": true). A version that
 // requires anything else is for a newer TECHO5, and is skipped. Each feature here is a field a version may use only when it requires the
 // feature: a device before stage 2 does not know the screen capability, and would refuse the catalog.
-var Features = []string{"files", addonapi.LevelAPI1, addonapi.LevelScreen1, addonapi.LevelVoice1, addonapi.LevelHold1, addonapi.LevelPanel1, addonapi.LevelTmp1, addonapi.LevelTurn1, addonapi.LevelTurn2, addonapi.LevelSkin1, addonapi.LevelFace1, addonapi.LevelLibrary1, addonapi.LevelDevice1, addonapi.LevelPage1, addonapi.LevelCard1, addonapi.LevelSound1, addonapi.LevelRadio1}
+var Features = []string{"files", addonapi.LevelAPI1, addonapi.LevelScreen1, addonapi.LevelVoice1, addonapi.LevelHold1, addonapi.LevelPanel1, addonapi.LevelTmp1, addonapi.LevelTurn1, addonapi.LevelTurn2, addonapi.LevelSkin1, addonapi.LevelFace1, addonapi.LevelLibrary1, addonapi.LevelDevice1, addonapi.LevelPage1, addonapi.LevelCard1, addonapi.LevelSound1, addonapi.LevelRadio1, addonapi.LevelLook1}
 
 // Catalog is the whole file.
 type Catalog struct {
@@ -156,6 +157,12 @@ type Version struct {
 	// (requires "page1"; Manifest.Drawer). A reviewer lets it through only for a page that is brought
 	// up by a command or an event, never one meant to be opened by hand.
 	Drawer *bool `json:"drawer,omitempty"`
+
+	// Looks true ("look1") says the add-on sends canvas root blocks on its home face (screen.face)
+	// or full-screen page (screen.full), as its addon.json says (Manifest.Looks). Having it on the
+	// version lets Version.uses infer "look1" directly so older firmware skips the version rather
+	// than refusing its canvas scenes at runtime.
+	Looks bool `json:"looks,omitempty"`
 
 	// API is the add-on API level the version speaks, as its addon.json says (requires "api1"), and
 	// Capabilities what it uses of it, each a line on the consent screen. Commands are the names of the
@@ -644,6 +651,8 @@ func (v Version) valid(id string, format int) error {
 		return fmt.Errorf("catalog: %s runs as root and sets tmp_mb", what)
 	case Hidden(v.Drawer) && !slices.Contains(v.Capabilities, addonapi.CapScreen):
 		return fmt.Errorf(`catalog: %s says "drawer": false, and has no page (the screen capability)`, what)
+	case v.Looks && !slices.Contains(v.Capabilities, addonapi.CapScreenFace) && !slices.Contains(v.Capabilities, addonapi.CapScreenFull):
+		return fmt.Errorf(`catalog: %s says "looks": true, which needs %s or %s`, what, addonapi.CapScreenFace, addonapi.CapScreenFull)
 	case v.DiskMB <= 0:
 		return fmt.Errorf("catalog: %s gives no disk use", what)
 	}
@@ -693,6 +702,9 @@ func (v Version) uses() []string {
 	}
 	if slices.Contains(v.Capabilities, addonapi.CapScreenFull) || Hidden(v.Drawer) {
 		f = append(f, addonapi.LevelPage1)
+	}
+	if v.Looks {
+		f = append(f, addonapi.LevelLook1)
 	}
 	if slices.Contains(v.Capabilities, addonapi.CapLibraryRead) || len(v.Libraries) > 0 {
 		f = append(f, addonapi.LevelLibrary1)

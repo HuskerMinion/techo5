@@ -34,7 +34,11 @@ func (r *renderer) addonPage(s scene) {
 	pill := r.addonPillAt(s).Min.X
 	var lay, chips *sceneLayout
 	if v.has {
-		chips, content = r.addonBarChips(&r.addon.bar, v.id, v.name, v.sc, bar, closeAt, content, pill)
+		if v.full && v.sc.Root.Type == addonapi.BlockCanvas {
+			content = image.Rect(0, 0, r.w, r.h)
+		} else {
+			chips, content = r.addonBarChips(&r.addon.bar, v.id, v.name, v.sc, bar, closeAt, content, pill)
+		}
 		lay = r.laid(&r.addon.page, v.id, v.sc, v.local, content, false, v.images)
 		if v.full {
 			lay.thumbClear = closeAt

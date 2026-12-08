@@ -82,6 +82,9 @@ type Grant struct {
 	// Levels are the API levels its listing requires (device1 and the rest). Some events go only to an
 	// add-on listed as using them: the turn and near_miss events need device1 beside voice.events.
 	Levels []string
+	// FaceTime is true when addon.json sets "face": {"time": true} beside screen.face, so canvas
+	// scenes reserve the face's small time overlay when validated.
+	FaceTime bool
 }
 
 // Has is whether the grant includes the capability.

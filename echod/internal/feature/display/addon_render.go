@@ -49,7 +49,16 @@ func RenderAddonSceneAs(screen, name, on, form string, held, full bool, root add
 	if !ok {
 		return nil, fmt.Errorf("display: no screen %q; there are show5, show8 and spot", screen)
 	}
-	if err := addonapi.ValidSceneForm(on, form, root, nil); err != nil {
+	if root.Type == addonapi.BlockCanvas {
+		if on != addonapi.OnPage || !full {
+			return nil, addonapi.Errorf(addonapi.CodeBadRequest, "a canvas scene is only allowed on a home face or full-screen page")
+		}
+		if err := addonapi.ValidCanvas(root, addonapi.LookOptions{
+			Width: size.X, Height: size.Y, Round: screen == "spot", Full: true,
+		}, nil); err != nil {
+			return nil, err
+		}
+	} else if err := addonapi.ValidSceneForm(on, form, root, nil); err != nil {
 		return nil, err
 	}
 	img := image.NewRGBA(image.Rect(0, 0, size.X, size.Y))
@@ -83,7 +92,12 @@ func RenderAddonSceneAs(screen, name, on, form string, held, full bool, root add
 		if held {
 			closeAt = image.Rectangle{}
 		}
-		chips, content := p.addonBarChips(&drawn.bar, "addon", name, sc, bar, closeAt, content, 0)
+		var chips *sceneLayout
+		if full && root.Type == addonapi.BlockCanvas {
+			content = image.Rect(0, 0, size.X, size.Y)
+		} else {
+			chips, content = p.addonBarChips(&drawn.bar, "addon", name, sc, bar, closeAt, content, 0)
+		}
 		lay := p.laid(&drawn.page, "addon", sc, 0, content, false, images)
 		p.drawScene(lay, nil, image.Point{}, pal, timers, picturesNow)
 		if full {
@@ -123,7 +137,13 @@ func RenderAddonFace(screen, name string, showTime bool, at time.Time, root addo
 	if !ok {
 		return nil, fmt.Errorf("display: no screen %q; there are show5, show8 and spot", screen)
 	}
-	if err := addonapi.ValidScene(addonapi.OnPage, root, nil); err != nil {
+	if root.Type == addonapi.BlockCanvas {
+		if err := addonapi.ValidCanvas(root, addonapi.LookOptions{
+			Width: size.X, Height: size.Y, Round: screen == "spot", Face: true, ShowTime: showTime,
+		}, nil); err != nil {
+			return nil, err
+		}
+	} else if err := addonapi.ValidScene(addonapi.OnPage, root, nil); err != nil {
 		return nil, err
 	}
 	if at.IsZero() {

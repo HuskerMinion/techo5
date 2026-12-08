@@ -429,8 +429,14 @@ func (p *paint) drawFaceTime(now time.Time) {
 func (p *paint) addonFaceDraw(v *addonFaceView, now time.Time, drawn *addonDrawn, timers sceneTimers, pillX int) {
 	pal := themePalette()
 	fillCanvas(p.dst, pal.ground)
-	_, content := p.addonFullRooms()
-	chips, content := p.addonBarChips(&drawn.faceBar, v.id, v.name, v.sc, image.Rectangle{}, image.Rectangle{}, content, pillX)
+	var chips *sceneLayout
+	var content image.Rectangle
+	if v.sc.Root.Type == addonapi.BlockCanvas {
+		content = image.Rect(0, 0, p.w, p.h)
+	} else {
+		_, content = p.addonFullRooms()
+		chips, content = p.addonBarChips(&drawn.faceBar, v.id, v.name, v.sc, image.Rectangle{}, image.Rectangle{}, content, pillX)
+	}
 	lay := p.laid(&drawn.face, v.id, v.sc, v.local, content, false, v.images)
 	p.drawScene(lay, v.scrolls[:], image.Point{}, pal, timers, v.pics)
 	if chips != nil {

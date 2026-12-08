@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"image"
+	"image/color"
 	"image/png"
 	"io"
 	"os"
@@ -536,5 +537,95 @@ func TestTheFakeRadio(t *testing.T) {
 	_, _ = io.WriteString(keysDot, "quit\n")
 	if err := <-doneDot; err != nil {
 		t.Fatal(err)
+	}
+}
+
+// With -png, the fake draws a look1 canvas scene on a face (screen.face) and on a full-screen page
+// (screen.full) for Show and Spot screens.
+func TestTheFakeDrawsCanvas(t *testing.T) {
+	if len(display.AddonScreens) == 0 {
+		t.Skip("a Dot's build draws no screen")
+	}
+	dir := t.TempDir()
+	for _, tc := range []struct {
+		name   string
+		caps   string
+		family string
+		size   string
+		wantW  int
+		wantH  int
+		canvas addonapi.Block
+	}{
+		{
+			name:   "show5-face",
+			caps:   `"screen","screen.face"`,
+			family: "show",
+			size:   "show5",
+			wantW:  960,
+			wantH:  480,
+			canvas: addonapi.Canvas("bg", "saira",
+				addonapi.CanvasSlot("station", 0.10, 0.22, 0.80, 0.14, addonapi.Title("KXYZ 101.1"), "#f5e6c8"),
+				addonapi.CanvasSlot("play", 0.40, 0.64, 0.20, 0.16, addonapi.Button("play", "Play", "")),
+			),
+		},
+		{
+			name:   "spot-face",
+			caps:   `"screen","screen.face"`,
+			family: "spot",
+			size:   "spot",
+			wantW:  480,
+			wantH:  480,
+			canvas: addonapi.Canvas("bg", "inter",
+				addonapi.CanvasSlot("station", 0.20, 0.24, 0.60, 0.14, addonapi.Title("KXYZ"), "#f5e6c8"),
+				addonapi.CanvasSlot("play", 0.35, 0.58, 0.30, 0.16, addonapi.Button("play", "Play", "")),
+			),
+		},
+		{
+			name:   "show5-full",
+			caps:   `"screen","screen.full"`,
+			family: "show",
+			size:   "show5",
+			wantW:  960,
+			wantH:  480,
+			canvas: addonapi.Canvas("bg", "",
+				addonapi.CanvasSlot("station", 0.10, 0.24, 0.80, 0.14, addonapi.Title("Full Canvas"), "#f5e6c8"),
+			),
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			to := filepath.Join(dir, tc.name+".png")
+			c, keys, out, done := fakeDrawing(t, tc.caps, tc.family, drawing{to: to, size: tc.size})
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+
+			var b bytes.Buffer
+			bg := image.NewRGBA(image.Rect(0, 0, 120, 60))
+			for y := range 60 {
+				for x := range 120 {
+					bg.SetRGBA(x, y, color.RGBA{0x18, 0x15, 0x12, 0xff})
+				}
+			}
+			_ = png.Encode(&b, bg)
+			if _, err := c.PutImage(ctx, "bg", b.Bytes()); err != nil {
+				t.Fatal(err)
+			}
+			if err := c.SetScene(ctx, addonapi.OnPage, tc.canvas); err != nil {
+				t.Fatal(err)
+			}
+			waitFor(t, out, "as a "+tc.size+" draws it")
+			f, err := os.Open(to)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := png.Decode(f)
+			f.Close()
+			if err != nil || got.Bounds().Dx() != tc.wantW || got.Bounds().Dy() != tc.wantH {
+				t.Errorf("%s: got %v, err %v; want %dx%d", to, got.Bounds(), err, tc.wantW, tc.wantH)
+			}
+			_, _ = io.WriteString(keys, "quit\n")
+			if err := <-done; err != nil {
+				t.Fatal(err)
+			}
+		})
 	}
 }

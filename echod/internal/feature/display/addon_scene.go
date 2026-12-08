@@ -157,6 +157,10 @@ type sceneBox struct {
 	lead      bool            // a list row's icon at its start
 	whole     bool            // a list row's picture at its start: shown, in a scroll, only whole
 	in        image.Rectangle // in a list, the item it belongs to, in the list's content: shown with it, whole
+	// Canvas text slot fields (look1, addon_canvas.go).
+	canvasText   bool       // text slot inside a canvas: checked at 4.5:1 against background
+	hasTextColor bool       // explicit #rrggbb color on a canvas text slot
+	textColor    color.RGBA // parsed slot.Color
 }
 
 // scenePic is an image's bytes and the key that names them, and the size it was laid out at.
@@ -193,6 +197,11 @@ type sceneLayout struct {
 	// thumbClear is a place drawn over the scene that a list's thumb keeps below: the way out of a full
 	// page (screen.full), in its corner, which the thumb at the right edge would otherwise run under.
 	thumbClear image.Rectangle
+	// Canvas fields (look1, addon_canvas.go): canvas is true for a BlockCanvas root, bg is its
+	// background picture drawn cover over room, and font is the fontKey used to lay it out.
+	canvas bool
+	bg     scenePic
+	font   fontKey
 }
 
 // sceneImages answers an image block's bytes and their key (addonhost.Host.Image); false while there are
@@ -228,7 +237,10 @@ func (p *paint) layoutScene(root *addonapi.Block, room image.Rectangle, card boo
 // layoutSceneAs is layoutScene for a line card as well (line, addonapi.FormLine): each of its texts one
 // line, and the layout as wide as what it holds (sceneLayout.width), for the line to be no wider.
 func (p *paint) layoutSceneAs(root *addonapi.Block, room image.Rectangle, card, line bool, imgs sceneImages) *sceneLayout {
-	l := &sceneLayouter{p: p, m: p.sceneMetrics(), k: p.faceKey(), card: card, line: line, imgs: imgs, out: &sceneLayout{}}
+	if root.Type == addonapi.BlockCanvas {
+		return p.layoutCanvas(root, room, imgs)
+	}
+	l := &sceneLayouter{p: p, m: p.sceneMetrics(), k: p.faceKey(), card: card, line: line, imgs: imgs, out: &sceneLayout{font: p.faceKey()}}
 	l.imageH = room.Dy() * 6 / 10
 	if card {
 		l.imageH = room.Dy()
@@ -1181,6 +1193,13 @@ func (p *paint) drawScene(s *sceneLayout, scrolls []int, off image.Point, pal sc
 	// Nothing of a scene is drawn outside its room: what does not fit is cut at its edge, never drawn
 	// over the name bar, the way out or the device's own parts of the screen.
 	room := s.room.Add(off).Intersect(screen.Rect)
+	var bgImg *image.RGBA
+	if s.canvas && s.bg.key != "" && pics != nil && !room.Empty() {
+		bgImg = pics(s.bg, room.Dx(), room.Dy())
+		if bgImg != nil {
+			draw.Draw(screen, room, bgImg, bgImg.Rect.Min, draw.Over)
+		}
+	}
 	var clip image.RGBA
 	for i := range s.boxes {
 		r, seen := s.shown(i, scrolls, off)
@@ -1202,7 +1221,7 @@ func (p *paint) drawScene(s *sceneLayout, scrolls []int, off image.Point, pal sc
 		clip.Rect = view
 		clip.Pix = screen.Pix[screen.PixOffset(view.Min.X, view.Min.Y):]
 		p.dst = &clip
-		p.drawBox(&s.boxes[i], r, m, pal, timers, pics)
+		p.drawBox(&s.boxes[i], r, room, s.font, m, pal, timers, pics, bgImg)
 	}
 	p.dst = screen
 	// A list with more than its view holds says so: its edges fade, and a thumb says where the view is.
@@ -1224,7 +1243,7 @@ func (p *paint) drawScene(s *sceneLayout, scrolls []int, off image.Point, pal sc
 }
 
 // drawBox draws one box at r.
-func (p *paint) drawBox(box *sceneBox, r image.Rectangle, m sceneMetrics, pal scenePalette, timers sceneTimers, pics scenePics) {
+func (p *paint) drawBox(box *sceneBox, r, room image.Rectangle, fk fontKey, m sceneMetrics, pal scenePalette, timers sceneTimers, pics scenePics, bgImg *image.RGBA) {
 	b := box.b
 	// Its parts' places (a timer's time, a stepper's number, a toggle's switch) moved as the box was, as
 	// a list or a scrolling column moves it.
@@ -1251,6 +1270,10 @@ func (p *paint) drawBox(box *sceneBox, r image.Rectangle, m sceneMetrics, pal sc
 	}
 	switch b.Type {
 	case addonapi.BlockText:
+		if box.canvasText {
+			p.drawCanvasText(box, r, room, pal, bgImg)
+			return
+		}
 		col := pal.text
 		if b.Size == addonapi.SizeSmall {
 			col = pal.dim
@@ -1297,7 +1320,10 @@ func (p *paint) drawBox(box *sceneBox, r image.Rectangle, m sceneMetrics, pal sc
 			if box.lines[0] != "" {
 				p.text(f, box.lines[0], r.Min.X, base, pal.text)
 			}
-			bold := sceneFace(p.faceKey(), m.text[1], true)
+			if fk == (fontKey{}) {
+				fk = p.faceKey()
+			}
+			bold := sceneFace(fk, m.text[1], true)
 			v := p.fit(bold, box.lines[1], max(lbl.Dx(), 1))
 			p.text(bold, v, lbl.Min.X+(lbl.Dx()-p.width(bold, v))/2, base, pal.text)
 			return

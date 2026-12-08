@@ -392,6 +392,13 @@ func TestShowScenesDraw(t *testing.T) {
 		addonFace: &addonFaceView{id: "radio", name: "Radio", sc: faceScene, showTime: true}}
 	scenes["addon-face-fallback"] = scene{now: at, phase: "idle", weather: sky,
 		style: styleFacts{kind: "addon:radio", chosen: true}}
+	// Picture layout face (look1): a classic-radio-like canvas with a programmatically drawn
+	// background (no binary assets).
+	radioCanvas, _, radioImgs := previewRadioCanvas(false)
+	scenes["addon-face-canvas"] = scene{now: at, phase: "idle",
+		addonFace: &addonFaceView{id: "radio", name: "Radio",
+			sc: hostScene{Root: radioCanvas, Rev: 1, Set: 1}, showTime: true,
+			images: radioImgs, pics: picturesNow}}
 
 	dir := os.Getenv("SHOW_PREVIEW")
 	// Every panel this build draws on. The Show 8 and the Skylight are not layouts of their own: they

@@ -97,6 +97,31 @@ func (d *fake) drawScene(on string, sc serve.Scene) {
 	held := on == addonapi.OnPage && d.srv.Holding() == d.id
 	g, _ := d.srv.Grant(d.id)
 	full := on == addonapi.OnPage && g.Has(addonapi.CapScreenFull)
+	// A face-only canvas (screen.face without screen.full) has no ordinary name-bar page: draw it
+	// as a home face to both -png and -face.png so authors using -png always see their canvas.
+	if on == addonapi.OnPage && sc.Root.Type == addonapi.BlockCanvas && !full && g.Has(addonapi.CapScreenFace) {
+		img, err := display.RenderAddonFace(d.draw.size, d.name, d.faceTime, time.Now(), sc.Root,
+			func(b *addonapi.Block) ([]byte, string, bool) { return d.srv.Image(d.id, b) }, d.timerLeft)
+		if err != nil {
+			d.say("the home face could not be drawn: %v", err)
+			return
+		}
+		for _, path := range []string{d.draw.pngFor(on), d.draw.pngForFace()} {
+			f, err := os.Create(path)
+			if err == nil {
+				err = png.Encode(f, img)
+				if cerr := f.Close(); err == nil {
+					err = cerr
+				}
+			}
+			if err != nil {
+				d.say("the home face could not be written: %v", err)
+				return
+			}
+		}
+		d.say("drew the home face, as a %s draws it, to %s", d.draw.size, d.draw.pngFor(on))
+		return
+	}
 	img, err := display.RenderAddonSceneAs(d.draw.size, d.name, on, sc.Form, held, full, sc.Root,
 		func(b *addonapi.Block) ([]byte, string, bool) { return d.srv.Image(d.id, b) }, d.timerLeft)
 	if err != nil {
@@ -135,6 +160,9 @@ func countBlocks(b addonapi.Block) int {
 	n := 1 + len(b.Bar)
 	for _, c := range b.Children {
 		n += countBlocks(c)
+	}
+	for _, s := range b.Slots {
+		n += countBlocks(s.Block)
 	}
 	for _, s := range b.Sections {
 		for _, it := range s.Items {

@@ -160,7 +160,8 @@ func (h *Host) Open(g addons.APIGrant) (string, error) {
 	h.ensureEntities(g)
 	path, err := h.srv.Open(serve.Grant{ID: g.ID, UID: g.UID, Caps: screenCaps(g.Capabilities()), Commands: g.Man.Commands,
 		Entities: g.Man.Entities, Settings: g.Man.Settings, Files: g.Man.Files, BinDir: g.BinDir,
-		HARead: haReads(g), HACall: haCalls(g), Libraries: g.Man.Libraries, Levels: g.Requires})
+		HARead: haReads(g), HACall: haCalls(g), Libraries: g.Man.Libraries, Levels: g.Requires,
+		FaceTime: g.Man.Face != nil && g.Man.Face.Time})
 	if err == nil && has(g.Capabilities(), addonapi.CapTurnStyle) {
 		h.notifyTurnStyles()
 	}

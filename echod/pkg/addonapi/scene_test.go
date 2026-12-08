@@ -407,7 +407,14 @@ func TestNothingImitatesTheSystem(t *testing.T) {
 		// A page's chips for its name bar: chips as any are, in the theme's chip colors, which the daemon
 		// places after the name and before the way out (or the device's pill), never over either, so the
 		// name still says whose page it is and the way out still leaves.
-		"bar"}
+		"bar",
+		// A canvas's (look1): only as the root of a home face (screen.face) or a full-screen page
+		// (screen.full), never on a card or an ordinary page. Buttons and chips inside slots keep the
+		// device's own theme colors (slot color is allowed only on text slots, never buttons), the
+		// device draws its own pill, close button and small time outside any slot, readability at
+		// 4.5:1 is enforced with a soft dark backing fallback, and digit-key limits still forbid a
+		// PIN pad.
+		"image", "font", "slots"}
 	var got []string
 	bt := reflect.TypeOf(Block{})
 	for i := range bt.NumField() {

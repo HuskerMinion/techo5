@@ -139,7 +139,8 @@ func runWith(manifest, values, socket, family string, program []string, in io.Re
 	s.SetTone(fakeTone{d: d})
 	path, err := s.Open(serve.Grant{ID: m.ID, UID: uid, Caps: m.Capabilities, Commands: m.Commands, Entities: m.Entities,
 		Settings: m.Settings, Files: m.Files, BinDir: filepath.Dir(manifest), HARead: m.HARead, HACall: m.HACall,
-		Libraries: libUses, Levels: []string{addonapi.LevelDevice1, addonapi.LevelSound1, addonapi.LevelFace1, addonapi.LevelRadio1}}) // as a listing that requires device1, sound1, face1 and radio1 would be
+		Libraries: libUses, FaceTime: m.Face != nil && m.Face.Time,
+		Levels: []string{addonapi.LevelDevice1, addonapi.LevelSound1, addonapi.LevelFace1, addonapi.LevelRadio1, addonapi.LevelLook1}}) // as a listing that requires device1, sound1, face1, radio1 and look1 would be
 	if err != nil {
 		return err
 	}

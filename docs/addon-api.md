@@ -1484,6 +1484,134 @@ ops, and `Event.Decode` reads `addonapi.EventRadioState` into `addonapi.RadioSta
 `radio list`, `radio play NAME`, `radio stop`, `radio pause`, `radio resume`, `radio title TEXT` and
 `radio artist TEXT` change the fake radio's state and send `radio.state`.
 
+## Looks (`look1`)
+
+A `canvas` root block lets an add-on with `screen.face` (`face1`) or `screen.full` (`page1`) draw a
+picture layout — a background image drawn `cover` across the whole screen, with existing simple blocks
+placed in fractional boxes over it (such as a vintage radio face, a photo clock, or an instrument
+panel). It uses no new capability: the add-on puts its images with `image.put` and sends the `canvas`
+as its page scene with `scene.set`, updating individual slots with `scene.patch`.
+
+A `canvas` is allowed **only** as the root block of a home face (`screen.face`) or of a full-screen
+page (`screen.full`). Anywhere else — on a card (`card`), on an ordinary name-bar page (an add-on with
+only `screen`), or nested inside another block — the daemon refuses it with `bad_request`.
+
+A version that sends `canvas` scenes sets `"looks": true` in `addon.json` (allowed only with
+`screen.face` or `screen.full`), repeats `"looks": true` in its catalog entry, and lists `"look1"` in
+`"requires"` beside `"api1"`, `"screen1"`, and `"face1"` or `"page1"`. The catalog infers `"look1"`
+from `"looks": true`, so devices built before `look1` skip the version cleanly rather than refusing its
+scenes at runtime.
+
+```json
+{"version": "0.1.0", "requires": ["api1", "screen1", "face1", "look1"], "api": 1,
+ "capabilities": ["screen", "screen.face"], "looks": true,
+ "min_techo5": {"show": "v1.6.72", "spot": "v1.4.72"},
+ "...": "the rest as for any version"}
+```
+
+### The `canvas` block
+
+```json
+{
+  "type": "canvas",
+  "image": "bg",
+  "font": "saira",
+  "slots": [
+    {
+      "id": "station",
+      "box": [0.08, 0.16, 0.84, 0.14],
+      "color": "#f4e3c1",
+      "block": {"type": "text", "size": "title", "bold": true, "align": "center", "text": "KXYZ 101.1 FM"}
+    },
+    {
+      "id": "play",
+      "box": [0.40, 0.68, 0.20, 0.16],
+      "block": {"type": "button", "id": "play", "label": "Play", "icon": "mdi:play"}
+    }
+  ]
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `image` | Optional. Name of a background image previously put with `image.put` (`ValidName`), drawn `cover` across the whole screen. Omit or `""` for the theme's ground. |
+| `font` | Optional. One of the fonts the device ships (the same names skin packs accept): `""` (screen default), `"inter"`, `"museomoderno"`, `"exo"`, `"overpass"`, `"saira"`, `"comicneue"`, `"opensans"`, `"googlesansflex"`, `"gomono"`, `"antonio"`, or `"c64"`. Unknown fonts are refused with `bad_request`. |
+| `slots` | Ordered list of slots drawn over the background. |
+
+Each entry in `slots` has:
+
+| Field | Meaning |
+| --- | --- |
+| `id` | Required unique slot name (`ValidName`: lowercase letters, digits and underscores, starting with a letter). Used by `scene.patch` and validation errors. May match `block.id` on a pressable block (for example, slot `"play"` holding button `"play"`). |
+| `box` | Required `[x, y, w, h]` as finite fractions `0..1` of the screen (`w > 0`, `h > 0`, `x >= 0`, `y >= 0`, `x + w <= 1`, `y + h <= 1`). |
+| `block` | Required existing block of type `text`, `button`, `chip`, `image`, `progress`, `dots`, `stepper`, or `list`, with its normal fields and limits. Containers (`column`, `row`, `card`), `divider`, `spacer`, `toggle`, and nested `canvas` are refused. |
+| `color` | Optional `"#rrggbb"` hex color for a `text` slot's ink. Allowed only on `text` slots (buttons and chips always keep the device's own theme colors). |
+
+`scene.patch` replaces a slot's `block` by its slot `id`, keeping the slot's `id`, `box` and `color`.
+The whole resulting canvas is re-checked at every `scene.patch`, and the one-a-second patch merge still
+applies while shown as a home face.
+
+### Guardrails and readability
+
+The daemon validates the whole canvas at `scene.set` and `scene.patch` and refuses any violation with
+`bad_request` naming the offending slot and reason:
+
+- **Screen bounds**: every slot's `box` must stay inside `[0, 1]` in both axes.
+- **No overlap with device chrome**: no slot may overlap the device's status pill (top center on a Show
+  home face; top right beside the `×` close button on a Show `screen.full` page), the `×` close button
+  (top right on Show `screen.full`; foot center on Spot `screen.full`), or the face's small time
+  overlay when `addon.json` sets `"face": {"time": true}` (top left on Show; top center on Spot).
+- **Spot circle**: on the Echo Spot (`480x480`), `box` fractions are of the circle's square and every
+  corner of every slot must lie inside the inscribed circle (center `(0.5, 0.5)`, radius `0.5`). Slots
+  extending into the clipped corners are refused.
+- **Minimum tap size**: at draw time, any tappable slot (`button`, `chip`, `stepper`, `dots`, or a
+  `list` with tappable items) smaller than the device's button height is grown around its center to at
+  least the button height in both directions (clamped inside the screen).
+- **Readability fallback (4.5:1)**: at draw time, every `text` slot is checked at WCAG 4.5:1 contrast
+  against the decoded background pixels under its box at the screen's size (the same 16×16 cell-mean
+  rule skin packs use). Any text slot that fails 4.5:1 is drawn in the theme's text color on a soft
+  rounded backing in the theme's ground color, so text is never unreadable.
+- **System screen guardrails**: the PIN-pad digit-key limit, block/image/byte limits, and hidden
+  character checks apply across all slots as on any scene.
+
+### Look pack folder format
+
+Add-ons that ship or load user-provided looks use a shared look pack folder format:
+
+```text
+my-radio-look/
+├── look.json        # the canvas block JSON without embedded image bytes
+├── bg.png           # background named "bg" in look.json (PNG or JPEG)
+└── badge.jpg        # optional extra image for an image slot named "badge"
+```
+
+- `look.json` is the `canvas` block itself (strict JSON, no unknown keys), naming its background and
+  any `image` slots by `image.put` name (`ValidName`, without file extension).
+- Each image file beside `look.json` is a PNG or JPEG named `<name>.png`, `<name>.jpg`, or
+  `<name>.jpeg`, where `<name>` is a lowercase `ValidName` matching `look.json`. Two files may not
+  share the same stem (for example `bg.png` and `bg.jpg`).
+- All image files in the folder together must decode to at most **8 MB** (`addonapi.MaxLookBudget`,
+  matching `addonapi.MaxImageBudget`), counted at 4 bytes per pixel (8 for 16-bit PNG).
+- At runtime, the add-on puts each file with `image.put` under its stem name and sends `look.json` to
+  `scene.set`.
+
+### Checking a look before sending (`ValidLook`)
+
+In Go, `addonapi.ValidLook(lookJSON, files, opts)` checks a look pack offline in an add-on's tests or a
+look editor, modeled on `addonapi.ValidSkinPack`. It parses `look.json` strictly, checks every image
+file's header and the 8 MB decoded budget, validates the canvas against `opts` (screen dimensions, Spot
+circle, face/full pill and close button, face small time, known font, slot block types), and checks
+every `text` slot at 4.5:1 against the decoded background under its box, returning every failure
+together. `addonapi.ValidCanvas(root, opts, timer)` runs the runtime validation rules on a `Block`
+directly.
+
+### Testing a canvas with the fake daemon
+
+`techo5-addon-fake` supports `look1` canvases out of the box when `addon.json` grants `screen.face` or
+`screen.full`. With `-png out.png`, it renders the canvas using the device's own layout and readability
+fallback code for `-size show5`, `-size show8` or `-size spot` (writing `out-face.png` as well for
+`screen.face`).
+
 ## Libraries (`library1`)
 
 With `library.read`, an add-on reads files from folders of the owner's network libraries (SMB shares

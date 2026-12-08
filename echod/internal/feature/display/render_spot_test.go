@@ -237,6 +237,16 @@ func TestRoundScenesDraw(t *testing.T) {
 		}},
 		"addon-face-fallback": {now: at, phase: "idle", weather: sky,
 			style: styleFacts{kind: "addon:radio", chosen: true}},
+		// Picture layout face (look1): a classic-radio-like canvas on the round screen with a
+		// programmatically drawn background (no binary assets).
+		"addon-face-canvas": func() roundScene {
+			radioCanvas, _, radioImgs := previewRadioCanvas(true)
+			return roundScene{now: at, phase: "idle", addonFace: &addonFaceView{
+				id: "radio", name: "Radio", showTime: true,
+				sc:     hostScene{Root: radioCanvas, Rev: 1, Set: 1},
+				images: radioImgs, pics: picturesNow,
+			}}
+		}(),
 	}
 	// Bluetooth's rows, Secure Connections among them (#183): on, as it comes, and turned off.
 	scenes["settings-connections"] = spotScene(catConnections)
