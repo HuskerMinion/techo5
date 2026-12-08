@@ -30,14 +30,26 @@ const voiceChunk = 1024
 // voiceTimeout. A variable so the tests need not wait for it.
 var speechStall = 20 * time.Second
 
-// A streamed WAVE's header is believed only within these: its read buffer is sized from them, and a
-// rate is what its speech is converted from. Speech is made at 8 to 48 kHz; the bounds leave room
-// either side, and refuse a header that says no rate, or a rate or a count of channels no body is.
+// Speech is believed to be at minSpeechRate to maxSpeechRate, in at most maxWAVChannels channels:
+// buffers and converters are sized from a body's own header, and speech is made at 8 to 48 kHz. The
+// bounds leave room either side and refuse a header that says no rate, or a rate or a count of
+// channels no body is, which sized as it came asked for gigabytes or terabytes.
 const (
-	minWAVRate     = 4000
-	maxWAVRate     = 192000
+	minSpeechRate  = 4000
+	maxSpeechRate  = 192000
 	maxWAVChannels = 8
 )
+
+// checkWAV refuses a WAVE header's channels and rate outside what speech comes in.
+func checkWAV(channels, rate int) error {
+	if channels < 1 || channels > maxWAVChannels {
+		return fmt.Errorf("unsupported WAVE: %d channels", channels)
+	}
+	if rate < minSpeechRate || rate > maxSpeechRate {
+		return fmt.Errorf("unsupported WAVE: %d Hz", rate)
+	}
+	return nil
+}
 
 // errStalled is a body that stopped arriving part way.
 var errStalled = errors.New("the audio stopped arriving")
@@ -187,11 +199,11 @@ func streamWAV(r io.Reader, each func([]byte, int)) error {
 		channels = int(binary.LittleEndian.Uint16(fmtChunk[2:]))
 		rate = int(binary.LittleEndian.Uint32(fmtChunk[4:]))
 		bits = int(binary.LittleEndian.Uint16(fmtChunk[14:]))
-		if format != 1 || bits != 16 || channels < 1 || channels > maxWAVChannels {
+		if format != 1 || bits != 16 || channels < 1 {
 			return fmt.Errorf("unsupported WAVE: format %#x, %d-bit, %d channels", format, bits, channels)
 		}
-		if rate < minWAVRate || rate > maxWAVRate {
-			return fmt.Errorf("unsupported WAVE: %d Hz", rate)
+		if err := checkWAV(channels, rate); err != nil {
+			return err
 		}
 	}
 	if channels == 0 {
