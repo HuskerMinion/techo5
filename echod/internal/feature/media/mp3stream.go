@@ -17,11 +17,12 @@ import (
 
 // A stream the device fetches itself - a station kept on it, one the voice assistant found, one typed
 // on the setup page - arrives as the station sends it, not converted by Home Assistant first. Most
-// internet radio is MP3, which is decoded here; AAC and the rest are refused by name, rather than the
-// player reporting a station it cannot make a sound from.
+// internet radio is MP3 or Ogg (Vorbis or Opus, #928), which are decoded here; AAC, HLS and the rest
+// are refused by name, rather than the player reporting a station it cannot make a sound from.
 
 // pcmSource is body as the speaker's own samples: a WAV (what Home Assistant's conversion sends)
-// after its header, or an MP3 decoded and brought to the speaker's rate.
+// after its header, or a FLAC, Ogg (Vorbis or Opus) or MP3 stream decoded and brought to the
+// speaker's rate.
 func pcmSource(body *bufio.Reader, contentType string) (io.Reader, error) {
 	head, err := body.Peek(4)
 	if err != nil {
@@ -35,6 +36,8 @@ func pcmSource(body *bufio.Reader, contentType string) (io.Reader, error) {
 		return body, nil
 	case string(head) == "fLaC":
 		return newFLACSamples(body)
+	case streamIsOgg(head, contentType):
+		return newOggSamples(body, contentType)
 	case streamIsMP3(head, contentType) || unlabeledMP3(body, contentType):
 		if err := skipID3(body); err != nil {
 			return nil, err
@@ -48,15 +51,15 @@ func pcmSource(body *bufio.Reader, contentType string) (io.Reader, error) {
 	return nil, unplayable{ct}
 }
 
-// DecodeStream is body as the speaker's own samples (48 kHz stereo S16_LE): WAV, MP3 or FLAC, by its
-// first bytes and contentType. For a source that fetches its own stream and plays it as a received
-// track (feature/dlna).
+// DecodeStream is body as the speaker's own samples (48 kHz stereo S16_LE): WAV, MP3, FLAC or Ogg
+// (Vorbis or Opus, #928), by its first bytes and contentType. For a source that fetches its own
+// stream and plays it as a received track (feature/dlna).
 func DecodeStream(body *bufio.Reader, contentType string) (io.Reader, error) {
 	return pcmSource(body, contentType)
 }
 
-// unplayable is a stream in a format the device does not decode: AAC, HLS, Ogg and the rest. It is
-// its own kind of failure because it is the one a music library can still play (library.go).
+// unplayable is a stream in a format the device does not decode: AAC, HLS and the rest. It is its own
+// kind of failure because it is the one a music library can still play (library.go).
 type unplayable struct{ format string }
 
 func (u unplayable) Error() string {
