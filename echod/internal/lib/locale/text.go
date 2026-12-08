@@ -1248,6 +1248,7 @@ var uiEnglish = map[string]string{
 	"web_addon_cap_events":          "Sends events of its own to Home Assistant.",
 	"web_addon_cap_speak":           "Says words on this device.",
 	"web_addon_cap_sound":           "Plays short sounds on this device.",
+	"web_addon_cap_sound_tone":      "Changes the tone of everything this device plays, with up to 5 filters, within 6 dB.",
 	"web_addon_cap_timers":          "Sets timers that ring on this device (silent in quiet hours).",
 	"web_addon_cap_keepawake":       "Keeps the screen on while you use it.",
 	"web_addon_cap_settings":        "Has settings of its own on this page.",

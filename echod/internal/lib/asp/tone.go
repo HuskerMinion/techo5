@@ -35,34 +35,96 @@ const (
 	// (techo5-dot#25): music wants the lift, a voice gets boom and buzz from it, and the band's
 	// headroom goes to the boom rather than the words.
 	SpeechCut = -9.0
+
+	// MaxTonePeaks is the most peaking filters an add-on may add after the listener's Bass and
+	// Treble (sound.tone, #927). Fixed-size so Tone stays comparable by value on the speaker's write
+	// loop without allocations.
+	MaxTonePeaks = 5
+
+	// TonePeakMinFreq, TonePeakMaxFreq, TonePeakMinQ and TonePeakMaxQ bound each add-on peaking
+	// filter's center frequency (Hz) and Q factor (sound.tone, #927). Its gain shares ToneRange (±6 dB).
+	TonePeakMinFreq = 40.0
+	TonePeakMaxFreq = 16000.0
+	TonePeakMinQ    = 0.3
+	TonePeakMaxQ    = 8.0
 )
 
-// Tone is a pair of shelf gains in dB, zero for the tuning as the vendor left it, and Speech, the
-// Clearer speech shelf's gain (SpeechCut while words play, otherwise zero).
-type Tone struct{ Bass, Treble, Speech float64 }
+// Peak is one peaking filter in the listener's tone stage, applied after Bass and Treble
+// (sound.tone, #927). A zero GainDB (or zero FreqHz/Q) is flat and skipped once settled.
+type Peak struct {
+	FreqHz float64
+	GainDB float64
+	Q      float64
+}
+
+func (p Peak) active() bool {
+	return p.GainDB != 0 && p.FreqHz > 0 && p.Q > 0
+}
+
+func (p Peak) clamped() Peak {
+	if math.IsNaN(p.FreqHz) || math.IsInf(p.FreqHz, 0) ||
+		math.IsNaN(p.GainDB) || math.IsInf(p.GainDB, 0) ||
+		math.IsNaN(p.Q) || math.IsInf(p.Q, 0) ||
+		!p.active() {
+		return Peak{}
+	}
+	return Peak{
+		FreqHz: math.Max(TonePeakMinFreq, math.Min(TonePeakMaxFreq, p.FreqHz)),
+		GainDB: math.Max(-ToneRange, math.Min(ToneRange, p.GainDB)),
+		Q:      math.Max(TonePeakMinQ, math.Min(TonePeakMaxQ, p.Q)),
+	}
+}
+
+// Tone is a pair of shelf gains in dB, zero for the tuning as the vendor left it, Speech, the
+// Clearer speech shelf's gain (SpeechCut while words play, otherwise zero), and Peaks, up to
+// MaxTonePeaks peaking filters applied right after Bass and Treble (sound.tone, #927).
+type Tone struct {
+	Bass, Treble, Speech float64
+	Peaks                [MaxTonePeaks]Peak
+}
 
 // Flat is a tone control that does nothing, which is what a device nobody has touched has.
-func (t Tone) Flat() bool { return t.Bass == 0 && t.Treble == 0 && t.Speech == 0 }
+func (t Tone) Flat() bool {
+	if t.Bass != 0 || t.Treble != 0 || t.Speech != 0 {
+		return false
+	}
+	for _, p := range t.Peaks {
+		if p.active() {
+			return false
+		}
+	}
+	return true
+}
 
 // clamped keeps a stored value inside what the control offers, so a configuration written by hand
 // cannot ask for something the driver was never meant to do.
 func (t Tone) clamped() Tone {
-	return Tone{
+	out := Tone{
 		Bass:   math.Max(-ToneRange, math.Min(ToneRange, t.Bass)),
 		Treble: math.Max(-ToneRange, math.Min(ToneRange, t.Treble)),
 		Speech: math.Max(SpeechCut, math.Min(0, t.Speech)),
 	}
+	for i, p := range t.Peaks {
+		out.Peaks[i] = p.clamped()
+	}
+	return out
 }
 
 // tone is the running state: always the same sections in the same order, so a change of tone
 // redesigns them in place and keeps their history, as the vendor's user EQ does. A section at 0 dB is
 // the identity; once its history has died away it is skipped.
+//
+// peaks holds the add-on's peaking filters (sound.tone, #927) apart from filters so the vendor user
+// EQ's section count stays exact and peaks always run right after Bass and Treble (or the vendor's
+// user EQ) on every tuning.
 type tone struct {
-	filters []*biquad
-	flat    []bool
-	user    *userEQ // nil for TECHO5's own shelves
-	rate    int
-	run     []*biquad
+	filters  []*biquad
+	flat     []bool
+	peaks    [MaxTonePeaks]*biquad
+	peakFlat [MaxTonePeaks]bool
+	user     *userEQ // nil for TECHO5's own shelves
+	rate     int
+	run      []*biquad
 }
 
 // toneSettled is how small a flat section's history has to be to count as gone: far under what a
@@ -84,6 +146,10 @@ func newUserLevels(levels []int, speech float64, u *userEQ, rate int) *tone {
 	for range n {
 		s.filters = append(s.filters, &biquad{})
 	}
+	for i := range MaxTonePeaks {
+		s.peaks[i] = &biquad{b0: 1}
+		s.peakFlat[i] = true
+	}
 	k := 0
 	u.design(levels, rate, func(d *biquad, flat bool) {
 		s.design(k, d, flat)
@@ -97,6 +163,10 @@ func newToneOf(u *userEQ, n int, t Tone, rate int) *tone {
 	s := &tone{user: u, rate: rate, flat: make([]bool, n)}
 	for range n {
 		s.filters = append(s.filters, &biquad{})
+	}
+	for i := range MaxTonePeaks {
+		s.peaks[i] = &biquad{b0: 1}
+		s.peakFlat[i] = true
 	}
 	s.set(t)
 	return s
@@ -122,6 +192,9 @@ func (s *tone) set(t Tone) {
 		})
 	}
 	s.design(k, newShelf(speechHinge, t.Speech, s.rate, false), t.Speech == 0)
+	for i, p := range t.Peaks {
+		s.designPeak(i, p)
+	}
 }
 
 // design takes d's coefficients into section i. Flat, the section is made exactly the identity on
@@ -135,12 +208,38 @@ func (s *tone) design(i int, d *biquad, flat bool) {
 	s.flat[i] = flat
 }
 
+// designPeak takes one add-on peaking filter's coefficients into peak slot i, keeping its history.
+// Flat, the section becomes the exact identity on whatever poles it already held so any lingering
+// state decays away without a click.
+func (s *tone) designPeak(i int, p Peak) {
+	f := s.peaks[i]
+	if !p.active() {
+		f.b0, f.b1, f.b2 = 1, f.a1, f.a2
+		s.peakFlat[i] = true
+		return
+	}
+	d := newCookbook("PEAK_CB", p.FreqHz, p.Q, p.GainDB, s.rate)
+	f.b0, f.b1, f.b2, f.a1, f.a2 = d.b0, d.b1, d.b2, d.a1, d.a2
+	s.peakFlat[i] = false
+}
+
 func (s *tone) process(x []float32) {
 	s.run = s.run[:0]
-	for i, f := range s.filters {
-		if !s.flat[i] || f.z1 != 0 || f.z2 != 0 {
+	// Bass and Treble (or the vendor's user EQ), then the add-on's peaking filters, then Clearer
+	// speech's shelf. When every section is flat and settled, run stays empty and x is untouched.
+	speech := len(s.filters) - 1
+	for i := range speech {
+		if f := s.filters[i]; !s.flat[i] || f.z1 != 0 || f.z2 != 0 {
 			s.run = append(s.run, f)
 		}
+	}
+	for i, f := range s.peaks {
+		if !s.peakFlat[i] || f.z1 != 0 || f.z2 != 0 {
+			s.run = append(s.run, f)
+		}
+	}
+	if f := s.filters[speech]; !s.flat[speech] || f.z1 != 0 || f.z2 != 0 {
+		s.run = append(s.run, f)
 	}
 	cascade64(s.run, x)
 	for i, f := range s.filters {
@@ -148,10 +247,18 @@ func (s *tone) process(x []float32) {
 			f.z1, f.z2 = 0, 0
 		}
 	}
+	for i, f := range s.peaks {
+		if s.peakFlat[i] && math.Abs(f.z1) < toneSettled && math.Abs(f.z2) < toneSettled {
+			f.z1, f.z2 = 0, 0
+		}
+	}
 }
 
 func (s *tone) reset() {
 	for _, f := range s.filters {
+		f.z1, f.z2 = 0, 0
+	}
+	for _, f := range s.peaks {
 		f.z1, f.z2 = 0, 0
 	}
 }

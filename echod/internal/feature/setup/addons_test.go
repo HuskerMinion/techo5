@@ -241,3 +241,14 @@ func TestMoreAsksHomeAssistant(t *testing.T) {
 		t.Errorf("moreWords = %q, want %q", got, want)
 	}
 }
+
+// sound.tone's consent line matches the agreed text word for word (#927).
+func TestSoundToneConsentText(t *testing.T) {
+	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	_ = config.Set().Screen().Language("en")
+	got := capabilityLine("sound.tone", catalog.Version{})
+	want := "Changes the tone of everything this device plays, with up to 5 filters, within 6 dB."
+	if got != want {
+		t.Errorf("sound.tone consent text = %q, want %q", got, want)
+	}
+}

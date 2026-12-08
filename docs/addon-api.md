@@ -92,6 +92,7 @@ Each is one line on the consent screen, word for word:
 | `events` | Sends events of its own to Home Assistant. | `event.fire` |
 | `speak` | Says words on this device. | `speak`, `speak.cancel` |
 | `sound` | Plays short sounds on this device. | `sound.play` |
+| `sound.tone` | Changes the tone of everything this device plays, with up to 5 filters, within 6 dB. | `tone.set`, `tone.clear` (requires `sound1`; Shows, Spot and Dots) |
 | `timers` | Sets timers that ring on this device (silent in quiet hours). | `timer.start`, `timer.cancel`, `timer.list` |
 | `keepawake` | Keeps the screen on while you use it. | `awake.hold`, `awake.renew`, `awake.release` |
 | `settings` | Has settings of its own on this page. | `settings.get`, `settings.reply` |
@@ -204,7 +205,7 @@ at all is answered with id 0.
 | `unknown_op` | no such op at this level |
 | `too_large` | a message, or a field, past its limit |
 | `rate_limited` | past a rate limit |
-| `busy` | a queue is full, a count is reached, or it is quiet hours; for `screen.open`, nobody asked for the page, or another add-on holds the screen; for `screen.hold`, Home Assistant has not just called one of the add-on's commands or switches |
+| `busy` | a queue is full, a count is reached, or it is quiet hours; for `screen.open`, nobody asked for the page, or another add-on holds the screen; for `screen.hold`, Home Assistant has not just called one of the add-on's commands or switches; for `tone.set`, another add-on already holds `sound.tone` |
 | `unavailable` | Home Assistant is not connected, or what it needs isn't there; for `ha.call`, also that Home Assistant does not let the device perform actions; for library ops, no folder chosen or share unreachable |
 | `not_found` | a library path does not exist (`library1`) |
 | `internal` | the device could not do it (the reason stays in the device's log) |
@@ -1818,6 +1819,58 @@ so an add-on still saves what matters as it goes.
 | `button` | every press, as Home Assistant gets it |
 | `shutdown` | 5 seconds from the SIGTERM after it; 1 second before a reboot |
 
+## Sound tone (`sound1`)
+
+With `sound.tone` an add-on can shape the tone of everything the device plays, using up to 5 peaking
+EQ filters applied in the device's output path right after the listener's Bass and Treble shelves, on
+every tuning. A version that uses `sound.tone` requires `sound1` beside `api1`, so a device built
+before `sound1` skips the version rather than refusing the catalog. `sound.tone` works on every
+device (Shows, Spot and Dots).
+
+```json
+{"id": "room-eq", "api": 1, "capabilities": ["sound.tone"], "...": "the rest as for any add-on"}
+{"version": "0.1.0", "requires": ["api1", "sound1"], "api": 1, "capabilities": ["sound.tone"], "...": "..."}
+```
+
+Filters run in the tuning's tone stage right after Bass and Treble (or the vendor's UserEQ on tunings
+that have one), before the speaker's FIR/IIR EQ and compressor/limiter. Where a tuning plays words
+and alarms flat (`FlatAlerts`), the add-on's peaking filters play flat too, and return once words or
+the ring ends. With no filters set, or with every filter's gain at `0`, the audio output is unchanged
+sample for sample.
+
+Only one add-on may hold `sound.tone` on a device at a time. While one add-on holds it, a second
+add-on's `tone.set` is refused with `busy` (and a second add-on's `tone.clear` leaves the holder's
+filters alone). Filters are kept in RAM only and are never persisted by the daemon — no eMMC writes
+occur, and the add-on sends its filters again after `hello`. Filters are cleared and `sound.tone` is
+released when the add-on calls `tone.clear`, closes its last connection, stops, is removed, or is
+updated to a version without `sound.tone`.
+
+### tone.set
+
+Sets up to 5 peaking filters:
+
+```json
+{"filters": [
+  {"freq_hz": 120, "gain_db": -3.5, "q": 1.2},
+  {"freq_hz": 3200, "gain_db": 2.0, "q": 2.5}
+]}
+```
+
+| Field | Range | Notes |
+| --- | --- | --- |
+| `filters` | 0 to 5 items | more than 5 is refused with `too_large`; an empty list sets flat filters while keeping the hold until `tone.clear` |
+| `freq_hz` | `40` to `16000` | center frequency in Hz |
+| `gain_db` | `-6` to `+6` | gain in dB, in `0.5` dB steps (`0` is flat) |
+| `q` | `0.3` to `8` | peaking filter Q factor |
+
+Every filter is validated before anything changes: any out-of-range, non-finite, or off-step value
+rejects the whole request (`bad_request`, or `too_large` past 5 filters) and leaves any previously
+active filters untouched.
+
+### tone.clear
+
+Clears the add-on's peaking filters and releases `sound.tone`. Takes `{}` (no arguments).
+
 ## From Home Assistant
 
 The `addon_command` action (`esphome.<device>_addon_command`) calls a command:
@@ -1851,8 +1904,8 @@ The daemon writes nothing per message, and logs nothing per message or connectio
 `0600`) only when Save changes them. Its timers, queues, holds, entity states, scenes, what its
 media is doing and the voice's events are in memory only; nothing about `media.state` is logged above
 Debug, and nothing about the voice or a scene at all. What it reads from Home Assistant, and its calls,
-are in memory only too, and logged at Debug at most. Its images, put or fetched, and its skin pack
-and files are in memory only too, never written; a fetch that fails
+are in memory only too, and logged at Debug at most. Its images, put or fetched, its skin pack
+and files, and its tone filters (`sound.tone`) are in memory only too, never written; a fetch that fails
 is said in the log at most once a minute for each add-on.
 
 ## The fake daemon
@@ -1931,4 +1984,5 @@ ops, `Client.WatchScreen` has its events arrive decoded on a channel of their ow
 `ImageData`, `Divider` and `Spacer` build blocks; a `change` event's `Number` (a stepper's or page dots') and `Bool` read its value. `SetScene` and `SetCardForm` check a scene as the device does before sending it.
 `Client.WatchVoice` has `voice` events arrive decoded on a channel of their own, and `Client.VoiceStatus`
 asks `voice.status`. `Client.PutSkinFile`, `SetSkinPack` and `ClearSkin` send and clear an add-on's
-skin pack (`skin1`).
+skin pack (`skin1`). `Client.SetTone` and `ClearTone` set and clear peaking filters (`sound1`), which
+`techo5-addon-fake` checks and logs on every family including `dot`.

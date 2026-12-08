@@ -104,6 +104,8 @@ func Get() *Host {
 		f.SetAPI(shared)
 		// Add-ons' looks: the ring's side here, the screen's given by the display (SetTurn).
 		shared.startTurn()
+		// Add-ons' tone filters (sound1, #927), available on every device (Shows, Spot and Dots).
+		shared.startTone()
 		// Libraries (library1), on the Shows and the Spot: the owner's folders, by add-on and use.
 		if hasScreen() {
 			lib := libraries.Get()

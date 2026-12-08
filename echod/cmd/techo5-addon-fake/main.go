@@ -134,9 +134,11 @@ func runWith(manifest, values, socket, family string, program []string, in io.Re
 	// A dot keeps only a look's ring, as a Dot does.
 	s.NoTurnScreen = family == "dot"
 	s.SetTurn(fakeTurn{d: d})
+	// sound.tone (sound1, #927) is available on every device family, including dots.
+	s.SetTone(fakeTone{d: d})
 	path, err := s.Open(serve.Grant{ID: m.ID, UID: uid, Caps: m.Capabilities, Commands: m.Commands, Entities: m.Entities,
 		Settings: m.Settings, Files: m.Files, BinDir: filepath.Dir(manifest), HARead: m.HARead, HACall: m.HACall,
-		Libraries: libUses, Levels: []string{addonapi.LevelDevice1}}) // as a listing that requires device1 would be
+		Libraries: libUses, Levels: []string{addonapi.LevelDevice1, addonapi.LevelSound1}}) // as a listing that requires device1 and sound1 would be
 	if err != nil {
 		return err
 	}

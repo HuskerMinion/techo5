@@ -796,3 +796,63 @@ func TestAPage1Version(t *testing.T) {
 		t.Errorf("manifest and entry agreeing on the drawer: %v", err)
 	}
 }
+
+// sound.tone (sound1, #927) runs on every device family (Shows, Spot and Dots), requires both api1
+// and sound1, and is skipped by devices built before sound1 rather than refusing the catalog.
+func TestSoundToneVersion(t *testing.T) {
+	sound := func(v *Version) {
+		v.Capabilities = append(v.Capabilities, addonapi.CapSoundTone)
+		v.Requires = append(v.Requires, addonapi.LevelSound1)
+		v.MinTECHO5["spot"] = "v1.7.0"
+		v.MinTECHO5["dot"] = "v1.7.0"
+	}
+	c := valid()
+	a := meals()
+	sound(&a.Versions[0])
+	c.Addons = append(c.Addons, a)
+	b, _ := json.Marshal(c)
+	if _, err := ParseKnown(b); err != nil {
+		t.Fatalf("a sound.tone version on show, spot and dot: %v", err)
+	}
+	for name, change := range map[string]func(v *Version){
+		"no sound1": func(v *Version) { v.Requires = []string{addonapi.LevelAPI1} },
+		"sound1 without sound.tone": func(v *Version) {
+			v.Capabilities = slices.DeleteFunc(v.Capabilities, func(c string) bool { return c == addonapi.CapSoundTone })
+		},
+		"sound1 without api1": func(v *Version) { v.Requires = []string{addonapi.LevelSound1} },
+	} {
+		c := valid()
+		a := meals()
+		sound(&a.Versions[0])
+		change(&a.Versions[0])
+		c.Addons = append(c.Addons, a)
+		b, _ := json.Marshal(c)
+		if _, err := ParseKnown(b); err == nil {
+			t.Errorf("%s: taken", name)
+		}
+	}
+
+	// A device before sound1 skips the version rather than refusing the catalog.
+	was := Features
+	Features = slices.DeleteFunc(slices.Clone(Features), func(f string) bool { return f == addonapi.LevelSound1 })
+	got, err := Parse(b)
+	Features = was
+	if err != nil {
+		t.Fatalf("refused where sound1 is unknown: %v", err)
+	}
+	if a, _ := got.Find("meals"); !a.NeedsNewer() {
+		t.Errorf("read where sound1 is unknown as %+v", a)
+	}
+
+	// addon.json with sound.tone parses and matches the catalog entry.
+	m := strings.Replace(mealsManifest, `"entities"]`, `"entities","sound.tone"]`, 1)
+	man, err := ParseManifest([]byte(m))
+	if err != nil {
+		t.Fatalf("manifest with sound.tone: %v", err)
+	}
+	mv := mealsVersion("0.1.0")
+	mv.Capabilities = append(mv.Capabilities, addonapi.CapSoundTone)
+	if err := man.Matches("meals", mv, "arm"); err != nil {
+		t.Errorf("manifest matching sound.tone entry: %v", err)
+	}
+}

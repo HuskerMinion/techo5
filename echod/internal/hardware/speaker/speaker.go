@@ -188,10 +188,13 @@ type Player struct {
 	stale     atomic.Bool
 
 	// tone is the listener's own shelves, waiting to be picked up: the chain belongs to the write
-	// loop, so a setting changed from anywhere else is left here and applied there. applied is what
-	// the chain is carrying now, and is the write loop's alone.
-	tone    atomic.Value // asp.Tone
-	applied asp.Tone
+	// loop, so a setting changed from anywhere else is left here and applied there. addonTone is an
+	// add-on's peaking filters (sound.tone, #927), kept apart so user Bass/Treble changes never
+	// clobber the add-on's filters and vice versa. applied is what the chain is carrying now, and is
+	// the write loop's alone.
+	tone      atomic.Value // asp.Tone
+	addonTone atomic.Value // [asp.MaxTonePeaks]asp.Peak
+	applied   asp.Tone
 
 	// speaking is how many claims for words are playing (Driver.ClaimSpeech), and clearer the Clearer
 	// speech switch: with both, the write loop adds the speech shelf to the listener's own.
@@ -1274,6 +1277,7 @@ func (p *Player) fill(buf []byte) {
 			p.linked.Throttle(heat)
 		}
 		want, _ := p.tone.Load().(asp.Tone)
+		want.Peaks, _ = p.addonTone.Load().([asp.MaxTonePeaks]asp.Peak)
 		want = toneFor(want, p.tuning.FlatAlerts(), p.speaking.Load() > 0, ringing, p.clearer.Load())
 		if want != p.applied {
 			for _, chain := range p.chains {
@@ -1411,11 +1415,13 @@ func ramped(a, b float32, j int) float32 {
 	return a + (b-a)*float32(j+1)/period
 }
 
-// toneFor is the tone the tuning plays: the listener's, flat while words or a ring play where the
-// tuning has it so (asp.Tuning.FlatAlerts), with Clearer speech's cut under words.
+// toneFor is the tone the tuning plays: the listener's shelves and any add-on peaking filters
+// (sound.tone, #927), all flat while words or a ring play where the tuning has it so
+// (asp.Tuning.FlatAlerts), with Clearer speech's cut under words.
 func toneFor(t asp.Tone, flatAlerts, words, ringing, clearer bool) asp.Tone {
 	if flatAlerts && (words || ringing) {
 		t.Bass, t.Treble = 0, 0
+		t.Peaks = [asp.MaxTonePeaks]asp.Peak{}
 	}
 	if clearer && words {
 		t.Speech = asp.SpeechCut
@@ -1586,6 +1592,34 @@ func (p *Player) SetASP(on bool) bool {
 // SetTone hands the write loop the listener's own shelves. It is the tuning's own stage, so it does
 // nothing on a device playing untuned — there is no chain to put it in.
 func (p *Player) SetTone(t asp.Tone) { p.tone.Store(t) }
+
+// SetAddonTone hands the write loop an add-on's peaking filters (sound.tone, #927), applied in the
+// tuning right after Bass and Treble. Kept separate from SetTone so changing Bass or Treble never
+// clears the add-on's filters and vice versa. Passing nil or an empty slice clears them.
+func (p *Player) SetAddonTone(peaks []asp.Peak) {
+	var arr [asp.MaxTonePeaks]asp.Peak
+	n := min(len(peaks), asp.MaxTonePeaks)
+	copy(arr[:n], peaks[:n])
+	p.addonTone.Store(arr)
+}
+
+// AddonTone is the add-on peaking filters currently handed to the write loop, up to the last non-zero
+// slot (nil when flat).
+func (p *Player) AddonTone() []asp.Peak {
+	arr, _ := p.addonTone.Load().([asp.MaxTonePeaks]asp.Peak)
+	n := 0
+	for i, pk := range arr {
+		if pk != (asp.Peak{}) {
+			n = i + 1
+		}
+	}
+	if n == 0 {
+		return nil
+	}
+	out := make([]asp.Peak, n)
+	copy(out, arr[:n])
+	return out
+}
 
 // SetClearerSpeech turns Clearer speech on or off: while words play, the tuning's low band comes down
 // (asp.SpeechCut). It is the tuning's own stage, so it does nothing where the tuning is off.

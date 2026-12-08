@@ -156,11 +156,14 @@ type Server struct {
 
 	mu                sync.Mutex
 	addons            map[string]*addon
-	holds             int     // keep-awake holds alive, every add-on's
-	screen            Screen  // the display's side of the add-on screen; nil without one (SetScreen)
-	panel             Panel   // direct panel handoff; nil without one (SetPanel)
-	turn              Turn    // the display's side of add-on turn styles; nil without one (SetTurn)
-	skin              Skin    // the display's side of add-on skins; nil without one (SetSkin)
+	holds             int    // keep-awake holds alive, every add-on's
+	screen            Screen // the display's side of the add-on screen; nil without one (SetScreen)
+	panel             Panel  // direct panel handoff; nil without one (SetPanel)
+	turn              Turn   // the display's side of add-on turn styles; nil without one (SetTurn)
+	skin              Skin   // the display's side of add-on skins; nil without one (SetSkin)
+	tone              Tone   // the speaker's side of add-on tone filters; nil without one (SetTone)
+	toneOwner         string // add-on id holding sound.tone, "" when none does
+	toneFilters       []addonapi.ToneFilter
 	panelTaking       string  // add-on id currently inside Panel.Take
 	panelReleasing    int     // count of Panel.Release calls currently in flight
 	panelCancelReason string  // preemption recorded while panelTaking was in flight
@@ -170,6 +173,7 @@ type Server struct {
 
 	awakeMu   sync.Mutex
 	awakeSent bool
+	toneMu    sync.Mutex // serializes Tone.SetTone calls
 
 	logs logLimit
 }
@@ -338,6 +342,7 @@ func (s *Server) Close(id string) {
 	s.screenDrop(a)
 	s.turnDrop(a)
 	s.skinDrop(a)
+	s.toneDrop(a)
 	s.haClose(a)
 	s.libraryClose(a)
 	_ = os.Remove(filepath.Join(a.dir, SocketName))
@@ -518,6 +523,7 @@ func (c *conn) close() {
 			c.s.screenDrop(c.a)
 			c.s.turnDrop(c.a)
 			c.s.skinDrop(c.a)
+			c.s.toneDrop(c.a)
 			c.s.libraryDrop(c.a)
 		}
 	})
