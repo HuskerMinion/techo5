@@ -33,9 +33,10 @@ import (
 // 5 dashboard's cards are a few MB. Past it, the cards used longest ago are let go first.
 const cardKeepBudget = 12 << 20
 
-// cardKeepMost is the largest patch kept, in bytes: a card larger than a quarter of a Show 8's screen
-// is drawn each time.
-const cardKeepMost = 1280 * 800
+// cardKeepMost is the largest patch kept, in bytes: a Show 8's whole screen. The drawer's panel is a
+// card most of the screen tall (1.2 MB of patch on a Show 5), and drawn again under every step of a
+// finger scrolling its rows it took most of a frame.
+const cardKeepMost = 1280 * 800 * 4
 
 // cardSeenWithin is how many cards may be drawn between a card asked for and the same card asked for
 // again for it to be kept: more than a page draws in a frame, far fewer than a page scrolled a while.

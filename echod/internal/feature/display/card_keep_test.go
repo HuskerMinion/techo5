@@ -36,6 +36,11 @@ func TestKeptCardsAreTheCardsDrawn(t *testing.T) {
 		sceneOf(skinCardsPreviewDashboard(), dashAdjusting{entity: "light.floor_lamp", value: 30}),
 		sceneOf(moved, dashAdjusting{}),
 	}
+	for i := 0; i < 3; i++ {
+		d := sceneOf(moved, dashAdjusting{})
+		d.showDrawer = true
+		frames = append(frames, d)
+	}
 
 	check := func(t *testing.T) {
 		applyTheme(current())
@@ -147,6 +152,8 @@ func BenchmarkDashboardFrame(b *testing.B) {
 	applyTheme(current())
 	s := scene{now: time.Date(2026, 10, 4, 14, 7, 0, 0, time.Local), phase: "idle", showDash: true,
 		dashMode: config.DashboardDrawn, drawn: skinCardsPreviewDashboard()}
+	b.Run("drawer/drawn", func(b *testing.B) { benchDrawer(b, true) })
+	b.Run("drawer/kept", func(b *testing.B) { benchDrawer(b, false) })
 	for _, scroll := range []bool{false, true} {
 		for _, off := range []bool{true, false} {
 			name := "slide/kept"
@@ -172,5 +179,19 @@ func BenchmarkDashboardFrame(b *testing.B) {
 				s.dashScroll, s.dashAdjust = 0, dashAdjusting{}
 			})
 		}
+	}
+}
+
+// benchDrawer is a frame of the drawer over the drawn dashboard in Field notes, the cards drawn each
+// time (off) or copied back.
+func benchDrawer(b *testing.B, off bool) {
+	s := scene{now: time.Date(2026, 10, 4, 14, 7, 0, 0, time.Local), phase: "idle", showDash: true,
+		dashMode: config.DashboardDrawn, drawn: skinCardsPreviewDashboard(), showDrawer: true}
+	r := newRenderer(image.NewRGBA(image.Rect(0, 0, showWide, showHigh)))
+	r.kept.off = off
+	r.draw(s)
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		r.draw(s)
 	}
 }
