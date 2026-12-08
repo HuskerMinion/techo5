@@ -17,11 +17,11 @@ import (
 // first frame, again unchanged (kept the second time, copied back the third), and after a slide moved a
 // tile's level and turned a tile off.
 func TestKeptCardsAreTheCardsDrawn(t *testing.T) {
+	// The palette and the preview skin are put back as they were, not worked out again from the
+	// config: the tests after these draw the goldens from the state these found.
+	keepPalette(t)
 	oldPreview := skinPreview
-	t.Cleanup(func() {
-		skinPreview = oldPreview
-		applyTheme(current())
-	})
+	t.Cleanup(func() { skinPreview = oldPreview })
 	at := time.Date(2026, 10, 4, 14, 7, 0, 0, time.Local)
 	sceneOf := func(d dashboard.Drawn, adj dashAdjusting) scene {
 		return scene{now: at, phase: "idle", showDash: true, dashMode: config.DashboardDrawn, drawn: d, dashAdjust: adj}
@@ -88,11 +88,11 @@ func TestKeptCardsAreTheCardsDrawn(t *testing.T) {
 // A page that moves every frame (scrolling) keeps nothing, so it costs no more than drawing; another
 // pack lets go of every card kept with the one before, and that pack with them.
 func TestScrollingKeepsNothingAndAnotherPackLetsGo(t *testing.T) {
+	// The palette and the preview skin are put back as they were, not worked out again from the
+	// config: the tests after these draw the goldens from the state these found.
+	keepPalette(t)
 	oldPreview := skinPreview
-	t.Cleanup(func() {
-		skinPreview = oldPreview
-		applyTheme(current())
-	})
+	t.Cleanup(func() { skinPreview = oldPreview })
 	skinPreview = skinFieldNotes
 	applyTheme(current())
 	s := scene{now: time.Date(2026, 10, 4, 14, 7, 0, 0, time.Local), phase: "idle", showDash: true,
@@ -147,7 +147,8 @@ func TestKeptCardsStayWithinTheirBudget(t *testing.T) {
 // and copied back.
 func BenchmarkDashboardFrame(b *testing.B) {
 	oldPreview := skinPreview
-	defer func() { skinPreview = oldPreview; applyTheme(current()) }()
+	w, a, c, d, e := walnut, amber, cream, dim, ember
+	defer func() { skinPreview, walnut, amber, cream, dim, ember = oldPreview, w, a, c, d, e }()
 	skinPreview = skinFieldNotes
 	applyTheme(current())
 	s := scene{now: time.Date(2026, 10, 4, 14, 7, 0, 0, time.Local), phase: "idle", showDash: true,

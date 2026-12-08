@@ -15,11 +15,11 @@ import (
 // drawing it gives while it has not changed; what changed on it shows once underFor has gone by; with
 // the drawer away the page is drawn as ever and nothing is kept.
 func TestThePageUnderTheDrawerIsKeptForASecond(t *testing.T) {
+	// The palette and the preview skin are put back as they were, not worked out again from the
+	// config: the tests after these draw the goldens from the state these found.
+	keepPalette(t)
 	oldPreview := skinPreview
-	t.Cleanup(func() {
-		skinPreview = oldPreview
-		applyTheme(current())
-	})
+	t.Cleanup(func() { skinPreview = oldPreview })
 	skinPreview = skinFieldNotes
 	applyTheme(current())
 	at := time.Date(2026, 10, 4, 14, 7, 0, 0, time.Local)
