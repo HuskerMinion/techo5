@@ -1385,7 +1385,7 @@ func strokeSkip(py, x0, y0, x1, y1, rad, w float64) (skipFrom, skipTo int) {
 	}
 	// qx at most lx: |px - cx| at most m.
 	m := (x1-x0)/2 - rad + lx
-	if m < 0 {
+	if !(m >= 0) { // NaN too
 		return 1, 0
 	}
 	cx := (x0 + x1) / 2
@@ -1452,9 +1452,9 @@ func (r *paint) roundShadowIn(b image.Rectangle, rad, blur float64, dy int, alph
 
 // shadowFlat is the run of pixels x, flatFrom up to and including flatTo, on the row whose pixel
 // centers are at py, where rrDist is the same for every pixel: where qx is at most qy and at most 0,
-// it is qy - rad whatever qx is (the square root of qy squared being qy exactly). A pixel short at each
-// end, so a rounding of qx at the edge of the run cannot take in one where it is not. flatFrom is past
-// flatTo when the row has no such run.
+// ox is 0 and max(qx, qy) is qy, so rrDist works out the very same expression on the row's qy at every
+// x. A pixel short at each end, so a rounding of qx at the edge of the run cannot take in one where it
+// is not. flatFrom is past flatTo when the row has no such run.
 func shadowFlat(py, x0, y0, x1, y1, rad float64) (flatFrom, flatTo int) {
 	if math.IsNaN(rad) {
 		return 1, 0

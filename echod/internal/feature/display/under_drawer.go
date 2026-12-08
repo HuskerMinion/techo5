@@ -35,7 +35,6 @@ type underKept struct {
 // under underFor ago that was drawn for the same page.
 func (r *renderer) underDrawer(s scene, page func()) {
 	if !s.showDrawer {
-		r.under = underKept{}
 		page()
 		return
 	}

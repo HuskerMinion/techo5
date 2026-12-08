@@ -59,3 +59,24 @@ func TestKeptGlyphsAreTheGlyphsDrawn(t *testing.T) {
 		}
 	}
 }
+
+// A character no font has is drawn as its .notdef box frame after frame, not as a solid block once its
+// glyph was kept.
+func TestAMissingCharacterIsDrawnAlikeEveryTime(t *testing.T) {
+	for _, value := range []string{"", "inter"} {
+		f, err := Face(value, false, 21)
+		if err != nil {
+			t.Fatalf("%q: %v", value, err)
+		}
+		draw1 := func() []byte {
+			img := image.NewRGBA(image.Rect(0, 0, 200, 60))
+			draw.Draw(img, img.Rect, image.Black, image.Point{}, draw.Src)
+			DrawString(img, image.White, f, fixed.P(10, 40), "a\U0010FFFD\u4e2db")
+			return img.Pix
+		}
+		first, second, third := draw1(), draw1(), draw1()
+		if !bytes.Equal(first, second) || !bytes.Equal(second, third) {
+			t.Errorf("%q: a missing character drawn again is not as it was drawn first", value)
+		}
+	}
+}

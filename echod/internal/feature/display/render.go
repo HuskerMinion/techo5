@@ -729,6 +729,11 @@ func (r *renderer) useFont() {
 // draw composes a whole frame. Everything is repainted: the canvas is small and a full paint is
 // simpler than tracking what changed.
 func (r *renderer) draw(s scene) {
+	if !s.showDrawer {
+		// What the drawer keeps (under_drawer.go, its copy of the frame) is let go with it, whichever
+		// page comes up after.
+		r.under, r.drawerUnder = underKept{}, nil
+	}
 	// Published at the very end, after every overlay: cleared here, it left the list without its
 	// fingers for as long as each frame took to draw. A finger coming down asks for a frame (the press,
 	// press.go), and a tap lifts before a slow page (the Dashboard style on a Fire tablet) is done, so
@@ -994,6 +999,11 @@ func (r *renderer) draw(s scene) {
 		return
 	}
 	if s.showDash {
+		if s.showDrawer {
+			// Off before the page, as over the clock: a tile pressed under the drawer would be drawn
+			// pressed, and kept so for as long as the page is (under_drawer.go).
+			r.press.on = false
+		}
 		r.underDrawer(s, func() { r.dashboardPage(s) })
 		if s.showDrawer {
 			// Over the dashboard as over the clock: the page stays behind it.

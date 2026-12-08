@@ -16,6 +16,8 @@ import (
 // moves them to the dot. glyphKeepMost bounds how many a Stack keeps; past it they all go.
 const glyphKeepMost = 2048
 
+// glyphKey's face is a map key, so a face must be comparable: every one a Stack or watched is made of
+// is a pointer (*opentype.Face) or a struct of one.
 type glyphKey struct {
 	face   font.Face
 	r      rune
@@ -32,11 +34,16 @@ type glyphKept struct {
 // glyphKeep is the glyphs a face drew lately. Its methods are for one caller at a time: a Stack's
 // under its lock, a watched face's under its own (glyphLocked).
 type glyphKeep struct {
-	m map[glyphKey]*glyphKept
+	m     map[glyphKey]*glyphKept
+	bytes int // the kept masks' pixels
 }
 
+// glyphKeepBytes bounds the kept masks' pixels for a face, as glyphKeepMost does their number: a
+// large clock's glyphs are tens of KB each.
+const glyphKeepBytes = 4 << 20
+
 // drop lets every kept glyph go.
-func (g *glyphKeep) drop() { g.m = nil }
+func (g *glyphKeep) drop() { g.m, g.bytes = nil, 0 }
 
 // glyph is f's Glyph for r at dot, from what is kept when f drew r at a dot with the same fraction
 // before, the kept mask moved to dot.
@@ -60,8 +67,11 @@ func (g *glyphKeep) glyph(f font.Face, dot fixed.Point26_6, r rune) (dr image.Re
 // as the face's own changes with its next glyph. A mask of another kind than *image.Alpha is not kept.
 func (g *glyphKeep) keep(key glyphKey, whole image.Point, dr image.Rectangle, mask image.Image, maskp image.Point,
 	advance fixed.Int26_6, ok bool) {
+	// The mask is kept whether or not the face has the character: one it lacks (ok false) still comes
+	// with its .notdef box to draw, and the callers draw whatever dr says, ok or not. Kept without its
+	// mask, that box came back as a block filled solid.
 	k := &glyphKept{dr: dr.Sub(whole), advance: advance, ok: ok}
-	if ok && !dr.Empty() {
+	if !dr.Empty() {
 		a, isAlpha := mask.(*image.Alpha)
 		if !isAlpha {
 			return
@@ -72,13 +82,18 @@ func (g *glyphKeep) keep(key glyphKey, whole image.Point, dr image.Rectangle, ma
 			copy(m.Pix[y*m.Stride:y*m.Stride+dr.Dx()], a.Pix[i:i+dr.Dx()])
 		}
 		k.mask = m
-	} else if ok {
+	} else if mask != nil {
 		k.mask = image.NewAlpha(image.Rectangle{})
 	}
-	if g.m == nil || len(g.m) >= glyphKeepMost {
-		g.m = map[glyphKey]*glyphKept{}
+	size := 0
+	if k.mask != nil {
+		size = len(k.mask.Pix)
+	}
+	if g.m == nil || len(g.m) >= glyphKeepMost || g.bytes+size > glyphKeepBytes {
+		g.m, g.bytes = map[glyphKey]*glyphKept{}, 0
 	}
 	g.m[key] = k
+	g.bytes += size
 }
 
 // glyphLocked is a glyphKeep with a lock of its own, for a face that has none (watched).
