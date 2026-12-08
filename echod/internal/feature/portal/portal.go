@@ -23,11 +23,13 @@
 // internet: never into the tailnet, and not to the network's other devices. Only the first phone given
 // an address gets past the fence (plan.firewall and lockRules have the rules).
 //
-// Which devices: the hotspot is Amazon's ap0 beside wlan0, which a Show 5 1st gen has (and the Show 8
-// 1st gen, on the same chip). It is offered wherever ap0 is there along with the tools, and taken back
-// for the rest of the boot the first time it fails to come up, so a device whose ap0 does not work as an
-// access point says what the network wants and how else to get on, without the button. The tablets,
-// whose Wi-Fi is Android's, do without it entirely.
+// Which devices: the hotspot is Amazon's ap0 beside wlan0, which a Show 5 1st gen has (and the Show 5
+// 2nd gen and Show 8 1st gen, on the same MT7668 chip). On MT7668 boards the Wi-Fi driver runs without
+// its Wi-Fi Direct side by default (which nearby Apple devices' AirDrop flooded, #917) and switches it
+// on when someone starts the hotspot, which takes about half a minute. Elsewhere it is offered wherever
+// ap0 is there along with the tools, and taken back for the rest of the boot the first time it fails to
+// come up, so a device whose ap0 does not work as an access point says what the network wants and how
+// else to get on, without the button. The tablets, whose Wi-Fi is Android's, do without it entirely.
 //
 // An Echo Dot 3rd gen and an Echo Input have the same ap0 and no screen: a hold of the action button
 // starts the hotspot there, and the Dot says its name and password aloud (device.go). An Echo Dot 2nd gen
@@ -40,6 +42,7 @@ package portal
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net"
 	"runtime"
@@ -93,6 +96,9 @@ const (
 	// and how long it says one could not start.
 	shownFor  = 15 * time.Second
 	failedFor = 2 * time.Minute
+	// wifiAPTimeout is how long wifiAPScript has to reload mt76x8_wlan, rejoin Wi-Fi and bring up ap0.
+	// A reload takes about half a minute offline; 90 s leaves room for a slow association or DHCP lease.
+	wifiAPTimeout = 90 * time.Second
 )
 
 // Phase is where a hotspot is.
@@ -266,7 +272,8 @@ func (p *Portal) State() State {
 	return st
 }
 
-// capableLocked is whether a hotspot can be opened here: ap0 there, the tools in the image, and no
+// capableLocked is whether a hotspot can be opened here: ap0 there (or reloadable through
+// wifiAPScript while the MT7668 P2P-off override is in effect), the tools in the image, and no
 // failure to come up this boot.
 func (p *Portal) capableLocked() bool {
 	if p.failed || !p.hotspot() {
@@ -286,7 +293,23 @@ func (p *Portal) capableLocked() bool {
 		// p2p0, or the node that makes it.
 		return p.h.exists("/sys/class/net/"+p.ap.iface) || p.h.exists(wmtWifi)
 	}
-	return p.h.exists("/sys/class/net/"+p.ap.iface) || p.radioLocked() > 0
+	if p.h.exists("/sys/class/net/" + p.ap.iface) {
+		return true
+	}
+	if p.h.exists(wifiCfgFile) {
+		// MT7668 running with RegP2pIfAtProbe 0: ap0 comes back only by reloading the driver through
+		// wifiAPScript, never by adding a virtual interface with iw (which panics the kernel).
+		return p.ap.iface == defaultAP && p.h.exists(wifiAPScript)
+	}
+	return p.radioLocked() > 0
+}
+
+// needsWifiAP is whether ap0 is absent because boot.sh loaded mt76x8_wlan with RegP2pIfAtProbe 0
+// (wifiCfgFile) and wifiAPScript must reload the driver before planning the hotspot.
+func (p *Portal) needsWifiAP() bool {
+	return !p.ap.supplicant && p.ap.iface == defaultAP &&
+		!p.h.exists("/sys/class/net/"+p.ap.iface) &&
+		p.h.exists(wifiAPScript) && p.h.exists(wifiCfgFile)
 }
 
 // apProgram is what runs the access point here: hostapd, or wpa_supplicant (apWay.supplicant).
@@ -550,11 +573,57 @@ func backoff(n int) time.Duration {
 
 // open opens a hotspot for the press that asked for one.
 func (p *Portal) open(ctx context.Context, now time.Time, l link) {
-	pl, err := p.plan(ctx)
-	var s *session
+	var (
+		pl   plan
+		s    *session
+		err  error
+		held bool
+	)
+	if p.needsWifiAP() {
+		// Hold the keeper flag before reloading the driver (wifi-ap.sh holds its own lock too) so
+		// nothing interferes while wlan0 drops and rejoins (~30 s).
+		p.h.hold(true)
+		held = true
+		slog.Info("portal: reloading Wi-Fi driver to enable ap0 for hotspot")
+		apCtx, cancel := context.WithTimeout(ctx, wifiAPTimeout)
+		_, err = p.h.run(apCtx, wifiAPScript)
+		cancel()
+		if err != nil {
+			err = fmt.Errorf("portal: enabling ap0: %w", err)
+		} else if !p.h.exists("/sys/class/net/" + p.ap.iface) {
+			err = errors.New("portal: wifi-ap.sh succeeded but ap0 is still missing")
+		}
+		if err == nil {
+			// The driver was reloaded: discard any cached phy state and keep lastLink in step if
+			// wlan0 rejoined the same network with a new address so detection survives the blip.
+			cur := p.link(ctx)
+			p.mu.Lock()
+			p.radio = 0
+			if cur.network != "" && cur.network == l.network && cur.address != "" {
+				p.lastLink = cur
+			}
+			canceled := p.cancel || p.st.Hotspot.Phase != Starting
+			if canceled {
+				p.cancel = false
+			}
+			p.mu.Unlock()
+			if canceled {
+				p.h.hold(false)
+				slog.Info("portal: hotspot stopped", "why", "canceled", "phones", 0)
+				Stopped.Emit(StopCanceled)
+				return
+			}
+		}
+	}
+	if err == nil {
+		pl, err = p.plan(ctx)
+	}
 	if err == nil {
 		s, err = openSession(ctx, p.h, pl)
+	} else if held {
+		p.h.hold(false)
 	}
+	now = p.now()
 	p.mu.Lock()
 	if err != nil {
 		// The network's channel or its name servers are this network's, not the radio's: the next network
@@ -652,6 +721,8 @@ func (p *Portal) plan(ctx context.Context) (plan, error) {
 	case p.h.exists("/sys/class/net/" + p.ap.iface):
 	case p.ap.supplicant:
 		pl.wakeP2P = true
+	case p.h.exists(wifiCfgFile):
+		return plan{}, errors.New("portal: ap0 is missing while the MT7668 P2P-off override is active")
 	default:
 		pl.makeAP, pl.apMAC = true, apMACFor(p.mac())
 		if pl.apMAC == "" {

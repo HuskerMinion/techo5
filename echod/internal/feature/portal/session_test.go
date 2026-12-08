@@ -1068,3 +1068,155 @@ func TestMadeAPThatStays(t *testing.T) {
 		t.Error("cleanup left the mark after ap0 went")
 	}
 }
+
+// On MT7668 boards with RegP2pIfAtProbe 0 in effect (wifi.cfg and wifi-ap.sh present, ap0 absent),
+// the portal still reports capable, runs wifi-ap.sh with a generous timeout before planning/hostapd,
+// keeps the detected sign-in state across the ~30 s link drop and new address, and never adds ap0
+// with iw.
+func TestWifiAPHelperBeforeStart(t *testing.T) {
+	tp := newTestPortal()
+	tp.f.noAP = true
+	tp.f.files[wifiAPScript] = nil
+	tp.f.files[wifiCfgFile] = []byte("RegP2pIfAtProbe 0\n")
+	var heldDuringHelper bool
+	tp.f.onWifiAP = func() {
+		tp.f.mu.Lock()
+		heldDuringHelper = tp.f.held
+		tp.f.mu.Unlock()
+		tp.mu.Lock()
+		tp.at = tp.at.Add(30 * time.Second)
+		tp.net = link{network: "Example Inn", address: "192.0.2.99"}
+		tp.mu.Unlock()
+	}
+	tp.detected(t)
+	if !tp.State().Capable {
+		t.Fatal("MT7668 with P2P-off override and wifi-ap.sh was not offered the hotspot")
+	}
+	if !tp.StartFromScreen() {
+		t.Fatal("the press did not start it")
+	}
+	tp.after(0)
+	if !heldDuringHelper {
+		t.Error("the Wi-Fi keeper's flag was not held while wifi-ap.sh ran")
+	}
+	if tp.f.wifiAPDeadline < 60*time.Second {
+		t.Errorf("wifi-ap.sh deadline = %v, want at least 60s", tp.f.wifiAPDeadline)
+	}
+	st := tp.State()
+	if st.Hotspot.Phase != Running || !st.Detected || st.Episode != 1 {
+		t.Fatalf("after reload start: %+v", st)
+	}
+	tp.mu.Lock()
+	wantUntil := tp.at.Add(lifetime)
+	tp.mu.Unlock()
+	if !st.Hotspot.Until.Equal(wantUntil) {
+		t.Errorf("Until = %v, want %v (full lifetime after reload)", st.Hotspot.Until, wantUntil)
+	}
+	cmds := tp.f.commands()
+	helperAt := slices.Index(cmds, wifiAPScript)
+	hostapdAt := -1
+	for i, c := range cmds {
+		if strings.HasPrefix(c, "start hostapd") {
+			hostapdAt = i
+			break
+		}
+	}
+	if helperAt < 0 || hostapdAt < 0 || helperAt > hostapdAt {
+		t.Fatalf("wifi-ap.sh did not run before hostapd:\n%s", strings.Join(cmds, "\n"))
+	}
+	for _, c := range cmds {
+		if strings.Contains(c, "interface add") {
+			t.Errorf("tried to add ap0 with iw on MT7668: %s", c)
+		}
+	}
+	// A transient unknown verdict right after the reload must neither cancel nor mark online.
+	tp.answer(unknown)
+	tp.after(tick)
+	if st := tp.State(); st.Hotspot.Phase != Running || !st.Detected {
+		t.Errorf("transient unknown after reload disrupted session: %+v", st)
+	}
+	tp.Cancel()
+	tp.after(0)
+	left(t, tp.f)
+	// Detection survives the reload's new IP address once the hotspot stops.
+	tp.after(tick)
+	if st := tp.State(); !st.Detected || st.Episode != 1 {
+		t.Errorf("detected state lost after reload and cancel: %+v", st)
+	}
+}
+
+// When wifi-ap.sh fails, or exits 0 without ap0 appearing, the hotspot fails cleanly, releases the
+// keeper flag, never starts hostapd or iw interface add, and takes the button back for this boot.
+// When the P2P-off override is present without wifi-ap.sh, the hotspot is not offered at all.
+func TestWifiAPHelperFailures(t *testing.T) {
+	for _, c := range []struct {
+		name     string
+		fail     bool
+		noCreate bool
+	}{
+		{name: "helper fails", fail: true},
+		{name: "ap0 still missing", noCreate: true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			tp := newTestPortal()
+			tp.f.noAP = true
+			tp.f.files[wifiAPScript] = nil
+			tp.f.files[wifiCfgFile] = []byte("RegP2pIfAtProbe 0\n")
+			if c.fail {
+				tp.f.failCmd = wifiAPScript
+			}
+			tp.f.wifiAPNoCreate = c.noCreate
+			tp.detected(t)
+			if !tp.StartFromScreen() {
+				t.Fatal("not started")
+			}
+			tp.after(0)
+			st := tp.State()
+			if st.Hotspot.Phase != Failed || st.Capable || !st.Detected {
+				t.Errorf("after failure: %+v", st)
+			}
+			if tp.f.held {
+				t.Error("the Wi-Fi keeper's flag was left held after failure")
+			}
+			for _, cmd := range tp.f.commands() {
+				if strings.HasPrefix(cmd, "start hostapd") || strings.Contains(cmd, "interface add") {
+					t.Errorf("should not have run after helper failure: %s", cmd)
+				}
+			}
+			if tp.StartFromScreen() {
+				t.Error("started again after failing")
+			}
+		})
+	}
+
+	// Override active without wifi-ap.sh: never fall back to iw interface add ap0 even if iw lists AP.
+	tp := newTestPortal()
+	tp.f.noAP = true
+	tp.f.files[wifiCfgFile] = []byte("RegP2pIfAtProbe 0\n")
+	tp.f.iwList = "Wiphy phy0\n\tSupported interface modes:\n\t\t * managed\n\t\t * AP\n"
+	tp.detected(t)
+	if tp.State().Capable || tp.StartFromScreen() {
+		t.Error("offered hotspot with wifi.cfg override but no wifi-ap.sh")
+	}
+}
+
+// When ap0 already exists, wifi-ap.sh is not run even if the helper and wifi.cfg are present.
+func TestWifiAPNotRunWhenAPExists(t *testing.T) {
+	tp := newTestPortal()
+	tp.f.files[wifiAPScript] = nil
+	tp.f.files[wifiCfgFile] = []byte("RegP2pIfAtProbe 0\n")
+	tp.detected(t)
+	if !tp.StartFromScreen() {
+		t.Fatal("not started")
+	}
+	tp.after(0)
+	if tp.State().Hotspot.Phase != Running {
+		t.Fatalf("hotspot not running: %+v", tp.State().Hotspot)
+	}
+	if slices.Contains(tp.f.commands(), wifiAPScript) {
+		t.Errorf("wifi-ap.sh ran even though ap0 already existed:\n%s", strings.Join(tp.f.commands(), "\n"))
+	}
+	tp.Cancel()
+	tp.after(0)
+	left(t, tp.f)
+}

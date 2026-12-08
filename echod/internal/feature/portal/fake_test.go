@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 )
 
 // The tests are of a device that may open the hotspot, whatever the build: a Dot build's is the Dot 3's
@@ -17,26 +18,29 @@ func init() { hotspotHere = func() bool { return true } }
 // fakeHost is a device for the tests: it records every command and process, keeps its files in memory,
 // and fails a command, or brings hostapd up or not, as a test says.
 type fakeHost struct {
-	mu      sync.Mutex
-	cmds    [][]string
-	files   map[string][]byte
-	modes   map[string]os.FileMode
-	procs   map[string]*fakeProc
-	held    bool
-	ended   []string
-	noAP    bool   // ap0 is not there
-	iwList  string // what `iw list` says
-	silent  bool   // hostapd never says AP-ENABLED
-	failCmd string // a command line containing this fails
-	taken   []*net.IPNet
-	chains  map[string]bool   // the hotspot's chains that exist, by "command table name"
-	tops    map[string]string // what `-S` lists for a built-in chain, by "command table chain"
-	owners  map[string]string // who a file was given to (chown), "user:group"
-	keepX   bool              // -X never takes a chain out
-	stuck   bool              // ip_forward cannot be turned off
-	noP2P   bool              // wmtWifi takes S but no p2p0 comes
-	wmt     []string          // what was written to wmtWifi
-	checks  int
+	mu             sync.Mutex
+	cmds           [][]string
+	files          map[string][]byte
+	modes          map[string]os.FileMode
+	procs          map[string]*fakeProc
+	held           bool
+	ended          []string
+	noAP           bool   // ap0 is not there
+	iwList         string // what `iw list` says
+	silent         bool   // hostapd never says AP-ENABLED
+	failCmd        string // a command line containing this fails
+	taken          []*net.IPNet
+	chains         map[string]bool   // the hotspot's chains that exist, by "command table name"
+	tops           map[string]string // what `-S` lists for a built-in chain, by "command table chain"
+	owners         map[string]string // who a file was given to (chown), "user:group"
+	keepX          bool              // -X never takes a chain out
+	stuck          bool              // ip_forward cannot be turned off
+	noP2P          bool              // wmtWifi takes S but no p2p0 comes
+	wmt            []string          // what was written to wmtWifi
+	wifiAPNoCreate bool              // wifiAPScript exits 0 without making ap0
+	wifiAPDeadline time.Duration     // remaining deadline seen on ctx when wifiAPScript ran
+	onWifiAP       func()            // optional hook run when wifiAPScript runs
+	checks         int
 }
 
 func newFakeHost() *fakeHost {
@@ -56,14 +60,30 @@ func newFakeHost() *fakeHost {
 	}
 }
 
-func (f *fakeHost) run(_ context.Context, name string, args ...string) (string, error) {
+func (f *fakeHost) run(ctx context.Context, name string, args ...string) (string, error) {
 	f.mu.Lock()
-	defer f.mu.Unlock()
 	line := append([]string{name}, args...)
 	f.cmds = append(f.cmds, line)
 	if f.failCmd != "" && strings.Contains(strings.Join(line, " "), f.failCmd) {
+		f.mu.Unlock()
 		return "", errors.New("refused")
 	}
+	if name == wifiAPScript {
+		if dl, ok := ctx.Deadline(); ok {
+			f.wifiAPDeadline = time.Until(dl)
+		}
+		if !f.wifiAPNoCreate {
+			f.noAP = false
+			delete(f.files, wifiCfgFile)
+		}
+		hook := f.onWifiAP
+		f.mu.Unlock()
+		if hook != nil {
+			hook()
+		}
+		return "", nil
+	}
+	defer f.mu.Unlock()
 	switch strings.Join(line, " ") {
 	case "iw dev wlan0 link":
 		return "Connected to 02:00:00:00:00:01 (on wlan0)\n\tSSID: Example Inn\n\tfreq: 5180\n", nil
@@ -216,6 +236,8 @@ func (f *fakeHost) removeAll(path string) error {
 
 func (f *fakeHost) exists(path string) bool {
 	if path == "/sys/class/net/"+defaultAP {
+		f.mu.Lock()
+		defer f.mu.Unlock()
 		return !f.noAP
 	}
 	_, err := f.read(path)

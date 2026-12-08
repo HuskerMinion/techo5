@@ -2957,9 +2957,11 @@ What it can and can't reach:
 - Nothing is written to the device's storage, and the logs say only when it started and stopped and
   how many phones joined.
 
-Which devices: the Echo Show 5 1st gen has been tried. The Echo Show 8 1st gen has the same Wi-Fi chip
-and should work. Others get the button only if their Wi-Fi has the second interface it needs (`ap0`);
-on a device where it won't start, the screen says so once and from then on shows only the notice. The
+Which devices: the Echo Show 5 1st gen has been tried. The Echo Show 5 2nd gen and Echo Show 8 1st gen
+have the same MT7668 Wi-Fi chip. On MT7668 boards the Wi-Fi driver runs without its Wi-Fi Direct side
+(which nearby Apple devices' AirDrop flooded, #917) and switches it on when you start the hotspot, which
+takes about half a minute. Others get the button only if their Wi-Fi has the second interface it needs
+(`ap0`); on a device where it won't start, the screen says so once and from then on shows only the notice. The
 Echo Spot does the same on its round screen, with the code, the network's name and the password one
 above the other. Its network is on the same channel as the Spot's own Wi-Fi, so on a 5 GHz network the
 phone joins it on 5 GHz, and on one of the 5 GHz channels shared with weather radar it can't start (the
