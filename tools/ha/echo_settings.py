@@ -11,7 +11,8 @@ their entities, and writes two files:
   echo_settings_package.yaml     copy into /config/packages (helpers and scripts)
 
 Nothing is changed in Home Assistant unless you pass --push, which saves the dashboard (only) under
-the address /echo-settings. Python 3 standard library only.
+the address /echo-settings. --language es writes the dashboard's words in Spanish (see LANGUAGES); the
+entities and the package stay as they are. Python 3 standard library only.
 """
 import argparse
 import base64
@@ -224,6 +225,246 @@ COLUMNS = [
 # Sections left out of the Compare view (live values, not settings).
 NO_COMPARE = {'Status', 'Bluetooth', 'Phone & calls'}
 
+# ---------------------------------------------------------------------------------------------------
+# The dashboard's words in other languages, for --language (#673). One table: the English text, then a
+# column for each language in LANGUAGES, in that order. The codes are Screen language's, and the words
+# follow the screen's catalog where it names the same setting in the same sense. A text a language lacks stays in English.
+# Only what the dashboard shows is translated: entity names, select options and the package stay as
+# they are, since Home Assistant matches them. To add a language, add its code to LANGUAGES and a
+# column to every row.
+LANGUAGES = ('es',)
+ONLY_HERE = '(this device only)'
+LABELS = {
+    # Views, top of the page and the updates cards
+    'Echo Settings': ['Ajustes de los Echo'],
+    'Settings': ['Ajustes'],
+    'Compare': ['Comparar'],
+    'Device': ['Dispositivo'],
+    'All devices': ['Todos los dispositivos'],
+    'Copy all to others': ['Copiar todo a los demás'],
+    'Pick a device and change its settings below. Turn on "All devices" to copy each change to every '
+    'other device that has the setting': [
+        'Elige un dispositivo y cambia sus ajustes aquí abajo. Activa «Todos los dispositivos» para copiar '
+        'cada cambio a los demás dispositivos que tengan ese ajuste'],
+    '(%s are never included).': ['(%s nunca se incluyen).'],
+    'Copy every copyable setting from the selected device to all the other devices? ': [
+        '¿Copiar todos los ajustes que se pueden copiar del dispositivo elegido a los demás dispositivos? '],
+    'Excludes %s. ': ['Excepto %s. '],
+    '(Mute, screen, LED ring, Bluetooth, SSH, setup and web access and CPU cores are never copied.)': [
+        '(El silencio, la pantalla, el anillo LED, el Bluetooth, el SSH, la página de configuración, el '
+        'acceso web y los núcleos de CPU nunca se copian.)'],
+    '**All devices is ON.** Changes you make below to **%(device)s** are copied to the other devices. '
+    'Settings marked *%(only)s* are never copied': [
+        '**«Todos los dispositivos» está ACTIVADO.** Los cambios que hagas aquí abajo en **%(device)s** se '
+        'copian a los demás dispositivos. Los ajustes marcados *%(only)s* nunca se copian'],
+    ', and %s are left out entirely.': [', y %s se quedan fuera del todo.'],
+    'Last copy:': ['Última copia:'],
+    '**%(n)s of %(total)s devices have an update:** ': ['**%(n)s de %(total)s dispositivos tienen actualización:** '],
+    '**All %(total)s devices are up to date.**': ['**Los %(total)s dispositivos están al día.**'],
+    'Update all devices': ['Actualizar todos'],
+    'Install firmware updates on every device that has one? They start 3 seconds apart and each device '
+    'restarts, so voice and audio drop out on it for a minute.': [
+        '¿Instalar el firmware nuevo en todos los dispositivos que lo tengan? Empiezan con 3 segundos de '
+        'diferencia y cada uno se reinicia, así que la voz y el audio se cortan en él durante un minuto.'],
+    'Check all for updates': ['Buscar actualizaciones en todos'],
+    'Updates:': ['Actualizaciones:'],
+    'Compare all devices': ['Comparar todos los dispositivos'],
+    "(!) = the devices don't all match. - = that device doesn't have this setting.": [
+        '(!) = los dispositivos no coinciden. - = ese dispositivo no tiene este ajuste.'],
+    'Setting': ['Ajuste'],
+    ONLY_HERE: ['(solo este dispositivo)'],
+
+    # Section titles and their notes
+    'Voice': ['Voz'],
+    'Main wake word and how the assistant listens and replies.': [
+        'Palabra de activación principal y cómo escucha y responde el asistente.'],
+    'Voice sounds & effects': ['Sonidos y efectos de voz'],
+    'Tones and ring/screen effects for wake word 1.': [
+        'Tonos y efectos del anillo y la pantalla para la palabra de activación 1.'],
+    'Second wake word': ['Segunda palabra de activación'],
+    'Optional second wake word with its own assistant.': [
+        'Segunda palabra de activación opcional, con su propio asistente.'],
+    'Microphone': ['Micrófono'],
+    'Mute never copies to other devices.': ['El silencio nunca se copia a otros dispositivos.'],
+    'Sound': ['Sonido'],
+    'Speaker tone and what music does while you talk.': ['Tono del altavoz y qué hace la música mientras hablas.'],
+    'Light ring': ['Anillo de luz'],
+    'The LED ring toggle itself never copies.': ['El interruptor del anillo LED nunca se copia.'],
+    'Screen': ['Pantalla'],
+    'Devices with a screen only. Screen power and brightness never copy.': [
+        'Solo dispositivos con pantalla. El encendido y el brillo de la pantalla nunca se copian.'],
+    'Weather & alarms': ['Tiempo y alarmas'],
+    'Calendar on screen': ['Calendario en pantalla'],
+    'Devices with a screen only.': ['Solo dispositivos con pantalla.'],
+    'Phone & calls': ['Teléfono y llamadas'],
+    'Bluetooth': ['Bluetooth'],
+    'Per device only, never copied.': ['Solo por dispositivo, nunca se copia.'],
+    'Firmware & system': ['Firmware y sistema'],
+    'Only the metrics interval copies to other devices.': [
+        'Solo el intervalo de métricas se copia a otros dispositivos.'],
+    'Status': ['Estado'],
+    'Remote access & security': ['Acceso remoto y seguridad'],
+    'Per device only, never copied. Keep these off unless you need them.': [
+        'Solo por dispositivo, nunca se copian. Déjalos apagados si no los necesitas.'],
+
+    # Rows
+    'Wake word': ['Palabra de activación'],
+    'Assistant': ['Asistente'],
+    'Wake word sensitivity': ['Sensibilidad de la palabra de activación'],
+    'Finished speaking detection': ['Detección de fin de frase'],
+    'Follow-up time': ['Tiempo para seguir hablando'],
+    'Follow-ups in a row': ['Seguimientos seguidos'],
+    'Max listening time': ['Tiempo máximo escuchando'],
+    'Max thinking time': ['Tiempo máximo pensando'],
+    'Reply buffer': ['Búfer de la respuesta'],
+    'Reply delivery': ['Entrega de la respuesta'],
+    'Recordings kept': ['Grabaciones guardadas'],
+    'Wake word tone': ['Tono de la palabra de activación'],
+    'Follow-up tone': ['Tono para seguir hablando'],
+    'Wake word effect': ['Efecto de la palabra de activación'],
+    'Thinking effect': ['Efecto al pensar'],
+    'Replying effect': ['Efecto al responder'],
+    'Wake word 2': ['Palabra de activación 2'],
+    'Assistant 2': ['Asistente 2'],
+    'Mute': ['Silenciar'],
+    'Gain': ['Ganancia'],
+    'Room sensitivity': ['Sensibilidad de la habitación'],
+    'Stop word sensitivity': ['Sensibilidad de la palabra de parada'],
+    'Noise reduction': ['Reducción de ruido'],
+    'Echo cancellation': ['Cancelación de eco'],
+    'Echo canceller': ['Cancelador de eco'],
+    'Leveling': ['Nivelación'],
+    'Mixing': ['Mezcla'],
+    'Mute LED brightness': ['Brillo del LED de silencio'],
+    'End of speech on the device': ['Fin de frase en el dispositivo'],
+    'Bass': ['Graves'],
+    'Treble': ['Agudos'],
+    'Speaker EQ': ['Ecualización del altavoz'],
+    'Music during a turn': ['Música mientras hablas'],
+    'Music ducking': ['Bajada de la música'],
+    'Duck after a near miss': ['Bajar tras un casi acierto'],
+    'Voice resampling': ['Remuestreo de la voz'],
+    'Quiet hours': ['Horas de silencio'],
+    'Night volume': ['Volumen nocturno'],
+    'HA sounds for muting & timers': ['Sonidos de HA al silenciar y de temporizadores'],
+    'Audio output': ['Salida de audio'],
+    'AirPlay': ['AirPlay'],
+    'Spotify Connect': ['Spotify Connect'],
+    'DLNA': ['DLNA'],
+    'Sendspin / Music Assistant': ['Sendspin / Music Assistant'],
+    'LED ring': ['Anillo LED'],
+    'Ring follows the room': ['El anillo sigue a la habitación'],
+    'Ring on failure': ['Anillo si algo falla'],
+    'Ring while muted': ['Anillo con el micro silenciado'],
+    'Auto-brightness': ['Brillo automático'],
+    'Screensaver idle wait': ['Espera del salvapantallas'],
+    'Screensaver clock': ['Reloj del salvapantallas'],
+    'Clock format': ['Formato del reloj'],
+    'Screen language': ['Idioma de pantalla'],
+    'Slideshow': ['Presentación de fotos'],
+    'Time per photo': ['Tiempo por foto'],
+    'Shuffle': ['Orden aleatorio'],
+    'Include subfolders': ['Incluir subcarpetas'],
+    'Screen at night': ['Pantalla de noche'],
+    'Night light brightness': ['Brillo de la luz nocturna'],
+    'Night hours (preset)': ['Horario nocturno (predefinido)'],
+    'Night starts': ['La noche empieza'],
+    'Night ends': ['La noche termina'],
+    'Night mode': ['Modo noche'],
+    'Theme': ['Tema'],
+    'Clock style': ['Estilo de reloj'],
+    'Weather art': ['Ilustración del tiempo'],
+    'Night clock style': ['Estilo de reloj nocturno'],
+    'Clock position': ['Posición del reloj'],
+    'Date color': ['Color de la fecha'],
+    'Screen turn animation': ['Estilo de la pantalla de voz'],
+    'Camera stays on screen for': ['La cámara sigue en pantalla durante'],
+    'Now playing screen': ['Pantalla «Sonando ahora»'],
+    'Now playing follows': ['«Sonando ahora» sigue a'],
+    'Lyrics': ['Letra'],
+    'Weather animation': ['Animación del tiempo'],
+    'Call button on home screen': ['Botón de llamada en la pantalla de inicio'],
+    'HA dashboard mode': ['Modo del panel de HA'],
+    'Dashboard to show': ['Panel que se muestra'],
+    'Show dashboard when idle': ['Mostrar el panel en reposo'],
+    'Hide dashboard header': ['Ocultar la cabecera del panel'],
+    'Show dashboard handle': ['Mostrar el tirador del panel'],
+    'Weather source': ['Fuente del tiempo'],
+    'Alarm sound': ['Sonido de alarma'],
+    'Alarm & timer volume': ['Volumen de alarmas y temporizadores'],
+    'Snooze length': ['Duración del aplazamiento'],
+    'Radar source': ['Fuente del radar'],
+    'Weather alerts': ['Alertas meteorológicas'],
+    'Media sleep timer': ['Temporizador de apagado'],
+    'Next alarm': ['Próxima alarma'],
+    'Timers': ['Temporizadores'],
+    'Snooze alarm': ['Posponer la alarma'],
+    'Stop alarm or timer': ['Parar alarma o temporizador'],
+    'Missed ring': ['Aviso perdido'],
+    'Event pop-ups': ['Avisos de eventos'],
+    'Pop up': ['Cuándo avisa'],
+    'Pop-up chime': ['Sonido del aviso'],
+    'All-day events': ['Eventos de todo el día'],
+    'Allow Drop In': ['Permitir Drop In'],
+    'Talk through cameras': ['Hablar a través de las cámaras'],
+    'Camera sound': ['Sonido de la cámara'],
+    'Intercom do not disturb': ['No molestar del intercomunicador'],
+    'Answer prompt stays for': ['La respuesta sigue en pantalla durante'],
+    'Phone': ['Teléfono'],
+    'Current call': ['Llamada en curso'],
+    'Answer call': ['Responder la llamada'],
+    'Hang up': ['Colgar'],
+    'Pairing mode': ['Modo de emparejamiento'],
+    'Bluetooth proxy': ['Proxy Bluetooth'],
+    'Connected audio': ['Audio conectado'],
+    'Reconnect': ['Reconectar'],
+    'Disconnect': ['Desconectar'],
+    'Firmware version': ['Versión del firmware'],
+    'Update status': ['Estado de la actualización'],
+    'Check for updates': ['Buscar actualizaciones'],
+    'Update channel': ['Canal de actualizaciones'],
+    'Install updates automatically': ['Instalar actualizaciones automáticamente'],
+    'Metrics interval': ['Intervalo de métricas'],
+    'Minimum CPU cores': ['Núcleos de CPU mínimos'],
+    'Purge cache': ['Vaciar la caché'],
+    'Restart this device': ['Reiniciar este dispositivo'],
+    'IP address': ['Dirección IP'],
+    'Wi-Fi signal': ['Señal wifi'],
+    'CPU temperature': ['Temperatura de la CPU'],
+    'Load average': ['Carga media'],
+    'Memory available': ['Memoria disponible'],
+    'Free space': ['Espacio libre'],
+    'Last heard': ['Última vez oída'],
+    'SSH': ['SSH'],
+    'Setup page': ['Página de configuración'],
+    'Screen web access': ['Acceso web a la pantalla'],
+    'Camera web access': ['Acceso web a la cámara'],
+    'Settings lock (the PIN is set on the device)': ['Bloqueo de ajustes (el PIN se pone en el dispositivo)'],
+}
+
+
+def translator(language):
+    """A function that gives a text of the dashboard in language, or in English where it has none."""
+    if language in (None, '', 'en'):
+        return lambda text: text
+    if language not in LANGUAGES:
+        raise Fail('No dashboard words in %r yet. Languages: en, %s.' % (language, ', '.join(LANGUAGES)))
+    col = LANGUAGES.index(language)
+
+    def tr(text):
+        row = LABELS.get(text)
+        return row[col] if row and len(row) > col and row[col] else text
+    return tr
+
+
+def row_label(tr, label, compare=False):
+    """A row's label in the dashboard's language. (this device only) is translated on its own, and left
+    off in the Compare view."""
+    if label.endswith(' ' + ONLY_HERE):
+        base = tr(label[:-len(ONLY_HERE) - 1])
+        return base if compare else base + ' ' + tr(ONLY_HERE)
+    return tr(label)
+
 MAC = re.compile(r'^([0-9a-f]{2}:){5}[0-9a-f]{2}[-/]', re.I)
 SELECT = 'input_select.echo_settings_device'
 APPLY_ALL = 'input_boolean.echo_settings_apply_all'
@@ -405,8 +646,9 @@ def short_names(names):
 
 # ---------------------------------------------------------------------------------------------------
 # Building the package and the dashboard
-def build(names, panels, table, card_mod=False, copy_panels=False):
-    """Returns (package, dashboard) as plain dicts and lists."""
+def build(names, panels, table, card_mod=False, copy_panels=False, language='en'):
+    """Returns (package, dashboard) as plain dicts and lists. language changes the dashboard's words only."""
+    tr = translator(language)
     skip_sync = set() if copy_panels else set(panels)
     shorts = dict(zip(names, short_names(names)))
     glass = ({'card_mod': {'style': 'ha-card {\n  background: rgba(60, 60, 60, 0.35) !important;\n'
@@ -561,34 +803,36 @@ def build(names, panels, table, card_mod=False, copy_panels=False):
 
     # ---------------- dashboard
     def entity_rows(dev, rows):
-        return [{'entity': row(dev, k), 'name': label} for k, label, _ in rows if row(dev, k)]
+        return [{'entity': row(dev, k), 'name': row_label(tr, label)} for k, label, _ in rows if row(dev, k)]
 
-    note = ('Pick a device and change its settings below. Turn on "All devices" to copy each change to '
-            'every other device that has the setting' + (' (%s are never included).' % ', '.join(left_out)
-                                                         if left_out else '.'))
+    note = (tr('Pick a device and change its settings below. Turn on "All devices" to copy each change to '
+               'every other device that has the setting')
+            + (' ' + tr('(%s are never included).') % ', '.join(left_out) if left_out else '.'))
     top_cards = [
-        {'type': 'heading', 'heading': 'Echo Settings', 'icon': 'mdi:speaker-message'},
+        {'type': 'heading', 'heading': tr('Echo Settings'), 'icon': 'mdi:speaker-message'},
         {'type': 'heading', 'heading_style': 'subtitle', 'heading': note},
-        mod({'type': 'tile', 'entity': SELECT, 'name': 'Device', 'icon': 'mdi:speaker', 'hide_state': True,
+        mod({'type': 'tile', 'entity': SELECT, 'name': tr('Device'), 'icon': 'mdi:speaker', 'hide_state': True,
              'features': [{'type': 'select-options'}], 'features_position': 'inline',
              'grid_options': {'columns': 6}}),
-        mod({'type': 'tile', 'entity': APPLY_ALL, 'name': 'All devices', 'state_content': 'state',
+        mod({'type': 'tile', 'entity': APPLY_ALL, 'name': tr('All devices'), 'state_content': 'state',
              'grid_options': {'columns': 3}, 'tap_action': {'action': 'toggle'}}),
-        mod({'type': 'tile', 'entity': 'script.echo_settings_copy_all', 'name': 'Copy all to others',
+        mod({'type': 'tile', 'entity': 'script.echo_settings_copy_all', 'name': tr('Copy all to others'),
              'icon': 'mdi:content-copy', 'hide_state': True, 'grid_options': {'columns': 3},
              'tap_action': {'action': 'perform-action', 'perform_action': 'script.echo_settings_copy_all',
-                            'confirmation': {'text': 'Copy every copyable setting from the selected device to all '
-                                             'the other devices? ' + ('Excludes %s. ' % ', '.join(left_out) if left_out else '')
-                                             + '(Mute, screen, LED ring, Bluetooth, SSH, setup and web access and CPU '
-                                               'cores are never copied.)'}}}),
+                            'confirmation': {'text': tr('Copy every copyable setting from the selected device to all '
+                                                        'the other devices? ')
+                                             + (tr('Excludes %s. ') % ', '.join(left_out) if left_out else '')
+                                             + tr('(Mute, screen, LED ring, Bluetooth, SSH, setup and web access and '
+                                                  'CPU cores are never copied.)')}}}),
         mod({'type': 'markdown',
              'visibility': [{'condition': 'state', 'entity': APPLY_ALL, 'state': 'on'}],
-             'content': "**All devices is ON.** Changes you make below to **{{ states('%s') }}** are copied to the "
-                        "other devices. Settings marked *(this device only)* are never copied%s"
-                        % (SELECT, (', and %s are left out entirely.' % ', '.join(left_out)) if left_out else '.')}),
+             'content': tr('**All devices is ON.** Changes you make below to **%(device)s** are copied to the '
+                           'other devices. Settings marked *%(only)s* are never copied')
+                        % {'device': "{{ states('%s') }}" % SELECT, 'only': tr(ONLY_HERE)}
+                        + ((tr(', and %s are left out entirely.') % ', '.join(left_out)) if left_out else '.')}),
         mod({'type': 'markdown',
              'visibility': [{'condition': 'state', 'entity': LAST_SYNC, 'state_not': ''}],
-             'content': "<small>Last copy: {{ states('%s') }}</small>" % LAST_SYNC}),
+             'content': "<small>%s {{ states('%s') }}</small>" % (tr('Last copy:'), LAST_SYNC)}),
     ]
     top = {'type': 'grid', 'column_span': 3, 'cards': top_cards}
 
@@ -600,23 +844,28 @@ def build(names, panels, table, card_mod=False, copy_panels=False):
                       "{% for e in ups %}{% if states(e) == 'on' %}"
                       "{% set ns.p = ns.p + [(state_attr(e, 'friendly_name') or '') | replace(' Firmware', '')"
                       " ~ ' ' ~ (state_attr(e, 'latest_version') or '')] %}{% endif %}{% endfor %}"
-                      "{% if ns.p %}**{{ ns.p | count }} of {{ ups | count }} devices have an update:** "
-                      "{{ ns.p | join(', ') }}{% else %}**All {{ ups | count }} devices are up to date.**{% endif %}"}),
-                 mod({'type': 'tile', 'entity': 'script.echo_update_all', 'name': 'Update all devices',
+                      "{% if ns.p %}"
+                      + tr('**%(n)s of %(total)s devices have an update:** ')
+                      % {'n': '{{ ns.p | count }}', 'total': '{{ ups | count }}'}
+                      + "{{ ns.p | join(', ') }}{% else %}"
+                      + tr('**All %(total)s devices are up to date.**') % {'total': '{{ ups | count }}'}
+                      + "{% endif %}"}),
+                 mod({'type': 'tile', 'entity': 'script.echo_update_all', 'name': tr('Update all devices'),
                       'icon': 'mdi:cloud-download-outline', 'hide_state': True, 'grid_options': {'columns': 6},
                       'tap_action': {'action': 'perform-action', 'perform_action': 'script.echo_update_all',
-                                     'confirmation': {'text': 'Install firmware updates on every device that has one? '
-                                                      'They start 3 seconds apart and each device restarts, so voice '
-                                                      'and audio drop out on it for a minute.'}}})]
+                                     'confirmation': {'text': tr(
+                                         'Install firmware updates on every device that has one? They start 3 '
+                                         'seconds apart and each device restarts, so voice and audio drop out on it '
+                                         'for a minute.')}}})]
         if checks:
             cards.append(mod({'type': 'tile', 'entity': 'script.echo_check_all_updates',
-                              'name': 'Check all for updates', 'icon': 'mdi:cloud-search-outline',
+                              'name': tr('Check all for updates'), 'icon': 'mdi:cloud-search-outline',
                               'hide_state': True, 'grid_options': {'columns': 6},
                               'tap_action': {'action': 'perform-action',
                                              'perform_action': 'script.echo_check_all_updates'}}))
         cards.append(mod({'type': 'markdown',
                           'visibility': [{'condition': 'state', 'entity': LAST_RUN, 'state_not': ''}],
-                          'content': "<small>Updates: {{ states('%s') }}</small>" % LAST_RUN}))
+                          'content': "<small>%s {{ states('%s') }}</small>" % (tr('Updates:'), LAST_RUN)}))
         extra['Firmware & system'] = cards
 
     by_title = {t: (i, sub, rows) for t, i, sub, rows in SECTIONS}
@@ -633,9 +882,9 @@ def build(names, panels, table, card_mod=False, copy_panels=False):
                 continue
             vis = None if len(have) == len(names) else [{'condition': 'or', 'conditions': [
                 {'condition': 'state', 'entity': SELECT, 'state': d} for d in have]}]
-            heads = [{'type': 'heading', 'heading': title, 'icon': icon}]
+            heads = [{'type': 'heading', 'heading': tr(title), 'icon': icon}]
             if sub:
-                heads.append({'type': 'heading', 'heading': sub, 'heading_style': 'subtitle'})
+                heads.append({'type': 'heading', 'heading': tr(sub), 'heading_style': 'subtitle'})
             for h in heads:
                 if vis:
                     h['visibility'] = vis
@@ -656,7 +905,7 @@ def build(names, panels, table, card_mod=False, copy_panels=False):
         devs = [d for d in names if any(d in table[k] for k, _, _ in rows)]
         if not rows or not devs:
             continue
-        head = '| Setting | ' + ' | '.join(shorts[d] for d in devs) + ' |\n|---|' + '---|' * len(devs) + '\n'
+        head = '| %s | ' % tr('Setting') + ' | '.join(shorts[d] for d in devs) + ' |\n|---|' + '---|' * len(devs) + '\n'
         body = ''
         for key, label, _ in rows:
             lst = '[' + ', '.join("'%s'" % table[key][d] if d in table[key] else 'none' for d in devs) + ']'
@@ -670,21 +919,21 @@ def build(names, panels, table, card_mod=False, copy_panels=False):
                 '{% endif %}'
                 '{% set ns.v = ns.v + [s] %}{% endfor %}'
                 "{% set real = ns.v | reject('in', ['-', 'unavailable', 'unknown']) | unique | list %}"
-                "| {{ '(!) ' if real | count > 1 else '' }}" + label.replace(' (this device only)', '') +
+                "| {{ '(!) ' if real | count > 1 else '' }}" + row_label(tr, label, compare=True) +
                 " | {{ ns.v | join(' | ') }} |\n")
         cmp_sections.append({'type': 'grid', 'column_span': 3, 'cards': [
-            {'type': 'heading', 'heading': title, 'icon': icon},
+            {'type': 'heading', 'heading': tr(title), 'icon': icon},
             mod({'type': 'markdown', 'content': head + body})]})
 
-    dashboard = {'title': 'Echo Settings', 'views': [
-        {'title': 'Settings', 'path': 'settings', 'icon': 'mdi:tune', 'type': 'sections',
+    dashboard = {'title': tr('Echo Settings'), 'views': [
+        {'title': tr('Settings'), 'path': 'settings', 'icon': 'mdi:tune', 'type': 'sections',
          'max_columns': 3, 'sections': sections},
-        {'title': 'Compare', 'path': 'compare', 'icon': 'mdi:table-large', 'type': 'sections',
+        {'title': tr('Compare'), 'path': 'compare', 'icon': 'mdi:table-large', 'type': 'sections',
          'max_columns': 1,
          'sections': [{'type': 'grid', 'column_span': 3, 'cards': [
-             {'type': 'heading', 'heading': 'Compare all devices', 'icon': 'mdi:table-large'},
+             {'type': 'heading', 'heading': tr('Compare all devices'), 'icon': 'mdi:table-large'},
              {'type': 'heading', 'heading_style': 'subtitle',
-              'heading': "(!) = the devices don't all match. - = that device doesn't have this setting."}]}]
+              'heading': tr("(!) = the devices don't all match. - = that device doesn't have this setting.")}]}]
          + cmp_sections}]}
     return package, dashboard
 
@@ -749,7 +998,11 @@ def main(argv=None):
                     help='also save the dashboard in Home Assistant at /%s (the package is always manual)'
                          % DASHBOARD_PATH)
     ap.add_argument('--yes', action='store_true', help='with --push: replace an existing dashboard without asking')
+    ap.add_argument('--language', default='en', metavar='CODE',
+                    help="the dashboard's words in this language: en (default), %s. Entity names, select "
+                         'options and the package stay in English' % ', '.join(LANGUAGES))
     args = ap.parse_args(argv)
+    translator(args.language)  # an unknown language stops here, before asking for a token
 
     token = os.environ.get('HA_TOKEN') or getpass.getpass('Long-lived access token (not shown, not saved): ')
     if not token.strip():
@@ -761,7 +1014,7 @@ def main(argv=None):
         names, panels, table = find_devices(devices, entities)
         if not names:
             raise Fail('No TECHO5 devices found in Home Assistant.')
-        package, dashboard = build(names, panels, table, args.card_mod, args.include_panels)
+        package, dashboard = build(names, panels, table, args.card_mod, args.include_panels, args.language)
         os.makedirs(args.out, exist_ok=True)
         dash_file = os.path.join(args.out, 'echo_settings_dashboard.yaml')
         pkg_file = os.path.join(args.out, 'echo_settings_package.yaml')
@@ -791,7 +1044,7 @@ def push(ha, dashboard, yes):
             print('Left the dashboard in Home Assistant as it was.')
             return
     else:
-        ha.call('lovelace/dashboards/create', url_path=DASHBOARD_PATH, title='Echo Settings',
+        ha.call('lovelace/dashboards/create', url_path=DASHBOARD_PATH, title=dashboard['title'],
                 icon='mdi:speaker-message', show_in_sidebar=True, require_admin=False, mode='storage')
     ha.call('lovelace/config/save', url_path=DASHBOARD_PATH, config=dashboard)
     print('Saved the dashboard at /%s. Install the package too, or its cards will show errors.' % DASHBOARD_PATH)
