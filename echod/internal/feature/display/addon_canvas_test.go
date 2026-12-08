@@ -421,3 +421,62 @@ func TestCanvasTextBackingRefitsToInnerWidth(t *testing.T) {
 		}
 	}
 }
+
+// When drawCanvasText re-wraps inside the readability backing, a positive MaxLines is also capped
+// to the number of lines that fit in the box height, ellipsizing the last line instead of
+// overflowing the slot.
+func TestCanvasTextBackingCapsMaxLinesToBoxHeight(t *testing.T) {
+	room := image.Rect(0, 0, 960, 480)
+	light := color.RGBA{0xf0, 0xec, 0xe4, 0xff}
+	dst := image.NewRGBA(room)
+	draw.Draw(dst, room, image.NewUniform(light), image.Point{}, draw.Src)
+	bgImg := image.NewRGBA(room)
+	draw.Draw(bgImg, room, image.NewUniform(light), image.Point{}, draw.Src)
+
+	p := &paint{dst: dst, w: 960, h: 480, sNum: 960, sDen: 960}
+	f := sceneFace(p.faceKey(), p.sceneMetrics().text[sceneSize(addonapi.SizeBody)], false)
+	lh := lineH(f)
+	if lh <= 0 {
+		t.Fatalf("unexpected line height %d", lh)
+	}
+
+	txt := addonapi.Text("One two three four five six seven eight nine ten eleven twelve thirteen fourteen")
+	txt.MaxLines = 3
+	txt.Align = "start"
+	box := &sceneBox{
+		b:            &txt,
+		face:         f,
+		canvasText:   true,
+		hasTextColor: true,
+		textColor:    color.RGBA{0xdc, 0xd8, 0xd0, 0xff},
+	}
+
+	// Box fits only 1 line vertically even though MaxLines is 3: re-wrap must cap to 1 line with ellipsis.
+	r := image.Rect(100, 120, 340, 120+lh+lh/2)
+	inner := image.Rect(r.Min.X+p.s(8), r.Min.Y, r.Max.X-p.s(8), r.Max.Y)
+	lines := p.refitCanvasText(box, inner, lh)
+	if len(lines) != 1 || !strings.HasSuffix(lines[0], "…") {
+		t.Fatalf("refitCanvasText(1-line box, MaxLines=3) = %q, want 1 ellipsized line", lines)
+	}
+
+	// When the box fits more lines than MaxLines, MaxLines still bounds the line count.
+	txt2 := txt
+	txt2.MaxLines = 2
+	box2 := *box
+	box2.b = &txt2
+	tallInner := image.Rect(inner.Min.X, inner.Min.Y, inner.Max.X, inner.Min.Y+5*lh)
+	lines2 := p.refitCanvasText(&box2, tallInner, lh)
+	if len(lines2) != 2 || !strings.HasSuffix(lines2[1], "…") {
+		t.Fatalf("refitCanvasText(5-line box, MaxLines=2) = %q, want 2 ellipsized lines", lines2)
+	}
+
+	// Drawing directly on an unclipped canvas must not paint any glyphs below r.Max.Y.
+	p.drawCanvasText(box, r, room, themePalette(), bgImg)
+	for y := r.Max.Y; y < min(r.Max.Y+2*lh, room.Max.Y); y++ {
+		for x := r.Min.X; x < r.Max.X; x++ {
+			if px := dst.RGBAAt(x, y); px != light {
+				t.Fatalf("text overflowed below slot at (%d,%d): got %v, want %v", x, y, px, light)
+			}
+		}
+	}
+}

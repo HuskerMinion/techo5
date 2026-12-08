@@ -583,6 +583,7 @@ func (f *Feature) Tap(a Action) {
 			// Navigating inside a temporary view stays in memory so the saved path is untouched
 			// and flash is not written (#931).
 			f.tempPath = path
+			f.tempPathSet = true
 		}
 		f.mu.Unlock()
 		if !temp {

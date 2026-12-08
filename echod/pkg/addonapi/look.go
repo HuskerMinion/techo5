@@ -37,7 +37,7 @@ import (
 //
 // ValidLook checks a look pack (look.json plus its PNG or JPEG files, up to MaxLookBudget decoded)
 // offline for an author's tests or a look editor, including the 4.5:1 readability check on every
-// text slot.
+// text slot with an explicit color.
 
 // LevelLook1 is picture layouts (canvas root blocks) for faces (screen.face) and full-screen pages
 // (screen.full). A catalog version whose addon.json sets "looks": true requires this level so
@@ -140,8 +140,9 @@ type LookOptions struct {
 	// ShowTime is true when a home face sets "face": {"time": true} in addon.json, reserving the
 	// small time overlay's area (top left on a Show, top center on the Spot).
 	ShowTime bool
-	// TextColor, DimColor and Ground are 0xRRGGBB colors used by ValidLook when measuring contrast
-	// for text slots that omit color and when compositing semi-transparent background pixels. When
+	// Ground is the 0xRRGGBB backdrop color used by ValidLook when compositing semi-transparent
+	// background pixels and when a canvas has no background image. TextColor and DimColor are kept
+	// for compatibility; text slots that omit color use the device's own readability fallback. When
 	// all three are zero, the default dark palette (cream, dim, walnut) is used.
 	TextColor uint32
 	DimColor  uint32
@@ -427,8 +428,8 @@ func lookImageCost(fname string, data []byte) (stem string, cost int, err error)
 //   - image file headers, PNG/JPEG format, image names, and the 8 MB decoded budget (MaxLookBudget);
 //   - shipped font check (ValidLookFont), slot block types, slot ids, box bounds, overlap with the
 //     device's status pill and a face's small time, and Spot circle containment;
-//   - 4.5:1 WCAG contrast of every text slot measured against the decoded background image under
-//     its box at the target screen's size (skinpack.CoverRegionContrast).
+//   - 4.5:1 WCAG contrast of every text slot with an explicit color measured against the decoded
+//     background image under its box at the target screen's size (skinpack.CoverRegionContrast).
 func ValidLook(look []byte, files map[string][]byte, opts LookOptions) error {
 	var root Block
 	if err := Unmarshal(look, &root); err != nil {
@@ -530,27 +531,22 @@ func ValidLook(look []byte, files map[string][]byte, opts LookOptions) error {
 		}
 	}
 
-	// Readability check (4.5:1 WCAG contrast) for every text slot with a valid box.
+	// Readability check (4.5:1 WCAG contrast) for every text slot with an explicit color and a
+	// valid box. Text slots that omit color use the device's own theme color and readability
+	// fallback.
 	if bgImg != nil || root.Image == "" {
 		for i := range root.Slots {
 			s := &root.Slots[i]
-			if !slotBoxOK[i] || s.Block.Type != BlockText {
+			if !slotBoxOK[i] || s.Block.Type != BlockText || s.Color == "" {
 				continue
 			}
-			ink := o.TextColor
-			if s.Block.Size == SizeSmall {
-				ink = o.DimColor
-			}
-			if s.Color != "" {
-				parsed, ok := skinpack.ParseHexColor(s.Color)
-				if !ok {
-					// Already reported by scene validation when slotErrs == 0; report if skipped.
-					if slotErrs > 0 {
-						errs = append(errs, badScene("slot %q color %q is not a #rrggbb hex color", cmp.Or(s.ID, fmt.Sprintf("#%d", i)), s.Color))
-					}
-					continue
+			ink, ok := skinpack.ParseHexColor(s.Color)
+			if !ok {
+				// Already reported by scene validation when slotErrs == 0; report if skipped.
+				if slotErrs > 0 {
+					errs = append(errs, badScene("slot %q color %q is not a #rrggbb hex color", cmp.Or(s.ID, fmt.Sprintf("#%d", i)), s.Color))
 				}
-				ink = parsed
+				continue
 			}
 			var ratio float64
 			var worstBg uint32

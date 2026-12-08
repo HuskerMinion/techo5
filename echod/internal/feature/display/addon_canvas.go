@@ -388,11 +388,7 @@ func (p *paint) drawCanvasText(box *sceneBox, r, room image.Rectangle, pal scene
 	lh, asc := lineH(box.face), box.face.Metrics().Ascent.Ceil()
 	lines := box.lines
 	if padX > 0 {
-		most := box.b.MaxLines
-		if most == 0 && lh > 0 {
-			most = max(inner.Dy()/lh, 1)
-		}
-		lines = p.wrapBlockText(box.b, box.face, inner.Dx(), most)
+		lines = p.refitCanvasText(box, inner, lh)
 	}
 	top := inner.Min.Y
 	if totalH := len(lines) * lh; totalH < inner.Dy() {
@@ -409,4 +405,17 @@ func (p *paint) drawCanvasText(box *sceneBox, r, room image.Rectangle, pal scene
 		}
 		p.text(box.face, ln, x, top+i*lh+asc, col)
 	}
+}
+
+// refitCanvasText re-wraps a canvas text slot to inner's width after readability backing padding
+// narrows it, capping lines to what fits vertically in inner (and to MaxLines when smaller).
+func (p *paint) refitCanvasText(box *sceneBox, inner image.Rectangle, lh int) []string {
+	most := box.b.MaxLines
+	if lh > 0 {
+		fit := max(inner.Dy()/lh, 1)
+		if most == 0 || most > fit {
+			most = fit
+		}
+	}
+	return p.wrapBlockText(box.b, box.face, inner.Dx(), most)
 }

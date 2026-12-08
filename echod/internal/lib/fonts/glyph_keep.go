@@ -59,14 +59,16 @@ func (g *glyphKeep) glyph(f font.Face, dot fixed.Point26_6, r rune) (dr image.Re
 		return
 	}
 	dr, mask, maskp, advance, ok = f.Glyph(dot, r)
-	g.keep(key, whole, dr, mask, maskp, advance, ok)
+	if k := g.keep(key, whole, dr, mask, maskp, advance, ok); k != nil && k.mask != nil {
+		mask, maskp = k.mask, image.Point{}
+	}
 	return
 }
 
 // keep keeps what f's Glyph gave for key at a dot whole pixels from its fraction: a copy of its mask,
 // as the face's own changes with its next glyph. A mask of another kind than *image.Alpha is not kept.
 func (g *glyphKeep) keep(key glyphKey, whole image.Point, dr image.Rectangle, mask image.Image, maskp image.Point,
-	advance fixed.Int26_6, ok bool) {
+	advance fixed.Int26_6, ok bool) *glyphKept {
 	// The mask is kept whether or not the face has the character: one it lacks (ok false) still comes
 	// with its .notdef box to draw, and the callers draw whatever dr says, ok or not. Kept without its
 	// mask, that box came back as a block filled solid.
@@ -74,7 +76,7 @@ func (g *glyphKeep) keep(key glyphKey, whole image.Point, dr image.Rectangle, ma
 	if !dr.Empty() {
 		a, isAlpha := mask.(*image.Alpha)
 		if !isAlpha {
-			return
+			return nil
 		}
 		m := image.NewAlpha(image.Rect(0, 0, dr.Dx(), dr.Dy()))
 		for y := 0; y < dr.Dy(); y++ {
@@ -94,6 +96,7 @@ func (g *glyphKeep) keep(key glyphKey, whole image.Point, dr image.Rectangle, ma
 	}
 	g.m[key] = k
 	g.bytes += size
+	return k
 }
 
 // glyphLocked is a glyphKeep with a lock of its own, for a face that has none (watched).

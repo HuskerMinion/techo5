@@ -169,6 +169,7 @@ func (d *Display) dashScene(s *scene, sheetOrDrawer bool) {
 	timedOut := d.dash && !d.dashHeld && dashForgotten(d.dashTouched)
 	if timedOut {
 		d.dash = false
+		d.dashColor, d.dashMedia, d.dashClimate, d.dashFan, d.dashLibrary = nil, nil, nil, nil, nil
 	}
 	if !d.dash {
 		d.dashNight = false

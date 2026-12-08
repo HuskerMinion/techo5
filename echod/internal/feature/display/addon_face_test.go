@@ -308,3 +308,45 @@ func TestRenderAddonFaceAndTimeOverlay(t *testing.T) {
 		}
 	}
 }
+
+// Switching from one face add-on to another whose scene has the same Set resets face scroll
+// offsets; keeping the same face add-on across patches keeps them until its Set changes.
+func TestAddonFaceScrollResetsWhenAddonChanges(t *testing.T) {
+	d := &Display{poke: make(chan struct{}, 1)}
+	sh := &fakeHost{tiles: []addonhost.ScreenTile{
+		{ID: "face_a", Name: "Face A"},
+		{ID: "face_b", Name: "Face B"},
+	}}
+	at := time.Date(2026, 9, 16, 14, 7, 0, 0, time.Local)
+	sh.set("face_a", addonapi.OnPage, sampleFacePage(), at)
+	sh.set("face_b", addonapi.OnPage, sampleFacePage(), at)
+
+	vA := d.addonFaceNow(sh, "face_a", at)
+	if vA == nil || vA.scrolls[0] != 0 {
+		t.Fatalf("initial face_a view = %+v", vA)
+	}
+	d.mu.Lock()
+	d.addon.faceScrolls[0] = 120
+	d.mu.Unlock()
+
+	// Same face, same Set (including after a patch): scroll offset stays.
+	sh.patch("face_a", addonapi.OnPage, sampleFacePage(), at.Add(time.Second))
+	if v := d.addonFaceNow(sh, "face_a", at); v == nil || v.scrolls[0] != 120 {
+		t.Fatalf("face_a after patch scrolls = %+v, want 120", v)
+	}
+
+	// Different face with the same Set (both Set == 1): scroll offset resets.
+	vB := d.addonFaceNow(sh, "face_b", at)
+	if vB == nil || vB.scrolls[0] != 0 {
+		t.Fatalf("face_b with same Set kept face_a scroll: %+v", vB)
+	}
+
+	// Scrolling face_b and then setting a new scene (Set == 2) resets again.
+	d.mu.Lock()
+	d.addon.faceScrolls[0] = 80
+	d.mu.Unlock()
+	sh.set("face_b", addonapi.OnPage, sampleFacePage(), at.Add(2*time.Second))
+	if v := d.addonFaceNow(sh, "face_b", at); v == nil || v.scrolls[0] != 0 {
+		t.Fatalf("face_b after new Set kept scroll: %+v", v)
+	}
+}

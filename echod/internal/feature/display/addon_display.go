@@ -47,6 +47,7 @@ type addonUI struct {
 	// Home face state (addon_face.go): scroll offsets for the face's lists, fallback wait tracking,
 	// and what this frame decided vs. what was last reported in face.state.
 	faceScrolls   [maxSceneLists]int
+	faceScrollID  string
 	faceScrollSet uint64
 	faceDueID     string
 	faceDueSince  time.Time

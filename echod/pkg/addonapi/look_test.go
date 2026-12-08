@@ -165,6 +165,22 @@ func TestValidLook(t *testing.T) {
 		}
 	})
 
+	t.Run("default-colored small text slot allowed", func(t *testing.T) {
+		noBg := Canvas("", "",
+			CanvasSlot("sub", 0.10, 0.40, 0.80, 0.10, Block{Type: BlockText, Text: "Subtitle", Size: SizeSmall}),
+		)
+		if err := ValidLook(mustLookJSON(t, noBg), nil, LookOptions{}); err != nil {
+			t.Fatalf("small text slot with default color and no bg refused: %v", err)
+		}
+
+		onLight := Canvas("bg", "",
+			CanvasSlot("sub", 0.10, 0.40, 0.80, 0.10, Block{Type: BlockText, Text: "Subtitle", Size: SizeSmall}),
+		)
+		if err := ValidLook(mustLookJSON(t, onLight), map[string][]byte{"bg.png": lightBg}, LookOptions{}); err != nil {
+			t.Fatalf("small text slot with default color on light bg refused: %v", err)
+		}
+	})
+
 	t.Run("unknown font refused", func(t *testing.T) {
 		badFont := Canvas("bg", "papyrus",
 			CanvasSlot("title", 0.10, 0.25, 0.80, 0.15, Title("Hello"), "#ffffff"),

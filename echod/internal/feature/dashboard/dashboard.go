@@ -85,13 +85,15 @@ type Feature struct {
 	// recent is the last few pictures the drawn page showed, kept between its views.
 	recent recent
 
-	// tempActive, tempMode and tempPath hold a one-shot view opened by dashboard_show_view with a mode
-	// or path argument, without writing the saved config (#931). While tempActive is true, tempMode
-	// (when not DashboardOff) replaces the saved mode and tempPath (when non-empty) replaces the
-	// saved path until the view is left, replaced, hidden, or a dashboard setting changes.
-	tempActive bool
-	tempMode   config.DashboardMode
-	tempPath   string
+	// tempActive, tempMode, tempPath and tempPathSet hold a one-shot view opened by
+	// dashboard_show_view with a mode or path argument, without writing the saved config (#931).
+	// While tempActive is true, tempMode (when not DashboardOff) replaces the saved mode and
+	// tempPath (when tempPathSet is true, including "" for the default view) replaces the saved
+	// path until the view is left, replaced, hidden, or a dashboard setting changes.
+	tempActive  bool
+	tempMode    config.DashboardMode
+	tempPath    string
+	tempPathSet bool
 
 	// When the page last asked for each: a session nobody has asked for in a while is closed, however
 	// the page went away - a turn, the screen going dark, the night.
@@ -512,7 +514,7 @@ func (f *Feature) setMode(m config.DashboardMode) config.DashboardMode {
 		}
 	}
 	f.mu.Lock()
-	f.tempActive, f.tempMode, f.tempPath = false, config.DashboardOff, ""
+	f.tempActive, f.tempMode, f.tempPath, f.tempPathSet = false, config.DashboardOff, "", false
 	f.mu.Unlock()
 	f.Close()
 	f.CloseDrawn()
@@ -569,9 +571,9 @@ func (f *Feature) ActiveMode() config.DashboardMode {
 // navigate tap made inside a temporary drawn view) while one is up, or the saved path otherwise (#931).
 func (f *Feature) ActivePath() string {
 	f.mu.Lock()
-	active, tp := f.tempActive, f.tempPath
+	active, tp, tpSet := f.tempActive, f.tempPath, f.tempPathSet
 	f.mu.Unlock()
-	if active && tp != "" {
+	if active && tpSet {
 		return tp
 	}
 	return config.Get().Dashboard.Path
@@ -598,7 +600,7 @@ func (f *Feature) Secondary() bool {
 func (f *Feature) ClearOverride() bool {
 	f.mu.Lock()
 	was := f.tempActive
-	f.tempActive, f.tempMode, f.tempPath = false, config.DashboardOff, ""
+	f.tempActive, f.tempMode, f.tempPath, f.tempPathSet = false, config.DashboardOff, "", false
 	f.mu.Unlock()
 	if was {
 		f.Close()
@@ -622,14 +624,14 @@ func (f *Feature) Show(path, mode string) error {
 			return errors.New("the dashboard is off: choose how it is shown in the Dashboard setting first")
 		}
 		f.mu.Lock()
-		hadTemp, wasPath := f.tempActive, f.tempPath
+		hadTemp, wasPath, wasPathSet := f.tempActive, f.tempPath, f.tempPathSet
 		if reqPath == "" {
-			f.tempActive, f.tempMode, f.tempPath = false, config.DashboardOff, ""
+			f.tempActive, f.tempMode, f.tempPath, f.tempPathSet = false, config.DashboardOff, "", false
 		} else {
-			f.tempActive, f.tempMode, f.tempPath = true, config.DashboardOff, reqPath
+			f.tempActive, f.tempMode, f.tempPath, f.tempPathSet = true, config.DashboardOff, reqPath, true
 		}
 		f.mu.Unlock()
-		if hadTemp || (reqPath != "" && reqPath != wasPath) {
+		if hadTemp || (reqPath != "" && (!wasPathSet || reqPath != wasPath)) {
 			f.Close()
 			f.CloseDrawn()
 		}
@@ -649,13 +651,13 @@ func (f *Feature) Show(path, mode string) error {
 		return errors.New("streaming needs a dashcast server: set one with the dashboard_server action")
 	}
 
-	// Only one renderer open at a time: close whatever dashboard renderer is up before replacing it
-	// with the requested view (#931).
+	// Set the temporary state before closing so a frame in between cannot reopen the old mode's
+	// renderer (#931).
+	f.mu.Lock()
+	f.tempActive, f.tempMode, f.tempPath, f.tempPathSet = true, m, reqPath, reqPath != ""
+	f.mu.Unlock()
 	f.Close()
 	f.CloseDrawn()
-	f.mu.Lock()
-	f.tempActive, f.tempMode, f.tempPath = true, m, reqPath
-	f.mu.Unlock()
 	slog.Info("dashboard: shown by Home Assistant", "mode", m, "path", reqPath)
 	f.Asked.Emit(true)
 	return nil

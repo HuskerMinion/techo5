@@ -371,8 +371,9 @@ func (d *Display) addonFaceNow(h screenHost, id string, now time.Time) *addonFac
 	}
 	d.addonFaceClearDue()
 	d.mu.Lock()
-	if sc.Set != d.addon.faceScrollSet {
-		d.addon.faceScrolls, d.addon.faceScrollSet = [maxSceneLists]int{}, sc.Set
+	if id != d.addon.faceScrollID || sc.Set != d.addon.faceScrollSet {
+		d.addon.faceScrolls = [maxSceneLists]int{}
+		d.addon.faceScrollID, d.addon.faceScrollSet = id, sc.Set
 	}
 	scrolls := d.addon.faceScrolls
 	d.mu.Unlock()

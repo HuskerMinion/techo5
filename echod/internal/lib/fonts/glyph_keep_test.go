@@ -9,6 +9,7 @@ import (
 	"sync"
 	"testing"
 
+	"golang.org/x/image/font"
 	"golang.org/x/image/math/fixed"
 )
 
@@ -77,6 +78,56 @@ func TestAMissingCharacterIsDrawnAlikeEveryTime(t *testing.T) {
 		first, second, third := draw1(), draw1(), draw1()
 		if !bytes.Equal(first, second) || !bytes.Equal(second, third) {
 			t.Errorf("%q: a missing character drawn again is not as it was drawn first", value)
+		}
+	}
+}
+
+// reusingFace is a font.Face whose Glyph reuses one shared *image.Alpha scratch buffer (with a
+// non-zero maskp) across calls, as opentype.Face does.
+type reusingFace struct {
+	font.Face
+	buf *image.Alpha
+}
+
+func (f *reusingFace) Glyph(dot fixed.Point26_6, r rune) (image.Rectangle, image.Image, image.Point, fixed.Int26_6, bool) {
+	fill := byte(r)
+	for i := range f.buf.Pix {
+		f.buf.Pix[i] = fill
+	}
+	whole := image.Pt(dot.X.Floor(), dot.Y.Floor())
+	dr := image.Rect(whole.X, whole.Y, whole.X+4, whole.Y+4)
+	return dr, f.buf, image.Pt(2, 3), fixed.I(4), true
+}
+
+// On a cache miss, glyph returns the copied mask (with zero maskp) rather than the face's own
+// reusable buffer, so a subsequent Glyph call cannot overwrite the mask a caller is drawing from.
+func TestGlyphCacheMissReturnsOwnedMask(t *testing.T) {
+	ff := &reusingFace{buf: image.NewAlpha(image.Rect(0, 0, 12, 12))}
+	var g glyphKeep
+
+	drA, maskA, maskpA, _, okA := g.glyph(ff, fixed.P(10, 20), 'A')
+	if !okA {
+		t.Fatal("cache miss for 'A' returned ok=false")
+	}
+	if maskpA != (image.Point{}) {
+		t.Fatalf("cache miss returned maskp %v, want zero", maskpA)
+	}
+	alphaA, ok := maskA.(*image.Alpha)
+	if !ok {
+		t.Fatalf("cache miss mask is %T, want *image.Alpha", maskA)
+	}
+	if alphaA == ff.buf {
+		t.Fatal("cache miss returned the face's shared scratch buffer")
+	}
+	if alphaA.Rect != image.Rect(0, 0, drA.Dx(), drA.Dy()) {
+		t.Fatalf("cache miss mask rect = %v, want %v", alphaA.Rect, image.Rect(0, 0, drA.Dx(), drA.Dy()))
+	}
+
+	// Next glyph overwrites ff.buf; maskA must keep 'A''s pixels untouched.
+	_, _, _, _, _ = g.glyph(ff, fixed.P(10, 20), 'B')
+	for i, px := range alphaA.Pix {
+		if px != byte('A') {
+			t.Fatalf("maskA pixel %d overwritten: got 0x%02x, want 0x%02x", i, px, byte('A'))
 		}
 	}
 }
