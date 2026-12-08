@@ -97,6 +97,17 @@ How it compares with EchoLocal, EchoMuse, echo-dot-assist, Kiosk Satellite and V
 
 The bigger changes of September to December 2026. Every release lists the rest.
 
+- 🖌️ **Skins as packs, and skins from add-ons** (v1.6.67, spot-v1.4.67, dot-v1.0.94). Every skin is
+  a pack of colors, fonts, card shapes and pictures that must read at 4.5:1 before it is used, with a
+  new Field notes skin; an add-on can offer a skin of its own, with frosted or glowing cards kept
+  readable over any picture (`skin1`, [docs/addon-api.md](docs/addon-api.md)). A Show with a camera
+  joins Wi-Fi from a QR code ([#577](https://github.com/HuskerMinion/techo5/issues/577)); the
+  free flash is trimmed weekly at night; auto-brightness ignores a hand reaching for the screen; an
+  add-on's card can be one line by the clock
+  ([#898](https://github.com/HuskerMinion/techo5/pull/898)); AirPlay no longer stutters on the Echo
+  2nd gen ([dot#96](https://github.com/HuskerMinion/techo5-dot/issues/96)); and the Echo Dot 3rd gen
+  plays through Amazon's own speaker tuning
+  ([dot#73](https://github.com/HuskerMinion/techo5-dot/issues/73)).
 - 🎨 **The GPU draws the screen on every Echo screen and the Skylight** (v1.6.66, spot-v1.4.66, dot-v1.0.93). The
   Show 5 1st and 2nd gen, the Show 8 1st gen and the Spot draw on their Mali-T720 and the Skylight on
   its Mali-G52, as the Show 8 2nd gen already did, so animated screens take much less of the
