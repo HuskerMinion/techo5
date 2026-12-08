@@ -2920,7 +2920,8 @@ Sample scripts, for stream addresses, Radio Browser and TuneIn stations, are und
 > - Favorites (`stations`) play through the script in `service`, which the device calls over its
 >   ESPHome connection, not through `home_assistant`. That needs **Allow the device to perform Home
 >   Assistant actions** turned on in the device's ESPHome entry (Configure). Without it, picking a
->   favorite does nothing, and nothing on the device says why.
+>   favorite starts nothing, and after a few seconds the screen says Home Assistant didn't start the
+>   stream (see [Radio](install.md#radio)).
 > - The Radio Browser stations near your home, shown alongside your favorites, come through
 >   `home_assistant` and its Radio Browser integration. Without either, the device asks
 >   radio-browser.info itself, for stations near the place set on its setup page (or Home
