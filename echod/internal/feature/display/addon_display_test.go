@@ -5,6 +5,7 @@ package display
 import (
 	"fmt"
 	"image"
+	"sync"
 	"testing"
 	"time"
 
@@ -365,8 +366,33 @@ func TestAddonPictureBlockKeepsItsLastWhileTheNextIsMade(t *testing.T) {
 	if shown == nil {
 		t.Fatal("the first picture was not made")
 	}
+	// Hold the picture maker while the next picture is requested, so the worker cannot finish it
+	// before we check what this block and its neighbors show in the meantime.
+	making := make(chan struct{}, 1)
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	unlock := func() { releaseOnce.Do(func() { close(release) }) }
+	t.Cleanup(unlock)
+	a.mu.Lock()
+	a.scale = func(data []byte, w, h int, cover bool) (*image.RGBA, error) {
+		select {
+		case making <- struct{}{}:
+		default:
+		}
+		<-release
+		return scaledPicture(data, w, h, cover)
+	}
+	a.mu.Unlock()
 	if got := a.picture(scenePic{data: next, key: "weather/n:1", slot: "sky"}, 32, 24); got != shown {
 		t.Error("while the next picture was made, the block did not show its last one")
+	}
+	select {
+	case <-making:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the next picture did not start being made")
+	}
+	if got := a.picture(scenePic{data: next, key: "weather/n:1", slot: "sky"}, 32, 24); got != shown {
+		t.Error("while the next picture was being made, the block did not go on showing its last one")
 	}
 	if got := a.picture(scenePic{data: next, key: "weather/n:1"}, 32, 24); got != nil {
 		t.Error("a block without an id showed another block's picture")
@@ -377,6 +403,7 @@ func TestAddonPictureBlockKeepsItsLastWhileTheNextIsMade(t *testing.T) {
 	if got := a.picture(scenePic{data: next, key: "other/n:1", slot: "sky"}, 32, 24); got != nil {
 		t.Error("another add-on's block showed this add-on's picture")
 	}
+	unlock()
 	waitPictures(t, a)
 	if got := a.picture(scenePic{data: next, key: "weather/n:1", slot: "sky"}, 32, 24); got == nil || got == shown {
 		t.Error("once made, the next picture was not shown")
@@ -385,6 +412,7 @@ func TestAddonPictureBlockKeepsItsLastWhileTheNextIsMade(t *testing.T) {
 	if got := a.picture(scenePic{data: first, key: "weather/n:0", slot: "sky"}, 32, 24); got != nil {
 		t.Error("a block showed a picture kept from before its add-on went")
 	}
+	waitPictures(t, a)
 }
 
 // The pictures held for blocks while their next is made stay within the bytes kept for pictures, however

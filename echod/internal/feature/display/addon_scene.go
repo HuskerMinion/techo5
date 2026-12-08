@@ -1531,6 +1531,8 @@ type addonPictures struct {
 	later   *time.Timer // a frame drawn when a picture held back may be made
 	work    chan addonPicJob
 	changed func() // a picture is ready: draw again
+	// scale decodes and scales one picture; nil uses scaledPicture.
+	scale func(data []byte, w, h int, cover bool) (*image.RGBA, error)
 }
 
 type addonPic struct {
@@ -1717,7 +1719,13 @@ func (a *addonPictures) failLocked(k addonPicKey) {
 
 func (a *addonPictures) worker() {
 	for j := range a.work {
-		img, err := scaledPicture(j.data, j.k.w, j.k.h, j.k.cover)
+		a.mu.Lock()
+		scale := a.scale
+		a.mu.Unlock()
+		if scale == nil {
+			scale = scaledPicture
+		}
+		img, err := scale(j.data, j.k.w, j.k.h, j.k.cover)
 		a.mu.Lock()
 		if !a.asked[j.k] {
 			a.mu.Unlock()
