@@ -1,5 +1,7 @@
 # Echo Show 5 (2nd gen, 2021) — `cronos`
 
+For a side-by-side matrix of every supported device, see [docs/devices.md](devices.md).
+
 Ground truth captured with `tools/hwdump.sh` on a unit running LineageOS 18.1
 (unofficial). Raw output: [dumps/cronos-lineage-18.1-bench.txt](dumps/cronos-lineage-18.1-bench.txt).
 Items marked *unverified* have not been confirmed on a unit by this project.
