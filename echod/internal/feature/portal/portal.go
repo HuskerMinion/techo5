@@ -623,7 +623,10 @@ func (p *Portal) open(ctx context.Context, now time.Time, l link) {
 	} else if held {
 		p.h.hold(false)
 	}
-	now = p.now()
+	if held {
+		// The driver reload took its half minute: what follows is timed from now, not from the press.
+		now = p.now()
+	}
 	p.mu.Lock()
 	if err != nil {
 		// The network's channel or its name servers are this network's, not the radio's: the next network
