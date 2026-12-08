@@ -72,7 +72,8 @@ python3 tools/install-show.py --dry-run   # download and check the release only
 python3 tools/install-show.py
 ```
 
-On Windows, type `python` instead of `python3`.
+On Windows, type `python` instead of `python3`, and run it in Command Prompt or PowerShell. In Git Bash
+put `winpty` before the command, or the Wi-Fi passphrase can't be asked for.
 
 Run like that, it finds the Show (asking which, if several are plugged in), asks what to call it in
 Home Assistant, and shows a summary and asks once before the first step that can't be undone. From a
