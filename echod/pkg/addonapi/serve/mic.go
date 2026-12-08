@@ -1,0 +1,563 @@
+package serve
+
+import (
+	"encoding/binary"
+	"net"
+	"os"
+	"path/filepath"
+	"slices"
+	"sync"
+	"time"
+
+	"github.com/HuskerMinion/techo5/echod/pkg/addonapi"
+)
+
+// Room audio ("mic1", docs/mic1-plan.md): delivers the device's 16 kHz mono wake-word audio stream
+// to add-ons granted mic.listen, over a per-add-on Unix stream socket (mic.sock, mode 0600, owned
+// by the add-on's user alone, peer-checked with SO_PEERCRED).
+//
+// Audio flows only between mic.start and mic.stop, and never while the device's microphones are
+// muted (not even zeroed frames). Each listening add-on gets a fixed 16-frame ring (~10 KB); when
+// full, incoming frames are dropped instead of blocking PushMicFrame, so a slow add-on can never
+// back up the audio pipeline or delay wake word detection.
+
+// Mic is the device's side of room audio (Server.SetMic). Methods are called outside the server's
+// lock, with ActiveChanged serialized by micMu so the device always observes active listener sets
+// in the exact order they took effect.
+type Mic interface {
+	// Muted reports whether the device's microphones are currently muted.
+	Muted() bool
+	// ActiveChanged is called whenever the sorted list of add-on IDs actively receiving room audio
+	// changes (empty when no add-on is receiving audio, including while muted).
+	ActiveChanged(ids []string)
+}
+
+// micWriteWithin is the write deadline for one 20 ms frame on mic.sock; an add-on that stops
+// reading for this long is disconnected so its writer goroutine never wedges forever.
+var micWriteWithin = 5 * time.Second
+
+// micRing is a bounded, non-blocking ring buffer of addonapi.MicRingFrames (16) encoded room audio
+// packets (~10 KB, zero per-frame heap allocations). Push never blocks: when full, the incoming
+// frame is dropped and the add-on sees a gap in MicFrame.Seq.
+type micRing struct {
+	mu      sync.Mutex
+	buf     [addonapi.MicRingFrames][addonapi.MicPacketSize]byte
+	head    int
+	count   int
+	dropped uint64
+	closed  bool
+	ready   chan struct{}
+}
+
+func newMicRing() *micRing {
+	return &micRing{ready: make(chan struct{}, 1)}
+}
+
+// push encodes one 20 ms frame into the ring without blocking. Returns false when the ring is full
+// or closed.
+func (r *micRing) push(seq uint64, flags uint16, samples []int16) bool {
+	r.mu.Lock()
+	if r.closed {
+		r.mu.Unlock()
+		return false
+	}
+	if r.count >= addonapi.MicRingFrames {
+		r.dropped++
+		r.mu.Unlock()
+		return false
+	}
+	tail := (r.head + r.count) % addonapi.MicRingFrames
+	dst := r.buf[tail][:]
+	binary.BigEndian.PutUint64(dst[0:8], seq)
+	binary.BigEndian.PutUint16(dst[8:10], flags)
+	binary.BigEndian.PutUint16(dst[10:12], addonapi.MicFrameSamples)
+	for i, s := range samples {
+		binary.LittleEndian.PutUint16(dst[addonapi.MicHeaderSize+2*i:], uint16(s))
+	}
+	r.count++
+	r.mu.Unlock()
+	select {
+	case r.ready <- struct{}{}:
+	default:
+	}
+	return true
+}
+
+// pop removes the oldest queued packet into dst.
+func (r *micRing) pop(dst *[addonapi.MicPacketSize]byte) (ok, closed bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.closed {
+		return false, true
+	}
+	if r.count == 0 {
+		return false, false
+	}
+	*dst = r.buf[r.head]
+	r.head = (r.head + 1) % addonapi.MicRingFrames
+	r.count--
+	return true, false
+}
+
+// drain discards any queued frames without closing the ring (used on mute and mic.stop so no
+// stale pre-mute frames leak onto mic.sock).
+func (r *micRing) drain() {
+	r.mu.Lock()
+	r.head, r.count = 0, 0
+	r.mu.Unlock()
+}
+
+// droppedCount returns how many frames were dropped because the ring was full.
+func (r *micRing) droppedCount() uint64 {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.dropped
+}
+
+// close empties and permanently closes the ring, waking any blocked writer goroutine.
+func (r *micRing) close() {
+	r.mu.Lock()
+	was := r.closed
+	r.closed = true
+	r.head, r.count = 0, 0
+	r.mu.Unlock()
+	if !was {
+		select {
+		case r.ready <- struct{}{}:
+		default:
+		}
+	}
+}
+
+// micState holds one add-on's room audio socket, active stream connection, ring buffer, and flow
+// state, guarded by the server's mu.
+type micState struct {
+	ln        net.Listener
+	conn      net.Conn
+	ring      *micRing
+	connGen   uint64
+	wanted    bool // add-on called mic.start and has not called mic.stop
+	flowing   bool // wanted && !muted && !revoked
+	revoked   bool
+	seq       uint64
+	stateSent bool
+	lastState addonapi.MicState
+}
+
+type micEmit struct {
+	id    string
+	state addonapi.MicState
+}
+
+// SetMic gives the server the device's side of room audio; nil refuses mic ops with unavailable
+// (as on a device without microphones).
+func (s *Server) SetMic(m Mic) {
+	s.micMu.Lock()
+	defer s.micMu.Unlock()
+	muted := false
+	if m != nil {
+		muted = m.Muted()
+	}
+	s.mu.Lock()
+	s.mic = m
+	s.micMuted = muted
+	s.mu.Unlock()
+}
+
+func (s *Server) micSink() Mic {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.mic
+}
+
+// MicListeners returns the sorted IDs of add-ons actively receiving room audio right now.
+func (s *Server) MicListeners() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.micListenersLocked()
+}
+
+func (s *Server) micListenersLocked() []string {
+	var ids []string
+	for id, a := range s.addons {
+		if a.mic.flowing {
+			ids = append(ids, id)
+		}
+	}
+	slices.Sort(ids)
+	return ids
+}
+
+// notifyMicActiveLocked calls sink.ActiveChanged if the active listener set changed. Caller must
+// hold s.micMu and NOT s.mu.
+func (s *Server) notifyMicActiveLocked(sink Mic, ids []string) {
+	if slices.Equal(s.micActive, ids) {
+		return
+	}
+	s.micActive = slices.Clone(ids)
+	if sink != nil {
+		sink.ActiveChanged(slices.Clone(ids))
+	}
+}
+
+// MicMuted tells the server that the device's microphones were muted or unmuted. While muted,
+// queued rings are drained immediately, no frames are sent to any add-on, mic.state says muted,
+// and ActiveChanged reports no active listeners. When unmuted, add-ons that previously called
+// mic.start resume flowing automatically and receive mic.state{flowing: true, reason: "started"}.
+func (s *Server) MicMuted(muted bool) {
+	s.micMu.Lock()
+	defer s.micMu.Unlock()
+	var emits []micEmit
+	s.mu.Lock()
+	s.micMuted = muted
+	for _, a := range s.addons {
+		if !a.mic.wanted || a.mic.revoked {
+			continue
+		}
+		st := addonapi.MicState{Flowing: !muted, Reason: addonapi.MicReasonStarted}
+		if muted {
+			st = addonapi.MicState{Flowing: false, Reason: addonapi.MicReasonMuted}
+			if a.mic.ring != nil {
+				a.mic.ring.drain()
+			}
+		}
+		a.mic.flowing = st.Flowing
+		if !a.mic.stateSent || a.mic.lastState != st {
+			a.mic.lastState = st
+			a.mic.stateSent = true
+			emits = append(emits, micEmit{id: a.grant.ID, state: st})
+		}
+	}
+	ids := s.micListenersLocked()
+	sink := s.mic
+	s.mu.Unlock()
+	for _, e := range emits {
+		s.Emit(e.id, addonapi.EventMicState, e.state)
+	}
+	s.notifyMicActiveLocked(sink, ids)
+}
+
+// PushMicFrame enqueues one 20 ms frame (320 samples at 16 kHz mono) to every add-on currently
+// receiving room audio. It never blocks on socket I/O and drops frames for any add-on whose
+// 16-frame ring is full. While muted, it does nothing.
+func (s *Server) PushMicFrame(samples []int16, flags uint16) {
+	if len(samples) != addonapi.MicFrameSamples {
+		return
+	}
+	s.mu.Lock()
+	if s.micMuted {
+		s.mu.Unlock()
+		return
+	}
+	for _, a := range s.addons {
+		if !a.mic.flowing {
+			continue
+		}
+		a.mic.seq++
+		if a.mic.ring != nil {
+			a.mic.ring.push(a.mic.seq, flags, samples)
+		}
+	}
+	s.mu.Unlock()
+}
+
+// RevokeMic immediately revokes an add-on's room audio access: closes mic.sock and any active
+// audio connection, removes mic.sock, emits mic.state{flowing: false, reason: "released"}, and
+// notifies the device so the listening mark and Home Assistant sensor clear at once.
+func (s *Server) RevokeMic(id string) {
+	s.micMu.Lock()
+	defer s.micMu.Unlock()
+	s.mu.Lock()
+	a := s.addons[id]
+	if a == nil {
+		s.mu.Unlock()
+		return
+	}
+	ln := a.mic.ln
+	conn := a.mic.conn
+	ring := a.mic.ring
+	dir := a.dir
+	a.mic.ln = nil
+	a.mic.conn = nil
+	a.mic.ring = nil
+	a.mic.wanted = false
+	a.mic.flowing = false
+	a.mic.revoked = true
+	st := addonapi.MicState{Flowing: false, Reason: addonapi.MicReasonReleased}
+	emit := !a.mic.stateSent || a.mic.lastState != st
+	a.mic.lastState = st
+	a.mic.stateSent = true
+	ids := s.micListenersLocked()
+	sink := s.mic
+	s.mu.Unlock()
+
+	if ring != nil {
+		ring.close()
+	}
+	if conn != nil {
+		_ = conn.Close()
+	}
+	if ln != nil {
+		_ = ln.Close()
+	}
+	_ = os.Remove(filepath.Join(dir, addonapi.MicSocketName))
+	if emit {
+		s.Emit(id, addonapi.EventMicState, st)
+	}
+	s.notifyMicActiveLocked(sink, ids)
+}
+
+func (s *Server) micOp(c *conn, req addonapi.Request) (any, error) {
+	if err := args(req, &addonapi.None{}); err != nil {
+		return nil, err
+	}
+	sink := s.micSink()
+	if sink == nil {
+		return nil, addonapi.Errorf(addonapi.CodeUnavailable, "this device has no microphone for an add-on")
+	}
+	a := c.a
+	s.micMu.Lock()
+	defer s.micMu.Unlock()
+	// Re-read the sink under micMu in case SetMic changed it.
+	sink = s.micSink()
+	if sink == nil {
+		return nil, addonapi.Errorf(addonapi.CodeUnavailable, "this device has no microphone for an add-on")
+	}
+	muted := sink.Muted()
+
+	switch req.Op {
+	case addonapi.OpMicStart:
+		s.mu.Lock()
+		select {
+		case <-c.gone:
+			s.mu.Unlock()
+			return nil, addonapi.Errorf(addonapi.CodeUnavailable, "the connection has closed")
+		default:
+		}
+		if s.addons[a.grant.ID] != a || a.ctx.Err() != nil {
+			s.mu.Unlock()
+			return nil, addonapi.Errorf(addonapi.CodeUnavailable, "the add-on has stopped")
+		}
+		if a.mic.revoked {
+			s.mu.Unlock()
+			return nil, addonapi.Errorf(addonapi.CodeDenied, "room audio access has been released")
+		}
+		s.micMuted = muted
+		a.mic.wanted = true
+		st := addonapi.MicState{Flowing: !muted, Reason: addonapi.MicReasonStarted}
+		if muted {
+			st = addonapi.MicState{Flowing: false, Reason: addonapi.MicReasonMuted}
+		}
+		a.mic.flowing = st.Flowing
+		emit := !a.mic.stateSent || a.mic.lastState != st
+		a.mic.lastState = st
+		a.mic.stateSent = true
+		ids := s.micListenersLocked()
+		s.mu.Unlock()
+		if emit {
+			s.Emit(a.grant.ID, addonapi.EventMicState, st)
+		}
+		s.notifyMicActiveLocked(sink, ids)
+		return st, nil
+
+	case addonapi.OpMicStop:
+		s.mu.Lock()
+		if s.addons[a.grant.ID] != a || a.ctx.Err() != nil {
+			s.mu.Unlock()
+			return nil, addonapi.Errorf(addonapi.CodeUnavailable, "the add-on has stopped")
+		}
+		if a.mic.revoked {
+			s.mu.Unlock()
+			return addonapi.MicState{Flowing: false, Reason: addonapi.MicReasonReleased}, nil
+		}
+		a.mic.wanted = false
+		a.mic.flowing = false
+		if a.mic.ring != nil {
+			a.mic.ring.drain()
+		}
+		st := addonapi.MicState{Flowing: false, Reason: addonapi.MicReasonStopped}
+		emit := !a.mic.stateSent || a.mic.lastState != st
+		a.mic.lastState = st
+		a.mic.stateSent = true
+		ids := s.micListenersLocked()
+		s.mu.Unlock()
+		if emit {
+			s.Emit(a.grant.ID, addonapi.EventMicState, st)
+		}
+		s.notifyMicActiveLocked(sink, ids)
+		return st, nil
+
+	case addonapi.OpMicStatus:
+		s.mu.Lock()
+		var st addonapi.MicState
+		switch {
+		case a.mic.revoked:
+			st = addonapi.MicState{Flowing: false, Reason: addonapi.MicReasonReleased}
+		case !a.mic.wanted:
+			st = addonapi.MicState{Flowing: false, Reason: addonapi.MicReasonStopped}
+		case muted:
+			st = addonapi.MicState{Flowing: false, Reason: addonapi.MicReasonMuted}
+		default:
+			st = addonapi.MicState{Flowing: true, Reason: addonapi.MicReasonStarted}
+		}
+		s.mu.Unlock()
+		return st, nil
+	}
+	return nil, addonapi.Errorf(addonapi.CodeUnknownOp, "there is no op %q", req.Op)
+}
+
+func (s *Server) openMicSocket(dir string, uid uint32) (net.Listener, error) {
+	path := filepath.Join(dir, addonapi.MicSocketName)
+	_ = os.Remove(path)
+	ln, err := net.Listen("unix", path)
+	if err != nil {
+		return nil, err
+	}
+	err = os.Chmod(path, 0o600)
+	if err == nil {
+		err = s.Chown(path, int(uid))
+	}
+	if err != nil {
+		ln.Close()
+		_ = os.Remove(path)
+		return nil, err
+	}
+	return ln, nil
+}
+
+func (s *Server) acceptMic(a *addon, ln net.Listener) {
+	for {
+		nc, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		go s.serveMicConn(a, nc)
+	}
+}
+
+func (s *Server) serveMicConn(a *addon, nc net.Conn) {
+	defer nc.Close()
+	uid, err := s.PeerUID(nc)
+	if err != nil || uid == 0 || uid != a.grant.UID || (s.Allowed != nil && !s.Allowed(uid)) {
+		s.warn(a.grant.ID, "mic refused", "addonapi: a mic audio connection was refused", "uid", uid, "err", err)
+		return
+	}
+	// Keep the kernel send buffer small so a slow reader exercises the 16-frame ring rather than
+	// queuing seconds of stale room audio in the kernel.
+	if u, ok := nc.(*net.UnixConn); ok {
+		_ = u.SetWriteBuffer(8 << 10)
+	}
+	ring := newMicRing()
+	s.mu.Lock()
+	if s.addons[a.grant.ID] != a || a.mic.revoked || s.Now().Before(a.banned) {
+		s.mu.Unlock()
+		return
+	}
+	oldConn := a.mic.conn
+	oldRing := a.mic.ring
+	a.mic.connGen++
+	gen := a.mic.connGen
+	a.mic.conn = nc
+	a.mic.ring = ring
+	s.mu.Unlock()
+
+	if oldRing != nil {
+		oldRing.close()
+	}
+	if oldConn != nil {
+		_ = oldConn.Close()
+	}
+
+	defer func() {
+		ring.close()
+		s.mu.Lock()
+		if a.mic.connGen == gen {
+			a.mic.conn = nil
+			a.mic.ring = nil
+		}
+		s.mu.Unlock()
+	}()
+
+	// Watch for client close (or unexpected writes on this server-to-client socket) so the writer
+	// exits immediately even while stopped or muted.
+	go func() {
+		var b [1]byte
+		_, _ = nc.Read(b[:])
+		ring.close()
+		_ = nc.Close()
+	}()
+
+	var pkt [addonapi.MicPacketSize]byte
+	for {
+		for {
+			ok, closed := ring.pop(&pkt)
+			if closed {
+				return
+			}
+			if !ok {
+				break
+			}
+			_ = nc.SetWriteDeadline(time.Now().Add(micWriteWithin))
+			if _, err := nc.Write(pkt[:]); err != nil {
+				return
+			}
+		}
+		<-ring.ready
+	}
+}
+
+// micDrop stops room audio for an add-on when its last API connection closes, closing any active
+// mic.sock stream connection while leaving mic.sock listening for a reconnect.
+func (s *Server) micDrop(a *addon) {
+	s.micMu.Lock()
+	defer s.micMu.Unlock()
+	s.mu.Lock()
+	conn := a.mic.conn
+	ring := a.mic.ring
+	a.mic.conn = nil
+	a.mic.ring = nil
+	a.mic.wanted = false
+	a.mic.flowing = false
+	a.mic.stateSent = false
+	ids := s.micListenersLocked()
+	sink := s.mic
+	s.mu.Unlock()
+	if ring != nil {
+		ring.close()
+	}
+	if conn != nil {
+		_ = conn.Close()
+	}
+	s.notifyMicActiveLocked(sink, ids)
+}
+
+// micClose immediately shuts down an add-on's mic.sock listener and active stream connection when
+// the add-on stops, is removed, or has its grant reopened without mic.listen.
+func (s *Server) micClose(a *addon) {
+	s.micMu.Lock()
+	defer s.micMu.Unlock()
+	s.mu.Lock()
+	ln := a.mic.ln
+	conn := a.mic.conn
+	ring := a.mic.ring
+	a.mic.ln = nil
+	a.mic.conn = nil
+	a.mic.ring = nil
+	a.mic.wanted = false
+	a.mic.flowing = false
+	a.mic.revoked = true
+	ids := s.micListenersLocked()
+	sink := s.mic
+	s.mu.Unlock()
+	if ring != nil {
+		ring.close()
+	}
+	if conn != nil {
+		_ = conn.Close()
+	}
+	if ln != nil {
+		_ = ln.Close()
+	}
+	_ = os.Remove(filepath.Join(a.dir, addonapi.MicSocketName))
+	s.notifyMicActiveLocked(sink, ids)
+}

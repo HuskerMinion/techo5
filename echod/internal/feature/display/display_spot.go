@@ -510,6 +510,8 @@ func build() *Display {
 		d.relight(true) // and while the room is listened to: the mark that says so has to be seen
 		d.wake()
 	})
+	// An add-on starting or stopping room audio (mic1) updates the top listening mark pill at once.
+	addonhost.MicListeningChanged.Listen(func(struct{}) { d.wake() })
 	d.watchRoom()
 	talkback.Get().Changed.Listen(func(struct{}) { d.wake() })
 	onMissed(d.wake)
@@ -1864,6 +1866,7 @@ func (d *Display) frame() (next time.Duration) {
 	s.linkDown = d.link.down(now)
 	s.noIdleRing = idleRingHidden.Load()
 	s.listening = babymon.Shown()
+	s.addonListening = !s.muted && addonMicListening()
 	// A stream this player is carrying is the room's when it is what is being heard: the face names it,
 	// and says what it is doing, though the audio never passes through this player's own stream. Both,
 	// not just playing: the face tests paused first, so a station left paused underneath would label
@@ -2128,7 +2131,7 @@ func (d *Display) frame() (next time.Duration) {
 	d.callShown = d.r.callDrawn
 	d.mu.Unlock()
 	painted := time.Now()
-	plain := s.nightClockFace() || s.muted || s.cameraLive
+	plain := s.nightClockFace() || s.muted || s.cameraLive || s.addonListening
 	unskinned(d.dev, plain)
 	if err := d.dev.Present(); err != nil {
 		slog.Warn("presenting the frame failed", "err", err)

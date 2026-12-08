@@ -17,7 +17,7 @@ func init() { panelscreen.DialWait = 0 }
 // Android); Android's radio is not BlueZ, so the wall clock's RFCOMM bridge is not there either
 // (wallclock.Here); and the tablet's camera is Android's, so there is no camera page (security's cameraPage).
 var notOnPanel = []string{
-	"update_channel", "airplay", "airplay_sets_volume", "spotify_connect",
+	"update_channel", "airplay", "airplay_sets_volume", "spotify_connect", "addon_listening", "addon_listening_names",
 	"camera_live", "camera_sound",
 	"bluetooth_audio", "bluetooth_disconnect", "bluetooth_forget", "bluetooth_forget_phones", "bluetooth_pairing",
 	"bluetooth_phone_pairing", "bluetooth_reconnect", "bluetooth_reconnect_phone", "bluetooth_secure_connections",

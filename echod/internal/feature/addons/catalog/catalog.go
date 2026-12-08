@@ -59,10 +59,11 @@ const (
 // alarms.read), which a version with voice.events may also require for the turn and near_miss events,
 // "page1", the page's options: the whole screen (screen.full) and no tile in the drawer ("drawer":
 // false), "card1", the card's forms (a line card, "form": "line"), which a version with the screen
-// may require, and "sound1", add-on tone filters (sound.tone, #927), on every device. A version that
+// may require, "sound1", add-on tone filters (sound.tone, #927), on every device, and "mic1", room
+// audio (mic.listen, docs/mic1-plan.md), on every device. A version that
 // requires anything else is for a newer TECHO5, and is skipped. Each feature here is a field a version may use only when it requires the
 // feature: a device before stage 2 does not know the screen capability, and would refuse the catalog.
-var Features = []string{"files", addonapi.LevelAPI1, addonapi.LevelScreen1, addonapi.LevelVoice1, addonapi.LevelHold1, addonapi.LevelPanel1, addonapi.LevelTmp1, addonapi.LevelTurn1, addonapi.LevelTurn2, addonapi.LevelSkin1, addonapi.LevelLibrary1, addonapi.LevelDevice1, addonapi.LevelPage1, addonapi.LevelCard1, addonapi.LevelSound1}
+var Features = []string{"files", addonapi.LevelAPI1, addonapi.LevelScreen1, addonapi.LevelVoice1, addonapi.LevelHold1, addonapi.LevelPanel1, addonapi.LevelTmp1, addonapi.LevelTurn1, addonapi.LevelTurn2, addonapi.LevelSkin1, addonapi.LevelLibrary1, addonapi.LevelDevice1, addonapi.LevelPage1, addonapi.LevelCard1, addonapi.LevelSound1, addonapi.LevelMic1}
 
 // Catalog is the whole file.
 type Catalog struct {
@@ -672,6 +673,9 @@ func (v Version) uses() []string {
 	}
 	if slices.Contains(v.Capabilities, addonapi.CapSoundTone) {
 		f = append(f, addonapi.LevelSound1)
+	}
+	if slices.Contains(v.Capabilities, addonapi.CapMicListen) {
+		f = append(f, addonapi.LevelMic1)
 	}
 	if slices.Contains(v.Capabilities, addonapi.CapScreenSkin) {
 		f = append(f, addonapi.LevelSkin1)

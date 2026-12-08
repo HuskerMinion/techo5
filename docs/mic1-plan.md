@@ -37,9 +37,12 @@ as a catalog add-on, as its own user, and never touches the audio pipeline.
   a few frames and are dropped if the add-on is slow (it never backs up the audio pipeline or delays
   wake word detection).
 - **Catalog review rule** (in docs/addon-api.md and the listing guide): a version with `mic.listen` is
-  listed only if it analyzes the audio on the device, sends no audio off the device and keeps none on
-  flash except what the owner explicitly asks it to save; its README says what it detects and what it
-  sends.
+  listed only if it analyzes the audio on the device and sends results, not audio. One exception
+  (owner, 2026-12-08): short clips of what set off an alert (at most a few seconds each, kept in
+  memory only) may be played back on the local network, never sent to the internet, and only once
+  the owner has turned that on in the add-on (off by default). Continuous or on-demand streaming of
+  the room is never listed. Nothing is kept on flash except what the owner explicitly asks it to
+  save. Its README says what it detects, what it sends and whether it keeps alert clips.
 - Revoking the grant, removing the add-on or stopping it closes `mic.sock` at once.
 
 ## Costs

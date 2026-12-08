@@ -63,6 +63,7 @@ type Host struct {
 	turnScreen TurnSink // the display's side of add-on looks, where there is a screen (SetTurn)
 
 	watch deviceWatch // stage 4's looks at the device (device1.go)
+	mic   hostMic     // room audio tap and Home Assistant sensor (mic.go)
 }
 
 var (
@@ -106,6 +107,8 @@ func Get() *Host {
 		shared.startTurn()
 		// Add-ons' tone filters (sound1, #927), available on every device (Shows, Spot and Dots).
 		shared.startTone()
+		// Add-ons' room audio (mic1), available on every device with microphones (Shows, Spot and Dots).
+		shared.startMic()
 		// Libraries (library1), on the Shows and the Spot: the owner's folders, by add-on and use.
 		if hasScreen() {
 			lib := libraries.Get()

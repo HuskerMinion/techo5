@@ -168,12 +168,16 @@ type Server struct {
 	panelReleasing    int     // count of Panel.Release calls currently in flight
 	panelCancelReason string  // preemption recorded while panelTaking was in flight
 	library           Library // network libraries; nil without one (SetLibrary)
+	mic               Mic     // room audio; nil without microphones (SetMic)
+	micMuted          bool    // true while the device's microphones are muted
 	voice             voiceFeed
 	device            deviceFeed
 
 	awakeMu   sync.Mutex
 	awakeSent bool
 	toneMu    sync.Mutex // serializes Tone.SetTone calls
+	micMu     sync.Mutex // serializes mic state transitions and Mic.ActiveChanged calls
+	micActive []string   // last active listener IDs sent to Mic.ActiveChanged
 
 	logs logLimit
 }
@@ -228,6 +232,7 @@ type addon struct {
 
 	ha  haWatch      // ha.state events waiting their turn, and calls waiting for Home Assistant; under mu
 	lib libraryState // open library handles and data socket; under mu
+	mic micState     // room audio socket, ring and state (mic1); under mu
 }
 
 // pending is a call waiting for the add-on's reply: a command's, or a settings test's, which is
@@ -263,6 +268,7 @@ func (s *Server) Open(g Grant) (string, error) {
 	_ = os.Remove(path)
 	_ = os.Remove(filepath.Join(dir, AudioSocketName))
 	_ = os.Remove(filepath.Join(dir, addonapi.LibrarySocketName))
+	_ = os.Remove(filepath.Join(dir, addonapi.MicSocketName))
 	ln, err := net.Listen("unix", path)
 	if err != nil {
 		_ = os.Remove(dir)
@@ -290,6 +296,20 @@ func (s *Server) Open(g Grant) (string, error) {
 			return "", fmt.Errorf("serve: making the library data socket: %w", err)
 		}
 	}
+	var micLn net.Listener
+	if g.Has(addonapi.CapMicListen) {
+		micLn, err = s.openMicSocket(dir, g.UID)
+		if err != nil {
+			if libLn != nil {
+				libLn.Close()
+				_ = os.Remove(filepath.Join(dir, addonapi.LibrarySocketName))
+			}
+			ln.Close()
+			_ = os.Remove(path)
+			_ = os.Remove(dir)
+			return "", fmt.Errorf("serve: making the mic audio socket: %w", err)
+		}
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	a := &addon{grant: g, ln: ln, dir: dir, conns: map[*conn]bool{}, ctx: ctx, cancel: cancel,
 		events:  bucket{rate: addonapi.EventsPerSecond, burst: addonapi.EventsPerSecond},
@@ -299,6 +319,7 @@ func (s *Server) Open(g Grant) (string, error) {
 		screen:  screenState{opens: bucket{rate: 1 / addonapi.ScreenOpenEvery.Seconds(), burst: addonapi.ScreenOpenBurst}},
 		ha:      haWatch{calls: bucket{rate: 1 / addonapi.HACallEvery.Seconds(), burst: addonapi.HACallBurst}},
 		lib:     libraryState{ln: libLn},
+		mic:     micState{ln: micLn},
 		sets:    map[string]*bucket{}, shown: map[string]string{}, holds: map[string]*hold{}, calls: map[uint64]*pending{}}
 	s.mu.Lock()
 	if s.addons == nil {
@@ -309,6 +330,9 @@ func (s *Server) Open(g Grant) (string, error) {
 	go s.accept(a)
 	if libLn != nil {
 		go s.acceptLibrary(a, libLn)
+	}
+	if micLn != nil {
+		go s.acceptMic(a, micLn)
 	}
 	return path, nil
 }
@@ -345,9 +369,11 @@ func (s *Server) Close(id string) {
 	s.toneDrop(a)
 	s.haClose(a)
 	s.libraryClose(a)
+	s.micClose(a)
 	_ = os.Remove(filepath.Join(a.dir, SocketName))
 	_ = os.Remove(filepath.Join(a.dir, AudioSocketName))
 	_ = os.Remove(filepath.Join(a.dir, addonapi.LibrarySocketName))
+	_ = os.Remove(filepath.Join(a.dir, addonapi.MicSocketName))
 	_ = os.Remove(a.dir)
 }
 
@@ -525,6 +551,7 @@ func (c *conn) close() {
 			c.s.skinDrop(c.a)
 			c.s.toneDrop(c.a)
 			c.s.libraryDrop(c.a)
+			c.s.micDrop(c.a)
 		}
 	})
 }

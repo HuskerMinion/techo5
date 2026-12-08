@@ -95,28 +95,29 @@ type roundScene struct {
 	dashScroll int
 	dashAdjust dashAdjusting
 
-	now          time.Time
-	phase        string // idle, listening, thinking, replying, lingering
-	heard, reply string
-	failed       string  // why the request failed, while its line lingers in the answer's place (turn_failed.go)
-	said         float64 // how much of the reply the voice has said, 0 to 1 (voice.Spoken)
-	eq           *eqView // a turn's picture, when turns are drawn as the wave or the bars
-	cue          string  // a turn's phase, when turns are a cue over the face and phase is idle (turn_cue.go)
-	muted        bool
-	mutedSubtle  bool   // the muted ring drawn thin and dim (mutering_spot.go)
-	linkDown     string // what the device has lost, its Wi-Fi or Home Assistant, for the clock faces to say (link_status.go)
-	noIdleRing   bool   // no gray track while nothing else is on the rim (rimdot_spot.go)
-	listening    bool   // the room is being listened to in a browser (feature/babymon)
-	playing      bool
-	paused       bool
-	volume       int
-	maxVolume    int
-	showVolume   bool
-	timers       []timer.Countdown
-	menuOpen     bool
-	menuMode     menuMode
-	menuSel      int     // the chosen item, at or turning to the top
-	menuRot      float64 // the dial's rotation, radians clockwise
+	now            time.Time
+	phase          string // idle, listening, thinking, replying, lingering
+	heard, reply   string
+	failed         string  // why the request failed, while its line lingers in the answer's place (turn_failed.go)
+	said           float64 // how much of the reply the voice has said, 0 to 1 (voice.Spoken)
+	eq             *eqView // a turn's picture, when turns are drawn as the wave or the bars
+	cue            string  // a turn's phase, when turns are a cue over the face and phase is idle (turn_cue.go)
+	muted          bool
+	mutedSubtle    bool   // the muted ring drawn thin and dim (mutering_spot.go)
+	linkDown       string // what the device has lost, its Wi-Fi or Home Assistant, for the clock faces to say (link_status.go)
+	noIdleRing     bool   // no gray track while nothing else is on the rim (rimdot_spot.go)
+	listening      bool   // the room is being listened to in a browser (feature/babymon)
+	addonListening bool   // an add-on is receiving room audio right now (mic1, addon_mic.go)
+	playing        bool
+	paused         bool
+	volume         int
+	maxVolume      int
+	showVolume     bool
+	timers         []timer.Countdown
+	menuOpen       bool
+	menuMode       menuMode
+	menuSel        int     // the chosen item, at or turning to the top
+	menuRot        float64 // the dial's rotation, radians clockwise
 
 	timerRinging bool
 
@@ -435,6 +436,8 @@ func (r *roundRenderer) draw(s roundScene) {
 	defer func() {
 		if s.muted {
 			r.mutedRim(s.mutedSubtle)
+		} else if s.addonListening {
+			r.addonListeningPill()
 		}
 	}()
 
@@ -588,6 +591,15 @@ func (r *roundRenderer) mutedRim(subtle bool) {
 		return
 	}
 	r.arc(rimIn, rimOut, 0, 2*math.Pi, colMuted)
+}
+
+// addonListeningPill draws the compact listening mark pill just inside the top of the Spot's rim
+// while an add-on is receiving room audio (mic1). Never drawn while muted or over the red night
+// clock so it cannot light a dark bedroom.
+func (r *roundRenderer) addonListeningPill() {
+	pill := image.Rect(center-16, 26, center+16, 50)
+	r.roundButton(pill, 12, colTrack)
+	r.drawAddonListeningMark(center, 38, 14, colAddonListening)
 }
 
 func (r *roundRenderer) rim(s roundScene) {

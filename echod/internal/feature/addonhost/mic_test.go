@@ -1,0 +1,251 @@
+package addonhost
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"slices"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	esphome "github.com/ygelfand/go-esphome-device"
+
+	"github.com/HuskerMinion/techo5/echod/internal/feature/addons"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/addons/catalog"
+	"github.com/HuskerMinion/techo5/echod/internal/hardware/privacy"
+	"github.com/HuskerMinion/techo5/echod/internal/layout"
+	"github.com/HuskerMinion/techo5/echod/pkg/addonapi"
+)
+
+func micTestFrame(seed int16) []int16 {
+	f := make([]int16, addonapi.MicFrameSamples)
+	for i := range f {
+		f[i] = seed + int16(i)
+	}
+	return f
+}
+
+// End-to-end host mic1 test:
+// - tapping only starts on mic.start and stops on mic.stop / mute / close
+// - speaker-playing and voice-turn flags reach mic.sock accurately
+// - mute and privacy.Hush (SoftwareCut) block all frames without sending zeroed frames
+// - diagnostic HA entities "Add-on listening" and "Add-on listening names" track active listeners
+// - MicListeningChanged fires on transitions
+func TestHostMicTapMuteAndSensors(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("the API refuses root")
+	}
+	r := newHostRig(t)
+	r.g = addons.APIGrant{
+		ID:   "soundai",
+		Name: "Sound AI",
+		UID:  uint32(os.Getuid()),
+		Man: catalog.Manifest{
+			ID: "soundai", Version: "0.1.0", Command: []string{"soundai"}, MemoryMB: 40, API: 1,
+			Capabilities: []string{addonapi.CapMicListen},
+		},
+		Agreed:   catalog.Asks{Capabilities: []string{addonapi.CapMicListen}},
+		Requires: []string{addonapi.LevelAPI1, addonapi.LevelMic1},
+		BinDir:   filepath.Join(r.root, "meals", "bin"),
+	}
+	r.h.names = func() map[string]string { return map[string]string{"soundai": "Sound AI"} }
+	t.Cleanup(func() { r.h.Close("soundai") })
+
+	var muted, playing, turning atomic.Bool
+	var tapCount atomic.Int32
+	var activeTapCh atomic.Pointer[chan []int16]
+
+	r.h.startMicWith(micDevice{
+		listen: func(string) (<-chan []int16, func()) {
+			ch := make(chan []int16, 16)
+			tapCount.Add(1)
+			activeTapCh.Store(&ch)
+			return ch, func() {
+				tapCount.Add(-1)
+				activeTapCh.Store(nil)
+				close(ch)
+			}
+		},
+		muted:          func() bool { return muted.Load() },
+		softwareCut:    privacy.SoftwareCut,
+		speakerPlaying: func() bool { return playing.Load() },
+		voiceTurn:      func() bool { return turning.Load() },
+	})
+
+	var hookHits atomic.Int32
+	stopHook := MicListeningChanged.Listen(func(struct{}) { hookHits.Add(1) })
+	defer stopHook()
+
+	// Verify diagnostic HA entities are exposed on devices with microphones + add-on support.
+	if addons.Supported() && layout.HasMicrophone() {
+		ents := r.h.Entities()
+		var bin *esphome.BinarySensor
+		var names *esphome.TextSensor
+		for _, e := range ents {
+			switch e.Object() {
+			case "addon_listening":
+				bin = e.(*esphome.BinarySensor)
+			case "addon_listening_names":
+				names = e.(*esphome.TextSensor)
+			}
+		}
+		if bin == nil || bin.Name != "Add-on listening" || bin.Category != esphome.CategoryDiagnostic {
+			t.Fatalf("addon_listening entity = %+v", bin)
+		}
+		if names == nil || names.Name != "Add-on listening names" || names.Category != esphome.CategoryDiagnostic {
+			t.Fatalf("addon_listening_names entity = %+v", names)
+		}
+		if bin.Get() || names.Get() != "" {
+			t.Fatalf("initial sensor state = (%v, %q), want (false, \"\")", bin.Get(), names.Get())
+		}
+	}
+
+	apiPath, err := r.h.Open(r.g)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	c, err := addonapi.Dial(ctx, apiPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+
+	micPath := filepath.Join(filepath.Dir(apiPath), addonapi.MicSocketName)
+	mr, err := addonapi.DialMic(ctx, micPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mr.Close()
+
+	// Before mic.start: no tap is active.
+	if tapCount.Load() != 0 || r.h.MicListening() {
+		t.Fatalf("before mic.start: tapCount=%d listening=%v", tapCount.Load(), r.h.MicListening())
+	}
+
+	st, err := c.MicStart(ctx)
+	if err != nil || !st.Flowing || st.Reason != addonapi.MicReasonStarted {
+		t.Fatalf("MicStart = %+v, %v", st, err)
+	}
+	eventuallyTrue(t, "tap active", func() bool { return tapCount.Load() == 1 && activeTapCh.Load() != nil })
+	if !r.h.MicListening() || !slices.Equal(r.h.MicListeners(), []string{"Sound AI"}) {
+		t.Errorf("MicListening=%v listeners=%v", r.h.MicListening(), r.h.MicListeners())
+	}
+	if !r.h.mic.listeningSensor.Get() || r.h.mic.namesSensor.Get() != "Sound AI" {
+		t.Errorf("HA sensors = (%v, %q), want (true, \"Sound AI\")", r.h.mic.listeningSensor.Get(), r.h.mic.namesSensor.Get())
+	}
+	if hookHits.Load() == 0 {
+		t.Error("MicListeningChanged did not fire on start")
+	}
+
+	// Feed frames with both flags set until the mic.sock writer attaches and delivers one.
+	playing.Store(true)
+	turning.Store(true)
+	want := micTestFrame(77)
+	gotCh := make(chan addonapi.MicFrame, 4)
+	errCh := make(chan error, 1)
+	stopRead := make(chan struct{})
+	defer close(stopRead)
+	go func() {
+		for {
+			f, err := mr.ReadFrame()
+			if err != nil {
+				select {
+				case errCh <- err:
+				case <-stopRead:
+				}
+				return
+			}
+			select {
+			case gotCh <- f:
+			case <-stopRead:
+				return
+			}
+		}
+	}()
+
+	var got addonapi.MicFrame
+	deadline := time.Now().Add(3 * time.Second)
+	for delivered := false; !delivered; {
+		if time.Now().After(deadline) {
+			t.Fatal("timed out waiting for first frame on mic.sock")
+		}
+		select {
+		case *activeTapCh.Load() <- want:
+		default:
+		}
+		select {
+		case got = <-gotCh:
+			delivered = true
+		case err := <-errCh:
+			t.Fatalf("ReadFrame: %v", err)
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	if !got.SpeakerPlaying() || !got.VoiceTurn() || !slices.Equal(got.Samples, want) {
+		t.Errorf("frame = seq:%d flags:%#x sample0:%d", got.Seq, got.Flags, got.Samples[0])
+	}
+
+	// SoftwareCut via privacy.Hush(): frames fed while hushed must not reach mic.sock.
+	releaseHush := privacy.Hush()
+	defer releaseHush()
+	*activeTapCh.Load() <- micTestFrame(888)
+	waitEnd := time.After(60 * time.Millisecond)
+	for draining := true; draining; {
+		select {
+		case f := <-gotCh:
+			if f.Samples[0] == 888 {
+				t.Fatalf("received frame during privacy.Hush (SoftwareCut): seq=%d", f.Seq)
+			}
+		case err := <-errCh:
+			t.Fatalf("ReadFrame during hush: %v", err)
+		case <-waitEnd:
+			draining = false
+		}
+	}
+	releaseHush()
+
+	// After Hush releases, frames flow again with updated flags.
+	playing.Store(false)
+	turning.Store(false)
+	want2 := micTestFrame(99)
+	*activeTapCh.Load() <- want2
+	select {
+	case f := <-gotCh:
+		if f.SpeakerPlaying() || f.VoiceTurn() || !slices.Equal(f.Samples, want2) {
+			t.Errorf("frame after hush = flags:%#x sample0:%d", f.Flags, f.Samples[0])
+		}
+	case err := <-errCh:
+		t.Fatalf("ReadFrame after hush: %v", err)
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for frame after hush release")
+	}
+
+	// Mute tears down the tap and clears HA sensors.
+	muted.Store(true)
+	r.h.srv.MicMuted(true)
+	eventuallyTrue(t, "tap stopped on mute", func() bool { return tapCount.Load() == 0 })
+	if r.h.MicListening() || r.h.mic.listeningSensor.Get() || r.h.mic.namesSensor.Get() != "" {
+		t.Errorf("state while muted: listening=%v sensor=%v names=%q", r.h.MicListening(), r.h.mic.listeningSensor.Get(), r.h.mic.namesSensor.Get())
+	}
+
+	// Unmute brings the tap and HA sensors back.
+	muted.Store(false)
+	r.h.srv.MicMuted(false)
+	eventuallyTrue(t, "tap resumed on unmute", func() bool { return tapCount.Load() == 1 })
+	if !r.h.MicListening() || !r.h.mic.listeningSensor.Get() || r.h.mic.namesSensor.Get() != "Sound AI" {
+		t.Errorf("state after unmute: listening=%v sensor=%v names=%q", r.h.MicListening(), r.h.mic.listeningSensor.Get(), r.h.mic.namesSensor.Get())
+	}
+
+	// Removed closes mic.sock at once and stops the tap.
+	r.h.Removed("soundai")
+	eventuallyTrue(t, "tap stopped on Removed", func() bool { return tapCount.Load() == 0 })
+	if _, err := os.Stat(micPath); !os.IsNotExist(err) {
+		t.Errorf("mic.sock still exists after Removed: %v", err)
+	}
+	if r.h.mic.listeningSensor.Get() || r.h.mic.namesSensor.Get() != "" {
+		t.Errorf("HA sensors after Removed = (%v, %q)", r.h.mic.listeningSensor.Get(), r.h.mic.namesSensor.Get())
+	}
+}

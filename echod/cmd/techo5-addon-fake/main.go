@@ -8,7 +8,7 @@
 // Home Assistant calls logged. Its scenes and skin are checked as the device checks them, and said in
 // the log.
 //
-//	techo5-addon-fake -manifest addon.json [-settings values.json] [-socket path] [-library use=DIR] [-- program args...]
+//	techo5-addon-fake -manifest addon.json [-settings values.json] [-socket path] [-library use=DIR] [-mic file.wav] [-- program args...]
 //
 // With a program after --, it runs it with TECHO5_ADDON_API set, as the device does; without, it
 // prints the export line to run the add-on by hand. Type help for the keyboard's commands.
@@ -45,8 +45,9 @@ func main() {
 	size := flag.String("size", "", "the screen the PNG is drawn for: show5, show8 or spot (default: show8, or spot with -family spot)")
 	var libs libraryFlags
 	flag.Var(&libs, "library", "serve a local folder as one of the add-on's libraries, as use=DIR (may be repeated)")
+	micWav := flag.String("mic", "", "loop a mono 16-bit WAV file into the add-on's mic.sock when it calls mic.start")
 	flag.Parse()
-	if err := runWith(*manifest, *values, *socket, *family, flag.Args(), os.Stdin, os.Stdout, drawing{to: *pngTo, size: *size}, libs); err != nil {
+	if err := runFake(*manifest, *values, *socket, *family, flag.Args(), os.Stdin, os.Stdout, drawing{to: *pngTo, size: *size}, libs, *micWav); err != nil {
 		fmt.Fprintln(os.Stderr, "techo5-addon-fake:", err)
 		os.Exit(1)
 	}
@@ -63,6 +64,10 @@ func run(manifest, values, socket, family string, program []string, in io.Reader
 const maxLoggedArgs = 400
 
 func runWith(manifest, values, socket, family string, program []string, in io.Reader, out io.Writer, draw drawing, libs map[string]string) error {
+	return runFake(manifest, values, socket, family, program, in, out, draw, libs, "")
+}
+
+func runFake(manifest, values, socket, family string, program []string, in io.Reader, out io.Writer, draw drawing, libs map[string]string, micWav string) error {
 	b, err := os.ReadFile(manifest)
 	if err != nil {
 		return err
@@ -134,11 +139,21 @@ func runWith(manifest, values, socket, family string, program []string, in io.Re
 	// A dot keeps only a look's ring, as a Dot does.
 	s.NoTurnScreen = family == "dot"
 	s.SetTurn(fakeTurn{d: d})
-	// sound.tone (sound1, #927) is available on every device family, including dots.
+	// sound.tone (sound1, #927) and mic.listen (mic1) are available on every device family, including dots.
 	s.SetTone(fakeTone{d: d})
+	var micSamples []int16
+	if micWav != "" {
+		micSamples, err = readMicWAV(micWav)
+		if err != nil {
+			return err
+		}
+	}
+	fm := newFakeMic(d, micSamples)
+	s.SetMic(fm)
+	defer fm.close()
 	path, err := s.Open(serve.Grant{ID: m.ID, UID: uid, Caps: m.Capabilities, Commands: m.Commands, Entities: m.Entities,
 		Settings: m.Settings, Files: m.Files, BinDir: filepath.Dir(manifest), HARead: m.HARead, HACall: m.HACall,
-		Libraries: libUses, Levels: []string{addonapi.LevelDevice1, addonapi.LevelSound1}}) // as a listing that requires device1 and sound1 would be
+		Libraries: libUses, Levels: []string{addonapi.LevelDevice1, addonapi.LevelSound1, addonapi.LevelMic1}}) // as a listing that requires device1, sound1 and mic1 would be
 	if err != nil {
 		return err
 	}

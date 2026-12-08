@@ -114,6 +114,7 @@ var capabilityLines = map[string]string{
 	addonapi.CapScreenSkin:       "web_addon_cap_screen_skin",
 	addonapi.CapVoiceEvents:      "web_addon_cap_voice_events",
 	addonapi.CapVoiceTranscripts: "web_addon_cap_voice_transcripts",
+	addonapi.CapMicListen:        "web_addon_cap_mic_listen",
 	addonapi.CapHARead:           "web_addon_cap_ha_read",
 	addonapi.CapHACall:           "web_addon_cap_ha_call",
 	addonapi.CapLibraryRead:      "web_addon_cap_library_read",
@@ -125,7 +126,7 @@ var capabilityLines = map[string]string{
 // boldCapabilities are the capabilities whose line is in bold, as running as root is: what they let an
 // add-on have reaches past the device (the words said to it, and the rest of the home through Home
 // Assistant) or locks the device's screen, and the owner should not pass over it.
-var boldCapabilities = []string{addonapi.CapScreenHold, addonapi.CapPanel, addonapi.CapVoiceTranscripts, addonapi.CapHARead, addonapi.CapHACall,
+var boldCapabilities = []string{addonapi.CapScreenHold, addonapi.CapPanel, addonapi.CapVoiceTranscripts, addonapi.CapMicListen, addonapi.CapHARead, addonapi.CapHACall,
 	addonapi.CapLibraryRead}
 
 // capabilityLine is a capability's line, for a version that lists commands and entities as given.

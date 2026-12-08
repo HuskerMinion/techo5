@@ -157,6 +157,7 @@ func (h *Host) Entities() []esphome.Entity {
 			delete(h.entities, id)
 		}
 	}
+	out = append(out, h.micEntities()...)
 	return out
 }
 
