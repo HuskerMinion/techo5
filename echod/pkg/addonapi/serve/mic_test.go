@@ -394,17 +394,19 @@ func TestMicSlowReaderDropsInsteadOfBlocking(t *testing.T) {
 	}
 }
 
-// Revoking the grant or closing the add-on closes mic.sock and any active reader at once.
-func TestMicCloseAndRevokeCloseSocketAtOnce(t *testing.T) {
+// Closing the add-on (stop/remove) or reopening it without mic.listen (grant revoked) closes
+// mic.sock and any active reader at once.
+func TestMicCloseClosesSocketAtOnce(t *testing.T) {
 	if os.Getuid() == 0 {
 		t.Skip("the API refuses root")
 	}
-	// 1. RevokeMic closes mic.sock immediately and emits released.
-	r := newRig(t, micGrant("rev", addonapi.CapMicListen))
-	t.Cleanup(func() { r.s.Close("rev") })
+	cctx := ctx(t)
+
+	// 1. Server.Close (stop/remove) closes mic.sock immediately.
+	r := newRig(t, micGrant("stopme", addonapi.CapMicListen))
+	t.Cleanup(func() { r.s.Close("stopme") })
 	mic := &stubMic{}
 	r.s.SetMic(mic)
-	cctx := ctx(t)
 	c := r.dial()
 	micPath := filepath.Join(filepath.Dir(r.path), addonapi.MicSocketName)
 	mr, err := addonapi.DialMic(cctx, micPath)
@@ -412,29 +414,24 @@ func TestMicCloseAndRevokeCloseSocketAtOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer mr.Close()
-	waitMicRing(t, r.s, "rev")
+	waitMicRing(t, r.s, "stopme")
 	if _, err := c.MicStart(cctx); err != nil {
 		t.Fatal(err)
 	}
-	_ = waitMicEvent(t, c.Events())
-
-	r.s.RevokeMic("rev")
-	if ev := waitMicEvent(t, c.Events()); ev != (addonapi.MicState{Flowing: false, Reason: addonapi.MicReasonReleased}) {
-		t.Errorf("mic.state on revoke = %+v", ev)
-	}
+	r.s.Close("stopme")
 	if _, err := os.Stat(micPath); !os.IsNotExist(err) {
-		t.Errorf("mic.sock still exists after revoke: %v", err)
+		t.Errorf("mic.sock still exists after Close: %v", err)
 	}
 	if _, err := mr.ReadFrame(); err == nil {
-		t.Error("mic.sock reader stayed open after revoke")
+		t.Error("mic.sock reader stayed open after Close")
 	}
 	if got := mic.current(); len(got) != 0 {
-		t.Errorf("active listeners after revoke = %v", got)
+		t.Errorf("active listeners after Close = %v, want empty", got)
 	}
 
-	// 2. Server.Close (stop/remove) closes mic.sock immediately.
-	r2 := newRig(t, micGrant("stopme", addonapi.CapMicListen))
-	t.Cleanup(func() { r2.s.Close("stopme") })
+	// 2. Reopening without mic.listen (grant revoked) closes mic.sock and refuses mic.start.
+	r2 := newRig(t, micGrant("rev", addonapi.CapMicListen))
+	t.Cleanup(func() { r2.s.Close("rev") })
 	mic2 := &stubMic{}
 	r2.s.SetMic(mic2)
 	c2 := r2.dial()
@@ -444,18 +441,380 @@ func TestMicCloseAndRevokeCloseSocketAtOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer mr2.Close()
-	waitMicRing(t, r2.s, "stopme")
+	waitMicRing(t, r2.s, "rev")
 	if _, err := c2.MicStart(cctx); err != nil {
 		t.Fatal(err)
 	}
-	r2.s.Close("stopme")
+	newPath, err := r2.s.Open(Grant{ID: "rev", UID: uint32(os.Getuid()), Caps: []string{addonapi.CapTimers}})
+	if err != nil {
+		t.Fatal(err)
+	}
 	if _, err := os.Stat(micPath2); !os.IsNotExist(err) {
-		t.Errorf("mic.sock still exists after Close: %v", err)
+		t.Errorf("mic.sock still exists after reopen without mic.listen: %v", err)
 	}
 	if _, err := mr2.ReadFrame(); err == nil {
-		t.Error("mic.sock reader stayed open after Close")
+		t.Error("mic.sock reader stayed open after reopen without mic.listen")
 	}
 	if got := mic2.current(); len(got) != 0 {
-		t.Errorf("active listeners after Close = %v", got)
+		t.Errorf("active listeners after reopen without mic.listen = %v, want empty", got)
+	}
+	c3, err := addonapi.Dial(cctx, newPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c3.Close()
+	if _, err := c3.MicStart(cctx); addonapi.CodeOf(err) != addonapi.CodeDenied {
+		t.Errorf("MicStart after reopen without mic.listen = %v, want denied", err)
+	}
+}
+
+// Generation fence on micRing: a packet already popped by serveMicConn before MicMuted(true) or
+// mic.stop calls drain() is dropped instead of written to mic.sock.
+func TestMicDrainFenceDropsPoppedPacket(t *testing.T) {
+	// Direct ring unit check: drain and close invalidate a previously popped generation.
+	ring := newMicRing()
+	if !ring.push(1, 0, makeFrame(1)) {
+		t.Fatal("push 1 failed")
+	}
+	var pkt [addonapi.MicPacketSize]byte
+	gen1, ok, closed := ring.pop(&pkt)
+	if !ok || closed || !ring.current(gen1) {
+		t.Fatalf("pop 1 = (gen=%d, ok=%v, closed=%v, current=%v)", gen1, ok, closed, ring.current(gen1))
+	}
+	ring.drain()
+	if ring.current(gen1) {
+		t.Fatal("ring.current(gen1) stayed true after drain")
+	}
+	if !ring.push(2, 0, makeFrame(2)) {
+		t.Fatal("push 2 failed")
+	}
+	gen2, ok, closed := ring.pop(&pkt)
+	if !ok || closed || gen2 <= gen1 || !ring.current(gen2) {
+		t.Fatalf("pop 2 = (gen=%d, ok=%v, closed=%v, current=%v)", gen2, ok, closed, ring.current(gen2))
+	}
+	ring.close()
+	if ring.current(gen2) {
+		t.Fatal("ring.current(gen2) stayed true after close")
+	}
+
+	if os.Getuid() == 0 {
+		t.Skip("the API refuses root")
+	}
+	r := newRig(t, micGrant("fence", addonapi.CapMicListen))
+	t.Cleanup(func() { r.s.Close("fence") })
+	mic := &stubMic{}
+	r.s.SetMic(mic)
+
+	cctx := ctx(t)
+	c := r.dial()
+	micPath := filepath.Join(filepath.Dir(r.path), addonapi.MicSocketName)
+	mr, err := addonapi.DialMic(cctx, micPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mr.Close()
+	waitMicRing(t, r.s, "fence")
+	if _, err := c.MicStart(cctx); err != nil {
+		t.Fatal(err)
+	}
+	_ = waitMicEvent(t, c.Events())
+
+	readCh := make(chan addonapi.MicFrame, 4)
+	errCh := make(chan error, 1)
+	go func() {
+		for {
+			f, err := mr.ReadFrame()
+			if err != nil {
+				select {
+				case errCh <- err:
+				default:
+				}
+				return
+			}
+			readCh <- f
+		}
+	}()
+
+	pauseNextWrite := func() (popped <-chan struct{}, release func()) {
+		pop := make(chan struct{})
+		rel := make(chan struct{})
+		var popOnce, relOnce sync.Once
+		relFn := func() { relOnce.Do(func() { close(rel) }) }
+		t.Cleanup(relFn)
+		hook := func() {
+			popOnce.Do(func() {
+				micBeforeWrite.Store(nil)
+				close(pop)
+				<-rel
+			})
+		}
+		micBeforeWrite.Store(&hook)
+		t.Cleanup(func() { micBeforeWrite.Store(nil) })
+		return pop, relFn
+	}
+
+	// 1. Mute races with an already-popped packet: the popped packet must be dropped.
+	popped, release := pauseNextWrite()
+	r.s.PushMicFrame(makeFrame(11), 0)
+	select {
+	case <-popped:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for writer to pop pre-mute packet")
+	}
+	mic.muted.Store(true)
+	r.s.MicMuted(true)
+	release()
+
+	select {
+	case f := <-readCh:
+		t.Fatalf("pre-mute popped packet leaked after MicMuted(true): seq=%d", f.Seq)
+	case err := <-errCh:
+		t.Fatalf("unexpected read error after mute: %v", err)
+	case <-time.After(60 * time.Millisecond):
+	}
+
+	// Unmute and confirm the next frame (seq 2) flows cleanly.
+	mic.muted.Store(false)
+	r.s.MicMuted(false)
+	wantAfterMute := makeFrame(22)
+	r.s.PushMicFrame(wantAfterMute, 0)
+	select {
+	case f := <-readCh:
+		if f.Seq != 2 || !slices.Equal(f.Samples, wantAfterMute) {
+			t.Errorf("frame after unmute = seq:%d sample0:%d, want seq:2 sample0:%d", f.Seq, f.Samples[0], wantAfterMute[0])
+		}
+	case err := <-errCh:
+		t.Fatalf("read after unmute failed: %v", err)
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for frame after unmute")
+	}
+
+	// 2. mic.stop races with an already-popped packet: the popped packet must be dropped.
+	popped2, release2 := pauseNextWrite()
+	r.s.PushMicFrame(makeFrame(33), 0)
+	select {
+	case <-popped2:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for writer to pop pre-stop packet")
+	}
+	if _, err := c.MicStop(cctx); err != nil {
+		t.Fatal(err)
+	}
+	release2()
+
+	select {
+	case f := <-readCh:
+		t.Fatalf("pre-stop popped packet leaked after MicStop: seq=%d", f.Seq)
+	case err := <-errCh:
+		t.Fatalf("unexpected read error after stop: %v", err)
+	case <-time.After(60 * time.Millisecond):
+	}
+}
+
+// A transient sink.Muted() error during one add-on's mic.start fails closed for that add-on alone,
+// never latches server-wide s.micMuted or starves other flowing add-ons, and mic.status reports
+// what is actually flowing rather than recomputing from sink.Muted().
+func TestMicStartTransientMuteErrorAndStatus(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("the API refuses root")
+	}
+	r := newRig(t, micGrant("alpha", addonapi.CapMicListen))
+	t.Cleanup(func() { r.s.Close("alpha") })
+	mic := &stubMic{}
+	r.s.SetMic(mic)
+
+	betaAPI, err := r.s.Open(Grant{ID: "beta", UID: uint32(os.Getuid()), Caps: []string{addonapi.CapMicListen}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { r.s.Close("beta") })
+
+	cctx := ctx(t)
+	alpha := r.dial()
+	beta, err := addonapi.Dial(cctx, betaAPI)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer beta.Close()
+
+	mrAlpha, err := addonapi.DialMic(cctx, filepath.Join(filepath.Dir(r.path), addonapi.MicSocketName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mrAlpha.Close()
+	waitMicRing(t, r.s, "alpha")
+
+	mrBeta, err := addonapi.DialMic(cctx, filepath.Join(filepath.Dir(betaAPI), addonapi.MicSocketName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mrBeta.Close()
+	waitMicRing(t, r.s, "beta")
+
+	// Start alpha while unmuted.
+	st, err := alpha.MicStart(cctx)
+	if err != nil || !st.Flowing || st.Reason != addonapi.MicReasonStarted {
+		t.Fatalf("alpha MicStart = %+v, %v", st, err)
+	}
+
+	// Simulate a transient mute-read error (sink.Muted() returns true without MicMuted).
+	mic.muted.Store(true)
+	st, err = beta.MicStart(cctx)
+	if err != nil || st.Flowing || st.Reason != addonapi.MicReasonMuted {
+		t.Fatalf("beta MicStart during transient error = %+v, %v, want {false, muted}", st, err)
+	}
+
+	// Alpha must stay flowing and continue receiving frames.
+	if got := r.s.MicListeners(); !slices.Equal(got, []string{"alpha"}) {
+		t.Errorf("MicListeners = %v, want [alpha]", got)
+	}
+	st, err = alpha.MicStatus(cctx)
+	if err != nil || !st.Flowing || st.Reason != addonapi.MicReasonStarted {
+		t.Errorf("alpha MicStatus during beta transient error = %+v, %v, want {true, started}", st, err)
+	}
+	want := makeFrame(55)
+	r.s.PushMicFrame(want, 0)
+	f, err := mrAlpha.ReadFrame()
+	if err != nil {
+		t.Fatalf("alpha ReadFrame: %v", err)
+	}
+	if !slices.Equal(f.Samples, want) {
+		t.Errorf("alpha sample[0] = %d, want %d", f.Samples[0], want[0])
+	}
+
+	// Transient error clears without a MicMuted event: beta is still not flowing, so mic.status
+	// must report {false, muted} rather than {true, started}.
+	mic.muted.Store(false)
+	st, err = beta.MicStatus(cctx)
+	if err != nil || st.Flowing || st.Reason != addonapi.MicReasonMuted {
+		t.Errorf("beta MicStatus while not flowing = %+v, %v, want {false, muted}", st, err)
+	}
+
+	// Calling mic.start again succeeds for beta now that the transient error cleared, and the first
+	// frame beta receives is the one pushed after it started (seq 1), not the earlier frame.
+	st, err = beta.MicStart(cctx)
+	if err != nil || !st.Flowing || st.Reason != addonapi.MicReasonStarted {
+		t.Fatalf("beta retry MicStart = %+v, %v", st, err)
+	}
+	if got := r.s.MicListeners(); !slices.Equal(got, []string{"alpha", "beta"}) {
+		t.Errorf("MicListeners after beta retry = %v, want [alpha beta]", got)
+	}
+	wantBeta := makeFrame(88)
+	r.s.PushMicFrame(wantBeta, 0)
+	fBeta, err := mrBeta.ReadFrame()
+	if err != nil {
+		t.Fatalf("beta ReadFrame after retry: %v", err)
+	}
+	if fBeta.Seq != 1 || !slices.Equal(fBeta.Samples, wantBeta) {
+		t.Errorf("beta first frame = seq:%d sample[0]:%d, want seq:1 sample[0]:%d", fBeta.Seq, fBeta.Samples[0], wantBeta[0])
+	}
+
+	// Verify the converse for MicStatus: when server is muted via MicMuted(true) even if
+	// sink.Muted() still returns false, MicStatus reports {false, muted}.
+	r.s.MicMuted(true)
+	st, err = alpha.MicStatus(cctx)
+	if err != nil || st.Flowing || st.Reason != addonapi.MicReasonMuted {
+		t.Errorf("alpha MicStatus while s.micMuted=true = %+v, %v, want {false, muted}", st, err)
+	}
+}
+
+type blockingTone struct {
+	onClear func()
+}
+
+func (b *blockingTone) SetTone(filters []addonapi.ToneFilter) {
+	if len(filters) == 0 && b.onClear != nil {
+		b.onClear()
+	}
+}
+
+// Reconnecting and calling mic.start while the previous last connection is still finishing close()
+// (between removing itself from a.conns and calling micDrop) must not have its mic state or
+// mic.sock stream cleared by the old connection's micDrop.
+func TestMicDropDoesNotClearReconnectedStart(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("the API refuses root")
+	}
+	r := newRig(t, micGrant("recon", addonapi.CapMicListen, addonapi.CapSoundTone))
+	t.Cleanup(func() { r.s.Close("recon") })
+	mic := &stubMic{}
+	r.s.SetMic(mic)
+
+	inToneDrop := make(chan struct{})
+	releaseToneDrop := make(chan struct{})
+	var dropOnce, releaseOnce sync.Once
+	release := func() { releaseOnce.Do(func() { close(releaseToneDrop) }) }
+	t.Cleanup(release)
+	r.s.SetTone(&blockingTone{onClear: func() {
+		dropOnce.Do(func() {
+			close(inToneDrop)
+			<-releaseToneDrop
+		})
+	}})
+
+	cctx := ctx(t)
+	c1 := r.dial()
+	if err := c1.SetTone(cctx, []addonapi.ToneFilter{{FreqHz: 1000, GainDB: 1, Q: 1}}); err != nil {
+		t.Fatalf("c1 SetTone: %v", err)
+	}
+	if _, err := c1.MicStart(cctx); err != nil {
+		t.Fatalf("c1 MicStart: %v", err)
+	}
+
+	// Closing c1 removes it from a.conns (last == true) and pauses inside toneDrop right before
+	// micDrop runs.
+	c1.Close()
+	select {
+	case <-inToneDrop:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for c1 close to enter toneDrop")
+	}
+
+	// Reconnect on a new API connection and mic.sock and call mic.start before c1 runs micDrop.
+	c2 := r.dial()
+	micPath := filepath.Join(filepath.Dir(r.path), addonapi.MicSocketName)
+	mr2, err := addonapi.DialMic(cctx, micPath)
+	if err != nil {
+		t.Fatalf("c2 DialMic: %v", err)
+	}
+	defer mr2.Close()
+	waitMicRing(t, r.s, "recon")
+
+	st, err := c2.MicStart(cctx)
+	if err != nil || !st.Flowing || st.Reason != addonapi.MicReasonStarted {
+		t.Fatalf("c2 MicStart = %+v, %v", st, err)
+	}
+	if ev := waitMicEvent(t, c2.Events()); ev != st {
+		t.Errorf("c2 mic.state = %+v, want %+v", ev, st)
+	}
+
+	// Let c1 finish toneDrop and run micDrop.
+	release()
+	r.s.toneMu.Lock()
+	r.s.toneMu.Unlock()
+	time.Sleep(20 * time.Millisecond)
+
+	// c2's mic session must still be flowing, have stateSent set, and receive frames.
+	st, err = c2.MicStatus(cctx)
+	if err != nil || !st.Flowing || st.Reason != addonapi.MicReasonStarted {
+		t.Errorf("c2 MicStatus after c1 micDrop = %+v, %v, want {true, started}", st, err)
+	}
+	if got := r.s.MicListeners(); !slices.Equal(got, []string{"recon"}) {
+		t.Errorf("MicListeners after c1 micDrop = %v, want [recon]", got)
+	}
+	r.s.mu.Lock()
+	stateSent := r.s.addons["recon"].mic.stateSent
+	r.s.mu.Unlock()
+	if !stateSent {
+		t.Error("a.mic.stateSent was reset by c1's micDrop")
+	}
+	want := makeFrame(77)
+	r.s.PushMicFrame(want, 0)
+	f, err := mr2.ReadFrame()
+	if err != nil {
+		t.Fatalf("c2 ReadFrame after c1 micDrop: %v", err)
+	}
+	if !slices.Equal(f.Samples, want) {
+		t.Errorf("c2 frame sample[0] = %d, want %d", f.Samples[0], want[0])
 	}
 }

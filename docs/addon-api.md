@@ -1931,14 +1931,15 @@ In Go, `addonapi.DialMic(ctx, "")` connects to `mic.sock` beside `TECHO5_ADDON_A
   `{"flowing": false, "reason": "stopped"}`.
 - **`mic.status`** (`{}`): answers whether room audio is flowing now and why not (`MicState`).
 - **`mic.state` event**: `{"flowing": bool, "reason": "..."}`, with `reason` one of `"started"`,
-  `"stopped"`, `"muted"` or `"released"`.
+  `"stopped"` or `"muted"`.
 
 ### Privacy boundary
 
 - **Muted means nothing.** While the microphones are muted (the mute button, Home Assistant's mute
   switch, or the hardware switch where the device has one) or cut by `SoftwareCut`, no frames are
   sent at all — not even zeroed frames — any queued frames in the add-on's ring are discarded
-  immediately, and `mic.state` says `"muted"`.
+  immediately, and `mic.state` says `"muted"`. Frames already handed to the socket before a mute or
+  `mic.stop` may still be read from `mic.sock`, but none captured after it are ever sent.
 - **Visible to the owner.** While any add-on receives room audio, Shows and the Spot draw a small
   amber listening mark in the device's pill (never over the red night clock), and every device with
   microphones (Dots included) turns on its diagnostic Home Assistant binary sensor *Add-on listening*

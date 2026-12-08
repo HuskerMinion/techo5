@@ -249,3 +249,79 @@ func TestHostMicTapMuteAndSensors(t *testing.T) {
 		t.Errorf("HA sensors after Removed = (%v, %q)", r.h.mic.listeningSensor.Get(), r.h.mic.namesSensor.Get())
 	}
 }
+
+// Mute listener registration happens before SetMic reads the initial mute state, so a mute change
+// occurring right as SetMic reads the old state is queued behind s.micMu and applied rather than
+// missed.
+func TestHostMicWatchesMuteBeforeInitialRead(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("the API refuses root")
+	}
+	r := newHostRig(t)
+	r.g = addons.APIGrant{
+		ID:   "soundai",
+		Name: "Sound AI",
+		UID:  uint32(os.Getuid()),
+		Man: catalog.Manifest{
+			ID: "soundai", Version: "0.1.0", Command: []string{"soundai"}, MemoryMB: 40, API: 1,
+			Capabilities: []string{addonapi.CapMicListen},
+		},
+		Agreed:   catalog.Asks{Capabilities: []string{addonapi.CapMicListen}},
+		Requires: []string{addonapi.LevelAPI1, addonapi.LevelMic1},
+		BinDir:   filepath.Join(r.root, "meals", "bin"),
+	}
+	t.Cleanup(func() { r.h.Close("soundai") })
+
+	var onMute atomic.Pointer[func(bool)]
+	var readCount atomic.Int32
+	muteApplied := make(chan struct{})
+
+	r.h.startMicWith(micDevice{
+		watchMuted: func(fn func(bool)) {
+			if readCount.Load() != 0 {
+				t.Errorf("watchMuted called after %d initial mute reads; want before SetMic reads Muted()", readCount.Load())
+			}
+			onMute.Store(&fn)
+		},
+		muted: func() bool {
+			if readCount.Add(1) == 1 {
+				fn := onMute.Load()
+				if fn == nil {
+					t.Error("muted() was read before watchMuted registered a listener")
+					close(muteApplied)
+					return false
+				}
+				// Simulate a mute change firing right after reading false while SetMic still holds
+				// s.micMu: the listener blocks until SetMic finishes and then latches s.micMuted.
+				go func() {
+					(*fn)(true)
+					close(muteApplied)
+				}()
+			}
+			return false
+		},
+	})
+
+	select {
+	case <-muteApplied:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for concurrent mute transition to apply")
+	}
+
+	apiPath, err := r.h.Open(r.g)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	c, err := addonapi.Dial(ctx, apiPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+
+	st, err := c.MicStart(ctx)
+	if err != nil || st.Flowing || st.Reason != addonapi.MicReasonMuted {
+		t.Fatalf("MicStart after startup mute transition = %+v, %v, want {false, muted}", st, err)
+	}
+}

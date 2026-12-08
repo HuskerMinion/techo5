@@ -542,7 +542,18 @@ func (c *conn) close() {
 		c.s.mu.Lock()
 		delete(c.a.conns, c)
 		last := len(c.a.conns) == 0
+		var micConn net.Conn
+		var micRing *micRing
+		if last {
+			micConn, micRing = c.s.micClearLocked(c.a)
+		}
 		c.s.mu.Unlock()
+		if micRing != nil {
+			micRing.close()
+		}
+		if micConn != nil {
+			_ = micConn.Close()
+		}
 		c.s.releaseConn(c)
 		if last {
 			c.s.panelDrop(c.a, false)

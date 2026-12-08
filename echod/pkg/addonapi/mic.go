@@ -78,10 +78,9 @@ const (
 
 // Reasons reported by mic.status and mic.state.
 const (
-	MicReasonStarted  = "started"
-	MicReasonStopped  = "stopped"
-	MicReasonMuted    = "muted"
-	MicReasonReleased = "released"
+	MicReasonStarted = "started"
+	MicReasonStopped = "stopped"
+	MicReasonMuted   = "muted"
 )
 
 // MicState is what mic.start, mic.stop and mic.status answer, and what a mic.state event carries.

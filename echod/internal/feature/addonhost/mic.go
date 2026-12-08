@@ -41,6 +41,7 @@ var MicListeningChanged hook.Hook[struct{}]
 type micDevice struct {
 	listen         func(name string) (<-chan []int16, func())
 	muted          func() bool
+	watchMuted     func(func(bool))
 	softwareCut    func() bool
 	speakerPlaying func() bool
 	voiceTurn      func() bool
@@ -86,6 +87,9 @@ func (h *Host) startMic() {
 			on, err := mute.Get().Muted()
 			return err != nil || on
 		},
+		watchMuted: func(fn func(bool)) {
+			mute.Get().Changed.Listen(fn)
+		},
 		softwareCut: privacy.SoftwareCut,
 		speakerPlaying: func() bool {
 			return speaker.Get().Sounding() || speaker.Sound().Busy() || ring.IsSounding()
@@ -95,9 +99,6 @@ func (h *Host) startMic() {
 		},
 	}
 	h.startMicWith(dev)
-	mute.Get().Changed.Listen(func(on bool) {
-		h.srv.MicMuted(on)
-	})
 }
 
 func (h *Host) startMicWith(dev micDevice) {
@@ -122,6 +123,13 @@ func (h *Host) startMicWith(dev micDevice) {
 	h.mic.listeningSensor.Set(false)
 	h.mic.namesSensor.Set("")
 	h.mic.mu.Unlock()
+	// Register for mute changes before SetMic reads the initial mute state so a transition in
+	// between cannot be missed.
+	if dev.watchMuted != nil {
+		dev.watchMuted(func(on bool) {
+			h.srv.MicMuted(on)
+		})
+	}
 	h.srv.SetMic(&hostMicBridge{h: h})
 }
 
@@ -223,11 +231,6 @@ func (h *Host) MicListeners() []string {
 	h.mic.mu.Lock()
 	defer h.mic.mu.Unlock()
 	return slices.Clone(h.mic.activeNames)
-}
-
-// RevokeMic immediately closes an add-on's mic.sock and revokes its room audio stream.
-func (h *Host) RevokeMic(id string) {
-	h.srv.RevokeMic(id)
 }
 
 // micEntities returns the diagnostic Home Assistant entities for room audio when enabled on a
