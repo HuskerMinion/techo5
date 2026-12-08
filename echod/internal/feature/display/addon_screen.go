@@ -212,9 +212,17 @@ func (d *Display) addonLineYields(p image.Point) bool {
 	return calendarsShown() && d.r.dateTapped(p)
 }
 
-// addonClear forgets where the add-on's page and card were drawn, for a frame that draws neither.
+// addonFace draws the chosen add-on's page as the home screen: whole screen, no name bar, no ×,
+// with the optional small time overlay and the temporary style name tag after a swipe.
+func (r *renderer) addonFace(s scene) {
+	r.addonFaceDraw(s.addonFace, s.now, &r.addon, timersIn(s.timers), 0)
+	r.styleNameTag(s)
+}
+
+// addonClear forgets where the add-on's page, face and card were drawn, for a frame that draws them no more.
 func (r *renderer) addonClear(s scene) {
 	r.addonForget(&r.addon, s.addonPage == nil, s.addonCard == nil)
+	r.addonForgetFace(&r.addon, s.addonFace == nil)
 }
 
 // openAddon puts the add-on's page up: the drawer goes, and the page is drawn once nothing more pressing
@@ -289,9 +297,42 @@ func (d *Display) addonScene(s *scene, now time.Time) {
 	_ = now
 }
 
+// addonFaceScene fills in the chosen add-on's home face when the frame is the daytime clock slot
+// and reports face.state (shown / night / preempted) for addonSettle.
+func (d *Display) addonFaceScene(s *scene, boring bool, now time.Time) {
+	chosen, ok := addonFaceID(clockStyle())
+	if !ok {
+		d.addonFaceClearDue()
+		return
+	}
+	if s.redClockFace() {
+		d.addonFaceClearDue()
+		d.addonFaceReason(addonapi.FaceReasonNight)
+		return
+	}
+	fullCover := !boring || s.redClock || s.sunrise > 0 || s.slideshowScreensaver != nil ||
+		s.pin.open || s.setupAsking || s.showVideoAsk || s.portal != nil || s.qrscan != nil || s.camtest != nil
+	if fullCover {
+		d.addonFaceClearDue()
+		d.addonFaceReason(addonapi.FaceReasonPreempted)
+		return
+	}
+	overlayCover := s.showDrawer || s.appsPop || s.showAnnouncement || s.announceRecording ||
+		s.showReminder || s.showNotification || s.popup != nil
+	if v := d.addonFaceNow(addonHost(), chosen, now); v != nil {
+		s.addonFace = v
+		s.nextUp, s.glance = nil, nil
+	}
+	if overlayCover {
+		d.addonFaceReason(addonapi.FaceReasonPreempted)
+		return
+	}
+	d.addonFaceShown(chosen)
+}
+
 // addonCardScene fills in the newest card over the clock, when the frame is the clock (by day, not under
 // the screensaver or the light before an alarm, nor with the drawer or a strip over it) or the night
-// clock with nothing over it.
+// clock with nothing over it. An add-on's own card is not drawn over its own home face.
 func (d *Display) addonCardScene(s *scene, clock bool) {
 	h := addonHost()
 	if h == nil {
@@ -303,7 +344,11 @@ func (d *Display) addonCardScene(s *scene, clock bool) {
 	if !night && !day {
 		return
 	}
-	best := d.addonCardNow(h, night)
+	skip := ""
+	if !night && s.addonFace != nil {
+		skip = s.addonFace.id
+	}
+	best := d.addonCardNowSkip(h, night, skip)
 	if best == nil {
 		return
 	}

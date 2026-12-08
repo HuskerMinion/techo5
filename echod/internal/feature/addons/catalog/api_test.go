@@ -856,3 +856,87 @@ func TestSoundToneVersion(t *testing.T) {
 		t.Errorf("manifest matching sound.tone entry: %v", err)
 	}
 }
+
+// screen.face (face1) requires api1, screen1 and face1, runs on Shows and Spot only (refused on
+// Dots), requires screen, and never goes with screen.hold or panel. addon.json's optional "face"
+// object is accepted only with screen.face.
+func TestScreenFaceVersion(t *testing.T) {
+	if !slices.Contains(Features, addonapi.LevelFace1) {
+		t.Fatalf("Features does not include %q", addonapi.LevelFace1)
+	}
+	face := func(v *Version) {
+		v.Capabilities = append(v.Capabilities, addonapi.CapScreen, addonapi.CapScreenFace)
+		v.Requires = append(v.Requires, addonapi.LevelScreen1, addonapi.LevelFace1)
+		v.MinTECHO5["spot"] = "v1.7.0"
+	}
+	c := valid()
+	a := meals()
+	face(&a.Versions[0])
+	c.Addons = append(c.Addons, a)
+	b, _ := json.Marshal(c)
+	if _, err := ParseKnown(b); err != nil {
+		t.Fatalf("a screen.face version on show and spot: %v", err)
+	}
+	for name, change := range map[string]func(v *Version){
+		"names dot": func(v *Version) { v.MinTECHO5["dot"] = "v1.7.0" },
+		"without screen": func(v *Version) {
+			v.Capabilities = slices.DeleteFunc(v.Capabilities, func(c string) bool { return c == addonapi.CapScreen })
+			v.Requires = []string{addonapi.LevelAPI1, addonapi.LevelFace1}
+		},
+		"with screen.hold": func(v *Version) {
+			v.Capabilities = append(v.Capabilities, addonapi.CapScreenHold)
+			v.Requires = append(v.Requires, addonapi.LevelHold1)
+		},
+		"with panel": func(v *Version) {
+			v.Capabilities = append(v.Capabilities, addonapi.CapPanel)
+			v.Requires = append(v.Requires, addonapi.LevelPanel1)
+		},
+		"no face1 in requires": func(v *Version) {
+			v.Requires = []string{addonapi.LevelAPI1, addonapi.LevelScreen1}
+		},
+		"face1 without screen.face": func(v *Version) {
+			v.Capabilities = slices.DeleteFunc(v.Capabilities, func(c string) bool { return c == addonapi.CapScreenFace })
+		},
+	} {
+		c := valid()
+		a := meals()
+		face(&a.Versions[0])
+		change(&a.Versions[0])
+		c.Addons = append(c.Addons, a)
+		b, _ := json.Marshal(c)
+		if _, err := ParseKnown(b); err == nil {
+			t.Errorf("%s: taken", name)
+		}
+	}
+
+	// A device built before face1 skips the version rather than refusing the catalog.
+	was := Features
+	Features = slices.DeleteFunc(slices.Clone(Features), func(f string) bool { return f == addonapi.LevelFace1 })
+	got, err := Parse(b)
+	Features = was
+	if err != nil {
+		t.Fatalf("refused where face1 is unknown: %v", err)
+	}
+	if a, _ := got.Find("meals"); !a.NeedsNewer() {
+		t.Errorf("read where face1 is unknown as %+v", a)
+	}
+
+	// addon.json: "face": {"time": true} is accepted with screen.face and refused without it.
+	noFaceCap := strings.Replace(mealsManifest, `"entities"]`, `"entities","screen"],"face":{"time":true}`, 1)
+	if _, err := ParseManifest([]byte(noFaceCap)); err == nil || !strings.Contains(err.Error(), "face") {
+		t.Errorf(`manifest "face" without screen.face: %v`, err)
+	}
+	withFace := strings.Replace(mealsManifest, `"entities"]`, `"entities","screen","screen.face"],"face":{"time":true}`, 1)
+	man, err := ParseManifest([]byte(withFace))
+	if err != nil {
+		t.Fatalf(`manifest with "face": {"time": true}: %v`, err)
+	}
+	if man.Face == nil || !man.Face.Time {
+		t.Fatalf("manifest.Face = %+v, want Time=true", man.Face)
+	}
+	mv := mealsVersion("0.1.0")
+	mv.Capabilities = append(mv.Capabilities, addonapi.CapScreen, addonapi.CapScreenFace)
+	if err := man.Matches("meals", mv, "arm"); err != nil {
+		t.Errorf("manifest matching screen.face entry: %v", err)
+	}
+}

@@ -521,3 +521,65 @@ func TestTheScreenSectionSavesSkin(t *testing.T) {
 		t.Error("skin offered when Skins is empty")
 	}
 }
+
+// Add-on home faces (face1) appear at the end of Clock style by name on the setup page, preserve
+// the World option's class, save by name even if the list shifts, skip stale was_clockstyle, reject
+// unknown names, and reflect a reset back to Classic.
+func TestTheScreenSectionListsAndSavesAddonFaces(t *testing.T) {
+	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	styles := []string{"Classic", "World", "Radio (Add-on)"}
+	values := map[string]string{"Classic": "", "World": "world", "Radio (Add-on)": "addon:radio"}
+	chosen := "Classic"
+	SetScreen(&ScreenChoices{
+		Styles:      styles,
+		StyleList:   func() []string { return styles },
+		StyleNow:    func() string { return chosen },
+		ChooseStyle: func(l string) { chosen = l; _ = config.Set().Screen().ClockStyle(values[l]) },
+	})
+	t.Cleanup(func() { SetScreen(nil) })
+
+	w := httptest.NewRecorder()
+	screenSection(w, "tok")
+	body := w.Body.String()
+	for _, want := range []string{
+		`<option value="Classic" selected>Classic</option>`,
+		`<option value="World" class="world">World</option>`,
+		`<option value="Radio (Add-on)">Radio (Add-on)</option>`,
+		`<input type="hidden" name="was_clockstyle" value="Classic">`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("missing %q in screen section:\n%s", want, body)
+		}
+	}
+
+	// Choosing the add-on face saves it by name.
+	v := screenForm("Radio (Add-on)", "", false)
+	v.Set("was_clockstyle", "Classic")
+	if p := saveScreen(form(v)); p != "" || chosen != "Radio (Add-on)" || config.Get().Screen.ClockStyle != "addon:radio" {
+		t.Fatalf("saving Radio (Add-on): chosen=%q config=%q err=%q", chosen, config.Get().Screen.ClockStyle, p)
+	}
+
+	// Stale was_clockstyle from an older tab leaves an external reset to Classic alone.
+	chosen = "Classic"
+	_ = config.Set().Screen().ClockStyle("")
+	v = screenForm("Radio (Add-on)", "", false)
+	v.Set("was_clockstyle", "Radio (Add-on)")
+	if p := saveScreen(form(v)); p != "" || chosen != "Classic" || config.Get().Screen.ClockStyle != "" {
+		t.Fatalf("stale was_clockstyle overwrote reset: chosen=%q config=%q err=%q", chosen, config.Get().Screen.ClockStyle, p)
+	}
+
+	// Unknown or removed style names are rejected.
+	v = screenForm("Removed (Add-on)", "", false)
+	v.Set("was_clockstyle", "Classic")
+	if p := saveScreen(form(v)); p == "" || chosen != "Classic" {
+		t.Fatalf("unknown clock style accepted: chosen=%q err=%q", chosen, p)
+	}
+
+	// List shifting (a new add-on inserted ahead of Radio) still saves Radio by name.
+	styles = []string{"Classic", "World", "Clocky (Add-on)", "Radio (Add-on)"}
+	v = screenForm("Radio (Add-on)", "", false)
+	v.Set("was_clockstyle", "Classic")
+	if p := saveScreen(form(v)); p != "" || chosen != "Radio (Add-on)" || config.Get().Screen.ClockStyle != "addon:radio" {
+		t.Fatalf("shifted list saved chosen=%q config=%q err=%q", chosen, config.Get().Screen.ClockStyle, p)
+	}
+}

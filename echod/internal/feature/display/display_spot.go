@@ -437,12 +437,15 @@ func build() *Display {
 	// First run's language step sets the clock too, on the screen or the setup page.
 	firstrun.OnClock(func(on bool) { setClockFormat(d.clock, on, config.Get().Screen.NoAMPM); d.wake() })
 	d.clockStyleSel = clockStyleSelect(d)
+	d.addonFaceStart(component.NewOptions(d.clockStyleSel))
 	d.clockPos = clockPositionSelect(d.wake)
 	d.fontSel, d.fontOpts = fontSelect(d)
 	fonts.Changed.Listen(func(struct{}) { d.syncFonts(); d.wake() })
 	d.textSizeSel = textSizeSelect(d)
 	setup.SetScreen(&setup.ScreenChoices{Styles: clockStyleOptions(), Current: clockStyleIndex, Choose: d.setClockStyle,
-		Skins: skinOptions(), SkinList: skinOptions, SkinNow: func() string { return skinChosen().label }, ChooseSkin: func(l string) {
+		StyleList: clockStyleOptions, StyleNow: func() string { return clockStyleChosen().label },
+		ChooseStyle: func(l string) { d.setClockStyleNamed(l) },
+		Skins:       skinOptions(), SkinList: skinOptions, SkinNow: func() string { return skinChosen().label }, ChooseSkin: func(l string) {
 			if setSkinNamed(d.skinSl, l) {
 				d.wake()
 			}
@@ -571,7 +574,7 @@ func (d *Display) Restore(c config.Config) {
 	setScreenLang(d.lang, c.Screen.Language)
 	d.roomSw.Set(c.Screen.IgnoreRoomLights)
 	d.describeScreen()
-	d.clockStyleSel.Set(clockStyles[clockStyleIndex()].label)
+	d.clockStyleSel.Set(clockStyleChosen().label)
 	d.clockPos.Set(clockPositions[clockPositionIndex()].label)
 	d.restoreFonts()
 	d.textSizeSel.Set(textSizeOptions()[textSizeIndex()])
@@ -1133,6 +1136,12 @@ func (d *Display) gesture(g touch.Gesture) {
 	}
 	// An add-on's card on the clock: its chips, the way to its page, and a swipe to put it away.
 	if d.addonCardGesture(g) {
+		return
+	}
+	// An add-on home face: taps go to its blocks and do nothing elsewhere; sideways swipes step
+	// Clock style when "Swipe between clock styles" is on, or go to the add-on as swipe; a hold
+	// still opens the ring menu below.
+	if g.Kind != touch.Hold && d.addonFaceShowing() && d.addonFaceGesture(g) {
 		return
 	}
 	if d.musicFaceUp() {
@@ -1807,6 +1816,7 @@ func (d *Display) frame() (next time.Duration) {
 	s.nightInfo = s.redClock && config.Get().Screen.NightInfo
 	d.mu.Unlock()
 	if !on {
+		d.addonFaceOff()
 		d.saverDown() // a dark face returns below before the screensaver is looked for
 	}
 	if !on && !video.Get().State().Active() {
@@ -2092,6 +2102,7 @@ func (d *Display) frame() (next time.Duration) {
 		d.addon.framePage = addonShown{}
 		d.mu.Unlock()
 	}
+	d.addonFaceSceneSpot(&s, now)
 	d.addonCardSceneSpot(&s)
 	holding := addonHoldingNow()
 	d.mu.Lock()

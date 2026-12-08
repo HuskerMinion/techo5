@@ -49,6 +49,10 @@ type Manifest struct {
 	// capability, and its catalog entry says the same (Version.Drawer).
 	Drawer *bool `json:"drawer,omitempty"`
 
+	// Face ("face1") sets options for an add-on's page when chosen as the home screen: currently only
+	// whether the device draws a small time over the face. Only with the screen.face capability.
+	Face *addonapi.FaceOptions `json:"face,omitempty"`
+
 	// API is the add-on API level it speaks (pkg/addonapi), 0 for none: with one, the daemon makes it a
 	// socket and names it in TECHO5_ADDON_API. Capabilities are what it uses of the API, each a line on
 	// the consent screen; Commands, Settings and Entities declare what the capabilities of those names
@@ -110,6 +114,8 @@ func (m Manifest) Valid() error {
 		return errors.New("addon.json: an add-on running as root does not use tmp_mb")
 	case Hidden(m.Drawer) && !slices.Contains(m.Capabilities, addonapi.CapScreen):
 		return errors.New(`addon.json: "drawer": false is for an add-on with a page (the screen capability)`)
+	case m.Face != nil && !slices.Contains(m.Capabilities, addonapi.CapScreenFace):
+		return errors.New(`addon.json: "face" is for an add-on with the screen.face capability`)
 	}
 	for _, a := range append(append([]string(nil), m.Command[1:]...), m.Args...) {
 		if strings.ContainsRune(a, 0) {
@@ -331,6 +337,19 @@ func ValidCapabilities(caps []string) error {
 	// both away, which would leave a page that names nobody and cannot be left.
 	if slices.Contains(caps, addonapi.CapScreenFull) && slices.Contains(caps, addonapi.CapScreenHold) {
 		return fmt.Errorf("the capability %s cannot go with %s", addonapi.CapScreenFull, addonapi.CapScreenHold)
+	}
+	// A home face is the add-on's page in the clock's place, so it needs screen, and it is the opposite
+	// of a held screen or taking over the panel: everything that outranks the clock outranks a face.
+	if slices.Contains(caps, addonapi.CapScreenFace) {
+		if !slices.Contains(caps, addonapi.CapScreen) {
+			return fmt.Errorf("the capability %s needs %s", addonapi.CapScreenFace, addonapi.CapScreen)
+		}
+		if slices.Contains(caps, addonapi.CapScreenHold) {
+			return fmt.Errorf("the capability %s cannot go with %s", addonapi.CapScreenFace, addonapi.CapScreenHold)
+		}
+		if slices.Contains(caps, addonapi.CapPanel) {
+			return fmt.Errorf("the capability %s cannot go with %s", addonapi.CapScreenFace, addonapi.CapPanel)
+		}
 	}
 	return nil
 }

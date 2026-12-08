@@ -116,6 +116,9 @@ func (d *fake) drawScene(on string, sc serve.Scene) {
 		return
 	}
 	d.say("drew the %s, as a %s draws it, to %s", on, d.draw.size, path)
+	if on == addonapi.OnPage && g.Has(addonapi.CapScreenFace) {
+		d.drawFaceLocked(sc)
+	}
 }
 
 // timerLeft is one of the add-on's timers as the fake keeps it: how long is left, of how long.

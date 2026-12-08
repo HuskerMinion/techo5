@@ -37,7 +37,7 @@ func clockFrameKey(s scene) string {
 		s.portal != nil || s.qrscan != nil || s.camtest != nil ||
 		// Pages of their own; frame() already asks only on the clock (clockUp), this keeps it so here too.
 		s.showDash || s.showCast || s.showCamera || s.showWeather || s.showRadar || s.showAlert || s.showCalendar ||
-		s.addonPage != nil || s.custom.name != "" {
+		s.addonPage != nil || s.addonFace != nil || s.custom.name != "" {
 		return ""
 	}
 	at := s.now.Truncate(time.Second)

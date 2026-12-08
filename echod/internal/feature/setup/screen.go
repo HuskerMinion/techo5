@@ -27,6 +27,12 @@ type ScreenChoices struct {
 	Styles  []string
 	Current func() int
 	Choose  func(int)
+	// StyleList, StyleNow and ChooseStyle, when set, offer the clock styles by name rather than by
+	// position so add-on home faces (face1, display/addon_face.go) coming or going between page draw
+	// and save cannot shift a chosen style onto its neighbor.
+	StyleList   func() []string
+	StyleNow    func() string
+	ChooseStyle func(string)
 
 	// Skins are the screen's full-screen skins (display/skin.go), where offered (the Show and the Spot),
 	// with the one in force and how to choose one (which saves it and tells Home Assistant), each by
@@ -157,21 +163,39 @@ func screenSection(w http.ResponseWriter, token string) {
 	if s == nil {
 		return
 	}
-	cur := s.Current()
-	sectionOpen(w, "screen", tr("web_screen_title"), screenSummary(s.Styles, cur, home.Get().SlideshowMode(), home.Get().SlideshowArt())...)
+	styles := s.styleNames()
+	byName := s.StyleNow != nil && s.ChooseStyle != nil
+	var cur int
+	var curName string
+	if byName {
+		curName = s.StyleNow()
+	} else {
+		cur = s.Current()
+		if cur >= 0 && cur < len(styles) {
+			curName = styles[cur]
+		}
+	}
+	sectionOpen(w, "screen", tr("web_screen_title"), screenSummaryName(curName, home.Get().SlideshowMode(), home.Get().SlideshowArt())...)
 	fmt.Fprint(w, `<form method="post" action="/setup/save">`)
 	hidden(w, token, "screen")
 	fmt.Fprintf(w, `<label for="clockstyle">%s</label><select id="clockstyle" name="clockstyle">`, tr("web_screen_clock_style"))
-	for i, l := range s.Styles {
+	for i, l := range styles {
 		// The World style is marked, for the page to show its places only while it is the one chosen
 		// (.worldonly, tabs.go).
 		world := ""
 		if l == worldStyle {
 			world = ` class="world"`
 		}
-		fmt.Fprintf(w, `<option value="%d"%s%s>%s</option>`, i, world, selected(i == cur), html.EscapeString(l))
+		if byName {
+			fmt.Fprintf(w, `<option value="%s"%s%s>%s</option>`, html.EscapeString(l), world, selected(l == curName), html.EscapeString(l))
+		} else {
+			fmt.Fprintf(w, `<option value="%d"%s%s>%s</option>`, i, world, selected(i == cur), html.EscapeString(l))
+		}
 	}
 	fmt.Fprint(w, `</select>`)
+	if byName {
+		fmt.Fprintf(w, `<input type="hidden" name="was_clockstyle" value="%s">`, html.EscapeString(curName))
+	}
 	var fontList []string
 	if s.Fonts != nil {
 		fontList = s.Fonts()
@@ -305,9 +329,17 @@ func sunSensors(w http.ResponseWriter) {
 
 // screenSummary is the line on the shut card: the clock style, and what the slideshow does.
 func screenSummary(styles []string, cur int, slideshow string, art bool) []string {
-	var out []string
+	name := ""
 	if cur >= 0 && cur < len(styles) {
-		out = append(out, trf("web_screen_s_clock", styles[cur]))
+		name = styles[cur]
+	}
+	return screenSummaryName(name, slideshow, art)
+}
+
+func screenSummaryName(style, slideshow string, art bool) []string {
+	var out []string
+	if style != "" {
+		out = append(out, trf("web_screen_s_clock", style))
 	}
 	switch {
 	case slideshow == config.SlideshowBackground && art:
@@ -329,9 +361,26 @@ func saveScreen(r *http.Request) string {
 	if s == nil {
 		return tr("web_screen_no_screen")
 	}
-	i, err := strconv.Atoi(r.PostFormValue("clockstyle"))
-	if err != nil || i < 0 || i >= len(s.Styles) {
-		return tr("web_screen_not_a_clock_style")
+	byName := s.StyleNow != nil && s.ChooseStyle != nil
+	styleIdx := -1
+	styleName := ""
+	styleLog := ""
+	if byName {
+		v := r.PostFormValue("clockstyle")
+		styleLog = v
+		if was, ok := r.PostForm["was_clockstyle"]; !ok || v != was[0] {
+			if !slices.Contains(s.styleNames(), v) {
+				return tr("web_screen_not_a_clock_style")
+			}
+			styleName = v
+		}
+	} else {
+		i, err := strconv.Atoi(r.PostFormValue("clockstyle"))
+		if err != nil || i < 0 || i >= len(s.Styles) {
+			return tr("web_screen_not_a_clock_style")
+		}
+		styleIdx = i
+		styleLog = s.Styles[i]
 	}
 	mode := r.PostFormValue("slideshow")
 	known := false
@@ -425,8 +474,12 @@ func saveScreen(r *http.Request) string {
 			}
 		}
 	}
-	if i != s.Current() {
-		s.Choose(i)
+	if byName {
+		if styleName != "" && styleName != s.StyleNow() {
+			s.ChooseStyle(styleName)
+		}
+	} else if styleIdx != s.Current() {
+		s.Choose(styleIdx)
 	}
 	if fnt >= 0 && fnt != s.FontNow() {
 		s.ChooseFont(fnt)
@@ -494,7 +547,7 @@ func saveScreen(r *http.Request) string {
 		h.SetSlideshowWeather(r.PostFormValue("saverweather") == "yes")
 		h.SetSlideshowCountdown(r.PostFormValue("savercountdown") == "yes")
 	}
-	slog.Info("setup page: screen set", "clock style", strings.ToLower(s.Styles[i]), "slideshow", mode, "art", h.SlideshowArt())
+	slog.Info("setup page: screen set", "clock style", strings.ToLower(styleLog), "slideshow", mode, "art", h.SlideshowArt())
 	return ""
 }
 
@@ -517,6 +570,14 @@ func worldZones(typed string) ([]string, string) {
 		return nil, trf("web_screen_world_room_d", maxWorldPlaces)
 	}
 	return out, ""
+}
+
+// styleNames is the clock styles on offer now: StyleList's, or Styles where it is not set.
+func (s *ScreenChoices) styleNames() []string {
+	if s.StyleList != nil {
+		return s.StyleList()
+	}
+	return s.Styles
 }
 
 // skinNames is the skins on offer now: SkinList's, or Skins where it is not set.

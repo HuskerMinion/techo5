@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/HuskerMinion/techo5/echod/internal/feature/addons/catalog"
@@ -264,6 +265,7 @@ type Manager struct {
 	addons  map[string]*addon
 	busy    *job
 	lastJob string // how the last install, update or removal ended, when it did not go through
+	loaded  atomic.Bool
 }
 
 func newManager(root string, c clock, run func(string, ...string) error) *Manager {
@@ -320,7 +322,18 @@ func (m *Manager) load() {
 		m.addons[a.rec.ID] = a
 		m.mu.Unlock()
 	}
+	m.loaded.Store(true)
+	m.mu.Lock()
+	api := m.api
+	m.mu.Unlock()
+	if l, ok := api.(interface{ Loaded() }); ok {
+		l.Loaded()
+	}
 }
+
+// Loaded is whether the supervisor has finished reading installed add-ons from disk. Before it is
+// true, callers must not treat a missing add-on (such as a saved add-on home face) as removed.
+func (m *Manager) Loaded() bool { return m.loaded.Load() }
 
 // modes gives an add-on's folders what they need for its user to run it and nothing more: the folder
 // and bin/ searchable by anyone and root's, its extra files readable and not writable, state/ its

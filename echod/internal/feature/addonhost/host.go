@@ -54,6 +54,8 @@ type Host struct {
 	icons  func() map[string]string
 	// noDrawer is the add-ons whose addon.json leaves their tile out of the drawer ("drawer": false).
 	noDrawer func() map[string]bool
+	// loaded reports whether the supervisor has finished reading installed add-ons from disk.
+	loaded func() bool
 
 	mu            sync.Mutex
 	entities      map[string]*addonEntities // by add-on id
@@ -101,6 +103,7 @@ func Get() *Host {
 			}
 			return out
 		}
+		shared.loaded = f.Loaded
 		f.SetAPI(shared)
 		// Add-ons' looks: the ring's side here, the screen's given by the display (SetTurn).
 		shared.startTurn()
@@ -162,6 +165,9 @@ func (h *Host) Open(g addons.APIGrant) (string, error) {
 	if err == nil && has(g.Capabilities(), addonapi.CapScreenSkin) {
 		SkinsChanged.Emit(struct{}{})
 	}
+	if err == nil && has(g.Capabilities(), addonapi.CapScreenFace) {
+		FacesChanged.Emit(struct{}{})
+	}
 	return path, err
 }
 
@@ -187,6 +193,7 @@ func (h *Host) Removed(id string) {
 		}
 	}
 	h.notifyTurnStyles()
+	FacesChanged.Emit(struct{}{})
 }
 
 // timerEvent tells an add-on what became of its timer.

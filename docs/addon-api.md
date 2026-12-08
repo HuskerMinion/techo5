@@ -100,6 +100,7 @@ Each is one line on the consent screen, word for word:
 | `media` | Plays video and audio from the network on this device. | `media.play`, `media.pause`, `media.resume`, `media.stop`, `media.status` |
 | `screen` | Shows a page of its own under the Add-ons tab, and a small card over the clock, which may stay over the night clock, dimmed. | `scene.set`, `scene.patch`, `screen.open`, `screen.close`, `card.clear`, `image.put`, `image.drop` (stage 2, requires `screen1`) |
 | `screen.full` | Can show its page on the whole screen, without the name bar; the × in its corner and a swipe down from the top always leave it. | none: its page is drawn on the whole screen (requires `screen1` and `page1`; only beside `screen`, never with `screen.hold`; not on the Dots) |
+| `screen.face` | Can be chosen as the home screen, shown instead of the clock when nothing else is on the screen. | `face.status`; the `face.state` event (requires `screen1` and `face1`; only beside `screen`, never with `screen.hold` or `panel`; the Shows and the Spot; refused on the Dots) |
 | `screen.hold` | **Holds the screen on its page when Home Assistant asks, with touches going only to its page and swipes nowhere; hold both volume buttons for 5 seconds or use this page to end it.** | `screen.hold`, `screen.release` (requires `screen1` and `hold1`; only beside `screen` and a command or `switch` entity; not on the Dots or the Skylight Calendar 15) |
 | `panel` | **Takes the whole screen to run its own display, receiving touches and playing audio through this device; swipe down from the top edge, hold both volume buttons for 5 seconds, or use this page to leave it.** | `panel.take`, `panel.release`; `panel.state`, `panel.touch`, `panel.key`, `panel.input` events and `audio.sock` (requires `screen1` and `panel1`; only beside `screen`; not on the Dots) |
 | `turn.style` | Adds its own look for voice turns, on the screen or the light ring, shown while you talk to this device. It never sees what is said. | `turn.frame`, `turn.pack`, `turn.clear` (requires `turn1`; the screen look on the Shows and the Spot, the ring look on the Dots) |
@@ -1316,6 +1317,90 @@ The fake logs the skin pack as accepted (or every reason a device would refuse i
 `preview-skin-clock.png`, `preview-skin-dashboard.png`, `preview-skin-settings.png` and
 `preview-skin-drawer.png`.
 
+## Home faces (`face1`)
+
+An add-on with `screen.face` lets the owner choose its page as the device's home screen instead of the
+clock during the day: its page scene (`scene.set`, `scene.patch`, its images) is drawn on the whole
+screen whenever the clock would be drawn, with no name bar and no × close button. It takes the clock's
+place and nothing else: everything that outranks the clock outranks the face too.
+
+A version that uses `screen.face` declares `"api": 1` and `"capabilities": ["screen", "screen.face"]`
+in `addon.json`, repeats both in its catalog entry with `"screen1"` and `"face1"` beside `"api1"` in
+`"requires"`, and names `"show"`, `"spot"`, or both in `min_techo5` — never `"dot"`. The catalog
+refuses `screen.face` on the Dots, refuses it without `screen`, and refuses it beside `screen.hold` or
+`panel` (a face yields to everything the clock yields to, the opposite of a held screen).
+
+```json
+{"version": "0.1.0", "requires": ["api1", "screen1", "face1"], "api": 1,
+ "capabilities": ["screen", "screen.face"], "min_techo5": {"show": "v1.6.70", "spot": "v1.4.70"},
+ "...": "the rest as for any version"}
+```
+
+An optional `"face"` object in `addon.json` (`"face": {"time": true}`, allowed only with
+`screen.face`) asks the device to draw a small time over the face in the owner's 12- or 24-hour
+**Clock format**: top left on a Show, at the top of the circle on the Spot, in the skin's text color
+on a soft dark backing. Absent or `false`, the add-on draws its own time or none.
+
+Only the owner chooses a home face; there is no op by which an add-on chooses itself. Every installed
+add-on granted `screen.face` is listed at the end of **Clock style** (on-screen settings, the setup
+page and Home Assistant's select) as `"Name (Add-on)"`, stored as `clock_style` = `"addon:<id>"`. It
+stays listed while installed (running or not) so restarts keep the choice. Removing the add-on, or
+taking `screen.face` back, sets **Clock style** back to Classic. **Clock position** does not apply to
+a face, and **Swipe between clock styles** steps onto and off a face like any built-in style.
+
+### Drawing, fallback and outranking
+
+- The device draws the add-on's page scene on the whole screen with no name bar and no ×. The device's
+  own status pill (microphones off, connection lost) stays where the clock has it, and the add-on's own
+  card (`screen`) is not drawn over its own face.
+- **Fallback**: while the add-on is not running, has crashed, or has not set a page scene (including if
+  none arrives within 10 seconds of the face being due), the device draws the Classic clock and keeps the
+  owner's choice. The face returns as soon as the add-on sets a page scene.
+- **Outranking**: rings (alarms, timers), the doorbell, calls, voice turns, notices, PIN and network
+  sign-in prompts, settings, the drawer, the Dashboard, Cast, other add-ons' pages, slideshow and
+  screensaver, sunrise wake light, camera views, video and the night clock all outrank the face,
+  unchanged. Dimming and screen-off follow the clock's rules; a face does not keep the screen awake.
+- **Now Playing**: wins over a face as it does over the clock, except for audio the face's add-on
+  started itself (`media.play`), where the face stays up so it can show what plays.
+- **Touch**: taps on the add-on's blocks reach it as `touch` and `change` on `page`, and vertical
+  swipes scroll its lists; taps elsewhere do nothing (no voice turn starts, no play/pause). Swiping
+  down from the top edge (and edge swipes on a Show, or a long press on the Spot) still opens the
+  device's own overlays as on the clock. Sideways swipes step **Clock style** while **Swipe between
+  clock styles** is on, or go to the add-on as `swipe` when it is off.
+
+### `face.status` and `face.state`
+
+`face.status` (takes `{}`) answers whether this add-on is chosen on **Clock style**, whether its face
+is shown now, and why:
+
+```json
+{"chosen": true, "shown": true, "reason": "shown"}
+```
+
+The `face.state` event sends the same fields whenever any of them changes. `reason` is one of:
+
+| `reason` | Meaning |
+| --- | --- |
+| `unchosen` | **Clock style** is set to something else (`chosen` and `shown` are `false`) |
+| `shown` | The add-on's face is the active home screen (`chosen` and `shown` are `true`) |
+| `preempted` | Chosen, but something that outranks the clock is on the screen |
+| `night` | Chosen, but the night clock is showing |
+| `off` | Chosen, but the screen is off |
+
+An add-on can stop updating its scene while `shown` is `false`. While shown as a face, `scene.patch`
+on `page` is held to one a second: patches arriving faster are merged and applied on the next second
+rather than refused, so a ticking face cannot keep the device busy all day.
+
+In Go, `Client.FaceStatus` calls `face.status` and `Event.Decode` reads `addonapi.EventFaceState`
+into `addonapi.FaceStatus`.
+
+### Testing a home face with the fake daemon
+
+When `addon.json` grants `screen.face`, `-png page.png` also writes `page-face.png` (whole screen, no
+name bar, no ×, and the small time overlay when `"face": {"time": true}` is set) each time the page
+changes. From the keyboard, `face shown`, `face preempted`, `face night`, `face off` and
+`face unchosen` move the home face between states and send `face.state`.
+
 ## Libraries (`library1`)
 
 With `library.read`, an add-on reads files from folders of the owner's network libraries (SMB shares
@@ -1990,5 +2075,6 @@ ops, `Client.WatchScreen` has its events arrive decoded on a channel of their ow
 `ImageData`, `Divider` and `Spacer` build blocks; a `change` event's `Number` (a stepper's or page dots') and `Bool` read its value. `SetScene` and `SetCardForm` check a scene as the device does before sending it.
 `Client.WatchVoice` has `voice` events arrive decoded on a channel of their own, and `Client.VoiceStatus`
 asks `voice.status`. `Client.PutSkinFile`, `SetSkinPack` and `ClearSkin` send and clear an add-on's
-skin pack (`skin1`). `Client.SetTone` and `ClearTone` set and clear peaking filters (`sound1`), which
+skin pack (`skin1`). `Client.FaceStatus` asks `face.status` (`face1`), and `face shown|preempted|night|off|unchosen`
+in `techo5-addon-fake` sends `face.state` and draws `NAME-face.png` with `-png`. `Client.SetTone` and `ClearTone` set and clear peaking filters (`sound1`), which
 `techo5-addon-fake` checks and logs on every family including `dot`.

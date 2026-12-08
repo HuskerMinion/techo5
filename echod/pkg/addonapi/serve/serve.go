@@ -161,6 +161,9 @@ type Server struct {
 	panel             Panel  // direct panel handoff; nil without one (SetPanel)
 	turn              Turn   // the display's side of add-on turn styles; nil without one (SetTurn)
 	skin              Skin   // the display's side of add-on skins; nil without one (SetSkin)
+	faceChosen        string // add-on id chosen on Clock style, "" for none
+	faceShown         bool   // whether the chosen face is on the screen now
+	faceReason        string // addonapi.FaceReason* for faceChosen
 	tone              Tone   // the speaker's side of add-on tone filters; nil without one (SetTone)
 	toneOwner         string // add-on id holding sound.tone, "" when none does
 	toneFilters       []addonapi.ToneFilter
@@ -225,6 +228,7 @@ type addon struct {
 	images  imageStore // under mu
 	turn    turnStore  // under mu
 	skin    skinStore  // under mu
+	face    faceState  // under mu
 
 	ha  haWatch      // ha.state events waiting their turn, and calls waiting for Home Assistant; under mu
 	lib libraryState // open library handles and data socket; under mu
@@ -303,6 +307,9 @@ func (s *Server) Open(g Grant) (string, error) {
 	s.mu.Lock()
 	if s.addons == nil {
 		s.addons = map[string]*addon{}
+	}
+	if g.Has(addonapi.CapScreenFace) {
+		a.face.status = s.faceStatusForLocked(g.ID)
 	}
 	s.addons[g.ID] = a
 	s.mu.Unlock()

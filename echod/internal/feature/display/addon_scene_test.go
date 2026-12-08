@@ -754,7 +754,7 @@ func TestAddonMarkIsTheIconOrTheInitials(t *testing.T) {
 	if v := d.addonPageNow(h, "plex", "Plex Remote"); v.icon != "" {
 		t.Errorf("an add-on without one has the icon %q", v.icon)
 	}
-	if c := addonNewestCard(h); c == nil || c.icon != "mdi:chef-hat" {
+	if c := addonNewestCard(h, ""); c == nil || c.icon != "mdi:chef-hat" {
 		t.Errorf("the card %+v", c)
 	}
 }

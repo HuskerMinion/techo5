@@ -201,9 +201,11 @@ type scene struct {
 	// showDeck is the deck page, deck what it shows (render_deck.go).
 	showDeck bool
 	custom   customView // a custom screen, when custom.name is set (custom_screens.go)
-	// addonPage is an add-on's page, when one is up and nothing more pressing is; addonCard the newest
+	// addonPage is an add-on's page, when one is up and nothing more pressing is; addonFace is an
+	// add-on's page drawn in the clock's place as the home screen (face1); addonCard the newest
 	// add-on's card over the clock or the night clock (addon_screen.go).
 	addonPage *addonPageView
+	addonFace *addonFaceView
 	addonCard *addonCardView
 	deck      deckView
 
@@ -1057,6 +1059,9 @@ func (r *renderer) draw(s scene) {
 				// What slides in over the page takes the fingers there: its bar is not one to seek on.
 				r.seekBars.begin()
 			}
+		} else if s.addonFace != nil {
+			r.addonFace(s)
+			r.addonCard(s)
 		} else {
 			// walnut is read inside, so the patches are made of the palette onPhoto puts in force.
 			page := func() { r.readableOver(behind, walnut, slideshowWash, func() { r.bigClock(s) }) }
@@ -1083,11 +1088,14 @@ func (r *renderer) draw(s scene) {
 			r.plainDrawn = true
 		}
 	}
-	// The footer's words sit on the photo too, when there is one.
-	if behind != nil {
-		onPhoto(func() { r.readableOver(behind, walnut, slideshowWash, func() { r.footer(s) }) })
-	} else {
-		r.footer(s)
+	// The footer's words sit on the photo too, when there is one. An add-on home face owns the
+	// whole screen, so no clock footer is drawn over it.
+	if s.addonFace == nil {
+		if behind != nil {
+			onPhoto(func() { r.readableOver(behind, walnut, slideshowWash, func() { r.footer(s) }) })
+		} else {
+			r.footer(s)
+		}
 	}
 	if clock {
 		r.pressClock(s)
@@ -1287,8 +1295,9 @@ func (r *renderer) bigClock(s scene) {
 		return
 	}
 	defer r.timerCorner(s, timerStyle() == timerCorner)
-	// The Sun without sunrise and sunset yet is the classic face, drawn as the classic face is.
-	if style := s.style.style(); style != styleClassic && !(style == styleSun && !s.style.sunOK) {
+	// The Sun without sunrise and sunset yet is the classic face, drawn as the classic face is. An
+	// add-on face whose add-on is not running or has no scene yet falls back to the classic face too.
+	if style := s.style.style(); style != styleClassic && !isAddonFace(style) && !(style == styleSun && !s.style.sunOK) {
 		r.styledClock(s, style)
 		return
 	}

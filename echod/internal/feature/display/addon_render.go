@@ -112,3 +112,47 @@ func RenderAddonSceneAs(screen, name, on, form string, held, full bool, root add
 	}
 	return img, nil
 }
+
+// RenderAddonFace draws an add-on's page scene as a home face (face1) on a screen of AddonScreens:
+// whole screen, no name bar, no close button, and the optional small time overlay when showTime is
+// true, drawn at at (defaults to 10:09 AM if zero). Used by the fake daemon's -png output.
+func RenderAddonFace(screen, name string, showTime bool, at time.Time, root addonapi.Block,
+	images func(*addonapi.Block) ([]byte, string, bool),
+	timers func(string) (time.Duration, time.Duration, bool)) (*image.RGBA, error) {
+	size, ok := AddonScreens[screen]
+	if !ok {
+		return nil, fmt.Errorf("display: no screen %q; there are show5, show8 and spot", screen)
+	}
+	if err := addonapi.ValidScene(addonapi.OnPage, root, nil); err != nil {
+		return nil, err
+	}
+	if at.IsZero() {
+		at = time.Date(2026, 6, 1, 10, 9, 0, 0, time.Local)
+	}
+	img := image.NewRGBA(image.Rect(0, 0, size.X, size.Y))
+	p := &paint{dst: img, w: size.X, h: size.Y, round: screen == "spot"}
+	if !p.round {
+		p.sNum, p.sDen = size.X, 960
+	}
+	var drawn addonDrawn
+	v := &addonFaceView{
+		id:       "addon",
+		name:     name,
+		sc:       hostScene{Root: root, Rev: 1},
+		showTime: showTime,
+		images:   images,
+		pics:     picturesNow,
+	}
+	p.addonFaceDraw(v, at, &drawn, timers, 0)
+	if p.round {
+		c := float64(size.X) / 2
+		for y := range size.Y {
+			for x := range size.X {
+				if dx, dy := float64(x)+0.5-c, float64(y)+0.5-c; dx*dx+dy*dy > c*c {
+					img.SetRGBA(x, y, color.RGBA{0, 0, 0, 255})
+				}
+			}
+		}
+	}
+	return img, nil
+}
