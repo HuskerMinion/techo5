@@ -151,6 +151,14 @@ Each device has its own settings, so the kitchen and a bedroom can show differen
   screen comes back when it closes. With any other choice, the night screen ignores a tap.
 - The screen's own edges still work over it: down from the **top** is the settings, in from the
   **right** the drawer. A finger that starts on a tile always goes to the tile, even at an edge.
+- **Opening a view in another mode:** [`esphome.<node>_dashboard_show`](actions.md#show-or-hide-the-dashboard)
+  takes `path` and `mode` (`drawn`, `streamed` or `tessera`) to open one view in another mode
+  without changing the saved **Dashboard** setting. When `mode` differs from the saved mode (and the
+  saved mode is not **Off**), the first swipe in from the left edge (or tap on the handle) returns
+  to your saved dashboard, and the next swipe goes to the clock. `dashboard_hide`, "go home" and
+  **Dashboard returns to the clock after** go straight to the clock. A Mushroom button on a Drawn
+  dashboard can call `esphome.<node>_dashboard_show` directly with `perform-action` (see
+  [Show or hide the dashboard](actions.md#show-or-hide-the-dashboard)).
 
 **Echo Spot**
 

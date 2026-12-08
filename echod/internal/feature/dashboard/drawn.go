@@ -375,7 +375,7 @@ type pending struct {
 // already: the Rooms dashboard, or the one chosen. For the page that is up; CloseDrawn ends it.
 func (f *Feature) Drawn(width int) Drawn {
 	d := config.Get().Dashboard
-	path := d.Path
+	path := f.ActivePath()
 	_, web := WebPage(path) // a dashcast web page, listed or no longer
 	for _, k := range d.Known {
 		web = web || k.Path == path && k.Streamed
@@ -527,18 +527,26 @@ func (f *Feature) Tap(a Action) {
 		path := navPath(a.View)
 		f.mu.Lock()
 		f.navTo = path
-		f.mu.Unlock()
-		if err := config.Set().Dashboard().Path(path); err != nil {
-			slog.Warn("dashboard: going to a view failed", "err", err)
-			// A save that failed on the flash still changed the path in memory, and the view
-			// changes all the same: it is still a navigate unless the path did not move.
-			if config.Get().Dashboard.Path != path {
-				f.mu.Lock()
-				f.navTo = ""
-				f.mu.Unlock()
-			}
+		temp := f.tempActive
+		if temp {
+			// Navigating inside a temporary view stays in memory so the saved path is untouched
+			// and flash is not written (#931).
+			f.tempPath = path
 		}
-		f.listBoards(config.Get().Dashboard)
+		f.mu.Unlock()
+		if !temp {
+			if err := config.Set().Dashboard().Path(path); err != nil {
+				slog.Warn("dashboard: going to a view failed", "err", err)
+				// A save that failed on the flash still changed the path in memory, and the view
+				// changes all the same: it is still a navigate unless the path did not move.
+				if config.Get().Dashboard.Path != path {
+					f.mu.Lock()
+					f.navTo = ""
+					f.mu.Unlock()
+				}
+			}
+			f.listBoards(config.Get().Dashboard)
+		}
 		f.Changed.Emit(struct{}{})
 		return
 	}

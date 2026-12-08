@@ -40,20 +40,33 @@ func spotDashForgotten(touched time.Time) bool {
 	return ok && time.Since(touched) > after
 }
 
-// toggleDashboard is the menu's Dashboard item: up if it is down, down if it is up.
+// toggleDashboard is the menu's Dashboard item: up if it is down, down if it is up. From a secondary
+// view opened by dashboard_show in another mode, leaving returns to the saved mode's dashboard first,
+// and a second pick goes back to the clock (#931).
 func (d *Display) toggleDashboard() {
+	f := dashboard.Get()
+	secondary := f.Secondary()
 	d.mu.Lock()
 	up := d.dashShowing
 	d.closeMenu()
+	if up && secondary {
+		d.dash, d.dashHeld, d.dashTouched, d.dashAwayUntil = true, false, time.Now(), time.Time{}
+		d.mu.Unlock()
+		f.ClearOverride()
+		slog.Info("dashboard", "returned", f.Mode())
+		d.wake()
+		return
+	}
 	if up {
 		d.dash = false
-		if dashboard.Get().Idle() {
+		if f.Idle() {
 			d.dashAwayUntil = time.Now().Add(spotDashAway)
 		}
 	} else {
 		d.dash, d.dashHeld, d.dashTouched, d.dashAwayUntil = true, false, time.Now(), time.Time{}
 	}
 	d.mu.Unlock()
+	f.ClearOverride()
 	slog.Info("dashboard", "up", !up)
 	d.wake()
 }
@@ -67,16 +80,25 @@ func (d *Display) listenDashboard() {
 	f.Changed.Listen(func(struct{}) { d.wake() })
 }
 
-// dashboardAsked is dashboard_show and dashboard_hide, as on the Show: shown, the dashboard stays
-// until it is hidden or put away from the menu; the settings, a camera or a call keep the face until
-// they are done.
+// dashboardAsked is dashboard_show and dashboard_hide, as on the Show: shown in the saved mode (or
+// when the saved mode is Off), the dashboard stays until it is hidden or put away from the menu; a
+// secondary view opened in another mode follows ReturnAfter so walking away returns to the clock
+// too (#931). The settings, a camera or a call keep the face until they are done.
 func (d *Display) dashboardAsked(up bool) {
-	d.mu.Lock()
+	f := dashboard.Get()
 	if up {
-		d.dash, d.dashHeld, d.dashTouched, d.dashAwayUntil = true, true, time.Now(), time.Time{}
-	} else if d.dash || d.dashShowing {
+		secondary := f.Secondary()
+		d.mu.Lock()
+		d.dash, d.dashHeld, d.dashTouched, d.dashAwayUntil = true, !secondary, time.Now(), time.Time{}
+		d.mu.Unlock()
+		d.wake()
+		return
+	}
+	f.ClearOverride()
+	d.mu.Lock()
+	if d.dash || d.dashShowing {
 		d.dash = false
-		if dashboard.Get().Idle() {
+		if f.Idle() {
 			d.dashAwayUntil = time.Now().Add(spotDashAway)
 		}
 	}
@@ -89,14 +111,19 @@ func (d *Display) dashboardAsked(up bool) {
 // for the clock rather than asked for.
 func (d *Display) dashSceneSpot(s *roundScene) {
 	f := dashboard.Get()
-	mode := f.Mode()
 	holding := addonHoldingNow()
 	d.mu.Lock()
-	if d.dash && !d.dashHeld && spotDashForgotten(d.dashTouched) {
+	timedOut := d.dash && !d.dashHeld && spotDashForgotten(d.dashTouched)
+	if timedOut {
 		d.dash = false
 	}
 	asked, away, menu := d.dash, time.Now().Before(d.dashAwayUntil), d.menuOpen
 	d.mu.Unlock()
+	if timedOut {
+		// ReturnAfter ends a secondary view too and closes its renderer (#931).
+		f.ClearOverride()
+	}
+	mode := f.ActiveMode()
 
 	want := mode != config.DashboardOff && s.phase == "idle" && !s.sheetOpen && !s.showCamera &&
 		s.addonPage == nil && !holding &&
@@ -109,7 +136,7 @@ func (d *Display) dashSceneSpot(s *roundScene) {
 	if want && mode == config.DashboardDrawn {
 		s.drawn = f.Drawn(spotDashArea.Dx())
 		d.mu.Lock()
-		if path := config.Get().Dashboard.Path; path != d.dashScrollFor {
+		if path := f.ActivePath(); path != d.dashScrollFor {
 			d.dashScroll, d.dashScrollFor = 0, path
 		}
 		if _, content := d.r.dash(); content > 0 {
@@ -140,7 +167,7 @@ func (d *Display) dashGestureSpot(g touch.Gesture) {
 	d.dashTouched = time.Now()
 	d.mu.Unlock()
 	f := dashboard.Get()
-	streamed := f.Mode() == config.DashboardStreamed
+	streamed := f.ActiveMode() == config.DashboardStreamed
 
 	switch g.Kind {
 	case touch.Tap:

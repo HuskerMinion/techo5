@@ -51,6 +51,7 @@ func (d *Display) openDashboard() bool {
 	if dashboard.Get().Mode() == config.DashboardOff {
 		return false
 	}
+	dashboard.Get().ClearOverride()
 	d.mu.Lock()
 	d.dash, d.dashHeld, d.dashTouched, d.dashNight = true, false, time.Now(), false
 	d.drawer, d.sheet, d.deckUp = false, false, false
@@ -97,11 +98,32 @@ func (d *Display) overNight() bool {
 	return up
 }
 
-// closeDashboard takes the dashboard down: back to the clock, and when the dashboard is the idle page,
-// the clock for a while.
+// leaveDashboard is the user leaving the dashboard by a left-edge swipe or a tap on its handle.
+// When a secondary view is up (opened by dashboard_show in a mode different from the saved setting),
+// the first swipe closes that view and returns to the saved mode's dashboard; the next swipe then
+// goes to the clock as today (#931). When the saved mode is Off, Secondary is false and the swipe
+// goes straight to the clock.
+func (d *Display) leaveDashboard() {
+	f := dashboard.Get()
+	if f.Secondary() {
+		f.ClearOverride()
+		d.mu.Lock()
+		d.dash, d.dashHeld, d.dashTouched, d.dashEdge = true, false, time.Now(), edgeNone
+		d.dashColor, d.dashMedia, d.dashClimate, d.dashFan, d.dashLibrary = nil, nil, nil, nil, nil
+		d.mu.Unlock()
+		d.wake()
+		return
+	}
+	d.closeDashboard()
+}
+
+// closeDashboard takes the dashboard down all the way to the clock, ending any temporary view too:
+// back to the clock, and when the dashboard is the idle page, the clock for a while (#931).
 func (d *Display) closeDashboard() {
+	dashboard.Get().ClearOverride()
 	d.mu.Lock()
 	d.dash, d.dashEdge, d.dashNight = false, edgeNone, false
+	d.dashColor, d.dashMedia, d.dashClimate, d.dashFan, d.dashLibrary = nil, nil, nil, nil, nil
 	if dashboard.Get().Idle() {
 		d.dashAwayUntil = time.Now().Add(dashAway)
 	}
@@ -109,19 +131,26 @@ func (d *Display) closeDashboard() {
 	d.wake()
 }
 
-// dashboardAsked is Home Assistant's dashboard_show and dashboard_hide. Shown, it stays until it is
-// hidden or put away by hand, rather than the ten minutes one opened by a finger stays. Whatever else
-// has the screen - the settings, the drawer, a camera - keeps it until it is done, the dashboard
-// waiting behind it.
+// dashboardAsked is Home Assistant's dashboard_show and dashboard_hide. Shown in the saved mode (or
+// when the saved mode is Off), it stays until it is hidden or put away by hand, rather than the ten
+// minutes one opened by a finger stays. A secondary view opened in another mode (Secondary) follows
+// the dashboard's own ReturnAfter timeout so walking away returns to the clock too (#931). Whatever
+// else has the screen - the settings, the drawer, a camera - keeps it until it is done, the
+// dashboard waiting behind it.
 func (d *Display) dashboardAsked(up bool) {
-	d.mu.Lock()
 	if up {
-		d.dash, d.dashHeld, d.dashTouched, d.dashAwayUntil, d.dashNight = true, true, time.Now(), time.Time{}, false
+		secondary := dashboard.Get().Secondary()
+		d.mu.Lock()
+		night := secondary && d.dash && d.dashNight
+		d.dash, d.dashHeld, d.dashTouched, d.dashAwayUntil, d.dashNight = true, !secondary, time.Now(), time.Time{}, night
 		d.deckUp = false
+		d.dashColor, d.dashMedia, d.dashClimate, d.dashFan, d.dashLibrary = nil, nil, nil, nil, nil
 		d.mu.Unlock()
 		d.wake()
 		return
 	}
+	dashboard.Get().ClearOverride()
+	d.mu.Lock()
 	showing := d.dash || d.dashShowing
 	d.mu.Unlock()
 	if showing {
@@ -135,10 +164,10 @@ func (d *Display) dashboardAsked(up bool) {
 // in over the page that is up, the dashboard as much as the clock, and takes every finger while it is in.
 func (d *Display) dashScene(s *scene, sheetOrDrawer bool) {
 	f := dashboard.Get()
-	mode := f.Mode()
 	holding := addonHoldingNow()
 	d.mu.Lock()
-	if d.dash && !d.dashHeld && dashForgotten(d.dashTouched) {
+	timedOut := d.dash && !d.dashHeld && dashForgotten(d.dashTouched)
+	if timedOut {
 		d.dash = false
 	}
 	if !d.dash {
@@ -150,6 +179,11 @@ func (d *Display) dashScene(s *scene, sheetOrDrawer bool) {
 	hidden := s.redClock && !overNight
 	away := time.Now().Before(d.dashAwayUntil)
 	d.mu.Unlock()
+	if timedOut {
+		// ReturnAfter ends a secondary view too and closes its renderer (#931).
+		f.ClearOverride()
+	}
+	mode := f.ActiveMode()
 
 	want := mode != config.DashboardOff && s.phase == "idle" && !sheetOrDrawer && !hidden &&
 		!s.showCamera && !s.showWeather && !s.showRadar && !s.showCalendar && !s.showDeck && s.custom.name == "" && !s.showWifi && !s.bt.Pairing &&
@@ -174,7 +208,7 @@ func (d *Display) dashScene(s *scene, sheetOrDrawer bool) {
 		d.mu.Lock()
 		// A different dashboard starts at its top, and none is scrolled past its end: a short one
 		// chosen after a long one scrolled down would otherwise be all above the screen.
-		if path := config.Get().Dashboard.Path; path != d.dashScrollFor {
+		if path := f.ActivePath(); path != d.dashScrollFor {
 			d.dashScroll, d.dashScrollFor = 0, path
 		}
 		if _, content := d.r.dash(); content > 0 {
@@ -270,8 +304,9 @@ func (d *Display) dashGesture(g touch.Gesture) {
 	d.mu.Unlock()
 	edge := d.r.drawerEdge()
 	f := dashboard.Get()
-	streamed := f.Mode() == config.DashboardStreamed
-	tess := f.Mode() == config.DashboardTessera
+	mode := f.ActiveMode()
+	streamed := mode == config.DashboardStreamed
+	tess := mode == config.DashboardTessera
 	// While the keyboard is over the streamed page, only its taps count: a finger moving on it is not
 	// the page's, which is under the keyboard. Swipes from the edges wait too, as over the device's other
 	// keyboards: Done or Cancel, or the keyboard left alone (dashKeyboardIdle), lets go of the screen.
@@ -283,7 +318,7 @@ func (d *Display) dashGesture(g touch.Gesture) {
 		case keys:
 			d.dashKey(d.r.keyAt(g.X, g.Y, d.dashKeyboardSymbols()))
 		case d.handleTapped(g.X, g.Y, streamed) && !d.colorOpen() && !d.libraryUp():
-			d.closeDashboard()
+			d.leaveDashboard()
 		case streamed:
 			f.Touch("tap", g.X, g.Y)
 		case tess:
@@ -373,7 +408,7 @@ func (d *Display) dashGesture(g touch.Gesture) {
 			}
 		case edgeLeft:
 			if g.X-start.X > far {
-				d.closeDashboard()
+				d.leaveDashboard()
 			}
 		case edgeRight:
 			if start.X-g.X > far {

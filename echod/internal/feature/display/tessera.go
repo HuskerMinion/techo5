@@ -92,9 +92,9 @@ type sheetSource interface {
 	SetHVACMode(entity, mode string)
 }
 
-// sheets is the source of the dashboard shown: the sheets go with the page they open over.
+// sheets is the source of the dashboard shown: the sheets go with the page they open over (#931).
 func sheets() sheetSource {
-	if dashboard.Get().Mode() == config.DashboardTessera {
+	if dashboard.Get().ActiveMode() == config.DashboardTessera {
 		return tessSheets{}
 	}
 	return dashboard.Get()

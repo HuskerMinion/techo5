@@ -2644,13 +2644,53 @@ the default dashboard when streamed.
 In YAML, refer to these actions as `esphome.<node>_dashboard_show` and `esphome.<node>_dashboard_hide`.
 
 `dashboard_show` puts the dashboard up, the same as swiping it in (on a Spot, the Dashboard item in
-the ring menu). It stays up until `dashboard_hide`, a swipe or "go home" takes it down. It doesn't
-time out the way one opened by hand does (after **Dashboard returns to the clock after**, 10 minutes
-unless changed). If the settings, a camera or a call has the screen, the dashboard comes up once
-they're done. The **Dashboard** setting must not be **Off**.
+the ring menu). With `path` and `mode` both empty (`""`), it opens the device's saved dashboard in
+its saved **Dashboard** mode (which must not be **Off**), and stays up until `dashboard_hide`, a
+swipe or "go home" takes it down — it doesn't time out after **Dashboard returns to the clock
+after** (10 minutes unless changed). If the settings, a camera or a call has the screen, the
+dashboard comes up once they're done.
 
-`dashboard_hide` goes back to the clock. With **Dashboard when idle** on, the clock stays for 2
-minutes, then the dashboard comes back, the same as swiping it away.
+With `mode` set (`drawn`, `streamed` or `tessera`), `dashboard_show` opens `path` in that mode
+**without changing the saved Dashboard setting or path** (and without writing to the device's
+storage). Only one dashboard renderer runs at a time: opening the view closes whichever renderer was
+up, and leaving it closes it again and restores the saved mode. A mode the device does not offer
+(such as `tessera` on a Spot), or `streamed` with no dashcast server set, is refused with an error
+and leaves whatever is on the screen untouched.
+
+When `mode` differs from the saved **Dashboard** setting (and the saved setting is not **Off**),
+the view opens as a **secondary view**:
+
+- **Two-level swipe:** swiping in from the left edge (or tapping the dashboard handle; on a Spot,
+  picking **Clock** in the ring menu) closes the secondary view and returns to the saved mode's
+  dashboard first (on the path it was on before the secondary view opened). A second swipe then goes
+  back to the clock as usual.
+- **`dashboard_hide`, "go home" and the timeout:** `dashboard_hide`, saying "go home", and leaving
+  the view untouched for **Dashboard returns to the clock after** all end the secondary view too and
+  go straight back to the clock.
+- **One level only:** calling `dashboard_show` with `mode` again while a secondary view is open
+  replaces that secondary view rather than stacking another level on top.
+- **When saved mode is Off:** `dashboard_show` with `mode` still opens that view, and a single swipe
+  goes straight back to the clock.
+
+### path (Can be empty)
+
+*string*
+
+The dashboard view to open, as in Home Assistant's address bar (`dashboard-example/second-view`,
+`lovelace/0`, `energy`, or `web:Status` for a dashcast web page). Pass `""` to use the device's
+saved **Dashboard to show** path.
+
+### mode (Can be empty)
+
+*string*
+
+`drawn`, `streamed` or `tessera` to open the view in that mode without changing the saved setting.
+Pass `""` for the device's saved **Dashboard** mode. Home Assistant requires both arguments on every
+call, so pass `""` for whichever one you leave out.
+
+`dashboard_hide` goes back to the clock (ending any secondary view too). With **Dashboard when
+idle** on, the clock stays for 2 minutes, then the dashboard comes back, the same as swiping it
+away.
 
 For example, show a Now Playing dashboard while a speaker plays:
 
@@ -2671,8 +2711,27 @@ actions:
         id: playing
     then:
       - action: esphome.office_dashboard_show
+        data:
+          path: ""
+          mode: ""
     else:
       - action: esphome.office_dashboard_hide
+```
+
+A button on a Drawn dashboard can open a single Streamed (or Tessera) view directly with no Home
+Assistant script in between — for example, a Mushroom button calling `dashboard_show` with `path`
+and `mode`:
+
+```yaml
+type: custom:mushroom-template-card
+primary: Energy
+icon: mdi:solar-power
+tap_action:
+  action: perform-action
+  perform_action: esphome.office_dashboard_show
+  data:
+    path: dashboard-example/second-view
+    mode: streamed
 ```
 
 ## Press a deck button

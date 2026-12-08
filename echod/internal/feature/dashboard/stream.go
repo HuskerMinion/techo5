@@ -97,6 +97,7 @@ type View struct {
 type stream struct {
 	f    *Feature
 	w, h int
+	path string // dashboard path this connection opened for (#931)
 
 	mu      sync.Mutex
 	conn    net.Conn
@@ -126,13 +127,14 @@ func (f *Feature) DrawStream(dst *image.RGBA) bool {
 // Stream is the streamed dashboard at w by h, connecting if it is not already. It is for the page
 // that is up; Close ends it when the page goes.
 func (f *Feature) Stream(w, h int) View {
+	path := f.ActivePath()
 	f.mu.Lock()
 	s := f.stream
-	if s == nil || s.w != w || s.h != h {
+	if s == nil || s.w != w || s.h != h || s.path != path {
 		if s != nil {
 			safe.Go("dashboard stream close", s.close)
 		}
-		s = &stream{f: f, w: w, h: h}
+		s = &stream{f: f, w: w, h: h, path: path}
 		f.stream = s
 		safe.Go("dashboard stream", s.run)
 	}
@@ -318,13 +320,13 @@ func (s *stream) once() error {
 	}
 	_ = raw.SetDeadline(time.Time{})
 
-	path := "/" + d.Path
-	if d.Path == "" {
+	path := "/" + s.path
+	if s.path == "" {
 		path = "/lovelace/0"
 	}
 	enc := json.NewEncoder(c)
 	hello := map[string]any{"name": cfg.Device.Name, "w": s.w, "h": s.h, "path": path}
-	if page, ok := WebPage(d.Path); ok {
+	if page, ok := WebPage(s.path); ok {
 		// By name alone. A dashcast from before it knew web pages takes the path, which is no
 		// dashboard, and says so on the screen.
 		hello["page"] = page

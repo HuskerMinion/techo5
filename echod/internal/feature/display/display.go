@@ -1120,6 +1120,7 @@ func (d *Display) lux(float64) {
 // changed is the conversation moving on. It runs on the conversation's goroutine, so it only
 // records and wakes the loop.
 func (d *Display) changed(s voice.State) {
+	goHome := false
 	d.mu.Lock()
 	newHeard := s.Heard != "" && s.Heard != d.view.Heard
 	newTurn := s.Phase == "listening" && d.view.Phase != "listening"
@@ -1155,6 +1156,7 @@ func (d *Display) changed(s voice.State) {
 			d.customs.up, d.customs.awayUntil = "", time.Time{} // home is the idle screen, when there is one
 			go home.Get().HideCamera()
 			go d.endMusic()
+			goHome = true
 			slog.Info("screen: home by voice")
 		}
 	}
@@ -1163,6 +1165,9 @@ func (d *Display) changed(s voice.State) {
 		d.weatherUntil = time.Now().Add(weatherShow)
 	}
 	d.mu.Unlock()
+	if goHome {
+		dashboard.Get().ClearOverride()
+	}
 	if newTurn {
 		resetAddonTurnPhase()
 	}
