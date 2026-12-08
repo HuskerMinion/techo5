@@ -69,16 +69,16 @@ func (r *renderer) addonPage(s scene) {
 	r.zmu.Unlock()
 }
 
-// addonPillAt is where the device's own pill (the microphone off, a lost connection: headerLine) goes
-// over an add-on's page: in its name bar, at the end before the way out, rather than across the middle of
-// the bar where it covered the add-on's name, which says whose page it is. Empty with no pill.
+// addonPillAt is where the device's own pill (the microphone off, a lost connection, or the add-on
+// listening mark) goes over an add-on's page: in its name bar, at the end before the way out,
+// rather than across the middle of the bar where it covered the add-on's name, which says whose
+// page it is. Empty with no pill.
 func (r *renderer) addonPillAt(s scene) image.Rectangle {
-	line := headerLine(s)
-	if line == "" || s.addonPage == nil {
+	pw := r.headerPillWidth(s)
+	if pw == 0 || s.addonPage == nil {
 		return image.Rectangle{}
 	}
 	bar, closeAt, _ := r.addonPageRoomsFor(s.addonPage.full)
-	w, pad := r.width(r.tiny, line), r.s(14)
 	right := closeAt.Min.X - r.s(14)
 	if s.addonPage.held {
 		right = r.w - r.s(cardInBase)
@@ -89,7 +89,7 @@ func (r *renderer) addonPillAt(s scene) image.Rectangle {
 		full, _ := r.addonFullRooms()
 		top = full.Min.Y + (full.Dy()-r.s(28))/2
 	}
-	return image.Rect(right-w-2*pad, top, right, top+r.s(28))
+	return image.Rect(right-pw, top, right, top+r.s(28))
 }
 
 // addonCardRoom is where the card goes over the clock: along the foot, where the Next up card is, at most

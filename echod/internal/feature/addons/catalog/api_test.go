@@ -1105,3 +1105,63 @@ func TestLook1Version(t *testing.T) {
 		t.Errorf("manifest matching looks=true entry: %v", err)
 	}
 }
+
+// mic.listen (mic1) runs on every device family (Shows, Spot and Dots), requires both api1 and
+// mic1, and is skipped by devices built before mic1 rather than refusing the catalog.
+func TestMicListenVersion(t *testing.T) {
+	mic := func(v *Version) {
+		v.Capabilities = append(v.Capabilities, addonapi.CapMicListen)
+		v.Requires = append(v.Requires, addonapi.LevelMic1)
+		v.MinTECHO5["spot"] = "v1.7.0"
+		v.MinTECHO5["dot"] = "v1.7.0"
+	}
+	c := valid()
+	a := meals()
+	mic(&a.Versions[0])
+	c.Addons = append(c.Addons, a)
+	b, _ := json.Marshal(c)
+	if _, err := ParseKnown(b); err != nil {
+		t.Fatalf("a mic.listen version on show, spot and dot: %v", err)
+	}
+	for name, change := range map[string]func(v *Version){
+		"no mic1": func(v *Version) { v.Requires = []string{addonapi.LevelAPI1} },
+		"mic1 without mic.listen": func(v *Version) {
+			v.Capabilities = slices.DeleteFunc(v.Capabilities, func(c string) bool { return c == addonapi.CapMicListen })
+		},
+		"mic1 without api1": func(v *Version) { v.Requires = []string{addonapi.LevelMic1} },
+	} {
+		c := valid()
+		a := meals()
+		mic(&a.Versions[0])
+		change(&a.Versions[0])
+		c.Addons = append(c.Addons, a)
+		b, _ := json.Marshal(c)
+		if _, err := ParseKnown(b); err == nil {
+			t.Errorf("%s: taken", name)
+		}
+	}
+
+	// A device before mic1 skips the version rather than refusing the catalog.
+	was := Features
+	Features = slices.DeleteFunc(slices.Clone(Features), func(f string) bool { return f == addonapi.LevelMic1 })
+	got, err := Parse(b)
+	Features = was
+	if err != nil {
+		t.Fatalf("refused where mic1 is unknown: %v", err)
+	}
+	if a, _ := got.Find("meals"); !a.NeedsNewer() {
+		t.Errorf("read where mic1 is unknown as %+v", a)
+	}
+
+	// addon.json with mic.listen parses and matches the catalog entry.
+	m := strings.Replace(mealsManifest, `"entities"]`, `"entities","mic.listen"]`, 1)
+	man, err := ParseManifest([]byte(m))
+	if err != nil {
+		t.Fatalf("manifest with mic.listen: %v", err)
+	}
+	mv := mealsVersion("0.1.0")
+	mv.Capabilities = append(mv.Capabilities, addonapi.CapMicListen)
+	if err := man.Matches("meals", mv, "arm"); err != nil {
+		t.Errorf("manifest matching mic.listen entry: %v", err)
+	}
+}

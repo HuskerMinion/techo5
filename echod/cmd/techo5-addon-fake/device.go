@@ -142,6 +142,9 @@ func (d *fake) deviceKeys(verb, rest string) {
 			return
 		}
 		d.srv.DeviceStateChanged(d.DeviceState())
+		if arg(0) == "muted" {
+			d.srv.MicMuted(st.Muted)
+		}
 		d.say("the device's state is %s %s", arg(0), arg(1))
 	case "alarm":
 		at := arg(0)

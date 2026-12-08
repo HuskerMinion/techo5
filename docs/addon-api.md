@@ -108,6 +108,7 @@ Each is one line on the consent screen, word for word:
 | `screen.skin` | Adds its own skin for the whole screen: colors, cards and a picture behind them, chosen with the Skin setting. It sees nothing on the screen. | `skin.file`, `skin.pack`, `skin.clear` (requires `skin1`; the Shows and the Spot; refused on the Dots) |
 | `voice.events` | Knows when somebody talks to this device (listening, thinking, answering), never what is said. | `voice.status`; the `voice` event (stage 3, requires `voice1`); the `turn` and `near_miss` events (stage 4, requires `device1`) |
 | `voice.transcripts` | **Gets the words of everything said to this device, and its answers, as text: what anyone near it says to it reaches this add-on's code.** | the words in the `voice` event (stage 3, requires `voice1`; only beside `voice.events`) |
+| `mic.listen` | **Hears the room through this device's microphones, all the time, as audio: anything said or played near it reaches this add-on's code.** | `mic.start`, `mic.stop`, `mic.status`; `mic.state` events and `mic.sock` (requires `mic1`; Shows, Spot and Dots) |
 | `ha.read` | **Reads these from Home Assistant, as they change: *light.example, weather.example (its temperature)*.** | `ha.get`; `ha.state` events (stage 3, requires `voice1`) |
 | `ha.call` | **Asks Home Assistant to run these actions, on the entities it reads and no others: *light.turn_on*.** | `ha.call` (stage 3, requires `voice1`) |
 | `buttons` | Is told when this device's buttons are pressed; the device still does what it always does. | the `button` event (stage 4, requires `device1`) |
@@ -116,9 +117,9 @@ Each is one line on the consent screen, word for word:
 | `library.read` | **Reads the files in the folders of your network libraries that you choose for it.** | `library.status`, `library.list`, `library.stat`, `library.open`, `library.close`, `library.forget`; `library.state` events and `files.sock` (requires `library1`; not on the Dots) |
 
 `commands`, `settings` and `entities` are declared in `addon.json` exactly when their capability is
-listed, and so are `ha_read`, `ha_call` and `libraries` (below). The `screen.hold` line, the
-transcripts' line, the two Home Assistant lines and the `library.read` line are drawn in bold, as
-running as root is, and `screen.hold` and `voice.transcripts` are in every screen language's catalog.
+listed, and so are `ha_read`, `ha_call` and `libraries` (below). The `screen.hold`, `panel`,
+`voice.transcripts`, `mic.listen`, `ha.read`, `ha.call` and `library.read` lines are drawn in bold,
+as running as root is, and every capability's consent line is in every screen language's catalog.
 
 ### Commands
 
@@ -2179,6 +2180,90 @@ filters) and leaves any previously active filters untouched.
 
 Clears the add-on's peaking filters and releases `sound.tone`. Takes `{}` (no arguments).
 
+## Room audio (`mic1`)
+
+With `mic.listen` an add-on receives the same 16 kHz mono room audio stream TECHO5 sends to wake
+word detection (after TECHO5's built-in echo cancellation and leveling, or the External ASP's output
+when that is active), as signed 16-bit little-endian samples in 20 ms frames (320 samples, 640 bytes).
+A version that uses `mic.listen` requires `mic1` beside `api1`, so a device built before `mic1` skips
+the version rather than refusing the catalog. `mic.listen` works on every device family with
+microphones (Shows, Spot and Dots); on a device without microphones (such as the Skylight Calendar),
+`mic.start`, `mic.stop` and `mic.status` answer `unavailable`.
+
+```json
+{"id": "sound-ai", "api": 1, "capabilities": ["mic.listen", "entities"], "...": "the rest as for any add-on"}
+{"version": "0.1.0", "requires": ["api1", "mic1"], "api": 1, "capabilities": ["mic.listen", "entities"], "...": "..."}
+```
+
+Its consent line is drawn in bold in every screen language:
+
+> **Hears the room through this device's microphones, all the time, as audio: anything said or played near it reaches this add-on's code.**
+
+### Socket and frame format (`mic.sock`)
+
+While the add-on is granted `mic.listen`, the daemon creates a Unix stream socket `mic.sock` in the
+add-on's runtime folder beside `api.sock` (`TECHO5_ADDON_API`), mode `0600`, owned by the add-on's
+user alone, and verifies `SO_PEERCRED` on every connection (refusing root and any other user). Only
+one `mic.sock` stream connection is active per add-on at a time; a newer connection replaces an older
+one. Revoking the grant, removing the add-on, or stopping it closes and removes `mic.sock` at once.
+
+Audio flows over `mic.sock` only between `mic.start` and `mic.stop` while the device is not muted.
+Each 20 ms frame on `mic.sock` is a fixed 12-byte big-endian header followed by 640 bytes of signed
+16-bit little-endian mono PCM (652 bytes total):
+
+| Bytes | Type | Meaning |
+| --- | --- | --- |
+| `0..7` | `uint64` (big-endian) | Sequence number, starting at 1 and incrementing by 1 per 20 ms frame while flowing; gaps show dropped frames |
+| `8..9` | `uint16` (big-endian) | Flags bitmask: `0x0001` (`MicFlagSpeakerPlaying`) set while this device's speaker is playing (media, speech, chimes, rings or calls); `0x0002` (`MicFlagVoiceTurn`) set while a voice turn is active |
+| `10..11` | `uint16` (big-endian) | Number of 16-bit little-endian mono samples following (always `320` in `mic1`) |
+| `12..651` | `320 × int16` (little-endian) | 20 ms of 16 kHz mono room audio |
+
+In Go, `addonapi.DialMic(ctx, "")` connects to `mic.sock` beside `TECHO5_ADDON_API` and returns a
+`*addonapi.MicReader` whose `ReadFrame` / `ReadFrameInto` methods decode headers and samples (and
+`addonapi.ReadMicFrame` decodes one frame from any `io.Reader`).
+
+### Ops and `mic.state`
+
+- **`mic.start`** (`{}`): asks the daemon to begin sending 20 ms frames over `mic.sock` and answers
+  `{"flowing": bool, "reason": "..."}`. If the device is currently muted, `flowing` is `false` and
+  `reason` is `"muted"`; audio begins flowing automatically once unmuted, announced by a `mic.state`
+  event.
+- **`mic.stop`** (`{}`): stops room audio frames from flowing to this add-on (when no add-on listens,
+  the daemon unsubscribes from the microphone pipeline completely) and answers
+  `{"flowing": false, "reason": "stopped"}`.
+- **`mic.status`** (`{}`): answers whether room audio is flowing now and why not (`MicState`).
+- **`mic.state` event**: `{"flowing": bool, "reason": "..."}`, with `reason` one of `"started"`,
+  `"stopped"` or `"muted"`.
+
+### Privacy boundary
+
+- **Muted means nothing.** While the microphones are muted (the mute button, Home Assistant's mute
+  switch, or the hardware switch where the device has one) or cut by `SoftwareCut`, no frames are
+  sent at all — not even zeroed frames — any queued frames in the add-on's ring are discarded
+  immediately, and `mic.state` says `"muted"`. Frames already handed to the socket before a mute or
+  `mic.stop` may still be read from `mic.sock`, but none captured after it are ever sent.
+- **Visible to the owner.** While any add-on receives room audio, Shows and the Spot draw a small
+  amber listening mark in the device's pill (never over the red night clock), and every device with
+  microphones (Dots included) turns on its diagnostic Home Assistant binary sensor *Add-on listening*
+  (`binary_sensor.<device>_addon_listening`) and lists the listening add-ons' names in the companion
+  diagnostic text sensor *Add-on listening names* (`sensor.<device>_addon_listening_names`).
+- **Never stored by TECHO5 and never blocking.** The daemon keeps nothing of the audio it sends.
+  Each listening add-on gets a bounded in-memory ring of 16 frames (~10 KB); if the add-on falls
+  behind, incoming frames are dropped (shown by a gap in `seq`) rather than backing up the audio
+  pipeline or delaying wake word detection.
+- **Immediate teardown.** Revoking the grant, removing the add-on, stopping it, or closing its last
+  API connection stops audio immediately; revoke, remove and stop close and unlink `mic.sock` at once.
+
+### Catalog review rule for `mic.listen`
+
+A version with `mic.listen` is listed in the catalog only if it analyzes the audio on the device and
+sends results, not audio. One exception: short clips of what set off an alert (a few seconds each,
+kept in memory only) may be played back on the local network, never sent to the internet, and only
+once the owner has turned that on in the add-on (off by default). An add-on that streams the room,
+all the time or on request, is never listed. It keeps nothing on flash except what the owner
+explicitly asks it to save, and its README must state what it detects, what it sends and whether it
+keeps alert clips.
+
 ## From Home Assistant
 
 The `addon_command` action (`esphome.<device>_addon_command`) calls a command:
@@ -2213,7 +2298,8 @@ The daemon writes nothing per message, and logs nothing per message or connectio
 media is doing and the voice's events are in memory only; nothing about `media.state` is logged above
 Debug, and nothing about the voice or a scene at all. What it reads from Home Assistant, and its calls,
 are in memory only too, and logged at Debug at most. Its images, put or fetched, its skin pack
-and files, and its tone filters (`sound.tone`) are in memory only too, never written; a fetch that fails
+and files, its tone filters (`sound.tone`), and its room audio ring (`mic.listen`, 16 frames / ~10 KB
+per listening add-on) are in memory only too, never written; a fetch that fails
 is said in the log at most once a minute for each add-on.
 
 ## The fake daemon
@@ -2283,6 +2369,15 @@ Libraries (`library1`) are served from local folders with `-library use=DIR` (re
 use not given as `none`. In Go, `Client.LibraryStatus`, `LibraryList`, `LibraryStat`, `LibraryOpen` and
 `LibraryClose` call the JSON ops, `addonapi.DialLibraryData` connects to `files.sock` for pipelined
 `ReadAt` calls, and `addonapi.LibraryStateOf` reads `library.state` events.
+
+Room audio (`mic1`) is served on every family (including `-family dot`) with `-mic file.wav`, which
+loops a mono 16-bit PCM WAV file (resampled to 16 kHz if needed) into `mic.sock` in 20 ms frames
+between `mic.start` and `mic.stop`, setting the speaker-playing and voice-turn header flags from the
+fake's media and voice state. Typing `state muted on` and `state muted off` exercises the mute
+boundary (`mic.state` `"muted"` / `"started"`, zero frames while muted). Without `-mic`, quiet frames
+flow so the lifecycle can still be tested. In Go, `Client.MicStart`, `MicStop` and `MicStatus` call
+the JSON ops, `addonapi.DialMic` / `MicReader` reads `mic.sock` frames, and `addonapi.MicStateOf`
+reads `mic.state` events.
 
 In Go, `Client.StartMedia` answers the media's id, `Client.MediaStatus` asks `media.status`, and
 `Client.WatchMedia` has `media.state` events arrive decoded on a channel of their own instead of on

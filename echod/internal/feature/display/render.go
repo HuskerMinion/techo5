@@ -71,6 +71,9 @@ type scene struct {
 	// linkDown is what the device has lost, for the header to say: its Wi-Fi or Home Assistant
 	// (link_status.go). Empty while it has both.
 	linkDown string
+	// addonListening is an add-on receiving room audio right now (mic1, addon_mic.go), shown as a
+	// small mark in the header's pill whenever the microphones are not muted.
+	addonListening bool
 
 	// glance is the glance strip's chips (feature/home/glance.go), drawn at the foot of the clock page.
 	glance []home.Chip
@@ -1471,9 +1474,9 @@ func (r *renderer) weatherCornerAt(s scene, right bool) {
 			}
 			left = edge - width
 		}
-		// Muted, the header's "microphone off" pill is on this row too: the temperature alone when the
+		// Muted or listening, the header's pill is on this row too: the temperature alone when the
 		// whole line would run under it.
-		if right && headerLine(s) != "" && !short && w.Temp != "" && left < r.micPillRight(s)+r.s(12) {
+		if right && s.headerShown() && !short && w.Temp != "" && left < r.micPillRight(s)+r.s(12) {
 			short = true
 			continue
 		}
@@ -1731,22 +1734,23 @@ func (r *renderer) headerAt(s scene, y int) {
 		return
 	}
 
-	// The microphone off, and what the device has lost (link_status.go): one pill for both, so two
-	// of them can never overprint each other.
-	line := headerLine(s)
-	if line == "" {
+	// The microphone off, what the device has lost (link_status.go), and an add-on listening to the
+	// room (mic1): one pill for all of them, so they never overprint each other.
+	pw := r.headerPillWidth(s)
+	if pw == 0 {
 		return
 	}
+	line := headerLine(s)
 
-	// A pill behind the words rather than a band across the panel. The weather page and the sunrise
-	// draw art that reaches the top edge, and a full-width fill cuts a slot through it; a pill only
-	// takes the space the words need, and on a plain page it is the background and does not show.
-	w := r.width(r.tiny, line)
+	// A pill behind the words (or listening mark) rather than a band across the panel. The weather
+	// page and the sunrise draw art that reaches the top edge, and a full-width fill cuts a slot
+	// through it; a pill only takes the space it needs, and on a plain page it is the background and
+	// does not show.
 	pad := r.s(14)
-	x := (r.w - w) / 2
+	pill := image.Rect((r.w-pw)/2, y, (r.w+pw)/2, y+r.s(28))
 	if at := r.addonPillAt(s); !at.Empty() {
 		// Over an add-on's page, in its name bar beside the way out, clear of the add-on's name.
-		x, y = at.Min.X+pad, at.Min.Y
+		pill = at
 	}
 	fill, ink := walnut, amber
 	if s.micOffSaid() {
@@ -1755,9 +1759,17 @@ func (r *renderer) headerAt(s scene, y int) {
 		// it), so this never lights a dark bedroom.
 		fill, ink = muteRed, color.RGBA{0, 0, 0, 0xff}
 	}
-	pill := image.Rect(x-pad, y, x+w+pad, y+r.s(28))
 	r.roundButton(pill, float64(r.s(14)), fill)
-	r.text(r.tiny, line, x, y+r.s(21), ink)
+	switch {
+	case s.addonMicShown() && line == "":
+		r.drawAddonListeningMark(pill.Min.X+pill.Dx()/2, pill.Min.Y+pill.Dy()/2, r.s(16), colAddonListening)
+	case s.addonMicShown():
+		markW, gap := r.s(14), r.s(8)
+		r.drawAddonListeningMark(pill.Min.X+pad+markW/2, pill.Min.Y+pill.Dy()/2, r.s(16), colAddonListening)
+		r.text(r.tiny, line, pill.Min.X+pad+markW+gap, pill.Min.Y+r.s(21), ink)
+	default:
+		r.text(r.tiny, line, pill.Min.X+pad, pill.Min.Y+r.s(21), ink)
+	}
 	if s.linkDown == linkPortal {
 		r.setPortalPill(pill)
 	}

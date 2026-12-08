@@ -709,6 +709,8 @@ func build() *Display {
 		d.link.look(time.Now())
 		d.wake()
 	})
+	// An add-on starting or stopping room audio (mic1) updates the header pill at once.
+	addonhost.MicListeningChanged.Listen(func(struct{}) { d.wake() })
 	// A device with no address a while after boot gets the Wi-Fi page without being asked: a
 	// fresh unit, or one carried to another house. The page ends the splash (frame), which would
 	// otherwise wait for Home Assistant forever on a device that cannot reach it.
@@ -3396,6 +3398,7 @@ func (d *Display) frame() (next time.Duration) {
 	s.muted, _ = mute.Get().Muted()
 	s.unlitMute = s.muted && mute.Get().UnlitMute()
 	s.linkDown = d.link.down(now)
+	s.addonListening = !s.muted && addonMicListening()
 	if !volAt.IsZero() && now.Sub(volAt) < volumeShow {
 		s.volume, s.showVolume, s.volumeOf = volume, true, followedVolumeOf(volFollowed)
 	}

@@ -39,6 +39,8 @@ var listeningObjects = map[string]bool{
 	"record_takes": true,
 	// feature/babymon: the baby monitor's switch, its listening-now sensor and its light
 	"baby_monitor": true, "baby_monitor_listening": true, "baby_monitor_light": true,
+	// feature/addonhost: add-on room audio (mic1) diagnostic sensors
+	"addon_listening": true, "addon_listening_names": true,
 	// feature/activity
 	"last_heard": true, "last_reply": true, "last_wake_word": true, "send_voice_text": true,
 	// feature/room and diag's room readings; feature/noise, feature/clap

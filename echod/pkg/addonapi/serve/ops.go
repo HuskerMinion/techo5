@@ -74,6 +74,9 @@ var needs = map[string]string{
 	addonapi.OpLibraryForget: addonapi.CapLibraryRead,
 	addonapi.OpDeviceStatus:  addonapi.CapDeviceState,
 	addonapi.OpAlarmsList:    addonapi.CapAlarmsRead,
+	addonapi.OpMicStart:      addonapi.CapMicListen,
+	addonapi.OpMicStop:       addonapi.CapMicListen,
+	addonapi.OpMicStatus:     addonapi.CapMicListen,
 }
 
 func bad(format string, a ...any) error {
@@ -401,6 +404,8 @@ func (s *Server) handle(c *conn, req addonapi.Request) (any, error) {
 	case addonapi.OpLibraryStatus, addonapi.OpLibraryList, addonapi.OpLibraryStat,
 		addonapi.OpLibraryOpen, addonapi.OpLibraryClose, addonapi.OpLibraryForget:
 		return s.libraryOp(c, req)
+	case addonapi.OpMicStart, addonapi.OpMicStop, addonapi.OpMicStatus:
+		return s.micOp(c, req)
 	}
 	return nil, addonapi.Errorf(addonapi.CodeUnknownOp, "there is no op %q at API level %d", req.Op, addonapi.Version)
 }

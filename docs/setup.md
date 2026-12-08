@@ -3507,7 +3507,11 @@ full what an add-on needs and how it is reviewed. In short, it needs:
   each is signed under its own text, so neither's signature passes for the other's.
 
 We look it over, as with techo5-sound-ai and techo5-netbird, add an entry for that version to the
-catalog and sign it. `go run ./cmd/mkcatalog -manifest addon.json` (from `echod`) checks a manifest the
+catalog and sign it. A version requesting `mic.listen` (`"requires": ["api1", "mic1"]`) is listed
+only if it analyzes the audio on the device and sends results, not audio (short alert clips may be
+played back on the local network once the owner turns that on; see [Room audio](addon-api.md)), and
+keeps nothing on flash except what the owner explicitly asks it to save; its README must say what it
+detects, what it sends and whether it keeps alert clips. `go run ./cmd/mkcatalog -manifest addon.json` (from `echod`) checks a manifest the
 way a device does. Each new version gets a new entry: a version is never trusted because an earlier
 one was. A listing that has to come out stays in the catalog marked withdrawn, with the reason: devices
 that have it say it's no longer listed and suggest removing it, but don't remove it themselves.
