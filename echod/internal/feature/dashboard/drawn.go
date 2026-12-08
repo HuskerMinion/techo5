@@ -378,12 +378,37 @@ type pending struct {
 	level float64
 }
 
+// asked notes what a call asks of entity, to show until Home Assistant says it is done: p, or with no p
+// (a sheet's slider, a turn off) nothing, as what a slide asked before is not what to wait for and the
+// next state says where it is. With s.mu held.
+func (s *session) asked(entity string, p *pending) {
+	if entity == "" {
+		return
+	}
+	if p == nil {
+		delete(s.pending, entity)
+		return
+	}
+	p.at = time.Now()
+	s.pending[entity] = *p
+}
+
+// heard keeps e as its entity's state, and lets go of what was asked of it once e says it is done.
+// With s.mu held.
+func (s *session) heard(e hass.LiveEntity) {
+	s.states[e.ID] = e
+	if p, ok := s.pending[e.ID]; !ok || levelReached(p, e) {
+		delete(s.pending, e.ID)
+	}
+}
+
 // levelHold is how long a slide's level is shown while Home Assistant says the entity is elsewhere.
 const levelHold = 4 * time.Second
 
 // levelReached is whether e says its entity has come to the level p asked for, or it never will be
-// told: nothing of that kind to read, or levelHold gone by. Within a step of it, or 1.5% of the range,
-// is there: a light set to 54% reports 137 of 255, which reads 53.7.
+// told: nothing of that kind to read, or levelHold gone by. Within half a step of it, or 1.5% of the
+// range, is there: a light set to 54% reports 137 of 255, which reads 53.7, and a fan of three speeds
+// set to 66.67% reports 67; a whole step would take the level it had, one step away, as come to.
 func levelReached(p pending, e hass.LiveEntity) bool {
 	if p.kind == "" || time.Since(p.at) > levelHold {
 		return true
@@ -393,7 +418,7 @@ func levelReached(p pending, e hass.LiveEntity) bool {
 	if a == nil || a.Kind != p.kind {
 		return true
 	}
-	near := max(a.Step, (a.Max-a.Min)*0.015)
+	near := max(a.Step/2, (a.Max-a.Min)*0.015)
 	return math.Abs(a.Value-p.level) <= near
 }
 
@@ -683,10 +708,7 @@ var callService = func(live *hass.Live, ctx context.Context, domain, service str
 func (s *session) callVia(entity, domain, service string, data map[string]any, p *pending, route func() string) {
 	s.mu.Lock()
 	live := s.live
-	if p != nil && entity != "" {
-		p.at = time.Now()
-		s.pending[entity] = *p
-	}
+	s.asked(entity, p)
 	s.mu.Unlock()
 	s.publish()
 	if live == nil {
@@ -861,10 +883,7 @@ func (s *session) once() error {
 	if len(ids) > 0 {
 		err = live.FollowEntities(fctx, ids, func(e hass.LiveEntity) {
 			s.mu.Lock()
-			s.states[e.ID] = e
-			if p, ok := s.pending[e.ID]; !ok || levelReached(p, e) {
-				delete(s.pending, e.ID)
-			}
+			s.heard(e)
 			if hours, graphed := s.graphs[e.ID]; graphed {
 				if v, err := strconv.ParseFloat(e.State, 64); err == nil {
 					s.history[e.ID] = keep(append(s.history[e.ID], point{at: time.Now(), v: v}), hours)
