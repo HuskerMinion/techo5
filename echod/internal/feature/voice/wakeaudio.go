@@ -1,6 +1,7 @@
 package voice
 
 import (
+	"context"
 	"errors"
 	"log/slog"
 	"math"
@@ -68,7 +69,8 @@ type wakeCrossing struct {
 
 // preOpenedAudio is a turn's history and live-frame subscription taken in start before queueing the
 // VoiceAssistantRequest, so wake_word_audio_bytes matches the exact samples in pre even when the
-// ring is only partially filled.
+// ring is only partially filled. ctx, cancel, and done let the start closure stop and wait for the
+// turn's audio pump before emptying the send queue if the subscription changed before start ran.
 type preOpenedAudio struct {
 	frames      <-chan []int16
 	pre         []int16
@@ -76,6 +78,9 @@ type preOpenedAudio struct {
 	wakeSamples int
 	lv          *agc.AGC
 	at          time.Time
+	ctx         context.Context
+	cancel      context.CancelFunc
+	done        chan struct{}
 }
 
 // WakeCrossed records the score and cutoff slot crossed its threshold at, so the turn that opens a
@@ -180,13 +185,14 @@ func (c *conversation) wantsWakeAudio(n nextTurn, phrase string, slot int) bool 
 }
 
 // wakeAudioDuration is how much pre-detection wake audio may be sent for a detection at at that is
-// starting after later: up to wakeWordAudioDuration, never reaching back past busyAt (a call, a
-// camera talkback, or a mute) or past what the ring can hold ahead of after. When that clamp leaves
+// starting after later: up to wakeWordAudioDuration, never reaching back past busyAt plus one
+// watchTick (busyAt is only refreshed on the evWatch tick, so a call, camera talkback, or mute can
+// end up to one tick after it) or past what the ring can hold ahead of after. When that clamp leaves
 // less than wakeAudioMin, it returns zero so the turn sends a plain start instead of a clipped word.
 func (c *conversation) wakeAudioDuration(at time.Time, after time.Duration) time.Duration {
 	d := wakeWordAudioDuration
 	if !c.busyAt.IsZero() {
-		d = min(d, max(at.Sub(c.busyAt), 0))
+		d = min(d, max(at.Sub(c.busyAt)-watchTick, 0))
 	}
 	d = min(d, max(mic.Held-after, 0))
 	if d < wakeAudioMin {
@@ -237,8 +243,9 @@ func wakeStartRequest(w wakeStart) *api.VoiceAssistantRequest {
 
 // errWakeAudioChanged is returned by startWithWake when Home Assistant stopped asking for wake
 // word audio or a new connection replaced the old one after start already decided to prepend wake
-// audio. Returning an error lets the usual start-failure path discard the queued wake audio rather
-// than streaming it to a subscriber that did not ask.
+// audio. The start closure treats this error by stopping the turn's audio pump, emptying the queued
+// wake audio, and ending the turn quietly rather than streaming to a subscriber that did not ask or
+// signaling a failure.
 var errWakeAudioChanged = errors.New("wake word audio subscription changed before turn start")
 
 // sendWakeRequest writes a wake-audio VoiceAssistantRequest on conn; a test stands in for it.
@@ -250,8 +257,8 @@ var sendWakeRequest = func(conn *esphome.Conn, req *api.VoiceAssistantRequest) e
 // Assistant's connection directly, as startWatch sends its own request. When no wake audio is being
 // sent it delegates to VoiceSatellite.StartTurn so the request is byte-for-byte what it has always
 // been. When wake audio was prepared, it sends only if wake word audio is still on and the
-// connection matches the one start decided for; otherwise it returns an error so the queued wake
-// audio is discarded instead of sent without its fields.
+// connection matches the one start decided for; otherwise it returns errWakeAudioChanged so the
+// turn stops its audio pump, discards the queued wake audio, and ends quietly.
 func (c *conversation) startWithWake(w wakeStart) error {
 	if w.audioBytes == 0 || w.id == "" {
 		return c.vs.StartTurn(w.phrase, audioSettings())

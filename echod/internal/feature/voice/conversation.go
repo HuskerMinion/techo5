@@ -2,6 +2,7 @@ package voice
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"math"
 	"sync"
@@ -111,7 +112,7 @@ const (
 	evScored                          // the peak a wake word reached (event.slot, event.peak)
 	evContested                       // the devices decided on a wake Home Assistant confirmed (event.gen, event.answer)
 	evPeerConfirmed                   // another device's wake was confirmed by Home Assistant (event.text)
-	evWakeDropped                     // wake word audio could not be queued in time; text is the turn's id
+	evWakeDropped                     // wake word audio could not be sent (queue full or subscription changed); text is the turn's id
 )
 
 type event struct {
@@ -386,9 +387,10 @@ type conversation struct {
 	// unheard is how many wakes in a row Home Assistant was asked about and did not hear (unheardWarn).
 	unheard int
 
-	// busyAt is the last time the microphones were seen to be somebody else's, while confirming or
-	// wake word audio is on. What goes up includes up to two seconds before the wake, which must not
-	// be a call's, a camera talkback's, or a mute's.
+	// busyAt is the last time the microphones were seen to be somebody else's (a call, a camera
+	// talkback, a mute). What goes up when confirming, or as wake word audio, includes up to two seconds
+	// before the wake, which must not be theirs; it is kept even while neither is on, so turning one on
+	// right after a call doesn't find it stale.
 	busyAt time.Time
 
 	// quietAt is when this device last finished speaking a reply or chime on the loop, and soundEnded
@@ -574,18 +576,25 @@ func (c *conversation) sendHistory(ctx context.Context, be backend, b []byte, wa
 // sendPieces queues size bytes of history as sendHistory does, piece making the message for each.
 // It returns false when a piece overlapping the leading wakeBytes could not be queued within
 // historyWait: continuing would shift where Home Assistant thinks the wake word ends, so the caller
-// ends the turn quietly instead. Drops after wakeBytes behave as before and return true.
+// ends the turn quietly instead. Drops after wakeBytes behave as before and return true. Without
+// wake word audio (wakeBytes == 0), a canceled context still counts and logs the unsent history just
+// like a timeout, keeping behavior unchanged for pipelines without Voice Support.
 func (c *conversation) sendPieces(ctx context.Context, size, wakeBytes int, piece func(from, to int) func() error) bool {
 	t := time.NewTimer(historyWait)
 	defer t.Stop()
 	for at := 0; at < size; {
+		if wakeBytes > 0 && ctx.Err() != nil {
+			return true
+		}
 		n := min(size-at, 2*confirmChunk)
 		select {
 		case c.out <- piece(at, at+n):
 			at += n
 			continue
 		case <-ctx.Done():
-			return true
+			if wakeBytes > 0 {
+				return true
+			}
 		case <-t.C:
 		}
 		c.audioDropped.Add(1)
@@ -600,6 +609,18 @@ func (c *conversation) sendPieces(ctx context.Context, size, wakeBytes int, piec
 	return true
 }
 
+// clearOut empties any messages still waiting in c.out without blocking if another goroutine drains
+// the last one concurrently.
+func (c *conversation) clearOut() {
+	for {
+		select {
+		case <-c.out:
+		default:
+			return
+		}
+	}
+}
+
 // sends drains the queue. A failure ends the turn through the same path a pipeline error takes, and
 // whatever is still queued belonged to that turn, so it goes with it.
 func (c *conversation) sends(ctx context.Context) {
@@ -610,9 +631,7 @@ func (c *conversation) sends(ctx context.Context) {
 		case fn := <-c.out:
 			if err := fn(); err != nil {
 				slog.Error("sending to home assistant failed", "err", err)
-				for len(c.out) > 0 {
-					<-c.out
-				}
+				c.clearOut()
 				c.post(event{kind: evError, code: "send", msg: err.Error()})
 			}
 		}
@@ -646,6 +665,11 @@ const postWait = 2 * time.Second
 // Phase is what it is doing, for anything outside that needs to know.
 func (c *conversation) Phase() phase { return phase(c.visible.Load()) }
 
+// watchTick is how often the conversation checks for changes that have no event of their own,
+// including whether the microphones are held by a call, a camera talkback, or a mute (evWatch).
+// Because busyAt is only refreshed on this tick, a busy period can end up to one watchTick after it.
+const watchTick = time.Second
+
 // Run owns the conversation until ctx is canceled.
 func (c *conversation) Run(ctx context.Context) {
 	c.claim = c.leds.Claim(led.PriorityTurn)
@@ -653,7 +677,7 @@ func (c *conversation) Run(ctx context.Context) {
 
 	safe.Go("voice sender", func() { c.sends(ctx) })
 
-	tick := time.NewTicker(time.Second)
+	tick := time.NewTicker(watchTick)
 	defer tick.Stop()
 
 	for {
@@ -1111,16 +1135,25 @@ func (c *conversation) turnEvent(e event) {
 		}
 
 	case evWakeDropped:
-		// A piece of the pre-detection wake word audio could not be queued in time, so continuing
-		// would stream audio shifted past wake_word_audio_bytes. End the turn quietly and stop the
-		// run, as a canceled turn does without an error or cancel chime; the id keeps a late event
-		// from an earlier turn from ending this one.
+		// A piece of the pre-detection wake word audio could not be queued in time, or the
+		// subscription changed before StartWake ran, so continuing would stream misaligned or
+		// unrequested audio. Stop the pump and empty any queued audio from this turn before idling
+		// so the stop request is never dropped by a full queue; the id keeps a late event from an
+		// earlier turn from ending this one.
 		if c.phase == phaseIdle || c.turn == nil || e.text != c.turn.ID() {
 			return
 		}
+		if c.stopAudio != nil {
+			c.stopAudio()
+		}
+		c.clearOut()
 		c.clearPending()
 		c.turn.Cancels(activity.Stopped)
-		c.idle("wake audio dropped", activity.Canceled)
+		why := e.msg
+		if why == "" {
+			why = "wake audio dropped"
+		}
+		c.idle(why, activity.Canceled)
 		// Home Assistant may already have started the run: its RUN_END is waited out, as a rejected
 		// one's is, so the wake word said again at once is not closed by it.
 		if !c.stopsAtOnce() {
@@ -1423,21 +1456,27 @@ func (c *conversation) start(n nextTurn) (started bool) {
 			if wakeDur := c.wakeAudioDuration(c.opened, after); want && wakeDur > 0 {
 				// Take the history and subscribe to live frames before queueing the start request, so
 				// wake_word_audio_bytes matches the exact samples in pre even when the ring is only
-				// partially filled.
+				// partially filled. If the ring holds less than wakeAudioMin before detection (for
+				// instance right after start-up), drop the subscription and fall back to a plain start.
 				reqDur := wakeDur.Truncate(time.Millisecond) + after.Truncate(time.Millisecond)
 				frames, pre, unlisten := c.listenHistory("turn", reqDur)
 				afterSamples := int(after/time.Millisecond) * mic.Rate / 1000
-				wakeSamples = max(len(pre)-afterSamples, 0)
-				lv := c.assistLeveler(be)
-				preAudio = &preOpenedAudio{
-					frames:      frames,
-					pre:         pre,
-					unlisten:    unlisten,
-					wakeSamples: wakeSamples,
-					lv:          lv,
-					at:          now,
-				}
-				if wakeSamples > 0 {
+				if got := max(len(pre)-afterSamples, 0); got >= samplesIn(wakeAudioMin) {
+					wakeSamples = got
+					audioCtx, cancelAudio := context.WithCancel(context.Background())
+					audioDone := make(chan struct{})
+					lv := c.assistLeveler(be)
+					preAudio = &preOpenedAudio{
+						frames:      frames,
+						pre:         pre,
+						unlisten:    unlisten,
+						wakeSamples: wakeSamples,
+						lv:          lv,
+						at:          now,
+						ctx:         audioCtx,
+						cancel:      cancelAudio,
+						done:        audioDone,
+					}
 					prob, cutoff := c.crossingFor(slot, c.opened)
 					bytes := uint32(wakeSamples * 2)
 					var bytes2 uint32
@@ -1453,8 +1492,24 @@ func (c *conversation) start(n nextTurn) (started bool) {
 						probability: prob,
 						cutoff:      cutoff,
 					}
-					c.send("start", func() error { return h.StartWake(w) })
+					id := c.turn.ID()
+					c.send("start", func() error {
+						err := h.StartWake(w)
+						if errors.Is(err, errWakeAudioChanged) {
+							// Stop and wait for this turn's audio pump before emptying c.out so no
+							// further history pieces or live frames can be queued onto a connection
+							// that did not ask for wake word audio.
+							slog.Info("ending turn quietly: wake word audio subscription changed before start")
+							cancelAudio()
+							<-audioDone
+							c.clearOut()
+							c.post(event{kind: evWakeDropped, text: id, msg: "wake audio subscription changed"})
+							return nil
+						}
+						return err
+					})
 				} else {
+					unlisten()
 					c.send("start", func() error { return be.Start(asked) })
 				}
 			} else {
@@ -2110,7 +2165,16 @@ func (c *conversation) listenHistory(name string, d time.Duration) (<-chan []int
 // the tail of history since a confirmed candidate was asked about (#832), zero otherwise. preAudio is
 // non-nil when start already took history and subscribed to live frames ahead of the start request.
 func (c *conversation) startAudio(slot int, followUp, continued bool, history, afterAsk time.Duration, chimed time.Time, preAudio *preOpenedAudio) {
-	ctx, cancel := context.WithCancel(context.Background())
+	var (
+		ctx    context.Context
+		cancel context.CancelFunc
+		done   chan struct{}
+	)
+	if preAudio != nil && preAudio.ctx != nil {
+		ctx, cancel, done = preAudio.ctx, preAudio.cancel, preAudio.done
+	} else {
+		ctx, cancel = context.WithCancel(context.Background())
+	}
 	c.stopAudio = cancel
 
 	// slot is captured rather than read from the loop's state, which the streamer does not own. So is
@@ -2123,6 +2187,9 @@ func (c *conversation) startAudio(slot int, followUp, continued bool, history, a
 	listened := phone.Get().TurnListening()
 	streams.Add(1)
 	safe.Go("turn audio", func() {
+		if done != nil {
+			defer close(done)
+		}
 		defer streams.Done()
 		defer listened()
 		c.stream(ctx, be, slot, followUp, continued, id, history, afterAsk, chimed, preAudio)
@@ -2167,6 +2234,9 @@ func (c *conversation) stream(ctx context.Context, be backend, slot int, followU
 		frames, pre, unlisten = c.listenHistory("turn", history)
 	}
 	defer unlisten()
+	if preAudio != nil && ctx.Err() != nil {
+		return
+	}
 	// How long before the end of the history the sound began places it in what is sent.
 	ago := time.Duration(-1)
 	if !chimed.IsZero() {
@@ -2494,9 +2564,15 @@ func (c *conversation) pumpWake(ctx context.Context, be backend, slot int, follo
 	droppedAt := c.audioDropped.Load()
 
 	if len(wakePre)+len(cmdPre) > 0 {
+		if wakeSamples > 0 && ctx.Err() != nil {
+			return
+		}
 		buf = encode(buf, wakePre)
 		wakeBytes := len(buf)
 		buf = encode(buf, cmdPre)
+		if len(buf) > wakeBytes {
+			recording.Get().Frame(buf[wakeBytes:])
+		}
 
 		var ok bool
 		if lv != nil {
@@ -2514,9 +2590,6 @@ func (c *conversation) pumpWake(ctx context.Context, be backend, slot int, follo
 		}
 		if ctx.Err() != nil {
 			return
-		}
-		if len(buf) > wakeBytes {
-			recording.Get().Frame(buf[wakeBytes:])
 		}
 		slog.Debug("sent audio history", "ms", (len(wakePre)+len(cmdPre))*1000/mic.Rate)
 	}
@@ -2562,6 +2635,9 @@ func (c *conversation) pumpWake(ctx context.Context, be backend, slot int, follo
 	}()
 
 	for {
+		if ctx.Err() != nil {
+			return
+		}
 		select {
 		case <-ctx.Done():
 			return

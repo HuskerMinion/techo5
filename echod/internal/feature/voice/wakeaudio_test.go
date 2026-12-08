@@ -19,6 +19,8 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/HuskerMinion/techo5/echod/internal/config"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/activity"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/recording"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/led"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/mic"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/speaker"
@@ -511,7 +513,7 @@ func TestWakeAudioExactByteCounts(t *testing.T) {
 	t.Run("dual channel part-full ring", func(t *testing.T) {
 		r := newWakeRig(t, "Home Assistant 2026.12.1")
 		r.wakeWordAudio.Store(true)
-		partSamples := 600 * mic.Rate / 1000
+		partSamples := 1500 * mic.Rate / 1000
 		r.ring = filledSamples(partSamples, 250)
 		r.live = taggedFrames(2, 400)
 		r.wakeCrossed(0, 0.89, 0.85, r.at)
@@ -533,6 +535,61 @@ func TestWakeAudioExactByteCounts(t *testing.T) {
 		want := append(pcm(r.ring), pcm(filledSamples(2*mic.FrameSamples, 400))...)
 		if !bytes.Equal(r.data2, want) {
 			t.Fatalf("channel 1 bytes = %d, want %d", len(r.data2), len(want))
+		}
+	})
+
+	t.Run("part-full ring below minimum sends plain start", func(t *testing.T) {
+		r := newWakeRig(t, "Home Assistant 2026.12.1")
+		r.wakeWordAudio.Store(true)
+		histSamples := int(mic.History/time.Millisecond) * mic.Rate / 1000
+		partSamples := 600 * mic.Rate / 1000
+		r.ring = append(filledSamples(partSamples-histSamples, 100), filledSamples(histSamples, 250)...)
+		r.live = taggedFrames(2, 400)
+		var unlistens int
+		baseListen := r.listen
+		r.listen = func(name string, d time.Duration) (<-chan []int16, []int16, func()) {
+			ch, pre, un := baseListen(name, d)
+			return ch, pre, func() {
+				r.mu.Lock()
+				unlistens++
+				r.mu.Unlock()
+				un()
+			}
+		}
+		r.wakeCrossed(0, 0.89, 0.85, r.at)
+
+		r.handle(event{kind: evStart, slot: 0, woke: true, at: r.at})
+		r.drain()
+
+		if len(r.wakeStarts) != 0 || len(r.plainStarts) != 1 {
+			t.Fatalf("sub-second ring: wakeStarts=%d plainStarts=%d, want 0 and 1", len(r.wakeStarts), len(r.plainStarts))
+		}
+		want := append(pcm(filledSamples(histSamples, 250)), pcm(filledSamples(2*mic.FrameSamples, 400))...)
+		if !bytes.Equal(r.data2, want) {
+			t.Fatalf("streamed %d bytes, want %d (plain history + live, no sub-second wake prefix)", len(r.data2), len(want))
+		}
+		if unlistens != 2 {
+			t.Fatalf("unlistens = %d, want 2 (discarded pre-opened listener plus plain stream)", unlistens)
+		}
+	})
+
+	t.Run("delayed start with sub-minimum wake part sends plain start", func(t *testing.T) {
+		r := newWakeRig(t, "Home Assistant 2026.12.1")
+		r.wakeWordAudio.Store(true)
+		delay := 350 * time.Millisecond
+		delaySamples := int(delay/time.Millisecond) * mic.Rate / 1000
+		wakePart := filledSamples(850*mic.Rate/1000, 100)
+		cmdPart := filledSamples(delaySamples, 300)
+		r.ring = append(wakePart, cmdPart...)
+		r.live = taggedFrames(1, 400)
+
+		detectedAt := r.at.Add(-delay)
+		r.wakeCrossed(0, 0.90, 0.85, detectedAt)
+		r.handle(event{kind: evStart, slot: 0, woke: true, at: detectedAt, waited: delay})
+		r.drain()
+
+		if len(r.wakeStarts) != 0 || len(r.plainStarts) != 1 {
+			t.Fatalf("delayed sub-minimum ring: wakeStarts=%d plainStarts=%d, want 0 and 1", len(r.wakeStarts), len(r.plainStarts))
 		}
 	})
 
@@ -613,11 +670,12 @@ func TestWakeAudioDelayedStart(t *testing.T) {
 	}
 }
 
-// busyAt clamps wake word audio so audio from a call, camera talkback, or mute is never sent, even
-// when Confirm wake with Home Assistant is off. When the clamp leaves less than wakeAudioMin, the
-// turn falls back to a plain start with no wake fields and no wake prefix.
+// busyAt clamps wake word audio (with a watchTick margin, because busyAt is only refreshed on the
+// evWatch tick) so audio from a call, camera talkback, or mute is never sent, even when Confirm
+// wake with Home Assistant is off. When the clamp leaves less than wakeAudioMin, the turn falls
+// back to a plain start with no wake fields and no wake prefix.
 func TestWakeAudioBusyAtClamp(t *testing.T) {
-	t.Run("clamps above minimum", func(t *testing.T) {
+	t.Run("clamps above minimum after watch tick margin", func(t *testing.T) {
 		r := newWakeRig(t, "Home Assistant 2026.12.1")
 		r.wakeWordAudio.Store(true)
 		r.ring = append(filledSamples(2*mic.Rate, 100), filledSamples(1500*mic.Rate/1000, 200)...)
@@ -631,8 +689,8 @@ func TestWakeAudioBusyAtClamp(t *testing.T) {
 		}
 		r.busyMic = false
 
-		// 1500 ms later: wake audio clamps to 1500 ms.
-		r.at = r.at.Add(1500 * time.Millisecond)
+		// watchTick + 1500 ms later: subtracting the watchTick margin clamps wake audio to 1500 ms.
+		r.at = r.at.Add(watchTick + 1500*time.Millisecond)
 		r.wakeCrossed(0, 0.90, 0.85, r.at)
 		r.handle(event{kind: evStart, slot: 0, woke: true, at: r.at})
 		r.drain()
@@ -645,11 +703,11 @@ func TestWakeAudioBusyAtClamp(t *testing.T) {
 			t.Fatalf("clamped bytes = (%d, %d), want (%d, %d)", r.wakeStarts[0].audioBytes, r.wakeStarts[0].audioBytes2, wantBytes, wantBytes)
 		}
 		if !bytes.Equal(r.data2[:wantBytes], pcm(filledSamples(1500*mic.Rate/1000, 200))) {
-			t.Fatal("clamped wake audio reached back past busyAt")
+			t.Fatal("clamped wake audio reached back past busyAt plus watchTick")
 		}
 	})
 
-	t.Run("below minimum sends plain start", func(t *testing.T) {
+	t.Run("watch tick margin drops below minimum", func(t *testing.T) {
 		r := newWakeRig(t, "Home Assistant 2026.12.1")
 		r.wakeWordAudio.Store(true)
 		histSamples := int(mic.History/time.Millisecond) * mic.Rate / 1000
@@ -660,7 +718,38 @@ func TestWakeAudioBusyAtClamp(t *testing.T) {
 		r.handle(event{kind: evWatch})
 		r.busyMic = false
 
-		// 300 ms later is below wakeAudioMin: fall back to a plain start with no wake prefix.
+		// 1500 ms after busyAt leaves only 500 ms after the watchTick margin, below wakeAudioMin:
+		// fall back to a plain start so wake audio never reaches into the last second of a call or mute.
+		r.at = r.at.Add(1500 * time.Millisecond)
+		r.wakeCrossed(0, 0.90, 0.85, r.at)
+		r.handle(event{kind: evStart, slot: 0, woke: true, at: r.at})
+		r.drain()
+
+		if len(r.wakeStarts) != 0 || len(r.plainStarts) != 1 {
+			t.Fatalf("wakeStarts=%d plainStarts=%d, want 0 and 1", len(r.wakeStarts), len(r.plainStarts))
+		}
+		wantPhrase, _ := r.phraseFor(0)
+		if r.plainStarts[0] != wantPhrase {
+			t.Fatalf("plain start phrase = %q, want %q", r.plainStarts[0], wantPhrase)
+		}
+		want := append(pcm(filledSamples(histSamples, 200)), pcm(filledSamples(mic.FrameSamples, 400))...)
+		if !bytes.Equal(r.data2, want) {
+			t.Fatalf("streamed %d bytes, want %d (plain history + live, no wake prefix)", len(r.data2), len(want))
+		}
+	})
+
+	t.Run("within watch tick sends plain start", func(t *testing.T) {
+		r := newWakeRig(t, "Home Assistant 2026.12.1")
+		r.wakeWordAudio.Store(true)
+		histSamples := int(mic.History/time.Millisecond) * mic.Rate / 1000
+		r.ring = append(filledSamples(2*mic.Rate, 100), filledSamples(histSamples, 200)...)
+		r.live = taggedFrames(1, 400)
+
+		r.busyMic = true
+		r.handle(event{kind: evWatch})
+		r.busyMic = false
+
+		// 300 ms later is inside watchTick: fall back to a plain start with no wake prefix.
 		r.at = r.at.Add(300 * time.Millisecond)
 		r.wakeCrossed(0, 0.90, 0.85, r.at)
 		r.handle(event{kind: evStart, slot: 0, woke: true, at: r.at})
@@ -1167,8 +1256,12 @@ func TestWakeAudioDropInFullQueue(t *testing.T) {
 			dropEv := next(t, r.conversation, evWakeDropped)
 			streams.Wait()
 
-			// Free the queue so ending the turn can enqueue End and Stop, then handle the drop.
-			r.drain()
+			if len(r.out) != cap(r.out) {
+				t.Fatalf("queue length before drop = %d, want full (%d)", len(r.out), cap(r.out))
+			}
+
+			// Do not free r.out by hand: evWakeDropped must empty the queued audio itself so Stop
+			// is queued rather than dropped.
 			r.handle(dropEv)
 			r.drain()
 
@@ -1184,8 +1277,8 @@ func TestWakeAudioDropInFullQueue(t *testing.T) {
 			if r.shown.Failed != "" {
 				t.Fatalf("shown.Failed = %q, want empty (quiet cancel)", r.shown.Failed)
 			}
-			if len(r.data) != 2*confirmChunk {
-				t.Fatalf("sent %d bytes on channel 0, want %d (stopped before streaming misaligned audio)", len(r.data), 2*confirmChunk)
+			if len(r.data) != 0 || len(r.data2) != 0 {
+				t.Fatalf("sent (%d, %d) bytes after full-queue drop, want (0, 0)", len(r.data), len(r.data2))
 			}
 			if warns := strings.Count(logs.String(), "level=WARN"); warns != 1 {
 				t.Fatalf("warn lines = %d, want 1:\n%s", warns, logs.String())
@@ -1237,8 +1330,10 @@ func TestWakeAudioDropInFullQueue(t *testing.T) {
 }
 
 // If Home Assistant re-subscribes without flag 8 or a new connection replaces the old one after
-// start queued StartWake, startWithWake returns an error without sending fields 6-10 or falling
-// back to a plain start, so sends discards the queued wake audio and ends the turn via evError.
+// start queued StartWake, startWithWake returns errWakeAudioChanged: the start closure stops the
+// turn's audio pump before emptying the send queue so no history or live frames leak onto the
+// current connection, and the turn ends quietly (Stopped/Canceled, waiting out drainFor, with no
+// error chime or red ring).
 func TestStartWithWakeRejectsChangedSubscription(t *testing.T) {
 	setup := func(t *testing.T) (*Voice, *wakeRig, *esphome.Conn, *[]*api.VoiceAssistantRequest) {
 		t.Helper()
@@ -1270,11 +1365,59 @@ func TestStartWithWakeRejectsChangedSubscription(t *testing.T) {
 	runChanged := func(t *testing.T, change func(v *Voice, c1 *esphome.Conn)) {
 		t.Helper()
 		v, r, c1, sent := setup(t)
+
+		// Keep the live-frame stream open and feeding frames while StartWake runs, to prove the
+		// audio pump is stopped and waited on before the send queue is emptied.
+		liveCh := make(chan []int16, 4)
+		stopFeed := make(chan struct{})
+		feedDone := make(chan struct{})
+		go func() {
+			defer close(feedDone)
+			frame := filledSamples(mic.FrameSamples, 400)
+			for {
+				select {
+				case <-stopFeed:
+					return
+				case liveCh <- frame:
+				}
+			}
+		}()
+		t.Cleanup(func() {
+			close(stopFeed)
+			<-feedDone
+		})
+		r.listen = func(_ string, d time.Duration) (<-chan []int16, []int16, func()) {
+			want := int(d/time.Millisecond) * mic.Rate / 1000
+			r.mu.Lock()
+			take := min(want, len(r.ring))
+			pre := append([]int16(nil), r.ring[len(r.ring)-take:]...)
+			r.mu.Unlock()
+			return liveCh, pre, func() {}
+		}
+
+		reports := make(chan activity.Report, 4)
+		t.Cleanup(activity.Finished.Listen(func(rep activity.Report) {
+			select {
+			case reports <- rep:
+			default:
+			}
+		}))
+
+		r.scored(0, 0.91, r.at)
 		r.wakeCrossed(0, 0.91, 0.85, r.at)
 		r.handle(event{kind: evStart, slot: 0, woke: true, at: r.at})
-		streams.Wait()
+		turnID := r.turn.ID()
 
-		// Subscription changes after StartWake and wake audio are queued, before sends runs them.
+		// Wait until the pump has queued history and live frames behind StartWake while still active.
+		deadline := time.Now().Add(2 * time.Second)
+		for len(r.out) < 5 && time.Now().Before(deadline) {
+			time.Sleep(time.Millisecond)
+		}
+		if len(r.out) < 5 {
+			t.Fatalf("queued messages = %d, want StartWake plus wake audio pieces", len(r.out))
+		}
+
+		// Subscription changes after StartWake and wake audio are queued, while the pump is live.
 		change(v, c1)
 
 		sendCtx, cancelSend := context.WithCancel(context.Background())
@@ -1283,16 +1426,44 @@ func TestStartWithWakeRejectsChangedSubscription(t *testing.T) {
 			defer close(sendDone)
 			r.sends(sendCtx)
 		}()
-		errEv := next(t, r.conversation, evError)
+		t.Cleanup(func() {
+			cancelSend()
+			<-sendDone
+		})
+
+		var dropEv event
+		waitDrop := time.After(2 * time.Second)
+		for dropEv.kind != evWakeDropped {
+			select {
+			case e := <-r.events:
+				if e.kind == evError {
+					t.Fatalf("unexpected evError after subscription change: %+v", e)
+				}
+				if e.kind == evWakeDropped {
+					dropEv = e
+				}
+			case <-waitDrop:
+				t.Fatal("timed out waiting for evWakeDropped")
+			}
+		}
+		// The pump must already have exited before evWakeDropped is posted, and letting sends keep
+		// running briefly must not send any further audio from this turn.
+		streams.Wait()
+		time.Sleep(20 * time.Millisecond)
 		cancelSend()
 		<-sendDone
 
-		if errEv.code != "send" {
-			t.Fatalf("error code = %q, want %q", errEv.code, "send")
+		for {
+			select {
+			case e := <-r.events:
+				if e.kind == evError {
+					t.Fatalf("unexpected evError after subscription change: %+v", e)
+				}
+			default:
+				goto noErrors
+			}
 		}
-		if !strings.Contains(errEv.msg, errWakeAudioChanged.Error()) {
-			t.Fatalf("error msg = %q, want %q", errEv.msg, errWakeAudioChanged.Error())
-		}
+	noErrors:
 		if len(*sent) != 0 {
 			t.Fatalf("sent %d wake start requests, want 0", len(*sent))
 		}
@@ -1301,9 +1472,36 @@ func TestStartWithWakeRejectsChangedSubscription(t *testing.T) {
 				len(r.data), len(r.data2), len(r.plainStarts))
 		}
 
-		r.handle(errEv)
+		r.handle(dropEv)
 		if r.phase != phaseIdle {
-			t.Fatalf("phase after start failure = %s, want idle", r.phase)
+			t.Fatalf("phase after subscription change = %s, want idle", r.phase)
+		}
+		if !r.draining || r.grace == nil {
+			t.Fatalf("after subscription change: draining=%v grace=%v, want drainFor active", r.draining, r.grace != nil)
+		}
+		if r.shown.Failed != "" {
+			t.Fatalf("shown.Failed = %q, want empty (quiet cancel)", r.shown.Failed)
+		}
+		if !r.quietAt.IsZero() {
+			t.Fatalf("quietAt = %v, want zero (no error chime or red ring)", r.quietAt)
+		}
+		var rep activity.Report
+		gotReport := false
+		reportDeadline := time.After(2 * time.Second)
+		for !gotReport {
+			select {
+			case cand := <-reports:
+				if cand.ID == turnID {
+					rep = cand
+					gotReport = true
+				}
+			case <-reportDeadline:
+				t.Fatal("timed out waiting for finished turn report")
+			}
+		}
+		if rep.Ended != activity.Canceled || rep.Reason != activity.Stopped || rep.Error != "" {
+			t.Fatalf("turn report = (ended=%q reason=%q error=%q), want (canceled, stopped, \"\")",
+				rep.Ended, rep.Reason, rep.Error)
 		}
 	}
 
@@ -1343,4 +1541,161 @@ func TestStartWithWakeRejectsChangedSubscription(t *testing.T) {
 			t.Fatalf("expected audio to stream on unchanged connection: ch0=%d ch1=%d", len(r.data), len(r.data2))
 		}
 	})
+}
+
+// Without Voice Support (wakeBytes == 0), sendPieces handles ctx.Done the same way it handles a
+// timeout: counting audioDropped, logging the unsent-history warning, and returning true. With
+// wake audio (wakeBytes > 0), cancellation exits quietly without counting a drop or logging.
+func TestSendPiecesCancelBehavior(t *testing.T) {
+	t.Run("without wake audio counts and logs like timeout", func(t *testing.T) {
+		var logs lockedBuffer
+		prev := slog.Default()
+		slog.SetDefault(slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelWarn})))
+		t.Cleanup(func() { slog.SetDefault(prev) })
+
+		c := &conversation{out: make(chan func() error)}
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+
+		ok := c.sendPieces(ctx, 2*confirmChunk, 0, func(from, to int) func() error {
+			return func() error { return nil }
+		})
+		if !ok {
+			t.Fatal("sendPieces returned false with wakeBytes == 0, want true")
+		}
+		if got := c.audioDropped.Load(); got != 1 {
+			t.Fatalf("audioDropped = %d, want 1", got)
+		}
+		if !strings.Contains(logs.String(), "a turn's history was not sent") {
+			t.Fatalf("expected unsent-history warning, got:\n%s", logs.String())
+		}
+	})
+
+	t.Run("with wake audio cancels quietly", func(t *testing.T) {
+		var logs lockedBuffer
+		prev := slog.Default()
+		slog.SetDefault(slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelWarn})))
+		t.Cleanup(func() { slog.SetDefault(prev) })
+
+		c := &conversation{out: make(chan func() error)}
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+
+		ok := c.sendPieces(ctx, 2*confirmChunk, 2*confirmChunk, func(from, to int) func() error {
+			return func() error { return nil }
+		})
+		if !ok {
+			t.Fatal("sendPieces returned false on cancel with wakeBytes > 0, want true")
+		}
+		if got := c.audioDropped.Load(); got != 0 {
+			t.Fatalf("audioDropped = %d, want 0", got)
+		}
+		if logs.String() != "" {
+			t.Fatalf("expected no warning on wake-audio cancel, got:\n%s", logs.String())
+		}
+	})
+}
+
+// pump records history before sending it (so even a history send cut short by cancellation or a
+// full queue keeps what was heard), while continuing to leave pre-detection wake word audio out of
+// recordings.
+func TestPumpRecordsHistoryBeforeSend(t *testing.T) {
+	t.Run("plain turn records history before send", func(t *testing.T) {
+		dir := filepath.Join(t.TempDir(), "recordings")
+		oldDir := layout.RecordingDir
+		layout.RecordingDir = dir
+		t.Cleanup(func() { layout.RecordingDir = oldDir })
+
+		config.Use(filepath.Join(t.TempDir(), "state.json"))
+		if err := config.Set().Wake(0).Tone(config.ToneNone); err != nil {
+			t.Fatal(err)
+		}
+		if err := config.Set().Wake(0).Recordings(1); err != nil {
+			t.Fatal(err)
+		}
+
+		pre := filledSamples(mic.Rate/4, 300)
+		recording.Get().Opens("plain1", 0)
+		t.Cleanup(func() { recording.Get().Closes() })
+		c := &conversation{source: mic.New(), out: make(chan func() error), events: make(chan event, 8)}
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		in := make(chan []int16)
+		close(in)
+
+		c.pump(ctx, (&channels{}).backend(), 0, false, false, false, "plain1", -1, 0, pre, in)
+		recording.Get().Closes()
+
+		raw, err := os.ReadFile(filepath.Join(dir, "plain1.wav"))
+		if err != nil {
+			t.Fatalf("reading saved recording: %v", err)
+		}
+		const wavHeader = 44
+		if len(raw) < wavHeader {
+			t.Fatalf("recording too short: %d bytes", len(raw))
+		}
+		want := pcm(pre)
+		if !bytes.Equal(raw[wavHeader:], want) {
+			t.Fatalf("recording has %d PCM bytes, want %d matching pre", len(raw)-wavHeader, len(want))
+		}
+	})
+
+	t.Run("wake turn records post-wake history before send and excludes wake part", func(t *testing.T) {
+		dir := filepath.Join(t.TempDir(), "recordings")
+		oldDir := layout.RecordingDir
+		layout.RecordingDir = dir
+		t.Cleanup(func() { layout.RecordingDir = oldDir })
+
+		config.Use(filepath.Join(t.TempDir(), "state.json"))
+		if err := config.Set().Wake(0).Tone(config.ToneNone); err != nil {
+			t.Fatal(err)
+		}
+		if err := config.Set().Wake(0).Recordings(1); err != nil {
+			t.Fatal(err)
+		}
+
+		wakePart := filledSamples(2*mic.Rate, 200)
+		cmdPart := filledSamples(mic.Rate/4, 300)
+		pre := append(append([]int16(nil), wakePart...), cmdPart...)
+
+		recording.Get().Opens("wake1", 0)
+		t.Cleanup(func() { recording.Get().Closes() })
+		// Unbuffered c.out forces sendHistory to time out on the wake part and return false.
+		c := &conversation{source: mic.New(), out: make(chan func() error), events: make(chan event, 8)}
+		in := make(chan []int16)
+		close(in)
+
+		c.pumpWake(context.Background(), (&channels{}).backend(), 0, false, false, false, "wake1", -1, 0,
+			pre, len(wakePart), nil, true, in)
+		recording.Get().Closes()
+
+		raw, err := os.ReadFile(filepath.Join(dir, "wake1.wav"))
+		if err != nil {
+			t.Fatalf("reading saved recording: %v", err)
+		}
+		const wavHeader = 44
+		if len(raw) < wavHeader {
+			t.Fatalf("recording too short: %d bytes", len(raw))
+		}
+		want := pcm(cmdPart)
+		if !bytes.Equal(raw[wavHeader:], want) {
+			t.Fatalf("recording has %d PCM bytes, want %d matching cmdPart only", len(raw)-wavHeader, len(want))
+		}
+	})
+}
+
+// The microphones' busy time is kept while neither Confirm nor wake word audio is on, so Home Assistant
+// asking for wake word audio right after a call finds the call's end, not nothing.
+func TestBusyAtKeptWithWakeAudioOff(t *testing.T) {
+	r := newWakeRig(t, "")
+	if r.wakeWordAudio.Load() {
+		t.Fatal("wake word audio is on in a new rig; this test proves nothing")
+	}
+	r.mu.Lock()
+	r.busyMic = true
+	r.mu.Unlock()
+	r.watchEvent(event{kind: evWatch})
+	if r.busyAt.IsZero() || !r.busyAt.Equal(r.at) {
+		t.Fatalf("busyAt = %v with the microphones busy and wake audio off, want %v", r.busyAt, r.at)
+	}
 }
