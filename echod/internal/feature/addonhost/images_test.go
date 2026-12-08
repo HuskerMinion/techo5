@@ -17,14 +17,42 @@ import (
 	"github.com/HuskerMinion/techo5/echod/pkg/addonapi"
 )
 
+// Atomic dispatch for the package-level hooks that imageDial and netguard.Dialer read.
+// Installed once before any test runs so neither test nor its cleanup ever overwrites
+// the non-atomic function variables while a late net/http dial or Happy Eyeballs
+// goroutine from an earlier fetch may still be reading them.
+var (
+	hookLAN     atomic.Pointer[func(netip.Addr) bool]
+	hookRefused atomic.Pointer[func(net.IP) bool]
+	hookOwnIP   atomic.Pointer[func(net.IP) bool]
+	hookHA      atomic.Pointer[func() string]
+)
+
+func init() {
+	origLAN, origRefused, origOwnIP, origHA := imageLAN, netguard.Refused, netguard.OwnIP, haAddress
+	hookLAN.Store(&origLAN)
+	hookRefused.Store(&origRefused)
+	hookOwnIP.Store(&origOwnIP)
+	hookHA.Store(&origHA)
+	imageLAN = func(ip netip.Addr) bool { return (*hookLAN.Load())(ip) }
+	netguard.Refused = func(ip net.IP) bool { return (*hookRefused.Load())(ip) }
+	netguard.OwnIP = func(ip net.IP) bool { return (*hookOwnIP.Load())(ip) }
+	haAddress = func() string { return (*hookHA.Load())() }
+}
+
 // An add-on's image address is the device fetching for it: refused, as it is dialed, for the device
 // itself, loopback, link-local and any public address, and allowed on the LAN or at Home Assistant's
 // own host. None of these is dialed for real: the refusal comes before the connection is made.
 func TestImageFetchRefuses(t *testing.T) {
-	savedOwn, savedHA := netguard.OwnIP, haAddress
-	t.Cleanup(func() { netguard.OwnIP, haAddress = savedOwn, savedHA })
-	netguard.OwnIP = func(ip net.IP) bool { return ip.Equal(net.ParseIP("192.168.1.50")) }
-	haAddress = func() string { return "" }
+	savedOwn, savedHA := hookOwnIP.Load(), hookHA.Load()
+	t.Cleanup(func() {
+		hookOwnIP.Store(savedOwn)
+		hookHA.Store(savedHA)
+	})
+	own := func(ip net.IP) bool { return ip.Equal(net.ParseIP("192.168.1.50")) }
+	noHA := func() string { return "" }
+	hookOwnIP.Store(&own)
+	hookHA.Store(&noHA)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	for _, addr := range []string{
@@ -50,15 +78,21 @@ func TestImageFetchRefuses(t *testing.T) {
 // A LAN server's image is fetched, held to MaxImage; Home Assistant's own host is fetched from whatever
 // it resolves to, so long as that is not the device itself.
 func TestImageFetchServes(t *testing.T) {
-	savedLAN, savedRefused, savedHA := imageLAN, netguard.Refused, haAddress
-	// The test fetches through a transport of its own, a copy of imageTransport whose dials are counted,
-	// so the shared transport is never written: a dial the transport queued for an earlier fetch ("localhost"
-	// is two addresses, and the one that lost the race may still be dialing) reads only the copy.
+	savedLAN, savedRefused, savedHA := hookLAN.Load(), hookRefused.Load(), hookHA.Load()
+	// The test fetches through a transport of its own, a copy of imageTransport whose dials are gated
+	// by dialMu, so the shared transport is never written and any dial net/http queued for an earlier
+	// fetch either finishes before cleanup restores the hooks or is rejected once closed is set.
 	tr := imageTransport.Clone()
-	var dials sync.WaitGroup
+	var (
+		dialMu sync.RWMutex
+		closed bool
+	)
 	tr.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
-		dials.Add(1)
-		defer dials.Done()
+		dialMu.RLock()
+		defer dialMu.RUnlock()
+		if closed {
+			return nil, context.Canceled
+		}
 		return imageDial(ctx, network, addr)
 	}
 	savedClient := imageClient
@@ -66,10 +100,14 @@ func TestImageFetchServes(t *testing.T) {
 	client.Transport = useragent.Transport(tr)
 	imageClient = &client
 	t.Cleanup(func() {
-		dials.Wait()
 		tr.CloseIdleConnections()
+		dialMu.Lock()
+		closed = true
+		dialMu.Unlock()
 		imageClient = savedClient
-		imageLAN, netguard.Refused, haAddress = savedLAN, savedRefused, savedHA
+		hookLAN.Store(savedLAN)
+		hookRefused.Store(savedRefused)
+		hookHA.Store(savedHA)
 	})
 	png := []byte("\x89PNG\r\n\x1a\n....")
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -93,9 +131,12 @@ func TestImageFetchServes(t *testing.T) {
 	var offLAN atomic.Bool
 	var ha atomic.Value
 	ha.Store("")
-	netguard.Refused = func(ip net.IP) bool { return !ip.Equal(net.ParseIP("127.0.0.1")) }
-	imageLAN = func(ip netip.Addr) bool { return !offLAN.Load() && ip == loop }
-	haAddress = func() string { return ha.Load().(string) }
+	refused := func(ip net.IP) bool { return !ip.Equal(net.ParseIP("127.0.0.1")) }
+	lan := func(ip netip.Addr) bool { return !offLAN.Load() && ip == loop }
+	haFn := func() string { return ha.Load().(string) }
+	hookRefused.Store(&refused)
+	hookLAN.Store(&lan)
+	hookHA.Store(&haFn)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if b, err := fetchImage(ctx, srv.URL+"/a.png"); err != nil || string(b) != string(png) {
