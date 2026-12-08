@@ -273,7 +273,7 @@ func Face(value string, bold bool, size float64) (font.Face, error) {
 			shaper: shaperFor(e), color: e.color})
 	}
 	if len(layers) == 1 {
-		return watched{goFace, goFonts[w]}, nil // emoji.go
+		return watched{goFace, goFonts[w], &glyphLocked{}}, nil // emoji.go
 	}
 	s := NewStack(goFace, layers...)
 	s.size = size
