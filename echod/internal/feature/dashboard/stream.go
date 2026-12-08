@@ -320,13 +320,19 @@ func (s *stream) once() error {
 	}
 	_ = raw.SetDeadline(time.Time{})
 
-	path := "/" + s.path
-	if s.path == "" {
+	// The path this connection was opened for, or, for a stream made without one, the one that is
+	// active now (#931).
+	open := s.path
+	if open == "" {
+		open = s.f.ActivePath()
+	}
+	path := "/" + open
+	if open == "" {
 		path = "/lovelace/0"
 	}
 	enc := json.NewEncoder(c)
 	hello := map[string]any{"name": cfg.Device.Name, "w": s.w, "h": s.h, "path": path}
-	if page, ok := WebPage(s.path); ok {
+	if page, ok := WebPage(open); ok {
 		// By name alone. A dashcast from before it knew web pages takes the path, which is no
 		// dashboard, and says so on the screen.
 		hello["page"] = page
