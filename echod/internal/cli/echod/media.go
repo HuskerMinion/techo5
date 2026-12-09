@@ -3,6 +3,7 @@ package echod
 import (
 	"context"
 	"fmt"
+	"github.com/HuskerMinion/techo5/echod/internal/config"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -40,9 +41,13 @@ func newMediaCmd() *cobra.Command {
 			}
 			defer p.Close()
 
-			if volume >= 0 {
-				p.SetVolume(volume)
+			// The saved volume when none is given: a fresh player starts at the top step, which is what
+			// -1 used to play at, despite its help, at full volume.
+			if volume < 0 {
+				volume = config.Get().Speaker.Volume
 			}
+			p.SetVolume(volume)
+			fmt.Fprintf(cmd.OutOrStdout(), "volume step %d of %d\n", volume, config.VolumeSteps)
 
 			ctx, stop := context.WithCancel(cmd.Context())
 			defer stop()
