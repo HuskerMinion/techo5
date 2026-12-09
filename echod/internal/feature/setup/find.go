@@ -77,6 +77,7 @@ func findWords(q string) []string {
 // card's own words, which are the page's language.
 var findKeywords = map[string][]string{
 	"now":         {"status", "connected", "version"},
+	"resources":   {"cpu", "processor", "memory", "ram", "temperature", "storage", "flash", "processes", "load"},
 	"switchedon":  {"ssh", "status"},
 	"diagnostics": {"help", "log", "bug", "debug", "problem"},
 

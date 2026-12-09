@@ -1,0 +1,370 @@
+package setup
+
+import (
+	"cmp"
+	"fmt"
+	"html"
+	"io"
+	"net/http"
+	"os"
+	"slices"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	"github.com/HuskerMinion/techo5/echod/internal/hardware/metrics"
+)
+
+// The Resources card, on Status: how busy the processor is and how hot, how much memory and storage
+// is used, and which programs use the processor and the memory most, so that a device that has become
+// slow or warm says what is doing it. It reads what /proc and /sys say, the same files the diagnostic
+// sensors in Home Assistant come from, and with the page's script is brought up to date every few
+// seconds while the tab is open (/setup/resources); without it, a reload does the same.
+//
+// The processor's use is what happened between two readings: the first one drawn waits half a second
+// for a second reading, and after that each one is measured from the reading before it.
+
+func init() {
+	routes["/setup/resources"] = (*Feature).resourcesNow
+	watching["/setup/resources"] = true
+}
+
+// Variables for the tests.
+var (
+	resReader = metrics.Reader{}
+	resDisk   = metrics.Disk
+	resDevice = func(dir string) (uint64, bool) {
+		fi, err := os.Stat(dir)
+		if err != nil {
+			return 0, false
+		}
+		st, ok := fi.Sys().(*syscall.Stat_t)
+		if !ok {
+			return 0, false
+		}
+		return uint64(st.Dev), true
+	}
+	resNow     = time.Now
+	resSettle  = 500 * time.Millisecond
+	resFolders = []resFolder{{"/data", "web_resources_disk_data"}, {"/", "web_resources_disk_system"}}
+)
+
+// resFolder is a filesystem the card says how full it is, by a folder on it and the name it is said by.
+type resFolder struct{ dir, key string }
+
+// resTop is how many programs each list names.
+const resTop = 5
+
+// resStale is how long a reading is measured from: one older than this, from a tab left a while
+// ago, would say what the processor did over minutes rather than now.
+const resStale = 30 * time.Second
+
+// resSample is one reading of the processor's time and of every process's.
+type resSample struct {
+	at          time.Time
+	busy, total uint64
+	procs       []metrics.Process
+}
+
+func takeSample() resSample {
+	s := resSample{at: resNow(), procs: resReader.Processes()}
+	s.busy, s.total, _ = resReader.CPUTime()
+	return s
+}
+
+// resUse is one program in a list: processes of the same name are counted together (a program that
+// runs several, or the kernel's threads of one kind), with how many there are.
+type resUse struct {
+	name   string
+	kernel bool
+	count  int
+	share  float64 // percent of the whole processor, all its cores together
+	bytes  uint64
+}
+
+// resView is what the card shows.
+type resView struct {
+	cpu             float64
+	cpuKnown        bool
+	present, online metrics.Reading
+	load            metrics.Reading
+	temp, radioTemp metrics.Reading
+	memAvail        metrics.Reading // kB
+	memTotal        metrics.Reading // kB
+	disks           []resDiskUse
+	flashLife       metrics.Reading
+	topCPU, topMem  []resUse
+}
+
+type resDiskUse struct {
+	key         string
+	used, total int64
+}
+
+// resLast is the reading the next one is measured from. Two browsers asking at once wait for each
+// other rather than each measure from a reading the other just took.
+var resLast struct {
+	sync.Mutex
+	sample resSample
+	ok     bool
+}
+
+// measure reads what the card shows. wait is whether it may take a second reading when there is no
+// recent one to measure the processor's use from (a find, which draws the tab only to search it, may
+// not).
+func measure(wait bool) resView {
+	resLast.Lock()
+	defer resLast.Unlock()
+	cur := takeSample()
+	prev, ok := resLast.sample, resLast.ok
+	if age := cur.at.Sub(prev.at); !ok || age > resStale || age < 100*time.Millisecond {
+		ok = false
+		if wait {
+			prev = cur
+			time.Sleep(resSettle)
+			cur, ok = takeSample(), true
+		}
+	}
+	resLast.sample, resLast.ok = cur, true
+
+	v := resView{}
+	if ok && cur.total > prev.total {
+		v.cpu, v.cpuKnown = 100*float64(cur.busy-prev.busy)/float64(cur.total-prev.total), true
+		v.topCPU = busiest(prev.procs, cur.procs, cur.total-prev.total)
+	}
+	v.topMem = largest(cur.procs)
+	v.present, v.online = resReader.Cores()
+	v.load, _ = resReader.Load()
+	temps := resReader.Temperatures()
+	v.temp = metrics.CPUTemperature(temps)
+	if t, found := temps["mtktswmt"]; found {
+		v.radioTemp = metrics.Reading{Value: t, Known: true}
+	}
+	v.memAvail, v.memTotal = resReader.Memory()
+	v.disks = disks()
+	if dev := resReader.Flash(); dev != "" {
+		v.flashLife = resReader.FlashLifeUsed(dev)
+	}
+	return v
+}
+
+// busiest is the programs that had the most processor time between two readings, as a share of all
+// the time the processor had (total, every online core's together). A process that began between the
+// readings counts from nothing; one that ended is not counted.
+func busiest(prev, cur []metrics.Process, total uint64) []resUse {
+	before := make(map[int]uint64, len(prev))
+	for _, p := range prev {
+		before[p.PID] = p.Ticks
+	}
+	return top(cur, func(p metrics.Process, u *resUse) {
+		was := before[p.PID]
+		if p.Ticks > was {
+			u.share += 100 * float64(p.Ticks-was) / float64(total)
+		}
+	}, func(u resUse) float64 { return u.share }, 0.05)
+}
+
+// largest is the programs holding the most memory. Kernel threads hold none of their own.
+func largest(cur []metrics.Process) []resUse {
+	return top(cur, func(p metrics.Process, u *resUse) { u.bytes += p.RSS },
+		func(u resUse) float64 { return float64(u.bytes) }, 1)
+}
+
+// top adds each process to its program's line, then keeps the resTop lines by most, leaving out the
+// ones below least. A kernel thread's name is counted by what it is (kworker/0:1 and kworker/1:2 are
+// both kworker).
+func top(procs []metrics.Process, add func(metrics.Process, *resUse), most func(resUse) float64, least float64) []resUse {
+	by := map[string]*resUse{}
+	for _, p := range procs {
+		name := p.Name
+		if p.Kernel {
+			name, _, _ = strings.Cut(name, "/")
+		}
+		key := name
+		if p.Kernel {
+			key = "\x00" + name
+		}
+		u := by[key]
+		if u == nil {
+			u = &resUse{name: name, kernel: p.Kernel}
+			by[key] = u
+		}
+		u.count++
+		add(p, u)
+	}
+	var out []resUse
+	for _, u := range by {
+		if most(*u) >= least {
+			out = append(out, *u)
+		}
+	}
+	slices.SortFunc(out, func(a, b resUse) int {
+		if c := cmp.Compare(most(b), most(a)); c != 0 {
+			return c
+		}
+		return strings.Compare(a.name, b.name)
+	})
+	return out[:min(len(out), resTop)]
+}
+
+// disks is how full each filesystem is, once each where two folders are on one, and leaving out one
+// mounted read-only: a system image is full by design.
+func disks() []resDiskUse {
+	var out []resDiskUse
+	seen := map[uint64]bool{}
+	for _, f := range resFolders {
+		dev, ok := resDevice(f.dir)
+		if !ok || seen[dev] {
+			continue
+		}
+		seen[dev] = true
+		free, total, readOnly, err := resDisk(f.dir)
+		if err != nil || readOnly || total <= 0 {
+			continue
+		}
+		out = append(out, resDiskUse{key: f.key, used: total - free, total: total})
+	}
+	return out
+}
+
+func resourcesSection(w http.ResponseWriter) {
+	sectionOpen(w, "resources", tr("web_resources_title"))
+	fmt.Fprint(w, `<style>
+	  table.res{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+	  table.res th,table.res td{text-align:left;padding:.3rem .4rem;border-bottom:1px solid var(--line);vertical-align:top}
+	  table.res th{color:var(--dimtext);font-weight:500;font-size:.85rem}
+	  table.res td.n{text-align:right;white-space:nowrap}
+	  .resbar{display:inline-block;width:5rem;height:.55rem;border-radius:999px;background:var(--field);overflow:hidden;margin-left:.5rem;vertical-align:middle}
+	  .resbar b{display:block;height:100%;background:var(--accent)}
+	 </style><div id="resources">`)
+	finding := false
+	if s, ok := w.(*sectionWriter); ok {
+		finding = s.finding
+	}
+	resourcesBody(w, measure(!finding))
+	fmt.Fprint(w, `</div>
+	 <script>(function(){var b=document.getElementById('resources');if(!b)return;var t=setInterval(async function(){
+	 if(document.hidden)return;try{var r=await fetch('/setup/resources',{cache:'no-store'});if(!r.ok){clearInterval(t);return}
+	 b.innerHTML=await r.text()}catch(e){}},3000)})()</script>`)
+	fmt.Fprintf(w, `<p class="note" style="margin-bottom:0">%s</p>`, tr("web_resources_note"))
+	sectionClose(w)
+}
+
+// resourcesNow is the card's contents as they are now, for the page's script to put in its place.
+func (f *Feature) resourcesNow(w http.ResponseWriter, r *http.Request) {
+	if _, in := f.session(r); !in {
+		http.Error(w, tr("web_resources_not_let_in"), http.StatusForbidden)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	resourcesBody(w, measure(true))
+}
+
+// resourcesBody writes what is measured: a line each for the processor, its temperature, the memory
+// and the storage, and the two lists. A line with nothing measured is left out.
+func resourcesBody(w io.Writer, v resView) {
+	fmt.Fprint(w, `<div style="overflow-x:auto"><table class="res">`)
+	row := func(label, value string, percent float64) {
+		bar := ""
+		if percent >= 0 {
+			bar = fmt.Sprintf(`<span class="resbar"><b style="width:%.0f%%"></b></span>`, min(max(percent, 0), 100))
+		}
+		fmt.Fprintf(w, `<tr><th>%s</th><td>%s%s</td></tr>`, label, value, bar)
+	}
+
+	var cpu []string
+	if v.cpuKnown {
+		cpu = append(cpu, trf("web_resources_busy_s", "<strong>"+percentText(v.cpu)+"</strong>"))
+	}
+	if v.present.Known && v.online.Known {
+		cpu = append(cpu, trf("web_resources_cores_d_d", int(v.online.Value), int(v.present.Value)))
+	}
+	if v.load.Known {
+		cpu = append(cpu, trf("web_resources_load_s", fmt.Sprintf("%.2f", v.load.Value)))
+	}
+	if len(cpu) > 0 {
+		percent := -1.0
+		if v.cpuKnown {
+			percent = v.cpu
+		}
+		row(tr("web_resources_processor"), strings.Join(cpu, " · "), percent)
+	}
+
+	var heat []string
+	if v.temp.Known {
+		heat = append(heat, trf("web_resources_temp_processor_s", "<strong>"+degrees(v.temp.Value)+"</strong>"))
+	}
+	if v.radioTemp.Known {
+		heat = append(heat, trf("web_resources_temp_radio_s", degrees(v.radioTemp.Value)))
+	}
+	if len(heat) > 0 {
+		row(tr("web_resources_temperature"), strings.Join(heat, " · "), -1)
+	}
+
+	if v.memTotal.Known && v.memAvail.Known && v.memTotal.Value > 0 {
+		total := int64(v.memTotal.Value) << 10
+		used := total - int64(v.memAvail.Value)<<10
+		row(tr("web_resources_memory"), trf("web_resources_used_s_s", "<strong>"+sizeText(used)+"</strong>", sizeText(total)),
+			100*float64(used)/float64(total))
+	}
+
+	for _, d := range v.disks {
+		row(tr(d.key), trf("web_resources_used_s_s", "<strong>"+sizeText(d.used)+"</strong>", sizeText(d.total)),
+			100*float64(d.used)/float64(d.total))
+	}
+	if v.flashLife.Known {
+		row(tr("web_resources_flash_wear"), trf("web_resources_flash_wear_s", percentText(v.flashLife.Value)), -1)
+	}
+	fmt.Fprint(w, `</table></div>`)
+
+	list := func(title string, uses []resUse, value func(resUse) string, none string) {
+		fmt.Fprintf(w, `<p style="margin-bottom:.2rem"><strong>%s</strong></p>`, title)
+		if len(uses) == 0 {
+			fmt.Fprintf(w, `<p class="note" style="margin-top:0">%s</p>`, none)
+			return
+		}
+		fmt.Fprint(w, `<div style="overflow-x:auto"><table class="res">`)
+		for _, u := range uses {
+			name := html.EscapeString(u.name)
+			if u.count > 1 {
+				name += fmt.Sprintf(" ×%d", u.count)
+			}
+			if u.kernel {
+				name = trf("web_resources_kernel_s", name)
+			}
+			fmt.Fprintf(w, `<tr><td>%s</td><td class="n">%s</td></tr>`, name, value(u))
+		}
+		fmt.Fprint(w, `</table></div>`)
+	}
+	if v.cpuKnown {
+		list(tr("web_resources_top_processor"), v.topCPU, func(u resUse) string { return percentText(u.share) },
+			tr("web_resources_nothing_busy"))
+	}
+	list(tr("web_resources_top_memory"), v.topMem, func(u resUse) string { return sizeText(int64(u.bytes)) },
+		tr("web_resources_nothing_listed"))
+}
+
+// percentText is a share as the card says it: one decimal below ten, whole above.
+func percentText(p float64) string {
+	if p < 9.95 {
+		return fmt.Sprintf("%.1f%%", p)
+	}
+	return fmt.Sprintf("%.0f%%", p)
+}
+
+func degrees(c float64) string { return fmt.Sprintf("%.0f °C", c) }
+
+// sizeText is a size in MB, or GB from a thousand MB on.
+func sizeText(n int64) string {
+	switch {
+	case n >= 1000<<20:
+		return fmt.Sprintf("%.1f GB", float64(n)/(1<<30))
+	case n >= 10<<20:
+		return fmt.Sprintf("%.0f MB", float64(n)/(1<<20))
+	default:
+		return fmt.Sprintf("%.1f MB", float64(n)/(1<<20))
+	}
+}
