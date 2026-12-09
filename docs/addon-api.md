@@ -2242,8 +2242,12 @@ In Go, `addonapi.DialMic(ctx, "")` connects to `mic.sock` beside `TECHO5_ADDON_A
   sent at all — not even zeroed frames — any queued frames in the add-on's ring are discarded
   immediately, and `mic.state` says `"muted"`. Frames already handed to the socket before a mute or
   `mic.stop` may still be read from `mic.sock`, but none captured after it are ever sent.
+- **Never a conversation.** From the first ring of a phone call, Drop In or intercom, or the start of a
+  talk through a camera, until it ends, no frames are sent either: an add-on hears the room, not a
+  call. `mic.state` does not change for it; the frames simply stop, and resume a second after it
+  ends (so none from its last moments, still buffered, get through).
 - **Visible to the owner.** While any add-on receives room audio, Shows and the Spot draw a small
-  amber listening mark in the device's pill (never over the red night clock), and every device with
+  amber listening mark in the device's pill (a dim red one on the red night clock), and every device with
   microphones (Dots included) turns on its diagnostic Home Assistant binary sensor *Add-on listening*
   (`binary_sensor.<device>_addon_listening`) and lists the listening add-ons' names in the companion
   diagnostic text sensor *Add-on listening names* (`sensor.<device>_addon_listening_names`).

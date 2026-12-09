@@ -30,6 +30,8 @@ as a catalog add-on, as its own user, and never touches the audio pipeline.
 - **Muted means nothing.** While the microphones are muted (the button, Home Assistant's switch, or
   the hardware switch where the device has one), no frames are sent at all, not zeroed frames, and
   `mic.state` says `muted`. The SoftwareCut boundary applies as it does to everything else downstream.
+- **Never a conversation.** During a phone call, Drop In, intercom or a talk through a camera, from
+  its first ring to its end, no frames are sent either.
 - **The owner can see it.** While any add-on receives audio, the listening mark is shown everywhere
   room audio flows (Shows and Spot) — in the device pill (including over the settings sheet) and
   dimmed in the night clock's own red on the red night clock so it does not light a dark bedroom —
