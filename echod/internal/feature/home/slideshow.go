@@ -87,7 +87,13 @@ type SlideshowScan struct {
 	Folders int
 	LeftOut int
 	At      time.Time
+	// Failed is how many sources could not be read this time (a Home Assistant source before Home
+	// Assistant is connected, say): the list from the rest is kept, but only until partialRetry.
+	Failed int
 }
+
+// partialRetry is how soon the sources are read again after one of them failed, rather than browseEvery.
+const partialRetry = 2 * time.Minute
 
 // slideshowRetries is how many children are tried, in one advance, before giving up for this
 // round: a library will have the odd broken or unreachable file, and that shouldn't stall the
@@ -2331,6 +2337,11 @@ func (f *Feature) ensureSlideshowGathered(h config.Slideshow) bool {
 	if !f.keepGathered(gen, sources, entries, h.InOrder) {
 		return false // the sources changed while it was gathered: the next look gathers the new ones
 	}
+	if scan.Failed > 0 {
+		f.mu.Lock()
+		f.slideshow.browsed = time.Now().Add(partialRetry - browseEvery)
+		f.mu.Unlock()
+	}
 	slog.Info("home: slideshow photos", "count", len(entries), "sources", len(sources), "subfolders", !h.TopOnly, "shuffled", !h.InOrder)
 	return true
 }
@@ -2559,7 +2570,7 @@ func gatherSlideshowFull(h config.Slideshow) ([]slideshowEntry, SlideshowScan, e
 	seen := 0
 	totalFolders := 0
 	totalLeftOut := 0
-	succeeded := 0
+	succeeded, failed := 0, 0
 	var firstErr error
 
 	add := func(e slideshowEntry) {
@@ -2655,6 +2666,7 @@ func gatherSlideshowFull(h config.Slideshow) ([]slideshowEntry, SlideshowScan, e
 				if firstErr == nil {
 					firstErr = err
 				}
+				failed++
 				continue
 			}
 			succeeded++
@@ -2685,6 +2697,7 @@ func gatherSlideshowFull(h config.Slideshow) ([]slideshowEntry, SlideshowScan, e
 		Folders: totalFolders,
 		LeftOut: totalLeftOut,
 		At:      time.Now(),
+		Failed:  failed,
 	}
 	return entries, scan, nil
 }
