@@ -90,8 +90,49 @@ func commandName(dir string) string {
 		return ""
 	}
 	argv0, _, _ := strings.Cut(string(body), "\x00")
+	argv0 = strings.TrimPrefix(argv0, "-") // a login shell, -sh, is sh
 	if argv0 == "" || strings.ContainsRune(argv0, ' ') {
 		return ""
 	}
 	return filepath.Base(argv0)
+}
+
+// CoreTimes is each core's busy and total time since boot, in clock ticks, from /proc/stat's cpuN
+// lines, by core number. Only online cores have a line. Measure between two readings over the cores
+// in both: a core switched off and on again comes back with its idle time counted differently (on
+// kernels that stop the tick, an offline core's idle comes from a counter that lags), which on
+// CPUTime's sum of every core reads as a jump of idle time, and the processor as near idle.
+func (r Reader) CoreTimes() map[int][2]uint64 {
+	body, err := os.ReadFile(r.path("proc/stat"))
+	if err != nil {
+		return nil
+	}
+	out := map[int][2]uint64{}
+	for line := range strings.SplitSeq(string(body), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 5 || !strings.HasPrefix(fields[0], "cpu") || fields[0] == "cpu" {
+			continue
+		}
+		core, err := strconv.Atoi(fields[0][3:])
+		if err != nil {
+			continue
+		}
+		var busy, total uint64
+		ok := true
+		for i, f := range fields[1:] {
+			v, err := strconv.ParseUint(f, 10, 64)
+			if err != nil {
+				ok = false
+				break
+			}
+			total += v
+			if i != 3 && i != 4 { // idle, iowait
+				busy += v
+			}
+		}
+		if ok {
+			out[core] = [2]uint64{busy, total}
+		}
+	}
+	return out
 }

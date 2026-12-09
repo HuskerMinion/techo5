@@ -67,3 +67,30 @@ func TestDiskOfATemporaryDirectory(t *testing.T) {
 		t.Fatalf("Disk() = free %d of %d", free, total)
 	}
 }
+
+// Each online core's busy and total time, by core number, from its own line; idle and waiting for I/O
+// are not busy, and the line for every core together is not a core.
+func TestCoreTimes(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "proc"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	stat := "cpu  100 20 30 800 50 0 0 0 0 0\ncpu0 50 10 15 400 25 0 0 0 0 0\ncpu2 50 10 15 400 25 0 0 0 0 0\nintr 5\n"
+	if err := os.WriteFile(filepath.Join(root, "proc", "stat"), []byte(stat), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got := Reader{Root: root}.CoreTimes()
+	want := map[int][2]uint64{0: {75, 500}, 2: {75, 500}}
+	if len(got) != len(want) || got[0] != want[0] || got[2] != want[2] {
+		t.Fatalf("CoreTimes() = %v, want %v", got, want)
+	}
+}
+
+// A login shell is started as -sh, and is counted as sh.
+func TestLoginShellIsNamedAsItsProgram(t *testing.T) {
+	root := t.TempDir()
+	fakeProcess(t, root, "5", "5 (sh) S 1 5 5 0 -1 4194560 0 0 0 0 1 0 0 0 20 0 1 0 5 0 10 0\n", "-sh\x00")
+	if got := (Reader{Root: root}).Processes(); len(got) != 1 || got[0].Name != "sh" {
+		t.Fatalf("Processes() = %+v", got)
+	}
+}

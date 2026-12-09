@@ -60,17 +60,31 @@ const resTop = 5
 // ago, would say what the processor did over minutes rather than now.
 const resStale = 30 * time.Second
 
-// resSample is one reading of the processor's time and of every process's.
+// resSample is one reading of each core's time and of every process's.
 type resSample struct {
-	at          time.Time
-	busy, total uint64
-	procs       []metrics.Process
+	at    time.Time
+	cores map[int][2]uint64
+	procs []metrics.Process
 }
 
 func takeSample() resSample {
-	s := resSample{at: resNow(), procs: resReader.Processes()}
-	s.busy, s.total, _ = resReader.CPUTime()
-	return s
+	return resSample{at: resNow(), cores: resReader.CoreTimes(), procs: resReader.Processes()}
+}
+
+// coreTime is the busy and total time the cores had between two readings, over the cores online in
+// both: a core switched off and back on between them is left out, its idle time having been counted
+// another way while it was off (metrics.CoreTimes). This kernel switches cores on and off as load
+// comes and goes, so a sum over all of them would now and then read the processor as near idle.
+func coreTime(prev, cur resSample) (busy, total uint64) {
+	for core, now := range cur.cores {
+		was, ok := prev.cores[core]
+		if !ok || now[0] < was[0] || now[1] < was[1] {
+			continue
+		}
+		busy += now[0] - was[0]
+		total += now[1] - was[1]
+	}
+	return busy, total
 }
 
 // resUse is one program in a list: processes of the same name are counted together (a program that
@@ -102,23 +116,38 @@ type resDiskUse struct {
 	used, total int64
 }
 
-// resLast is the reading the next one is measured from. Two browsers asking at once wait for each
-// other rather than each measure from a reading the other just took.
+// resLast is the reading the next one is measured from, and what was measured from it. Two browsers
+// asking at once wait for each other rather than each measure from a reading the other just took.
 var resLast struct {
 	sync.Mutex
 	sample resSample
 	ok     bool
+	view   resView // measured up to sample, when viewOK
+	viewOK bool
 }
 
+// resFresh is how long what was measured is shown again rather than measured anew: a reload just after
+// the card's own refresh, or a second browser, would otherwise measure over a few milliseconds.
+const resFresh = time.Second
+
 // measure reads what the card shows. wait is whether it may take a second reading when there is no
-// recent one to measure the processor's use from (a find, which draws the tab only to search it, may
-// not).
+// recent one to measure the processor's use from. A find, which draws the tab only to search it, may
+// not wait, not even for another browser's measuring: it goes without the processor's figures then.
 func measure(wait bool) resView {
-	resLast.Lock()
+	if !wait {
+		if !resLast.TryLock() {
+			return measureRest(resView{}, resReader.Processes())
+		}
+	} else {
+		resLast.Lock()
+	}
 	defer resLast.Unlock()
-	cur := takeSample()
 	prev, ok := resLast.sample, resLast.ok
-	if age := cur.at.Sub(prev.at); !ok || age > resStale || age < 100*time.Millisecond {
+	if age := resNow().Sub(prev.at); resLast.viewOK && age >= 0 && age < resFresh {
+		return resLast.view
+	}
+	cur := takeSample()
+	if !ok || cur.at.Sub(prev.at) > resStale {
 		ok = false
 		if wait {
 			prev = cur
@@ -126,14 +155,21 @@ func measure(wait bool) resView {
 			cur, ok = takeSample(), true
 		}
 	}
-	resLast.sample, resLast.ok = cur, true
 
 	v := resView{}
-	if ok && cur.total > prev.total {
-		v.cpu, v.cpuKnown = 100*float64(cur.busy-prev.busy)/float64(cur.total-prev.total), true
-		v.topCPU = busiest(prev.procs, cur.procs, cur.total-prev.total)
+	if busy, total := coreTime(prev, cur); ok && total > 0 {
+		v.cpu, v.cpuKnown = min(100*float64(busy)/float64(total), 100), true
+		v.topCPU = busiest(prev.procs, cur.procs, total)
 	}
-	v.topMem = largest(cur.procs)
+	v = measureRest(v, cur.procs)
+	resLast.sample, resLast.ok = cur, true
+	resLast.view, resLast.viewOK = v, v.cpuKnown // one without the processor's figures is not shown again
+	return v
+}
+
+// measureRest is what the card shows besides the processor's use: none of it needs two readings.
+func measureRest(v resView, procs []metrics.Process) resView {
+	v.topMem = largest(procs)
 	v.present, v.online = resReader.Cores()
 	v.load, _ = resReader.Load()
 	temps := resReader.Temperatures()
@@ -150,7 +186,7 @@ func measure(wait bool) resView {
 }
 
 // busiest is the programs that had the most processor time between two readings, as a share of all
-// the time the processor had (total, every online core's together). A process that began between the
+// the time the processor had (total, the time of the cores online in both, together). A process that began between the
 // readings counts from nothing; one that ended is not counted.
 func busiest(prev, cur []metrics.Process, total uint64) []resUse {
 	before := make(map[int]uint64, len(prev))
@@ -160,7 +196,7 @@ func busiest(prev, cur []metrics.Process, total uint64) []resUse {
 	return top(cur, func(p metrics.Process, u *resUse) {
 		was := before[p.PID]
 		if p.Ticks > was {
-			u.share += 100 * float64(p.Ticks-was) / float64(total)
+			u.share = min(u.share+100*float64(p.Ticks-was)/float64(total), 100)
 		}
 	}, func(u resUse) float64 { return u.share }, 0.05)
 }

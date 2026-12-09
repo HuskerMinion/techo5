@@ -11,8 +11,15 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/metrics"
 )
 
-// fakeMachine is a /proc and /sys for the Resources card: the processor's time on /proc/stat's first
-// line, and a process per entry of procs (name, ticks, resident pages, kernel thread).
+// The other tests here draw the Status tab, and with it the Resources card: they read an empty /proc
+// rather than the machine running them, and do not wait for a second reading.
+func init() {
+	resReader = metrics.Reader{Root: filepath.Join(os.TempDir(), "techo5-setup-test-no-proc")}
+	resSettle = 0
+}
+
+// fakeProc is a process for writeMachine: its name, ticks, resident pages, and whether it is a kernel
+// thread.
 type fakeProc struct {
 	pid    int
 	name   string
@@ -21,10 +28,13 @@ type fakeProc struct {
 	kernel bool
 }
 
+// writeMachine is a /proc and /sys for the Resources card: busy and idle time split over two online
+// cores (cpu0 and cpu1) on /proc/stat, and a process per entry of procs.
 func writeMachine(t *testing.T, root string, busy, idle uint64, procs []fakeProc) {
 	t.Helper()
 	files := map[string]string{
-		"proc/stat":                            fmt.Sprintf("cpu  %d 0 0 %d 0 0 0 0 0 0\n", busy, idle),
+		"proc/stat": fmt.Sprintf("cpu  %d 0 0 %d 0 0 0 0 0 0\ncpu0 %d 0 0 %d 0 0 0 0 0 0\ncpu1 %d 0 0 %d 0 0 0 0 0 0\n",
+			busy, idle, busy/2, idle/2, busy-busy/2, idle-idle/2),
 		"proc/meminfo":                         "MemTotal:        1048576 kB\nMemFree:          100000 kB\nMemAvailable:     786432 kB\n",
 		"proc/loadavg":                         "1.25 0.90 0.80 2/150 1234\n",
 		"sys/devices/system/cpu/present":       "0-3",
@@ -58,19 +68,26 @@ func writeMachine(t *testing.T, root string, busy, idle uint64, procs []fakeProc
 	}
 }
 
+func writeStat(t *testing.T, root, stat string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(root, "proc", "stat"), []byte(stat), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func fakeResources(t *testing.T) (root string, step func(d time.Duration)) {
 	t.Helper()
 	root = t.TempDir()
 	now := time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
 	r, n, s, fo, d, dv := resReader, resNow, resSettle, resFolders, resDisk, resDevice
 	resLast.Lock()
-	last, ok := resLast.sample, resLast.ok
-	resLast.ok = false
+	last, ok, view, viewOK := resLast.sample, resLast.ok, resLast.view, resLast.viewOK
+	resLast.ok, resLast.viewOK = false, false
 	resLast.Unlock()
 	t.Cleanup(func() {
 		resReader, resNow, resSettle, resFolders, resDisk, resDevice = r, n, s, fo, d, dv
 		resLast.Lock()
-		resLast.sample, resLast.ok = last, ok
+		resLast.sample, resLast.ok, resLast.view, resLast.viewOK = last, ok, view, viewOK
 		resLast.Unlock()
 	})
 	resReader = metrics.Reader{Root: root}
@@ -173,5 +190,64 @@ func TestResourcesEscapeProgramNames(t *testing.T) {
 	resourcesBody(&b, resView{topMem: []resUse{{name: "<img src=x>", count: 1, bytes: 1 << 20}}})
 	if got := b.String(); strings.Contains(got, "<img") || !strings.Contains(got, "&lt;img src=x&gt;") {
 		t.Fatalf("card:\n%s", got)
+	}
+}
+
+// A core switched off and back on between two readings is left out of both the processor's figure and
+// the programs' shares: its idle time comes back counted another way, and a sum over every core would
+// read as the processor near idle.
+func TestResourcesLeaveOutACoreSwitchedOffBetweenReadings(t *testing.T) {
+	root, step := fakeResources(t)
+	writeMachine(t, root, 0, 0, []fakeProc{{pid: 10, name: "techo5", pages: 1}})
+	writeStat(t, root, "cpu  100 0 0 100 0 0 0 0 0 0\ncpu0 100 0 0 100 0 0 0 0 0 0\n")
+	measure(false)
+	step(2 * time.Second)
+	// cpu0 had 100 ticks, 80 busy, all of them techo5's; cpu1 came on with a lagging idle count of 5000.
+	writeMachine(t, root, 0, 0, []fakeProc{{pid: 10, name: "techo5", ticks: 80, pages: 1}})
+	writeStat(t, root, "cpu  180 0 0 5120 0 0 0 0 0 0\ncpu0 180 0 0 120 0 0 0 0 0 0\ncpu1 0 0 0 5000 0 0 0 0 0 0\n")
+	v := measure(false)
+	if !v.cpuKnown || v.cpu != 80 || len(v.topCPU) != 1 || v.topCPU[0].share != 80 {
+		t.Fatalf("cpu = %v (%v), topCPU = %+v, want 80 over cpu0 alone", v.cpu, v.cpuKnown, v.topCPU)
+	}
+}
+
+// What was measured less than a second ago is shown again rather than measured over a few
+// milliseconds; after that, it is measured anew.
+func TestResourcesShowAFreshMeasureAgain(t *testing.T) {
+	root, step := fakeResources(t)
+	writeMachine(t, root, 1000, 9000, nil)
+	measure(false)
+	step(2 * time.Second)
+	writeMachine(t, root, 1500, 9500, nil)
+	if v := measure(false); v.cpu != 50 {
+		t.Fatalf("cpu = %v, want 50", v.cpu)
+	}
+	step(200 * time.Millisecond)
+	writeMachine(t, root, 1500, 9600, nil)
+	if v := measure(false); v.cpu != 50 {
+		t.Fatalf("cpu 200 ms later = %v, want the 50 measured before", v.cpu)
+	}
+	step(2 * time.Second)
+	if v := measure(false); v.cpu != 0 {
+		t.Fatalf("cpu 2 s later = %v, want 0, measured from the reading before", v.cpu)
+	}
+}
+
+// A find does not wait for another browser's measuring: it goes without the processor's figures.
+func TestResourcesFindDoesNotWaitForAMeasure(t *testing.T) {
+	root, _ := fakeResources(t)
+	writeMachine(t, root, 1000, 9000, []fakeProc{{pid: 10, name: "techo5", ticks: 500, pages: 20000}})
+	resLast.Lock()
+	done := make(chan resView, 1)
+	go func() { done <- measure(false) }()
+	select {
+	case v := <-done:
+		resLast.Unlock()
+		if v.cpuKnown || len(v.topMem) != 1 {
+			t.Fatalf("find measured %+v", v)
+		}
+	case <-time.After(5 * time.Second):
+		resLast.Unlock()
+		t.Fatal("a find waited for the measure in progress")
 	}
 }
