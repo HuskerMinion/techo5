@@ -60,7 +60,9 @@ func newRunCmd() *cobra.Command {
 
 			// The hardware watchdog is fed from here on the MediaTek screen boards, so a daemon that
 			// freezes restarts the board (hwdog). Released on purpose below, after the daemon stops.
-			if !layout.OnAndroid() && hwdogBoard(layout.Board) {
+			// Not under the rescue boot (TECHO5_RESCUE, tools/linux/init): it starts the daemon once with
+			// nothing to start it again, so a crash would reset the board and close the rescue's SSH.
+			if !layout.OnAndroid() && hwdogBoard(layout.Board) && os.Getenv("TECHO5_RESCUE") == "" {
 				stopDog, secs, err := hwdog.Start()
 				if err != nil {
 					slog.Warn("hardware watchdog not fed", "err", err)

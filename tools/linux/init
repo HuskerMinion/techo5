@@ -263,7 +263,8 @@ network_up() {
 	if [ -n "$DAEMON" ]; then
 		killall fbprobe 2>/dev/null
 		mkdir -p /data/misc/techo5/models
-		(setsid $DAEMON run >> $LOGDIR/techo5.log 2>&1 &)
+		# TECHO5_RESCUE: the daemon leaves the hardware watchdog alone, as nothing here restarts it.
+		(TECHO5_RESCUE=1 setsid $DAEMON run >> $LOGDIR/techo5.log 2>&1 &)
 		sleep 3
 		if pidof techo5 >/dev/null; then
 			crumb "daemon running from $DAEMON (pid $(pidof techo5)); staying up"

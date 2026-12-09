@@ -15,8 +15,11 @@ while [ -e /run/techo5/hold ]; do sleep 5; done
 
 # No network saved: there is no address coming, and the screen is where one is chosen, so the
 # daemon starts now rather than leave the bootloader's logo up for a minute and a half.
+# Nor on a restart after the daemon stopped: a crash leaves the hardware watchdog armed (MT8163
+# boards, 31 s), so waiting out a Wi-Fi outage here would reset the board instead.
 n=0
 grep -q '^network={' /data/techo5-linux/wpa_supplicant.conf 2>/dev/null || n=90
+[ -e /run/techo5/run-started ] && n=90
 while [ $n -lt 90 ] && ! ip -4 addr show wlan0 2>/dev/null | grep -q inet; do
 	sleep 1; n=$((n+1))
 done
@@ -32,4 +35,5 @@ fi
 [ -e $LOG ] || (umask 077; : > $LOG)
 chmod 600 $LOG $LOG.1 2>/dev/null
 echo "techo5-run: starting $(/usr/local/bin/techo5 --version 2>/dev/null | head -1) at $(date)" >> $LOG
+mkdir -p /run/techo5 && : > /run/techo5/run-started
 exec /usr/local/bin/techo5 run >> $LOG 2>&1
