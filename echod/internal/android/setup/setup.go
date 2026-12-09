@@ -71,9 +71,9 @@ var roots = []Action{
 	},
 }
 
-// ApplyRoots applies roots. boot.Run calls it first, before the components are restored or started:
-// restoring one can already reach out (the Immich album's name, for one), and the first certificate
-// checked fixes the roots for good.
+// ApplyRoots applies roots. boot.Run calls it after first run's wipe and before the components are
+// restored or started: restoring one can already reach out (the Immich album's name, for one), and the
+// first certificate checked fixes the roots for good.
 func ApplyRoots() { apply("root certificates", roots) }
 
 // android limits an action to an Android userspace. The Linux image has a resolv.conf from DHCP and

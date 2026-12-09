@@ -63,9 +63,14 @@ func TestTheGiftMarkerMeansFirstRun(t *testing.T) {
 	_ = config.Set().FirstRun().Step(Sound)
 	_ = config.Set().Screen().Welcomed(true)
 	_ = config.Set().Home().Area("Kitchen")
-	// And the giver's own files, which the first start wipes as a reset would.
-	for _, f := range []string{"hass.json", "phone.json"} {
-		if err := os.WriteFile(filepath.Join(dir, f), []byte("{}"), 0o600); err != nil {
+	// And the giver's own files, which the first start wipes as a reset would: their certificate
+	// authority among them, which is why boot applies the roots only after this.
+	for _, f := range []string{"hass.json", "phone.json", "own-ca/ca.pem"} {
+		p := filepath.Join(dir, f)
+		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("{}"), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -76,7 +81,7 @@ func TestTheGiftMarkerMeansFirstRun(t *testing.T) {
 	if !Pending() || Step() != Hello || config.Get().Home.Area != "" {
 		t.Fatalf("with the marker: pending %v, step %q, room %q", Pending(), Step(), config.Get().Home.Area)
 	}
-	for _, f := range []string{"hass.json", "phone.json"} {
+	for _, f := range []string{"hass.json", "phone.json", "own-ca"} {
 		if _, err := os.Stat(filepath.Join(dir, f)); err == nil {
 			t.Errorf("a gift install kept the giver's %s", f)
 		}
