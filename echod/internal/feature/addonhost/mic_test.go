@@ -52,7 +52,10 @@ func TestHostMicTapMuteAndSensors(t *testing.T) {
 	r.h.names = func() map[string]string { return map[string]string{"soundai": "Sound AI"} }
 	t.Cleanup(func() { r.h.Close("soundai") })
 
-	var muted, playing, turning atomic.Bool
+	oldTail := micCallTail
+	micCallTail = 150 * time.Millisecond
+	t.Cleanup(func() { micCallTail = oldTail })
+	var muted, playing, turning, calling atomic.Bool
 	var tapCount atomic.Int32
 	var activeTapCh atomic.Pointer[chan []int16]
 
@@ -69,6 +72,7 @@ func TestHostMicTapMuteAndSensors(t *testing.T) {
 		},
 		muted:          func() bool { return muted.Load() },
 		softwareCut:    privacy.SoftwareCut,
+		callBusy:       func() bool { return calling.Load() },
 		speakerPlaying: func() bool { return playing.Load() },
 		voiceTurn:      func() bool { return turning.Load() },
 	})
@@ -206,6 +210,43 @@ func TestHostMicTapMuteAndSensors(t *testing.T) {
 		}
 	}
 	releaseHush()
+
+	// A call, Drop In, intercom or talk through a camera: frames fed while one is up must not reach
+	// mic.sock either.
+	calling.Store(true)
+	*activeTapCh.Load() <- micTestFrame(777)
+	callEnd := time.After(60 * time.Millisecond)
+	for draining := true; draining; {
+		select {
+		case f := <-gotCh:
+			if f.Samples[0] == 777 {
+				t.Fatalf("received frame during a call: seq=%d", f.Seq)
+			}
+		case err := <-errCh:
+			t.Fatalf("ReadFrame during a call: %v", err)
+		case <-callEnd:
+			draining = false
+		}
+	}
+	calling.Store(false)
+
+	// Right after the call ends, a frame still in the tap's buffer from its last moments is held back
+	// too (micCallTail), and frames flow again once the tail has passed.
+	*activeTapCh.Load() <- micTestFrame(776)
+	tailEnd := time.After(60 * time.Millisecond)
+	for draining := true; draining; {
+		select {
+		case f := <-gotCh:
+			if f.Samples[0] == 776 {
+				t.Fatalf("received a frame right after a call ended: seq=%d", f.Seq)
+			}
+		case err := <-errCh:
+			t.Fatalf("ReadFrame after a call: %v", err)
+		case <-tailEnd:
+			draining = false
+		}
+	}
+	time.Sleep(micCallTail)
 
 	// After Hush releases, frames flow again with updated flags.
 	playing.Store(false)
