@@ -141,7 +141,8 @@ func (f *Feature) stopped() {
 func (f *Feature) StationClaiming() bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return f.claiming && time.Since(f.claimAt) < f.claimFor
+	// Stations stepped through quickly whose streams are still on the way are being started too.
+	return (f.claiming && time.Since(f.claimAt) < f.claimFor) || f.stepsDue()
 }
 
 // playingOwn is a stream this device is about to play itself, for station name, through media's
@@ -164,6 +165,7 @@ const stationClaim = 5 * time.Second
 func (f *Feature) askStation(station string) {
 	f.asked, f.askedAt = station, time.Now()
 	f.claim(station, liveClaim)
+	f.claimAsked = true
 	f.stationGen++
 }
 
@@ -171,11 +173,19 @@ func (f *Feature) askStation(station string) {
 func (f *Feature) claim(station string, claimFor time.Duration) {
 	// A station asked for before the one claimed now had its stream still on the way: that stream
 	// will take this claim when it starts, and this station's stream comes after it (D935).
-	if f.claiming && time.Since(f.claimAt) < f.claimFor {
+	// Only one asked for here: a claim for a station Home Assistant names (stationStarted) may be
+	// another room's, whose stream never comes to this device.
+	if f.claiming && f.claimAsked && time.Since(f.claimAt) < f.claimFor {
 		f.stepsAhead++
 	} else {
 		f.stepsAhead = 0
+		// Steps whose streams never came (a script in restart mode calls off the runs before the
+		// last) are not owed to this station.
+		if !f.stepsDue() {
+			f.stepStreams = 0
+		}
 	}
+	f.claimAsked = false
 	f.claiming, f.claimName, f.claimAt, f.claimFor = true, station, time.Now(), claimFor
 	f.claimByScript = false
 }

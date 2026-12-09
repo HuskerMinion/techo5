@@ -223,15 +223,16 @@ func (h *Host) runMicTap(frames <-chan []int16, done <-chan struct{}, d micDevic
 			if len(frame) != addonapi.MicFrameSamples {
 				continue
 			}
+			// No frame while a call, Drop In, intercom or a talk through a camera is up, from its first
+			// ring to its end: an add-on hears the room, never a conversation. Checked first, so the
+			// tail after it is kept even when the call ended under mute or a software cut.
+			if d.callBusy != nil && d.callBusy() {
+				callQuietUntil = time.Now().Add(micCallTail)
+				continue
+			}
 			// Enforce both SoftwareCut (including transient privacy.Hush) and mute state before
 			// forwarding any frame, so zero frames — not even zeroed frames — ever leave while cut.
 			if (d.softwareCut != nil && d.softwareCut()) || (d.muted != nil && d.muted()) {
-				continue
-			}
-			// Nor while a call, Drop In, intercom or a talk through a camera is up, from its first
-			// ring to its end: an add-on hears the room, never a conversation.
-			if d.callBusy != nil && d.callBusy() {
-				callQuietUntil = time.Now().Add(micCallTail)
 				continue
 			}
 			if time.Now().Before(callQuietUntil) {

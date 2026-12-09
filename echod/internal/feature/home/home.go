@@ -175,6 +175,9 @@ type Feature struct {
 	// (quick back and forward taps, D935), and stepStreams the streams still to come for them once
 	// one was taken: each of those is the next step's station, not something else (liveURL).
 	stepsAhead, stepStreams int
+	// claimAsked is a claim made for a station asked for here (askStation), not named by Home
+	// Assistant: only those count as steps.
+	claimAsked bool
 	// stationGen counts the stations asked for and forgotten, so a put-back waiting its seconds can
 	// tell a Stop or another station came in between (putBack).
 	stationGen uint64

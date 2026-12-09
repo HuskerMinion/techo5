@@ -731,6 +731,30 @@ func TestStationsSteppedFasterThanTheirStreamsStartAreAllLive(t *testing.T) {
 		t.Error("a stream long after the steps was taken for a step's station")
 	}
 
+	// Nor does a station asked for later, once their time has passed: the count is not carried over.
+	f.mu.Lock()
+	f.askStation("FM5")
+	f.mu.Unlock()
+	if !f.liveURL("http://p/fm5") {
+		t.Fatal("a later station's stream was not live")
+	}
+	if f.liveURL("http://p/song2") {
+		t.Error("steps that never came were carried over to a later station")
+	}
+
+	// A claim for a station Home Assistant names (maybe another room's) is no step: a station asked
+	// for here while it waits leaves nothing owed after its own stream.
+	f.mu.Lock()
+	f.claim("Other room", stationClaim)
+	f.askStation("FM1")
+	f.mu.Unlock()
+	if !f.liveURL("http://p/fm1d") {
+		t.Fatal("the station asked for here was not live")
+	}
+	if f.liveURL("http://p/song3") {
+		t.Error("a claim Home Assistant named was counted as a step")
+	}
+
 	// A Stop ends them too.
 	f.mu.Lock()
 	f.askStation("FM1")
