@@ -3,6 +3,9 @@ package sendspin
 import (
 	"math"
 	"testing"
+	"time"
+
+	ssync "github.com/Sendspin/sendspin-go/pkg/sync"
 
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/speaker"
 )
@@ -431,5 +434,35 @@ func TestOpenWhileStoodDownLeavesTheSlotAlone(t *testing.T) {
 	o.Resume()
 	if p.Source() != speaker.Source(o) {
 		t.Fatal("the output did not take the slot back when it resumed")
+	}
+}
+
+// The room is corrected against a Sendspin clock from its first round until three rounds are missed,
+// whatever CheckQuality says: it reads lost 5 s after every round, with rounds 10 s apart, and for good
+// over a slow link (#943). A clock with no fed record (Snapcast's) still goes by CheckQuality.
+func TestCorrectionFollowsTheFedRounds(t *testing.T) {
+	clock := ssync.NewClockSync()
+	var f fed
+	o := newOut(nil)
+	o.use(clock, &f)
+
+	if o.synced() {
+		t.Error("corrected against a clock that has had no round")
+	}
+	f.mark(time.Now().Add(-syncEvery + time.Second)) // between two rounds: CheckQuality reads lost
+	if clock.CheckQuality() != ssync.QualityLost {
+		t.Fatal("an unfed clock should read lost, or this test proves nothing")
+	}
+	if !o.synced() {
+		t.Error("not corrected between two rounds")
+	}
+	f.mark(time.Now().Add(-staleAfter - time.Second))
+	if o.synced() {
+		t.Error("corrected against a clock three rounds stale")
+	}
+
+	o.use(clock, nil)
+	if o.synced() {
+		t.Error("without a fed record, a clock reading lost was corrected against")
 	}
 }

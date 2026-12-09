@@ -175,6 +175,16 @@ func converged() *ssync.ClockSync {
 	return c
 }
 
+// sampled is the clock loop after a burst whose best round took rtt in the network: the round goes in
+// through feed, as measure has it, and noteClock follows.
+func sampled(rtt time.Duration) func(*session) {
+	return func(s *session) {
+		t1 := time.Now().UnixMicro()
+		s.feed(t1, t1+rtt.Microseconds()/2, t1+rtt.Microseconds()/2+100, t1+rtt.Microseconds()+100)
+		s.noteClock()
+	}
+}
+
 // A player that lists the volume and mute commands says both in every client/state, the off and zero
 // values too. The library's PlayerState drops them, so after a mute, an unmute and a volume change,
 // Music Assistant showed the device muted while it played, and aiosendspin called it non-compliant.
@@ -185,7 +195,7 @@ func TestStateSaysMutedAndVolumeEvenWhenOff(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	payload, b := stateSent(t, converged(), (*session).noteClock)
+	payload, b := stateSent(t, ssync.NewClockSync(), sampled(time.Millisecond))
 	p, _ := payload["player"].(map[string]any)
 	if m, ok := p["muted"]; !ok || m != false {
 		t.Errorf("muted = %v (present %v), want false: %s", m, ok, b)
@@ -244,9 +254,9 @@ func telling(t *testing.T, s *session) {
 	go s.tell(ctx)
 }
 
-// The spec: a player must not say it is available until its clock filter has converged. Before the
-// first good round it says false, and the clock loop says true once it has.
-func TestNotAvailableUntilTheClockHasConverged(t *testing.T) {
+// The spec: a player must not say it is available before its clock filter has a first sample. Before
+// the first round it says false, and the clock loop says true once one has gone in.
+func TestNotAvailableUntilTheClockHasASample(t *testing.T) {
 	config.Use(filepath.Join(t.TempDir(), "state.json"))
 
 	payload, b := stateSent(t, ssync.NewClockSync(), (*session).reported)
@@ -254,22 +264,49 @@ func TestNotAvailableUntilTheClockHasConverged(t *testing.T) {
 		t.Errorf("available = %v before any clock round, want false: %s", payload["available"], b)
 	}
 
-	payload, b = stateSent(t, converged(), (*session).noteClock)
+	payload, b = stateSent(t, ssync.NewClockSync(), sampled(time.Millisecond))
 	if payload["available"] != true {
-		t.Errorf("available = %v once the clock converged, want true: %s", payload["available"], b)
+		t.Errorf("available = %v after the first clock round, want true: %s", payload["available"], b)
+	}
+}
+
+// A clock that has not been fed through the clock loop says nothing, even one whose quality reads good:
+// it is the first round going in that makes the player available, not a quality reading.
+func TestNoteClockWaitsForAFedRound(t *testing.T) {
+	s := &session{clock: converged()}
+	s.noteClock() // no round fed through the loop: nothing to say, and no client needed
+	if s.clocked.Load() {
+		t.Fatal("available before the clock loop fed a round")
+	}
+}
+
+// A server over a VPN at 270 ms: the filter's error starts at half that, far over the 5 ms CheckQuality
+// calls lost, and took about two hours of rounds to come under it, while Music Assistant sent nothing to
+// a player not available (#943). The first round is enough.
+func TestAvailableAfterOneSlowRound(t *testing.T) {
+	config.Use(filepath.Join(t.TempDir(), "state.json"))
+
+	clock := ssync.NewClockSync()
+	payload, b := stateSent(t, clock, sampled(270*time.Millisecond))
+	if clock.CheckQuality() != ssync.QualityLost {
+		t.Fatal("a 270 ms round should leave the clock reading lost, or this test proves nothing")
+	}
+	if payload["available"] != true {
+		t.Errorf("available = %v after one 270 ms round, want true: %s", payload["available"], b)
 	}
 }
 
 // Once said, available stays: CheckQuality reads lost again 5 s after a round, and rounds are further
 // apart than that, so a player following it would drop out of the group between rounds.
-func TestAvailableLatchesOnceConverged(t *testing.T) {
+func TestAvailableLatchesOnceSampled(t *testing.T) {
 	s := &session{clock: ssync.NewClockSync()}
-	s.converged.Store(true) // as noteClock leaves it after the first good round
+	s.clocked.Store(true) // as noteClock leaves it after the first round
+	s.fed.mark(time.Now().Add(-time.Minute))
 	if s.clock.CheckQuality() != ssync.QualityLost {
 		t.Fatal("a fresh clock should read lost")
 	}
 	s.noteClock() // a lost reading between rounds: nothing to say, and no client needed
-	if !s.converged.Load() {
+	if !s.clocked.Load() {
 		t.Fatal("available was taken back by a lost reading between rounds")
 	}
 }
