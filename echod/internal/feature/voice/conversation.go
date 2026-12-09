@@ -2645,8 +2645,11 @@ func (c *conversation) pumpWake(ctx context.Context, be backend, slot int, follo
 		rms := math.Sqrt(energy / float64(samples))
 		slog.Info("sent audio",
 			"slot", slot+1,
+			// seconds and the levels are the live audio only; history_s went ahead of it, the words said
+			// while Home Assistant was asked among them, and total_s is all that was sent (dot#90).
 			"seconds", float64(samples)/float64(mic.Rate),
 			"history_s", math.Round(historyS*100)/100,
+			"total_s", math.Round((float64(samples)/float64(mic.Rate)+historyS)*100)/100,
 			"dropped", c.audioDropped.Load()-droppedAt,
 			"endpoint_s", math.Round(endpointAt*10)/10,
 			"peak", peak,
