@@ -461,3 +461,22 @@ func TestWhatHomeAssistantHadBeforeItWentIsPassedOver(t *testing.T) {
 		t.Errorf("%d timers held after a cancel from there, want none", n)
 	}
 }
+
+// A timer paused here while its stand-in is being made stays paused when Home Assistant says the
+// stand-in started: the list makes every timer running, and listAdd pauses it there next.
+func TestAPausedTimerStaysPausedWhenItsStandInStarts(t *testing.T) {
+	ts, a := mirroring(t, listOn)
+	id := ts.Start("Pasta", 5*time.Minute)
+	create := a.last(t)
+	if err := ts.Pause(id); err != nil {
+		t.Fatal(err)
+	}
+	ts.Event(event(api.VoiceAssistantTimerEvent_VOICE_ASSISTANT_TIMER_STARTED, "01HA", "Pasta", 300, 300, true))
+	if c := ts.heldFor(t, id); c.active {
+		t.Error("the stand-in's start set the paused timer here running")
+	}
+	answer(create, "01HA")
+	if c := ts.heldFor(t, id); c.active || c.ha != "01HA" {
+		t.Errorf("after the answer: running %v, stand-in %q, want paused with 01HA", c.active, c.ha)
+	}
+}

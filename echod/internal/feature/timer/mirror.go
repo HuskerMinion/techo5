@@ -164,7 +164,7 @@ func (t *Timers) listAdd(id string) {
 		return
 	}
 	c.listing = true
-	name, left, active, conn := c.name, c.remaining(time.Now()), c.active, t.listConn
+	name, left, conn := c.name, c.remaining(time.Now()), t.listConn
 	t.mu.Unlock()
 
 	data := map[string]string{"duration": seconds(left)}
@@ -200,6 +200,8 @@ func (t *Timers) listAdd(id string) {
 		if c.ha == "" {
 			c.ha = haID
 		}
+		// Paused or resumed here while it was being added: what it is now, not what it was then.
+		active := c.active
 		saved := t.saved(time.Now())
 		t.mu.Unlock()
 		saveLocal(saved)
@@ -308,8 +310,6 @@ func (t *Timers) listEvent(e esphome.TimerEvent) bool {
 			slog.Info("timer list's word passed over while it is brought in line", "id", id)
 			return true
 		}
-		fallthrough
-	case api.VoiceAssistantTimerEvent_VOICE_ASSISTANT_TIMER_STARTED:
 		left := time.Duration(e.SecondsLeft) * time.Second
 		changed := e.IsActive != c.active || absDuration(left-c.remaining(now)) > listLeeway
 		if changed {
@@ -326,6 +326,13 @@ func (t *Timers) listEvent(e esphome.TimerEvent) bool {
 			default:
 			}
 		}
+	case api.VoiceAssistantTimerEvent_VOICE_ASSISTANT_TIMER_STARTED:
+		// Home Assistant's word that the stand-in was made, always running, as the list makes every
+		// timer: the device's timer is what it stands for, and a paused one stays paused (listAdd then
+		// pauses the stand-in). Only the stand-in's id is taken, above.
+		saved := t.saved(now)
+		t.mu.Unlock()
+		saveLocal(saved)
 	case api.VoiceAssistantTimerEvent_VOICE_ASSISTANT_TIMER_CANCELLED:
 		delete(t.held, id)
 		saved := t.saved(now)
