@@ -22,6 +22,10 @@ import (
 func init() {
 	saves["photosource"] = savePhotoSource
 	saves["photosource-pick"] = savePhotoSourcePick
+	saves["photosource-add"] = savePhotoSourceAdd
+	saves["photosource-remove"] = savePhotoSourceRemove
+	saves["photosource-unhide"] = savePhotoSourceUnhide
+	saves["photosource-unhide-all"] = savePhotoSourceUnhideAll
 }
 
 // browsePhotoFolder lists a media folder for the setup page's Photo source picker; a test replaces it.
@@ -341,11 +345,14 @@ func screenSection(w http.ResponseWriter, token string) {
 }
 
 // photoSourcePart is the Photo source area of the Screen card (Show and Spot only): the current
-// source and scan summary, a folder picker driven by ?folder=, and the include-subfolders and
-// exclude controls. Everything works without script.
+// source(s) and scan summary, a folder picker driven by ?folder=, the include-subfolders, memories
+// and exclude controls, and the list of hidden photos and folders. Everything works without script.
 func photoSourcePart(w http.ResponseWriter, token string) {
 	source, _, subfolders := home.Get().SlideshowSettings()
+	extras := home.Get().SlideshowSources()
 	excludes := home.Get().SlideshowExclude()
+	memories := home.Get().SlideshowMemories()
+	hiddenItems := home.Get().SlideshowHidden()
 	scan := home.Get().SlideshowScan()
 	var browseID string
 	var finding bool
@@ -356,6 +363,23 @@ func photoSourcePart(w http.ResponseWriter, token string) {
 	fmt.Fprintf(w, `<h4>%s</h4>`, html.EscapeString(tr("web_photosource_title")))
 	fmt.Fprintf(w, `<p>%s: <strong>%s</strong></p>`,
 		html.EscapeString(tr("web_photosource_current")), html.EscapeString(photoSourceLabel(source)))
+	if len(extras) > 0 {
+		fmt.Fprintf(w, `<p class="note" style="margin-bottom:.3rem">%s</p><ul class="folders">`,
+			html.EscapeString(tr("web_photosource_sources")))
+		if source != "" {
+			fmt.Fprintf(w, `<li><strong>%s</strong> <span class="chip">%s</span></li>`,
+				html.EscapeString(photoSourceLabel(source)), html.EscapeString(tr("web_photosource_primary")))
+		}
+		for _, extra := range extras {
+			fmt.Fprintf(w, `<li style="display:flex;align-items:center;gap:.6rem;flex-wrap:wrap"><span>%s</span>`,
+				html.EscapeString(photoSourceLabel(extra)))
+			fmt.Fprint(w, `<form method="post" action="/setup/save" style="margin:0">`)
+			hidden(w, token, "photosource-remove")
+			fmt.Fprintf(w, `<input type="hidden" name="source" value="%s"><button type="submit" class="quiet">%s</button></form></li>`,
+				html.EscapeString(extra), html.EscapeString(tr("web_remove")))
+		}
+		fmt.Fprint(w, `</ul>`)
+	}
 	if line := photoScanLine(scan); line != "" {
 		fmt.Fprintf(w, `<p class="note">%s</p>`, html.EscapeString(line))
 	}
@@ -382,6 +406,12 @@ func photoSourcePart(w http.ResponseWriter, token string) {
 			hidden(w, token, "photosource-pick")
 			fmt.Fprintf(w, `<input type="hidden" name="source" value="%s"><button type="submit">%s</button></form>`,
 				html.EscapeString(browseID), html.EscapeString(tr("web_photosource_use_folder")))
+			if source != "" && browseID != source && !slices.Contains(extras, browseID) {
+				fmt.Fprint(w, `<form method="post" action="/setup/save">`)
+				hidden(w, token, "photosource-add")
+				fmt.Fprintf(w, `<input type="hidden" name="source" value="%s"><button type="submit" class="quiet">%s</button></form>`,
+					html.EscapeString(browseID), html.EscapeString(tr("web_photosource_add_folder")))
+			}
 		}
 		if up := photoParentID(browseID); up != "" {
 			fmt.Fprintf(w, `<a href="%s">%s</a>`,
@@ -466,6 +496,8 @@ func photoSourcePart(w http.ResponseWriter, token string) {
 	hidden(w, token, "photosource")
 	fmt.Fprintf(w, `<p><label><input type="checkbox" name="subfolders" value="yes" style="width:auto"%s> %s</label></p>`,
 		checked(subfolders), html.EscapeString(tr("web_photosource_subfolders")))
+	fmt.Fprintf(w, `<p><label><input type="checkbox" name="memories" value="yes" style="width:auto"%s> %s</label></p>`,
+		checked(memories), html.EscapeString(tr("web_photosource_memories")))
 	fmt.Fprintf(w, `<label for="photoexclude">%s</label><textarea id="photoexclude" name="exclude" rows="4">%s</textarea>
 	 <p class="note">%s</p>`,
 		html.EscapeString(tr("web_photosource_exclude")),
@@ -480,6 +512,26 @@ func photoSourcePart(w http.ResponseWriter, token string) {
 		fmt.Fprint(w, `</div>`)
 	}
 	fmt.Fprintf(w, `<p><button type="submit">%s</button></p></form>`, tr("web_save"))
+
+	if len(hiddenItems) > 0 {
+		fmt.Fprintf(w, `<h4>%s</h4><ul class="folders">`, html.EscapeString(tr("web_photosource_hidden")))
+		for _, id := range hiddenItems {
+			name, folder := home.HiddenItemDisplay(id)
+			fmt.Fprintf(w, `<li style="display:flex;align-items:center;gap:.6rem;flex-wrap:wrap"><span><strong>%s</strong>`,
+				html.EscapeString(name))
+			if folder != "" {
+				fmt.Fprintf(w, ` <span class="note">%s</span>`, html.EscapeString(trf("web_photosource_in_s", folder)))
+			}
+			fmt.Fprint(w, `</span><form method="post" action="/setup/save" style="margin:0">`)
+			hidden(w, token, "photosource-unhide")
+			fmt.Fprintf(w, `<input type="hidden" name="id" value="%s"><button type="submit" class="quiet">%s</button></form></li>`,
+				html.EscapeString(id), html.EscapeString(tr("web_photosource_unhide")))
+		}
+		fmt.Fprint(w, `</ul><form method="post" action="/setup/save" style="margin-top:.6rem">`)
+		hidden(w, token, "photosource-unhide-all")
+		fmt.Fprintf(w, `<button type="submit" class="quiet">%s</button></form>`,
+			html.EscapeString(tr("web_photosource_unhide_all")))
+	}
 }
 
 func photoSourceLabel(id string) string {
@@ -569,12 +621,14 @@ func savePhotoSource(r *http.Request) string {
 		return tr("web_screen_no_screen")
 	}
 	subfolders := r.PostFormValue("subfolders") == "yes"
+	memories := r.PostFormValue("memories") == "yes"
 	excludes := home.ParseSlideshowExcludes(r.PostFormValue("exclude"))
 	excludes = append(excludes, r.PostForm["exclude_folder"]...)
 	excludes = home.CleanSlideshowExcludes(excludes)
 	home.Get().SetSlideshowSubfolders(subfolders)
+	home.Get().SetSlideshowMemories(memories)
 	home.Get().SetSlideshowExclude(excludes)
-	slog.Info("setup page: slideshow photo source saved", "subfolders", subfolders, "excludes", len(excludes))
+	slog.Info("setup page: slideshow photo source saved", "subfolders", subfolders, "memories", memories, "excludes", len(excludes))
 	return ""
 }
 
@@ -586,6 +640,45 @@ func savePhotoSourcePick(r *http.Request) string {
 	home.Get().SetSlideshowSource(source)
 	photoFolders.forget()
 	slog.Info("setup page: slideshow photo source chosen", "source", source)
+	return ""
+}
+
+func savePhotoSourceAdd(r *http.Request) string {
+	if !hasScreen {
+		return tr("web_screen_no_screen")
+	}
+	source := strings.TrimSpace(r.PostFormValue("source"))
+	home.Get().AddSlideshowSource(source)
+	slog.Info("setup page: slideshow photo source added", "source", source)
+	return ""
+}
+
+func savePhotoSourceRemove(r *http.Request) string {
+	if !hasScreen {
+		return tr("web_screen_no_screen")
+	}
+	source := strings.TrimSpace(r.PostFormValue("source"))
+	home.Get().RemoveSlideshowSource(source)
+	slog.Info("setup page: slideshow photo source removed", "source", source)
+	return ""
+}
+
+func savePhotoSourceUnhide(r *http.Request) string {
+	if !hasScreen {
+		return tr("web_screen_no_screen")
+	}
+	id := strings.TrimSpace(r.PostFormValue("id"))
+	home.Get().UnhideSlideshowItem(id)
+	slog.Info("setup page: slideshow item unhidden", "id", id)
+	return ""
+}
+
+func savePhotoSourceUnhideAll(*http.Request) string {
+	if !hasScreen {
+		return tr("web_screen_no_screen")
+	}
+	home.Get().UnhideAllSlideshow()
+	slog.Info("setup page: all slideshow items unhidden")
 	return ""
 }
 

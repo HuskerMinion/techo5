@@ -33,6 +33,8 @@ var sectionFor = map[string]string{
 	"calendar-remove": "calendar",
 	"theme-colors":    "themes",
 	"photosource":     "screen", "photosource-pick": "screen",
+	"photosource-add": "screen", "photosource-remove": "screen",
+	"photosource-unhide": "screen", "photosource-unhide-all": "screen",
 	"font-remove": "fonts",
 	"deckobs":     "deck", "deckgrid": "deck", "deckpage": "deck", "deckpc": "deck",
 	"immich-album": "immich", "immich-show": "immich", "immich-forget": "immich",

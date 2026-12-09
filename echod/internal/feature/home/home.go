@@ -254,11 +254,13 @@ type Feature struct {
 	slideshowIdleNum *esphome.Number
 
 	// slideshowEveryNum is how long one photo stays up; slideshowFolderTxt names the folder the
-	// photos come from, slideshowSourceTxt edits its source id, slideshowExcludeTxt edits the
-	// excluded folders, and slideshowScanTxt reports what the last gather found.
+	// photos come from, slideshowSourceTxt edits its primary source id, slideshowSourcesTxt edits
+	// extra source ids, slideshowExcludeTxt edits the excluded folders, and slideshowScanTxt reports
+	// what the last gather found.
 	slideshowEveryNum   *esphome.Number
 	slideshowFolderTxt  *esphome.TextSensor
 	slideshowSourceTxt  *esphome.Text
+	slideshowSourcesTxt *esphome.Text
 	slideshowExcludeTxt *esphome.Text
 	slideshowScanTxt    *esphome.TextSensor
 
@@ -277,6 +279,8 @@ type Feature struct {
 	slideshowWeatherSw *esphome.Switch
 	// slideshowCountdownSw draws each photo's time going over the screensaver (#656).
 	slideshowCountdownSw *esphome.Switch
+	// slideshowMemoriesSw turns "On this day" memories and collages on or off.
+	slideshowMemoriesSw *esphome.Switch
 	// immichFavoritesSw, immichPersonTxt, immichFromTxt and immichToTxt narrow an Immich source.
 	immichFavoritesSw *esphome.Switch
 	immichPersonTxt   *esphome.Text
@@ -562,7 +566,8 @@ func (f *Feature) Restore(c config.Config) {
 		f.slideshowEveryNum.Set(float32(slideshowInterval(c.Home.Slideshow) / time.Second))
 		f.slideshowFolderTxt.Set(slideshowFolderName(c.Home.Slideshow.Source))
 		f.slideshowSourceTxt.Set(haTextLimit(c.Home.Slideshow.Source))
-		f.slideshowExcludeTxt.Set(haTextLimit(FormatSlideshowExcludes(c.Home.Slideshow.Exclude)))
+		f.slideshowSourcesTxt.Set(haTextTruncate(FormatSlideshowSources(c.Home.Slideshow.Sources)))
+		f.slideshowExcludeTxt.Set(haTextTruncate(FormatSlideshowExcludes(c.Home.Slideshow.Exclude)))
 		f.slideshowScanTxt.Set(formatSlideshowScan(f.SlideshowScan()))
 		f.slideshowShuffleSw.Set(!c.Home.Slideshow.InOrder)
 		f.slideshowArtSw.Set(c.Home.Slideshow.Art)
@@ -572,6 +577,7 @@ func (f *Feature) Restore(c config.Config) {
 		f.slideshowCaptionSw.Set(c.Home.Slideshow.Caption)
 		f.slideshowWeatherSw.Set(c.Home.Slideshow.Weather)
 		f.slideshowCountdownSw.Set(c.Home.Slideshow.Countdown)
+		f.slideshowMemoriesSw.Set(c.Home.Slideshow.Memories)
 		f.immichFavoritesSw.Set(c.Home.Slideshow.ImmichFavorites)
 		f.immichPersonTxt.Set(c.Home.Slideshow.ImmichPerson)
 		f.immichFromTxt.Set(c.Home.Slideshow.ImmichFrom)

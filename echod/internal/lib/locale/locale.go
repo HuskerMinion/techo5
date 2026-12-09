@@ -7,6 +7,7 @@
 package locale
 
 import (
+	"fmt"
 	"strconv"
 	"strings"
 	"time"
@@ -496,4 +497,104 @@ func UpperRune(lang string, r rune) rune {
 		return unicode.TurkishCase.ToUpper(r)
 	}
 	return unicode.ToUpper(r)
+}
+
+// OnThisDay is the heading for an "On this day" memories collage in lang.
+func OnThisDay(lang string) string {
+	switch lang {
+	case "pt":
+		return "Neste dia"
+	case "ru":
+		return "В этот день"
+	}
+	return Text(lang, "ui_on_this_day")
+}
+
+// YearsAgo formats how many years ago a memory photo was taken ("1 year ago", "8 years ago")
+// following each language's plural rules.
+func YearsAgo(lang string, years int) string {
+	if years < 1 {
+		return ""
+	}
+	// A line of its own under the photo's date, so it starts with a capital where the language has them.
+	s := yearsAgo(lang, years)
+	if r, n := utf8.DecodeRuneInString(s); n > 0 {
+		s = string(unicode.ToUpper(r)) + s[n:]
+	}
+	return s
+}
+
+func yearsAgo(lang string, years int) string {
+	switch lang {
+	case "ca", "ca-valencia":
+		if years == 1 {
+			return "fa 1 any"
+		}
+		return fmt.Sprintf("fa %d anys", years)
+	case "de":
+		if years == 1 {
+			return "vor 1 Jahr"
+		}
+		return fmt.Sprintf("vor %d Jahren", years)
+	case "es":
+		if years == 1 {
+			return "hace 1 año"
+		}
+		return fmt.Sprintf("hace %d años", years)
+	case "fr":
+		if years == 1 {
+			return "il y a 1 an"
+		}
+		return fmt.Sprintf("il y a %d ans", years)
+	case "gl":
+		if years == 1 {
+			return "hai 1 ano"
+		}
+		return fmt.Sprintf("hai %d anos", years)
+	case "it":
+		if years == 1 {
+			return "1 anno fa"
+		}
+		return fmt.Sprintf("%d anni fa", years)
+	case "ja":
+		return fmt.Sprintf("%d年前", years)
+	case "nl":
+		return fmt.Sprintf("%d jaar geleden", years)
+	case "pl":
+		if years == 1 {
+			return "1 rok temu"
+		}
+		if years%10 >= 2 && years%10 <= 4 && (years%100 < 12 || years%100 > 14) {
+			return fmt.Sprintf("%d lata temu", years)
+		}
+		return fmt.Sprintf("%d lat temu", years)
+	case "pt":
+		if years == 1 {
+			return "há 1 ano"
+		}
+		return fmt.Sprintf("há %d anos", years)
+	case "ro":
+		if years == 1 {
+			return "acum 1 an"
+		}
+		if years%100 >= 1 && years%100 <= 19 {
+			return fmt.Sprintf("acum %d ani", years)
+		}
+		return fmt.Sprintf("acum %d de ani", years)
+	case "ru":
+		if years%10 == 1 && years%100 != 11 {
+			return fmt.Sprintf("%d год назад", years)
+		}
+		if years%10 >= 2 && years%10 <= 4 && (years%100 < 12 || years%100 > 14) {
+			return fmt.Sprintf("%d года назад", years)
+		}
+		return fmt.Sprintf("%d лет назад", years)
+	case "tr":
+		return fmt.Sprintf("%d yıl önce", years)
+	default:
+		if years == 1 {
+			return "1 year ago"
+		}
+		return fmt.Sprintf("%d years ago", years)
+	}
 }

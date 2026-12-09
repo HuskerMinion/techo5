@@ -320,6 +320,27 @@ func TestRoundScenesDraw(t *testing.T) {
 			eq: &eqView{level: night, peak: nightPk, night: true, style: style, phase: "replying"}}
 	}
 
+	// Slideshow pass 2 previews: long-press hide sheet (screensaver and background), memories collage,
+	// and memory single photo caption.
+	spotPhoto := image.NewRGBA(image.Rect(0, 0, side, side))
+	for y := range side {
+		for x := range side {
+			spotPhoto.SetRGBA(x, y, color.RGBA{uint8(x * 200 / side), uint8(y * 160 / side), 110, 255})
+		}
+	}
+	scenes["slideshow-hide-sheet"] = roundScene{now: at, phase: "idle",
+		slideshowScreensaver: spotPhoto, slideshowOverlay: config.SlideshowOverlayOff,
+		photoHide: &photoHideView{photoID: "media-source://media_source/local/trips/p1.jpg", folderID: "media-source://media_source/local/trips"}}
+	scenes["slideshow-hide-sheet-bg"] = roundScene{now: at, phase: "idle", weather: sky,
+		slideshow: spotPhoto,
+		photoHide: &photoHideView{photoID: "media-source://media_source/local/trips/p1.jpg", folderID: "media-source://media_source/local/trips", fromBg: true}}
+	scenes["slideshow-collage"] = roundScene{now: at, phase: "idle",
+		slideshowScreensaver: spotPhoto, slideshowOverlay: config.SlideshowOverlayOff,
+		slideshowCollageTitle: home.CollageTitle("en", []int{2023, 2020, 2018})}
+	scenes["slideshow-memory-caption"] = roundScene{now: at, phase: "idle",
+		slideshowScreensaver: spotPhoto, slideshowOverlay: config.SlideshowOverlayOff,
+		slideshowCaptions: []home.PhotoCaption{{Place: "Omaha", When: time.Date(2018, 9, 16, 12, 0, 0, 0, time.Local), YearsAgo: 8}}}
+
 	dir := os.Getenv("SPOT_PREVIEW")
 	for name, s := range scenes {
 		img := image.NewRGBA(image.Rect(0, 0, side, side))

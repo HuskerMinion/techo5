@@ -39,6 +39,7 @@ func (r *roundRenderer) slideshowScreensaverFace(s roundScene) {
 	if s.slideshowOverlay == config.SlideshowOverlayOff {
 		draw.Draw(r.dst, r.dst.Rect, s.slideshowScreensaver, s.slideshowScreensaver.Bounds().Min, draw.Src)
 		r.artWeather(s)
+		r.collageTitleSpot(s)
 		if len(s.slideshowCaptions) > 0 {
 			// No wash with no clock, and none for the words alone: readable.go darkens just under them.
 			r.readableOver(s.slideshowScreensaver, colBackground, 0, func() { r.photoCaption(s.slideshowCaptions, false) })
@@ -48,6 +49,7 @@ func (r *roundRenderer) slideshowScreensaverFace(s roundScene) {
 	// Washed as the background is, and kept for the second when it is the weather art (washedArt).
 	r.washed.lay(r.dst, s.slideshowScreensaver, color.RGBA{colBackground.R, colBackground.G, colBackground.B, slideshowWash})
 	r.artWeather(s)
+	r.collageTitleSpot(s)
 	// The clock wanders a few pixels against image retention, as the clock face does
 	// (clock_drift_spot.go); the photos change under it, the clock would not.
 	r.drifted(spotClockDrift(s.now, false), func() {
@@ -88,18 +90,38 @@ const (
 	countdownFill  = 110
 )
 
+// collageTitleSpot writes the "On this day · 2018 · 2015" title centered inside the top band
+// reserved for a Spot memories collage, or near the foot when the small clock sits at the top.
+func (r *roundRenderer) collageTitleSpot(s roundScene) {
+	if s.slideshowCollageTitle == "" {
+		return
+	}
+	y, maxW := 70, 280
+	if s.slideshowScreensaver != nil &&
+		s.slideshowOverlay == config.SlideshowOverlaySmall &&
+		s.slideshowClockAt == "" {
+		y, maxW = side-46, 240
+	}
+	r.centered(r.tiny, clip(r.tiny, r, s.slideshowCollageTitle, maxW), y, colText)
+}
+
 // photoCaption writes when and where the photo was taken, centered low on the face where the circle
-// is still wide enough for it: the place, and the day under it. top has it high on the face instead,
-// for a clock along the foot (#573), the place still over the day.
+// is still wide enough for it: the place, the day under it, and for a memory photo how many years
+// ago it was taken. top has it high on the face instead, for a clock along the foot (#573).
 func (r *roundRenderer) photoCaption(caps []home.PhotoCaption, top bool) {
 	if len(caps) == 0 {
 		return
 	}
 	c := caps[0]
+	maxW := side*2/3 - 2*spotDriftAcross
 	if top {
 		y := 100
+		if c.YearsAgo > 0 {
+			r.centered(r.tiny, clip(r.tiny, r, locale.YearsAgo(screenLang(), c.YearsAgo), maxW), y, colText)
+			y += 28
+		}
 		if c.Place != "" {
-			r.centered(r.tiny, clip(r.tiny, r, c.Place, side*2/3-2*spotDriftAcross), y, colText)
+			r.centered(r.tiny, clip(r.tiny, r, c.Place, maxW), y, colText)
 			y += 28
 		}
 		if !c.When.IsZero() {
@@ -108,13 +130,17 @@ func (r *roundRenderer) photoCaption(caps []home.PhotoCaption, top bool) {
 		return
 	}
 	y := side - 60
+	if c.YearsAgo > 0 {
+		r.centered(r.tiny, clip(r.tiny, r, locale.YearsAgo(screenLang(), c.YearsAgo), maxW), y, colText)
+		y -= 28
+	}
 	if !c.When.IsZero() {
 		r.centered(r.tiny, locale.PhotoDate(c.When, screenLang()), y, colText)
 		y -= 28
 	}
 	if c.Place != "" {
 		// Clipped short of the circle by the clock's drift either side, which moves it too.
-		r.centered(r.tiny, clip(r.tiny, r, c.Place, side*2/3-2*spotDriftAcross), y, colText)
+		r.centered(r.tiny, clip(r.tiny, r, c.Place, maxW), y, colText)
 	}
 }
 

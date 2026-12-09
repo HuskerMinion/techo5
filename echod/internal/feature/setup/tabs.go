@@ -255,7 +255,10 @@ var tabFor = map[string]string{
 	"alarm_add": "alarms", "alarm_edit": "alarms", "alarm_prefs": "alarms",
 	"timer_cancel": "alarms", "snoozes_cancel": "alarms", "haalarms": "alarms",
 
-	"screen": "screen", "photosource": "screen", "photosource-pick": "screen", "themes": "screen", "theme-colors": "screen", "font-remove": "screen", "fonts": "screen",
+	"screen": "screen", "photosource": "screen", "photosource-pick": "screen",
+	"photosource-add": "screen", "photosource-remove": "screen",
+	"photosource-unhide": "screen", "photosource-unhide-all": "screen",
+	"themes": "screen", "theme-colors": "screen", "font-remove": "screen", "fonts": "screen",
 	"dashpanel": "screen", "dashboard": "screen", "calendar-look": "screen", "todo": "screen",
 	"immich": "screen", "immich-album": "screen", "immich-show": "screen", "immich-forget": "screen",
 	"photos-remove": "screen", "photos": "screen", "video": "screen",

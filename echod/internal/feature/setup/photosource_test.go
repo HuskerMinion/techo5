@@ -212,3 +212,121 @@ func TestPhotoParentIDAndScanLine(t *testing.T) {
 		t.Errorf("no-leftout scan line = %q", got)
 	}
 }
+
+func TestPhotoSourceMultiSourceMemoriesAndHiddenPosts(t *testing.T) {
+	if !hasScreen {
+		t.Skip("Show and Spot only")
+	}
+	f, c := in(t)
+	SetScreen(&ScreenChoices{
+		Styles:  []string{"Classic"},
+		Current: func() int { return 0 },
+		Choose:  func(int) {},
+	})
+	t.Cleanup(func() {
+		SetScreen(nil)
+		photoFolders.forget()
+	})
+
+	primary := "media-source://media_source/photos/."
+	extra := "media-source://media_source/trips/."
+	tree := map[string]hass.Media{
+		primary: {Title: "photos", ID: primary, CanExpand: true},
+		extra:   {Title: "trips", ID: extra, CanExpand: true},
+	}
+	oldBrowse := browsePhotoFolder
+	browsePhotoFolder = func(_ context.Context, id string) (hass.Media, error) {
+		if m, ok := tree[id]; ok {
+			return m, nil
+		}
+		return hass.Media{}, errors.New("not found")
+	}
+	t.Cleanup(func() { browsePhotoFolder = oldBrowse })
+
+	home.Get().SetSlideshowSource(primary)
+
+	// Picker on another folder shows "Add this folder too" beside "Use this folder".
+	pickerBody := get(f, "/setup?tab=screen&folder="+url.QueryEscape(extra), c).Body.String()
+	for _, want := range []string{
+		`name="what" value="photosource-pick"`,
+		`name="what" value="photosource-add"`,
+		"Use this folder",
+		"Add this folder too",
+	} {
+		if !strings.Contains(pickerBody, want) {
+			t.Errorf("picker missing %q", want)
+		}
+	}
+
+	// Add extra source via photosource-add.
+	to := post(t, f, c, url.Values{"what": {"photosource-add"}, "source": {extra}})
+	if to.Query().Get("tab") != "screen" || to.Query().Get("saved") != "1" {
+		t.Fatalf("photosource-add redirected to %s", to)
+	}
+	if got := config.Get().Home.Slideshow.Sources; !slices.Equal(got, []string{extra}) {
+		t.Fatalf("Sources = %q, want [%s]", got, extra)
+	}
+
+	// Turn on memories via photosource post.
+	to = post(t, f, c, url.Values{"what": {"photosource"}, "subfolders": {"yes"}, "memories": {"yes"}})
+	if to.Query().Get("saved") != "1" {
+		t.Fatalf("photosource memories save redirected to %s", to)
+	}
+	if !config.Get().Home.Slideshow.Memories {
+		t.Error("memories=yes did not save Memories=true")
+	}
+
+	// Seed hidden items and verify setup page renders the sources list, memories checkbox, and hidden list.
+	h1 := "media-source://media_source/photos/Vacation/bad.jpg"
+	h2 := "media-source://media_source/photos/Private"
+	sh := config.Get().Home.Slideshow
+	sh.Hidden = []string{h1, h2}
+	if err := config.Set().Home().Slideshow(sh); err != nil {
+		t.Fatal(err)
+	}
+
+	body := get(f, "/setup?tab=screen", c).Body.String()
+	for _, want := range []string{
+		"Sources",
+		`<span class="chip">primary</span>`,
+		`name="what" value="photosource-remove"`,
+		`name="memories" value="yes" style="width:auto" checked`,
+		"Hidden photos and folders",
+		"<strong>bad.jpg</strong>",
+		"in photos/Vacation",
+		"<strong>Private</strong>",
+		`name="what" value="photosource-unhide"`,
+		`name="what" value="photosource-unhide-all"`,
+		"Unhide all",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("screen tab missing %q", want)
+		}
+	}
+
+	// Unhide one item, then unhide all.
+	to = post(t, f, c, url.Values{"what": {"photosource-unhide"}, "id": {h1}})
+	if to.Query().Get("saved") != "1" {
+		t.Fatalf("photosource-unhide redirected to %s", to)
+	}
+	if got := config.Get().Home.Slideshow.Hidden; !slices.Equal(got, []string{h2}) {
+		t.Errorf("Hidden after unhide one = %q, want [%s]", got, h2)
+	}
+
+	to = post(t, f, c, url.Values{"what": {"photosource-unhide-all"}})
+	if to.Query().Get("saved") != "1" {
+		t.Fatalf("photosource-unhide-all redirected to %s", to)
+	}
+	if got := config.Get().Home.Slideshow.Hidden; len(got) != 0 {
+		t.Errorf("Hidden after unhide all = %q, want empty", got)
+	}
+
+	// Remove extra source.
+	to = post(t, f, c, url.Values{"what": {"photosource-remove"}, "source": {extra}})
+	if to.Query().Get("saved") != "1" {
+		t.Fatalf("photosource-remove redirected to %s", to)
+	}
+	if got := config.Get().Home.Slideshow.Sources; len(got) != 0 {
+		t.Errorf("Sources after remove = %q, want empty", got)
+	}
+}

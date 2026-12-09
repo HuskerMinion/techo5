@@ -79,10 +79,27 @@ type ImmichAlbum struct {
 	Photos int    `json:"assetCount"`
 }
 
-// immichAsset is one photo or video, as a search lists it.
+// immichAsset is one photo or video, as a search lists it. Date fields come straight from the
+// search response so "On this day" memories need no per-photo request.
 type immichAsset struct {
-	ID   string `json:"id"`
-	Type string `json:"type"`
+	ID            string `json:"id"`
+	Type          string `json:"type"`
+	LocalDateTime string `json:"localDateTime"`
+	FileCreatedAt string `json:"fileCreatedAt"`
+	Exif          struct {
+		Taken string `json:"dateTimeOriginal"`
+	} `json:"exifInfo"`
+}
+
+// takenDate extracts the photo's taken calendar date from the search listing, preferring
+// localDateTime (the wall-clock time where the photo was taken).
+func (a immichAsset) takenDate() photoDate {
+	for _, s := range []string{a.LocalDateTime, a.Exif.Taken, a.FileCreatedAt} {
+		if d := parseISODate(s); d.HasDay() {
+			return d
+		}
+	}
+	return photoDate{}
 }
 
 // CheckImmichServer says whether an address is one to keep: http or https, a host, no login, query or
@@ -258,22 +275,30 @@ func immichPersonID(ctx context.Context, srv config.Immich, name string) (string
 // immichPhotos lists the photos of a source, ImmichAll or an album, as narrowed by fl, page by page up
 // to max. Videos are left out; every photo is shown as Immich's JPEG preview, whatever it was taken as.
 func immichPhotos(ctx context.Context, srv config.Immich, source string, fl immichFilter, max int) ([]hass.Media, error) {
+	photos, _, err := immichPhotosWithDates(ctx, srv, source, fl, max)
+	return photos, err
+}
+
+// immichPhotosWithDates is immichPhotos plus the taken date each listing entry carried, keyed by
+// photo id, so memories work for Immich without opening photos.
+func immichPhotosWithDates(ctx context.Context, srv config.Immich, source string, fl immichFilter, max int) ([]hass.Media, map[string]photoDate, error) {
 	// Timeline only, so archived photos stay out: Immich's search asks for no visibility of its own,
 	// and with none it answers with the archive as well as the timeline (what it leaves out is only
 	// what is locked).
 	query := map[string]any{"type": "IMAGE", "size": immichPage, "visibility": "timeline"}
 	if id, ok := strings.CutPrefix(source, ImmichAlbumPrefix); ok {
 		if !immichID.MatchString(id) {
-			return nil, errors.New("immich: that is not an album")
+			return nil, nil, errors.New("immich: that is not an album")
 		}
 		query["albumIds"] = []string{id}
 	} else if source != ImmichAll {
-		return nil, errors.New("immich: that is not an Immich source")
+		return nil, nil, errors.New("immich: that is not an Immich source")
 	}
 	if err := fl.ask(ctx, srv, query); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	var out []hass.Media
+	var dates map[string]photoDate
 	// A page that adds nothing ends it, and so do pages enough for max and a few over: a server that
 	// kept saying there was another page of nothing would otherwise be asked until the gathering's time
 	// ran out.
@@ -282,10 +307,10 @@ func immichPhotos(ctx context.Context, srv config.Immich, source string, fl immi
 		query["page"] = page
 		b, err := immichDo(ctx, srv, http.MethodPost, "/api/search/metadata", query, immichListMax)
 		if errors.Is(err, errImmichGone) {
-			return nil, fmt.Errorf("%w (an album since deleted?)", err)
+			return nil, nil, fmt.Errorf("%w (an album since deleted?)", err)
 		}
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		var r struct {
 			Assets struct {
@@ -294,19 +319,26 @@ func immichPhotos(ctx context.Context, srv config.Immich, source string, fl immi
 			} `json:"assets"`
 		}
 		if err := json.Unmarshal(b, &r); err != nil {
-			return nil, errors.New("immich: the photo list was not what Immich sends")
+			return nil, nil, errors.New("immich: the photo list was not what Immich sends")
 		}
 		before := len(out)
 		for _, a := range r.Assets.Items {
 			if a.Type == "IMAGE" && immichID.MatchString(a.ID) && len(out) < max {
-				out = append(out, hass.Media{ID: immichAssetPrefix + a.ID, Kind: "image/jpeg", CanPlay: true})
+				id := immichAssetPrefix + a.ID
+				out = append(out, hass.Media{ID: id, Kind: "image/jpeg", CanPlay: true})
+				if d := a.takenDate(); d.HasDay() {
+					if dates == nil {
+						dates = map[string]photoDate{}
+					}
+					dates[id] = d
+				}
 			}
 		}
 		if r.Assets.NextPage == nil || *r.Assets.NextPage == "" || len(r.Assets.Items) == 0 || len(out) == before {
 			break
 		}
 	}
-	return out, nil
+	return out, dates, nil
 }
 
 // immichTaken is when and where a photo was taken, as Immich has it: when as the clock there said it,
