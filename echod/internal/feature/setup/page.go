@@ -365,6 +365,10 @@ func (f *Feature) save(w http.ResponseWriter, r *http.Request) {
 		problem = removeSound(r)
 	case "wakeword-remove":
 		problem = removeWakeWord(r)
+	case "wakeword-remove-stock":
+		problem = removeStockWakeWord(r)
+	case "wakeword-restore":
+		problem = restoreStockWakeWords()
 	case "hacameras":
 		problem = saveHACameras(r)
 	case "reolink":
@@ -477,6 +481,7 @@ var doneSaid = map[string]string{
 	"scheduled":  "web_storage_done_scheduled",
 	"restarting": "web_storage_done_restarting",
 	"freed":      "web_libraries_done_freed",
+	"restored":   "web_wakewords_done_restored",
 }
 
 // doneWords is what the page says for a redirect's code; anything else is a save.
@@ -519,8 +524,10 @@ func doneCode(what string, r *http.Request) string {
 		return "restarting"
 	case "house-join":
 		return "joining"
-	case "font-remove", "sound-remove", "wakeword-remove", "library-remove":
+	case "font-remove", "sound-remove", "wakeword-remove", "wakeword-remove-stock", "library-remove":
 		return "removed"
+	case "wakeword-restore":
+		return "restored"
 	case "library-clear":
 		return "freed"
 	case "wakeclips-test":

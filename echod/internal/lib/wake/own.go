@@ -29,8 +29,8 @@ import (
 // Both files come from a browser, so neither is trusted. The id they are kept under is made here from
 // the phrase, never from a file name; the manifest is read for the few fields the engine uses and
 // written again rather than kept as sent; and the model has to load and run in the engine before it is
-// put where the engine will find it. Only a model sent this way can be removed from the page: the
-// image's own and Home Assistant's are not the page's to delete.
+// put where the engine will find it. Models sent this way and stock words the image carried can be
+// removed from the page; Home Assistant's are cache that Purge looks after.
 
 const (
 	// MaxOwnModel is the most a model sent from the page may be. The published microWakeWord models
@@ -416,10 +416,11 @@ var folds = map[rune]string{
 }
 
 // AddOwn keeps a model sent from the page and its manifest, and reports the model as the device now
-// has it. The same phrase sent again replaces the one sent before, unless a slot is listening for it
-// (RemoveOwn says how that is known): the engine has the old one loaded and would go on running it. A
-// phrase whose id is already taken by a model the page did not send is refused, so the image's own
-// models and Home Assistant's are never overwritten from here.
+// has it. The same phrase sent again replaces the one sent before, and a phrase matching a stock word
+// the image carried replaces that stock word under the same id (leaving a <id>.removed marker so
+// boot.sh's copy-back skips it), unless a slot is listening for it (RemoveOwn says how that is known):
+// the engine has the old one loaded and would go on running it. A phrase whose id is already taken by
+// a model from Home Assistant is refused.
 func (l *Library) AddOwn(manifestJSON, model []byte, listening func(id string) bool) (Model, error) {
 	m, err := CheckOwn(manifestJSON, model)
 	if err != nil {
@@ -435,12 +436,14 @@ func (l *Library) AddOwn(manifestJSON, model []byte, listening func(id string) b
 
 	var own int
 	var replacing bool
+	var replacingStock bool
 	for _, have := range l.Ours() {
-		if have.ID == m.ID && !have.Uploaded {
-			return Model{}, fmt.Errorf("the device already has a wake word called %s that did not come from this page; change the phrase in the .json", m.ID)
-		}
 		if have.ID == m.ID {
+			if !have.Uploaded && !have.FromImage {
+				return Model{}, fmt.Errorf("the device already has a wake word called %s that did not come from this page; change the phrase in the .json", m.ID)
+			}
 			replacing = true
+			replacingStock = have.FromImage
 		}
 		if have.Uploaded && have.ID != m.ID {
 			own++
@@ -499,18 +502,32 @@ func (l *Library) AddOwn(manifestJSON, model []byte, listening func(id string) b
 			return Model{}, err
 		}
 	}
+	needMarker := replacingStock || hasImageModel(m.ID)
+	_, statErr := os.Stat(removedPath(l.dir, m.ID))
+	hadMarker := statErr == nil
+	if needMarker && !hadMarker {
+		if err := markRemoved(l.dir, m.ID); err != nil {
+			return Model{}, err
+		}
+	}
 	if err := rename(tmp, path); err != nil {
+		if needMarker && !hadMarker {
+			os.Remove(removedPath(l.dir, m.ID))
+		}
 		return Model{}, err
 	}
 	if err := rename(ctmp, filepath.Join(l.dir, m.ID+".json")); err != nil {
 		if restore := putBack(l.dir, path, old); restore != nil {
 			slog.Error("putting back the wake word a failed upload replaced failed", "id", m.ID, "err", restore)
 		}
+		if needMarker && !hadMarker {
+			os.Remove(removedPath(l.dir, m.ID))
+		}
 		return Model{}, err
 	}
 
 	l.Reload()
-	slog.Info("wake word sent from the setup page kept", "id", m.ID, "phrase", m.Phrase, "bytes", len(model))
+	slog.Info("wake word sent from the setup page kept", "id", m.ID, "phrase", m.Phrase, "bytes", len(model), "replaced_stock", replacingStock)
 	got, _ := Find(l.Ours(), m.ID)
 	return got, nil
 }
@@ -534,11 +551,12 @@ func putBack(dir, path string, old []byte) error {
 	return os.Rename(tmp, path)
 }
 
-// RemoveOwn deletes a model the page sent. Anything else is refused: the image's own come back at the
-// next start anyway, and Home Assistant's are cache that Purge already looks after. So is one a slot is
-// listening for, by listening (the saved selection) or by a selection under way (Ensure): the engine
-// has it loaded, and the device would go on listening for a word it no longer lists. The check is made
-// under muOwn, which a selection takes too, so one cannot slip in between the check and the delete.
+// RemoveOwn deletes a model the page sent. If it replaced a stock word the image carries, the removal
+// marker is cleared and the stock word is copied back from ImageDir so the device returns to it. A
+// model a slot is listening for is refused, by listening (the saved selection) or by a selection under
+// way (Ensure): the engine has it loaded, and the device would go on listening for a word it no longer
+// lists. The check is made under muOwn, which a selection takes too, so one cannot slip in between the
+// check and the delete.
 func (l *Library) RemoveOwn(id string, listening func(id string) bool) error {
 	if !safename.OK(id) {
 		return errors.New("that is not one of the wake words sent from this page")
@@ -556,8 +574,244 @@ func (l *Library) RemoveOwn(id string, listening func(id string) bool) error {
 	if err := remove(l.dir, m); err != nil {
 		return err
 	}
+	if err := os.Remove(removedPath(l.dir, id)); err != nil && !os.IsNotExist(err) {
+		l.Reload()
+		return err
+	}
+	restored := false
+	if hasImageModel(id) {
+		if err := copyStock(ImageDir, l.dir, id); err != nil {
+			l.Reload()
+			return err
+		}
+		restored = true
+	}
 	l.Reload()
-	slog.Info("wake word sent from the setup page removed", "id", m.ID, "phrase", m.Phrase)
+	if restored {
+		slog.Info("wake word sent from the setup page removed; stock word put back", "id", m.ID, "phrase", m.Phrase)
+	} else {
+		slog.Info("wake word sent from the setup page removed", "id", m.ID, "phrase", m.Phrase)
+	}
+	return nil
+}
+
+// RemoveStock deletes a stock wake word the image carried and writes a <id>.removed marker beside the
+// models so boot.sh's copy-back skips it across reboots. Held to the same in-use guard as RemoveOwn.
+func (l *Library) RemoveStock(id string, listening func(id string) bool) error {
+	if !safename.OK(id) {
+		return errors.New("that is not one of the device's stock wake words")
+	}
+	l.muOwn.Lock()
+	defer l.muOwn.Unlock()
+
+	m, ok := Find(l.Ours(), id)
+	if !ok || !m.FromImage {
+		return errors.New("that is not one of the device's stock wake words")
+	}
+	if l.inUse(id, listening) {
+		return ErrListening
+	}
+	_, statErr := os.Stat(removedPath(l.dir, id))
+	hadMarker := statErr == nil
+	if !hadMarker {
+		if err := markRemoved(l.dir, id); err != nil {
+			return err
+		}
+	}
+	if err := remove(l.dir, m); err != nil {
+		if !hadMarker {
+			os.Remove(removedPath(l.dir, id))
+		}
+		return err
+	}
+	l.Reload()
+	slog.Info("stock wake word removed", "id", m.ID, "phrase", m.Phrase)
+	return nil
+}
+
+// RestoreStock clears every <id>.removed marker in the model directory and copies any missing stock
+// wake words back from ImageDir now. Words already present in the directory (such as a stock word
+// replaced by an upload) are left alone. Returns how many stock words were copied back.
+func (l *Library) RestoreStock() (int, error) {
+	l.muOwn.Lock()
+	defer l.muOwn.Unlock()
+
+	var firstErr error
+	var cleared bool
+	entries, err := os.ReadDir(l.dir)
+	if err != nil && !os.IsNotExist(err) {
+		return 0, err
+	}
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), removedSuffix) {
+			continue
+		}
+		if err := os.Remove(filepath.Join(l.dir, e.Name())); err != nil && !os.IsNotExist(err) {
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
+		}
+		cleared = true
+	}
+
+	copied := 0
+	if src := ImageDir; src != "" {
+		stock, err := os.ReadDir(src)
+		if err != nil && !os.IsNotExist(err) {
+			if firstErr == nil {
+				firstErr = err
+			}
+		} else if len(stock) > 0 {
+			if err := os.MkdirAll(l.dir, 0o755); err != nil {
+				if firstErr == nil {
+					firstErr = err
+				}
+			} else {
+				for _, e := range stock {
+					if e.IsDir() || filepath.Ext(e.Name()) != ".tflite" {
+						continue
+					}
+					id := strings.TrimSuffix(e.Name(), ".tflite")
+					if !safename.OK(id) {
+						continue
+					}
+					if _, err := os.Stat(modelPath(l.dir, id)); err == nil {
+						continue
+					}
+					if err := copyStock(src, l.dir, id); err != nil {
+						slog.Error("putting back a stock wake word failed", "id", id, "err", err)
+						if firstErr == nil {
+							firstErr = err
+						}
+						continue
+					}
+					copied++
+				}
+			}
+		}
+	}
+
+	if copied > 0 {
+		l.Reload()
+		slog.Info("stock wake words put back from the image", "models", copied)
+	} else if cleared {
+		slog.Info("removed stock wake word markers cleared")
+	}
+	return copied, firstErr
+}
+
+// HasMissingStock reports whether any stock wake word was removed (a <id>.removed marker with no
+// model installed under that id) or is present in ImageDir and missing from the device's model
+// directory.
+func (l *Library) HasMissingStock() bool {
+	installed := map[string]bool{}
+	entries, err := os.ReadDir(l.dir)
+	if err != nil && !os.IsNotExist(err) {
+		return false
+	}
+	var markers []string
+	for _, e := range entries {
+		if e.IsDir() {
+			continue
+		}
+		name := e.Name()
+		switch {
+		case strings.HasSuffix(name, ".tflite"):
+			installed[strings.TrimSuffix(name, ".tflite")] = true
+		case strings.HasSuffix(name, removedSuffix):
+			markers = append(markers, strings.TrimSuffix(name, removedSuffix))
+		}
+	}
+	for _, id := range markers {
+		if !installed[id] {
+			return true
+		}
+	}
+	if src := ImageDir; src != "" {
+		stock, err := os.ReadDir(src)
+		if err == nil {
+			for _, e := range stock {
+				if !e.IsDir() && strings.HasSuffix(e.Name(), ".tflite") {
+					id := strings.TrimSuffix(e.Name(), ".tflite")
+					if safename.OK(id) && !installed[id] {
+						return true
+					}
+				}
+			}
+		}
+	}
+	return false
+}
+
+// removedSuffix marks a stock wake word the owner removed or replaced on the setup page, so boot.sh
+// does not copy it back from ImageDir on the next start.
+const removedSuffix = ".removed"
+
+func removedPath(dir, id string) string { return filepath.Join(dir, id+removedSuffix) }
+
+func markRemoved(dir, id string) error {
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	tmp, err := writeTemp(dir, nil)
+	if err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, removedPath(dir, id)); err != nil {
+		os.Remove(tmp)
+		return err
+	}
+	return nil
+}
+
+func hasImageModel(id string) bool {
+	if ImageDir == "" || !safename.OK(id) {
+		return false
+	}
+	_, err := os.Stat(modelPath(ImageDir, id))
+	return err == nil
+}
+
+// copyStock copies a stock wake word's .tflite and optional .json from srcDir into dstDir through
+// temporary files, model first and manifest second.
+func copyStock(srcDir, dstDir, id string) error {
+	model, err := os.ReadFile(modelPath(srcDir, id))
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(dstDir, 0o755); err != nil {
+		return err
+	}
+	mtmp, err := writeTemp(dstDir, model)
+	if err != nil {
+		return err
+	}
+	defer os.Remove(mtmp)
+
+	var ctmp string
+	man, err := os.ReadFile(filepath.Join(srcDir, id+".json"))
+	switch {
+	case err == nil:
+		ctmp, err = writeTemp(dstDir, man)
+		if err != nil {
+			return err
+		}
+		defer os.Remove(ctmp)
+	case !os.IsNotExist(err):
+		return err
+	}
+
+	dstModel := modelPath(dstDir, id)
+	if err := os.Rename(mtmp, dstModel); err != nil {
+		return err
+	}
+	if ctmp != "" {
+		if err := os.Rename(ctmp, filepath.Join(dstDir, id+".json")); err != nil {
+			os.Remove(dstModel)
+			return err
+		}
+	}
 	return nil
 }
 

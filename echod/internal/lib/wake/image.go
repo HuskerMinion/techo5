@@ -1,6 +1,11 @@
 package wake
 
-import "github.com/HuskerMinion/techo5/echod/internal/config"
+import (
+	"crypto/sha256"
+	"encoding/hex"
+
+	"github.com/HuskerMinion/techo5/echod/internal/config"
+)
 
 // The wake words the image carries are copied into the model directory beside everything else (the
 // Linux images at boot, from /usr/share/techo5/models; the Fire OS installer when it provisions a
@@ -51,3 +56,17 @@ func activeFromImage(id, hash string) bool {
 }
 
 func isRetired(hash string) bool { return retired[hash] }
+
+// RegisterShippedForTests marks model's bytes as a shipped image wake word for the length of a test
+// outside this package, and returns a cleanup that undoes it.
+func RegisterShippedForTests(model []byte) (restore func()) {
+	sum := sha256.Sum256(model)
+	hash := hex.EncodeToString(sum[:])
+	was := shipped[hash]
+	shipped[hash] = true
+	return func() {
+		if !was {
+			delete(shipped, hash)
+		}
+	}
+}

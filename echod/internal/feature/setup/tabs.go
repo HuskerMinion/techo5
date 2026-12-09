@@ -265,7 +265,7 @@ var tabFor = map[string]string{
 
 	"brain": "voice", "replyplayer": "voice", "realtime": "voice", "listening": "voice",
 	"house": "voice", "house-add": "voice", "house-send": "voice", "house-cancel": "voice", "house-decline": "voice", "house-join": "voice", "house-join-stop": "voice",
-	"phonebook": "voice", "wakecall": "voice", "wakeword-remove": "voice",
+	"phonebook": "voice", "wakecall": "voice", "wakeword-remove": "voice", "wakeword-remove-stock": "voice", "wakeword-restore": "voice",
 	"wakewords": "voice", "takes": "voice", "history": "voice", "wakeclips": "voice", "wakeclips-test": "voice", "wakeclips-trust": "voice", "wakeclips-keep": "voice", "scores": "voice",
 
 	"alarm_add": "alarms", "alarm_edit": "alarms", "alarm_prefs": "alarms",

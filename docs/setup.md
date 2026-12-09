@@ -2066,13 +2066,25 @@ before TECHO5 scored it this way moves over by itself the next time the device c
 **Wake word threshold** may want setting again.
 
 Only microWakeWord models are taken (`"type": "micro"` in the `.json`), with a `.tflite` of at most
-1 MB, and up to 20 sent this way. **Remove** takes one sent from the page off the device; the wake
-words that came with the device or from Home Assistant can't be removed there. A wake word the device
-is listening for can't be removed or sent again either: pick another one first. Neither can one
-chosen as the [stop word](#two-wake-words-two-assistants), the [volume down
+1 MB, and up to 20 sent this way. **Remove** takes a word sent from the page or a stock word that
+came with the device off the device; words downloaded from Home Assistant aren't removed there (use
+**Purge cache** in Home Assistant to clear unused words downloaded from Home Assistant — it leaves
+the stock words, words sent from the setup page, and any word currently in use alone). A removed
+stock word stays gone across reboots; **Put the stock words back** brings any missing stock words
+back from the image straight away without touching your own words (on TECHO5 Panel there is no
+on-device image copy, so only the removal markers are cleared there).
+
+You can also replace a stock word with one of your own: sending a model whose phrase matches a stock
+word's id (for example "Hey Jarvis", `hey_jarvis`) replaces the stock file under that same id, so
+Home Assistant's Voice Support still matches it by id. Removing that upload brings the stock word
+back.
+
+A wake word the device is listening for can't be removed or replaced: pick another one first.
+Neither can one chosen as the [stop word](#two-wake-words-two-assistants), the [volume down
 word](#the-volume-down-word), the [volume up or next song word](#the-volume-up-and-next-song-words)
 or the [hang-up word](phone.md#a-hang-up-word), even while it's off (for being a wake word too, or
-with no music or call): set that word's list to **None**, **Stop** or another word first. The page says "listening for that wake word" in each case.
+with no music or call): set that word's list to **None**, **Stop** or another word first. The page
+says "listening for that wake word" in each case.
 
 Or, through Home Assistant:
 

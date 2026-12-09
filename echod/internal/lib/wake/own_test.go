@@ -352,3 +352,218 @@ func TestAFailedReplacementLeavesTheOneBefore(t *testing.T) {
 		t.Error("a model with no manifest was left behind")
 	}
 }
+
+// installStock puts a stand-in for an image stock word into dstDir (and stockDir when non-empty),
+// registering its sha256 in shipped for the length of the test.
+func installStock(t *testing.T, dstDir, stockDir, id, phrase string, data []byte) {
+	t.Helper()
+	t.Cleanup(RegisterShippedForTests(data))
+	man := fmt.Sprintf(`{"type":"micro","wake_word":%q,"model":%q,"trained_languages":["en"]}`, phrase, id+".tflite")
+	for _, d := range []string{dstDir, stockDir} {
+		if d == "" {
+			continue
+		}
+		if err := os.WriteFile(filepath.Join(d, id+".tflite"), data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(d, id+".json"), []byte(man), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// A stock wake word can be removed unless in use, leaving a <id>.removed marker so boot.sh skips it;
+// RestoreStock clears the markers and copies missing stock words back from ImageDir without touching
+// uploaded replacements.
+func TestRemoveAndRestoreStockWakeWord(t *testing.T) {
+	dir := t.TempDir()
+	stockDir := t.TempDir()
+	wasImageDir := ImageDir
+	ImageDir = stockDir
+	t.Cleanup(func() { ImageDir = wasImageDir })
+
+	alexaBytes := []byte("stock alexa bytes")
+	jarvisBytes := []byte("stock hey_jarvis bytes")
+	installStock(t, dir, stockDir, "alexa", "Alexa", alexaBytes)
+	installStock(t, dir, stockDir, "hey_jarvis", "Hey Jarvis", jarvisBytes)
+	put(t, dir, "ha_word", `{"wake_word":"HA Word","techo5_home_assistant":true}`, 80)
+
+	l := NewLibrary(dir)
+	if l.HasMissingStock() {
+		t.Fatal("HasMissingStock is true when every stock word is present")
+	}
+
+	// Refused while a slot, stop/volume/hang-up word or an in-flight selection uses it.
+	if err := l.RemoveStock("alexa", func(id string) bool { return id == "alexa" }); !errors.Is(err, ErrListening) {
+		t.Errorf("removed stock word while listening: %v", err)
+	}
+	l.Ensure([]string{"alexa"})
+	if err := l.RemoveStock("alexa", nil); !errors.Is(err, ErrListening) {
+		t.Errorf("removed stock word while selecting: %v", err)
+	}
+	l.Loaded(nil)
+
+	// Non-stock words and path names are refused.
+	for _, id := range []string{"ha_word", "", "../alexa", "missing"} {
+		if err := l.RemoveStock(id, nil); err == nil {
+			t.Errorf("RemoveStock(%q) succeeded", id)
+		}
+	}
+
+	if err := l.RemoveStock("alexa", nil); err != nil {
+		t.Fatalf("RemoveStock(alexa): %v", err)
+	}
+	if _, ok := Find(l.Ours(), "alexa"); ok {
+		t.Error("alexa still listed after RemoveStock")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "alexa.tflite")); !os.IsNotExist(err) {
+		t.Error("alexa.tflite still on disk")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "alexa.json")); !os.IsNotExist(err) {
+		t.Error("alexa.json still on disk")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "alexa.removed")); err != nil {
+		t.Errorf("alexa.removed marker missing: %v", err)
+	}
+	if !l.HasMissingStock() {
+		t.Error("HasMissingStock is false after removing a stock word")
+	}
+
+	// Replace hey_jarvis with an upload, then restore stock words: alexa comes back, uploaded hey_jarvis stays.
+	upBytes := realModel(t)
+	if _, err := l.AddOwn([]byte(`{"type":"micro","wake_word":"Hey Jarvis","micro":{}}`), upBytes, nil); err != nil {
+		t.Fatalf("replacing hey_jarvis: %v", err)
+	}
+	copied, err := l.RestoreStock()
+	if err != nil {
+		t.Fatalf("RestoreStock: %v", err)
+	}
+	if copied != 1 {
+		t.Errorf("RestoreStock copied %d, want 1 (alexa only)", copied)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "alexa.removed")); !os.IsNotExist(err) {
+		t.Error("alexa.removed marker survived RestoreStock")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "hey_jarvis.removed")); !os.IsNotExist(err) {
+		t.Error("hey_jarvis.removed marker survived RestoreStock")
+	}
+	gotAlexa, ok := Find(l.Ours(), "alexa")
+	if !ok || !gotAlexa.FromImage || gotAlexa.Uploaded {
+		t.Errorf("restored alexa = (%+v, %v), want FromImage", gotAlexa, ok)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "alexa.tflite")); !bytes.Equal(b, alexaBytes) {
+		t.Error("restored alexa bytes differ from stock")
+	}
+	gotJarvis, ok := Find(l.Ours(), "hey_jarvis")
+	if !ok || !gotJarvis.Uploaded || gotJarvis.FromImage {
+		t.Errorf("hey_jarvis after RestoreStock = (%+v, %v), want Uploaded untouched", gotJarvis, ok)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "hey_jarvis.tflite")); !bytes.Equal(b, upBytes) {
+		t.Error("RestoreStock overwrote uploaded hey_jarvis")
+	}
+	if l.HasMissingStock() {
+		t.Error("HasMissingStock is still true after RestoreStock")
+	}
+}
+
+// Uploading a phrase whose id matches a stock word replaces it under the same id and leaves a
+// <id>.removed marker; removing that upload clears the marker and copies the stock word back.
+func TestReplaceStockWakeWordAndRestoreOnRemove(t *testing.T) {
+	dir := t.TempDir()
+	stockDir := t.TempDir()
+	wasImageDir := ImageDir
+	ImageDir = stockDir
+	t.Cleanup(func() { ImageDir = wasImageDir })
+
+	jarvisBytes := []byte("stock hey_jarvis bytes")
+	installStock(t, dir, stockDir, "hey_jarvis", "Hey Jarvis", jarvisBytes)
+
+	l := NewLibrary(dir)
+	upManifest := []byte(`{"type":"micro","wake_word":"Hey Jarvis","micro":{"sliding_window_size":5,"feature_step_size":10}}`)
+	upBytes := realModel(t)
+
+	// In-use guard applies when replacing a stock word too.
+	if _, err := l.AddOwn(upManifest, upBytes, func(id string) bool { return id == "hey_jarvis" }); err == nil || !strings.Contains(err.Error(), "listening") {
+		t.Errorf("replaced stock word while in use: %v", err)
+	}
+
+	m, err := l.AddOwn(upManifest, upBytes, nil)
+	if err != nil {
+		t.Fatalf("AddOwn replacing stock word: %v", err)
+	}
+	if m.ID != "hey_jarvis" || !m.Uploaded || m.FromImage {
+		t.Errorf("replaced model = %+v, want id hey_jarvis Uploaded=true FromImage=false", m)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "hey_jarvis.removed")); err != nil {
+		t.Errorf("hey_jarvis.removed marker missing after replace: %v", err)
+	}
+	if l.HasMissingStock() {
+		t.Error("HasMissingStock is true when stock word was replaced rather than removed")
+	}
+	if gone, _ := l.Purge(nil); gone != 0 {
+		t.Errorf("Purge deleted %d models, want 0", gone)
+	}
+
+	// Removing the replacement clears the marker and restores the stock word from ImageDir.
+	if err := l.RemoveOwn("hey_jarvis", nil); err != nil {
+		t.Fatalf("RemoveOwn on stock replacement: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "hey_jarvis.removed")); !os.IsNotExist(err) {
+		t.Error("hey_jarvis.removed survived RemoveOwn")
+	}
+	restored, ok := Find(l.Ours(), "hey_jarvis")
+	if !ok || !restored.FromImage || restored.Uploaded {
+		t.Errorf("after removing replacement: (%+v, %v), want stock word back", restored, ok)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "hey_jarvis.tflite")); !bytes.Equal(b, jarvisBytes) {
+		t.Error("restored hey_jarvis bytes do not match stock")
+	}
+}
+
+// On builds with no image copy directory (the Panel build), only the marker and listing sides apply:
+// removing writes the marker, replacing writes it, removing a replacement clears it, and RestoreStock
+// clears markers cleanly without failing.
+func TestStockWordsWithoutImageDir(t *testing.T) {
+	dir := t.TempDir()
+	wasImageDir := ImageDir
+	ImageDir = ""
+	t.Cleanup(func() { ImageDir = wasImageDir })
+
+	installStock(t, dir, "", "alexa", "Alexa", []byte("panel alexa bytes"))
+	installStock(t, dir, "", "hey_jarvis", "Hey Jarvis", []byte("panel jarvis bytes"))
+
+	l := NewLibrary(dir)
+	if err := l.RemoveStock("alexa", nil); err != nil {
+		t.Fatalf("RemoveStock: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "alexa.removed")); err != nil {
+		t.Errorf("alexa.removed missing: %v", err)
+	}
+	if !l.HasMissingStock() {
+		t.Error("HasMissingStock false after RemoveStock")
+	}
+
+	if _, err := l.AddOwn([]byte(`{"type":"micro","wake_word":"Hey Jarvis","micro":{}}`), realModel(t), nil); err != nil {
+		t.Fatalf("AddOwn replacing hey_jarvis: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "hey_jarvis.removed")); err != nil {
+		t.Errorf("hey_jarvis.removed missing: %v", err)
+	}
+	if err := l.RemoveOwn("hey_jarvis", nil); err != nil {
+		t.Fatalf("RemoveOwn: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "hey_jarvis.removed")); !os.IsNotExist(err) {
+		t.Error("hey_jarvis.removed survived RemoveOwn")
+	}
+
+	copied, err := l.RestoreStock()
+	if err != nil || copied != 0 {
+		t.Errorf("RestoreStock = (%d, %v), want (0, nil)", copied, err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "alexa.removed")); !os.IsNotExist(err) {
+		t.Error("alexa.removed survived RestoreStock")
+	}
+	if l.HasMissingStock() {
+		t.Error("HasMissingStock still true after RestoreStock")
+	}
+}

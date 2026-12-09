@@ -1,6 +1,8 @@
 package wake
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"os"
 	"path/filepath"
 	"testing"
@@ -149,5 +151,58 @@ func TestRemoveDeletesTheManifestFirst(t *testing.T) {
 	}
 	if _, err := os.Stat(m.Path); err != nil {
 		t.Error("the model went before its manifest")
+	}
+}
+
+// Stock wake words the image carries (and retired ones left on userdata) are never counted as cache
+// and never deleted by Purge, even when no slot is listening for them.
+func TestPurgeSparesImageWords(t *testing.T) {
+	dir := t.TempDir()
+
+	stockBytes := []byte("stock okay_nabu stand-in")
+	stockSum := sha256.Sum256(stockBytes)
+	stockHash := hex.EncodeToString(stockSum[:])
+	shipped[stockHash] = true
+	t.Cleanup(func() { delete(shipped, stockHash) })
+
+	if err := os.WriteFile(filepath.Join(dir, "okay_nabu.tflite"), stockBytes, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "okay_nabu.json"), []byte(`{"wake_word":"Okay Nabu","model":"okay_nabu.tflite"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	retiredBytes := []byte("retired terminator stand-in")
+	retiredSum := sha256.Sum256(retiredBytes)
+	retiredHash := hex.EncodeToString(retiredSum[:])
+	retired[retiredHash] = true
+	t.Cleanup(func() { delete(retired, retiredHash) })
+	if err := os.WriteFile(filepath.Join(dir, "terminator.tflite"), retiredBytes, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	put(t, dir, "my_word", `{"wake_word":"My Word","techo5_uploaded":true}`, 150)
+	put(t, dir, "ha_in_use", `{"wake_word":"HA In Use","techo5_home_assistant":true}`, 180)
+	put(t, dir, "ha_stale", `{"wake_word":"HA Stale","techo5_home_assistant":true}`, 220)
+
+	stale, bytes := Cached(dir, []string{"ha_in_use"})
+	if len(stale) != 1 || stale[0].ID != "ha_stale" {
+		t.Fatalf("Cached = %+v, want only ha_stale", stale)
+	}
+	if bytes == 0 {
+		t.Error("cached bytes = 0, want ha_stale's size")
+	}
+
+	gone, freed := Purge(dir, []string{"ha_in_use"})
+	if gone != 1 || freed != bytes {
+		t.Errorf("Purge = (%d, %d), want (1, %d)", gone, freed, bytes)
+	}
+	for _, keep := range []string{"okay_nabu.tflite", "okay_nabu.json", "terminator.tflite", "my_word.tflite", "ha_in_use.tflite"} {
+		if _, err := os.Stat(filepath.Join(dir, keep)); err != nil {
+			t.Errorf("%s did not survive purge: %v", keep, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, "ha_stale.tflite")); !os.IsNotExist(err) {
+		t.Error("unused Home Assistant model survived purge")
 	}
 }

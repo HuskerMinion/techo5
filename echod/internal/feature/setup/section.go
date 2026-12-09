@@ -47,8 +47,8 @@ var sectionFor = map[string]string{
 	"addon-release": "addons", "addon-remove": "addons", "addon-check": "addons", "addon-settings": "addons", "addon-library": "addons",
 	"library-add": "libraries", "library-edit": "libraries", "library-remove": "libraries", "library-clear": "libraries", "library-limit": "libraries",
 	"sound-play": "sounds", "sound-remove": "sounds",
-	"wakeword-remove": "wakewords",
-	"wakeclips-test":  "wakeclips", "wakeclips-trust": "wakeclips", "wakeclips-keep": "wakeclips",
+	"wakeword-remove": "wakewords", "wakeword-remove-stock": "wakewords", "wakeword-restore": "wakewords",
+	"wakeclips-test": "wakeclips", "wakeclips-trust": "wakeclips", "wakeclips-keep": "wakeclips",
 }
 
 // sectionOf is the section a form's answer is shown in.

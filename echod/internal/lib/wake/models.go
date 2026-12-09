@@ -64,6 +64,11 @@ type Model struct {
 	// nearly always somebody's own trained model and so runs on the exact front end, like an upload.
 	FromHomeAssistant bool
 
+	// FromImage is whether this file is one the image carried (image.go): neither sent from the setup
+	// page nor downloaded from Home Assistant. Purge cache leaves it alone; the setup page can remove
+	// or replace it.
+	FromImage bool
+
 	// Retired is whether this file is an earlier image's word that is no longer offered for new choices
 	// (image.go): kept only while the device already has it chosen.
 	Retired bool
@@ -167,6 +172,7 @@ func load(dir, id string) Model {
 		Languages: []string{"en"},
 		Kind:      kind,
 		Path:      path,
+		FromImage: fromImage(hash),
 		Retired:   isRetired(hash),
 		Config: microwakeword.Config{
 			SlidingWindowSize: WindowSize,
@@ -210,6 +216,7 @@ func load(dir, id string) Model {
 			m.Config.ModelPath = m.Path
 		}
 	}
+	m.FromImage = !m.Uploaded && !m.FromHomeAssistant && fromImage(hash)
 	m.Retired = !m.Uploaded && !m.FromHomeAssistant && isRetired(hash)
 
 	// Window and step describe the model. probability_cutoff is deliberately ignored: the

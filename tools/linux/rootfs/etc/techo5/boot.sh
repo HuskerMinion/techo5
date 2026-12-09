@@ -173,16 +173,25 @@ if mount -t pstore pstore /sys/fs/pstore 2>/dev/null || [ -d /sys/fs/pstore ]; t
 fi
 # The wake word models the image carries, any this unit does not have yet: a fresh unit gets them
 # all, and one set up before a model joined the image gets it at its next update, so every unit
-# offers the same words. Nothing on the unit is replaced or removed (a purged one comes back here).
-if [ -d /usr/share/techo5/models ]; then
-	mkdir -p /data/misc/techo5/models
+# offers the same words. Nothing on the unit is replaced or removed, and a word the owner removed
+# or replaced on the setup page (<id>.removed) stays gone.
+copy_image_models() {
+	src=$1 dst=$2
+	[ -d "$src" ] || return 0
+	mkdir -p "$dst"
 	n=0
-	for f in /usr/share/techo5/models/*; do
-		[ -e "/data/misc/techo5/models/${f##*/}" ] && continue
-		cp "$f" /data/misc/techo5/models/ && n=$((n + 1))
+	for f in "$src"/*; do
+		[ -e "$f" ] || continue
+		base=${f##*/}
+		[ -e "$dst/$base" ] && continue
+		[ -e "$dst/${base%.*}.removed" ] && continue
+		cp "$f" "$dst/" && n=$((n + 1))
 	done
-	[ $n -gt 0 ] && log "wake word models: $n files added from the image"
-fi
+	if [ $n -gt 0 ]; then
+		log "wake word models: $n files added from the image"
+	fi
+}
+copy_image_models /usr/share/techo5/models /data/misc/techo5/models
 : > /run/boot.log
 
 echo /sbin/mdev > /proc/sys/kernel/hotplug

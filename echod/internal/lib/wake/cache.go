@@ -7,10 +7,11 @@ import (
 	"slices"
 )
 
-// A model on disk is a copy of something Home Assistant serves, so the ones no slot is listening for
-// are cache: deleting one costs a download the next time it is selected, and Home Assistant goes on
-// offering it in the meantime. A model sent from the setup page is not: nothing has a copy to download
-// again, so it is never counted here and only the page removes it.
+// A model on disk downloaded from Home Assistant is cache while no slot is listening for it: deleting
+// one costs a download the next time it is selected, and Home Assistant goes on offering it in the
+// meantime. A model sent from the setup page is not (nothing has a copy to download again), and
+// neither is a stock model the image carried: both are skipped here and only the setup page removes
+// them.
 
 // Cached is the models no slot is using, and the bytes they occupy.
 func Cached(dir string, inUse []string) ([]Model, int64) {
@@ -22,7 +23,7 @@ func Cached(dir string, inUse []string) ([]Model, int64) {
 	var stale []Model
 	var bytes int64
 	for _, m := range models {
-		if m.Uploaded || slices.Contains(inUse, m.ID) {
+		if m.Uploaded || m.FromImage || slices.Contains(inUse, m.ID) {
 			continue
 		}
 		stale = append(stale, m)

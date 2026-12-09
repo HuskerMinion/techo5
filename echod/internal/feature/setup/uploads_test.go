@@ -407,3 +407,178 @@ func TestASoundPackFromThePage(t *testing.T) {
 		t.Error("the loaded sound is not there")
 	}
 }
+
+// Stock wake words on the setup page can be removed (with the same in-use guards as uploads), put back
+// with one action, or replaced by an upload that keeps the stock id and restores the stock word when
+// removed.
+func TestStockWakeWordsFromTheSetupPage(t *testing.T) {
+	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	dir := t.TempDir()
+	stockDir := t.TempDir()
+	wasImageDir := wake.ImageDir
+	wake.ImageDir = stockDir
+	t.Cleanup(func() { wake.ImageDir = wasImageDir })
+
+	alexaBytes := []byte("setup stock alexa")
+	jarvisBytes := []byte("setup stock hey_jarvis")
+	t.Cleanup(wake.RegisterShippedForTests(alexaBytes))
+	t.Cleanup(wake.RegisterShippedForTests(jarvisBytes))
+	for _, s := range []struct {
+		id, phrase string
+		data       []byte
+	}{
+		{"alexa", "Alexa", alexaBytes},
+		{"hey_jarvis", "Hey Jarvis", jarvisBytes},
+	} {
+		man := fmt.Sprintf(`{"type":"micro","wake_word":%q,"model":%q,"trained_languages":["en"]}`, s.phrase, s.id+".tflite")
+		for _, d := range []string{dir, stockDir} {
+			if err := os.WriteFile(filepath.Join(d, s.id+".tflite"), s.data, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(d, s.id+".json"), []byte(man), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	// A Home Assistant word beside them has no Remove button and cannot be removed here.
+	if err := os.WriteFile(filepath.Join(dir, "ha_custom.tflite"), []byte("ha word bytes"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "ha_custom.json"), []byte(`{"wake_word":"HA Custom","techo5_home_assistant":true}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	lib := wake.NewLibrary(dir)
+	wasModels := models
+	models = func() *wake.Library { return lib }
+	t.Cleanup(func() { models = wasModels })
+
+	var reconnects atomic.Int32
+	wasIdle := whenIdle
+	whenIdle = &idleReconnect{busy: func() bool { return false }, emit: func() { reconnects.Add(1) }, look: time.Millisecond}
+	t.Cleanup(func() { whenIdle = wasIdle })
+	settled := func(want int32) bool {
+		for range 1000 {
+			if reconnects.Load() >= want {
+				break
+			}
+			time.Sleep(time.Millisecond)
+		}
+		return reconnects.Load() == want
+	}
+
+	f, c := letInPage(t)
+	rec := httptest.NewRecorder()
+	wakeWordsSection(rec, "tok")
+	body := rec.Body.String()
+	if strings.Count(body, `value="wakeword-remove-stock"`) != 2 {
+		t.Errorf("expected 2 stock Remove forms, got:\n%s", body)
+	}
+	if !strings.Contains(body, "from Home Assistant") || strings.Contains(body, "Put the stock words back") {
+		t.Errorf("unexpected initial section HTML:\n%s", body)
+	}
+
+	// Guards: slot (default slot 0 is alexa), stop word, volume down, volume up, next song, hang-up word.
+	if p := post(t, f, c, url.Values{"what": {"wakeword-remove-stock"}, "id": {"alexa"}}).Query().Get("problem"); !strings.Contains(p, "listening") {
+		t.Errorf("removing stock word in slot 0: %q", p)
+	}
+	if err := config.Set().Wake(0).ID("hey_jarvis"); err != nil {
+		t.Fatal(err)
+	}
+	for name, set := range map[string]func(string) error{
+		"stop":        config.Set().Stop().ID,
+		"volume down": config.Set().VolumeDown().ID,
+		"volume up":   config.Set().VolumeUp().ID,
+		"next song":   config.Set().NextSong().ID,
+		"hang-up":     config.Set().Hangup().ID,
+	} {
+		if err := set("alexa"); err != nil {
+			t.Fatalf("%s set: %v", name, err)
+		}
+		if p := post(t, f, c, url.Values{"what": {"wakeword-remove-stock"}, "id": {"alexa"}}).Query().Get("problem"); !strings.Contains(p, "listening") {
+			t.Errorf("removing stock word used as %s word: %q", name, p)
+		}
+		if err := set(""); err != nil {
+			t.Fatalf("%s clear: %v", name, err)
+		}
+	}
+
+	// Unused stock word removes cleanly, writes marker, and shows Put the stock words back.
+	to := post(t, f, c, url.Values{"what": {"wakeword-remove-stock"}, "id": {"alexa"}})
+	if to.Query().Get("problem") != "" || to.Query().Get("saved") != "removed" {
+		t.Fatalf("remove stock redirected to %s", to)
+	}
+	if !settled(1) {
+		t.Errorf("reconnected %d times after stock remove, want 1", reconnects.Load())
+	}
+	if _, err := os.Stat(filepath.Join(dir, "alexa.removed")); err != nil {
+		t.Errorf("alexa.removed missing: %v", err)
+	}
+
+	rec = httptest.NewRecorder()
+	wakeWordsSection(rec, "tok")
+	if !strings.Contains(rec.Body.String(), "Put the stock words back") || !strings.Contains(rec.Body.String(), `value="wakeword-restore"`) {
+		t.Errorf("Put the stock words back button missing:\n%s", rec.Body.String())
+	}
+
+	// Put the stock words back clears markers and restores alexa immediately.
+	to = post(t, f, c, url.Values{"what": {"wakeword-restore"}})
+	if to.Query().Get("problem") != "" || to.Query().Get("saved") != "restored" {
+		t.Fatalf("restore stock redirected to %s", to)
+	}
+	if !settled(2) {
+		t.Errorf("reconnected %d times after restore, want 2", reconnects.Load())
+	}
+	if _, err := os.Stat(filepath.Join(dir, "alexa.removed")); !os.IsNotExist(err) {
+		t.Error("alexa.removed still present after restore")
+	}
+	if b, err := os.ReadFile(filepath.Join(dir, "alexa.tflite")); err != nil || !bytes.Equal(b, alexaBytes) {
+		t.Errorf("alexa not restored: %v", err)
+	}
+	page := get(f, to.RequestURI(), c).Body.String()
+	if !strings.Contains(page, "Stock words put back.") {
+		t.Errorf("restored banner missing on page")
+	}
+
+	// Replace stock word alexa with an upload (hey_jarvis is in slot 0, so alexa is free).
+	files := map[string]bool{"manifest": true, "model": true}
+	up := func(manifest, body string) *httptest.ResponseRecorder {
+		r := multipartPost("/setup/wakeword", [][2]string{
+			{"token", c.Value}, {"manifest", manifest}, {"model", body},
+		}, files, "alexa", c)
+		w := httptest.NewRecorder()
+		f.serve(w, r)
+		return w
+	}
+	model := stopModel(t)
+	// In-use stock word hey_jarvis cannot be replaced while listening.
+	if w := up(`{"type":"micro","wake_word":"Hey Jarvis","micro":{}}`, model); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "listening") {
+		t.Errorf("replacing in-use stock word: %d %q", w.Code, w.Body.String())
+	}
+	// Free stock word alexa is replaced under the same id.
+	if w := up(`{"type":"micro","wake_word":"Alexa","micro":{}}`, model); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "(alexa)") {
+		t.Fatalf("replacing stock alexa: %d %q", w.Code, w.Body.String())
+	}
+	if !settled(3) {
+		t.Errorf("reconnected %d times after replace, want 3", reconnects.Load())
+	}
+	if _, err := os.Stat(filepath.Join(dir, "alexa.removed")); err != nil {
+		t.Errorf("alexa.removed missing after replace: %v", err)
+	}
+
+	// Removing that upload brings the stock word back.
+	to = post(t, f, c, url.Values{"what": {"wakeword-remove"}, "id": {"alexa"}})
+	if to.Query().Get("problem") != "" || to.Query().Get("saved") != "removed" {
+		t.Fatalf("remove replacement redirected to %s", to)
+	}
+	if !settled(4) {
+		t.Errorf("reconnected %d times after removing replacement, want 4", reconnects.Load())
+	}
+	if _, err := os.Stat(filepath.Join(dir, "alexa.removed")); !os.IsNotExist(err) {
+		t.Error("alexa.removed survived removing replacement")
+	}
+	got, ok := wake.Find(lib.Ours(), "alexa")
+	if !ok || !got.FromImage || got.Uploaded {
+		t.Errorf("alexa after removing replacement = (%+v, %v), want stock word back", got, ok)
+	}
+}
