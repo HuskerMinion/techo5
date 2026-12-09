@@ -184,6 +184,22 @@ func head(w http.ResponseWriter) {
  details.card[open]>summary{border-bottom:1px solid var(--line);border-radius:12px 12px 0 0}
  details.card>.in{margin:0;padding:.9rem 1rem 1rem}
  details.card>.in>:first-child{margin-top:0} details.card>.in>:last-child{margin-bottom:0}
+ .addons{border-top:1px solid var(--edge);margin:.4rem 0 .8rem}
+ details.addon{border:0;border-bottom:1px solid var(--edge);border-radius:0;margin:0;background:transparent}
+ details.addon>summary{padding:.55rem .2rem;min-height:var(--tap);flex-wrap:nowrap;gap:.7rem}
+ details.addon>summary .ttl{font-weight:600;min-width:0;flex:0 1 auto}
+ details.addon>summary .sum{flex:1 1 0;min-width:0;color:var(--dimtext);font-size:.9rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+ details.addon>summary .ver{flex:0 1 auto;min-width:0;color:var(--dimtext);font-size:.8rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+ details.addon[open]>summary .sum,details.addon[open]>summary .ver{display:none}
+ details.addon>summary::after{flex:none;font-size:1.1rem;line-height:1}
+ details.addon>.in{margin:0;padding:.2rem .2rem .9rem}
+ details.addon>.in>:first-child{margin-top:0} details.addon>.in>:last-child{margin-bottom:0}
+ @media (max-width:44rem){details.addon>summary .ver{display:none}}
+ dialog.addon-dlg{max-width:32rem;width:calc(100%% - 2rem);padding:1rem 1.1rem;border-radius:12px;background:var(--bg);color:var(--text);border:1px solid var(--edge)}
+ dialog.addon-dlg::backdrop{background:rgba(0,0,0,.55)}
+ dialog.addon-dlg .addon-warn{margin:0} dialog.addon-dlg .addon-warn>:first-child{margin-top:0} dialog.addon-dlg .addon-warn>:last-child{margin-bottom:0}
+ dialog.addon-dlg .btns{margin:.8rem 0 0}
+ details.addon .btns{display:flex;flex-wrap:wrap;gap:.6rem;align-items:center}
  .when{font-weight:600;font-variant-numeric:tabular-nums;min-width:4.6rem}
  .what{flex:1;min-width:8rem}
  .where{color:var(--dimtext);font-size:.85rem}

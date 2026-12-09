@@ -44,6 +44,14 @@ const (
 // did, and whose hidden fields (which alarm, which page) match it, gets its fields' values again. A box
 // that was not ticked is not sent, so a box missing from what was kept is not ticked. A secret, a file
 // and a hidden field are never touched: secrets are not kept, and the hidden fields are the page's.
+//
+// It brings out the Close button on an opened add-on catalog row (addonCloseButton), which shuts the
+// row again.
+//
+// On an available add-on's install form (addons.go), it moves the warning and its box into a modal
+// dialog opened by Install, so the catalog reads as a list rather than repeated warnings. Ticking the
+// box closes the dialog and submits the form; Cancel or Escape closes it with the box unticked. Where
+// the browser has no dialog modal support, or script is off, the warning stays inline in the form.
 func pageScript(w io.Writer) {
 	_, _ = io.WriteString(w, `<script>
 (function(){
@@ -70,6 +78,57 @@ func pageScript(w io.Writer) {
   if(e.tagName==='SELECT'&&e.multiple){Array.prototype.forEach.call(e.options,function(o){o.selected=x.indexOf(o.value)>=0});return}
   var i=n[e.name]||0;n[e.name]=i+1;
   if(i<x.length)e.value=x[i];
+ });
+})();
+document.querySelectorAll('button.addon-close').forEach(function(b){
+ var row=b.closest&&b.closest('details');if(!row)return;
+ b.hidden=false;
+ b.addEventListener('click',function(){
+  row.open=false;
+  var s=row.querySelector('summary');if(s&&s.scrollIntoView)s.scrollIntoView({block:'nearest'});
+ });
+});
+(function(){
+ var warns=document.querySelectorAll('form .addon-warn');
+ if(!warns.length||!window.HTMLDialogElement||!HTMLDialogElement.prototype.showModal)return;
+ warns.forEach(function(warn){
+  var f=warn.closest?warn.closest('form'):warn.parentNode;
+  if(!f||f.tagName!=='FORM')return;
+  var box=warn.querySelector('input[type=checkbox][name=understood]');
+  var btn=f.querySelector('button[type=submit]');
+  if(!box||!btn)return;
+  var dlg=document.createElement('dialog');
+  dlg.className='addon-dlg';
+  warn.parentNode.insertBefore(dlg,warn);
+  dlg.appendChild(warn);
+  var act=document.createElement('p');
+  act.className='btns';
+  var cancel=document.createElement('button');
+  cancel.type='button';
+  cancel.className='quiet';
+  cancel.textContent=warn.getAttribute('data-cancel')||'';
+  act.appendChild(cancel);
+  dlg.appendChild(act);
+  var go=false;
+  btn.addEventListener('click',function(e){
+   e.preventDefault();
+   go=false;
+   box.checked=false;
+   dlg.showModal();
+  });
+  box.addEventListener('change',function(){
+   if(!box.checked)return;
+   go=true;
+   dlg.close();
+   if(f.requestSubmit)f.requestSubmit();else f.submit();
+  });
+  cancel.addEventListener('click',function(){
+   box.checked=false;
+   dlg.close();
+  });
+  dlg.addEventListener('close',function(){
+   if(!go)box.checked=false;
+  });
  });
 })();
 function secretOf(c){return document.getElementById(c.getAttribute('data-show'))}
