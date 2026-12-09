@@ -1,7 +1,7 @@
 // Package ical reads an iCalendar file (RFC 5545) - what Google, iCloud and Outlook give as a
 // calendar's private address - into the events that fall between two times, repeating ones expanded.
 // Enough of the format for real calendars: all-day and timed events, time zones by name, RRULE by day,
-// week, month and year with BYDAY, BYMONTHDAY and BYMONTH, COUNT and UNTIL, EXDATE, and occurrences
+// week, month and year with BYDAY, BYMONTHDAY, BYMONTH and WKST, COUNT and UNTIL, EXDATE, and occurrences
 // moved or canceled on their own (RECURRENCE-ID).
 package ical
 
