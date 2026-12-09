@@ -715,9 +715,7 @@ func allSlideshowSources(h config.Slideshow) []string {
 	if s := strings.TrimSpace(h.Source); s != "" {
 		out = append(out, s)
 	}
-	for _, s := range CleanSlideshowSources(h.Source, h.Sources) {
-		out = append(out, s)
-	}
+	out = append(out, CleanSlideshowSources(h.Source, h.Sources)...)
 	return out
 }
 
