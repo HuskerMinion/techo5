@@ -159,6 +159,30 @@ func TestDailyByDay(t *testing.T) {
 	}
 }
 
+// WKST is the day a rule's weeks start on, which picks the days of a weekly rule with an INTERVAL: RFC
+// 5545's own example, every other week on Tuesday and Sunday, is other Sundays when weeks start on Sunday.
+func TestWeeklyWeekStart(t *testing.T) {
+	ics := cal(
+		ev("UID:mo", "SUMMARY:Monday", "DTSTART:19970805T090000", "RRULE:FREQ=WEEKLY;INTERVAL=2;COUNT=4;BYDAY=TU,SU;WKST=MO"),
+		ev("UID:su", "SUMMARY:Sunday", "DTSTART:19970805T090000", "RRULE:FREQ=WEEKLY;INTERVAL=2;COUNT=4;BYDAY=TU,SU;WKST=SU"),
+		ev("UID:no", "SUMMARY:Default", "DTSTART:19970805T090000", "RRULE:FREQ=WEEKLY;INTERVAL=2;COUNT=4;BYDAY=TU,SU"),
+	)
+	got := events(t, ics, time.Date(1997, 8, 1, 0, 0, 0, 0, time.Local), time.Date(1997, 10, 1, 0, 0, 0, 0, time.Local))
+	days := map[string][]string{}
+	for _, e := range got {
+		days[e.Summary] = append(days[e.Summary], e.Start.Format("01-02"))
+	}
+	for _, c := range []struct{ summary, want string }{
+		{"Monday", "08-05 08-10 08-19 08-24"},
+		{"Sunday", "08-05 08-17 08-19 08-31"},
+		{"Default", "08-05 08-10 08-19 08-24"}, // weeks start on Monday when the rule does not say
+	} {
+		if got := strings.Join(days[c.summary], " "); got != c.want {
+			t.Errorf("%s: %q, want %q", c.summary, got, c.want)
+		}
+	}
+}
+
 func TestMovedAndCanceledOccurrences(t *testing.T) {
 	ics := cal(
 		ev("UID:s", "SUMMARY:Standup", "DTSTART:20261005T090000", "DTEND:20261005T091500", "RRULE:FREQ=DAILY;COUNT=5"),

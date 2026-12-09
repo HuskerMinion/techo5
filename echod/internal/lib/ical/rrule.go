@@ -15,6 +15,7 @@ type rule struct {
 	byDay      []byDay
 	byMonthDay []int
 	byMonth    []int
+	wkst       time.Weekday // the day a week starts on, Monday unless WKST says
 }
 
 // byDay is a weekday, and for a month or a year which one of them: 2 is the second, -1 the last, 0 every.
@@ -27,7 +28,7 @@ var weekdays = map[string]time.Weekday{"SU": time.Sunday, "MO": time.Monday, "TU
 	"WE": time.Wednesday, "TH": time.Thursday, "FR": time.Friday, "SA": time.Saturday}
 
 func parseRule(s string, loc *time.Location) (rule, bool) {
-	r := rule{interval: 1}
+	r := rule{interval: 1, wkst: time.Monday}
 	for _, part := range strings.Split(s, ";") {
 		k, v, ok := strings.Cut(part, "=")
 		if !ok {
@@ -76,6 +77,10 @@ func parseRule(s string, loc *time.Location) (rule, bool) {
 				if n, err := strconv.Atoi(strings.TrimSpace(m)); err == nil && n >= 1 && n <= 12 {
 					r.byMonth = append(r.byMonth, n)
 				}
+			}
+		case "WKST":
+			if wd, ok := weekdays[strings.ToUpper(strings.TrimSpace(v))]; ok {
+				r.wkst = wd
 			}
 		}
 	}
@@ -143,12 +148,14 @@ func (v *vevent) occurrences(to time.Time) []time.Time {
 		if len(days) == 0 {
 			days = []byDay{{day: s.Weekday()}}
 		}
-		// The week the event starts in, from its Monday (the default week start).
-		monday := s.Day() - (int(s.Weekday())+6)%7
+		// The week the event starts in, from its first day (WKST, Monday by default): with an INTERVAL
+		// it is which weeks are skipped, so every other week on Tuesday and Sunday is other Sundays when
+		// weeks start on Sunday.
+		first := s.Day() - (int(s.Weekday())-int(r.wkst)+7)%7
 		for w := 0; ; w++ {
 			var week []time.Time
 			for _, d := range days {
-				week = append(week, at(s.Year(), s.Month(), monday+w*7*r.interval+(int(d.day)+6)%7))
+				week = append(week, at(s.Year(), s.Month(), first+w*7*r.interval+(int(d.day)-int(r.wkst)+7)%7))
 			}
 			sortTimes(week)
 			for _, t := range week {
