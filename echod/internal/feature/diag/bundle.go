@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -98,6 +99,15 @@ func Redactor() *redact.Redactor {
 	// catches only a numeric one.
 	if host := snapcastHost(c.Snapcast.Server); host != "" {
 		r.Known("host", host)
+	}
+	// The slideshow's photo sources, folders left out and photos or folders hidden: media ids are paths
+	// in someone's library, and their folder names are often people's or places'. Built-in sources
+	// with no path (device:photos, immich:all) say nothing and stay.
+	sl := c.Home.Slideshow
+	for _, id := range slices.Concat([]string{sl.Source}, sl.Sources, sl.Exclude, sl.Hidden) {
+		if strings.Contains(id, "/") {
+			r.Known("photos", id)
+		}
 	}
 	// The phone book's names are often people's, and a turn's transcript in the log can carry one.
 	for _, c := range phone.Get().Contacts() {

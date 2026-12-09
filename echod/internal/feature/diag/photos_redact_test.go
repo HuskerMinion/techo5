@@ -1,0 +1,29 @@
+package diag
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/HuskerMinion/techo5/echod/internal/config"
+)
+
+// The slideshow's sources and hidden photos are paths in someone's library: the bundle takes them out
+// of the log, and leaves a built-in source with no path alone.
+func TestSlideshowPathsAreTakenOut(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.json")
+	state := `{"home":{"slideshow":{"source":"media-source://media_source/local/Smith Family",` +
+		`"sources":["device:photos"],"hidden":["media-source://media_source/local/Smith Family/Grandma/1.jpg"]}}}`
+	if err := os.WriteFile(path, []byte(state), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	config.Use(path)
+	got := Redactor().Text(`home: slideshow item hidden id=media-source://media_source/local/Smith Family/Grandma/1.jpg source=device:photos`)
+	if strings.Contains(got, "Smith") || strings.Contains(got, "Grandma") {
+		t.Errorf("a library path is still there: %q", got)
+	}
+	if !strings.Contains(got, "device:photos") {
+		t.Errorf("the built-in source went too: %q", got)
+	}
+}
