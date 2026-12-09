@@ -197,15 +197,16 @@ func (v *vevent) occurrences(to time.Time) []time.Time {
 }
 
 // monthDays is the starts in one month: by weekday (the nth, or every), by day of the month (from
-// the end when negative), or the start's own day. A day the month does not have is not moved into
-// the next: the 31st does not happen in April.
+// the end when negative, and with BYDAY too only on those weekdays, whichever nth they are), or the
+// start's own day. A day the month does not have is not moved into the next: the 31st does not
+// happen in April.
 func monthDays(r rule, y int, m time.Month, s time.Time, at func(int, time.Month, int) time.Time) []time.Time {
 	first := time.Date(y, m, 1, 0, 0, 0, 0, s.Location())
 	y, m = first.Year(), first.Month() // a month past December is next year's
 	last := first.AddDate(0, 1, -1).Day()
 	var out []time.Time
 	switch {
-	case len(r.byDay) > 0:
+	case len(r.byDay) > 0 && len(r.byMonthDay) == 0:
 		for _, d := range r.byDay {
 			var matches []int
 			for day := 1; day <= last; day++ {
@@ -229,7 +230,7 @@ func monthDays(r rule, y int, m time.Month, s time.Time, at func(int, time.Month
 			if d < 0 {
 				d = last + 1 + d
 			}
-			if d >= 1 && d <= last {
+			if d >= 1 && d <= last && onWeekday(r.byDay, time.Date(y, m, d, 0, 0, 0, 0, s.Location()).Weekday()) {
 				out = append(out, at(y, m, d))
 			}
 		}

@@ -109,6 +109,29 @@ func TestMonthlyAndYearly(t *testing.T) {
 	}
 }
 
+// With both BYDAY and BYMONTHDAY a month's days are those that are both: Friday the 13th, not every Friday.
+func TestMonthDayAndWeekday(t *testing.T) {
+	ics := cal(
+		ev("UID:f", "SUMMARY:Friday 13th", "DTSTART:20260213T190000", "RRULE:FREQ=MONTHLY;BYDAY=FR;BYMONTHDAY=13"),
+		ev("UID:y", "SUMMARY:November", "DTSTART:20201113T190000", "RRULE:FREQ=YEARLY;BYMONTH=11;BYDAY=FR;BYMONTHDAY=13"),
+		ev("UID:l", "SUMMARY:Month end", "DTSTART:20260131T170000", "RRULE:FREQ=MONTHLY;BYMONTHDAY=-1;COUNT=3"),
+	)
+	got := events(t, ics, time.Date(2026, 1, 1, 0, 0, 0, 0, time.Local), time.Date(2027, 1, 1, 0, 0, 0, 0, time.Local))
+	days := map[string][]string{}
+	for _, e := range got {
+		days[e.Summary] = append(days[e.Summary], e.Start.Format("01-02"))
+	}
+	for _, c := range []struct{ summary, want string }{
+		{"Friday 13th", "02-13 03-13 11-13"},
+		{"November", "11-13"},
+		{"Month end", "01-31 02-28 03-31"}, // BYMONTHDAY alone is as before
+	} {
+		if got := strings.Join(days[c.summary], " "); got != c.want {
+			t.Errorf("%s: %q, want %q", c.summary, got, c.want)
+		}
+	}
+}
+
 // A daily rule with BYDAY happens only on those days, as Thunderbird writes "every weekday": COUNT counts
 // only the days that happen, INTERVAL steps before the days are picked, and a rule none of whose
 // steps fall on its days still ends.
