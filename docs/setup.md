@@ -3124,6 +3124,11 @@ instead of refusing them.
 - It is trusted beside the public authorities, never in their place, for any name the device connects
   to itself (wake word model downloads too), except updates. Saving another replaces it; **Remove**
   takes it away.
+- Tailscale trusts it too: what the device's Tailscale connects to over HTTPS, its control server
+  (Tailscale's, or [your own Headscale](tailscale.md#your-own-headscale)), its DERP relays and its
+  login, is checked against it as well as the public authorities. That is on purpose: a self-hosted
+  Headscale often has a certificate from a home's own authority, and with that authority saved the
+  device can join it, with nothing else to set.
 - The card shows its subject, its SHA-384 fingerprint, in the form
   `openssl x509 -noout -fingerprint -sha384 -in ca.pem` prints it, and the day it expires, with a
   warning from 30 days before.

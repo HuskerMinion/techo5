@@ -102,6 +102,11 @@ with these differences:
 The **Tailscale status** sensor and the screen read the same as with Tailscale's server. The setup
 page also names the Headscale the device is on.
 
+A Headscale with a certificate from a certificate authority of your own can be joined once that
+authority is saved on the setup page: see
+[A certificate authority of your own](setup.md#a-certificate-authority-of-your-own). Save it before
+joining, since saving it restarts the device.
+
 ## Remote setup
 
 The setup page normally needs a press on the device, or **Let in from Home Assistant** for a browser on

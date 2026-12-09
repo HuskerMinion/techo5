@@ -4,7 +4,10 @@
 // authority is checked rather than refused, or reached with checks off. The video decoder, which reads a
 // bundle file of its own, is given one with it (Bundle). Images and media the daemon fetches for an
 // add-on are checked like its own connections; an add-on program's own connections are not: it is
-// started with an environment of its own, and checks against the public roots only.
+// started with an environment of its own, and checks against the public roots only. tailscaled is
+// started with the daemon's environment, so it trusts it too, for its control server (Tailscale's or
+// a Headscale), its DERP relays and its login. That is on purpose: a self-hosted Headscale is often
+// behind a home's own authority, and with it the device can join one.
 //
 // It is added to the public roots and never replaces them. It is trusted the way crypto/x509 trusts
 // anything: its folder is one more in SSL_CERT_DIR (Trust), which is read once, the first time a
@@ -76,9 +79,11 @@ type Authority struct {
 // with the daemon stopped, and this is the start after it. The bundle file crypto/x509 reads (/etc/ssl/certs/ca-certificates.crt)
 // is not SSL_CERT_DIR's to change. It has to run before anything checks a certificate: crypto/x509 reads
 // the roots once, the first time, and keeps them for the life of the process (boot.Run, through
-// android/setup's ApplyRoots). A program started with the daemon's environment (a streaming receiver,
-// feature/streaming) sees the setting too. The video decoder and add-ons are given environments of their
-// own: the decoder is given the authority in its bundle file instead (Bundle), and add-ons are not.
+// android/setup's ApplyRoots). A program started with the daemon's environment sees the setting too: a
+// streaming receiver (feature/streaming), and tailscaled (feature/tailscale), which then trusts the
+// authority for its control server, DERP relays and login, on purpose (see the package comment). The
+// video decoder and add-ons are given environments of their own: the decoder is given the authority in
+// its bundle file instead (Bundle), and add-ons are not.
 func Trust() error {
 	if left, err := filepath.Glob(filepath.Join(filepath.Dir(Dir), filepath.Base(Dir)+"-*.tmp")); err == nil {
 		for _, p := range left {

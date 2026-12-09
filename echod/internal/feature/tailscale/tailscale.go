@@ -432,6 +432,9 @@ func (f *Feature) runOnce(ctx context.Context) error {
 		"--socket="+sockPath,
 		"--tun="+web.TunName,
 		"--no-logs-no-support")
+	// cmd.Env is left unset: tailscaled has the daemon's environment, SSL_CERT_DIR with it, so a
+	// certificate authority of the owner's own (lib/ownca) is trusted for its control server, DERP
+	// relays and login too. On purpose: a Headscale behind a home's own authority can be joined.
 	cmd.Stdout, cmd.Stderr = logWriter{}, logWriter{}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGTERM}
 	cmd.Cancel = func() error { return cmd.Process.Signal(os.Interrupt) }
