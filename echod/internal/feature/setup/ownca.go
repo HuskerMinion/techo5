@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/HuskerMinion/techo5/echod/internal/feature/phone"
@@ -82,7 +83,7 @@ func ownCASummary(saved ownca.Authority, err error) []string {
 func saveOwnCA(r *http.Request) string {
 	a, changed, err := ownca.Save(r.PostFormValue("pem"), time.Now())
 	if err != nil {
-		return err.Error()
+		return ownCAProblem(err)
 	}
 	if !changed {
 		return ""
@@ -94,17 +95,56 @@ func saveOwnCA(r *http.Request) string {
 
 // removeOwnCA forgets the authority, and restarts to stop trusting it. With none saved (a second tab,
 // a form sent twice) there is nothing to restart for. Once the certificate is gone the restart follows,
-// even if its bundle could not be cleared: the next start clears that (ownca.Trust).
+// even if its bundle could not be cleared: the next start clears that (ownca.Trust), so the page says it
+// is removed, which it is, and the bundle's fault is only logged.
 func removeOwnCA(*http.Request) string {
 	changed, err := ownca.Remove()
 	if changed {
+		if err != nil {
+			slog.Warn("setup page: the certificate authority's bundle was not cleared; the restart clears it", "err", err)
+		}
 		slog.Warn("setup page: the certificate authority of your own was removed; restarting without it")
 		restartForOwnCA("certificate authority removed")
+		return ""
 	}
 	if err != nil {
-		return err.Error()
+		return trf("web_ownca_not_removed_s", err.Error())
 	}
 	return ""
+}
+
+// ownCARefusals are the keys of what the page says for each of ownca.Check's refusals; one with a %s
+// is given the refusal's Detail (a date, a block's type, a size).
+var ownCARefusals = map[ownca.Refusal]string{
+	ownca.RefusedEmpty:          "web_ownca_refused_empty",
+	ownca.RefusedTooLong:        "web_ownca_refused_too_long_s",
+	ownca.RefusedPrivateKey:     "web_ownca_refused_private_key",
+	ownca.RefusedMoreThanOne:    "web_ownca_refused_more_than_one",
+	ownca.RefusedNotPEM:         "web_ownca_refused_not_pem",
+	ownca.RefusedNotCertificate: "web_ownca_refused_not_certificate_s",
+	ownca.RefusedUnparsable:     "web_ownca_refused_unparsable_s",
+	ownca.RefusedNotCA:          "web_ownca_refused_not_ca",
+	ownca.RefusedNoCertSign:     "web_ownca_refused_no_cert_sign",
+	ownca.RefusedClockNotSet:    "web_ownca_refused_clock_not_set",
+	ownca.RefusedExpired:        "web_ownca_refused_expired_s",
+	ownca.RefusedNotYetValid:    "web_ownca_refused_not_yet_valid_s",
+}
+
+// ownCAProblem is what the page says when a save fails: why the certificate was refused, in the page's
+// language, or that it could not be kept, with the storage's own words (as the page passes those on).
+func ownCAProblem(err error) string {
+	var r *ownca.RefusedError
+	if !errors.As(err, &r) {
+		return trf("web_ownca_not_saved_s", err.Error())
+	}
+	key, ok := ownCARefusals[r.Why]
+	switch {
+	case !ok:
+		return trf("web_ownca_not_saved_s", err.Error())
+	case strings.HasSuffix(key, "_s"):
+		return trf(key, r.Detail)
+	}
+	return tr(key)
 }
 
 // restartForOwnCA restarts the daemon once the page has answered: the daemon, not the device, as a rename

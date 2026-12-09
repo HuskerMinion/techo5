@@ -16,6 +16,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/HuskerMinion/techo5/echod/internal/config"
+	"github.com/HuskerMinion/techo5/echod/internal/lib/locale"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/ownca"
 )
 
@@ -208,5 +210,67 @@ func TestTheCardSaysWhenTheAuthorityExpires(t *testing.T) {
 		if got := strings.Contains(body, expired); got != tc.wantGone {
 			t.Errorf("%s: the note that it has expired is there: %v", tc.name, got)
 		}
+	}
+}
+
+// Every refusal of ownca.Check has words on the page, in every language the page is written in, with
+// what it names (a date, a block's type) kept; a fault of the storage is said as that, with its own words.
+func TestEveryOwnCARefusalIsSaidInThePagesLanguage(t *testing.T) {
+	details := map[ownca.Refusal]string{
+		ownca.RefusedEmpty: "", ownca.RefusedTooLong: "4", ownca.RefusedPrivateKey: "", ownca.RefusedMoreThanOne: "",
+		ownca.RefusedNotPEM: "", ownca.RefusedNotCertificate: "PUBLIC KEY", ownca.RefusedUnparsable: "x509: malformed certificate",
+		ownca.RefusedNotCA: "", ownca.RefusedNoCertSign: "", ownca.RefusedClockNotSet: "",
+		ownca.RefusedExpired: "2025-03-01", ownca.RefusedNotYetValid: "2027-01-31",
+	}
+	if len(ownCARefusals) != len(details) {
+		t.Errorf("%d refusals have words, %d are tried here", len(ownCARefusals), len(details))
+	}
+	// The one after the last there is: a new refusal is added to details and given words.
+	if _, ok := ownCARefusals[ownca.RefusedNotYetValid+1]; ok {
+		t.Error("a refusal after RefusedNotYetValid has words but is not tried here")
+	}
+	english := map[ownca.Refusal]string{}
+	t.Cleanup(func() { _ = config.Set().Screen().Language("") }) // the tests after this one are in English
+	for _, lang := range []string{"en", "ca", "ca-valencia", "es", "fr", "gl", "it", "nl", "ja", "de", "ro", "tr", "pl"} {
+		inLanguage(t, lang)
+		for why, detail := range details {
+			key, ok := ownCARefusals[why]
+			if !ok {
+				t.Errorf("refusal %d: no words on the page", why)
+				continue
+			}
+			got := ownCAProblem(&ownca.RefusedError{Why: why, Detail: detail})
+			switch {
+			case got == "" || strings.Contains(got, "%!"):
+				t.Errorf("%s/%s: %q", lang, key, got)
+			case !strings.Contains(got, detail):
+				t.Errorf("%s/%s: %q does not say %q", lang, key, got, detail)
+			case lang == "en":
+				english[why] = got
+			case got == english[why]:
+				t.Errorf("%s/%s: still English: %q", lang, key, got)
+			}
+			if strings.HasSuffix(key, "_s") != (detail != "") {
+				t.Errorf("%s: says a detail (%q) or not as the refusal has one", key, detail)
+			}
+		}
+		if got := ownCAProblem(os.ErrPermission); !strings.Contains(got, "permission denied") || got == os.ErrPermission.Error() {
+			t.Errorf("%s: a fault of the storage is said as %q", lang, got)
+		}
+	}
+}
+
+// A paste refused on a page in another language is refused in that language.
+func TestARefusalIsInThePagesLanguage(t *testing.T) {
+	ownCATest(t)
+	f, c := in(t)
+	if err := config.Set().Screen().Language("de"); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = config.Set().Screen().Language("") })
+	leaf, _ := testCA(t, false)
+	to := post(t, f, c, url.Values{"what": {"ownca"}, "pem": {leaf}})
+	if p := to.Query().Get("problem"); p != locale.Text("de", "web_ownca_refused_not_ca") {
+		t.Errorf("a server's certificate, on a German page: %q", p)
 	}
 }

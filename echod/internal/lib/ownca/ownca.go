@@ -27,6 +27,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -134,7 +135,7 @@ func Saved() (Authority, error) {
 }
 
 // Save checks a certificate authority's certificate, pasted as PEM, and keeps it in place of any saved
-// before. What it refuses it says why, in words for the person who pasted it. changed is false when the
+// before. What it refuses is Check's *RefusedError; anything else is the storage's. changed is false when the
 // one saved is this one already: nothing is written, and there is nothing to restart for.
 func Save(text string, now time.Time) (a Authority, changed bool, err error) {
 	c, err := Check(text, now)
@@ -274,59 +275,132 @@ func bundle(public string, own []byte) (string, error) {
 	return path, nil
 }
 
+// Refusal is why Check refuses what was pasted. The setup page says each in the page's language
+// (feature/setup); RefusedError says it in English, for a log and for the tests.
+type Refusal int
+
+const (
+	// RefusedEmpty: nothing was pasted.
+	RefusedEmpty Refusal = iota + 1
+	// RefusedTooLong: more than MaxPEM. Detail is the most, in KB.
+	RefusedTooLong
+	// RefusedPrivateKey: there is a private key in it, whole or in part. Never repeated back.
+	RefusedPrivateKey
+	// RefusedMoreThanOne: more than one PEM block, or something after the one.
+	RefusedMoreThanOne
+	// RefusedNotPEM: no PEM block, or text before it.
+	RefusedNotPEM
+	// RefusedNotCertificate: a PEM block of another type. Detail is the type (PUBLIC KEY).
+	RefusedNotCertificate
+	// RefusedUnparsable: a certificate crypto/x509 cannot read. Detail is why, as it says it.
+	RefusedUnparsable
+	// RefusedNotCA: its basic constraints do not say it is a certificate authority.
+	RefusedNotCA
+	// RefusedNoCertSign: its key usage is stated, and leaves out signing certificates.
+	RefusedNoCertSign
+	// RefusedClockNotSet: the device's clock is not set yet, so the dates cannot be checked.
+	RefusedClockNotSet
+	// RefusedExpired: it expired. Detail is when, as a date (2006-01-02).
+	RefusedExpired
+	// RefusedNotYetValid: it is not valid yet. Detail is from when, as a date.
+	RefusedNotYetValid
+)
+
+// RefusedError is a certificate Check refuses: why, and what that names (a date, a block's type), if
+// anything. Its words are for the person who pasted it; Detail holds nothing of what was pasted but a
+// block's type.
+type RefusedError struct {
+	Why    Refusal
+	Detail string
+}
+
+func (e *RefusedError) Error() string {
+	switch e.Why {
+	case RefusedEmpty:
+		return "paste the certificate, from -----BEGIN CERTIFICATE----- to -----END CERTIFICATE-----"
+	case RefusedTooLong:
+		return "that is longer than one certificate (" + e.Detail + " KB at most)"
+	case RefusedPrivateKey:
+		return "that holds a private key, which never leaves where it is kept: paste only the certificate"
+	case RefusedMoreThanOne:
+		return "there is more than one certificate, or something after it: paste only the certificate authority's own"
+	case RefusedNotPEM:
+		return "that is not a PEM certificate, which starts with -----BEGIN CERTIFICATE-----"
+	case RefusedNotCertificate:
+		return "that is a " + e.Detail + ", not a certificate"
+	case RefusedUnparsable:
+		return "the certificate does not parse: " + e.Detail
+	case RefusedNotCA:
+		return "that is not a certificate authority's certificate (its basic constraints do not say CA): paste the authority that issued it"
+	case RefusedNoCertSign:
+		return "that certificate authority's key usage does not include signing certificates (keyCertSign), so nothing it issued would be trusted: paste the authority that issues your certificates"
+	case RefusedClockNotSet:
+		return "the device's clock isn't set yet, so the certificate's dates can't be checked: try again in a minute, once it has the time from the network"
+	case RefusedExpired:
+		return "that certificate expired on " + e.Detail
+	case RefusedNotYetValid:
+		return "that certificate is not valid until " + e.Detail
+	}
+	return fmt.Sprintf("the certificate is refused (%d)", e.Why)
+}
+
+// refused is a RefusedError.
+func refused(why Refusal, detail string) error { return &RefusedError{Why: why, Detail: detail} }
+
 // Check is the certificate in text when it is one certificate authority's certificate, in force at now:
 // one PEM block of type CERTIFICATE and nothing else, that parses, says it is a CA, may sign certificates
 // and is in force. With the clock not set yet (a year before 2025) it is refused until it is.
-// A private key is refused before anything else is looked at, and never repeated back.
+// A private key is refused before anything else is looked at, and never repeated back. What it refuses
+// is a *RefusedError.
 func Check(text string, now time.Time) (*x509.Certificate, error) {
 	text = strings.TrimSpace(text)
 	if text == "" {
-		return nil, errors.New("paste the certificate, from -----BEGIN CERTIFICATE----- to -----END CERTIFICATE-----")
+		return nil, refused(RefusedEmpty, "")
 	}
 	if len(text) > MaxPEM {
-		return nil, fmt.Errorf("that is longer than one certificate (%d KB at most)", MaxPEM>>10)
+		return nil, refused(RefusedTooLong, strconv.Itoa(MaxPEM>>10))
 	}
 	// Looked for in the text, not in what decodes, so that a key pasted in part is refused too.
 	if strings.Contains(text, "PRIVATE KEY") {
-		return nil, errors.New("that holds a private key, which never leaves where it is kept: paste only the certificate")
+		return nil, refused(RefusedPrivateKey, "")
 	}
 	// One BEGIN, and the text starting with it, is the one block pem.Decode finds or nothing: it passes
 	// over a block it cannot read, and would take the next.
 	if strings.Count(text, "-----BEGIN ") > 1 {
-		return nil, errors.New("there is more than one certificate, or something after it: paste only the certificate authority's own")
+		return nil, refused(RefusedMoreThanOne, "")
 	}
 	block, rest := pem.Decode([]byte(text))
 	switch {
 	case block == nil || !strings.HasPrefix(text, "-----BEGIN "):
-		return nil, errors.New("that is not a PEM certificate, which starts with -----BEGIN CERTIFICATE-----")
+		return nil, refused(RefusedNotPEM, "")
 	case block.Type != "CERTIFICATE":
-		return nil, fmt.Errorf("that is a %s, not a certificate", block.Type)
+		return nil, refused(RefusedNotCertificate, block.Type)
 	case len(bytes.TrimSpace(rest)) > 0:
-		return nil, errors.New("there is more than one certificate, or something after it: paste only the certificate authority's own")
+		return nil, refused(RefusedMoreThanOne, "")
 	}
 	c, err := x509.ParseCertificate(block.Bytes)
 	if err != nil {
-		return nil, fmt.Errorf("the certificate does not parse: %v", err)
+		return nil, refused(RefusedUnparsable, err.Error())
 	}
 	if !c.BasicConstraintsValid || !c.IsCA {
-		return nil, errors.New("that is not a certificate authority's certificate (its basic constraints do not say CA): paste the authority that issued it")
+		return nil, refused(RefusedNotCA, "")
 	}
 	// A key usage that is stated has to include signing certificates: crypto/x509 refuses a chain through
 	// an authority whose key usage leaves it out (Certificate.CheckSignatureFrom). None stated allows any.
 	if c.KeyUsage != 0 && c.KeyUsage&x509.KeyUsageCertSign == 0 {
-		return nil, errors.New("that certificate authority's key usage does not include signing certificates (keyCertSign), so nothing it issued would be trusted: paste the authority that issues your certificates")
+		return nil, refused(RefusedNoCertSign, "")
 	}
 	// Its dates mean nothing against a clock still in 1970: a valid one would be refused, an expired one
 	// taken. The page is the only caller, so it is refused for now and saved once the clock is set; a
 	// certificate already saved is never checked again, so a start before the clock is set keeps it.
 	if !clockSet(now) {
-		return nil, errors.New("the device's clock isn't set yet, so the certificate's dates can't be checked: try again in a minute, once it has the time from the network")
+		return nil, refused(RefusedClockNotSet, "")
 	}
 	if now.After(c.NotAfter) {
-		return nil, fmt.Errorf("that certificate expired on %s", c.NotAfter.UTC().Format(time.DateOnly))
+		return nil, refused(RefusedExpired, c.NotAfter.UTC().Format(time.DateOnly))
 	}
 	if now.Before(c.NotBefore) {
-		return nil, fmt.Errorf("that certificate is not valid until %s", c.NotBefore.UTC().Format(time.DateOnly))
+		return nil, refused(RefusedNotYetValid, c.NotBefore.UTC().Format(time.DateOnly))
 	}
 	return c, nil
 }

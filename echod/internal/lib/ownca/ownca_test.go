@@ -144,24 +144,27 @@ func TestCheckRefusesWhatIsNotOneCertificateAuthority(t *testing.T) {
 	expired, _ := cert(t, "Old CA", true, now.AddDate(-6, 0, 0), now.AddDate(-1, 0, 0), nil, nil)
 	ahead, _ := cert(t, "New CA", true, now.AddDate(0, 0, 1), now.AddDate(5, 0, 0), nil, nil)
 
-	for _, tc := range []struct{ name, text, says string }{
-		{"nothing", "  \n", "paste the certificate"},
-		{"not PEM", "MIIBszCCAVmgAwIBAgIUQ", "not a PEM certificate"},
-		{"text before it", "Certificate:\n    Data:\n" + pemOf(ca), "not a PEM certificate"},
-		{"a broken certificate", "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n", "does not parse"},
-		{"a private key alone", keyPEM(t, caKey), "private key"},
-		{"a certificate with its key", pemOf(ca) + keyPEM(t, caKey), "private key"},
-		{"a key cut short", pemOf(ca) + "-----BEGIN EC PRIVATE KEY-----\nMHcCAQEE", "private key"},
-		{"two certificates", pemOf(ca) + pemOf(other), "more than one certificate"},
-		{"a chain", pemOf(leaf) + pemOf(ca), "more than one certificate"},
-		{"something after it", pemOf(ca) + "and a note", "more than one certificate, or something after it"},
-		{"a public key", "-----BEGIN PUBLIC KEY-----\nAAAA\n-----END PUBLIC KEY-----\n", "PUBLIC KEY, not a certificate"},
-		{"a server's certificate", pemOf(leaf), "not a certificate authority"},
-		{"an expired authority", pemOf(expired), "expired on"},
-		{"an authority not yet valid", pemOf(ahead), "not valid until"},
-		{"too long", pemOf(ca) + strings.Repeat("A", MaxPEM), "longer than one certificate"},
-		{"a broken certificate before a good one", "-----BEGIN CERTIFICATE-----\n!!!!\n-----END CERTIFICATE-----\n" + pemOf(ca), "more than one certificate"},
-		{"a good one after a note", pemOf(ca) + "\n-----BEGIN NOTE-----\n", "more than one certificate"},
+	for _, tc := range []struct {
+		name, text, says string
+		why              Refusal
+	}{
+		{"nothing", "  \n", "paste the certificate", RefusedEmpty},
+		{"not PEM", "MIIBszCCAVmgAwIBAgIUQ", "not a PEM certificate", RefusedNotPEM},
+		{"text before it", "Certificate:\n    Data:\n" + pemOf(ca), "not a PEM certificate", RefusedNotPEM},
+		{"a broken certificate", "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n", "does not parse", RefusedUnparsable},
+		{"a private key alone", keyPEM(t, caKey), "private key", RefusedPrivateKey},
+		{"a certificate with its key", pemOf(ca) + keyPEM(t, caKey), "private key", RefusedPrivateKey},
+		{"a key cut short", pemOf(ca) + "-----BEGIN EC PRIVATE KEY-----\nMHcCAQEE", "private key", RefusedPrivateKey},
+		{"two certificates", pemOf(ca) + pemOf(other), "more than one certificate", RefusedMoreThanOne},
+		{"a chain", pemOf(leaf) + pemOf(ca), "more than one certificate", RefusedMoreThanOne},
+		{"something after it", pemOf(ca) + "and a note", "more than one certificate, or something after it", RefusedMoreThanOne},
+		{"a public key", "-----BEGIN PUBLIC KEY-----\nAAAA\n-----END PUBLIC KEY-----\n", "PUBLIC KEY, not a certificate", RefusedNotCertificate},
+		{"a server's certificate", pemOf(leaf), "not a certificate authority", RefusedNotCA},
+		{"an expired authority", pemOf(expired), "expired on " + now.AddDate(-1, 0, 0).UTC().Format(time.DateOnly), RefusedExpired},
+		{"an authority not yet valid", pemOf(ahead), "not valid until " + now.AddDate(0, 0, 1).UTC().Format(time.DateOnly), RefusedNotYetValid},
+		{"too long", pemOf(ca) + strings.Repeat("A", MaxPEM), "longer than one certificate (4 KB at most)", RefusedTooLong},
+		{"a broken certificate before a good one", "-----BEGIN CERTIFICATE-----\n!!!!\n-----END CERTIFICATE-----\n" + pemOf(ca), "more than one certificate", RefusedMoreThanOne},
+		{"a good one after a note", pemOf(ca) + "\n-----BEGIN NOTE-----\n", "more than one certificate", RefusedMoreThanOne},
 	} {
 		c, err := Check(tc.text, now)
 		if err == nil {
@@ -170,6 +173,10 @@ func TestCheckRefusesWhatIsNotOneCertificateAuthority(t *testing.T) {
 		}
 		if !strings.Contains(err.Error(), tc.says) {
 			t.Errorf("%s: %q, want it to say %q", tc.name, err, tc.says)
+		}
+		// The page says it in its own language, by why it was refused.
+		if !refusedAs(err, tc.why) {
+			t.Errorf("%s: %#v, want refused as %d", tc.name, err, tc.why)
 		}
 		if strings.Contains(err.Error(), "MHcCAQEE") || strings.Contains(err.Error(), "BEGIN EC PRIVATE") {
 			t.Errorf("%s: the refusal repeats the key: %q", tc.name, err)
@@ -199,6 +206,12 @@ func TestCheckTakesACertificateAuthority(t *testing.T) {
 	if _, _, err := Save(pemOf(fresh), now); err != nil {
 		t.Errorf("an authority valid from a minute ago was refused: %v", err)
 	}
+}
+
+// refusedAs is whether err is Check's refusal for why.
+func refusedAs(err error, why Refusal) bool {
+	var r *RefusedError
+	return errors.As(err, &r) && r.Why == why
 }
 
 // caWithUsage is a self-signed authority whose key usage is usage, and a server's certificate it issued.
@@ -242,7 +255,7 @@ func TestCheckWantsAnAuthorityThatMaySignCertificates(t *testing.T) {
 	if verifies(ca, leaf) {
 		t.Fatal("crypto/x509 took a chain through an authority without keyCertSign; the check is not needed")
 	}
-	if _, err := Check(pemOf(ca), now); err == nil || !strings.Contains(err.Error(), "keyCertSign") {
+	if _, err := Check(pemOf(ca), now); err == nil || !strings.Contains(err.Error(), "keyCertSign") || !refusedAs(err, RefusedNoCertSign) {
 		t.Errorf("an authority without keyCertSign: %v, want it refused for that", err)
 	}
 
@@ -268,7 +281,7 @@ func TestCheckWaitsForTheClock(t *testing.T) {
 	expired, _ := cert(t, "Old CA", true, time.Date(1969, 1, 1, 0, 0, 0, 0, time.UTC), time.Date(1971, 1, 1, 0, 0, 0, 0, time.UTC), nil, nil)
 	boot := time.Date(1970, 1, 1, 0, 0, 42, 0, time.UTC)
 	for name, c := range map[string]*x509.Certificate{"valid": ca, "expired": expired} {
-		if _, err := Check(pemOf(c), boot); err == nil || !strings.Contains(err.Error(), "clock isn't set yet") {
+		if _, err := Check(pemOf(c), boot); err == nil || !strings.Contains(err.Error(), "clock isn't set yet") || !refusedAs(err, RefusedClockNotSet) {
 			t.Errorf("%s, at %v: %v, want it refused until the clock is set", name, boot, err)
 		}
 	}
