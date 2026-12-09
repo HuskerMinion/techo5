@@ -603,3 +603,21 @@ func TestTextEntity255CharGuardForExcludeAndSources(t *testing.T) {
 		t.Fatalf("explicit sources command did not update: %v", config.Get().Home.Slideshow.Sources)
 	}
 }
+
+func TestALeapDayPhotoIsRememberedOnFeb28InOtherYears(t *testing.T) {
+	leap := slideshowEntry{Media: testPhoto("leap"), Date: photoDate{2024, 2, 29}}
+	got := selectMemories([]slideshowEntry{leap}, time.Date(2027, 2, 28, 9, 0, 0, 0, time.Local))
+	if len(got) != 1 || !got[0].Exact || got[0].YearsAgo != 3 {
+		t.Fatalf("Feb 28 2027: got %+v, want the Feb 29 2024 photo as exact, 3 years ago", got)
+	}
+	if got := selectMemories([]slideshowEntry{leap}, time.Date(2028, 2, 28, 9, 0, 0, 0, time.Local)); len(got) == 1 && got[0].Exact {
+		t.Errorf("Feb 28 2028 (a leap year): the Feb 29 photo should wait for its own day")
+	}
+}
+
+func TestTheSetupBoxKeepsAnExcludeWithACommaWhole(t *testing.T) {
+	got := ParseSlideshowExcludeLines("2019/Trips, Summer\r\n/Old/\n")
+	if !slices.Equal(got, []string{"2019/Trips, Summer", "Old"}) {
+		t.Errorf("got %q", got)
+	}
+}

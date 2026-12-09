@@ -622,7 +622,7 @@ func savePhotoSource(r *http.Request) string {
 	}
 	subfolders := r.PostFormValue("subfolders") == "yes"
 	memories := r.PostFormValue("memories") == "yes"
-	excludes := home.ParseSlideshowExcludes(r.PostFormValue("exclude"))
+	excludes := home.ParseSlideshowExcludeLines(r.PostFormValue("exclude"))
 	excludes = append(excludes, r.PostForm["exclude_folder"]...)
 	excludes = home.CleanSlideshowExcludes(excludes)
 	home.Get().SetSlideshowSubfolders(subfolders)

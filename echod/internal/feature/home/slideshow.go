@@ -781,6 +781,14 @@ func ParseSlideshowExcludes(text string) []string {
 	}))
 }
 
+// ParseSlideshowExcludeLines splits text one path per line, for the setup page's box, so a folder
+// name with a comma in it stays whole.
+func ParseSlideshowExcludeLines(text string) []string {
+	return CleanSlideshowExcludes(strings.FieldsFunc(text, func(r rune) bool {
+		return r == '\n' || r == '\r'
+	}))
+}
+
 // CleanSlideshowExcludes trims each exclude path, drops leading and trailing slashes, drops empty
 // entries and removes case-insensitive duplicates while keeping the first spelling.
 func CleanSlideshowExcludes(list []string) []string {
@@ -1135,6 +1143,14 @@ func (f *Feature) CurrentSlideshowTarget(x, y, w, h int) (photoID, folderID stri
 		}
 	}
 	folderID = f.photoFolderLocked(photoID)
+	// A photo straight inside a source (all of Immich, an album, the device's photos, a source
+	// folder) has no folder of its own to hide: hiding the source would empty the slideshow.
+	for _, src := range allSlideshowSources(sh) {
+		if normMediaID(src) == normMediaID(folderID) {
+			folderID = ""
+			break
+		}
+	}
 	return photoID, folderID, true
 }
 
@@ -1385,6 +1401,12 @@ func (f *Feature) keepGathered(gen uint64, sources []string, entries []slideshow
 	// change in between would have the old sources' photos kept under the new generation.
 	if f.slideshowGen != gen || !slices.Equal(allSlideshowSources(config.Get().Home.Slideshow), sources) {
 		return false
+	}
+	// A photo or folder hidden while this gather ran is dropped here: the walk read the older list.
+	if hidden := config.Get().Home.Slideshow.Hidden; len(hidden) > 0 {
+		entries = slices.DeleteFunc(slices.Clone(entries), func(e slideshowEntry) bool {
+			return matchesHidden(e.Media.ID, e.Folder, hidden)
+		})
 	}
 	photos := make([]hass.Media, len(entries))
 	folders := make(map[string]string, len(entries))
@@ -1963,6 +1985,11 @@ func (f *Feature) advanceMemory(h config.Slideshow, now time.Time) bool {
 		}
 		slide := f.slideshow.memoriesQueue[0]
 		f.slideshow.memoriesQueue = f.slideshow.memoriesQueue[1:]
+		if len(f.slideshow.memoriesQueue) == 0 {
+			// The next run is timed from the end of this one, so a run longer than the repeat
+			// gap still leaves ordinary photos an hour between runs.
+			f.slideshow.memoriesLastRun = now
+		}
 		f.mu.Unlock()
 		if f.showMemorySlide(h, slide) {
 			return true
@@ -2106,7 +2133,11 @@ func (f *Feature) showSeen(dir int) bool {
 	var err error
 	if len(p.collageYears) > 0 && len(p.ids) >= 2 {
 		sw, sh := slideshowSize()
-		img, _, tiles, err = composeCollage(p.ids, sw, sh, roundPanel, fetchSlideshowSource)
+		var used []string
+		img, used, tiles, err = composeCollage(p.ids, sw, sh, roundPanel, fetchSlideshowSource)
+		if err == nil {
+			p.ids = used // a photo that no longer loads drops out, so a long press finds the right tile
+		}
 	} else {
 		img, err = fetchShown(p.ids, whole)
 		if err == nil {
@@ -2554,11 +2585,10 @@ func gatherSlideshowFull(h config.Slideshow) ([]slideshowEntry, SlideshowScan, e
 				if matchesHidden(c.ID, src, h.Hidden) {
 					continue
 				}
-				d := parsePhotoDate(c.Title, c.ID, "")
-				if !d.HasDay() {
-					if idate, ok := dates[c.ID]; ok {
-						d = idate
-					}
+				// Immich's own taken date first: an asset id is a UUID, whose digits can read as a date.
+				d, ok := dates[c.ID]
+				if !ok || !d.HasDay() {
+					d = parsePhotoDate(c.Title, "", "")
 				}
 				add(slideshowEntry{
 					Media:  c,

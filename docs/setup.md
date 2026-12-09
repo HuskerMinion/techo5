@@ -307,7 +307,8 @@ items can be managed in three places:
 - **As entities in Home Assistant**: `text.<node>_slideshow_source` (**Slideshow source**) sets the
   primary media source ID, `text.<node>_slideshow_sources` (**Slideshow extra sources**,
   comma-separated) sets additional source IDs, `text.<node>_slideshow_exclude` (**Slideshow
-  exclude**, comma-separated) sets excluded folders relative to each source and rescans right away,
+  exclude**, comma-separated; a folder with a comma in its name goes in on the setup page, one per
+  line) sets excluded folders relative to each source and rescans right away,
   `switch.<node>_slideshow_memories` (**Slideshow on this day**) turns memories on or off,
   `sensor.<node>_slideshow_folder` shows the primary folder's name, and
   `sensor.<node>_slideshow_scan` shows the combined scan summary (photos found, folders walked,

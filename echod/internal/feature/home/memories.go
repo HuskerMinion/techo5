@@ -348,12 +348,20 @@ func parseDigits(s string) (int, bool) {
 // wraps (December/January) cleanly so photos from a few days ago are never treated as memories.
 func selectMemories(entries []slideshowEntry, today time.Time) []memoryMatch {
 	tm, td, ty := int(today.Month()), today.Day(), today.Year()
+	// A leap day's photos count as Feb 28's in years that have no Feb 29.
+	leap := time.Date(ty, time.February, 29, 12, 0, 0, 0, time.UTC).Day() == 29
+	dayOf := func(d photoDate) (int, int) {
+		if d.Month == 2 && d.Day == 29 && !leap {
+			return 2, 28
+		}
+		return d.Month, d.Day
+	}
 	var exact []memoryMatch
 	for _, e := range entries {
 		if !e.Date.HasDay() || e.Date.Year >= ty {
 			continue
 		}
-		if e.Date.Month == tm && e.Date.Day == td {
+		if m, d := dayOf(e.Date); m == tm && d == td {
 			exact = append(exact, memoryMatch{
 				Entry:    e,
 				YearsAgo: ty - e.Date.Year,
@@ -377,7 +385,8 @@ func selectMemories(entries []slideshowEntry, today time.Time) []memoryMatch {
 		if !e.Date.HasDay() {
 			continue
 		}
-		targetYear, ok := window[monthDay{e.Date.Month, e.Date.Day}]
+		m, d := dayOf(e.Date)
+		targetYear, ok := window[monthDay{m, d}]
 		if !ok {
 			continue
 		}
@@ -388,7 +397,7 @@ func selectMemories(entries []slideshowEntry, today time.Time) []memoryMatch {
 		out = append(out, memoryMatch{
 			Entry:    e,
 			YearsAgo: yearsAgo,
-			Exact:    e.Date.Month == tm && e.Date.Day == td,
+			Exact:    m == tm && d == td,
 		})
 	}
 	sortMemories(out)
