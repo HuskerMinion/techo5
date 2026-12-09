@@ -97,6 +97,10 @@ How it compares with EchoLocal, EchoMuse, echo-dot-assist, Kiosk Satellite and V
 
 The bigger changes of September to December 2026. Every release lists the rest.
 
+- 🔇 **Room audio stays out of conversations, and quick radio steps** (v1.6.70, spot-v1.4.70,
+  dot-v1.0.97). An add-on allowed to hear the room gets nothing from the first ring of a call, Drop
+  In or intercom, or the start of a talk through a camera, until a second after it ends; and back and
+  forward tapped faster than stations start now land every step as a station (D935, thanks rajil).
 - 🧩 **Add-on home faces, room audio and tone** (v1.6.69, spot-v1.4.69, dot-v1.0.96). An add-on can
   offer its page as the home screen, picked in Clock style, draw picture layouts and drive the
   built-in radio (`face1`, `look1`, `radio1`); one you allow can hear the room for sound alerts, never
