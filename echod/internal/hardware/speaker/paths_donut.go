@@ -321,6 +321,10 @@ var donutMusicTable = [VolumeSteps + 1]float64{
 	-12, -11, -10, -9, -8, -6, -5, -4, -2, -1, 0,
 }
 
+// builtinMusicRows is empty: no tuning set here chooses its filters by a built-in VolumeCurves.xml row
+// (vendor_volume.go).
+var builtinMusicRows = map[string][VolumeSteps + 1]int{}
+
 // HasJack is whether the device has a headphone jack beside its speaker, and so the Audio output
 // choice: the Dot 3 has one, on the SoC codec. The Echo Input's line out is its only output, so there
 // is nothing to choose (boardPaths).

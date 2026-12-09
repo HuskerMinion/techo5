@@ -228,6 +228,10 @@ var firstCurves = map[string][VolumeSteps + 1]float64{
 	},
 }
 
+// builtinMusicRows is empty: no tuning set here chooses its filters by a built-in VolumeCurves.xml row
+// (vendor_volume.go).
+var builtinMusicRows = map[string][VolumeSteps + 1]int{}
+
 // HasJack is whether the device has a headphone jack, and so the Audio output choice.
 const HasJack = true
 

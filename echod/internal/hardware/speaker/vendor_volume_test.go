@@ -52,14 +52,15 @@ func TestVendorVolumeFollowsTheUnitsCurves(t *testing.T) {
 	}
 }
 
-// Without the unit's file the Echo Dot 5th gen still chooses its volume EQ by its own row's levels,
-// not by the step's share of the dial: step 15 is level 73, the bucket up to 80 rather than 50.
-func TestTheDot5HasBuiltInLevels(t *testing.T) {
+// builtInLevelsAre checks a board's built-in levels for the cannoli set: from 0 to full, rising every
+// step, and step 15 at the level given.
+func builtInLevelsAre(t *testing.T, at15 float64) {
+	t.Helper()
 	level, ok := builtinLevel("cannoli")
 	if !ok {
 		t.Fatal("no built-in levels")
 	}
-	if level[0] != 0 || level[15] != 0.73 || level[VolumeSteps] != 1 {
+	if level[0] != 0 || level[15] != at15 || level[VolumeSteps] != 1 {
 		t.Errorf("steps 0, 15 and the top at levels %g, %g and %g", level[0], level[15], level[VolumeSteps])
 	}
 	for s := 1; s <= VolumeSteps; s++ {

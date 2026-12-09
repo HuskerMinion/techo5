@@ -19,15 +19,10 @@ var vendorVolumeSets = map[string]bool{"radar": true, "cannoli": true}
 // adopts it into, then the system partition's own path.
 var vendorVolumeFiles = []string{"/store/techo5/VolumeCurves.xml", "/system/etc/VolumeCurves.xml"}
 
-// builtinMusicRows are the speaker music rows of the units' own VolumeCurves.xml, for a unit without
-// the file: the tuning still chooses its filters by these levels, while the volume in front of it
-// falls back to firstCurves.
-var builtinMusicRows = map[string][VolumeSteps + 1]int{
-	"cannoli": {0, 5, 8, 15, 20, 26, 32, 40, 45, 51, 56, 60, 65, 68, 70, 73, 78, 82, 87, 89, 90, 91, 92,
-		93, 94, 95, 96, 97, 98, 99, 100},
-}
-
-// builtinLevel is each step's level as a fraction of full from set's built-in row, where it has one.
+// builtinLevel is each step's level as a fraction of full from set's built-in row, where it has one:
+// the board's builtinMusicRows (paths_*.go), the speaker music rows of its own VolumeCurves.xml, for a
+// unit without the file. The tuning still chooses its filters by these levels, while the volume in
+// front of it falls back to firstCurves.
 func builtinLevel(set string) (level [VolumeSteps + 1]float64, ok bool) {
 	row, ok := builtinMusicRows[set]
 	for s, v := range row {

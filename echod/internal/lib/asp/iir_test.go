@@ -5,6 +5,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -498,4 +499,169 @@ func TestTheCannoliKeepsHeadroomForUltrasound(t *testing.T) {
 // read their ceilings.
 type ceilingTester interface {
 	ceilingsDB() []float64
+}
+
+// travelAFE is cannoliAFE with the excursion limiter on, as the Echo Dot 4th gen's AFE.cfg has it: a
+// driver model of two biquads (a made-up one here: a 120 Hz low pass and a flat one), 5 mm at full
+// scale and the cone held to half of that.
+func travelAFE(models string) string {
+	afe := fmt.Sprintf(cannoliAFE, "false")
+	return strings.Replace(afe, `"Enable Excursion Limiter"    : false,`,
+		`"Enable Excursion Limiter"    : true,`+models+`
+              "Excursion_Fullscale_mm"  : 5.0,
+              "Excursion_Threshold_mm"  : 2.5`, 1)
+}
+
+func travelModels() (string, []iirSection) {
+	lp := newButterworth(120, Rate, false)
+	s := []iirSection{{a1: lp.a1, a2: lp.a2, b0: lp.b0, b1: lp.b1, b2: lp.b2}, flat}
+	return fmt.Sprintf(`
+              "BiQuad Coeff1" : [%.17g, %.17g, %.17g, %.17g, %.17g], // {a1, a2, b0, b1, b2}
+              "BiQuad Coeff2" : [0, 0, 1, 0, 0],`, lp.a1, lp.a2, lp.b0, lp.b1, lp.b2), s
+}
+
+func travelTuning(t *testing.T, driver []iirSection) (*Tuning, []iirSection) {
+	t.Helper()
+	dir := cannoliDir(t, driver, nil)
+	models, model := travelModels()
+	if err := os.WriteFile(filepath.Join(dir, Cannoli.Limits), []byte(travelAFE(models)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	tun, err := LoadSet(dir, Cannoli)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return tun, model
+}
+
+// travelOf is the furthest the modeled cone goes over the second half of x, as a share of full scale.
+func travelOf(model []iirSection, x []float32) float64 {
+	moved := slices.Clone(x)
+	newCascade(model).process(moved)
+	var p float64
+	for _, v := range moved[len(moved)/2:] {
+		p = math.Max(p, math.Abs(float64(v)))
+	}
+	return p
+}
+
+// travelSlack is how far past the file's threshold the vendor's limiter lets the modeled cone go on
+// bass that starts or changes inside a frame (blockLimiter): 6.4% on the Echo Dot 4th gen's kicks and
+// 80 Hz with LCH's driver EQ, as the vendor's own does (TestBrownieFullbandAgainstReference). The
+// file's threshold keeps about 5% for it.
+const travelSlack = 1.07
+
+// The excursion limiter holds the cone: bass that would take it past the travel allowed comes out
+// at it, whether one tone or several together, and is not crushed to nothing on the way.
+func TestTheExcursionLimiterHoldsTheCone(t *testing.T) {
+	tun, model := travelTuning(t, []iirSection{gainSection(18)})
+	const reach = 0.5
+	for _, hz := range [][]float64{{40}, {60}, {100}, {50, 90, 140}} {
+		in := make([]float32, 2*Rate/1024*1024)
+		for _, f := range hz {
+			for i, v := range sine(f, -12, 2) {
+				in[i] += v
+			}
+		}
+		out := run(t, tun, in, 1)
+		got := travelOf(model, out)
+		if got > reach*travelSlack {
+			t.Errorf("%v Hz: the modeled cone goes to %.3f of full scale, past the %.2f allowed", hz, got, reach)
+		}
+		if got < reach*0.5 {
+			t.Errorf("%v Hz: the modeled cone only goes to %.3f, held far inside the %.2f allowed", hz, got, reach)
+		}
+	}
+}
+
+// What the driver's model says hardly moves the cone is left to the ceiling alone.
+func TestTheExcursionLimiterLeavesTheRestAlone(t *testing.T) {
+	tun, _ := travelTuning(t, []iirSection{flat})
+	for _, hz := range []float64{1000, 6000} {
+		in := sine(hz, -3, 1)
+		want := tailRMS(in)
+		if got := tailRMS(run(t, tun, in, 1)); math.Abs(got-want) > 0.1 {
+			t.Errorf("%g Hz at -3 dB came out %.2f dB, want %.2f", hz, got, want)
+		}
+	}
+	// And bass that stays inside the travel allowed too.
+	in := sine(60, -12, 1)
+	want := tailRMS(in)
+	if got := tailRMS(run(t, tun, in, 1)); math.Abs(got-want) > 0.1 {
+		t.Errorf("60 Hz at -12 dB came out %.2f dB, want %.2f", got, want)
+	}
+}
+
+// An excursion limiter the file turns on without a model to run it by is refused, and the tuning with it.
+func TestAnExcursionLimiterWithoutItsModelIsRefused(t *testing.T) {
+	for _, models := range []string{"", `
+              "BiQuad Coeff1" : [-2.5, 0.5, 1, 0, 0],
+              "BiQuad Coeff2" : [0, 0, 1, 0, 0],`} {
+		dir := cannoliDir(t, []iirSection{flat}, nil)
+		if err := os.WriteFile(filepath.Join(dir, Cannoli.Limits), []byte(travelAFE(models)), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := LoadSet(dir, Cannoli); err == nil || !strings.Contains(err.Error(), "excursion") {
+			t.Errorf("models %q: loaded, err %v", models, err)
+		}
+	}
+}
+
+// The real Echo Dot 4th gen tuning (ECHOLOCAL_VENDOR_DIR, ECHOLOCAL_VENDOR_SET=cannoli), whose AFE.cfg
+// turns the excursion limiter on: with the driver EQ's bass lift on it, the loudest bass there is comes
+// out with the modeled cone at the file's threshold, no further past it than the vendor's own limiter
+// lets it (travelSlack), at the top of the dial and in the middle.
+func TestVendorExcursionHoldsTheCone(t *testing.T) {
+	v := vendorTuning(t)
+	f := v.limits.Fullband
+	if !f.Excursion {
+		t.Skip("no excursion limiter in this tuning")
+	}
+	model := []iirSection{
+		{a1: f.Model1[0], a2: f.Model1[1], b0: f.Model1[2], b1: f.Model1[3], b2: f.Model1[4]},
+		{a1: f.Model2[0], a2: f.Model2[1], b0: f.Model2[2], b1: f.Model2[3], b2: f.Model2[4]},
+	}
+	reach := f.ThresholdMM / f.FullScaleMM
+	const n = 3 * Rate / 1024 * 1024
+	signals := map[string][]float32{}
+	for _, hz := range [][]float64{{40}, {60}, {80}, {120}, {200}, {400}, {50, 90, 140}, {60, 75}, {70, 210, 350}} {
+		x := make([]float32, n)
+		for _, f := range hz {
+			for i, s := range sine(f, -3-20*math.Log10(float64(len(hz))), 3) {
+				x[i] += s
+			}
+		}
+		signals[fmt.Sprint(hz, " Hz")] = x
+	}
+	// A kick drum of a kind: a 55 Hz burst that dies away, four a second, over a steady 300 Hz.
+	kick := make([]float32, n)
+	for i := range kick {
+		at := float64(i%(Rate/4)) / Rate
+		kick[i] = float32(0.9*math.Exp(-at*18)*math.Sin(2*math.Pi*55*at) + 0.08*math.Sin(2*math.Pi*300*float64(i)/Rate))
+	}
+	signals["kicks"] = kick
+	// Bass that comes from nothing at once.
+	step := make([]float32, n)
+	for i := n / 2; i < n; i++ {
+		step[i] = float32(0.9 * math.Sin(2*math.Pi*70*float64(i)/Rate))
+	}
+	signals["onset"] = step
+
+	for name, x := range signals {
+		for _, volume := range []float64{1, 0.5} {
+			out := run(t, v, slices.Clone(x), volume)
+			moved := slices.Clone(out)
+			newCascade(model).process(moved)
+			var far float64
+			for _, m := range moved {
+				far = math.Max(far, math.Abs(float64(m)))
+			}
+			t.Logf("%s at volume %g: the cone to %.2f mm of %.2f, out peak %+.1f dBFS", name, volume,
+				far*f.FullScaleMM, f.ThresholdMM, peakDB(out))
+			if far > reach*travelSlack {
+				t.Errorf("%s at volume %g: the modeled cone goes to %.2f mm, past %.2f", name, volume,
+					far*f.FullScaleMM, f.ThresholdMM)
+			}
+		}
+	}
 }
