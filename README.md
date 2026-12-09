@@ -97,6 +97,14 @@ How it compares with EchoLocal, EchoMuse, echo-dot-assist, Kiosk Satellite and V
 
 The bigger changes of September to December 2026. Every release lists the rest.
 
+- 🖼️ **Slideshow photo source, On this day, and timers in Home Assistant** (v1.6.71, spot-v1.4.71,
+  dot-v1.0.98). The slideshow's photos are set on the setup page or from Home Assistant: several
+  folders or albums, folders left out, NAS system folders skipped (#940, thanks rubenzori86), a long
+  press to hide a photo or folder, and On this day memories. The device's timers show in Home
+  Assistant's timer list and can be controlled there (#755, thanks tioan). Stock wake words survive
+  Purge cache and can be removed, put back or replaced; a frozen Show 5, Show 8 1st gen or Spot
+  restarts itself; and the Echo Dot 4th gen plays Fire OS's own speaker tuning (#913, thanks
+  donny741).
 - 🔇 **Room audio stays out of conversations, and quick radio steps** (v1.6.70, spot-v1.4.70,
   dot-v1.0.97). An add-on allowed to hear the room gets nothing from the first ring of a call, Drop
   In or intercom, or the start of a talk through a camera, until a second after it ends; and back and

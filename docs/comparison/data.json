@@ -1,5 +1,5 @@
 {
- "checked": "2026-12-07",
+ "checked": "2026-12-09",
  "sections": [
   "Basics",
   "Voice",
@@ -35,27 +35,29 @@
     "Identify button: rainbow ring and sound to find an Echo",
     "Saved settings survive power cuts",
     "Temporary stock-Alexa-online mode for fetching models",
-    "Draw your own light ring animations and theme packs on the settings page (beta)",
-    "Windows (Git Bash) setup for an Echo that is already unlocked (beta)",
-    "Echo Dot 2 unlock from Windows with firebreak, hidden Wi-Fi join in setup (beta)",
-    "Save wake word models to a file and load them back on the settings page (beta)",
-    "Your own sounds for the wake sound, button, volume and other Alexa sounds, with sound packs to save and load (beta)",
-    "Echo Show screen: a face, a drawer from the top edge and Music Assistant pages (beta)",
-    "Optional Kiosk Satellite on the Echo Shows, opened and kept running by the Echo (beta)",
-    "Music ducks on the other Echos that heard the wake word too (beta)",
-    "\"Stop\" heard by one Echo ends a timer ringing on another, optional (beta)",
-    "Music Assistant pairs with the Echo by itself through Home Assistant 2026.11 (beta)",
-    "Echo Shows: a full-screen clock where the screen would go dark, and the screen's timeout as a setting (beta)",
-    "Romanian and the other Bluetooth announcement languages as the language you speak; the Show's date follows it (beta)",
-    "Time zone from Home Assistant's home location, or the Wi-Fi's country near a border; the spoken language and the Show's date follow it (beta)",
-    "Drop In sends Amazon's call microphone (echo canceller, noise reduction, automatic gain) on the Echo Dot 2 and Dot 3 (beta)",
-    "A fixed network address, tried before it is kept, on the settings page (beta, #191)",
-    "Roams between the access points of one Wi-Fi network (beta, #234)",
-    "Echo Show: the music page as the screen's home, and Music Assistant's party QR code on a Party tab (beta)",
-    "NTP server fallback sets the clock when Home Assistant does not (beta)",
-    "Ultrasound motion sensor on the Echo 4, Echo Dot 4 and Echo Dot 5, off by default (beta)",
-    "Audio jack sensor: Home Assistant knows when a plug is in the 3.5 mm jack, off by default (beta)",
-    "Wake sound Automatic: no tone when you go straight on after the wake word, the tone after a pause (beta)"
+    "Draw your own light ring animations and theme packs on the settings page",
+    "Windows (Git Bash) setup for an Echo that is already unlocked",
+    "Save wake word models to a file and load them back on the settings page",
+    "Your own sounds for the wake sound, button, volume and other Alexa sounds, with sound packs to save and load",
+    "Echo Show screen: a face, a drawer from the top edge and Music Assistant pages",
+    "Optional Kiosk Satellite on the Echo Shows, opened and kept running by the Echo",
+    "Music ducks on the other Echos that heard the wake word too",
+    "\"Stop\" heard by one Echo ends a timer ringing on another, optional",
+    "Music Assistant pairs with the Echo by itself through Home Assistant 2026.11",
+    "Echo Shows: a full-screen clock where the screen would go dark, and the screen's timeout as a setting",
+    "Romanian and the other Bluetooth announcement languages as the language you speak; the Show's date follows it",
+    "Time zone from Home Assistant's home location, or the Wi-Fi's country near a border; the spoken language and the Show's date follow it",
+    "A fixed network address, tried before it is kept, on the settings page (#191)",
+    "Roams between the access points of one Wi-Fi network (#234)",
+    "Echo Show: the music page as the screen's home, and Music Assistant's party QR code on a Party tab",
+    "NTP server fallback sets the clock when Home Assistant does not",
+    "Ultrasound motion sensor on the Echo 4, Echo Dot 4 and Echo Dot 5, off by default",
+    "Audio jack sensor: Home Assistant knows when a plug is in the 3.5 mm jack, off by default",
+    "Wake sound Automatic: no tone when you go straight on after the wake word, the tone after a pause",
+    "Hidden Wi-Fi networks joined from the settings page",
+    "Echo 4: Thread border router or router, or Zigbee coordinator or router, on its built-in radio",
+    "Even volume steps: 0.5 dB a point on every model, off switch to stock steps",
+    "Drop In sends Amazon's call microphone (echo canceller, noise reduction, even level) on every Echo"
    ]
   },
   {
@@ -120,7 +122,11 @@
     "Ring pulses with speaker level; turn-end ring signals",
     "Speech gate stops music residue reaching speech-to-text",
     "Own speaker voicing on the Dot and the Echo 2 (radar): response correction, three compressor bands, voice-reply filter",
-    "Barge-in scores several edge microphones during a reply (Early Access v2.20.0-ea.2)"
+    "Barge-in scores several microphones during a reply (3 edge mics on Dot 2/Echo 2, all 3 on Dot 3)",
+    "Identify: dashboard flashes an Echo's ring violet for 30 s",
+    "Music Assistant stereo Opus, downmixed on the Echo",
+    "emOS checks /data with its own e2fsck every boot",
+    "Separate EchoMuse-SDK repo (protocol spec, conformance suite) for other hardware as controller clients; no release yet"
    ]
   },
   {
@@ -215,7 +221,11 @@
     "Camera rotation for every camera feature (2026.11.34)",
     "Companion screens: a kiosk shows the Voice Satellite sessions of another kiosk, such as an Echo Dot (2026.11.35)",
     "Dashboards list, start and control every timer the kiosk shows, shared ones too, through the JS API (2026.11.38)",
-    "Native dashboards: Home Assistant dashboards drawn by the app with no WebView, started from templates, edited on the kiosk or in the remote admin, shared across a fleet, last states kept while Home Assistant is out of reach (2026.12.3); Gauge and Stack cards (2026.12.4)"
+    "Native dashboards: Home Assistant dashboards drawn by the app with no WebView, started from templates, edited on the kiosk or in the remote admin, shared across a fleet, last states kept while Home Assistant is out of reach (2026.12.3); Gauge and Stack cards (2026.12.4)",
+    "More native dashboard cards: Swipe, Tabs, Separator, Pill and Popup (2026.12.5); a Map card served through Home Assistant, no Internet on the kiosk (2026.12.6); badges with their own actions and conditions (2026.12.7)",
+    "Native Dashboard screensaver mode, drawn with no WebView (2026.12.8)",
+    "Ask to confirm before a dashboard tap or hold action runs (2026.12.10)",
+    "Plugin cards show and control the kiosk's own player and its queue (2026.12.8)"
    ]
   },
   {
@@ -361,7 +371,10 @@
     "Skins as packs held to 4.5:1 with a new Field notes skin, skins from add-ons (skin1) with frosted or glowing cards, a Wi-Fi network joined from its QR code on a Show with a camera, the free flash trimmed once a week at night, and an add-on's card as one line by the clock (v1.6.67, spot-v1.4.67); AirPlay without a stutter on the Echo 2nd gen and Fire OS's own speaker tuning on the Echo Dot 3rd gen (dot-v1.0.94)",
     "Home Assistant 2026.12's Voice Support: the device sends the two seconds before its wake word when Home Assistant asks, so the word is checked a second time and the clearest of several satellites answers (v1.6.68, spot-v1.4.68, dot-v1.0.95)",
     "Add-on home faces chosen in Clock style, picture layouts and add-ons driving the built-in radio (face1, look1, radio1), room audio for add-ons the owner allows (mic1, never while muted, always marked on screen and in Home Assistant), add-on tone filters with the Mid EQ add-on (sound1), Ogg Vorbis and Opus radio, the Show's back and forward stepping through stations, and the MT7668 Shows' Wi-Fi driver run without its Wi-Fi Direct side against nearby phones' sharing traffic (v1.6.69, spot-v1.4.69, dot-v1.0.96)",
-    "Room audio for add-ons silent from the first ring of a call, Drop In, intercom or a talk through a camera until a second after it ends, and quick back and forward taps on the radio that all land as stations (v1.6.70, spot-v1.4.70, dot-v1.0.97)"
+    "Room audio for add-ons silent from the first ring of a call, Drop In, intercom or a talk through a camera until a second after it ends, and quick back and forward taps on the radio that all land as stations (v1.6.70, spot-v1.4.70, dot-v1.0.97)",
+    "A slideshow photo source on the setup page and in Home Assistant with several sources, folders left out and NAS folders skipped, a long press to hide a photo or folder, On this day memories, the device's timers in Home Assistant's timer list, stock wake words kept by Purge cache and removable or replaceable on the setup page, the hardware watchdog restarting a frozen MT8163 Show or Spot, wake word audio for Home Assistant's check that runs past the end of the word, and Fire OS's own speaker tuning on the Echo Dot 4th gen (v1.6.71, spot-v1.4.71, dot-v1.0.98)",
+    "Spotify's refusal of the audio key shown as a quiet note on the screen and a warning on the setup page (v1.6.71)",
+    "Echo Dot 4th gen amplifier sleeps while nothing plays (dot-v1.0.98, #908)"
    ]
   },
   {
@@ -1574,9 +1587,9 @@
  "cells": {
   "echo-dot-assist": {
    "type": [
-    "Replacement software on the device: the hassmic daemon replaces the Alexa client on rooted Echo speakers; firewall, setup scripts, HA blueprint",
+    "Replacement software on the device: the hassmic daemon replaces the Alexa client on rooted Echo speakers and Echo Shows; firewall, setup scripts, HA blueprint",
     "",
-    "https://github.com/Gamer92000/echo-dot-assist/blob/v2026.10.17.151309/README.md"
+    "https://github.com/Gamer92000/echo-dot-assist/blob/v2026.12.08.160405/README.md#L5"
    ],
    "started": [
     "2026-09-21",
@@ -1584,7 +1597,7 @@
     "https://github.com/Gamer92000/echo-dot-assist/commits/main"
    ],
    "releases": [
-    "v2026.10.17.151309, 2026-10-17; 165 GitHub releases: 4 stable, 161 pre-releases (\"beta\" from main, latest v2026.12.08.000136-beta, 2026-12-08)",
+    "v2026.12.08.160405, 2026-12-08; 171 GitHub releases: 5 stable, 166 pre-releases (\"beta\" from main, latest v2026.12.09.013719-beta, 2026-12-09)",
     "",
     "https://github.com/Gamer92000/echo-dot-assist/releases"
    ],
@@ -1594,9 +1607,9 @@
     "https://github.com/Gamer92000/echo-dot-assist/blob/v2026.10.17.151309/LICENSE"
    ],
    "devices": [
-    "Released: Echo Dot 3 (2018, donut), Echo Dot 2 (biscuit), Echo 2 (radar). In beta on main, not in a stable release: Echo Show 5 1st and 2nd gen, Show 8 1st and 2nd gen (PR #70 merged 2026-10-27), Echo Input (cupcake, PR #78 merged 2026-10-29). Listed as in progress: Echo Dot 5th gen (cannoli; solder USB to test pads, firebreak --overlay layer in beta releases), Echo Dot 4th gen (brownie, added 2026-12-06; solder USB to test pads, firebreak --overlay as on the Dot 5; runs on one Echo Dot 4, voice not tried there yet), Echo 4th gen (laser; solder USB to test pads, manual install, Thread and Zigbee radio, added 2026-11-28)",
+    "Released (v2026.12.08.160405): Echo Dot 3 (2018, donut), Echo Dot 2 (biscuit), Echo 2 (radar), Echo Show 5 1st and 2nd gen (checkers, cronos), Echo Show 8 1st and 2nd gen (crown, athena), Echo Input (cupcake). In progress, manual install only (bundles in the release): Echo Dot 5th gen (cannoli; solder USB to test pads, firebreak --overlay; not yet run on a Dot in that shape), Echo Dot 4th gen (brownie; test pads, firebreak --overlay; runs on one Echo Dot 4, voice not tried there yet), Echo 4th gen (laser; solder USB to test pads, manual install, Thread and Zigbee radio)",
     "",
-    "https://github.com/Gamer92000/echo-dot-assist/blob/v2026.12.06.221954-beta/README.md#supported-echos"
+    "https://github.com/Gamer92000/echo-dot-assist/blob/v2026.12.08.160405/README.md#L20"
    ],
    "on-device": [
     "Fire OS stays, with Amazon's audio front end and wake word engine; hassmic daemon replaces Alexa. Needs only Home Assistant",
@@ -1604,9 +1617,9 @@
     "https://github.com/Gamer92000/echo-dot-assist/blob/v2026.10.17.151309/README.md"
    ],
    "install": [
-    "Unlock and root over USB (Dot 3: wires on test pads; Echo 2: soldering); guided scripts/setup.sh on a bare-metal Linux PC",
-    "main/beta: setup.sh in Windows Git Bash for an already unlocked Echo; Echo Dot 2 unlock from Windows with firebreak; hidden Wi-Fi networks",
-    "https://github.com/Gamer92000/echo-dot-assist/blob/v2026.11.03.224227-beta/README.md#install"
+    "Unlock and root over USB, by hand as the model's XDA thread says (Dot 2, Echo Shows, Echo Input: micro-USB; Dot 3: wires on test pads; Echo 2: soldering); guided scripts/setup.sh on a bare-metal Linux PC",
+    "an already unlocked Echo can be set up from Windows Git Bash (docs/WINDOWS.md); Dot 4, Dot 5 and Echo 4: soldered test pads, firebreak or manual install; the setup no longer runs firebreak (2026-11-09)",
+    "https://github.com/Gamer92000/echo-dot-assist/blob/v2026.12.08.160405/README.md#L108"
    ],
    "os-replaced": [
     "No",
@@ -1615,8 +1628,8 @@
    ],
    "third-party-parts": [
     "Partly",
-    "wake word arbitration with Kiosk Satellite tablets; Kiosk Satellite as the Echo Show display on main and beta, not in a stable release",
-    "https://github.com/Gamer92000/echo-dot-assist/blob/v2026.11.03.224227-beta/docs/GUIDE.md#kiosk-satellite-on-the-screen"
+    "wake word arbitration with Kiosk Satellite tablets; optional Kiosk Satellite app as the Echo Show display, offered by the guided setup and kept running by the Echo",
+    "https://github.com/Gamer92000/echo-dot-assist/blob/v2026.12.08.160405/docs/GUIDE.md#L1128"
    ],
    "ui-languages": [
     "Partly",
@@ -1680,8 +1693,8 @@
    ],
    "arbitration": [
     "Yes",
-    "not with HA's wake word engine; an option, off by default, lights the ring on every Echo that heard the wake word while they choose (beta, 2026-12-06)",
-    "https://github.com/Gamer92000/echo-dot-assist/blob/v2026.12.06.221954-beta/CHANGELOG.md"
+    "not with HA's wake word engine; an option, off by default, lights the ring on every Echo that heard the wake word while they choose",
+    "https://github.com/Gamer92000/echo-dot-assist/blob/v2026.12.08.160405/docs/GUIDE.md#L299"
    ],
    "echo-cancel": [
     "Yes",
@@ -1709,9 +1722,9 @@
     ""
    ],
    "end-of-speech": [
-    "In progress",
-    "Optional 'End of request heard on the Echo' (experimental, off by default, ESPHome only, relaxed/normal/aggressive timing) on main and beta, not in a stable release; Home Assistant's VAD decides by default",
-    "https://github.com/Gamer92000/echo-dot-assist/blob/v2026.11.03.224227-beta/docs/GUIDE.md#voice"
+    "Yes",
+    "\"End of request heard on the Echo\": experimental, off by default, ESPHome only; relaxed, normal or aggressive timing; Home Assistant's VAD decides by default",
+    "https://github.com/Gamer92000/echo-dot-assist/blob/v2026.12.08.160405/docs/GUIDE.md#L94"
    ],
    "no-wake-gap": [
     "Yes",
@@ -1734,14 +1747,14 @@
     ""
    ],
    "last-turn-sensors": [
-    "In progress",
-    "Wake word event entity plus Last heard and Last reply text sensors (off by default, ESPHome only) on main and beta; not in a stable release",
-    "https://github.com/Gamer92000/echo-dot-assist/blob/v2026.11.03.224227-beta/docs/GUIDE.md#in-home-assistant"
+    "Yes",
+    "Last heard and Last reply text sensors plus a Wake word event entity; off by default, ESPHome only",
+    "https://github.com/Gamer92000/echo-dot-assist/blob/v2026.12.08.160405/docs/GUIDE.md#L1072"
    ],
    "wake-clips": [
-    "In progress",
-    "near_miss events without audio, Amazon's engine; main and beta, off by default",
-    "https://github.com/Gamer92000/echo-dot-assist/blob/v2026.11.03.224227-beta/docs/GUIDE.md#in-home-assistant"
+    "Partly",
+    "near_miss events without audio, Amazon's engine; off by default",
+    "https://github.com/Gamer92000/echo-dot-assist/blob/v2026.12.08.160405/docs/GUIDE.md#L1070"
    ],
    "vendor-frontend": [
     "Yes",
@@ -1814,9 +1827,9 @@
     ""
    ],
    "dlna": [
-    "Not found",
-    "",
-    ""
+    "Yes",
+    "Echo Shows only, through the optional Kiosk Satellite app's renderer, switched on in the app too; a switch on the settings page (off by default) opens its port",
+    "https://github.com/Gamer92000/echo-dot-assist/blob/v2026.12.08.160405/docs/GUIDE.md#L1150"
    ],
    "cast-receiver": [
     "Not found",
@@ -1824,9 +1837,9 @@
     ""
    ],
    "volume-streams": [
-    "In progress",
-    "Separate music, voice, sounds, timer and call volumes in the 2026-10-21 beta (PR #47 merged); not in a stable release yet",
-    "https://github.com/Gamer92000/echo-dot-assist/blob/v2026.11.03.224227-beta/docs/GUIDE.md#separate-volumes"
+    "Yes",
+    "separate music, voice, sounds, timer and call volumes, each its own or following the music; off by default",
+    "https://github.com/Gamer92000/echo-dot-assist/blob/v2026.12.08.160405/docs/GUIDE.md#L852"
    ],
    "equalizer": [
     "Yes",
@@ -1835,13 +1848,13 @@
    ],
    "speaker-gain": [
     "Yes",
-    "+12 dB Dot 2/Echo 2, +2 dB Dot 3",
-    "https://github.com/Gamer92000/echo-dot-assist/blob/v2026.10.17.151309/docs/GUIDE.md#settings-page"
+    "up to +12 dB on the Dot 2, Echo 2, Show 5 and Show 8 1st gen, +9 dB Show 8 2nd gen, +4 to +12 dB Show 5 2nd gen by amplifier, +2 dB Dot 3",
+    "https://github.com/Gamer92000/echo-dot-assist/blob/v2026.12.08.160405/docs/GUIDE.md#L1393-L1400"
    ],
    "custom-sounds": [
-    "In progress",
-    "Upload your own sound for the timer and for the wake sound, button, microphone, volume, Bluetooth and Drop In sounds, with sound packs (.soundpack files), on main and beta (PR #87 merged 2026-11-02); not in a stable release",
-    "https://github.com/Gamer92000/echo-dot-assist/blob/v2026.11.03.224227-beta/CHANGELOG.md#2026-11-01"
+    "Yes",
+    "your own timer sound and wake, button, microphone, volume, Bluetooth and Drop In sounds, with sound packs (.soundpack files)",
+    "https://github.com/Gamer92000/echo-dot-assist/blob/v2026.12.08.160405/docs/GUIDE.md#L652"
    ],
    "route-to-player": [
     "Not found",
@@ -1849,9 +1862,9 @@
     ""
    ],
    "radio": [
-    "Not found",
-    "",
-    ""
+    "Partly",
+    "Echo Shows: Music Assistant's radio stations in the screen's library and search",
+    "https://github.com/Gamer92000/echo-dot-assist/blob/v2026.12.08.160405/docs/GUIDE.md#L770"
    ],
    "sleep-sounds": [
     "Not found",
@@ -1864,23 +1877,23 @@
     ""
    ],
    "now-playing": [
-    "In progress",
-    "Echo Shows: a Music Assistant page with cover, title, artist, progress bar and controls, and a play/pause strip under the face; main and beta (11-03), not in a stable release; not tried on every Show model",
-    "https://github.com/Gamer92000/echo-dot-assist/blob/v2026.11.03.224227-beta/docs/GUIDE.md#music-assistant-on-the-screen"
+    "Yes",
+    "Echo Shows: Music Assistant page with cover, title, artist, progress bar and controls, and a play/pause strip under the face",
+    "https://github.com/Gamer92000/echo-dot-assist/blob/v2026.12.08.160405/docs/GUIDE.md#L765"
    ],
    "follow-player": [
-    "In progress",
-    "Echo Shows: the Speakers tab lists every Music Assistant player; group them with the Show, set each volume, move what another speaker plays to the Show; main and beta, not in a stable release",
-    "https://github.com/Gamer92000/echo-dot-assist/blob/v2026.11.03.224227-beta/docs/GUIDE.md#music-assistant-on-the-screen"
+    "Partly",
+    "Echo Shows: the Speakers tab groups any Music Assistant player with the Show, sets each volume and moves what one plays to the Show; the Playing tab shows only this Echo's group",
+    "https://github.com/Gamer92000/echo-dot-assist/blob/v2026.12.08.160405/docs/GUIDE.md#L775"
    ],
    "lyrics": [
-    "n/a",
-    "released models have no screen",
+    "Not found",
+    "",
     ""
    ],
    "video": [
-    "n/a",
-    "released models have no screen",
+    "Not found",
+    "",
     ""
    ],
    "nursery-monitor": [
@@ -1894,168 +1907,168 @@
     "https://github.com/Gamer92000/echo-dot-assist/blob/v2026.10.17.151309/docs/GUIDE.md"
    ],
    "ha-dashboard": [
-    "In progress",
-    "Echo Show 5 and 8, both generations, via the optional Kiosk Satellite app (PR #76 merged 2026-11-03; on main and beta, not in a stable release; tested on one Show 8 2nd gen)",
-    "https://github.com/Gamer92000/echo-dot-assist/blob/v2026.11.03.224227-beta/docs/GUIDE.md#kiosk-satellite-on-the-screen"
+    "Yes",
+    "Echo Show 5 and 8, both generations, through the optional Kiosk Satellite app, which the Echo opens and keeps running; tried on a Show 8 2nd gen (athena)",
+    "https://github.com/Gamer92000/echo-dot-assist/blob/v2026.12.08.160405/docs/GUIDE.md#L1130"
    ],
    "web-pages": [
-    "n/a",
-    "released models have no screen",
-    ""
+    "Not found",
+    "only through an app you install as the screen's home app",
+    "https://github.com/Gamer92000/echo-dot-assist/blob/v2026.12.08.160405/docs/GUIDE.md#L677"
    ],
    "on-screen-settings": [
-    "In progress",
-    "Echo Shows: quick settings in the drawer (volume, Do not disturb, screen off); main and beta, not in a stable release",
-    "https://github.com/Gamer92000/echo-dot-assist/blob/v2026.11.03.224227-beta/docs/GUIDE.md#the-screen-echo-show"
+    "Partly",
+    "Echo Shows: quick settings in the drawer (volume, Do not disturb, screen off)",
+    "https://github.com/Gamer92000/echo-dot-assist/blob/v2026.12.08.160405/docs/GUIDE.md#L718"
    ],
    "app-drawer": [
-    "In progress",
-    "Echo Shows: a drawer from the top edge (Home, Face, Music, Do not disturb, Screen off, volume) and a home app that can be any installed app; main and beta, not in a stable release",
-    "https://github.com/Gamer92000/echo-dot-assist/blob/v2026.11.03.224227-beta/docs/GUIDE.md#the-screen-echo-show"
+    "Partly",
+    "Echo Shows: a drawer from the top edge with fixed entries (Home, Face, Music, Do not disturb, Screen off, volume); one chosen app as home",
+    "https://github.com/Gamer92000/echo-dot-assist/blob/v2026.12.08.160405/docs/GUIDE.md#L718"
    ],
    "return-home": [
-    "n/a",
-    "released models have no screen",
-    ""
+    "Partly",
+    "Echo Shows: the music page as home comes back once the face is idle 15 s; a chosen face stays until Home; Clock when idle in place of going dark",
+    "https://github.com/Gamer92000/echo-dot-assist/blob/v2026.12.08.160405/docs/GUIDE.md#L723"
    ],
    "orientation": [
-    "n/a",
-    "released models have no screen",
+    "Not found",
+    "",
     ""
    ],
    "keep-screen-on": [
-    "n/a",
-    "released models have no screen",
-    ""
+    "Yes",
+    "Echo Shows: \"Screen sleeps after\" 0 keeps the screen on; motion can keep it on",
+    "https://github.com/Gamer92000/echo-dot-assist/blob/v2026.12.08.160405/docs/GUIDE.md#L644"
    ],
    "ui-scale": [
-    "n/a",
-    "released models have no screen",
+    "Not found",
+    "",
     ""
    ],
    "clock": [
-    "In progress",
-    "Echo Shows: one clock under the face, in Home Assistant's time zone; main and beta, not in a stable release",
-    "https://github.com/Gamer92000/echo-dot-assist/blob/v2026.11.03.224227-beta/docs/GUIDE.md#the-screen-echo-show"
+    "Partly",
+    "Echo Shows: one clock style, under the face and full screen with the date when idle, in Home Assistant's time zone",
+    "https://github.com/Gamer92000/echo-dot-assist/blob/v2026.12.08.160405/docs/GUIDE.md#L699"
    ],
    "weather": [
-    "n/a",
-    "released models have no screen",
+    "Not found",
+    "",
     ""
    ],
    "screensaver": [
-    "n/a",
-    "released models have no screen",
-    ""
+    "Partly",
+    "Echo Shows: \"Clock when idle\", a full-screen clock in place of going dark; no other choices",
+    "https://github.com/Gamer92000/echo-dot-assist/blob/v2026.12.08.160405/docs/GUIDE.md#L699"
    ],
    "photos": [
-    "n/a",
-    "released models have no screen",
+    "Not found",
+    "",
     ""
    ],
    "immich": [
-    "n/a",
-    "released models have no screen",
+    "Not found",
+    "",
     ""
    ],
    "glance-chips": [
-    "n/a",
-    "released models have no screen",
+    "Not found",
+    "",
     ""
    ],
    "screen-messages": [
-    "n/a",
-    "released models have no screen",
+    "Not found",
+    "",
     ""
    ],
    "timers-on-screen": [
-    "n/a",
-    "released models have no screen",
-    ""
+    "Yes",
+    "Echo Shows: \"Timers on screen\", off by default; a ringing timer pulses with a Stop button",
+    "https://github.com/Gamer92000/echo-dot-assist/blob/v2026.12.08.160405/docs/GUIDE.md#L752"
    ],
    "calendar": [
-    "n/a",
-    "released models have no screen",
+    "Not found",
+    "",
     ""
    ],
    "todo-lists": [
-    "n/a",
-    "released models have no screen",
+    "Not found",
+    "",
     ""
    ],
    "answer-views": [
-    "n/a",
-    "released models have no screen",
-    ""
+    "Partly",
+    "Echo Shows: what you said and the reply in large letters (\"Speech on screen\", off by default)",
+    "https://github.com/Gamer92000/echo-dot-assist/blob/v2026.12.08.160405/docs/GUIDE.md#L748"
    ],
    "display-modes": [
-    "n/a",
-    "released models have no screen",
-    ""
+    "Not found",
+    "the music page while music plays and Clock when idle switch by themselves; no modes HA or voice can switch",
+    "https://github.com/Gamer92000/echo-dot-assist/blob/v2026.12.08.160405/docs/GUIDE.md#L690"
    ],
    "weather-radar": [
-    "n/a",
-    "released models have no screen",
+    "Not found",
+    "",
     ""
    ],
    "night-mode": [
-    "n/a",
-    "released models have no screen",
-    ""
+    "Yes",
+    "Echo Shows: adaptive brightness dims the screen in a dark room; Clock when idle for the nightstand",
+    "https://github.com/Gamer92000/echo-dot-assist/blob/v2026.12.08.160405/docs/GUIDE.md#L699"
    ],
    "auto-brightness": [
-    "n/a",
-    "no screen; light ring follows room light",
-    "https://github.com/Gamer92000/echo-dot-assist/blob/v2026.10.17.151309/docs/GUIDE.md#buttons-and-light-ring"
+    "Yes",
+    "Echo Shows: adaptive brightness on Amazon's curve, with an adjustment; the Dots' light ring follows room light too",
+    "https://github.com/Gamer92000/echo-dot-assist/blob/v2026.12.08.160405/docs/GUIDE.md#L732"
    ],
    "themes": [
-    "n/a",
-    "released models have no screen",
+    "Not found",
+    "",
     ""
    ],
    "fonts": [
-    "n/a",
-    "released models have no screen",
+    "Not found",
+    "",
     ""
    ],
    "screen-control": [
-    "In progress",
-    "Echo Shows: screen brightness (one level or Amazon-style adaptive, with an adjustment) set from the settings page and as Home Assistant entities, and Screen off in the drawer; no on/off entity found; on main and beta (2026-11-07), not in a stable release",
-    "https://github.com/Gamer92000/echo-dot-assist/blob/v2026.11.07.184320-beta/docs/GUIDE.md#the-screen-echo-show"
+    "Partly",
+    "Echo Shows: brightness (one level or adaptive, with an adjustment) as Home Assistant entities; Screen off only in the drawer, no on/off entity found",
+    "https://github.com/Gamer92000/echo-dot-assist/blob/v2026.12.08.160405/docs/GUIDE.md#L732"
    ],
    "camera-view": [
-    "n/a",
-    "released models have no screen",
+    "Not found",
+    "",
     ""
    ],
    "go2rtc": [
-    "n/a",
-    "released models have no screen",
+    "Not found",
+    "",
     ""
    ],
    "camera-sound": [
-    "n/a",
-    "released models have no screen",
+    "Not found",
+    "",
     ""
    ],
    "device-camera-entity": [
-    "n/a",
-    "released models have no camera",
+    "Not found",
+    "",
     ""
    ],
    "device-camera-stream": [
-    "n/a",
-    "released models have no camera",
+    "Not found",
+    "",
     ""
    ],
    "camera-preview": [
-    "n/a",
-    "released models have no camera",
+    "Not found",
+    "",
     ""
    ],
    "camera-vision": [
-    "n/a",
-    "released models have no camera",
+    "Not found",
+    "",
     ""
    ],
    "announcements": [
@@ -2084,14 +2097,14 @@
     "https://github.com/Gamer92000/echo-dot-assist/blob/v2026.10.17.151309/blueprints/automation/drop_in.yaml"
    ],
    "video-calls": [
-    "n/a",
-    "released models have no camera",
-    ""
+    "Not found",
+    "Drop In is audio only, also on the Echo Shows",
+    "https://github.com/Gamer92000/echo-dot-assist/blob/v2026.12.08.160405/docs/GUIDE.md#L423"
    ],
    "phone-calls": [
-    "In progress",
-    "the Echo as a phone's Bluetooth hands-free speakerphone (HFP): calls in and out, answered with the action button or \"<wake word>, answer\", call waiting, HA entities and a call action; off by default, on main and beta (#233), not in a stable release",
-    "https://github.com/Gamer92000/echo-dot-assist/blob/v2026.11.26.214508-beta/docs/GUIDE.md#phone-calls-over-bluetooth"
+    "Yes",
+    "the Echo as a phone's Bluetooth hands-free speakerphone (HFP): calls in and out, call waiting, HA entities and a call action; off by default. A community Phone (SIP) plugin is listed in the project's plugin index",
+    "https://github.com/Gamer92000/echo-dot-assist/blob/v2026.12.08.160405/docs/GUIDE.md#L441"
    ],
    "buttons": [
     "Yes",
@@ -2115,18 +2128,18 @@
    ],
    "led-ring": [
     "Yes",
-    "color, brightness, effects; fill and LED by LED colors on main and beta (issue #57); exact colors, fades and 12 effects with the live light ring on the Echo Dot 3 (beta, PR #174)",
-    "https://github.com/Gamer92000/echo-dot-assist/blob/3af8987e5e5ed07529a23c58566167bea829ab9d/docs/GUIDE.md#buttons-and-light-ring"
+    "color, brightness, effects; fill and LED by LED colors; exact colors, fades and more effects with \"Light ring live\" (off by default)",
+    "https://github.com/Gamer92000/echo-dot-assist/blob/v2026.12.08.160405/docs/GUIDE.md#L511"
    ],
    "ring-styles": [
-    "In progress",
-    "ring designs and theme packs on main and beta (issue #38); release has stock states",
-    "https://github.com/Gamer92000/echo-dot-assist/blob/v2026.11.03.224227-beta/docs/GUIDE.md#buttons-and-light-ring"
+    "Yes",
+    "your own ring designs and theme packs for each of the Echo's states",
+    "https://github.com/Gamer92000/echo-dot-assist/blob/v2026.12.08.160405/docs/GUIDE.md#L549"
    ],
    "touch-gestures": [
-    "n/a",
-    "released models have no touchscreen",
-    ""
+    "Partly",
+    "Echo Shows: pull down the drawer from the top edge, swipe the bottom edge for Back",
+    "https://github.com/Gamer92000/echo-dot-assist/blob/v2026.12.08.160405/docs/GUIDE.md#L718"
    ],
    "clap": [
     "Not found",
@@ -2134,8 +2147,8 @@
     ""
    ],
    "proximity": [
-    "n/a",
-    "released models have no proximity sensor",
+    "Not found",
+    "",
     ""
    ],
    "room-loudness": [
@@ -2144,8 +2157,8 @@
     ""
    ],
    "camera-shutter": [
-    "n/a",
-    "released models have no camera",
+    "Not found",
+    "",
     ""
    ],
    "dnd": [
@@ -2154,9 +2167,9 @@
     "https://github.com/Gamer92000/echo-dot-assist/blob/v2026.10.17.151309/docs/GUIDE.md#in-home-assistant"
    ],
    "health-sensors": [
-    "Partly",
-    "SoC temperature and CPU on settings page; a Wi-Fi signal sensor, and a room temperature sensor on the Echo 4 and Echo Dot 5, in Home Assistant, off by default (beta, 2026-12-07)",
-    "https://github.com/Gamer92000/echo-dot-assist/blob/v2026.10.17.151309/docs/GUIDE.md#in-home-assistant"
+    "Yes",
+    "SoC temperature and CPU on the settings page; Wi-Fi signal in Home Assistant, and room temperature on the Echo 4 and Echo Dot 5; off by default",
+    "https://github.com/Gamer92000/echo-dot-assist/blob/v2026.12.08.160405/docs/GUIDE.md#L1075"
    ],
    "sound-events": [
     "Yes",
@@ -2165,13 +2178,13 @@
    ],
    "wifi-motion": [
     "Yes",
-    "experimental, off by default; on Echo Shows it can keep the screen on and wake it, on main and beta, not in a stable release (PR #190)",
-    "https://github.com/Gamer92000/echo-dot-assist/blob/v2026.11.25.002105-beta/docs/GUIDE.md#wi-fi-motion"
+    "experimental, off by default; on Echo Shows it can keep the screen on and wake it",
+    "https://github.com/Gamer92000/echo-dot-assist/blob/v2026.12.08.160405/docs/GUIDE.md#L1222"
    ],
    "ring-visualizer": [
-    "In progress",
-    "six music effects (beat, spectrum, VU meter and others) with the live light ring on the Echo Dot 3, off by default; on main and beta (PR #174), not in a stable release",
-    "https://github.com/Gamer92000/echo-dot-assist/pull/174"
+    "Yes",
+    "six music effects (beat, spectrum, VU meter and others) with \"Light ring live\" on the Dots, Echo 2 and Echo 4; off by default",
+    "https://github.com/Gamer92000/echo-dot-assist/blob/v2026.12.08.160405/docs/GUIDE.md#L575"
    ],
    "ha-link": [
     "Yes",
@@ -2184,9 +2197,9 @@
     "https://github.com/Gamer92000/echo-dot-assist/blob/v2026.10.17.151309/docs/GUIDE.md#in-home-assistant"
    ],
    "ha-actions": [
-    "Partly",
-    "Drop In and arbitration key actions; light_ring_leds on main and beta",
-    "https://github.com/Gamer92000/echo-dot-assist/blob/v2026.10.17.151309/docs/GUIDE.md#drop-in"
+    "Yes",
+    "Drop In, phone call, arbitration key, light_ring_leds, light_ring_frame, light_ring_animation, light_ring_design, light_ring_stop",
+    "https://github.com/Gamer92000/echo-dot-assist/blob/v2026.12.08.160405/docs/GUIDE.md#L598"
    ],
    "ha-events": [
     "Yes",
@@ -2194,14 +2207,14 @@
     "https://github.com/Gamer92000/echo-dot-assist/blob/v2026.10.17.151309/docs/GUIDE.md#in-home-assistant"
    ],
    "navigate": [
-    "n/a",
-    "released models have no screen",
+    "Not found",
+    "",
     ""
    ],
    "launch-apps": [
-    "n/a",
-    "no Android apps on released models",
-    ""
+    "Partly",
+    "Echo Shows: any installed app as the screen's home app, picked on the settings page; not from HA",
+    "https://github.com/Gamer92000/echo-dot-assist/blob/v2026.12.08.160405/docs/GUIDE.md#L723"
    ],
    "time-from-ha": [
     "Yes",
@@ -2245,8 +2258,8 @@
    ],
    "update-channels": [
     "Yes",
-    "release and beta; on main and beta, the updates' server can be one of the owner's, with an own signing key as an option (#175)",
-    "https://github.com/Gamer92000/echo-dot-assist/blob/v2026.11.25.002105-beta/docs/GUIDE.md#where-software-comes-from"
+    "release and beta; the updates' server can be one of the owner's, with an own signing key as an option",
+    "https://github.com/Gamer92000/echo-dot-assist/blob/v2026.12.08.160405/docs/GUIDE.md#L1928"
    ],
    "update-rollback": [
     "Yes",
@@ -2269,8 +2282,8 @@
     "https://github.com/Gamer92000/echo-dot-assist/blob/v2026.10.17.151309/docs/GUIDE.md#settings-page"
    ],
    "screenshot": [
-    "n/a",
-    "released models have no screen",
+    "Not found",
+    "",
     ""
    ],
    "diag-bundle": [
@@ -2375,8 +2388,8 @@
    ],
    "privacy-indicators": [
     "Partly",
-    "light ring shows listening and mic off; no camera",
-    "https://github.com/Gamer92000/echo-dot-assist/blob/v2026.10.17.151309/README.md#on-the-echo"
+    "light ring (on the Shows, a band) shows listening and mic off; no camera indicator found",
+    "https://github.com/Gamer92000/echo-dot-assist/blob/v2026.12.08.160405/docs/GUIDE.md#L631"
    ],
    "no-telemetry": [
     "Yes",
@@ -2384,19 +2397,19 @@
     "https://github.com/Gamer92000/echo-dot-assist/blob/v2026.10.17.151309/docs/SECURITY.md"
    ],
    "kiosk-lock": [
-    "n/a",
-    "released models have no screen",
-    ""
+    "Partly",
+    "Echo Shows: the home app is opened again when it ends or crashes; no exit PIN",
+    "https://github.com/Gamer92000/echo-dot-assist/blob/v2026.12.08.160405/docs/GUIDE.md#L723"
    ],
    "custom-pages": [
-    "n/a",
-    "released models have no screen",
+    "Not found",
+    "",
     ""
    ],
    "plugins": [
-    "In progress",
-    "experimental, off by default, nothing of it released; on main and in beta builds (v2026.11.25.002105-beta): native plugins beside hassmic in a sandbox, each as its own user, from a signed plugin index, with a C SDK and a template repository; every install takes the action button; the plugin index can come from a server of the owner's (#175)",
-    "https://github.com/Gamer92000/echo-dot-assist/blob/v2026.11.25.002105-beta/docs/plugins.md"
+    "Yes",
+    "experimental, off by default, community plugins a second switch, off by default; the guide says not yet tried on an Echo (2026-11-20): native plugins in a sandbox from a signed plugin index, with a C SDK and a template repository; every install takes the action button; the index lists official microWakeWord and community Phone (SIP), Lyrion player and Speaker ID",
+    "https://github.com/Gamer92000/echo-dot-assist/blob/v2026.12.08.160405/docs/GUIDE.md#L1518-L1532"
    ],
    "wake-training": [
     "Not found",
@@ -2404,8 +2417,8 @@
     ""
    ],
    "deck": [
-    "n/a",
-    "released models have no screen",
+    "Not found",
+    "",
     ""
    ]
   },
@@ -2421,7 +2434,7 @@
     "https://github.com/ygelfand/echolocal/commits/main"
    ],
    "releases": [
-    "echolocal 0.0.18, 2026-12-05: 18 releases plus 31 pre-releases. echolocal-ha (renamed from echolocal-hacs) v0.0.33, 2026-12-03: 33 releases. libcountertop: 2 pre-releases (kroko-en-1, 2026-10-29; engine-full-1, 2026-10-24; engine binaries)",
+    "echolocal 0.0.18, 2026-12-05: 18 releases plus 32 pre-releases (latest 0.0.19-dev.1796754523, 2026-12-08). echolocal-ha (renamed from echolocal-hacs) v0.0.33, 2026-12-03: 33 releases. libcountertop: 2 pre-releases (kroko-en-1, 2026-10-29; engine-full-1, 2026-10-24; engine binaries)",
     "",
     "https://github.com/ygelfand/echolocal/releases/tag/0.0.18"
    ],
@@ -2636,9 +2649,9 @@
     "https://github.com/ygelfand/echolocal/blob/0.0.12/internal/feature/a2dp/a2dp.go"
    ],
    "bluetooth-out": [
-    "Not found",
-    "",
-    ""
+    "In progress",
+    "in pre-release 0.0.19-dev.1796754523 (2026-12-08), not in a stable release: every model including the Dot, several speakers or headphones at once, per-speaker level, speaker volume follows the media volume; HA actions to scan, connect and forget",
+    "https://github.com/ygelfand/echolocal/blob/0.0.19-dev.1796754523/docs/src/content/docs/features/music.mdx#L113-L154"
    ],
    "line-out": [
     "Yes",
@@ -3258,7 +3271,7 @@
     "https://github.com/wilbowes/EchoMuse/commits/main"
    ],
    "releases": [
-    "Firmware v2.19.0, 2026-11-08 (controller 2.27.0; fix release controller 2.27.1 tagged 2026-11-21); emOS emos-v0.11, 2026-11-08; previous firmware v2.18.1, 2026-10-15. Latest Early Access firmware v2.20.0-ea.4, 2026-12-05 (controller 2.28.0-ea.4), with emos-v0.12-ea.3, 2026-12-05. 83 GitHub releases in total, 15 of them pre-releases.",
+    "Firmware v2.20.0, 2026-12-08 (controller 2.28.0); emOS emos-v0.12, 2026-12-08; previous firmware v2.19.0, 2026-11-08 (controller 2.27.0, fix releases 2.27.1 and 2.27.2). No Early Access release newer than these. 85 GitHub releases in total, 15 of them pre-releases.",
     "",
     "https://github.com/wilbowes/EchoMuse/releases"
    ],
@@ -3268,9 +3281,9 @@
     "https://github.com/wilbowes/EchoMuse/blob/v2.19.0/LICENSE"
    ],
    "devices": [
-    "Released: Echo Dot 2nd gen (FireOS 5 or 6 unlock) and Echo 2nd gen (radar; emOS only, FireOS 6 unlock, firmware v2.19.0 and emos-v0.11). In Early Access only: Echo Dot 3rd gen (emOS only, set up by the wizard in controller 2.28.0-ea.1 with firmware v2.20.0-ea.1 and emos-v0.12-ea.1, 2026-11-15; README still lists it as planned; also fork, #527). In progress: Echo Show 8, Echo Show 5, Echo Spot gen 1 (#991).",
+    "Released: Echo Dot 2nd gen (emOS; existing FireOS 5/6 installs kept), Echo 2nd gen (radar; emOS only) and Echo Dot 3rd gen (emOS only, set up by the controller 2.28.0 wizard; firmware v2.20.0 and emos-v0.12, 2026-12-08; the v2.20.0 README table still calls it Early Access testing). Echo Show models dropped (PRs #36 and #358 closed 2026-11-10; Shows pointed to the separate EchoMuse-SDK). Filed for later: Echo Spot gen 1 (#991).",
     "",
-    "https://github.com/wilbowes/EchoMuse/blob/v2.19.0/README.md"
+    "https://github.com/wilbowes/EchoMuse/blob/v2.20.0/controller/CHANGELOG.md#L15"
    ],
    "on-device": [
     "emOS (own init/busybox on Amazon kernel, no Android) or FireOS 5 with root; EchoMuse Go firmware. Separate controller server required.",
@@ -3284,8 +3297,8 @@
    ],
    "os-replaced": [
     "Partly",
-    "emOS default; FireOS-with-root path also offered",
-    "https://github.com/wilbowes/EchoMuse/blob/v2.19.0/README.md"
+    "the setup wizard installs emOS only since controller 2.28.0; Echoes already on FireOS with root keep working; on FireOS 5 Dots Amazon's WiFi programs still run under emOS",
+    "https://github.com/wilbowes/EchoMuse/blob/v2.20.0/controller/CHANGELOG.md#L11"
    ],
    "third-party-parts": [
     "Not found",
@@ -3414,8 +3427,8 @@
    ],
    "wake-clips": [
     "Yes",
-    "off by default; near-miss counter too; on main, not yet released: how many clips are kept per device is a setting, 10 to 500 (#1174)",
-    "https://github.com/wilbowes/EchoMuse/blob/v2.19.0/docs/configuration.md"
+    "off by default; near-miss counter too; clips kept per device is a setting (10 to 500) and an Echo's samples export as one zip, since controller 2.28.0 (#1174, #962)",
+    "https://github.com/wilbowes/EchoMuse/blob/v2.20.0/controller/CHANGELOG.md#L21"
    ],
    "vendor-frontend": [
     "No",
@@ -3479,8 +3492,8 @@
    ],
    "line-out": [
     "Partly",
-    "mono; stereo in progress (PR#753)",
-    "https://github.com/wilbowes/EchoMuse/blob/v2.19.0/docs/configuration.md"
+    "mono; stereo through the jack, Dot 2nd gen only, in an open PR (#1282, the last of three PRs asked for on closed #753); both channels can be silent on emOS (#999)",
+    "https://github.com/wilbowes/EchoMuse/blob/v2.20.0/controller/CHANGELOG.md#L65"
    ],
    "airplay": [
     "Not found",
@@ -3564,8 +3577,8 @@
    ],
    "speaker-tuning": [
     "Yes",
-    "Per-board voicing measured on the driver, shipped for the Echo Dot 2nd gen and the Echo 2nd gen (radar): response correction, three upper compressor bands, voice-reply filter, plus 8-band EQ, bass guard (LR4 crossover) and look-ahead limiter on device; headphone jack keeps the plain sound. Also the Echo Dot 3rd gen's own voicing, set from its measured driver, in Early Access v2.20.0-ea.2 (#1230), not yet in a general release",
-    "https://github.com/wilbowes/EchoMuse/blob/v2.19.0/device/CLAUDE.md"
+    "Per-board voicing measured on the driver, shipped for the Echo Dot 2nd gen, the Echo 2nd gen (radar) and, since firmware v2.20.0, the Echo Dot 3rd gen (fitted to its stock EQ, #1230): response correction, three upper compressor bands, voice-reply filter, plus 8-band EQ, bass guard (LR4 crossover) and look-ahead limiter on device; headphone jack keeps the plain sound",
+    "https://github.com/wilbowes/EchoMuse/blob/v2.20.0/controller/CHANGELOG.md#L15"
    ],
    "ha-dashboard": [
     "n/a",
@@ -3829,8 +3842,8 @@
    ],
    "health-sensors": [
     "Yes",
-    "dashboard status page; CPU temperature HA sensors (off by default) in Early Access controller 2.28.0-ea.1 only",
-    "https://github.com/wilbowes/EchoMuse/blob/v2.19.0/docs/configuration.md"
+    "dashboard status page; CPU and hottest-zone temperature HA sensors (off by default) since controller 2.28.0",
+    "https://github.com/wilbowes/EchoMuse/blob/v2.20.0/controller/CHANGELOG.md#L20"
    ],
    "sound-events": [
     "Not found",
@@ -3929,8 +3942,8 @@
    ],
    "signed-updates": [
     "Partly",
-    "md5 transfer check only; signing is issue #628",
-    "https://github.com/wilbowes/EchoMuse/blob/v2.18.1/controller/em_api.py"
+    "md5 transfer check; a release-signature check (Ed25519) is built into the controller but has no key yet, so it is not enforced (#628)",
+    "https://github.com/wilbowes/EchoMuse/blob/v2.20.0/controller/em_release_sig.py#L40"
    ],
    "settings-page": [
     "Yes",
@@ -3954,8 +3967,8 @@
    ],
    "remote-shell": [
     "Yes",
-    "admin console in the dashboard; SSH on emOS (tinysshd run by init, switched on per Echo) in Early Access emos-v0.12-ea.2, not in a general release (#1168)",
-    "https://github.com/wilbowes/EchoMuse/blob/v2.18.1/controller/static/dashboard.jsx"
+    "admin console in the dashboard; SSH on emOS (tinysshd run by init, key-only, switched on per Echo) since emos-v0.12 (#1168)",
+    "https://github.com/wilbowes/EchoMuse/blob/v2.20.0/emos/README.md#L887"
    ],
    "remote-api": [
     "Yes",
@@ -3974,8 +3987,8 @@
    ],
    "wifi-change": [
     "Yes",
-    "rolls back if the controller is unreachable; on emOS, a change that leaves the Echo with no address for 3 minutes puts the previous network back (emos-v0.12-ea.3, Early Access)",
-    "https://github.com/wilbowes/EchoMuse/blob/v2.19.0/docs/configuration.md"
+    "rolls back if the controller is unreachable; on emOS, a change that leaves the Echo with no address for 3 minutes puts the previous network back (emos-v0.12)",
+    "https://github.com/wilbowes/EchoMuse/blob/v2.20.0/controller/CHANGELOG.md#L49"
    ],
    "restart": [
     "Partly",
@@ -4034,8 +4047,8 @@
    ],
    "admin-auth": [
     "Partly",
-    "login and button approval; no rate limit found; sign-in through an OpenID Connect provider on main, not yet in a release (#868)",
-    "https://github.com/wilbowes/EchoMuse/blob/v2.19.0/controller/em_auth.py"
+    "login and button approval; sign-in through an OpenID Connect provider since controller 2.28.0 (#868); no rate limit found",
+    "https://github.com/wilbowes/EchoMuse/blob/v2.20.0/docs/configuration.md#L938"
    ],
    "sendspin-pairing": [
     "Yes",
@@ -4069,7 +4082,7 @@
    ],
    "plugins": [
     "Not found",
-    "boundary proposed in issue #847",
+    "boundary proposal (#847) closed 2026-12-08 and moved to the ideas list",
     ""
    ],
    "wake-training": [
@@ -4095,9 +4108,9 @@
     "https://github.com/jxlarrea/lineageos-echo-kiosk-satellite/commits/main"
    ],
    "releases": [
-    "App 2026.12.4, 2026-12-07; 356 GitHub releases, 0 marked pre-release (63 early v0.x-beta tags). Echo image repo, latest per device, all 2026-12-06 (.local names over mDNS; a Wi-Fi country setting on the Echo Dot 2nd gen): Echo Dot 2nd gen biscuit-2026.12.3, Echo Show 5 1st gen checkers-2026.12.3, Echo Show 5 2nd gen cronos-2026.12.3, Echo Show 8 1st gen crown-2026.12.3, Echo Dot 3rd gen donut-2026.12.2, Echo Show 8 2nd gen athena-2026.12.2; 40 releases (older ones and their tags taken down)",
+    "App 2026.12.10, 2026-12-09; 362 GitHub releases, 0 marked pre-release (63 early v0.x-beta tags). Echo image repo, latest per device: Echo Show 8 2nd gen athena-2026.12.3, 2026-12-08 (phones can play to it over Bluetooth); the rest 2026-12-06 (.local names over mDNS; a Wi-Fi country setting on the Echo Dot 2nd gen): Echo Dot 2nd gen biscuit-2026.12.3, Echo Show 5 1st gen checkers-2026.12.3, Echo Show 5 2nd gen cronos-2026.12.3, Echo Show 8 1st gen crown-2026.12.3, Echo Dot 3rd gen donut-2026.12.2; 41 releases (older ones and their tags taken down)",
     "",
-    "https://github.com/jxlarrea/kiosk-satellite/releases/tag/2026.12.4"
+    "https://github.com/jxlarrea/kiosk-satellite/releases/tag/2026.12.10"
    ],
    "license": [
     "App: CC BY-NC-ND 4.0 plus plugin exception; plugin SDK and plugins repo: Apache-2.0; Echo image repo: none stated",
@@ -4131,8 +4144,8 @@
    ],
    "ui-languages": [
     "Yes",
-    "10 languages; Italian added (2026.11.32)",
-    "https://github.com/jxlarrea/kiosk-satellite/tree/2026.11.32/app/l10n/effective"
+    "11 languages; Vietnamese added (2026.12.8)",
+    "https://github.com/jxlarrea/kiosk-satellite/tree/2026.12.8/app/l10n/effective"
    ],
    "porting": [
     "Partly",
@@ -4924,7 +4937,7 @@
    "type": [
     "Replacement firmware: Alpine Linux image plus one Go daemon (echod) on Echo devices and the Skylight Calendar; the same daemon in an Android app (TECHO5 Panel) for tablets and the Portal; optional dashcast server and Deck PC agent",
     "",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/README.md"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/README.md"
    ],
    "started": [
     "techo5 2026-09-14; techo5-dot 2026-09-16; techo5-spot 2026-09-16; techo5-athena 2026-10-15; techo5-panel 2026-10-18 (public 2026-10-19)",
@@ -4932,7 +4945,7 @@
     "https://github.com/HuskerMinion/techo5/commits/main"
    ],
    "releases": [
-    "v1.6.70 (2026-12-09), 194 releases incl. 3 pre-releases and the add-on catalog; Dot dot-v1.0.97 (158, 1 pre); Spot spot-v1.4.70 (167, 1 pre); Panel app v0.1.492460 (2026-12-08, 9)",
+    "v1.6.71 (2026-12-09), 195 releases incl. 3 pre-releases and the add-on catalog; Dot dot-v1.0.98 (159, 1 pre); Spot spot-v1.4.71 (168, 1 pre); Panel app v0.1.493889 (2026-12-09, 10)",
     "",
     "https://github.com/HuskerMinion/techo5/releases"
    ],
@@ -4942,114 +4955,114 @@
     "https://github.com/HuskerMinion/techo5-athena/blob/cfe228f0c8cd177faae87fc2efcb6d69a803c7de/README.md#L182-L185"
    ],
    "devices": [
-    "Echo Show 5 gen 1/2, Show 8 gen 1/2, Spot gen 1, Dot gen 2, Dot gen 3 2018 (two units), Dot gen 4 (brownie, one unit), Dot gen 5 (cannoli), Echo gen 2 (one unit), Echo Input 2018 (cupcake, one unit; no speaker, line out), Lenovo ThinkSmart View (CD-18781Y; community port by tfitts, two units, #655), Skylight Calendar 15 (no microphone: screen and speaker only); with the TECHO5 Panel app: Fire HD 8 (10th gen), Galaxy Tab S6 Lite, Meta Portal (2nd gen); in progress: Fire HD 8 8th gen (Panel issue #1)",
+    "Echo Show 5 gen 1/2, Show 8 gen 1/2, Spot gen 1, Dot gen 2, Dot gen 3 2018 (two units), Dot gen 4 (brownie, one unit), Dot gen 5 (cannoli), Echo gen 2 (one unit), Echo Input 2018 (cupcake, one unit; no speaker, line out), Skylight Calendar 15 (no microphone: screen and speaker only); with the TECHO5 Panel app: Fire HD 8 (10th gen), Galaxy Tab S6 Lite, Moderness MB1001 wall panel, Meta Portal (2nd gen); in progress: Lenovo ThinkSmart View (CD-18781Y; community port by tfitts, working on two units per community reports, #655; the EDL installer is in the release tree, but no release carries its image yet, so the user builds the image and passes it in), Fire HD 8 8th gen (Panel issue #1)",
     "",
-    "https://github.com/HuskerMinion/techo5/blob/83527754b5a2edb03588cf2984764620d783f04e/README.md"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/README.md#L60-L75"
    ],
    "on-device": [
     "Echos and Skylight: no Android/Fire OS, Alpine Linux with the echod daemon; tablets and Portal: Android app with echod inside; no separate server needed (dashcast optional for streamed dashboards)",
     "",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/docs/overview.md"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/docs/overview.md"
    ],
    "install": [
     "Unlock (amonet; saiyaku for Show 8 gen 2; kamakiri-donut kit for Dot gen 3; kamakiri-cupcake kit over micro-USB, no soldering, for the Echo Input; firebreak for Dot gen 5; for Dot gen 4, tools/install-brownie.py unlocks it from stock Fire OS through firebreak's Laser route, with USB wires on its pads once); Show 5 and Show 8 gen 1 need LineageOS 18.1 drivers; USB; Python installer on Windows/Linux/macOS (--for-someone-else on every installer); Echo gen 2 and Dot gen 3 need soldering to pads; ThinkSmart View: EDL from stock Android; Skylight: no unlock, adb on stock firmware; tablets and Portal: no unlock, adb install of the Panel app",
     "",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/docs/getting-started.md"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/docs/getting-started.md"
    ],
    "os-replaced": [
     "Partly",
     "Echos and Skylight: yes; the Panel app runs on Android",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/README.md"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/README.md"
    ],
    "third-party-parts": [
     "Partly",
     "Show, Skylight and Panel app can be a screen for the Tessera HA add-on (preview)",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/docs/dashboards.md#tessera-screens-preview"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/docs/dashboards.md#tessera-screens-preview"
    ],
    "ui-languages": [
     "Yes",
     "whole screen in German, French, Galician, Italian, Japanese, Turkish, Valencian (v1.6.48), Spanish and Romanian (v1.6.49), Catalan (v1.6.50), Polish (v1.6.53), nearly all of it in Dutch (v1.6.40); the first-run walkthrough in each of them (v1.6.41; Valencian v1.6.48; Spanish and Romanian v1.6.49; Catalan v1.6.50; Polish v1.6.53); date and weather also in Portuguese and Russian; Hebrew captions drawn right to left (v1.6.49)",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/echod/internal/lib/locale/text_test.go#L183-L185"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/echod/internal/lib/locale/text_test.go#L183-L185"
    ],
    "porting": [
     "Partly",
     "porting plans and hardware notes per device, no porting guide",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/docs/porting-plan.md"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/docs/porting-plan.md"
    ],
    "assist-satellite": [
     "Yes",
     "",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/docs/overview.md"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/docs/overview.md"
    ],
    "follow-up": [
     "Yes",
     "a closing phrase (\"thank you\", \"that's all\", \"never mind\") ends the conversation (v1.6.35)",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/docs/setup.md#two-wake-words-two-assistants"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/docs/setup.md#two-wake-words-two-assistants"
    ],
    "ask-question": [
     "Yes",
     "start_conversation feature flag in code",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/echod/internal/feature/voice/voice.go"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/echod/internal/feature/voice/voice.go"
    ],
    "wake-word": [
     "Yes",
     "microWakeWord",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/README.md#why-techo5"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/README.md#why-techo5"
    ],
    "custom-wake": [
     "Yes",
     "most microWakeWord models, incl. ADD and pooling layers; a model needing an unsupported operation is refused; a model that names the front end it was trained for (mww_feature_frontend) runs on that one (v1.6.64)",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/docs/setup.md#a-wake-word-of-your-own"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/docs/setup.md#a-wake-word-of-your-own"
    ],
    "two-wake": [
     "Yes",
     "",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/docs/setup.md#two-wake-words-two-assistants"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/docs/setup.md#two-wake-words-two-assistants"
    ],
    "server-wake": [
     "Yes",
-    "off by default; confirm-only mode also offered; in confirm-only mode Home Assistant gets 3 seconds from when its wake word engine starts listening, a wake it rejects ends quietly, and the microphones keep 10 seconds of audio (v1.6.66); Home Assistant 2026.12's Voice Support gets the device's own wake word audio when it asks, for wake words the app checks (v1.6.68)",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/docs/setup.md#wake-word-on-home-assistant"
+    "off by default; confirm-only mode also offered; in confirm-only mode Home Assistant gets 3 seconds from when its wake word engine starts listening, a wake it rejects ends quietly, and the microphones keep 10 seconds of audio (v1.6.66); Home Assistant 2026.12's Voice Support gets the device's own wake word audio when it asks, for wake words the app checks (v1.6.68); the wake word audio runs 300 ms past the detection so Home Assistant's check hears the whole word (v1.6.71)",
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/echod/internal/feature/voice/wakeaudio.go#L28-L33"
    ],
    "no-wake-start": [
     "Yes",
     "screen tap, action button, HA Wake button",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/docs/setup.md#7-voice"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/docs/setup.md#7-voice"
    ],
    "cancel-turn": [
     "Yes",
     "action button or HA Cancel request button",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/docs/setup.md#7-voice"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/docs/setup.md#7-voice"
    ],
    "stop-word": [
     "Yes",
     "a stop word model of your own (a German \"Stopp\", say) can listen instead of the built-in English one; after the wake word, the words for stop in the screen languages stop a ringing alarm or timer (v1.6.54); the assistant's stop, or Stop on the screen or the Dot's action button, stops Music Assistant's playback too (v1.6.64); \"stop\" at a normal voice is heard over a loud reply, and a \"stop\" that nearly made it turns the reply down for a moment (v1.6.66)",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/docs/setup.md#two-wake-words-two-assistants"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/docs/setup.md#two-wake-words-two-assistants"
    ],
    "arbitration": [
     "Yes",
     "on by default; needs same house word; a wake heard faintly next to the other devices can be checked with HA first, off by default (v1.6.35); the wake sound plays at once on each device that clearly hears the wake word, and the ones that lose go quiet without opening a turn (v1.6.55); a trial version of the house word on one device still counts as the same word (v1.6.66); with Home Assistant 2026.12's Voice Support, satellites of any make hearing one wake word are settled by Home Assistant (v1.6.68)",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/docs/setup.md#the-nearest-device-answers"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/docs/setup.md#the-nearest-device-answers"
    ],
    "echo-cancel": [
     "Yes",
     "keeps learning during replies, so a loud answer no longer drowns out a \"stop\" (v1.6.66)",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/README.md#how-well-does-it-hear"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/README.md#how-well-does-it-hear"
    ],
    "noise-suppression": [
     "Yes",
     "",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/README.md#how-well-does-it-hear"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/README.md#how-well-does-it-hear"
    ],
    "mic-gain": [
     "Yes",
     "",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/README.md#how-well-does-it-hear"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/README.md#how-well-does-it-hear"
    ],
    "mic-array": [
     "Yes",
     "beamformer off on Show 8 gen 2",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/README.md#how-well-does-it-hear"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/README.md#how-well-does-it-hear"
    ],
    "external-mic": [
     "Not found",
@@ -5059,37 +5072,37 @@
    "end-of-speech": [
     "Yes",
     "on-device VAD on/off switch; End of speech pause 0.6 to 2 seconds (v1.6.20)",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/docs/setup.md#7-voice"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/docs/setup.md#7-voice"
    ],
    "no-wake-gap": [
     "Yes",
     "mics stay open while the wake sound plays, echo cancellation keeps words said straight after it; with echo cancellation off it waits for the sound to fade",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/docs/setup.md#sounds-of-your-own"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/docs/setup.md#sounds-of-your-own"
    ],
    "streaming-replies": [
     "Yes",
     "Reply delivery setting: whole file, streamed, or early (speaks from the first sentence); replies at the sound card's 48 kHz instead of Home Assistant's 16 kHz satellite audio (v1.6.64)",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/docs/setup.md#two-wake-words-two-assistants"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/docs/setup.md#two-wake-words-two-assistants"
    ],
    "voice-recordings": [
     "Yes",
     "",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/docs/actions.md#list-saved-voice-recordings"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/docs/actions.md#list-saved-voice-recordings"
    ],
    "turn-history": [
     "Yes",
     "last 10 voice requests on the setup page (time, wake word score, heard, reply, how it ended); kept in memory only; last-turn sensors in HA too",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/docs/setup.md#recent-voice-requests"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/docs/setup.md#recent-voice-requests"
    ],
    "last-turn-sensors": [
     "Yes",
     "",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/docs/setup.md#two-wake-words-two-assistants"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/docs/setup.md#two-wake-words-two-assistants"
    ],
    "wake-clips": [
     "Yes",
     "off by default; each kept clip can be sent to a trainer (Tater Trainer, wakesmith or a receiver of your own) (v1.6.43)",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/docs/setup.md#wake-word-clips"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/docs/setup.md#wake-word-clips"
    ],
    "vendor-frontend": [
     "Partly",
@@ -5104,52 +5117,52 @@
    "realtime-voice": [
     "Yes",
     "off by default; paid cloud; HA control via MCP token",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/docs/setup.md#realtime-voice"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/docs/setup.md#realtime-voice"
    ],
    "voice-without-ha": [
     "Yes",
     "needs own Wyoming and chat-model servers; no house control",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/docs/setup.md#voice-without-home-assistant"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/docs/setup.md#voice-without-home-assistant"
    ],
    "voice-command-library": [
     "Yes",
     "10 voice blueprints (alarms, reminders, volume, calls, help) plus 11 event blueprints and 2 scripts, with import buttons; all now branded with steps and links",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/blueprints/README.md#voice"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/blueprints/README.md#voice"
    ],
    "music-by-voice": [
     "Yes",
     "through Music Assistant",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/docs/setup.md#5-music"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/docs/setup.md#5-music"
    ],
    "chatgpt-assistant": [
     "Partly",
     "Direct mode uses any OpenAI-style local endpoint (llama.cpp, Ollama); no ChatGPT subscription sign-in found. Cloud realtime needs an API key",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/docs/setup.md#realtime-voice"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/docs/setup.md#realtime-voice"
    ],
    "media-player": [
     "Yes",
     "",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/README.md#under-the-hood"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/README.md#under-the-hood"
    ],
    "ducking": [
     "Yes",
     "",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/README.md#whats-new"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/README.md#whats-new"
    ],
    "sendspin": [
     "Yes",
     "on by default; a playback delay of 0 to 1000 ms holds a device back to match slower players in a Music Assistant group (v1.6.42); encrypted as in Sendspin 1.0, paired through Home Assistant on its own (v1.6.49)",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/docs/setup.md#5-music"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/docs/setup.md#5-music"
    ],
    "bluetooth-in": [
     "Partly",
     "Show, Spot, Dot and Echo gen 2; a phone's song shows its title, artist and album, and the time into it when the phone gives a length (v1.6.56); the Panel app has no Bluetooth",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/docs/panel.md#L70-L72"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/docs/panel.md#L70-L72"
    ],
    "bluetooth-out": [
     "Yes",
     "Echos; not the Panel app (no Bluetooth); the Echo's volume sets the speaker's own (AVRCP absolute volume) and the speaker's buttons set the Echo's (v1.6.40)",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/docs/panel.md#L70-L72"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/docs/panel.md#L70-L72"
    ],
    "line-out": [
     "Partly",
@@ -5159,112 +5172,112 @@
    "airplay": [
     "Partly",
     "every device but the Panel app; off by default; AirPlay 2 grouping, kept in step with other AirPlay 2 speakers since v1.6.9; the AirPlay slider can set the device volume (v1.6.12); Music Assistant's buffered AirPlay stream plays since v1.6.36; no stutter on the Echo 2nd gen, with more audio kept ahead (dot-v1.0.94)",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/docs/setup.md#5-music"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/docs/setup.md#5-music"
    ],
    "dlna": [
     "Yes",
     "off by default; apps can seek in videos and in MP3, WAV and FLAC (v1.6.52); a seek bar on the screen (v1.6.52)",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/docs/setup.md#5-music"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/docs/setup.md#5-music"
    ],
    "cast-receiver": [
     "No",
     "video.md: not a Google Cast target; an Android phone can cast through the separate TECHO5 Cast app instead (v1.6.54)",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/docs/cast.md"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/docs/cast.md"
    ],
    "volume-streams": [
     "Yes",
     "voice volume (replies, announcements) and call volume as steps from the main volume (music); alarm/timer ring volume separate",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/docs/setup.md#voice-volume-and-call-volume"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/docs/setup.md#voice-volume-and-call-volume"
    ],
    "equalizer": [
     "Yes",
     "bass and treble Â±6 dB",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/docs/setup.md#5-music"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/docs/setup.md#5-music"
    ],
    "speaker-gain": [
     "Partly",
     "Show 5 gen 2, Show 8 gen 2, Dot and Echo 2nd gen; not the other Shows or the Spot; Louder top volume setting for the Dot 2nd gen (off by default, v1.6.30)",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/README.md"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/README.md"
    ],
    "custom-sounds": [
     "Yes",
     "timer, chime, alarm and other event sounds, incl. the announcement chime (v1.6.29); sound packs save and load them as one file; a call ring of your own for every incoming call (v1.6.37)",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/docs/setup.md#sounds-of-your-own"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/docs/setup.md#sounds-of-your-own"
    ],
    "route-to-player": [
     "Yes",
     "\"Replies play on\" sends replies to a chosen HA media player as announcements; the device's own sounds stay on it; Home Assistant makes the replies at 48 kHz for it (v1.6.53)",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/docs/setup.md#replies-on-another-speaker"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/docs/setup.md#replies-on-another-speaker"
    ],
    "radio": [
     "Yes",
     "a station of your own shows its song and cover from an HA sensor's attributes (v1.6.36)",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/docs/install.md#radio"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/docs/install.md#radio"
    ],
    "sleep-sounds": [
     "Yes",
     "generated on the device",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/docs/setup.md#5-music"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/docs/setup.md#5-music"
    ],
    "sleep-timer": [
     "Yes",
     "",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/docs/setup.md#5-music"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/docs/setup.md#5-music"
    ],
    "now-playing": [
     "Yes",
     "Classic or Modern layout (square artwork beside details and controls on rectangular screens, v1.6.30); skip back 15 and forward 30 seconds for songs Music Assistant can skip within (v1.6.42); a Music Assistant track names the service it plays from, a library track too (v1.6.48), and a radio station's name shows under the song (v1.6.47); a Queue button opens the Music Assistant library on what plays next (v1.6.54); on the Spot, a sideways swipe on a Music Assistant track skips it (spot-v1.4.65)",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/docs/setup.md#L1147-L1150"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/docs/setup.md#L1147-L1150"
    ],
    "follow-player": [
     "Yes",
     "one or several players can be followed; the one that started last is shown",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/docs/setup.md#5-music"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/docs/setup.md#5-music"
    ],
    "lyrics": [
     "Yes",
     "Shows only; off by default; LRCLIB",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/docs/setup.md#5-music"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/docs/setup.md#5-music"
    ],
    "video": [
     "Yes",
     "Show, Spot and Skylight; off by default; H.264; H.265, VP8 and VP9 on Show 8 gen 2 and Skylight; Plex casting through the techo5-plex add-on (v1.6.52); a picture button cycles fit, fill and stretch for the video playing (v1.6.54); a video or the whole screen with sound cast from an Android phone through the separate TECHO5 Cast app, off by default, encrypted, asks before showing (v1.6.54); the Panel app plays videos sent to it in its own player (Panel 0.1.486563, #848)",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/docs/video.md"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/docs/video.md"
    ],
    "nursery-monitor": [
     "Yes",
     "Baby monitor switch (off by default): room sound live in a browser on the home network through a private link; Show, Spot and Dot; not the Skylight (no mic); listening light Normal, Dimmest or Off (v1.6.26)",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/docs/setup.md#the-baby-monitor"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/docs/setup.md#the-baby-monitor"
    ],
    "speaker-tuning": [
     "Partly",
-    "Per-model speaker setup with EQ tables and vendor limiter on Dot and Cronos devices, plus bass/treble; no shipped crossover or multiband profile found; the Echo Dot 3rd gen plays Fire OS's own tuning, read from the unit, so Speaker EQ, Bass, Treble and Clearer speech work on it (dot-v1.0.94)",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/echod/internal/hardware/speaker/paths_dot.go"
+    "Per-model speaker setup with EQ tables and vendor limiter on Dot and Cronos devices, plus bass/treble; the Echo Dot 3rd gen plays Fire OS's own tuning, read from the unit, so Speaker EQ, Bass, Treble and Clearer speech work on it (dot-v1.0.94); the Echo Dot 4th and 5th gen play Fire OS's own chain (driver EQ, multiband limiter at 150/600/2400 Hz, cone excursion limit), on the 4th gen since dot-v1.0.98 (#913); no shipped crossover; the other models have no such profile",
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/echod/internal/hardware/speaker/paths_brownie.go#L149-L158"
    ],
    "ha-dashboard": [
     "Yes",
     "drawn on device, or streamed via separate dashcast server; text fields on a streamed dashboard open the Show's own keyboard (v1.6.37); a drawn dashboard with no Home Assistant access shows a QR code that opens the page to connect it (v1.6.42); drawn graphs follow their card's grid_options.rows and colors (v1.6.65)",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/docs/dashboards.md#using-it"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/docs/dashboards.md#using-it"
    ],
    "web-pages": [
     "Yes",
     "needs dashcast server",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/docs/dashboards.md#web-pages"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/docs/dashboards.md#web-pages"
    ],
    "on-screen-settings": [
     "Yes",
     "",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/README.md#screenshots"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/README.md#screenshots"
    ],
    "app-drawer": [
     "Partly",
     "fixed drawer tabs (Cameras, Radio, Call)",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/docs/overview.md"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/docs/overview.md"
    ],
    "return-home": [
     "Yes",
     "",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/docs/dashboards.md#turning-it-on"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/docs/dashboards.md#turning-it-on"
    ],
    "orientation": [
     "Not found",
@@ -5279,157 +5292,157 @@
    "ui-scale": [
     "Yes",
     "Text size setting, 70% to 125%, for every word on the screen; icons and layout keep their size; Show, Spot and Skylight (not yet the Panel app)",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/docs/setup.md#L1095-L1099"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/docs/setup.md#L1095-L1099"
    ],
    "clock": [
     "Yes",
     "15 styles, incl. Nixie, Stack and Overlap; bottom left, center or right position; the screensaver's clock at the top, in the middle or at the bottom (v1.6.42); a 12-hour, no AM/PM clock format (v1.6.46); the Sun clock can take sunrise and sunset from HA sensors (v1.6.55); the Classic corner clock about 40% larger on a Show 8 (v1.6.64)",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/docs/setup.md#clock-and-home-screen"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/docs/setup.md#clock-and-home-screen"
    ],
    "weather": [
     "Yes",
     "High, Low and Rain on the weather page follow the screen's language (v1.6.37); the Weather clock's Max and Min cover the next 24 hours (v1.6.62); with Weather animation on, a calm sky moves a little: a drifting cloud, birds, twinkling stars, a sunrise and sunset tint (v1.6.65)",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/docs/setup.md#3-weather"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/docs/setup.md#3-weather"
    ],
    "screensaver": [
     "Yes",
     "photos, dashboard or web page; swipe between the last 20 photos, Medium clock and weather on it (v1.6.35); clock at the top, in the middle or at the bottom, the photo's date and place on the other side (v1.6.42); a Show screensaver button in Home Assistant puts it up now (v1.6.46); an optional countdown to the next photo, a line on the Show and a ring on the Spot (v1.6.47), moving in small steps with a dark edge on bright photos (v1.6.48); a Hide screensaver button in Home Assistant beside it (v1.6.54)",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/docs/setup.md#2-photos"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/docs/setup.md#2-photos"
    ],
    "photos": [
     "Yes",
-    "date and place for any source, from the EXIF date or the file name (v1.6.35)",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/docs/setup.md#2-photos"
+    "date and place for any source, from the EXIF date or the file name (v1.6.35); the photo source on the setup page with a folder picker, several sources in one slideshow, folders left out (also as Home Assistant text entities), NAS system folders (@eaDir, #recycle, snapshots) skipped, a long press hides a photo or its folder, On this day memories as collages (v1.6.71)",
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/docs/setup.md#L296-L341"
    ],
    "immich": [
     "Yes",
     "also albums through Home Assistant's own Immich integration (v1.6.36), pictures of any type, RAW such as DNG included (v1.6.37)",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/docs/setup.md#2-photos"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/docs/setup.md#2-photos"
    ],
    "glance-chips": [
     "Yes",
     "Shows only",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/docs/actions.md#show-chips-along-the-foot-of-the-clock"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/docs/actions.md#show-chips-along-the-foot-of-the-clock"
    ],
    "screen-messages": [
     "Yes",
     "notify_clear takes a notification down early by its tag (v1.6.46); up to three buttons that answer back to Home Assistant, and critical notifications that ring through night and quiet hours until answered (v1.6.49)",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/docs/actions.md#show-a-notification-with-buttons"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/docs/actions.md#show-a-notification-with-buttons"
    ],
    "timers-on-screen": [
     "Yes",
     "a tap on the clock's timers opens Alarms & Timers, in every clock style (v1.6.62)",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/docs/overview.md"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/docs/overview.md"
    ],
    "calendar": [
     "Yes",
     "HA calendars or iCal links; Month, Week, Day or Coming up opens by setting; week can start Monday; a color picked for a calendar in Home Assistant colors its events, made lighter or darker where it would be hard to read (v1.6.46); the setup page picks which Home Assistant calendars the device shows (v1.6.65); on the Spot, the Agenda turns to the next events every 10 seconds when more are coming than fit (spot-v1.4.65)",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/docs/setup.md#calendar"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/docs/setup.md#calendar"
    ],
    "todo-lists": [
     "Yes",
     "HA to-do lists in the drawer To-do tab on Show, Skylight and Panel app; tap marks an item done; add by voice through Assist or the built-in assistant; off until lists are chosen",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/docs/setup.md#to-do-and-shopping-lists"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/docs/setup.md#to-do-and-shopping-lists"
    ],
    "answer-views": [
     "Yes",
     "forecast, radar, camera pages for voice requests",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/docs/overview.md"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/docs/overview.md"
    ],
    "display-modes": [
     "Partly",
     "night mode switch and dashboard show/hide",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/docs/setup.md#night"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/docs/setup.md#night"
    ],
    "weather-radar": [
     "Yes",
     "alerts from the National Weather Service in the U.S. and from MeteoAlarm in Europe (v1.6.55); on the Spot, an alert is a small badge at the top of the circle instead of covering the time (spot-v1.4.66)",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/docs/setup.md#3-weather"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/docs/setup.md#3-weather"
    ],
    "night-mode": [
     "Yes",
     "",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/docs/setup.md#night"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/docs/setup.md#night"
    ],
    "auto-brightness": [
     "Yes",
     "light sensor uncalibrated on Show 8 gen 2",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/docs/setup.md#clock-and-home-screen"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/docs/setup.md#clock-and-home-screen"
    ],
    "themes": [
     "Yes",
     "dark, light or auto by room light; custom colors; skins (LCARS, Commodore 64, Big and plain, Control room, Prairie, Earthrise and more); skins as packs, every one held to 4.5:1 before it is used, with a new Field notes skin, and skins from add-ons with frosted or glowing cards (v1.6.67)",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/docs/setup.md#clock-and-home-screen"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/docs/setup.md#clock-and-home-screen"
    ],
    "fonts": [
     "Yes",
     "emoji drawn in color (Microsoft's Fluent Emoji), downloaded once when the screen first needs one, about 1 MB (Show and Spot, v1.6.46)",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/docs/setup.md#fonts-of-your-own"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/docs/setup.md#fonts-of-your-own"
    ],
    "screen-control": [
     "Yes",
     "",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/docs/setup.md#the-screen-and-the-rooms-lights"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/docs/setup.md#the-screen-and-the-rooms-lights"
    ],
    "camera-view": [
     "Yes",
     "grid of up to six on the Show",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/docs/actions.md#show-several-cameras-at-once"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/docs/actions.md#show-several-cameras-at-once"
    ],
    "go2rtc": [
     "Yes",
     "go2rtc camera sound not played yet",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/docs/setup.md#cameras-from-go2rtc"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/docs/setup.md#cameras-from-go2rtc"
    ],
    "camera-sound": [
     "Partly",
     "HA stream or RTSP; not go2rtc or Reolink recorder",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/docs/setup.md#4-cameras"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/docs/setup.md#4-cameras"
    ],
    "device-camera-entity": [
     "Yes",
     "",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/README.md#why-techo5"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/README.md#why-techo5"
    ],
    "device-camera-stream": [
     "Yes",
     "off by default; RTP/JPEG, not H.264; ONVIF discovery switch, off by default; login settable from HA (opt-in)",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/docs/setup.md#recording-this-devices-camera"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/docs/setup.md#recording-this-devices-camera"
    ],
    "camera-preview": [
     "Yes",
     "",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/docs/overview.md"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/docs/overview.md"
    ],
    "camera-vision": [
     "Partly",
     "motion, person with confidence sensor; palm-over-lens stop; no face/hand detection; off by default; the person model downloads the first time it is turned on (v1.6.41)",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/docs/setup.md#presence-and-gestures"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/docs/setup.md#presence-and-gestures"
    ],
    "announcements": [
     "Yes",
     "play as the audio arrives, as streamed replies do (v1.6.41); at the sound card's 48 kHz rate (v1.6.64)",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/echod/internal/feature/voice/announce.go#L17-L20"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/echod/internal/feature/voice/announce.go#L17-L20"
    ],
    "intercom": [
     "Yes",
     "needs same house word",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/docs/phone.md#calling-another-device-in-the-house"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/docs/phone.md#calling-another-device-in-the-house"
    ],
    "broadcast": [
     "Yes",
     "",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/docs/actions.md#announce-to-the-house"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/docs/actions.md#announce-to-the-house"
    ],
    "auto-answer": [
     "Yes",
     "Drop In off by default; an optional ring of 2 to 15 seconds before Drop In answers (v1.6.37)",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/docs/phone.md#ring-before-drop-in"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/docs/phone.md#ring-before-drop-in"
    ],
    "call-by-voice": [
     "Yes",
     "built in: the device's phone book handles 'call Mom'; a wake word can call a phone book contact (v1.6.28); a blueprint covers 'call the kitchen' and HA contacts",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/docs/phone.md#calling-a-contact-on-a-wake-word"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/docs/phone.md#calling-a-contact-on-a-wake-word"
    ],
    "video-calls": [
     "Not found",
@@ -5439,77 +5452,77 @@
    "phone-calls": [
     "Yes",
     "needs own SIP provider; off until signed in; plain SIP servers without encryption, such as a FRITZ!Box, ring too (v1.6.62)",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/docs/phone.md"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/docs/phone.md"
    ],
    "buttons": [
     "Yes",
     "press, hold, long hold events; double_press and triple_press from the Action button on the Dots, the Echo gen 2 and the Echo Input (v1.6.46); the Skylight Calendar 15's volume buttons (v1.6.66)",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/echod/internal/feature/buttons/buttons.go"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/echod/internal/feature/buttons/buttons.go"
    ],
    "mic-mute": [
     "Yes",
     "",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/echod/internal/feature/mute/mute.go"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/echod/internal/feature/mute/mute.go"
    ],
    "light-sensor": [
     "Yes",
     "",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/echod/internal/feature/diag/diag.go"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/echod/internal/feature/diag/diag.go"
    ],
    "ble-proxy": [
     "Yes",
     "off by default; active connections on the Show, the Spot and the Panel app (own switch, off by default, needs an API encryption key), scanning only on the Dot; pairing a device from HA through the proxy on the Show and Spot (not the Dot)",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/docs/setup.md"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/docs/setup.md"
    ],
    "led-ring": [
     "Yes",
     "Dot, Echo gen 2 and Dot gen 3",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/echod/internal/feature/light/light.go"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/echod/internal/feature/light/light.go"
    ],
    "ring-styles": [
     "Yes",
     "Wake word, Thinking and Replying effects, per wake word",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/docs/setup.md#7-voice"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/docs/setup.md#7-voice"
    ],
    "touch-gestures": [
     "Yes",
     "hold-on-clock event off by default",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/docs/setup.md#presence-and-gestures"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/docs/setup.md#presence-and-gestures"
    ],
    "clap": [
     "Yes",
     "off by default; Normal or Strict sensitivity (v1.6.19)",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/docs/setup.md#presence-and-gestures"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/docs/setup.md#presence-and-gestures"
    ],
    "proximity": [
     "Not found",
     "Show 5 light chip has no proximity half; other models not documented",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/docs/hardware.md"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/docs/hardware.md"
    ],
    "room-loudness": [
     "Yes",
     "off by default",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/docs/setup.md#how-loud-the-room-is"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/docs/setup.md#how-loud-the-room-is"
    ],
    "camera-shutter": [
     "Yes",
     "",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/echod/internal/feature/diag/diag.go"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/echod/internal/feature/diag/diag.go"
    ],
    "dnd": [
     "Yes",
     "",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/docs/phone.md#calling-another-device-in-the-house"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/docs/phone.md#calling-another-device-in-the-house"
    ],
    "health-sensors": [
     "Yes",
     "Wi-Fi signal, load, CPU, memory, free space, last boot reason; Flash life used, Flash spare blocks and Flash data written, from the eMMC's own reports (v1.6.55); the free flash trimmed once a week at night, and Flash data written kept true on kernels that count a trim as writes (v1.6.67)",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/echod/internal/feature/diag/diag.go"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/echod/internal/feature/diag/diag.go"
    ],
    "sound-events": [
     "Not found",
     "smoke alarm listed only as future research",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/docs/standalone-plan.md"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/docs/standalone-plan.md"
    ],
    "wifi-motion": [
     "Not found",
@@ -5519,32 +5532,32 @@
    "ring-visualizer": [
     "Yes",
     "Dot 2nd/3rd gen and Echo 2nd gen: \"Follows the Music\" ring setting follows level, bass/middle/treble and beat of music, radio, AirPlay, Spotify or Sendspin; None turns it off",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/docs/setup.md#5-music"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/docs/setup.md#5-music"
    ],
    "ha-link": [
     "Yes",
     "Add it from the device: first run lets HA add it with nothing typed for 15 minutes (HA 2026.9 or later); key can still be typed or scanned",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/docs/setup.md#first-run"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/docs/setup.md#first-run"
    ],
    "settings-entities": [
     "Yes",
     "",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/README.md#under-the-hood"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/README.md#under-the-hood"
    ],
    "ha-actions": [
     "Yes",
     "Connect to Home Assistant on the setup page signs the device in with Home Assistant's own login, no long-lived token to paste; the sign-in renews itself and shows in the HA profile, where it can be taken back (v1.6.42)",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/docs/actions.md"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/docs/actions.md"
    ],
    "ha-events": [
     "Yes",
     "",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/docs/actions.md#voice-request-events"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/docs/actions.md#voice-request-events"
    ],
    "navigate": [
     "Yes",
     "dashboard, forecast, radar, calendar, camera actions",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/docs/actions.md#show-or-hide-the-dashboard"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/docs/actions.md#show-or-hide-the-dashboard"
    ],
    "launch-apps": [
     "n/a",
@@ -5554,52 +5567,52 @@
    "time-from-ha": [
     "Yes",
     "time zone from HA; clock from NTP, or from HA when no time server answers",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/docs/overview.md"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/docs/overview.md"
    ],
    "timers": [
     "Yes",
-    "Home Assistant timers stay on screen through a brief API reconnect (v1.6.30); timer_start_silent action, timer_cancel by label (v1.6.35); Next timer ends and Next timer sensors count down to the timer that ends soonest (v1.6.46); timer lengths in words for the timer actions, and alarms_list tells a ringing timer from an alarm (v1.6.54); a Stop button on Alarms & Timers for timers set by voice through Home Assistant 2026.12 or later (v1.6.62)",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/docs/actions.md#start-a-timer"
+    "Home Assistant timers stay on screen through a brief API reconnect (v1.6.30); timer_start_silent action, timer_cancel by label (v1.6.35); Next timer ends and Next timer sensors count down to the timer that ends soonest (v1.6.46); timer lengths in words for the timer actions, and alarms_list tells a ringing timer from an alarm (v1.6.54); a Stop button on Alarms & Timers for timers set by voice through Home Assistant 2026.12 or later (v1.6.62); the device's own timers appear in Home Assistant 2026.12's timer list, paused, changed or canceled from either side, when the device may perform Home Assistant actions; silent timers stay out (v1.6.71, #755)",
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/docs/actions.md#L1465-L1484"
    ],
    "alarms": [
     "Yes",
     "rings with its sound, or wakes with a radio station or a Music Assistant favorite at the ring volume, falling back to the sound if the music does not start (v1.6.47); an alarm_update_id action changes an alarm's time or turns it on or off and keeps the rest (v1.6.65)",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/docs/actions.md#set-an-alarm"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/docs/actions.md#set-an-alarm"
    ],
    "reminders": [
     "Yes",
     "",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/docs/actions.md#set-a-reminder"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/docs/actions.md#set-a-reminder"
    ],
    "wake-light": [
     "Yes",
     "",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/docs/setup.md#sounds-of-your-own"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/docs/setup.md#sounds-of-your-own"
    ],
    "ha-down": [
     "Yes",
     "alarms, intercom, announcements, go2rtc, doorbell",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/README.md#why-techo5"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/README.md#why-techo5"
    ],
    "device-groups": [
     "Partly",
     "stop-all or mute-all blueprint script and a dashboard script, for every TECHO5 device (not a chosen group)",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/blueprints/script/techo5/stop_every_device.yaml"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/blueprints/script/techo5/stop_every_device.yaml"
    ],
    "ota": [
     "Yes",
     "",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/docs/getting-started.md#after-installing-every-device"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/docs/getting-started.md#after-installing-every-device"
    ],
    "update-channels": [
     "Yes",
     "Echos; the Panel app has no Stable or Dev channel",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/docs/getting-started.md#after-installing-every-device"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/docs/getting-started.md#after-installing-every-device"
    ],
    "update-rollback": [
     "Yes",
     "Echos (A/B slots); the Show 8 2nd gen's kernel too, with the opt-in boot layer; the Panel app has no A/B slots; a Roll back button in HA also returns to the release before (v1.6.47)",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/README.md#why-techo5"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/README.md#why-techo5"
    ],
    "signed-updates": [
     "Yes",
@@ -5614,27 +5627,27 @@
    "logs": [
     "Yes",
     "setup page shows the device log live (pause, level filter, download); signed API log stream, SSH, diagnostics download",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/docs/setup.md#questions-and-problems"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/docs/setup.md#questions-and-problems"
    ],
    "screenshot": [
     "Yes",
     "off by default; needs a key (v1.6.45)",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/docs/setup.md#recording-this-devices-camera"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/docs/setup.md#recording-this-devices-camera"
    ],
    "diag-bundle": [
     "Yes",
     "includes the kernel's last crash (v1.6.66)",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/docs/setup.md#questions-and-problems"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/docs/setup.md#questions-and-problems"
    ],
    "remote-shell": [
     "Yes",
     "SSH keys only; off by default",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/docs/actions.md#set-the-ssh-authorized-keys"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/docs/actions.md#set-the-ssh-authorized-keys"
    ],
    "remote-api": [
     "Yes",
     "off by default; everyday settings only",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/docs/setup.md#11-the-remote-api"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/docs/setup.md#11-the-remote-api"
    ],
    "copy-settings": [
     "Yes",
@@ -5644,27 +5657,27 @@
    "settings-backup": [
     "Yes",
     "",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/docs/setup.md#10-saving-the-settings"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/docs/setup.md#10-saving-the-settings"
    ],
    "wifi-change": [
     "Yes",
     "Dot: Wi-Fi over Bluetooth with Improv from HA or a phone (v1.6.31), or wifi-set over SSH or USB tool; hidden Wi-Fi networks join (v1.6.42); a Show with a camera joins a Wi-Fi network shown to it as a QR code, from the Wi-Fi page or the first run (v1.6.67)",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/docs/setup.md#another-wi-fi-on-an-echo-dot"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/docs/setup.md#another-wi-fi-on-an-echo-dot"
    ],
    "restart": [
     "Yes",
     "",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/README.md#whats-new"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/README.md#whats-new"
    ],
    "auto-recover": [
     "Yes",
-    "supervisor restarts daemon; slot fallback",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/docs/overview.md#working-on-it"
+    "supervisor restarts daemon; slot fallback; on the MT8163 Shows and the Spot the daemon feeds the hardware watchdog, so a frozen daemon restarts the board in about a minute (v1.6.71)",
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/echod/internal/cli/echod/run.go#L63-L96"
    ],
    "recovery": [
     "Yes",
     "",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/docs/getting-started.md#going-back-to-twrp-or-fire-os"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/docs/getting-started.md#going-back-to-twrp-or-fire-os"
    ],
    "peer-list": [
     "Partly",
@@ -5674,12 +5687,12 @@
    "rename": [
     "Yes",
     "",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/echod/internal/feature/setup/rename.go"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/echod/internal/feature/setup/rename.go"
    ],
    "reset-unpair": [
     "Yes",
     "Reset for someone else: setup page, screen Settings, or HA action reset_for_someone_else (confirm: reset); clears Wi-Fi, name, HA key and token, settings, logins; Dot, Echo gen 2 and Dot gen 3 too (button combo; new network over Bluetooth with Improv, v1.6.31; Dot gen 3 v1.6.32); deletes its own HA entry when given an admin token (v1.6.32)",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/docs/setup.md#giving-a-device-to-someone-else"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/docs/setup.md#giving-a-device-to-someone-else"
    ],
    "controller": [
     "Not found",
@@ -5689,62 +5702,62 @@
    "browser-install": [
     "Partly",
     "one-command Python installer on a PC",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/tools/install-show.py"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/tools/install-show.py"
    ],
    "vendor-services-off": [
     "Yes",
     "",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/README.md#why-techo5"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/README.md#why-techo5"
    ],
    "inbound-firewall": [
     "Yes",
     "",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/docs/getting-started.md#after-installing-every-device"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/docs/getting-started.md#after-installing-every-device"
    ],
    "encrypted-peers": [
     "Yes",
     "signed with house word; intercom encrypted",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/docs/phone.md#calling-another-device-in-the-house"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/docs/phone.md#calling-another-device-in-the-house"
    ],
    "admin-auth": [
     "Yes",
     "setup page needs on-device Allow; PIN and API lockouts",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/docs/setup.md#8-settings-lock"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/docs/setup.md#8-settings-lock"
    ],
    "sendspin-pairing": [
     "No",
     "docs: no key, no pairing, by design",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/docs/getting-started.md#after-installing-every-device"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/docs/getting-started.md#after-installing-every-device"
    ],
    "tls-options": [
     "Partly",
     "only a skip-certificate-checks switch",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/echod/internal/feature/diag/diag.go"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/echod/internal/feature/diag/diag.go"
    ],
    "privacy-indicators": [
     "Partly",
     "camera off with mute; Show's camera dot for RTSP and camera pages, not HA views; Spot's camera dot whenever the camera runs, or only when a picture leaves it",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/docs/setup.md#recording-this-devices-camera"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/docs/setup.md#recording-this-devices-camera"
    ],
    "no-telemetry": [
     "Yes",
     "none found; internet use listed in README",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/README.md#why-techo5"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/README.md#why-techo5"
    ],
    "kiosk-lock": [
     "Partly",
     "settings PIN (with a PIN set, how the device looks is open and what reaches other systems stays locked, v1.6.54; an opt-in Ask for the PIN to open Settings puts the PIN pad up before Settings opens, and the alarms still open without it, v1.6.56); an add-on with consent can hold the screen on its page until Home Assistant releases it, both volume buttons are held for 5 seconds, or the setup page ends it (v1.6.58)",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/docs/setup.md#8-settings-lock"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/docs/setup.md#8-settings-lock"
    ],
    "custom-pages": [
     "Yes",
     "web pages via dashcast server; Tessera pages (preview), grid of your choosing; HA card grid_options sets tile width and height on a Show (v1.6.30); add-on pages and cards drawn by the device in its own theme (v1.6.55)",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/docs/dashboards.md#web-pages"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/docs/dashboards.md#web-pages"
    ],
    "plugins": [
     "Yes",
     "an add-on API with a Go client and a fake daemon to test against (v1.6.55): add-ons answer commands from HA and voice, speak, play sounds, set timers, keep the screen on, add settings and HA entities, play media, draw a page of their own under an Add-ons tab and a card over the clock (with WebP images and section heading colors, v1.6.58), read voice events/transcripts and call listed HA actions (v1.6.57), hold the screen on their page (v1.6.58), and run their own display server full screen on DRM/KMS or /dev/fb0 with calibrated touch and 48 kHz PCM audio handoff (panel1, v1.6.59), only with the capabilities the owner allowed on the consent screen; an add-on manager (v1.6.53): the setup page's Add-ons card installs, updates, starts, stops and removes add-ons from TECHO5's signed catalog, each run as its own user with only the ports it declares opened, with an HA update entity for each (listed: techo5-plex and tioan's techo5-netbird); an add-on can bring extra files beside its program, pinned in the catalog by checksum and size and listed before install (v1.6.54); an executable script of your own at /data/techo5-linux/rc.local still starts at the end of every boot and outlasts updates: Shows, Skylight and Spot (v1.6.30), the Dot builds (v1.6.46); add-ons can follow voice turns, wake word near misses, button presses, the device's state, the alarms, the screen language and time zone, each a consent line (device1); keep their tile out of the drawer and show a page on the whole screen (page1); style a turn look's words and headings per phase, with an installed font, its own frame rate and laid over the page (turn2) (v1.6.65); offer a skin of their own with frosted or glowing cards (skin1), and show their card as one line by the clock (v1.6.67)",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/docs/addon-api.md"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/docs/addon-api.md"
    ],
    "wake-training": [
     "Partly",
@@ -5754,7 +5767,7 @@
    "deck": [
     "Yes",
     "Shows only",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.70/docs/deck.md"
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.71/docs/deck.md"
    ]
   },
   "view-assist": {
@@ -6606,9 +6619,9 @@
     "https://github.com/aslater3/LibreEcho/commits/main"
    ],
    "releases": [
-    "radar-puffin-v0.14.6, 2026-11-17: 20 releases plus 148 pre-releases (dev builds), all in the LibreEcho repo; the other four repos publish none",
-    "The oldest release is from 2026-08-21; latest dev build 2026-12-03",
-    "https://github.com/aslater3/LibreEcho/releases"
+    "radar-puffin-v0.14.6, 2026-11-17: 20 releases plus 149 pre-releases (dev builds), all in the LibreEcho repo; the other four repos publish none",
+    "The oldest release is from 2026-08-21; latest dev build 2026-12-08",
+    "https://github.com/aslater3/LibreEcho/releases/tag/radar-puffin-v0.14.6"
    ],
    "license": [
     "LibreEcho MIT; LibreEcho-UI MIT (vendored SBC code LGPL-2.1+); LibreEcho-Docs MIT; LibreEcho-Linux GPL-2.0 with Linux-syscall-note; LibreEcho-Platform has no license file of its own beyond the Linux COPYING (GPL-2.0) of its kernel tree, component licenses sit beside each part",
@@ -7522,24 +7535,24 @@
      "https://github.com/Gamer92000/echo-dot-assist/blob/v2026.10.17.151309/devices/radar/README.md"
     ],
     "echo-show-5-1": [
-     "progress",
-     "checkers on main (PR #70, beta only, not in a stable release); tried on one unit",
-     "https://github.com/Gamer92000/echo-dot-assist/blob/v2026.11.03.224227-beta/devices/checkers/README.md"
+     "yes",
+     "checkers; micro-USB, no soldering; in stable release v2026.12.08.160405; tried on one unit",
+     "https://github.com/Gamer92000/echo-dot-assist/blob/v2026.12.08.160405/devices/checkers/README.md"
     ],
     "echo-show-5-2": [
-     "progress",
-     "cronos on main (PR #70, beta only, not in a stable release); one unit",
-     "https://github.com/Gamer92000/echo-dot-assist/blob/v2026.11.03.224227-beta/devices/cronos/README.md"
+     "yes",
+     "cronos; micro-USB, no soldering; in stable release v2026.12.08.160405; tried on one unit",
+     "https://github.com/Gamer92000/echo-dot-assist/blob/v2026.12.08.160405/devices/cronos/README.md"
     ],
     "echo-show-8-1": [
-     "progress",
-     "crown on main (PR #70, beta only, not in a stable release); one unit",
-     "https://github.com/Gamer92000/echo-dot-assist/blob/v2026.11.03.224227-beta/devices/crown/README.md"
+     "yes",
+     "crown; micro-USB, no soldering; in stable release v2026.12.08.160405; tried on one unit",
+     "https://github.com/Gamer92000/echo-dot-assist/blob/v2026.12.08.160405/devices/crown/README.md"
     ],
     "echo-show-8-2": [
-     "progress",
-     "athena on main (PR #70, beta only, not in a stable release); one unit",
-     "https://github.com/Gamer92000/echo-dot-assist/blob/v2026.11.03.224227-beta/devices/athena/README.md"
+     "yes",
+     "athena; micro-USB, no soldering (a serial-port unlock); in stable release v2026.12.08.160405; tried on one unit",
+     "https://github.com/Gamer92000/echo-dot-assist/blob/v2026.12.08.160405/devices/athena/README.md"
     ],
     "echo-spot-1": [
      "unknown",
@@ -7567,9 +7580,9 @@
      ""
     ],
     "other": [
-     "unknown",
-     "",
-     "https://github.com/Gamer92000/echo-dot-assist/blob/v2026.10.17.151309/devices/README.md"
+     "yes",
+     "Echo Input (cupcake), micro-USB, released; Echo 4th gen (laser) in progress, soldered USB, manual install",
+     "https://github.com/Gamer92000/echo-dot-assist/blob/v2026.12.08.160405/README.md#L31"
     ],
     "echo-dot-4": [
      "progress",
@@ -7599,9 +7612,9 @@
      ""
     ],
     "echo-2": [
-     "progress",
-     "radar, experimental: support merged 2026-11-13 (PR #166), in pre-release 0.0.15-dev.1794536253, not in a stable release; installs through the Echo Dot 2nd gen's flow",
-     "https://github.com/ygelfand/echolocal/blob/0.0.15-dev.1794536253/README.md#devices"
+     "yes",
+     "radar, listed as Experimental in the README of every stable release since 0.0.15 (latest 0.0.18); installs through the Echo Dot 2nd gen's flow",
+     "https://github.com/ygelfand/echolocal/blob/0.0.18/README.md#L41"
     ],
     "echo-show-5-1": [
      "yes",
@@ -7661,9 +7674,9 @@
      "https://github.com/wilbowes/EchoMuse/releases/tag/v2.18.1"
     ],
     "echo-dot-3": [
-     "progress",
-     "board profile, emOS WiFi/LED ring, microphone and Bluetooth support merged to main (PRs #1033-#1040, #1134), not announced in a release; README lists it as planned; earlier community fork, issue #527",
-     "https://github.com/wilbowes/EchoMuse/pull/1033"
+     "yes",
+     "emOS only; needs a prior unlock (firebreak), then the controller 2.28.0 wizard; released in firmware v2.20.0 and emos-v0.12 (2026-12-08), passed the project's UAT on one Dot 3rd gen; own voicing, Bluetooth, echo removal; the v2.20.0 README table still says Early Access testing",
+     "https://github.com/wilbowes/EchoMuse/releases/tag/v2.20.0"
     ],
     "echo-dot-3-later": [
      "no",
@@ -7676,24 +7689,24 @@
      "https://github.com/wilbowes/EchoMuse/releases/tag/v2.19.0"
     ],
     "echo-show-5-1": [
-     "progress",
-     "open PR #36 (checkers)",
-     "https://github.com/wilbowes/EchoMuse/pull/36"
+     "no",
+     "project decided not to support Echo Show devices; PR #36 (checkers) closed 2026-11-10, Shows pointed to the separate EchoMuse-SDK; README: Echo Show not supported",
+     "https://github.com/wilbowes/EchoMuse/blob/v2.20.0/README.md#L81"
     ],
     "echo-show-5-2": [
-     "unknown",
-     "",
-     "https://github.com/wilbowes/EchoMuse/blob/v2.18.1/docs/faq.md#will-this-work-on-an-echo-dot-gen-3--show--studio"
+     "no",
+     "project decided not to support Echo Show devices (PR #36 closing note, 2026-11-10); README: Echo Show not supported",
+     "https://github.com/wilbowes/EchoMuse/blob/v2.20.0/README.md#L81"
     ],
     "echo-show-8-1": [
-     "progress",
-     "draft PR #358 (crown), on LineageOS",
-     "https://github.com/wilbowes/EchoMuse/pull/358"
+     "no",
+     "project decided not to support Echo Show devices; draft PR #358 (crown) closed 2026-11-10, Shows pointed to the separate EchoMuse-SDK; README: Echo Show not supported",
+     "https://github.com/wilbowes/EchoMuse/blob/v2.20.0/README.md#L81"
     ],
     "echo-show-8-2": [
-     "unknown",
-     "",
-     "https://github.com/wilbowes/EchoMuse/blob/v2.18.1/docs/faq.md#will-this-work-on-an-echo-dot-gen-3--show--studio"
+     "no",
+     "project decided not to support Echo Show devices (PR #358 closing note, 2026-11-10); README: Echo Show not supported",
+     "https://github.com/wilbowes/EchoMuse/blob/v2.20.0/README.md#L81"
     ],
     "echo-spot-1": [
      "unknown",
@@ -7764,8 +7777,8 @@
     ],
     "echo-show-8-2": [
      "lineage",
-     "Project's own image (athena) released 2026-11-11 (athena-2026.11.2; latest athena-2026.12.2, 2026-12-06); Show 8 2nd-gen guide added; also community LineageOS 18.1 per user reports (issues 236, 1079, 1115)",
-     "https://github.com/jxlarrea/lineageos-echo-kiosk-satellite/releases/tag/athena-2026.12.2"
+     "Project's own image (athena) released 2026-11-11 (athena-2026.11.2; latest athena-2026.12.3, 2026-12-08, phones can play to it over Bluetooth); Show 8 2nd-gen guide added; also community LineageOS 18.1 per user reports (issues 236, 1079, 1115)",
+     "https://github.com/jxlarrea/lineageos-echo-kiosk-satellite/releases/tag/athena-2026.12.3"
     ],
     "echo-spot-1": [
      "lineage",
@@ -7861,8 +7874,8 @@
     ],
     "android-other": [
      "yes",
-     "TECHO5 Panel app; Galaxy Tab S6 Lite tested; other Android 7.1+ ARM tablets may work, untested",
-     "https://github.com/HuskerMinion/techo5-panel#supported-devices"
+     "TECHO5 Panel app; Galaxy Tab S6 Lite and a Moderness MB1001 wall panel tested; other Android 7.1+ ARM tablets may work, untested",
+     "https://github.com/HuskerMinion/techo5/blob/v1.6.71/README.md#L75"
     ],
     "other": [
      "yes",
@@ -7871,7 +7884,7 @@
     ],
     "echo-dot-4": [
      "yes",
-     "TECHO5 Dot since dot-v1.0.91: tools/install-brownie.py from stock Fire OS (firebreak's Laser route adapted; USB wires on the pads once), Fire OS kept in slot A, or TECHO5 in both slots with --techo5-only (dot-v1.0.92); one unit",
+     "TECHO5 Dot since dot-v1.0.91: tools/install-brownie.py from stock Fire OS, which builds the unit's image itself in the same run (firebreak's Laser route adapted; USB wires on the pads once), Fire OS kept in slot A, or TECHO5 in both slots with --techo5-only (dot-v1.0.92); one unit",
      "https://github.com/HuskerMinion/techo5-dot/blob/dot-v1.0.92/README.md#echo-dot-4th-gen"
     ],
     "echo-dot-5": [
