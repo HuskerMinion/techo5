@@ -226,7 +226,8 @@ func bundle(public string, own []byte) (string, error) {
 }
 
 // Check is the certificate in text when it is one certificate authority's certificate, in force at now:
-// one PEM block of type CERTIFICATE and nothing else, that parses, says it is a CA and is in force.
+// one PEM block of type CERTIFICATE and nothing else, that parses, says it is a CA, may sign certificates
+// and is in force. With the clock not set yet (a year before 2025) it is refused until it is.
 // A private key is refused before anything else is looked at, and never repeated back.
 func Check(text string, now time.Time) (*x509.Certificate, error) {
 	text = strings.TrimSpace(text)
@@ -261,6 +262,17 @@ func Check(text string, now time.Time) (*x509.Certificate, error) {
 	if !c.BasicConstraintsValid || !c.IsCA {
 		return nil, errors.New("that is not a certificate authority's certificate (its basic constraints do not say CA): paste the authority that issued it")
 	}
+	// A key usage that is stated has to include signing certificates: crypto/x509 refuses a chain through
+	// an authority whose key usage leaves it out (Certificate.CheckSignatureFrom). None stated allows any.
+	if c.KeyUsage != 0 && c.KeyUsage&x509.KeyUsageCertSign == 0 {
+		return nil, errors.New("that certificate authority's key usage does not include signing certificates (keyCertSign), so nothing it issued would be trusted: paste the authority that issues your certificates")
+	}
+	// Its dates mean nothing against a clock still in 1970: a valid one would be refused, an expired one
+	// taken. The page is the only caller, so it is refused for now and saved once the clock is set; a
+	// certificate already saved is never checked again, so a start before the clock is set keeps it.
+	if !clockSet(now) {
+		return nil, errors.New("the device's clock isn't set yet, so the certificate's dates can't be checked: try again in a minute, once it has the time from the network")
+	}
 	if now.After(c.NotAfter) {
 		return nil, fmt.Errorf("that certificate expired on %s", c.NotAfter.UTC().Format(time.DateOnly))
 	}
@@ -269,6 +281,10 @@ func Check(text string, now time.Time) (*x509.Certificate, error) {
 	}
 	return c, nil
 }
+
+// clockSet is how an unset clock is recognized: this kernel starts in 1970 and NTP corrects it a little
+// after boot (the same rule as the updater's, update/trust.go).
+func clockSet(now time.Time) bool { return now.Year() >= 2025 }
 
 // describe is a certificate as the page shows it.
 func describe(c *x509.Certificate) Authority {

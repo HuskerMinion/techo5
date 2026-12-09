@@ -14,6 +14,7 @@ import (
 	"math/big"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -196,6 +197,106 @@ func TestCheckTakesACertificateAuthority(t *testing.T) {
 	fresh, _ := cert(t, "New CA", true, now.Add(-time.Minute), now.AddDate(5, 0, 0), nil, nil)
 	if _, err := Save(pemOf(fresh), now); err != nil {
 		t.Errorf("an authority valid from a minute ago was refused: %v", err)
+	}
+}
+
+// caWithUsage is a self-signed authority whose key usage is usage, and a server's certificate it issued.
+func caWithUsage(t *testing.T, usage x509.KeyUsage) (ca, leaf *x509.Certificate) {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl := &x509.Certificate{
+		SerialNumber:          big.NewInt(time.Now().UnixNano()),
+		Subject:               pkix.Name{CommonName: "Home CA", Organization: []string{"Home"}},
+		NotBefore:             now.AddDate(-1, 0, 0),
+		NotAfter:              now.AddDate(5, 0, 0),
+		BasicConstraintsValid: true,
+		IsCA:                  true,
+		KeyUsage:              usage,
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ca, err = x509.ParseCertificate(der); err != nil {
+		t.Fatal(err)
+	}
+	leaf, _ = cert(t, "ha.home.arpa", false, now.AddDate(-1, 0, 0), now.AddDate(1, 0, 0), ca, key)
+	return ca, leaf
+}
+
+// An authority whose key usage is stated without signing certificates is refused: nothing it issued
+// would verify. One with none stated is taken, and what it issued verifies.
+func TestCheckWantsAnAuthorityThatMaySignCertificates(t *testing.T) {
+	verifies := func(ca, leaf *x509.Certificate) bool {
+		pool := x509.NewCertPool()
+		pool.AddCert(ca)
+		_, err := leaf.Verify(x509.VerifyOptions{DNSName: "ha.home.arpa", Roots: pool, CurrentTime: now})
+		return err == nil
+	}
+
+	ca, leaf := caWithUsage(t, x509.KeyUsageDigitalSignature|x509.KeyUsageCRLSign)
+	if verifies(ca, leaf) {
+		t.Fatal("crypto/x509 took a chain through an authority without keyCertSign; the check is not needed")
+	}
+	if _, err := Check(pemOf(ca), now); err == nil || !strings.Contains(err.Error(), "keyCertSign") {
+		t.Errorf("an authority without keyCertSign: %v, want it refused for that", err)
+	}
+
+	for name, usage := range map[string]x509.KeyUsage{
+		"none stated":  0,
+		"cert signing": x509.KeyUsageCertSign | x509.KeyUsageCRLSign,
+	} {
+		ca, leaf := caWithUsage(t, usage)
+		if _, err := Check(pemOf(ca), now); err != nil {
+			t.Errorf("%s: refused: %v", name, err)
+		}
+		if !verifies(ca, leaf) {
+			t.Errorf("%s: what it issued does not verify", name)
+		}
+	}
+}
+
+// Before the clock is set (it starts in 1970) an authority's dates cannot be checked: a valid one, or an
+// expired one, is refused as that, not as out of date or taken. One already saved stays saved and
+// trusted through a start like that.
+func TestCheckWaitsForTheClock(t *testing.T) {
+	ca, _ := cert(t, "Home CA", true, now.AddDate(-1, 0, 0), now.AddDate(5, 0, 0), nil, nil)
+	expired, _ := cert(t, "Old CA", true, time.Date(1969, 1, 1, 0, 0, 0, 0, time.UTC), time.Date(1971, 1, 1, 0, 0, 0, 0, time.UTC), nil, nil)
+	boot := time.Date(1970, 1, 1, 0, 0, 42, 0, time.UTC)
+	for name, c := range map[string]*x509.Certificate{"valid": ca, "expired": expired} {
+		if _, err := Check(pemOf(c), boot); err == nil || !strings.Contains(err.Error(), "clock isn't set yet") {
+			t.Errorf("%s, at %v: %v, want it refused until the clock is set", name, boot, err)
+		}
+	}
+	// What is not an authority at all is still told so first.
+	if _, err := Check("-----BEGIN PUBLIC KEY-----\nAAAA\n-----END PUBLIC KEY-----\n", boot); err == nil || !strings.Contains(err.Error(), "not a certificate") {
+		t.Errorf("a public key at %v: %v, want it refused as not a certificate", boot, err)
+	}
+	set := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
+	older, _ := cert(t, "Home CA", true, set.AddDate(-1, 0, 0), set.AddDate(5, 0, 0), nil, nil)
+	if _, err := Check(pemOf(older), set); err != nil {
+		t.Errorf("at the start of 2025: refused: %v", err)
+	}
+
+	useDir(t)
+	t.Setenv("SSL_CERT_DIR", "")
+	if _, err := Save(pemOf(ca), now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Save(pemOf(ca), boot); err == nil {
+		t.Error("saved with the clock not set")
+	}
+	if got, err := Saved(); err != nil || got.Subject != ca.Subject.String() {
+		t.Errorf("after a save refused for the clock, the saved one is %v, %v", got, err)
+	}
+	if err := Trust(); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(filepath.SplitList(os.Getenv("SSL_CERT_DIR")), Dir) {
+		t.Errorf("SSL_CERT_DIR %q does not have the saved authority's folder", os.Getenv("SSL_CERT_DIR"))
 	}
 }
 
