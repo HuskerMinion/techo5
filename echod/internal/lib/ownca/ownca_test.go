@@ -17,6 +17,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/HuskerMinion/techo5/echod/internal/lib/rootonly"
 )
 
 // cert makes a certificate: a CA's when parent is nil or ca is set, signed by parent's key when there is
@@ -70,13 +72,65 @@ func keyPEM(t *testing.T, k *ecdsa.PrivateKey) string {
 	return string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}))
 }
 
-// useDir keeps the saved certificate, and the bundle made with it, in folders of the test's own.
+// useDir keeps the saved certificate, and the bundle made with it, in folders of the test's own. The
+// test runs as somebody other than root: the bundle's folder it makes passes as root's would.
 func useDir(t *testing.T) {
 	t.Helper()
-	was, wasBundle := Dir, BundleDir
+	was, wasBundle, wasOwner := Dir, BundleDir, rootonly.Owner
 	Dir = filepath.Join(t.TempDir(), "own-ca")
 	BundleDir = filepath.Join(t.TempDir(), "run")
-	t.Cleanup(func() { Dir, BundleDir = was, wasBundle })
+	rootonly.Owner = os.Getuid()
+	t.Cleanup(func() { Dir, BundleDir, rootonly.Owner = was, wasBundle, wasOwner })
+}
+
+// shippedBundleDir is BundleDir as the daemon has it, before a test points it elsewhere.
+var shippedBundleDir = BundleDir
+
+// The bundle is kept in a folder of its own that the video decoder's user can read: not in or under
+// /run/techo5, which Tailscale keeps 0700 for its socket (feature/tailscale's sockPath), and made 0755
+// even when it was there already with another mode, the bundle 0644. A folder that is not root's own is
+// not used.
+func TestTheBundleFolderIsItsOwnAndReadable(t *testing.T) {
+	const tailscaleDir = "/run/techo5"
+	if rel, err := filepath.Rel(tailscaleDir, shippedBundleDir); err == nil && !strings.HasPrefix(rel, "..") {
+		t.Errorf("the bundle's folder %s is in Tailscale's %s, which is 0700", shippedBundleDir, tailscaleDir)
+	}
+	if shippedBundleDir == Dir || filepath.Dir(shippedBundleDir) != "/run" {
+		t.Errorf("the bundle's folder %s is not a folder of its own in /run", shippedBundleDir)
+	}
+
+	useDir(t)
+	own, _ := cert(t, "Home CA", true, now.AddDate(-1, 0, 0), now.AddDate(5, 0, 0), nil, nil)
+	image := filepath.Join(t.TempDir(), "ca-certificates.crt")
+	if err := os.WriteFile(image, []byte(pemOf(own)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Save(pemOf(own), now); err != nil {
+		t.Fatal(err)
+	}
+	// There already, as root's but closed to others.
+	if err := os.Mkdir(BundleDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	got := Bundle(image)
+	if got != filepath.Join(BundleDir, bundleFile) {
+		t.Fatalf("Bundle: %s, want one in %s", got, BundleDir)
+	}
+	for path, want := range map[string]os.FileMode{BundleDir: 0o755, got: 0o644} {
+		if st, err := os.Stat(path); err != nil {
+			t.Error(err)
+		} else if st.Mode().Perm() != want {
+			t.Errorf("%s is %v, want %v", path, st.Mode().Perm(), want)
+		}
+	}
+
+	// Not root's own (here: anybody's to write in): the image's roots alone, and the folder left as it is.
+	if err := os.Chmod(BundleDir, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	if got := Bundle(image); got != image {
+		t.Errorf("with a folder others can write in: %s, want the image's", got)
+	}
 }
 
 var now = time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)

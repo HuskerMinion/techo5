@@ -28,6 +28,7 @@ import (
 	"time"
 
 	"github.com/HuskerMinion/techo5/echod/internal/layout"
+	"github.com/HuskerMinion/techo5/echod/internal/lib/rootonly"
 )
 
 // Dir is the folder crypto/x509 is pointed at. It holds the one certificate and nothing else: every
@@ -37,10 +38,11 @@ var Dir = filepath.Join(layout.StateDir, "own-ca")
 // file is the certificate in Dir.
 const file = "ca.pem"
 
-// BundleDir is where Bundle writes the bundle it makes: in RAM (/run, made by the daemon as it starts on
-// the Linux image), so it is made again from the image's roots each time and never outlives a reboot.
-// Not Dir, which crypto/x509 reads every file of.
-var BundleDir = "/run/techo5"
+// BundleDir is where Bundle writes the bundle it makes: in RAM, so it is made again from the image's
+// roots each time and never outlives a reboot. Not Dir, which crypto/x509 reads every file of, and a
+// folder of its own, 0755, so that the video decoder's user can open it: not /run/techo5, which
+// Tailscale keeps 0700 for its socket (feature/tailscale).
+var BundleDir = "/run/techo5-ca"
 
 // bundleFile is the bundle in BundleDir.
 const bundleFile = "ca-bundle.pem"
@@ -192,7 +194,12 @@ func bundle(public string, own []byte) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if err := os.MkdirAll(BundleDir, 0o755); err != nil {
+	// A fixed name in /run, so used only if it is root's (rootonly), and set to 0755 if it was there with
+	// another mode: the decoder's user has to get in.
+	if !rootonly.MkdirAll(BundleDir, 0o755) {
+		return "", fmt.Errorf("%s is not root's own folder", BundleDir)
+	}
+	if err := os.Chmod(BundleDir, 0o755); err != nil {
 		return "", err
 	}
 	f, err := os.CreateTemp(BundleDir, bundleFile+"-*.tmp")
