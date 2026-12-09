@@ -2194,6 +2194,11 @@ func (d *Display) frame() (next time.Duration) {
 		// its own pace.
 		defer func() { next = min(next, cueFrame) }()
 	}
+	if (s.slideshow != nil || s.slideshowScreensaver != nil) && home.Get().SlideshowTransitioning() {
+		// A new photo fading in over the last: drawn at the fade's pace, not the idle second, or the fade
+		// is a jump or two.
+		defer func() { next = min(next, home.SlideshowFrame) }()
+	}
 	if every, ok := d.r.packOverEvery(s); ok {
 		// An add-on's pictures over the face, as fast as their frames play (render_pack_over_spot.go).
 		defer func() { next = min(next, every) }()

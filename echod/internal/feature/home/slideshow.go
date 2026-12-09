@@ -12,6 +12,7 @@ import (
 	"math/rand/v2"
 	"net/url"
 	"path"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -53,10 +54,11 @@ func slideshowInterval(h config.Slideshow) time.Duration {
 }
 
 // slideshowFade is how long a new photo takes to cross-fade in over the last one; SlideshowFrame is
-// how often the display should redraw while it does, for a smooth blend rather than a jump cut.
+// how often the display should redraw while it does: about 30 steps a second, which reads as a smooth
+// blend (at 80 ms, 12 a second, the steps showed). crossfade is cheap enough for it on every model.
 const (
 	slideshowFade  = 900 * time.Millisecond
-	SlideshowFrame = 80 * time.Millisecond
+	SlideshowFrame = 33 * time.Millisecond
 )
 
 // slideshowMaxFolders and slideshowMaxPhotos bound how much of a library one walk keeps in memory
@@ -3010,16 +3012,64 @@ func crossfade(a, b *image.RGBA, t float64) *image.RGBA {
 	if a.Rect != b.Rect {
 		return b
 	}
-	if t < 0 {
-		t = 0
-	} else if t > 1 {
-		t = 1
-	}
-	out := image.NewRGBA(a.Rect)
-	for i := range out.Pix {
-		out.Pix[i] = byte(float64(a.Pix[i])*(1-t) + float64(b.Pix[i])*t)
-	}
+	t = min(max(t, 0), 1)
+	t = t * t * (3 - 2*t) // eased: starts and ends gently, so neither photo seems to jump
+	w := uint32(t*256 + 0.5)
+	out := fadeBuffers.next(a.Rect)
+	blendPix(out.Pix, a.Pix, b.Pix, w)
 	return out
+}
+
+// blendPix sets dst to a*(256-w)/256 + b*w/256, byte by byte, in fixed point, split over the cores:
+// a 1280×800 frame is 4 MB, which one 32-bit core took tens of milliseconds over in floating point.
+func blendPix(dst, a, b []byte, w uint32) {
+	n := len(dst)
+	parts := min(runtime.NumCPU(), 4)
+	if parts < 2 || n < 1<<16 {
+		blendRange(dst, a, b, w)
+		return
+	}
+	var wg sync.WaitGroup
+	step := (n/parts + 3) &^ 3
+	for lo := 0; lo < n; lo += step {
+		hi := min(lo+step, n)
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			blendRange(dst[lo:hi], a[lo:hi], b[lo:hi], w)
+		}()
+	}
+	wg.Wait()
+}
+
+func blendRange(dst, a, b []byte, w uint32) {
+	iw := 256 - w
+	a, b = a[:len(dst)], b[:len(dst)]
+	for i := range dst {
+		dst[i] = byte((uint32(a[i])*iw + uint32(b[i])*w) >> 8)
+	}
+}
+
+// fadeBuffers are the frames a fade is drawn into, three taking turns, so a fade's 30 frames a
+// second do not each allocate 4 MB for the collector; the last two handed out are never written while
+// the display (or the GPU helper's upload) may still be reading them.
+var fadeBuffers fadeRing
+
+type fadeRing struct {
+	mu   sync.Mutex
+	bufs [3]*image.RGBA
+	i    int
+}
+
+func (r *fadeRing) next(rect image.Rectangle) *image.RGBA {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.i = (r.i + 1) % len(r.bufs)
+	if b := r.bufs[r.i]; b != nil && b.Rect == rect {
+		return b
+	}
+	r.bufs[r.i] = image.NewRGBA(rect)
+	return r.bufs[r.i]
 }
 
 // slideshowAction wires the media source, from Home Assistant, the same way the cameras list is
