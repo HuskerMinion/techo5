@@ -114,7 +114,7 @@ func TestAnAddonForANewerTECHO5IsShownGrayed(t *testing.T) {
 	w := httptest.NewRecorder()
 	addonsAvailable(w, "tok", []addons.Listing{l})
 	body := strings.Join(strings.Fields(w.Body.String()), " ")
-	for _, want := range []string{`style="opacity:.6"`, "Next thing <span class=\"note\">1.0.0, by HuskerMinion</span>",
+	for _, want := range []string{`style="opacity:.6"`, `<span class="ttl">Next thing</span>`, "1.0.0, by HuskerMinion",
 		"Not on this device: needs a newer TECHO5.", `href="https://github.com/HuskerMinion/techo5-next"`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("lacks %q:\n%s", want, body)
@@ -123,6 +123,75 @@ func TestAnAddonForANewerTECHO5IsShownGrayed(t *testing.T) {
 	for _, not := range []string{"<form", "Needs TECHO5 ", "memory", "Runs as"} {
 		if strings.Contains(body, not) {
 			t.Errorf("has %q:\n%s", not, body)
+		}
+	}
+}
+
+// Available add-ons are listed as collapsed catalog rows: each row's summary holds its name and
+// summary, only a runnable row carries an install form (with its box and hidden fields intact for
+// browsers without script), and a row that does not run here is dimmed with no form.
+func TestAvailableAddonsAreCollapsedCatalogRows(t *testing.T) {
+	runnable := plexListing(true, "", false)
+	other := addons.Listing{
+		Addon: catalog.Addon{ID: "techo5-radio", Name: "Extra radio", Author: "Someone", Summary: "Streams extra stations.",
+			Repo: "https://github.com/example/techo5-radio"},
+		Version: catalog.Version{Version: "1.1.0", MinTECHO5: map[string]string{"show": "v9.0.0"}, MemoryMB: 20, DiskMB: 5},
+		Runs:    false, Why: "needs TECHO5 v9.0.0 or later", Shown: "def456",
+	}
+	w := httptest.NewRecorder()
+	addonsAvailable(w, "tok", []addons.Listing{runnable, other})
+	body := strings.Join(strings.Fields(w.Body.String()), " ")
+
+	parts := strings.Split(body, `<details class="addon"`)
+	if len(parts) != 3 {
+		t.Fatalf("got %d addon rows, want 2:\n%s", len(parts)-1, body)
+	}
+	rows := []struct {
+		raw      string
+		name     string
+		summary  string
+		runnable bool
+	}{
+		{raw: `<details class="addon"` + parts[1], name: "Plex player", summary: "Plays Plex.", runnable: true},
+		{raw: `<details class="addon"` + parts[2], name: "Extra radio", summary: "Streams extra stations.", runnable: false},
+	}
+	for _, row := range rows {
+		end := strings.Index(row.raw, "</details>")
+		if end < 0 {
+			t.Fatalf("%s row is not closed:\n%s", row.name, row.raw)
+		}
+		block := row.raw[:end+len("</details>")]
+		sStart, sEnd := strings.Index(block, "<summary>"), strings.Index(block, "</summary>")
+		if sStart < 0 || sEnd < sStart {
+			t.Fatalf("%s row lacks <summary>:\n%s", row.name, block)
+		}
+		sum := block[sStart:sEnd]
+		if !strings.Contains(sum, row.name) || !strings.Contains(sum, row.summary) {
+			t.Errorf("%s summary lacks name or summary:\n%s", row.name, sum)
+		}
+		if row.runnable {
+			for _, want := range []string{
+				`<form method="post" action="/setup/save" data-busy=`,
+				`name="what" value="addon-install"`,
+				`name="id" value="techo5-plex"`,
+				`name="version" value="0.2.0"`,
+				`name="shown" value="abc123"`,
+				`class="banner bad addon-warn"`,
+				`name="understood" value="yes" required`,
+			} {
+				if !strings.Contains(block, want) {
+					t.Errorf("runnable row lacks %q:\n%s", want, block)
+				}
+			}
+		} else {
+			if !strings.Contains(block, `style="opacity:.6"`) {
+				t.Errorf("not-runnable row is not dimmed:\n%s", block)
+			}
+			for _, not := range []string{"<form", "addon-install", `name="understood"`} {
+				if strings.Contains(block, not) {
+					t.Errorf("not-runnable row has %q:\n%s", not, block)
+				}
+			}
 		}
 	}
 }
