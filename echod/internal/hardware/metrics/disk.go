@@ -19,8 +19,14 @@ func Disk(dir string) (free, total int64, readOnly bool, err error) {
 	if err := syscall.Statfs(dir, &fs); err != nil {
 		return 0, 0, false, err
 	}
-	return int64(fs.Bavail) * int64(fs.Bsize), int64(fs.Blocks) * int64(fs.Bsize), uint64(fs.Flags)&stRdonly != 0, nil
+	readOnly = uint64(fs.Flags)&stRdonly != 0 || syscall.Access(dir, wOK) == syscall.EROFS
+	return int64(fs.Bavail) * int64(fs.Bsize), int64(fs.Blocks) * int64(fs.Bsize), readOnly, nil
 }
+
+// wOK is W_OK for access(2). Asking whether dir could be written is answered EROFS for a read-only
+// filesystem whoever asks, root included: statfs's ST_RDONLY is not reported for one by every kernel
+// (the Echo Show 5 1st gen's 4.9 leaves it clear for its read-only system slot).
+const wOK = 2
 
 // stRdonly is ST_RDONLY in a statfs's flags, the same bit on Linux, Android and macOS.
 const stRdonly = 1
