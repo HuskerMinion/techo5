@@ -2,8 +2,11 @@ package security
 
 import (
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/HuskerMinion/techo5/echod/internal/config"
 )
 
 func TestParseKeys(t *testing.T) {
@@ -94,5 +97,107 @@ func TestOneBadLineDoesNotCostTheGoodOnes(t *testing.T) {
 	keys := readKeys()
 	if len(keys) != 1 || keys[0] != good {
 		t.Fatalf("readKeys = %q, want the one key that works", keys)
+	}
+}
+
+func TestSettleSSHLogsOnceWhenNoKeys(t *testing.T) {
+	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	_, _, log := offDevice(t)
+
+	wasAvail, wasRun, wasStart, wasEnc := sshAvailable, sshRunning, startSSH, encrypted
+	started := 0
+	sshAvailable = func() bool { return true }
+	sshRunning = func() bool { return false }
+	startSSH = func() error { started++; return nil }
+	encrypted = func() bool { return true }
+	t.Cleanup(func() {
+		sshAvailable, sshRunning, startSSH, encrypted = wasAvail, wasRun, wasStart, wasEnc
+	})
+
+	const wantMsg = "ssh: on, but no authorized keys yet; send one with the ssh_keys action"
+	count := func() int { return strings.Count(log.String(), wantMsg) }
+
+	f := build()
+	if err := config.Set().Security().SSH(true); err != nil {
+		t.Fatal(err)
+	}
+
+	// Repeated ticks with SSH on and no keys log once, not every tick.
+	f.settleSSH()
+	f.settleSSH()
+	f.settleSSH()
+	if got := count(); got != 1 {
+		t.Fatalf("logged %d times across repeated ticks, want 1:\n%s", got, log)
+	}
+	if started != 0 {
+		t.Fatalf("startSSH called %d times with no keys", started)
+	}
+
+	// Switching SSH off and back on logs once again.
+	if err := config.Set().Security().SSH(false); err != nil {
+		t.Fatal(err)
+	}
+	f.settleSSH()
+	if err := config.Set().Security().SSH(true); err != nil {
+		t.Fatal(err)
+	}
+	f.settleSSH()
+	f.settleSSH()
+	if got := count(); got != 2 {
+		t.Fatalf("after off/on logged %d times, want 2:\n%s", got, log)
+	}
+
+	// Keys arriving clears the flag and starts SSH; removing keys again logs once more.
+	const good = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHD8TFGO3hxbn85EQV6PpKWtoA9r2RMDQwp1Z1MiR7KV someone@desk"
+	if err := writeKeys([]string{good}); err != nil {
+		t.Fatal(err)
+	}
+	f.settleSSH()
+	if started != 1 {
+		t.Fatalf("startSSH called %d times after keys arrived, want 1", started)
+	}
+	if err := writeKeys(nil); err != nil {
+		t.Fatal(err)
+	}
+	f.settleSSH()
+	f.settleSSH()
+	if got := count(); got != 3 {
+		t.Fatalf("after keys removed logged %d times, want 3:\n%s", got, log)
+	}
+}
+
+func TestStateReportsSSHNoKeys(t *testing.T) {
+	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	offDevice(t)
+
+	wasAvail, wasRun := sshAvailable, sshRunning
+	avail := true
+	sshAvailable = func() bool { return avail }
+	sshRunning = func() bool { return false }
+	t.Cleanup(func() { sshAvailable, sshRunning = wasAvail, wasRun })
+
+	f := build()
+	if st := f.State(); st.SSHNoKeys {
+		t.Fatalf("SSH off: SSHNoKeys = true, want false")
+	}
+	if err := config.Set().Security().SSH(true); err != nil {
+		t.Fatal(err)
+	}
+	if st := f.State(); !st.SSHNoKeys {
+		t.Fatalf("SSH on with no keys: SSHNoKeys = false, want true")
+	}
+	const good = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHD8TFGO3hxbn85EQV6PpKWtoA9r2RMDQwp1Z1MiR7KV someone@desk"
+	if err := writeKeys([]string{good}); err != nil {
+		t.Fatal(err)
+	}
+	if st := f.State(); st.SSHNoKeys {
+		t.Fatalf("SSH on with a key: SSHNoKeys = true, want false")
+	}
+	if err := writeKeys(nil); err != nil {
+		t.Fatal(err)
+	}
+	avail = false
+	if st := f.State(); st.SSHNoKeys {
+		t.Fatalf("SSH unavailable: SSHNoKeys = true, want false")
 	}
 }

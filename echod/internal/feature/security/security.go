@@ -42,6 +42,7 @@ type Feature struct {
 	baby                      *esphome.Switch // the baby monitor page (feature/babymon)
 	lockSw                    *esphome.Switch // the settings lock (lock.go)
 	wake                      chan struct{}
+	loggedNoKeys              bool // settleSSH already logged that SSH is on with no authorized keys
 
 	// Changed fires when a setting changes or the keys do; listeners must not block.
 	Changed hook.Hook[struct{}]
@@ -52,6 +53,7 @@ type State struct {
 	SSHAvailable bool // this is a slot boot of the Linux image, with dropbear in it
 	SSH          bool
 	SSHRunning   bool
+	SSHNoKeys    bool     // SSH is on, but there are no authorized keys yet, so nothing listens
 	Keys         []string // one label per authorized key: its comment, or its type
 	Camera       bool
 	Screen       bool
@@ -143,8 +145,13 @@ func (f *Feature) settleSSH() {
 	switch {
 	case want && !running:
 		if len(readKeys()) == 0 {
+			if !f.loggedNoKeys {
+				slog.Info("ssh: on, but no authorized keys yet; send one with the ssh_keys action")
+				f.loggedNoKeys = true
+			}
 			return // nobody could log in; opening the port would only be a port
 		}
+		f.loggedNoKeys = false
 		if !encrypted() {
 			slog.Warn("ssh: not starting while Home Assistant's link has no device key")
 			return
@@ -156,12 +163,15 @@ func (f *Feature) settleSSH() {
 		slog.Info("ssh: listening", "port", 22)
 		f.Changed.Emit(struct{}{})
 	case !want && running:
+		f.loggedNoKeys = false
 		if err := stopSSH(); err != nil {
 			slog.Error("ssh: stop failed", "err", err)
 			return
 		}
 		slog.Info("ssh: stopped; open sessions stay until they end")
 		f.Changed.Emit(struct{}{})
+	default:
+		f.loggedNoKeys = false
 	}
 }
 
@@ -269,6 +279,7 @@ func (f *Feature) State() State {
 		for _, k := range readKeys() {
 			st.Keys = append(st.Keys, keyLabel(k))
 		}
+		st.SSHNoKeys = st.SSH && len(st.Keys) == 0
 	}
 	return st
 }
@@ -400,8 +411,10 @@ func keyLabel(k string) string {
 func Encrypted() bool { return encrypted() }
 
 // encrypted reports whether the Home Assistant link has a key of its own rather than the reserved
-// all-zeros one an unprovisioned device answers with.
-func encrypted() bool {
+// all-zeros one an unprovisioned device answers with. A variable for tests.
+var encrypted = defaultEncrypted
+
+func defaultEncrypted() bool {
 	b, err := os.ReadFile(layout.KeyPath)
 	if err != nil {
 		return false

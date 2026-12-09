@@ -313,6 +313,21 @@ class Settings(unittest.TestCase):
         self.assertEqual(set(self.members(it.settings_image(it.settings_files(False, 'O', '', None, True), None))),
                          {'settings/name', 'settings/' + it.LET_ADD_MARKER})
 
+    def test_ssh_key_and_state(self):
+        pub = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExample someone@desk'
+        m = self.members(it.settings_image(it.settings_files(False, 'Office', 'K' * 44, None, False, pub), None))
+        self.assertEqual(m, {
+            'settings/name': b'Office\n',
+            'settings/psk': b'K' * 44 + b'\n',
+            'settings/ssh/authorized_keys': (pub + '\n').encode(),
+            'settings/state.json': b'{"security":{"ssh":true}}\n',
+        })
+        m_let = self.members(it.settings_image(it.settings_files(False, 'Office', '', None, True, pub), None))
+        self.assertEqual(set(m_let), {'settings/name', 'settings/' + it.LET_ADD_MARKER,
+                                      'settings/ssh/authorized_keys', 'settings/state.json'})
+        m_gift = self.members(it.settings_image(it.settings_files(True, '', '', None, False, pub), None))
+        self.assertEqual(set(m_gift), {'settings/firstrun'})
+
 
 class Install(unittest.TestCase):
     def setUp(self):
@@ -441,6 +456,46 @@ class Install(unittest.TestCase):
         with open(p, 'w') as f:
             f.write('secret passphrase\n')
         return p
+
+    def pubkey(self, text='ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExample someone@desk\n'):
+        p = os.path.join(self.d, 'id_ed25519.pub')
+        with open(p, 'w') as f:
+            f.write(text)
+        return p
+
+    def test_ssh_key_written_in_settings(self):
+        pub = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExample someone@desk'
+        out = self.install('--name', 'Office', '--ssh-key', self.pubkey(pub + '\n'))
+        self.assertIn('SSH key:', out)
+        new = it.GPT(self.read(0, 34), self.read(self.total - 33, 33))
+        data = new.named('techo5-data')
+        with tarfile.open(fileobj=io.BytesIO(self.read(data.first, it.SETTINGS_BYTES // S))) as t:
+            m = {x.name: t.extractfile(x).read() for x in t.getmembers()}
+        self.assertEqual(m['settings/ssh/authorized_keys'], (pub + '\n').encode())
+        self.assertEqual(m['settings/state.json'], b'{"security":{"ssh":true}}\n')
+
+    def test_ssh_key_with_let_home_assistant_add(self):
+        pub = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExample someone@desk'
+        self.install('--name', 'Office', '--let-home-assistant-add', '--ssh-key', self.pubkey(pub + '\n'))
+        new = it.GPT(self.read(0, 34), self.read(self.total - 33, 33))
+        data = new.named('techo5-data')
+        with tarfile.open(fileobj=io.BytesIO(self.read(data.first, it.SETTINGS_BYTES // S))) as t:
+            m = {x.name: t.extractfile(x).read() for x in t.getmembers()}
+        self.assertEqual(m['settings/ssh/authorized_keys'], (pub + '\n').encode())
+        self.assertEqual(m['settings/state.json'], b'{"security":{"ssh":true}}\n')
+        self.assertIn('settings/' + it.LET_ADD_MARKER, m)
+        self.assertNotIn('settings/psk', m)
+
+    def test_ssh_key_rejected_when_bad_missing_or_gift(self):
+        with self.assertRaisesRegex(Fail, 'nothing at'):
+            self.install('--name', 'Office', '--ssh-key', os.path.join(self.d, 'no-such.pub'))
+        for bad in ('-----BEGIN OPENSSH PRIVATE KEY-----\n', 'not a key\n',
+                    'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExample a\nssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAnother b\n'):
+            with self.assertRaisesRegex(Fail, 'does not look like one SSH public key'):
+                self.install('--name', 'Office', '--ssh-key', self.pubkey(bad))
+        with self.assertRaisesRegex(Fail, '--for-someone-else.*--ssh-key'):
+            self.install('--for-someone-else', '--ssh-key', self.pubkey())
+        self.assertFalse(os.path.exists(self.log))
 
     def test_dry_run_writes_nothing(self):
         before = self.read(0, 34) + self.read(self.gpt.named('boot').first, 16)

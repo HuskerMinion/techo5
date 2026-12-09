@@ -21,6 +21,7 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/feature/firstrun"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/home"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/media"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/security"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/timezone"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/web"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/led"
@@ -831,11 +832,14 @@ func timeServerSummary(server string) []string {
 	return []string{server, tr("web_page_time_server_then_internet")}
 }
 
+// securityState is what the security feature reports right now; a variable for the tests.
+var securityState = func() security.State { return security.Get().State() }
+
 // switchedOnSection says what the device has open. It shows and does not change: a web page that could
 // open SSH would be a bigger hole than the convenience is worth, so these stay on the device's own
 // screen and in Home Assistant.
 func switchedOnSection(w http.ResponseWriter) {
-	s := config.Get().Security
+	sec := securityState()
 	onOff := func(on bool) string {
 		if on {
 			return tr("web_page_switch_on")
@@ -844,7 +848,7 @@ func switchedOnSection(w http.ResponseWriter) {
 	}
 	// A panel has no SSH and no camera page at all (privacy_panel.go): "off" would send somebody
 	// looking for a switch that is not there.
-	ssh, camera, missing := onOff(s.SSH), onOff(s.Camera), ""
+	ssh, camera, missing := onOff(sec.SSH), onOff(sec.Camera), ""
 	if !sshHere {
 		ssh = tr("web_page_switch_not_here")
 	}
@@ -855,8 +859,11 @@ func switchedOnSection(w http.ResponseWriter) {
 		missing = " " + tr(notHereWhy)
 	}
 	sectionOpen(w, "switchedon", tr("web_page_switched_on"))
-	fmt.Fprintf(w, `<p style="margin:0">%s</p>
-	 <p class="note">%s</p>`, trf("web_page_switched_on_line_s_s_s", ssh, camera, onOff(s.Screen)), trf("web_page_switched_on_note_s", missing))
+	fmt.Fprintf(w, `<p style="margin:0">%s</p>`, trf("web_page_switched_on_line_s_s_s", ssh, camera, onOff(sec.Screen)))
+	if sshHere && sec.SSHNoKeys {
+		fmt.Fprintf(w, `<p class="note">%s</p>`, tr("web_page_ssh_no_keys"))
+	}
+	fmt.Fprintf(w, `<p class="note">%s</p>`, trf("web_page_switched_on_note_s", missing))
 	sectionClose(w)
 }
 

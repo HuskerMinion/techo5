@@ -43,7 +43,14 @@ func keysFile() string     { return filepath.Join(KeysDir, "authorized_keys") }
 func homeKeysFile() string { return filepath.Join(HomeSSHDir, "authorized_keys") }
 
 // sshAvailable reports whether the daemon manages SSH here: a slot boot of the Linux image.
-func sshAvailable() bool {
+// Variables for tests that simulate a slot boot without /run/techo5/slot or dropbear.
+var (
+	sshAvailable = defaultSSHAvailable
+	sshRunning   = defaultSSHRunning
+	startSSH     = defaultStartSSH
+)
+
+func defaultSSHAvailable() bool {
 	if layout.OnAndroid() {
 		return false
 	}
@@ -72,11 +79,11 @@ func sshPID() int {
 	return pid
 }
 
-func sshRunning() bool { return sshPID() != 0 }
+func defaultSSHRunning() bool { return sshPID() != 0 }
 
 // startSSH starts dropbear, which puts itself in the background. Keys only: -s turns password
 // logins off for every account.
-func startSSH() error {
+func defaultStartSSH() error {
 	// A device that booted with the chain from KeysDir to root's .ssh already broken would open the
 	// port and then refuse every key. Check and mend it here too, so it is reported and repaired
 	// without waiting for somebody to push a key at a device they can no longer reach.

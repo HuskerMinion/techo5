@@ -117,9 +117,9 @@ store_ro() { sync; mount -o remount,ro / 2>/dev/null || crumb "store: remount ro
 # store: it is made here, once, and the marker goes. Without the marker a partition that does not
 # mount is left alone, since it may hold a unit's state that only needs a repair. The installer
 # (tools/install-thinksmart.py) leaves a tar archive at the start of the partition, which is read
-# before it is formatted: settings/ (name, psk, firstrun, adopt-on-first-start, wpa_supplicant.conf,
-# as tools/linux/skylight/install/install.sh writes them) and firmware/ (the speaker's DSP table,
-# taken from the unit's stock kernel).
+# before it is formatted: settings/ (name, psk, firstrun, adopt-on-first-start, ssh/authorized_keys,
+# state.json, wpa_supplicant.conf, as tools/linux/skylight/install/install.sh writes them) and
+# firmware/ (the speaker's DSP table, taken from the unit's stock kernel).
 INSTALLED=
 if [ -n "$DATA_DEV" ] && [ -e /format-data ] && ! mount -t ext4 -o ro $DATA_DEV /userdata 2>/dev/null; then
 	if [ "$(dd if=$DATA_DEV bs=1 skip=257 count=5 2>/dev/null)" = ustar ]; then
@@ -167,6 +167,8 @@ if [ -n "$INSTALLED" ]; then
 	[ -f $I/settings/psk ] && { cp $I/settings/psk $S/psk && chmod 600 $S/psk || ok=; }
 	[ -f $I/settings/firstrun ] && { : > $S/firstrun || ok=; }
 	[ -f $I/settings/adopt-on-first-start ] && { rm -f $S/psk && : > $S/adopt-on-first-start || ok=; }
+	[ -f $I/settings/ssh/authorized_keys ] && { mkdir -p -m 700 $S/ssh && chmod 700 $S/ssh && (umask 077; cp $I/settings/ssh/authorized_keys $S/ssh/authorized_keys) && chmod 600 $S/ssh/authorized_keys || ok=; }
+	[ -f $I/settings/state.json ] && { (umask 077; cp $I/settings/state.json $S/state.json) && chmod 600 $S/state.json || ok=; }
 	[ -f $I/settings/wpa_supplicant.conf ] && { (umask 077; cp $I/settings/wpa_supplicant.conf $LOGDIR/) || ok=; }
 	for f in $I/firmware/*; do
 		[ -f "$f" ] && { cp "$f" $LOGDIR/firmware/ || ok=; }

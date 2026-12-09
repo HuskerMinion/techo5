@@ -3,7 +3,7 @@
 one command, over the SoC's emergency download mode (EDL) with bkerler's edl.
 
     python3 tools/install-thinksmart.py --name Office
-    python3 tools/install-thinksmart.py --name Office --wifi MyNetwork
+    python3 tools/install-thinksmart.py --name Office --wifi MyNetwork --ssh-key ~/.ssh/id_ed25519.pub
     python3 tools/install-thinksmart.py --for-someone-else
     python3 tools/install-thinksmart.py --dry-run
     python3 tools/install-thinksmart.py --system system.img --lk2nd lk2nd.img --dry-run
@@ -47,7 +47,8 @@ partition table. Each step is checked before the next:
 
 --for-someone-else is for a unit you are giving away: no Wi-Fi network, name or key is asked for or
 written, and the unit starts its own setup when it is next powered on. --let-home-assistant-add writes a
-name and Wi-Fi but no key: on its first start with a network the unit lets a Home Assistant add it.
+name, Wi-Fi and SSH key as usual, but no Home Assistant key: on its first start with a network the unit
+lets a Home Assistant add it.
 
 --dry-run runs every check and prints every command that would write, and writes nothing.
 
@@ -767,7 +768,7 @@ def extract_dsp(img_path, gpt, out):
 
 # ------------------------------------------------------------------------------------------ settings
 
-def settings_files(gift, name, psk, wifi, let_add=False):
+def settings_files(gift, name, psk, wifi, let_add=False, ssh_key=None):
     """What the store's /sbin/init puts into the unit's state directory at the first boot, as name ->
     text: as tools/install-skylight.py stages them."""
     if gift:
@@ -777,6 +778,9 @@ def settings_files(gift, name, psk, wifi, let_add=False):
         files[LET_ADD_MARKER] = ''
     else:
         files['psk'] = psk + '\n'
+    if ssh_key:
+        files['ssh/authorized_keys'] = ssh_key + '\n'
+        files['state.json'] = '{"security":{"ssh":true}}\n'
     if wifi:
         files['wpa_supplicant.conf'] = wifi
     return files
@@ -831,6 +835,7 @@ def main(argv=None):
     ap.add_argument('--backup', help='a verified backup of this unit made before by this installer (its folder)')
     ap.add_argument('--name', help='the name Home Assistant shows, e.g. Office')
     ap.add_argument('--key-file', help='where the Home Assistant key is kept (default: in the backup folder)')
+    ap.add_argument('--ssh-key', help='an SSH public key the unit accepts from the start (SSH is switched on)')
     ap.add_argument('--wifi', help='a Wi-Fi network to join (its passphrase is asked for); otherwise pick one '
                     'on the screen')
     ap.add_argument('--wifi-passphrase-file', help='a file holding the --wifi passphrase, for running from a script')
@@ -849,7 +854,7 @@ def main(argv=None):
                     '--edl-arg=--loader=prog.mbn (repeat for more)')
     a = ap.parse_args(argv)
     check_gift(a, **{'--name': a.name, '--wifi': a.wifi, '--wifi-passphrase-file': a.wifi_passphrase_file,
-                     '--key-file': a.key_file})
+                     '--key-file': a.key_file, '--ssh-key': a.ssh_key})
     check_let_add(a, **{'--key-file': a.key_file, '--for-someone-else': a.for_someone_else})
     gift, let_add = a.for_someone_else, a.let_home_assistant_add
 
@@ -860,6 +865,16 @@ def main(argv=None):
     for path in [x for x in (a.system, a.lk2nd, a.backup) if x]:
         if not os.path.exists(path):
             fail('nothing at %s' % path)
+    pub = None
+    if a.ssh_key:
+        ssh_path = os.path.expanduser(a.ssh_key)
+        if not os.path.exists(ssh_path):
+            fail('nothing at %s' % a.ssh_key)
+        with open(ssh_path) as f:
+            pub = f.read().strip()
+        if not pub.startswith(('ssh-', 'ecdsa-', 'sk-')) or '\n' in pub:
+            fail('%s does not look like one SSH public key' % a.ssh_key)
+        note('SSH key: %s (SSH is switched on)' % a.ssh_key)
     os.makedirs(a.work, exist_ok=True)
     edl = Edl(a.edl, a.edl_arg)
     note('looking for the unit in EDL (Vol+ and Vol- held while the power is plugged in)')
@@ -1000,7 +1015,7 @@ def main(argv=None):
             psk = new_api_key()
     # The settings hold the Home Assistant key and the Wi-Fi key: kept in memory until the write, then
     # in a file only its owner can read, removed once it is on the unit.
-    settings_data = settings_image(settings_files(gift, a.name or '', psk or '', wifi, let_add), dsp)
+    settings_data = settings_image(settings_files(gift, a.name or '', psk or '', wifi, let_add, pub), dsp)
     settings = os.path.join(a.work, 'thinksmart-settings.bin')
 
     if a.dry_run:
