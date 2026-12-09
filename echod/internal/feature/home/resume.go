@@ -192,13 +192,29 @@ func (f *Feature) claim(station string, claimFor time.Duration) {
 
 // unask is a station asked for that will not start after all (it is not on the list, or Home
 // Assistant said no): the next stream is not taken for it. Only while it is still the one asked for.
+//
+// Among stations stepped through quickly (D935), one that fails takes away only its own stream: when
+// it is the last one asked for, an earlier step's stream still on the way keeps the claim; when it is
+// an earlier one, the count of streams still to come is one less, so nothing else that starts is taken
+// for the stream that never comes.
 func (f *Feature) unask(station string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if f.asked == station {
-		f.claiming = false
-		f.stepsAhead, f.stepStreams = 0, 0
+	if f.asked != station {
+		switch {
+		case f.stepsAhead > 0:
+			f.stepsAhead--
+		case f.stepStreams > 0:
+			f.stepStreams--
+		}
+		return
 	}
+	if f.claiming && f.stepsAhead > 0 && time.Since(f.claimAt) < f.claimFor {
+		f.stepsAhead--
+		return
+	}
+	f.claiming = false
+	f.stepsAhead, f.stepStreams = 0, 0
 }
 
 // stepsDue is whether streams are still to come for stations stepped through quickly (stepsAhead),

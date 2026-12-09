@@ -768,3 +768,34 @@ func TestStationsSteppedFasterThanTheirStreamsStartAreAllLive(t *testing.T) {
 		t.Error("a stream after a Stop was taken for a stepped station")
 	}
 }
+
+// One of several stations stepped through quickly failing (Home Assistant refused it) takes away only
+// its own stream: the last one failing leaves an earlier step's stream to be the station, and an earlier
+// one failing leaves no stream owed that would take something else for radio.
+func TestAFailedStepTakesAwayOnlyItsOwnStream(t *testing.T) {
+	f := &Feature{}
+	f.mu.Lock()
+	f.askStation("FM1")
+	f.askStation("FM2")
+	f.mu.Unlock()
+	f.unask("FM2")
+	if !f.liveURL("http://p/fm1") {
+		t.Fatal("the earlier step's stream was not live after the last step failed")
+	}
+	if f.liveURL("http://p/song") {
+		t.Error("a stream after the failed last step was taken for radio")
+	}
+
+	f.mu.Lock()
+	f.askStation("FM1")
+	f.askStation("FM2")
+	f.askStation("FM3")
+	f.mu.Unlock()
+	f.unask("FM2")
+	if !f.liveURL("http://p/fm1b") || !f.liveURL("http://p/fm3b") {
+		t.Fatal("the steps that did start were not live")
+	}
+	if f.liveURL("http://p/song2") {
+		t.Error("an earlier failed step left a stream owed, and something else was taken for radio")
+	}
+}
