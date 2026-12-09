@@ -3,63 +3,91 @@
 </p>
 
 <p align="center">
-  <b>Your Echo Show 8, with a modern and fluid interface, running Linux and no Amazon cloud.</b><br>
+  <b>Your Echo Show 8 with a modern, fluid interface, running Linux and no Amazon cloud.</b><br>
   <sub>Bear: <a href="https://www.svgrepo.com/svg/481536/polar-bear-3">Polar Bear 3</a> by Icooon Mono, public domain.</sub>
 </p>
 
-Polar is a fork of [TECHO5](https://github.com/HuskerMinion/techo5). It keeps what makes TECHO5 solid,
-its Linux system, its voice and audio daemon and its Home Assistant (ESPHome) support, and replaces
-everything you see with a new interface, written from scratch in [Slint](polar-screen/README.md).
+<p align="center">
+  <img src="docs/screenshots/clock.png" alt="The clock, with the next alarm floating at the top" width="720">
+</p>
 
-## Supported devices
+Polar turns the **Echo Show 8 (1st gen, 2019)** into a small, quiet home display: a big clock, timers,
+alarms, music and a voice assistant, all on one dark interface drawn from scratch in
+[Slint](polar-screen/README.md). It is a fork of [TECHO5](https://github.com/HuskerMinion/techo5) and keeps
+its Linux system, its voice and audio daemon and its Home Assistant (ESPHome) support.
 
-| Device | Codename | Supported |
-| --- | --- | --- |
-| Echo Show 8, 1st gen (2019) | crown | **Yes** |
-| Echo Show 5, 1st and 2nd gen | checkers, cronos | No |
-| Echo Show 8, 2nd and 3rd gen, other Echo devices | | No |
+## The interface
 
-Polar's screen program draws the 1st gen Show 8's 800x1280 panel and reads its touch controller, so
-the other Echo Shows would not get a usable screen, and the installer refuses them. For those, use
-[TECHO5](https://github.com/HuskerMinion/techo5), which supports many more devices.
+The home screen is a row of pages you swipe between. Timers and the next alarm float at the top, and
+the microphone and settings are always one tap away.
 
-## What is different from TECHO5
+<table>
+  <tr>
+    <td width="33%"><img src="docs/screenshots/weather.png" alt="Weather and the next five days"></td>
+    <td width="33%"><img src="docs/screenshots/timer-setter.png" alt="Setting a new timer"></td>
+    <td width="33%"><img src="docs/screenshots/timers-open.png" alt="The running timers and the alarm, opened from the top"></td>
+  </tr>
+  <tr>
+    <td align="center"><b>Weather</b><br>Now, and the next five days.</td>
+    <td align="center"><b>Timers</b><br>Hours, minutes and seconds, raised or lowered by touch.</td>
+    <td align="center"><b>Always in sight</b><br>Tap the pill at the top to pause or cancel.</td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/music.png" alt="The music page with cover art, controls and a time bar"></td>
+    <td><img src="docs/screenshots/assistant.png" alt="The assistant showing what it heard and its answer"></td>
+    <td><img src="docs/screenshots/alarm.png" alt="A ringing alarm with Stop and Snooze"></td>
+  </tr>
+  <tr>
+    <td align="center"><b>Music</b><br>Large cover art, a draggable time bar.</td>
+    <td align="center"><b>Voice</b><br>Your words and its answer, as they are said.</td>
+    <td align="center"><b>Alarms</b><br>Big targets to stop or snooze.</td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/quick-settings.png" alt="Quick settings pulled down from the top edge"></td>
+    <td><img src="docs/screenshots/settings-display.png" alt="The Display settings"></td>
+    <td></td>
+  </tr>
+  <tr>
+    <td align="center"><b>Quick settings</b><br>Swipe down from the top edge.</td>
+    <td align="center"><b>Settings</b><br>Display, Sound, Alarms, General and About.</td>
+    <td></td>
+  </tr>
+</table>
 
-* **A modern interface, redesigned.** Large clock and type, one consistent dark look on every screen,
-  clear icons and generous touch targets, from the boot splash to the last setting.
+## Highlights
+
 * **Fluid without a GPU.** The interface is native code (Slint's software renderer, straight to the
-  framebuffer): smooth animations and finger scrolling, no browser and no web page behind it.
-* **A real music page.** Large cover art, a title that scrolls instead of being cut off, artist,
-  controls and a time bar you can drag.
-* **Settings you can find.** Quick settings a tap away, and a short, ordered settings screen: Display,
-  Sound, Alarms, General and About.
-* **A voice that converses.** Gemini realtime voice (Gemini 4 Live) shows your words and its answer as
-  they are said, listens again when it asks you something, searches the web through Gemini 2.5, and
-  keeps short notes of earlier conversations on the device (`memory.md`, beside its settings; delete it
-  to forget them).
-* **Settings from a browser.** Switch **Web settings** on in the Echo's General settings, and the page
-  stays up on your network until you switch it off; each browser is let in once, by a tap on the Echo.
-* **English and Italian**, switched from the settings.
-* **Its own releases and updates**, signed, installed at night, with automatic rollback.
+  framebuffer): smooth animations and finger scrolling, with no browser behind it.
+* **One consistent dark look,** from the boot splash to the last setting, with large type, clear icons and
+  generous touch targets.
+* **A voice that converses.** Gemini realtime voice shows your words and its answer as they are said,
+  listens again when it asks you something, searches the web, and keeps short notes of earlier
+  conversations on the device (`memory.md`, beside its settings; delete it to forget them).
+* **Music from where you already have it:** Home Assistant, AirPlay, Spotify Connect and Bluetooth, plus
+  songs by voice from YouTube Music through your own [Lavalink server](lavalink/README.md).
+* **Everything else a display should do:** clock, timers, alarms, reminders, weather, calendar, to-do
+  lists, notifications, calls, cameras, video and photos.
+* **Settings from a browser.** Switch **Web settings** on in the Echo's General settings and the page stays
+  up on your network until you switch it off. Each browser is let in once, by a tap on the Echo.
+* **English and Italian,** switched from the settings.
+* **Its own signed updates,** installed at night, with automatic rollback.
 
-## What it does
+Over AirPlay the cover art arrives. Over Bluetooth it does not: phones send it through a second
+connection (OBEX) that Polar does not run.
 
-* Clock, timers, alarms and reminders.
-* A voice assistant, with Home Assistant or a realtime model.
-* Music from Home Assistant, AirPlay, Spotify Connect and Bluetooth.
-* Songs by voice from YouTube Music, through your own [Lavalink server](lavalink/README.md).
-* Weather, calendar, to-do lists, notifications, calls, cameras, video and photos.
+## Supported device
 
-TECHO5's Home Assistant dashboards, decks, add-on screens, clock styles, skins, themes, night mode
-and music library browser are not part of Polar.
+| Device | Codename |
+| --- | --- |
+| Echo Show 8, 1st gen (2019) | crown |
 
-Over Bluetooth there is no cover art: phones send it through a second connection (OBEX) that Polar
-does not run. Over AirPlay it arrives.
+Polar's screen program draws this model's 800x1280 panel and reads its touch controller, and the
+installer refuses any other device.
 
 ## Installing
 
-You install Polar directly: no TECHO5 installation comes first. You need the Echo's bootloader
-unlocked and LineageOS 18.1 or TWRP on it, a data USB cable, Python 3, `adb` and `fastboot`.
+You install Polar directly: no TECHO5 installation comes first. You need the Echo's bootloader unlocked
+and LineageOS 18.1 or TWRP on it, a data USB cable, Python 3, `adb` and `fastboot`.
 [The unlock and what you need](docs/install.md#unlock-the-bootloader-first) are the same as TECHO5's.
 
 **Installing erases LineageOS.**
@@ -88,9 +116,9 @@ keeps running over the new system.
 ## Updates
 
 Polar checks [this repository's releases](https://github.com/fraa2a/polar/releases). A new one is
-installed by itself between 2 and 5 at night, while nothing is playing or ringing, into the spare
-slot; if it does not come up, the unit goes back to the one before. In **Settings, About** you can
-check and install at once, or turn automatic updates off. Home Assistant shows the same update.
+installed by itself between 2 and 5 at night, while nothing is playing or ringing, into the spare slot;
+if it does not come up, the unit goes back to the one before. In **Settings, About** you can check and
+install at once, or turn automatic updates off. Home Assistant shows the same update.
 
 A unit only installs a manifest signed with Polar's release key.
 
@@ -106,8 +134,7 @@ A `vX.Y.Z` tag builds, signs and publishes a release; its notes are `docs/releas
 needs its own key: the public half in `echod/internal/update/trust.go` and `tools/techo5lib.py`, the
 private seed in the `POLAR_SIGN_KEY` repository secret.
 
-The other documents under `docs/` come from TECHO5 and describe TECHO5, including parts Polar no
-longer has.
+Most other documents under `docs/` come from TECHO5 and describe TECHO5.
 
 ## Licence
 
