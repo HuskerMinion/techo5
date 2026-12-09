@@ -98,3 +98,47 @@ func TestAFaintWakeThatCannotBeAskedIsAnswered(t *testing.T) {
 		}
 	})
 }
+
+// withFaintBeaten stands in for feature/nearest weighing a faint win again at Home Assistant's yes (#944):
+// it records when the wake was heard and answers beaten or not.
+func withFaintBeaten(t *testing.T, beaten bool) *[]time.Time {
+	t.Helper()
+	var asked []time.Time
+	SetFaintBeaten(func(at time.Time) (string, float64, bool) {
+		asked = append(asked, at)
+		if beaten {
+			return "Lounge", 18.1, true
+		}
+		return "", 0, false
+	})
+	t.Cleanup(func() { faintBeaten.Store(nil) })
+	return &asked
+}
+
+// A faint wake that another device claimed better while Home Assistant was asked gives way at Home
+// Assistant's yes (#944): no turn opens here, and the run is stopped as a lost contest stops it.
+func TestAFaintWakeBeatenMeanwhileGivesWay(t *testing.T) {
+	asked := withFaintBeaten(t, true)
+	w := faintWatcher(t, 8)
+	heard := w.at.Add(-300 * time.Millisecond)
+	w.handle(event{kind: evFaint, slot: 0, at: heard, then: func() { t.Error("opened without asking") }})
+	w.handle(event{kind: evWakeEnd})
+	if len(*asked) != 1 || !(*asked)[0].Equal(heard) {
+		t.Fatalf("weighed again %v, want once for the wake heard at %v", *asked, heard)
+	}
+	if w.woke || w.phase != phaseIdle || !w.draining {
+		t.Fatalf("beaten: woke %v, phase %s, draining %v; want no turn and the run stopped", w.woke, w.phase, w.draining)
+	}
+}
+
+// A faint wake no device beat opens at Home Assistant's yes exactly as before.
+func TestAFaintWakeNotBeatenOpens(t *testing.T) {
+	asked := withFaintBeaten(t, false)
+	w := faintWatcher(t, 8)
+	heard := w.at.Add(-300 * time.Millisecond)
+	w.handle(event{kind: evFaint, slot: 0, at: heard})
+	w.handle(event{kind: evWakeEnd})
+	if len(*asked) != 1 || w.phase != phaseListening || !w.woke {
+		t.Fatalf("not beaten: weighed %d times, phase %s, woke %v", len(*asked), w.phase, w.woke)
+	}
+}

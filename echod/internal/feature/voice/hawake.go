@@ -238,6 +238,26 @@ func SetPeerWake(f func(slot int, since time.Time) (active, confirmed bool)) {
 	peerWake.Store(&f)
 }
 
+// Whether another device claimed a faint wake heard at at better while Home Assistant was asked about it
+// (#944): by and theirs name it. A faint win is only provisional until Home Assistant hears the word too,
+// so a clearer device's claim that came late is still weighed then; when none beat it, the win becomes
+// this device's answer. feature/nearest sets it; without it the faint wake opens as before.
+var faintBeaten atomic.Pointer[func(at time.Time) (by string, theirs float64, beaten bool)]
+
+// SetFaintBeaten is feature/nearest looking again at the claims for a faint wake Home Assistant heard.
+func SetFaintBeaten(f func(at time.Time) (by string, theirs float64, beaten bool)) {
+	faintBeaten.Store(&f)
+}
+
+// A faint wake heard at at that opens without asking Home Assistant (#944): feature/nearest then holds it
+// as answered here, as it does any wake it won. feature/nearest sets it.
+var faintAnswered atomic.Pointer[func(at time.Time) (by string, theirs float64, beaten bool)]
+
+// SetFaintAnswered is feature/nearest told that a faint win opened without being asked about.
+func SetFaintAnswered(f func(at time.Time) (by string, theirs float64, beaten bool)) {
+	faintAnswered.Store(&f)
+}
+
 func (c *conversation) peerWakeState(slot int, since time.Time) (active, confirmed bool) {
 	if f := peerWake.Load(); f != nil {
 		return (*f)(slot, since)
@@ -601,6 +621,20 @@ func (c *conversation) heardOnHA() {
 
 	if w.mode == watchConfirm && !w.faint && c.contestConfirmed(w, settled, true) {
 		return
+	}
+	if w.mode == watchConfirm && w.faint {
+		// A faint win waited on Home Assistant, and a device that heard the word clearly better may
+		// have claimed it meanwhile (#944): that one answers, and this run gives way as a lost contest
+		// does.
+		if f := faintBeaten.Load(); f != nil {
+			if by, theirs, beaten := (*f)(w.from); beaten {
+				slog.Info("nearest device: another heard it better while home assistant was asked",
+					"by", by, "score", math.Round(theirs*10)/10, "slot", w.slot+1)
+				c.leds.Busy().Flash(led.WorkElsewhere, yieldFlash)
+				c.closeRun()
+				return
+			}
+		}
 	}
 	c.answerHeard(w, true)
 }
@@ -1094,6 +1128,12 @@ func (v *Voice) WokeFaintOver(slot int, at time.Time, dB float64) {
 
 func (v *Voice) wokeFaint(slot int, at time.Time, dB float64, overTurn bool) {
 	fallback := func() {
+		if f := faintAnswered.Load(); f != nil {
+			if by, theirs, beaten := (*f)(at); beaten {
+				slog.Info("nearest device: another heard it better before the faint wake opened", "by", by, "score", math.Round(theirs*10)/10)
+				return
+			}
+		}
 		if overTurn {
 			v.WokeOver(slot, at, dB, time.Time{})
 			return
