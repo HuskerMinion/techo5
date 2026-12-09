@@ -1,9 +1,10 @@
 //go:build panel
 
 // Package screen owns the panel of a device with a screen. On a TECHO5 Panel that is the app's surface:
-// the canvas is the size the app asked for (lib/panelscreen), landscape and at most a Show 8's width
-// so the Show's layouts fit it as drawn, and Present sends the rectangle that changed since the last
-// frame rather than the whole of it. The app scales the canvas up to the tablet's own pixels.
+// the canvas is the size the app asked for (lib/panelscreen), landscape and at most a Skylight's width
+// (1920 pixels) so layouts draw at native sharpness on 1080p panels, and Present sends the rectangle that
+// changed since the last frame rather than the whole of it. The app scales the canvas to the tablet's
+// own pixels.
 package screen
 
 import (

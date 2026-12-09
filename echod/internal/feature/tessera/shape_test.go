@@ -11,8 +11,10 @@ func TestGridForSize(t *testing.T) {
 		want grid
 	}{
 		{960, 480, gridFor(false, false)},
+		{1280, 720, grid{1280, 720, 5, 3}},
 		{1280, 800, gridFor(true, false)},
 		{1920, 1080, gridFor(false, true)},
+		{1920, 1200, grid{1920, 1200, 4, 3}},
 		{2560, 1600, grid{2560, 1600, 4, 3}},
 		{1600, 2560, grid{1600, 2560, 3, 4}},
 		{800, 1280, grid{800, 1280, 3, 4}},
