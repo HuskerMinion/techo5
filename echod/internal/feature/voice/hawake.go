@@ -1130,7 +1130,7 @@ func (v *Voice) wokeFaint(slot int, at time.Time, dB float64, overTurn bool) {
 	fallback := func() {
 		if f := faintAnswered.Load(); f != nil {
 			if by, theirs, beaten := (*f)(at); beaten {
-				slog.Info("nearest device: another heard it better before the faint wake opened", "by", by, "score", theirs)
+				slog.Info("nearest device: another heard it better before the faint wake opened", "by", by, "score", math.Round(theirs*10)/10)
 				return
 			}
 		}

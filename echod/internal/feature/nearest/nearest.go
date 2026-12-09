@@ -1552,13 +1552,14 @@ var noted struct {
 	at map[string]time.Time
 }
 
-// note logs at Info, at most once every warnEvery for each other device (#944): a claim not delivered,
+// note logs at Info, at most once every warnEvery for each other device and line (#944): a claim not delivered,
 // refused or slow is per wake word, and a device that stays away or slow says so once a minute, not at
 // every wake. They were written only for debugging, so a device that answered alongside another could
 // not say whether its claim had gone.
 func note(now time.Time, to, msg string, args ...any) {
+	key := to + "\x00" + msg
 	noted.Lock()
-	last, seen := noted.at[to]
+	last, seen := noted.at[key]
 	quiet := seen && now.Sub(last) < warnEvery
 	if !quiet {
 		if noted.at == nil {
@@ -1567,7 +1568,7 @@ func note(now time.Time, to, msg string, args ...any) {
 		if len(noted.at) > 4*maxPeers {
 			clear(noted.at)
 		}
-		noted.at[to] = now
+		noted.at[key] = now
 	}
 	noted.Unlock()
 	if !quiet {
