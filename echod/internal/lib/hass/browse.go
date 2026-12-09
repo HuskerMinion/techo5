@@ -284,12 +284,30 @@ func (c *Client) BrowseTree(ctx context.Context, root string, maxFolders int, vi
 			return nil
 		}
 		for _, ch := range m.Children {
-			if ch.CanExpand {
+			if ch.CanExpand && !SystemFolder(ch) {
 				queue = append(queue, ch.ID)
 			}
 		}
 	}
 	return nil
+}
+
+// SystemFolder is whether a folder is one a NAS or an operating system keeps for itself beside
+// people's files: Synology's @eaDir (a thumbnail of every photo, under every folder) and #recycle,
+// QNAP's .@__thumb and @Recycle, snapshots, and a trash or recycle bin. Their pictures are copies or
+// leftovers, never what someone put in the folder, so a walk for photos does not go into them (#940).
+func SystemFolder(m Media) bool {
+	name := m.Title
+	if name == "" {
+		id := strings.TrimRight(m.ID, "/")
+		name = id[strings.LastIndex(id, "/")+1:]
+	}
+	switch strings.ToLower(name) {
+	case "@eadir", "#recycle", "#snapshot", ".@__thumb", "@recycle", "@recently-snapshot", "$recycle.bin",
+		".trash", ".trashes", "lost+found", ".snapshot", ".snapshots", "@sharebin":
+		return true
+	}
+	return strings.HasPrefix(strings.ToLower(name), ".trash-")
 }
 
 // Browse lists a media source folder, like media-source://radio_browser/local.

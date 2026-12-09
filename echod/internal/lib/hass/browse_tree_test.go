@@ -104,3 +104,29 @@ func TestBrowseTree(t *testing.T) {
 		t.Error("a root that fails to list gave no error")
 	}
 }
+
+// The folders a NAS or an operating system keeps beside people's photos are not walked into: their
+// pictures are thumbnails, copies and leftovers (#940). Folders of people's own are, whatever their name.
+func TestSystemFoldersAreNotWalked(t *testing.T) {
+	for _, m := range []Media{
+		{ID: "media-source://media_source/local/Photos/2006/@eaDir", Title: "@eaDir"},
+		{ID: "media-source://media_source/local/Photos/#recycle", Title: "#recycle"},
+		{ID: "media-source://media_source/local/Photos/.@__thumb", Title: ".@__thumb"},
+		{ID: "media-source://media_source/local/Photos/@Recycle", Title: "@Recycle"},
+		{ID: "media-source://media_source/local/Photos/.Trash-1000", Title: ".Trash-1000"},
+		{ID: "media-source://media_source/local/Photos/@eaDir/"},
+	} {
+		if !SystemFolder(m) {
+			t.Errorf("%q was walked into", m.ID)
+		}
+	}
+	for _, m := range []Media{
+		{ID: "media-source://media_source/local/Photos/2006", Title: "2006"},
+		{ID: "media-source://media_source/local/Photos/Recycling day", Title: "Recycling day"},
+		{ID: "media-source://media_source/local/Photos/eaDir trip", Title: "eaDir trip"},
+	} {
+		if SystemFolder(m) {
+			t.Errorf("%q was passed over", m.ID)
+		}
+	}
+}
