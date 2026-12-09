@@ -26,6 +26,9 @@ type LocalTimer struct {
 	// Finish is when it goes off. Zero for a timer that is paused, where Left is what it has to run.
 	Finish time.Time     `json:"finish,omitempty"`
 	Left   time.Duration `json:"left,omitempty"`
+
+	// HA is the id of the timer standing for this one in Home Assistant's timer list, while it has one.
+	HA string `json:"ha,omitempty"`
 }
 
 type TimersWriter struct{ st *Store }

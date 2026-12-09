@@ -70,19 +70,26 @@ func (r *Real) Forward(x []float32, out []complex64) {
 	r.butterflies(z)
 
 	// Unfold: E = (Z[k] + conj Z[m-k]) / 2 is the even samples' spectrum, O = (Z[k] - conj Z[m-k]) / 2j
-	// the odd ones', and the signal's is E + e^-2πik/n O.
+	// the odd ones', and the signal's is E + e^-2πik/n O. Each pair (k, m-k) shares E and O.
 	z0r, z0i := real(z[0]), imag(z[0])
 	out[0] = complex(z0r+z0i, 0)
 	out[m] = complex(z0r-z0i, 0)
 	u := r.unfold[:m+1]
-	for k := 1; k < m; k++ {
+	hm := m / 2
+	for k := 1; k < hm; k++ {
+		mk := m - k
 		ar, ai := real(z[k]), imag(z[k])
-		br, bi := real(z[m-k]), -imag(z[m-k])
+		br, bi := real(z[mk]), -imag(z[mk])
 		er, ei := 0.5*(ar+br), 0.5*(ai+bi)
 		// (a - b) / 2j = (ai - bi)/2 - j (ar - br)/2
 		or, oi := 0.5*(ai-bi), -0.5*(ar-br)
 		wr, wi := real(u[k]), imag(u[k])
-		out[k] = complex(er+wr*or-wi*oi, ei+wr*oi+wi*or)
+		tr, ti := wr*or-wi*oi, wr*oi+wi*or
+		out[k] = complex(er+tr, ei+ti)
+		out[mk] = complex(er-tr, ti-ei)
+	}
+	if hm > 0 {
+		out[hm] = complex(real(z[hm]), -imag(z[hm]))
 	}
 }
 
@@ -93,25 +100,40 @@ func (r *Real) Inverse(in []complex64, x []float32) {
 	in = in[:m+1]
 	x = x[:2*m]
 	z := r.z[:m]
+	rev := r.rev[:m]
 	u := r.unfold[:m+1]
 	// Fold back: E = (X[k] + conj X[m-k]) / 2, O = conj(e^-2πik/n) (X[k] - conj X[m-k]) / 2, and the
 	// half-length signal is E + jO. It is built conjugated and bit-reversed, so the forward butterflies
 	// then compute the inverse transform.
-	for k := 0; k < m; k++ {
+	{
+		ar, ai := real(in[0]), imag(in[0])
+		br, bi := real(in[m]), -imag(in[m])
+		er, ei := 0.5*(ar+br), 0.5*(ai+bi)
+		dr, di := 0.5*(ar-br), 0.5*(ai-bi)
+		z[rev[0]] = complex(er-di, -(ei + dr))
+	}
+	hm := m / 2
+	for k := 1; k < hm; k++ {
+		mk := m - k
 		ar, ai := real(in[k]), imag(in[k])
-		br, bi := real(in[m-k]), -imag(in[m-k])
+		br, bi := real(in[mk]), -imag(in[mk])
 		er, ei := 0.5*(ar+br), 0.5*(ai+bi)
 		dr, di := 0.5*(ar-br), 0.5*(ai-bi)
 		wr, wi := real(u[k]), -imag(u[k])
 		or, oi := wr*dr-wi*di, wr*di+wi*dr
-		// E + jO, conjugated
-		z[r.rev[k]] = complex(er-oi, -(ei + or))
+		// k: E + jO conjugated -> (er - oi, -(ei + or))
+		z[rev[k]] = complex(er-oi, -(ei + or))
+		// m-k: E' = conj(E), O' = -conj(O) -> conj(E' + jO') = (er + oi, ei - or)
+		z[rev[mk]] = complex(er+oi, ei-or)
+	}
+	if hm > 0 {
+		z[rev[hm]] = complex(real(in[hm]), imag(in[hm]))
 	}
 	r.butterflies(z)
 	s := 1 / float32(m)
-	for k := range z {
-		x[2*k] = real(z[k]) * s
-		x[2*k+1] = -imag(z[k]) * s
+	for k, v := range z {
+		x[2*k] = real(v) * s
+		x[2*k+1] = -imag(v) * s
 	}
 }
 
@@ -119,7 +141,33 @@ func (r *Real) Inverse(in []complex64, x []float32) {
 func (r *Real) butterflies(z []complex64) {
 	m := len(z)
 	tw := r.tw
-	for size := 2; size <= m; size <<= 1 {
+	// Stage size=2: twiddle is 1+0j (no multiplications).
+	if m >= 2 {
+		tw = tw[1:]
+		for i := 0; i < m; i += 2 {
+			ar, ai := real(z[i]), imag(z[i])
+			br, bi := real(z[i+1]), imag(z[i+1])
+			z[i] = complex(ar+br, ai+bi)
+			z[i+1] = complex(ar-br, ai-bi)
+		}
+	}
+	// Stage size=4: twiddles are 1+0j and 0-1j (no multiplications).
+	if m >= 4 {
+		tw = tw[2:]
+		for i := 0; i < m; i += 4 {
+			a0r, a0i := real(z[i]), imag(z[i])
+			b0r, b0i := real(z[i+2]), imag(z[i+2])
+			z[i] = complex(a0r+b0r, a0i+b0i)
+			z[i+2] = complex(a0r-b0r, a0i-b0i)
+
+			a1r, a1i := real(z[i+1]), imag(z[i+1])
+			b1r, b1i := real(z[i+3]), imag(z[i+3])
+			// (b1r + j*b1i) * (-j) = b1i - j*b1r
+			z[i+1] = complex(a1r+b1i, a1i-b1r)
+			z[i+3] = complex(a1r-b1i, a1i+b1r)
+		}
+	}
+	for size := 8; size <= m; size <<= 1 {
 		half := size / 2
 		t := tw[:half]
 		tw = tw[half:]
