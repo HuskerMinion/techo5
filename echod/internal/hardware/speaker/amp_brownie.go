@@ -80,8 +80,13 @@ func ampSetState(b ampRegs, play bool) error {
 	// The state is on page 0 of book 0, and the driver leaves the amplifier on the page of its last
 	// write: the volume's after a start (book 0x8c, page 0x2a, read on one unit). So that page is noted,
 	// and put back after. The driver names its page before each write of its own (a start, the Speaker
-	// gain, a read of the faults), so one of those falling in here costs this change, which then says
-	// so, and not the driver's.
+	// gain, a read of the faults, an unmute), but nothing stops one falling between this page select
+	// and this write: either side's write can then land on the wrong page, and the bus says nothing.
+	// That is not prevented here, only caught afterward (ampWritten): the page and the book are read
+	// back after every write of the state and DEVICE_CTRL_2 with them, and a change that finds them
+	// moved fails, so the gate counts the sleep or the wake as not made (ampSleep, ampWake). A page the
+	// driver moved is its own then, and is not put back over it. A driver write that comes and goes
+	// between two reads back, leaving page 0 and the state as they were, is not seen at all.
 	page, err := b.ReadReg(ampPage)
 	if err != nil {
 		return err
@@ -101,6 +106,9 @@ func ampSetState(b ampRegs, play bool) error {
 		}
 	}
 	err = ampWriteState(b, play)
+	if errors.Is(err, errAmpMoved) {
+		return err
+	}
 	if book != 0 {
 		err = errors.Join(err, b.WriteReg(ampBook, book))
 	}
@@ -124,11 +132,11 @@ func ampWriteState(b ampRegs, play bool) error {
 		return nil
 	}
 	rest := ctrl &^ ampStateMask
-	if err := b.WriteReg(ampCtrl2, rest|ampHiZ); err != nil {
+	if err := ampWrite(b, rest|ampHiZ); err != nil {
 		return err
 	}
 	time.Sleep(ampHiZPause)
-	if err := b.WriteReg(ampCtrl2, rest|want); err != nil {
+	if err := ampWrite(b, rest|want); err != nil {
 		return err
 	}
 	if !play {
@@ -137,11 +145,64 @@ func ampWriteState(b ampRegs, play bool) error {
 	for waited := time.Duration(0); ; waited += ampPoll {
 		s, err := b.ReadReg(ampPowerState)
 		if err == nil && s == ampPlay {
-			return nil
+			// POWER_STATE is page 0's too: a Play read on another page is not the amplifier's.
+			return ampOnStatePage(b)
 		}
 		if waited >= ampPlayWait {
+			if moved := ampOnStatePage(b); moved != nil {
+				return moved
+			}
 			return fmt.Errorf("the amplifier did not come back to Play: POWER_STATE reads %#02x (%v)", s, err)
 		}
 		time.Sleep(ampPoll)
 	}
+}
+
+// errAmpMoved is the amplifier found off page 0 of book 0 after a write of its state: the driver wrote
+// in between, and the state's write may have gone to the driver's page, or the driver's to page 0.
+var errAmpMoved = errors.New("the driver moved the amplifier's page while its state was written")
+
+// ampWrite writes val to DEVICE_CTRL_2 and reads it back (ampWritten).
+func ampWrite(b ampRegs, val uint8) error {
+	if err := b.WriteReg(ampCtrl2, val); err != nil {
+		return err
+	}
+	return ampWritten(b, val)
+}
+
+// ampWritten is whether a write of val to DEVICE_CTRL_2 stayed where it was meant to: the amplifier
+// still on page 0 of book 0, and the register reading val. Either one off is a driver write that fell
+// in between (ampSetState).
+func ampWritten(b ampRegs, val uint8) error {
+	if err := ampOnStatePage(b); err != nil {
+		return err
+	}
+	got, err := b.ReadReg(ampCtrl2)
+	if err != nil {
+		return err
+	}
+	if got != val {
+		return fmt.Errorf("DEVICE_CTRL_2 reads %#02x after %#02x was written: the driver wrote it in between", got, val)
+	}
+	return nil
+}
+
+// ampOnStatePage is nil where the amplifier is on page 0 of book 0, errAmpMoved where it is not. The
+// book is read on page 0 alone, where its register is.
+func ampOnStatePage(b ampRegs) error {
+	page, err := b.ReadReg(ampPage)
+	if err != nil {
+		return err
+	}
+	if page != 0 {
+		return fmt.Errorf("%w: on page %#02x", errAmpMoved, page)
+	}
+	book, err := b.ReadReg(ampBook)
+	if err != nil {
+		return err
+	}
+	if book != 0 {
+		return fmt.Errorf("%w: on book %#02x", errAmpMoved, book)
+	}
+	return nil
 }

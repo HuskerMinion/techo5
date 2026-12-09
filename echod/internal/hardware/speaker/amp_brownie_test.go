@@ -3,6 +3,7 @@
 package speaker
 
 import (
+	"errors"
 	"reflect"
 	"testing"
 )
@@ -10,12 +11,14 @@ import (
 // fakeAmp is the amplifier's registers as the tests see them: the page and the book it is on, and on
 // page 0 of book 0 what was written to DEVICE_CTRL_2, in order, with POWER_STATE following the state
 // asked for unless stuck. The book is read and written on page 0 alone, and a write to the state's
-// register on another page goes nowhere, as on the chip.
+// register on another page goes nowhere, as on the chip. driver, where set, is the kernel driver
+// writing in between: called after each write of the state that landed, with how many have.
 type fakeAmp struct {
 	page, book uint8
 	regs       map[uint8]uint8
 	writes     []uint8
 	stuck      bool
+	driver     func(f *fakeAmp, writes int)
 }
 
 func (f *fakeAmp) ReadReg(reg uint8) (uint8, error) {
@@ -46,6 +49,9 @@ func (f *fakeAmp) WriteReg(reg, val uint8) error {
 			f.writes = append(f.writes, val)
 			if !f.stuck {
 				f.regs[ampPowerState] = val & ampStateMask
+			}
+			if f.driver != nil {
+				f.driver(f, len(f.writes))
 			}
 		}
 	}
@@ -110,5 +116,56 @@ func TestBrownieIdleGate(t *testing.T) {
 	}
 	if on, unmute := idleGate.wake(true); len(on) != 0 || len(unmute) != 0 {
 		t.Errorf("wake writes the mixer: on %+v, unmute %+v", on, unmute)
+	}
+}
+
+// The driver selecting its own page between a write of the state and the next one is caught: the
+// change fails, so the gate does not count it made, and the driver's page is left as it is now rather
+// than put back to the one it had before.
+func TestAmpSetStateCatchesTheDriversPage(t *testing.T) {
+	a := &fakeAmp{page: 0x10, book: 0x8c, regs: map[uint8]uint8{ampCtrl2: ampPlay, ampPowerState: ampPlay}}
+	a.driver = func(f *fakeAmp, writes int) {
+		if writes == 1 {
+			f.book, f.page = 0x8c, 0x2a
+		}
+	}
+	err := ampSetState(a, false)
+	if !errors.Is(err, errAmpMoved) {
+		t.Fatalf("the page moved under the sleep: err %v", err)
+	}
+	if want := []uint8{ampHiZ}; !reflect.DeepEqual(a.writes, want) {
+		t.Errorf("wrote %#v after the page moved, want %#v", a.writes, want)
+	}
+	if a.page != 0x2a || a.book != 0x8c {
+		t.Errorf("the driver's page was not left alone: book %#02x page %#02x", a.book, a.page)
+	}
+
+	// The same on the way to Play, the page moving after the last write.
+	a = &fakeAmp{regs: map[uint8]uint8{ampCtrl2: ampDeepSleep, ampPowerState: ampDeepSleep}}
+	a.driver = func(f *fakeAmp, writes int) {
+		if writes == 2 {
+			f.page = 0x2a
+		}
+	}
+	if err := ampSetState(a, true); !errors.Is(err, errAmpMoved) {
+		t.Errorf("the page moved under the wake: err %v", err)
+	}
+}
+
+// The driver writing the state itself, on page 0, between this write and its read back is caught too,
+// and there the page is the one to put back.
+func TestAmpSetStateCatchesTheDriversState(t *testing.T) {
+	a := &fakeAmp{page: 0x2a, book: 0x8c, regs: map[uint8]uint8{ampCtrl2: ampPlay, ampPowerState: ampPlay}}
+	a.driver = func(f *fakeAmp, writes int) {
+		if writes == 2 {
+			f.regs[ampCtrl2] = ampPlay // a stream starting
+		}
+	}
+	err := ampSetState(a, false)
+	if err == nil || errors.Is(err, errAmpMoved) {
+		t.Fatalf("the driver's Play under the sleep: err %v", err)
+	}
+	if a.page != 0x2a || a.book != 0x8c {
+		t.Errorf("left on book %#02x page %#02x", a.book, a.page)
 	}
 }
