@@ -1,8 +1,10 @@
 package home
 
 import (
+	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"image"
 	"image/draw"
 	"log/slog"
@@ -11,9 +13,11 @@ import (
 	"net/url"
 	"path"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	esphome "github.com/ygelfand/go-esphome-device"
 
@@ -55,12 +59,33 @@ const (
 	SlideshowFrame = 80 * time.Millisecond
 )
 
-// slideshowMaxFolders and slideshowMaxPhotos bound how much of a library one look gathers, so
-// picking the top of a very large one still starts in reasonable time and memory.
+// slideshowMaxFolders and slideshowMaxPhotos bound how much of a library one walk keeps in memory
+// and time. 10,000 folders covers a multi-thousand-folder NAS library (tens of thousands of photos
+// organized by year and event) within the 5-minute walk timeout over one websocket connection,
+// while still bounding a runaway or cyclic tree. When a walk finds more than slideshowMaxPhotos
+// photos, reservoir sampling keeps a uniform sample of slideshowMaxPhotos across the whole walk
+// instead of stopping after the first folders.
 const (
-	slideshowMaxFolders = 1000
+	slideshowMaxFolders = 10000
 	slideshowMaxPhotos  = 20000
 )
+
+// slideshowPhotoCap is slideshowMaxPhotos; a test lowers it to exercise reservoir sampling.
+var slideshowPhotoCap = slideshowMaxPhotos
+
+// slideshowTextMax is the longest text value Home Assistant's text entity accepts (its 255-character
+// state limit).
+const slideshowTextMax = 255
+
+// SlideshowScan is what the last completed slideshow gather found: photos seen across the whole
+// walk, folders listed, subfolders left out (excluded or NAS system folders), and when it finished.
+// At is zero before any gather has finished.
+type SlideshowScan struct {
+	Photos  int
+	Folders int
+	LeftOut int
+	At      time.Time
+}
 
 // slideshowRetries is how many children are tried, in one advance, before giving up for this
 // round: a library will have the odd broken or unreachable file, and that shouldn't stall the
@@ -232,6 +257,34 @@ func (f *Feature) buildSlideshowSelect() {
 			ObjectID: "slideshow_folder",
 			Name:     "Slideshow folder",
 			Icon:     "mdi:folder-image",
+			Category: esphome.CategoryDiagnostic,
+		},
+	}
+	f.slideshowSourceTxt = &esphome.Text{
+		Base: esphome.Base{
+			ObjectID: "slideshow_source",
+			Name:     "Slideshow source",
+			Icon:     "mdi:folder-image",
+			Category: esphome.CategoryConfig,
+		},
+		MaxLength: slideshowTextMax,
+		OnCommand: func(v string) { f.SetSlideshowSource(strings.TrimSpace(v)) },
+	}
+	f.slideshowExcludeTxt = &esphome.Text{
+		Base: esphome.Base{
+			ObjectID: "slideshow_exclude",
+			Name:     "Slideshow exclude",
+			Icon:     "mdi:folder-remove-outline",
+			Category: esphome.CategoryConfig,
+		},
+		MaxLength: slideshowTextMax,
+		OnCommand: func(v string) { f.SetSlideshowExclude(ParseSlideshowExcludes(v)) },
+	}
+	f.slideshowScanTxt = &esphome.TextSensor{
+		Base: esphome.Base{
+			ObjectID: "slideshow_scan",
+			Name:     "Slideshow scan",
+			Icon:     "mdi:image-search-outline",
 			Category: esphome.CategoryDiagnostic,
 		},
 	}
@@ -493,6 +546,7 @@ func (f *Feature) SlideshowClockAt() string { return config.Get().Home.Slideshow
 func (f *Feature) SetSlideshowSource(source string) {
 	if source != "" && source == config.Get().Home.Slideshow.Source {
 		f.rereadSlideshow()
+		f.slideshowSourceTxt.Set(haTextLimit(source))
 		slog.Info("home: slideshow source read again", "source", source)
 		return
 	}
@@ -511,7 +565,144 @@ func (f *Feature) SetSlideshowSource(source string) {
 		}
 	}
 	f.changeSlideshow(func(s *config.Slideshow) { s.Source = source })
+	f.slideshowSourceTxt.Set(haTextLimit(config.Get().Home.Slideshow.Source))
 	slog.Info("home: slideshow source", "source", source)
+}
+
+// SlideshowExclude is the folder paths left out of the slideshow walk, relative to the source.
+func (f *Feature) SlideshowExclude() []string {
+	return config.Get().Home.Slideshow.Exclude
+}
+
+// SetSlideshowExclude saves the folder paths left out of the slideshow walk and rescans right away
+// when the list changes.
+func (f *Feature) SetSlideshowExclude(list []string) {
+	clean := CleanSlideshowExcludes(list)
+	f.changeSlideshow(func(s *config.Slideshow) { s.Exclude = clean })
+	f.slideshowExcludeTxt.Set(haTextLimit(FormatSlideshowExcludes(config.Get().Home.Slideshow.Exclude)))
+	slog.Info("home: slideshow exclude", "count", len(clean))
+}
+
+// ParseSlideshowExcludes splits user text on newlines or commas, trims whitespace and outer
+// slashes, drops empty entries and removes case-insensitive duplicates.
+func ParseSlideshowExcludes(text string) []string {
+	return CleanSlideshowExcludes(strings.FieldsFunc(text, func(r rune) bool {
+		return r == '\n' || r == '\r' || r == ','
+	}))
+}
+
+// CleanSlideshowExcludes trims each exclude path, drops leading and trailing slashes, drops empty
+// entries and removes case-insensitive duplicates while keeping the first spelling.
+func CleanSlideshowExcludes(list []string) []string {
+	var out []string
+	seen := make(map[string]bool, len(list))
+	for _, raw := range list {
+		p := cleanExcludePath(raw)
+		if p == "" {
+			continue
+		}
+		key := strings.ToLower(p)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		out = append(out, p)
+	}
+	return out
+}
+
+// FormatSlideshowExcludes formats the exclude list as a single comma-separated line for Home
+// Assistant's text entity.
+func FormatSlideshowExcludes(list []string) string {
+	return strings.Join(list, ", ")
+}
+
+func cleanExcludePath(raw string) string {
+	s := strings.Trim(strings.TrimSpace(raw), "/")
+	if s == "" {
+		return ""
+	}
+	parts := strings.Split(s, "/")
+	kept := parts[:0]
+	for _, seg := range parts {
+		if seg != "" {
+			kept = append(kept, seg)
+		}
+	}
+	return strings.Join(kept, "/")
+}
+
+// MatchSlideshowExclude is whether a folder at rel (relative to the slideshow source, separated by
+// '/') is left out by patterns. '*' matches any sequence of characters within one path segment,
+// without regard to letter case, and an excluded folder excludes everything under it.
+func MatchSlideshowExclude(rel string, patterns []string) bool {
+	rel = cleanExcludePath(rel)
+	if rel == "" || len(patterns) == 0 {
+		return false
+	}
+	segs := strings.Split(rel, "/")
+	for _, raw := range patterns {
+		pat := cleanExcludePath(raw)
+		if pat == "" {
+			continue
+		}
+		psegs := strings.Split(pat, "/")
+		if len(segs) < len(psegs) {
+			continue
+		}
+		matched := true
+		for i, ps := range psegs {
+			if !matchSegment(ps, segs[i]) {
+				matched = false
+				break
+			}
+		}
+		if matched {
+			return true
+		}
+	}
+	return false
+}
+
+// matchSegment matches one path segment against pat, where '*' matches any run of characters within
+// the segment and letter case is ignored.
+func matchSegment(pat, s string) bool {
+	p, t := strings.ToLower(pat), strings.ToLower(s)
+	pi, ti := 0, 0
+	star, match := -1, 0
+	for ti < len(t) {
+		if pi < len(p) && p[pi] == t[ti] {
+			pi++
+			ti++
+		} else if pi < len(p) && p[pi] == '*' {
+			star = pi
+			match = ti
+			pi++
+		} else if star >= 0 {
+			pi = star + 1
+			match++
+			ti = match
+		} else {
+			return false
+		}
+	}
+	for pi < len(p) && p[pi] == '*' {
+		pi++
+	}
+	return pi == len(p)
+}
+
+// haTextLimit caps s at slideshowTextMax bytes on a UTF-8 rune boundary so a long exclude list from
+// the setup page still fits Home Assistant's text entity state limit.
+func haTextLimit(s string) string {
+	if len(s) <= slideshowTextMax {
+		return s
+	}
+	n := slideshowTextMax
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n]
 }
 
 // rereadSlideshow gathers the source's photos again on the slideshow's next look, and makes that look
@@ -894,24 +1085,35 @@ func (f *Feature) ImmichFilters() (favorites bool, from, to, person string) {
 func (f *Feature) changeSlideshow(change func(*config.Slideshow)) {
 	cur := config.Get().Home.Slideshow
 	next := cur
+	next.Exclude = slices.Clone(cur.Exclude)
 	change(&next)
-	if next == cur {
+	if next.Equal(cur) {
 		return
 	}
 	if err := config.Set().Home().Slideshow(next); err != nil {
 		slog.Warn("home: saving the slideshow failed", "err", err)
 		return
 	}
+	sourceChanged := next.Source != cur.Source
 	f.mu.Lock()
 	f.slideshowGen++
 	if next.Source == "" {
 		f.slideshow = slideshowState{} // nothing to show: the last photo goes too
+		f.slideshowScan = SlideshowScan{}
 	} else {
 		img, ids, caps := f.slideshow.image, f.slideshow.shown, f.slideshow.captions
 		f.slideshow = slideshowState{image: img, prev: img, shown: ids, captions: caps, at: time.Now().Add(-slideshowEveryMax)} // due now
+		if sourceChanged {
+			f.slideshowScan = SlideshowScan{}
+		}
 	}
 	f.mu.Unlock()
 	f.slideshowFolderTxt.Set(slideshowFolderName(next.Source))
+	f.slideshowSourceTxt.Set(haTextLimit(next.Source))
+	f.slideshowExcludeTxt.Set(haTextLimit(FormatSlideshowExcludes(next.Exclude)))
+	if sourceChanged {
+		f.slideshowScanTxt.Set(formatSlideshowScan(SlideshowScan{}))
+	}
 	f.Changed.Emit(struct{}{})
 }
 
@@ -933,6 +1135,9 @@ func (f *Feature) SetSlideshowEvery(d time.Duration) {
 	f.changeSlideshow(func(s *config.Slideshow) { s.EverySeconds = int(d / time.Second) })
 	f.slideshowEveryNum.Set(float32(d / time.Second))
 }
+
+// MediaRoot is the top of Home Assistant's media library, where folder pickers start.
+const MediaRoot = mediaRoot
 
 // mediaRoot is the top of Home Assistant's media library, where the screen's folder list starts.
 const mediaRoot = "media-source://media_source"
@@ -1308,12 +1513,13 @@ func (f *Feature) nextSlideshowChild(h config.Slideshow) (string, bool) {
 		f.mu.Lock()
 		gen := f.slideshowGen
 		f.mu.Unlock()
-		photos, err := gatherSlideshow(h)
+		photos, scan, err := gatherSlideshowScan(h)
 		if err != nil {
 			slog.Warn("home: browsing the slideshow source", "source", h.Source, "err", err)
 			f.slideshowNothing(slideshowUnreadable)
 			return "", false
 		}
+		f.recordSlideshowScan(gen, h.Source, scan)
 		if len(photos) == 0 {
 			slog.Warn("home: slideshow photos", "source", h.Source, "count", 0, "subfolders", !h.TopOnly)
 			f.slideshowNothing(slideshowEmpty)
@@ -1389,6 +1595,95 @@ func (f *Feature) SlideshowTrouble() string {
 	return f.slideshow.trouble
 }
 
+// recordSlideshowScan keeps the last completed scan's counts and publishes them to Home Assistant,
+// unless the slideshow moved on to another generation or source while the walk ran.
+func (f *Feature) recordSlideshowScan(gen uint64, source string, scan SlideshowScan) {
+	f.mu.Lock()
+	if f.slideshowGen != gen || config.Get().Home.Slideshow.Source != source {
+		f.mu.Unlock()
+		return
+	}
+	f.slideshowScan = scan
+	f.mu.Unlock()
+	if f.slideshowScanTxt != nil {
+		f.slideshowScanTxt.Set(formatSlideshowScan(scan))
+	}
+}
+
+// SlideshowScan is what the last completed slideshow gather found. At is zero before any gather.
+func (f *Feature) SlideshowScan() SlideshowScan {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.slideshowScan
+}
+
+// formatSlideshowScan formats a scan summary for Home Assistant's diagnostic text sensor.
+func formatSlideshowScan(s SlideshowScan) string {
+	if s.At.IsZero() {
+		return "Not scanned yet"
+	}
+	photos := FormatInt(s.Photos) + " photos"
+	if s.Photos == 1 {
+		photos = "1 photo"
+	}
+	folders := FormatInt(s.Folders) + " folders"
+	if s.Folders == 1 {
+		folders = "1 folder"
+	}
+	when := s.At.Format("15:04")
+	if s.LeftOut > 0 {
+		left := FormatInt(s.LeftOut) + " folders left out"
+		if s.LeftOut == 1 {
+			left = "1 folder left out"
+		}
+		return fmt.Sprintf("%s in %s, %s, scanned %s", photos, folders, left, when)
+	}
+	return fmt.Sprintf("%s in %s, scanned %s", photos, folders, when)
+}
+
+// FormatInt formats a non-negative integer with ASCII comma thousands separators ("8,412").
+func FormatInt(n int) string {
+	s := strconv.Itoa(n)
+	if len(s) <= 3 || n < 0 {
+		return s
+	}
+	var b strings.Builder
+	rem := len(s) % 3
+	if rem > 0 {
+		b.WriteString(s[:rem])
+	}
+	for i := rem; i < len(s); i += 3 {
+		if b.Len() > 0 {
+			b.WriteByte(',')
+		}
+		b.WriteString(s[i : i+3])
+	}
+	return b.String()
+}
+
+// MediaFolderSegment is the display name of a Home Assistant media source id: the last segment,
+// skipping trailing "/" or "/." (which Home Assistant's media_dirs puts on a folder's top). Empty
+// when the id names the root itself.
+func MediaFolderSegment(id string) string {
+	rest := strings.TrimRight(strings.TrimPrefix(id, "media-source://"), "/")
+	for strings.HasSuffix(rest, "/.") {
+		rest = strings.TrimRight(strings.TrimSuffix(rest, "/."), "/")
+	}
+	name := rest[strings.LastIndex(rest, "/")+1:]
+	if u, err := url.PathUnescape(name); err == nil {
+		name = u
+	}
+	if name == "" || name == "." || name == "media_source" {
+		return ""
+	}
+	return name
+}
+
+// SlideshowFolderName is the chosen source's short display name.
+func SlideshowFolderName(id string) string {
+	return slideshowFolderName(id)
+}
+
 // slideshowFolderName is the chosen source as Home Assistant should show it: the last folder of the
 // media source id, which is what the screen's Photo folder row names too.
 func slideshowFolderName(id string) string {
@@ -1401,46 +1696,93 @@ func slideshowFolderName(id string) string {
 	if IsImmich(id) {
 		return ImmichSourceName(id)
 	}
-	rest := strings.TrimRight(strings.TrimPrefix(id, "media-source://"), "/")
-	name := rest[strings.LastIndex(rest, "/")+1:]
-	if u, err := url.PathUnescape(name); err == nil {
-		name = u
+	if name := MediaFolderSegment(id); name != "" {
+		return name
 	}
-	if name == "" || name == "media_source" {
-		return "All photos"
-	}
-	return name
+	return "All photos"
+}
+
+type sampledPhoto struct {
+	order int
+	media hass.Media
 }
 
 // gatherSlideshow lists the photos a slideshow shows: the source's own and, unless TopOnly, those of
 // every folder under it, over one connection and within slideshowMaxFolders and slideshowMaxPhotos.
 func gatherSlideshow(h config.Slideshow) ([]hass.Media, error) {
+	photos, _, err := gatherSlideshowScan(h)
+	return photos, err
+}
+
+// gatherSlideshowScan gathers photos from h.Source and reports how many photos and folders the walk
+// saw. When a Home Assistant media tree holds more photos than slideshowPhotoCap, reservoir sampling
+// keeps a uniform sample across the whole walk instead of stopping after the first folders.
+func gatherSlideshowScan(h config.Slideshow) ([]hass.Media, SlideshowScan, error) {
 	if h.Source == LocalPhotos {
-		return localPhotos(), nil
+		photos := localPhotos()
+		return photos, SlideshowScan{Photos: len(photos), Folders: 1, At: time.Now()}, nil
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
+	capPhotos := slideshowPhotoCap
+	if capPhotos <= 0 {
+		capPhotos = slideshowMaxPhotos
+	}
 	if IsImmich(h.Source) {
 		srv := config.Get().Home.Immich
 		if !srv.Set() {
-			return nil, errors.New("immich: not set up")
+			return nil, SlideshowScan{}, errors.New("immich: not set up")
 		}
-		return immichPhotos(ctx, srv, h.Source, immichFilterOf(h), slideshowMaxPhotos)
+		photos, err := immichPhotos(ctx, srv, h.Source, immichFilterOf(h), capPhotos)
+		if err != nil {
+			return nil, SlideshowScan{}, err
+		}
+		return photos, SlideshowScan{Photos: len(photos), Folders: 1, At: time.Now()}, nil
 	}
 	folders := slideshowMaxFolders
 	if h.TopOnly {
 		folders = 1
 	}
-	var photos []hass.Media
-	err := hass.Get().BrowseTree(ctx, h.Source, folders, func(m hass.Media) bool {
+	var skip func(rel string, ch hass.Media) bool
+	if len(h.Exclude) > 0 {
+		skip = func(rel string, _ hass.Media) bool {
+			return MatchSlideshowExclude(rel, h.Exclude)
+		}
+	}
+	var kept []sampledPhoto
+	seen := 0
+	stats, err := hass.Get().BrowseTreeFiltered(ctx, h.Source, folders, skip, func(m hass.Media) bool {
 		for _, c := range m.Children {
-			if SlideshowPhoto(c) {
-				photos = append(photos, c)
+			if !SlideshowPhoto(c) {
+				continue
+			}
+			seen++
+			if len(kept) < capPhotos {
+				kept = append(kept, sampledPhoto{order: seen, media: c})
+			} else if j := rand.IntN(seen); j < capPhotos {
+				kept[j] = sampledPhoto{order: seen, media: c}
 			}
 		}
-		return len(photos) < slideshowMaxPhotos
+		return true
 	})
-	return photos, err
+	if err != nil {
+		return nil, SlideshowScan{}, err
+	}
+	if h.InOrder && seen > capPhotos {
+		// Restore walk order among the sampled photos so InOrder keeps advancing in source order.
+		slices.SortFunc(kept, func(a, b sampledPhoto) int { return cmp.Compare(a.order, b.order) })
+	}
+	photos := make([]hass.Media, len(kept))
+	for i, p := range kept {
+		photos[i] = p.media
+	}
+	scan := SlideshowScan{
+		Photos:  seen,
+		Folders: stats.Walked,
+		LeftOut: stats.Skipped,
+		At:      time.Now(),
+	}
+	return photos, scan, nil
 }
 
 // SlideshowPhoto is whether a folder's entry is a photo the slideshow shows. Whether Home Assistant

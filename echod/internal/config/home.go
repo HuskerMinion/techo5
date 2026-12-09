@@ -176,6 +176,10 @@ type Slideshow struct {
 	TopOnly bool `json:"top_only,omitempty"`
 	InOrder bool `json:"in_order,omitempty"`
 
+	// Exclude is folder paths relative to Source left out of the slideshow walk, along with everything
+	// under them. Each path segment may use '*' as a wildcard, matched without regard to letter case.
+	Exclude []string `json:"exclude,omitempty"`
+
 	// Mode is SlideshowBackground (behind the ordinary idle page, always on), SlideshowScreensaver
 	// (full screen, after IdleMinutes idle), or empty for off.
 	Mode string `json:"mode,omitempty"`
@@ -232,6 +236,30 @@ type Slideshow struct {
 	ImmichFrom      string `json:"immich_from,omitempty"`
 	ImmichTo        string `json:"immich_to,omitempty"`
 	ImmichPerson    string `json:"immich_person,omitempty"`
+}
+
+// Equal is whether two slideshow settings match. Slideshow holds a slice, so callers compare with
+// Equal instead of ==.
+func (s Slideshow) Equal(o Slideshow) bool {
+	return s.Source == o.Source &&
+		s.TopOnly == o.TopOnly &&
+		s.InOrder == o.InOrder &&
+		s.Mode == o.Mode &&
+		s.Overlay == o.Overlay &&
+		s.OverlayAt == o.OverlayAt &&
+		s.Weather == o.Weather &&
+		s.Countdown == o.Countdown &&
+		s.IdleMinutes == o.IdleMinutes &&
+		s.EverySeconds == o.EverySeconds &&
+		s.WholePhoto == o.WholePhoto &&
+		s.Art == o.Art &&
+		s.Pairs == o.Pairs &&
+		s.Caption == o.Caption &&
+		s.ImmichFavorites == o.ImmichFavorites &&
+		s.ImmichFrom == o.ImmichFrom &&
+		s.ImmichTo == o.ImmichTo &&
+		s.ImmichPerson == o.ImmichPerson &&
+		slices.Equal(s.Exclude, o.Exclude)
 }
 
 // PhotoDay is the form ImmichFrom and ImmichTo are kept in.
@@ -567,6 +595,7 @@ func (w HomeWriter) AllCameraButtons(all map[string][]CameraButton) error {
 }
 
 func (w HomeWriter) Slideshow(s Slideshow) error {
+	s.Exclude = slices.Clone(s.Exclude)
 	return w.st.Update(func(c *Config) { c.Home.Slideshow = s })
 }
 

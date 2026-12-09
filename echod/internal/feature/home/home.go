@@ -254,9 +254,13 @@ type Feature struct {
 	slideshowIdleNum *esphome.Number
 
 	// slideshowEveryNum is how long one photo stays up; slideshowFolderTxt names the folder the
-	// photos come from, which is picked on the screen or with the home_slideshow action.
-	slideshowEveryNum  *esphome.Number
-	slideshowFolderTxt *esphome.TextSensor
+	// photos come from, slideshowSourceTxt edits its source id, slideshowExcludeTxt edits the
+	// excluded folders, and slideshowScanTxt reports what the last gather found.
+	slideshowEveryNum   *esphome.Number
+	slideshowFolderTxt  *esphome.TextSensor
+	slideshowSourceTxt  *esphome.Text
+	slideshowExcludeTxt *esphome.Text
+	slideshowScanTxt    *esphome.TextSensor
 
 	// slideshowShuffleSw and slideshowSubfoldersSw are how the photos are picked from the source.
 	slideshowShuffleSw *esphome.Switch
@@ -279,7 +283,8 @@ type Feature struct {
 	immichFromTxt     *esphome.Text
 	immichToTxt       *esphome.Text
 
-	slideshow slideshowState
+	slideshow     slideshowState
+	slideshowScan SlideshowScan
 	// slideshowGen counts the slideshow's changes of source (changeSlideshow, ResetImmich), so a list
 	// gathered for the source before is not kept for the one after.
 	slideshowGen uint64
@@ -556,6 +561,9 @@ func (f *Feature) Restore(c config.Config) {
 		f.slideshowIdleNum.Set(float32(idle))
 		f.slideshowEveryNum.Set(float32(slideshowInterval(c.Home.Slideshow) / time.Second))
 		f.slideshowFolderTxt.Set(slideshowFolderName(c.Home.Slideshow.Source))
+		f.slideshowSourceTxt.Set(haTextLimit(c.Home.Slideshow.Source))
+		f.slideshowExcludeTxt.Set(haTextLimit(FormatSlideshowExcludes(c.Home.Slideshow.Exclude)))
+		f.slideshowScanTxt.Set(formatSlideshowScan(f.SlideshowScan()))
 		f.slideshowShuffleSw.Set(!c.Home.Slideshow.InOrder)
 		f.slideshowArtSw.Set(c.Home.Slideshow.Art)
 		f.slideshowSubfoldersSw.Set(!c.Home.Slideshow.TopOnly)

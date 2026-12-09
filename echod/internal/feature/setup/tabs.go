@@ -211,6 +211,12 @@ func head(w http.ResponseWriter) {
  .top{display:flex;justify-content:space-between;align-items:flex-start;gap:1rem} .top form{flex:none}
  span.busy{margin-left:.6rem} button:disabled{opacity:.6;cursor:default}
  label.show{margin:.3rem 0 0} label.show[hidden]{display:none} p.secret{margin:.2rem 0 .6rem} p.secret label{margin:0}
+ .picker{border:1px solid var(--line);border-radius:10px;padding:.8rem 1rem;margin:.8rem 0;background:var(--drawer)}
+ ul.folders{list-style:none;padding:0;margin:.6rem 0 0;display:flex;flex-direction:column;gap:.2rem}
+ ul.folders a{display:block;padding:.45rem .6rem;border-radius:8px;text-decoration:none}
+ ul.folders a:hover{background:var(--field)}
+ .checks{display:flex;flex-wrap:wrap;gap:.3rem 1.2rem;margin:.4rem 0 .8rem}
+ .checks label{display:flex;align-items:center;margin:0;min-height:var(--tap);color:var(--text)}
 </style>`, htmlLang(), html.EscapeString(tr("web_page_title")), c[0], c[1], c[2], c[3], c[4], ok, bad, scheme)
 }
 
@@ -249,7 +255,7 @@ var tabFor = map[string]string{
 	"alarm_add": "alarms", "alarm_edit": "alarms", "alarm_prefs": "alarms",
 	"timer_cancel": "alarms", "snoozes_cancel": "alarms", "haalarms": "alarms",
 
-	"screen": "screen", "themes": "screen", "theme-colors": "screen", "font-remove": "screen", "fonts": "screen",
+	"screen": "screen", "photosource": "screen", "photosource-pick": "screen", "themes": "screen", "theme-colors": "screen", "font-remove": "screen", "fonts": "screen",
 	"dashpanel": "screen", "dashboard": "screen", "calendar-look": "screen", "todo": "screen",
 	"immich": "screen", "immich-album": "screen", "immich-show": "screen", "immich-forget": "screen",
 	"photos-remove": "screen", "photos": "screen", "video": "screen",

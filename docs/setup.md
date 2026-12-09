@@ -293,10 +293,28 @@ press before a photo has arrived does nothing); from **Background** a photo is a
       data: { option: "Off" }
 ```
 
-The same settings are entities in Home Assistant, and the folder can be set with the
-[`home_slideshow` action](actions.md#set-the-slideshows-photo-source). Given the folder that is
-already showing, the action reads it again, for photos added since; the photo up stays until the
-next one from the new list is ready. Otherwise the device reads the list again every hour.
+The same settings are entities in Home Assistant, and the folder and exclusions can be set in three
+places:
+
+- **On the setup page** (Show and Spot), under **Screen → Photo source**: browse folders with
+  **Browse folders** and choose **Use this folder**, toggle **Include subfolders**, enter folder
+  paths to exclude (one per line) or tick any of the source's top-level subfolders to leave them
+  out, and check the last scan summary underneath the current source.
+- **As entities in Home Assistant**: `text.<node>_slideshow_source` (**Slideshow source**) sets the
+  media source ID, `text.<node>_slideshow_exclude` (**Slideshow exclude**, comma-separated, up to
+  255 characters) sets excluded folders and rescans right away, `sensor.<node>_slideshow_folder`
+  shows the chosen folder's name, and `sensor.<node>_slideshow_scan` shows the last scan summary
+  (photos found, folders walked, folders left out, and time).
+- **With the [`home_slideshow` action](actions.md#set-the-slideshows-photo-source)**, which also
+  has the exclude rules, the list of NAS system folders skipped automatically (`@eaDir`, `#recycle`,
+  `.@__thumb`, snapshots, trash folders, and similar), and a script example for setting the source
+  and excludes on several Shows at once.
+
+Given the folder that is already showing, `home_slideshow` (or setting `slideshow_source` to the
+same value) reads it again, for photos added since; the photo up stays until the next one from the
+new list is ready. Otherwise the device reads the list again every hour. Larger libraries (more than
+20,000 photos) are sampled uniformly across the whole folder walk so every part of the library shows
+up.
 
 ## 3. Weather
 

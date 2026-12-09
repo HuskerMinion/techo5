@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"net"
-	"net/url"
 	"regexp"
 	"strings"
 	"time"
@@ -98,15 +97,10 @@ func folderLabel(id string) string {
 	if home.IsImmich(id) {
 		return home.ImmichSourceName(id)
 	}
-	rest := strings.TrimRight(strings.TrimPrefix(id, "media-source://"), "/")
-	name := rest[strings.LastIndex(rest, "/")+1:]
-	if u, err := url.PathUnescape(name); err == nil {
-		name = u
+	if name := home.MediaFolderSegment(id); name != "" {
+		return name
 	}
-	if name == "" || name == "media_source" {
-		return tr("ui_all_photos")
-	}
-	return name
+	return tr("ui_all_photos")
 }
 
 // folderPicker is the folder list as a list of choices: Use this folder, Back when there is a folder

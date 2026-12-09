@@ -3133,6 +3133,48 @@ actions:
       source: "media-source://media_source/local/Photos"
 ```
 
+### Entities, excluded folders, and updating several Shows at once
+
+Screen devices also expose three entities alongside `sensor.<node>_slideshow_folder`:
+
+- `text.<node>_slideshow_source` (**Slideshow source**, configuration): the source ID directly. Setting it has the same effect as calling `home_slideshow` (and sending the current source again rescans it).
+- `text.<node>_slideshow_exclude` (**Slideshow exclude**, configuration): comma-separated folder paths to leave out of the slideshow walk. Changing it saves and rescans right away. Home Assistant limits `text` entities to 255 characters; longer lists can be entered on the setup page under **Screen → Photo source**.
+- `sensor.<node>_slideshow_scan` (**Slideshow scan**, diagnostic): what the last completed scan found — total photos seen, folders walked, folders left out (excluded plus NAS system folders), and when it finished (for example, `8,412 photos in 212 folders, 3 folders left out, scanned 14:05`).
+
+**Exclude rules:**
+
+- Paths are relative to the chosen source, separated by `/` (leading and trailing slashes are ignored).
+- Matching is case-insensitive.
+- `*` acts as a wildcard within a single path segment (for example `*/Raw`, `2020/*_tmp`, or `Private*`).
+- Excluding a folder excludes everything under it; the scan does not descend into excluded folders.
+
+**NAS system folders skipped automatically:** Synology, QNAP, and OS bookkeeping folders are always skipped during the walk without needing an exclude rule: `@eaDir`, `#recycle`, `#snapshot`, `.@__thumb`, `@Recycle`, `@Recently-Snapshot`, `$RECYCLE.BIN`, `.Trash`, `.Trashes`, `.Trash-*`, `lost+found`, `.snapshot`, `.snapshots`, and `@ShareBin`.
+
+Each Show keeps its own `slideshow_source` and `slideshow_exclude` values. To apply the same source and exclude list to several Shows at once, call `text.set_value` on all of them in a script:
+
+```yaml
+script:
+  set_house_slideshow:
+    alias: Set slideshow on all Shows
+    sequence:
+      - action: text.set_value
+        target:
+          entity_id:
+            - text.office_slideshow_source
+            - text.kitchen_slideshow_source
+            - text.living_room_slideshow_source
+        data:
+          value: "media-source://media_source/photos/."
+      - action: text.set_value
+        target:
+          entity_id:
+            - text.office_slideshow_exclude
+            - text.kitchen_slideshow_exclude
+            - text.living_room_slideshow_exclude
+        data:
+          value: "Private, Receipts, */Raw"
+```
+
 ## List saved voice recordings
 
 In YAML, refer to this action as `esphome.<node>_recordings`.

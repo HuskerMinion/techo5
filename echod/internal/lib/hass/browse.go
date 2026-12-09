@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -253,26 +254,47 @@ func (c *Client) wsCall(ctx context.Context, cmd map[string]any) (json.RawMessag
 	return s.call(cmd)
 }
 
+// BrowseStats is what a BrowseTreeFiltered walk saw: how many folders it listed and how many
+// subfolders it passed over because they were system folders or matched the caller's skip filter.
+type BrowseStats struct {
+	Walked  int
+	Skipped int
+}
+
 // BrowseTree lists root and the folders under it, breadth first, over one connection, handing each
 // listing to visit, which returns false to stop the walk. At most maxFolders are listed. A folder
 // that fails to list is passed over; only the root failing is an error.
 func (c *Client) BrowseTree(ctx context.Context, root string, maxFolders int, visit func(Media) bool) error {
+	_, err := c.BrowseTreeFiltered(ctx, root, maxFolders, nil, visit)
+	return err
+}
+
+// BrowseTreeFiltered is BrowseTree with a filter on subfolders and a count of what was walked and
+// left out. skip receives each subfolder's path relative to root (separated by '/') and its entry,
+// and returning true keeps the walk from listing that folder or anything under it. System folders
+// are always left out.
+func (c *Client) BrowseTreeFiltered(ctx context.Context, root string, maxFolders int, skip func(rel string, ch Media) bool, visit func(Media) bool) (BrowseStats, error) {
 	s, err := c.wsOpen(ctx)
 	if err != nil {
-		return err
+		return BrowseStats{}, err
 	}
 	defer s.conn.Close()
-	queue := []string{root}
+	type item struct {
+		id  string
+		rel string
+	}
+	queue := []item{{id: root}}
+	var stats BrowseStats
 	for n := 0; len(queue) > 0 && n < maxFolders; n++ {
 		if ctx.Err() != nil {
-			return ctx.Err()
+			return stats, ctx.Err()
 		}
-		id := queue[0]
+		cur := queue[0]
 		queue = queue[1:]
-		out, err := s.call(map[string]any{"type": "media_source/browse_media", "media_content_id": id})
+		out, err := s.call(map[string]any{"type": "media_source/browse_media", "media_content_id": cur.id})
 		if err != nil {
-			if id == root {
-				return err
+			if cur.id == root {
+				return stats, err
 			}
 			continue
 		}
@@ -280,16 +302,47 @@ func (c *Client) BrowseTree(ctx context.Context, root string, maxFolders int, vi
 		if json.Unmarshal(out, &m) != nil {
 			continue
 		}
+		stats.Walked++
 		if !visit(m) {
-			return nil
+			return stats, nil
+		}
+		if maxFolders <= 1 {
+			continue
 		}
 		for _, ch := range m.Children {
-			if ch.CanExpand && !SystemFolder(ch) {
-				queue = append(queue, ch.ID)
+			if !ch.CanExpand {
+				continue
 			}
+			seg := folderSegment(ch)
+			rel := seg
+			if cur.rel != "" && seg != "" {
+				rel = cur.rel + "/" + seg
+			}
+			if SystemFolder(ch) || (skip != nil && skip(rel, ch)) {
+				stats.Skipped++
+				continue
+			}
+			queue = append(queue, item{id: ch.ID, rel: rel})
 		}
 	}
-	return nil
+	return stats, nil
+}
+
+// folderSegment is a media folder's own name: its title when Home Assistant gave one, else the last
+// meaningful segment of its id (ignoring a trailing "/." from media_dirs).
+func folderSegment(m Media) string {
+	if name := strings.Trim(m.Title, "/"); name != "" && name != "." {
+		return name
+	}
+	id := strings.TrimRight(m.ID, "/")
+	for strings.HasSuffix(id, "/.") {
+		id = strings.TrimRight(strings.TrimSuffix(id, "/."), "/")
+	}
+	seg := id[strings.LastIndex(id, "/")+1:]
+	if s, err := url.PathUnescape(seg); err == nil {
+		seg = s
+	}
+	return seg
 }
 
 // SystemFolder is whether a folder is one a NAS or an operating system keeps for itself beside
@@ -297,17 +350,13 @@ func (c *Client) BrowseTree(ctx context.Context, root string, maxFolders int, vi
 // QNAP's .@__thumb and @Recycle, snapshots, and a trash or recycle bin. Their pictures are copies or
 // leftovers, never what someone put in the folder, so a walk for photos does not go into them (#940).
 func SystemFolder(m Media) bool {
-	name := m.Title
-	if name == "" {
-		id := strings.TrimRight(m.ID, "/")
-		name = id[strings.LastIndex(id, "/")+1:]
-	}
-	switch strings.ToLower(name) {
+	name := strings.ToLower(folderSegment(m))
+	switch name {
 	case "@eadir", "#recycle", "#snapshot", ".@__thumb", "@recycle", "@recently-snapshot", "$recycle.bin",
 		".trash", ".trashes", "lost+found", ".snapshot", ".snapshots", "@sharebin":
 		return true
 	}
-	return strings.HasPrefix(strings.ToLower(name), ".trash-")
+	return strings.HasPrefix(name, ".trash-")
 }
 
 // Browse lists a media source folder, like media-source://radio_browser/local.
