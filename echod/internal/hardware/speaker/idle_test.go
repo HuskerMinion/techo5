@@ -1,6 +1,7 @@
 package speaker
 
 import (
+	"errors"
 	"testing"
 	"time"
 )
@@ -246,5 +247,47 @@ func TestAmpGateMuteOnly(t *testing.T) {
 	}
 	if on, unmute := radarTestGate.wake(false); len(on) != 0 || len(unmute) != 0 {
 		t.Errorf("wake on the jack: on %+v, unmute %+v", on, unmute)
+	}
+}
+
+// ownState is an amplifier's own state as a gate has it (ampGate.state): what it was asked, and the
+// error it answers with.
+type ownState struct {
+	asked []bool
+	fail  error
+}
+
+func (o *ownState) set(play bool) error {
+	o.asked = append(o.asked, play)
+	return o.fail
+}
+
+// A gate that is the amplifier's own state (the Echo Dot 4th gen's, amp_brownie.go) is asked to sleep
+// and to play in place of the mixer's writes, and one that fails is handled as a write that failed:
+// asleep after a sleep, tried again after a wake.
+func TestAmpGateState(t *testing.T) {
+	writesWork(t, true)
+	own := &ownState{}
+	p := &Player{gate: &ampGate{state: own}, out: OutputSpeaker}
+	p.idle.state = ampSleeping
+	p.ampSleep()
+	p.idle.state = ampWaking
+	p.ampWake()
+	if len(own.asked) != 2 || own.asked[0] || !own.asked[1] {
+		t.Fatalf("asked %v, want sleep then play", own.asked)
+	}
+	if p.idle.state != ampAwake {
+		t.Error("the amplifier did not count as awake after its wake")
+	}
+	own.fail = errors.New("no bus")
+	p.idle.state = ampSleeping
+	p.ampSleep()
+	if p.idle.state != ampAsleep {
+		t.Error("a sleep that failed counts as awake")
+	}
+	p.idle.state = ampWaking
+	p.ampWake()
+	if p.idle.state != ampAsleep {
+		t.Error("a wake that failed counts as awake")
 	}
 }
