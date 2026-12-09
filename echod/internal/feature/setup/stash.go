@@ -36,6 +36,7 @@ var stashSecret = map[string]bool{
 var stashSecretIn = map[string]map[string]bool{
 	"calendar": {"url": true},
 	"house":    {"word": true}, // the key the house's devices sign with
+	"ownca":    {"pem": true},  // refused, it may be because a private key was pasted with it
 }
 
 // stashed is a refused form: what it saves, the fields it sent, and when.

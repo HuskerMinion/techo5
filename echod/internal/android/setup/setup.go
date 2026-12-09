@@ -18,6 +18,7 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/android/prop"
 	"github.com/HuskerMinion/techo5/echod/internal/component"
 	"github.com/HuskerMinion/techo5/echod/internal/layout"
+	"github.com/HuskerMinion/techo5/echod/internal/lib/ownca"
 )
 
 // Action is one change and why echod wants it.
@@ -49,6 +50,12 @@ var common = []Action{
 		// rejected; counting them and telling the runtime is the one that works.
 		Do: procs,
 	},
+}
+
+// roots are where crypto/x509 finds the root certificates, applied by ApplyRoots rather than with the
+// rest: crypto/x509 reads them once, at the first certificate checked, and keeps them for the life of
+// the process, so a setting made after anything has connected is never read.
+var roots = []Action{
 	{
 		Name:   "point the verifier at the platform's root certificates",
 		Reason: "crypto/x509 reads the Android store only in a GOOS=android build, and this one is linux",
@@ -56,7 +63,18 @@ var common = []Action{
 		// carrying /etc/ssl/certs/ca-certificates.crt keeps every root it already had.
 		Do: android(func() error { return os.Setenv("SSL_CERT_DIR", certDirs) }),
 	},
+	{
+		Name:   "add the owner's certificate authority to the roots",
+		Reason: "one saved on the setup page is trusted beside the public ones, and only from its own folder",
+		// After the step above, which it adds to rather than replaces.
+		Do: ownca.Trust,
+	},
 }
+
+// ApplyRoots applies roots. boot.Run calls it first, before the components are restored or started:
+// restoring one can already reach out (the Immich album's name, for one), and the first certificate
+// checked fixes the roots for good.
+func ApplyRoots() { apply("root certificates", roots) }
 
 // android limits an action to an Android userspace. The Linux image has a resolv.conf from DHCP and
 // Alpine's root certificates where Go looks for them, so the same actions there would only take

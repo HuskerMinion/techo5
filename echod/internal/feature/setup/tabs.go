@@ -286,7 +286,7 @@ var tabFor = map[string]string{
 	"camstream": "cameras",
 
 	"wifi": "network", "forget": "network", "address": "network", "adopt": "network", "haaccess": "network", "timeserver": "network",
-	"tailscale": "network", "netbird": "network", "wallclock": "network",
+	"tailscale": "network", "netbird": "network", "wallclock": "network", "ownca": "network", "ownca-remove": "network",
 
 	"now": "status", "switchedon": "status", "diagnostics": "status",
 

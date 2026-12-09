@@ -1,0 +1,274 @@
+// Package ownca is a certificate authority of the owner's own (#918): one, saved on the setup page,
+// that the daemon trusts beside the public ones for every HTTPS connection it makes itself, whatever the
+// name, so that a Home Assistant, a Music Assistant or a trainer with a certificate from a home's own
+// authority is checked rather than refused, or reached with checks off. The video decoder, which reads a
+// bundle file of its own, is given one with it (Bundle). Images and media the daemon fetches for an
+// add-on are checked like its own connections; an add-on program's own connections are not: it is
+// started with an environment of its own, and checks against the public roots only.
+//
+// It is added to the public roots and never replaces them. It is trusted the way crypto/x509 trusts
+// anything: its folder is one more in SSL_CERT_DIR (Trust), which is read once, the first time a
+// certificate is checked, so a change is in use from the daemon's next start. The updater never trusts
+// it: it checks GitHub against the image's own roots only (update/trust.go).
+package ownca
+
+import (
+	"bytes"
+	"crypto/sha512"
+	"crypto/x509"
+	"encoding/pem"
+	"errors"
+	"fmt"
+	"io/fs"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/HuskerMinion/techo5/echod/internal/layout"
+)
+
+// Dir is the folder crypto/x509 is pointed at. It holds the one certificate and nothing else: every
+// file in it is read as certificates, so a file being written is kept beside it, never in it.
+var Dir = filepath.Join(layout.StateDir, "own-ca")
+
+// file is the certificate in Dir.
+const file = "ca.pem"
+
+// BundleDir is where Bundle writes the bundle it makes: in RAM (/run, made by the daemon as it starts on
+// the Linux image), so it is made again from the image's roots each time and never outlives a reboot.
+// Not Dir, which crypto/x509 reads every file of.
+var BundleDir = "/run/techo5"
+
+// bundleFile is the bundle in BundleDir.
+const bundleFile = "ca-bundle.pem"
+
+// MaxPEM is the most a certificate may be. A certificate authority's, with a 4096-bit RSA key, is about
+// 2 KB. Small enough that a paste even this long, every byte of it escaped in the form (three for one),
+// is still within what the setup page takes in a form, so a paste too long is told so, not that the
+// form was.
+const MaxPEM = 4 << 10
+
+// defaultDirs are the folders crypto/x509 scans on Linux when SSL_CERT_DIR is not set
+// (crypto/x509/root_linux.go). Setting it replaces them, so they are named again ahead of Dir.
+var defaultDirs = []string{"/etc/ssl/certs", "/etc/pki/tls/certs"}
+
+// Authority is the saved certificate as the setup page shows it.
+type Authority struct {
+	// Subject is who the certificate names, as RFC 2253 writes it (CN=Home CA,O=Home).
+	Subject string
+	// SHA384 is the SHA-384 of the certificate, in the form openssl x509 -fingerprint -sha384 prints, so
+	// it can be compared with that.
+	SHA384 string
+	// NotAfter is when it expires.
+	NotAfter time.Time
+}
+
+// Trust adds Dir to the folders crypto/x509 scans for root certificates, after the ones it would scan
+// anyway: what SSL_CERT_DIR already says (android/setup sets it on Android), or Linux's default folders.
+// With no certificate saved it changes nothing, so a device without one has the environment it always
+// had; a second time, nothing either. It clears what a save or a removal cut short left: a certificate
+// being written (Save) and a bundle made with one since removed (Bundle); a reset removes the folder
+// with the daemon stopped, and this is the start after it. The bundle file crypto/x509 reads (/etc/ssl/certs/ca-certificates.crt)
+// is not SSL_CERT_DIR's to change. It has to run before anything checks a certificate: crypto/x509 reads
+// the roots once, the first time, and keeps them for the life of the process (boot.Run, through
+// android/setup's ApplyRoots). A program started with the daemon's environment (a streaming receiver,
+// feature/streaming) sees the setting too. The video decoder and add-ons are given environments of their
+// own: the decoder is given the authority in its bundle file instead (Bundle), and add-ons are not.
+func Trust() error {
+	if left, err := filepath.Glob(filepath.Join(filepath.Dir(Dir), filepath.Base(Dir)+"-*.tmp")); err == nil {
+		for _, p := range left {
+			_ = os.Remove(p)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(Dir, file)); err != nil {
+		_ = os.Remove(filepath.Join(BundleDir, bundleFile))
+		return nil
+	}
+	dirs := defaultDirs
+	if cur := os.Getenv("SSL_CERT_DIR"); cur != "" {
+		dirs = filepath.SplitList(cur)
+	}
+	if slices.Contains(dirs, Dir) {
+		return nil
+	}
+	return os.Setenv("SSL_CERT_DIR", strings.Join(append(slices.Clone(dirs), Dir), string(filepath.ListSeparator)))
+}
+
+// Saved is the certificate saved, or an error that is fs.ErrNotExist when there is none.
+func Saved() (Authority, error) {
+	b, err := os.ReadFile(filepath.Join(Dir, file))
+	if err != nil {
+		return Authority{}, err
+	}
+	block, _ := pem.Decode(b)
+	if block == nil {
+		return Authority{}, errors.New("the saved certificate is not PEM")
+	}
+	c, err := x509.ParseCertificate(block.Bytes)
+	if err != nil {
+		return Authority{}, fmt.Errorf("the saved certificate does not parse: %v", err)
+	}
+	return describe(c), nil
+}
+
+// Save checks a certificate authority's certificate, pasted as PEM, and keeps it in place of any saved
+// before. What it refuses it says why, in words for the person who pasted it.
+func Save(text string, now time.Time) (Authority, error) {
+	c, err := Check(text, now)
+	if err != nil {
+		return Authority{}, err
+	}
+	if err := os.MkdirAll(Dir, 0o755); err != nil {
+		return Authority{}, err
+	}
+	// Written beside the folder, under a name of its own so that two saves at once do not write into one
+	// file, and renamed into it: a power cut mid-write leaves the old certificate or the new one, and
+	// never half of one, or a stray file, in the folder that is trusted.
+	f, err := os.CreateTemp(filepath.Dir(Dir), filepath.Base(Dir)+"-*.tmp")
+	if err != nil {
+		return Authority{}, err
+	}
+	// The certificate as it parsed, written afresh: nothing that was pasted around it is kept.
+	_, err = f.Write(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: c.Raw}))
+	if err == nil {
+		err = f.Chmod(0o644)
+	}
+	if err == nil {
+		err = f.Sync()
+	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Rename(f.Name(), filepath.Join(Dir, file))
+	}
+	if err != nil {
+		_ = os.Remove(f.Name())
+		return Authority{}, err
+	}
+	return describe(c), nil
+}
+
+// Remove forgets the saved certificate, and the bundle made with it. None saved is not a fault.
+func Remove() error {
+	for _, p := range []string{filepath.Join(Dir, file), filepath.Join(BundleDir, bundleFile)} {
+		if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+	}
+	return nil
+}
+
+// Bundle is the bundle file to give a program that checks certificates against one file (ffmpeg's
+// -ca_file) in place of public, the image's: public itself with no certificate saved, and otherwise a
+// copy of it with the saved certificate after its roots, made afresh in BundleDir each time it is asked
+// for, so it follows the image's roots through an update. One that cannot be made is public, and the
+// reason is logged: the public roots alone, as before there was one.
+func Bundle(public string) string {
+	own, err := os.ReadFile(filepath.Join(Dir, file))
+	if errors.Is(err, fs.ErrNotExist) {
+		return public
+	}
+	path := ""
+	if err == nil {
+		path, err = bundle(public, own)
+	}
+	if err != nil {
+		slog.Warn("own certificate authority: no bundle with it; the public roots only", "err", err)
+		return public
+	}
+	return path
+}
+
+// bundle writes public's roots and then own into BundleDir, atomically.
+func bundle(public string, own []byte) (string, error) {
+	if block, _ := pem.Decode(own); block == nil || block.Type != "CERTIFICATE" {
+		return "", errors.New("the saved certificate is not PEM")
+	}
+	roots, err := os.ReadFile(public)
+	if err != nil {
+		return "", err
+	}
+	if err := os.MkdirAll(BundleDir, 0o755); err != nil {
+		return "", err
+	}
+	f, err := os.CreateTemp(BundleDir, bundleFile+"-*.tmp")
+	if err != nil {
+		return "", err
+	}
+	// Readable by the program it is for, which runs as a user of its own (feature/video).
+	err = f.Chmod(0o644)
+	if err == nil {
+		_, err = f.Write(append(append(bytes.TrimRight(roots, "\n"), '\n'), own...))
+	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	path := filepath.Join(BundleDir, bundleFile)
+	if err == nil {
+		err = os.Rename(f.Name(), path)
+	}
+	if err != nil {
+		_ = os.Remove(f.Name())
+		return "", err
+	}
+	return path, nil
+}
+
+// Check is the certificate in text when it is one certificate authority's certificate, in force at now:
+// one PEM block of type CERTIFICATE and nothing else, that parses, says it is a CA and is in force.
+// A private key is refused before anything else is looked at, and never repeated back.
+func Check(text string, now time.Time) (*x509.Certificate, error) {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return nil, errors.New("paste the certificate, from -----BEGIN CERTIFICATE----- to -----END CERTIFICATE-----")
+	}
+	if len(text) > MaxPEM {
+		return nil, fmt.Errorf("that is longer than one certificate (%d KB at most)", MaxPEM>>10)
+	}
+	// Looked for in the text, not in what decodes, so that a key pasted in part is refused too.
+	if strings.Contains(text, "PRIVATE KEY") {
+		return nil, errors.New("that holds a private key, which never leaves where it is kept: paste only the certificate")
+	}
+	// One BEGIN, and the text starting with it, is the one block pem.Decode finds or nothing: it passes
+	// over a block it cannot read, and would take the next.
+	if strings.Count(text, "-----BEGIN ") > 1 {
+		return nil, errors.New("there is more than one certificate, or something after it: paste only the certificate authority's own")
+	}
+	block, rest := pem.Decode([]byte(text))
+	switch {
+	case block == nil || !strings.HasPrefix(text, "-----BEGIN "):
+		return nil, errors.New("that is not a PEM certificate, which starts with -----BEGIN CERTIFICATE-----")
+	case block.Type != "CERTIFICATE":
+		return nil, fmt.Errorf("that is a %s, not a certificate", block.Type)
+	case len(bytes.TrimSpace(rest)) > 0:
+		return nil, errors.New("there is more than one certificate, or something after it: paste only the certificate authority's own")
+	}
+	c, err := x509.ParseCertificate(block.Bytes)
+	if err != nil {
+		return nil, fmt.Errorf("the certificate does not parse: %v", err)
+	}
+	if !c.BasicConstraintsValid || !c.IsCA {
+		return nil, errors.New("that is not a certificate authority's certificate (its basic constraints do not say CA): paste the authority that issued it")
+	}
+	if now.After(c.NotAfter) {
+		return nil, fmt.Errorf("that certificate expired on %s", c.NotAfter.UTC().Format(time.DateOnly))
+	}
+	if now.Before(c.NotBefore) {
+		return nil, fmt.Errorf("that certificate is not valid until %s", c.NotBefore.UTC().Format(time.DateOnly))
+	}
+	return c, nil
+}
+
+// describe is a certificate as the page shows it.
+func describe(c *x509.Certificate) Authority {
+	sum := sha512.Sum384(c.Raw)
+	hex := make([]string, len(sum))
+	for i, b := range sum {
+		hex[i] = fmt.Sprintf("%02X", b)
+	}
+	return Authority{Subject: c.Subject.String(), SHA384: strings.Join(hex, ":"), NotAfter: c.NotAfter}
+}

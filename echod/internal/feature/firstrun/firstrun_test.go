@@ -147,7 +147,7 @@ func TestResetClearsForSomeoneElse(t *testing.T) {
 	restart = func() { restarted <- struct{}{} }
 	t.Cleanup(func() { restart = was })
 
-	for _, f := range []string{"psk", "name", "phone.json", "phone-contacts.json", "hass.json", "photos/a.jpg", "ssh/authorized_keys", "models/okay_nabu.tflite", "mac"} {
+	for _, f := range []string{"psk", "name", "phone.json", "phone-contacts.json", "hass.json", "photos/a.jpg", "ssh/authorized_keys", "own-ca/ca.pem", "models/okay_nabu.tflite", "mac"} {
 		p := filepath.Join(dir, f)
 		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
 			t.Fatal(err)
@@ -179,7 +179,7 @@ func TestResetClearsForSomeoneElse(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dir, "reset")); !os.IsNotExist(err) {
 		t.Errorf("the reset marker is still there: %v", err)
 	}
-	for _, gone := range []string{"psk", "name", "phone.json", "phone-contacts.json", "hass.json", "photos", "ssh"} {
+	for _, gone := range []string{"psk", "name", "phone.json", "phone-contacts.json", "hass.json", "photos", "ssh", "own-ca"} {
 		if _, err := os.Stat(filepath.Join(dir, gone)); !os.IsNotExist(err) {
 			t.Errorf("%s is still there", gone)
 		}

@@ -16,6 +16,8 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/HuskerMinion/techo5/echod/internal/lib/ownca"
 )
 
 // ffmpegPath is the decoder, when the tests set one; else TECHO5_FFMPEG names it (a test daemon run
@@ -100,8 +102,8 @@ var (
 	vp9Decoder = []byte("Invalid compressed header size")
 )
 
-// caFile is where the image keeps the certificate authorities, for https.
-const caFile = "/etc/ssl/certs/ca-certificates.crt"
+// caFile is where the image keeps the certificate authorities, for https. A variable for the tests.
+var caFile = "/etc/ssl/certs/ca-certificates.crt"
 
 // Installed is whether this image carries the decoder: an older image offers the switches but plays
 // nothing.
@@ -306,9 +308,11 @@ func probe(ctx context.Context, url string, insecure bool, proxy string) (Info, 
 // probeTimeout is how long the address has to say what it is.
 const probeTimeout = 20 * time.Second
 
+// caFileIf is the bundle the decoder checks https against: the image's, with a certificate authority
+// of the owner's own after its roots when one is saved (lib/ownca), or none on an image without one.
 func caFileIf() string {
 	if _, err := os.Stat(caFile); err == nil {
-		return caFile
+		return ownca.Bundle(caFile)
 	}
 	return ""
 }

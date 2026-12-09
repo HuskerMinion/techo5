@@ -57,6 +57,7 @@ var personal = []string{
 	"netbird",                // what the built-in NetBird left: its peer, for the add-on's migrate (#580)
 	"tessera-layout.json",    // the Tessera dashboard's layout
 	"ntp-server",             // the home's time server
+	"own-ca",                 // the home's own certificate authority
 	"timezone",               // the time zone chosen here, which follows Home Assistant again
 	"localtime",              //   and its zone file
 	"timezone-set-here",      //   and that it was chosen here

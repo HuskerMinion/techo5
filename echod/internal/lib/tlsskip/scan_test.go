@@ -17,7 +17,7 @@ const tlsskipImportPath = "github.com/HuskerMinion/techo5/echod/internal/lib/tls
 // notWrapped lists every non-test http.Transport literal under echod/internal that intentionally
 // stays outside the "Skip certificate checks" switch, keyed by "<relpath>:<decl>".
 var notWrapped = map[string]string{
-	"update/trust.go:client":                    "updates believe only the release key",
+	"update/trust.go:RoundTrip":                 "updates believe only the release key and the image's own roots, never the switch or the owner's CA",
 	"feature/tailscale/localapi.go:newLocalAPI": "unix socket",
 	"lib/reolink/reolink.go:client":             "pinned certificate",
 	"feature/detect/clipsend.go:clientFor":      "owner-pinned certificate; uploads private audio",

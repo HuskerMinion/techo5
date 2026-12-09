@@ -4,11 +4,15 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/tls"
+	"crypto/x509"
 	"encoding/base64"
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -19,13 +23,12 @@ import (
 var releaseKey = "KVUuQUbhyKwPBbIneqFEvXYSI+3Hkfu/heCTy5YNVMk="
 
 // client is the updater's own HTTP client. Not wrapped with tlsskip: updates believe only the
-// release key, so the diagnostics switch that skips certificate checks never reaches here.
+// release key, so the diagnostics switch that skips certificate checks never reaches here. Nor does a
+// certificate authority of the owner's own (lib/ownca), which the rest of the device trusts:
+// certificates are checked against the image's own roots only (publicRoots), so what can vouch for a
+// release, an image or the add-on catalog is what the image came with.
 var client = &http.Client{
-	Transport: &http.Transport{
-		Proxy:               http.ProxyFromEnvironment,
-		TLSClientConfig:     &tls.Config{MinVersion: tls.VersionTLS12},
-		TLSHandshakeTimeout: 15 * time.Second,
-	},
+	Transport: &publicTransport{},
 	// A release asset on GitHub answers with a redirect to its CDN, and a resumed download has to
 	// arrive there still asking for the rest rather than the whole. Go carries the header over on its
 	// own; this makes it so whatever the default becomes.
@@ -43,6 +46,88 @@ var client = &http.Client{
 		}
 		return nil
 	},
+}
+
+// publicTransport is the updater's transport, checking certificates against publicRoots. It is made the
+// first time it is used rather than as echod starts: reading the roots is a few hundred certificates
+// parsed, for a check made a few times a day.
+type publicTransport struct {
+	once sync.Once
+	t    *http.Transport
+	err  error
+}
+
+func (p *publicTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	p.once.Do(func() {
+		roots, err := publicRoots()
+		if err != nil {
+			p.err = fmt.Errorf("update: no root certificates to check the server with: %w", err)
+		}
+		// Not wrapped with tlsskip: see client.
+		p.t = &http.Transport{
+			Proxy:               http.ProxyFromEnvironment,
+			TLSClientConfig:     &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: roots},
+			TLSHandshakeTimeout: 15 * time.Second,
+		}
+	})
+	if p.err != nil && req.URL.Scheme == "https" {
+		if req.Body != nil {
+			_ = req.Body.Close()
+		}
+		return nil, p.err
+	}
+	return p.t.RoundTrip(req)
+}
+
+// The image's own roots, where crypto/x509 would find them, less anything added on the device: the
+// first of the bundle files crypto/x509 looks for on Linux (crypto/x509/root_linux.go), and on Android
+// the platform's store, never the folder of certificates the user added there. Not SSL_CERT_FILE or
+// SSL_CERT_DIR, which android/setup and lib/ownca set for the rest of the daemon. Variables for the
+// tests.
+var (
+	publicRootFiles = []string{
+		"/etc/ssl/certs/ca-certificates.crt",
+		"/etc/pki/tls/certs/ca-bundle.crt",
+		"/etc/ssl/ca-bundle.pem",
+		"/etc/pki/tls/cacert.pem",
+		"/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem",
+		"/etc/ssl/cert.pem",
+	}
+	publicRootDirs = func() []string {
+		if onAndroid() {
+			return []string{"/system/etc/security/cacerts"}
+		}
+		return nil
+	}
+)
+
+// publicRoots reads the image's own roots into a pool of their own. A pool with nothing in it is an
+// error: every certificate would be refused, and the reason would read as the server's fault.
+func publicRoots() (*x509.CertPool, error) {
+	pool := x509.NewCertPool()
+	var found bool
+	for _, f := range publicRootFiles {
+		b, err := os.ReadFile(f)
+		if err == nil {
+			found = pool.AppendCertsFromPEM(b) || found
+			break
+		}
+	}
+	for _, dir := range publicRootDirs() {
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			continue
+		}
+		for _, e := range entries {
+			if b, err := os.ReadFile(filepath.Join(dir, e.Name())); err == nil {
+				found = pool.AppendCertsFromPEM(b) || found
+			}
+		}
+	}
+	if !found {
+		return nil, errors.New("none found")
+	}
+	return pool, nil
 }
 
 // clockSet is how an unset clock is recognized: this kernel starts in 1970 and NTP corrects it a

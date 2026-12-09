@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/HuskerMinion/techo5/echod/internal/android/prop"
+	"github.com/HuskerMinion/techo5/echod/internal/android/setup"
 	"github.com/HuskerMinion/techo5/echod/internal/component"
 	_ "github.com/HuskerMinion/techo5/echod/internal/component/all"
 	"github.com/HuskerMinion/techo5/echod/internal/config"
@@ -49,6 +50,10 @@ func Run(ctx context.Context) error {
 	// A reset for someone else asked for at the last run wipes the name first, so the device comes
 	// back named from its MAC rather than announcing the old home's name until the next restart.
 	firstrun.BeforeConfig()
+	// Where the root certificates are found, before anything can connect: crypto/x509 reads them at the
+	// first certificate checked and never again, and restoring the components below can already reach
+	// out. After the wipe above, so a certificate authority a reset took away is not trusted again.
+	setup.ApplyRoots()
 	config.Started(config.Device{
 		Name: name(),
 		Addr: listenAddr(),

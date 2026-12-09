@@ -486,6 +486,8 @@ var doneSaid = map[string]string{
 	"restarting": "web_storage_done_restarting",
 	"freed":      "web_libraries_done_freed",
 	"restored":   "web_wakewords_done_restored",
+	"ca-saved":   "web_ownca_done_saved",
+	"ca-removed": "web_ownca_done_removed",
 }
 
 // doneWords is what the page says for a redirect's code; anything else is a save.
@@ -538,6 +540,10 @@ func doneCode(what string, r *http.Request) string {
 		return "reached"
 	case "wakeclips-trust":
 		return "trusted"
+	case "ownca":
+		return "ca-saved"
+	case "ownca-remove":
+		return "ca-removed"
 	case "addon-settings":
 		if r.PostFormValue("test") != "" {
 			return "tested"
@@ -727,6 +733,7 @@ func (f *Feature) drawTab(ctx context.Context, w http.ResponseWriter, token, tab
 			addressSection(w, token)
 		}
 		timeServerSection(w, token)
+		ownCASection(w, token)
 		wallClockSection(w, token)
 	case "privacy":
 		lockSection(w, token)

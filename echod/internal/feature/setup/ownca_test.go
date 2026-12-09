@@ -1,0 +1,182 @@
+package setup
+
+import (
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/pem"
+	"html"
+	"math/big"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/HuskerMinion/techo5/echod/internal/lib/ownca"
+)
+
+// ownCATest keeps the authority in a folder of the test's own and counts the restarts asked for.
+func ownCATest(t *testing.T) *[]string {
+	t.Helper()
+	dir, bundles, restart := ownca.Dir, ownca.BundleDir, restartForOwnCA
+	t.Cleanup(func() { ownca.Dir, ownca.BundleDir, restartForOwnCA = dir, bundles, restart })
+	ownca.Dir = filepath.Join(t.TempDir(), "own-ca")
+	ownca.BundleDir = filepath.Join(t.TempDir(), "run")
+	var restarts []string
+	restartForOwnCA = func(why string) { restarts = append(restarts, why) }
+	return &restarts
+}
+
+// testCA is a certificate authority's certificate as PEM, and its key as PEM.
+func testCA(t *testing.T, ca bool) (cert, key string) {
+	t.Helper()
+	return testCAUntil(t, ca, time.Now().AddDate(1, 0, 0))
+}
+
+// testCAUntil is testCA, expiring at until.
+func testCAUntil(t *testing.T, ca bool, until time.Time) (cert, key string) {
+	t.Helper()
+	k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "Home CA <b>", Organization: []string{"Home"}},
+		NotBefore: until.AddDate(-2, 0, 0), NotAfter: until,
+		BasicConstraintsValid: true, IsCA: ca, KeyUsage: x509.KeyUsageCertSign | x509.KeyUsageDigitalSignature,
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &k.PublicKey, k)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kd, err := x509.MarshalPKCS8PrivateKey(k)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})),
+		string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: kd}))
+}
+
+// The authority is saved and removed on the Network tab, shown with its subject and SHA-384, and each
+// change restarts the daemon to take effect. What is refused is said, saves nothing and restarts nothing.
+func TestOwnCertificateAuthorityOnTheNetworkTab(t *testing.T) {
+	restarts := ownCATest(t)
+	f, c := in(t)
+	cert, key := testCA(t, true)
+	leaf, _ := testCA(t, false)
+
+	for name, bad := range map[string]string{
+		"not PEM":            "hello",
+		"a private key":      cert + key,
+		"not an authority":   leaf,
+		"two certificates":   cert + cert,
+		"nothing pasted":     "",
+		"the key on its own": key,
+	} {
+		to := post(t, f, c, url.Values{"what": {"ownca"}, "pem": {bad}})
+		if to.Query().Get("problem") == "" {
+			t.Errorf("%s: taken", name)
+		}
+		if strings.Contains(to.String(), "PRIVATE") {
+			t.Errorf("%s: the key came back in the address", name)
+		}
+	}
+	if len(*restarts) != 0 {
+		t.Errorf("refusals restarted: %v", *restarts)
+	}
+	if _, err := ownca.Saved(); err == nil {
+		t.Fatal("a refused certificate was saved")
+	}
+	// A refused form is put back on the page, except what was pasted: a key may be in it.
+	back := post(t, f, c, url.Values{"what": {"ownca"}, "pem": {cert + key}})
+	if body := get(f, back.RequestURI(), c).Body.String(); !strings.Contains(body, `id="refill"`) || strings.Contains(body, "PRIVATE KEY-----") {
+		t.Error("the refused form is not given back, or is with the private key pasted in it")
+	}
+
+	to := post(t, f, c, url.Values{"what": {"ownca"}, "pem": {cert}})
+	if p := to.Query().Get("problem"); p != "" {
+		t.Fatalf("a good authority was refused: %s", p)
+	}
+	if to.Query().Get("tab") != "network" || to.Query().Get("saved") != "ca-saved" {
+		t.Errorf("came back to %s", to)
+	}
+	if len(*restarts) != 1 {
+		t.Errorf("restarts after saving: %v", *restarts)
+	}
+	a, err := ownca.Saved()
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := get(f, "/setup?tab=network&open=ownca", c).Body.String()
+	// The subject is the certificate's to say: escaped wherever the page shows it. RFC 2253 writes the
+	// name's < as \<, so an unescaped one shows as <b\>.
+	for _, want := range []string{"<strong>" + html.EscapeString(a.Subject) + "</strong>", a.SHA384, `value="ownca-remove"`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the page does not show %q", want)
+		}
+	}
+	if strings.Contains(body, `<b\>`) {
+		t.Error("the subject is written into the page unescaped")
+	}
+
+	to = post(t, f, c, url.Values{"what": {"ownca-remove"}})
+	if p := to.Query().Get("problem"); p != "" || to.Query().Get("saved") != "ca-removed" {
+		t.Errorf("removing: %s", to)
+	}
+	if _, err := ownca.Saved(); err == nil {
+		t.Error("still saved after Remove")
+	}
+	if len(*restarts) != 2 {
+		t.Errorf("restarts after removing: %v", *restarts)
+	}
+	if body := get(f, "/setup?tab=network", c).Body.String(); strings.Contains(body, `value="ownca-remove"`) {
+		t.Error("Remove is offered with nothing saved")
+	}
+}
+
+// A paste too long is refused for being too long, even when every byte of it is escaped in the form,
+// rather than for the form being too big.
+func TestAPasteTooLongIsSaidSo(t *testing.T) {
+	ownCATest(t)
+	f, c := in(t)
+	to := post(t, f, c, url.Values{"what": {"ownca"}, "pem": {strings.Repeat("/", ownca.MaxPEM+1)}})
+	if p := to.Query().Get("problem"); !strings.Contains(p, "longer than one certificate") {
+		t.Errorf("a paste too long: %q", p)
+	}
+}
+
+// The card says when the saved authority expires within ownCAWarnWithin, as a warning, and once it has
+// expired, as a fault; further off, it says neither.
+func TestTheCardSaysWhenTheAuthorityExpires(t *testing.T) {
+	ownCATest(t)
+	f, c := in(t)
+	if err := os.MkdirAll(ownca.Dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	const soon, expired = `<p class="note warn">It expires on `, `<p class="bad">It expired on `
+	for _, tc := range []struct {
+		name               string
+		until              time.Time
+		wantSoon, wantGone bool
+	}{
+		{"in force for long", time.Now().Add(ownCAWarnWithin + 7*24*time.Hour), false, false},
+		{"expiring soon", time.Now().Add(ownCAWarnWithin - 7*24*time.Hour), true, false},
+		{"expired", time.Now().AddDate(0, 0, -3), false, true},
+	} {
+		cert, _ := testCAUntil(t, true, tc.until)
+		if err := os.WriteFile(filepath.Join(ownca.Dir, "ca.pem"), []byte(cert), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		body := get(f, "/setup?tab=network&open=ownca", c).Body.String()
+		if got := strings.Contains(body, soon); got != tc.wantSoon {
+			t.Errorf("%s: the warning that it expires soon is there: %v", tc.name, got)
+		}
+		if got := strings.Contains(body, expired); got != tc.wantGone {
+			t.Errorf("%s: the note that it has expired is there: %v", tc.name, got)
+		}
+	}
+}

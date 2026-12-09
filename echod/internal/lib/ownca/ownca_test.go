@@ -1,0 +1,407 @@
+package ownca
+
+import (
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/sha512"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/pem"
+	"errors"
+	"fmt"
+	"io/fs"
+	"math/big"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+// cert makes a certificate: a CA's when parent is nil or ca is set, signed by parent's key when there is
+// one and by its own otherwise. It returns the certificate and its key.
+func cert(t *testing.T, cn string, ca bool, from, to time.Time, parent *x509.Certificate, parentKey *ecdsa.PrivateKey) (*x509.Certificate, *ecdsa.PrivateKey) {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl := &x509.Certificate{
+		SerialNumber:          big.NewInt(time.Now().UnixNano()),
+		Subject:               pkix.Name{CommonName: cn, Organization: []string{"Home"}},
+		NotBefore:             from,
+		NotAfter:              to,
+		BasicConstraintsValid: true,
+		IsCA:                  ca,
+		KeyUsage:              x509.KeyUsageDigitalSignature,
+		DNSNames:              []string{"ha.home.arpa"},
+	}
+	if ca {
+		tmpl.KeyUsage |= x509.KeyUsageCertSign
+		tmpl.DNSNames = nil
+	} else {
+		tmpl.ExtKeyUsage = []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}
+	}
+	if parent == nil {
+		parent, parentKey = tmpl, key
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, parent, &key.PublicKey, parentKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := x509.ParseCertificate(der)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c, key
+}
+
+func pemOf(c *x509.Certificate) string {
+	return string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: c.Raw}))
+}
+
+func keyPEM(t *testing.T, k *ecdsa.PrivateKey) string {
+	t.Helper()
+	der, err := x509.MarshalPKCS8PrivateKey(k)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}))
+}
+
+// useDir keeps the saved certificate, and the bundle made with it, in folders of the test's own.
+func useDir(t *testing.T) {
+	t.Helper()
+	was, wasBundle := Dir, BundleDir
+	Dir = filepath.Join(t.TempDir(), "own-ca")
+	BundleDir = filepath.Join(t.TempDir(), "run")
+	t.Cleanup(func() { Dir, BundleDir = was, wasBundle })
+}
+
+var now = time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+
+func TestCheckRefusesWhatIsNotOneCertificateAuthority(t *testing.T) {
+	ca, caKey := cert(t, "Home CA", true, now.AddDate(-1, 0, 0), now.AddDate(5, 0, 0), nil, nil)
+	other, _ := cert(t, "Other CA", true, now.AddDate(-1, 0, 0), now.AddDate(5, 0, 0), nil, nil)
+	leaf, _ := cert(t, "ha.home.arpa", false, now.AddDate(-1, 0, 0), now.AddDate(1, 0, 0), ca, caKey)
+	expired, _ := cert(t, "Old CA", true, now.AddDate(-6, 0, 0), now.AddDate(-1, 0, 0), nil, nil)
+	ahead, _ := cert(t, "New CA", true, now.AddDate(0, 0, 1), now.AddDate(5, 0, 0), nil, nil)
+
+	for _, tc := range []struct{ name, text, says string }{
+		{"nothing", "  \n", "paste the certificate"},
+		{"not PEM", "MIIBszCCAVmgAwIBAgIUQ", "not a PEM certificate"},
+		{"text before it", "Certificate:\n    Data:\n" + pemOf(ca), "not a PEM certificate"},
+		{"a broken certificate", "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n", "does not parse"},
+		{"a private key alone", keyPEM(t, caKey), "private key"},
+		{"a certificate with its key", pemOf(ca) + keyPEM(t, caKey), "private key"},
+		{"a key cut short", pemOf(ca) + "-----BEGIN EC PRIVATE KEY-----\nMHcCAQEE", "private key"},
+		{"two certificates", pemOf(ca) + pemOf(other), "more than one certificate"},
+		{"a chain", pemOf(leaf) + pemOf(ca), "more than one certificate"},
+		{"something after it", pemOf(ca) + "and a note", "more than one certificate, or something after it"},
+		{"a public key", "-----BEGIN PUBLIC KEY-----\nAAAA\n-----END PUBLIC KEY-----\n", "PUBLIC KEY, not a certificate"},
+		{"a server's certificate", pemOf(leaf), "not a certificate authority"},
+		{"an expired authority", pemOf(expired), "expired on"},
+		{"an authority not yet valid", pemOf(ahead), "not valid until"},
+		{"too long", pemOf(ca) + strings.Repeat("A", MaxPEM), "longer than one certificate"},
+		{"a broken certificate before a good one", "-----BEGIN CERTIFICATE-----\n!!!!\n-----END CERTIFICATE-----\n" + pemOf(ca), "more than one certificate"},
+		{"a good one after a note", pemOf(ca) + "\n-----BEGIN NOTE-----\n", "more than one certificate"},
+	} {
+		c, err := Check(tc.text, now)
+		if err == nil {
+			t.Errorf("%s: taken (%v)", tc.name, c.Subject)
+			continue
+		}
+		if !strings.Contains(err.Error(), tc.says) {
+			t.Errorf("%s: %q, want it to say %q", tc.name, err, tc.says)
+		}
+		if strings.Contains(err.Error(), "MHcCAQEE") || strings.Contains(err.Error(), "BEGIN EC PRIVATE") {
+			t.Errorf("%s: the refusal repeats the key: %q", tc.name, err)
+		}
+	}
+}
+
+func TestCheckTakesACertificateAuthority(t *testing.T) {
+	ca, _ := cert(t, "Home CA", true, now.AddDate(-1, 0, 0), now.AddDate(5, 0, 0), nil, nil)
+	for name, text := range map[string]string{
+		"as it is":           pemOf(ca),
+		"with Windows lines": strings.ReplaceAll(pemOf(ca), "\n", "\r\n"),
+		"with space around":  "\n\n  " + pemOf(ca) + "\n\n",
+	} {
+		c, err := Check(text, now)
+		if err != nil {
+			t.Errorf("%s: refused: %v", name, err)
+			continue
+		}
+		if !c.Equal(ca) {
+			t.Errorf("%s: another certificate came back", name)
+		}
+	}
+	// One made a minute ago is taken, and saved.
+	useDir(t)
+	fresh, _ := cert(t, "New CA", true, now.Add(-time.Minute), now.AddDate(5, 0, 0), nil, nil)
+	if _, err := Save(pemOf(fresh), now); err != nil {
+		t.Errorf("an authority valid from a minute ago was refused: %v", err)
+	}
+}
+
+func TestSaveShowsSubjectAndFingerprint(t *testing.T) {
+	useDir(t)
+	ca, _ := cert(t, "Home CA", true, now.AddDate(-1, 0, 0), now.AddDate(5, 0, 0), nil, nil)
+	got, err := Save(pemOf(ca), now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := sha512.Sum384(ca.Raw)
+	var want []string
+	for _, b := range sum {
+		want = append(want, fmt.Sprintf("%02X", b))
+	}
+	if got.SHA384 != strings.Join(want, ":") {
+		t.Errorf("fingerprint %s, want %s", got.SHA384, strings.Join(want, ":"))
+	}
+	if got.Subject != "CN=Home CA,O=Home" {
+		t.Errorf("subject %q", got.Subject)
+	}
+	read, err := Saved()
+	if err != nil || read != got {
+		t.Errorf("read back %+v, %v; saved %+v", read, err, got)
+	}
+	// The folder crypto/x509 reads holds the certificate and nothing else.
+	entries, err := os.ReadDir(Dir)
+	if err != nil || len(entries) != 1 || entries[0].Name() != file {
+		t.Errorf("the folder holds %v (%v)", entries, err)
+	}
+	// And nothing is left beside it from the writing.
+	if beside, err := os.ReadDir(filepath.Dir(Dir)); err != nil || len(beside) != 1 {
+		t.Errorf("beside the folder: %v (%v)", beside, err)
+	}
+}
+
+func TestARefusedCertificateLeavesTheSavedOne(t *testing.T) {
+	useDir(t)
+	ca, caKey := cert(t, "Home CA", true, now.AddDate(-1, 0, 0), now.AddDate(5, 0, 0), nil, nil)
+	leaf, _ := cert(t, "ha.home.arpa", false, now.AddDate(-1, 0, 0), now.AddDate(1, 0, 0), ca, caKey)
+	saved, err := Save(pemOf(ca), now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{"not a certificate", pemOf(leaf), pemOf(ca) + keyPEM(t, caKey)} {
+		if _, err := Save(bad, now); err == nil {
+			t.Fatalf("saved %q", bad[:20])
+		}
+	}
+	if got, err := Saved(); err != nil || got != saved {
+		t.Errorf("after refusals: %+v, %v; want %+v", got, err, saved)
+	}
+	b, _ := os.ReadFile(filepath.Join(Dir, file))
+	if strings.Contains(string(b), "PRIVATE KEY") {
+		t.Error("a key reached the disk")
+	}
+}
+
+func TestRemove(t *testing.T) {
+	useDir(t)
+	if err := Remove(); err != nil {
+		t.Errorf("removing with none saved: %v", err)
+	}
+	if _, err := Saved(); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("none saved reads as %v", err)
+	}
+	ca, _ := cert(t, "Home CA", true, now.AddDate(-1, 0, 0), now.AddDate(5, 0, 0), nil, nil)
+	if _, err := Save(pemOf(ca), now); err != nil {
+		t.Fatal(err)
+	}
+	if err := Remove(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Saved(); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("after Remove: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(Dir, file)); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the certificate is still on disk: %v", err)
+	}
+}
+
+func TestTrustAddsTheFolderOnceAfterTheOthers(t *testing.T) {
+	useDir(t)
+	t.Setenv("SSL_CERT_DIR", "")
+
+	// With none saved, the environment is left as it was: unset stays unset, and a value stays.
+	if err := os.Unsetenv("SSL_CERT_DIR"); err != nil {
+		t.Fatal(err)
+	}
+	if err := Trust(); err != nil {
+		t.Fatal(err)
+	}
+	if got, set := os.LookupEnv("SSL_CERT_DIR"); set {
+		t.Errorf("with none saved, SSL_CERT_DIR was set to %q", got)
+	}
+	t.Setenv("SSL_CERT_DIR", "/system/etc/security/cacerts")
+	if err := Trust(); err != nil {
+		t.Fatal(err)
+	}
+	if got := os.Getenv("SSL_CERT_DIR"); got != "/system/etc/security/cacerts" {
+		t.Errorf("with none saved, SSL_CERT_DIR became %q", got)
+	}
+
+	ca, _ := cert(t, "Home CA", true, now.AddDate(-1, 0, 0), now.AddDate(5, 0, 0), nil, nil)
+	if _, err := Save(pemOf(ca), now); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("SSL_CERT_DIR", "")
+	if err := Trust(); err != nil {
+		t.Fatal(err)
+	}
+	want := strings.Join(append(append([]string{}, defaultDirs...), Dir), ":")
+	if got := os.Getenv("SSL_CERT_DIR"); got != want {
+		t.Errorf("with none set: %q, want %q", got, want)
+	}
+	if err := Trust(); err != nil {
+		t.Fatal(err)
+	}
+	if got := os.Getenv("SSL_CERT_DIR"); got != want {
+		t.Errorf("a second time: %q, want %q", got, want)
+	}
+
+	// What android/setup set is kept, in front.
+	t.Setenv("SSL_CERT_DIR", "/system/etc/security/cacerts:/data/misc/keychain/certs-added")
+	if err := Trust(); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := os.Getenv("SSL_CERT_DIR"), "/system/etc/security/cacerts:/data/misc/keychain/certs-added:"+Dir; got != want {
+		t.Errorf("after Android's: %q, want %q", got, want)
+	}
+}
+
+// Once Trust has run, crypto/x509's own roots take a certificate the saved authority issued: everything
+// that checks against them (a nil RootCAs) trusts it, with nothing else to change. This is the only test
+// here that reads the system roots, which crypto/x509 reads once.
+func TestTheSystemRootsTrustTheSavedAuthority(t *testing.T) {
+	useDir(t)
+	t.Setenv("SSL_CERT_DIR", "")
+	start := time.Now()
+	ca, caKey := cert(t, "Home CA", true, start.Add(-time.Hour), start.AddDate(1, 0, 0), nil, nil)
+	leaf, _ := cert(t, "ha.home.arpa", false, start.Add(-time.Hour), start.AddDate(1, 0, 0), ca, caKey)
+	if _, err := Save(pemOf(ca), start); err != nil {
+		t.Fatal(err)
+	}
+	if err := Trust(); err != nil {
+		t.Fatal(err)
+	}
+	pool, err := x509.SystemCertPool()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := leaf.Verify(x509.VerifyOptions{DNSName: "ha.home.arpa", Roots: pool}); err != nil {
+		t.Errorf("a certificate from the saved authority does not verify: %v", err)
+	}
+}
+
+// A program that reads one bundle file (ffmpeg) gets the image's with no authority saved, and with one a
+// bundle of the image's roots first and the authority after them, made afresh, outside the folder
+// crypto/x509 reads, and gone with Remove; a start with none saved (after a reset) clears one left.
+func TestBundleForAProgramThatReadsOneFile(t *testing.T) {
+	useDir(t)
+	start := time.Now()
+	public, publicKey := cert(t, "Public Root", true, start.Add(-time.Hour), start.AddDate(1, 0, 0), nil, nil)
+	publicLeaf, _ := cert(t, "ha.home.arpa", false, start.Add(-time.Hour), start.AddDate(1, 0, 0), public, publicKey)
+	own, ownKey := cert(t, "Home CA", true, start.Add(-time.Hour), start.AddDate(1, 0, 0), nil, nil)
+	ownLeaf, _ := cert(t, "ha.home.arpa", false, start.Add(-time.Hour), start.AddDate(1, 0, 0), own, ownKey)
+	image := filepath.Join(t.TempDir(), "ca-certificates.crt")
+	if err := os.WriteFile(image, []byte(pemOf(public)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	made := filepath.Join(BundleDir, bundleFile)
+
+	if got := Bundle(image); got != image {
+		t.Errorf("with none saved: %s, want the image's", got)
+	}
+	if _, err := os.Stat(made); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("with none saved a bundle was made: %v", err)
+	}
+
+	if _, err := Save(pemOf(own), start); err != nil {
+		t.Fatal(err)
+	}
+	got := Bundle(image)
+	if got != made || filepath.Dir(got) == Dir {
+		t.Fatalf("with one saved: %s, want %s", got, made)
+	}
+	b, err := os.ReadFile(got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(string(b), pemOf(public)) || !strings.HasSuffix(string(b), pemOf(own)) {
+		t.Errorf("the bundle is not the image's roots and then the authority:\n%s", b)
+	}
+	pool := x509.NewCertPool()
+	pool.AppendCertsFromPEM(b)
+	for name, leaf := range map[string]*x509.Certificate{"public": publicLeaf, "own": ownLeaf} {
+		if _, err := leaf.Verify(x509.VerifyOptions{DNSName: "ha.home.arpa", Roots: pool}); err != nil {
+			t.Errorf("the bundle refuses a certificate from the %s authority: %v", name, err)
+		}
+	}
+	if entries, _ := os.ReadDir(BundleDir); len(entries) != 1 {
+		t.Errorf("beside the bundle: %v", entries)
+	}
+
+	// Made afresh: the image's roots as they are now.
+	other, _ := cert(t, "Public Root 2", true, start.Add(-time.Hour), start.AddDate(1, 0, 0), nil, nil)
+	if err := os.WriteFile(image, []byte(pemOf(other)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(Bundle(image)); !strings.HasPrefix(string(b), pemOf(other)) {
+		t.Error("the bundle kept the image's old roots")
+	}
+
+	if err := Remove(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(made); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the bundle outlived Remove: %v", err)
+	}
+	if got := Bundle(image); got != image {
+		t.Errorf("after Remove: %s, want the image's", got)
+	}
+
+	// A reset removes the folder with the daemon stopped; the next start, with none saved, the bundle.
+	if err := os.WriteFile(made, b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("SSL_CERT_DIR", "")
+	if err := Trust(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(made); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("a bundle left from a removed authority outlived a start: %v", err)
+	}
+}
+
+// A save a power cut stopped leaves its file beside the folder; the next start clears it, with a
+// certificate saved or none (as after a reset, which removes the folder only).
+func TestAStartClearsASaveCutShort(t *testing.T) {
+	useDir(t)
+	t.Setenv("SSL_CERT_DIR", "")
+	ca, _ := cert(t, "Home CA", true, now.AddDate(-1, 0, 0), now.AddDate(5, 0, 0), nil, nil)
+	for _, saved := range []bool{false, true} {
+		if saved {
+			if _, err := Save(pemOf(ca), now); err != nil {
+				t.Fatal(err)
+			}
+		}
+		left := filepath.Join(filepath.Dir(Dir), filepath.Base(Dir)+"-123456.tmp")
+		if err := os.WriteFile(left, []byte(pemOf(ca)[:40]), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := Trust(); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Stat(left); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("saved %v: a save cut short is still there: %v", saved, err)
+		}
+	}
+	if _, err := Saved(); err != nil {
+		t.Errorf("the saved certificate went with it: %v", err)
+	}
+}
