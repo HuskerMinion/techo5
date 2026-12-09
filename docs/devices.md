@@ -167,6 +167,11 @@ Key: `✓` supported, `✗` not supported / not compiled, `?` not present or not
 - **Bootloader & kernel size limits:** Upstream `lk2nd` releases crash on the stock bootloader; use the signed no-QCDT build compiled with `arm-none-eabi-gcc` (Linux GCC builds hang). The uncompressed kernel must stay under 32 MiB in memory for `lk2nd` `extlinux`.
 - **DSP, video, and mic quirks:** `q6asm-dai` playback stalls across stop/start without kernel patches `0001`–`0003`. The `venus` video decoder late IRQ panics at boot without patch `0006`. On later 2021 firmware, DMIC1 clips at −18 dBFS, so DMIC2 is mapped first.
 
+### MT8163 vendor kernel watchdog — Show 5 1st/2nd, Show 8 1st, Spot
+
+- **Unfed by user space, the kernel feeds it (checked 2026-12-09):** `mtk-wdt` comes up with a 31 s timeout, `nowayout=0`, and the kernel's own `watchdogd` thread feeds it while nothing has `/dev/watchdog` open. A frozen user space therefore never restarts the board: a Show 5 2nd gen (v1.6.69) sat with its daemon, screen ("bars across it") and network frozen for 4 h 20 m, kernel alive, until it was unplugged, and the power cut cleared pstore. Since v1.6.71 the daemon feeds `/dev/watchdog` itself on these boards (`lib/hwdog`): a frozen daemon restarts the board in 16-31 s with the boot reason `watchdog` and the console kept in `/data/techo5-linux/crash`, and a stop on purpose writes the magic close (`V`) so the board stays up (tested on a Spot: `kill -STOP` restarted it in 32 s; `killall techo5` did not).
+- **Fixed timeout, noisy feeds:** `WDIOC_SETTIMEOUT` does not change the 31 s, and every feed from user space logs `[WDK]: kick Ex WDT` (the kernel's own feeding does not), so the daemon feeds every 14.5 s. `kernel.hung_task_timeout_secs` is set to 10 there so tasks stuck in the kernel are reported before the restart.
+
 ### Android — TECHO5 Panel (`panel`)
 
 - **Seccomp kills `GOOS=linux` binaries:** Android's seccomp filter kills Go binaries built for `GOOS=linux` on `pidfd_open`; Panel must build with `GOOS=android`.

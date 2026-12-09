@@ -17,18 +17,22 @@ import (
 // Path is the watchdog's device node.
 var Path = "/dev/watchdog"
 
-// want is the timeout asked of the watchdog: long enough for the kernel to report the tasks that are
-// stuck (hungTaskSecs) before the board restarts, so the kept log says what froze.
+// want is the timeout asked of the watchdog, where its driver takes one: long enough for the kernel to
+// report the tasks that are stuck (hungTaskSecs) before the board restarts.
 const want = 60
 
 // hungTaskSecs is what the kernel's hung-task check is set to where the daemon feeds the watchdog:
-// the vendor kernels' 120 s would never be reached before the restart.
-const hungTaskSecs = 20
+// the vendor kernels' 120 s would never be reached before the restart, and the MT8163 watchdog will
+// not take a timeout longer than its 31 s, so a task stuck for 10 s is reported (in 10 to 20 s)
+// before the board restarts.
+const hungTaskSecs = 10
 
-// feedEvery is how often the watchdog is fed for a timeout of t seconds: a quarter of it, so a busy
-// moment never comes near it, and never less often than every second.
+// feedEvery is how often the watchdog is fed for a timeout of t seconds: a second short of half of
+// it, which leaves more than half the timeout for a busy moment, and never more often than every
+// second. Not more often than that: the MT8163 kernel logs every feed from user space ("[WDK]: kick
+// Ex WDT"), and each line pushes older ones out of dmesg and the pstore console (RAM, not flash).
 func feedEvery(t int) time.Duration {
-	d := time.Duration(t) * time.Second / 4
+	d := time.Duration(t)*time.Second/2 - time.Second
 	return max(d, time.Second)
 }
 

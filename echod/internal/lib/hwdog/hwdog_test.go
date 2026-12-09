@@ -9,7 +9,7 @@ func TestTheWatchdogIsFedWellInsideItsTimeout(t *testing.T) {
 	for _, c := range []struct {
 		t    int
 		want time.Duration
-	}{{60, 15 * time.Second}, {31, 7750 * time.Millisecond}, {2, time.Second}, {0, time.Second}} {
+	}{{60, 29 * time.Second}, {31, 14500 * time.Millisecond}, {2, time.Second}, {0, time.Second}} {
 		if got := feedEvery(c.t); got != c.want {
 			t.Errorf("feedEvery(%d) = %v, want %v", c.t, got, c.want)
 		}
