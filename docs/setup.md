@@ -2071,8 +2071,8 @@ came with the device off the device; words downloaded from Home Assistant aren't
 **Purge cache** in Home Assistant to clear unused words downloaded from Home Assistant — it leaves
 the stock words, words sent from the setup page, and any word currently in use alone). A removed
 stock word stays gone across reboots; **Put the stock words back** brings any missing stock words
-back from the image straight away without touching your own words (on TECHO5 Panel there is no
-on-device image copy, so only the removal markers are cleared there).
+back from the image straight away without touching your own words (on TECHO5 Panel they come back
+the next time the app starts).
 
 You can also replace a stock word with one of your own: sending a model whose phrase matches a stock
 word's id (for example "Hey Jarvis", `hey_jarvis`) replaces the stock file under that same id, so
