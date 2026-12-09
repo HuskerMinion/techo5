@@ -375,10 +375,9 @@ func securityRows(sv sheetView) []settingRow {
 	rows = append(rows, cameraTestRows()...)
 	rows = append(rows,
 		settingRow{id: "camweb", label: tr("camera_on_the_network"), sub: tr("no_login"), kind: ctlToggle, on: sec.Camera},
-		settingRow{id: "screenweb", label: tr("screen_on_the_network"), sub: tr("no_login"), kind: ctlToggle, on: sec.Screen})
+		settingRow{id: "screenweb", label: tr("screen_on_the_network"), sub: tr("no_login"), kind: ctlToggle, on: sec.Screen},
+		settingRow{id: "talkback", label: tr("talk_through_cameras"), sub: tr("talk_on_the_camera_page"), kind: ctlToggle, on: sec.TalkBack})
 	if layout.HasMicrophone() {
-		rows = append(rows, settingRow{id: "talkback", label: tr("talk_through_cameras"), sub: tr("talk_on_the_camera_page"),
-			kind: ctlToggle, on: sec.TalkBack})
 		rows = append(rows, settingRow{id: "takes", label: tr("record_takes_of_a_word"), sub: tr("on_the_setup_page_started_here"),
 			kind: ctlToggle, on: sec.Takes})
 		rows = append(rows, settingRow{id: "baby", label: tr("baby_monitor"), sub: tr("room_sound_in_a_browser_with_the_link"),

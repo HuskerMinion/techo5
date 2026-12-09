@@ -133,7 +133,9 @@ func Address(entity string) (addr, user, pass string, ok bool) {
 }
 
 // Available is whether this device can talk through cameras at all: a build with a camera page
-// (Here) on a device with microphones to talk with. The Skylight Calendar 15 has none.
+// (Here) on a device with microphones to talk with. The Skylight Calendar 15 has none, so its camera
+// page shows no Talk; its switch and setup card stay, since they also hold the cameras' RTSP picture
+// addresses (home.pictureAddress).
 func Available() bool { return Here && layout.HasMicrophone() }
 
 // Offered is whether the camera page shows Talk for entity: the device can talk, the switch is on and

@@ -18,7 +18,7 @@ import (
 // the list, and the login they share. A camera on the Reolink recorder above needs nothing here. The
 // password is never shown: it is written, or left alone.
 func talkBackSection(w http.ResponseWriter, token string) {
-	if !talkback.Available() {
+	if !talkback.Here {
 		return
 	}
 	c := config.Get()

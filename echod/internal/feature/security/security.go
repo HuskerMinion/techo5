@@ -95,10 +95,10 @@ func (f *Feature) Entities() []esphome.Entity {
 		out = append(out, f.camera)
 	}
 	if webPages {
-		out = append(out, f.screen, f.lockSw)
-		if layout.HasMicrophone() {
-			out = append(out, f.talk)
-		}
+		// Talk through cameras stays on a device with no microphone (the Skylight Calendar 15): the same
+		// switch lets it use the cameras' RTSP picture addresses; only the Talk button needs a microphone
+		// (talkback.Available).
+		out = append(out, f.screen, f.talk, f.lockSw)
 	}
 	// On a Dot too: its action button is the press that starts each recording.
 	if layout.HasMicrophone() {
