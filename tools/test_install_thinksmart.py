@@ -585,10 +585,10 @@ class Install(unittest.TestCase):
             self.install('--name', 'Office')
         self.assertEqual(self.writes(), [])
 
-    def put_resource_model(self, model):
+    def put_resource_model(self, model, at=0x4012CA):
         r = self.gpt.named('resource')
         with open(self.disk, 'r+b') as f:
-            f.seek(r.first * S + it.RESOURCE_MODEL_AT - 6)
+            f.seek(r.first * S + at - 6)
             f.write(b'\0\x01ab\0\0' + model + b'\0')
 
     def test_model_from_resource_when_devinfo_has_none(self):
@@ -601,6 +601,15 @@ class Install(unittest.TestCase):
         self.assertIn('its resource partition says ZA690000US', out)
         self.assertIn('unit: ZA690000US, serial TES***01', out)
         self.assertFalse(os.path.exists(os.path.join(self.d, 'work', 'thinksmart-resource.bin')))
+
+    def test_model_from_resource_at_the_stock_units_place(self):
+        # A stock unit had no model in devinfo and kept it 4 KiB earlier in resource than #682's.
+        with open(self.disk, 'r+b') as f:
+            f.seek(self.gpt.named('devinfo').first * S)
+            f.write(devinfo(SERIAL, ''))
+        self.put_resource_model(b'ZA690000US', at=0x4002CA)
+        out = self.install('--name', 'Office')
+        self.assertIn('its resource partition says ZA690000US', out)
 
     def test_no_model_anywhere_writes_nothing(self):
         with open(self.disk, 'r+b') as f:

@@ -491,17 +491,19 @@ def model_of(devinfo):
 
 
 # A unit whose devinfo lacks the model (one that ran another Android, such as LineageOS, keeps the serial
-# there but not the model) still has it in Lenovo's resource partition, where Lenovo's Rescue and Smart
-# Assistant reads it: at byte 0x4012CA on the units seen (#682). Only that sector is read, and only a
-# ZA69 model there is taken.
+# there but not the model, and a stock unit can lack it too) still has it in Lenovo's resource partition,
+# where Lenovo's Rescue and Smart Assistant reads it: at byte 0x4012CA on the units seen in #682 and at
+# 0x4002CA on a stock unit since, each 0x48 bytes after a "CD-18781" string. So the 8 KiB from 0x400000
+# are read, and only a ZA69 model there is taken.
 RESOURCE_PART = 'resource'
-RESOURCE_MODEL_AT = 0x4012CA
+RESOURCE_MODEL_FROM = 0x400000
+RESOURCE_MODEL_SECTORS = 16
 RESOURCE_MODEL_RE = re.compile(rb'(?<![A-Za-z0-9])(%s[A-Z0-9]{2,12})(?![A-Za-z0-9])' % MODEL_PREFIX.encode())
 
 
-def model_in_resource(sector):
-    """The ZA69 model in the resource partition's sector that holds RESOURCE_MODEL_AT, or None."""
-    m = RESOURCE_MODEL_RE.search(sector)
+def model_in_resource(data):
+    """The ZA69 model in the resource partition's sectors from RESOURCE_MODEL_FROM, or None."""
+    m = RESOURCE_MODEL_RE.search(data)
     return m.group(1).decode('ascii') if m else None
 
 
@@ -543,13 +545,13 @@ def unit_serial(edl, gpt, work):
 def resource_model(edl, gpt, work):
     """The model from the resource partition, for a unit whose devinfo has none; or None."""
     rp = gpt.named(RESOURCE_PART)
-    at = RESOURCE_MODEL_AT // SECTOR
-    if rp is None or rp.sectors <= at:
+    at = RESOURCE_MODEL_FROM // SECTOR
+    if rp is None or rp.sectors < at + RESOURCE_MODEL_SECTORS:
         return None
     path = os.path.join(work, 'thinksmart-resource.bin')
-    sector = edl.read(rp.first + at, 1, path)
+    data = edl.read(rp.first + at, RESOURCE_MODEL_SECTORS, path)
     os.remove(path)
-    model = model_in_resource(sector)
+    model = model_in_resource(data)
     if model:
         note("this unit's devinfo has no model; its resource partition says %s" % model)
     return model
