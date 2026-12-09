@@ -4,6 +4,7 @@ import (
 	"log/slog"
 	"math"
 	"sync/atomic"
+	"time"
 
 	"github.com/HuskerMinion/techo5/echod/internal/lib/aec"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/audio"
@@ -65,6 +66,41 @@ const refQuiet = 1e-7 * 32768 * 32768 / 4
 // covers it with room to spare, and rides across the pauses in a radio talk show.
 const refHold = Rate
 
+const (
+	// nearMinMS is the mean square per sample, at int16 scale, below which the canceller's output
+	// is too quiet to count as near-end speech: about -58 dBFS, above a quiet room's pre-leveler
+	// floor while still hearing speech from across the room (before leveling, speech can sit near
+	// -46 to -51 dBFS).
+	nearMinMS = 1.6e-6 * 32768 * 32768
+
+	// nearOverEcho is how far the built-in canceller's output (residual echo plus near-end speech)
+	// must exceed its echo estimate to count the frame as near-end speech: +3 dB (2x power).
+	nearOverEcho = 2.0
+
+	// nearOverRef is the fallback output-to-reference power ratio when the filter has not yet
+	// converged (best ERLE under nearMinERLE): +20 dB (100x power), above the highest physical
+	// speaker-to-mic coupling seen on any board (~+13 dB on Dot 3 at 26 dB mic gain).
+	nearOverRef = 100.0
+
+	// nearWebRTCRatio is the fraction of input power surviving WebRTC's canceller (outMS / inMS)
+	// that counts as near-end speech on a converged run: -6 dB (0.25x). WebRTC's suppressor can
+	// attenuate and phase-shift near-end speech, making sample-by-sample (mic - out)^2 unreliable,
+	// while pure far-end echo sits 20-45 dB down (outMS / inMS <= 0.01).
+	nearWebRTCRatio = 0.25
+
+	// nearMinERLE is the minimum best ERLE (thousandths of a dB, 3 dB) the canceller must have
+	// reached during the current run before its echo estimate is treated as converged.
+	nearMinERLE = 3000
+
+	// nearFrames is how many consecutive 20 ms frames (40 ms) must show near-end dominance before
+	// NearOverEcho latches, rejecting single-frame clicks or pops.
+	nearFrames = 2
+
+	// nearHold is how long NearOverEcho stays true after the last near-end frame: long enough to
+	// span from a wake or stop word's energy peak to its detection firing.
+	nearHold = 1200 * time.Millisecond
+)
+
 // canceller subtracts the playback loopback from one fixed acoustic path, and replaces the mix while it
 // runs.
 //
@@ -98,6 +134,12 @@ type canceller struct {
 
 	// active says whether the last frame had playback in it, which is when any of this happened.
 	active atomic.Bool
+
+	// nearAt is when the canceller last heard near-end energy clearly above its echo estimate, as
+	// Unix nanoseconds (zero is never). nearStreak counts consecutive qualifying frames (reader-only).
+	nearAt     atomic.Int64
+	nearStreak int
+	now        func() time.Time
 
 	// hold counts down the samples still to filter after the loopback went quiet. Reader-only.
 	hold int
@@ -295,6 +337,8 @@ func (c *canceller) apply(raw []byte, mic []int16) []int16 {
 				"best_db", float64(c.best.Load())/1000, "last_db", float64(c.erle.Load())/1000)
 			c.erle.Store(0)
 			c.best.Store(0)
+			c.nearAt.Store(0)
+			c.nearStreak = 0
 		}
 		return nil
 	}
@@ -318,6 +362,7 @@ func (c *canceller) apply(raw []byte, mic []int16) []int16 {
 	if erle > c.best.Load() {
 		c.best.Store(erle)
 	}
+	c.noteNear(mic, out, c.ref)
 
 	// The engines hand back a buffer of their own that the next block overwrites, and the caller runs
 	// the denoiser and the leveler over what this returns, so the block is moved somewhere they may
@@ -384,6 +429,73 @@ func (s *Source) ERLE() float64 {
 		return 0
 	}
 	return float64(s.cancel.erle.Load()) / 1000
+}
+
+// NearOverEcho reports whether the canceller is running and recently heard near-end energy clearly
+// above its echo estimate, so a call's far-end gate can let near-end wake and hang-up words through
+// while the far end is playing (for example a television at the far end, #948).
+func (s *Source) NearOverEcho() bool {
+	if s == nil || s.cancel == nil || !s.cancel.active.Load() {
+		return false
+	}
+	return s.cancel.nearOverEcho(s.cancel.clock())
+}
+
+func (c *canceller) clock() time.Time {
+	if c.now != nil {
+		return c.now()
+	}
+	return time.Now()
+}
+
+func (c *canceller) noteNear(mic, out, ref []int16) {
+	if nearOverEchoFrame(mic, out, ref, c.ext != nil, c.best.Load() >= nearMinERLE) {
+		if c.nearStreak++; c.nearStreak >= nearFrames {
+			c.nearAt.Store(c.clock().UnixNano())
+		}
+	} else {
+		c.nearStreak = 0
+	}
+}
+
+func (c *canceller) nearOverEcho(now time.Time) bool {
+	at := c.nearAt.Load()
+	return at != 0 && now.Sub(time.Unix(0, at)) < nearHold
+}
+
+// nearOverEchoFrame reports whether one canceled frame's output energy clearly exceeds the echo
+// estimate, indicating somebody in this room spoke over the far-end playback.
+func nearOverEchoFrame(mic, out, ref []int16, external, converged bool) bool {
+	if len(out) == 0 || len(mic) < len(out) || len(ref) < len(out) {
+		return false
+	}
+	var inSq, outSq, diffSq, refSq float64
+	for i, e16 := range out {
+		d := float64(mic[i])
+		e := float64(e16)
+		r := float64(ref[i])
+		diff := d - e
+		inSq += d * d
+		outSq += e * e
+		diffSq += diff * diff
+		refSq += r * r
+	}
+	n := float64(len(out))
+	inMS := inSq / n
+	outMS := outSq / n
+	estMS := diffSq / n
+	refMS := refSq / n
+
+	if outMS <= nearMinMS {
+		return false
+	}
+	if converged {
+		if external {
+			return outMS >= nearWebRTCRatio*inMS
+		}
+		return outMS > nearOverEcho*estMS
+	}
+	return refMS > 0 && outMS > nearOverRef*refMS
 }
 
 // SetCanceling turns echo cancellation on or off. Off is the same signal path the device had before it

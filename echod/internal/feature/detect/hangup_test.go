@@ -59,6 +59,27 @@ func TestFarEndHolds(t *testing.T) {
 	}
 }
 
+// Near-end speech clearly above the echo estimate clears the far-end gate even when the canceller
+// is converged on steady far-end audio such as a television (#948).
+func TestFarEndBlocks(t *testing.T) {
+	for _, c := range []struct {
+		name                     string
+		talking, canceling, near bool
+		erle                     float64
+		want                     bool
+	}{
+		{"far end only, canceling well", true, true, false, 20, true},
+		{"near end over echo, canceling well", true, true, true, 20, false},
+		{"far end quiet", false, true, false, 20, false},
+		{"no canceller running, no near override", true, false, false, 0, true},
+		{"hardly canceling", true, true, false, 0.5, false},
+	} {
+		if got := farEndBlocks(c.talking, c.canceling, c.erle, c.near); got != c.want {
+			t.Errorf("%s: got %v, want %v", c.name, got, c.want)
+		}
+	}
+}
+
 // Our own sound is anything holding the speaker but the call and its ring, or a chime or beep mixed in.
 func TestOwnSound(t *testing.T) {
 	for _, c := range []struct {

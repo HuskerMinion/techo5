@@ -257,13 +257,14 @@ func newDetect() *Detect {
 	e.OnDetect = func(slot int) {
 		c := config.Get()
 		st := phone.Get().State()
+		talking, near := phone.Get().FarEndTalking(), mic.Get().NearOverEcho()
 		h := heard{
 			phase:    st.Phase,
 			talkBack: talkback.Get().Busy(),
 			ringing:  ring.IsSounding(),
 			stopHang: c.Wake.Hangup.StopWord(),
 			callWake: c.Home.CallWake,
-			farEnd:   phone.Get().FarEndTalking(),
+			farEnd:   talking && !near,
 			turnOpen: voice.Get().Busy(),
 			waiting:  st.Waiting,
 			takes:    takes.Get().Holding(),
@@ -296,7 +297,11 @@ func newDetect() *Detect {
 			slog.Info("wake word during a call ignored, the far end was talking", "slot", slot+1)
 		case routeTurn:
 			if h.phase != phone.Idle {
-				slog.Info("wake word during a call", "slot", slot+1)
+				if talking && near {
+					slog.Info("wake word during a call heard over the far end", "slot", slot+1)
+				} else {
+					slog.Info("wake word during a call", "slot", slot+1)
+				}
 			}
 			// Heard here while Home Assistant's engine is listening too (config.OnHA), it still wakes:
 			// the run there is closed and the turn opens here. The same word heard by both opens one

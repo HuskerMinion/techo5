@@ -276,10 +276,12 @@ func callSwitch(id, name, icon string, save func(bool) error) *esphome.Switch {
 
 // WakeAllowed reports whether the wake word may open a turn now, as far as the phone is concerned: no
 // call, or with Wake word during calls on, one ringing here (to answer it by voice) or one that is up
-// while the far end was not talking just then (their wake word comes out of the speaker too). Not a
-// call being placed: what comes back while it rings out is the far end's.
+// while the far end was not talking just then (their wake word comes out of the speaker too), unless
+// the echo canceller heard near-end energy clearly above its echo estimate. Not a call being placed:
+// what comes back while it rings out is the far end's.
 func (p *Phone) WakeAllowed() bool {
-	return WakeAllowedIn(p.State().Phase, config.Get().Home.CallWake, p.FarEndTalking())
+	farEnd := p.FarEndTalking() && !mic.Get().NearOverEcho()
+	return WakeAllowedIn(p.State().Phase, config.Get().Home.CallWake, farEnd)
 }
 
 // WakeAllowedIn is WakeAllowed for a phase, the Wake word during calls setting, and whether the far end
