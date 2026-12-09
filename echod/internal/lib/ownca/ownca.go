@@ -28,6 +28,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/HuskerMinion/techo5/echod/internal/layout"
@@ -55,6 +56,11 @@ const bundleFile = "ca-bundle.pem"
 // is still within what the setup page takes in a form, so a paste too long is told so, not that the
 // form was.
 const MaxPEM = 4 << 10
+
+// mu keeps Save, Remove, Bundle and Trust to one at a time: several camera tiles can ask for the bundle
+// at once, and a removal between a bundle's read of the certificate and its rename would leave a bundle
+// with the authority after it was removed.
+var mu sync.Mutex
 
 // defaultDirs are the folders crypto/x509 scans on Linux when SSL_CERT_DIR is not set
 // (crypto/x509/root_linux.go). Setting it replaces them, so they are named again ahead of Dir.
@@ -84,15 +90,21 @@ type Authority struct {
 // authority for its control server, DERP relays and login, on purpose (see the package comment). The
 // video decoder and add-ons are given environments of their own: the decoder is given the authority in
 // its bundle file instead (Bundle), and add-ons are not.
+// A certificate that cannot be looked for (anything but none there) is an error, and the environment and
+// the bundle are left as they are: it is not known to be gone.
 func Trust() error {
+	mu.Lock()
+	defer mu.Unlock()
 	if left, err := filepath.Glob(filepath.Join(filepath.Dir(Dir), filepath.Base(Dir)+"-*.tmp")); err == nil {
 		for _, p := range left {
 			_ = os.Remove(p)
 		}
 	}
-	if _, err := os.Stat(filepath.Join(Dir, file)); err != nil {
+	if _, err := os.Stat(filepath.Join(Dir, file)); errors.Is(err, fs.ErrNotExist) {
 		_ = os.Remove(filepath.Join(BundleDir, bundleFile))
 		return nil
+	} else if err != nil {
+		return fmt.Errorf("looking for the saved certificate: %w", err)
 	}
 	dirs := defaultDirs
 	if cur := os.Getenv("SSL_CERT_DIR"); cur != "" {
@@ -122,24 +134,31 @@ func Saved() (Authority, error) {
 }
 
 // Save checks a certificate authority's certificate, pasted as PEM, and keeps it in place of any saved
-// before. What it refuses it says why, in words for the person who pasted it.
-func Save(text string, now time.Time) (Authority, error) {
+// before. What it refuses it says why, in words for the person who pasted it. changed is false when the
+// one saved is this one already: nothing is written, and there is nothing to restart for.
+func Save(text string, now time.Time) (a Authority, changed bool, err error) {
 	c, err := Check(text, now)
 	if err != nil {
-		return Authority{}, err
+		return Authority{}, false, err
+	}
+	// The certificate as it parsed, written afresh: nothing that was pasted around it is kept.
+	b := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: c.Raw})
+	mu.Lock()
+	defer mu.Unlock()
+	if was, err := os.ReadFile(filepath.Join(Dir, file)); err == nil && bytes.Equal(was, b) {
+		return describe(c), false, nil
 	}
 	if err := os.MkdirAll(Dir, 0o755); err != nil {
-		return Authority{}, err
+		return Authority{}, false, err
 	}
 	// Written beside the folder, under a name of its own so that two saves at once do not write into one
 	// file, and renamed into it: a power cut mid-write leaves the old certificate or the new one, and
 	// never half of one, or a stray file, in the folder that is trusted.
 	f, err := os.CreateTemp(filepath.Dir(Dir), filepath.Base(Dir)+"-*.tmp")
 	if err != nil {
-		return Authority{}, err
+		return Authority{}, false, err
 	}
-	// The certificate as it parsed, written afresh: nothing that was pasted around it is kept.
-	_, err = f.Write(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: c.Raw}))
+	_, err = f.Write(b)
 	if err == nil {
 		err = f.Chmod(0o644)
 	}
@@ -154,19 +173,42 @@ func Save(text string, now time.Time) (Authority, error) {
 	}
 	if err != nil {
 		_ = os.Remove(f.Name())
-		return Authority{}, err
+		return Authority{}, false, err
 	}
-	return describe(c), nil
+	// The rename on the flash before the restart that follows it, and the folder's own entry too, when
+	// it was made just now (as catalogstore.go's writeWhole does).
+	syncDir(Dir)
+	syncDir(filepath.Dir(Dir))
+	return describe(c), true, nil
 }
 
-// Remove forgets the saved certificate, and the bundle made with it. None saved is not a fault.
-func Remove() error {
-	for _, p := range []string{filepath.Join(Dir, file), filepath.Join(BundleDir, bundleFile)} {
-		if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
-			return err
-		}
+// Remove forgets the saved certificate, and the bundle made with it. None saved is not a fault, and
+// changed is false: there was nothing to forget, and nothing to restart for.
+func Remove() (changed bool, err error) {
+	mu.Lock()
+	defer mu.Unlock()
+	switch err := os.Remove(filepath.Join(Dir, file)); {
+	case err == nil:
+		changed = true
+		// On the flash before the restart that follows: a power cut in it must not bring it back.
+		syncDir(Dir)
+	case !errors.Is(err, fs.ErrNotExist):
+		return false, err
 	}
-	return nil
+	// The bundle is in RAM: nothing to sync, and one left from before is no change to restart for.
+	if err := os.Remove(filepath.Join(BundleDir, bundleFile)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return changed, err
+	}
+	return changed, nil
+}
+
+// syncDir puts a folder's entries (a rename, an unlink) on the storage. At best, as writeWhole's: the
+// change is made either way.
+func syncDir(dir string) {
+	if d, err := os.Open(dir); err == nil {
+		_ = d.Sync()
+		d.Close()
+	}
 }
 
 // Bundle is the bundle file to give a program that checks certificates against one file (ffmpeg's
@@ -175,6 +217,8 @@ func Remove() error {
 // for, so it follows the image's roots through an update. One that cannot be made is public, and the
 // reason is logged: the public roots alone, as before there was one.
 func Bundle(public string) string {
+	mu.Lock()
+	defer mu.Unlock()
 	own, err := os.ReadFile(filepath.Join(Dir, file))
 	if errors.Is(err, fs.ErrNotExist) {
 		return public

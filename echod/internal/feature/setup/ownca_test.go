@@ -138,6 +138,36 @@ func TestOwnCertificateAuthorityOnTheNetworkTab(t *testing.T) {
 	}
 }
 
+// Saving the authority saved already, or removing with none saved, changes nothing, so the daemon is not
+// restarted for it; the page still says it is done.
+func TestNoChangeToTheAuthorityRestartsNothing(t *testing.T) {
+	restarts := ownCATest(t)
+	f, c := in(t)
+	cert, _ := testCA(t, true)
+
+	to := post(t, f, c, url.Values{"what": {"ownca-remove"}})
+	if p := to.Query().Get("problem"); p != "" || to.Query().Get("saved") != "ca-removed" {
+		t.Errorf("removing with none saved: %s", to)
+	}
+	if len(*restarts) != 0 {
+		t.Errorf("removing with none saved restarted: %v", *restarts)
+	}
+
+	if to := post(t, f, c, url.Values{"what": {"ownca"}, "pem": {cert}}); to.Query().Get("problem") != "" {
+		t.Fatalf("saving: %s", to)
+	}
+	if len(*restarts) != 1 {
+		t.Fatalf("restarts after saving: %v", *restarts)
+	}
+	to = post(t, f, c, url.Values{"what": {"ownca"}, "pem": {cert}})
+	if p := to.Query().Get("problem"); p != "" || to.Query().Get("saved") != "ca-saved" {
+		t.Errorf("saving the same again: %s", to)
+	}
+	if len(*restarts) != 1 {
+		t.Errorf("saving the same again restarted: %v", *restarts)
+	}
+}
+
 // A paste too long is refused for being too long, even when every byte of it is escaped in the form,
 // rather than for the form being too big.
 func TestAPasteTooLongIsSaidSo(t *testing.T) {

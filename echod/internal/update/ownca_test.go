@@ -110,7 +110,7 @@ func trustBoth(t *testing.T, public, own issued) {
 	t.Cleanup(func() { ownca.Dir, ownca.BundleDir = restoreDir, restoreBundles })
 	ownca.Dir = filepath.Join(t.TempDir(), "own-ca")
 	ownca.BundleDir = filepath.Join(t.TempDir(), "run")
-	if _, err := ownca.Save(own.pem(), time.Now()); err != nil {
+	if _, _, err := ownca.Save(own.pem(), time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("SSL_CERT_DIR", "")

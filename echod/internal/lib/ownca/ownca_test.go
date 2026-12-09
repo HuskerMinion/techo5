@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -106,7 +107,7 @@ func TestTheBundleFolderIsItsOwnAndReadable(t *testing.T) {
 	if err := os.WriteFile(image, []byte(pemOf(own)), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Save(pemOf(own), now); err != nil {
+	if _, _, err := Save(pemOf(own), now); err != nil {
 		t.Fatal(err)
 	}
 	// There already, as root's but closed to others.
@@ -195,7 +196,7 @@ func TestCheckTakesACertificateAuthority(t *testing.T) {
 	// One made a minute ago is taken, and saved.
 	useDir(t)
 	fresh, _ := cert(t, "New CA", true, now.Add(-time.Minute), now.AddDate(5, 0, 0), nil, nil)
-	if _, err := Save(pemOf(fresh), now); err != nil {
+	if _, _, err := Save(pemOf(fresh), now); err != nil {
 		t.Errorf("an authority valid from a minute ago was refused: %v", err)
 	}
 }
@@ -283,10 +284,10 @@ func TestCheckWaitsForTheClock(t *testing.T) {
 
 	useDir(t)
 	t.Setenv("SSL_CERT_DIR", "")
-	if _, err := Save(pemOf(ca), now); err != nil {
+	if _, _, err := Save(pemOf(ca), now); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Save(pemOf(ca), boot); err == nil {
+	if _, _, err := Save(pemOf(ca), boot); err == nil {
 		t.Error("saved with the clock not set")
 	}
 	if got, err := Saved(); err != nil || got.Subject != ca.Subject.String() {
@@ -303,7 +304,7 @@ func TestCheckWaitsForTheClock(t *testing.T) {
 func TestSaveShowsSubjectAndFingerprint(t *testing.T) {
 	useDir(t)
 	ca, _ := cert(t, "Home CA", true, now.AddDate(-1, 0, 0), now.AddDate(5, 0, 0), nil, nil)
-	got, err := Save(pemOf(ca), now)
+	got, _, err := Save(pemOf(ca), now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -337,12 +338,12 @@ func TestARefusedCertificateLeavesTheSavedOne(t *testing.T) {
 	useDir(t)
 	ca, caKey := cert(t, "Home CA", true, now.AddDate(-1, 0, 0), now.AddDate(5, 0, 0), nil, nil)
 	leaf, _ := cert(t, "ha.home.arpa", false, now.AddDate(-1, 0, 0), now.AddDate(1, 0, 0), ca, caKey)
-	saved, err := Save(pemOf(ca), now)
+	saved, _, err := Save(pemOf(ca), now)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, bad := range []string{"not a certificate", pemOf(leaf), pemOf(ca) + keyPEM(t, caKey)} {
-		if _, err := Save(bad, now); err == nil {
+		if _, _, err := Save(bad, now); err == nil {
 			t.Fatalf("saved %q", bad[:20])
 		}
 	}
@@ -355,26 +356,184 @@ func TestARefusedCertificateLeavesTheSavedOne(t *testing.T) {
 	}
 }
 
+// Remove with none saved is no fault and no change; with one saved it is a change, and it is gone.
 func TestRemove(t *testing.T) {
 	useDir(t)
-	if err := Remove(); err != nil {
-		t.Errorf("removing with none saved: %v", err)
+	if changed, err := Remove(); err != nil || changed {
+		t.Errorf("removing with none saved: changed %v, %v", changed, err)
 	}
 	if _, err := Saved(); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("none saved reads as %v", err)
 	}
 	ca, _ := cert(t, "Home CA", true, now.AddDate(-1, 0, 0), now.AddDate(5, 0, 0), nil, nil)
-	if _, err := Save(pemOf(ca), now); err != nil {
+	if _, _, err := Save(pemOf(ca), now); err != nil {
 		t.Fatal(err)
 	}
-	if err := Remove(); err != nil {
-		t.Fatal(err)
+	if changed, err := Remove(); err != nil || !changed {
+		t.Fatalf("removing the one saved: changed %v, %v", changed, err)
 	}
 	if _, err := Saved(); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("after Remove: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(Dir, file)); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("the certificate is still on disk: %v", err)
+	}
+	// A bundle left in RAM with none saved is cleared, but is no change to restart for.
+	if err := os.MkdirAll(BundleDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(BundleDir, bundleFile), []byte(pemOf(ca)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if changed, err := Remove(); err != nil || changed {
+		t.Errorf("removing a second time: changed %v, %v", changed, err)
+	}
+	if _, err := os.Stat(filepath.Join(BundleDir, bundleFile)); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("a bundle left outlived Remove: %v", err)
+	}
+}
+
+// The certificate saved already, pasted again (with space around it), is no change: nothing is written.
+// Another is a change.
+func TestSavingTheSameCertificateAgainWritesNothing(t *testing.T) {
+	useDir(t)
+	ca, _ := cert(t, "Home CA", true, now.AddDate(-1, 0, 0), now.AddDate(5, 0, 0), nil, nil)
+	first, changed, err := Save(pemOf(ca), now)
+	if err != nil || !changed {
+		t.Fatalf("the first save: changed %v, %v", changed, err)
+	}
+	path := filepath.Join(Dir, file)
+	before, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	again, changed, err := Save("\n  "+pemOf(ca)+"\n\n", now)
+	if err != nil || changed || again != first {
+		t.Errorf("saved again: %+v, changed %v, %v; want %+v, unchanged", again, changed, err, first)
+	}
+	// A write renames a new file into place, so the file would not be the same one.
+	if after, err := os.Stat(path); err != nil || !os.SameFile(before, after) {
+		t.Errorf("the certificate was written again (%v)", err)
+	}
+	if beside, err := os.ReadDir(filepath.Dir(Dir)); err != nil || len(beside) != 1 {
+		t.Errorf("beside the folder: %v (%v)", beside, err)
+	}
+
+	other, _ := cert(t, "Other CA", true, now.AddDate(-1, 0, 0), now.AddDate(5, 0, 0), nil, nil)
+	if a, changed, err := Save(pemOf(other), now); err != nil || !changed || a.Subject != "CN=Other CA,O=Home" {
+		t.Errorf("another: %+v, changed %v, %v", a, changed, err)
+	}
+	if got, err := Saved(); err != nil || got.Subject != "CN=Other CA,O=Home" {
+		t.Errorf("after another: %+v, %v", got, err)
+	}
+}
+
+// Only a certificate that is not there is none saved to Trust. One it cannot look for is an error, and
+// SSL_CERT_DIR and the bundle are left as they were: it is not known to be gone.
+func TestTrustTellsNoneSavedFromOneItCannotLookFor(t *testing.T) {
+	useDir(t)
+	t.Setenv("SSL_CERT_DIR", "/system/etc/security/cacerts")
+	made := filepath.Join(BundleDir, bundleFile)
+	if err := os.MkdirAll(BundleDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(made, []byte("bundle"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// Dir a file, not a folder: looking for the certificate in it fails with ENOTDIR, not ErrNotExist,
+	// as root too (a folder without permission would not stop root).
+	if err := os.WriteFile(Dir, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	err := Trust()
+	if err == nil || errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("Trust with the certificate not to be looked for: %v, want an error that is not ErrNotExist", err)
+	}
+	if got := os.Getenv("SSL_CERT_DIR"); got != "/system/etc/security/cacerts" {
+		t.Errorf("SSL_CERT_DIR became %q", got)
+	}
+	if _, err := os.Stat(made); err != nil {
+		t.Errorf("the bundle was removed: %v", err)
+	}
+
+	// None there at all is none saved: no error, and the bundle left from one is cleared.
+	if err := os.Remove(Dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := Trust(); err != nil {
+		t.Errorf("Trust with none saved: %v", err)
+	}
+	if _, err := os.Stat(made); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("with none saved the bundle is still there: %v", err)
+	}
+}
+
+// Several camera tiles ask for the bundle at once: each is given the whole bundle, nothing is left from
+// the writing, and a removal among them leaves no bundle behind it. Run with -race.
+func TestBundleAskedForAtOnce(t *testing.T) {
+	useDir(t)
+	start := time.Now()
+	public, _ := cert(t, "Public Root", true, start.Add(-time.Hour), start.AddDate(1, 0, 0), nil, nil)
+	own, _ := cert(t, "Home CA", true, start.Add(-time.Hour), start.AddDate(1, 0, 0), nil, nil)
+	image := filepath.Join(t.TempDir(), "ca-certificates.crt")
+	if err := os.WriteFile(image, []byte(pemOf(public)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := Save(pemOf(own), start); err != nil {
+		t.Fatal(err)
+	}
+	made := filepath.Join(BundleDir, bundleFile)
+	want := pemOf(public) + pemOf(own)
+
+	const tiles = 16
+	var wg sync.WaitGroup
+	got := make([]string, tiles)
+	for i := range tiles {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			got[i] = Bundle(image)
+		}()
+	}
+	wg.Wait()
+	for i, p := range got {
+		if p != made {
+			t.Errorf("tile %d was given %s, want %s", i, p, made)
+		}
+	}
+	if b, err := os.ReadFile(made); err != nil || string(b) != want {
+		t.Errorf("the bundle (%v):\n%s", err, b)
+	}
+	if entries, _ := os.ReadDir(BundleDir); len(entries) != 1 {
+		t.Errorf("beside the bundle: %v", entries)
+	}
+
+	// Removed while tiles ask for it: none is left once they are done, and each was given the bundle
+	// whole or the image's roots.
+	for i := range tiles {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if i == tiles/2 {
+				if _, err := Remove(); err != nil {
+					t.Error(err)
+				}
+				return
+			}
+			got[i] = Bundle(image)
+		}()
+	}
+	wg.Wait()
+	for i, p := range got {
+		if p != made && p != image {
+			t.Errorf("tile %d was given %s", i, p)
+		}
+	}
+	if _, err := os.Stat(made); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("a bundle outlived the removal among them: %v", err)
+	}
+	if entries, _ := os.ReadDir(BundleDir); len(entries) != 0 {
+		t.Errorf("left in the bundle's folder: %v", entries)
 	}
 }
 
@@ -401,7 +560,7 @@ func TestTrustAddsTheFolderOnceAfterTheOthers(t *testing.T) {
 	}
 
 	ca, _ := cert(t, "Home CA", true, now.AddDate(-1, 0, 0), now.AddDate(5, 0, 0), nil, nil)
-	if _, err := Save(pemOf(ca), now); err != nil {
+	if _, _, err := Save(pemOf(ca), now); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("SSL_CERT_DIR", "")
@@ -438,7 +597,7 @@ func TestTheSystemRootsTrustTheSavedAuthority(t *testing.T) {
 	start := time.Now()
 	ca, caKey := cert(t, "Home CA", true, start.Add(-time.Hour), start.AddDate(1, 0, 0), nil, nil)
 	leaf, _ := cert(t, "ha.home.arpa", false, start.Add(-time.Hour), start.AddDate(1, 0, 0), ca, caKey)
-	if _, err := Save(pemOf(ca), start); err != nil {
+	if _, _, err := Save(pemOf(ca), start); err != nil {
 		t.Fatal(err)
 	}
 	if err := Trust(); err != nil {
@@ -476,7 +635,7 @@ func TestBundleForAProgramThatReadsOneFile(t *testing.T) {
 		t.Errorf("with none saved a bundle was made: %v", err)
 	}
 
-	if _, err := Save(pemOf(own), start); err != nil {
+	if _, _, err := Save(pemOf(own), start); err != nil {
 		t.Fatal(err)
 	}
 	got := Bundle(image)
@@ -510,7 +669,7 @@ func TestBundleForAProgramThatReadsOneFile(t *testing.T) {
 		t.Error("the bundle kept the image's old roots")
 	}
 
-	if err := Remove(); err != nil {
+	if _, err := Remove(); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(made); !errors.Is(err, fs.ErrNotExist) {
@@ -541,7 +700,7 @@ func TestAStartClearsASaveCutShort(t *testing.T) {
 	ca, _ := cert(t, "Home CA", true, now.AddDate(-1, 0, 0), now.AddDate(5, 0, 0), nil, nil)
 	for _, saved := range []bool{false, true} {
 		if saved {
-			if _, err := Save(pemOf(ca), now); err != nil {
+			if _, _, err := Save(pemOf(ca), now); err != nil {
 				t.Fatal(err)
 			}
 		}

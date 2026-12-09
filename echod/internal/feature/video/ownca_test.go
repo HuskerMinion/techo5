@@ -58,7 +58,7 @@ func TestTheDecoderTrustsACertificateAuthorityOfTheOwnersOwn(t *testing.T) {
 		t.Fatal(err)
 	}
 	own := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}))
-	if _, err := ownca.Save(own, time.Now()); err != nil {
+	if _, _, err := ownca.Save(own, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	got := caArg(DecodeArgs(Decoding{URL: url, Info: Info{}, Screen: Screen{W: 960, H: 480}, CAFile: caFileIf()}))
@@ -73,7 +73,7 @@ func TestTheDecoderTrustsACertificateAuthorityOfTheOwnersOwn(t *testing.T) {
 		t.Errorf("the decoder's bundle is not the image's roots and then the authority:\n%s", b)
 	}
 
-	if err := ownca.Remove(); err != nil {
+	if _, err := ownca.Remove(); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(got); !os.IsNotExist(err) {

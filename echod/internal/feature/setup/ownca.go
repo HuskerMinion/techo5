@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/HuskerMinion/techo5/echod/internal/feature/phone"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/talkback"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/ownca"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/safe"
 	"github.com/HuskerMinion/techo5/echod/internal/update"
@@ -75,32 +77,46 @@ func ownCASummary(saved ownca.Authority, err error) []string {
 	return []string{tr("web_ownca_sum_unreadable")}
 }
 
-// saveOwnCA keeps the authority pasted, in place of any before it, and restarts to trust it.
+// saveOwnCA keeps the authority pasted, in place of any before it, and restarts to trust it. The one
+// saved already, pasted again, changes nothing and restarts nothing.
 func saveOwnCA(r *http.Request) string {
-	a, err := ownca.Save(r.PostFormValue("pem"), time.Now())
+	a, changed, err := ownca.Save(r.PostFormValue("pem"), time.Now())
 	if err != nil {
 		return err.Error()
+	}
+	if !changed {
+		return ""
 	}
 	slog.Warn("setup page: a certificate authority of your own was saved; restarting to trust it", "sha384", a.SHA384)
 	restartForOwnCA("certificate authority saved")
 	return ""
 }
 
-// removeOwnCA forgets the authority, and restarts to stop trusting it.
+// removeOwnCA forgets the authority, and restarts to stop trusting it. With none saved (a second tab,
+// a form sent twice) there is nothing to restart for. Once the certificate is gone the restart follows,
+// even if its bundle could not be cleared: the next start clears that (ownca.Trust).
 func removeOwnCA(*http.Request) string {
-	if err := ownca.Remove(); err != nil {
+	changed, err := ownca.Remove()
+	if changed {
+		slog.Warn("setup page: the certificate authority of your own was removed; restarting without it")
+		restartForOwnCA("certificate authority removed")
+	}
+	if err != nil {
 		return err.Error()
 	}
-	slog.Warn("setup page: the certificate authority of your own was removed; restarting without it")
-	restartForOwnCA("certificate authority removed")
 	return ""
 }
 
 // restartForOwnCA restarts the daemon once the page has answered: the daemon, not the device, as a rename
-// does. A variable for the tests.
+// does. A call or a camera talk in progress is waited out first, as a reset waits (firstrun.Reset), up
+// to update.CallWait. A variable for the tests.
 var restartForOwnCA = func(why string) {
 	safe.Go("restart for the certificate authority", func() {
 		time.Sleep(3 * time.Second)
+		update.WaitWhile(ownCAInCall)
 		update.Restart(why)
 	})
 }
+
+// ownCAInCall reports a call or a camera talk in progress, which a restart would cut off.
+var ownCAInCall = func() bool { return phone.Get().Busy() || talkback.Get().Busy() }
