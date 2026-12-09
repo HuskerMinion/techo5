@@ -119,6 +119,7 @@ func (f *Feature) stillWanted(station, url string, gen uint64) bool {
 // plays after it is put back on or taken for it. Under f.mu.
 func (f *Feature) forgetStation() {
 	f.asked, f.claiming, f.claimName, f.stationURL = "", false, "", ""
+	f.stepsAhead, f.stepStreams = 0, 0
 	f.stationGen++
 }
 
@@ -126,7 +127,7 @@ func (f *Feature) forgetStation() {
 // still fresh is a station being started right now (a favorites script may stop the player before it
 // plays), so that one is kept and only a put-back on its way is called off. Under f.mu.
 func (f *Feature) stopped() {
-	if f.claiming && time.Since(f.claimAt) < f.claimFor {
+	if (f.claiming && time.Since(f.claimAt) < f.claimFor) || f.stepsDue() {
 		f.stationGen++
 		f.stationURL = ""
 		return
@@ -168,6 +169,13 @@ func (f *Feature) askStation(station string) {
 
 // claim takes the next stream to start within claimFor for station (liveURL). Under f.mu.
 func (f *Feature) claim(station string, claimFor time.Duration) {
+	// A station asked for before the one claimed now had its stream still on the way: that stream
+	// will take this claim when it starts, and this station's stream comes after it (D935).
+	if f.claiming && time.Since(f.claimAt) < f.claimFor {
+		f.stepsAhead++
+	} else {
+		f.stepsAhead = 0
+	}
 	f.claiming, f.claimName, f.claimAt, f.claimFor = true, station, time.Now(), claimFor
 	f.claimByScript = false
 }
@@ -179,7 +187,14 @@ func (f *Feature) unask(station string) {
 	defer f.mu.Unlock()
 	if f.asked == station {
 		f.claiming = false
+		f.stepsAhead, f.stepStreams = 0, 0
 	}
+}
+
+// stepsDue is whether streams are still to come for stations stepped through quickly (stepsAhead),
+// within the last claim's time. Under f.mu.
+func (f *Feature) stepsDue() bool {
+	return f.stepStreams > 0 && time.Since(f.claimAt) < f.claimFor
 }
 
 // stationStarted is Home Assistant's "last station" text naming a new station: one started from Home
@@ -301,8 +316,26 @@ func (f *Feature) liveURL(url string) bool {
 		if f.claimByScript {
 			f.ownURL = url
 		}
+		f.stepStreams += f.stepsAhead
+		f.stepsAhead = 0
 		return true
 	}
 	f.claiming = false
-	return url != "" && url == f.stationURL
+	if url != "" && url == f.stationURL {
+		return true
+	}
+	// Stations stepped through faster than their streams start (D935): the first stream took the
+	// claim, and the ones after it are the later steps' stations, the last of them the one the taps
+	// settled on. Each takes the station's place as it starts, as the claimed one did.
+	if url != "" && f.stepsDue() {
+		f.stepStreams--
+		f.stationURL, f.claimedAt = url, time.Now()
+		f.asked, f.askedAt = f.claimName, f.claimedAt
+		if f.byScript {
+			f.ownURL = url
+		}
+		return true
+	}
+	f.stepStreams = 0
+	return false
 }

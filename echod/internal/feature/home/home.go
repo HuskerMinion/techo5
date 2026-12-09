@@ -171,6 +171,10 @@ type Feature struct {
 	// byScript a stream taken for a station that way: the name the text gives may still be the station
 	// before, so a name arriving just after replaces it, and the stream is put back by its url.
 	claimByScript, byScript bool
+	// stepsAhead counts the stations asked for while an earlier one's stream had still not started
+	// (quick back and forward taps, D935), and stepStreams the streams still to come for them once
+	// one was taken: each of those is the next step's station, not something else (liveURL).
+	stepsAhead, stepStreams int
 	// stationGen counts the stations asked for and forgotten, so a put-back waiting its seconds can
 	// tell a Stop or another station came in between (putBack).
 	stationGen uint64
