@@ -19,11 +19,11 @@ val() { sed -n "s/^$2=//p" "$L/$1" | head -1; }
 SPS=$(val build-shairport-sync.sh SPS_VERSION) SPS_SHA=$(val build-shairport-sync.sh SPS_SHA256)
 NQ=$(val build-shairport-sync.sh NQPTP_VERSION) NQ_SHA=$(val build-shairport-sync.sh NQPTP_SHA256)
 FF=$(val build-ffmpeg.sh FFVER) FF_SHA=$(val build-ffmpeg.sh SHA256)
-LR=$(val build-librespot.sh VERSION) LR_SHA=$(val build-librespot.sh SHA256)
+LR=$(val build-librespot.sh VERSION) LR_SHA=$(val build-librespot.sh SHA256) LRC_SHA=$(val build-librespot.sh CONNECT_SHA256)
 MESA=$(val build-mesa.sh VERSION) MESA_SHA=$(val build-mesa.sh SHA512)
 JT=$(val ../jpeg/build.sh VERSION) JT_SHA=$(val ../jpeg/build.sh SHA512)
 [ "$FF" = "$(val build-shairport-sync.sh FF_VERSION)" ] || { echo "build-ffmpeg.sh and build-shairport-sync.sh name different FFmpegs" >&2; exit 1; }
-for v in SPS SPS_SHA NQ NQ_SHA FF FF_SHA LR LR_SHA MESA MESA_SHA JT JT_SHA; do [ -n "${!v}" ] || { echo "no $v in the build scripts" >&2; exit 1; }; done
+for v in SPS SPS_SHA NQ NQ_SHA FF FF_SHA LR LR_SHA LRC_SHA MESA MESA_SHA JT JT_SHA; do [ -n "${!v}" ] || { echo "no $v in the build scripts" >&2; exit 1; }; done
 
 STAGE=$(mktemp -d)
 trap 'rm -rf "$STAGE"' EXIT
@@ -37,9 +37,10 @@ fetch "ffmpeg-$FF.tar.xz" "https://ffmpeg.org/releases/ffmpeg-$FF.tar.xz" "$FF_S
 fetch "shairport-sync-$SPS.tar.gz" "https://github.com/mikebrady/shairport-sync/archive/refs/tags/$SPS.tar.gz" "$SPS_SHA"
 fetch "nqptp-$NQ.tar.gz" "https://github.com/mikebrady/nqptp/archive/refs/tags/$NQ.tar.gz" "$NQ_SHA"
 fetch "librespot-$LR.crate" "https://crates.io/api/v1/crates/librespot/$LR/download" "$LR_SHA"
+fetch "librespot-connect-$LR.crate" "https://crates.io/api/v1/crates/librespot-connect/$LR/download" "$LRC_SHA"
 fetch "mesa-$MESA.tar.xz" "https://mesa.freedesktop.org/archive/mesa-$MESA.tar.xz" "$MESA_SHA" sha512sum
 fetch "libjpeg-turbo-$JT.tar.gz" "https://github.com/libjpeg-turbo/libjpeg-turbo/releases/download/$JT/libjpeg-turbo-$JT.tar.gz" "$JT_SHA" sha512sum
-cp "$L/shairport-sync-stdout-delay.patch" "$L/shairport-sync-ssrc0-fallback.patch" "$L/shairport-sync-ma-format.patch" "$L/nqptp-run-as-user.patch" "$L/librespot-volume-fifo.patch" "$STAGE/patches/"
+cp "$L/shairport-sync-stdout-delay.patch" "$L/shairport-sync-ssrc0-fallback.patch" "$L/shairport-sync-ma-format.patch" "$L/nqptp-run-as-user.patch" "$L/librespot-volume-fifo.patch" "$L/librespot-track-uid.patch" "$STAGE/patches/"
 cp "$L/build-ffmpeg.sh" "$L/build-ffmpeg-arm64.sh" "$L/build-shairport-sync.sh" "$L/build-librespot.sh" "$L/build-mesa.sh" "$L/mesa-armv7-cross.ini" "$STAGE/build-scripts/"
 cp "$ROOT/tools/jpeg/build.sh" "$STAGE/build-scripts/build-jpeg.sh"
 cp -r "$L/licenses" "$STAGE/licenses"
@@ -60,8 +61,10 @@ build script names and checks by SHA-256. Their licenses are in licenses/.
 - techo5-nqptp (/usr/local/bin): nqptp $NQ, the clock AirPlay 2 needs. GPL-2.0; see
   licenses/nqptp. Changed by patches/nqptp-run-as-user.patch (adds -u <user>), which is GPL-2.0 too.
 - techo5-librespot (/usr/local/bin): librespot $LR, the Spotify Connect receiver. MIT; see
-  licenses/librespot. Changed by patches/librespot-volume-fifo.patch. Its Rust dependencies are the
-  ones its Cargo.lock names, fetched from crates.io by build-librespot.sh.
+  licenses/librespot. Changed by patches/librespot-volume-fifo.patch (adds --volume-fifo), and its
+  librespot-connect crate (sources/librespot-connect-$LR.crate) by patches/librespot-track-uid.patch
+  (librespot's own later fix #1795: a track picked inside a playlist plays that track). Its other Rust
+  dependencies are the ones its Cargo.lock names, fetched from crates.io by build-librespot.sh.
 - techo5-ffmpeg, techo5-ffmpeg64 (/usr/local/bin) and FFmpeg's libraries in techo5-shairport-sync:
   FFmpeg $FF, built without its GPL or nonfree parts, so under the LGPL 2.1 or later; see
   licenses/ffmpeg.

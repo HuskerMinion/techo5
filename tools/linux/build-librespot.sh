@@ -17,15 +17,22 @@
 # (SHA256, below); the build is --locked to the lockfile inside it, and Cargo checks each dependency
 # against crates.io's checksums.
 #
-# One change is made to it, once it has checked out: librespot-volume-fifo.patch, beside this script,
-# adds --volume-fifo, a pipe the daemon writes the device's volume to so the Spotify app's slider shows
-# it, and with it audio passed on unscaled, since the daemon plays the volume itself.
+# Two changes are made to it, once they have checked out. librespot-volume-fifo.patch, beside this
+# script, adds --volume-fifo, a pipe the daemon writes the device's volume to so the Spotify app's slider
+# shows it, and with it audio passed on unscaled, since the daemon plays the volume itself. And
+# librespot-track-uid.patch, librespot's own later fix (#1795), makes a track picked inside a playlist
+# play that track rather than the playlist's first (#945). That one is in librespot-connect, a crate of
+# its own: it is fetched and checked the same way (CONNECT_SHA256, the checksum librespot's Cargo.lock
+# lists for it), patched, and put in place of the registry's with [patch.crates-io]. Its Cargo.lock
+# entry loses the registry source and checksum a local crate has none of, so --locked still holds.
 set -euo pipefail
 ROOT=${TECHO5_ROOT:-$(cd "$(dirname "$0")/../.." && pwd)}
 OUT=$ROOT/bin/techo5-librespot-arm
 VERSION=0.8.0
 # The "cksum" for this version in https://index.crates.io/li/br/librespot.
 SHA256=030c5e98cc06f20283b5948ae23bdac1de0dec58dee2c5ec4c8dafc7aaa796ab
+# librespot-connect, the same version: its "cksum" in https://index.crates.io/li/br/librespot-connect.
+CONNECT_SHA256=4b2a21e9e19b906c6676b1a515fc5529d5414f69049f5a167dfb2ea3206e5a27
 FEATURES=with-avahi,rustls-tls-webpki-roots
 TARGET=armv7-unknown-linux-musleabihf
 while [ $# -gt 0 ]; do
@@ -45,10 +52,21 @@ echo "== fetching librespot $VERSION from crates.io"
 curl -sSfL -A "techo5 build-librespot.sh" -o "$WORK/librespot.crate" "https://crates.io/api/v1/crates/librespot/$VERSION/download"
 echo "$SHA256  $WORK/librespot.crate" | sha256sum -c - || { echo "the crate is not the one crates.io lists for $VERSION" >&2; exit 1; }
 tar -xzf "$WORK/librespot.crate" -C "$WORK"
+echo "== fetching librespot-connect $VERSION from crates.io"
+curl -sSfL -A "techo5 build-librespot.sh" -o "$WORK/librespot-connect.crate" "https://crates.io/api/v1/crates/librespot-connect/$VERSION/download"
+echo "$CONNECT_SHA256  $WORK/librespot-connect.crate" | sha256sum -c - || { echo "the librespot-connect crate is not the one crates.io lists for $VERSION" >&2; exit 1; }
+tar -xzf "$WORK/librespot-connect.crate" -C "$WORK"
+echo "== patching: librespot-track-uid.patch (librespot-connect)"
+(cd "$WORK/librespot-connect-$VERSION" && patch -p1 --forward --no-backup-if-mismatch < "$ROOT/tools/linux/librespot-track-uid.patch")
 cd "$WORK/librespot-$VERSION"
 echo "== patching: librespot-volume-fifo.patch"
 patch -p1 --forward --no-backup-if-mismatch < "$ROOT/tools/linux/librespot-volume-fifo.patch"
 [ -f Cargo.lock ] || { echo "the published crate has no Cargo.lock to build --locked from" >&2; exit 1; }
+grep -q '^\[patch' Cargo.toml && { echo "Cargo.toml already has a [patch] section" >&2; exit 1; }
+printf '\n[patch.crates-io.librespot-connect]\npath = "../librespot-connect-%s"\n' "$VERSION" >> Cargo.toml
+awk '/^name = "librespot-connect"$/ { c = 1 } c && /^(source|checksum) = / { next } /^$/ { c = 0 } { print }' Cargo.lock > Cargo.lock.new
+grep -q -F "$CONNECT_SHA256" Cargo.lock && ! grep -q -F "$CONNECT_SHA256" Cargo.lock.new || { echo "Cargo.lock's librespot-connect entry is not the one expected" >&2; exit 1; }
+mv Cargo.lock.new Cargo.lock
 echo "== building for $TARGET (features: $FEATURES)"
 # Panic messages keep the source paths of every crate, and those are under the builder's home folder:
 # the registry's and this build's. They are remapped to neutral ones, so the binary that ships says
