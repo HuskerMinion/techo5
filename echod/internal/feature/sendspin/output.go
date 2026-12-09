@@ -142,7 +142,11 @@ const staleAfter = 3 * syncEvery
 // fed is when a clock filter last had a round, as Unix nanoseconds, 0 before the first.
 type fed struct{ at atomic.Int64 }
 
-func (f *fed) mark(now time.Time) { f.at.Store(now.UnixNano()) }
+// fedBase is what a round's time is measured from: time.Now's monotonic reading, so a step of the
+// wall clock (NTP setting it back) never makes an old round look new.
+var fedBase = time.Now()
+
+func (f *fed) mark(now time.Time) { f.at.Store(int64(now.Sub(fedBase)) + 1) } // +1: never 0
 
 // ever is whether the filter has had a round at all.
 func (f *fed) ever() bool { return f.at.Load() != 0 }
@@ -150,7 +154,11 @@ func (f *fed) ever() bool { return f.at.Load() != 0 }
 // fresh is whether it has had one within staleAfter of now.
 func (f *fed) fresh(now time.Time) bool {
 	at := f.at.Load()
-	return at != 0 && now.Sub(time.Unix(0, at)) <= staleAfter
+	if at == 0 {
+		return false
+	}
+	d := now.Sub(fedBase) - time.Duration(at-1)
+	return d >= 0 && d <= staleAfter
 }
 
 // synced is whether the clock can be corrected against: it has had a round, and not so long ago it
