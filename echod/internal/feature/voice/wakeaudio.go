@@ -21,9 +21,20 @@ import (
 const subscribeWakeWordAudio uint32 = 1 << 3
 
 // wakeWordAudioDuration is how much microphone history leading up to a local wake word is sent ahead
-// of the command when Home Assistant asks for it: the same two-second window confirming uses, ending
-// at the detection with no margin after it.
+// of the command when Home Assistant asks for it: the same two-second window confirming uses, up to
+// the detection. wakeAudioTail more, after it, is wake word audio too.
 const wakeWordAudioDuration = mic.Confirming
+
+// wakeAudioTail is how much of what followed the detection still counts as the wake word. A detector
+// fires before the word has quite ended, so wake audio ending at the detection cut its last sound
+// off, and Home Assistant's wake word check (any 2026.12 verifier) turned real wakes down: on kept
+// "Hey Alfred" clips, 21-26% passed ending at the detection and 53-75% ending 300 ms later (VoicePrint,
+// 12-09). The command starts after it; Home Assistant's speech-to-text hears the wake audio too.
+const wakeAudioTail = 300 * time.Millisecond
+
+// waitWakeTail waits out what has not happened yet of wakeAudioTail, so the history holds it when the
+// turn starts. A test stands in for it.
+var waitWakeTail = time.Sleep
 
 // wakeAudioMin is the shortest clamped pre-detection window still worth sending to Voice Support:
 // the length of a wake word with a little before it. When busyAt (for instance during or right

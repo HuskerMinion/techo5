@@ -1470,6 +1470,19 @@ func (c *conversation) start(n nextTurn) (started bool) {
 			conn, want := c.wakeAudioSub()
 			now := c.now()
 			after := max(now.Sub(c.opened), 0)
+			// A sound played at the word, heard as it is with no echo canceller, would be in the word's
+			// tail: the wake audio then ends at the detection, as it did before the tail.
+			tail := wakeAudioTail
+			if !n.chimed.IsZero() && holdsForTone(slot, n.followUp) {
+				tail = 0
+			}
+			if want && after < tail && c.wakeAudioDuration(c.opened, after) > 0 {
+				// The end of the word is still being heard: at most wakeAudioTail, once, before the start.
+				// Not for a start that sends no wake audio anyway.
+				waitWakeTail(tail - after)
+				now = c.now()
+				after = max(now.Sub(c.opened), 0)
+			}
 			if wakeDur := c.wakeAudioDuration(c.opened, after); want && wakeDur > 0 {
 				// Take the history and subscribe to live frames before queueing the start request, so
 				// wake_word_audio_bytes matches the exact samples in pre even when the ring is only
@@ -1479,7 +1492,8 @@ func (c *conversation) start(n nextTurn) (started bool) {
 				frames, pre, unlisten := c.listenHistory("turn", reqDur)
 				afterSamples := int(after/time.Millisecond) * mic.Rate / 1000
 				if got := max(len(pre)-afterSamples, 0); got >= samplesIn(wakeAudioMin) {
-					wakeSamples = got
+					// The word's tail, heard after the detection, is the wake word's too (wakeAudioTail).
+					wakeSamples = got + min(samplesIn(tail), afterSamples)
 					audioCtx, cancelAudio := context.WithCancel(context.Background())
 					audioDone := make(chan struct{})
 					lv := c.assistLeveler(be)
