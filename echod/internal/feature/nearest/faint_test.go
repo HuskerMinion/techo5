@@ -202,3 +202,35 @@ func TestAClearWinIsNotProvisional(t *testing.T) {
 		t.Error("a clear win was weighed again")
 	}
 }
+
+// A device telling this one it had already answered while Home Assistant was asked beats the faint win.
+func TestAFaintWinToldAnsweredElsewhereStepsAside(t *testing.T) {
+	h := newHouse(t)
+	confirmBelow(t, true, 8)
+	h.n.score = func() float64 { return 3 }
+	heard := h.now
+	h.n.Woke(0)
+	h.wait(300 * time.Millisecond)
+	h.n.mu.Lock()
+	mine := h.n.mine
+	h.n.mu.Unlock()
+	h.n.answeredElsewhere(mine, "Lounge")
+	if by, _, beaten := h.n.BeatenSince(heard); !beaten || by != "Lounge" {
+		t.Fatalf("beaten=%v by %q, want beaten by Lounge", beaten, by)
+	}
+}
+
+// A better claim that came in before a faint win opened without being asked keeps it from opening.
+func TestAFaintWinOpenedWithoutAskingStillStepsAside(t *testing.T) {
+	h := newHouse(t)
+	confirmBelow(t, true, 8)
+	h.n.score = func() float64 { return 2 }
+	heard := h.now
+	h.n.Woke(0)
+	h.wait(300 * time.Millisecond)
+	h.now = h.now.Add(50 * time.Millisecond)
+	h.claimFrom("Lounge", 18)
+	if by, _, beaten := h.n.FaintAnswered(heard); !beaten || by != "Lounge" {
+		t.Fatalf("beaten=%v by %q, want beaten by Lounge", beaten, by)
+	}
+}

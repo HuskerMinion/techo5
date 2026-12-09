@@ -192,7 +192,9 @@ type pending struct {
 	// answered is set once the turn opened here; answeredAt when it did; elsewhere when a device that
 	// already answered said so.
 	answered, elsewhere bool
-	answeredAt          time.Time
+	// elsewhereBy names the device that said it had already answered (answeredElsewhere).
+	elsewhereBy string
+	answeredAt  time.Time
 
 	// provisional is a faint win waiting on Home Assistant's answer (#503, #944): not answered yet, so a
 	// claim that comes in meanwhile is kept and accepted rather than turned away, and one that beat it
@@ -572,8 +574,12 @@ func (n *Nearest) won(slot int, at time.Time, score float64, chimed time.Time, o
 		n.faint(slot, at, score, overTurn)
 		return
 	}
-	// Faint when decided, the setting changed since: it opens now, so it is answered here.
-	n.FaintAnswered(at)
+	// Faint when decided, the setting changed since: it opens now, so it is answered here, unless a
+	// better claim came in meanwhile.
+	if by, theirs, beaten := n.FaintAnswered(at); beaten {
+		slog.Info("nearest device: another heard it better before the wake opened", "by", by, "score", round(theirs))
+		return
+	}
 	n.wokeClear(slot, at, score, chimed, overTurn)
 }
 
@@ -1046,6 +1052,14 @@ func (n *Nearest) claimsSince(from time.Time, mine claim) int {
 // word is told so, as for any wake answered here. A wake this device no longer holds as a faint win is
 // never beaten: it opens as it did before.
 func (n *Nearest) BeatenSince(at time.Time) (by string, theirs float64, beaten bool) {
+	return n.settleFaint(at)
+}
+
+// settleFaint turns the provisional faint win heard at at into an answer here, unless meanwhile a
+// better claim came in or a device said it had already answered (a 409 to this device's own claim):
+// then it is beaten, and the caller stands down. A win that is no longer this device's provisional
+// one answers as before.
+func (n *Nearest) settleFaint(at time.Time) (by string, theirs float64, beaten bool) {
 	now := n.now()
 	n.mu.Lock()
 	defer n.mu.Unlock()
@@ -1054,6 +1068,9 @@ func (n *Nearest) BeatenSince(at time.Time) (by string, theirs float64, beaten b
 		return "", 0, false
 	}
 	mine.provisional = false
+	if mine.elsewhere {
+		return mine.elsewhereBy, 0, true
+	}
 	from := mine.at.Add(-mine.window)
 	fresh := n.others[:0]
 	for _, a := range n.others {
@@ -1070,16 +1087,11 @@ func (n *Nearest) BeatenSince(at time.Time) (by string, theirs float64, beaten b
 	return "", 0, false
 }
 
-// FaintAnswered is a faint win heard at at that opens without Home Assistant being asked (#944): it is
-// answered here, as any wake this device won.
-func (n *Nearest) FaintAnswered(at time.Time) {
-	now := n.now()
-	n.mu.Lock()
-	defer n.mu.Unlock()
-	if mine := n.mine; mine != nil && mine.provisional && mine.at.Equal(at) {
-		mine.provisional = false
-		mine.answered, mine.answeredAt = true, now
-	}
+// FaintAnswered is a faint win heard at at that opens without Home Assistant being asked (#944): it
+// is answered here, as any wake this device won, unless it was beaten while it waited to open
+// (settleFaint), which it reports so the turn does not open.
+func (n *Nearest) FaintAnswered(at time.Time) (by string, theirs float64, beaten bool) {
+	return n.settleFaint(at)
 }
 
 // overSince reports whether any claim weighed in this contest since from — this device's own or a
@@ -1358,7 +1370,7 @@ func better(a, b claim, measured bool) bool {
 // answeredElsewhere is a device that had already answered telling this one so, for the claim mine.
 func (n *Nearest) answeredElsewhere(mine *pending, by string) {
 	n.mu.Lock()
-	mine.elsewhere = true
+	mine.elsewhere, mine.elsewhereBy = true, by
 	n.mu.Unlock()
 	slog.Debug("nearest device: told the word was already answered", "by", by)
 }

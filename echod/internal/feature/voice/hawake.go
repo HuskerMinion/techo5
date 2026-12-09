@@ -251,10 +251,10 @@ func SetFaintBeaten(f func(at time.Time) (by string, theirs float64, beaten bool
 
 // A faint wake heard at at that opens without asking Home Assistant (#944): feature/nearest then holds it
 // as answered here, as it does any wake it won. feature/nearest sets it.
-var faintAnswered atomic.Pointer[func(at time.Time)]
+var faintAnswered atomic.Pointer[func(at time.Time) (by string, theirs float64, beaten bool)]
 
 // SetFaintAnswered is feature/nearest told that a faint win opened without being asked about.
-func SetFaintAnswered(f func(at time.Time)) {
+func SetFaintAnswered(f func(at time.Time) (by string, theirs float64, beaten bool)) {
 	faintAnswered.Store(&f)
 }
 
@@ -1129,7 +1129,10 @@ func (v *Voice) WokeFaintOver(slot int, at time.Time, dB float64) {
 func (v *Voice) wokeFaint(slot int, at time.Time, dB float64, overTurn bool) {
 	fallback := func() {
 		if f := faintAnswered.Load(); f != nil {
-			(*f)(at)
+			if by, theirs, beaten := (*f)(at); beaten {
+				slog.Info("nearest device: another heard it better before the faint wake opened", "by", by, "score", theirs)
+				return
+			}
 		}
 		if overTurn {
 			v.WokeOver(slot, at, dB, time.Time{})
