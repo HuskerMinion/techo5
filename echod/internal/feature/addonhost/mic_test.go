@@ -50,12 +50,17 @@ func TestHostMicTapMuteAndSensors(t *testing.T) {
 		BinDir:   filepath.Join(r.root, "meals", "bin"),
 	}
 	r.h.names = func() map[string]string { return map[string]string{"soundai": "Sound AI"} }
+	// Registered before the Close cleanup so it runs after it (cleanups run last-in, first-out):
+	// the tap goroutine reads micCallTail until Close stops it.
+	oldTail := micCallTail
+	micCallTail = 400 * time.Millisecond
+	t.Cleanup(func() { micCallTail = oldTail })
 	t.Cleanup(func() { r.h.Close("soundai") })
 
-	oldTail := micCallTail
-	micCallTail = 150 * time.Millisecond
-	t.Cleanup(func() { micCallTail = oldTail })
 	var muted, playing, turning, calling atomic.Bool
+	// callSeen reports each callBusy answer, so the test knows which side of a call's end the tap
+	// handled a frame on instead of guessing from timing.
+	callSeen := make(chan bool, 64)
 	var tapCount atomic.Int32
 	var activeTapCh atomic.Pointer[chan []int16]
 
@@ -70,9 +75,16 @@ func TestHostMicTapMuteAndSensors(t *testing.T) {
 				close(ch)
 			}
 		},
-		muted:          func() bool { return muted.Load() },
-		softwareCut:    privacy.SoftwareCut,
-		callBusy:       func() bool { return calling.Load() },
+		muted:       func() bool { return muted.Load() },
+		softwareCut: privacy.SoftwareCut,
+		callBusy: func() bool {
+			b := calling.Load()
+			select {
+			case callSeen <- b:
+			default:
+			}
+			return b
+		},
 		speakerPlaying: func() bool { return playing.Load() },
 		voiceTurn:      func() bool { return turning.Load() },
 	})
@@ -214,7 +226,9 @@ func TestHostMicTapMuteAndSensors(t *testing.T) {
 	// A call, Drop In, intercom or talk through a camera: frames fed while one is up must not reach
 	// mic.sock either.
 	calling.Store(true)
+	drainCallSeen(callSeen)
 	*activeTapCh.Load() <- micTestFrame(777)
+	waitCallSeen(t, callSeen, true)
 	callEnd := time.After(60 * time.Millisecond)
 	for draining := true; draining; {
 		select {
@@ -232,7 +246,9 @@ func TestHostMicTapMuteAndSensors(t *testing.T) {
 
 	// Right after the call ends, a frame still in the tap's buffer from its last moments is held back
 	// too (micCallTail), and frames flow again once the tail has passed.
+	drainCallSeen(callSeen)
 	*activeTapCh.Load() <- micTestFrame(776)
+	waitCallSeen(t, callSeen, false)
 	tailEnd := time.After(60 * time.Millisecond)
 	for draining := true; draining; {
 		select {
@@ -446,5 +462,33 @@ func TestHostMicActiveChangedSerialized(t *testing.T) {
 	}
 	if got := r.h.MicListeners(); !slices.Equal(got, []string{"Sound AI"}) {
 		t.Errorf("MicListeners = %v, want [Sound AI]", got)
+	}
+}
+
+// drainCallSeen empties the callBusy answers recorded so far.
+func drainCallSeen(ch <-chan bool) {
+	for {
+		select {
+		case <-ch:
+		default:
+			return
+		}
+	}
+}
+
+// waitCallSeen waits until the tap has asked callBusy and got want: the frame just fed was handled
+// on that side of a call's start or end.
+func waitCallSeen(t *testing.T, ch <-chan bool, want bool) {
+	t.Helper()
+	deadline := time.After(5 * time.Second)
+	for {
+		select {
+		case b := <-ch:
+			if b == want {
+				return
+			}
+		case <-deadline:
+			t.Fatalf("the tap never handled a frame with callBusy=%v", want)
+		}
 	}
 }
