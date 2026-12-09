@@ -140,7 +140,8 @@ func parseDateFromName(name string) photoDate {
 	if i := strings.LastIndexByte(name, '/'); i >= 0 {
 		name = name[i+1:]
 	}
-	if ext := path.Ext(name); len(ext) > 1 && len(ext) <= 6 {
+	// A real extension has a letter in it: ".12" is the day of a dotted date such as 2018.05.12.
+	if ext := path.Ext(name); len(ext) > 1 && len(ext) <= 6 && strings.ContainsFunc(ext[1:], func(r rune) bool { return r < '0' || r > '9' }) {
 		name = strings.TrimSuffix(name, ext)
 	}
 	// Try separated YYYY<sep>MM<sep>DD first so 2018-05-12 takes precedence over trailing digits.

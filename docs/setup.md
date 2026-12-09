@@ -323,8 +323,9 @@ items can be managed in three places:
 
 **Hiding a photo or folder on the screen.** Press and hold on any slideshow photo (Screensaver or
 Background mode; on the Show, when **Hold on the clock** is off on Background mode) to open a small
-sheet with **Hide this photo**, **Hide this folder**, and **Cancel** (plus **Menu** on the Spot's
-Background clock so the ring menu stays reachable). Hiding a photo or folder saves it immediately,
+sheet with **Hide this photo**, **Hide this folder** (only for a photo inside a folder of the
+source, not one straight in it), and **Cancel** (plus **Menu** on the Spot's Background clock so
+the ring menu stays reachable). Hiding a photo or folder saves it immediately,
 moves the screen on at once, and leaves it out of future scans (hidden folders are not walked into).
 Unhide individual items or all of them from the setup page under **Screen → Photo source**.
 
@@ -336,7 +337,7 @@ folder path (`…/2018/05/12/…`, `…/2018-05-12 …/`), else from Immich's li
 exist for today, the slideshow plays them first on the first look after 05:00 local time and again
 about once an hour, then returns to its normal rotation where it left off. Each memories run shows
 collages first (up to 6 photos per collage on Shows with orientation-aware layouts and a top title
-strip such as `On this day · 2018 · 2015`; 2 or 3 photos stacked inside the circle on the Spot,
+strip such as `On this day · 2018 · 2015`; 2 photos side by side inside the circle on the Spot,
 paging until every memory has appeared once), followed by each memory photo alone with a localized
 caption such as `8 years ago` (added to the normal caption when captions are on, or shown alone when
 captions are off).
