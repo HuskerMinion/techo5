@@ -40,7 +40,7 @@ func TestTheDecoderTrustsACertificateAuthorityOfTheOwnersOwn(t *testing.T) {
 	if err := os.WriteFile(caFile, []byte(public), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	url := "https://192.168.1.20/dvd.ts"
+	url := "https://198.51.100.20/dvd.ts"
 
 	if got := caArg(ProbeArgs(url, caFileIf(), false, "")); got != caFile {
 		t.Errorf("with none saved, -ca_file %q, want the image's %q", got, caFile)

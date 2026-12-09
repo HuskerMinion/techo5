@@ -62,6 +62,9 @@ func (p *publicTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 		roots, err := publicRoots()
 		if err != nil {
 			p.err = fmt.Errorf("update: no root certificates to check the server with: %w", err)
+			// An empty pool, never nil: nil is the system pool, which holds the owner's authority, so
+			// anything that got past the check below is refused rather than trusted.
+			roots = x509.NewCertPool()
 		}
 		// Not wrapped with tlsskip: see client.
 		p.t = &http.Transport{
@@ -70,7 +73,7 @@ func (p *publicTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 			TLSHandshakeTimeout: 15 * time.Second,
 		}
 	})
-	if p.err != nil && req.URL.Scheme == "https" {
+	if p.err != nil && strings.EqualFold(req.URL.Scheme, "https") {
 		if req.Body != nil {
 			_ = req.Body.Close()
 		}

@@ -1,13 +1,16 @@
 package update
 
 import (
+	"bytes"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/hex"
 	"encoding/pem"
 	"errors"
 	"math/big"
@@ -71,21 +74,26 @@ func (i issued) pem() string {
 // serve is an HTTPS server showing i's certificate.
 func (i issued) serve(t *testing.T) *httptest.Server {
 	t.Helper()
-	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	return i.serveWith(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte(`{"version":"9.9.9"}`))
 	}))
+}
+
+// serveWith is serve with a handler of the test's own.
+func (i issued) serveWith(t *testing.T, h http.Handler) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewUnstartedServer(h)
 	srv.TLS = &tls.Config{Certificates: []tls.Certificate{i.leaf}}
 	srv.StartTLS()
 	t.Cleanup(srv.Close)
 	return srv
 }
 
-// A certificate authority of the owner's own is trusted by the rest of the device, and never by the
-// updater: a server it vouches for is refused for a manifest, an image or the add-on catalog, even with
-// the authority saved and its folder in SSL_CERT_DIR, while one the image's own roots vouch for is not.
-func TestTheUpdaterIgnoresACertificateAuthorityOfTheOwnersOwn(t *testing.T) {
-	public, own := issue(t, "Public Root"), issue(t, "Home CA")
-
+// trustBoth makes public the image's only root and the updater's client new, then saves own as the
+// owner's authority and trusts it as the daemon does at start (android/setup), with SSL_CERT_FILE naming
+// it too, so whatever reads the system's roots from the environment has it.
+func trustBoth(t *testing.T, public, own issued) {
+	t.Helper()
 	// The image's roots: a bundle holding the public authority only.
 	bundle := filepath.Join(t.TempDir(), "ca-certificates.crt")
 	if err := os.WriteFile(bundle, []byte(public.pem()), 0o644); err != nil {
@@ -112,6 +120,19 @@ func TestTheUpdaterIgnoresACertificateAuthorityOfTheOwnersOwn(t *testing.T) {
 	if !strings.Contains(os.Getenv("SSL_CERT_DIR"), ownca.Dir) {
 		t.Fatalf("SSL_CERT_DIR is %q, without the owner's folder", os.Getenv("SSL_CERT_DIR"))
 	}
+	ownFile := filepath.Join(t.TempDir(), "own.pem")
+	if err := os.WriteFile(ownFile, []byte(own.pem()), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("SSL_CERT_FILE", ownFile)
+}
+
+// A certificate authority of the owner's own is trusted by the rest of the device, and never by the
+// updater: a server it vouches for is refused for a manifest, an image or the add-on catalog, even with
+// the authority saved and its folder in SSL_CERT_DIR, while one the image's own roots vouch for is not.
+func TestTheUpdaterIgnoresACertificateAuthorityOfTheOwnersOwn(t *testing.T) {
+	public, own := issue(t, "Public Root"), issue(t, "Home CA")
+	trustBoth(t, public, own)
 
 	ctx := context.Background()
 	_, err := get(ctx, own.serve(t).URL+"/manifest.json", 1<<10)
@@ -133,6 +154,95 @@ func TestTheUpdaterIgnoresACertificateAuthorityOfTheOwnersOwn(t *testing.T) {
 	}
 	if _, err := public.leaf.Leaf.Verify(x509.VerifyOptions{Roots: pool}); err != nil {
 		t.Errorf("the updater's roots refuse the public one: %v", err)
+	}
+}
+
+// The add-on catalog and a download (FetchSignedCatalog, Download) go through the same client: a server
+// only the owner's authority vouches for is refused for either, with that authority saved and in
+// SSL_CERT_DIR and SSL_CERT_FILE, and a server the image's roots vouch for still serves both.
+func TestTheCatalogAndDownloadsStayOnThePublicRoots(t *testing.T) {
+	public, own := issue(t, "Public Root"), issue(t, "Home CA")
+	trustBoth(t, public, own)
+
+	seed, pub := testKey(t)
+	restoreKey, restoreClock := releaseKey, clockSet
+	t.Cleanup(func() { releaseKey, clockSet = restoreKey, restoreClock })
+	releaseKey = pub
+	clockSet = func() bool { return true }
+	set(t, &tries, 1)
+
+	catalog := []byte(`{"serial":1}`)
+	sig, err := SignCatalog(catalog, seed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	blob := bytes.Repeat([]byte("echod"), 1000)
+	sum := sha256.Sum256(blob)
+	mux := http.NewServeMux()
+	mux.HandleFunc("/catalog.json", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(catalog) })
+	mux.HandleFunc("/catalog.json.sig", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(sig)) })
+	mux.HandleFunc("/echod", func(w http.ResponseWriter, r *http.Request) {
+		http.ServeContent(w, r, "echod", time.Time{}, bytes.NewReader(blob))
+	})
+	ownURL, publicURL := own.serveWith(t, mux).URL, public.serveWith(t, mux).URL
+	ctx := context.Background()
+	var unknown x509.UnknownAuthorityError
+
+	if _, _, err := FetchSignedCatalog(ctx, ownURL+"/catalog.json", 1<<10); !errors.As(err, &unknown) {
+		t.Errorf("the catalog from a server the owner's authority vouches for: %v, want an unknown authority", err)
+	}
+	if got, _, err := FetchSignedCatalog(ctx, publicURL+"/catalog.json", 1<<10); err != nil || !bytes.Equal(got, catalog) {
+		t.Errorf("the catalog from a server the image's roots vouch for: %q, %v", got, err)
+	}
+
+	dir := t.TempDir()
+	b := Binary{SHA256: hex.EncodeToString(sum[:]), Size: int64(len(blob))}
+	b.URL = ownURL + "/echod"
+	to := filepath.Join(dir, "from-own")
+	if err := Download(ctx, b, to, nil); !errors.As(err, &unknown) {
+		t.Errorf("a download from a server the owner's authority vouches for: %v, want an unknown authority", err)
+	}
+	if _, err := os.Stat(to); !os.IsNotExist(err) {
+		t.Errorf("a refused download left %s: %v", to, err)
+	}
+	b.URL = publicURL + "/echod"
+	to = filepath.Join(dir, "from-public")
+	if err := Download(ctx, b, to, nil); err != nil {
+		t.Fatalf("a download from a server the image's roots vouch for: %v", err)
+	}
+	if got, err := os.ReadFile(to); err != nil || !bytes.Equal(got, blob) {
+		t.Errorf("the download from the image's roots arrived as %d bytes, %v", len(got), err)
+	}
+}
+
+// With no roots on the image the updater trusts nothing, not the system's roots in their place, which
+// hold the owner's authority: the scheme is checked without case, and the pool behind the check is
+// empty, not nil, so a server the owner's authority vouches for is refused even past it.
+func TestTheUpdaterWithNoRootsTrustsNothing(t *testing.T) {
+	public, own := issue(t, "Public Root"), issue(t, "Home CA")
+	trustBoth(t, public, own)
+	publicRootFiles = []string{filepath.Join(t.TempDir(), "none.crt")}
+	p := &publicTransport{}
+
+	req, err := http.NewRequest(http.MethodGet, own.serve(t).URL+"/manifest.json", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.URL.Scheme = "HTTPS"
+	if _, err := p.RoundTrip(req); err == nil || !strings.Contains(err.Error(), "no root certificates") {
+		t.Errorf("HTTPS with no roots: %v", err)
+	}
+
+	if p.t.TLSClientConfig.RootCAs == nil {
+		t.Fatal("with no roots the pool is nil, which is the system's")
+	}
+	req.URL.Scheme = "https"
+	var unknown x509.UnknownAuthorityError
+	if resp, err := p.t.RoundTrip(req); !errors.As(err, &unknown) {
+		if resp != nil {
+			resp.Body.Close()
+		}
+		t.Errorf("past the check with no roots, a server the owner's authority vouches for: %v, want an unknown authority", err)
 	}
 }
 
