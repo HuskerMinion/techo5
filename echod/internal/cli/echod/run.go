@@ -14,6 +14,7 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/config"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/privacy"
 	"github.com/HuskerMinion/techo5/echod/internal/layout"
+	"github.com/HuskerMinion/techo5/echod/internal/lib/hwdog"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/panelctl"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/profile"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/safe"
@@ -57,6 +58,18 @@ func newRunCmd() *cobra.Command {
 
 			signal.Ignore(syscall.SIGHUP)
 
+			// The hardware watchdog is fed from here on the MediaTek screen boards, so a daemon that
+			// freezes restarts the board (hwdog). Released on purpose below, after the daemon stops.
+			if !layout.OnAndroid() && hwdogBoard(layout.Board) {
+				stopDog, secs, err := hwdog.Start()
+				if err != nil {
+					slog.Warn("hardware watchdog not fed", "err", err)
+				} else {
+					slog.Info("hardware watchdog fed by the daemon", "timeout_s", secs)
+					defer stopDog()
+				}
+			}
+
 			safe.Go("profile", func() { profile.Watch(ctx) })
 			// This process holds the mute; the CLI's tools that open the capture do not.
 			privacy.HoldTheMute()
@@ -68,4 +81,14 @@ func newRunCmd() *cobra.Command {
 	}
 
 	return c
+}
+
+// hwdogBoard is whether the daemon feeds board's hardware watchdog: the MT8163 screen boards, whose
+// vendor kernel lets the watchdog go on a magic close (nowayout off). Others keep the kernel feeding.
+func hwdogBoard(board string) bool {
+	switch board {
+	case "cronos", "checkers", "crown", "rook":
+		return true
+	}
+	return false
 }
