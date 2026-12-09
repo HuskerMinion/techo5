@@ -65,7 +65,7 @@ func (r *renderer) skyAgain(s scene) bool {
 func skyCovered(s scene) bool {
 	return s.showDrawer || s.showSheet || s.popup != nil || s.appsPop || s.showWifi || s.bt.Pairing || s.pin.open ||
 		s.showNotification || s.showReminder || s.showAnnouncement || s.setupAsking || s.showVolume || s.cue != "" ||
-		s.updateActive || s.announceRecording
+		s.updateActive || s.announceRecording || s.photoHide != nil
 }
 
 // skyOnPage is something drawn on the clock page, among its own words, that rain or snow in front of
@@ -97,6 +97,7 @@ func (r *renderer) slideshowScreensaverPage(s scene) {
 	if s.slideshowOverlay == config.SlideshowOverlayOff {
 		draw.Draw(r.dst, r.dst.Rect, s.slideshowScreensaver, s.slideshowScreensaver.Bounds().Min, draw.Src)
 		r.artWeather(s)
+		r.collageTitleStrip(s)
 		if len(s.slideshowCaptions) > 0 {
 			// No wash with no clock, and none for the words alone: readable.go darkens just under them.
 			r.readableOver(s.slideshowScreensaver, walnut, 0, func() { r.photoCaptions(s.slideshowCaptions, false) })
@@ -106,6 +107,7 @@ func (r *renderer) slideshowScreensaverPage(s scene) {
 	// Washed as the background is, and kept for the second when it is the weather art (washedArt).
 	r.washed.lay(r.dst, s.slideshowScreensaver, washOf(walnut, slideshowWash))
 	r.artWeather(s)
+	r.collageTitleStrip(s)
 	r.readableOver(s.slideshowScreensaver, walnut, slideshowWash, func() {
 		// The date and place on the side the clock is not: the foot unless the clock is there (#573).
 		at := s.slideshowClockAt
@@ -227,9 +229,28 @@ func (r *renderer) saverWeather(w home.Weather, x, base, align int) {
 	r.text(r.small, w.Temp, left, base, cream)
 }
 
+// collageTitleStrip draws the "On this day · 2018 · 2015" bar in the band collageLayout reserved
+// along the top edge.
+func (r *renderer) collageTitleStrip(s scene) {
+	if s.slideshowCollageTitle == "" {
+		return
+	}
+	stripH := max(r.h*9/100, r.s(40))
+	draw.Draw(r.dst, image.Rect(0, 0, r.w, stripH), image.NewUniform(color.RGBA{A: 150}), image.Point{}, draw.Over)
+	maxW := r.w - 2*r.margin
+	// Leave room for a corner clock at the top right when the screensaver puts one there.
+	if s.slideshowScreensaver != nil &&
+		(s.slideshowOverlay == config.SlideshowOverlaySmall || s.slideshowOverlay == config.SlideshowOverlayMedium) &&
+		s.slideshowClockAt == "" {
+		maxW = r.w*2/3 - r.margin
+	}
+	line := r.clipTo(r.tiny, s.slideshowCollageTitle, maxW)
+	r.text(r.tiny, line, r.margin, stripH/2+r.s(9), cream)
+}
+
 // photoCaptions writes when and where each photo up was taken in its bottom left corner: the place,
-// and the day under it. Each of a pair has its own, in its own half. top has them in the top left corner
-// instead, for a clock along the foot (#573), the place still over the day.
+// the day under it, and for a memory photo how many years ago it was taken. Each of a pair has its
+// own, in its own half. top has them in the top left corner instead, for a clock along the foot (#573).
 func (r *renderer) photoCaptions(caps []home.PhotoCaption, top bool) {
 	for _, c := range caps {
 		x, w := r.margin, r.w-2*r.margin
@@ -241,6 +262,10 @@ func (r *renderer) photoCaptions(caps []home.PhotoCaption, top bool) {
 		}
 		if top {
 			y := r.margin + r.s(26)
+			if c.YearsAgo > 0 {
+				r.text(r.tiny, r.clipTo(r.tiny, locale.YearsAgo(screenLang(), c.YearsAgo), w), x, y, cream)
+				y += r.s(30)
+			}
 			if c.Place != "" {
 				r.text(r.tiny, r.clipTo(r.tiny, c.Place, w), x, y, cream)
 				y += r.s(30)
@@ -251,6 +276,10 @@ func (r *renderer) photoCaptions(caps []home.PhotoCaption, top bool) {
 			continue
 		}
 		y := r.h - r.margin
+		if c.YearsAgo > 0 {
+			r.text(r.tiny, r.clipTo(r.tiny, locale.YearsAgo(screenLang(), c.YearsAgo), w), x, y, cream)
+			y -= r.s(30)
+		}
 		if !c.When.IsZero() {
 			r.text(r.tiny, r.clipTo(r.tiny, locale.PhotoDate(c.When, screenLang()), w), x, y, cream)
 			y -= r.s(30)

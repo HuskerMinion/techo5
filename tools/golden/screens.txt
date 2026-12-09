@@ -439,3 +439,13 @@ show/addon-face-canvas-show8.png
 spot/addon-face.png
 spot/addon-face-time.png
 spot/addon-face-canvas.png
+show/slideshow-collage-show8.png
+show/slideshow-collage-skylight.png
+show/slideshow-hide-sheet-show8.png
+show/slideshow-hide-sheet-skylight.png
+show/slideshow-memory-caption-show8.png
+show/slideshow-memory-caption-skylight.png
+spot/slideshow-collage.png
+spot/slideshow-hide-sheet.png
+spot/slideshow-hide-sheet-bg.png
+spot/slideshow-memory-caption.png

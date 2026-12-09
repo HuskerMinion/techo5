@@ -400,6 +400,18 @@ func TestShowScenesDraw(t *testing.T) {
 			sc: hostScene{Root: radioCanvas, Rev: 1, Set: 1}, showTime: true,
 			images: radioImgs, pics: picturesNow}}
 
+	// Slideshow pass 2 previews: long-press hide sheet, memories collage title strip, and memory caption.
+	photo := previewMusicCover()
+	scenes["slideshow-hide-sheet"] = scene{now: at, phase: "idle",
+		slideshowScreensaver: photo, slideshowOverlay: config.SlideshowOverlayOff,
+		photoHide: &photoHideView{photoID: "media-source://media_source/local/trips/p1.jpg", folderID: "media-source://media_source/local/trips"}}
+	scenes["slideshow-collage"] = scene{now: at, phase: "idle",
+		slideshowScreensaver: photo, slideshowOverlay: config.SlideshowOverlaySmall,
+		slideshowCollageTitle: home.CollageTitle("en", []int{2023, 2020, 2018})}
+	scenes["slideshow-memory-caption"] = scene{now: at, phase: "idle",
+		slideshowScreensaver: photo, slideshowOverlay: config.SlideshowOverlayOff,
+		slideshowCaptions: []home.PhotoCaption{{Place: "Omaha", When: time.Date(2018, 9, 16, 12, 0, 0, 0, time.Local), YearsAgo: 8}}}
+
 	dir := os.Getenv("SHOW_PREVIEW")
 	// Every panel this build draws on. The Show 8 and the Skylight are not layouts of their own: they
 	// are this one scaled, and the point of drawing them here is that the scaling can be looked at
@@ -419,6 +431,10 @@ func TestShowScenesDraw(t *testing.T) {
 				cover, _ := r.modernMusicLayout()
 				var sized screenSized
 				s.radio.Thumb = sized.of(s.radio.Thumb, cover.Dx(), cover.Dy())
+			}
+			if s.slideshowScreensaver != nil {
+				var sized screenSized
+				s.slideshowScreensaver = sized.of(s.slideshowScreensaver, panel.wide, panel.high)
 			}
 			r.draw(s)
 			if dir == "" {

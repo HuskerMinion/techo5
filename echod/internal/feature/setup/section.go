@@ -32,8 +32,11 @@ var sectionFor = map[string]string{
 	"doorbell-chime":  "doorbell",
 	"calendar-remove": "calendar",
 	"theme-colors":    "themes",
-	"font-remove":     "fonts",
-	"deckobs":         "deck", "deckgrid": "deck", "deckpage": "deck", "deckpc": "deck",
+	"photosource":     "screen", "photosource-pick": "screen",
+	"photosource-add": "screen", "photosource-remove": "screen",
+	"photosource-unhide": "screen", "photosource-unhide-all": "screen",
+	"font-remove": "fonts",
+	"deckobs":     "deck", "deckgrid": "deck", "deckpage": "deck", "deckpc": "deck",
 	"immich-album": "immich", "immich-show": "immich", "immich-forget": "immich",
 	"photos-remove": "photos",
 	"babylink":      "baby", "babylight": "baby",
@@ -79,6 +82,7 @@ type sectionWriter struct {
 	body               bytes.Buffer
 	saved, problem, at string
 	open               string
+	photoBrowse        string
 	said               bool
 	cards              []card
 	// finding is a tab drawn to be searched (find.go), not sent: it never waits on a server and never
@@ -127,7 +131,7 @@ func drawnOpen(w io.Writer, section string) bool {
 		return true
 	}
 	s, ok := w.(*sectionWriter)
-	return !ok || s.open == "all" || s.open == section
+	return !ok || s.open == "all" || s.open == section || (section == "screen" && s.photoBrowse != "")
 }
 
 func (s *sectionWriter) Write(p []byte) (int, error) { return s.body.Write(p) }

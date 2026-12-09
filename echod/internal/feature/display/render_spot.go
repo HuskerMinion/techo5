@@ -196,6 +196,10 @@ type roundScene struct {
 	slideshowClockAt string
 	// slideshowCaptions are when and where the screensaver's photo was taken, to write over it.
 	slideshowCaptions []home.PhotoCaption
+	// slideshowCollageTitle is the "On this day · 2018 · 2015" line for a memories collage.
+	slideshowCollageTitle string
+	// photoHide is the long-press hide sheet over a slideshow photo (photo_hide_spot.go).
+	photoHide *photoHideView
 	// saverWeather puts the weather with the screensaver's clock (#502).
 	saverWeather bool
 	// saverCountdown draws how much of the photo's time has gone, saverDone of it (#656).
@@ -567,6 +571,7 @@ func (r *roundRenderer) draw(s roundScene) {
 		if s.slideshow != nil {
 			r.slideshowBackground(s.slideshow)
 			r.artWeather(s)
+			r.collageTitleSpot(s)
 		}
 		// The face wanders a few pixels against image retention (clock_drift_spot.go); the Call button,
 		// drawn after it, stays put.
@@ -578,6 +583,9 @@ func (r *roundRenderer) draw(s roundScene) {
 			r.callDrawn = true
 		}
 		r.addonCardSpot(s)
+	}
+	if s.photoHide != nil && !s.menuOpen {
+		r.photoHideFace(s.photoHide)
 	}
 	if s.menuOpen {
 		r.press.on = s.press.on

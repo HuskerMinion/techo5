@@ -178,7 +178,7 @@ func (f *Feature) index(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	f.settingsPage(r.Context(), w, token, tabOf(q.Get("tab")), q.Get("saved"), q.Get("renamed"), q.Get("problem"),
-		sectionNamed(q.Get("at")), openOf(q.Get("open")), q.Get("scan") != "")
+		sectionNamed(q.Get("at")), openOf(q.Get("open")), q.Get("scan") != "", q.Get("folder"))
 }
 
 // wait starts this browser waiting for a press and gives it the cookie the press will let in.
@@ -574,13 +574,13 @@ func (f *Feature) lockedPage(w http.ResponseWriter, mine bool, said string) {
 }
 
 // settingsPage draws a tab. open is which of its cards the address asks to be drawn open (openOf).
-func (f *Feature) settingsPage(ctx context.Context, w http.ResponseWriter, token, tab, saved, renamed, problem, at, open string, scan bool) {
+func (f *Feature) settingsPage(ctx context.Context, w http.ResponseWriter, token, tab, saved, renamed, problem, at, open string, scan bool, photoBrowse string) {
 	head(w)
 	pageTop(w, token)
 	// What the last save did is said in the section it was made in (section.go). The sections are
 	// drawn first and sent after, so that when none of them is that section it can still be said here,
 	// above them; and so that the rail, sent before them, can list the cards they drew.
-	page, sections := w, &sectionWriter{ResponseWriter: w, saved: saved, problem: problem, at: at, open: open}
+	page, sections := w, &sectionWriter{ResponseWriter: w, saved: saved, problem: problem, at: at, open: open, photoBrowse: photoBrowse}
 	w = sections
 	defer func() {
 		fmt.Fprint(page, `<div class="layout">`)

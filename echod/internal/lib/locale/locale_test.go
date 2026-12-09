@@ -160,3 +160,46 @@ func TestShortMonthYear(t *testing.T) {
 		}
 	}
 }
+
+func TestYearsAgoAndOnThisDay(t *testing.T) {
+	cases := []struct {
+		lang  string
+		years int
+		want  string
+	}{
+		{"", 1, "1 year ago"},
+		{"en", 8, "8 years ago"},
+		{"de", 1, "Vor 1 Jahr"},
+		{"de", 3, "Vor 3 Jahren"},
+		{"es", 1, "Hace 1 año"},
+		{"es", 5, "Hace 5 años"},
+		{"fr", 1, "Il y a 1 an"},
+		{"fr", 4, "Il y a 4 ans"},
+		{"ja", 8, "8年前"},
+		{"tr", 8, "8 yıl önce"},
+		{"pl", 1, "1 rok temu"},
+		{"pl", 2, "2 lata temu"},
+		{"pl", 5, "5 lat temu"},
+		{"pl", 12, "12 lat temu"},
+		{"pl", 22, "22 lata temu"},
+		{"ru", 1, "1 год назад"},
+		{"ru", 2, "2 года назад"},
+		{"ru", 5, "5 лет назад"},
+		{"ru", 11, "11 лет назад"},
+		{"ru", 21, "21 год назад"},
+		{"ro", 1, "Acum 1 an"},
+		{"ro", 5, "Acum 5 ani"},
+		{"ro", 20, "Acum 20 de ani"},
+	}
+	for _, tc := range cases {
+		if got := YearsAgo(tc.lang, tc.years); got != tc.want {
+			t.Errorf("YearsAgo(%q, %d) = %q, want %q", tc.lang, tc.years, got, tc.want)
+		}
+	}
+	if YearsAgo("en", 0) != "" {
+		t.Errorf("YearsAgo(en, 0) = %q, want empty", YearsAgo("en", 0))
+	}
+	if OnThisDay("en") != "On this day" || OnThisDay("de") != "An diesem Tag" || OnThisDay("ru") != "В этот день" {
+		t.Errorf("OnThisDay unexpected: %q %q %q", OnThisDay("en"), OnThisDay("de"), OnThisDay("ru"))
+	}
+}

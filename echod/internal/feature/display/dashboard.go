@@ -289,7 +289,7 @@ func (d *Display) applyHolds() {
 // long press there lifted as a tap, which sent what was meant to be thrown away.
 // Called with mu held.
 func (d *Display) holdsWanted() bool {
-	return d.nightGlow || ((d.dashHolds || d.clockHolds || d.recordHolds) && d.on)
+	return d.nightGlow || ((d.dashHolds || d.clockHolds || d.recordHolds || d.photoHolds) && d.on)
 }
 
 // dashGesture is a finger on the dashboard. It goes to the page as it moves, except a finger that

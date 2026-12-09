@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -103,17 +104,17 @@ func TestGatheredForAnotherSourceIsDropped(t *testing.T) {
 	gen := f.slideshowGen
 	f.mu.Unlock()
 	f.ResetImmich()
-	src := config.Get().Home.Slideshow.Source
-	if f.keepGathered(gen, src, []hass.Media{{ID: "old"}}, false) {
+	srcs := allSlideshowSources(config.Get().Home.Slideshow)
+	if f.keepGathered(gen, srcs, []slideshowEntry{{Media: hass.Media{ID: "old"}}}, false) {
 		t.Error("a list gathered before the change was kept")
 	}
 	f.mu.Lock()
 	gen = f.slideshowGen
 	f.mu.Unlock()
-	if f.keepGathered(gen, src+"-another", []hass.Media{{ID: "other"}}, false) {
+	if f.keepGathered(gen, append(slices.Clone(srcs), "another"), []slideshowEntry{{Media: hass.Media{ID: "other"}}}, false) {
 		t.Error("a list gathered for another source was kept")
 	}
-	if !f.keepGathered(gen, src, []hass.Media{{ID: "new"}}, false) {
+	if !f.keepGathered(gen, srcs, []slideshowEntry{{Media: hass.Media{ID: "new"}}}, false) {
 		t.Error("a list gathered after the change was dropped")
 	}
 }

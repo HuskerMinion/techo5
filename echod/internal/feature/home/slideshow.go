@@ -1,8 +1,10 @@
 package home
 
 import (
+	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"image"
 	"image/draw"
 	"log/slog"
@@ -10,10 +12,13 @@ import (
 	"math/rand/v2"
 	"net/url"
 	"path"
+	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	esphome "github.com/ygelfand/go-esphome-device"
 
@@ -49,18 +54,40 @@ func slideshowInterval(h config.Slideshow) time.Duration {
 }
 
 // slideshowFade is how long a new photo takes to cross-fade in over the last one; SlideshowFrame is
-// how often the display should redraw while it does, for a smooth blend rather than a jump cut.
+// how often the display should redraw while it does: about 30 steps a second, which reads as a smooth
+// blend (at 80 ms, 12 a second, the steps showed). crossfade is cheap enough for it on every model.
 const (
 	slideshowFade  = 900 * time.Millisecond
-	SlideshowFrame = 80 * time.Millisecond
+	SlideshowFrame = 33 * time.Millisecond
 )
 
-// slideshowMaxFolders and slideshowMaxPhotos bound how much of a library one look gathers, so
-// picking the top of a very large one still starts in reasonable time and memory.
+// slideshowMaxFolders and slideshowMaxPhotos bound how much of a library one walk keeps in memory
+// and time. 10,000 folders covers a multi-thousand-folder NAS library (tens of thousands of photos
+// organized by year and event) within the 5-minute walk timeout over one websocket connection,
+// while still bounding a runaway or cyclic tree. When a walk finds more than slideshowMaxPhotos
+// photos, reservoir sampling keeps a uniform sample of slideshowMaxPhotos across the whole walk
+// instead of stopping after the first folders.
 const (
-	slideshowMaxFolders = 1000
+	slideshowMaxFolders = 10000
 	slideshowMaxPhotos  = 20000
 )
+
+// slideshowPhotoCap is slideshowMaxPhotos; a test lowers it to exercise reservoir sampling.
+var slideshowPhotoCap = slideshowMaxPhotos
+
+// slideshowTextMax is the longest text value Home Assistant's text entity accepts (its 255-character
+// state limit).
+const slideshowTextMax = 255
+
+// SlideshowScan is what the last completed slideshow gather found: photos seen across the whole
+// walk, folders listed, subfolders left out (excluded or NAS system folders), and when it finished.
+// At is zero before any gather has finished.
+type SlideshowScan struct {
+	Photos  int
+	Folders int
+	LeftOut int
+	At      time.Time
+}
 
 // slideshowRetries is how many children are tried, in one advance, before giving up for this
 // round: a library will have the odd broken or unreachable file, and that shouldn't stall the
@@ -116,23 +143,34 @@ const (
 )
 
 type slideshowState struct {
-	children []hass.Media // the source's playable children, last browsed
+	children []hass.Media     // the sources' playable children, last browsed
+	entries  []slideshowEntry // children with their parent folders and parsed taken dates
+	// photoFolders maps each gathered photo id to its parent folder id, for "Hide this folder".
+	photoFolders map[string]string
 	// undecodable is the photos fetched that are no picture this screen decodes (an iPhone's HEIC
 	// itself, where the source does not serve it as a JPEG): skipped from then on, not fetched again.
 	undecodable map[string]bool
 	browsed     time.Time
 	idx         int
 
-	image *image.RGBA
-	prev  *image.RGBA // what was showing before image, faded out while at is within slideshowFade
-	at    time.Time   // when image took over, for both slideshowEvery and the fade
-	shown []string    // image's ids, two for a pair, to draw it again when Show whole photo is turned on or off
+	image        *image.RGBA
+	prev         *image.RGBA // what was showing before image, faded out while at is within slideshowFade
+	at           time.Time   // when image took over, for both slideshowEvery and the fade
+	shown        []string    // image's ids: one, two for a pair, or up to 6 for a collage
+	tileRects    []image.Rectangle
+	collageYears []int // non-empty when the image up is an "On this day" collage
 
 	// ahead is photos to show before the list moves on: ones looked at for a pair's second half and
 	// found wide, shown in their own turn rather than skipped.
 	ahead []string
 	// captions are when and where the photos up were taken, for the screen to write over them.
 	captions []PhotoCaption
+
+	// In-memory "On this day" memories schedule (never written to flash).
+	memoriesDay         string
+	memoriesMorningDone bool
+	memoriesLastRun     time.Time
+	memoriesQueue       []memorySlide
 
 	// trouble is why there is no photo, for the screen to show; empty while all is well. fails
 	// counts the looks that came back with nothing in a row, and waitUntil holds the next look off
@@ -153,10 +191,11 @@ type slideshowState struct {
 	holdUntil time.Time
 }
 
-// shownPhoto is one look of the slideshow: a photo, or a pair, and what their captions said.
+// shownPhoto is one look of the slideshow: a photo, a pair or a collage, and its captions.
 type shownPhoto struct {
-	ids  []string
-	caps []PhotoCaption
+	ids          []string
+	caps         []PhotoCaption
+	collageYears []int
 }
 
 // slideshowHistory is how many photos are kept, the one up included, so a swipe goes 20 back; and
@@ -179,9 +218,11 @@ const (
 
 // PhotoCaption is when and where a photo on the screen was taken (Slideshow.Caption), for the screen to
 // write over it: a photo alone, or one half of a pair. Either of When and Place may be missing.
+// YearsAgo is set on single "On this day" memory photos (>= 1) and is shown even when captions are off.
 type PhotoCaption struct {
-	When  time.Time
-	Place string
+	When     time.Time
+	Place    string
+	YearsAgo int
 	// Right is the right-hand photo of a pair; Pair is whether there is a pair at all.
 	Right, Pair bool
 }
@@ -232,6 +273,44 @@ func (f *Feature) buildSlideshowSelect() {
 			ObjectID: "slideshow_folder",
 			Name:     "Slideshow folder",
 			Icon:     "mdi:folder-image",
+			Category: esphome.CategoryDiagnostic,
+		},
+	}
+	f.slideshowSourceTxt = &esphome.Text{
+		Base: esphome.Base{
+			ObjectID: "slideshow_source",
+			Name:     "Slideshow source",
+			Icon:     "mdi:folder-image",
+			Category: esphome.CategoryConfig,
+		},
+		MaxLength: slideshowTextMax,
+		OnCommand: func(v string) { f.SetSlideshowSource(strings.TrimSpace(v)) },
+	}
+	f.slideshowSourcesTxt = &esphome.Text{
+		Base: esphome.Base{
+			ObjectID: "slideshow_sources",
+			Name:     "Slideshow extra sources",
+			Icon:     "mdi:folder-multiple-image",
+			Category: esphome.CategoryConfig,
+		},
+		MaxLength: slideshowTextMax,
+		OnCommand: func(v string) { f.handleSlideshowSourcesCommand(v) },
+	}
+	f.slideshowExcludeTxt = &esphome.Text{
+		Base: esphome.Base{
+			ObjectID: "slideshow_exclude",
+			Name:     "Slideshow exclude",
+			Icon:     "mdi:folder-remove-outline",
+			Category: esphome.CategoryConfig,
+		},
+		MaxLength: slideshowTextMax,
+		OnCommand: func(v string) { f.handleSlideshowExcludeCommand(v) },
+	}
+	f.slideshowScanTxt = &esphome.TextSensor{
+		Base: esphome.Base{
+			ObjectID: "slideshow_scan",
+			Name:     "Slideshow scan",
+			Icon:     "mdi:image-search-outline",
 			Category: esphome.CategoryDiagnostic,
 		},
 	}
@@ -306,6 +385,15 @@ func (f *Feature) buildSlideshowSelect() {
 			Category: esphome.CategoryConfig,
 		},
 		OnCommand: func(on bool) { f.SetSlideshowCountdown(on) },
+	}
+	f.slideshowMemoriesSw = &esphome.Switch{
+		Base: esphome.Base{
+			ObjectID: "slideshow_memories",
+			Name:     "Slideshow on this day",
+			Icon:     "mdi:calendar-star",
+			Category: esphome.CategoryConfig,
+		},
+		OnCommand: func(on bool) { f.SetSlideshowMemories(on) },
 	}
 	f.immichFavoritesSw = &esphome.Switch{
 		Base: esphome.Base{
@@ -483,6 +571,16 @@ func (f *Feature) ChooseSlideshowClockAt(at string) {
 	f.Changed.Emit(struct{}{})
 }
 
+// HoldSlideshow keeps the photo on screen for at least d more, as the hide sheet does while it is
+// open, so the photo it would hide is still the one behind it. It only ever lengthens a hold.
+func (f *Feature) HoldSlideshow(d time.Duration) {
+	f.mu.Lock()
+	if until := time.Now().Add(d); until.After(f.slideshow.holdUntil) {
+		f.slideshow.holdUntil = until
+	}
+	f.mu.Unlock()
+}
+
 // SlideshowClockAt is where the screensaver's clock sits: config.SlideshowAtCenter, config.SlideshowAtBottom, or
 // empty for the top.
 func (f *Feature) SlideshowClockAt() string { return config.Get().Home.Slideshow.OverlayAt }
@@ -493,6 +591,9 @@ func (f *Feature) SlideshowClockAt() string { return config.Get().Home.Slideshow
 func (f *Feature) SetSlideshowSource(source string) {
 	if source != "" && source == config.Get().Home.Slideshow.Source {
 		f.rereadSlideshow()
+		if f.slideshowSourceTxt != nil {
+			f.slideshowSourceTxt.Set(haTextLimit(source))
+		}
 		slog.Info("home: slideshow source read again", "source", source)
 		return
 	}
@@ -510,8 +611,721 @@ func (f *Feature) SetSlideshowSource(source string) {
 			safe.Go("immich album name", func() { f.nameImmichAlbum(id) })
 		}
 	}
-	f.changeSlideshow(func(s *config.Slideshow) { s.Source = source })
+	f.changeSlideshow(func(s *config.Slideshow) {
+		s.Source = source
+		s.Sources = CleanSlideshowSources(source, s.Sources)
+	})
+	if f.slideshowSourceTxt != nil {
+		f.slideshowSourceTxt.Set(haTextLimit(config.Get().Home.Slideshow.Source))
+	}
+	if f.slideshowSourcesTxt != nil {
+		f.slideshowSourcesTxt.Set(haTextTruncate(FormatSlideshowSources(config.Get().Home.Slideshow.Sources)))
+	}
 	slog.Info("home: slideshow source", "source", source)
+}
+
+// SlideshowSources returns the extra photo sources configured alongside the primary Source.
+func (f *Feature) SlideshowSources() []string {
+	return slices.Clone(config.Get().Home.Slideshow.Sources)
+}
+
+// SetSlideshowSources replaces the extra photo sources and rescans when the list changes.
+func (f *Feature) SetSlideshowSources(list []string) {
+	f.changeSlideshow(func(s *config.Slideshow) {
+		s.Sources = CleanSlideshowSources(s.Source, list)
+	})
+	if f.slideshowSourcesTxt != nil {
+		f.slideshowSourcesTxt.Set(haTextTruncate(FormatSlideshowSources(config.Get().Home.Slideshow.Sources)))
+	}
+	slog.Info("home: slideshow extra sources", "count", len(config.Get().Home.Slideshow.Sources))
+}
+
+// AddSlideshowSource adds an extra photo source (or sets the primary source if none is chosen yet).
+func (f *Feature) AddSlideshowSource(source string) {
+	source = strings.TrimSpace(source)
+	if source == "" {
+		return
+	}
+	cur := config.Get().Home.Slideshow
+	if cur.Source == "" {
+		f.SetSlideshowSource(source)
+		return
+	}
+	if source == cur.Source || slices.Contains(cur.Sources, source) {
+		return
+	}
+	next := append(slices.Clone(cur.Sources), source)
+	f.SetSlideshowSources(next)
+}
+
+// RemoveSlideshowSource removes an extra photo source from Sources.
+func (f *Feature) RemoveSlideshowSource(source string) {
+	source = strings.TrimSpace(source)
+	if source == "" {
+		return
+	}
+	cur := config.Get().Home.Slideshow.Sources
+	next := make([]string, 0, len(cur))
+	for _, s := range cur {
+		if s != source {
+			next = append(next, s)
+		}
+	}
+	if len(next) == len(cur) {
+		return
+	}
+	f.SetSlideshowSources(next)
+}
+
+// ParseSlideshowSources splits comma- or newline-separated source ids and trims whitespace.
+func ParseSlideshowSources(text string) []string {
+	return CleanSlideshowSources("", strings.FieldsFunc(text, func(r rune) bool {
+		return r == '\n' || r == '\r' || r == ','
+	}))
+}
+
+// CleanSlideshowSources trims each source id, drops empties, drops entries matching primary, and
+// deduplicates while keeping order.
+func CleanSlideshowSources(primary string, list []string) []string {
+	primary = strings.TrimSpace(primary)
+	var out []string
+	seen := make(map[string]bool, len(list))
+	if primary != "" {
+		seen[primary] = true
+	}
+	for _, raw := range list {
+		s := strings.TrimSpace(raw)
+		if s == "" || seen[s] {
+			continue
+		}
+		seen[s] = true
+		out = append(out, s)
+	}
+	return out
+}
+
+// FormatSlideshowSources formats extra source ids as a comma-separated line for Home Assistant.
+func FormatSlideshowSources(list []string) string {
+	return strings.Join(list, ", ")
+}
+
+// allSlideshowSources returns every configured slideshow source in order, primary first.
+func allSlideshowSources(h config.Slideshow) []string {
+	var out []string
+	if s := strings.TrimSpace(h.Source); s != "" {
+		out = append(out, s)
+	}
+	for _, s := range CleanSlideshowSources(h.Source, h.Sources) {
+		out = append(out, s)
+	}
+	return out
+}
+
+func hasAnySlideshowSource(h config.Slideshow) bool {
+	return len(allSlideshowSources(h)) > 0
+}
+
+func canReadAnySlideshowSource(h config.Slideshow) bool {
+	sources := allSlideshowSources(h)
+	if len(sources) == 0 {
+		return false
+	}
+	if hass.Get().Ready() {
+		return true
+	}
+	for _, s := range sources {
+		if s == LocalPhotos || IsImmich(s) {
+			return true
+		}
+	}
+	return false
+}
+
+func sourcesEqual(a, b config.Slideshow) bool {
+	return a.Source == b.Source && slices.Equal(a.Sources, b.Sources)
+}
+
+// handleSlideshowExcludeCommand updates excludes from Home Assistant's text entity, ignoring a value
+// that merely echoes the truncated string shown when the stored list exceeds 255 characters.
+func (f *Feature) handleSlideshowExcludeCommand(v string) {
+	full := FormatSlideshowExcludes(config.Get().Home.Slideshow.Exclude)
+	if haTextEchoed(v, full) {
+		if f.slideshowExcludeTxt != nil {
+			f.slideshowExcludeTxt.Set(haTextTruncate(full))
+		}
+		return
+	}
+	f.SetSlideshowExclude(ParseSlideshowExcludes(v))
+}
+
+// handleSlideshowSourcesCommand updates extra sources from Home Assistant's text entity, ignoring a
+// value that merely echoes the truncated string shown when the stored list exceeds 255 characters.
+func (f *Feature) handleSlideshowSourcesCommand(v string) {
+	full := FormatSlideshowSources(config.Get().Home.Slideshow.Sources)
+	if haTextEchoed(v, full) {
+		if f.slideshowSourcesTxt != nil {
+			f.slideshowSourcesTxt.Set(haTextTruncate(full))
+		}
+		return
+	}
+	f.SetSlideshowSources(ParseSlideshowSources(v))
+}
+
+// SlideshowExclude is the folder paths left out of the slideshow walk, relative to each source.
+func (f *Feature) SlideshowExclude() []string {
+	return config.Get().Home.Slideshow.Exclude
+}
+
+// SetSlideshowExclude saves the folder paths left out of the slideshow walk and rescans right away
+// when the list changes.
+func (f *Feature) SetSlideshowExclude(list []string) {
+	clean := CleanSlideshowExcludes(list)
+	f.changeSlideshow(func(s *config.Slideshow) { s.Exclude = clean })
+	if f.slideshowExcludeTxt != nil {
+		f.slideshowExcludeTxt.Set(haTextTruncate(FormatSlideshowExcludes(config.Get().Home.Slideshow.Exclude)))
+	}
+	slog.Info("home: slideshow exclude", "count", len(clean))
+}
+
+// ParseSlideshowExcludes splits user text on newlines or commas, trims whitespace and outer
+// slashes, drops empty entries and removes case-insensitive duplicates.
+func ParseSlideshowExcludes(text string) []string {
+	return CleanSlideshowExcludes(strings.FieldsFunc(text, func(r rune) bool {
+		return r == '\n' || r == '\r' || r == ','
+	}))
+}
+
+// ParseSlideshowExcludeLines splits text one path per line, for the setup page's box, so a folder
+// name with a comma in it stays whole.
+func ParseSlideshowExcludeLines(text string) []string {
+	return CleanSlideshowExcludes(strings.FieldsFunc(text, func(r rune) bool {
+		return r == '\n' || r == '\r'
+	}))
+}
+
+// CleanSlideshowExcludes trims each exclude path, drops leading and trailing slashes, drops empty
+// entries and removes case-insensitive duplicates while keeping the first spelling.
+func CleanSlideshowExcludes(list []string) []string {
+	var out []string
+	seen := make(map[string]bool, len(list))
+	for _, raw := range list {
+		p := cleanExcludePath(raw)
+		if p == "" {
+			continue
+		}
+		key := strings.ToLower(p)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		out = append(out, p)
+	}
+	return out
+}
+
+// FormatSlideshowExcludes formats the exclude list as a single comma-separated line for Home
+// Assistant's text entity.
+func FormatSlideshowExcludes(list []string) string {
+	return strings.Join(list, ", ")
+}
+
+func cleanExcludePath(raw string) string {
+	s := strings.Trim(strings.TrimSpace(raw), "/")
+	if s == "" {
+		return ""
+	}
+	parts := strings.Split(s, "/")
+	kept := parts[:0]
+	for _, seg := range parts {
+		if seg != "" {
+			kept = append(kept, seg)
+		}
+	}
+	return strings.Join(kept, "/")
+}
+
+// MatchSlideshowExclude is whether a folder at rel (relative to the slideshow source, separated by
+// '/') is left out by patterns. '*' matches any sequence of characters within one path segment,
+// without regard to letter case, and an excluded folder excludes everything under it.
+func MatchSlideshowExclude(rel string, patterns []string) bool {
+	rel = cleanExcludePath(rel)
+	if rel == "" || len(patterns) == 0 {
+		return false
+	}
+	segs := strings.Split(rel, "/")
+	for _, raw := range patterns {
+		pat := cleanExcludePath(raw)
+		if pat == "" {
+			continue
+		}
+		psegs := strings.Split(pat, "/")
+		if len(segs) < len(psegs) {
+			continue
+		}
+		matched := true
+		for i, ps := range psegs {
+			if !matchSegment(ps, segs[i]) {
+				matched = false
+				break
+			}
+		}
+		if matched {
+			return true
+		}
+	}
+	return false
+}
+
+// matchSegment matches one path segment against pat, where '*' matches any run of characters within
+// the segment and letter case is ignored.
+func matchSegment(pat, s string) bool {
+	p, t := strings.ToLower(pat), strings.ToLower(s)
+	pi, ti := 0, 0
+	star, match := -1, 0
+	for ti < len(t) {
+		if pi < len(p) && p[pi] == t[ti] {
+			pi++
+			ti++
+		} else if pi < len(p) && p[pi] == '*' {
+			star = pi
+			match = ti
+			pi++
+		} else if star >= 0 {
+			pi = star + 1
+			match++
+			ti = match
+		} else {
+			return false
+		}
+	}
+	for pi < len(p) && p[pi] == '*' {
+		pi++
+	}
+	return pi == len(p)
+}
+
+// haTextEllipsis marks a value shortened to fit Home Assistant's 255-character text entity limit.
+const haTextEllipsis = "…"
+
+// haTextLimit caps s at slideshowTextMax bytes on a UTF-8 rune boundary.
+func haTextLimit(s string) string {
+	if len(s) <= slideshowTextMax {
+		return s
+	}
+	n := slideshowTextMax
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n]
+}
+
+// haTextTruncate caps s at slideshowTextMax bytes on a UTF-8 rune boundary, ending with "…" when
+// shortened so Home Assistant shows that a longer list is kept on the setup page.
+func haTextTruncate(s string) string {
+	if len(s) <= slideshowTextMax {
+		return s
+	}
+	n := slideshowTextMax - len(haTextEllipsis)
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n] + haTextEllipsis
+}
+
+// haTextEchoed reports whether incoming is the shortened form shown for a stored list longer than
+// slideshowTextMax, so Home Assistant echoing it back does not cut down the full list.
+func haTextEchoed(incoming, full string) bool {
+	return len(full) > slideshowTextMax && incoming == haTextTruncate(full)
+}
+
+// SlideshowHidden returns the hidden photo ids and folder ids.
+func (f *Feature) SlideshowHidden() []string {
+	return slices.Clone(config.Get().Home.Slideshow.Hidden)
+}
+
+// HideSlideshowPhoto hides a single photo id, saves it to config, drops it from the in-memory
+// rotation and moves the screen on to the next photo at once.
+func (f *Feature) HideSlideshowPhoto(id string) {
+	f.hideSlideshowItem(id, true)
+}
+
+// HideSlideshowFolder hides a folder id (and everything under it), saves it to config, drops all
+// matching photos from the in-memory rotation and moves the screen on at once.
+func (f *Feature) HideSlideshowFolder(folderID string) {
+	f.hideSlideshowItem(folderID, true)
+}
+
+func (f *Feature) hideSlideshowItem(id string, advanceNow bool) {
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return
+	}
+	cur := config.Get().Home.Slideshow
+	if slices.Contains(cur.Hidden, id) {
+		return
+	}
+	next := cur
+	next.Exclude = slices.Clone(cur.Exclude)
+	next.Sources = slices.Clone(cur.Sources)
+	next.Hidden = append(slices.Clone(cur.Hidden), id)
+	if err := config.Set().Home().Slideshow(next); err != nil {
+		slog.Warn("home: saving hidden slideshow item failed", "err", err)
+		return
+	}
+	hidden := next.Hidden
+	f.mu.Lock()
+	var keptEntries []slideshowEntry
+	var keptChildren []hass.Media
+	folders := make(map[string]string, len(f.slideshow.entries))
+	for _, e := range f.slideshow.entries {
+		if matchesHidden(e.Media.ID, e.Folder, hidden) {
+			continue
+		}
+		keptEntries = append(keptEntries, e)
+		keptChildren = append(keptChildren, e.Media)
+		if e.Folder != "" {
+			folders[e.Media.ID] = e.Folder
+		}
+	}
+	if len(f.slideshow.entries) == 0 && len(f.slideshow.children) > 0 {
+		for _, c := range f.slideshow.children {
+			if matchesHidden(c.ID, f.slideshow.photoFolders[c.ID], hidden) {
+				continue
+			}
+			keptChildren = append(keptChildren, c)
+			if fd := f.slideshow.photoFolders[c.ID]; fd != "" {
+				folders[c.ID] = fd
+			}
+		}
+	}
+	// The photos just dropped are no longer in folders, so what is queued or in the history is
+	// matched against the folders known before (an album among the extra sources, say, has no folder
+	// parentMediaFolder could work out).
+	before := f.slideshow.photoFolders
+	folderOf := func(id string) string {
+		if fd := before[id]; fd != "" {
+			return fd
+		}
+		return f.photoFolderLocked(id)
+	}
+	f.slideshow.entries = keptEntries
+	f.slideshow.children = keptChildren
+	f.slideshow.photoFolders = folders
+	if f.slideshow.idx >= len(keptChildren) {
+		f.slideshow.idx = 0
+	}
+	var keptAhead []string
+	for _, aid := range f.slideshow.ahead {
+		if !matchesHidden(aid, folderOf(aid), hidden) {
+			keptAhead = append(keptAhead, aid)
+		}
+	}
+	f.slideshow.ahead = keptAhead
+	var keptHist []shownPhoto
+	newPos := -1
+	for i, p := range f.slideshow.hist {
+		drop := false
+		for _, pid := range p.ids {
+			if matchesHidden(pid, folderOf(pid), hidden) {
+				drop = true
+				break
+			}
+		}
+		if drop {
+			continue
+		}
+		if i <= f.slideshow.pos {
+			newPos = len(keptHist)
+		}
+		keptHist = append(keptHist, p)
+	}
+	if newPos < 0 && len(keptHist) > 0 {
+		newPos = len(keptHist) - 1
+	}
+	if newPos < 0 {
+		newPos = 0
+	}
+	f.slideshow.hist, f.slideshow.pos = keptHist, newPos
+	// Strip hidden items from any queued memories too.
+	var keptQueue []memorySlide
+	for _, ms := range f.slideshow.memoriesQueue {
+		var ke []slideshowEntry
+		for _, e := range ms.Entries {
+			if !matchesHidden(e.Media.ID, e.Folder, hidden) {
+				ke = append(ke, e)
+			}
+		}
+		if ms.Collage {
+			if len(ke) >= 2 {
+				ms.Entries = ke
+				ms.Years = distinctYearsDesc(ke)
+				keptQueue = append(keptQueue, ms)
+			}
+		} else if len(ke) == 1 {
+			ms.Entries = ke
+			keptQueue = append(keptQueue, ms)
+		}
+	}
+	f.slideshow.memoriesQueue = keptQueue
+	f.slideshow.holdUntil = time.Time{}
+	if len(keptChildren) == 0 && len(keptQueue) == 0 {
+		f.slideshow.image, f.slideshow.prev = nil, nil
+		f.slideshow.shown, f.slideshow.tileRects, f.slideshow.captions, f.slideshow.collageYears = nil, nil, nil, nil
+	} else {
+		f.slideshow.at = time.Now().Add(-slideshowEveryMax) // due at once
+	}
+	f.mu.Unlock()
+	slog.Info("home: slideshow item hidden", "id", id)
+	f.Changed.Emit(struct{}{})
+	if advanceNow && (len(keptChildren) > 0 || len(keptQueue) > 0) {
+		safe.Go("slideshow advance after hide", func() {
+			slideshowStep.Lock()
+			defer slideshowStep.Unlock()
+			f.advance(true)
+		})
+	}
+}
+
+// UnhideSlideshowItem removes one id from the hidden list and refreshes the slideshow list on the
+// next look so it can be shown again.
+func (f *Feature) UnhideSlideshowItem(id string) {
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return
+	}
+	cur := config.Get().Home.Slideshow
+	nextHidden := make([]string, 0, len(cur.Hidden))
+	for _, h := range cur.Hidden {
+		if h != id {
+			nextHidden = append(nextHidden, h)
+		}
+	}
+	if len(nextHidden) == len(cur.Hidden) {
+		return
+	}
+	next := cur
+	next.Exclude = slices.Clone(cur.Exclude)
+	next.Sources = slices.Clone(cur.Sources)
+	next.Hidden = nextHidden
+	if err := config.Set().Home().Slideshow(next); err != nil {
+		slog.Warn("home: unhiding slideshow item failed", "err", err)
+		return
+	}
+	f.mu.Lock()
+	f.slideshowGen++
+	f.slideshow.browsed = time.Time{}
+	f.slideshow.trouble, f.slideshow.fails, f.slideshow.waitUntil = "", 0, time.Time{}
+	f.mu.Unlock()
+	slog.Info("home: slideshow item unhidden", "id", id)
+	f.Changed.Emit(struct{}{})
+}
+
+// UnhideAllSlideshow clears every hidden photo and folder and refreshes the slideshow list.
+func (f *Feature) UnhideAllSlideshow() {
+	cur := config.Get().Home.Slideshow
+	if len(cur.Hidden) == 0 {
+		return
+	}
+	next := cur
+	next.Exclude = slices.Clone(cur.Exclude)
+	next.Sources = slices.Clone(cur.Sources)
+	next.Hidden = nil
+	if err := config.Set().Home().Slideshow(next); err != nil {
+		slog.Warn("home: unhiding all slideshow items failed", "err", err)
+		return
+	}
+	f.mu.Lock()
+	f.slideshowGen++
+	f.slideshow.browsed = time.Time{}
+	f.slideshow.trouble, f.slideshow.fails, f.slideshow.waitUntil = "", 0, time.Time{}
+	f.mu.Unlock()
+	slog.Info("home: all slideshow items unhidden")
+	f.Changed.Emit(struct{}{})
+}
+
+// CurrentSlideshowTarget returns the photo id and parent folder id currently shown at screen point
+// (x, y) on a w×h panel (so a long press on a pair or collage targets the photo under the finger).
+func (f *Feature) CurrentSlideshowTarget(x, y, w, h int) (photoID, folderID string, ok bool) {
+	sh := config.Get().Home.Slideshow
+	if (sh.Mode != config.SlideshowBackground && sh.Mode != config.SlideshowScreensaver) || sh.Art {
+		return "", "", false
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.slideshow.image == nil || len(f.slideshow.shown) == 0 {
+		return "", "", false
+	}
+	photoID = f.slideshow.shown[0]
+	if len(f.slideshow.shown) > 1 && len(f.slideshow.tileRects) == len(f.slideshow.shown) && w > 0 && h > 0 {
+		ib := f.slideshow.image.Bounds()
+		pt := image.Pt(x*ib.Dx()/w, y*ib.Dy()/h)
+		for i, rc := range f.slideshow.tileRects {
+			if pt.In(rc) {
+				photoID = f.slideshow.shown[i]
+				break
+			}
+		}
+	}
+	folderID = f.photoFolderLocked(photoID)
+	// A photo straight inside a source (all of Immich, an album, the device's photos, a source
+	// folder) has no folder of its own to hide: hiding the source would empty the slideshow.
+	for _, src := range allSlideshowSources(sh) {
+		if normMediaID(src) == normMediaID(folderID) {
+			folderID = ""
+			break
+		}
+	}
+	return photoID, folderID, true
+}
+
+func (f *Feature) photoFolderLocked(photoID string) string {
+	if folder := f.slideshow.photoFolders[photoID]; folder != "" {
+		return folder
+	}
+	return parentMediaFolder(photoID)
+}
+
+// normMediaID strips trailing "/" and "/." so folder ids compare cleanly whether or not Home
+// Assistant's media_dirs appended "/.".
+func normMediaID(id string) string {
+	s := strings.TrimRight(strings.TrimSpace(id), "/")
+	for strings.HasSuffix(s, "/.") {
+		s = strings.TrimRight(strings.TrimSuffix(s, "/."), "/")
+	}
+	return s
+}
+
+// parentMediaFolder derives a parent folder id from a photo id when the gather map does not hold it.
+func parentMediaFolder(id string) string {
+	if strings.HasPrefix(id, localPhotoPrefix) {
+		return LocalPhotos
+	}
+	if strings.HasPrefix(id, immichAssetPrefix) {
+		// An Immich asset id has no folder path of its own; only an album source gives it one.
+		if s := config.Get().Home.Slideshow.Source; strings.HasPrefix(s, ImmichAlbumPrefix) {
+			return s
+		}
+		return ""
+	}
+	norm := normMediaID(id)
+	const prefix = "media-source://"
+	if !strings.HasPrefix(norm, prefix) {
+		return ""
+	}
+	rest := norm[len(prefix):]
+	i := strings.LastIndexByte(rest, '/')
+	if i <= 0 {
+		return ""
+	}
+	return prefix + rest[:i]
+}
+
+// isHiddenID reports whether id itself is hidden or sits inside a hidden folder.
+func isHiddenID(id string, hidden []string) bool {
+	return matchesHidden(id, "", hidden)
+}
+
+// matchesHidden reports whether a photo or folder (with optional known parent folderID) is hidden
+// directly or lives under a hidden folder.
+func matchesHidden(id, folderID string, hidden []string) bool {
+	if len(hidden) == 0 {
+		return false
+	}
+	normID := normMediaID(id)
+	normFolder := normMediaID(folderID)
+	for _, h := range hidden {
+		if h == "" {
+			continue
+		}
+		if id == h || (folderID != "" && folderID == h) {
+			return true
+		}
+		nh := normMediaID(h)
+		if nh == "" {
+			continue
+		}
+		if normID != "" && (normID == nh || strings.HasPrefix(normID, nh+"/")) {
+			return true
+		}
+		if normFolder != "" && (normFolder == nh || strings.HasPrefix(normFolder, nh+"/")) {
+			return true
+		}
+	}
+	return false
+}
+
+// HiddenItemDisplay returns a human-readable item name and the folder it lives in, for listing
+// hidden photos and folders on the setup page.
+func HiddenItemDisplay(id string) (name, folder string) {
+	if id == LocalPhotos {
+		return "On this device", ""
+	}
+	if rest, ok := strings.CutPrefix(id, localPhotoPrefix); ok {
+		return rest, "On this device"
+	}
+	if IsImmich(id) {
+		return ImmichSourceName(id), "Immich"
+	}
+	if rest, ok := strings.CutPrefix(id, immichAssetPrefix); ok {
+		if len(rest) > 8 {
+			rest = rest[:8]
+		}
+		return rest, "Immich"
+	}
+	segs := mediaPathSegments(id)
+	if len(segs) == 0 {
+		return id, ""
+	}
+	if len(segs) == 1 {
+		return segs[0], ""
+	}
+	return segs[len(segs)-1], strings.Join(segs[:len(segs)-1], "/")
+}
+
+// SetSlideshowMemories turns "On this day" memories and collages on or off.
+func (f *Feature) SetSlideshowMemories(on bool) {
+	if f.slideshowMemoriesSw != nil {
+		f.slideshowMemoriesSw.Set(on)
+	}
+	s := config.Get().Home.Slideshow
+	if s.Memories == on {
+		return
+	}
+	s.Memories = on
+	if err := config.Set().Home().Slideshow(s); err != nil {
+		slog.Warn("home: saving the slideshow memories setting failed", "err", err)
+		return
+	}
+	f.mu.Lock()
+	if !on {
+		f.slideshow.memoriesQueue = nil
+		f.slideshow.collageYears = nil
+	} else {
+		// Allow memories to kick in on the next look without waiting another hour.
+		f.slideshow.memoriesMorningDone = false
+		f.slideshow.memoriesLastRun = time.Time{}
+	}
+	f.mu.Unlock()
+	f.Changed.Emit(struct{}{})
+}
+
+// SlideshowMemories is whether "On this day" memories and collages are turned on.
+func (f *Feature) SlideshowMemories() bool { return config.Get().Home.Slideshow.Memories }
+
+// SlideshowCollageTitle returns the localized title strip for the current collage slide (e.g.
+// "On this day · 2018 · 2015"), or empty when a regular photo is showing.
+func (f *Feature) SlideshowCollageTitle(lang string) string {
+	h := config.Get().Home.Slideshow
+	if (h.Mode != config.SlideshowBackground && h.Mode != config.SlideshowScreensaver) || h.Art {
+		return ""
+	}
+	f.mu.Lock()
+	years := slices.Clone(f.slideshow.collageYears)
+	f.mu.Unlock()
+	if len(years) == 0 {
+		return ""
+	}
+	return CollageTitle(lang, years)
 }
 
 // rereadSlideshow gathers the source's photos again on the slideshow's next look, and makes that look
@@ -604,13 +1418,27 @@ func (f *Feature) nameImmichAlbumSoon(id string) {
 // stay ahead. Read again for a folder that has had photos added (#180), or after browseEvery, it went
 // back to the first photo every time. A photo up that is not in the new list, or a shuffled slideshow,
 // starts the list from its beginning.
-func (f *Feature) keepGathered(gen uint64, source string, photos []hass.Media, inOrder bool) bool {
+func (f *Feature) keepGathered(gen uint64, sources []string, entries []slideshowEntry, inOrder bool) bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	// The source as well as the generation: the source is read before the generation is, and a change
-	// in between would have the old source's photos kept under the new generation.
-	if f.slideshowGen != gen || config.Get().Home.Slideshow.Source != source {
+	// The sources as well as the generation: the sources are read before the generation is, and a
+	// change in between would have the old sources' photos kept under the new generation.
+	if f.slideshowGen != gen || !slices.Equal(allSlideshowSources(config.Get().Home.Slideshow), sources) {
 		return false
+	}
+	// A photo or folder hidden while this gather ran is dropped here: the walk read the older list.
+	if hidden := config.Get().Home.Slideshow.Hidden; len(hidden) > 0 {
+		entries = slices.DeleteFunc(slices.Clone(entries), func(e slideshowEntry) bool {
+			return matchesHidden(e.Media.ID, e.Folder, hidden)
+		})
+	}
+	photos := make([]hass.Media, len(entries))
+	folders := make(map[string]string, len(entries))
+	for i, e := range entries {
+		photos[i] = e.Media
+		if e.Folder != "" {
+			folders[e.Media.ID] = e.Folder
+		}
 	}
 	idx, ahead := 0, []string(nil)
 	if n := len(f.slideshow.shown); inOrder && n > 0 {
@@ -624,7 +1452,8 @@ func (f *Feature) keepGathered(gen uint64, source string, photos []hass.Media, i
 			}
 		}
 	}
-	f.slideshow.children, f.slideshow.browsed, f.slideshow.idx, f.slideshow.ahead = photos, time.Now(), idx, ahead
+	f.slideshow.children, f.slideshow.entries, f.slideshow.photoFolders = photos, entries, folders
+	f.slideshow.browsed, f.slideshow.idx, f.slideshow.ahead = time.Now(), idx, ahead
 	f.slideshow.trouble, f.slideshow.fails, f.slideshow.waitUntil = "", 0, time.Time{}
 	return true
 }
@@ -688,8 +1517,9 @@ func (f *Feature) SetSlideshowWholePhoto(on bool) {
 	}
 	f.mu.Lock()
 	ids := f.slideshow.shown
+	isCollage := len(f.slideshow.collageYears) > 0
 	f.mu.Unlock()
-	if len(ids) == 0 || f.SlideshowMode() == "" || s.Art {
+	if len(ids) == 0 || isCollage || f.SlideshowMode() == "" || s.Art {
 		return // nothing up to draw again; the next photo is fetched the new way
 	}
 	go f.refetchShown(ids, on)
@@ -894,24 +1724,49 @@ func (f *Feature) ImmichFilters() (favorites bool, from, to, person string) {
 func (f *Feature) changeSlideshow(change func(*config.Slideshow)) {
 	cur := config.Get().Home.Slideshow
 	next := cur
+	next.Exclude = slices.Clone(cur.Exclude)
+	next.Sources = slices.Clone(cur.Sources)
+	next.Hidden = slices.Clone(cur.Hidden)
 	change(&next)
-	if next == cur {
+	if next.Equal(cur) {
 		return
 	}
 	if err := config.Set().Home().Slideshow(next); err != nil {
 		slog.Warn("home: saving the slideshow failed", "err", err)
 		return
 	}
+	sourceChanged := !sourcesEqual(next, cur)
 	f.mu.Lock()
 	f.slideshowGen++
-	if next.Source == "" {
+	if !hasAnySlideshowSource(next) {
 		f.slideshow = slideshowState{} // nothing to show: the last photo goes too
+		f.slideshowScan = SlideshowScan{}
 	} else {
-		img, ids, caps := f.slideshow.image, f.slideshow.shown, f.slideshow.captions
-		f.slideshow = slideshowState{image: img, prev: img, shown: ids, captions: caps, at: time.Now().Add(-slideshowEveryMax)} // due now
+		img, ids, caps, tiles, cy := f.slideshow.image, f.slideshow.shown, f.slideshow.captions, f.slideshow.tileRects, f.slideshow.collageYears
+		f.slideshow = slideshowState{
+			image: img, prev: img, shown: ids, captions: caps, tileRects: tiles, collageYears: cy,
+			at: time.Now().Add(-slideshowEveryMax), // due now
+		}
+		if sourceChanged {
+			f.slideshowScan = SlideshowScan{}
+		}
 	}
 	f.mu.Unlock()
-	f.slideshowFolderTxt.Set(slideshowFolderName(next.Source))
+	if f.slideshowFolderTxt != nil {
+		f.slideshowFolderTxt.Set(slideshowFolderName(next.Source))
+	}
+	if f.slideshowSourceTxt != nil {
+		f.slideshowSourceTxt.Set(haTextLimit(next.Source))
+	}
+	if f.slideshowSourcesTxt != nil {
+		f.slideshowSourcesTxt.Set(haTextTruncate(FormatSlideshowSources(next.Sources)))
+	}
+	if f.slideshowExcludeTxt != nil {
+		f.slideshowExcludeTxt.Set(haTextTruncate(FormatSlideshowExcludes(next.Exclude)))
+	}
+	if sourceChanged && f.slideshowScanTxt != nil {
+		f.slideshowScanTxt.Set(formatSlideshowScan(SlideshowScan{}))
+	}
 	f.Changed.Emit(struct{}{})
 }
 
@@ -933,6 +1788,9 @@ func (f *Feature) SetSlideshowEvery(d time.Duration) {
 	f.changeSlideshow(func(s *config.Slideshow) { s.EverySeconds = int(d / time.Second) })
 	f.slideshowEveryNum.Set(float32(d / time.Second))
 }
+
+// MediaRoot is the top of Home Assistant's media library, where folder pickers start.
+const MediaRoot = mediaRoot
 
 // mediaRoot is the top of Home Assistant's media library, where the screen's folder list starts.
 const mediaRoot = "media-source://media_source"
@@ -1016,8 +1874,8 @@ func (f *Feature) advanceSlideshow() {
 // before it fetches new ones.
 func (f *Feature) advance(force bool) {
 	h := config.Get().Home.Slideshow
-	if (h.Mode != config.SlideshowBackground && h.Mode != config.SlideshowScreensaver) || h.Source == "" || h.Art ||
-		(h.Source != LocalPhotos && !IsImmich(h.Source) && !hass.Get().Ready()) {
+	if (h.Mode != config.SlideshowBackground && h.Mode != config.SlideshowScreensaver) || h.Art ||
+		!canReadAnySlideshowSource(h) {
 		return
 	}
 	f.mu.Lock()
@@ -1033,6 +1891,11 @@ func (f *Feature) advance(force bool) {
 	// be fetched again, a new photo comes up instead (showSeen), so a deleted one doesn't hold the
 	// slideshow where it is.
 	if behind && !force && f.showSeen(+1) {
+		return
+	}
+	// "On this day" memories: run collages then singles after 05:00 local and about once an hour,
+	// without advancing the normal rotation index so normal photos pick up right where they left off.
+	if h.Memories && f.advanceMemory(h, now) {
 		return
 	}
 	var last error
@@ -1070,6 +1933,7 @@ func (f *Feature) advance(force bool) {
 		whole := h.WholePhoto
 		for redo := 0; ; redo++ {
 			img := fitShown(srcs, whole)
+			tiles := shownTileRects(len(srcs), img.Rect)
 			f.mu.Lock()
 			if now := config.Get().Home.Slideshow.WholePhoto; now != whole && redo < 2 {
 				f.mu.Unlock()
@@ -1077,7 +1941,7 @@ func (f *Feature) advance(force bool) {
 				continue
 			}
 			f.slideshow.prev, f.slideshow.image, f.slideshow.at = f.slideshow.image, img, time.Now()
-			f.slideshow.shown, f.slideshow.captions = ids, caps
+			f.slideshow.shown, f.slideshow.captions, f.slideshow.tileRects, f.slideshow.collageYears = ids, caps, tiles, nil
 			f.remember(shownPhoto{ids: ids, caps: caps})
 			if f.slideshow.rush == rushAsked {
 				f.slideshow.rush = rushShown // the photo a re-read brought forward gets its whole time
@@ -1101,6 +1965,120 @@ func (f *Feature) advance(force bool) {
 	}
 }
 
+// shownTileRects returns the hit rectangles for a normal single photo or side-by-side pair.
+func shownTileRects(count int, bounds image.Rectangle) []image.Rectangle {
+	if count < 2 {
+		return []image.Rectangle{bounds}
+	}
+	w, h := bounds.Dx(), bounds.Dy()
+	half := (w - pairGap) / 2
+	return []image.Rectangle{
+		image.Rect(0, 0, half, h),
+		image.Rect(w-half, 0, w, h),
+	}
+}
+
+// memoryTriesPerLook is how many memory slides one look tries before giving up until the next.
+const memoryTriesPerLook = 3
+
+// advanceMemory pops and shows the next queued memory slide (collage or single), queuing a fresh
+// memories run first when due. It returns true when a memory slide was put on screen.
+func (f *Feature) advanceMemory(h config.Slideshow, now time.Time) bool {
+	if !f.ensureSlideshowGathered(h) {
+		return false
+	}
+	f.mu.Lock()
+	if len(f.slideshow.memoriesQueue) == 0 && memoriesDue(now, f.slideshow.memoriesDay, f.slideshow.memoriesMorningDone, f.slideshow.memoriesLastRun) {
+		today := now.Format("2006-01-02")
+		if today != f.slideshow.memoriesDay {
+			f.slideshow.memoriesDay = today
+			f.slideshow.memoriesMorningDone = false
+		}
+		if now.Hour() >= memoryMorningHour {
+			f.slideshow.memoriesMorningDone = true
+		}
+		f.slideshow.memoriesLastRun = now
+		if matches := selectMemories(f.slideshow.entries, now); len(matches) > 0 {
+			f.slideshow.memoriesQueue = buildMemoryQueue(matches, roundPanel)
+		}
+	}
+	f.mu.Unlock()
+
+	// A few slides a look at most: with the photo server down each one waits for its own failure,
+	// and slideshowStep is held all the while. What is left waits for the next look.
+	for tries := 0; tries < memoryTriesPerLook; tries++ {
+		f.mu.Lock()
+		if len(f.slideshow.memoriesQueue) == 0 {
+			f.mu.Unlock()
+			return false
+		}
+		slide := f.slideshow.memoriesQueue[0]
+		f.slideshow.memoriesQueue = f.slideshow.memoriesQueue[1:]
+		if len(f.slideshow.memoriesQueue) == 0 {
+			// The next run is timed from the end of this one, so a run longer than the repeat
+			// gap still leaves ordinary photos an hour between runs.
+			f.slideshow.memoriesLastRun = now
+		}
+		f.mu.Unlock()
+		if f.showMemorySlide(h, slide) {
+			return true
+		}
+	}
+	return false
+}
+
+func (f *Feature) showMemorySlide(h config.Slideshow, slide memorySlide) bool {
+	if len(slide.Entries) == 0 {
+		return false
+	}
+	if slide.Collage {
+		ids := make([]string, len(slide.Entries))
+		for i, e := range slide.Entries {
+			ids[i] = e.Media.ID
+		}
+		sw, sh := slideshowSize()
+		img, usedIDs, tiles, err := composeCollage(ids, sw, sh, roundPanel, fetchSlideshowSource)
+		if err != nil {
+			slog.Warn("home: slideshow collage", "err", err)
+			return false
+		}
+		years := slide.Years
+		f.mu.Lock()
+		f.slideshow.prev, f.slideshow.image, f.slideshow.at = f.slideshow.image, img, time.Now()
+		f.slideshow.shown, f.slideshow.tileRects, f.slideshow.captions, f.slideshow.collageYears = usedIDs, tiles, nil, years
+		f.remember(shownPhoto{ids: usedIDs, collageYears: years})
+		f.slideshow.fails, f.slideshow.trouble = 0, ""
+		f.mu.Unlock()
+		f.Changed.Emit(struct{}{})
+		return true
+	}
+	id := slide.Entries[0].Media.ID
+	src, err := fetchSlideshowSource(id)
+	if err != nil {
+		slog.Warn("home: slideshow memory photo", "id", id, "err", err)
+		return false
+	}
+	ids := []string{id}
+	caps := slideshowCaptions(h, ids)
+	if slide.YearsAgo > 0 {
+		if len(caps) > 0 {
+			caps[0].YearsAgo = slide.YearsAgo
+		} else {
+			caps = []PhotoCaption{{YearsAgo: slide.YearsAgo}}
+		}
+	}
+	img := fitShown([]image.Image{src}, h.WholePhoto)
+	tiles := shownTileRects(1, img.Rect)
+	f.mu.Lock()
+	f.slideshow.prev, f.slideshow.image, f.slideshow.at = f.slideshow.image, img, time.Now()
+	f.slideshow.shown, f.slideshow.tileRects, f.slideshow.captions, f.slideshow.collageYears = ids, tiles, caps, nil
+	f.remember(shownPhoto{ids: ids, caps: caps})
+	f.slideshow.fails, f.slideshow.trouble = 0, ""
+	f.mu.Unlock()
+	f.Changed.Emit(struct{}{})
+	return true
+}
+
 // remember adds a look just put up to the history, after the one that was up: what a swipe back had
 // passed is let go, as a browser's forward pages are. Called with f.mu held.
 func (f *Feature) remember(p shownPhoto) {
@@ -1120,7 +2098,7 @@ func (f *Feature) remember(p shownPhoto) {
 // False when there is nothing to step to: no photos showing, or back past the first one kept.
 func (f *Feature) StepSlideshow(dir int) bool {
 	h := config.Get().Home.Slideshow
-	if h.Mode != config.SlideshowScreensaver || h.Source == "" || h.Art {
+	if h.Mode != config.SlideshowScreensaver || !hasAnySlideshowSource(h) || h.Art {
 		return false
 	}
 	f.mu.Lock()
@@ -1180,7 +2158,22 @@ func (f *Feature) showSeen(dir int) bool {
 	p := f.slideshow.hist[i]
 	f.mu.Unlock()
 	whole := config.Get().Home.Slideshow.WholePhoto
-	img, err := fetchShown(p.ids, whole)
+	var img *image.RGBA
+	var tiles []image.Rectangle
+	var err error
+	if len(p.collageYears) > 0 && len(p.ids) >= 2 {
+		sw, sh := slideshowSize()
+		var used []string
+		img, used, tiles, err = composeCollage(p.ids, sw, sh, roundPanel, fetchSlideshowSource)
+		if err == nil {
+			p.ids = used // a photo that no longer loads drops out, so a long press finds the right tile
+		}
+	} else {
+		img, err = fetchShown(p.ids, whole)
+		if err == nil {
+			tiles = shownTileRects(len(p.ids), img.Rect)
+		}
+	}
 	if err != nil {
 		slog.Warn("home: slideshow photo seen before", "id", p.ids[0], "err", err)
 		f.mu.Lock()
@@ -1199,7 +2192,7 @@ func (f *Feature) showSeen(dir int) bool {
 		return false // the source changed, or the screen's size, while it was fetched
 	}
 	f.slideshow.prev, f.slideshow.image, f.slideshow.at = f.slideshow.image, img, time.Now()
-	f.slideshow.shown, f.slideshow.captions, f.slideshow.pos = p.ids, p.caps, i
+	f.slideshow.shown, f.slideshow.tileRects, f.slideshow.captions, f.slideshow.collageYears, f.slideshow.pos = p.ids, tiles, p.caps, p.collageYears, i
 	f.mu.Unlock()
 	f.Changed.Emit(struct{}{})
 	return true
@@ -1275,15 +2268,26 @@ func slideshowCaptions(h config.Slideshow, ids []string) []PhotoCaption {
 }
 
 // SlideshowCaptions is when and where the photos up were taken, for Screensaver mode to write over
-// them; none in any other mode, or with captions off.
+// them; none in any other mode. Single memory photos still return their YearsAgo line even when
+// regular captions are turned off.
 func (f *Feature) SlideshowCaptions() []PhotoCaption {
 	h := config.Get().Home.Slideshow
-	if h.Mode != config.SlideshowScreensaver || h.Art || !h.Caption {
+	if h.Mode != config.SlideshowScreensaver || h.Art {
 		return nil
 	}
 	f.mu.Lock()
-	defer f.mu.Unlock()
-	return slices.Clone(f.slideshow.captions)
+	caps := slices.Clone(f.slideshow.captions)
+	f.mu.Unlock()
+	if h.Caption {
+		return caps
+	}
+	var mem []PhotoCaption
+	for _, c := range caps {
+		if c.YearsAgo > 0 {
+			mem = append(mem, PhotoCaption{YearsAgo: c.YearsAgo, Right: c.Right, Pair: c.Pair})
+		}
+	}
+	return mem
 }
 
 // fetchCounts is whether a look whose photos all failed, the last with err, says the source is in
@@ -1294,38 +2298,50 @@ func fetchCounts(err error) bool {
 	return err != nil && !errors.Is(err, errImmichGone) && !errors.Is(err, image.ErrFormat)
 }
 
-// nextSlideshowChild is the next photo's id to try, gathering the source again when the list is
-// stale or empty. A shuffled list is shuffled afresh each time round.
-func (f *Feature) nextSlideshowChild(h config.Slideshow) (string, bool) {
+// ensureSlideshowGathered ensures f.slideshow.children and entries are populated and fresh,
+// gathering from all configured sources when stale or empty.
+func (f *Feature) ensureSlideshowGathered(h config.Slideshow) bool {
 	f.mu.Lock()
 	stale := time.Since(f.slideshow.browsed) > browseEvery || len(f.slideshow.children) == 0
 	waiting := stale && time.Now().Before(f.slideshow.waitUntil)
 	f.mu.Unlock()
 	if waiting {
-		return "", false // given up for now; the screen is saying why
+		return false // given up for now; the screen is saying why
 	}
-	if stale {
-		f.mu.Lock()
-		gen := f.slideshowGen
-		f.mu.Unlock()
-		photos, err := gatherSlideshow(h)
-		if err != nil {
-			slog.Warn("home: browsing the slideshow source", "source", h.Source, "err", err)
-			f.slideshowNothing(slideshowUnreadable)
-			return "", false
-		}
-		if len(photos) == 0 {
-			slog.Warn("home: slideshow photos", "source", h.Source, "count", 0, "subfolders", !h.TopOnly)
-			f.slideshowNothing(slideshowEmpty)
-			return "", false
-		}
-		if !h.InOrder {
-			rand.Shuffle(len(photos), func(i, j int) { photos[i], photos[j] = photos[j], photos[i] })
-		}
-		if !f.keepGathered(gen, h.Source, photos, h.InOrder) {
-			return "", false // the source changed while it was gathered: the next look gathers the new one
-		}
-		slog.Info("home: slideshow photos", "count", len(photos), "subfolders", !h.TopOnly, "shuffled", !h.InOrder)
+	if !stale {
+		return true
+	}
+	sources := allSlideshowSources(h)
+	f.mu.Lock()
+	gen := f.slideshowGen
+	f.mu.Unlock()
+	entries, scan, err := gatherSlideshowFull(h)
+	if err != nil {
+		slog.Warn("home: browsing the slideshow source", "sources", sources, "err", err)
+		f.slideshowNothing(slideshowUnreadable)
+		return false
+	}
+	f.recordSlideshowScan(gen, sources, scan)
+	if len(entries) == 0 {
+		slog.Warn("home: slideshow photos", "sources", sources, "count", 0, "subfolders", !h.TopOnly)
+		f.slideshowNothing(slideshowEmpty)
+		return false
+	}
+	if !h.InOrder {
+		rand.Shuffle(len(entries), func(i, j int) { entries[i], entries[j] = entries[j], entries[i] })
+	}
+	if !f.keepGathered(gen, sources, entries, h.InOrder) {
+		return false // the sources changed while it was gathered: the next look gathers the new ones
+	}
+	slog.Info("home: slideshow photos", "count", len(entries), "sources", len(sources), "subfolders", !h.TopOnly, "shuffled", !h.InOrder)
+	return true
+}
+
+// nextSlideshowChild is the next photo's id to try, gathering the sources again when the list is
+// stale or empty. A shuffled list is shuffled afresh each time round.
+func (f *Feature) nextSlideshowChild(h config.Slideshow) (string, bool) {
+	if !f.ensureSlideshowGathered(h) {
+		return "", false
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -1389,6 +2405,95 @@ func (f *Feature) SlideshowTrouble() string {
 	return f.slideshow.trouble
 }
 
+// recordSlideshowScan keeps the last completed scan's counts and publishes them to Home Assistant,
+// unless the slideshow moved on to another generation or source while the walk ran.
+func (f *Feature) recordSlideshowScan(gen uint64, sources []string, scan SlideshowScan) {
+	f.mu.Lock()
+	if f.slideshowGen != gen || !slices.Equal(allSlideshowSources(config.Get().Home.Slideshow), sources) {
+		f.mu.Unlock()
+		return
+	}
+	f.slideshowScan = scan
+	f.mu.Unlock()
+	if f.slideshowScanTxt != nil {
+		f.slideshowScanTxt.Set(formatSlideshowScan(scan))
+	}
+}
+
+// SlideshowScan is what the last completed slideshow gather found. At is zero before any gather.
+func (f *Feature) SlideshowScan() SlideshowScan {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.slideshowScan
+}
+
+// formatSlideshowScan formats a scan summary for Home Assistant's diagnostic text sensor.
+func formatSlideshowScan(s SlideshowScan) string {
+	if s.At.IsZero() {
+		return "Not scanned yet"
+	}
+	photos := FormatInt(s.Photos) + " photos"
+	if s.Photos == 1 {
+		photos = "1 photo"
+	}
+	folders := FormatInt(s.Folders) + " folders"
+	if s.Folders == 1 {
+		folders = "1 folder"
+	}
+	when := s.At.Format("15:04")
+	if s.LeftOut > 0 {
+		left := FormatInt(s.LeftOut) + " folders left out"
+		if s.LeftOut == 1 {
+			left = "1 folder left out"
+		}
+		return fmt.Sprintf("%s in %s, %s, scanned %s", photos, folders, left, when)
+	}
+	return fmt.Sprintf("%s in %s, scanned %s", photos, folders, when)
+}
+
+// FormatInt formats a non-negative integer with ASCII comma thousands separators ("8,412").
+func FormatInt(n int) string {
+	s := strconv.Itoa(n)
+	if len(s) <= 3 || n < 0 {
+		return s
+	}
+	var b strings.Builder
+	rem := len(s) % 3
+	if rem > 0 {
+		b.WriteString(s[:rem])
+	}
+	for i := rem; i < len(s); i += 3 {
+		if b.Len() > 0 {
+			b.WriteByte(',')
+		}
+		b.WriteString(s[i : i+3])
+	}
+	return b.String()
+}
+
+// MediaFolderSegment is the display name of a Home Assistant media source id: the last segment,
+// skipping trailing "/" or "/." (which Home Assistant's media_dirs puts on a folder's top). Empty
+// when the id names the root itself.
+func MediaFolderSegment(id string) string {
+	rest := strings.TrimRight(strings.TrimPrefix(id, "media-source://"), "/")
+	for strings.HasSuffix(rest, "/.") {
+		rest = strings.TrimRight(strings.TrimSuffix(rest, "/."), "/")
+	}
+	name := rest[strings.LastIndex(rest, "/")+1:]
+	if u, err := url.PathUnescape(name); err == nil {
+		name = u
+	}
+	if name == "" || name == "." || name == "media_source" {
+		return ""
+	}
+	return name
+}
+
+// SlideshowFolderName is the chosen source's short display name.
+func SlideshowFolderName(id string) string {
+	return slideshowFolderName(id)
+}
+
 // slideshowFolderName is the chosen source as Home Assistant should show it: the last folder of the
 // media source id, which is what the screen's Photo folder row names too.
 func slideshowFolderName(id string) string {
@@ -1401,46 +2506,189 @@ func slideshowFolderName(id string) string {
 	if IsImmich(id) {
 		return ImmichSourceName(id)
 	}
-	rest := strings.TrimRight(strings.TrimPrefix(id, "media-source://"), "/")
-	name := rest[strings.LastIndex(rest, "/")+1:]
-	if u, err := url.PathUnescape(name); err == nil {
-		name = u
+	if name := MediaFolderSegment(id); name != "" {
+		return name
 	}
-	if name == "" || name == "media_source" {
-		return "All photos"
-	}
-	return name
+	return "All photos"
 }
 
-// gatherSlideshow lists the photos a slideshow shows: the source's own and, unless TopOnly, those of
-// every folder under it, over one connection and within slideshowMaxFolders and slideshowMaxPhotos.
+type sampledPhoto struct {
+	order int
+	entry slideshowEntry
+}
+
+// gatherSlideshow lists the photos a slideshow shows across all configured sources, over one
+// connection per Home Assistant source and within slideshowMaxFolders and slideshowMaxPhotos.
 func gatherSlideshow(h config.Slideshow) ([]hass.Media, error) {
-	if h.Source == LocalPhotos {
-		return localPhotos(), nil
+	photos, _, err := gatherSlideshowScan(h)
+	return photos, err
+}
+
+// gatherSlideshowScan gathers photos from all configured sources (Source plus Sources) into one
+// reservoir and reports combined counts across all sources.
+func gatherSlideshowScan(h config.Slideshow) ([]hass.Media, SlideshowScan, error) {
+	entries, scan, err := gatherSlideshowFull(h)
+	if err != nil {
+		return nil, SlideshowScan{}, err
+	}
+	photos := make([]hass.Media, len(entries))
+	for i, e := range entries {
+		photos[i] = e.Media
+	}
+	return photos, scan, nil
+}
+
+// gatherSlideshowFull walks every configured source into one shared reservoir, skipping excluded
+// paths (relative to each source), NAS system folders, and hidden photos/folders, while recording
+// each photo's parent folder and parsed taken date.
+func gatherSlideshowFull(h config.Slideshow) ([]slideshowEntry, SlideshowScan, error) {
+	sources := allSlideshowSources(h)
+	if len(sources) == 0 {
+		return nil, SlideshowScan{}, nil
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
-	if IsImmich(h.Source) {
-		srv := config.Get().Home.Immich
-		if !srv.Set() {
-			return nil, errors.New("immich: not set up")
-		}
-		return immichPhotos(ctx, srv, h.Source, immichFilterOf(h), slideshowMaxPhotos)
+	capPhotos := slideshowPhotoCap
+	if capPhotos <= 0 {
+		capPhotos = slideshowMaxPhotos
 	}
 	folders := slideshowMaxFolders
 	if h.TopOnly {
 		folders = 1
 	}
-	var photos []hass.Media
-	err := hass.Get().BrowseTree(ctx, h.Source, folders, func(m hass.Media) bool {
-		for _, c := range m.Children {
-			if SlideshowPhoto(c) {
-				photos = append(photos, c)
-			}
+
+	var kept []sampledPhoto
+	seen := 0
+	totalFolders := 0
+	totalLeftOut := 0
+	succeeded := 0
+	var firstErr error
+
+	add := func(e slideshowEntry) {
+		seen++
+		if len(kept) < capPhotos {
+			kept = append(kept, sampledPhoto{order: seen, entry: e})
+		} else if j := rand.IntN(seen); j < capPhotos {
+			kept[j] = sampledPhoto{order: seen, entry: e}
 		}
-		return len(photos) < slideshowMaxPhotos
-	})
-	return photos, err
+	}
+
+	for _, src := range sources {
+		if isHiddenID(src, h.Hidden) {
+			totalLeftOut++
+			succeeded++
+			continue
+		}
+		switch {
+		case src == LocalPhotos:
+			succeeded++
+			totalFolders++
+			for _, c := range localPhotos() {
+				if matchesHidden(c.ID, LocalPhotos, h.Hidden) {
+					continue
+				}
+				add(slideshowEntry{
+					Media:  c,
+					Folder: LocalPhotos,
+					Date:   parsePhotoDate(c.Title, c.ID, ""),
+				})
+			}
+		case IsImmich(src):
+			srv := config.Get().Home.Immich
+			if !srv.Set() {
+				if firstErr == nil {
+					firstErr = errors.New("immich: not set up")
+				}
+				continue
+			}
+			photos, dates, err := immichPhotosWithDates(ctx, srv, src, immichFilterOf(h), capPhotos)
+			if err != nil {
+				slog.Warn("home: browsing Immich source", "source", src, "err", err)
+				if firstErr == nil {
+					firstErr = err
+				}
+				continue
+			}
+			succeeded++
+			totalFolders++
+			for _, c := range photos {
+				if matchesHidden(c.ID, src, h.Hidden) {
+					continue
+				}
+				// Immich's own taken date first: an asset id is a UUID, whose digits can read as a date.
+				d, ok := dates[c.ID]
+				if !ok || !d.HasDay() {
+					d = parsePhotoDate(c.Title, "", "")
+				}
+				add(slideshowEntry{
+					Media:  c,
+					Folder: src,
+					Date:   d,
+				})
+			}
+		default:
+			var skip func(rel string, ch hass.Media) bool
+			if len(h.Exclude) > 0 || len(h.Hidden) > 0 {
+				skip = func(rel string, ch hass.Media) bool {
+					if len(h.Exclude) > 0 && MatchSlideshowExclude(rel, h.Exclude) {
+						return true
+					}
+					return len(h.Hidden) > 0 && isHiddenID(ch.ID, h.Hidden)
+				}
+			}
+			stats, err := hass.Get().BrowseTreeFiltered(ctx, src, folders, skip, func(m hass.Media) bool {
+				for _, c := range m.Children {
+					if !SlideshowPhoto(c) {
+						continue
+					}
+					if matchesHidden(c.ID, m.ID, h.Hidden) {
+						continue
+					}
+					add(slideshowEntry{
+						Media:  c,
+						Folder: m.ID,
+						Date:   parsePhotoDate(c.Title, c.ID, m.ID),
+					})
+				}
+				return true
+			})
+			if err != nil {
+				slog.Warn("home: browsing slideshow source", "source", src, "err", err)
+				if firstErr == nil {
+					firstErr = err
+				}
+				continue
+			}
+			succeeded++
+			totalFolders += stats.Walked
+			totalLeftOut += stats.Skipped
+		}
+	}
+	if succeeded == 0 && firstErr != nil {
+		return nil, SlideshowScan{}, firstErr
+	}
+	if h.InOrder && seen > capPhotos {
+		// Restore walk order among the sampled photos so InOrder keeps advancing in source order.
+		slices.SortFunc(kept, func(a, b sampledPhoto) int { return cmp.Compare(a.order, b.order) })
+	}
+	// Sources can overlap (a folder and one inside it, two albums sharing photos): a photo is kept
+	// once, or a collage could show it twice. Among the kept only, so the check stays as small as
+	// the list however large the library is.
+	entries := make([]slideshowEntry, 0, len(kept))
+	taken := make(map[string]bool, len(kept))
+	for _, p := range kept {
+		if !taken[p.entry.Media.ID] {
+			taken[p.entry.Media.ID] = true
+			entries = append(entries, p.entry)
+		}
+	}
+	scan := SlideshowScan{
+		Photos:  seen,
+		Folders: totalFolders,
+		LeftOut: totalLeftOut,
+		At:      time.Now(),
+	}
+	return entries, scan, nil
 }
 
 // SlideshowPhoto is whether a folder's entry is a photo the slideshow shows. Whether Home Assistant
@@ -1764,16 +3012,64 @@ func crossfade(a, b *image.RGBA, t float64) *image.RGBA {
 	if a.Rect != b.Rect {
 		return b
 	}
-	if t < 0 {
-		t = 0
-	} else if t > 1 {
-		t = 1
-	}
-	out := image.NewRGBA(a.Rect)
-	for i := range out.Pix {
-		out.Pix[i] = byte(float64(a.Pix[i])*(1-t) + float64(b.Pix[i])*t)
-	}
+	t = min(max(t, 0), 1)
+	t = t * t * (3 - 2*t) // eased: starts and ends gently, so neither photo seems to jump
+	w := uint32(t*256 + 0.5)
+	out := fadeBuffers.next(a.Rect)
+	blendPix(out.Pix, a.Pix, b.Pix, w)
 	return out
+}
+
+// blendPix sets dst to a*(256-w)/256 + b*w/256, byte by byte, in fixed point, split over the cores:
+// a 1280×800 frame is 4 MB, which one 32-bit core took tens of milliseconds over in floating point.
+func blendPix(dst, a, b []byte, w uint32) {
+	n := len(dst)
+	parts := min(runtime.NumCPU(), 4)
+	if parts < 2 || n < 1<<16 {
+		blendRange(dst, a, b, w)
+		return
+	}
+	var wg sync.WaitGroup
+	step := (n/parts + 3) &^ 3
+	for lo := 0; lo < n; lo += step {
+		hi := min(lo+step, n)
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			blendRange(dst[lo:hi], a[lo:hi], b[lo:hi], w)
+		}()
+	}
+	wg.Wait()
+}
+
+func blendRange(dst, a, b []byte, w uint32) {
+	iw := 256 - w
+	a, b = a[:len(dst)], b[:len(dst)]
+	for i := range dst {
+		dst[i] = byte((uint32(a[i])*iw + uint32(b[i])*w) >> 8)
+	}
+}
+
+// fadeBuffers are the frames a fade is drawn into, three taking turns, so a fade's 30 frames a
+// second do not each allocate 4 MB for the collector; the last two handed out are never written while
+// the display (or the GPU helper's upload) may still be reading them.
+var fadeBuffers fadeRing
+
+type fadeRing struct {
+	mu   sync.Mutex
+	bufs [3]*image.RGBA
+	i    int
+}
+
+func (r *fadeRing) next(rect image.Rectangle) *image.RGBA {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.i = (r.i + 1) % len(r.bufs)
+	if b := r.bufs[r.i]; b != nil && b.Rect == rect {
+		return b
+	}
+	r.bufs[r.i] = image.NewRGBA(rect)
+	return r.bufs[r.i]
 }
 
 // slideshowAction wires the media source, from Home Assistant, the same way the cameras list is

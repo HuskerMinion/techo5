@@ -284,6 +284,8 @@ type Display struct {
 	dashHolds     bool                  // the drawn dashboard is up, and wants a finger held still reported
 	clockHolds    bool                  // the plain clock is up and Hold on the clock is on (gesture_hold.go)
 	recordHolds   bool                  // an announcement is being recorded: a hold on its strip throws it away
+	photoHolds    bool                  // a slideshow photo is up and wants a hold for the hide sheet (photo_hide.go)
+	photoHide     *photoHideView        // the hide-photo sheet, while it is up
 	link          linkWatch             // whether Home Assistant and the Wi-Fi are there, for the header
 
 	poke chan struct{}
@@ -1719,6 +1721,11 @@ func (d *Display) gesture(g touch.Gesture) {
 		return
 	}
 
+	// The hide-photo sheet over a slideshow photo takes every finger while it is open (photo_hide.go).
+	if d.photoHideGesture(g) {
+		return
+	}
+
 	// The deck: every finger is its while it is up. A custom screen, the same way (custom_screens.go).
 	if d.customShowing() {
 		d.customGesture(g)
@@ -1905,7 +1912,14 @@ func (d *Display) gesture(g touch.Gesture) {
 	}
 	switch g.Kind {
 	case touch.Hold:
-		d.clockHeld()
+		d.mu.Lock()
+		clockHolds := d.clockHolds
+		d.mu.Unlock()
+		if clockHolds {
+			d.clockHeld()
+		} else if !g.Moved {
+			d.openPhotoHide(g.X, g.Y)
+		}
 	case touch.Tap:
 		d.mu.Lock()
 		weatherUp := time.Now().Before(d.weatherUntil)
@@ -3676,6 +3690,8 @@ func (d *Display) frame() (next time.Duration) {
 		}
 		if s.slideshow == nil {
 			s.slideshowTrouble = home.Get().SlideshowTrouble()
+		} else if !home.Get().SlideshowArt() {
+			s.slideshowCollageTitle = home.Get().SlideshowCollageTitle(screenLang())
 		}
 	} else if s.showDash && s.dashMode == config.DashboardDrawn {
 		if p := skinPack(); p != nil && p.Background.Kind == "slideshow" {
@@ -3719,6 +3735,7 @@ func (d *Display) frame() (next time.Duration) {
 		s.saverWeather = home.Get().SlideshowWeather()
 		if s.slideshowScreensaver != nil && !home.Get().SlideshowArt() {
 			s.slideshowCaptions = home.Get().SlideshowCaptions()
+			s.slideshowCollageTitle = home.Get().SlideshowCollageTitle(screenLang())
 			var whole time.Duration
 			s.saverDone, whole, s.saverCountdown = home.Get().SlideshowTimeGone(now)
 			s.saverStep = countdownStep(whole, d.r.w)
@@ -3742,8 +3759,22 @@ func (d *Display) frame() (next time.Duration) {
 	d.addonCardScene(&s, boring && !s.nowPlaying && !s.strip)
 	// Holds go to Home Assistant only on the plain clock: not over the screensaver, the light before an
 	// alarm, the night clock, a card, an answer, an announcement or any page of its own.
+	// When a real slideshow photo is up (screensaver or background), holds are also asked for so a
+	// long press opens the hide sheet (photo_hide.go).
+	photoUp := (s.slideshowScreensaver != nil || s.slideshow != nil) && !home.Get().SlideshowArt()
+	// The sheet goes when anything that could not have opened over a photo comes up (photoHoldable):
+	// an alert or a prompt is not drawn under it, nor its taps taken by it.
+	s.photoHide = d.photoHideScene(now, boring && photoUp && !s.redClock && s.sunrise == 0 && s.addonFace == nil && !s.showDrawer && !d.overDashboard(&s) &&
+		!s.setupAsking && !s.pin.open && !s.showNotification && !s.showReminder && s.popup == nil && !s.showAnnouncement &&
+		!d.answerUp(now) && d.wakeLight(now) == 0)
+	if s.photoHide != nil {
+		// Drawn again when it times out, or a still photo would leave it up long past photoHideIdle.
+		left := photoHideIdle - now.Sub(s.photoHide.opened) + 10*time.Millisecond
+		defer func() { next = min(next, max(left, 0)) }()
+	}
 	d.recordHoldScene(s.announceRecording)
-	d.clockHoldScene(plainClock(&s, boring) && s.addonFace == nil && !d.overDashboard(&s) && !d.answerUp(now) && d.wakeLight(now) == 0)
+	d.clockHoldScene(plainClock(&s, boring) && s.addonFace == nil && s.photoHide == nil && !d.overDashboard(&s) && !d.answerUp(now) && d.wakeLight(now) == 0)
+	d.photoHoldScene(photoHoldable(&s, boring) && !home.Get().SlideshowArt() && !d.overDashboard(&s) && !d.answerUp(now) && d.wakeLight(now) == 0)
 
 	// The Call button is on the clock itself and only there: on any other page a tap where it would be
 	// still does what that page does.

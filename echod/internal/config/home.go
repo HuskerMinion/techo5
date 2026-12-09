@@ -170,11 +170,28 @@ type Slideshow struct {
 	// under it unless TopOnly, are shown in a shuffled order unless InOrder.
 	Source string `json:"source,omitempty"`
 
+	// Sources are extra photo sources walked alongside Source into the same slideshow rotation.
+	// Source stays the primary source so existing setups behave unchanged when Sources is empty.
+	Sources []string `json:"sources,omitempty"`
+
 	// TopOnly leaves out the photos in the source's subfolders; InOrder shows them in the source's
 	// own order instead of shuffled. Both off is the default: a library of year and event folders
 	// picked at its top shows all of it, mixed.
 	TopOnly bool `json:"top_only,omitempty"`
 	InOrder bool `json:"in_order,omitempty"`
+
+	// Exclude is folder paths relative to each source left out of the slideshow walk, along with
+	// everything under them. Each path segment may use '*' as a wildcard, matched without regard to
+	// letter case.
+	Exclude []string `json:"exclude,omitempty"`
+
+	// Hidden is photo ids and folder ids hidden from the slideshow by a long press on the screen.
+	// A hidden folder hides everything under it without walking into it.
+	Hidden []string `json:"hidden,omitempty"`
+
+	// Memories enables "On this day" memories: photos from today's date (or this week) in earlier
+	// years shown as collages and singles at the start of the morning and about once an hour.
+	Memories bool `json:"memories,omitempty"`
 
 	// Mode is SlideshowBackground (behind the ordinary idle page, always on), SlideshowScreensaver
 	// (full screen, after IdleMinutes idle), or empty for off.
@@ -232,6 +249,33 @@ type Slideshow struct {
 	ImmichFrom      string `json:"immich_from,omitempty"`
 	ImmichTo        string `json:"immich_to,omitempty"`
 	ImmichPerson    string `json:"immich_person,omitempty"`
+}
+
+// Equal is whether two slideshow settings match. Slideshow holds a slice, so callers compare with
+// Equal instead of ==.
+func (s Slideshow) Equal(o Slideshow) bool {
+	return s.Source == o.Source &&
+		s.TopOnly == o.TopOnly &&
+		s.InOrder == o.InOrder &&
+		s.Mode == o.Mode &&
+		s.Overlay == o.Overlay &&
+		s.OverlayAt == o.OverlayAt &&
+		s.Weather == o.Weather &&
+		s.Countdown == o.Countdown &&
+		s.IdleMinutes == o.IdleMinutes &&
+		s.EverySeconds == o.EverySeconds &&
+		s.WholePhoto == o.WholePhoto &&
+		s.Art == o.Art &&
+		s.Pairs == o.Pairs &&
+		s.Caption == o.Caption &&
+		s.ImmichFavorites == o.ImmichFavorites &&
+		s.ImmichFrom == o.ImmichFrom &&
+		s.ImmichTo == o.ImmichTo &&
+		s.ImmichPerson == o.ImmichPerson &&
+		s.Memories == o.Memories &&
+		slices.Equal(s.Exclude, o.Exclude) &&
+		slices.Equal(s.Sources, o.Sources) &&
+		slices.Equal(s.Hidden, o.Hidden)
 }
 
 // PhotoDay is the form ImmichFrom and ImmichTo are kept in.
@@ -567,6 +611,9 @@ func (w HomeWriter) AllCameraButtons(all map[string][]CameraButton) error {
 }
 
 func (w HomeWriter) Slideshow(s Slideshow) error {
+	s.Exclude = slices.Clone(s.Exclude)
+	s.Sources = slices.Clone(s.Sources)
+	s.Hidden = slices.Clone(s.Hidden)
 	return w.st.Update(func(c *Config) { c.Home.Slideshow = s })
 }
 

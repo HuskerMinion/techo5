@@ -293,10 +293,59 @@ press before a photo has arrived does nothing); from **Background** a photo is a
       data: { option: "Off" }
 ```
 
-The same settings are entities in Home Assistant, and the folder can be set with the
-[`home_slideshow` action](actions.md#set-the-slideshows-photo-source). Given the folder that is
-already showing, the action reads it again, for photos added since; the photo up stays until the
-next one from the new list is ready. Otherwise the device reads the list again every hour.
+The same settings are entities in Home Assistant, and the folders, exclusions, memories and hidden
+items can be managed in three places:
+
+- **On the setup page** (Show and Spot), under **Screen → Photo source**:
+  - Browse folders with **Browse folders**, choose **Use this folder** for the primary source, or
+    **Add this folder too** to combine multiple folders or albums into one slideshow. Extra sources
+    are listed with a **Remove** button each.
+  - Toggle **Include subfolders** and **On this day (memories)**, enter folder paths to exclude (one
+    per line) or tick any of the primary source's top-level subfolders to leave them out, and check
+    the last scan summary underneath (counting all sources together).
+  - Manage **Hidden photos and folders** with per-item **Unhide** buttons or **Unhide all**.
+- **As entities in Home Assistant**: `text.<node>_slideshow_source` (**Slideshow source**) sets the
+  primary media source ID, `text.<node>_slideshow_sources` (**Slideshow extra sources**,
+  comma-separated) sets additional source IDs, `text.<node>_slideshow_exclude` (**Slideshow
+  exclude**, comma-separated; a folder with a comma in its name goes in on the setup page, one per
+  line) sets excluded folders relative to each source and rescans right away,
+  `switch.<node>_slideshow_memories` (**Slideshow on this day**) turns memories on or off,
+  `sensor.<node>_slideshow_folder` shows the primary folder's name, and
+  `sensor.<node>_slideshow_scan` shows the combined scan summary (photos found, folders walked,
+  folders left out, and time). Home Assistant caps text entities at 255 characters: when a list saved
+  on the setup page is longer, the entity shows as much as fits ending with `…` and ignores Home
+  Assistant echoing that shortened value back, so longer lists are always kept safely from the setup
+  page.
+- **With the [`home_slideshow` action](actions.md#set-the-slideshows-photo-source)**, which also
+  has the exclude rules, the list of NAS system folders skipped automatically (`@eaDir`, `#recycle`,
+  `.@__thumb`, snapshots, trash folders, and similar), and a script example for setting the source
+  and excludes on several Shows at once.
+
+**Hiding a photo or folder on the screen.** Press and hold on any slideshow photo (Screensaver or
+Background mode; on the Show, when **Hold on the clock** is off on Background mode) to open a small
+sheet with **Hide this photo**, **Hide this folder**, and **Cancel** (plus **Menu** on the Spot's
+Background clock so the ring menu stays reachable). Hiding a photo or folder saves it immediately,
+moves the screen on at once, and leaves it out of future scans (hidden folders are not walked into).
+Unhide individual items or all of them from the setup page under **Screen → Photo source**.
+
+**On this day (memories).** Turn on **Slideshow on this day** (Home Assistant switch or the setup
+page checkbox) to highlight photos taken on today's date in earlier years — or within ±3 days if
+fewer than four photos match today exactly. Dates are read without opening the image files: from
+the filename (`IMG_20180512_…`, `PXL_20180512_…`, `2018-05-12 …`, `20180512_…`), else from its
+folder path (`…/2018/05/12/…`, `…/2018-05-12 …/`), else from Immich's listing date. When memories
+exist for today, the slideshow plays them first on the first look after 05:00 local time and again
+about once an hour, then returns to its normal rotation where it left off. Each memories run shows
+collages first (up to 6 photos per collage on Shows with orientation-aware layouts and a top title
+strip such as `On this day · 2018 · 2015`; 2 or 3 photos stacked inside the circle on the Spot,
+paging until every memory has appeared once), followed by each memory photo alone with a localized
+caption such as `8 years ago` (added to the normal caption when captions are on, or shown alone when
+captions are off).
+
+Given the folder that is already showing, `home_slideshow` (or setting `slideshow_source` to the
+same value) reads it again, for photos added since; the photo up stays until the next one from the
+new list is ready. Otherwise the device reads the list again every hour. Larger libraries (more than
+20,000 photos) are sampled uniformly across all configured sources so every part of the library
+shows up.
 
 ## 3. Weather
 

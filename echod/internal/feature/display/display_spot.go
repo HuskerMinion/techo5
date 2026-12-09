@@ -170,8 +170,11 @@ type Display struct {
 	// on it.
 	clockUp bool
 	// saverUp is the last frame having been the screensaver's photos, where a swipe turns to the next
-	// photo or the one before (#502).
-	saverUp bool
+	// photo or the one before (#502). bgPhotoUp is a real slideshow photo in Background mode, and
+	// photoHide is the long-press hide sheet (photo_hide_spot.go).
+	saverUp   bool
+	bgPhotoUp bool
+	photoHide *photoHideView
 	// camTime is how long a camera opened from the screen stays up, and answerTime how long a turn's
 	// words do once it is over.
 	camTime    *esphome.Select
@@ -1072,6 +1075,10 @@ func (d *Display) gesture(g touch.Gesture) {
 		d.menuGesture(g)
 		return
 	}
+	// The hide-photo sheet over a slideshow photo takes every finger while it is open.
+	if d.photoHideGestureSpot(g) {
+		return
+	}
 	// A cue turn's captions over the dashboard, the music or the clock: a tap on them puts them away,
 	// and anywhere else is the face's (turn_cue.go).
 	if d.captionsTap(g) {
@@ -1242,6 +1249,9 @@ func (d *Display) gesture(g touch.Gesture) {
 			d.stepClockStyle(-1)
 		}
 	case touch.Hold:
+		if !g.Moved && d.openPhotoHideSpot(g.X, g.Y) {
+			return
+		}
 		d.mu.Lock()
 		d.openMenu(modeMain, itemTalk)
 		d.spinning, d.spinAngle = true, fingerAngle(g.X, g.Y)
@@ -2050,6 +2060,8 @@ func (d *Display) frame() (next time.Duration) {
 		}
 		if s.slideshow == nil {
 			s.slideshowTrouble = home.Get().SlideshowTrouble()
+		} else if !home.Get().SlideshowArt() {
+			s.slideshowCollageTitle = home.Get().SlideshowCollageTitle(screenLang())
 		}
 	}
 	wait := home.Get().SlideshowIdleTimeout()
@@ -2076,6 +2088,7 @@ func (d *Display) frame() (next time.Duration) {
 		s.saverWeather = home.Get().SlideshowWeather()
 		if s.slideshowScreensaver != nil && !home.Get().SlideshowArt() {
 			s.slideshowCaptions = home.Get().SlideshowCaptions()
+			s.slideshowCollageTitle = home.Get().SlideshowCollageTitle(screenLang())
 			var whole time.Duration
 			s.saverDone, whole, s.saverCountdown = home.Get().SlideshowTimeGone(now)
 			s.saverStep = countdownStep(whole, countdownRing)
@@ -2107,6 +2120,19 @@ func (d *Display) frame() (next time.Duration) {
 	}
 	d.addonFaceSceneSpot(&s, now)
 	d.addonCardSceneSpot(&s)
+	bgPhoto := boring && s.slideshow != nil && !home.Get().SlideshowArt() && s.slideshowScreensaver == nil &&
+		!s.redClock && s.sunrise == 0 && !s.showDash && s.addonFace == nil
+	saverPhoto := boring && s.slideshowScreensaver != nil && !home.Get().SlideshowArt() &&
+		!s.redClock && s.sunrise == 0 && !s.showDash
+	d.mu.Lock()
+	d.bgPhotoUp = bgPhoto
+	d.mu.Unlock()
+	s.photoHide = d.photoHideSceneSpot(now, (saverPhoto || bgPhoto) && !d.answerUp(now))
+	if s.photoHide != nil {
+		// Drawn again when it times out, or a still photo would leave it up long past photoHideIdle.
+		left := photoHideIdle - now.Sub(s.photoHide.opened) + 10*time.Millisecond
+		defer func() { next = min(next, max(left, 0)) }()
+	}
 	holding := addonHoldingNow()
 	d.mu.Lock()
 	if !holding && s.showDash && d.dashHeld {
@@ -2167,6 +2193,11 @@ func (d *Display) frame() (next time.Duration) {
 		// The cue's rim breathes and runs over whatever face is up; a face that moves faster keeps
 		// its own pace.
 		defer func() { next = min(next, cueFrame) }()
+	}
+	if (s.slideshow != nil || s.slideshowScreensaver != nil) && home.Get().SlideshowTransitioning() {
+		// A new photo fading in over the last: drawn at the fade's pace, not the idle second, or the fade
+		// is a jump or two.
+		defer func() { next = min(next, home.SlideshowFrame) }()
 	}
 	if every, ok := d.r.packOverEvery(s); ok {
 		// An add-on's pictures over the face, as fast as their frames play (render_pack_over_spot.go).

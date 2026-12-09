@@ -3161,6 +3161,52 @@ actions:
       source: "media-source://media_source/local/Photos"
 ```
 
+### Entities, multiple sources, memories, and updating several Shows at once
+
+Screen devices also expose these entities alongside `sensor.<node>_slideshow_folder`:
+
+- `text.<node>_slideshow_source` (**Slideshow source**, configuration): the primary source ID directly. Setting it has the same effect as calling `home_slideshow` (and sending the current source again rescans it).
+- `text.<node>_slideshow_sources` (**Slideshow extra sources**, configuration): comma-separated additional source IDs gathered alongside the primary source into one shared slideshow. Longer lists are kept from the setup page under **Screen → Photo source** (**Add this folder too**): when the stored list exceeds Home Assistant's 255-character text limit, the entity shows as much as fits ending with `…` and ignores Home Assistant echoing that shortened value back.
+- `text.<node>_slideshow_exclude` (**Slideshow exclude**, configuration): comma-separated folder paths to leave out of each source's walk. Changing it saves and rescans right away. Home Assistant limits `text` entities to 255 characters; longer lists are kept from the setup page under **Screen → Photo source** — when truncated with `…`, an echoed shortened value from Home Assistant is ignored so the full list is never cut down.
+- `switch.<node>_slideshow_memories` (**Slideshow on this day**, configuration): enables "On this day" memories with collages (first run after 05:00 local time and about once an hour, using dates from filenames, folder paths, or Immich listings without opening image files).
+- `sensor.<node>_slideshow_scan` (**Slideshow scan**, diagnostic): what the last completed scan found across all configured sources — total photos seen, folders walked, folders left out (excluded, hidden, and NAS system folders), and when it finished (for example, `8,412 photos in 212 folders, 3 folders left out, scanned 14:05`).
+
+Long-pressing a slideshow photo on the screen opens a sheet to **Hide this photo** or **Hide this folder** (moving on at once and skipping it in future scans); hidden items are listed and can be unhidden on the setup page under **Screen → Photo source**.
+
+**Exclude rules:**
+
+- Paths are relative to each configured source, separated by `/` (leading and trailing slashes are ignored).
+- Matching is case-insensitive.
+- `*` acts as a wildcard within a single path segment (for example `*/Raw`, `2020/*_tmp`, or `Private*`).
+- Excluding a folder excludes everything under it; the scan does not descend into excluded or hidden folders.
+
+**NAS system folders skipped automatically:** Synology, QNAP, and OS bookkeeping folders are always skipped during the walk without needing an exclude rule: `@eaDir`, `#recycle`, `#snapshot`, `.@__thumb`, `@Recycle`, `@Recently-Snapshot`, `$RECYCLE.BIN`, `.Trash`, `.Trashes`, `.Trash-*`, `lost+found`, `.snapshot`, `.snapshots`, and `@ShareBin`.
+
+Each Show keeps its own `slideshow_source` and `slideshow_exclude` values. To apply the same source and exclude list to several Shows at once, call `text.set_value` on all of them in a script:
+
+```yaml
+script:
+  set_house_slideshow:
+    alias: Set slideshow on all Shows
+    sequence:
+      - action: text.set_value
+        target:
+          entity_id:
+            - text.office_slideshow_source
+            - text.kitchen_slideshow_source
+            - text.living_room_slideshow_source
+        data:
+          value: "media-source://media_source/photos/."
+      - action: text.set_value
+        target:
+          entity_id:
+            - text.office_slideshow_exclude
+            - text.kitchen_slideshow_exclude
+            - text.living_room_slideshow_exclude
+        data:
+          value: "Private, Receipts, */Raw"
+```
+
 ## List saved voice recordings
 
 In YAML, refer to this action as `esphome.<node>_recordings`.
