@@ -172,7 +172,7 @@ func load(dir, id string) Model {
 		Languages: []string{"en"},
 		Kind:      kind,
 		Path:      path,
-		FromImage: fromImage(hash),
+		FromImage: isShipped(hash),
 		Retired:   isRetired(hash),
 		Config: microwakeword.Config{
 			SlidingWindowSize: WindowSize,
@@ -216,7 +216,7 @@ func load(dir, id string) Model {
 			m.Config.ModelPath = m.Path
 		}
 	}
-	m.FromImage = !m.Uploaded && !m.FromHomeAssistant && fromImage(hash)
+	m.FromImage = !m.Uploaded && !m.FromHomeAssistant && isShipped(hash)
 	m.Retired = !m.Uploaded && !m.FromHomeAssistant && isRetired(hash)
 
 	// Window and step describe the model. probability_cutoff is deliberately ignored: the

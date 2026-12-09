@@ -533,6 +533,16 @@ func TestStockWordsWithoutImageDir(t *testing.T) {
 	installStock(t, dir, "", "hey_jarvis", "Hey Jarvis", []byte("panel jarvis bytes"))
 
 	l := NewLibrary(dir)
+	if !appRestoresStock {
+		// A Fire OS daemon: nothing could put the word back, so it is not removable.
+		if err := l.RemoveStock("alexa", nil); err == nil {
+			t.Fatal("RemoveStock took a stock word nothing can put back")
+		}
+		if _, err := os.Stat(filepath.Join(dir, "alexa.tflite")); err != nil {
+			t.Errorf("alexa.tflite gone after a refused remove: %v", err)
+		}
+		return
+	}
 	if err := l.RemoveStock("alexa", nil); err != nil {
 		t.Fatalf("RemoveStock: %v", err)
 	}

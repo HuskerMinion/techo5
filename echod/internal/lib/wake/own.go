@@ -605,7 +605,7 @@ func (l *Library) RemoveStock(id string, listening func(id string) bool) error {
 	defer l.muOwn.Unlock()
 
 	m, ok := Find(l.Ours(), id)
-	if !ok || !m.FromImage {
+	if !ok || !m.FromImage || !StockRestorable(id) {
 		return errors.New("that is not one of the device's stock wake words")
 	}
 	if l.inUse(id, listening) {
@@ -724,7 +724,7 @@ func (l *Library) HasMissingStock() bool {
 		}
 	}
 	for _, id := range markers {
-		if !installed[id] {
+		if !installed[id] && StockRestorable(id) {
 			return true
 		}
 	}
@@ -764,6 +764,11 @@ func markRemoved(dir, id string) error {
 	}
 	return nil
 }
+
+// StockRestorable is whether a stock word removed from the setup page can be put back here: the image
+// still carries it (ImageDir), or the Panel app copies it back. A Fire OS daemon has neither, so it is
+// offered no Remove for stock words.
+func StockRestorable(id string) bool { return appRestoresStock || hasImageModel(id) }
 
 func hasImageModel(id string) bool {
 	if ImageDir == "" || !safename.OK(id) {

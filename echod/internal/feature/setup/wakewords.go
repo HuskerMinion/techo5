@@ -43,13 +43,17 @@ func wakeWordsSection(w http.ResponseWriter, token string) {
 			 <span class="note">(%s)</span> %s <button type="submit" class="quiet danger" style="margin-left:.5em">%s</button></p></form>`,
 				html.EscapeString(m.ID), html.EscapeString(m.Phrase), html.EscapeString(m.ID),
 				tr("web_wakewords_sent_from_page"), tr("web_remove"))
-		case m.FromImage:
+		case m.FromImage && wake.StockRestorable(m.ID):
 			fmt.Fprint(w, `<form method="post" action="/setup/save" style="margin:0">`)
 			hidden(w, token, "wakeword-remove-stock")
 			fmt.Fprintf(w, `<input type="hidden" name="id" value="%s"><p style="margin:.3em 0"><strong>%s</strong>
 			 <span class="note">(%s)</span> <span class="note">%s</span> <button type="submit" class="quiet danger" style="margin-left:.5em">%s</button></p></form>`,
 				html.EscapeString(m.ID), html.EscapeString(m.Phrase), html.EscapeString(m.ID),
 				tr("web_wakewords_came_with_device"), tr("web_remove"))
+		case m.FromImage:
+			fmt.Fprintf(w, `<p style="margin:.3em 0"><strong>%s</strong>
+			 <span class="note">(%s)</span> <span class="note">%s</span></p>`,
+				html.EscapeString(m.Phrase), html.EscapeString(m.ID), tr("web_wakewords_came_with_device"))
 		default:
 			fmt.Fprintf(w, `<p style="margin:.3em 0"><strong>%s</strong>
 			 <span class="note">(%s)</span> <span class="note">%s</span></p>`,

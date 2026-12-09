@@ -155,7 +155,8 @@ func TestRemoveDeletesTheManifestFirst(t *testing.T) {
 }
 
 // Stock wake words the image carries (and retired ones left on userdata) are never counted as cache
-// and never deleted by Purge, even when no slot is listening for them.
+// and never deleted by Purge, even when no slot is listening for them. A retired image word is not
+// stock any more: once nothing listens for it, Purge clears it as it did before stock words were kept.
 func TestPurgeSparesImageWords(t *testing.T) {
 	dir := t.TempDir()
 
@@ -186,18 +187,25 @@ func TestPurgeSparesImageWords(t *testing.T) {
 	put(t, dir, "ha_stale", `{"wake_word":"HA Stale","techo5_home_assistant":true}`, 220)
 
 	stale, bytes := Cached(dir, []string{"ha_in_use"})
-	if len(stale) != 1 || stale[0].ID != "ha_stale" {
-		t.Fatalf("Cached = %+v, want only ha_stale", stale)
+	ids := map[string]bool{}
+	for _, m := range stale {
+		ids[m.ID] = true
+	}
+	if len(stale) != 2 || !ids["ha_stale"] || !ids["terminator"] {
+		t.Fatalf("Cached = %+v, want ha_stale and the retired terminator", stale)
 	}
 	if bytes == 0 {
-		t.Error("cached bytes = 0, want ha_stale's size")
+		t.Error("cached bytes = 0, want ha_stale's and terminator's size")
 	}
 
 	gone, freed := Purge(dir, []string{"ha_in_use"})
-	if gone != 1 || freed != bytes {
-		t.Errorf("Purge = (%d, %d), want (1, %d)", gone, freed, bytes)
+	if gone != 2 || freed != bytes {
+		t.Errorf("Purge = (%d, %d), want (2, %d)", gone, freed, bytes)
 	}
-	for _, keep := range []string{"okay_nabu.tflite", "okay_nabu.json", "terminator.tflite", "my_word.tflite", "ha_in_use.tflite"} {
+	if _, err := os.Stat(filepath.Join(dir, "terminator.tflite")); !os.IsNotExist(err) {
+		t.Error("the unused retired word survived purge")
+	}
+	for _, keep := range []string{"okay_nabu.tflite", "okay_nabu.json", "my_word.tflite", "ha_in_use.tflite"} {
 		if _, err := os.Stat(filepath.Join(dir, keep)); err != nil {
 			t.Errorf("%s did not survive purge: %v", keep, err)
 		}

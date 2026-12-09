@@ -57,6 +57,11 @@ func activeFromImage(id, hash string) bool {
 
 func isRetired(hash string) bool { return retired[hash] }
 
+// isShipped is whether a model with this sha256 is one the current image carries: a stock word, which
+// Purge cache leaves alone and the setup page can remove or replace. A retired one is not, so Purge
+// still clears it once nothing listens for it.
+func isShipped(hash string) bool { return shipped[hash] }
+
 // RegisterShippedForTests marks model's bytes as a shipped image wake word for the length of a test
 // outside this package, and returns a cleanup that undoes it.
 func RegisterShippedForTests(model []byte) (restore func()) {
