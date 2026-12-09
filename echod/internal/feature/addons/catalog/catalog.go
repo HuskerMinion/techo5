@@ -62,10 +62,12 @@ const (
 // may require, "sound1", add-on tone filters (sound.tone, #927), on every device, "radio1", the
 // device's built-in radio (radio.control), on the Shows and the Spot, and "look1", picture layouts
 // (canvas root blocks on screen.face or screen.full pages, "looks": true), and "mic1", room audio
-// (mic.listen, docs/mic1-plan.md), on every device. A version that
+// (mic.listen, docs/mic1-plan.md), on every device, and "boards2", naming a board added to Boards
+// after the first list (newerBoards: the ThinkSmart View, the Dot 4 and the Dot 5), which an older
+// device would refuse the whole catalog for. A version that
 // requires anything else is for a newer TECHO5, and is skipped. Each feature here is a field a version may use only when it requires the
 // feature: a device before stage 2 does not know the screen capability, and would refuse the catalog.
-var Features = []string{"files", addonapi.LevelAPI1, addonapi.LevelScreen1, addonapi.LevelVoice1, addonapi.LevelHold1, addonapi.LevelPanel1, addonapi.LevelTmp1, addonapi.LevelTurn1, addonapi.LevelTurn2, addonapi.LevelSkin1, addonapi.LevelFace1, addonapi.LevelLibrary1, addonapi.LevelDevice1, addonapi.LevelPage1, addonapi.LevelCard1, addonapi.LevelSound1, addonapi.LevelRadio1, addonapi.LevelLook1, addonapi.LevelMic1}
+var Features = []string{"files", addonapi.LevelAPI1, addonapi.LevelScreen1, addonapi.LevelVoice1, addonapi.LevelHold1, addonapi.LevelPanel1, addonapi.LevelTmp1, addonapi.LevelTurn1, addonapi.LevelTurn2, addonapi.LevelSkin1, addonapi.LevelFace1, addonapi.LevelLibrary1, addonapi.LevelDevice1, addonapi.LevelPage1, addonapi.LevelCard1, addonapi.LevelSound1, addonapi.LevelRadio1, addonapi.LevelLook1, addonapi.LevelMic1, featureBoards2}
 
 // Catalog is the whole file.
 type Catalog struct {
@@ -338,10 +340,18 @@ var Families = []string{"show", "spot", "dot"}
 
 // Boards are the boards a version can name, by family.
 var Boards = map[string][]string{
-	"show": {"cronos", "checkers", "crown", "athena", "skylight"},
+	"show": {"cronos", "checkers", "crown", "athena", "skylight", "thinksmart"},
 	"spot": {"rook"},
-	"dot":  {"biscuit", "radar", "donut", "cupcake"},
+	"dot":  {"biscuit", "radar", "donut", "cupcake", "brownie", "cannoli"},
 }
+
+// newerBoards joined Boards after devices shipped with the first list. A device from before them
+// refuses a catalog that has a version naming one, so such a version requires featureBoards2 and an
+// older device skips just that version.
+var newerBoards = []string{"thinksmart", "brownie", "cannoli"}
+
+// featureBoards2 is the feature a version requires when it names one of newerBoards.
+const featureBoards2 = "boards2"
 
 // Arches are the architectures a binary can be for.
 var Arches = []string{"arm", "arm64"}
@@ -716,6 +726,12 @@ func (v Version) uses() []string {
 	if slices.Contains(v.Capabilities, addonapi.CapButtons) || slices.Contains(v.Capabilities, addonapi.CapDeviceState) ||
 		slices.Contains(v.Capabilities, addonapi.CapAlarmsRead) {
 		f = append(f, addonapi.LevelDevice1)
+	}
+	for _, b := range v.Boards {
+		if slices.Contains(newerBoards, b) {
+			f = append(f, featureBoards2)
+			break
+		}
 	}
 	return f
 }

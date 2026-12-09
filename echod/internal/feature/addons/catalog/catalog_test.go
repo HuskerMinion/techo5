@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -93,6 +94,9 @@ func TestABadEntryRefusesTheCatalog(t *testing.T) {
 		"board of another family": func(c *Catalog) {
 			c.Addons[0].Versions[0].Boards = []string{"biscuit"}
 		},
+		"newer board without boards2": func(c *Catalog) {
+			c.Addons[0].Versions[0].Boards = []string{"thinksmart"}
+		},
 		"no binaries": func(c *Catalog) { c.Addons[0].Versions[0].Binaries = nil },
 		"odd arch": func(c *Catalog) {
 			c.Addons[0].Versions[0].Binaries = map[string]update.Binary{"amd64": bin("x")}
@@ -148,6 +152,54 @@ func TestABadEntryRefusesTheCatalog(t *testing.T) {
 				t.Error("taken")
 			}
 		})
+	}
+}
+
+// A version naming a board added after the first list (the ThinkSmart View, the Dot 4, the Dot 5)
+// requires boards2, and a build that does not know boards2 skips that version rather than refusing
+// the whole catalog.
+func TestNewerBoardsRequireBoards2(t *testing.T) {
+	c := valid()
+	m := *c.Addons[0].Versions[0].Manifest
+	c.Addons[0].Versions[0].Manifest = &m
+	old := plexVersion("0.0.9")
+	v := &c.Addons[0].Versions[0]
+	v.Boards = []string{"cronos", "thinksmart"}
+	v.Requires = v.uses()
+	if !slices.Contains(v.Requires, featureBoards2) {
+		t.Fatalf("uses() = %v, want boards2 in it", v.Requires)
+	}
+	c.Addons[0].Versions = append(c.Addons[0].Versions, old)
+	b, _ := json.Marshal(c)
+	got, err := Parse(b)
+	if err != nil {
+		t.Fatalf("this build: %v", err)
+	}
+	if len(got.Addons[0].Versions) != 2 {
+		t.Errorf("this build read %d versions, want 2", len(got.Addons[0].Versions))
+	}
+	if ok, why := got.Addons[0].Versions[0].RunsOn(Device{Family: "show", Board: "thinksmart", Running: "v1.6.60", Arch: "arm"}); !ok {
+		t.Errorf("on a thinksmart: %s", why)
+	}
+
+	// An older build: one that knows neither boards2 nor the newer boards.
+	saved, savedBoards := Features, Boards
+	defer func() { Features, Boards = saved, savedBoards }()
+	Features = slices.DeleteFunc(slices.Clone(saved), func(f string) bool { return f == featureBoards2 })
+	Boards = map[string][]string{
+		"show": {"cronos", "checkers", "crown", "athena", "skylight"},
+		"spot": {"rook"},
+		"dot":  {"biscuit", "radar", "donut", "cupcake"},
+	}
+	got, err = Parse(b)
+	if err != nil {
+		t.Fatalf("an older build refused the catalog: %v", err)
+	}
+	if len(got.Addons[0].Versions) != 1 || got.Addons[0].Versions[0].Version != "0.0.9" {
+		t.Errorf("an older build read %+v, want only 0.0.9", got.Addons[0].Versions)
+	}
+	if len(got.Addons[0].Skipped) != 1 {
+		t.Errorf("an older build skipped %v, want the version naming thinksmart", got.Addons[0].Skipped)
 	}
 }
 
