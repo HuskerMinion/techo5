@@ -524,7 +524,7 @@ func addonsAvailable(w http.ResponseWriter, token string, available []addons.Lis
 			style = ` style="opacity:.6"`
 		}
 		verBy := trf("web_addons_version_by_s_s", html.EscapeString(v.Version), html.EscapeString(a.Author))
-		fmt.Fprintf(w, `<details class="addon"%s><summary><span class="ttl">%s</span><span class="sum">%s</span><span class="ver">%s</span></summary><div class="in">`,
+		fmt.Fprintf(w, `<details class="addon" name="addon"%s><summary><span class="ttl">%s</span><span class="sum">%s</span><span class="ver">%s</span></summary><div class="in">`,
 			style, html.EscapeString(a.Name), html.EscapeString(a.Summary), verBy)
 		if a.Summary != "" {
 			fmt.Fprintf(w, `<p style="margin:.2rem 0">%s</p>`, html.EscapeString(a.Summary))
@@ -537,8 +537,8 @@ func addonsAvailable(w http.ResponseWriter, token string, available []addons.Lis
 		if l.NeedsNewer {
 			// Nothing of the version was read but its number, so there is nothing of what it asks to show:
 			// only that a newer TECHO5 lists it in full.
-			fmt.Fprintf(w, `<p class="note">%s <a href="%s">%s</a>.</p></div></details>`,
-				trf("web_addons_not_here_s", html.EscapeString(l.Why)), html.EscapeString(page), tr("web_addons_its_page"))
+			fmt.Fprintf(w, `<p class="note">%s <a href="%s">%s</a>.</p><p>%s</p></div></details>`,
+				trf("web_addons_not_here_s", html.EscapeString(l.Why)), html.EscapeString(page), tr("web_addons_its_page"), addonCloseButton())
 			continue
 		}
 		needs := []string{}
@@ -551,7 +551,7 @@ func addonsAvailable(w http.ResponseWriter, token string, available []addons.Lis
 			trf("web_addons_needs_s", html.EscapeString(strings.Join(needs, ", "))), html.EscapeString(page), tr("web_addons_its_page"))
 		addonsAsk(w, v, l.Files, l.AsRoot)
 		if !l.Runs {
-			fmt.Fprintf(w, `<p class="note">%s</p></div></details>`, trf("web_addons_not_here_s", html.EscapeString(l.Why)))
+			fmt.Fprintf(w, `<p class="note">%s</p><p>%s</p></div></details>`, trf("web_addons_not_here_s", html.EscapeString(l.Why)), addonCloseButton())
 			continue
 		}
 		fmt.Fprintf(w, `<form method="post" action="/setup/save"%s>`, busy(busyInstall))
@@ -561,9 +561,16 @@ func addonsAvailable(w http.ResponseWriter, token string, available []addons.Lis
 			html.EscapeString(a.ID), html.EscapeString(v.Version), html.EscapeString(l.Shown))
 		fmt.Fprintf(w, `<div class="banner bad addon-warn" data-cancel="%s">%s%s</div>`,
 			trAttr("web_cancel"), addonWarning(), addonsBox(a.Name, a.Author))
-		fmt.Fprintf(w, `<p><button type="submit">%s</button></p></form></div></details>`, trf("web_addons_install_s", html.EscapeString(a.Name)))
+		fmt.Fprintf(w, `<p class="btns"><button type="submit">%s</button> %s</p></form></div></details>`, trf("web_addons_install_s", html.EscapeString(a.Name)), addonCloseButton())
 	}
 	fmt.Fprint(w, `</div>`)
+}
+
+// addonCloseButton closes an opened catalog row, for someone who only wanted to read about the add-on:
+// the row's title closes it too, but nothing on the row says so. It is drawn hidden and brought out by
+// the page's script, which gives it its use, so there is no button that does nothing without script.
+func addonCloseButton() string {
+	return `<button type="button" class="quiet addon-close" hidden>` + html.EscapeString(tr("close")) + `</button>`
 }
 
 // addonsFound is what was put on the device by hand, with the warning and no box.

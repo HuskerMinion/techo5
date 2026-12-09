@@ -45,6 +45,9 @@ const (
 // that was not ticked is not sent, so a box missing from what was kept is not ticked. A secret, a file
 // and a hidden field are never touched: secrets are not kept, and the hidden fields are the page's.
 //
+// It brings out the Close button on an opened add-on catalog row (addonCloseButton), which shuts the
+// row again.
+//
 // On an available add-on's install form (addons.go), it moves the warning and its box into a modal
 // dialog opened by Install, so the catalog reads as a list rather than repeated warnings. Ticking the
 // box closes the dialog and submits the form; Cancel or Escape closes it with the box unticked. Where
@@ -77,6 +80,14 @@ func pageScript(w io.Writer) {
   if(i<x.length)e.value=x[i];
  });
 })();
+document.querySelectorAll('button.addon-close').forEach(function(b){
+ var row=b.closest&&b.closest('details');if(!row)return;
+ b.hidden=false;
+ b.addEventListener('click',function(){
+  row.open=false;
+  var s=row.querySelector('summary');if(s&&s.scrollIntoView)s.scrollIntoView({block:'nearest'});
+ });
+});
 (function(){
  var warns=document.querySelectorAll('form .addon-warn');
  if(!warns.length||!window.HTMLDialogElement||!HTMLDialogElement.prototype.showModal)return;

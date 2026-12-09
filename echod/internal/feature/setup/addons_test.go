@@ -161,6 +161,10 @@ func TestAvailableAddonsAreCollapsedCatalogRows(t *testing.T) {
 			t.Fatalf("%s row is not closed:\n%s", row.name, row.raw)
 		}
 		block := row.raw[:end+len("</details>")]
+		// Every opened row has a way back out without installing, and one row opens at a time.
+		if !strings.Contains(block, `class="quiet addon-close" hidden>`) || !strings.Contains(block, `name="addon"`) {
+			t.Errorf("%s row lacks its Close button or its group name:\n%s", row.name, block)
+		}
 		sStart, sEnd := strings.Index(block, "<summary>"), strings.Index(block, "</summary>")
 		if sStart < 0 || sEnd < sStart {
 			t.Fatalf("%s row lacks <summary>:\n%s", row.name, block)

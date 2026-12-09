@@ -199,6 +199,7 @@ func head(w http.ResponseWriter) {
  dialog.addon-dlg::backdrop{background:rgba(0,0,0,.55)}
  dialog.addon-dlg .addon-warn{margin:0} dialog.addon-dlg .addon-warn>:first-child{margin-top:0} dialog.addon-dlg .addon-warn>:last-child{margin-bottom:0}
  dialog.addon-dlg .btns{margin:.8rem 0 0}
+ details.addon .btns{display:flex;flex-wrap:wrap;gap:.6rem;align-items:center}
  .when{font-weight:600;font-variant-numeric:tabular-nums;min-width:4.6rem}
  .what{flex:1;min-width:8rem}
  .where{color:var(--dimtext);font-size:.85rem}
