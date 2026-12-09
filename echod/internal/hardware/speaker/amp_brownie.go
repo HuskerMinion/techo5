@@ -129,7 +129,8 @@ func ampWriteState(b ampRegs, play bool) error {
 		want = ampPlay
 	}
 	if ctrl&ampStateMask == want {
-		return nil
+		// Only the state's page says so: the same bits read on a page the driver moved to are not it.
+		return ampOnStatePage(b)
 	}
 	rest := ctrl &^ ampStateMask
 	if err := ampWrite(b, rest|ampHiZ); err != nil {
