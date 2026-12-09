@@ -279,16 +279,14 @@ func TestCollageLayoutPagingAndComposition(t *testing.T) {
 		t.Errorf("portrait 5-photo lead height (%d) should be taller than 2-over-3 (%d)", port5[0].Dy(), land5[0].Dy())
 	}
 
-	// Round screen (Spot 480×480): vertical column for 2 and 3 photos.
+	// Round screen (Spot 480×480): two halves side by side under the title, whatever the count.
 	for _, n := range []int{2, 3} {
 		tiles := collageLayout(480, 480, true, make([]float64, n))
-		if len(tiles) != n {
-			t.Fatalf("spot %d: got %d tiles", n, len(tiles))
+		if len(tiles) != 2 {
+			t.Fatalf("spot %d: got %d tiles, want 2", n, len(tiles))
 		}
-		for i := 1; i < len(tiles); i++ {
-			if tiles[i].Min.Y <= tiles[i-1].Max.Y {
-				t.Errorf("spot %d: tile %d not below tile %d (%v vs %v)", n, i, i-1, tiles[i], tiles[i-1])
-			}
+		if tiles[1].Min.X <= tiles[0].Max.X || tiles[0].Min.Y != tiles[1].Min.Y || tiles[0].Max.Y != 480 {
+			t.Errorf("spot %d: want left and right halves down to the bottom, got %v", n, tiles)
 		}
 	}
 
@@ -332,8 +330,12 @@ func TestCollageLayoutPagingAndComposition(t *testing.T) {
 			}
 			for _, m := range matches {
 				id := m.Entry.Media.ID
-				if n >= 2 && inCollage[id] != 1 {
-					t.Errorf("round=%v n=%d: %s appeared in %d collages, want 1", round, n, id, inCollage[id])
+				want := 1
+				if round && n%2 == 1 && n >= 3 && id == matches[n-2].Entry.Media.ID {
+					want = 2 // the last Spot pair takes the photo before the odd one out again
+				}
+				if n >= 2 && inCollage[id] != want {
+					t.Errorf("round=%v n=%d: %s appeared in %d collages, want %d", round, n, id, inCollage[id], want)
 				}
 				if n == 1 && len(inCollage) != 0 {
 					t.Errorf("round=%v n=1: expected no collages", round)

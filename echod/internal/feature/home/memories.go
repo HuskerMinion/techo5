@@ -418,7 +418,9 @@ func sortMemories(m []memoryMatch) {
 }
 
 // collageBatches splits n memories into collage pages of at most maxPer photos each, avoiding a
-// trailing single-photo collage whenever n >= 2 so every memory appears in a collage exactly once.
+// trailing single-photo collage whenever n >= 2 so every memory appears in a collage. Each appears
+// exactly once, except with pages of two (Spot) and an odd n, where the last page takes the photo
+// before the leftover again.
 func collageBatches(n, maxPer int) [][2]int {
 	if n < 2 || maxPer < 2 {
 		return nil
@@ -429,8 +431,12 @@ func collageBatches(n, maxPer int) [][2]int {
 		take := maxPer
 		if rem <= maxPer {
 			take = rem
-		} else if rem-maxPer == 1 {
+		} else if rem-maxPer == 1 && maxPer > 2 {
 			take = maxPer - 1
+		}
+		if take == 1 {
+			out = append(out, [2]int{i - 1, i + 1})
+			break
 		}
 		out = append(out, [2]int{i, i + take})
 		i += take
@@ -446,7 +452,7 @@ func buildMemoryQueue(matches []memoryMatch, round bool) []memorySlide {
 	}
 	maxPer := 6
 	if round {
-		maxPer = 3
+		maxPer = 2
 	}
 	var queue []memorySlide
 	for _, r := range collageBatches(len(matches), maxPer) {

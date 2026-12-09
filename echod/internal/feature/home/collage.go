@@ -45,7 +45,8 @@ func collageGapSize(w int) int {
 // collageLayout returns tile rectangles for a collage of len(aspects) photos on a w×h panel.
 // On rectangular screens (Show), count and photo orientations pick the arrangement:
 // 2: side by side; 3: one large + two stacked; 4: 2×2; 5–6: mosaic.
-// On round screens (Spot), 2 or 3 photos stack in a vertical column inside the circle.
+// On round screens (Spot), two photos sit side by side under the title, so the circle cuts them
+// into a left and a right half; photos past the second are not used.
 func collageLayout(w, h int, round bool, aspects []float64) []image.Rectangle {
 	n := len(aspects)
 	if n < 2 || w <= 0 || h <= 0 {
@@ -54,11 +55,7 @@ func collageLayout(w, h int, round bool, aspects []float64) []image.Rectangle {
 	gap := collageGapSize(w)
 	top := collageStripHeight(h, round)
 	if round {
-		if n > 3 {
-			n = 3
-		}
-		bot := h - max(h*6/100, 24)
-		return splitVertical(image.Rect(0, top, w, bot), n, gap)
+		return splitHorizontal(image.Rect(0, top, w, h), 2, gap)
 	}
 	if n > 6 {
 		n = 6
@@ -195,7 +192,8 @@ func clipCircle(img *image.RGBA) {
 
 // composeCollage builds a collage for ids by decoding one photo at a time and scaling each photo
 // directly into its tile before moving on, keeping peak memory near one full photo. If a photo
-// cannot be fetched or decoded it is dropped and the remaining photos are laid out cleanly.
+// cannot be fetched or decoded it is dropped and the remaining photos are laid out cleanly. When
+// the layout has fewer tiles than ids (Spot), the extra ids stand in for photos that fail.
 func composeCollage(ids []string, w, h int, round bool, fetch func(string) (image.Image, error)) (*image.RGBA, []string, []image.Rectangle, error) {
 	if len(ids) < 2 {
 		return nil, nil, nil, errors.New("collage needs at least two photos")
@@ -209,6 +207,9 @@ func composeCollage(ids []string, w, h int, round bool, fetch func(string) (imag
 		var tiles []image.Rectangle
 		failed := -1
 		for i, id := range pending {
+			if tiles != nil && i >= len(tiles) {
+				break
+			}
 			src, err := fetch(id)
 			if err != nil {
 				failed = i
@@ -222,7 +223,7 @@ func composeCollage(ids []string, w, h int, round bool, fetch func(string) (imag
 				// Pick the layout once photo 0's orientation is known so photo 0 is scaled and
 				// released immediately without holding multiple decoded images in memory.
 				tiles = collageLayout(w, h, round, aspects)
-				if len(tiles) != len(pending) {
+				if len(tiles) < 2 || len(tiles) > len(pending) {
 					return nil, nil, nil, errors.New("collage layout mismatch")
 				}
 			}
@@ -236,7 +237,7 @@ func composeCollage(ids []string, w, h int, round bool, fetch func(string) (imag
 		if round {
 			clipCircle(out)
 		}
-		return out, pending, tiles, nil
+		return out, pending[:len(tiles)], tiles, nil
 	}
 	return nil, nil, nil, errors.New("not enough readable photos for collage")
 }
