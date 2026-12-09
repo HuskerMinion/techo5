@@ -185,6 +185,8 @@ func (st *Store) Get() Config {
 	c.Timers.Local = slices.Clone(st.c.Timers.Local)
 	c.Screen.WorldClocks = slices.Clone(st.c.Screen.WorldClocks)
 	c.Home.Slideshow.Exclude = slices.Clone(st.c.Home.Slideshow.Exclude)
+	c.Home.Slideshow.Sources = slices.Clone(st.c.Home.Slideshow.Sources)
+	c.Home.Slideshow.Hidden = slices.Clone(st.c.Home.Slideshow.Hidden)
 	c.BookPlaces.List = slices.Clone(st.c.BookPlaces.List)
 	c.Deck = st.c.Deck.clone()
 	c.Video = st.c.Video.clone()

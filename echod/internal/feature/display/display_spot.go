@@ -2127,7 +2127,12 @@ func (d *Display) frame() (next time.Duration) {
 	d.mu.Lock()
 	d.bgPhotoUp = bgPhoto
 	d.mu.Unlock()
-	s.photoHide = d.photoHideSceneSpot(now, saverPhoto || bgPhoto)
+	s.photoHide = d.photoHideSceneSpot(now, (saverPhoto || bgPhoto) && !d.answerUp(now))
+	if s.photoHide != nil {
+		// Drawn again when it times out, or a still photo would leave it up long past photoHideIdle.
+		left := photoHideIdle - now.Sub(s.photoHide.opened) + 10*time.Millisecond
+		defer func() { next = min(next, max(left, 0)) }()
+	}
 	holding := addonHoldingNow()
 	d.mu.Lock()
 	if !holding && s.showDash && d.dashHeld {

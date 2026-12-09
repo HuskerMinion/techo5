@@ -569,6 +569,16 @@ func (f *Feature) ChooseSlideshowClockAt(at string) {
 	f.Changed.Emit(struct{}{})
 }
 
+// HoldSlideshow keeps the photo on screen for at least d more, as the hide sheet does while it is
+// open, so the photo it would hide is still the one behind it. It only ever lengthens a hold.
+func (f *Feature) HoldSlideshow(d time.Duration) {
+	f.mu.Lock()
+	if until := time.Now().Add(d); until.After(f.slideshow.holdUntil) {
+		f.slideshow.holdUntil = until
+	}
+	f.mu.Unlock()
+}
+
 // SlideshowClockAt is where the screensaver's clock sits: config.SlideshowAtCenter, config.SlideshowAtBottom, or
 // empty for the top.
 func (f *Feature) SlideshowClockAt() string { return config.Get().Home.Slideshow.OverlayAt }
@@ -579,7 +589,9 @@ func (f *Feature) SlideshowClockAt() string { return config.Get().Home.Slideshow
 func (f *Feature) SetSlideshowSource(source string) {
 	if source != "" && source == config.Get().Home.Slideshow.Source {
 		f.rereadSlideshow()
-		f.slideshowSourceTxt.Set(haTextLimit(source))
+		if f.slideshowSourceTxt != nil {
+			f.slideshowSourceTxt.Set(haTextLimit(source))
+		}
 		slog.Info("home: slideshow source read again", "source", source)
 		return
 	}
@@ -984,6 +996,16 @@ func (f *Feature) hideSlideshowItem(id string, advanceNow bool) {
 			}
 		}
 	}
+	// The photos just dropped are no longer in folders, so what is queued or in the history is
+	// matched against the folders known before (an album among the extra sources, say, has no folder
+	// parentMediaFolder could work out).
+	before := f.slideshow.photoFolders
+	folderOf := func(id string) string {
+		if fd := before[id]; fd != "" {
+			return fd
+		}
+		return f.photoFolderLocked(id)
+	}
 	f.slideshow.entries = keptEntries
 	f.slideshow.children = keptChildren
 	f.slideshow.photoFolders = folders
@@ -992,7 +1014,7 @@ func (f *Feature) hideSlideshowItem(id string, advanceNow bool) {
 	}
 	var keptAhead []string
 	for _, aid := range f.slideshow.ahead {
-		if !matchesHidden(aid, folders[aid], hidden) {
+		if !matchesHidden(aid, folderOf(aid), hidden) {
 			keptAhead = append(keptAhead, aid)
 		}
 	}
@@ -1002,7 +1024,7 @@ func (f *Feature) hideSlideshowItem(id string, advanceNow bool) {
 	for i, p := range f.slideshow.hist {
 		drop := false
 		for _, pid := range p.ids {
-			if matchesHidden(pid, f.photoFolderLocked(pid), hidden) {
+			if matchesHidden(pid, folderOf(pid), hidden) {
 				drop = true
 				break
 			}
@@ -1954,6 +1976,9 @@ func shownTileRects(count int, bounds image.Rectangle) []image.Rectangle {
 	}
 }
 
+// memoryTriesPerLook is how many memory slides one look tries before giving up until the next.
+const memoryTriesPerLook = 3
+
 // advanceMemory pops and shows the next queued memory slide (collage or single), queuing a fresh
 // memories run first when due. It returns true when a memory slide was put on screen.
 func (f *Feature) advanceMemory(h config.Slideshow, now time.Time) bool {
@@ -1977,7 +2002,9 @@ func (f *Feature) advanceMemory(h config.Slideshow, now time.Time) bool {
 	}
 	f.mu.Unlock()
 
-	for {
+	// A few slides a look at most: with the photo server down each one waits for its own failure,
+	// and slideshowStep is held all the while. What is left waits for the next look.
+	for tries := 0; tries < memoryTriesPerLook; tries++ {
 		f.mu.Lock()
 		if len(f.slideshow.memoriesQueue) == 0 {
 			f.mu.Unlock()
@@ -1995,6 +2022,7 @@ func (f *Feature) advanceMemory(h config.Slideshow, now time.Time) bool {
 			return true
 		}
 	}
+	return false
 }
 
 func (f *Feature) showMemorySlide(h config.Slideshow, slide memorySlide) bool {
@@ -2641,9 +2669,16 @@ func gatherSlideshowFull(h config.Slideshow) ([]slideshowEntry, SlideshowScan, e
 		// Restore walk order among the sampled photos so InOrder keeps advancing in source order.
 		slices.SortFunc(kept, func(a, b sampledPhoto) int { return cmp.Compare(a.order, b.order) })
 	}
-	entries := make([]slideshowEntry, len(kept))
-	for i, p := range kept {
-		entries[i] = p.entry
+	// Sources can overlap (a folder and one inside it, two albums sharing photos): a photo is kept
+	// once, or a collage could show it twice. Among the kept only, so the check stays as small as
+	// the list however large the library is.
+	entries := make([]slideshowEntry, 0, len(kept))
+	taken := make(map[string]bool, len(kept))
+	for _, p := range kept {
+		if !taken[p.entry.Media.ID] {
+			taken[p.entry.Media.ID] = true
+			entries = append(entries, p.entry)
+		}
 	}
 	scan := SlideshowScan{
 		Photos:  seen,

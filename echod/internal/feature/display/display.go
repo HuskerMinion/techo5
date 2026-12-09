@@ -3762,7 +3762,16 @@ func (d *Display) frame() (next time.Duration) {
 	// When a real slideshow photo is up (screensaver or background), holds are also asked for so a
 	// long press opens the hide sheet (photo_hide.go).
 	photoUp := (s.slideshowScreensaver != nil || s.slideshow != nil) && !home.Get().SlideshowArt()
-	s.photoHide = d.photoHideScene(now, boring && photoUp && !s.redClock && s.sunrise == 0 && s.addonFace == nil && !s.showDrawer && !d.overDashboard(&s))
+	// The sheet goes when anything that could not have opened over a photo comes up (photoHoldable):
+	// an alert or a prompt is not drawn under it, nor its taps taken by it.
+	s.photoHide = d.photoHideScene(now, boring && photoUp && !s.redClock && s.sunrise == 0 && s.addonFace == nil && !s.showDrawer && !d.overDashboard(&s) &&
+		!s.setupAsking && !s.pin.open && !s.showNotification && !s.showReminder && s.popup == nil && !s.showAnnouncement &&
+		!d.answerUp(now) && d.wakeLight(now) == 0)
+	if s.photoHide != nil {
+		// Drawn again when it times out, or a still photo would leave it up long past photoHideIdle.
+		left := photoHideIdle - now.Sub(s.photoHide.opened) + 10*time.Millisecond
+		defer func() { next = min(next, max(left, 0)) }()
+	}
 	d.recordHoldScene(s.announceRecording)
 	d.clockHoldScene(plainClock(&s, boring) && s.addonFace == nil && s.photoHide == nil && !d.overDashboard(&s) && !d.answerUp(now) && d.wakeLight(now) == 0)
 	d.photoHoldScene(photoHoldable(&s, boring) && !home.Get().SlideshowArt() && !d.overDashboard(&s) && !d.answerUp(now) && d.wakeLight(now) == 0)

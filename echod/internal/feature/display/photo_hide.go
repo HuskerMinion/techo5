@@ -27,6 +27,8 @@ var (
 	slideshowHideTarget = func(x, y, w, h int) (photoID, folderID string, ok bool) {
 		return home.Get().CurrentSlideshowTarget(x, y, w, h)
 	}
+	// holdSlideshow keeps the photo behind an open hide sheet from moving on under it.
+	holdSlideshow      = func(d time.Duration) { home.Get().HoldSlideshow(d) }
 	hideSlideshowPhoto = func(id string) {
 		go home.Get().HideSlideshowPhoto(id)
 	}
@@ -89,6 +91,7 @@ func (d *Display) openPhotoHide(x, y int) bool {
 		return false
 	}
 	d.mu.Lock()
+	holdSlideshow(photoHideIdle + time.Second)
 	d.photoHide = &photoHideView{photoID: photoID, folderID: folderID, opened: time.Now()}
 	d.photoHolds = false
 	d.mu.Unlock()

@@ -24,6 +24,8 @@ type photoHideView struct {
 
 // Package variables so Spot display tests can verify hide actions without running the slideshow loop.
 var (
+	// holdSlideshow keeps the photo behind an open hide sheet from moving on under it.
+	holdSlideshow       = func(d time.Duration) { home.Get().HoldSlideshow(d) }
 	slideshowHideTarget = func(x, y, w, h int) (photoID, folderID string, ok bool) {
 		return home.Get().CurrentSlideshowTarget(x, y, w, h)
 	}
@@ -68,6 +70,7 @@ func (d *Display) openPhotoHideSpot(x, y int) bool {
 		return false
 	}
 	d.mu.Lock()
+	holdSlideshow(photoHideIdle + time.Second)
 	d.photoHide = &photoHideView{
 		photoID:  photoID,
 		folderID: folderID,
