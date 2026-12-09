@@ -70,8 +70,11 @@ type session struct {
 	// by a slow link. It holds one: a burst of changes sends only the newest.
 	changed chan struct{}
 
-	// converged is set once the clock filter has converged, and stays set: available in client/state.
-	converged atomic.Bool
+	// clocked is set once the clock filter has been fed its first round, and stays set: available in
+	// client/state. fed is when the newest round went in, which the output reads to know the clock is
+	// worth correcting against.
+	clocked atomic.Bool
+	fed     fed
 
 	// meta is the track the server last described, and what a message that only changes part of it
 	// is merged onto.
@@ -218,8 +221,11 @@ func (s *session) run(ctx context.Context) error {
 	// A picture left from an earlier connection is not this server's: it sends its own current one
 	// as soon as the artwork stream starts.
 	s.unpictured()
+	// The first client/state goes now, saying not available, rather than after the first clock round:
+	// aiosendspin calls a client that has not sent one within 5 s non-compliant, and a burst over a
+	// slow link can take most of that.
 	s.reported()
-	s.out.use(s.clock)
+	s.out.use(s.clock, &s.fed)
 	safe.Go("sendspin clock", func() { s.synced(ctx) })
 
 	for {
@@ -698,9 +704,9 @@ func (s *session) told(cmd protocol.PlayerCommand) {
 // own Sendspin delay setting does that, locally (out.setDelay): were it reported too, the server would
 // send the audio that much earlier and cancel it.
 //
-// available is false until the clock filter has converged, as the spec requires: a player that says it
-// can play before its clock is good would be scheduled against a wrong offset. The clock loop says it
-// again once it has (noteClock).
+// available is false until the clock filter has had its first round, which is all the spec asks of it
+// (time filter count >= 1): before that the player has no offset at all to schedule against. The clock
+// loop says it again once it has (noteClock).
 func (s *session) reported() {
 	s.state(config.Get().Speaker.Volume)
 }
@@ -743,7 +749,7 @@ func (s *session) tell(ctx context.Context) {
 
 // state sends client/state with the level at step, of speaker.VolumeSteps.
 func (s *session) state(step int) {
-	available := s.converged.Load()
+	available := s.clocked.Load()
 	if err := s.client.Send("client/state", s.stateFor(available, step)); err != nil {
 		slog.Debug("sendspin client state", "err", err)
 	}
@@ -823,13 +829,34 @@ type artworkChannel struct {
 	Height int    `json:"height"`
 }
 
-// noteClock tells the server the player is available the first time the clock filter is past lost,
-// right after a round. It latches: CheckQuality reads lost again whenever 5 s pass without a round,
-// and rounds are syncEvery apart, so following it would take the player away between every two
-// rounds (seen on a Show: the server stopped streaming to it).
+// noteClock tells the server the player is available once the clock filter has been fed its first
+// round, right after it. Not on CheckQuality: that reads lost until the filter's error is under 5 ms,
+// and the error starts at half the round trip and shrinks a little each round, so over a VPN at
+// 270 ms it took about two hours of rounds syncEvery apart, and Music Assistant sent no stream to a
+// player not available all that time (#943). The spec only asks for a first sample; available false
+// means another system has the player. It latches: CheckQuality also reads lost whenever 5 s pass
+// without a round, and rounds are syncEvery apart.
 func (s *session) noteClock() {
-	if s.clock.CheckQuality() != ssync.QualityLost && !s.converged.Swap(true) {
-		s.reported()
+	if !s.fed.ever() || s.clocked.Swap(true) {
+		return
+	}
+	// The error the filter starts from, so a slow link shows in the log: the library logs the error
+	// itself for the first rounds, and its quality here says which side of 100 us and 5 ms it is.
+	rtt, quality := s.clock.GetStats()
+	slog.Info("sendspin clock has its first round: available", "rtt_ms", rtt/1000,
+		"error_under", qualityBound(quality))
+	s.reported()
+}
+
+// qualityBound is what a ClockSync quality says of the filter's error, for a log line.
+func qualityBound(q ssync.Quality) string {
+	switch q {
+	case ssync.QualityGood:
+		return "100us"
+	case ssync.QualityDegraded:
+		return "5ms"
+	default:
+		return "none (5ms or more)"
 	}
 }
 
@@ -840,8 +867,9 @@ func (s *session) synced(ctx context.Context) {
 	defer ticker.Stop()
 
 	for {
-		s.measure(ctx)
-		s.noteClock()
+		if s.measure(ctx) {
+			s.noteClock()
+		}
 
 		select {
 		case <-ctx.Done():
@@ -853,8 +881,9 @@ func (s *session) synced(ctx context.Context) {
 	}
 }
 
-// measure runs one burst and feeds the filter the round that spent least time in the network.
-func (s *session) measure(ctx context.Context) {
+// measure runs one burst and feeds the filter the round that spent least time in the network. It says
+// whether one went in.
+func (s *session) measure(ctx context.Context) bool {
 drain:
 	for {
 		select {
@@ -872,14 +901,14 @@ drain:
 		sent := micros()
 		if err := s.client.SendTimeSync(sent); err != nil {
 			slog.Debug("sendspin time sync", "err", err)
-			return
+			return false
 		}
 
 		timeout := time.NewTimer(syncTimeout)
 		select {
 		case <-ctx.Done():
 			timeout.Stop()
-			return
+			return false
 		case reply := <-s.client.TimeSyncResp:
 			timeout.Stop()
 			back := micros()
@@ -893,9 +922,16 @@ drain:
 
 	if least == math.MaxInt64 {
 		slog.Debug("sendspin time sync", "err", "no reply in the burst")
-		return
+		return false
 	}
-	s.clock.ProcessSyncResponse(best.ClientTransmitted, best.ServerReceived, best.ServerTransmitted, arrived)
+	s.feed(best.ClientTransmitted, best.ServerReceived, best.ServerTransmitted, arrived)
+	return true
+}
+
+// feed hands the filter one round and notes when it went in.
+func (s *session) feed(t1, t2, t3, t4 int64) {
+	s.clock.ProcessSyncResponse(t1, t2, t3, t4)
+	s.fed.mark(time.Now())
 }
 
 func (s *session) finish() {

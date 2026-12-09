@@ -61,6 +61,9 @@ const (
 type out struct {
 	p     *speaker.Player
 	clock *ssync.ClockSync
+	// fed says when clock last had a round, for a session that keeps it (Sendspin's); nil for one that
+	// does not (Snapcast's, whose rounds are a second apart and keep CheckQuality honest).
+	fed *fed
 
 	mu    sync.Mutex
 	ready bool
@@ -124,12 +127,48 @@ func newOut(p *speaker.Player) *out { return &out{p: p, gain: 1, target: 1, leve
 // stream ramps a duck.
 const duckFrames = speaker.Rate * 60 / 1000
 
-// use points the renderer at this session's clock. One server at a time, so it changes only between
-// sessions.
-func (o *out) use(clock *ssync.ClockSync) {
+// use points the renderer at this session's clock, and fed at when its rounds went in (nil if the
+// session does not keep that). One server at a time, so it changes only between sessions.
+func (o *out) use(clock *ssync.ClockSync, fed *fed) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	o.clock = clock
+	o.clock, o.fed = clock, fed
+}
+
+// staleAfter is how long after its newest round the clock stops being corrected against: three rounds
+// missed. It stands until then on its offset and drift, which is what it does between rounds anyway.
+const staleAfter = 3 * syncEvery
+
+// fed is when a clock filter last had a round, as Unix nanoseconds, 0 before the first.
+type fed struct{ at atomic.Int64 }
+
+// fedBase is what a round's time is measured from: time.Now's monotonic reading, so a step of the
+// wall clock (NTP setting it back) never makes an old round look new.
+var fedBase = time.Now()
+
+func (f *fed) mark(now time.Time) { f.at.Store(int64(now.Sub(fedBase)) + 1) } // +1: never 0
+
+// ever is whether the filter has had a round at all.
+func (f *fed) ever() bool { return f.at.Load() != 0 }
+
+// fresh is whether it has had one within staleAfter of now.
+func (f *fed) fresh(now time.Time) bool {
+	at := f.at.Load()
+	if at == 0 {
+		return false
+	}
+	d := now.Sub(fedBase) - time.Duration(at-1)
+	return d >= 0 && d <= staleAfter
+}
+
+// synced is whether the clock can be corrected against: it has had a round, and not so long ago it
+// has gone stale. Without a fed record (Snapcast), CheckQuality says, its rounds being a second apart.
+// Wants mu.
+func (o *out) synced() bool {
+	if o.fed != nil {
+		return o.fed.fresh(time.Now())
+	}
+	return o.clock.CheckQuality() != ssync.QualityLost
 }
 
 // open refuses anything the speaker cannot play, rather than playing it at the wrong speed.
@@ -299,7 +338,9 @@ func (o *out) correct(from uint64) {
 		// Without a sync the clock reads the server's timestamps as local ones, decades out, and every
 		// period would re-anchor against an answer it does not have. Hold what is queued: the anchor is
 		// wrong until a sync lands, and the first correction after one puts it right in a single step.
-		if o.clock.CheckQuality() == ssync.QualityLost {
+		// Not CheckQuality for Sendspin: it reads lost 5 s after every round, with rounds 10 s apart,
+		// so the room went uncorrected half the time, and all the time over a slow link (#943).
+		if !o.synced() {
 			return
 		}
 		now = o.clock.ServerMicrosNow
