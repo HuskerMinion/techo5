@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/HuskerMinion/techo5/echod/internal/config"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/dlna"
@@ -33,6 +34,10 @@ func streamingSection(w http.ResponseWriter, token string) {
 	 <p><label><input type="checkbox" name="airplay" value="yes" style="width:auto"%s> %s</label></p>
 	 <p><label><input type="checkbox" name="spotify" value="yes" style="width:auto"%s> %s</label></p>`,
 			checked(c.AirPlay), tr("web_streaming_airplay"), checked(c.Spotify), tr("web_streaming_spotify"))
+		if at := streaming.SpotifyRefusedAt(); c.Spotify && !at.IsZero() && time.Since(at) < 24*time.Hour {
+			fmt.Fprintf(w, `
+	 <p class="note bad">%s</p>`, tr("web_streaming_spotify_refused"))
+		}
 		// Quality and Normalize do nothing without Spotify Connect: the page leaves them out while its
 		// box is not ticked (.spotifyonly, tabs.go).
 		fmt.Fprintf(w, `

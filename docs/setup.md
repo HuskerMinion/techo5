@@ -683,7 +683,8 @@ HTTP.
   A way around it: Music Assistant's Spotify Connect plugin with Spotify's own Soloist engine, playing
   to the device as a Sendspin player. Choose the Music Assistant device in the Spotify app, and set the
   plugin's **Spotify App volume behavior** to **Synchronize Spotify App volume** for the phone's volume
-  slider to work.
+  slider to work. When the device sees this error, it says so on its screen and on the setup page's
+  **Play to this device** card.
 
   Every image from v1.6.8 and dot-v1.0.35 carries the AirPlay 2 receiver, so an iPhone can group the
   device with other AirPlay 2 speakers (a HomePod, a Sonos) and play to all of them at once. Where it

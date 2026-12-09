@@ -21,7 +21,9 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/config"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/home"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/media"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/notify"
 	"github.com/HuskerMinion/techo5/echod/internal/layout"
+	"github.com/HuskerMinion/techo5/echod/internal/lib/locale"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/safe"
 )
 
@@ -427,8 +429,11 @@ func runSpotifyReceiver(ctx context.Context, name string) {
 		env:    []string{"TECHO5_SPOTIFY_EVENTS=" + events},
 		cred:   cred,
 		keep:   librespotWorthLogging,
+		see:    librespotLine,
 		started: func() {
-			// A new librespot has no phone connected, whatever the last one said.
+			// A new librespot has no phone connected, whatever the last one said, and gets its own
+			// refusal warning if Spotify refuses audio keys again.
+			spotifyRefusedReset()
 			if one != nil {
 				one.started()
 			}
@@ -483,12 +488,95 @@ func spotifyArgs(name, cache, script, volume string, c config.Streaming) ([]stri
 // librespotWorthLogging keeps librespot's warnings and errors, and what it says as it fails to start or
 // crashes, and drops the rest, which names the account that logged in.
 func librespotWorthLogging(line string) bool {
+	if spotifyAudioKeyError(line) {
+		return true
+	}
 	for _, s := range []string{" WARN ", " ERROR ", "panicked", "error:", "Usage:"} {
 		if strings.Contains(line, s) {
 			return true
 		}
 	}
 	return false
+}
+
+// spotifyAudioKeyError is whether a librespot log line says Spotify refused an audio key for a track.
+func spotifyAudioKeyError(line string) bool {
+	return strings.Contains(line, "error audio key") || strings.Contains(line, "{ audio key error }")
+}
+
+// librespotLine watches librespot's kept stderr lines for Spotify refusing audio keys.
+func librespotLine(line string, now time.Time) {
+	if spotifyAudioKeyError(line) {
+		spotifyRefused(now)
+	}
+}
+
+// spotifyRefusedNoteEvery is the shortest wait between two screen notes saying Spotify refused to play.
+const spotifyRefusedNoteEvery = 6 * time.Hour
+
+var spotifyRefusal struct {
+	mu     sync.Mutex
+	at     time.Time // when librespot last logged an audio key refusal; zero if never
+	warned bool      // whether the warning has already been logged for this librespot run
+	noted  time.Time // when the screen note was last put up; zero if never
+}
+
+// showSpotifyNote puts up the screen note when Spotify refuses to play; a variable for the tests.
+var showSpotifyNote = func(title, message string) {
+	notify.Get().Note(title, message)
+}
+
+// SpotifyRefusedAt is when Spotify last refused librespot an audio key, or the zero time if it has not
+// happened since the daemon started.
+func SpotifyRefusedAt() time.Time {
+	spotifyRefusal.mu.Lock()
+	defer spotifyRefusal.mu.Unlock()
+	return spotifyRefusal.at
+}
+
+// SetSpotifyRefusedAtForTests sets the recorded Spotify refusal time for other packages' tests
+// (feature/setup's), returning a function that restores the previous value.
+func SetSpotifyRefusedAtForTests(at time.Time) (restore func()) {
+	spotifyRefusal.mu.Lock()
+	was := spotifyRefusal.at
+	spotifyRefusal.at = at
+	spotifyRefusal.mu.Unlock()
+	return func() {
+		spotifyRefusal.mu.Lock()
+		spotifyRefusal.at = was
+		spotifyRefusal.mu.Unlock()
+	}
+}
+
+// spotifyRefusedReset allows the refusal warning to be logged again for a new librespot run.
+func spotifyRefusedReset() {
+	spotifyRefusal.mu.Lock()
+	spotifyRefusal.warned = false
+	spotifyRefusal.mu.Unlock()
+}
+
+// spotifyRefused records that Spotify refused librespot an audio key at now, logs one warning per
+// librespot run, and on devices with a screen puts up a quiet note at most once every six hours.
+func spotifyRefused(now time.Time) {
+	spotifyRefusal.mu.Lock()
+	spotifyRefusal.at = now
+	warn := !spotifyRefusal.warned
+	spotifyRefusal.warned = true
+	note := home.HasScreen() && (spotifyRefusal.noted.IsZero() || now.Sub(spotifyRefusal.noted) >= spotifyRefusedNoteEvery)
+	if note {
+		spotifyRefusal.noted = now
+	}
+	spotifyRefusal.mu.Unlock()
+
+	if warn {
+		slog.Warn("streaming: Spotify refused this player the key to play the track; Spotify Connect can't play here, see docs/setup.md section 5")
+	}
+	if note {
+		msg := locale.Text(config.Get().Screen.Language, "spotify_refused")
+		safe.Go("spotify note", func() {
+			showSpotifyNote("Spotify", msg)
+		})
+	}
 }
 
 // readSpotifyEvents follows the event pipe, telling the media player the song and the page its cover,
