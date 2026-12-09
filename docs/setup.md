@@ -3119,8 +3119,10 @@ checks those servers' certificates against it, for the name it was given, as it 
 instead of refusing them.
 
 - One certificate: the authority's own. The page refuses a private key, more than one certificate, a
-  server's certificate rather than an authority's, and an authority that has expired or is not yet
-  valid.
+  server's certificate rather than an authority's, an authority that can't sign certificates (its key
+  usage leaves out keyCertSign), and an authority that has expired or is not yet valid. While the
+  device's clock isn't set yet (just after it starts, before it has the time from the network) it
+  refuses every certificate, since their dates can't be checked: try again a minute later.
 - It is trusted beside the public authorities, never in their place, for any name the device connects
   to itself (wake word model downloads too), except updates. Saving another replaces it; **Remove**
   takes it away.
@@ -3133,7 +3135,8 @@ instead of refusing them.
   `openssl x509 -noout -fingerprint -sha384 -in ca.pem` prints it, and the day it expires, with a
   warning from 30 days before.
 - Saving or removing it restarts the device's software, which is back in about a minute: the
-  certificates the device trusts are read as it starts.
+  certificates the device trusts are read as it starts. A call in progress is waited out first.
+  Saving the one saved already, or removing with none saved, changes nothing and restarts nothing.
 - Updates never trust it: they check GitHub's certificate and the release signature only, and so does
   the add-on catalog.
 - Pictures and media the device fetches for an add-on are checked like the device's own connections,

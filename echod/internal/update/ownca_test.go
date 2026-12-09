@@ -103,6 +103,12 @@ func trustBoth(t *testing.T, public, own issued) {
 	t.Cleanup(func() { publicRootFiles, publicRootDirs, client.Transport = restoreFiles, restoreDirs, restoreClient })
 	publicRootFiles = []string{bundle}
 	publicRootDirs = func() []string { return nil }
+	// The client as built is on the image's roots: a regression to http.DefaultTransport, which reads
+	// SSL_CERT_DIR, fails here rather than passing under the fresh transport swapped in below to reset
+	// its once.
+	if _, ok := client.Transport.(*publicTransport); !ok {
+		t.Fatalf("the updater's client goes through %T, not the image's roots", client.Transport)
+	}
 	client.Transport = &publicTransport{}
 
 	// The owner's authority, saved and trusted as the daemon does it at start (android/setup).

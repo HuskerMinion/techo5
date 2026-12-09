@@ -264,6 +264,7 @@ func (f *Feature) save(w http.ResponseWriter, r *http.Request) {
 
 	var problem string
 	var renamed bool
+	var done string // what a form says it did, where doneCode cannot tell from the form alone
 	switch what := r.PostFormValue("what"); what {
 	case "wifi":
 		ssid := strings.TrimSpace(r.PostFormValue("ssid"))
@@ -435,6 +436,10 @@ func (f *Feature) save(w http.ResponseWriter, r *http.Request) {
 		if err := timezone.SetServer(r.PostFormValue("server")); err != nil {
 			problem = err.Error()
 		}
+	case "ownca":
+		problem, done = saveOwnCA(r)
+	case "ownca-remove":
+		problem, done = removeOwnCA(r)
 	default:
 		if save, ok := saves[what]; ok {
 			problem = save(r)
@@ -444,7 +449,10 @@ func (f *Feature) save(w http.ResponseWriter, r *http.Request) {
 	}
 
 	what := r.PostFormValue("what")
-	to := back(what, "saved", doneCode(what, r))
+	if done == "" {
+		done = doneCode(what, r)
+	}
+	to := back(what, "saved", done)
 	if renamed {
 		to = back(what, "renamed", "1")
 	}
@@ -488,6 +496,9 @@ var doneSaid = map[string]string{
 	"restored":   "web_wakewords_done_restored",
 	"ca-saved":   "web_ownca_done_saved",
 	"ca-removed": "web_ownca_done_removed",
+	// The same authority saved again, or Remove with none saved: nothing changed, so nothing restarts.
+	"ca-unchanged": "web_ownca_done_unchanged",
+	"ca-none":      "web_ownca_done_none",
 }
 
 // doneWords is what the page says for a redirect's code; anything else is a save.
@@ -540,10 +551,6 @@ func doneCode(what string, r *http.Request) string {
 		return "reached"
 	case "wakeclips-trust":
 		return "trusted"
-	case "ownca":
-		return "ca-saved"
-	case "ownca-remove":
-		return "ca-removed"
 	case "addon-settings":
 		if r.PostFormValue("test") != "" {
 			return "tested"

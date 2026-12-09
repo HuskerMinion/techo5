@@ -705,8 +705,9 @@ func TestBundleForAProgramThatReadsOneFile(t *testing.T) {
 	}
 }
 
-// A save a power cut stopped leaves its file beside the folder; the next start clears it, with a
-// certificate saved or none (as after a reset, which removes the folder only).
+// A save a power cut stopped leaves its file beside the folder, and a bundle being written its file beside
+// the bundle; the next start clears both, with a certificate saved or none (as after a reset, which
+// removes the folder only).
 func TestAStartClearsASaveCutShort(t *testing.T) {
 	useDir(t)
 	t.Setenv("SSL_CERT_DIR", "")
@@ -721,11 +722,21 @@ func TestAStartClearsASaveCutShort(t *testing.T) {
 		if err := os.WriteFile(left, []byte(pemOf(ca)[:40]), 0o644); err != nil {
 			t.Fatal(err)
 		}
+		if err := os.MkdirAll(BundleDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		leftBundle := filepath.Join(BundleDir, bundleFile+"-654321.tmp")
+		if err := os.WriteFile(leftBundle, []byte(pemOf(ca)[:40]), 0o644); err != nil {
+			t.Fatal(err)
+		}
 		if err := Trust(); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := os.Stat(left); !errors.Is(err, fs.ErrNotExist) {
 			t.Errorf("saved %v: a save cut short is still there: %v", saved, err)
+		}
+		if _, err := os.Stat(leftBundle); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("saved %v: a bundle cut short is still there: %v", saved, err)
 		}
 	}
 	if _, err := Saved(); err != nil {
