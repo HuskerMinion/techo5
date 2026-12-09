@@ -127,8 +127,13 @@ func (v *vevent) occurrences(to time.Time) []time.Time {
 
 	switch r.freq {
 	case "DAILY":
+		// BYDAY limits the days: one it leaves out is not an occurrence and does not count.
 		for i := 0; ; i++ {
-			if !emit(at(s.Year(), s.Month(), s.Day()+i*r.interval)) {
+			t := at(s.Year(), s.Month(), s.Day()+i*r.interval)
+			if onWeekday(r.byDay, t.Weekday()) && !emit(t) {
+				return out
+			}
+			if i > maxOccurrences {
 				return out
 			}
 		}
@@ -235,6 +240,19 @@ func monthDays(r rule, y int, m time.Month, s time.Time, at func(int, time.Month
 	}
 	sortTimes(out)
 	return out
+}
+
+// onWeekday is whether wd is one of the days, or true when there are none.
+func onWeekday(days []byDay, wd time.Weekday) bool {
+	if len(days) == 0 {
+		return true
+	}
+	for _, d := range days {
+		if d.day == wd {
+			return true
+		}
+	}
+	return false
 }
 
 func sortTimes(ts []time.Time) {

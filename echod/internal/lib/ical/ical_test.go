@@ -109,6 +109,33 @@ func TestMonthlyAndYearly(t *testing.T) {
 	}
 }
 
+// A daily rule with BYDAY happens only on those days, as Thunderbird writes "every weekday": COUNT counts
+// only the days that happen, INTERVAL steps before the days are picked, and a rule none of whose
+// steps fall on its days still ends.
+func TestDailyByDay(t *testing.T) {
+	ics := cal(
+		ev("UID:wd", "SUMMARY:Weekday", "DTSTART:20261005T090000", "RRULE:FREQ=DAILY;BYDAY=MO,TU,WE,TH,FR"),
+		ev("UID:c", "SUMMARY:Counted", "DTSTART:20261005T090000", "RRULE:FREQ=DAILY;BYDAY=MO,WE,FR;COUNT=4"),
+		ev("UID:i", "SUMMARY:Every other", "DTSTART:20261005T090000", "RRULE:FREQ=DAILY;INTERVAL=2;BYDAY=MO,TU,WE,TH,FR"),
+		ev("UID:n", "SUMMARY:Never", "DTSTART:20261005T090000", "RRULE:FREQ=DAILY;INTERVAL=7;BYDAY=TU"),
+	)
+	got := events(t, ics, time.Date(2026, 10, 5, 0, 0, 0, 0, time.Local), time.Date(2026, 10, 14, 0, 0, 0, 0, time.Local))
+	days := map[string][]string{}
+	for _, e := range got {
+		days[e.Summary] = append(days[e.Summary], e.Start.Format("01-02"))
+	}
+	for _, c := range []struct{ summary, want string }{
+		{"Weekday", "10-05 10-06 10-07 10-08 10-09 10-12 10-13"}, // not Saturday the 10th or Sunday the 11th
+		{"Counted", "10-05 10-07 10-09 10-12"},
+		{"Every other", "10-05 10-07 10-09 10-13"}, // the step to Sunday the 11th is left out
+		{"Never", ""},
+	} {
+		if got := strings.Join(days[c.summary], " "); got != c.want {
+			t.Errorf("%s: %q, want %q", c.summary, got, c.want)
+		}
+	}
+}
+
 func TestMovedAndCanceledOccurrences(t *testing.T) {
 	ics := cal(
 		ev("UID:s", "SUMMARY:Standup", "DTSTART:20261005T090000", "DTEND:20261005T091500", "RRULE:FREQ=DAILY;COUNT=5"),
