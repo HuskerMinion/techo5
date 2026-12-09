@@ -95,7 +95,10 @@ func (f *Feature) Entities() []esphome.Entity {
 		out = append(out, f.camera)
 	}
 	if webPages {
-		out = append(out, f.screen, f.talk, f.lockSw)
+		out = append(out, f.screen, f.lockSw)
+		if layout.HasMicrophone() {
+			out = append(out, f.talk)
+		}
 	}
 	// On a Dot too: its action button is the press that starts each recording.
 	if layout.HasMicrophone() {

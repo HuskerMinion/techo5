@@ -182,6 +182,4 @@ Key: `✓` supported, `✗` not supported / not compiled, `?` not present or not
 
 The following items — `?` entries, possible bugs, and stale or conflicting docs — should be confirmed on hardware or cleaned up in the upstream docs:
 
-1. **Talk through cameras on Skylight (`skylight`):** Possible bug to check — the code does not gate talkback on having a microphone (`echod/internal/feature/talkback/here.go` sets `Here = true` for `!dot`, and the setting row in `echod/internal/feature/display/sheet.go` sits outside `HasMicrophone`), even though Skylight has no microphone.
-2. **Stale `techo5-dot` docs on Dot 4 (`brownie`) wake word direction:** `techo5-dot`'s `README.md` and `install-brownie.md` still say "no wake direction", even though `echod/internal/hardware/mic/geometry_brownie.go` has a measured geometry from 2026-12-05 and `mic.HasDirection` is true when a geometry is set.
-3. **Camera lens cover on the Show 5s:** possible bug to check: `lenscover` `hasShutter()` skips both Show 5 generations on vendor kernels, but both have a physical cover with a switch in the device tree (measured on `checkers`). Check the switch polarity per board before trusting it.
+1. **Camera lens cover on the Show 5s:** possible bug to check: `lenscover` `hasShutter()` skips both Show 5 generations on vendor kernels, but both have a physical cover with a switch in the device tree (measured on `checkers`). Check the switch polarity per board before trusting it.

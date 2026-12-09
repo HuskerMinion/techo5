@@ -32,6 +32,7 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/feature/voice"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/mic"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/speaker"
+	"github.com/HuskerMinion/techo5/echod/internal/layout"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/halfrate"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/hook"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/onvifback"
@@ -131,10 +132,14 @@ func Address(entity string) (addr, user, pass string, ok bool) {
 	return "", "", "", false
 }
 
-// Offered is whether the camera page shows Talk for entity: the switch is on and the camera has an
-// address to talk to.
+// Available is whether this device can talk through cameras at all: a build with a camera page
+// (Here) on a device with microphones to talk with. The Skylight Calendar 15 has none.
+func Available() bool { return Here && layout.HasMicrophone() }
+
+// Offered is whether the camera page shows Talk for entity: the device can talk, the switch is on and
+// the camera has an address to talk to.
 func Offered(entity string) bool {
-	if !Here || !config.Get().Security.TalkBack || entity == "" || entity == home.LocalCamera {
+	if !Available() || !config.Get().Security.TalkBack || entity == "" || entity == home.LocalCamera {
 		return false
 	}
 	_, _, _, ok := Address(entity)
