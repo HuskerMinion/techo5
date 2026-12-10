@@ -473,20 +473,82 @@ func TestDroppedWalkIsNotCachedAsFinalScan(t *testing.T) {
 		t.Fatalf("partial scan = %+v, want Failed=1 Photos=2", scan)
 	}
 	f.mu.Lock()
-	age := time.Since(f.slideshow.browsed)
+	left := f.slideshow.browsed.Add(browseEvery).Sub(time.Now())
 	f.mu.Unlock()
-	if age < browseEvery-partialRetry-time.Minute {
-		t.Fatalf("partial scan cached as final: browsed %v ago, want a retry within %v", age, partialRetry)
+	if left <= 0 || left > partialRetry {
+		t.Fatalf("partial scan kept for %v more, want a retry within %v", left, partialRetry)
+	}
+	if !f.ensureSlideshowGathered(h) {
+		t.Fatal("partial list dropped before its retry")
+	}
+	if scan := f.SlideshowScan(); scan.Photos != 2 {
+		t.Fatalf("re-walked before partialRetry: scan = %+v", scan)
 	}
 
-	// The retry is due after partialRetry.
+	// The retry is due once partialRetry is over.
 	f.mu.Lock()
-	f.slideshow.browsed = time.Now().Add(-browseEvery - time.Second)
+	f.slideshow.browsed = f.slideshow.browsed.Add(-partialRetry - time.Second)
 	f.mu.Unlock()
 	if !f.ensureSlideshowGathered(h) {
 		t.Fatal("second gather did not recover after mid-walk drop")
 	}
-	if scan := f.SlideshowScan(); scan.Photos != 4 || scan.Folders != 4 {
-		t.Errorf("scan = %+v, want Photos=4 Folders=4", scan)
+	if scan := f.SlideshowScan(); scan.Photos != 4 || scan.Folders != 4 || scan.Failed != 0 {
+		t.Errorf("scan = %+v, want Photos=4 Folders=4 Failed=0", scan)
+	}
+}
+
+// Partial gathers in a row wait longer each time, so a library that cannot be walked in time is not
+// walked again every two minutes all day (#940).
+func TestPartialWaitBacksOff(t *testing.T) {
+	want := []time.Duration{2 * time.Minute, 4 * time.Minute, 8 * time.Minute, 16 * time.Minute, 32 * time.Minute, browseEvery, browseEvery}
+	for n, w := range want {
+		if got := partialWait(n); got != w {
+			t.Errorf("partialWait(%d) = %v, want %v", n, got, w)
+		}
+	}
+}
+
+// A walk that breaks off before any photo is read (a root of year folders, the first one timing out)
+// is a source that could not be read, not an empty one.
+func TestWalkBrokenBeforeAnyPhotoIsUnreadable(t *testing.T) {
+	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	root := "media-source://media_source/photos/."
+	up := websocket.Upgrader{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c, err := up.Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer c.Close()
+		_ = c.WriteJSON(map[string]string{"type": "auth_required", "ha_version": "2026.9.0"})
+		var auth map[string]string
+		if c.ReadJSON(&auth) != nil {
+			return
+		}
+		_ = c.WriteJSON(map[string]string{"type": "auth_ok"})
+		for {
+			var cmd map[string]any
+			if c.ReadJSON(&cmd) != nil {
+				return
+			}
+			if cmd["media_content_id"] != root {
+				return // the first year folder drops the connection
+			}
+			_ = c.WriteJSON(map[string]any{"id": cmd["id"], "type": "result", "success": true, "result": hass.Media{
+				Title: "photos", ID: root, CanExpand: true,
+				Children: []hass.Media{testFolder("2024", "media-source://media_source/photos/2024")},
+			}})
+		}
+	}))
+	t.Cleanup(srv.Close)
+	oldPath := hass.Path
+	hass.Path = filepath.Join(t.TempDir(), "hass.json")
+	t.Cleanup(func() { hass.Path = oldPath })
+	if err := hass.Get().Set(srv.URL, "test-token"); err != nil {
+		t.Fatal(err)
+	}
+	h := config.Slideshow{Source: root}
+	if _, _, err := gatherSlideshowFull(h); err == nil {
+		t.Fatal("a walk broken off before any photo came back as a readable, empty source")
 	}
 }

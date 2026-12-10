@@ -95,6 +95,16 @@ type SlideshowScan struct {
 // partialRetry is how soon the sources are read again after one of them failed, rather than browseEvery.
 const partialRetry = 2 * time.Minute
 
+// partialWait is how long a partial gather is kept after n partial ones in a row before it: partialRetry,
+// doubling each time, never more than browseEvery.
+func partialWait(n int) time.Duration {
+	w := partialRetry
+	for ; n > 0 && w < browseEvery; n-- {
+		w *= 2
+	}
+	return min(w, browseEvery)
+}
+
 // slideshowRetries is how many children are tried, in one advance, before giving up for this
 // round: a library will have the odd broken or unreachable file, and that shouldn't stall the
 // whole slideshow.
@@ -158,6 +168,11 @@ type slideshowState struct {
 	undecodable map[string]bool
 	browsed     time.Time
 	idx         int
+	// partials counts the gathers in a row that came back partial (a source failed or broke off),
+	// for partialGen's sources, so each retry waits twice as long as the last, up to browseEvery: a
+	// library too big to walk in time is not walked again every few minutes all day.
+	partials   int
+	partialGen uint64
 
 	image        *image.RGBA
 	prev         *image.RGBA // what was showing before image, faded out while at is within slideshowFade
@@ -2390,11 +2405,22 @@ func (f *Feature) ensureSlideshowGathered(h config.Slideshow) bool {
 	if !f.keepGathered(gen, sources, entries, h.InOrder) {
 		return false // the sources changed while it was gathered: the next look gathers the new ones
 	}
-	if scan.Failed > 0 {
-		f.mu.Lock()
-		f.slideshow.browsed = time.Now().Add(partialRetry - browseEvery)
+	f.mu.Lock()
+	if f.slideshowGen != gen {
+		// The sources changed since keepGathered: their own gather sets the timing.
 		f.mu.Unlock()
+		return true
 	}
+	if f.slideshow.partialGen != gen {
+		f.slideshow.partials, f.slideshow.partialGen = 0, gen
+	}
+	if scan.Failed > 0 {
+		f.slideshow.browsed = time.Now().Add(partialWait(f.slideshow.partials) - browseEvery)
+		f.slideshow.partials++
+	} else {
+		f.slideshow.partials = 0
+	}
+	f.mu.Unlock()
 	slog.Info("home: slideshow photos", "count", len(entries), "sources", len(sources), "subfolders", !h.TopOnly, "shuffled", !h.InOrder)
 	return true
 }
@@ -2690,6 +2716,7 @@ func gatherSlideshowFull(h config.Slideshow) ([]slideshowEntry, SlideshowScan, e
 				})
 			}
 		default:
+			before := seen
 			var skip func(rel string, ch hass.Media) bool
 			if len(h.Exclude) > 0 || len(h.Hidden) > 0 {
 				skip = func(rel string, ch hass.Media) bool {
@@ -2721,7 +2748,7 @@ func gatherSlideshowFull(h config.Slideshow) ([]slideshowEntry, SlideshowScan, e
 					firstErr = err
 				}
 				failed++
-				if stats.Walked == 0 {
+				if seen == before {
 					continue
 				}
 				// The walk broke off partway (the connection dropped, a slow folder timed out): the
