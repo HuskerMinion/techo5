@@ -3140,7 +3140,8 @@ instead of refusing them.
 - Updates never trust it: they check GitHub's certificate and the release signature only, and so does
   the add-on catalog.
 - Pictures and media the device fetches for an add-on are checked like the device's own connections,
-  against it too. An add-on program's own connections are checked against the public authorities only.
+  against it too. An add-on program's own connections are checked against the public authorities only,
+  and so are the Spotify Connect and AirPlay receivers'.
 - It is set and removed on the setup page only: Home Assistant can neither see it nor set it, though a
   reset for someone else, from Home Assistant as from anywhere, removes it. A settings file neither
   carries it nor brings one in. It is kept on userdata and outlasts updates.

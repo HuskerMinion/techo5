@@ -836,3 +836,35 @@ func TestABundleFolderNotRootsOwnIsNotCleared(t *testing.T) {
 		})
 	}
 }
+
+// Environ is the environment less Dir in SSL_CERT_DIR: the folders before it kept, and the variable gone
+// where it is then Linux's defaults (as Trust wrote it where none was set) or nothing.
+func TestEnvironLeavesTheAuthorityOut(t *testing.T) {
+	useDir(t)
+	sep := string(filepath.ListSeparator)
+	for set, want := range map[string]string{
+		"":  "",
+		Dir: "",
+		strings.Join(append(slices.Clone(defaultDirs), Dir), sep):                            "",
+		"/system/etc/security/cacerts" + sep + Dir:                                           "/system/etc/security/cacerts",
+		"/system/etc/security/cacerts" + sep + "/data/misc/keychain/certs-added" + sep + Dir: "/system/etc/security/cacerts" + sep + "/data/misc/keychain/certs-added",
+		"/system/etc/security/cacerts":                                                       "/system/etc/security/cacerts",
+	} {
+		t.Setenv("SSL_CERT_DIR", set)
+		t.Setenv("TECHO5_OWNCA_TEST", "kept")
+		var got string
+		var others bool
+		for _, kv := range Environ() {
+			if v, ok := strings.CutPrefix(kv, "SSL_CERT_DIR="); ok {
+				got = v
+			}
+			others = others || kv == "TECHO5_OWNCA_TEST=kept"
+		}
+		if got != want {
+			t.Errorf("SSL_CERT_DIR %q: %q, want %q", set, got, want)
+		}
+		if !others {
+			t.Errorf("SSL_CERT_DIR %q: the rest of the environment is not kept", set)
+		}
+	}
+}

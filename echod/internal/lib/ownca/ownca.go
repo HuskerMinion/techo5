@@ -4,8 +4,9 @@
 // authority is checked rather than refused, or reached with checks off. The video decoder, which reads a
 // bundle file of its own, is given one with it (Bundle). Images and media the daemon fetches for an
 // add-on are checked like its own connections; an add-on program's own connections are not: it is
-// started with an environment of its own, and checks against the public roots only. tailscaled is
-// started with the daemon's environment, so it trusts it too, for its control server (Tailscale's or
+// started with an environment of its own, and checks against the public roots only. Nor do the
+// streaming receivers (librespot, shairport-sync): they are given the daemon's environment less the
+// authority (Environ). tailscaled is started with the daemon's environment, so it trusts it too, for its control server (Tailscale's or
 // a Headscale), its DERP relays and its login. That is on purpose: a self-hosted Headscale is often
 // behind a home's own authority, and with it the device can join one.
 //
@@ -87,12 +88,12 @@ type Authority struct {
 // crypto/x509 reads (/etc/ssl/certs/ca-certificates.crt) is not SSL_CERT_DIR's to change. It has to run
 // before anything checks a certificate: crypto/x509 reads the roots once, the first time, and keeps
 // them for the life of the process (boot.Run, through android/setup's ApplyRoots). A program started
-// with the daemon's environment sees the setting too: the streaming receivers (feature/streaming),
-// though neither checks a certificate against it (librespot is built with its roots inside it, and
-// shairport-sync makes no HTTPS connection), and tailscaled (feature/tailscale), which then trusts the
-// authority for its control server, DERP relays and login, on purpose (see the package comment). The
-// video decoder and add-ons are given environments of their own: the decoder is given the authority in
-// its bundle file instead (Bundle), and add-ons are not.
+// with the daemon's environment sees the setting too: tailscaled (feature/tailscale), which then trusts
+// the authority for its control server, DERP relays and login, on purpose (see the package comment).
+// The streaming receivers (feature/streaming) are given that environment less the authority (Environ),
+// so whatever they reach is vouched for by the public roots alone. The video decoder and add-ons are
+// given environments of their own: the decoder is given the authority in its bundle file instead
+// (Bundle), and add-ons are not.
 // A certificate that cannot be looked for (anything but none there) is an error, and the environment and
 // the bundle are left as they are: it is not known to be gone.
 func Trust() error {
@@ -126,6 +127,26 @@ func Trust() error {
 		return nil
 	}
 	return os.Setenv("SSL_CERT_DIR", strings.Join(append(slices.Clone(dirs), Dir), string(filepath.ListSeparator)))
+}
+
+// Environ is os.Environ without Dir in SSL_CERT_DIR: the environment to start a program with that is
+// not to trust the owner's authority but is otherwise given the daemon's (the streaming receivers). With
+// Dir gone, a SSL_CERT_DIR that is Linux's default folders, as Trust wrote it where none was set, is left
+// out, so such a program has the environment it had before there was an authority to trust.
+func Environ() []string {
+	env := os.Environ()
+	out := env[:0:0]
+	for _, kv := range env {
+		if v, ok := strings.CutPrefix(kv, "SSL_CERT_DIR="); ok {
+			dirs := slices.DeleteFunc(filepath.SplitList(v), func(d string) bool { return d == Dir })
+			if len(dirs) == 0 || slices.Equal(dirs, defaultDirs) {
+				continue
+			}
+			kv = "SSL_CERT_DIR=" + strings.Join(dirs, string(filepath.ListSeparator))
+		}
+		out = append(out, kv)
+	}
+	return out
 }
 
 // Saved is the certificate saved, or an error that is fs.ErrNotExist when there is none.
