@@ -17,6 +17,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"sync/atomic"
 
 	"github.com/HuskerMinion/techo5/echod/internal/lib/vec"
@@ -200,6 +201,7 @@ type Canceller struct {
 	convergeCount       int
 	converged           bool
 	diverged            int
+	mutedFrame          bool // the frame being processed is all zeros (a muted mic)
 
 	out []int16
 }
@@ -242,6 +244,11 @@ func (c *Canceller) Process(mic, ref []int16) ([]int16, error) {
 	}
 	c.out = c.out[:len(mic)]
 
+	// A frame of exact zeros is a muted mic (a software cut or a mute switch). The filter still steps
+	// through it so its reference history keeps pace, but holds its weights from the first such frame
+	// (step's own pD check would take tens of milliseconds, adapting toward e = -y meanwhile), and the
+	// frame is handed on as silence: its output would be the echo estimate, the playback itself.
+	c.mutedFrame = !slices.ContainsFunc(mic, func(v int16) bool { return v != 0 })
 	for i := range mic {
 		e := c.step(float32(ref[i])/full, float32(mic[i])/full)
 
@@ -253,6 +260,9 @@ func (c *Canceller) Process(mic, ref []int16) ([]int16, error) {
 			v = math.MinInt16
 		}
 		c.out[i] = int16(v)
+	}
+	if c.mutedFrame {
+		clear(c.out)
 	}
 	return c.out, nil
 }
@@ -307,7 +317,12 @@ func (c *Canceller) step(x, d float32) float32 {
 		c.pDY = 0
 	}
 
-	if c.pow > c.quietPow {
+	// A converged filter on a silent mic (muted or blocked) during playback holds still and keeps
+	// none of the frame in its statistics, as with no playback: adapting toward e = -y would shrink the
+	// weights to nothing (stalled near 0 dB once the echo came back), and e = -y in the slow sums
+	// would read as a path change when the mic comes back.
+	silent := c.converged && (c.pD <= quiet || c.mutedFrame)
+	if c.pow > c.quietPow && !silent {
 		// Compare microphone power against the larger of the fast-smoothed reference power (same
 		// 8 ms time scale as pD, avoiding dilution on transients) and the window average (which spans
 		// the acoustic delay after a short burst).
@@ -438,10 +453,7 @@ func (c *Canceller) step(x, d float32) float32 {
 				c.diverged--
 			}
 
-			// A converged filter holds still while the mic is silent during playback (a muted or
-			// blocked mic): adapting toward e = -y would shrink the weights to nothing, and once
-			// the echo came back the step scaling by pY would leave it stalled near 0 dB.
-			if c.adapting.Load() && !loudNear && !(c.converged && c.pD <= quiet) {
+			if c.adapting.Load() && !loudNear {
 				var mu float64
 				if c.dtdHold == 0 {
 					mu = float64(c.mu)
@@ -478,6 +490,13 @@ func (c *Canceller) step(x, d float32) float32 {
 		}
 	}
 
+	// A converged filter on a silent mic passes the mic through: its weights are held, so e = -y
+	// would send its echo estimate (the playback itself) downstream. pD is an 8 ms average, so this
+	// starts once the mic has been quiet for a few tens of milliseconds; Process silences a frame of
+	// exact zeros at once.
+	if silent {
+		e, e2 = d, d2
+	}
 	c.sumD = c.sumD*(1-1.0/erleTau) + d2
 	c.sumE = c.sumE*(1-1.0/erleTau) + e2
 	if c.sumD < dtdFlush {
@@ -487,11 +506,6 @@ func (c *Canceller) step(x, d float32) float32 {
 		c.sumE = 0
 	}
 
-	// A converged filter on a muted mic (exact zeros, so pD flushed to zero) passes the silence
-	// through: its weights are held, so e = -y would send the far end its own echo estimate.
-	if c.converged && c.pD == 0 {
-		return d
-	}
 	return e
 }
 

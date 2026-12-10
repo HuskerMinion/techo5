@@ -846,3 +846,75 @@ func TestMuteAfterBassRecovers(t *testing.T) {
 		t.Errorf("ERLE 5 s after the echo came back is %.1f dB, want at least 20 dB (stalled after the mute)", last)
 	}
 }
+
+// TestMutedMicHandsOnNoPlayback: once converged, a mic that goes to zeros during playback must not
+// hand on the echo estimate (the playback itself) while the filter holds its weights.
+func TestMutedMicHandsOnNoPlayback(t *testing.T) {
+	n := 6 * 16000
+	ref := musicLike(n, 6000, 131)
+	h := decayingPath(200, 20, 0.6, 132)
+	mic := driftingEcho(ref, h, h, nil, noiseAt(n, 20, 133))
+	muteAt := 4 * 16000
+	clear(mic[muteAt:])
+	c, err := New(Config{Taps: 1024, Mu: 0.1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	worst := 0
+	for i := 0; i+frame <= n; i += frame {
+		got, err := c.Process(mic[i:i+frame], ref[i:i+frame])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if i == muteAt-frame && !c.converged {
+			t.Fatal("not converged before the mute")
+		}
+		if i >= muteAt {
+			for _, v := range got {
+				worst = max(worst, abs(int(v)))
+			}
+		}
+	}
+	if worst > 0 {
+		t.Errorf("a muted mic handed on samples up to %d (the echo estimate), want silence", worst)
+	}
+}
+
+func abs(v int) int {
+	if v < 0 {
+		return -v
+	}
+	return v
+}
+
+// TestMuteKeepsWeights: a 1 s mute (exact zeros) during playback, then the echo is back. The
+// filter must hold its weights from the first muted frame, so it cancels well at once on unmute
+// rather than re-learning from weights worn down at mute onset.
+func TestMuteKeepsWeights(t *testing.T) {
+	n := 7 * 16000
+	ref := musicLike(n, 6000, 141)
+	h := decayingPath(200, 20, 0.6, 142)
+	mic := driftingEcho(ref, h, h, nil, noiseAt(n, 20, 143))
+	muteAt, backAt := 4*16000, 5*16000
+	before := make([]int16, 4000)
+	copy(before, mic[muteAt-4000:muteAt])
+	clear(mic[muteAt:backAt])
+	c, err := New(Config{Taps: 1024, Mu: 0.1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := make([]int16, 0, n)
+	for i := 0; i+frame <= n; i += frame {
+		got, err := c.Process(mic[i:i+frame], ref[i:i+frame])
+		if err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, got...)
+	}
+	pre := erle(mic[muteAt-4000:muteAt], out[muteAt-4000:muteAt])
+	post := erle(mic[backAt:backAt+4000], out[backAt:backAt+4000])
+	t.Logf("ERLE 250 ms before the mute %.1f dB, first 250 ms after it %.1f dB", pre, post)
+	if post < pre-10 {
+		t.Errorf("ERLE right after a 1 s mute is %.1f dB against %.1f dB before it: weights were worn down", post, pre)
+	}
+}
