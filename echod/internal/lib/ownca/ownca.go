@@ -82,13 +82,14 @@ type Authority struct {
 // anyway: what SSL_CERT_DIR already says (android/setup sets it on Android), or Linux's default folders.
 // With no certificate saved it changes nothing, so a device without one has the environment it always
 // had; a second time, nothing either. It clears what a save or a removal cut short left: a certificate
-// being written (Save), a bundle being written and a bundle made with one since removed (Bundle); a reset removes the folder
-// with the daemon stopped, and this is the start after it. The bundle file crypto/x509 reads (/etc/ssl/certs/ca-certificates.crt)
-// is not SSL_CERT_DIR's to change. It has to run before anything checks a certificate: crypto/x509 reads
-// the roots once, the first time, and keeps them for the life of the process (boot.Run, through
-// android/setup's ApplyRoots). A program started with the daemon's environment sees the setting too: a
-// streaming receiver (feature/streaming), though neither checks a certificate against it (librespot is
-// built with its roots inside it, and shairport-sync makes no HTTPS connection), and tailscaled (feature/tailscale), which then trusts the
+// being written (Save), a bundle being written and a bundle made with one since removed (Bundle); a
+// reset removes the folder with the daemon stopped, and this is the start after it. The bundle file
+// crypto/x509 reads (/etc/ssl/certs/ca-certificates.crt) is not SSL_CERT_DIR's to change. It has to run
+// before anything checks a certificate: crypto/x509 reads the roots once, the first time, and keeps
+// them for the life of the process (boot.Run, through android/setup's ApplyRoots). A program started
+// with the daemon's environment sees the setting too: the streaming receivers (feature/streaming),
+// though neither checks a certificate against it (librespot is built with its roots inside it, and
+// shairport-sync makes no HTTPS connection), and tailscaled (feature/tailscale), which then trusts the
 // authority for its control server, DERP relays and login, on purpose (see the package comment). The
 // video decoder and add-ons are given environments of their own: the decoder is given the authority in
 // its bundle file instead (Bundle), and add-ons are not.

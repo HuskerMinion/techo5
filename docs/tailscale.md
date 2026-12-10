@@ -105,7 +105,7 @@ page also names the Headscale the device is on.
 A Headscale with a certificate from a certificate authority of your own can be joined once that
 authority is saved on the setup page: see
 [A certificate authority of your own](setup.md#a-certificate-authority-of-your-own). Save it before
-joining, since saving it restarts the device.
+joining, since saving it restarts the device's software.
 
 ## Remote setup
 
