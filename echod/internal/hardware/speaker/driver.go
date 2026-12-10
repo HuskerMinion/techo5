@@ -230,7 +230,13 @@ func (d *Driver) claim(name string, spec claimSpec, play func(ctx context.Contex
 			c.fail(err)
 			return
 		}
-		c.mark(d.await(ctx))
+		waitDry := dry
+		if spec.words {
+			// Speech errands only return after their last chunk has been queued, so an empty queue
+			// cannot be followed by another chunk; only HardwareTail remains to play out (#960).
+			waitDry = 0
+		}
+		c.mark(d.await(ctx, waitDry))
 	}()
 	return c
 }
@@ -380,28 +386,37 @@ const OutputLatency = time.Duration(period*(periods+1)) * time.Second / Rate
 const dry = 400 * time.Millisecond
 
 // await waits for what was queued to play out, and reports when the queue first ran dry: what comes
-// after that is confirmation, and counting it would overstate how long the sound took.
-func (d *Driver) await(ctx context.Context) time.Time {
-	const tick = 50 * time.Millisecond
+// after that is confirmation, and counting it would overstate how long the sound took. waitDry is
+// how long the queue must stay empty before HardwareTail begins (0 for speech claims, whose errands
+// return only after queueing the last chunk; dry for other claims).
+func (d *Driver) await(ctx context.Context, waitDry time.Duration) time.Time {
+	const tick = 20 * time.Millisecond
 
 	var empty time.Time
 	for {
-		select {
-		case <-ctx.Done():
-			return time.Now()
-		case <-time.After(tick):
-		}
-
 		if d.p.Queued() > 0 {
 			empty = time.Time{}
-			continue
+		} else {
+			if empty.IsZero() {
+				empty = time.Now()
+			}
+			if time.Since(empty) >= waitDry {
+				t := time.NewTimer(HardwareTail)
+				select {
+				case <-ctx.Done():
+					t.Stop()
+					return time.Now()
+				case <-t.C:
+					return empty
+				}
+			}
 		}
-		if empty.IsZero() {
-			empty = time.Now()
-		}
-		if time.Since(empty) >= dry {
-			time.Sleep(HardwareTail)
-			return empty
+		t := time.NewTimer(tick)
+		select {
+		case <-ctx.Done():
+			t.Stop()
+			return time.Now()
+		case <-t.C:
 		}
 	}
 }

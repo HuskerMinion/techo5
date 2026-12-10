@@ -6,6 +6,7 @@ import (
 	"math"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/HuskerMinion/techo5/echod/internal/config"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/asp"
@@ -117,5 +118,50 @@ func TestWordsAndRingsPlayTheToneFlat(t *testing.T) {
 		if got := toneFor(set, c.flat, c.words, c.ringing, c.clearer); got != c.want {
 			t.Errorf("%s: %+v, want %+v", c.name, got, c.want)
 		}
+	}
+}
+
+// A speech claim's errand returns only after the last chunk is queued, so once the queue runs dry
+// there are no more chunks to wait out: the claim ends after HardwareTail rather than waiting dry
+// (400 ms) on top of it, which delayed follow-up turns by nearly half a second (#960). Non-speech
+// claims still keep dry.
+func TestClaimSpeechEndsRightAfterHardwareTail(t *testing.T) {
+	p := heldPlayer()
+	d := NewDriver(p)
+
+	drained := make(chan time.Time, 1)
+	speech := d.ClaimSpeech("reply", func(_ context.Context, pl *Player) error {
+		pl.PlayVoiceAt(make([]int16, Rate/25), Rate) // 40 ms of speech
+		go func() {
+			buf := make([]byte, period*Channels*2)
+			for pl.Queued() > 0 {
+				time.Sleep(10 * time.Millisecond)
+				pl.fill(buf)
+			}
+			drained <- time.Now()
+		}()
+		return nil
+	})
+
+	drainedAt := <-drained
+	waitFor(t, speech)
+	afterDrain := time.Since(drainedAt)
+	if afterDrain < HardwareTail-10*time.Millisecond {
+		t.Fatalf("ClaimSpeech finished %v after queue drained, before HardwareTail (%v)", afterDrain, HardwareTail)
+	}
+	if maxWant := HardwareTail + 150*time.Millisecond; afterDrain > maxWant {
+		t.Fatalf("ClaimSpeech finished %v after queue drained, want under %v (still waiting dry=%v?)",
+			afterDrain, maxWant, dry)
+	}
+	if q := speech.Quiet(); q.IsZero() || q.Sub(drainedAt) > 100*time.Millisecond {
+		t.Errorf("ClaimSpeech Quiet = %v (drainedAt + %v), want near drain time", q, q.Sub(drainedAt))
+	}
+
+	// Non-speech claims keep the full dry + HardwareTail wait.
+	start := time.Now()
+	plain := d.Claim("other", func(context.Context, *Player) error { return nil })
+	waitFor(t, plain)
+	if took := time.Since(start); took < dry+HardwareTail-20*time.Millisecond {
+		t.Errorf("plain Claim finished in %v, want at least dry+HardwareTail (%v)", took, dry+HardwareTail)
 	}
 }

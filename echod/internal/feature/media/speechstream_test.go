@@ -361,3 +361,11 @@ func TestTheRunningGainLiftsSpeechWithoutClipping(t *testing.T) {
 		t.Fatalf("quiet speech at %.3f RMS, want it lifted toward %.3f", rms, speechTargetRMS)
 	}
 }
+
+// Tail keeps enough silence for the resampler to run out without holding follow-up turns back by a
+// quarter second (#960).
+func TestSpeechTailStaysShort(t *testing.T) {
+	if Tail < 20 || Tail > 100 {
+		t.Fatalf("media.Tail = %d ms, want between 20 and 100 ms", Tail)
+	}
+}

@@ -170,6 +170,10 @@ type event struct {
 	// the answer is over.
 	spoken bool
 
+	// replyEnd is when the reply's or announcement's last speech left the speaker's queue (before
+	// any trailing silence tail), zero if nothing played on this speaker (#960).
+	replyEnd time.Time
+
 	// then is what an evFaint does instead when Home Assistant can't be asked: open the turn as any
 	// wake would. It runs off the conversation's goroutine.
 	then func()
@@ -482,6 +486,10 @@ type nextTurn struct {
 	// one of its own, so the provider still has the conversation (#487). idle keeps the session for it
 	// instead of closing it, and start reuses it rather than dialing.
 	rtResume bool
+
+	// replyEnd is when the reply or announcement that preceded this turn handed its last speech to
+	// the speaker's playback buffer (excluding any trailing silence tail), zero otherwise (#960).
+	replyEnd time.Time
 }
 
 // reply is which answer is being spoken, and how. Only one of them is set: a url means it is being
@@ -764,7 +772,7 @@ func (c *conversation) turnEvent(e event) {
 		// A turn that could not open (no pipeline, the microphones on a camera call) leaves no answer
 		// to follow an announced question, so the question goes as a cut-off one does. One only put off
 		// (a wake word run or a mistaken turn still closing) opens in a moment: the question stays.
-		if !c.start(nextTurn{slot: e.slot, woke: e.woke, asked: e.asked, at: e.at, waited: e.waited, clarity: e.clarity, chimed: e.chimed, overTurn: e.overTurn}) && c.pending == nil {
+		if !c.start(nextTurn{slot: e.slot, woke: e.woke, asked: e.asked, at: e.at, waited: e.waited, clarity: e.clarity, chimed: e.chimed, overTurn: e.overTurn, replyEnd: e.replyEnd}) && c.pending == nil {
 			c.dropQuestion()
 		}
 
@@ -1041,6 +1049,9 @@ func (c *conversation) turnEvent(e event) {
 			c.idle("spoken", activity.Answered)
 			if willFollow && c.pending == nil {
 				c.pending = &nextTurn{slot: slot, followUp: true}
+			}
+			if c.pending != nil && c.pending.followUp && !e.replyEnd.IsZero() {
+				c.pending.replyEnd = e.replyEnd
 			}
 			c.startPending()
 		}
@@ -1582,6 +1593,8 @@ func (c *conversation) start(n nextTurn) (started bool) {
 			}
 			history = min(heard+before, mic.Held)
 			afterAsk = heard
+		} else if !n.replyEnd.IsZero() {
+			history = followUpHistory(slot, n.followUp, max(c.now().Sub(n.replyEnd), 0), c.speakerLatency())
 		} else {
 			history = historyFor(slot, n.followUp, n.confirmed, n.waited, heard)
 		}
@@ -1723,11 +1736,19 @@ func (c *conversation) speakReply(url string, early, offered bool) {
 	// The deadline is left as it was. Text arriving is not the pipeline delivering: it still owes the
 	// audio, and the limit it was given when the device stopped listening goes on running until some
 	// of that audio turns up.
+	var playedHere bool
+	var tail time.Duration
 	errand := func(ctx context.Context, p *speaker.Player) error {
 		if c.playElsewhere(ctx, id, url, playing, false) {
 			return nil
 		}
-		return c.play(ctx, url, playing, phone.RepliesIntoCall())
+		playedHere = true
+		err := c.play(ctx, url, playing, phone.RepliesIntoCall())
+		if err == nil {
+			queued := time.Duration(p.Queued()) * time.Second / speaker.Rate
+			tail = min(queued, time.Duration(media.Tail)*time.Millisecond)
+		}
+		return err
 	}
 	switch {
 	case early:
@@ -1737,12 +1758,14 @@ func (c *conversation) speakReply(url string, early, offered bool) {
 			if c.playElsewhere(ctx, id, url, playing, true) {
 				return nil
 			}
+			playedHere = true
 			return s.fetch(ctx, p, url, playing)
 		}
 	case url == "":
 		s := newStream(c.speaker.Splices(), c.speaker.Underruns(), wakeword.Buffer(c.slot))
 		c.reply.stream = s
 		errand = func(ctx context.Context, p *speaker.Player) error {
+			playedHere = true
 			return s.play(ctx, p, playing)
 		}
 	}
@@ -1778,7 +1801,12 @@ func (c *conversation) speakReply(url string, early, offered bool) {
 				replyURLFailed(slot)
 			}
 		}
-		c.post(event{kind: evPlayed, at: held.Quiet()})
+		quiet := held.Quiet()
+		var replyEnd time.Time
+		if playedHere && held.Err() == nil && !quiet.IsZero() {
+			replyEnd = quiet.Add(-tail)
+		}
+		c.post(event{kind: evPlayed, at: quiet, replyEnd: replyEnd})
 	})
 }
 
@@ -2310,6 +2338,41 @@ func chimedAgo(queued, output time.Duration) time.Duration {
 // samplesIn is how many microphone samples d holds, and durationOf the other way.
 func samplesIn(d time.Duration) int        { return int(d * mic.Rate / time.Second) }
 func durationOf(samples int) time.Duration { return time.Duration(samples) * time.Second / mic.Rate }
+
+// speakerLatency is the speaker's current playback latency, or DefaultLatency when no speaker is set.
+func (c *conversation) speakerLatency() time.Duration {
+	if c.speaker != nil {
+		return c.speaker.Latency()
+	}
+	return speaker.DefaultLatency
+}
+
+// followUpHistory is how far back a turn opened right after a spoken reply or announcement reaches
+// (#960). sinceEnd is how long ago the last speech sample left the speaker's queue (excluding any
+// trailing silence tail), and output is the speaker's playback latency (Player.Latency).
+//
+// The last speech sample finished sounding output after sinceEnd and the newest microphone history
+// sample ends captureLag before now, so clean is everything captured strictly after the question
+// ended: reaching any further back would send the device's own speech as the user's answer. Without
+// the echo canceller, HardwareTail floors output so room tail and driver margin stay out as well.
+//
+// With no follow-up tone, all of clean is sent (up to mic.Held), capturing speech that starts right
+// when the question ends. With a tone, the wake-sound rules hold: no history unless Microphone
+// pre-roll with wake sound is on (with the canceller), and even then never back into the reply.
+func followUpHistory(slot int, followUp bool, sinceEnd, output time.Duration) time.Duration {
+	outLag := output
+	if !config.Get().Microphone.Cancel {
+		outLag = max(outLag, speaker.HardwareTail)
+	}
+	clean := min(chimedAgo(sinceEnd, outLag), mic.Held)
+	if wakeword.Tones(slot, followUp) {
+		if prerollWithSound() {
+			return min(mic.History, clean)
+		}
+		return 0
+	}
+	return clean
+}
 
 // historyFor is how far back a turn's history reaches. Without a wake sound people run straight on
 // into the request, so it takes mic.History from before the word was heard, the compromise that

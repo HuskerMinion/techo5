@@ -35,7 +35,8 @@ func (t *conversation) announce(a esphome.Announce) {
 	var settled sync.Once
 	doneAnnouncing := func() { settled.Do(func() { t.announcing.Add(-1) }) }
 
-	claim := t.sound.ClaimSpeech("announce", func(ctx context.Context, _ *speaker.Player) error {
+	var tail time.Duration
+	claim := t.sound.ClaimSpeech("announce", func(ctx context.Context, p *speaker.Player) error {
 		for _, url := range []string{a.PreannounceMediaID, a.MediaID} {
 			if url == "" {
 				continue
@@ -44,6 +45,8 @@ func (t *conversation) announce(a esphome.Announce) {
 				return err
 			}
 		}
+		queued := time.Duration(p.Queued()) * time.Second / speaker.Rate
+		tail = min(queued, time.Duration(media.Tail)*time.Millisecond)
 		return nil
 	})
 
@@ -64,7 +67,13 @@ func (t *conversation) announce(a esphome.Announce) {
 		// Home Assistant uses this to open a conversation without a wake word. An announcement that
 		// was cut off was cut off on purpose, so nothing follows it.
 		if a.StartConversation && !claim.Stopped() {
-			t.post(event{kind: evStart, slot: 0, asked: true, at: time.Now()})
+			var replyEnd time.Time
+			if claim.Err() == nil {
+				if q := claim.Quiet(); !q.IsZero() {
+					replyEnd = q.Add(-tail)
+				}
+			}
+			t.post(event{kind: evStart, slot: 0, asked: true, at: time.Now(), replyEnd: replyEnd})
 		} else if asks {
 			t.post(event{kind: evAnnounced})
 		}
