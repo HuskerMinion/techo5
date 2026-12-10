@@ -114,7 +114,9 @@ PREBUILT_DAEMON=/path/to/echod-arm \
 ```
 
 `--bin-src` is the folder of the release's prebuilt helpers (librespot and the rest) that the release's
-other images are built with. They are copied into `bin/`, which must hold nothing else.
+other images are built with. They are copied into `bin/`, which must hold nothing else, so run each
+release build in a fresh checkout of the tag: a build (this one or a Show build) leaves its own files in
+`bin/`, and a second run in the same checkout stops on them.
 
 `release-images.sh` refuses a dirty working tree or any checkout other than the exact tag, checks
 `boot-thinksmart.img` with `kernel/pack.py check`, builds the root filesystem (`deploy-rootfs.sh --out`

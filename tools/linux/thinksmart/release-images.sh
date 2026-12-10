@@ -219,7 +219,7 @@ export HOME="$WORK/home"
 mkdir -p -- "$BIN_DIR"
 for f in "$BIN_DIR"/* "$BIN_DIR"/.[!.]*; do
 	[ -e "$f" ] || continue
-	[ -e "$BIN_SRC/$(basename -- "$f")" ] || die "$f is not one of the release's helpers ($BIN_SRC): move it out of bin/ first, or it could go into the image"
+	[ -e "$BIN_SRC/$(basename -- "$f")" ] || die "$f is not one of the release's helpers ($BIN_SRC): move it out of bin/ first, or it could go into the image (a build leaves its own files in bin/: run each release build in a fresh checkout of the tag)"
 done
 cp -- "$BIN_SRC"/* "$BIN_DIR/"
 

@@ -493,7 +493,7 @@ func (c *Canceller) step(x, d float32) float32 {
 
 	// A held filter on a silent mic must not hand on e = -y, its echo estimate (the playback
 	// itself), so it hands on whichever is smaller, e or the mic: soft echo and the first samples
-	// after the mic comes back are still cancelled while the 8 ms average catches up. Process
+	// after the mic comes back are still canceled while the 8 ms average catches up. Process
 	// silences a frame of exact zeros outright.
 	if silent && e2 > d2 {
 		e, e2 = d, d2
