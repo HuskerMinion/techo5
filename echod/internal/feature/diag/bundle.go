@@ -104,9 +104,19 @@ func Redactor() *redact.Redactor {
 	// in someone's library, and their folder names are often people's or places'. Built-in sources
 	// with no path (device:photos, immich:all) say nothing and stay.
 	sl := c.Home.Slideshow
-	for _, id := range slices.Concat([]string{sl.Source}, sl.Sources, sl.Exclude, sl.Hidden) {
+	for _, id := range slices.Concat([]string{sl.Source}, sl.Sources, sl.Hidden) {
 		if strings.Contains(id, "/") {
 			r.Known("photos", id)
+		}
+	}
+	// Folders left out are paths relative to each source, often a bare name ("Grandma"): each one, and
+	// each part of one that has no wildcard, since a pattern such as "Grandma/*" never appears whole.
+	for _, ex := range sl.Exclude {
+		r.Known("photos", ex)
+		for part := range strings.SplitSeq(ex, "/") {
+			if !strings.Contains(part, "*") {
+				r.Known("photos", part)
+			}
 		}
 	}
 	// The phone book's names are often people's, and a turn's transcript in the log can carry one.

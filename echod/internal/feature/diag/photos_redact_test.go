@@ -14,7 +14,7 @@ import (
 func TestSlideshowPathsAreTakenOut(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "state.json")
 	state := `{"home":{"slideshow":{"source":"media-source://media_source/local/Smith Family",` +
-		`"sources":["device:photos"],"hidden":["media-source://media_source/local/Smith Family/Grandma/1.jpg"]}}}`
+		`"sources":["device:photos"],"exclude":["Grandpa","Trips/*/Lake House"],"hidden":["media-source://media_source/local/Smith Family/Grandma/1.jpg"]}}}`
 	if err := os.WriteFile(path, []byte(state), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -22,6 +22,9 @@ func TestSlideshowPathsAreTakenOut(t *testing.T) {
 	got := Redactor().Text(`home: slideshow item hidden id=media-source://media_source/local/Smith Family/Grandma/1.jpg source=device:photos`)
 	if strings.Contains(got, "Smith") || strings.Contains(got, "Grandma") {
 		t.Errorf("a library path is still there: %q", got)
+	}
+	if got := Redactor().Text(`home: slideshow folder left out path=media-source://media_source/local/Grandpa trip=Trips/2019/Lake House`); strings.Contains(got, "Grandpa") || strings.Contains(got, "Lake House") {
+		t.Errorf("a folder left out is still there: %q", got)
 	}
 	if !strings.Contains(got, "device:photos") {
 		t.Errorf("the built-in source went too: %q", got)
