@@ -55,7 +55,7 @@ const bundleFile = "ca-bundle.pem"
 
 // MaxPEM is the most a certificate's text may be, counted with its line endings as LF (a browser sends
 // a textarea's as CRLF). A certificate authority's is about 1.9 KB with a 4096-bit RSA key, 1.2 KB with a
-// 2048-bit one and 0.7 KB with a P-384 key (openssl, 2026-12-10): this is room for a long subject and
+// 2048-bit one and 0.7 KB with a P-384 key (measured with OpenSSL): this is room for a long subject and
 // many extensions besides. The setup page takes a form with a paste well past this (feature/setup), so a
 // paste too long is told so, not that the form was.
 const MaxPEM = 8 << 10
@@ -441,9 +441,9 @@ func Check(text string, now time.Time) (*x509.Certificate, error) {
 		return nil, refused(RefusedUnparsable, err.Error())
 	}
 	// A certificate with no basic constraints (every version 1 one) is not taken as an authority, though
-	// crypto/x509 would take a version 1 root: only a version 3 one that says CA:TRUE is (owner,
-	// 2026-12-10). One that names itself as its issuer has no authority above it to paste instead, so it
-	// is told to be issued again.
+	// crypto/x509 would take a version 1 root: only a version 3 one that says CA:TRUE is, on purpose
+	// (docs/setup.md). One that names itself as its issuer has no authority above it to paste instead, so
+	// it is told to be issued again.
 	if !c.BasicConstraintsValid && bytes.Equal(c.RawIssuer, c.RawSubject) {
 		return nil, refused(RefusedNoBasicConstraints, "")
 	}
