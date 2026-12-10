@@ -176,6 +176,7 @@ type Server struct {
 	faceShown         bool   // whether the chosen face is on the screen now
 	faceReason        string // addonapi.FaceReason* for faceChosen
 	tone              Tone   // the speaker's side of add-on tone filters; nil without one (SetTone)
+	volume            Volume // the speaker's side of add-on volume; nil without one (SetVolume)
 	toneOwner         string // add-on id holding sound.tone, "" when none does
 	toneFilters       []addonapi.ToneFilter
 	panelTaking       string  // add-on id currently inside Panel.Take

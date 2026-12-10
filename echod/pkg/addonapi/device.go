@@ -15,7 +15,7 @@ const (
 	// CapButtons is told when the device's buttons are pressed, as Home Assistant's button events tell
 	// it; the device still does what it always does with the press.
 	CapButtons = "buttons"
-	// CapDeviceState knows the microphones' mute, the volume, the screen, quiet hours, Do not disturb,
+	// CapDeviceState knows the microphones' mute, the volume and the speaker's mute, the screen, quiet hours, Do not disturb,
 	// and whether Home Assistant and Wi-Fi are connected.
 	CapDeviceState = "device.state"
 	// CapAlarmsRead sees the alarms and timers set on the device, and changes none of them.
@@ -120,10 +120,12 @@ type WiFi struct {
 }
 
 // DeviceState is device.status's answer and a device.state event's data: the device's state now, all of
-// it. Screen is empty (left out) on a device without a screen.
+// it. Muted is the microphones' mute, SpeakerMuted the speaker's. Screen is empty (left out) on a device
+// without a screen.
 type DeviceState struct {
 	Muted        bool    `json:"muted"`
 	Volume       float64 `json:"volume"`
+	SpeakerMuted bool    `json:"speaker_muted"`
 	Screen       string  `json:"screen,omitempty"`
 	Night        bool    `json:"night"`
 	DoNotDisturb bool    `json:"do_not_disturb"`

@@ -112,6 +112,7 @@ func Get() *Host {
 		shared.startTurn()
 		// Add-ons' tone filters (sound1, #927), available on every device (Shows, Spot and Dots).
 		shared.startTone()
+		shared.startVolume()
 		// Add-ons' room audio (mic1), available on every device with microphones (Shows, Spot and Dots).
 		shared.startMic()
 		// Add-ons' wake words (wake1), available on every device with microphones (Shows, Spot and Dots).
