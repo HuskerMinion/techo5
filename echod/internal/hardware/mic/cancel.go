@@ -118,9 +118,11 @@ const (
 	nearLeakRiseSlow = 1.001
 
 	// nearOverRef is the fallback output-to-reference power ratio when the filter has not yet
-	// reached sustained convergence: +20 dB (100x power), above the highest physical speaker-to-mic
-	// coupling seen on typical Echo hardware (~+13 dB on Dot 3 at 26 dB mic gain).
-	nearOverRef = 100.0
+	// reached sustained convergence: +30 dB (1000x power), leaving 6 dB headroom above the +24 dB
+	// maximum physical speaker-to-mic coupling allowed by aec.dtdMaxColdGainSq (including louder
+	// far-end words and room reflections) while still passing #484's quiet-reference near-end
+	// speech (~-32 dBFS over -66 dBFS reference = +34 dB).
+	nearOverRef = 1000.0
 
 	// nearWebRTCRatio is the fraction of input (or recent echo-tail) power surviving WebRTC's
 	// canceller that counts as near-end speech on a converged run: -6 dB (0.25x). WebRTC's
@@ -155,6 +157,9 @@ const (
 	// nearHold is how long NearOverEcho stays true after the last near-end frame: long enough to
 	// span from a wake or stop word's energy peak to its detection firing.
 	nearHold = 1200 * time.Millisecond
+	// nearClockSlack is how far a caller's clock read may trail the nearAt store (another
+	// goroutine, a few frames at most) and still count as inside nearHold.
+	nearClockSlack = 100 * time.Millisecond
 )
 
 // cancelEpoch is the monotonic reference time for nearAt and convAt, avoiding wall-clock NTP steps.
@@ -838,8 +843,11 @@ func (c *canceller) nearOverEcho(now time.Time) bool {
 	if at == 0 {
 		return false
 	}
+	// now can be read just before the processing goroutine stores a newer nearAt; a gap that
+	// small and negative is near-end speech happening right now, so it counts as zero. A larger
+	// negative gap is a bad timestamp and does not hold the flag.
 	d := time.Duration(monoNS(now) - at)
-	return d >= 0 && d < nearHold
+	return d > -nearClockSlack && d < nearHold
 }
 
 // framePowers returns per-sample mean squares of mic, out, echo estimate (mic-out), and ref.

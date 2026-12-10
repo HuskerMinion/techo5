@@ -667,7 +667,11 @@ func TestNearAtUsesMonotonicClock(t *testing.T) {
 	if c.nearOverEcho(t0.Add(nearHold)) {
 		t.Fatal("nearOverEcho stayed true at nearHold")
 	}
-	// A timestamp earlier than nearAt (negative elapsed) must not stay stuck true.
+	// A clock read just before another goroutine stored nearAt is near-end speech right now.
+	if !c.nearOverEcho(t0.Add(-10 * time.Millisecond)) {
+		t.Fatal("nearOverEcho was false on a clock read just before nearAt was stored")
+	}
+	// A timestamp well earlier than nearAt (negative elapsed) must not stay stuck true.
 	if c.nearOverEcho(t0.Add(-5 * time.Second)) {
 		t.Fatal("nearOverEcho stayed true on negative elapsed duration")
 	}
@@ -1084,5 +1088,121 @@ func TestNearOverEchoInfoDiagnosticsAndZeroAlloc(t *testing.T) {
 	})
 	if allocs != 0 {
 		t.Errorf("noteNear allocated %.2f times/call, want 0", allocs)
+	}
+}
+
+// Pure far-end speech-like echo (including a louder "stop"-like far-end word) on an unconverged
+// canceller at high physical speaker-to-mic coupling (+22 and +24 dB, matching aec.dtdMaxColdGainSq)
+// must never latch NearOverEcho.
+func TestNearOverEchoUnconvergedHighCouplingPureFarEnd(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		couplingDB float64
+		adapting   bool
+		farStopMS  int
+	}{
+		{"+22 dB unconverged (adapting off)", 22, false, 2000},
+		{"+24 dB unconverged (adapting off)", 24, false, 2000},
+		{"+22 dB cold start (early far stop)", 22, true, 100},
+		{"+24 dB cold start (early far stop)", 24, true, 100},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := newCanceller()
+			if c == nil {
+				t.Fatal("newCanceller returned nil")
+			}
+			now := time.Unix(1_700_000_000, 0)
+			c.now = func() time.Time { return now }
+			c.active.Store(true)
+			c.adapting.Store(tc.adapting)
+			c.filter.Load().SetAdapting(tc.adapting)
+			s := &Source{cancel: c}
+
+			// Learn -51 dBFS idle room floor before playback.
+			for i := range 50 {
+				c.updateFloor(meanSquare(cancelNoise(-51, uint64(400+i))))
+				now = now.Add(20 * time.Millisecond)
+			}
+
+			const totalSec = 4
+			totalN := totalSec * Rate
+			// -46 dBFS ref keeps +24 dB echo at -22 dBFS (and +4 dB far "stop" at -18 dBFS),
+			// cleanly above -51 dBFS room noise without clipping int16.
+			ref := speechLikeFarEnd(totalN, -46, tc.farStopMS*Rate/1000, 99)
+
+			rng := rand.New(rand.NewPCG(321, 654))
+			path := make([]float64, 512)
+			path[24] = 0.82
+			for k := 25; k < len(path); k++ {
+				path[k] = (rng.Float64()*2 - 1) * 0.14 * math.Exp(-float64(k-24)/90)
+			}
+			var pathE float64
+			for _, v := range path {
+				pathE += v * v
+			}
+			scale := math.Pow(10, tc.couplingDB/20) / math.Sqrt(pathE)
+			for k := range path {
+				path[k] *= scale
+			}
+
+			micSig := make([]int16, totalN)
+			noiseRMS := math.Pow(10, -51.0/20) * fullScale
+			for i := range totalN {
+				var v float64
+				for k, h := range path {
+					if i-k >= 0 {
+						v += h * float64(ref[i-k])
+					}
+				}
+				v += rng.NormFloat64() * noiseRMS
+				if v > math.MaxInt16 {
+					v = math.MaxInt16
+				} else if v < math.MinInt16 {
+					v = math.MinInt16
+				}
+				micSig[i] = int16(v)
+			}
+
+			farStopEndFrame := (tc.farStopMS*Rate/1000 + Rate*2/5) / FrameSamples
+			var (
+				falseFrames   int
+				firstFalse    = -1
+				infoAtFarStop NearOverEchoInfo
+			)
+			for f := 0; f*FrameSamples+FrameSamples <= totalN; f++ {
+				at := f * FrameSamples
+				m := micSig[at : at+FrameSamples]
+				r := ref[at : at+FrameSamples]
+				out, erleDB, err := c.process(m, r)
+				if err != nil {
+					t.Fatal(err)
+				}
+				c.erle.Store(int64(erleDB * 1000))
+				c.noteNear(m, out, r, erleDB)
+
+				if s.NearOverEcho() {
+					falseFrames++
+					if firstFalse < 0 {
+						firstFalse = f
+					}
+				}
+				if f == farStopEndFrame {
+					infoAtFarStop = s.NearOverEchoInfo()
+				}
+				now = now.Add(20 * time.Millisecond)
+			}
+
+			t.Logf("ref=%.1f dBFS mic=%.1f dBFS false_frames=%d first_false=%d far_stop=(out_win=%.1f ref_dbfs=%.1f converged=%v failed=%s)",
+				blockDBFS(ref), blockDBFS(micSig), falseFrames, firstFalse,
+				infoAtFarStop.OutWinDBFS, infoAtFarStop.RefDBFS, infoAtFarStop.Converged, infoAtFarStop.Failed)
+
+			if falseFrames > 0 {
+				t.Errorf("pure far-end speech at +%.0f dB coupling false-triggered NearOverEcho on %d frames (first at frame %d)",
+					tc.couplingDB, falseFrames, firstFalse)
+			}
+			if !tc.adapting && infoAtFarStop.Converged {
+				t.Errorf("expected unconverged filter with adapting off, got converged=true")
+			}
+		})
 	}
 }

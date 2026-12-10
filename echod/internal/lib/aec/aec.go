@@ -400,10 +400,12 @@ func (c *Canceller) step(x, d float32) float32 {
 					c.dtdBad = 0
 					if c.dtdHold > 0 {
 						c.dtdHold--
-					} else if c.convGainAge++; c.convGainAge >= 1024 {
-						c.convGainAge = 0
-						if c.sX > dtdEps {
-							c.convGain = c.sY / c.sX
+					} else if c.pY > dtdEstQuiet && c.pD > quiet && c.pE < dtdConvergeRatio*c.pD {
+						if c.convGainAge++; c.convGainAge >= 1024 {
+							c.convGainAge = 0
+							if c.sX > dtdEps {
+								c.convGain = c.sY / c.sX
+							}
 						}
 					}
 				}
@@ -411,15 +413,18 @@ func (c *Canceller) step(x, d float32) float32 {
 				c.dtdHold--
 			}
 
-			// A converged filter held off by a path change systematically over-subtracts the old path,
-			// producing a persistent negative correlation between the error and the echo estimate, or
-			// (after a narrowband sound) sees its echo-estimate gain collapse on broadband playback.
-			// Genuine double talk adds independent near-end speech, leaving E[e*y] near zero and sY/sX
-			// unchanged.
+			// A converged filter whose echo path changed (or whose mic went silent/muted while
+			// playback ran) systematically over-subtracts the old path, producing a persistent
+			// negative correlation between the error and the echo estimate, or sees its
+			// echo-estimate gain collapse relative to the reference. Genuine double talk adds
+			// independent near-end speech, leaving E[e*y] near zero and sY/sX unchanged.
+			// Neither check is gated on dtdHold: if the mic is silent during playback, pD <= quiet
+			// keeps dtdHold at zero while weights decay toward zero, which would otherwise leave
+			// converged latched with tiny pY and stall re-learning once the echo returns.
 			pathChanged := c.sE > dtdEps && c.sY > dtdEps && c.sEY < 0 &&
 				c.sEY*c.sEY > dtdPathChangeCorrSq*c.sE*c.sY
 			gainCollapsed := c.convGain > 0 && c.sX > dtdEps && c.sY < dtdGainDropRatio*c.convGain*c.sX
-			if c.converged && c.dtdHold > 0 && !loudNear && (pathChanged || gainCollapsed) {
+			if c.converged && !loudNear && (pathChanged || gainCollapsed) {
 				if c.diverged++; c.diverged >= dtdDivergeLimit {
 					c.converged = false
 					c.convergeCount = 0
@@ -438,8 +443,10 @@ func (c *Canceller) step(x, d float32) float32 {
 				if c.dtdHold == 0 {
 					mu = float64(c.mu)
 					errScale := max(c.pE, 0.1*e2)
-					if c.converged {
-						if c.pY > dtdEps && errScale > c.pY {
+					// A converged filter with no echo estimate left (pY at zero) has nothing to scale
+					// its step by, so it takes the cold-start cap rather than a full, unchecked step.
+					if c.converged && c.pY > dtdEps {
+						if errScale > c.pY {
 							mu *= c.pY / errScale
 						}
 					} else if limit := dtdColdStepGainSq * pRef; errScale > limit {

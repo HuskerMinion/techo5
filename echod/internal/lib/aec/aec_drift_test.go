@@ -557,3 +557,87 @@ func TestHighCouplingColdStartWithNearEnd(t *testing.T) {
 		})
 	}
 }
+
+// TestZeroMicWhilePlayingRecovers checks that after a converged filter's weights decay toward 0
+// during 2 s of zero mic with playback running (for example a muted or blocked microphone), when
+// the echo returns the filter recovers ERLE to within 1 dB of aecbase within a few seconds rather
+// than stalling with converged still latched and pY tiny.
+func TestZeroMicWhilePlayingRecovers(t *testing.T) {
+	const (
+		trainSec   = 4
+		zeroSec    = 2
+		recoverSec = 5
+		totalSec   = trainSec + zeroSec + recoverSec
+	)
+	for _, tc := range []struct {
+		name        string
+		taps        int
+		mu          float64
+		refAmp      float64
+		minBaseAt3s float64
+		minBaseAt5s float64
+	}{
+		// Production built-in config at normal and quiet playback levels, plus shorter faster filter
+		// where 2 s of zero mic drives weights all the way near 0. Thresholds are aecbase - 1.0 dB
+		// (measured in internal/lib/aecbase/aec_drift_test.go TestZeroMicWhilePlayingRecovers).
+		{"taps1024 mu0.1 normal ref", 1024, 0.1, 6000, 33.6, 45.9},
+		{"taps1024 mu0.1 quiet ref", 1024, 0.1, 1500, 30.3, 34.2},
+		{"taps256 mu0.3 normal ref", 256, 0.3, 6000, 45.6, 46.7},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			n := totalSec * 16000
+			ref := musicLike(n, tc.refAmp, 91)
+			h := decayingPath(200, 20, 0.6, 92)
+			echo := driftingEcho(ref, h, h, nil, noiseAt(n, 20, 93))
+
+			mic := make([]int16, n)
+			copy(mic, echo)
+			zeroStart := trainSec * 16000
+			zeroEnd := (trainSec + zeroSec) * 16000
+			clear(mic[zeroStart:zeroEnd])
+
+			c, err := New(Config{Taps: tc.taps, Mu: tc.mu})
+			if err != nil {
+				t.Fatal(err)
+			}
+			out := make([]int16, 0, n)
+			var convBeforeZero, convAfterZero bool
+			var pYAfterZero, wNormAfterZero float64
+			for i := 0; i+frame <= n; i += frame {
+				got, err := c.Process(mic[i:i+frame], ref[i:i+frame])
+				if err != nil {
+					t.Fatal(err)
+				}
+				out = append(out, got...)
+				if i+frame == zeroStart {
+					convBeforeZero = c.converged
+				}
+				if i+frame == zeroEnd {
+					convAfterZero = c.converged
+					pYAfterZero = c.pY
+					for _, w := range c.w {
+						wNormAfterZero += float64(w) * float64(w)
+					}
+				}
+			}
+
+			var recERLE []float64
+			for s := range recoverSec {
+				a := zeroEnd + s*16000
+				recERLE = append(recERLE, erle(mic[a:a+16000], out[a:a+16000]))
+			}
+			t.Logf("convBeforeZero=%v convAfterZero=%v pYAfterZero=%.3e ||w||^2@afterZero=%.3e convEnd=%v recERLE(1..5s)=%.1f",
+				convBeforeZero, convAfterZero, pYAfterZero, wNormAfterZero, c.converged, recERLE)
+
+			if !convBeforeZero {
+				t.Fatal("filter did not converge before zero-mic interval")
+			}
+			if recERLE[2] < tc.minBaseAt3s {
+				t.Errorf("recovery ERLE at sec 3 is %.1f dB, want >= %.1f dB", recERLE[2], tc.minBaseAt3s)
+			}
+			if recERLE[4] < tc.minBaseAt5s {
+				t.Errorf("recovery ERLE at sec 5 is %.1f dB, want >= %.1f dB", recERLE[4], tc.minBaseAt5s)
+			}
+		})
+	}
+}

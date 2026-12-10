@@ -274,6 +274,7 @@ func TestHangupLogsNearOverEchoDiagnostics(t *testing.T) {
 	line := buf.String()
 	for _, want := range []string{
 		"stop word ignored",
+		"erle_db=",
 		"out_dbfs=",
 		"est_dbfs=",
 		"out_win_dbfs=",
