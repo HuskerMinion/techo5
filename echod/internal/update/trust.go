@@ -50,36 +50,52 @@ var client = &http.Client{
 
 // publicTransport is the updater's transport, checking certificates against publicRoots. It is made the
 // first time it is used rather than as echod starts: reading the roots is a few hundred certificates
-// parsed, for a check made a few times a day.
+// parsed, for a check made a few times a day. Only roots read are kept: while none could be, each request
+// reads them again, so one read that failed (the image's bundle being replaced by an update, say) does
+// not hold up every update and catalog check until the daemon restarts.
 type publicTransport struct {
-	once sync.Once
-	t    *http.Transport
-	err  error
+	mu sync.Mutex
+	// t is the transport, on the image's roots once they are read, and on an empty pool before.
+	t *http.Transport
+	// loaded is whether t is on the image's roots.
+	loaded bool
 }
 
 func (p *publicTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	p.once.Do(func() {
+	var rootsErr error
+	p.mu.Lock()
+	if !p.loaded {
 		roots, err := publicRoots()
 		if err != nil {
-			p.err = fmt.Errorf("update: no root certificates to check the server with: %w", err)
+			rootsErr = fmt.Errorf("update: no root certificates to check the server with: %w", err)
 			// An empty pool, never nil: nil is the system pool, which holds the owner's authority, so
 			// anything that got past the check below is refused rather than trusted.
 			roots = x509.NewCertPool()
 		}
-		// Not wrapped with tlsskip: see client.
-		p.t = &http.Transport{
-			Proxy:               http.ProxyFromEnvironment,
-			TLSClientConfig:     &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: roots},
-			TLSHandshakeTimeout: 15 * time.Second,
+		// Made again only to put it on the roots read, or the first time: the one on an empty pool is
+		// kept while there are still none, rather than a new one (and its connections) each request.
+		if err == nil || p.t == nil {
+			if p.t != nil {
+				p.t.CloseIdleConnections()
+			}
+			// Not wrapped with tlsskip: see client.
+			p.t = &http.Transport{
+				Proxy:               http.ProxyFromEnvironment,
+				TLSClientConfig:     &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: roots},
+				TLSHandshakeTimeout: 15 * time.Second,
+			}
+			p.loaded = err == nil
 		}
-	})
-	if p.err != nil && strings.EqualFold(req.URL.Scheme, "https") {
+	}
+	t := p.t
+	p.mu.Unlock()
+	if rootsErr != nil && strings.EqualFold(req.URL.Scheme, "https") {
 		if req.Body != nil {
 			_ = req.Body.Close()
 		}
-		return nil, p.err
+		return nil, rootsErr
 	}
-	return p.t.RoundTrip(req)
+	return t.RoundTrip(req)
 }
 
 // The image's own roots, where crypto/x509 would find them, less anything added on the device: the

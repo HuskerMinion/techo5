@@ -20,6 +20,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -317,4 +318,64 @@ func TestTheUpdaterPassesOverARootFileWithNoCertificates(t *testing.T) {
 	if _, err := public.leaf.Leaf.Verify(x509.VerifyOptions{Roots: pool}); err != nil {
 		t.Errorf("the roots in the third file are not in the pool: %v", err)
 	}
+}
+
+// Roots that could not be read are read again at the next request, not kept as missing until the
+// daemon restarts: once they are there, a server they vouch for is reached, and the owner's authority
+// is still refused, as is everything while there were none. Roots read are kept, even if the file goes
+// afterwards. Requests are made from several goroutines at once: run with -race.
+func TestTheUpdaterReadsTheRootsAgainAfterAFailedRead(t *testing.T) {
+	public, ownCA := issue(t, "Public Root"), issue(t, "Home CA")
+	trustBoth(t, public, ownCA)
+	bundle := filepath.Join(t.TempDir(), "ca-certificates.crt")
+	publicRootFiles = []string{bundle}
+	ctx := context.Background()
+	publicURL, ownURL := public.serve(t).URL+"/manifest.json", ownCA.serve(t).URL+"/manifest.json"
+
+	all := func(url string, check func(b []byte, err error)) {
+		t.Helper()
+		var wg sync.WaitGroup
+		for range 8 {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				check(get(ctx, url, 1<<10))
+			}()
+		}
+		wg.Wait()
+	}
+	all(publicURL, func(_ []byte, err error) {
+		if err == nil || !strings.Contains(err.Error(), "no root certificates") {
+			t.Errorf("with no roots yet: %v, want it said there are none", err)
+		}
+	})
+	all(ownURL, func(_ []byte, err error) {
+		if err == nil || !strings.Contains(err.Error(), "no root certificates") {
+			t.Errorf("the owner's authority with no roots yet: %v, want it said there are none", err)
+		}
+	})
+
+	if err := os.WriteFile(bundle, []byte(public.pem()), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	all(publicURL, func(b []byte, err error) {
+		if err != nil || !strings.Contains(string(b), "9.9.9") {
+			t.Errorf("once the roots are there: %q, %v", b, err)
+		}
+	})
+	all(ownURL, func(_ []byte, err error) {
+		var unknown x509.UnknownAuthorityError
+		if !errors.As(err, &unknown) {
+			t.Errorf("the owner's authority once the roots are there: %v, want an unknown authority", err)
+		}
+	})
+
+	if err := os.Remove(bundle); err != nil {
+		t.Fatal(err)
+	}
+	all(publicURL, func(b []byte, err error) {
+		if err != nil {
+			t.Errorf("roots read are not kept: %v", err)
+		}
+	})
 }
