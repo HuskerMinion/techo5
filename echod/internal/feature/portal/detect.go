@@ -63,6 +63,7 @@ type answer struct {
 func newChecker(url string) func(context.Context) answer {
 	client := &http.Client{
 		Timeout: checkTimeout,
+		// Not wrapped with tlsskip: captive-portal detection must see the network's real certificate.
 		Transport: useragent.Transport(&http.Transport{
 			Proxy:             nil,
 			DialContext:       (&net.Dialer{Timeout: checkTimeout}).DialContext,

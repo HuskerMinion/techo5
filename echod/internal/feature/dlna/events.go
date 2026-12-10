@@ -16,6 +16,7 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/config"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/media"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/safe"
+	"github.com/HuskerMinion/techo5/echod/internal/lib/tlsskip"
 )
 
 // Eventing (GENA): a controller subscribes to a service and is told when it changes, which is how most
@@ -303,9 +304,9 @@ func lastChange(service, host string) string {
 
 var notifyClient = &http.Client{
 	Timeout: notifyTimeout,
-	Transport: &http.Transport{
+	Transport: tlsskip.Wrap(&http.Transport{
 		DialContext: (&net.Dialer{Timeout: 3 * time.Second}).DialContext,
-	},
+	}),
 	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 }
 

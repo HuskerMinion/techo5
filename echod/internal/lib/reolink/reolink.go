@@ -50,6 +50,7 @@ const maxSnap = 16 << 20
 
 func (c *Client) client() *http.Client {
 	c.once.Do(func() {
+		// Not wrapped with tlsskip: checks the recorder's pinned certificate directly.
 		tr := &http.Transport{TLSClientConfig: &tls.Config{
 			// Checked below against the pinned fingerprint instead: the recorder's certificate is its
 			// own, and there is no authority to check it with.

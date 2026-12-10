@@ -69,6 +69,7 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/mic"
 	"github.com/HuskerMinion/techo5/echod/internal/layout"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/safe"
+	"github.com/HuskerMinion/techo5/echod/internal/lib/tlsskip"
 )
 
 func init() {
@@ -1606,11 +1607,11 @@ func claimControl(_, address string, _ syscall.RawConn) error {
 // one; the timeout is the longest window, after which a claim is of no use to anybody.
 var client = &http.Client{
 	Timeout: time.Duration(config.MaxNearestWindowMs) * time.Millisecond,
-	Transport: &http.Transport{
+	Transport: tlsskip.Wrap(&http.Transport{
 		DialContext:         (&net.Dialer{Timeout: time.Duration(config.MaxNearestWindowMs) * time.Millisecond, Control: claimControl}).DialContext,
 		MaxIdleConnsPerHost: 1,
 		IdleConnTimeout:     10 * time.Minute,
-	},
+	}),
 }
 
 // post sends a claim to one other device, and answers whether that device said, with proof, that it had

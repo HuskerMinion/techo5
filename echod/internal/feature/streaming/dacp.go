@@ -14,6 +14,7 @@ import (
 
 	"github.com/HuskerMinion/techo5/echod/internal/feature/media"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/netguard"
+	"github.com/HuskerMinion/techo5/echod/internal/lib/tlsskip"
 )
 
 // dacpRemote is the way back to the phone playing over AirPlay: DACP, the remote control a sender
@@ -200,12 +201,12 @@ const dacpResolveTimeout = 3 * time.Second
 // own addresses are read then. It goes direct, by no proxy the environment names.
 var dacpClient = &http.Client{
 	Timeout: 2 * time.Second,
-	Transport: &http.Transport{
+	Transport: tlsskip.Wrap(&http.Transport{
 		Proxy:               nil,
 		DialContext:         netguard.Dialer(2 * time.Second).DialContext,
 		MaxIdleConnsPerHost: 1,
 		IdleConnTimeout:     30 * time.Second,
-	},
+	}),
 	CheckRedirect: func(*http.Request, []*http.Request) error {
 		return http.ErrUseLastResponse
 	},

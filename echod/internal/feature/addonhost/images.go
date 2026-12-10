@@ -15,6 +15,7 @@ import (
 
 	"github.com/HuskerMinion/techo5/echod/internal/lib/hass"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/netguard"
+	"github.com/HuskerMinion/techo5/echod/internal/lib/tlsskip"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/useragent"
 	"github.com/HuskerMinion/techo5/echod/pkg/addonapi"
 )
@@ -128,7 +129,7 @@ var imageTransport = &http.Transport{
 
 // imageClient fetches add-ons' images: imageTransport, a few redirects within http and https.
 var imageClient = &http.Client{
-	Transport: useragent.Transport(imageTransport),
+	Transport: useragent.Transport(tlsskip.Wrap(imageTransport)),
 	CheckRedirect: func(req *http.Request, via []*http.Request) error {
 		if len(via) >= 3 {
 			return errors.New("too many redirects")

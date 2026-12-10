@@ -18,8 +18,8 @@ import (
 // accepts, or a device told to skip certificate checks, hand it a root filesystem.
 var releaseKey = "KVUuQUbhyKwPBbIneqFEvXYSI+3Hkfu/heCTy5YNVMk="
 
-// client is the updater's own HTTP client. The diagnostics switch that skips certificate checks
-// changes http.DefaultTransport for media and models; it never reaches here.
+// client is the updater's own HTTP client. Not wrapped with tlsskip: updates believe only the
+// release key, so the diagnostics switch that skips certificate checks never reaches here.
 var client = &http.Client{
 	Transport: &http.Transport{
 		Proxy:               http.ProxyFromEnvironment,

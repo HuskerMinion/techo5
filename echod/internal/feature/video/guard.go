@@ -21,6 +21,7 @@ import (
 
 	"github.com/HuskerMinion/techo5/echod/internal/config"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/netguard"
+	"github.com/HuskerMinion/techo5/echod/internal/lib/tlsskip"
 )
 
 // The guard is the fence (fence.go) for a kernel that cannot match a packet to its user: the Spot's
@@ -149,14 +150,14 @@ var guardDialer = netguard.Dialer(10 * time.Second)
 
 // guardTransport fetches for the decoder, never following a redirect itself: ffmpeg follows it, and its
 // next request comes back here to be checked like the first.
-var guardTransport = &http.Transport{
+var guardTransport = tlsskip.Wrap(&http.Transport{
 	Proxy:                 nil,
 	DialContext:           guardDialer.DialContext,
 	ResponseHeaderTimeout: 15 * time.Second,
 	DisableCompression:    true,
 	MaxIdleConnsPerHost:   2,
 	IdleConnTimeout:       30 * time.Second,
-}
+})
 
 // hopHeaders are a proxy's own, not passed on.
 var hopHeaders = []string{"Proxy-Authorization", "Proxy-Connection", "Connection", "Keep-Alive", "Te", "Trailer",

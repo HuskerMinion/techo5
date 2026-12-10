@@ -40,6 +40,7 @@ type localAPI struct {
 func newLocalAPI(sock string) *localAPI {
 	return &localAPI{sock: sock, http: &http.Client{
 		Timeout: 15 * time.Second,
+		// Not wrapped with tlsskip: talks to tailscaled over a unix socket.
 		Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 			var d net.Dialer
 			return d.DialContext(ctx, "unix", sock)

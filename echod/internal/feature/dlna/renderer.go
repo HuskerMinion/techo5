@@ -27,6 +27,7 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/speaker"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/netguard"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/safe"
+	"github.com/HuskerMinion/techo5/echod/internal/lib/tlsskip"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/useragent"
 )
 
@@ -115,12 +116,12 @@ const firstBytes = 15 * time.Second
 // connection is made, so redirects and rebinding are covered too. Every request names the device
 // (useragent): a song can come from a server that answers Go's own name differently (#730).
 var fetchClient = &http.Client{
-	Transport: useragent.Transport(&http.Transport{
+	Transport: useragent.Transport(tlsskip.Wrap(&http.Transport{
 		DialContext:           (&net.Dialer{Timeout: 5 * time.Second, Control: refuseOwn}).DialContext,
 		ResponseHeaderTimeout: 10 * time.Second,
 		MaxIdleConns:          4,
 		IdleConnTimeout:       30 * time.Second,
-	}),
+	})),
 	CheckRedirect: func(req *http.Request, via []*http.Request) error {
 		if len(via) >= 3 {
 			return errors.New("too many redirects")

@@ -25,6 +25,7 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/lib/fastjpeg"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/netguard"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/picscale"
+	"github.com/HuskerMinion/techo5/echod/internal/lib/tlsskip"
 )
 
 // The music library's pictures: the covers of albums and playlists and the pictures of artists, from
@@ -88,12 +89,12 @@ var libFetch = func(ctx context.Context, u string) ([]byte, int, error) {
 // libPicClient fetches covers, through the network guard as the device's other picture fetches are:
 // a picture's address comes from Music Assistant or a music service, and must not reach the device
 // itself or its other addresses.
-var libPicClient = &http.Client{Timeout: 20 * time.Second, Transport: &http.Transport{
+var libPicClient = &http.Client{Timeout: 20 * time.Second, Transport: tlsskip.Wrap(&http.Transport{
 	DialContext:         netguard.Dialer(10 * time.Second).DialContext,
 	TLSHandshakeTimeout: 10 * time.Second,
 	MaxIdleConnsPerHost: 3,
 	IdleConnTimeout:     30 * time.Second,
-}}
+})}
 
 // picture is u's picture side pixels square, round for an artist, if it is kept; otherwise nil, and it
 // is fetched. It is kept at the size and in the shape it is drawn, so a frame only copies it.

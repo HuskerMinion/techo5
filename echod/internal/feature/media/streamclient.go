@@ -2,15 +2,14 @@ package media
 
 import (
 	"context"
-	"crypto/tls"
 	"errors"
 	"net"
 	"net/http"
 	"net/netip"
 	"time"
 
-	"github.com/HuskerMinion/techo5/echod/internal/config"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/netguard"
+	"github.com/HuskerMinion/techo5/echod/internal/lib/tlsskip"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/useragent"
 )
 
@@ -30,7 +29,7 @@ import (
 // short clip and then nothing (#730). The transport sets it, so the requests redirects make carry it
 // too.
 var streamClient = &http.Client{
-	Transport: useragent.Transport(newSkipSwitch(&http.Transport{
+	Transport: useragent.Transport(tlsskip.Wrap(&http.Transport{
 		Proxy:                 http.ProxyFromEnvironment,
 		DialContext:           icyDial,
 		TLSHandshakeTimeout:   15 * time.Second,
@@ -81,7 +80,7 @@ func inHome(host string) bool {
 // device's loopback through its speaker would be the device fetching for it what it may not fetch
 // itself. The rest of the home network stays reachable: that is where its media servers are.
 var guardedClient = &http.Client{
-	Transport: useragent.Transport(newSkipSwitch(&http.Transport{
+	Transport: useragent.Transport(tlsskip.Wrap(&http.Transport{
 		DialContext:           guardedDial,
 		TLSHandshakeTimeout:   15 * time.Second,
 		ResponseHeaderTimeout: 30 * time.Second,
@@ -142,28 +141,4 @@ func (c *icyConn) Read(p []byte) (int, error) {
 		return m, err
 	}
 	return n, err
-}
-
-// skipSwitch follows the diagnostics switch "Skip certificate checks" (Diag.InsecureTLS), as the
-// default transport does (diag's tlsSwitch): these two clients have transports of their own, so the
-// switch did not reach them, and a stream from a server with a self-signed certificate (Home
-// Assistant's ESPHome media proxy on a home network) still failed with it on (#953). Two transports,
-// one that checks and one that does not, neither changed after it is built, and the setting read at
-// each request: a connection made while the switch was on stays in the skipping transport's pool and
-// is never used for a request made with it off.
-type skipSwitch struct {
-	checking, skipping *http.Transport
-}
-
-func newSkipSwitch(base *http.Transport) *skipSwitch {
-	skipping := base.Clone()
-	skipping.TLSClientConfig = &tls.Config{InsecureSkipVerify: true} //nolint:gosec // only while the owner's switch is on
-	return &skipSwitch{checking: base, skipping: skipping}
-}
-
-func (s *skipSwitch) RoundTrip(r *http.Request) (*http.Response, error) {
-	if config.Get().Diag.InsecureTLS {
-		return s.skipping.RoundTrip(r)
-	}
-	return s.checking.RoundTrip(r)
 }

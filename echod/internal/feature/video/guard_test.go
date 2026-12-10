@@ -82,7 +82,7 @@ func TestTheGuardKeepsTheDecoderOffTheDevice(t *testing.T) {
 
 	// The device: refused, by http and by CONNECT.
 	refusing = true
-	guardTransport.CloseIdleConnections() // a connection already made was checked as it was made
+	guardTransport.(interface{ CloseIdleConnections() }).CloseIdleConnections() // a connection already made was checked as it was made
 	resp, err = client(pu).Get(ok.URL + "/x")
 	if err != nil {
 		t.Fatal(err)

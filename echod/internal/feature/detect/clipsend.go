@@ -202,6 +202,7 @@ func (s *sender) clientFor(raw string) *http.Client {
 	if u, err := url.Parse(raw); err == nil {
 		host = u.Hostname()
 	}
+	// Not wrapped with tlsskip: uses the owner-pinned certificate and uploads private audio.
 	tr := &http.Transport{
 		Proxy:               nil,
 		DialContext:         s.dial,

@@ -17,6 +17,7 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/config"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/hass"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/netguard"
+	"github.com/HuskerMinion/techo5/echod/internal/lib/tlsskip"
 )
 
 // Photos straight from an Immich server (config.Home.Immich), for a slideshow with no Home Assistant
@@ -58,14 +59,14 @@ var immichID = regexp.MustCompile(`^[0-9a-fA-F-]{1,64}$`)
 // fake server is on the loopback netguard refuses.
 var immichClient = &http.Client{
 	Timeout: 30 * time.Second,
-	Transport: &http.Transport{
+	Transport: tlsskip.Wrap(&http.Transport{
 		Proxy:                  nil,
 		DialContext:            netguard.Dialer(10 * time.Second).DialContext,
 		TLSHandshakeTimeout:    10 * time.Second,
 		ResponseHeaderTimeout:  20 * time.Second,
 		MaxResponseHeaderBytes: 64 << 10,
 		IdleConnTimeout:        30 * time.Second,
-	},
+	}),
 	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 }
 

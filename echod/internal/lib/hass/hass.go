@@ -23,6 +23,7 @@ import (
 
 	"github.com/HuskerMinion/techo5/echod/internal/layout"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/netguard"
+	"github.com/HuskerMinion/techo5/echod/internal/lib/tlsskip"
 )
 
 // Path is where the URL and token live: next to the PSK, readable by root only.
@@ -79,13 +80,13 @@ func newClient(url, token string) *Client {
 func outsideClient() *http.Client {
 	return &http.Client{
 		Timeout: 15 * time.Second,
-		Transport: &http.Transport{
+		Transport: tlsskip.Wrap(&http.Transport{
 			Proxy:               nil,
 			DialContext:         netguard.Dialer(10 * time.Second).DialContext,
 			TLSHandshakeTimeout: 10 * time.Second,
 			MaxIdleConnsPerHost: 1,
 			IdleConnTimeout:     30 * time.Second,
-		},
+		}),
 	}
 }
 
