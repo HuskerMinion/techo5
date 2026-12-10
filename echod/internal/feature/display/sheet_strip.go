@@ -11,10 +11,16 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/config"
 )
 
-// stripOptions are the setting's choices, and stripSeconds what each means: 0 keeps the full page.
+// stripAtOnce is the saved MusicStrip value for "Strip at once": it goes straight to the strip
+// without showing the full now-playing page first. Kept at 1 so existing saved configs stay valid
+// without a migration (0 is "Full page").
+const stripAtOnce = 1
+
+// stripOptions are the setting's choices, and stripSeconds what each means: 0 keeps the full page,
+// stripAtOnce skips the full page altogether, and larger values wait that many seconds first.
 var (
 	stripOptions = []string{"Full page", "Strip after 10 s", "Strip after 30 s", "Strip at once"}
-	stripSeconds = []int{0, 10, 30, 1}
+	stripSeconds = []int{0, 10, 30, stripAtOnce}
 )
 
 // stripFull is how long a tap on the strip's song brings the full page back for.

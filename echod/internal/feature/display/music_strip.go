@@ -23,8 +23,9 @@ func (d *Display) setMusicStrip(i int) { setStrip(d.strip, i) }
 
 // stripDue reports whether the music goes in the strip rather than on the full page: a page put away
 // by a swipe always does when the strip is on, one put away by the quiet does until the music has been
-// quiet for stripQuietAway, and a page on the screen does once the setting's time has gone by for the
-// track. Called with d.mu held.
+// quiet for stripQuietAway, "Strip at once" always does unless a tap on the strip's song brought the
+// full page back, and the timed choices do once their seconds have gone by for the track. Called with
+// d.mu held.
 func (d *Display) stripDue(now time.Time, rd home.Radio, page bool) bool {
 	secs := config.Get().Screen.MusicStrip
 	if secs <= 0 {
@@ -39,7 +40,24 @@ func (d *Display) stripDue(now time.Time, rd home.Radio, page bool) bool {
 	if now.Before(d.stripFullUntil) {
 		return false
 	}
+	if secs == stripAtOnce {
+		return true
+	}
 	return now.Sub(d.stripSince) >= time.Duration(secs)*time.Second
+}
+
+// applyStripLocked hands a frame's music to the strip when stripDue says so. Under the sunrise light
+// no strip is drawn so taps on an invisible strip cannot act; "Strip at once" still clears the full
+// page there so it never takes over under the sunrise light either. Called with d.mu held.
+func (d *Display) applyStripLocked(s *scene, now time.Time, sunrise bool) {
+	if !d.stripDue(now, s.radio, s.nowPlaying) {
+		return
+	}
+	if !sunrise {
+		s.nowPlaying, s.strip = false, true
+	} else if config.Get().Screen.MusicStrip == stripAtOnce {
+		s.nowPlaying = false
+	}
 }
 
 // stripQuietAway is how long a paused track stays in the strip, for a tap on play, before it goes too:

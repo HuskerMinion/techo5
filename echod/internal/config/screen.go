@@ -210,7 +210,8 @@ type Screen struct {
 	NoIdleRing           bool `json:"no_idle_ring,omitempty"`
 
 	// MusicStrip is how many seconds music plays on the full now-playing page before the Show goes
-	// back to its clock with the music in a strip at the foot; none keeps the full page.
+	// back to its clock with the music in a strip at the foot: 0 keeps the full page, and 1 goes
+	// straight to the strip without showing the full page first.
 	MusicStrip       int  `json:"music_strip,omitempty"`
 	ModernNowPlaying bool `json:"modern_now_playing,omitempty"`
 

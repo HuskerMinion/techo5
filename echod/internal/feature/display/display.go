@@ -3546,9 +3546,8 @@ func (d *Display) frame() (next time.Duration) {
 	volTarget := nowPlayingVolume()
 	d.mu.Lock()
 	s.musicAway = d.away
-	// Not under the sunrise light, which draws no strip: taps on a strip nobody can see would still act.
-	if wants && d.stripDue(now, s.radio, s.nowPlaying) && d.wakeLight(now) == 0 {
-		s.nowPlaying, s.strip = false, true
+	if wants {
+		d.applyStripLocked(&s, now, d.wakeLight(now) > 0)
 	}
 	s.faved = d.favedKey != "" && d.favedKey == favKey(s.radio)
 	if s.nowPlaying || s.strip {
