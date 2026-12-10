@@ -83,10 +83,10 @@ func (p *publicTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 }
 
 // The image's own roots, where crypto/x509 would find them, less anything added on the device: the
-// first of the bundle files crypto/x509 looks for on Linux (crypto/x509/root_linux.go), and on Android
-// the platform's store, never the folder of certificates the user added there. Not SSL_CERT_FILE or
-// SSL_CERT_DIR, which android/setup and lib/ownca set for the rest of the daemon. Variables for the
-// tests.
+// first of the bundle files crypto/x509 looks for on Linux (crypto/x509/root_linux.go) that holds a
+// certificate, and on Android the platform's store, never the folder of certificates the user added
+// there. Not SSL_CERT_FILE or SSL_CERT_DIR, which android/setup and lib/ownca set for the rest of the
+// daemon. Variables for the tests.
 var (
 	publicRootFiles = []string{
 		"/etc/ssl/certs/ca-certificates.crt",
@@ -109,10 +109,11 @@ var (
 func publicRoots() (*x509.CertPool, error) {
 	pool := x509.NewCertPool()
 	var found bool
+	// The first that holds a certificate: one that is there but empty or unreadable as PEM (a package
+	// half installed, a placeholder) is passed over rather than leaving the updater with none.
 	for _, f := range publicRootFiles {
-		b, err := os.ReadFile(f)
-		if err == nil {
-			found = pool.AppendCertsFromPEM(b) || found
+		if b, err := os.ReadFile(f); err == nil && pool.AppendCertsFromPEM(b) {
+			found = true
 			break
 		}
 	}

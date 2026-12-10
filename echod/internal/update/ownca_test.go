@@ -294,3 +294,27 @@ func TestTheUpdatersRootFoldersAreNeverSSLCertDir(t *testing.T) {
 		}
 	}
 }
+
+// A bundle file that is there but holds no certificate (empty, or not PEM) is passed over for the next
+// one that does, rather than leaving the updater with no roots.
+func TestTheUpdaterPassesOverARootFileWithNoCertificates(t *testing.T) {
+	restoreFiles, restoreDirs := publicRootFiles, publicRootDirs
+	t.Cleanup(func() { publicRootFiles, publicRootDirs = restoreFiles, restoreDirs })
+	publicRootDirs = func() []string { return nil }
+	public := issue(t, "Public Root")
+	dir := t.TempDir()
+	empty, notPEM, roots := filepath.Join(dir, "empty.crt"), filepath.Join(dir, "not-pem.crt"), filepath.Join(dir, "roots.crt")
+	for f, b := range map[string]string{empty: "", notPEM: "not a certificate\n", roots: public.pem()} {
+		if err := os.WriteFile(f, []byte(b), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	publicRootFiles = []string{empty, notPEM, roots}
+	pool, err := publicRoots()
+	if err != nil {
+		t.Fatalf("with roots in the third file: %v", err)
+	}
+	if _, err := public.leaf.Leaf.Verify(x509.VerifyOptions{Roots: pool}); err != nil {
+		t.Errorf("the roots in the third file are not in the pool: %v", err)
+	}
+}
