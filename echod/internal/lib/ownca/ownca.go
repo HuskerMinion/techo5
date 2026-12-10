@@ -377,12 +377,13 @@ func Check(text string, now time.Time) (*x509.Certificate, error) {
 	if text == "" {
 		return nil, refused(RefusedEmpty, "")
 	}
-	if len(text) > MaxPEM {
-		return nil, refused(RefusedTooLong, strconv.Itoa(MaxPEM>>10))
-	}
-	// Looked for in the text, not in what decodes, so that a key pasted in part is refused too.
+	// Looked for in the text, not in what decodes, so that a key pasted in part is refused too. Before
+	// the length: a certificate pasted with its key is often over MaxPEM, and the key is what to be told.
 	if strings.Contains(text, "PRIVATE KEY") {
 		return nil, refused(RefusedPrivateKey, "")
+	}
+	if len(text) > MaxPEM {
+		return nil, refused(RefusedTooLong, strconv.Itoa(MaxPEM>>10))
 	}
 	// One BEGIN, and the text starting with it, is the one block pem.Decode finds or nothing: it passes
 	// over a block it cannot read, and would take the next.

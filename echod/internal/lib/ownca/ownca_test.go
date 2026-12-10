@@ -155,6 +155,8 @@ func TestCheckRefusesWhatIsNotOneCertificateAuthority(t *testing.T) {
 		{"a private key alone", keyPEM(t, caKey), "private key", RefusedPrivateKey},
 		{"a certificate with its key", pemOf(ca) + keyPEM(t, caKey), "private key", RefusedPrivateKey},
 		{"a key cut short", pemOf(ca) + "-----BEGIN EC PRIVATE KEY-----\nMHcCAQEE", "private key", RefusedPrivateKey},
+		// Over MaxPEM, as a certificate with an RSA key usually is: the key is what it is refused for.
+		{"a certificate with its key, too long", pemOf(ca) + keyPEM(t, caKey) + strings.Repeat("A", MaxPEM), "private key", RefusedPrivateKey},
 		{"two certificates", pemOf(ca) + pemOf(other), "more than one certificate", RefusedMoreThanOne},
 		{"a chain", pemOf(leaf) + pemOf(ca), "more than one certificate", RefusedMoreThanOne},
 		{"something after it", pemOf(ca) + "and a note", "more than one certificate, or something after it", RefusedMoreThanOne},
