@@ -126,6 +126,9 @@ const (
 	// hold (250 ms at 16 kHz) before dropping the converged latch so the filter re-learns at full
 	// speed.
 	dtdDivergeLimit = 4000
+	// dtdSilentArm is how long (250 ms) the mic must stay silent during playback on a converged
+	// filter before a later failure may unlatch convergence outside a double-talk hold.
+	dtdSilentArm = 4000
 
 	// dtdHoldMuScale is the reduced step-size factor used while a converged filter is held off and
 	// microphone power is within plausible echo range of the reference. It lets the filter slowly
@@ -200,6 +203,11 @@ type Canceller struct {
 	convergeCount       int
 	converged           bool
 	diverged            int
+	// silentRun counts converged samples with playback running and the mic silent (muted or
+	// blocked); past dtdSilentArm, silentArmed lets the divergence check run outside a
+	// double-talk hold, since the weights decay toward zero over such a stretch.
+	silentRun   int
+	silentArmed bool
 
 	out []int16
 }
@@ -400,7 +408,7 @@ func (c *Canceller) step(x, d float32) float32 {
 					c.dtdBad = 0
 					if c.dtdHold > 0 {
 						c.dtdHold--
-					} else if c.pY > dtdEstQuiet && c.pD > quiet && c.pE < dtdConvergeRatio*c.pD {
+					} else if c.pD > quiet && !c.silentArmed {
 						if c.convGainAge++; c.convGainAge >= 1024 {
 							c.convGainAge = 0
 							if c.sX > dtdEps {
@@ -418,16 +426,28 @@ func (c *Canceller) step(x, d float32) float32 {
 			// negative correlation between the error and the echo estimate, or sees its
 			// echo-estimate gain collapse relative to the reference. Genuine double talk adds
 			// independent near-end speech, leaving E[e*y] near zero and sY/sX unchanged.
-			// Outside a double-talk hold the checks count only when cancellation has actually
-			// failed (residual above the convergence bar): a mic that went silent during playback
-			// never sets dtdHold while the weights decay toward zero, and once the echo returns the
-			// residual is about the whole echo, so converged unlatches instead of stalling. A filter
-			// that is still cancelling well (a small gain drop it is tracking, playback in a band the
-			// speaker barely makes) stays converged.
+			// Outside a double-talk hold the checks count only after the mic went silent during
+			// playback (muted or blocked) and cancellation then failed: such a mic never sets
+			// dtdHold while the weights decay toward zero, and once the echo returns the residual is
+			// about the whole echo, so converged unlatches instead of stalling. Anywhere else a
+			// working filter stays converged: a small gain drop it is tracking, or playback in a
+			// band the speaker barely makes, where the residual is room noise.
+			if c.pD <= quiet {
+				if c.silentRun < dtdSilentArm {
+					c.silentRun++
+				} else {
+					c.silentArmed = true
+				}
+			} else {
+				c.silentRun = 0
+				if c.pE <= dtdConvergeRatio*c.pD {
+					c.silentArmed = false
+				}
+			}
 			pathChanged := c.sE > dtdEps && c.sY > dtdEps && c.sEY < 0 &&
 				c.sEY*c.sEY > dtdPathChangeCorrSq*c.sE*c.sY
 			gainCollapsed := c.convGain > 0 && c.sX > dtdEps && c.sY < dtdGainDropRatio*c.convGain*c.sX
-			failing := c.dtdHold > 0 || c.pE > dtdConvergeRatio*c.pD
+			failing := c.dtdHold > 0 || (c.silentArmed && c.pE > dtdConvergeRatio*c.pD)
 			if c.converged && !loudNear && failing && (pathChanged || gainCollapsed) {
 				if c.diverged++; c.diverged >= dtdDivergeLimit {
 					c.converged = false
@@ -437,6 +457,7 @@ func (c *Canceller) step(x, d float32) float32 {
 					c.dtdHold = 0
 					c.dtdBad = 0
 					c.diverged = 0
+					c.silentRun, c.silentArmed = 0, false
 				}
 			} else if c.diverged > 0 {
 				c.diverged--
@@ -544,6 +565,7 @@ func (c *Canceller) Reset() {
 	c.predW = [4]float64{}
 	c.pPredE, c.convGain, c.convGainAge = 0, 0, 0
 	c.dtdBad, c.dtdHold, c.convergeCount, c.converged, c.diverged = 0, 0, 0, false, 0
+	c.silentRun, c.silentArmed = 0, false
 }
 
 // Taps is the filter length it was built with.

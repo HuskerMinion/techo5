@@ -1,6 +1,7 @@
 package aec
 
 import (
+	"fmt"
 	"math"
 	"math/rand/v2"
 	"testing"
@@ -698,6 +699,17 @@ func TestSmallEchoGainDropStaysConverged(t *testing.T) {
 // falls far below the broadband gain taken earlier, but the filter is still right (the error stays
 // tiny), so it must stay converged.
 func TestBassOnlyPlaybackStaysConverged(t *testing.T) {
+	// Bass echo well above the room noise, and quiet bass in a noisy room, where the echo sits
+	// near or under the noise and the residual is mostly room noise that says nothing about the
+	// filter (both held converged before this canceller's silent-mic recovery was added).
+	for _, tc := range []struct{ lowGain, noise float64 }{{3, 20}, {0.3, 100}, {0.3, 300}} {
+		t.Run(fmt.Sprintf("bass gain %g noise %g", tc.lowGain, tc.noise), func(t *testing.T) {
+			bassOnlyStaysConverged(t, tc.lowGain, tc.noise)
+		})
+	}
+}
+
+func bassOnlyStaysConverged(t *testing.T, lowGain, noise float64) {
 	const trainSec, afterSec = 4, 4
 	n := (trainSec + afterSec) * 16000
 	step := trainSec * 16000
@@ -710,7 +722,7 @@ func TestBassOnlyPlaybackStaysConverged(t *testing.T) {
 		if i >= 32 {
 			acc -= float64(ref[i-32])
 		}
-		low[i] = clampInt16(acc / 32 * 3)
+		low[i] = clampInt16(acc / 32 * lowGain)
 	}
 	copy(ref[step:], low[step:])
 	// A small speaker: the room path after a first difference, so little bass reaches the mic.
@@ -720,7 +732,7 @@ func TestBassOnlyPlaybackStaysConverged(t *testing.T) {
 		hp[k] += h[k]
 		hp[k+1] -= h[k]
 	}
-	mic := driftingEcho(ref, hp, hp, nil, noiseAt(n, 20, 113))
+	mic := driftingEcho(ref, hp, hp, nil, noiseAt(n, noise, 113))
 	convAt, lost := runConvergedAfter(t, mic, ref, step)
 	if !convAt {
 		t.Fatal("not converged before the bass-only playback")
