@@ -5,7 +5,8 @@
 # from a clean checkout of the release tag, with the CI-attested daemon:
 #
 #   PREBUILT_DAEMON=<path/to/echod-arm> tools/linux/thinksmart/release-images.sh \
-#       --version vX.Y.Z --kernel-dir <kernel/build.sh OUT> --lk2nd-dir <lk2nd/build.sh out> --out <dir>
+#       --version vX.Y.Z --kernel-dir <kernel/build.sh OUT> --lk2nd-dir <lk2nd/build.sh out> \
+#       --bin-src <the release's prebuilt helpers> --out <dir>
 #
 # Output in --out (the names tools/release.ps1 publishes and tools/install-thinksmart.py downloads):
 #   techo5-rootfs-thinksmart-<v>.tar.gz
@@ -18,7 +19,10 @@
 #
 # Environment:
 #   PREBUILT_DAEMON  CI-attested echod-arm for --version (required; also --prebuilt-daemon)
+#   BIN_SRC          the release's prebuilt helpers (ffmpeg, librespot, shairport-sync, tailscaled and
+#                    the rest), the same folder the release's other images are built with (also --bin-src)
 #   PYTHON           python3 interpreter (default: python3)
+#   TECHO5_INPUTS    Alpine minirootfs, packages and models (default: inputs/ in this checkout)
 set -euo pipefail
 umask 022
 
@@ -30,11 +34,15 @@ DEPLOY_ROOTFS=${TECHO5_THINKSMART_DEPLOY_ROOTFS:-$ROOT/tools/linux/deploy-rootfs
 MKSTORE=${TECHO5_THINKSMART_MKSTORE:-$HERE/mkstore.sh}
 MKIMAGE=${TECHO5_THINKSMART_MKIMAGE:-$HERE/mkimage.sh}
 PACK_PY=${TECHO5_THINKSMART_PACK_PY:-$HERE/kernel/pack.py}
+BIN_DIR=${TECHO5_THINKSMART_BIN_DIR:-$ROOT/bin}
 PYTHON=${PYTHON:-python3}
+# Alpine's minirootfs, packages and models (tools/fetch-inputs.py): deploy-rootfs.sh reads TECHO5_INPUTS
+# itself, and mkstore.sh is given the same, since a release checkout has no inputs/ of its own.
+INPUTS=${TECHO5_INPUTS:-$ROOT/inputs}
 
 usage() {
 	cat >&2 <<'EOF'
-usage: PREBUILT_DAEMON=<echod-arm> release-images.sh --version vX.Y.Z --kernel-dir <dir> --lk2nd-dir <dir> --out <dir>
+usage: PREBUILT_DAEMON=<echod-arm> release-images.sh --version vX.Y.Z --kernel-dir <dir> --lk2nd-dir <dir> --bin-src <dir> --out <dir>
 EOF
 }
 
@@ -52,6 +60,7 @@ KERNEL_DIR=
 LK2ND_DIR=
 OUT_DIR=
 PREBUILT=${PREBUILT_DAEMON:-}
+BIN_SRC=${BIN_SRC:-}
 
 while [ $# -gt 0 ]; do
 	case "$1" in
@@ -75,6 +84,11 @@ while [ $# -gt 0 ]; do
 		OUT_DIR=$2
 		shift 2
 		;;
+	--bin-src)
+		[ $# -ge 2 ] || { usage; die "--bin-src needs a value"; }
+		BIN_SRC=$2
+		shift 2
+		;;
 	--prebuilt-daemon)
 		[ $# -ge 2 ] || { usage; die "--prebuilt-daemon needs a value"; }
 		PREBUILT=$2
@@ -96,6 +110,8 @@ done
 [ -n "$LK2ND_DIR" ] || { usage; die "--lk2nd-dir is required"; }
 [ -n "$OUT_DIR" ] || { usage; die "--out is required"; }
 [ -n "$PREBUILT" ] || { usage; die "PREBUILT_DAEMON is not set: pass the CI-attested echod-arm for $VERSION"; }
+[ -n "$BIN_SRC" ] || { usage; die "--bin-src is required: the release's prebuilt helpers (BIN_SRC)"; }
+[ -d "$BIN_SRC" ] || die "--bin-src not found: $BIN_SRC"
 
 # Match tools/release.ps1's ValidatePattern('^v\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$').
 if [[ ! "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then
@@ -181,6 +197,11 @@ LSRC_NAME="lk2nd-$LK2ND_TAG-techo5-thinksmart-$VERSION-source.tar.gz"
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/techo5-thinksmart-release.XXXXXX")
 trap 'rm -rf -- "$WORK"' EXIT
 
+# The release's helpers into bin/ (git-ignored), as the release build does for the other images;
+# deploy-rootfs.sh takes from it what this board carries.
+mkdir -p -- "$BIN_DIR"
+cp -- "$BIN_SRC"/* "$BIN_DIR/"
+
 say "building ThinkSmart rootfs ($VERSION)"
 HOST= \
 PREBUILT_DAEMON="$PREBUILT" \
@@ -195,7 +216,7 @@ VENDOR_TGZ= \
 [ -s "$WORK/rootfs.tar.gz" ] || die "deploy-rootfs.sh did not produce a rootfs tarball"
 
 say "building ThinkSmart store (2048 MiB, no SSH keys, no unit firmware)"
-bash "$MKSTORE" -r "$WORK/rootfs.tar.gz" -k none -S 2048 -w "$WORK/store-work" -o "$WORK/store.img"
+bash "$MKSTORE" -r "$WORK/rootfs.tar.gz" -k none -S 2048 -i "$INPUTS" -w "$WORK/store-work" -o "$WORK/store.img"
 [ -s "$WORK/store.img" ] || die "mkstore.sh did not produce a store image"
 
 say "building ThinkSmart system image"

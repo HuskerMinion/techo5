@@ -220,6 +220,11 @@ class ReleaseImages(unittest.TestCase):
         self.mkstore = self.write_exec(os.path.join(self.fake_tools, 'mkstore.sh'), FAKE_MKSTORE)
         self.mkimage = self.write_exec(os.path.join(self.fake_tools, 'mkimage.sh'), FAKE_MKIMAGE)
 
+        self.bin_src = os.path.join(self.d, 'bin-src')
+        self.bin_dir = os.path.join(self.d, 'checkout-bin')
+        os.makedirs(self.bin_src)
+        self.write_bytes(os.path.join(self.bin_src, 'techo5-librespot-arm'), b'FAKE-HELPER')
+
         self.daemon = os.path.join(self.d, 'echod-arm')
         self.write_bytes(self.daemon, b'FAKE-CI-ATTESTED-ECHOD-ARM')
 
@@ -256,6 +261,8 @@ class ReleaseImages(unittest.TestCase):
             'TMPDIR': self.fake_tmp,
             'FAKE_LOG': self.log,
             'PREBUILT_DAEMON': self.daemon,
+            'BIN_SRC': self.bin_src,
+            'TECHO5_THINKSMART_BIN_DIR': self.bin_dir,
             'TECHO5_THINKSMART_DEPLOY_ROOTFS': self.deploy,
             'TECHO5_THINKSMART_MKSTORE': self.mkstore,
             'TECHO5_THINKSMART_MKIMAGE': self.mkimage,
@@ -542,6 +549,14 @@ class ReleaseImages(unittest.TestCase):
         self.assertEqual(deploy_call['env']['BUILD_TAGS'], '')
         self.assertEqual(deploy_call['env']['TZ_NAME'], 'UTC')
 
+
+    def test_helpers_are_copied_and_bin_src_is_required(self):
+        r = self.run_script()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(pathlib.Path(self.bin_dir, 'techo5-librespot-arm').read_bytes(), b'FAKE-HELPER')
+        r = self.run_script(env_extra={'BIN_SRC': None})
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn('--bin-src is required', r.stderr)
 
 if __name__ == '__main__':
     unittest.main()
