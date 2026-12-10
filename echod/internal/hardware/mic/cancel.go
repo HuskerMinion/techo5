@@ -150,6 +150,11 @@ const (
 	// bridging a local user's utterance (whose own energy pulls running ERLE down) without carrying
 	// stale all-time peak ERLE indefinitely.
 	nearConvHold = 5 * time.Second
+	// nearConvFailDB and nearConvFailFrames: a filter whose output is louder than the mic (ERLE below
+	// -1 dB) for this many frames in a row on playback has stopped cancelling, and loses its
+	// convergence at once rather than holding it for nearConvHold.
+	nearConvFailDB     = -1.0
+	nearConvFailFrames = 3
 
 	// nearFrames is how many consecutive 20 ms frames (40 ms) must show near-end dominance before
 	// NearOverEcho latches, rejecting single-frame clicks or pops.
@@ -217,6 +222,8 @@ type canceller struct {
 	floorSet   bool
 	convAt     int64
 	convStreak int
+	convFail   int           // frames in a row of playback the filter made louder (negative ERLE)
+	band       aec.BandCheck // whether the reference is broadband, for the convergence latch
 	tailMS     float64
 	tailRefMS  float64
 	winOut     [nearWinFrames]float64
@@ -429,6 +436,8 @@ func (c *canceller) resetStats() {
 	c.nearStreak = 0
 	c.convAt = 0
 	c.convStreak = 0
+	c.convFail = 0
+	c.band = aec.BandCheck{}
 	c.tailMS = 0
 	c.tailRefMS = 0
 	clear(c.winOut[:])
@@ -768,16 +777,30 @@ func (c *canceller) noteNear(mic, out, ref []int16, erleDB float64) {
 	if external {
 		minERLE = nearWebRTCConvDB
 	}
+	// Only on broadband playback (speech, music): a filter cancels a chime's two tones within
+	// milliseconds without having learned the room, and the far-end voice after it would then pass
+	// for someone in the room. Only while the mic hears something: through a mute (all zeros) the
+	// ERLE figure freezes and says nothing. And a filter that makes the playback louder for a few
+	// frames (the echo path changed) has stopped cancelling: its convergence is forgotten at once.
+	broadband := c.band.Frame(ref)
 	if refMS > refQuiet {
-		if erleDB >= minERLE {
+		switch {
+		case erleDB >= minERLE && broadband && inMS > nearMinMS:
+			c.convFail = 0
 			if c.convStreak < nearConvFrames {
 				c.convStreak++
 			}
 			if c.convStreak >= nearConvFrames {
 				c.convAt = now
 			}
-		} else {
+		case erleDB < nearConvFailDB && inMS > nearMinMS:
 			c.convStreak = 0
+			if c.convFail++; c.convFail >= nearConvFailFrames {
+				c.convAt = 0
+			}
+		case erleDB < minERLE:
+			c.convStreak = 0
+			c.convFail = 0
 		}
 	}
 
@@ -815,7 +838,8 @@ func (c *canceller) noteNear(mic, out, ref []int16, erleDB float64) {
 	// active and ERLE is above the convergence bar: fast fall as cancellation improves, moderate
 	// rise on gradual echo drift below the near-speech bar (outside nearHold), and slow rise
 	// while near-end speech is active or held so a word does not chase its own threshold.
-	if refMS > refQuiet && erleDB >= minERLE && denomWin > nearMinMS {
+	// Broadband playback only, as for the convergence latch: a chime's residual is far below a voice's.
+	if refMS > refQuiet && erleDB >= minERLE && broadband && denomWin > nearMinMS {
 		r := min(max(outWin/denomWin, nearMinLeak), nearMaxLeak)
 		recentNear := c.nearAt.Load() != 0 && time.Duration(now-c.nearAt.Load()) >= 0 && time.Duration(now-c.nearAt.Load()) < nearHold
 		if !c.leakSet {

@@ -185,14 +185,15 @@ func TestCancellerNearOverEchoStreakAndHold(t *testing.T) {
 	c.active.Store(true)
 	s := &Source{cancel: c}
 
-	ref := cancelTone(400, -35)
+	ref := cancelNoise(-35, 188) // broadband playback (a tone reads as a chime)
 	echo := cancelTone(400, -35)
 	near := cancelTone(700, -25)
 	both := cancelSum(echo, near)
 	residual := cancelTone(400, -50)
 
-	// Reach sustained convergence on pure far-end echo (15 frames at 15 dB ERLE).
-	for range nearConvFrames {
+	// Reach sustained convergence on pure far-end echo (15 frames at 15 dB ERLE, after the 100 ms the
+	// reference takes to count as broadband).
+	for range nearConvFrames + 5 {
 		c.noteNear(echo, residual, ref, 15)
 		now = now.Add(20 * time.Millisecond)
 	}
@@ -405,7 +406,7 @@ func TestNearOverEchoRealSpeechAt484And948Levels(t *testing.T) {
 		}
 
 		// Far-end TV playing steadily at -30 dBFS ref, -25 dBFS echo, canceled 20 dB.
-		tvRef := cancelTone(400, -30)
+		tvRef := cancelNoise(-30, 408) // a TV is broadband
 		tvEcho := cancelTone(400, -25)
 		tvResidual := cancelTone(400, -45)
 		for range nearConvFrames + 5 {
@@ -438,7 +439,7 @@ func TestNearOverEchoRealSpeechAt484And948Levels(t *testing.T) {
 			now = now.Add(20 * time.Millisecond)
 		}
 
-		tvRef := cancelTone(400, -30)
+		tvRef := cancelNoise(-30, 441) // a TV is broadband
 		tvEcho := cancelTone(400, -25)
 		tvOut := cancelTone(400, -45)
 		for range nearConvFrames + 5 {
@@ -1039,7 +1040,7 @@ func TestNearOverEchoInfoDiagnosticsAndZeroAlloc(t *testing.T) {
 	c.resetStats()
 	c.roomFloor = nearMinFloorMS
 	c.floorSet = true
-	ref := cancelTone(400, -28)
+	ref := cancelNoise(-28, 1042) // broadband playback
 	echo := cancelTone(400, -28)
 	res := cancelTone(400, -46) // 18 dB ERLE (-46 > -54 room floor bar, < -40 echo bar)
 	for range nearConvFrames + 5 {
