@@ -536,7 +536,8 @@ func TestRemove(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(Dir, file)); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("the certificate is still on disk: %v", err)
 	}
-	// A bundle left in RAM with none saved is cleared, but is no change to restart for.
+	// A bundle in RAM is no change to restart for, and Remove leaves it for the next start to clear: a
+	// stream may have been given its name and not opened it yet.
 	if err := os.MkdirAll(BundleDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -546,8 +547,15 @@ func TestRemove(t *testing.T) {
 	if changed, err := Remove(); err != nil || changed {
 		t.Errorf("removing a second time: changed %v, %v", changed, err)
 	}
+	if _, err := os.Stat(filepath.Join(BundleDir, bundleFile)); err != nil {
+		t.Errorf("Remove took the bundle from under whatever was given its name: %v", err)
+	}
+	t.Setenv("SSL_CERT_DIR", "")
+	if err := Trust(); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := os.Stat(filepath.Join(BundleDir, bundleFile)); !errors.Is(err, fs.ErrNotExist) {
-		t.Errorf("a bundle left outlived Remove: %v", err)
+		t.Errorf("a bundle left outlived the start after Remove: %v", err)
 	}
 }
 
@@ -657,7 +665,9 @@ func TestTrustTellsNoneSavedFromOneItCannotLookFor(t *testing.T) {
 }
 
 // Several camera tiles ask for the bundle at once: each is given the whole bundle, nothing is left from
-// the writing, and a removal among them leaves no bundle behind it. Run with -race.
+// the writing, and a removal among them takes no file from under a tile given its name: each is given
+// the bundle or the image's roots, and what it was given is there to open. After the removal the image's
+// roots are given, never the bundle made with it, and the next start clears that. Run with -race.
 func TestBundleAskedForAtOnce(t *testing.T) {
 	useDir(t)
 	start := time.Now()
@@ -696,8 +706,7 @@ func TestBundleAskedForAtOnce(t *testing.T) {
 		t.Errorf("beside the bundle: %v", entries)
 	}
 
-	// Removed while tiles ask for it: none is left once they are done, and each was given the bundle
-	// whole or the image's roots.
+	// Removed while tiles ask for it.
 	for i := range tiles {
 		wg.Add(1)
 		go func() {
@@ -713,15 +722,28 @@ func TestBundleAskedForAtOnce(t *testing.T) {
 	}
 	wg.Wait()
 	for i, p := range got {
+		if i == tiles/2 {
+			continue
+		}
 		if p != made && p != image {
 			t.Errorf("tile %d was given %s", i, p)
 		}
+		if b, err := os.ReadFile(p); err != nil || p == made && string(b) != want {
+			t.Errorf("tile %d was given %s, which does not open as it was made (%v)", i, p, err)
+		}
 	}
-	if _, err := os.Stat(made); !errors.Is(err, fs.ErrNotExist) {
-		t.Errorf("a bundle outlived the removal among them: %v", err)
+	if got := Bundle(image); got != image {
+		t.Errorf("after the removal: %s, want the image's roots", got)
+	}
+	if entries, _ := os.ReadDir(BundleDir); len(entries) > 1 {
+		t.Errorf("left in the bundle's folder from the writing: %v", entries)
+	}
+	t.Setenv("SSL_CERT_DIR", "")
+	if err := Trust(); err != nil {
+		t.Fatal(err)
 	}
 	if entries, _ := os.ReadDir(BundleDir); len(entries) != 0 {
-		t.Errorf("left in the bundle's folder: %v", entries)
+		t.Errorf("left in the bundle's folder after the start that follows: %v", entries)
 	}
 }
 
@@ -842,7 +864,8 @@ func verifyAgainstTheSystemRoots(t *testing.T, leafFile string) {
 
 // A program that reads one bundle file (ffmpeg) gets the image's with no authority saved, and with one a
 // bundle of the image's roots first and the authority after them, made afresh, outside the folder
-// crypto/x509 reads, and gone with Remove; a start with none saved (after a reset) clears one left.
+// crypto/x509 reads. After Remove it gets the image's again, the bundle made before left in place until a
+// start with none saved (the restart after Remove, or after a reset) clears it.
 func TestBundleForAProgramThatReadsOneFile(t *testing.T) {
 	useDir(t)
 	start := time.Now()
@@ -900,18 +923,24 @@ func TestBundleForAProgramThatReadsOneFile(t *testing.T) {
 	if _, err := Remove(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(made); !errors.Is(err, fs.ErrNotExist) {
-		t.Errorf("the bundle outlived Remove: %v", err)
+	if _, err := os.Stat(made); err != nil {
+		t.Errorf("Remove took the bundle from under a stream given its name: %v", err)
 	}
 	if got := Bundle(image); got != image {
 		t.Errorf("after Remove: %s, want the image's", got)
+	}
+	t.Setenv("SSL_CERT_DIR", "")
+	if err := Trust(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(made); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the bundle outlived the restart after Remove: %v", err)
 	}
 
 	// A reset removes the folder with the daemon stopped; the next start, with none saved, the bundle.
 	if err := os.WriteFile(made, b, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("SSL_CERT_DIR", "")
 	if err := Trust(); err != nil {
 		t.Fatal(err)
 	}
@@ -959,9 +988,10 @@ func TestAStartClearsASaveCutShort(t *testing.T) {
 	}
 }
 
-// A start and a removal clear a bundle only from a BundleDir that is root's own, as Bundle makes it. On
-// an image whose /run is anybody's to write in, a link someone else put at that name, or a folder others
-// can write in, is not looked into: what is there, or what the link points at, is left as it is.
+// A start clears a bundle only from a BundleDir that is root's own, as Bundle makes it (a removal never
+// clears one). On an image whose /run is anybody's to write in, a link someone else put at that name, or
+// a folder others can write in, is not looked into: what is there, or what the link points at, is left
+// as it is.
 func TestABundleFolderNotRootsOwnIsNotCleared(t *testing.T) {
 	for _, kind := range []string{"a link", "a folder others can write in"} {
 		t.Run(kind, func(t *testing.T) {
@@ -990,7 +1020,8 @@ func TestABundleFolderNotRootsOwnIsNotCleared(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			// A start with none saved, one with one saved, and a removal: each would clear a bundle.
+			// A start with none saved, one with one saved, a removal, and the start after it: each start
+			// would clear a bundle.
 			if err := Trust(); err != nil {
 				t.Fatal(err)
 			}
@@ -1002,6 +1033,9 @@ func TestABundleFolderNotRootsOwnIsNotCleared(t *testing.T) {
 				t.Fatal(err)
 			}
 			if _, err := Remove(); err != nil {
+				t.Fatal(err)
+			}
+			if err := Trust(); err != nil {
 				t.Fatal(err)
 			}
 			for _, f := range files {

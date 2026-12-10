@@ -97,23 +97,19 @@ func saveOwnCA(r *http.Request) (problem, done string) {
 }
 
 // removeOwnCA forgets the authority, and restarts to stop trusting it. With none saved (a second tab,
-// a form sent twice) there is nothing to restart for. Once the certificate is gone the restart follows,
-// even if its bundle could not be cleared: the next start clears that (ownca.Trust), so the page says it
-// is removed, which it is, and the bundle's fault is only logged. done is as saveOwnCA's.
+// a form sent twice) there is nothing to restart for. The video decoder's bundle made with it is
+// cleared by the restart (ownca.Remove). done is as saveOwnCA's.
 func removeOwnCA(*http.Request) (problem, done string) {
 	changed, err := ownca.Remove()
-	if changed {
-		if err != nil {
-			slog.Warn("setup page: the certificate authority's bundle was not cleared; the restart clears it", "err", err)
-		}
-		slog.Warn("setup page: the certificate authority of your own was removed; restarting without it")
-		restartForOwnCA("certificate authority removed")
-		return "", "ca-removed"
-	}
-	if err != nil {
+	switch {
+	case err != nil:
 		return trf("web_ownca_not_removed_s", err.Error()), ""
+	case !changed:
+		return "", "ca-none"
 	}
-	return "", "ca-none"
+	slog.Warn("setup page: the certificate authority of your own was removed; restarting without it")
+	restartForOwnCA("certificate authority removed")
+	return "", "ca-removed"
 }
 
 // ownCARefusals are the keys of what the page says for each of ownca.Check's refusals; one with a %s

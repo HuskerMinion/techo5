@@ -61,8 +61,7 @@ const bundleFile = "ca-bundle.pem"
 const MaxPEM = 8 << 10
 
 // mu keeps Save, Remove, Bundle and Trust to one at a time: several camera tiles can ask for the bundle
-// at once, and a removal between a bundle's read of the certificate and its rename would leave a bundle
-// with the authority after it was removed.
+// at once, and a bundle asked for after a removal is not to be made from the certificate read before it.
 var mu sync.Mutex
 
 // defaultDirs are the folders crypto/x509 scans on Linux when SSL_CERT_DIR is not set
@@ -225,27 +224,25 @@ func Save(text string, now time.Time) (a Authority, changed bool, err error) {
 	return describe(c), true, nil
 }
 
-// Remove forgets the saved certificate, and the bundle made with it. None saved is not a fault, and
-// changed is false: there was nothing to forget, and nothing to restart for.
+// Remove forgets the saved certificate. None saved is not a fault, and changed is false: there was
+// nothing to forget, and nothing to restart for. The bundle made with it is left where it is, for the
+// restart that follows to clear (Trust): a video stream starting this instant may have been given its
+// name by Bundle and not opened it yet, and would fail on a file gone, a public stream too. Until the
+// restart Bundle gives the image's roots, and the daemon itself trusts the authority until then anyway:
+// crypto/x509 keeps the roots it read.
 func Remove() (changed bool, err error) {
 	mu.Lock()
 	defer mu.Unlock()
 	switch err := os.Remove(filepath.Join(Dir, file)); {
 	case err == nil:
-		changed = true
 		// On the flash before the restart that follows: a power cut in it must not bring it back.
 		syncDir(Dir)
-	case !errors.Is(err, fs.ErrNotExist):
+		return true, nil
+	case errors.Is(err, fs.ErrNotExist):
+		return false, nil
+	default:
 		return false, err
 	}
-	// The bundle is in RAM: nothing to sync, and one left from before is no change to restart for.
-	if !bundleDirOwn() {
-		return changed, nil
-	}
-	if err := os.Remove(filepath.Join(BundleDir, bundleFile)); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return changed, err
-	}
-	return changed, nil
 }
 
 // bundleDirOwn is whether BundleDir is a folder to clear a bundle from: root's own, as bundle makes it.
@@ -267,7 +264,9 @@ func syncDir(dir string) {
 // -ca_file) in place of public, the image's: public itself with no certificate saved, and otherwise a
 // copy of it with the saved certificate after its roots, made afresh in BundleDir each time it is asked
 // for, so it follows the image's roots through an update. One that cannot be made is public, and the
-// reason is logged: the public roots alone, as before there was one.
+// reason is logged: the public roots alone, as before there was one. A bundle is replaced by a rename
+// and never removed while the daemon runs (Remove), so the name given is there when the program opens
+// it; with none saved, after a removal too, it is public, never the bundle made before.
 func Bundle(public string) string {
 	mu.Lock()
 	defer mu.Unlock()

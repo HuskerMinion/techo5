@@ -77,13 +77,22 @@ func TestTheDecoderTrustsACertificateAuthorityOfTheOwnersOwn(t *testing.T) {
 		t.Errorf("the decoder's bundle is not the image's roots and then the authority:\n%s", b)
 	}
 
+	// Removed: a decoder given the bundle's name just before can still open it, one started after is
+	// given the image's, and the restart that follows clears the bundle.
 	if _, err := ownca.Remove(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(got); !os.IsNotExist(err) {
-		t.Errorf("the decoder's bundle outlived Remove: %v", err)
+	if _, err := os.Stat(got); err != nil {
+		t.Errorf("Remove took the bundle from under a decoder given its name: %v", err)
 	}
 	if got := caArg(ProbeArgs(url, caFileIf(), false, "")); got != caFile {
 		t.Errorf("after Remove, -ca_file %q, want the image's %q", got, caFile)
+	}
+	t.Setenv("SSL_CERT_DIR", "")
+	if err := ownca.Trust(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(got); !os.IsNotExist(err) {
+		t.Errorf("the decoder's bundle outlived the restart after Remove: %v", err)
 	}
 }
