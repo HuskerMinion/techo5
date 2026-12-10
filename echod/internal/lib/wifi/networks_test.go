@@ -2,9 +2,13 @@ package wifi
 
 import (
 	"context"
+	"errors"
 	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 func withConf(t *testing.T, body string) {
@@ -352,4 +356,242 @@ func TestSavedNetworksGetDescendingPriority(t *testing.T) {
 	if single := conf([]string{reordered[0]}); strings.Contains(single, "priority=") {
 		t.Errorf("a single network kept a priority line:\n%s", single)
 	}
+}
+
+// Failing a join on any path — reconfigure refusing, select_network failing, ctx canceled
+// mid-wait, or timing out — puts the previous configuration back (or removes the file when there
+// was none) and reconfigures the supplicant with a fresh context so an unverified network never
+// stays at top priority.
+func TestJoinRestoresConfOnFailure(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("needs /bin/sh")
+	}
+	orig := conf([]string{block("Home", "hunter2hunter"), block("Backup", "another-one")})
+
+	setup := func(t *testing.T, initial, script string) (string, string) {
+		t.Helper()
+		withConf(t, initial)
+		dir := t.TempDir()
+		logPath := filepath.Join(dir, "wpa_cli.log")
+		t.Setenv("FAKE_WPA_LOG", logPath)
+		t.Setenv("FAKE_WPA_DIR", dir)
+		t.Setenv("FAKE_WPA_CONF", Conf)
+		full := "#!/bin/sh\nshift 4\nprintf '%s\\n' \"$*\" >> \"$FAKE_WPA_LOG\"\n" + script
+		if err := os.WriteFile(filepath.Join(dir, "wpa_cli"), []byte(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+		return dir, logPath
+	}
+
+	readLog := func(t *testing.T, path string) []string {
+		t.Helper()
+		b, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.Split(strings.TrimSpace(string(b)), "\n")
+	}
+
+	assertConfAtRollback := func(t *testing.T, dir, want string) {
+		t.Helper()
+		b, err := os.ReadFile(filepath.Join(dir, "conf-at-reconf"))
+		if err != nil {
+			t.Fatalf("rollback reconfigure did not run: %v", err)
+		}
+		if string(b) != want {
+			t.Errorf("Conf when rollback reconfigure ran:\n%s\nwant:\n%s", b, want)
+		}
+	}
+
+	t.Run("reconfigure fails", func(t *testing.T) {
+		dir, logPath := setup(t, orig, `
+case "$1" in
+reconfigure)
+	if [ ! -e "$FAKE_WPA_DIR/reconf1" ]; then
+		: > "$FAKE_WPA_DIR/reconf1"
+		echo FAIL
+		exit 0
+	fi
+	cp "$FAKE_WPA_CONF" "$FAKE_WPA_DIR/conf-at-reconf"
+	echo OK
+	;;
+*)
+	echo OK
+	;;
+esac
+`)
+		if err := Join(context.Background(), "Unverified", "wrongpass"); err == nil {
+			t.Fatal("Join succeeded when reconfigure failed")
+		}
+		if got := readConf(t); got != orig {
+			t.Errorf("Conf not restored after reconfigure failure:\n%s\nwant:\n%s", got, orig)
+		}
+		log := readLog(t, logPath)
+		if len(log) != 2 || log[0] != "reconfigure" || log[1] != "reconfigure" {
+			t.Errorf("wpa_cli log = %q, want two reconfigure calls", log)
+		}
+		assertConfAtRollback(t, dir, orig)
+	})
+
+	t.Run("select_network fails", func(t *testing.T) {
+		dir, logPath := setup(t, orig, `
+case "$1" in
+reconfigure)
+	cp "$FAKE_WPA_CONF" "$FAKE_WPA_DIR/conf-at-reconf"
+	echo OK
+	;;
+list_networks)
+	printf 'network id / ssid / bssid / flags\n0\tUnverified\tany\t\n1\tHome\tany\t\n'
+	;;
+select_network)
+	echo FAIL
+	;;
+*)
+	echo OK
+	;;
+esac
+`)
+		if err := Join(context.Background(), "Unverified", "wrongpass"); err == nil {
+			t.Fatal("Join succeeded when select_network failed")
+		}
+		if got := readConf(t); got != orig {
+			t.Errorf("Conf not restored after select_network failure:\n%s\nwant:\n%s", got, orig)
+		}
+		log := readLog(t, logPath)
+		if len(log) != 4 || log[2] != "select_network 0" || log[3] != "reconfigure" {
+			t.Errorf("wpa_cli log = %q, want rollback reconfigure after select_network", log)
+		}
+		assertConfAtRollback(t, dir, orig)
+	})
+
+	t.Run("context canceled mid-wait", func(t *testing.T) {
+		oldPoll := joinPoll
+		joinPoll = 5 * time.Second
+		t.Cleanup(func() { joinPoll = oldPoll })
+
+		dir, logPath := setup(t, orig, `
+case "$1" in
+reconfigure)
+	cp "$FAKE_WPA_CONF" "$FAKE_WPA_DIR/conf-at-reconf"
+	echo OK
+	;;
+list_networks)
+	printf 'network id / ssid / bssid / flags\n0\tUnverified\tany\t\n1\tHome\tany\t\n'
+	;;
+select_network)
+	echo OK
+	;;
+status)
+	: > "$FAKE_WPA_DIR/in-wait"
+	echo "wpa_state=SCANNING"
+	;;
+*)
+	echo OK
+	;;
+esac
+`)
+		parent, stopParent := context.WithTimeout(context.Background(), 5*time.Second)
+		defer stopParent()
+		ctx, cancel := context.WithCancel(parent)
+		defer cancel()
+
+		done := make(chan struct{})
+		defer close(done)
+		go func() {
+			marker := filepath.Join(dir, "in-wait")
+			for {
+				if _, err := os.Stat(marker); err == nil {
+					cancel()
+					return
+				}
+				select {
+				case <-done:
+					return
+				case <-time.After(5 * time.Millisecond):
+				}
+			}
+		}()
+
+		err := Join(ctx, "Unverified", "wrongpass")
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("Join err = %v, want context.Canceled", err)
+		}
+		if got := readConf(t); got != orig {
+			t.Errorf("Conf not restored after cancel mid-wait:\n%s\nwant:\n%s", got, orig)
+		}
+		log := readLog(t, logPath)
+		if len(log) < 5 || log[len(log)-1] != "reconfigure" {
+			t.Errorf("wpa_cli log = %q, want rollback reconfigure after status", log)
+		}
+		assertConfAtRollback(t, dir, orig)
+	})
+
+	t.Run("no previous config removed on failure", func(t *testing.T) {
+		_, logPath := setup(t, "", `
+case "$1" in
+reconfigure)
+	echo OK
+	;;
+list_networks)
+	printf 'network id / ssid / bssid / flags\n0\tUnverified\tany\t\n'
+	;;
+select_network)
+	echo FAIL
+	;;
+*)
+	echo OK
+	;;
+esac
+`)
+		if err := Join(context.Background(), "Unverified", "wrongpass"); err == nil {
+			t.Fatal("Join succeeded when select_network failed")
+		}
+		if _, err := os.Stat(Conf); !os.IsNotExist(err) {
+			t.Errorf("Conf was not removed when no prior file existed: %v", err)
+		}
+		log := readLog(t, logPath)
+		if len(log) != 4 || log[3] != "reconfigure" {
+			t.Errorf("wpa_cli log = %q, want rollback reconfigure", log)
+		}
+	})
+
+	t.Run("timeout restores previous config", func(t *testing.T) {
+		oldTimeout, oldPoll := joinTimeout, joinPoll
+		joinTimeout, joinPoll = 50*time.Millisecond, 10*time.Millisecond
+		t.Cleanup(func() { joinTimeout, joinPoll = oldTimeout, oldPoll })
+
+		dir, logPath := setup(t, orig, `
+case "$1" in
+reconfigure)
+	cp "$FAKE_WPA_CONF" "$FAKE_WPA_DIR/conf-at-reconf"
+	echo OK
+	;;
+list_networks)
+	printf 'network id / ssid / bssid / flags\n0\tUnverified\tany\t\n1\tHome\tany\t\n'
+	;;
+select_network)
+	echo OK
+	;;
+status)
+	echo "wpa_state=4WAY_HANDSHAKE"
+	;;
+*)
+	echo OK
+	;;
+esac
+`)
+		err := Join(context.Background(), "Unverified", "wrongpass")
+		if err == nil || !strings.Contains(err.Error(), "4way_handshake") {
+			t.Fatalf("Join err = %v, want timeout error with 4way_handshake", err)
+		}
+		if got := readConf(t); got != orig {
+			t.Errorf("Conf not restored after timeout:\n%s\nwant:\n%s", got, orig)
+		}
+		log := readLog(t, logPath)
+		if len(log) < 5 || log[len(log)-1] != "reconfigure" {
+			t.Errorf("wpa_cli log = %q, want rollback reconfigure after timeout", log)
+		}
+		assertConfAtRollback(t, dir, orig)
+	})
 }

@@ -1680,34 +1680,56 @@ def put_file(adb, local_dir, text, remote, mode, ready=None):
     adb.sh('chmod %s %s' % (mode, quote(remote)))
 
 
+def wifi_with_priority(block, prio):
+    """A network block with priority=prio before its closing brace, or any earlier priority line
+    removed when prio is zero (matching echod's lib/wifi withPriority)."""
+    out = []
+    for line in block:
+        key, eq, _ = line.strip().partition('=')
+        if eq and key.strip() == 'priority':
+            continue
+        if line.strip() == '}' and prio > 0:
+            out.append('\tpriority=%d' % prio)
+        out.append(line)
+    return out
+
+
 def merge_wifi(existing, ssid_hex, psk_hex):
-    """The unit's wpa_supplicant configuration (existing, or None) with the --wifi network added: its
-    saved networks kept as they are, except one of the same name, which this one replaces. With no
-    configuration yet, the one the unit writes, with this network in it."""
+    """The unit's wpa_supplicant configuration (existing, or None) with the --wifi network put first:
+    its other saved networks kept in order after it, and any earlier stanza of the same name replaced.
+    When more than one network is saved, each gets a descending priority (highest first) so the
+    installer's network wins on boot, matching echod's lib/wifi; a single network keeps no priority
+    line. With no configuration yet, the one the unit writes, with this network in it."""
     text = (existing or '').replace('\r\n', '\n')
     if not text.strip():
         return WIFI_CONF % (ssid_hex, psk_hex)
     # A line at a time, as echod's wifi package reads it (lib/wifi blocks): a trimmed "network={" opens
     # a block and a trimmed "}" closes it, so indenting either changes nothing. Lines outside blocks,
     # comments included, are kept as they are.
-    kept, block = [], None
+    outside, others, block = [], [], None
     for line in text.split('\n'):
         if block is None:
             if line.strip() == 'network={':
                 block = [line]
             else:
-                kept.append(line)
+                outside.append(line)
             continue
         block.append(line)
         if line.strip() == '}':
             if wifi_ssid_hex(block) != ssid_hex.lower():
-                kept.extend(block)
+                others.append(block)
             block = None
+    while outside and not outside[-1].strip():
+        outside.pop()
+    new_block = ['network={', '\tssid=%s' % ssid_hex, '\tscan_ssid=1', '\tpsk=%s' % psk_hex, '}']
+    all_blocks = [new_block] + others
+    lines = list(outside)
+    for i, b in enumerate(all_blocks):
+        prio = len(all_blocks) - i if len(all_blocks) > 1 else 0
+        lines.extend(wifi_with_priority(b, prio))
     if block is not None:  # never closed: kept as it was
-        kept.extend(block)
-    while kept and not kept[-1].strip():
-        kept.pop()
-    return '\n'.join(kept) + '\n' + 'network={\n\tssid=%s\n\tscan_ssid=1\n\tpsk=%s\n}\n' % (ssid_hex, psk_hex)
+        lines.extend(block)
+    return '\n'.join(lines) + '\n'
 
 
 def wifi_ssid_hex(block):

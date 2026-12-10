@@ -216,9 +216,17 @@ func checkName(ssid string) error {
 	return nil
 }
 
+// joinTimeout and joinPoll are how long join waits for association and how often it checks;
+// variables for the tests.
+var (
+	joinTimeout = 60 * time.Second
+	joinPoll    = time.Second
+)
+
 // join puts stanza (for ssid) first in the configuration and joins it, as Join says.
 func join(ctx context.Context, ssid, stanza string) error {
-	old, _ := os.ReadFile(Conf)
+	old, oldErr := os.ReadFile(Conf)
+	hadOld := oldErr == nil
 	// The new one goes first, since it is the one just asked for, and any older entry for the same
 	// name goes, so a corrected passphrase replaces the one that was wrong. The rest are kept: a
 	// device set up on one network still joins the network it is taken to.
@@ -234,6 +242,22 @@ func join(ctx context.Context, ssid, stanza string) error {
 	if len(old) > 0 {
 		_ = writeFile(Conf+".prev", string(old))
 	}
+	// Back to what worked on every failure path (reconfigure or select_network failing, ctx canceled
+	// mid-wait, or the join timing out), so an unverified network never stays at top priority. A
+	// fresh context runs reconfigure even when ctx is already canceled, and re-reading the file
+	// undoes any select_network above with it.
+	joined := false
+	defer func() {
+		if joined {
+			return
+		}
+		if hadOld {
+			_ = writeFile(Conf, string(old))
+		} else if errors.Is(oldErr, os.ErrNotExist) {
+			_ = os.Remove(Conf)
+		}
+		_, _ = cli(context.Background(), "reconfigure")
+	}()
 	if _, err := cli(ctx, "reconfigure"); err != nil {
 		return err
 	}
@@ -251,10 +275,11 @@ func join(ctx context.Context, ssid, stanza string) error {
 	// A minute: on a Show 5 with no network before, the first tries on a 5 GHz network have been seen to
 	// fail at the 40 seconds this was, with the right passphrase, before a third joined. The web
 	// setup page gives the whole join 70 (setup.joinWifi).
-	deadline := time.Now().Add(60 * time.Second)
+	deadline := time.Now().Add(joinTimeout)
 	for time.Now().Before(deadline) {
 		st := Current(ctx)
 		if st.Connected && st.SSID == ssid {
+			joined = true
 			// Everything else comes back now that this one has been joined: the way home is only kept
 			// by being usable, and a device carried back to it should find it without being told again.
 			if _, err := cli(ctx, "enable_network", "all"); err != nil {
@@ -269,14 +294,9 @@ func join(ctx context.Context, ssid, stanza string) error {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case <-time.After(time.Second):
+		case <-time.After(joinPoll):
 		}
 	}
-	// Back to what worked. The reconfigure re-reads the file, which undoes the select above with it.
-	if len(old) > 0 {
-		_ = writeFile(Conf, string(old))
-	}
-	_, _ = cli(ctx, "reconfigure")
 	return fmt.Errorf("wifi: could not join %q (%s)", ssid, Current(ctx).State)
 }
 
