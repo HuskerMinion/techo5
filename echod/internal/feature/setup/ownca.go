@@ -24,6 +24,11 @@ import (
 //
 // crypto/x509 reads its roots once, so the daemon restarts after a save or a removal, as a rename does.
 
+// ownCAPasteMost is the most the textarea takes, in characters: twice ownca.MaxPEM, so that the browser
+// never cuts a paste short of the length ownca.Check refuses, and a paste too long is told it is, rather
+// than, cut, that it is not a certificate. It only bounds what the form can carry (maxOwnCABody).
+const ownCAPasteMost = 2 * ownca.MaxPEM
+
 // ownCAWarnWithin is how long before the saved authority expires the card says so, while there is still
 // time to save its renewed certificate.
 const ownCAWarnWithin = 30 * 24 * time.Hour
@@ -48,12 +53,13 @@ func ownCASection(w http.ResponseWriter, token string) {
 	case !none:
 		fmt.Fprintf(w, `<p class="bad">%s</p>`, trf("web_ownca_unreadable_s", html.EscapeString(err.Error())))
 	}
-	fmt.Fprint(w, `<form method="post" action="/setup/save">`)
+	// Posted with the body limit of its own (maxOwnCABody), which takes whatever the textarea does.
+	fmt.Fprint(w, `<form method="post" action="/setup/save?big=ownca">`)
 	hidden(w, token, "ownca")
 	fmt.Fprintf(w, `<label for="ownca">%s</label>
 	 <textarea id="ownca" name="pem" rows="6" maxlength="%d" autocomplete="off" spellcheck="false" placeholder="-----BEGIN CERTIFICATE-----"></textarea>
 	 <p class="note">%s</p>
-	 <p><button type="submit">%s</button></p></form>`, tr("web_ownca_label"), ownca.MaxPEM, tr("web_ownca_note"), tr("web_save"))
+	 <p><button type="submit">%s</button></p></form>`, tr("web_ownca_label"), ownCAPasteMost, tr("web_ownca_note"), tr("web_save"))
 	if !none {
 		fmt.Fprint(w, `<form method="post" action="/setup/save">`)
 		hidden(w, token, "ownca-remove")

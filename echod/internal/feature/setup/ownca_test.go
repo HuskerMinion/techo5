@@ -9,9 +9,13 @@ import (
 	"encoding/pem"
 	"html"
 	"math/big"
+	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -187,14 +191,44 @@ func TestNoChangeToTheAuthorityRestartsNothing(t *testing.T) {
 	}
 }
 
-// A paste too long is refused for being too long, even when every byte of it is escaped in the form,
-// rather than for the form being too big.
+// A paste too long is refused for being too long, rather than for the form being too big or, cut short
+// by the browser, for not being a certificate: the textarea takes well past ownca.MaxPEM, and the form,
+// posted where the page posts it, takes whatever the textarea does, even with every character of it sent
+// as the most bytes one can be.
 func TestAPasteTooLongIsSaidSo(t *testing.T) {
 	ownCATest(t)
 	f, c := in(t)
-	to := post(t, f, c, url.Values{"what": {"ownca"}, "pem": {strings.Repeat("/", ownca.MaxPEM+1)}})
-	if p := to.Query().Get("problem"); !strings.Contains(p, "longer than one certificate") {
-		t.Errorf("a paste too long: %q", p)
+	body := get(f, "/setup?tab=network&open=ownca", c).Body.String()
+	form := regexp.MustCompile(`<form method="post" action="([^"]*)">\s*<input type="hidden" name="token" value="[^"]*">\s*<input type="hidden" name="what" value="ownca">`).FindStringSubmatch(body)
+	textarea := regexp.MustCompile(`<textarea id="ownca"[^>]*maxlength="(\d+)"`).FindStringSubmatch(body)
+	if form == nil || textarea == nil {
+		t.Fatal("the page has no form for the authority with a textarea, or its textarea has no maxlength")
+	}
+	if most, _ := strconv.Atoi(textarea[1]); most < 2*ownca.MaxPEM {
+		t.Errorf("the textarea takes %d characters, too few past ownca.MaxPEM (%d) to be sure a paste too long is not cut short", most, ownca.MaxPEM)
+	}
+	for name, paste := range map[string]string{
+		"one over": strings.Repeat("/", ownca.MaxPEM+1),
+		"as long as the textarea takes, every character three bytes": strings.Repeat("€", ownCAPasteMost),
+		"as long as the textarea takes, every character a line":      "-" + strings.Repeat("\r\n", ownCAPasteMost-2) + "-",
+	} {
+		v := url.Values{"what": {"ownca"}, "pem": {paste}, "token": {c.Value}}
+		r := httptest.NewRequest(http.MethodPost, html.UnescapeString(form[1]), strings.NewReader(v.Encode()))
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		r.AddCookie(c)
+		w := httptest.NewRecorder()
+		f.serve(w, r)
+		if w.Code != http.StatusSeeOther {
+			t.Errorf("%s: %d %s", name, w.Code, w.Body.String())
+			continue
+		}
+		to, err := url.Parse(w.Header().Get("Location"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if p := to.Query().Get("problem"); !strings.Contains(p, "longer than one certificate") {
+			t.Errorf("%s: %q", name, p)
+		}
 	}
 }
 

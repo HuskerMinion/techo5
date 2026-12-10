@@ -3123,6 +3123,11 @@ instead of refusing them.
   usage leaves out keyCertSign), and an authority that has expired or is not yet valid. While the
   device's clock isn't set yet (just after it starts, before it has the time from the network) it
   refuses every certificate, since their dates can't be checked: try again a minute later.
+- The box takes one PEM certificate of up to 8192 characters, each line ending counted as one. That is
+  the length of the certificate's text, not its key size: an authority's certificate is far shorter
+  (about 1.9 KB with an RSA-4096 key, 1.2 KB with RSA-2048 and 0.7 KB with ECDSA P-384, checked
+  2026-12-10 with OpenSSL). A longer paste is refused with "That is longer than one certificate (8 KB
+  at most)."
 - Only a version 3 authority certificate that says CA:TRUE in its basic constraints is taken. An old
   version 1 certificate has no basic constraints and is refused: issue the authority's certificate
   again as a version 3 CA certificate (CA:TRUE; with OpenSSL, `-addext basicConstraints=critical,CA:TRUE`

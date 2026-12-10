@@ -40,6 +40,13 @@ const maxBody = 16 << 10
 // maxDeckBody is a deck page's form: up to 24 buttons of several boxes each, some long.
 const maxDeckBody = 128 << 10
 
+// maxOwnCABody is the certificate authority's form (ownca.go): a paste as long as its textarea takes,
+// each character of it as many bytes as one can be sent as (nine: three in UTF-8, each escaped as
+// three; a line ending, one character to the textarea, is sent as CRLF, six), and the form's other
+// fields. Whatever the textarea takes then arrives whole, and a paste too long is told so by
+// ownca.Check rather than that the form is too big.
+const maxOwnCABody = 9*ownCAPasteMost + maxBody
+
 // cookieName is the session a press hands out.
 const cookieName = "techo5_setup"
 
@@ -246,8 +253,11 @@ func (f *Feature) save(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	limit := int64(maxBody)
-	if r.URL.Query().Get("big") == "deck" {
+	switch r.URL.Query().Get("big") {
+	case "deck":
 		limit = maxDeckBody
+	case "ownca":
+		limit = maxOwnCABody
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, limit)
 	if err := r.ParseForm(); err != nil {

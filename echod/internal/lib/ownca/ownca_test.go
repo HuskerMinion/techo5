@@ -167,7 +167,7 @@ func TestCheckRefusesWhatIsNotOneCertificateAuthority(t *testing.T) {
 		{"a server's certificate", pemOf(leaf), "not a certificate authority", RefusedNotCA},
 		{"an expired authority", pemOf(expired), "expired on " + now.AddDate(-1, 0, 0).UTC().Format(time.DateOnly), RefusedExpired},
 		{"an authority not yet valid", pemOf(ahead), "not valid until " + now.AddDate(0, 0, 1).UTC().Format(time.DateOnly), RefusedNotYetValid},
-		{"too long", pemOf(ca) + strings.Repeat("A", MaxPEM), "longer than one certificate (4 KB at most)", RefusedTooLong},
+		{"too long", pemOf(ca) + strings.Repeat("A", MaxPEM), "longer than one certificate (8 KB at most)", RefusedTooLong},
 		{"a broken certificate before a good one", "-----BEGIN CERTIFICATE-----\n!!!!\n-----END CERTIFICATE-----\n" + pemOf(ca), "more than one certificate", RefusedMoreThanOne},
 		{"a good one after a note", pemOf(ca) + "\n-----BEGIN NOTE-----\n", "more than one certificate", RefusedMoreThanOne},
 	} {
@@ -305,6 +305,51 @@ func TestAnOldVersionOneAuthorityIsRefusedAndToldToBeIssuedAgain(t *testing.T) {
 	}
 	if _, err := Check(pemOf(leaf), now); !refusedAs(err, RefusedNotCA) {
 		t.Errorf("a server's certificate with no basic constraints: %v, want it refused as not an authority", err)
+	}
+}
+
+// A certificate whose text is within MaxPEM with LF line endings is taken when it is pasted with CRLF
+// ones, as a browser sends a textarea's, though that is over MaxPEM: the length is counted as the
+// page's textarea counts it. One over MaxPEM either way is refused as too long.
+func TestTheLengthIsCountedWithLFLineEndings(t *testing.T) {
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// An authority padded with an extension of its own to just under MaxPEM.
+	padded := func(n int) *x509.Certificate {
+		tmpl := &x509.Certificate{
+			SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "Home CA"},
+			NotBefore: now.AddDate(-1, 0, 0), NotAfter: now.AddDate(5, 0, 0),
+			BasicConstraintsValid: true, IsCA: true, KeyUsage: x509.KeyUsageCertSign,
+			ExtraExtensions: []pkix.Extension{{Id: asn1.ObjectIdentifier{1, 3, 6, 1, 4, 1, 99999, 1}, Value: make([]byte, n)}},
+		}
+		der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c, err := x509.ParseCertificate(der)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	var long *x509.Certificate
+	for n := MaxPEM / 2; long == nil; n += 8 {
+		if c := padded(n); len(pemOf(c)) > MaxPEM-80 {
+			long = c
+		}
+	}
+	lf := pemOf(long)
+	crlf := strings.ReplaceAll(lf, "\n", "\r\n")
+	if len(lf) > MaxPEM || len(strings.TrimSpace(crlf)) <= MaxPEM {
+		t.Fatalf("the padded certificate is %d bytes with LF and %d with CRLF, want it within MaxPEM (%d) only with LF", len(lf), len(crlf), MaxPEM)
+	}
+	if c, err := Check(crlf, now); err != nil || !c.Equal(long) {
+		t.Errorf("a certificate within MaxPEM pasted with CRLF: %v", err)
+	}
+	if _, err := Check(crlf+strings.Repeat("A\r\n", 60), now); !refusedAs(err, RefusedTooLong) {
+		t.Errorf("one over MaxPEM with CRLF: %v, want it refused as too long", err)
 	}
 }
 

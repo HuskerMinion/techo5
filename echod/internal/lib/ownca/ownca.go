@@ -53,11 +53,12 @@ var BundleDir = "/run/techo5-ca"
 // bundleFile is the bundle in BundleDir.
 const bundleFile = "ca-bundle.pem"
 
-// MaxPEM is the most a certificate may be. A certificate authority's, with a 4096-bit RSA key, is about
-// 2 KB. Small enough that a paste even this long, every byte of it escaped in the form (three for one),
-// is still within what the setup page takes in a form, so a paste too long is told so, not that the
-// form was.
-const MaxPEM = 4 << 10
+// MaxPEM is the most a certificate's text may be, counted with its line endings as LF (a browser sends
+// a textarea's as CRLF). A certificate authority's is about 1.9 KB with a 4096-bit RSA key, 1.2 KB with a
+// 2048-bit one and 0.7 KB with a P-384 key (openssl, 2026-12-10): this is room for a long subject and
+// many extensions besides. The setup page takes a form with a paste well past this (feature/setup), so a
+// paste too long is told so, not that the form was.
+const MaxPEM = 8 << 10
 
 // mu keeps Save, Remove, Bundle and Trust to one at a time: several camera tiles can ask for the bundle
 // at once, and a removal between a bundle's read of the certificate and its rename would leave a bundle
@@ -400,7 +401,8 @@ func refused(why Refusal, detail string) error { return &RefusedError{Why: why, 
 // A private key is refused before anything else is looked at, and never repeated back. What it refuses
 // is a *RefusedError.
 func Check(text string, now time.Time) (*x509.Certificate, error) {
-	text = strings.TrimSpace(text)
+	// Counted as the page's textarea counts it, with LF line endings: a browser sends CRLF.
+	text = strings.TrimSpace(strings.ReplaceAll(text, "\r\n", "\n"))
 	if text == "" {
 		return nil, refused(RefusedEmpty, "")
 	}
