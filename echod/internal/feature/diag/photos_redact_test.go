@@ -14,7 +14,7 @@ import (
 func TestSlideshowPathsAreTakenOut(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "state.json")
 	state := `{"home":{"slideshow":{"source":"media-source://media_source/local/Smith Family",` +
-		`"sources":["device:photos"],"exclude":["Grandpa","Trips/*/Lake House","Aunt Ruth*"],"hidden":["media-source://media_source/local/Smith Family/Grandma/1.jpg"]}}}`
+		`"sources":["device:photos"],"exclude":["Grandpa","Trips/*/Lake House","Aunt Ruth*","*/2019"],"hidden":["media-source://media_source/local/Smith Family/Grandma/1.jpg"]}}}`
 	if err := os.WriteFile(path, []byte(state), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -25,6 +25,9 @@ func TestSlideshowPathsAreTakenOut(t *testing.T) {
 	}
 	if got := Redactor().Text(`home: slideshow folder left out path=media-source://media_source/local/Grandpa trip=Trips/2019/Lake House other=Aunt Ruth 2024/x.jpg`); strings.Contains(got, "Grandpa") || strings.Contains(got, "Lake House") || strings.Contains(got, "Aunt Ruth") {
 		t.Errorf("a folder left out is still there: %q", got)
+	}
+	if got := Redactor().Text("uptime 2019 s"); !strings.Contains(got, "2019") {
+		t.Errorf("a number from a wildcard exclude was taken out of ordinary text: %q", got)
 	}
 	if !strings.Contains(got, "device:photos") {
 		t.Errorf("the built-in source went too: %q", got)

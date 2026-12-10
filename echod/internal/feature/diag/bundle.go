@@ -115,7 +115,10 @@ func Redactor() *redact.Redactor {
 	for _, ex := range sl.Exclude {
 		r.Known("photos", ex)
 		for piece := range strings.FieldsFuncSeq(ex, func(c rune) bool { return c == '/' || c == '*' }) {
-			r.Known("photos", piece)
+			// A year or other number is nobody's name, and is everywhere else in the log.
+			if strings.Trim(piece, "0123456789") != "" {
+				r.Known("photos", piece)
+			}
 		}
 	}
 	// The phone book's names are often people's, and a turn's transcript in the log can carry one.
