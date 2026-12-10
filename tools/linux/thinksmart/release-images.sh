@@ -197,6 +197,16 @@ LSRC_NAME="lk2nd-$LK2ND_TAG-techo5-thinksmart-$VERSION-source.tar.gz"
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/techo5-thinksmart-release.XXXXXX")
 trap 'rm -rf -- "$WORK"' EXIT
 
+# The builds run with a home of their own holding only Alpine's static apk, as the release's other
+# images are built (session tools' forger-release.sh): whatever else is in the builder's home (an apk
+# cache, other builds) stays out of the image. gh keeps its own login for the attestation check.
+APK_STATIC=${APK_STATIC:-$HOME/apk/apk.static}
+[ -x "$APK_STATIC" ] || die "Alpine's static apk not found at $APK_STATIC (tools/fetch-inputs.py fetches it)"
+export GH_CONFIG_DIR=${GH_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/gh}
+mkdir -p "$WORK/home/apk"
+ln -s "$APK_STATIC" "$WORK/home/apk/apk.static"
+export HOME="$WORK/home"
+
 # The release's helpers into bin/ (git-ignored), as the release build does for the other images;
 # deploy-rootfs.sh takes from it what this board carries.
 mkdir -p -- "$BIN_DIR"

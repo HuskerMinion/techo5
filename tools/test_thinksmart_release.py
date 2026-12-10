@@ -225,6 +225,8 @@ class ReleaseImages(unittest.TestCase):
         os.makedirs(self.bin_src)
         self.write_bytes(os.path.join(self.bin_src, 'techo5-librespot-arm'), b'FAKE-HELPER')
 
+        self.apk_static = self.write_exec(os.path.join(self.d, 'apk.static'), '#!/bin/sh\n')
+
         self.daemon = os.path.join(self.d, 'echod-arm')
         self.write_bytes(self.daemon, b'FAKE-CI-ATTESTED-ECHOD-ARM')
 
@@ -262,6 +264,7 @@ class ReleaseImages(unittest.TestCase):
             'FAKE_LOG': self.log,
             'PREBUILT_DAEMON': self.daemon,
             'BIN_SRC': self.bin_src,
+            'APK_STATIC': self.apk_static,
             'TECHO5_THINKSMART_BIN_DIR': self.bin_dir,
             'TECHO5_THINKSMART_DEPLOY_ROOTFS': self.deploy,
             'TECHO5_THINKSMART_MKSTORE': self.mkstore,
