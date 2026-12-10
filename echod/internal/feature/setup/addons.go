@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"html"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -999,4 +1000,13 @@ func plainAPIErr(err error) string {
 		return e.Message
 	}
 	return err.Error()
+}
+
+// openAddonOf is the add-on id the address asked to draw open, or "" when writing directly to a
+// plain writer (for example in a unit test).
+func openAddonOf(w io.Writer) string {
+	if s, ok := w.(*sectionWriter); ok {
+		return s.addon
+	}
+	return ""
 }

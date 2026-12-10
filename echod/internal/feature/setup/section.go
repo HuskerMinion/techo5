@@ -115,15 +115,6 @@ func anyClosable(cards []card) bool {
 	return false
 }
 
-// openAddonOf is the add-on id the address asked to draw open, or "" when writing directly to a
-// plain writer (for example in a unit test).
-func openAddonOf(w io.Writer) string {
-	if s, ok := w.(*sectionWriter); ok {
-		return s.addon
-	}
-	return ""
-}
-
 // openOf is which cards an address's open= asks for: all of them ("all"), none and forget the ones
 // this browser keeps open ("none"), one section the page knows, or nothing. Anything else is nothing:
 // the value is only compared with names of the page's own, and never written into the page.

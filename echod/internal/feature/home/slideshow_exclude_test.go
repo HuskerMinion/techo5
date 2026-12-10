@@ -473,7 +473,7 @@ func TestDroppedWalkIsNotCachedAsFinalScan(t *testing.T) {
 		t.Fatalf("partial scan = %+v, want Failed=1 Photos=2", scan)
 	}
 	f.mu.Lock()
-	left := f.slideshow.browsed.Add(browseEvery).Sub(time.Now())
+	left := time.Until(f.slideshow.browsed.Add(browseEvery))
 	f.mu.Unlock()
 	if left <= 0 || left > partialRetry {
 		t.Fatalf("partial scan kept for %v more, want a retry within %v", left, partialRetry)
