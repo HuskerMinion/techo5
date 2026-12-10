@@ -35,18 +35,22 @@ func (t *conversation) announce(a esphome.Announce) {
 	var settled sync.Once
 	doneAnnouncing := func() { settled.Do(func() { t.announcing.Add(-1) }) }
 
+	var playedHere bool
 	var tail time.Duration
 	claim := t.sound.ClaimSpeech("announce", func(ctx context.Context, p *speaker.Player) error {
 		for _, url := range []string{a.PreannounceMediaID, a.MediaID} {
 			if url == "" {
 				continue
 			}
+			playedHere = true
 			if err := t.play(ctx, url, nil, true); err != nil {
 				return err
 			}
 		}
-		queued := time.Duration(p.Queued()) * time.Second / speaker.Rate
-		tail = min(queued, time.Duration(media.Tail)*time.Millisecond)
+		if playedHere {
+			queued := time.Duration(p.Queued()) * time.Second / speaker.Rate
+			tail = min(queued, time.Duration(media.Tail)*time.Millisecond)
+		}
 		return nil
 	})
 
@@ -68,7 +72,7 @@ func (t *conversation) announce(a esphome.Announce) {
 		// was cut off was cut off on purpose, so nothing follows it.
 		if a.StartConversation && !claim.Stopped() {
 			var replyEnd time.Time
-			if claim.Err() == nil {
+			if playedHere && claim.Err() == nil {
 				if q := claim.Quiet(); !q.IsZero() {
 					replyEnd = q.Add(-tail)
 				}

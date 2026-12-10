@@ -424,6 +424,69 @@ func New() *Player {
 	return p
 }
 
+// NewBuffered makes a Player backed by a paced virtual playback stream whose queued audio drains in
+// real time at Rate, for tests that exercise speaker buffering and latency without opening audio
+// hardware. A positive latency sets the reported Player.Latency; zero uses DefaultLatency. Close
+// stops the drain goroutine.
+func NewBuffered(latency time.Duration) *Player {
+	p := New()
+	ringFrames := int64(-1)
+	if latency > 0 {
+		ringFrames = max(int64((latency-OutputExtra)*Rate/time.Second), 0)
+	}
+	pb := &pacedPlayback{
+		done: make(chan struct{}),
+		exit: make(chan struct{}),
+	}
+	p.devMu.Lock()
+	p.pb = pb
+	p.devMu.Unlock()
+	if ringFrames >= 0 {
+		p.ring.Store(&ringReading{written: 0, frames: ringFrames, at: time.Now()})
+	}
+	go func() {
+		defer close(pb.exit)
+		tick := time.NewTicker(time.Duration(period) * time.Second / Rate)
+		defer tick.Stop()
+		for {
+			select {
+			case <-pb.done:
+				return
+			case now := <-tick.C:
+				p.mu.Lock()
+				take := min(len(p.pending), period*Channels)
+				if take > 0 {
+					p.pending = p.pending[take:]
+					if len(p.pending) == 0 {
+						p.pending = nil
+					}
+					p.overlay = max(0, p.overlay-take)
+				}
+				p.mu.Unlock()
+				w := p.written.Add(period)
+				if ringFrames >= 0 {
+					p.ring.Store(&ringReading{written: w, frames: ringFrames, at: now})
+				}
+			}
+		}
+	}()
+	return p
+}
+
+type pacedPlayback struct {
+	once sync.Once
+	done chan struct{}
+	exit chan struct{}
+}
+
+func (*pacedPlayback) Write(b []byte) (int, error) { return len(b), nil }
+func (*pacedPlayback) Delay() (int, error)         { return 0, errors.New("virtual") }
+func (p *pacedPlayback) Close() error {
+	p.once.Do(func() { close(p.done) })
+	<-p.exit
+	return nil
+}
+
 // attachTuning builds what plays t: a chain per lane, or one over both where the set mixes its driver
 // after the tuning, and the curves in front of it.
 func (p *Player) attachTuning(t *asp.Tuning) {

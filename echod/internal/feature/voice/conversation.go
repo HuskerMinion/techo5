@@ -1575,7 +1575,7 @@ func (c *conversation) start(n nextTurn) (started bool) {
 	}
 
 	c.arm(c.listenFor(n))
-	var history, afterAsk time.Duration
+	var history, afterAsk, replyHold time.Duration
 	if preAudio == nil {
 		// A wake word's turn opens a moment after the word was heard (the mute check, the ducking, the
 		// sound queued): the history covers that too.
@@ -1594,7 +1594,10 @@ func (c *conversation) start(n nextTurn) (started bool) {
 			history = min(heard+before, mic.Held)
 			afterAsk = heard
 		} else if !n.replyEnd.IsZero() {
-			history = followUpHistory(slot, n.followUp, max(c.now().Sub(n.replyEnd), 0), c.speakerLatency())
+			sinceEnd := max(c.now().Sub(n.replyEnd), 0)
+			out := c.speakerLatency()
+			history = followUpHistory(slot, n.followUp, sinceEnd, out)
+			replyHold = followUpHold(sinceEnd, out)
 		} else {
 			history = historyFor(slot, n.followUp, n.confirmed, n.waited, heard)
 		}
@@ -1602,7 +1605,7 @@ func (c *conversation) start(n nextTurn) (started bool) {
 			history = sinceChime(history, max(c.now().Sub(n.chimed), 0))
 		}
 	}
-	c.startAudio(slot, n.followUp, hadAudio(n), history, afterAsk, n.chimed, preAudio)
+	c.startAudio(slot, n.followUp, hadAudio(n), history, afterAsk, replyHold, n.chimed, preAudio)
 	// The phrase is logged for a follow-up too, because it is what chose the pipeline — not because
 	// anyone said it.
 	switch {
@@ -1750,6 +1753,9 @@ func (c *conversation) speakReply(url string, early, offered bool) {
 		}
 		return err
 	}
+	// Neither stream.fetch (media.FetchVoice + SpeechStream.Finish) nor stream.play
+	// (SpeechStream.Finish) appends media.Tail — only media.PlaySpeech on the whole-file path above
+	// does — so tail stays 0 on both the early and API-streamed paths.
 	switch {
 	case early:
 		s := newStream(c.speaker.Splices(), c.speaker.Underruns(), wakeword.Buffer(c.slot))
@@ -2231,9 +2237,10 @@ func (c *conversation) listenHistory(name string, d time.Duration) (<-chan []int
 
 // startAudio begins sending microphone frames. The streamer only reads, so it needs no coordination
 // beyond being told to stop. continued is a run that has had the audio up to now already; afterAsk is
-// the tail of history since a confirmed candidate was asked about (#832), zero otherwise. preAudio is
-// non-nil when start already took history and subscribed to live frames ahead of the start request.
-func (c *conversation) startAudio(slot int, followUp, continued bool, history, afterAsk time.Duration, chimed time.Time, preAudio *preOpenedAudio) {
+// the tail of history since a confirmed candidate was asked about (#832), zero otherwise; replyHold
+// is how long live frames must wait for a preceding reply or announcement to clear (#960). preAudio
+// is non-nil when start already took history and subscribed to live frames ahead of the start request.
+func (c *conversation) startAudio(slot int, followUp, continued bool, history, afterAsk, replyHold time.Duration, chimed time.Time, preAudio *preOpenedAudio) {
 	var (
 		ctx    context.Context
 		cancel context.CancelFunc
@@ -2261,7 +2268,7 @@ func (c *conversation) startAudio(slot int, followUp, continued bool, history, a
 		}
 		defer streams.Done()
 		defer listened()
-		c.stream(ctx, be, slot, followUp, continued, id, history, afterAsk, chimed, preAudio)
+		c.stream(ctx, be, slot, followUp, continued, id, history, afterAsk, replyHold, chimed, preAudio)
 	})
 }
 
@@ -2286,7 +2293,7 @@ func hadAudio(n nextTurn) bool { return n.continued && !n.confirmed }
 
 // stream sends microphone frames until it is told to stop. chimed is when the wake sound played, for a
 // turn whose wake word chimed as it was heard (#727), zero for one that chimed as it opened.
-func (c *conversation) stream(ctx context.Context, be backend, slot int, followUp, continued bool, id string, history, afterAsk time.Duration, chimed time.Time, preAudio *preOpenedAudio) {
+func (c *conversation) stream(ctx context.Context, be backend, slot int, followUp, continued bool, id string, history, afterAsk, replyHold time.Duration, chimed time.Time, preAudio *preOpenedAudio) {
 	var (
 		frames      <-chan []int16
 		pre         []int16
@@ -2319,7 +2326,7 @@ func (c *conversation) stream(ctx context.Context, be backend, slot int, followU
 	}
 	hold := holdsForTone(slot, followUp)
 	slog.Info("turn: wake sound", "tone", wakeword.Tones(slot, followUp), "held", hold, "history_ms", len(pre)*1000/mic.Rate)
-	c.pumpWake(ctx, be, slot, followUp, continued, hold, id, ago, afterAsk, pre, wakeSamples, lv, hasLV, frames)
+	c.pumpAudio(ctx, be, slot, followUp, continued, hold, id, ago, afterAsk, replyHold, pre, wakeSamples, lv, hasLV, frames)
 }
 
 // captureLag is how far behind the room the newest frame of the history is when it is handed out: up to
@@ -2347,6 +2354,29 @@ func (c *conversation) speakerLatency() time.Duration {
 	return speaker.DefaultLatency
 }
 
+// followUpClearLag is how long after the last speech sample leaves the speaker's queue the room is
+// still carrying it. With echo cancellation on, the speaker's playback latency (output) is enough;
+// without it, HardwareTail floors output so room tail and driver margin stay out as well (#960).
+func followUpClearLag(output time.Duration) time.Duration {
+	if !config.Get().Microphone.Cancel {
+		return max(output, speaker.HardwareTail)
+	}
+	return output
+}
+
+// followUpHold is how long live microphone frames must wait after a follow-up turn opens so no
+// frame captured before replyEnd + followUpClearLag(output) is forwarded (#960). Live frames lag
+// wall-clock time by captureLag, so live audio must start no earlier than
+// replyEnd + followUpClearLag(output) + captureLag.
+//
+// With echo cancellation on and normal playback latency (65–86 ms), output + captureLag stays below
+// HardwareTail (150 ms), so ClaimSpeech's HardwareTail wait has already cleared this point and this
+// returns 0. Without echo cancellation on a streamed/early reply (tail == 0), or on any output where
+// output + captureLag exceeds sinceEnd, it returns the remaining wait.
+func followUpHold(sinceEnd, output time.Duration) time.Duration {
+	return max(followUpClearLag(output)+captureLag-sinceEnd, 0)
+}
+
 // followUpHistory is how far back a turn opened right after a spoken reply or announcement reaches
 // (#960). sinceEnd is how long ago the last speech sample left the speaker's queue (excluding any
 // trailing silence tail), and output is the speaker's playback latency (Player.Latency).
@@ -2360,11 +2390,7 @@ func (c *conversation) speakerLatency() time.Duration {
 // when the question ends. With a tone, the wake-sound rules hold: no history unless Microphone
 // pre-roll with wake sound is on (with the canceller), and even then never back into the reply.
 func followUpHistory(slot int, followUp bool, sinceEnd, output time.Duration) time.Duration {
-	outLag := output
-	if !config.Get().Microphone.Cancel {
-		outLag = max(outLag, speaker.HardwareTail)
-	}
-	clean := min(chimedAgo(sinceEnd, outLag), mic.Held)
+	clean := min(chimedAgo(sinceEnd, followUpClearLag(output)), mic.Held)
 	if wakeword.Tones(slot, followUp) {
 		if prerollWithSound() {
 			return min(mic.History, clean)
@@ -2490,10 +2516,14 @@ func toneEnds(slot int, followUp bool) time.Duration {
 // which of them answers, is inside it, and what was said after it is history the turn would otherwise
 // drop (without the canceller) or hear while it was still deaf to the sound (with it).
 func (c *conversation) pump(ctx context.Context, be backend, slot int, followUp, continued, hold bool, id string, chimed, afterAsk time.Duration, pre []int16, frames <-chan []int16) {
-	c.pumpWake(ctx, be, slot, followUp, continued, hold, id, chimed, afterAsk, pre, 0, nil, false, frames)
+	c.pumpAudio(ctx, be, slot, followUp, continued, hold, id, chimed, afterAsk, 0, pre, 0, nil, false, frames)
 }
 
 func (c *conversation) pumpWake(ctx context.Context, be backend, slot int, followUp, continued, hold bool, id string, chimed, afterAsk time.Duration, pre []int16, wakeSamples int, lv *agc.AGC, hasLV bool, frames <-chan []int16) {
+	c.pumpAudio(ctx, be, slot, followUp, continued, hold, id, chimed, afterAsk, 0, pre, wakeSamples, lv, hasLV, frames)
+}
+
+func (c *conversation) pumpAudio(ctx context.Context, be backend, slot int, followUp, continued, hold bool, id string, chimed, afterAsk, replyHold time.Duration, pre []int16, wakeSamples int, lv *agc.AGC, hasLV bool, frames <-chan []int16) {
 	buf := make([]byte, 0, mic.FrameSamples*2)
 
 	wakeSamples = min(max(wakeSamples, 0), len(pre))
@@ -2704,12 +2734,19 @@ func (c *conversation) pumpWake(ctx context.Context, be backend, slot int, follo
 	// across the room, so nothing is sent while it is sounding. What the speaker still has queued says
 	// when that is, and hardwareTail is what the driver holds after the queue runs out.
 	// A sound played at the word is waited out for only what is left of it.
+	// A follow-up turn whose preceding reply has not cleared output latency (+ HardwareTail without
+	// the canceller) + captureLag yet waits out replyHold as well (#960).
 	var sounding time.Time
 	switch {
 	case hold && !early:
-		sounding = time.Now().Add(toneEnds(slot, followUp))
+		sounding = clock().Add(toneEnds(slot, followUp))
 	case hold && rest > 0:
-		sounding = time.Now().Add(durationOf(rest))
+		sounding = clock().Add(durationOf(rest))
+	}
+	if replyHold > 0 {
+		if clear := clock().Add(replyHold); sounding.IsZero() || clear.After(sounding) {
+			sounding = clear
+		}
 	}
 	var held int
 
@@ -2754,12 +2791,16 @@ func (c *conversation) pumpWake(ctx context.Context, be backend, slot int, follo
 			}
 
 			if !sounding.IsZero() {
-				if time.Now().Before(sounding) {
+				if clock().Before(sounding) {
 					held += len(frame)
 					continue
 				}
 				sounding = time.Time{}
-				slog.Debug("held the tone back", "ms", held*1000/mic.Rate)
+				if hold {
+					slog.Debug("held the tone back", "ms", held*1000/mic.Rate)
+				} else {
+					slog.Debug("held the reply tail back", "ms", held*1000/mic.Rate)
+				}
 			}
 
 			buf = buf[:0]
