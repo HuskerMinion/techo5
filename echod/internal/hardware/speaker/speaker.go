@@ -1838,8 +1838,12 @@ func clamp(v int32) int16 {
 }
 
 func tone(n Note, level float64) []int16 {
+	peakCap := tonePeakCap()
 	if n.Clip != nil {
-		return n.Clip.render(level)
+		return n.Clip.renderCapped(level, peakCap)
+	}
+	if peakCap > 0 && level > peakCap {
+		level = peakCap
 	}
 	frames := Rate * n.Ms / 1000
 	out := make([]int16, frames*Channels)

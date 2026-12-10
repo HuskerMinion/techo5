@@ -39,8 +39,18 @@ func boardPaths(radar bool, files []string) ([]kctl, map[Output][]kctl, []kctl) 
 }
 
 // The Echo 2nd gen's amplifier hisses for as long as it is awake after a sound (techo5-dot#93), so it
-// sleeps sooner than the other gated boards' (ampIdleAfter).
-func init() { hissingAmp = layout.Radar }
+// sleeps sooner than the other gated boards' (ampIdleAfter). Its speaker supply can also brown out on
+// loud steady tones at the top volume steps with Speaker EQ on (#951), so system tones are capped to
+// radarTonePeak.
+func init() {
+	hissingAmp = layout.Radar
+	tonePeakCap = func() float64 {
+		if layout.Radar() {
+			return radarTonePeak
+		}
+		return 0
+	}
+}
 
 // onRadar picks the Echo 2nd gen's value over the Dot's.
 func onRadar[T any](radar, dot T) T {

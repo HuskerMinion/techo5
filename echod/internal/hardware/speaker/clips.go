@@ -339,12 +339,22 @@ func (c *Clip) ownNote() (Note, bool) {
 // feedback tones' level it plays as it was recorded, louder in proportion to a louder level, and
 // never past full scale, since a recording mixed near the top has nowhere left to go.
 func (c *Clip) render(level float64) []int16 {
+	return c.renderCapped(level, 0)
+}
+
+// renderCapped is render held to peakCap of full scale when peakCap is positive, and never past 0.98
+// of full scale.
+func (c *Clip) renderCapped(level, peakCap float64) []int16 {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.load()
+	ceiling := 0.98
+	if peakCap > 0 && peakCap < ceiling {
+		ceiling = peakCap
+	}
 	gain := level / toneLevel
 	if c.peak > 0 {
-		gain = min(gain, 0.98/c.peak)
+		gain = min(gain, ceiling/c.peak)
 	}
 	if c.last != nil && c.lastGain == gain {
 		return c.last // callers copy it into what they queue (Chime, Bell); nothing writes to it
