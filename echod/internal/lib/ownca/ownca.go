@@ -175,7 +175,7 @@ func Saved() (Authority, error) {
 
 // Save checks a certificate authority's certificate, pasted as PEM, and keeps it in place of any saved
 // before. What it refuses is Check's *RefusedError; anything else is the storage's. changed is false when the
-// one saved is this one already and this process trusts it (Trusting): nothing is written, and there is
+// one saved is this one already and this process trusts it (trusting): nothing is written, and there is
 // nothing to restart for. Saved but not trusted (Trust failed at the start) it is written again, the
 // same, and changed is true: the restart that follows is what has it trusted.
 func Save(text string, now time.Time) (a Authority, changed bool, err error) {
