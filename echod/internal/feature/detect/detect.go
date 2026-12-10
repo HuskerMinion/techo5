@@ -257,7 +257,16 @@ func newDetect() *Detect {
 	e.OnDetect = func(slot int) {
 		c := config.Get()
 		st := phone.Get().State()
-		talking, near := phone.Get().FarEndTalking(), mic.Get().NearOverEcho()
+		var (
+			talking  bool
+			near     bool
+			nearInfo mic.NearOverEchoInfo
+		)
+		if st.Phase != phone.Idle {
+			talking = phone.Get().FarEndTalking()
+			nearInfo = mic.Get().NearOverEchoInfo()
+			near = nearInfo.Near
+		}
 		h := heard{
 			phase:    st.Phase,
 			talkBack: talkback.Get().Busy(),
@@ -294,13 +303,17 @@ func newDetect() *Detect {
 		case routeInterrupt:
 			voice.Get().Interrupt()
 		case routeFarEnd:
-			slog.Info("wake word during a call ignored, the far end was talking", "slot", slot+1)
+			attrs := []any{"slot", slot + 1, "far_end_talking", talking, "erle_db", mic.Get().ERLE(), "near_over_echo", near}
+			attrs = append(attrs, nearInfo.LogAttrs()...)
+			slog.Info("wake word during a call ignored, the far end was talking", attrs...)
 		case routeTurn:
 			if h.phase != phone.Idle {
+				attrs := []any{"slot", slot + 1, "far_end_talking", talking, "erle_db", mic.Get().ERLE(), "near_over_echo", near}
+				attrs = append(attrs, nearInfo.LogAttrs()...)
 				if talking && near {
-					slog.Info("wake word during a call heard over the far end", "slot", slot+1)
+					slog.Info("wake word during a call heard over the far end", attrs...)
 				} else {
-					slog.Info("wake word during a call", "slot", slot+1)
+					slog.Info("wake word during a call", attrs...)
 				}
 			}
 			// Heard here while Home Assistant's engine is listening too (config.OnHA), it still wakes:

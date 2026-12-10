@@ -3,6 +3,7 @@ package mic
 import (
 	"log/slog"
 	"math"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -67,30 +68,85 @@ const refQuiet = 1e-7 * 32768 * 32768 / 4
 const refHold = Rate
 
 const (
-	// nearMinMS is the mean square per sample, at int16 scale, below which the canceller's output
-	// is too quiet to count as near-end speech: about -58 dBFS, above a quiet room's pre-leveler
-	// floor while still hearing speech from across the room (before leveling, speech can sit near
-	// -46 to -51 dBFS).
+	// nearMinMS is the absolute minimum output mean square per sample (at int16 scale, about
+	// -58 dBFS) to count as near-end speech, preventing faint rustles in a dead-quiet room from
+	// triggering.
 	nearMinMS = 1.6e-6 * 32768 * 32768
 
-	// nearOverEcho is how far the built-in canceller's output (residual echo plus near-end speech)
-	// must exceed its echo estimate to count the frame as near-end speech: +3 dB (2x power).
-	nearOverEcho = 2.0
+	// nearMinFloorMS is the lowest value the adaptive room noise floor may drop to (about -64 dBFS),
+	// preventing digital zeros (such as a muted microphone) from collapsing the floor while still
+	// letting quiet across-the-room speech (-46 to -51 dBFS) clear +10 dB over a quiet room.
+	nearMinFloorMS = 4e-7 * 32768 * 32768
+
+	// nearOverFloor is how far output power must exceed the adaptive local room noise floor to
+	// count as near-end speech: +10 dB (10x power), matching phone/call.go's farEndOver.
+	nearOverFloor = 10.0
+
+	// nearFloorFall and nearFloorRise control how fast the adaptive room floor follows the room
+	// per 20 ms frame: quick down (ignoring single muted frames) and slow up (~10% per second,
+	// matching phone/call.go's farEndRise, so speech does not pull the floor up).
+	nearFloorFall = 0.25
+	nearFloorRise = 1.002
+
+	// nearWinFrames is the short sliding window length (20 frames = 400 ms at 20 ms/frame),
+	// aligned with a typical ~0.4 s wake or hang-up word ("Stop"). Comparing output power to
+	// echo-estimate power over this window averages out syllable-by-syllable far-end fluctuations
+	// and naturally spans past the 64 ms filter reach (covering late room tails) without
+	// peak-hold inflation on steady speech.
+	nearWinFrames = 20
+
+	// nearOverLeak is how far the 400 ms output-to-echo ratio must rise above the canceller's
+	// learned pure-echo residual ratio (leak) to count as near-end speech: +6 dB (4x power).
+	nearOverLeak = 4.0
+
+	// nearMinLeak and nearMaxLeak bound the learned pure-echo residual ratio (outWin / estWin
+	// on built-in, outWin / inWin on WebRTC). The floor (-20 dB, making 4*leak = -14 dB) keeps
+	// brief speaker distortion dips on high-ERLE runs from looking like near-end speech, while
+	// still catching quiet near-end speech (-32 to -38 dBFS over loud far-end echo). The ceiling
+	// (-6 dB) caps the converged bar at 0 dB when convergence is marginal (~8 dB ERLE).
+	nearMinLeak     = 0.010 // -20 dB
+	nearMaxLeak     = 0.25  // -6 dB
+	nearDefaultLeak = 0.063 // ~ -12 dB (used before leak is seeded or in stateless frame checks)
+
+	// nearLeakFall, nearLeakRise, and nearLeakRiseSlow control how fast the echo-leakage
+	// baseline tracks the 400 ms window ratio per 20 ms frame: quick down as cancellation
+	// improves, slow up (~+0.9 dB/s) on gradual echo drift below the near-speech bar so word
+	// onsets and brief far-end fluctuations cannot pull the baseline up, and very slow up
+	// (~+0.2 dB/s) while near-end speech is active or held.
+	nearLeakFall     = 0.25
+	nearLeakRise     = 1.004
+	nearLeakRiseSlow = 1.001
 
 	// nearOverRef is the fallback output-to-reference power ratio when the filter has not yet
-	// converged (best ERLE under nearMinERLE): +20 dB (100x power), above the highest physical
-	// speaker-to-mic coupling seen on any board (~+13 dB on Dot 3 at 26 dB mic gain).
+	// reached sustained convergence: +20 dB (100x power), above the highest physical speaker-to-mic
+	// coupling seen on typical Echo hardware (~+13 dB on Dot 3 at 26 dB mic gain).
 	nearOverRef = 100.0
 
-	// nearWebRTCRatio is the fraction of input power surviving WebRTC's canceller (outMS / inMS)
-	// that counts as near-end speech on a converged run: -6 dB (0.25x). WebRTC's suppressor can
-	// attenuate and phase-shift near-end speech, making sample-by-sample (mic - out)^2 unreliable,
-	// while pure far-end echo sits 20-45 dB down (outMS / inMS <= 0.01).
+	// nearWebRTCRatio is the fraction of input (or recent echo-tail) power surviving WebRTC's
+	// canceller that counts as near-end speech on a converged run: -6 dB (0.25x). WebRTC's
+	// suppressor can attenuate and phase-shift near-end speech, making sample-by-sample (mic - out)^2
+	// unreliable, while pure far-end echo sits 20-45 dB down (outMS / inMS <= 0.01).
 	nearWebRTCRatio = 0.25
 
-	// nearMinERLE is the minimum best ERLE (thousandths of a dB, 3 dB) the canceller must have
-	// reached during the current run before its echo estimate is treated as converged.
-	nearMinERLE = 3000
+	// nearTailDecay is the per-20 ms decay factor for the recent echo and reference power envelopes
+	// (-1.55 dB per frame, about -7.7 dB per 100 ms), preventing late room reverberation tails beyond
+	// the 64 ms filter reach from looking like near-end speech right after a loud far-end syllable.
+	nearTailDecay = 0.70
+
+	// nearBuiltinConvDB and nearWebRTCConvDB are the sustained ERLE thresholds (dB) required before
+	// each engine is treated as converged for NearOverEcho. WebRTC's bar (10 dB) sits strictly above
+	// its 6 dB nearWebRTCRatio so 3-6 dB warmup frames cannot false-trigger.
+	nearBuiltinConvDB = 8.0
+	nearWebRTCConvDB  = 10.0
+
+	// nearConvFrames is how many consecutive active frames (300 ms at 20 ms/frame) ERLE must stay
+	// at or above the convergence threshold before marking the canceller converged.
+	nearConvFrames = 15
+
+	// nearConvHold is how long sustained convergence remains valid after the last qualifying frame,
+	// bridging a local user's utterance (whose own energy pulls running ERLE down) without carrying
+	// stale all-time peak ERLE indefinitely.
+	nearConvHold = 5 * time.Second
 
 	// nearFrames is how many consecutive 20 ms frames (40 ms) must show near-end dominance before
 	// NearOverEcho latches, rejecting single-frame clicks or pops.
@@ -100,6 +156,15 @@ const (
 	// span from a wake or stop word's energy peak to its detection firing.
 	nearHold = 1200 * time.Millisecond
 )
+
+// cancelEpoch is the monotonic reference time for nearAt and convAt, avoiding wall-clock NTP steps.
+var cancelEpoch = time.Now()
+
+// monoNS converts t to nanoseconds relative to cancelEpoch (offset by +1 so zero always means unset).
+// When t comes from time.Now(), Go uses its monotonic clock reading and ignores wall-clock adjustments.
+func monoNS(t time.Time) int64 {
+	return t.Sub(cancelEpoch).Nanoseconds() + 1
+}
 
 // canceller subtracts the playback loopback from one fixed acoustic path, and replaces the mix while it
 // runs.
@@ -135,14 +200,87 @@ type canceller struct {
 	// active says whether the last frame had playback in it, which is when any of this happened.
 	active atomic.Bool
 
-	// nearAt is when the canceller last heard near-end energy clearly above its echo estimate, as
-	// Unix nanoseconds (zero is never). nearStreak counts consecutive qualifying frames (reader-only).
+	// nearAt is when the canceller last heard near-end energy clearly above its echo residual, as
+	// monotonic nanoseconds relative to cancelEpoch (zero is never). The remaining near-end fields
+	// are reader-only: streak, adaptive room floor (kept across idle/engine switches), sustained
+	// convergence state, 400 ms sliding power windows, learned echo-leakage baseline, and decaying
+	// echo/reference envelopes.
 	nearAt     atomic.Int64
 	nearStreak int
+	roomFloor  float64
+	floorSet   bool
+	convAt     int64
+	convStreak int
+	tailMS     float64
+	tailRefMS  float64
+	winOut     [nearWinFrames]float64
+	winEst     [nearWinFrames]float64
+	winIn      [nearWinFrames]float64
+	winRef     [nearWinFrames]float64
+	winIdx     int
+	winCount   int
+	leak       float64
+	leakSet    bool
 	now        func() time.Time
+
+	// diagMu guards diag, the latest NearOverEcho diagnostic snapshot published once per 20 ms
+	// frame without heap allocation.
+	diagMu sync.Mutex
+	diag   nearDiag
 
 	// hold counts down the samples still to filter after the loopback went quiet. Reader-only.
 	hold int
+}
+
+type nearDiag struct {
+	outMS     float64
+	estMS     float64
+	outWin    float64
+	estWin    float64
+	tailMS    float64
+	refMS     float64
+	tailRefMS float64
+	roomFloor float64
+	sustained float64
+	converged bool
+	failed    string
+}
+
+// NearOverEchoInfo describes the latest inputs and decision of the canceller's NearOverEcho check,
+// for call hang-up and wake decision logs. All power fields are rounded to 0.1 dBFS (-120 for
+// silence).
+type NearOverEchoInfo struct {
+	Active          bool
+	Near            bool
+	Converged       bool
+	OutDBFS         float64
+	EstDBFS         float64
+	OutWinDBFS      float64
+	EstWinDBFS      float64
+	TailDBFS        float64
+	RefDBFS         float64
+	TailRefDBFS     float64
+	RoomFloorDBFS   float64
+	SustainedERLEDB float64
+	Failed          string
+}
+
+// LogAttrs returns structured slog key-value attributes for every input and the result of the
+// NearOverEcho check.
+func (n NearOverEchoInfo) LogAttrs() []any {
+	return []any{
+		"out_dbfs", n.OutDBFS,
+		"est_dbfs", n.EstDBFS,
+		"out_win_dbfs", n.OutWinDBFS,
+		"est_win_dbfs", n.EstWinDBFS,
+		"tail_dbfs", n.TailDBFS,
+		"ref_dbfs", n.RefDBFS,
+		"tail_ref_dbfs", n.TailRefDBFS,
+		"room_floor_dbfs", n.RoomFloorDBFS,
+		"sustained_erle_db", n.SustainedERLEDB,
+		"converged", n.Converged,
+		"failed", n.Failed,
+	}
 }
 
 // echoFilter is the built-in canceller's filter: aec.Canceller, or on a board with freqCancel the
@@ -198,7 +336,7 @@ func newCascade(taps int) (*cascade, error) {
 	if err != nil {
 		return nil, err
 	}
-	t, err := aec.New(aec.Config{Taps: cascadeTailTaps, Mu: cascadeMu})
+	t, err := aec.New(aec.Config{Taps: cascadeTailTaps, Mu: cascadeMu, NoHold: true})
 	if err != nil {
 		return nil, err
 	}
@@ -270,6 +408,31 @@ func (c *canceller) fitTaps(taps int) {
 	slog.Info("echo cancellation filter length", "from", old.Taps(), "to", taps)
 }
 
+// resetStats clears per-run ERLE, convergence, sliding window, leakage, tail-envelope, and
+// near-end state while preserving the learned local room noise floor.
+func (c *canceller) resetStats() {
+	c.erle.Store(0)
+	c.best.Store(0)
+	c.nearAt.Store(0)
+	c.nearStreak = 0
+	c.convAt = 0
+	c.convStreak = 0
+	c.tailMS = 0
+	c.tailRefMS = 0
+	clear(c.winOut[:])
+	clear(c.winEst[:])
+	clear(c.winIn[:])
+	clear(c.winRef[:])
+	c.winIdx = 0
+	c.winCount = 0
+	c.leak = 0
+	c.leakSet = false
+	floor := max(c.roomFloor, nearMinFloorMS)
+	c.diagMu.Lock()
+	c.diag = nearDiag{roomFloor: floor, failed: "idle"}
+	c.diagMu.Unlock()
+}
+
 // setEngine picks the canceller: "builtin" is the LMS filter above, "webrtc" the helper process.
 // It reports what it settled on: webrtc falls back to builtin when the helper cannot start.
 func (c *canceller) setEngine(name string) string {
@@ -278,6 +441,7 @@ func (c *canceller) setEngine(name string) string {
 		c.ext = nil
 	}
 	c.engine = "builtin"
+	c.resetStats()
 	if name != "webrtc" {
 		return c.engine
 	}
@@ -304,6 +468,7 @@ func (c *canceller) process(mic, ref []int16) ([]int16, float64, error) {
 		c.ext.Close()
 		c.ext = nil
 		c.engine = "builtin"
+		c.resetStats()
 	}
 	f := c.filter.Load()
 	out, err := f.Process(mic, ref)
@@ -331,14 +496,13 @@ func (c *canceller) apply(raw []byte, mic []int16) []int16 {
 		c.hold -= n
 	default:
 		// Nothing to cancel. The filter keeps what it learned: the room has not changed just because
-		// the reply ended, so the next one starts converged rather than from nothing.
+		// the reply ended, so the next one starts converged rather than from nothing. Track the idle
+		// local room noise floor on the same fixed microphone path.
+		c.updateFloor(meanSquare(mic))
 		if c.active.Swap(false) {
 			slog.Info("echo cancellation idle",
 				"best_db", float64(c.best.Load())/1000, "last_db", float64(c.erle.Load())/1000)
-			c.erle.Store(0)
-			c.best.Store(0)
-			c.nearAt.Store(0)
-			c.nearStreak = 0
+			c.resetStats()
 		}
 		return nil
 	}
@@ -362,7 +526,7 @@ func (c *canceller) apply(raw []byte, mic []int16) []int16 {
 	if erle > c.best.Load() {
 		c.best.Store(erle)
 	}
-	c.noteNear(mic, out, c.ref)
+	c.noteNear(mic, out, c.ref, erleDB)
 
 	// The engines hand back a buffer of their own that the next block overwrites, and the caller runs
 	// the denoiser and the leveler over what this returns, so the block is moved somewhere they may
@@ -392,13 +556,21 @@ func blockDBFS(s []int16) float64 {
 	return math.Round(20*math.Log10(rms/32768)*10) / 10
 }
 
-// playing reports whether the loopback carries anything.
-func playing(ref []int16) bool {
+// meanSquare returns the mean square per sample at int16 scale.
+func meanSquare(s []int16) float64 {
+	if len(s) == 0 {
+		return 0
+	}
 	var sum float64
-	for _, v := range ref {
+	for _, v := range s {
 		sum += float64(v) * float64(v)
 	}
-	return len(ref) > 0 && sum/float64(len(ref)) > refQuiet
+	return sum / float64(len(s))
+}
+
+// playing reports whether the loopback carries anything.
+func playing(ref []int16) bool {
+	return len(ref) > 0 && meanSquare(ref) > refQuiet
 }
 
 // referenceInto decodes ch7, the left half of the playback loopback, into dst. ch8 is left alone: on
@@ -431,14 +603,69 @@ func (s *Source) ERLE() float64 {
 	return float64(s.cancel.erle.Load()) / 1000
 }
 
+// msDBFS converts a mean-square power at int16 scale to dBFS rounded to 0.1 dB (-120 for < 1).
+func msDBFS(ms float64) float64 {
+	if ms < 1 {
+		return -120
+	}
+	return math.Round(10*math.Log10(ms/(32768*32768))*10) / 10
+}
+
 // NearOverEcho reports whether the canceller is running and recently heard near-end energy clearly
-// above its echo estimate, so a call's far-end gate can let near-end wake and hang-up words through
+// above its echo residual, so a call's far-end gate can let near-end wake and hang-up words through
 // while the far end is playing (for example a television at the far end, #948).
 func (s *Source) NearOverEcho() bool {
 	if s == nil || s.cancel == nil || !s.cancel.active.Load() {
 		return false
 	}
 	return s.cancel.nearOverEcho(s.cancel.clock())
+}
+
+// NearOverEchoInfo reports the current NearOverEcho decision together with the canceller's latest
+// check inputs (in dBFS), sustained pure-echo ERLE, and which bar failed.
+func (s *Source) NearOverEchoInfo() NearOverEchoInfo {
+	if s == nil || s.cancel == nil {
+		return NearOverEchoInfo{
+			OutDBFS: -120, EstDBFS: -120, OutWinDBFS: -120, EstWinDBFS: -120,
+			TailDBFS: -120, RefDBFS: -120, TailRefDBFS: -120,
+			RoomFloorDBFS: msDBFS(nearMinFloorMS), Failed: "idle",
+		}
+	}
+	c := s.cancel
+	active := c.active.Load()
+	near := active && c.nearOverEcho(c.clock())
+	c.diagMu.Lock()
+	d := c.diag
+	c.diagMu.Unlock()
+	if !active {
+		floor := max(d.roomFloor, nearMinFloorMS)
+		return NearOverEchoInfo{
+			OutDBFS: -120, EstDBFS: -120, OutWinDBFS: -120, EstWinDBFS: -120,
+			TailDBFS: -120, RefDBFS: -120, TailRefDBFS: -120,
+			RoomFloorDBFS: msDBFS(floor), Failed: "idle",
+		}
+	}
+	failed := d.failed
+	if near {
+		failed = "none"
+	} else if failed == "" {
+		failed = "none"
+	}
+	return NearOverEchoInfo{
+		Active:          true,
+		Near:            near,
+		Converged:       d.converged,
+		OutDBFS:         msDBFS(d.outMS),
+		EstDBFS:         msDBFS(d.estMS),
+		OutWinDBFS:      msDBFS(d.outWin),
+		EstWinDBFS:      msDBFS(d.estWin),
+		TailDBFS:        msDBFS(d.tailMS),
+		RefDBFS:         msDBFS(d.refMS),
+		TailRefDBFS:     msDBFS(d.tailRefMS),
+		RoomFloorDBFS:   msDBFS(max(d.roomFloor, nearMinFloorMS)),
+		SustainedERLEDB: math.Round(d.sustained*10) / 10,
+		Failed:          failed,
+	}
 }
 
 func (c *canceller) clock() time.Time {
@@ -448,27 +675,175 @@ func (c *canceller) clock() time.Time {
 	return time.Now()
 }
 
-func (c *canceller) noteNear(mic, out, ref []int16) {
-	if nearOverEchoFrame(mic, out, ref, c.ext != nil, c.best.Load() >= nearMinERLE) {
+func (c *canceller) updateFloor(ms float64) {
+	if ms <= 0 {
+		return
+	}
+	ms = max(ms, nearMinFloorMS)
+	if !c.floorSet {
+		c.roomFloor, c.floorSet = ms, true
+	} else if ms < c.roomFloor {
+		c.roomFloor = max(c.roomFloor+(ms-c.roomFloor)*nearFloorFall, nearMinFloorMS)
+	} else {
+		c.roomFloor = min(ms, c.roomFloor*nearFloorRise+1)
+	}
+	c.diagMu.Lock()
+	c.diag.roomFloor = c.roomFloor
+	c.diagMu.Unlock()
+}
+
+func (c *canceller) noteNear(mic, out, ref []int16, erleDB float64) {
+	if len(out) == 0 || len(mic) < len(out) || len(ref) < len(out) {
+		c.nearStreak = 0
+		return
+	}
+	inMS, outMS, estMS, refMS := framePowers(mic, out, ref)
+
+	now := monoNS(c.clock())
+	external := c.ext != nil
+
+	// Push this frame into the 400 ms sliding window (drift-free sum over <= 20 frames).
+	c.winOut[c.winIdx] = outMS
+	c.winEst[c.winIdx] = estMS
+	c.winIn[c.winIdx] = inMS
+	c.winRef[c.winIdx] = refMS
+	c.winIdx = (c.winIdx + 1) % nearWinFrames
+	if c.winCount < nearWinFrames {
+		c.winCount++
+	}
+	var sumOut, sumEst, sumIn, sumRef float64
+	for i := range c.winCount {
+		sumOut += c.winOut[i]
+		sumEst += c.winEst[i]
+		sumIn += c.winIn[i]
+		sumRef += c.winRef[i]
+	}
+	invWin := 1.0 / float64(c.winCount)
+	outWin := sumOut * invWin
+	estWin := sumEst * invWin
+	inWin := sumIn * invWin
+	refWin := sumRef * invWin
+
+	// Decay the recent echo and reference envelopes for unconverged tail rejection and
+	// echo-free pause detection.
+	c.tailMS *= nearTailDecay
+	c.tailRefMS *= nearTailDecay
+	if refMS > c.tailRefMS {
+		c.tailRefMS = refMS
+	}
+	if !external {
+		if estMS > c.tailMS {
+			c.tailMS = estMS
+		}
+	} else if outMS < nearWebRTCRatio*inMS && inMS > c.tailMS {
+		// On WebRTC, only echo-dominated frames feed the echo-tail envelope so near-end speech
+		// does not raise the bar against itself.
+		c.tailMS = inMS
+	}
+
+	// Only let roomFloor rise during genuine echo-free pauses (silent reference and decayed tail),
+	// so steady residual echo during a loud call cannot lift the room floor and mask near speech.
+	// On the built-in canceller, pulling an existing floor downward while active is always safe
+	// since total output power is at least the local room noise floor.
+	if refMS <= refQuiet && c.tailMS <= nearMinMS {
+		c.updateFloor(outMS)
+	} else if !external && c.floorSet && outMS > 0 && outMS < c.roomFloor {
+		c.updateFloor(outMS)
+	}
+
+	// Update sustained-ERLE convergence while reference is active.
+	minERLE := nearBuiltinConvDB
+	if external {
+		minERLE = nearWebRTCConvDB
+	}
+	if refMS > refQuiet {
+		if erleDB >= minERLE {
+			if c.convStreak < nearConvFrames {
+				c.convStreak++
+			}
+			if c.convStreak >= nearConvFrames {
+				c.convAt = now
+			}
+		} else {
+			c.convStreak = 0
+		}
+	}
+
+	converged := c.convAt != 0 && time.Duration(now-c.convAt) >= 0 && time.Duration(now-c.convAt) < nearConvHold
+
+	denomWin := estWin
+	estReport := estMS
+	if external {
+		denomWin = inWin
+		estReport = inMS
+	}
+
+	// Evaluate against the learned pure-echo leakage baseline before updating it with this frame.
+	evalLeak := nearDefaultLeak
+	if c.leakSet {
+		evalLeak = c.leak
+	}
+	ok, failed := nearEval(outMS, outWin, denomWin, refMS, refWin, external, converged, c.roomFloor, c.tailRefMS, evalLeak)
+	if ok {
 		if c.nearStreak++; c.nearStreak >= nearFrames {
-			c.nearAt.Store(c.clock().UnixNano())
+			c.nearAt.Store(now)
+		} else {
+			failed = "streak"
 		}
 	} else {
 		c.nearStreak = 0
 	}
+
+	// Track the canceller's pure-echo residual ratio over the 400 ms window while reference is
+	// active and ERLE is above the convergence bar: fast fall as cancellation improves, moderate
+	// rise on gradual echo drift below the near-speech bar (outside nearHold), and slow rise
+	// while near-end speech is active or held so a word does not chase its own threshold.
+	if refMS > refQuiet && erleDB >= minERLE && denomWin > nearMinMS {
+		r := min(max(outWin/denomWin, nearMinLeak), nearMaxLeak)
+		recentNear := c.nearAt.Load() != 0 && time.Duration(now-c.nearAt.Load()) >= 0 && time.Duration(now-c.nearAt.Load()) < nearHold
+		if !c.leakSet {
+			c.leak, c.leakSet = r, true
+		} else if r < c.leak {
+			c.leak = max(c.leak+(r-c.leak)*nearLeakFall, nearMinLeak)
+		} else if !recentNear && r <= nearOverLeak*c.leak {
+			c.leak = min(r, c.leak*nearLeakRise)
+		} else {
+			c.leak = min(r, c.leak*nearLeakRiseSlow)
+		}
+	}
+
+	var sustained float64
+	if converged && c.leakSet {
+		sustained = -10 * math.Log10(c.leak)
+	}
+	c.diagMu.Lock()
+	c.diag = nearDiag{
+		outMS:     outMS,
+		estMS:     estReport,
+		outWin:    outWin,
+		estWin:    denomWin,
+		tailMS:    c.tailMS,
+		refMS:     refMS,
+		tailRefMS: c.tailRefMS,
+		roomFloor: max(c.roomFloor, nearMinFloorMS),
+		sustained: sustained,
+		converged: converged,
+		failed:    failed,
+	}
+	c.diagMu.Unlock()
 }
 
 func (c *canceller) nearOverEcho(now time.Time) bool {
 	at := c.nearAt.Load()
-	return at != 0 && now.Sub(time.Unix(0, at)) < nearHold
-}
-
-// nearOverEchoFrame reports whether one canceled frame's output energy clearly exceeds the echo
-// estimate, indicating somebody in this room spoke over the far-end playback.
-func nearOverEchoFrame(mic, out, ref []int16, external, converged bool) bool {
-	if len(out) == 0 || len(mic) < len(out) || len(ref) < len(out) {
+	if at == 0 {
 		return false
 	}
+	d := time.Duration(monoNS(now) - at)
+	return d >= 0 && d < nearHold
+}
+
+// framePowers returns per-sample mean squares of mic, out, echo estimate (mic-out), and ref.
+func framePowers(mic, out, ref []int16) (inMS, outMS, estMS, refMS float64) {
 	var inSq, outSq, diffSq, refSq float64
 	for i, e16 := range out {
 		d := float64(mic[i])
@@ -481,21 +856,72 @@ func nearOverEchoFrame(mic, out, ref []int16, external, converged bool) bool {
 		refSq += r * r
 	}
 	n := float64(len(out))
-	inMS := inSq / n
-	outMS := outSq / n
-	estMS := diffSq / n
-	refMS := refSq / n
+	return inSq / n, outSq / n, diffSq / n, refSq / n
+}
 
-	if outMS <= nearMinMS {
+// nearOverEchoFrame reports whether one canceled frame's output energy clearly exceeds both the
+// local room noise floor and the echo estimate, indicating somebody in this room spoke over active
+// far-end playback.
+func nearOverEchoFrame(mic, out, ref []int16, external, converged bool, roomFloor, tailMS, tailRefMS float64) bool {
+	if len(out) == 0 || len(mic) < len(out) || len(ref) < len(out) {
 		return false
 	}
-	if converged {
-		if external {
-			return outMS >= nearWebRTCRatio*inMS
-		}
-		return outMS > nearOverEcho*estMS
+	inMS, outMS, estMS, refMS := framePowers(mic, out, ref)
+	denom := max(estMS, tailMS)
+	if external {
+		denom = max(inMS, tailMS)
 	}
-	return refMS > 0 && outMS > nearOverRef*refMS
+	ok, _ := nearEval(outMS, outMS, denom, refMS, refMS, external, converged, roomFloor, tailRefMS, nearDefaultLeak)
+	return ok
+}
+
+func nearEval(outMS, outWin, denomWin, refMS, refWin float64, external, converged bool, roomFloor, tailRefMS, leak float64) (bool, string) {
+	// Require active far-end playback in this frame or the 400 ms window so silent idle holds
+	// cannot trigger.
+	if refMS <= refQuiet && refWin <= refQuiet {
+		return false, "ref_quiet"
+	}
+	floor := max(roomFloor, nearMinFloorMS)
+	if outWin <= nearMinMS {
+		return false, "min_out"
+	}
+	if outWin <= nearOverFloor*floor {
+		return false, "room_floor"
+	}
+	if converged {
+		ratio := nearOverLeak * min(max(leak, nearMinLeak), nearMaxLeak)
+		if external {
+			ratio = min(ratio, nearWebRTCRatio)
+		}
+		bar := ratio * denomWin
+		if outWin <= bar {
+			return false, "echo_bar"
+		}
+		if outMS <= nearMinMS {
+			return false, "min_out"
+		}
+		if outMS <= nearOverFloor*floor {
+			return false, "room_floor"
+		}
+		if outMS <= bar {
+			return false, "echo_bar"
+		}
+		return true, "none"
+	}
+	refBar := nearOverRef * max(refWin, tailRefMS)
+	if outWin <= refBar {
+		return false, "ref_bar"
+	}
+	if outMS <= nearMinMS {
+		return false, "min_out"
+	}
+	if outMS <= nearOverFloor*floor {
+		return false, "room_floor"
+	}
+	if outMS <= refBar {
+		return false, "ref_bar"
+	}
+	return true, "none"
 }
 
 // SetCanceling turns echo cancellation on or off. Off is the same signal path the device had before it
@@ -504,6 +930,11 @@ func (s *Source) SetCanceling(on bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.canceling = on
+	if !on && s.cancel != nil {
+		s.cancel.active.Store(false)
+		s.cancel.hold = 0
+		s.cancel.resetStats()
+	}
 }
 
 // SetCancelEngine chooses which canceller runs — "builtin" or "webrtc" — and reports what it

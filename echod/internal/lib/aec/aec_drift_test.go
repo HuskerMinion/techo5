@@ -163,3 +163,397 @@ func TestPartialPathJumpRelearns(t *testing.T) {
 	res := runDrift(t, mic, ref)
 	checkDrift(t, res, 0.10, 15)
 }
+
+// TestDoubleTalkAfterPartialPathJump verifies that the path-change escape does not re-open the
+// #484 double-talk failure: after a partial echo path jump, near-end speech at #484 levels must
+// still come through cleanly and must not blow up the re-learned filter.
+func TestDoubleTalkAfterPartialPathJump(t *testing.T) {
+	h1 := decayingPath(200, 20, 0.6, 14)
+	h2 := decayingPath(200, 60, 0.6, 15)
+	mixed := make([]float64, len(h1))
+	for k := range h1 {
+		mixed[k] = 0.5*h1[k] + 0.5*h2[k]
+	}
+
+	cases := []struct {
+		name        string
+		relearnSec  int
+		dtRefAmp    float64
+		dtNearAmp   float64
+		minCorr     float64
+		recoverSec  int
+		minPostERLE float64
+	}{
+		{
+			// Filter re-learns the jumped path, then sees #484-level quiet far-end (-53 dBFS)
+			// with loud near-end speech (-19 dBFS peak).
+			name:        "after relearn quiet ref",
+			relearnSec:  4,
+			dtRefAmp:    120,
+			dtNearAmp:   7000,
+			minCorr:     0.98,
+			recoverSec:  0,
+			minPostERLE: 15,
+		},
+		{
+			// Filter re-learns the jumped path, then sees a louder call reference (-40 dBFS) with
+			// loud near-end speech so mic/ref power sits below the +20 dB cold-start ceiling and
+			// the converged DTD itself must hold through 3 s of continuous double talk.
+			name:        "after relearn moderate ref",
+			relearnSec:  4,
+			dtRefAmp:    550,
+			dtNearAmp:   7000,
+			minCorr:     0.95,
+			recoverSec:  0,
+			minPostERLE: 15,
+		},
+		{
+			// Double talk at #484 levels arrives while the filter is still escaping and re-learning
+			// right after the partial path jump; voice must survive and the filter must finish
+			// converging once only the far end plays.
+			name:        "during relearn quiet ref",
+			relearnSec:  1,
+			dtRefAmp:    120,
+			dtNearAmp:   7000,
+			minCorr:     0.98,
+			recoverSec:  4,
+			minPostERLE: 15,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			c, err := New(Config{Taps: 1024, Mu: 0.1})
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			const (
+				trainLen = 5 * 16000
+				dtLen    = 3 * 16000
+				afterLen = 1 * 16000
+			)
+			relearnLen := tc.relearnSec * 16000
+			recoverLen := tc.recoverSec * 16000
+
+			// Phase 1: converge on h1, then jump to mixed (0.5*h1 + 0.5*h2).
+			preRef := musicLike(trainLen+relearnLen, 6000, 17)
+			preNoise := noiseAt(len(preRef), 30, 18)
+			before := driftingEcho(preRef[:trainLen], h1, h1, nil, preNoise[:trainLen])
+			afterJump := driftingEcho(preRef, mixed, mixed, nil, preNoise)[trainLen:]
+			preMic := append(before, afterJump...)
+			for i := 0; i < len(preMic); i += frame {
+				if _, err := c.Process(preMic[i:i+frame], preRef[i:i+frame]); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.recoverSec == 0 && c.ERLE() < 15 {
+				t.Fatalf("pre-double-talk ERLE after partial jump is %.1f dB, want at least 15", c.ERLE())
+			}
+
+			// Phase 2: double talk at #484 levels on the post-jump path.
+			dtRef := noiseAt(dtLen, tc.dtRefAmp, 19)
+			dtEcho := echoed(dtRef, mixed)
+			near := speechLike(dtLen, tc.dtNearAmp)
+			dtMic := addSignals(dtEcho, near)
+			dtOut := make([]int16, 0, dtLen)
+			for i := 0; i < dtLen; i += frame {
+				out, err := c.Process(dtMic[i:i+frame], dtRef[i:i+frame])
+				if err != nil {
+					t.Fatal(err)
+				}
+				dtOut = append(dtOut, out...)
+			}
+			const skip = 1600
+			corr := correlation(dtOut[skip:], near[skip:])
+
+			// Phase 3: optional far-end playback to finish converging when double talk interrupted
+			// re-learning, followed by frozen ERLE measurement on the post-jump path.
+			postRef := musicLike(recoverLen+afterLen, 6000, 20)
+			postNoise := noiseAt(len(postRef), 30, 21)
+			postMicAll := driftingEcho(postRef, mixed, mixed, nil, postNoise)
+			for i := 0; i < recoverLen; i += frame {
+				if _, err := c.Process(postMicAll[i:i+frame], postRef[i:i+frame]); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			c.SetAdapting(false)
+			var postMic, postOut []int16
+			for i := recoverLen; i < len(postMicAll); i += frame {
+				out, err := c.Process(postMicAll[i:i+frame], postRef[i:i+frame])
+				if err != nil {
+					t.Fatal(err)
+				}
+				postMic = append(postMic, postMicAll[i:i+frame]...)
+				postOut = append(postOut, out...)
+			}
+			postERLE := erle(postMic, postOut)
+			t.Logf("near voice corr=%.4f, post-DT ERLE=%.1f dB", corr, postERLE)
+
+			if corr < tc.minCorr {
+				t.Fatalf("near-end voice correlation %.4f during double talk, want at least %.2f", corr, tc.minCorr)
+			}
+			if postERLE < tc.minPostERLE {
+				t.Fatalf("post-double-talk ERLE %.1f dB, want at least %.0f", postERLE, tc.minPostERLE)
+			}
+		})
+	}
+}
+
+// chimeSignal builds a 350 ms two-tone chime (such as the 660 + 880 Hz ring/wake chime).
+func chimeSignal(f1, f2, amp float64, ms int) []int16 {
+	const rate = 16000
+	n := rate * ms / 1000
+	out := make([]int16, n)
+	for i := range out {
+		t := float64(i) / rate
+		env := math.Min(1, math.Min(float64(i), float64(n-i))/(rate/100))
+		v := 0.5*math.Sin(2*math.Pi*f1*t) + 0.5*math.Sin(2*math.Pi*f2*t)
+		out[i] = clampInt16(amp * env * v)
+	}
+	return out
+}
+
+// TestChimeThenBroadbandKeepsAdapting verifies that a narrowband chime (350 ms of two tones) does
+// not latch the converged detector and freeze subsequent broadband music playback.
+func TestChimeThenBroadbandKeepsAdapting(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		f1, f2 float64
+	}{
+		{"wake chime 660+880 Hz", 660, 880},
+		{"alternate two tones 440+1320 Hz", 440, 1320},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			chime := chimeSignal(tc.f1, tc.f2, 9000, 350)
+			gap := make([]int16, 16000/10) // 100 ms gap
+			music := musicLike(10*16000, 6000, 31)
+			ref := make([]int16, 0, len(chime)+len(gap)+len(music))
+			ref = append(ref, chime...)
+			ref = append(ref, gap...)
+			ref = append(ref, music...)
+
+			h := decayingPath(200, 20, 0.6, 32)
+			mic := driftingEcho(ref, h, h, nil, noiseAt(len(ref), 30, 33))
+			res := runDrift(t, mic, ref)
+			checkDrift(t, res, 0.05, 30)
+		})
+	}
+}
+
+// speechWithPauses builds broadband speech-like phrases separated by silence pauses longer than the
+// filter window (so reference power and echo-estimate power decay to zero between phrases).
+func speechWithPauses(seconds int, amp float64, seed uint64) []int16 {
+	const (
+		rate   = 16000
+		phrase = 600 * rate / 1000 // 600 ms talking
+		pause  = 400 * rate / 1000 // 400 ms silence
+		cycle  = phrase + pause
+	)
+	n := seconds * rate
+	base := noiseAt(n, amp, seed)
+	out := make([]int16, n)
+	for i := range out {
+		pos := i % cycle
+		if pos >= phrase {
+			continue
+		}
+		// Smooth 10 ms fade on phrase edges and syllable modulation inside.
+		edge := math.Min(1, math.Min(float64(pos), float64(phrase-pos))/(rate/100))
+		syll := 0.6 + 0.4*math.Sin(2*math.Pi*4.0*float64(pos)/rate)
+		out[i] = clampInt16(float64(base[i]) * edge * syll)
+	}
+	return out
+}
+
+// TestSpeechWithPausesKeepsAdapting verifies that phrase onsets after pauses do not freeze a
+// converged filter for 100 ms during the acoustic delay.
+func TestSpeechWithPausesKeepsAdapting(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		delay int
+	}{
+		{"internal speaker delay 30", 30},
+		{"aux speaker delay 200", 200},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ref := speechWithPauses(15, 6000, 41)
+			h := decayingPath(tc.delay+180, tc.delay, 0.6, 42)
+			mic := driftingEcho(ref, h, h, nil, noiseAt(len(ref), 30, 43))
+			res := runDrift(t, mic, ref)
+			checkDrift(t, res, 0.05, 25)
+		})
+	}
+}
+
+// scaledPath scales a dispersive echo path so its squared norm matches couplingDB (dB).
+func scaledPath(n, delay int, couplingDB float64, seed uint64) []float64 {
+	h := decayingPath(n, delay, 1.0, seed)
+	var sumSq float64
+	for _, v := range h {
+		sumSq += v * v
+	}
+	scale := math.Sqrt(math.Pow(10, couplingDB/10) / sumSq)
+	for i := range h {
+		h[i] *= scale
+	}
+	return h
+}
+
+// TestHighCouplingColdStartKeepsAdapting verifies that high physical speaker-to-mic coupling
+// (+13 dB on Echo Dot 3 at 26 dB mic gain, up through +18, +22, and +24 dB at higher mic gain)
+// converges from cold start nearly as quickly as an unprotected NLMS filter without freezing.
+func TestHighCouplingColdStartKeepsAdapting(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		couplingDB  float64
+		refAmp      float64
+		min500msDB  float64
+		min1sDB     float64
+		minSteadyDB float64
+	}{
+		{"dot3 +13 dB coupling", 13, 1400, 5.0, 12.0, 40.0},
+		{"mid-high gain +18 dB coupling", 18, 800, 6.0, 12.0, 40.0},
+		{"high gain +22 dB coupling", 22, 500, 6.0, 12.0, 40.0},
+		{"near-freeze +24 dB coupling", 24, 400, 5.5, 12.0, 40.0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			const totalSec = 5
+			n := totalSec * 16000
+			ref := noiseAt(n, tc.refAmp, 51)
+			h := scaledPath(200, 20, tc.couplingDB, 52)
+			mic := driftingEcho(ref, h, h, nil, noiseAt(n, 20, 53))
+
+			c, err := New(Config{Taps: 1024, Mu: 0.1})
+			if err != nil {
+				t.Fatal(err)
+			}
+			out := make([]int16, 0, n)
+			frames, frozen := 0, 0
+			for i := 0; i+frame <= n; i += frame {
+				got, err := c.Process(mic[i:i+frame], ref[i:i+frame])
+				if err != nil {
+					t.Fatal(err)
+				}
+				out = append(out, got...)
+				frames++
+				if c.dtdHold > 0 {
+					frozen++
+				}
+			}
+			// Measure ERLE in 250-500 ms, 750-1000 ms, and the final second.
+			e500 := erle(mic[4000:8000], out[4000:8000])
+			e1000 := erle(mic[12000:16000], out[12000:16000])
+			eLast := erle(mic[n-16000:n], out[n-16000:n])
+			frozenShare := float64(frozen) / float64(frames)
+			t.Logf("frozen %.1f%%; ERLE 250-500ms=%.1f dB, 750-1000ms=%.1f dB, last=%.1f dB",
+				100*frozenShare, e500, e1000, eLast)
+			if frozenShare > 0.02 {
+				t.Errorf("cold start froze %.1f%% of frames, want <= 2%%", 100*frozenShare)
+			}
+			if e500 < tc.min500msDB {
+				t.Errorf("ERLE at 250-500 ms is %.1f dB, want >= %.1f dB", e500, tc.min500msDB)
+			}
+			if e1000 < tc.min1sDB {
+				t.Errorf("ERLE at 750-1000 ms is %.1f dB, want >= %.1f dB", e1000, tc.min1sDB)
+			}
+			if eLast < tc.minSteadyDB {
+				t.Errorf("steady ERLE is %.1f dB, want >= %.1f dB", eLast, tc.minSteadyDB)
+			}
+		})
+	}
+}
+
+// TestHighCouplingColdStartWithNearEnd verifies that when near-end speech begins 150 ms into a
+// +22 dB cold start (the user talking over the first reply), the lifted cold-start step bound does
+// not let the filter weights blow up, and ERLE after the speech recovers to match aecbase.
+func TestHighCouplingColdStartWithNearEnd(t *testing.T) {
+	const (
+		leadN  = 2400  // 150 ms pure echo cold start
+		dtN    = 32000 // 2 s near-end speech over the reply
+		afterN = 80000 // 5 s far-end playback after speech
+	)
+	h := scaledPath(200, 20, 22, 52)
+	var hNormSq float64
+	for _, v := range h {
+		hNormSq += v * v
+	}
+
+	for _, tc := range []struct {
+		name            string
+		dtRefAmp        float64
+		nearAmp         float64
+		minPost1sERLE   float64
+		minPostLastERLE float64
+	}{
+		{"loud near over reply", 500, 12000, 22.0, 49.0},
+		{"loud near over quiet reply", 120, 7000, 15.0, 49.0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			leadRef := noiseAt(leadN, 500, 81)
+			dtRef := noiseAt(dtN, tc.dtRefAmp, 82)
+			afterRef := noiseAt(afterN, 500, 83)
+			ref := make([]int16, 0, leadN+dtN+afterN)
+			ref = append(ref, leadRef...)
+			ref = append(ref, dtRef...)
+			ref = append(ref, afterRef...)
+
+			echo := driftingEcho(ref, h, h, nil, noiseAt(len(ref), 20, 84))
+			near := speechLike(dtN, tc.nearAmp)
+			mic := make([]int16, len(echo))
+			copy(mic, echo)
+			for i := range dtN {
+				mic[leadN+i] = clampInt16(float64(echo[leadN+i]) + float64(near[i]))
+			}
+
+			c, err := New(Config{Taps: 1024, Mu: 0.1})
+			if err != nil {
+				t.Fatal(err)
+			}
+			out := make([]int16, 0, len(mic))
+			var wAfterDT, wTailAfterDT float64
+			checkedDT := false
+			for i := 0; i+frame <= len(mic); i += frame {
+				got, err := c.Process(mic[i:i+frame], ref[i:i+frame])
+				if err != nil {
+					t.Fatal(err)
+				}
+				out = append(out, got...)
+				if !checkedDT && i+frame >= leadN+dtN {
+					checkedDT = true
+					for k, w := range c.w {
+						wf := float64(w)
+						wAfterDT += wf * wf
+						if delay := c.taps - 1 - k; delay >= len(h) {
+							wTailAfterDT += wf * wf
+						}
+					}
+				}
+			}
+
+			postStart := leadN + dtN
+			ePost1s := erle(mic[postStart+12000:postStart+16000], out[postStart+12000:postStart+16000])
+			ePostLast := erle(mic[len(mic)-16000:], out[len(out)-16000:])
+			t.Logf("||h||^2=%.1f ||w||^2@afterDT=%.1f ||w_tail||^2=%.2f post750-1000ms=%.1f dB postLast=%.1f dB",
+				hNormSq, wAfterDT, wTailAfterDT, ePost1s, ePostLast)
+
+			// Weights must stay bounded relative to the true echo path (no quiet-ref blow-up) and
+			// the taps beyond h must not accumulate significant near-end energy.
+			if wAfterDT > 1.25*hNormSq {
+				t.Errorf("weights blew up during near-end speech: ||w||^2 = %.1f, want <= %.1f (1.25*||h||^2)",
+					wAfterDT, 1.25*hNormSq)
+			}
+			if wTailAfterDT > 0.05*hNormSq {
+				t.Errorf("out-of-path weights grew too large: ||w_tail||^2 = %.2f, want <= %.2f",
+					wTailAfterDT, 0.05*hNormSq)
+			}
+			if ePost1s < tc.minPost1sERLE {
+				t.Errorf("post-speech 750-1000 ms ERLE is %.1f dB, want >= %.1f dB", ePost1s, tc.minPost1sERLE)
+			}
+			if ePostLast < tc.minPostLastERLE {
+				t.Errorf("post-speech steady ERLE is %.1f dB, want >= %.1f dB", ePostLast, tc.minPostLastERLE)
+			}
+		})
+	}
+}

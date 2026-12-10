@@ -1,8 +1,11 @@
 package detect
 
 import (
+	"bytes"
+	"log/slog"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	esphome "github.com/ygelfand/go-esphome-device"
@@ -253,6 +256,38 @@ func TestHangupListens(t *testing.T) {
 	} {
 		if got := hangupListens(c.st); got != c.want {
 			t.Errorf("%+v: listens %v, want %v", c.st, got, c.want)
+		}
+	}
+}
+
+// A hang-up decision log line reports every NearOverEcho check input (in dBFS), sustained ERLE,
+// and which bar failed.
+func TestHangupLogsNearOverEchoDiagnostics(t *testing.T) {
+	var buf bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
+	defer slog.SetDefault(prev)
+
+	if hangUp("stop word") {
+		t.Fatal("hangUp unexpectedly hung up with no call active")
+	}
+	line := buf.String()
+	for _, want := range []string{
+		"stop word ignored",
+		"out_dbfs=",
+		"est_dbfs=",
+		"out_win_dbfs=",
+		"est_win_dbfs=",
+		"tail_dbfs=",
+		"ref_dbfs=",
+		"tail_ref_dbfs=",
+		"room_floor_dbfs=",
+		"sustained_erle_db=",
+		"converged=",
+		"failed=",
+	} {
+		if !strings.Contains(line, want) {
+			t.Errorf("hangUp log line missing %q:\n%s", want, line)
 		}
 	}
 }

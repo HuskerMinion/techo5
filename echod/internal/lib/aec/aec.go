@@ -60,31 +60,84 @@ const (
 	// whereas independent near-end speech pulls it down to P_echo / (P_echo + P_near).
 	dtdCorrSq = 0.65
 
-	// dtdConvergeCorrSq and dtdConvergeRatio are what a filter must reach before its echo estimate
-	// is trusted to detect double talk: strong positive correlation and at least ~6 dB of echo
-	// removed (error power under a quarter of microphone power).
+	// dtdConvergeCorrSq, dtdConvergeRatio, dtdConvergeDwell, and dtdBroadbandRatio are what a
+	// filter must reach before its echo estimate is trusted to detect double talk: strong positive
+	// correlation and at least ~6 dB of echo removed sustained for 100 ms while the reference is
+	// broadband (a 4-tap linear predictor at lags 4, 8, 12, 16 leaves at least 8% residual energy).
+	// Any one- or two-tone chime (such as 660 + 880 Hz) is predicted to under 1% residual and
+	// therefore never latches converged with narrowband weights.
 	dtdConvergeCorrSq = 0.80
 	dtdConvergeRatio  = 0.25
+	dtdConvergeDwell  = 1600
+	dtdBroadbandRatio = 0.08
 
-	// dtdMaxColdGainSq is the microphone-to-reference power ratio above which an unconverged filter
-	// freezes adaptation: +20 dB (100x power), well above the highest physical speaker-to-mic gain
-	// on Echo hardware (~+13 dB at high mic gain), so near-end speech over a quiet far-end call
-	// reference cannot blow up the weights before the filter has learned the room.
-	dtdMaxColdGainSq = 100.0
+	// dtdGainDropRatio is the fraction of the converged echo-path gain (sY / sX) below which a
+	// held-off filter concludes its echo estimate collapsed (for example, broadband playback after
+	// a narrowband chord) and unlatches converged after dtdDivergeLimit samples. During genuine
+	// double talk, y = w*x is independent of near-end speech so sY/sX stays near convGain.
+	dtdGainDropRatio = 0.15
 
-	// dtdColdStepGainSq is the error-to-reference power ratio above which an unconverged filter
-	// scales its step size down inversely with error power, keeping weight updates bounded even on
-	// the first samples of a loud near-end onset.
-	dtdColdStepGainSq = 4.0
+	// dtdEstQuiet is the minimum smoothed echo-estimate power (-60 dBFS) required before a
+	// converged filter counts low correlation toward double talk, preventing phrase onsets (during
+	// acoustic delay) and phrase endings (decaying into room noise) from tripping dtdHold.
+	dtdEstQuiet = 1e-6
 
-	// dtdDivergeLimit is how many samples of error power persistently exceeding 1.5x microphone
-	// power (250 ms at 16 kHz) it takes to conclude the acoustic echo path changed and drop the
-	// converged latch so the filter can re-learn. During genuine double talk on a converged filter,
-	// error power stays at or below microphone power.
+	// dtdOnsetSamples is how many consecutive low-correlation samples (8 ms at 16 kHz, matching the
+	// EMA time constant) a converged filter requires before asserting dtdHold, rejecting brief
+	// onset mismatches while error-power step scaling already bounds updates during those samples.
+	dtdOnsetSamples = 128
+
+	// dtdMaxColdGainSq is the microphone-to-reference power ratio above which adaptation freezes
+	// immediately: +26 dB (400x power), giving ~2 dB headroom for 8 ms power fluctuations over
+	// high-gain physical coupling up to +24 dB while still immediately blocking #484 quiet-ref /
+	// loud-near-end double talk (+28 to +44 dB) before the filter has learned the room.
+	dtdMaxColdGainSq = 400.0
+
+	// dtdColdStepGainSq is the error-to-reference power ratio above which an unconverged (or
+	// NoHold) filter scales its step size down inversely with error power until the filter shows
+	// it is learning real echo: +9 dB (8x power). That keeps weight growth tightly bounded on
+	// uncorrelated near-end speech even below dtdMaxColdGainSq, while high-coupling echo lifts
+	// the bound smoothly as mic-to-estimate correlation proves the signal is echo.
+	dtdColdStepGainSq = 8.0
+
+	// dtdColdEchoMinCorrSq and dtdColdEchoCorrSq define the squared mic-to-estimate correlation
+	// ramp over which an unconverged filter lifts its cold-start step bound from dtdColdStepGainSq
+	// up to c.pD (full Mu, still clamping sudden spikes above pD). From zero weights on pure echo,
+	// normalized correlation grows independently of step size and crosses this band within ~10 ms
+	// even while throttled; uncorrelated near-end speech stays below dtdColdEchoMinCorrSq and
+	// remains tightly throttled.
+	dtdColdEchoMinCorrSq = 0.06
+	dtdColdEchoCorrSq    = 0.18
+
+	// dtdSlowAlpha is the smoothing factor for the slow error-to-estimate correlation used to
+	// distinguish an echo path change from double talk (time constant 4096 samples, 256 ms at
+	// 16 kHz). Averaging over several hundred milliseconds averages out the zero-mean cross-term
+	// of independent near-end speech while tracking persistent over-subtraction after a path shift.
+	dtdSlowAlpha = 1.0 / 4096.0
+
+	// dtdPathChangeCorrSq is the squared negative correlation (sEY² / (sE·sY)) between the error
+	// and the echo estimate above which a frozen, converged filter concludes the echo path changed.
+	// During genuine double talk on a converged filter, e = s is uncorrelated with y (E[e·y] = 0)
+	// regardless of near-end speech loudness; after a partial or full echo path change where the
+	// old path weakens, e = d - y is systematically negatively correlated with y.
+	dtdPathChangeCorrSq = 0.15
+
+	// dtdDivergeLimit is how many samples persistent negative error-to-estimate correlation must
+	// hold (250 ms at 16 kHz) before dropping the converged latch so the filter re-learns at full
+	// speed.
 	dtdDivergeLimit = 4000
+
+	// dtdHoldMuScale is the reduced step-size factor used while a converged filter is held off and
+	// microphone power is within plausible echo range of the reference. It lets the filter slowly
+	// track path changes that preserve the old path intact (where E[e·y] = 0), while error-power
+	// step scaling keeps double-talk weight misadjustment tightly bounded.
+	dtdHoldMuScale = 1.0 / 16.0
 
 	// dtdEps guards correlation and step-scaling denominators against zero and denormals.
 	dtdEps = 1e-12
+
+	// dtdFlush zeroes decaying EMA accumulators before they drift into float64 subnormals on ARM.
+	dtdFlush = 1e-30
 )
 
 // Config is how a Canceller is set up.
@@ -96,14 +149,23 @@ type Config struct {
 	// Mu is how fast it adapts, between 0 and 2, where larger converges sooner and tracks a changing
 	// room better at the cost of more misadjustment. 0.3 is a reasonable default.
 	Mu float64
+
+	// NoHold disables the converged double-talk freeze, keeping only the step-size bound and
+	// loud-near-end freeze. Use it on a short tail filter running behind another canceller (such as
+	// Freq), where the upstream filter's convergence looks like a sudden loss of correlation.
+	NoHold bool
 }
 
 // Canceller is one microphone's filter. It is stateful and streaming: frames have to be given to it
 // in order, and it is not safe for concurrent use. SetAdapting and Adapting are the exception, so
 // that the switch can be thrown from whatever goroutine noticed somebody talking.
 type Canceller struct {
-	mu   float32
-	taps int
+	mu       float32
+	taps     int
+	invN     float64
+	quietPow float32
+	regPow   float32
+	noHold   bool
 
 	// w is the filter. hist holds the reference twice over, so the Taps most recent samples are
 	// always one contiguous slice ending at at+taps.
@@ -122,13 +184,22 @@ type Canceller struct {
 
 	sumD, sumE float64
 
-	// Double-talk detector state (reader goroutine only): fast smoothed powers of the microphone,
-	// echo estimate and error, plus their cross-correlation, a hangover counter, a converged latch,
-	// and a divergence counter to recover after an echo path change.
-	pD, pY, pE, pDY float64
-	dtdHold         int
-	converged       bool
-	diverged        int
+	// Double-talk detector state (reader goroutine only): fast smoothed powers of the reference,
+	// microphone, echo estimate and error, plus their cross-correlation; slower error-to-estimate
+	// statistics for distinguishing echo path changes from double talk; a 4-tap linear predictor
+	// on the reference (only run while unconverged) to reject narrowband chimes; onset/hangover
+	// counters, convergence dwell counter and latch, and a divergence counter.
+	pX, pD, pY, pE, pDY float64
+	sX, sY, sE, sEY     float64
+	predW               [4]float64
+	pPredE              float64
+	convGain            float64
+	convGainAge         int
+	dtdBad              int
+	dtdHold             int
+	convergeCount       int
+	converged           bool
+	diverged            int
 
 	out []int16
 }
@@ -143,10 +214,14 @@ func New(cfg Config) (*Canceller, error) {
 	}
 
 	c := &Canceller{
-		mu:   float32(cfg.Mu),
-		taps: cfg.Taps,
-		w:    make([]float32, cfg.Taps),
-		hist: make([]float32, 2*cfg.Taps),
+		mu:       float32(cfg.Mu),
+		taps:     cfg.Taps,
+		invN:     1.0 / float64(cfg.Taps),
+		quietPow: quiet * float32(cfg.Taps),
+		regPow:   reg * float32(cfg.Taps),
+		noHold:   cfg.NoHold,
+		w:        make([]float32, cfg.Taps),
+		hist:     make([]float32, 2*cfg.Taps),
 	}
 	c.adapting.Store(true)
 	return c, nil
@@ -209,65 +284,219 @@ func (c *Canceller) step(x, d float32) float32 {
 	y := vec.Dot(c.w, win)
 	e := d - y
 
-	df, yf, ef := float64(d), float64(y), float64(e)
-	c.pD += dtdAlpha * (df*df - c.pD)
-	c.pY += dtdAlpha * (yf*yf - c.pY)
-	c.pE += dtdAlpha * (ef*ef - c.pE)
+	xf, df, yf, ef := float64(x), float64(d), float64(y), float64(e)
+	x2, d2, y2, e2 := xf*xf, df*df, yf*yf, ef*ef
+	c.pX += dtdAlpha * (x2 - c.pX)
+	c.pD += dtdAlpha * (d2 - c.pD)
+	c.pY += dtdAlpha * (y2 - c.pY)
+	c.pE += dtdAlpha * (e2 - c.pE)
 	c.pDY += dtdAlpha * (df*yf - c.pDY)
+	if c.pX < dtdFlush {
+		c.pX = 0
+	}
+	if c.pD < dtdFlush {
+		c.pD = 0
+	}
+	if c.pY < dtdFlush {
+		c.pY = 0
+	}
+	if c.pE < dtdFlush {
+		c.pE = 0
+	}
+	if c.pDY > -dtdFlush && c.pDY < dtdFlush {
+		c.pDY = 0
+	}
 
-	if c.pow > quiet*float32(n) {
-		pX := float64(c.pow) / float64(n)
-		corrSq := 0.0
-		if c.pDY > 0 && c.pD > dtdEps && c.pY > dtdEps {
-			corrSq = (c.pDY * c.pDY) / (c.pD * c.pY)
-		}
+	if c.pow > c.quietPow {
+		// Compare microphone power against the larger of the fast-smoothed reference power (same
+		// 8 ms time scale as pD, avoiding dilution on transients) and the window average (which spans
+		// the acoustic delay after a short burst).
+		pRef := max(c.pX, float64(c.pow)*c.invN)
+		loudNear := c.pD > dtdMaxColdGainSq*pRef
 
-		if !c.converged && corrSq >= dtdConvergeCorrSq && c.pE < dtdConvergeRatio*c.pD {
-			c.converged = true
-		}
-
-		if c.converged && c.pE > 1.5*c.pD+dtdEps {
-			if c.diverged++; c.diverged >= dtdDivergeLimit {
-				c.converged = false
-				c.dtdHold = 0
-				c.diverged = 0
+		if c.noHold {
+			if c.adapting.Load() && !loudNear {
+				mu := float64(c.mu)
+				errScale := max(c.pE, 0.1*e2)
+				if limit := dtdColdStepGainSq * pRef; errScale > limit {
+					mu *= limit / errScale
+				}
+				g := float32(mu) * e / (c.pow + c.regPow)
+				vec.AXPY(c.w, g, win)
 			}
-		} else if c.diverged > 0 {
-			c.diverged--
-		}
+		} else {
+			c.sX += dtdSlowAlpha * (x2 - c.sX)
+			c.sY += dtdSlowAlpha * (y2 - c.sY)
+			c.sE += dtdSlowAlpha * (e2 - c.sE)
+			c.sEY += dtdSlowAlpha * (ef*yf - c.sEY)
+			if c.sX < dtdFlush {
+				c.sX = 0
+			}
+			if c.sY < dtdFlush {
+				c.sY = 0
+			}
+			if c.sE < dtdFlush {
+				c.sE = 0
+			}
+			if c.sEY > -dtdFlush && c.sEY < dtdFlush {
+				c.sEY = 0
+			}
 
-		doubleTalk := false
-		if c.converged {
-			doubleTalk = corrSq < dtdCorrSq
-		} else if c.pD > dtdMaxColdGainSq*pX {
-			doubleTalk = true
-		}
+			dy2 := c.pDY * c.pDY
+			dp := c.pD * c.pY
+			posCorr := c.pDY > 0 && c.pD > dtdEps && c.pY > dtdEps
 
-		if doubleTalk {
-			c.dtdHold = dtdHangover
-		} else if c.dtdHold > 0 {
+			broadband := false
+			if !c.converged {
+				broadband = true
+				if n >= 17 {
+					// 4-tap NLMS predictor at lags 4, 8, 12, 16 (well-separated phase for tones).
+					px0, px1, px2, px3 := float64(win[n-5]), float64(win[n-9]), float64(win[n-13]), float64(win[n-17])
+					pe := xf - (c.predW[0]*px0 + c.predW[1]*px1 + c.predW[2]*px2 + c.predW[3]*px3)
+					c.pPredE += dtdAlpha * (pe*pe - c.pPredE)
+					if c.pPredE < dtdFlush {
+						c.pPredE = 0
+					}
+					p4 := px0*px0 + px1*px1 + px2*px2 + px3*px3
+					if p4 > dtdEps {
+						pg := 0.25 * pe / (p4 + 1e-6)
+						c.predW[0] += pg * px0
+						c.predW[1] += pg * px1
+						c.predW[2] += pg * px2
+						c.predW[3] += pg * px3
+					}
+					broadband = c.pPredE >= dtdBroadbandRatio*c.pX
+				}
+
+				if broadband && posCorr && dy2 >= dtdConvergeCorrSq*dp && c.pE < dtdConvergeRatio*c.pD {
+					if c.convergeCount++; c.convergeCount >= dtdConvergeDwell {
+						c.converged = true
+						c.convergeCount = 0
+						if c.sX > dtdEps {
+							c.convGain = c.sY / c.sX
+						} else {
+							c.convGain = c.pY / pRef
+						}
+						c.convGainAge = 0
+					}
+				} else if c.convergeCount > 0 {
+					c.convergeCount--
+				}
+			}
+
+			if loudNear {
+				c.dtdHold = dtdHangover
+				c.dtdBad = 0
+			} else if c.converged {
+				lowCorr := c.pY > dtdEstQuiet && c.pD > quiet && (!posCorr || dy2 < dtdCorrSq*dp)
+				if lowCorr {
+					if c.dtdHold > 0 {
+						c.dtdHold = dtdHangover
+					} else if c.dtdBad++; c.dtdBad >= dtdOnsetSamples {
+						c.dtdHold = dtdHangover
+						c.dtdBad = 0
+					}
+				} else {
+					c.dtdBad = 0
+					if c.dtdHold > 0 {
+						c.dtdHold--
+					} else if c.convGainAge++; c.convGainAge >= 1024 {
+						c.convGainAge = 0
+						if c.sX > dtdEps {
+							c.convGain = c.sY / c.sX
+						}
+					}
+				}
+			} else if c.dtdHold > 0 {
+				c.dtdHold--
+			}
+
+			// A converged filter held off by a path change systematically over-subtracts the old path,
+			// producing a persistent negative correlation between the error and the echo estimate, or
+			// (after a narrowband sound) sees its echo-estimate gain collapse on broadband playback.
+			// Genuine double talk adds independent near-end speech, leaving E[e*y] near zero and sY/sX
+			// unchanged.
+			pathChanged := c.sE > dtdEps && c.sY > dtdEps && c.sEY < 0 &&
+				c.sEY*c.sEY > dtdPathChangeCorrSq*c.sE*c.sY
+			gainCollapsed := c.convGain > 0 && c.sX > dtdEps && c.sY < dtdGainDropRatio*c.convGain*c.sX
+			if c.converged && c.dtdHold > 0 && !loudNear && (pathChanged || gainCollapsed) {
+				if c.diverged++; c.diverged >= dtdDivergeLimit {
+					c.converged = false
+					c.convergeCount = 0
+					c.convGain = 0
+					c.convGainAge = 0
+					c.dtdHold = 0
+					c.dtdBad = 0
+					c.diverged = 0
+				}
+			} else if c.diverged > 0 {
+				c.diverged--
+			}
+
+			if c.adapting.Load() && !loudNear {
+				var mu float64
+				if c.dtdHold == 0 {
+					mu = float64(c.mu)
+					errScale := max(c.pE, 0.1*e2)
+					if c.converged {
+						if c.pY > dtdEps && errScale > c.pY {
+							mu *= c.pY / errScale
+						}
+					} else if limit := dtdColdStepGainSq * pRef; errScale > limit {
+						mu *= c.coldStepScale(limit, errScale, dy2, dp, broadband && posCorr)
+					}
+				} else if c.converged && c.pY > dtdEps {
+					mu = float64(c.mu) * dtdHoldMuScale
+					errScale := max(c.pE, 0.1*e2)
+					if errScale > c.pY {
+						mu *= c.pY / errScale
+					}
+				}
+				if mu > 0 {
+					g := float32(mu) * e / (c.pow + c.regPow)
+					vec.AXPY(c.w, g, win)
+				}
+			}
+		}
+	} else {
+		c.dtdBad = 0
+		if c.dtdHold > 0 {
 			c.dtdHold--
 		}
-
-		if c.adapting.Load() && c.dtdHold == 0 {
-			mu := float64(c.mu)
-			errScale := max(c.pE, 0.1*ef*ef)
-			if c.converged {
-				if c.pY > dtdEps && errScale > c.pY {
-					mu *= c.pY / errScale
-				}
-			} else if limit := dtdColdStepGainSq * pX; errScale > limit {
-				mu *= limit / errScale
-			}
-			g := float32(mu) * e / (c.pow + reg*float32(n))
-			vec.AXPY(c.w, g, win)
+		if c.diverged > 0 {
+			c.diverged--
 		}
 	}
 
-	c.sumD = c.sumD*(1-1.0/erleTau) + df*df
-	c.sumE = c.sumE*(1-1.0/erleTau) + ef*ef
+	c.sumD = c.sumD*(1-1.0/erleTau) + d2
+	c.sumE = c.sumE*(1-1.0/erleTau) + e2
+	if c.sumD < dtdFlush {
+		c.sumD = 0
+	}
+	if c.sumE < dtdFlush {
+		c.sumE = 0
+	}
 
 	return e
+}
+
+// coldStepScale returns the step-size factor for an unconverged filter whose error power exceeds
+// limit, lifting the bound smoothly toward c.pD as positive mic-to-estimate correlation confirms
+// learnable echo on a broadband reference.
+func (c *Canceller) coldStepScale(limit, errScale, dy2, dp float64, echoCandidate bool) float64 {
+	if echoCandidate && c.pE < c.pD && dy2 > dtdColdEchoMinCorrSq*dp {
+		r2 := dy2 / dp
+		if r2 >= dtdColdEchoCorrSq {
+			limit = max(limit, c.pD)
+		} else {
+			u := (r2 - dtdColdEchoMinCorrSq) / (dtdColdEchoCorrSq - dtdColdEchoMinCorrSq)
+			limit = max(limit, u*u*c.pD)
+		}
+	}
+	if errScale > limit {
+		return limit / errScale
+	}
+	return 1
 }
 
 // SetAdapting stops or resumes learning while still canceling with what it has. Freezing is what to
@@ -299,8 +528,11 @@ func (c *Canceller) Reset() {
 	}
 	c.at, c.pow, c.since = 0, 0, 0
 	c.sumD, c.sumE = 0, 0
-	c.pD, c.pY, c.pE, c.pDY = 0, 0, 0, 0
-	c.dtdHold, c.converged, c.diverged = 0, false, 0
+	c.pX, c.pD, c.pY, c.pE, c.pDY = 0, 0, 0, 0, 0
+	c.sX, c.sY, c.sE, c.sEY = 0, 0, 0, 0
+	c.predW = [4]float64{}
+	c.pPredE, c.convGain, c.convGainAge = 0, 0, 0
+	c.dtdBad, c.dtdHold, c.convergeCount, c.converged, c.diverged = 0, 0, 0, false, 0
 }
 
 // Taps is the filter length it was built with.
