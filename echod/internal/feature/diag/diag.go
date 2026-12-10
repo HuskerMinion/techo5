@@ -381,9 +381,9 @@ func (d *Diag) remote() {
 // certificate checks" through tlsskip, alongside the clients that wrap their own transports with it.
 //
 // What is installed here is a tlsskip switch around Go's default transport: one transport that
-// checks certificates and a clone that does not, neither changed after it is built, and turning the
-// switch back off closes idle connections on every skipping transport so nothing carries on over one
-// of them.
+// checks certificates and a clone that does not, neither changed after it is built. Turning the
+// switch back off closes idle connections on every skipping transport: a connection already in use
+// finishes its stream and is not reused afterward.
 //
 // The updater is not part of this either way: it keeps its own client, because an update installs as
 // root and must be believed only when the release key signed it (update/trust.go).

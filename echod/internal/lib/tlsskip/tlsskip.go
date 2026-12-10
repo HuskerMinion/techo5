@@ -4,8 +4,8 @@
 // Each wrapped transport holds two *http.Transport instances: the base transport that verifies
 // certificates, and a clone that skips verification. Neither transport is modified after Wrap
 // returns, and the switch is read once per request. Turning the switch off closes idle connections
-// on every skipping transport created so far so no connection opened while the switch was on is
-// reused afterward.
+// on every skipping transport created so far: a connection already in use (such as an active radio
+// or video stream) finishes its stream and is not reused afterward.
 package tlsskip
 
 import (
@@ -28,7 +28,8 @@ func On() bool {
 }
 
 // Set turns certificate-check skipping on or off. Turning it off closes idle connections on every
-// skipping transport created by Wrap so far.
+// skipping transport created by Wrap so far; a connection already in use finishes its stream and
+// is not reused afterward.
 func Set(on bool) {
 	skip.Store(on)
 	if on {

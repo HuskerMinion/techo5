@@ -17,7 +17,7 @@ func TestTheDefaultTransportIsTheSwitch(t *testing.T) {
 
 // A server with a certificate nothing signed stands in for whatever the device is being pointed at
 // while somebody is debugging. It is refused until the switch is on, taken while it is, and refused
-// again once it is off — and the connections made while it was on do not outlive it.
+// again once it is off — and idle connections made while it was on are not reused afterward.
 func TestCertificatesAreCheckedUnlessTheSwitchIsOn(t *testing.T) {
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = io.WriteString(w, "hello")

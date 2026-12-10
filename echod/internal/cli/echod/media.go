@@ -3,13 +3,14 @@ package echod
 import (
 	"context"
 	"fmt"
-	"github.com/HuskerMinion/techo5/echod/internal/config"
 	"time"
 
 	"github.com/spf13/cobra"
 
+	"github.com/HuskerMinion/techo5/echod/internal/config"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/media"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/speaker"
+	"github.com/HuskerMinion/techo5/echod/internal/lib/tlsskip"
 )
 
 func newMediaCmd() *cobra.Command {
@@ -48,6 +49,10 @@ func newMediaCmd() *cobra.Command {
 			}
 			p.SetVolume(volume)
 			fmt.Fprintf(cmd.OutOrStdout(), "volume step %d of %d\n", volume, config.VolumeSteps)
+
+			// Honor the saved "Skip certificate checks" setting: tools media does not run boot.Run
+			// or diag.Restore, where the daemon normally restores tlsskip.
+			tlsskip.Set(config.Get().Diag.InsecureTLS)
 
 			ctx, stop := context.WithCancel(cmd.Context())
 			defer stop()
