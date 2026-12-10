@@ -978,7 +978,7 @@ func (f *Feature) hideSlideshowItem(id string, advanceNow bool) {
 	}
 	hidden := next.Hidden
 	f.mu.Lock()
-	f.slideshowGen++
+	f.hideGen++
 	var keptEntries []slideshowEntry
 	var keptChildren []hass.Media
 	folders := make(map[string]string, len(f.slideshow.entries))
@@ -2193,7 +2193,7 @@ func (f *Feature) step(dir int) {
 // way back past it would be shut. Called with slideshowStep held.
 func (f *Feature) showSeen(dir int) bool {
 	f.mu.Lock()
-	i, gen := f.slideshow.pos+dir, f.slideshowGen
+	i, gen, hgen := f.slideshow.pos+dir, f.slideshowGen, f.hideGen
 	if i < 0 || i >= len(f.slideshow.hist) {
 		f.mu.Unlock()
 		return false
@@ -2220,7 +2220,7 @@ func (f *Feature) showSeen(dir int) bool {
 	if err != nil {
 		slog.Warn("home: slideshow photo seen before", "id", p.ids[0], "err", err)
 		f.mu.Lock()
-		if dir < 0 && f.slideshowGen == gen && i < len(f.slideshow.hist) {
+		if dir < 0 && f.slideshowGen == gen && f.hideGen == hgen && i < len(f.slideshow.hist) {
 			f.slideshow.hist = slices.Delete(slices.Clone(f.slideshow.hist), i, i+1)
 			if i < f.slideshow.pos {
 				f.slideshow.pos--
@@ -2230,7 +2230,7 @@ func (f *Feature) showSeen(dir int) bool {
 		return false
 	}
 	f.mu.Lock()
-	if f.slideshowGen != gen || img.Rect.Size() != image.Pt(slideshowSize()) {
+	if f.slideshowGen != gen || f.hideGen != hgen || img.Rect.Size() != image.Pt(slideshowSize()) {
 		f.mu.Unlock()
 		return false // the source changed, or the screen's size, while it was fetched
 	}

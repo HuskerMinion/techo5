@@ -295,6 +295,11 @@ type Feature struct {
 	// slideshowGen counts the slideshow's changes of source (changeSlideshow, ResetImmich), so a list
 	// gathered for the source before is not kept for the one after.
 	slideshowGen uint64
+	// hideGen counts photos and folders hidden from the screen (hideSlideshowItem), which rebuild the
+	// shown history: a photo being fetched when one is hidden is dropped (showSeen). Kept apart from
+	// slideshowGen so a hide does not throw away a walk of the library under way (keepGathered filters
+	// Hidden itself).
+	hideGen uint64
 	// slideshowTicks is when slideshowLoop started, its looks every slideshowTick from then; zero
 	// while it is not running.
 	slideshowTicks time.Time

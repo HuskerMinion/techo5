@@ -940,3 +940,43 @@ func TestGatherImmichFailureCountsTowardPartialRetry(t *testing.T) {
 		t.Errorf("browsed age = %v, want ~%v for partialRetry", age, browseEvery-partialRetry)
 	}
 }
+
+// A photo hidden while the library is being walked again does not throw the walk away: the walk's
+// generation stays, and keepGathered leaves the hidden photo out of what it keeps.
+func TestHideKeepsAWalkUnderWay(t *testing.T) {
+	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	sources := []string{"media-source://media_source/local/photos"}
+	if err := config.Set().Home().Slideshow(config.Slideshow{
+		Source: sources[0],
+		Mode:   config.SlideshowScreensaver,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	f := &Feature{}
+	f.buildSlideshowSelect()
+	a, b := sources[0]+"/a.jpg", sources[0]+"/b.jpg"
+	f.slideshow.children = []hass.Media{{ID: a}, {ID: b}}
+	f.slideshow.browsed = time.Now()
+
+	f.mu.Lock()
+	gen := f.slideshowGen
+	f.mu.Unlock()
+	walked := allSlideshowSources(config.Get().Home.Slideshow)
+	f.HideSlideshowPhoto(a)
+	f.mu.Lock()
+	moved := f.slideshowGen != gen
+	f.mu.Unlock()
+	if moved {
+		t.Fatal("hiding a photo moved the walk's generation")
+	}
+	if !f.keepGathered(gen, walked, []slideshowEntry{{Media: hass.Media{ID: a}}, {Media: hass.Media{ID: b}}}, false) {
+		t.Fatal("the walk under way was thrown away by a hide")
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, m := range f.slideshow.children {
+		if m.ID == a {
+			t.Error("the hidden photo came back with the walk")
+		}
+	}
+}
