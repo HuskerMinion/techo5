@@ -3,6 +3,7 @@ package mic
 import (
 	"log/slog"
 	"math"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -356,6 +357,12 @@ func (c *cascade) Process(mic, ref []int16) ([]int16, error) {
 	out, err := c.tail.Process(e, ref)
 	if err != nil {
 		return nil, err
+	}
+	// A muted mic (all zeros) hands on silence, as the single canceller does: the frequency stage's
+	// output is minus its echo estimate, which the tail stage cannot tell from a voice, so playback
+	// would otherwise come out as if the microphone had heard it.
+	if !slices.ContainsFunc(mic, func(v int16) bool { return v != 0 }) {
+		clear(out)
 	}
 	for i := range mic {
 		d, o := float64(mic[i]), float64(out[i])

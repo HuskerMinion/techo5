@@ -197,3 +197,40 @@ func TestCascadeHandoverAndDoubleTalk(t *testing.T) {
 		t.Fatalf("cascade post-DT ERLE %.1f dB, want >= 18 dB", postERLE)
 	}
 }
+
+// A muted mic (all zeros) on the Dot 5's cascade hands on silence while playback goes on, after the
+// filters have learned the room: the frequency stage's minus-estimate must not come out as if heard.
+func TestCascadeMutedMicIsSilent(t *testing.T) {
+	c, err := newCascade(1024)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rng := rand.New(rand.NewSource(7))
+	const frame = 320
+	ref := make([]int16, frame)
+	mic := make([]int16, frame)
+	for f := 0; f < 300; f++ {
+		for i := range ref {
+			ref[i] = int16(rng.NormFloat64() * 3000)
+			mic[i] = ref[i] / 3
+		}
+		if _, err := c.Process(mic, ref); err != nil {
+			t.Fatal(err)
+		}
+	}
+	clear(mic)
+	for f := 0; f < 20; f++ {
+		for i := range ref {
+			ref[i] = int16(rng.NormFloat64() * 3000)
+		}
+		out, err := c.Process(mic, ref)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i, v := range out {
+			if v != 0 {
+				t.Fatalf("frame %d sample %d: a muted mic handed on %d", f, i, v)
+			}
+		}
+	}
+}

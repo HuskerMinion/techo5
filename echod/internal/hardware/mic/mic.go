@@ -497,8 +497,9 @@ func (s *Source) broadcastSelected(raw []byte, cut bool, external *aspResponse) 
 	if s.canceling && s.cancel != nil {
 		if canceled := s.cancel.apply(raw, cancelInput(s.mixer, mics, frame)); canceled != nil {
 			frame = canceled
-			// The canceller still runs on a cut frame so its reference keeps pace, but its output
-			// there is -estimate (the playback itself): a muted mic hands on silence, never that.
+			// The canceller still runs on a cut frame, but raw was cleared before it, the loopback
+			// channel with it, so it soon goes idle; whatever it hands on there is never the
+			// microphone (at most -estimate, the playback itself): a muted mic hands on silence.
 			if cut {
 				clear(frame)
 			}
