@@ -365,10 +365,10 @@ func TestInstalledAddonStatusDots(t *testing.T) {
 			wantWord:  "Running",
 		},
 		{
-			name:      "running with old problem stays green",
-			edit:      func(s *addons.Status) { s.State = addons.StateRunning; s.Problem = "earlier hiccup" },
-			wantClass: "dot ok",
-			wantWord:  "Running",
+			name:      "problem while running is red",
+			edit:      func(s *addons.Status) { s.State = addons.StateRunning; s.Problem = "lost its server" },
+			wantClass: "dot bad",
+			wantWord:  "Has a problem",
 		},
 		{
 			name:      "update offered blue wins over green",
@@ -626,5 +626,42 @@ func TestInstalledAddonFormsReturnToOpenRow(t *testing.T) {
 	}
 	if got := backAddon(base, "../../etc"); got != base {
 		t.Errorf("backAddon(invalid) = %q, want %q", got, base)
+	}
+}
+
+type fakeRowHost struct {
+	words bool
+	hold  string
+}
+
+func (h fakeRowHost) Transcribing(string) bool { return h.words }
+func (h fakeRowHost) WordsSent() bool          { return true }
+func (h fakeRowHost) Holding() string          { return h.hold }
+
+// A problem while running and an add-on wearing the storage are red in a closed row, and what it may do
+// (root, the words said, the screen) shows beside the word, so collapsing the card hides none of it.
+func TestInstalledAddonRowNothingHidden(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		s    addons.Status
+		dot  string
+	}{
+		{"problem while running", addons.Status{State: addons.StateRunning, Problem: "lost its server"}, "bad"},
+		{"wears storage", addons.Status{State: addons.StateRunning, WritesKnown: true, WritesMuch: true}, "bad"},
+		{"writes little", addons.Status{State: addons.StateRunning, WritesKnown: true}, "ok"},
+	} {
+		if dot, word, _ := addonRowStatus(c.s, false); dot != c.dot || word == "" {
+			t.Errorf("%s: dot %q word %q, want dot %q", c.name, dot, word, c.dot)
+		}
+	}
+	s := addons.Status{ID: "x", AsRoot: true}
+	if got := addonRowTags(s, fakeRowHost{}); strings.Count(got, `class="tag"`) != 1 {
+		t.Errorf("root only: tags %q", got)
+	}
+	if got := addonRowTags(s, fakeRowHost{words: true, hold: "x"}); strings.Count(got, `class="tag"`) != 3 {
+		t.Errorf("root, words, screen: tags %q", got)
+	}
+	if got := addonRowTags(addons.Status{ID: "x"}, fakeRowHost{hold: "y"}); got != "" {
+		t.Errorf("another add-on holding the screen tagged this one: %q", got)
 	}
 }

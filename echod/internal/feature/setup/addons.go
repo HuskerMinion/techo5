@@ -357,12 +357,17 @@ func addonRowStatus(s addons.Status, banned bool) (dot, word string, rank int) {
 		return "bad", tr("web_addons_row_banned"), 0
 	case s.Firewall != "":
 		return "bad", tr("web_addons_row_firewall"), 0
-	case s.Problem != "" && s.State != addons.StateRunning:
+	case s.Problem != "" && s.State == addons.StateRunning:
+		return "bad", tr("web_addons_row_problem"), 0
+	case s.Problem != "":
 		word = addonStateWord(s.State)
 		if word == "" {
 			word = tr("web_addons_state_failed")
 		}
 		return "bad", word, 0
+	case s.State == addons.StateRunning && s.WritesKnown && s.WritesMuch:
+		// More than TECHO5 itself writes: it wears the storage (addonWrites).
+		return "bad", tr("web_addons_row_writes"), 0
 	case s.Update != nil:
 		return "upd", trf("web_addons_row_update_s", s.Update.Version), 1
 	case s.State == addons.StateRunning:
@@ -419,8 +424,9 @@ func addonsInstalled(w http.ResponseWriter, token string, f *addons.Feature, ins
 			open = " open"
 		}
 		wordEsc := html.EscapeString(row.word)
-		fmt.Fprintf(w, `<details class="addon" name="addon" id="addon-%s"%s><summary><span class="%s" role="img" aria-label="%s" title="%s"></span><span class="ttl">%s</span><span class="sum">%s</span><span class="ver">%s</span></summary><div class="in">`,
-			html.EscapeString(s.ID), open, dotCls, wordEsc, wordEsc, html.EscapeString(s.Name), wordEsc, verBy)
+		fmt.Fprintf(w, `<details class="addon" name="addon" id="addon-%s"%s><summary><span class="%s" role="img" aria-label="%s" title="%s"></span><span class="ttl">%s</span><span class="sum">%s</span>%s<span class="ver">%s</span></summary><div class="in">`,
+			html.EscapeString(s.ID), open, dotCls, wordEsc, wordEsc, html.EscapeString(s.Name), wordEsc,
+			addonRowTags(s, addonhost.Get()), verBy)
 		fmt.Fprintf(w, `<p class="note" style="margin:.2rem 0">%s</p>`, verBy)
 		state := addonStateWord(s.State)
 		if !s.Enabled && s.State == addons.StateStopped {
@@ -515,6 +521,36 @@ func addonsInstalled(w http.ResponseWriter, token string, f *addons.Feature, ins
 			trf("web_addons_remove_s", html.EscapeString(s.Name)), addonCloseButton())
 	}
 	fmt.Fprint(w, `</div>`)
+}
+
+// addonRowTags is what a closed row says besides its word about what the add-on may do: run as root,
+// get the words said, hold the screen. None is a problem, so none colors the dot, but each was on the
+// card at a glance before the rows were collapsed, and stays there.
+func addonRowTags(s addons.Status, h interface {
+	transcriber
+	screenHolder
+}) string {
+	var tags []string
+	if s.AsRoot {
+		tags = append(tags, tr("web_addons_tag_root"))
+	}
+	if h.Transcribing(s.ID) {
+		tags = append(tags, tr("web_addons_tag_words"))
+	}
+	if holdsScreenOrPanel(s.ID, h) {
+		tags = append(tags, tr("web_addons_tag_screen"))
+	}
+	if len(tags) == 0 {
+		return ""
+	}
+	// Outside the word's span, which cuts a long word short: the tags are never the part cut.
+	var b strings.Builder
+	b.WriteString(`<span class="tags">`)
+	for _, t := range tags {
+		fmt.Fprintf(&b, `<span class="tag">%s</span>`, html.EscapeString(t))
+	}
+	b.WriteString(`</span>`)
+	return b.String()
 }
 
 // transcriber is the add-on API as an add-on's card asks it whether the add-on gets the words said

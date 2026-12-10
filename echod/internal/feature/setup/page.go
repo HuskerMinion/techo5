@@ -455,7 +455,8 @@ func (f *Feature) save(w http.ResponseWriter, r *http.Request) {
 	} else {
 		alsoOnSave(r, token, what) // and on the devices ticked on the card (alsoon.go)
 	}
-	if sectionOf(what) == "addons" {
+	// A removed add-on is gone from the installed rows, and its catalog row would open in their place.
+	if sectionOf(what) == "addons" && (what != "addon-remove" || problem != "") {
 		to = backAddon(to, r.PostFormValue("id"))
 	}
 	http.Redirect(w, r, to, http.StatusSeeOther)

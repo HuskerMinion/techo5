@@ -224,7 +224,7 @@ func head(w http.ResponseWriter) {
  .btns form{display:inline}
  .st{display:flex;gap:.7rem;align-items:baseline;margin:.5rem 0} .st:first-of-type{margin-top:0} .st:last-of-type{margin-bottom:0}
  .dot{flex:none;width:.65rem;height:.65rem;border-radius:50%%;background:var(--dim);transform:translateY(.05rem)}
- .dot.ok{background:var(--ok)} .dot.bad{background:var(--bad)} .dot.upd{background:var(--upd)}
+ .dot.ok{background:var(--ok)} .dot.bad{background:var(--bad)} .dot.upd{background:var(--upd)}details.addon>summary .tags{flex:none;white-space:nowrap}details.addon>summary .tag{font-size:.8em;color:var(--dim);border:1px solid var(--line);border-radius:.6em;padding:0 .4em;margin-left:.3em}
  .top{display:flex;justify-content:space-between;align-items:flex-start;gap:1rem} .top form{flex:none}
  span.busy{margin-left:.6rem} button:disabled{opacity:.6;cursor:default}
  label.show{margin:.3rem 0 0} label.show[hidden]{display:none} p.secret{margin:.2rem 0 .6rem} p.secret label{margin:0}
