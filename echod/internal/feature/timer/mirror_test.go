@@ -480,3 +480,63 @@ func TestAPausedTimerStaysPausedWhenItsStandInStarts(t *testing.T) {
 		t.Errorf("after the answer: running %v, stand-in %q, want paused with 01HA", c.active, c.ha)
 	}
 }
+
+// Timers added or canceled right after Home Assistant reconnects wait for Keep's delayed listSync
+// instead of asking before Home Assistant's timer_list is ready.
+func TestAddAndDropWaitForKeepsSyncDelay(t *testing.T) {
+	waitForSync := func(t *testing.T, a *asked, after int) component.Call {
+		t.Helper()
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) {
+			calls := a.all()
+			if len(calls) > after {
+				return calls[after]
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		t.Fatalf("delayed listSync did not run (calls=%d, want > %d)", len(a.all()), after)
+		return component.Call{}
+	}
+
+	t.Run("listAdd", func(t *testing.T) {
+		ts, a := mirroring(t, listUnknown)
+		listSyncDelay = 80 * time.Millisecond
+		ts.Keep()
+		ts.Start("Pasta", 5*time.Minute)
+		if calls := a.all(); len(calls) != 0 {
+			t.Fatalf("listAdd synced during listQuiet: %+v", calls)
+		}
+		probe := waitForSync(t, a, 0)
+		if probe.Service != "timer_list.get_timers" {
+			t.Fatalf("delayed sync called %s, want timer_list.get_timers", probe.Service)
+		}
+		answerList(probe)
+		if c := a.last(t); c.Service != "timer_list.create_timer" || c.Data["name"] != "Pasta" {
+			t.Errorf("delayed sync did not add Pasta: %+v", c)
+		}
+	})
+
+	t.Run("listDrop", func(t *testing.T) {
+		ts, a := mirroring(t, listOn)
+		id := ts.Start("Gone", 5*time.Minute)
+		answer(a.last(t), "01GONE")
+		listSyncDelay = 80 * time.Millisecond
+		ts.Keep()
+		before := len(a.all())
+		if !ts.Cancel(id) {
+			t.Fatal("timer was not canceled")
+		}
+		if calls := a.all()[before:]; len(calls) != 0 {
+			t.Fatalf("listDrop synced during listQuiet: %+v", calls)
+		}
+		probe := waitForSync(t, a, before)
+		if probe.Service != "timer_list.get_timers" {
+			t.Fatalf("delayed sync called %s, want timer_list.get_timers", probe.Service)
+		}
+		resp, _ := json.Marshal(`["01GONE"]|["active"]|[300.0]`)
+		probe.Reply(resp, nil)
+		if c := a.last(t); c.Service != "timer_list.cancel_timer" || c.Data["timer_id"] != "01GONE" {
+			t.Errorf("delayed sync did not cancel 01GONE: %+v", c)
+		}
+	})
+}

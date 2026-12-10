@@ -8,9 +8,11 @@ import (
 	"image/color"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 	"unicode/utf8"
@@ -619,5 +621,322 @@ func TestTheSetupBoxKeepsAnExcludeWithACommaWhole(t *testing.T) {
 	got := ParseSlideshowExcludeLines("2019/Trips, Summer\r\n/Old/\n")
 	if !slices.Equal(got, []string{"2019/Trips, Summer", "Old"}) {
 		t.Errorf("got %q", got)
+	}
+}
+
+// blockingImmich serves wide1, wide2 and wide3 and pauses a chosen asset fetch until release is
+// called, signaling started once the request reaches the server.
+func blockingImmich(t *testing.T) (string, func(id string) (started <-chan struct{}, release func())) {
+	t.Helper()
+	photos := map[string][]byte{
+		wide1: solidJPEG(t, 400, 300, color.RGBA{30, 200, 30, 255}),
+		wide2: solidJPEG(t, 400, 300, color.RGBA{30, 30, 200, 255}),
+		wide3: solidJPEG(t, 400, 300, color.RGBA{200, 30, 30, 255}),
+	}
+	var mu sync.Mutex
+	var blockID string
+	var started, release chan struct{}
+	arm := func(id string) (<-chan struct{}, func()) {
+		s := make(chan struct{})
+		r := make(chan struct{})
+		mu.Lock()
+		blockID, started, release = id, s, r
+		mu.Unlock()
+		var once sync.Once
+		return s, func() { once.Do(func() { close(r) }) }
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("size") != "preview" {
+			http.NotFound(w, r)
+			return
+		}
+		id := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/api/assets/"), "/thumbnail")
+		mu.Lock()
+		var s, rel chan struct{}
+		if blockID != "" && id == blockID {
+			s, rel = started, release
+			blockID = ""
+		}
+		mu.Unlock()
+		if s != nil {
+			close(s)
+			<-rel
+		}
+		if b, ok := photos[id]; ok {
+			_, _ = w.Write(b)
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	t.Cleanup(srv.Close)
+	return srv.URL, arm
+}
+
+// Hiding a photo bumps slideshowGen so a showSeen fetch in flight drops its result instead of
+// putting the just-hidden photo back on screen with a stale history position, while hiding the
+// photo on screen still moves on to the next one.
+func TestHideDropsInFlightShowSeen(t *testing.T) {
+	letLoopback(t)
+	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	srvURL, arm := blockingImmich(t)
+	if err := config.Set().Home().Immich(config.Immich{Server: srvURL, Key: testKey}); err != nil {
+		t.Fatal(err)
+	}
+	if err := config.Set().Home().Slideshow(config.Slideshow{
+		Source:  ImmichAll,
+		Mode:    config.SlideshowScreensaver,
+		InOrder: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	f := &Feature{}
+	f.buildSlideshowSelect()
+	f.slideshow.children = []hass.Media{mediaOf(wide1), mediaOf(wide2), mediaOf(wide3)}
+	f.slideshow.browsed = time.Now()
+
+	f.advanceSlideshow()
+	due(f)
+	f.advanceSlideshow()
+	if got := shownNow(f); !slices.Equal(got, []string{wide2}) {
+		t.Fatalf("shown %v, want [%s]", got, wide2)
+	}
+
+	started, release := arm(wide1)
+	defer release()
+	done := make(chan bool, 1)
+	go func() {
+		slideshowStep.Lock()
+		defer slideshowStep.Unlock()
+		done <- f.showSeen(-1)
+	}()
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("showSeen did not start fetching the earlier photo")
+	}
+
+	f.hideSlideshowItem(immichAssetPrefix+wide1, false)
+	release()
+
+	if ok := <-done; ok {
+		t.Error("showSeen committed a photo hidden while its fetch was in flight")
+	}
+	if got := shownNow(f); !slices.Equal(got, []string{wide2}) {
+		t.Errorf("shown %v after dropping stale showSeen, want [%s]", got, wide2)
+	}
+	f.mu.Lock()
+	histLen, pos := len(f.slideshow.hist), f.slideshow.pos
+	f.mu.Unlock()
+	if histLen != 1 || pos != 0 {
+		t.Errorf("history len=%d pos=%d after hide, want len=1 pos=0", histLen, pos)
+	}
+
+	// Hiding the photo on screen with advanceNow still moves on to the next photo.
+	f.HideSlideshowPhoto(immichAssetPrefix + wide2)
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if slices.Equal(shownNow(f), []string{wide3}) {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Errorf("HideSlideshowPhoto did not move on to %s: shown=%v", wide3, shownNow(f))
+}
+
+// showMemorySlide rechecks slideshowGen, Memories and Hidden after fetching so a collage or single
+// memory slide whose source changed, whose Memories setting was turned off, or whose photo was
+// hidden in flight is dropped.
+func TestShowMemorySlideRechecksAfterFetch(t *testing.T) {
+	setup := func(t *testing.T, slide memorySlide) (*Feature, func(id string) (<-chan struct{}, func())) {
+		t.Helper()
+		letLoopback(t)
+		config.Use(filepath.Join(t.TempDir(), "state.json"))
+		srvURL, arm := blockingImmich(t)
+		if err := config.Set().Home().Immich(config.Immich{Server: srvURL, Key: testKey}); err != nil {
+			t.Fatal(err)
+		}
+		if err := config.Set().Home().Slideshow(config.Slideshow{
+			Source:   ImmichAll,
+			Mode:     config.SlideshowScreensaver,
+			InOrder:  true,
+			Memories: true,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		f := &Feature{}
+		f.buildSlideshowSelect()
+		f.slideshow.children = []hass.Media{mediaOf(wide1), mediaOf(wide2)}
+		f.slideshow.browsed = time.Now()
+		f.slideshow.memoriesQueue = []memorySlide{slide}
+		return f, arm
+	}
+
+	collageSlide := memorySlide{
+		Collage: true,
+		Entries: []slideshowEntry{
+			{Media: mediaOf(wide1), Folder: ImmichAll},
+			{Media: mediaOf(wide2), Folder: ImmichAll},
+		},
+		Years: []int{2023, 2021},
+	}
+	singleSlide := memorySlide{
+		Collage:  false,
+		Entries:  []slideshowEntry{{Media: mediaOf(wide1), Folder: ImmichAll}},
+		YearsAgo: 3,
+	}
+
+	cases := []struct {
+		name   string
+		slide  memorySlide
+		mutate func(t *testing.T, f *Feature)
+	}{
+		{
+			name:  "collage dropped when generation changes",
+			slide: collageSlide,
+			mutate: func(t *testing.T, f *Feature) {
+				f.SetSlideshowSource(LocalPhotos)
+			},
+		},
+		{
+			name:  "collage dropped when memories turned off",
+			slide: collageSlide,
+			mutate: func(t *testing.T, f *Feature) {
+				f.SetSlideshowMemories(false)
+			},
+		},
+		{
+			name:  "collage dropped when photo hidden",
+			slide: collageSlide,
+			mutate: func(t *testing.T, f *Feature) {
+				s := config.Get().Home.Slideshow
+				s.Hidden = []string{immichAssetPrefix + wide2}
+				if err := config.Set().Home().Slideshow(s); err != nil {
+					t.Fatal(err)
+				}
+			},
+		},
+		{
+			name:  "single memory dropped when generation changes",
+			slide: singleSlide,
+			mutate: func(t *testing.T, f *Feature) {
+				f.SetSlideshowSource(LocalPhotos)
+			},
+		},
+		{
+			name:  "single memory dropped when memories turned off",
+			slide: singleSlide,
+			mutate: func(t *testing.T, f *Feature) {
+				f.SetSlideshowMemories(false)
+			},
+		},
+		{
+			name:  "single memory dropped when photo hidden",
+			slide: singleSlide,
+			mutate: func(t *testing.T, f *Feature) {
+				s := config.Get().Home.Slideshow
+				s.Hidden = []string{immichAssetPrefix + wide1}
+				if err := config.Set().Home().Slideshow(s); err != nil {
+					t.Fatal(err)
+				}
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f, arm := setup(t, tc.slide)
+			started, release := arm(wide1)
+			defer release()
+			h := config.Get().Home.Slideshow
+			done := make(chan bool, 1)
+			go func() {
+				done <- f.advanceMemory(h, time.Now())
+			}()
+			select {
+			case <-started:
+			case <-time.After(2 * time.Second):
+				t.Fatal("showMemorySlide did not start fetching")
+			}
+			tc.mutate(t, f)
+			release()
+			if ok := <-done; ok {
+				t.Errorf("%s: showMemorySlide committed stale result", tc.name)
+			}
+			f.mu.Lock()
+			img, shown, years := f.slideshow.image, slices.Clone(f.slideshow.shown), slices.Clone(f.slideshow.collageYears)
+			f.mu.Unlock()
+			if img != nil || len(shown) != 0 || len(years) != 0 {
+				t.Errorf("%s: stale memory written to screen (img=%v shown=%v years=%v)", tc.name, img != nil, shown, years)
+			}
+		})
+	}
+
+	// Unchanged: both collage and single memory slides still commit normally.
+	for _, tc := range []struct {
+		name  string
+		slide memorySlide
+	}{
+		{"collage commits when unchanged", collageSlide},
+		{"single memory commits when unchanged", singleSlide},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, _ := setup(t, tc.slide)
+			if !f.advanceMemory(config.Get().Home.Slideshow, time.Now()) {
+				t.Fatalf("%s: expected memory slide to show", tc.name)
+			}
+			if len(shownNow(f)) == 0 {
+				t.Errorf("%s: nothing shown", tc.name)
+			}
+		})
+	}
+}
+
+// An Immich source failing during gatherSlideshowFull counts in scan.Failed so ensureSlideshowGathered
+// schedules a partialRetry instead of waiting browseEvery.
+func TestGatherImmichFailureCountsTowardPartialRetry(t *testing.T) {
+	letLoopback(t)
+	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	oldDir := PhotosDir
+	PhotosDir = t.TempDir()
+	t.Cleanup(func() { PhotosDir = oldDir })
+	if err := os.WriteFile(filepath.Join(PhotosDir, "ok.jpg"), solidJPEG(t, 40, 30, red), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	failSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "immich down", http.StatusInternalServerError)
+	}))
+	t.Cleanup(failSrv.Close)
+	if err := config.Set().Home().Immich(config.Immich{Server: failSrv.URL, Key: testKey}); err != nil {
+		t.Fatal(err)
+	}
+	h := config.Slideshow{
+		Source:  LocalPhotos,
+		Sources: []string{ImmichAll},
+		Mode:    config.SlideshowBackground,
+	}
+	if err := config.Set().Home().Slideshow(h); err != nil {
+		t.Fatal(err)
+	}
+
+	entries, scan, err := gatherSlideshowFull(h)
+	if err != nil {
+		t.Fatalf("gatherSlideshowFull: %v", err)
+	}
+	if len(entries) != 1 {
+		t.Fatalf("got %d entries, want 1 local photo", len(entries))
+	}
+	if scan.Failed != 1 {
+		t.Errorf("scan.Failed = %d, want 1", scan.Failed)
+	}
+
+	f := &Feature{}
+	if !f.ensureSlideshowGathered(h) {
+		t.Fatal("ensureSlideshowGathered returned false")
+	}
+	f.mu.Lock()
+	age := time.Since(f.slideshow.browsed)
+	f.mu.Unlock()
+	if age < browseEvery-2*partialRetry {
+		t.Errorf("browsed age = %v, want ~%v for partialRetry", age, browseEvery-partialRetry)
 	}
 }

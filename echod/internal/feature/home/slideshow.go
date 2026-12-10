@@ -978,6 +978,7 @@ func (f *Feature) hideSlideshowItem(id string, advanceNow bool) {
 	}
 	hidden := next.Hidden
 	f.mu.Lock()
+	f.slideshowGen++
 	var keptEntries []slideshowEntry
 	var keptChildren []hass.Media
 	folders := make(map[string]string, len(f.slideshow.entries))
@@ -2016,6 +2017,7 @@ func (f *Feature) advanceMemory(h config.Slideshow, now time.Time) bool {
 			f.mu.Unlock()
 			return false
 		}
+		gen := f.slideshowGen
 		slide := f.slideshow.memoriesQueue[0]
 		f.slideshow.memoriesQueue = f.slideshow.memoriesQueue[1:]
 		if len(f.slideshow.memoriesQueue) == 0 {
@@ -2024,14 +2026,43 @@ func (f *Feature) advanceMemory(h config.Slideshow, now time.Time) bool {
 			f.slideshow.memoriesLastRun = now
 		}
 		f.mu.Unlock()
-		if f.showMemorySlide(h, slide) {
+		if f.showMemorySlide(h, gen, slide) {
 			return true
 		}
 	}
 	return false
 }
 
-func (f *Feature) showMemorySlide(h config.Slideshow, slide memorySlide) bool {
+// memorySlideOK reports whether a memory slide fetched under generation gen may still be committed
+// to the screen: the slideshow generation has not moved on, Memories is still on, the screen size
+// still matches, and none of the slide's photos were hidden while it fetched. Call with f.mu held.
+func (f *Feature) memorySlideOK(gen uint64, ids []string, entries []slideshowEntry, img *image.RGBA) bool {
+	cur := config.Get().Home.Slideshow
+	if f.slideshowGen != gen || !cur.Memories || img.Rect.Size() != image.Pt(slideshowSize()) {
+		return false
+	}
+	if len(cur.Hidden) == 0 {
+		return true
+	}
+	for _, id := range ids {
+		folder := ""
+		for _, e := range entries {
+			if e.Media.ID == id {
+				folder = e.Folder
+				break
+			}
+		}
+		if folder == "" {
+			folder = f.photoFolderLocked(id)
+		}
+		if matchesHidden(id, folder, cur.Hidden) {
+			return false
+		}
+	}
+	return true
+}
+
+func (f *Feature) showMemorySlide(h config.Slideshow, gen uint64, slide memorySlide) bool {
 	if len(slide.Entries) == 0 {
 		return false
 	}
@@ -2048,6 +2079,10 @@ func (f *Feature) showMemorySlide(h config.Slideshow, slide memorySlide) bool {
 		}
 		years := slide.Years
 		f.mu.Lock()
+		if !f.memorySlideOK(gen, usedIDs, slide.Entries, img) {
+			f.mu.Unlock()
+			return false
+		}
 		f.slideshow.prev, f.slideshow.image, f.slideshow.at = f.slideshow.image, img, time.Now()
 		f.slideshow.shown, f.slideshow.tileRects, f.slideshow.captions, f.slideshow.collageYears = usedIDs, tiles, nil, years
 		f.remember(shownPhoto{ids: usedIDs, collageYears: years})
@@ -2074,6 +2109,10 @@ func (f *Feature) showMemorySlide(h config.Slideshow, slide memorySlide) bool {
 	img := fitShown([]image.Image{src}, h.WholePhoto)
 	tiles := shownTileRects(1, img.Rect)
 	f.mu.Lock()
+	if !f.memorySlideOK(gen, ids, slide.Entries, img) {
+		f.mu.Unlock()
+		return false
+	}
 	f.slideshow.prev, f.slideshow.image, f.slideshow.at = f.slideshow.image, img, time.Now()
 	f.slideshow.shown, f.slideshow.tileRects, f.slideshow.captions, f.slideshow.collageYears = ids, tiles, caps, nil
 	f.remember(shownPhoto{ids: ids, caps: caps})
@@ -2616,6 +2655,7 @@ func gatherSlideshowFull(h config.Slideshow) ([]slideshowEntry, SlideshowScan, e
 				if firstErr == nil {
 					firstErr = err
 				}
+				failed++
 				continue
 			}
 			succeeded++

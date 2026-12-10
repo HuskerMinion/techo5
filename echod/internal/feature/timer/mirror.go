@@ -155,9 +155,13 @@ func (t *Timers) listAdd(id string) {
 	}
 	switch t.listState {
 	case listUnknown:
-		// Not asked yet: the question that finds out adds it with the rest.
+		// Not asked yet: the question that finds out adds it with the rest. While Home Assistant is
+		// still settling after connecting, leave it for Keep's delayed listSync.
+		syncNow := !time.Now().Before(t.listQuiet)
 		t.mu.Unlock()
-		t.listSync()
+		if syncNow {
+			t.listSync()
+		}
 		return
 	case listAsking, listOff:
 		t.mu.Unlock()
@@ -263,15 +267,18 @@ func (t *Timers) listDrop(haID string) {
 	}
 	t.mu.Lock()
 	state := t.listState
-	t.mu.Unlock()
 	if state != listOn {
-		// Not known to take it: left for listSync, which asks once whether it does.
-		gone()
-		if state == listUnknown {
+		// Not known to take it: left for listSync, which asks once whether it does. While Home
+		// Assistant is still settling after connecting, leave it for Keep's delayed listSync.
+		t.listGone = append(t.listGone, haID)
+		syncNow := state == listUnknown && !time.Now().Before(t.listQuiet)
+		t.mu.Unlock()
+		if syncNow {
 			t.listSync()
 		}
 		return
 	}
+	t.mu.Unlock()
 	listCall("cancel_timer", map[string]string{"timer_id": haID}, "", func(_ json.RawMessage, err error) {
 		if err == nil {
 			return

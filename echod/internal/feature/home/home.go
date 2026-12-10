@@ -178,6 +178,9 @@ type Feature struct {
 	// claimAsked is a claim made for a station asked for here (askStation), not named by Home
 	// Assistant: only those count as steps.
 	claimAsked bool
+	// askedFailed is whether the last station asked for failed (unask) while an earlier step's
+	// stream was still owed, so a later failure leaving nothing owed clears the claim.
+	askedFailed bool
 	// stationGen counts the stations asked for and forgotten, so a put-back waiting its seconds can
 	// tell a Stop or another station came in between (putBack).
 	stationGen uint64

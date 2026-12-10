@@ -799,3 +799,77 @@ func TestAFailedStepTakesAwayOnlyItsOwnStream(t *testing.T) {
 		t.Error("an earlier failed step left a stream owed, and something else was taken for radio")
 	}
 }
+
+// When quick steps all fail, the latest asked first and the earlier ones after it, no stream is
+// owed anymore and the claim is cleared so an unrelated stream is not taken for the station.
+func TestAllSteppedStationsFailingClearsTheClaim(t *testing.T) {
+	// Two steps: B fails first, then A fails too.
+	f := &Feature{}
+	f.mu.Lock()
+	f.askStation("FM1")
+	f.askStation("FM2")
+	f.mu.Unlock()
+	f.unask("FM2")
+	f.unask("FM1")
+	if f.StationClaiming() {
+		t.Error("claim stayed set after every stepped station failed")
+	}
+	if f.liveURL("http://p/song") {
+		t.Error("an unrelated stream was taken for radio after every stepped station failed")
+	}
+
+	// Three steps: C fails, then B fails, leaving only A's stream owed; when A fails too, the
+	// claim clears.
+	f = &Feature{}
+	f.mu.Lock()
+	f.askStation("FM1")
+	f.askStation("FM2")
+	f.askStation("FM3")
+	f.mu.Unlock()
+	f.unask("FM3")
+	f.unask("FM2")
+	if !f.StationClaiming() {
+		t.Fatal("claim cleared while an earlier step's stream was still owed")
+	}
+	f.unask("FM1")
+	if f.StationClaiming() {
+		t.Error("claim stayed set after all three stepped stations failed")
+	}
+	if f.liveURL("http://p/song") {
+		t.Error("an unrelated stream was taken for radio after all three steps failed")
+	}
+
+	// Three steps where C and B fail, but A starts: A's stream is still live, and nothing after it.
+	f = &Feature{}
+	f.mu.Lock()
+	f.askStation("FM1")
+	f.askStation("FM2")
+	f.askStation("FM3")
+	f.mu.Unlock()
+	f.unask("FM3")
+	f.unask("FM2")
+	if !f.liveURL("http://p/fm1") {
+		t.Fatal("the surviving earlier step's stream was not live")
+	}
+	if f.liveURL("http://p/song") {
+		t.Error("a stream after the surviving step was taken for radio")
+	}
+
+	// Asking a new station resets the prior failure: A -> B, B fails, C asked, A fails -> C stays claimed.
+	f = &Feature{}
+	f.mu.Lock()
+	f.askStation("FM1")
+	f.askStation("FM2")
+	f.mu.Unlock()
+	f.unask("FM2")
+	f.mu.Lock()
+	f.askStation("FM3")
+	f.mu.Unlock()
+	f.unask("FM1")
+	if !f.liveURL("http://p/fm3") {
+		t.Fatal("the newly asked station's stream was not live after an earlier step failed")
+	}
+	if f.liveURL("http://p/song") {
+		t.Error("a stream after the newly asked station was taken for radio")
+	}
+}

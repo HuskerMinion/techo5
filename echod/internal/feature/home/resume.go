@@ -120,6 +120,7 @@ func (f *Feature) stillWanted(station, url string, gen uint64) bool {
 func (f *Feature) forgetStation() {
 	f.asked, f.claiming, f.claimName, f.stationURL = "", false, "", ""
 	f.stepsAhead, f.stepStreams = 0, 0
+	f.askedFailed = false
 	f.stationGen++
 }
 
@@ -186,6 +187,7 @@ func (f *Feature) claim(station string, claimFor time.Duration) {
 		}
 	}
 	f.claimAsked = false
+	f.askedFailed = false
 	f.claiming, f.claimName, f.claimAt, f.claimFor = true, station, time.Now(), claimFor
 	f.claimByScript = false
 }
@@ -196,7 +198,8 @@ func (f *Feature) claim(station string, claimFor time.Duration) {
 // Among stations stepped through quickly (D935), one that fails takes away only its own stream: when
 // it is the last one asked for, an earlier step's stream still on the way keeps the claim; when it is
 // an earlier one, the count of streams still to come is one less, so nothing else that starts is taken
-// for the stream that never comes.
+// for the stream that never comes. When an earlier failure leaves nothing owed and the last asked
+// station has already failed, the claim is cleared too.
 func (f *Feature) unask(station string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -204,17 +207,23 @@ func (f *Feature) unask(station string) {
 		switch {
 		case f.stepsAhead > 0:
 			f.stepsAhead--
-		case f.stepStreams > 0:
+		case f.stepsDue():
 			f.stepStreams--
+		case f.askedFailed:
+			f.claiming = false
+			f.stepsAhead, f.stepStreams = 0, 0
+			f.askedFailed = false
 		}
 		return
 	}
 	if f.claiming && f.stepsAhead > 0 && time.Since(f.claimAt) < f.claimFor {
 		f.stepsAhead--
+		f.askedFailed = true
 		return
 	}
 	f.claiming = false
 	f.stepsAhead, f.stepStreams = 0, 0
+	f.askedFailed = false
 }
 
 // stepsDue is whether streams are still to come for stations stepped through quickly (stepsAhead),
@@ -297,7 +306,7 @@ func (f *Feature) stationStarted(u hastate.Update) {
 	// Only a stream Home Assistant sent (its media proxy, which every station it plays here comes
 	// through): a phone's audio, a camera's sound or this device's own stream is not it.
 	if url := f.url; url != "" && url != f.stationURL && time.Since(f.urlAt) < stationClaim && fromHAProxy(url) {
-		f.claiming, f.stationURL, f.claimedAt = false, url, time.Now()
+		f.claiming, f.askedFailed, f.stationURL, f.claimedAt = false, false, url, time.Now()
 		f.asked, f.askedAt = station, f.claimedAt
 		// Put back by its url (as a stream this device plays itself), not by a name that may be
 		// the station before it.
@@ -333,7 +342,7 @@ func (f *Feature) liveURL(url string) bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.claiming && time.Since(f.claimAt) < f.claimFor {
-		f.claiming, f.stationURL, f.claimedAt = false, url, time.Now()
+		f.claiming, f.askedFailed, f.stationURL, f.claimedAt = false, false, url, time.Now()
 		// The station this is: one started from Home Assistant becomes the one put back on when its
 		// stream ends (ended), rather than whatever was asked for here before it.
 		f.asked, f.askedAt = f.claimName, f.claimedAt
@@ -346,7 +355,7 @@ func (f *Feature) liveURL(url string) bool {
 		f.stepsAhead = 0
 		return true
 	}
-	f.claiming = false
+	f.claiming, f.askedFailed = false, false
 	if url != "" && url == f.stationURL {
 		return true
 	}
