@@ -321,7 +321,8 @@ func (c *Canceller) step(x, d float32) float32 {
 	// none of the frame in its statistics, as with no playback: adapting toward e = -y would shrink the
 	// weights to nothing (stalled near 0 dB once the echo came back), and e = -y in the slow sums
 	// would read as a path change when the mic comes back.
-	silent := c.converged && (c.pD <= quiet || c.mutedFrame)
+	// A muted frame holds whatever the filter's state: it carries no echo to learn from.
+	silent := c.mutedFrame || (c.converged && c.pD <= quiet)
 	if c.pow > c.quietPow && !silent {
 		// Compare microphone power against the larger of the fast-smoothed reference power (same
 		// 8 ms time scale as pD, avoiding dilution on transients) and the window average (which spans
@@ -490,11 +491,11 @@ func (c *Canceller) step(x, d float32) float32 {
 		}
 	}
 
-	// A converged filter on a silent mic passes the mic through: its weights are held, so e = -y
-	// would send its echo estimate (the playback itself) downstream. pD is an 8 ms average, so this
-	// starts once the mic has been quiet for a few tens of milliseconds; Process silences a frame of
-	// exact zeros at once.
-	if silent {
+	// A held filter on a silent mic must not hand on e = -y, its echo estimate (the playback
+	// itself), so it hands on whichever is smaller, e or the mic: soft echo and the first samples
+	// after the mic comes back are still cancelled while the 8 ms average catches up. Process
+	// silences a frame of exact zeros outright.
+	if silent && e2 > d2 {
 		e, e2 = d, d2
 	}
 	c.sumD = c.sumD*(1-1.0/erleTau) + d2
