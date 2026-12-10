@@ -629,10 +629,14 @@ func TestTheSystemRootsTrustTheSavedAuthority(t *testing.T) {
 	if err := os.WriteFile(leafFile, []byte(pemOf(leaf)), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command(os.Args[0], "-test.run=^TestTheSystemRootsTrustTheSavedAuthority$", "-test.count=1")
+	cmd := exec.Command(os.Args[0], "-test.run=^TestTheSystemRootsTrustTheSavedAuthority$", "-test.count=1", "-test.v")
 	cmd.Env = append(os.Environ(), systemRootsLeaf+"="+leafFile)
-	if out, err := cmd.CombinedOutput(); err != nil {
+	out, err := cmd.CombinedOutput()
+	if err != nil {
 		t.Errorf("a certificate from the saved authority does not verify against the system roots: %v\n%s", err, out)
+	} else if !strings.Contains(string(out), "--- PASS: TestTheSystemRootsTrustTheSavedAuthority") {
+		// A -test.run that matches nothing passes too: the fresh run has to be seen to have run.
+		t.Errorf("the fresh run did not run the check:\n%s", out)
 	}
 }
 

@@ -3137,8 +3137,10 @@ instead of refusing them.
 - Saving or removing it restarts the device's software, which is back in about a minute: the
   certificates the device trusts are read as it starts. A call in progress is waited out first.
   Saving the one saved already, or removing with none saved, changes nothing and restarts nothing.
-- Updates never trust it: they check GitHub's certificate and the release signature only, and so does
-  the add-on catalog.
+- Updates never trust it: they check GitHub's certificate and the release signature only, and so do
+  the add-on catalog and add-on downloads.
+- Wi-Fi with a username and password (WPA-Enterprise) doesn't use it: the network's server is checked
+  against the public authorities only.
 - Pictures and media the device fetches for an add-on are checked like the device's own connections,
   against it too. An add-on program's own connections are checked against the public authorities only,
   and so are the Spotify Connect and AirPlay receivers'.

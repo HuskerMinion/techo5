@@ -1,14 +1,14 @@
-// Package ownca is a certificate authority of the owner's own (#918): one, saved on the setup page,
-// that the daemon trusts beside the public ones for every HTTPS connection it makes itself, whatever the
+// Package ownca is a certificate authority of the owner's own (#918): one, saved on the setup page, that
+// the daemon trusts beside the public ones for every HTTPS connection it makes itself, whatever the
 // name, so that a Home Assistant, a Music Assistant or a trainer with a certificate from a home's own
 // authority is checked rather than refused, or reached with checks off. The video decoder, which reads a
 // bundle file of its own, is given one with it (Bundle). Images and media the daemon fetches for an
 // add-on are checked like its own connections; an add-on program's own connections are not: it is
-// started with an environment of its own, and checks against the public roots only. Nor do the
-// streaming receivers (librespot, shairport-sync): they are given the daemon's environment less the
-// authority (Environ). tailscaled is started with the daemon's environment, so it trusts it too, for its control server (Tailscale's or
-// a Headscale), its DERP relays and its login. That is on purpose: a self-hosted Headscale is often
-// behind a home's own authority, and with it the device can join one.
+// started with an environment of its own, and checks against the public roots only. Nor do the streaming
+// receivers (librespot, shairport-sync): they are given the daemon's environment less the authority
+// (Environ). tailscaled is started with the daemon's environment, so it trusts it too, for its control
+// server (Tailscale's or a Headscale), its DERP relays and its login. That is on purpose: a self-hosted
+// Headscale is often behind a home's own authority, and with it the device can join one.
 //
 // It is added to the public roots and never replaces them. It is trusted the way crypto/x509 trusts
 // anything: its folder is one more in SSL_CERT_DIR (Trust), which is read once, the first time a
@@ -84,18 +84,18 @@ type Authority struct {
 // With no certificate saved it changes nothing, so a device without one has the environment it always
 // had; a second time, nothing either. It clears what a save or a removal cut short left: a certificate
 // being written (Save), a bundle being written and a bundle made with one since removed (Bundle), from a
-// BundleDir that is root's own only; a reset removes the folder with the daemon stopped, and this is the start after it. The bundle file
-// crypto/x509 reads (/etc/ssl/certs/ca-certificates.crt) is not SSL_CERT_DIR's to change. It has to run
-// before anything checks a certificate: crypto/x509 reads the roots once, the first time, and keeps
-// them for the life of the process (boot.Run, through android/setup's ApplyRoots). A program started
-// with the daemon's environment sees the setting too: tailscaled (feature/tailscale), which then trusts
-// the authority for its control server, DERP relays and login, on purpose (see the package comment).
-// The streaming receivers (feature/streaming) are given that environment less the authority (Environ),
-// so whatever they reach is vouched for by the public roots alone. The video decoder and add-ons are
-// given environments of their own: the decoder is given the authority in its bundle file instead
-// (Bundle), and add-ons are not.
-// A certificate that cannot be looked for (anything but none there) is an error, and the environment and
-// the bundle are left as they are: it is not known to be gone.
+// BundleDir that is root's own only; a reset removes the folder with the daemon stopped, and this is the
+// start after it. The bundle file crypto/x509 reads (/etc/ssl/certs/ca-certificates.crt) is not
+// SSL_CERT_DIR's to change. It has to run before anything checks a certificate: crypto/x509 reads the
+// roots once, the first time, and keeps them for the life of the process (boot.Run, through
+// android/setup's ApplyRoots). A program started with the daemon's environment sees the setting too:
+// tailscaled (feature/tailscale), which then trusts the authority for its control server, DERP relays
+// and login, on purpose (see the package comment). The streaming receivers (feature/streaming) are given
+// that environment less the authority (Environ), so whatever they reach is vouched for by the public
+// roots alone. The video decoder and add-ons are given environments of their own: the decoder is given
+// the authority in its bundle file instead (Bundle), and add-ons are not. A certificate that cannot be
+// looked for (anything but none there) is an error, and the environment and the bundle are left as they
+// are: it is not known to be gone.
 func Trust() error {
 	mu.Lock()
 	defer mu.Unlock()

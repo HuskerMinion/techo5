@@ -25,9 +25,9 @@ var (
 )
 
 // program is one of the programs this runs: what to run, where its standard output goes (nil for
-// nowhere), what is added to the daemon's environment (less the owner's authority) for it, and who it runs as (nil for root).
-// What it logs goes to the daemon's log, a line at a time, under name, and only the lines keep says
-// are worth keeping (nil keeps every one).
+// nowhere), what is added to the daemon's environment (less the owner's authority) for it, and who it
+// runs as (nil for root). What it logs goes to the daemon's log, a line at a time, under name, and only
+// the lines keep says are worth keeping (nil keeps every one).
 type program struct {
 	name   string
 	path   string
