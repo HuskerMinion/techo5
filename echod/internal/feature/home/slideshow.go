@@ -1472,6 +1472,7 @@ func (f *Feature) ResetImmich() {
 	f.slideshow.children, f.slideshow.browsed, f.slideshow.idx, f.slideshow.ahead = nil, time.Time{}, 0, nil
 	f.slideshow.trouble, f.slideshow.fails, f.slideshow.waitUntil = "", 0, time.Time{}
 	f.slideshow.hist, f.slideshow.pos = nil, 0 // the server before's photos: not this one's to go back to
+	f.slideshow.memoriesQueue = nil            // nor its memories
 	f.mu.Unlock()
 	if source, _, _ := f.SlideshowSettings(); strings.HasPrefix(source, ImmichAlbumPrefix) {
 		f.SetSlideshowSource(ImmichAll)
@@ -2028,6 +2029,19 @@ func (f *Feature) advanceMemory(h config.Slideshow, now time.Time) bool {
 		f.mu.Unlock()
 		if f.showMemorySlide(h, gen, slide) {
 			return true
+		}
+		// A slide dropped because the slideshow moved on (another source, a reset) or Memories went
+		// off while it fetched ends this look: the rest of the queue was made under the old settings,
+		// and with Memories off it goes. One dropped for a hidden photo or a failed fetch lets the
+		// next slide try.
+		f.mu.Lock()
+		moved, off := f.slideshowGen != gen, !config.Get().Home.Slideshow.Memories
+		if off {
+			f.slideshow.memoriesQueue = nil
+		}
+		f.mu.Unlock()
+		if moved || off {
+			return false
 		}
 	}
 	return false

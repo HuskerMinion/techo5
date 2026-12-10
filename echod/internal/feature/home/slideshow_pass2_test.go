@@ -980,3 +980,59 @@ func TestHideKeepsAWalkUnderWay(t *testing.T) {
 		}
 	}
 }
+
+// The Immich server changed while a memory slide fetches ends the look: the next queued slide, the
+// server before's, is not fetched, and the queue goes.
+func TestImmichResetStopsTheMemoryQueue(t *testing.T) {
+	letLoopback(t)
+	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	srvURL, arm := blockingImmich(t)
+	if err := config.Set().Home().Immich(config.Immich{Server: srvURL, Key: testKey}); err != nil {
+		t.Fatal(err)
+	}
+	if err := config.Set().Home().Slideshow(config.Slideshow{
+		Source: ImmichAll, Mode: config.SlideshowScreensaver, InOrder: true, Memories: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	f := &Feature{}
+	f.buildSlideshowSelect()
+	f.slideshow.children = []hass.Media{mediaOf(wide1), mediaOf(wide2)}
+	f.slideshow.browsed = time.Now()
+	f.slideshow.memoriesQueue = []memorySlide{
+		{Entries: []slideshowEntry{{Media: mediaOf(wide1), Folder: ImmichAll}}, YearsAgo: 3},
+		{Entries: []slideshowEntry{{Media: mediaOf(wide2), Folder: ImmichAll}}, YearsAgo: 2},
+	}
+	started1, release1 := arm(wide1)
+	defer release1()
+	done := make(chan bool, 1)
+	go func() { done <- f.advanceMemory(config.Get().Home.Slideshow, time.Now()) }()
+	select {
+	case <-started1:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the first memory slide did not start fetching")
+	}
+	f.ResetImmich()
+	// The next slide's photo is held back too, so a fetch of it shows here rather than finishing.
+	started2, release2 := arm(wide2)
+	defer release2()
+	release1()
+	select {
+	case shown := <-done:
+		if shown {
+			t.Error("a memory slide was shown after the Immich server changed")
+		}
+	case <-started2:
+		release2()
+		<-done
+		t.Error("the next memory slide was fetched after the Immich server changed")
+	case <-time.After(3 * time.Second):
+		t.Fatal("the look did not end")
+	}
+	f.mu.Lock()
+	left := len(f.slideshow.memoriesQueue)
+	f.mu.Unlock()
+	if left != 0 {
+		t.Errorf("%d memory slides of the server before left queued", left)
+	}
+}
