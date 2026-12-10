@@ -2716,12 +2716,17 @@ func gatherSlideshowFull(h config.Slideshow) ([]slideshowEntry, SlideshowScan, e
 				return true
 			})
 			if err != nil {
-				slog.Warn("home: browsing slideshow source", "source", src, "err", err)
+				slog.Warn("home: browsing slideshow source", "source", src, "err", err, "folders", stats.Walked)
 				if firstErr == nil {
 					firstErr = err
 				}
 				failed++
-				continue
+				if stats.Walked == 0 {
+					continue
+				}
+				// The walk broke off partway (the connection dropped, a slow folder timed out): the
+				// photos read so far are shown, and the source counts as failed so it is read again
+				// after partialRetry instead of the part being kept as the whole library (#940).
 			}
 			succeeded++
 			totalFolders += stats.Walked

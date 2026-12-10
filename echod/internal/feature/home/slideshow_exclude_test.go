@@ -381,3 +381,112 @@ func TestSlideshowEntitiesAndExcludeRescan(t *testing.T) {
 		t.Errorf("no-leftout scan = %q", got)
 	}
 }
+
+// A browse whose websocket drops halfway through must fail the gather rather than recording and
+// caching the partial photo count for an hour, so the next look retries and finds the full tree (#940).
+func TestDroppedWalkIsNotCachedAsFinalScan(t *testing.T) {
+	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	root := "media-source://media_source/photos/."
+	tree := map[string]hass.Media{
+		root: {
+			Title: "photos", ID: root, CanExpand: true,
+			Children: []hass.Media{
+				testPhoto("root.jpg"),
+				testFolder("f01", "media-source://media_source/photos/f01"),
+				testFolder("f02", "media-source://media_source/photos/f02"),
+				testFolder("f03", "media-source://media_source/photos/f03"),
+			},
+		},
+		"media-source://media_source/photos/f01": {
+			Title: "f01", ID: "media-source://media_source/photos/f01", CanExpand: true,
+			Children: []hass.Media{testPhoto("f01.jpg")},
+		},
+		"media-source://media_source/photos/f02": {
+			Title: "f02", ID: "media-source://media_source/photos/f02", CanExpand: true,
+			Children: []hass.Media{testPhoto("f02.jpg")},
+		},
+		"media-source://media_source/photos/f03": {
+			Title: "f03", ID: "media-source://media_source/photos/f03", CanExpand: true,
+			Children: []hass.Media{testPhoto("f03.jpg")},
+		},
+	}
+
+	var mu sync.Mutex
+	conns := 0
+	up := websocket.Upgrader{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/websocket" {
+			http.NotFound(w, r)
+			return
+		}
+		c, err := up.Upgrade(w, r, nil)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer c.Close()
+		mu.Lock()
+		conns++
+		attempt := conns
+		mu.Unlock()
+		_ = c.WriteJSON(map[string]string{"type": "auth_required", "ha_version": "2026.9.0"})
+		var auth map[string]string
+		if err := c.ReadJSON(&auth); err != nil {
+			return
+		}
+		_ = c.WriteJSON(map[string]string{"type": "auth_ok"})
+		for {
+			var cmd map[string]any
+			if err := c.ReadJSON(&cmd); err != nil {
+				return
+			}
+			id, _ := cmd["media_content_id"].(string)
+			if attempt == 1 && id == "media-source://media_source/photos/f02" {
+				// First scan drops halfway through; the retry completes the full tree.
+				return
+			}
+			m := tree[id]
+			_ = c.WriteJSON(map[string]any{
+				"id": cmd["id"], "type": "result", "success": true, "result": m,
+			})
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	oldPath := hass.Path
+	hass.Path = filepath.Join(t.TempDir(), "hass.json")
+	t.Cleanup(func() { hass.Path = oldPath })
+	if err := hass.Get().Set(srv.URL, "test-token"); err != nil {
+		t.Fatal(err)
+	}
+
+	h := config.Slideshow{Source: root}
+	if err := config.Set().Home().Slideshow(h); err != nil {
+		t.Fatal(err)
+	}
+
+	f := &Feature{}
+	if !f.ensureSlideshowGathered(h) {
+		t.Fatal("first gather with a mid-walk drop showed nothing; the photos read so far should be kept")
+	}
+	if scan := f.SlideshowScan(); scan.Failed != 1 || scan.Photos != 2 {
+		t.Fatalf("partial scan = %+v, want Failed=1 Photos=2", scan)
+	}
+	f.mu.Lock()
+	age := time.Since(f.slideshow.browsed)
+	f.mu.Unlock()
+	if age < browseEvery-partialRetry-time.Minute {
+		t.Fatalf("partial scan cached as final: browsed %v ago, want a retry within %v", age, partialRetry)
+	}
+
+	// The retry is due after partialRetry.
+	f.mu.Lock()
+	f.slideshow.browsed = time.Now().Add(-browseEvery - time.Second)
+	f.mu.Unlock()
+	if !f.ensureSlideshowGathered(h) {
+		t.Fatal("second gather did not recover after mid-walk drop")
+	}
+	if scan := f.SlideshowScan(); scan.Photos != 4 || scan.Folders != 4 {
+		t.Errorf("scan = %+v, want Photos=4 Folders=4", scan)
+	}
+}

@@ -262,8 +262,9 @@ type BrowseStats struct {
 }
 
 // BrowseTree lists root and the folders under it, breadth first, over one connection, handing each
-// listing to visit, which returns false to stop the walk. At most maxFolders are listed. A folder
-// that fails to list is passed over; only the root failing is an error.
+// listing to visit, which returns false to stop the walk. At most maxFolders are listed. A subfolder
+// Home Assistant refuses to list is passed over; a broken connection, a timeout, or the root failing
+// ends the walk with an error.
 func (c *Client) BrowseTree(ctx context.Context, root string, maxFolders int, visit func(Media) bool) error {
 	_, err := c.BrowseTreeFiltered(ctx, root, maxFolders, nil, visit)
 	return err
@@ -293,7 +294,8 @@ func (c *Client) BrowseTreeFiltered(ctx context.Context, root string, maxFolders
 		queue = queue[1:]
 		out, err := s.call(map[string]any{"type": "media_source/browse_media", "media_content_id": cur.id})
 		if err != nil {
-			if cur.id == root {
+			var ce *CommandError
+			if cur.id == root || !errors.As(err, &ce) {
 				return stats, err
 			}
 			continue

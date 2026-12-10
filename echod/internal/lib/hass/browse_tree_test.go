@@ -105,6 +105,67 @@ func TestBrowseTree(t *testing.T) {
 	}
 }
 
+// A dropped websocket mid-walk must fail the walk rather than silently skipping the rest of the queue
+// and returning a partial library as if the scan finished (#940).
+func TestBrowseTreeReturnsErrorOnDroppedConnection(t *testing.T) {
+	folder := func(title, id string, kids ...map[string]any) map[string]any {
+		return map[string]any{"title": title, "media_content_id": id, "children": kids}
+	}
+	sub := func(title, id string) map[string]any {
+		return map[string]any{"title": title, "media_content_id": id, "can_expand": true}
+	}
+	photo := func(id string) map[string]any {
+		return map[string]any{"title": id, "media_content_id": id, "media_content_type": "image/jpeg", "can_play": true}
+	}
+	tree := map[string]map[string]any{
+		"root":      folder("photos", "root", sub("2006", "root/2006"), sub("2007", "root/2007"), sub("2008", "root/2008"), photo("root/a.jpg")),
+		"root/2006": folder("2006", "root/2006", photo("root/2006/b.jpg")),
+		"root/2008": folder("2008", "root/2008", photo("root/2008/d.jpg")),
+	}
+	up := websocket.Upgrader{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c, err := up.Upgrade(w, r, nil)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer c.Close()
+		_ = c.WriteJSON(map[string]string{"type": "auth_required"})
+		var auth map[string]string
+		if c.ReadJSON(&auth) != nil {
+			return
+		}
+		_ = c.WriteJSON(map[string]string{"type": "auth_ok"})
+		for {
+			var cmd map[string]any
+			if c.ReadJSON(&cmd) != nil {
+				return
+			}
+			id := cmd["media_content_id"].(string)
+			if id == "root/2007" {
+				// Simulate the websocket dropping halfway through a large NAS walk.
+				return
+			}
+			m := tree[id]
+			_ = c.WriteJSON(map[string]any{"id": cmd["id"], "type": "result", "success": true, "result": m})
+		}
+	}))
+	defer srv.Close()
+
+	c := &Client{acc: access{URL: srv.URL, Token: "secret"}}
+	var seen []string
+	stats, err := c.BrowseTreeFiltered(context.Background(), "root", 100, nil, func(m Media) bool {
+		seen = append(seen, m.ID)
+		return true
+	})
+	if err == nil {
+		t.Fatalf("BrowseTreeFiltered returned nil error after mid-walk drop (walked=%d seen=%v)", stats.Walked, seen)
+	}
+	if want := []string{"root", "root/2006"}; !slices.Equal(seen, want) {
+		t.Errorf("seen = %v, want %v", seen, want)
+	}
+}
+
 // The folders a NAS or an operating system keeps beside people's photos are not walked into: their
 // pictures are thumbnails, copies and leftovers (#940). Folders of people's own are, whatever their name.
 func TestSystemFoldersAreNotWalked(t *testing.T) {
