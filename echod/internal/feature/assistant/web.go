@@ -23,7 +23,6 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/config"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/llm"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/radiobrowser"
-	"github.com/HuskerMinion/techo5/echod/internal/lib/tlsskip"
 )
 
 // Looking things up: a search through a SearXNG server (config.Brain.Search), and reading a page it
@@ -52,7 +51,9 @@ var pageAddrOK = func(a netip.AddrPort) bool { return radiobrowser.PublicAddr(a.
 // whatever address a name resolves to and wherever a redirect leads. A page the model is asked to read
 // may have been named by another page, and a GET on a router or a gadget at home can change something.
 // The search server, on the house's own network, is reached with webClient.
-var pageClient = &http.Client{Timeout: 15 * time.Second, Transport: tlsskip.Wrap(&http.Transport{
+// It stays outside "Skip certificate checks": that switch is for servers at home with certificates of
+// their own, and every page this reads is on the internet, where a bad certificate means a bad page.
+var pageClient = &http.Client{Timeout: 15 * time.Second, Transport: &http.Transport{
 	// No proxy: the check below is on the address connected to, which a proxy's would stand in for.
 	DialContext: (&net.Dialer{Timeout: 10 * time.Second, Control: func(_, address string, _ syscall.RawConn) error {
 		a, err := netip.ParseAddrPort(address)
@@ -63,7 +64,7 @@ var pageClient = &http.Client{Timeout: 15 * time.Second, Transport: tlsskip.Wrap
 	}}).DialContext,
 	TLSHandshakeTimeout: 10 * time.Second,
 	IdleConnTimeout:     90 * time.Second,
-})}
+}}
 
 func webTools() []tool {
 	if config.Get().Brain.Search == "" {

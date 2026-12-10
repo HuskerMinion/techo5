@@ -22,6 +22,7 @@ var notWrapped = map[string]string{
 	"lib/reolink/reolink.go:client":             "pinned certificate",
 	"feature/detect/clipsend.go:clientFor":      "owner-pinned certificate; uploads private audio",
 	"feature/portal/detect.go:newChecker":       "captive-portal detection must see the network's real certificate",
+	"feature/assistant/web.go:pageClient":       "public web pages only; the switch is for servers at home",
 }
 
 // Every non-test http.Transport literal under echod/internal must either be wrapped with
