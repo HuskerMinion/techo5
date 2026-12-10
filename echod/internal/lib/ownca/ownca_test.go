@@ -4,9 +4,11 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/sha512"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/asn1"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -208,6 +210,101 @@ func TestCheckTakesACertificateAuthority(t *testing.T) {
 	fresh, _ := cert(t, "New CA", true, now.Add(-time.Minute), now.AddDate(5, 0, 0), nil, nil)
 	if _, _, err := Save(pemOf(fresh), now); err != nil {
 		t.Errorf("an authority valid from a minute ago was refused: %v", err)
+	}
+}
+
+// versionOne is a self-signed version 1 certificate, as old OpenSSL made by default: no extensions at
+// all, so no basic constraints. crypto/x509 only makes version 3 ones, so it is put together here.
+func versionOne(t *testing.T, cn string) *x509.Certificate {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spki, err := x509.MarshalPKIXPublicKey(&key.PublicKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	name, err := asn1.Marshal(pkix.Name{CommonName: cn, Organization: []string{"Home"}}.ToRDNSequence())
+	if err != nil {
+		t.Fatal(err)
+	}
+	alg := pkix.AlgorithmIdentifier{Algorithm: asn1.ObjectIdentifier{1, 2, 840, 10045, 4, 3, 2}} // ecdsa-with-SHA256
+	// No version field: version 1 is what is meant when there is none.
+	tbs, err := asn1.Marshal(struct {
+		Serial   *big.Int
+		Alg      pkix.AlgorithmIdentifier
+		Issuer   asn1.RawValue
+		Validity struct{ NotBefore, NotAfter time.Time }
+		Subject  asn1.RawValue
+		Key      asn1.RawValue
+	}{
+		big.NewInt(time.Now().UnixNano()), alg, asn1.RawValue{FullBytes: name},
+		struct{ NotBefore, NotAfter time.Time }{now.AddDate(-1, 0, 0).UTC(), now.AddDate(5, 0, 0).UTC()},
+		asn1.RawValue{FullBytes: name}, asn1.RawValue{FullBytes: spki},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(tbs)
+	sig, err := ecdsa.SignASN1(rand.Reader, key, sum[:])
+	if err != nil {
+		t.Fatal(err)
+	}
+	der, err := asn1.Marshal(struct {
+		TBS asn1.RawValue
+		Alg pkix.AlgorithmIdentifier
+		Sig asn1.BitString
+	}{asn1.RawValue{FullBytes: tbs}, alg, asn1.BitString{Bytes: sig, BitLength: 8 * len(sig)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := x509.ParseCertificate(der)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Version != 1 || c.BasicConstraintsValid {
+		t.Fatalf("made a version %d certificate, basic constraints %v", c.Version, c.BasicConstraintsValid)
+	}
+	if err := c.CheckSignatureFrom(c); err != nil {
+		t.Fatalf("the version 1 certificate does not verify itself: %v", err)
+	}
+	return c
+}
+
+// An old version 1 authority (no basic constraints) is refused: only a version 3 one with CA:TRUE is
+// taken (owner, 2026-12-10), though crypto/x509 would take it as a root. It is its own issuer, so it is
+// told to be issued again as a version 3 one rather than to paste the authority that issued it; a
+// server's certificate with no basic constraints from another authority is still told to paste that.
+func TestAnOldVersionOneAuthorityIsRefusedAndToldToBeIssuedAgain(t *testing.T) {
+	useDir(t)
+	old := versionOne(t, "Old Home CA")
+	_, _, err := Save(pemOf(old), now)
+	if !refusedAs(err, RefusedNoBasicConstraints) || !strings.Contains(err.Error(), "version 3") || strings.Contains(err.Error(), "issued it") {
+		t.Errorf("a version 1 authority: %v, want it refused as having no basic constraints", err)
+	}
+	if _, err := Saved(); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("a version 1 authority was saved: %v", err)
+	}
+
+	ca, caKey := cert(t, "Home CA", true, now.AddDate(-1, 0, 0), now.AddDate(5, 0, 0), nil, nil)
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	der, err := x509.CreateCertificate(rand.Reader, &x509.Certificate{
+		SerialNumber: big.NewInt(7), Subject: pkix.Name{CommonName: "ha.home.arpa"},
+		NotBefore: now.AddDate(-1, 0, 0), NotAfter: now.AddDate(1, 0, 0),
+	}, ca, &key.PublicKey, caKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leaf, err := x509.ParseCertificate(der)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Check(pemOf(leaf), now); !refusedAs(err, RefusedNotCA) {
+		t.Errorf("a server's certificate with no basic constraints: %v, want it refused as not an authority", err)
 	}
 }
 

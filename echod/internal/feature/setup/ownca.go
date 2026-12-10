@@ -112,18 +112,19 @@ func removeOwnCA(*http.Request) (problem, done string) {
 // ownCARefusals are the keys of what the page says for each of ownca.Check's refusals; one with a %s
 // is given the refusal's Detail (a date, a block's type, a size).
 var ownCARefusals = map[ownca.Refusal]string{
-	ownca.RefusedEmpty:          "web_ownca_refused_empty",
-	ownca.RefusedTooLong:        "web_ownca_refused_too_long_s",
-	ownca.RefusedPrivateKey:     "web_ownca_refused_private_key",
-	ownca.RefusedMoreThanOne:    "web_ownca_refused_more_than_one",
-	ownca.RefusedNotPEM:         "web_ownca_refused_not_pem",
-	ownca.RefusedNotCertificate: "web_ownca_refused_not_certificate_s",
-	ownca.RefusedUnparsable:     "web_ownca_refused_unparsable_s",
-	ownca.RefusedNotCA:          "web_ownca_refused_not_ca",
-	ownca.RefusedNoCertSign:     "web_ownca_refused_no_cert_sign",
-	ownca.RefusedClockNotSet:    "web_ownca_refused_clock_not_set",
-	ownca.RefusedExpired:        "web_ownca_refused_expired_s",
-	ownca.RefusedNotYetValid:    "web_ownca_refused_not_yet_valid_s",
+	ownca.RefusedEmpty:              "web_ownca_refused_empty",
+	ownca.RefusedTooLong:            "web_ownca_refused_too_long_s",
+	ownca.RefusedPrivateKey:         "web_ownca_refused_private_key",
+	ownca.RefusedMoreThanOne:        "web_ownca_refused_more_than_one",
+	ownca.RefusedNotPEM:             "web_ownca_refused_not_pem",
+	ownca.RefusedNotCertificate:     "web_ownca_refused_not_certificate_s",
+	ownca.RefusedUnparsable:         "web_ownca_refused_unparsable_s",
+	ownca.RefusedNotCA:              "web_ownca_refused_not_ca",
+	ownca.RefusedNoCertSign:         "web_ownca_refused_no_cert_sign",
+	ownca.RefusedClockNotSet:        "web_ownca_refused_clock_not_set",
+	ownca.RefusedExpired:            "web_ownca_refused_expired_s",
+	ownca.RefusedNotYetValid:        "web_ownca_refused_not_yet_valid_s",
+	ownca.RefusedNoBasicConstraints: "web_ownca_refused_no_constraints",
 }
 
 // ownCAProblem is what the page says when a save fails: why the certificate was refused, in the page's

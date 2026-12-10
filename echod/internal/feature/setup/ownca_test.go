@@ -237,14 +237,14 @@ func TestEveryOwnCARefusalIsSaidInThePagesLanguage(t *testing.T) {
 		ownca.RefusedEmpty: "", ownca.RefusedTooLong: "4", ownca.RefusedPrivateKey: "", ownca.RefusedMoreThanOne: "",
 		ownca.RefusedNotPEM: "", ownca.RefusedNotCertificate: "PUBLIC KEY", ownca.RefusedUnparsable: "x509: malformed certificate",
 		ownca.RefusedNotCA: "", ownca.RefusedNoCertSign: "", ownca.RefusedClockNotSet: "",
-		ownca.RefusedExpired: "2025-03-01", ownca.RefusedNotYetValid: "2027-01-31",
+		ownca.RefusedExpired: "2025-03-01", ownca.RefusedNotYetValid: "2027-01-31", ownca.RefusedNoBasicConstraints: "",
 	}
 	if len(ownCARefusals) != len(details) {
 		t.Errorf("%d refusals have words, %d are tried here", len(ownCARefusals), len(details))
 	}
 	// The one after the last there is: a new refusal is added to details and given words.
-	if _, ok := ownCARefusals[ownca.RefusedNotYetValid+1]; ok {
-		t.Error("a refusal after RefusedNotYetValid has words but is not tried here")
+	if _, ok := ownCARefusals[ownca.RefusedNoBasicConstraints+1]; ok {
+		t.Error("a refusal after RefusedNoBasicConstraints has words but is not tried here")
 	}
 	english := map[ownca.Refusal]string{}
 	t.Cleanup(func() { _ = config.Set().Screen().Language("") }) // the tests after this one are in English

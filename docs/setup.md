@@ -3123,6 +3123,10 @@ instead of refusing them.
   usage leaves out keyCertSign), and an authority that has expired or is not yet valid. While the
   device's clock isn't set yet (just after it starts, before it has the time from the network) it
   refuses every certificate, since their dates can't be checked: try again a minute later.
+- Only a version 3 authority certificate that says CA:TRUE in its basic constraints is taken. An old
+  version 1 certificate has no basic constraints and is refused: issue the authority's certificate
+  again as a version 3 CA certificate (CA:TRUE; with OpenSSL, `-addext basicConstraints=critical,CA:TRUE`
+  or the `v3_ca` extensions) and paste that.
 - It is trusted beside the public authorities, never in their place, for any name the device connects
   to itself (wake word model downloads too), except updates. Saving another replaces it; **Remove**
   takes it away.

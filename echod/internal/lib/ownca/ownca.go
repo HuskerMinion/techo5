@@ -345,6 +345,10 @@ const (
 	RefusedExpired
 	// RefusedNotYetValid: it is not valid yet. Detail is from when, as a date.
 	RefusedNotYetValid
+	// RefusedNoBasicConstraints: it names itself as its issuer but has no basic constraints, as an old
+	// version 1 certificate has none, so it does not say it is a certificate authority. Only a version 3
+	// one with CA:TRUE is taken: there is no authority above it to paste, so it has to be issued again.
+	RefusedNoBasicConstraints
 )
 
 // RefusedError is a certificate Check refuses: why, and what that names (a date, a block's type), if
@@ -381,6 +385,8 @@ func (e *RefusedError) Error() string {
 		return "that certificate expired on " + e.Detail
 	case RefusedNotYetValid:
 		return "that certificate is not valid until " + e.Detail
+	case RefusedNoBasicConstraints:
+		return "that certificate has no basic constraints, so it does not say it is a certificate authority (an old version 1 certificate has none): only a version 3 CA certificate (CA:TRUE) is taken, so issue it again as one"
 	}
 	return fmt.Sprintf("the certificate is refused (%d)", e.Why)
 }
@@ -423,6 +429,13 @@ func Check(text string, now time.Time) (*x509.Certificate, error) {
 	c, err := x509.ParseCertificate(block.Bytes)
 	if err != nil {
 		return nil, refused(RefusedUnparsable, err.Error())
+	}
+	// A certificate with no basic constraints (every version 1 one) is not taken as an authority, though
+	// crypto/x509 would take a version 1 root: only a version 3 one that says CA:TRUE is (owner,
+	// 2026-12-10). One that names itself as its issuer has no authority above it to paste instead, so it
+	// is told to be issued again.
+	if !c.BasicConstraintsValid && bytes.Equal(c.RawIssuer, c.RawSubject) {
+		return nil, refused(RefusedNoBasicConstraints, "")
 	}
 	if !c.BasicConstraintsValid || !c.IsCA {
 		return nil, refused(RefusedNotCA, "")
