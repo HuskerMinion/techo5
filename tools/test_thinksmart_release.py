@@ -358,21 +358,21 @@ class ReleaseImages(unittest.TestCase):
         self.assertEqual(deploy_call['env']['VENDOR_TGZ'], '')
         self.assertEqual(deploy_call['env']['EXTRA_PACKAGES'], '')
         self.assertEqual(deploy_call['env']['BUILD_TAGS'], '')
-        self.assertTrue(deploy_call['env']['TECHO5_BUILD_DIR'].startswith(self.fake_tmp + os.sep))
+        self.assertTrue(deploy_call['env']['TECHO5_BUILD_DIR'].startswith(self.out + os.sep + '.thinksmart-work.'))
         self.assertIn('--version', deploy_call['args'])
         self.assertEqual(deploy_call['args'][deploy_call['args'].index('--version') + 1], self.VERSION)
         self.assertIn('--out', deploy_call['args'])
         rootfs_tmp = deploy_call['args'][deploy_call['args'].index('--out') + 1]
-        self.assertTrue(rootfs_tmp.startswith(self.fake_tmp + os.sep))
+        self.assertTrue(rootfs_tmp.startswith(self.out + os.sep + '.thinksmart-work.'))
 
         # mkstore.sh: -r <rootfs> -k none -S 2048 -w <temp> -o <store>, no -F, no -W.
         ms = mkstore_call['args']
         self.assertEqual(ms[ms.index('-r') + 1], rootfs_tmp)
         self.assertEqual(ms[ms.index('-k') + 1], 'none')
         self.assertEqual(ms[ms.index('-S') + 1], '2048')
-        self.assertTrue(ms[ms.index('-w') + 1].startswith(self.fake_tmp + os.sep))
+        self.assertTrue(ms[ms.index('-w') + 1].startswith(self.out + os.sep + '.thinksmart-work.'))
         store_tmp = ms[ms.index('-o') + 1]
-        self.assertTrue(store_tmp.startswith(self.fake_tmp + os.sep))
+        self.assertTrue(store_tmp.startswith(self.out + os.sep + '.thinksmart-work.'))
         self.assertNotIn('-F', ms)
         self.assertNotIn('-W', ms)
 
@@ -380,8 +380,8 @@ class ReleaseImages(unittest.TestCase):
         mi = mkimage_call['args']
         self.assertEqual(mi[mi.index('-K') + 1], self.kdir)
         self.assertEqual(mi[mi.index('-s') + 1], store_tmp)
-        self.assertTrue(mi[mi.index('-w') + 1].startswith(self.fake_tmp + os.sep))
-        self.assertTrue(mi[mi.index('-o') + 1].startswith(self.fake_tmp + os.sep))
+        self.assertTrue(mi[mi.index('-w') + 1].startswith(self.out + os.sep + '.thinksmart-work.'))
+        self.assertTrue(mi[mi.index('-o') + 1].startswith(self.out + os.sep + '.thinksmart-work.'))
 
         # Stdout prints every release.ps1 parameter parsed from release.ps1 with its matching filename.
         param_to_key = {

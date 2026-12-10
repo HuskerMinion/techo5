@@ -194,7 +194,10 @@ SYSTEM_NAME="techo5-system-thinksmart-$VERSION.img.gz"
 LK2ND_NAME="techo5-lk2nd-thinksmart-$VERSION.img"
 LSRC_NAME="lk2nd-$LK2ND_TAG-techo5-thinksmart-$VERSION-source.tar.gz"
 
-WORK=$(mktemp -d "${TMPDIR:-/tmp}/techo5-thinksmart-release.XXXXXX")
+# The work goes beside the output, on disk: Alpine's apk refuses to install the packaged
+# wpa_supplicant into a root on tmpfs ("would be lost on next reboot"), and /tmp is often tmpfs.
+mkdir -p -- "$OUT_DIR"
+WORK=$(mktemp -d "$(cd "$OUT_DIR" && pwd)/.thinksmart-work.XXXXXX")
 trap 'rm -rf -- "$WORK"' EXIT
 
 # The builds run with a home of their own holding only Alpine's static apk, as the release's other
