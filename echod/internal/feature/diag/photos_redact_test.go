@@ -38,7 +38,7 @@ func TestSlideshowPathsAreTakenOut(t *testing.T) {
 // exclude typed "grandma ruth*" still hides "Grandma Ruth 2024" in the log.
 func TestAFolderLeftOutIsTakenOutWhateverItsCase(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "state.json")
-	state := `{"home":{"slideshow":{"sources":["device:photos"],"exclude":["grandma ruth*","UNCLE BOB"]}}}`
+	state := `{"home":{"slideshow":{"sources":["device:photos"],"exclude":["grandma ruth*","UNCLE BOB","old"]}}}`
 	if err := os.WriteFile(path, []byte(state), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -46,5 +46,11 @@ func TestAFolderLeftOutIsTakenOutWhateverItsCase(t *testing.T) {
 	got := Redactor().Text(`home: slideshow folder left out path=Photos/Grandma Ruth 2024/x.jpg other=Uncle Bob/y.jpg`)
 	if strings.Contains(strings.ToLower(got), "ruth") || strings.Contains(strings.ToLower(got), "bob") {
 		t.Errorf("a folder left out in another case is still there: %q", got)
+	}
+	if got := Redactor().Text("photos folder scan done"); !strings.Contains(got, "folder") {
+		t.Errorf("a short folder left out (old) was taken out of the middle of a word: %q", got)
+	}
+	if got := Redactor().Text("path=Old/z.jpg"); strings.Contains(got, "Old") {
+		t.Errorf("a short folder left out is still there as a whole word: %q", got)
 	}
 }

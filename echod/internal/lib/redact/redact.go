@@ -150,7 +150,16 @@ func (r *Redactor) known1(kind, value string, fold bool) {
 	}
 	k := knownValue{value: value, with: "<" + kind + ">"}
 	if fold {
-		k.fold = regexp.MustCompile("(?i)" + regexp.QuoteMeta(value))
+		// Whole words only, where the value starts or ends with a letter or digit: a folder left out
+		// called "old" takes out "Old" in a path, not the middle of "folder".
+		re := regexp.QuoteMeta(value)
+		if isWordRune(value, true) {
+			re = `\b` + re
+		}
+		if isWordRune(value, false) {
+			re += `\b`
+		}
+		k.fold = regexp.MustCompile("(?i)" + re)
 	}
 	r.known = append(r.known, k)
 	sort.SliceStable(r.known, func(i, j int) bool { return len(r.known[i].value) > len(r.known[j].value) })
@@ -332,4 +341,14 @@ func (r *Redactor) placeholder(kind, value string) string {
 	out := fmt.Sprintf("<%s-%d>", kind, r.count[kind])
 	r.seen[value] = out
 	return out
+}
+
+// isWordRune is whether value's first (or last) character is a letter, digit or underscore, as
+// regexp's \b counts them.
+func isWordRune(value string, first bool) bool {
+	c := value[len(value)-1]
+	if first {
+		c = value[0]
+	}
+	return c == '_' || isWord(c)
 }
