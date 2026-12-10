@@ -33,3 +33,18 @@ func TestSlideshowPathsAreTakenOut(t *testing.T) {
 		t.Errorf("the built-in source went too: %q", got)
 	}
 }
+
+// The slideshow leaves a folder out whatever its case, so the bundle takes it out whatever its case: an
+// exclude typed "grandma ruth*" still hides "Grandma Ruth 2024" in the log.
+func TestAFolderLeftOutIsTakenOutWhateverItsCase(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.json")
+	state := `{"home":{"slideshow":{"sources":["device:photos"],"exclude":["grandma ruth*","UNCLE BOB"]}}}`
+	if err := os.WriteFile(path, []byte(state), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	config.Use(path)
+	got := Redactor().Text(`home: slideshow folder left out path=Photos/Grandma Ruth 2024/x.jpg other=Uncle Bob/y.jpg`)
+	if strings.Contains(strings.ToLower(got), "ruth") || strings.Contains(strings.ToLower(got), "bob") {
+		t.Errorf("a folder left out in another case is still there: %q", got)
+	}
+}

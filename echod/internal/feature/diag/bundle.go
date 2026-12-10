@@ -112,12 +112,13 @@ func Redactor() *redact.Redactor {
 	// Folders left out are paths relative to each source, often a bare name ("Grandma"): each one, and
 	// each piece of it between slashes and wildcards, since a pattern such as "Grandma*/2019" never
 	// appears whole in a path the log names ("Grandma 2024/2019").
+	// The slideshow matches them without regard to case, so they are taken out whatever their case.
 	for _, ex := range sl.Exclude {
-		r.Known("photos", ex)
+		r.KnownFold("photos", ex)
 		for piece := range strings.FieldsFuncSeq(ex, func(c rune) bool { return c == '/' || c == '*' }) {
 			// A year or other number is nobody's name, and is everywhere else in the log.
 			if strings.Trim(piece, "0123456789") != "" {
-				r.Known("photos", piece)
+				r.KnownFold("photos", piece)
 			}
 		}
 	}
