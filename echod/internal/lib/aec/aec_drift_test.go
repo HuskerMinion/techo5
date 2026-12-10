@@ -741,3 +741,108 @@ func bassOnlyStaysConverged(t *testing.T, lowGain, noise float64) {
 		t.Error("bass-only playback the speaker barely makes unlatched convergence on a working filter")
 	}
 }
+
+// bassThenSegments builds a small-speaker echo (the room path after a first difference, so little
+// bass reaches the mic): 4 s of broadband playback to converge, then the given segments, each
+// with its own reference (bass or broadband), room noise level, and whether the mic is muted.
+type echoSeg struct {
+	sec   int
+	bass  bool
+	noise float64
+	muted bool
+}
+
+func bassThenSegments(segs []echoSeg) (mic, ref []int16, segStart []int) {
+	const trainSec = 4
+	total := trainSec
+	for _, sg := range segs {
+		total += sg.sec
+	}
+	n := total * 16000
+	broad := musicLike(n, 6000, 121)
+	low := make([]int16, n)
+	var acc float64
+	for i := range broad {
+		acc += float64(broad[i])
+		if i >= 32 {
+			acc -= float64(broad[i-32])
+		}
+		low[i] = clampInt16(acc / 32 * 0.3)
+	}
+	ref = make([]int16, n)
+	copy(ref, broad)
+	noise := make([]float64, n)
+	for i := range noise[:trainSec*16000] {
+		noise[i] = 20
+	}
+	muted := make([]bool, n)
+	at := trainSec * 16000
+	for _, sg := range segs {
+		segStart = append(segStart, at)
+		for i := at; i < at+sg.sec*16000; i++ {
+			if sg.bass {
+				ref[i] = low[i]
+			}
+			noise[i] = sg.noise
+			muted[i] = sg.muted
+		}
+		at += sg.sec * 16000
+	}
+	h := decayingPath(200, 20, 0.6, 122)
+	hp := make([]float64, len(h)+1)
+	for k := range h {
+		hp[k] += h[k]
+		hp[k+1] -= h[k]
+	}
+	clean := driftingEcho(ref, hp, hp, nil, make([]int16, n))
+	unit := noiseAt(n, 1000, 123)
+	mic = make([]int16, n)
+	for i := range mic {
+		if muted[i] {
+			continue
+		}
+		mic[i] = clampInt16(float64(clean[i]) + float64(unit[i])*noise[i]/1000)
+	}
+	return mic, ref, segStart
+}
+
+// TestQuietBassThenNoisyRoomStaysConverged: bass the speaker barely makes, in a quiet room (the mic
+// near silent), then the same bass with room noise. Nothing about the filter changed: it must stay
+// converged.
+func TestQuietBassThenNoisyRoomStaysConverged(t *testing.T) {
+	mic, ref, seg := bassThenSegments([]echoSeg{{1, true, 2, false}, {3, true, 200, false}})
+	convAt, lost := runConvergedAfter(t, mic, ref, seg[0])
+	if !convAt {
+		t.Fatal("not converged before the bass")
+	}
+	if lost {
+		t.Error("quiet bass then room noise unlatched convergence on a working filter")
+	}
+}
+
+// TestMuteAfterBassRecovers: bass with room noise, then the mic muted for 1 s while playback runs
+// (the weights shrink toward zero), then broadband echo comes back: the canceller must re-learn.
+func TestMuteAfterBassRecovers(t *testing.T) {
+	mic, ref, seg := bassThenSegments([]echoSeg{{1, true, 100, false}, {1, false, 0, true}, {5, false, 20, false}})
+	c, err := New(Config{Taps: 1024, Mu: 0.1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := make([]int16, 0, len(mic))
+	for i := 0; i+frame <= len(mic); i += frame {
+		got, err := c.Process(mic[i:i+frame], ref[i:i+frame])
+		if err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, got...)
+	}
+	back := seg[2]
+	var byS []float64
+	for s := back; s+16000 <= len(out); s += 16000 {
+		byS = append(byS, erle(mic[s:s+16000], out[s:s+16000]))
+	}
+	t.Logf("ERLE by second after the echo came back: %.1f", byS)
+	if last := byS[len(byS)-1]; last < 20 {
+		t.Errorf("ERLE 5 s after the echo came back is %.1f dB, want at least 20 dB (stalled after the mute)", last)
+	}
+}
