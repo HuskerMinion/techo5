@@ -150,6 +150,7 @@ func TestOwnCertificateAuthorityOnTheNetworkTab(t *testing.T) {
 // restarted for it, and the page says that nothing changed rather than that it is restarting.
 func TestNoChangeToTheAuthorityRestartsNothing(t *testing.T) {
 	restarts := ownCATest(t)
+	t.Setenv("SSL_CERT_DIR", "")
 	f, c := in(t)
 	cert, _ := testCA(t, true)
 	restarting := []string{tr("web_ownca_done_saved"), tr("web_ownca_done_removed")}
@@ -181,6 +182,10 @@ func TestNoChangeToTheAuthorityRestartsNothing(t *testing.T) {
 	if len(*restarts) != 1 {
 		t.Fatalf("restarts after saving: %v", *restarts)
 	}
+	// The restart, which has it trusted.
+	if err := ownca.Trust(); err != nil {
+		t.Fatal(err)
+	}
 	to = post(t, f, c, url.Values{"what": {"ownca"}, "pem": {cert}})
 	if p := to.Query().Get("problem"); p != "" || to.Query().Get("saved") != "ca-unchanged" {
 		t.Errorf("saving the same again: %s", to)
@@ -188,6 +193,26 @@ func TestNoChangeToTheAuthorityRestartsNothing(t *testing.T) {
 	says(to, "web_ownca_done_unchanged")
 	if len(*restarts) != 1 {
 		t.Errorf("saving the same again restarted: %v", *restarts)
+	}
+}
+
+// The authority saved already, but not trusted (the start's ownca.Trust failed), pasted again restarts
+// the daemon to trust it, and the page says it is restarting, not that nothing changed.
+func TestTheSavedAuthorityNotTrustedRestartsWhenSavedAgain(t *testing.T) {
+	restarts := ownCATest(t)
+	t.Setenv("SSL_CERT_DIR", "")
+	f, c := in(t)
+	cert, _ := testCA(t, true)
+	if to := post(t, f, c, url.Values{"what": {"ownca"}, "pem": {cert}}); to.Query().Get("saved") != "ca-saved" {
+		t.Fatalf("saving: %s", to)
+	}
+	// No ownca.Trust: the restart's failed, and this process does not trust it.
+	to := post(t, f, c, url.Values{"what": {"ownca"}, "pem": {cert}})
+	if p := to.Query().Get("problem"); p != "" || to.Query().Get("saved") != "ca-saved" {
+		t.Errorf("saving it again, not trusted: %s", to)
+	}
+	if len(*restarts) != 2 {
+		t.Errorf("restarts: %v, want one for each save", *restarts)
 	}
 }
 

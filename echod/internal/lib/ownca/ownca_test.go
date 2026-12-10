@@ -551,14 +551,19 @@ func TestRemove(t *testing.T) {
 	}
 }
 
-// The certificate saved already, pasted again (with space around it), is no change: nothing is written.
-// Another is a change.
+// The certificate saved already and trusted since the start, pasted again (with space around it), is no
+// change: nothing is written. Another is a change.
 func TestSavingTheSameCertificateAgainWritesNothing(t *testing.T) {
 	useDir(t)
+	t.Setenv("SSL_CERT_DIR", "")
 	ca, _ := cert(t, "Home CA", true, now.AddDate(-1, 0, 0), now.AddDate(5, 0, 0), nil, nil)
 	first, changed, err := Save(pemOf(ca), now)
 	if err != nil || !changed {
 		t.Fatalf("the first save: changed %v, %v", changed, err)
+	}
+	// The restart that follows.
+	if err := Trust(); err != nil {
+		t.Fatal(err)
 	}
 	path := filepath.Join(Dir, file)
 	before, err := os.Stat(path)
@@ -583,6 +588,31 @@ func TestSavingTheSameCertificateAgainWritesNothing(t *testing.T) {
 	}
 	if got, err := Saved(); err != nil || got.Subject != "CN=Other CA,O=Home" {
 		t.Errorf("after another: %+v, %v", got, err)
+	}
+}
+
+// The certificate saved already but not trusted by this process (Trust failed at the start, or has not
+// run since it was saved), pasted again, is a change: the restart that follows has it trusted. Once
+// Trust has added its folder, the same paste is no change.
+func TestSavingTheSameCertificateNotTrustedIsAChange(t *testing.T) {
+	useDir(t)
+	t.Setenv("SSL_CERT_DIR", "/system/etc/security/cacerts")
+	ca, _ := cert(t, "Home CA", true, now.AddDate(-1, 0, 0), now.AddDate(5, 0, 0), nil, nil)
+	if _, changed, err := Save(pemOf(ca), now); err != nil || !changed {
+		t.Fatalf("the first save: changed %v, %v", changed, err)
+	}
+	// A start whose Trust failed: the folder is not in SSL_CERT_DIR.
+	if _, changed, err := Save(pemOf(ca), now); err != nil || !changed {
+		t.Errorf("the same again, not trusted: changed %v, %v; want a change, to restart for", changed, err)
+	}
+	if got, err := Saved(); err != nil || got.Subject != ca.Subject.String() {
+		t.Errorf("after saving it again: %+v, %v", got, err)
+	}
+	if err := Trust(); err != nil {
+		t.Fatal(err)
+	}
+	if _, changed, err := Save(pemOf(ca), now); err != nil || changed {
+		t.Errorf("the same again, trusted: changed %v, %v; want no change", changed, err)
 	}
 }
 

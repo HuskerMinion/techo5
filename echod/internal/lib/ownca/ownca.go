@@ -130,6 +130,13 @@ func Trust() error {
 	return os.Setenv("SSL_CERT_DIR", strings.Join(append(slices.Clone(dirs), Dir), string(filepath.ListSeparator)))
 }
 
+// trusting is whether this process trusts what is in Dir: Trust put it in SSL_CERT_DIR at the start,
+// before crypto/x509 read its roots, as it does only with a certificate saved and only when it can. It
+// says nothing of a certificate saved since the start, which a restart is already on its way for.
+func trusting() bool {
+	return slices.Contains(filepath.SplitList(os.Getenv("SSL_CERT_DIR")), Dir)
+}
+
 // Environ is os.Environ without Dir in SSL_CERT_DIR: the environment to start a program with that is
 // not to trust the owner's authority but is otherwise given the daemon's (the streaming receivers). With
 // Dir gone, a SSL_CERT_DIR that is Linux's default folders, as Trust wrote it where none was set, is left
@@ -169,7 +176,9 @@ func Saved() (Authority, error) {
 
 // Save checks a certificate authority's certificate, pasted as PEM, and keeps it in place of any saved
 // before. What it refuses is Check's *RefusedError; anything else is the storage's. changed is false when the
-// one saved is this one already: nothing is written, and there is nothing to restart for.
+// one saved is this one already and this process trusts it (Trusting): nothing is written, and there is
+// nothing to restart for. Saved but not trusted (Trust failed at the start) it is written again, the
+// same, and changed is true: the restart that follows is what has it trusted.
 func Save(text string, now time.Time) (a Authority, changed bool, err error) {
 	c, err := Check(text, now)
 	if err != nil {
@@ -179,7 +188,7 @@ func Save(text string, now time.Time) (a Authority, changed bool, err error) {
 	b := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: c.Raw})
 	mu.Lock()
 	defer mu.Unlock()
-	if was, err := os.ReadFile(filepath.Join(Dir, file)); err == nil && bytes.Equal(was, b) {
+	if was, err := os.ReadFile(filepath.Join(Dir, file)); err == nil && bytes.Equal(was, b) && trusting() {
 		return describe(c), false, nil
 	}
 	if err := os.MkdirAll(Dir, 0o755); err != nil {

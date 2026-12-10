@@ -80,7 +80,8 @@ func ownCASummary(saved ownca.Authority, err error) []string {
 }
 
 // saveOwnCA keeps the authority pasted, in place of any before it, and restarts to trust it. The one
-// saved already, pasted again, changes nothing and restarts nothing. done is the code for what the page
+// saved already, pasted again, changes nothing and restarts nothing, unless the daemon is not trusting
+// it (ownca.Save says when), when the restart is what has it trusted. done is the code for what the page
 // says was done (doneSaid): that it is restarting, or that nothing changed.
 func saveOwnCA(r *http.Request) (problem, done string) {
 	a, changed, err := ownca.Save(r.PostFormValue("pem"), time.Now())

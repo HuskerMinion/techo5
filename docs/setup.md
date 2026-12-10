@@ -3145,7 +3145,8 @@ instead of refusing them.
   warning from 30 days before.
 - Saving or removing it restarts the device's software, which is back in about a minute: the
   certificates the device trusts are read as it starts. A call in progress is waited out first.
-  Saving the one saved already, or removing with none saved, changes nothing and restarts nothing.
+  Saving the one saved already, or removing with none saved, changes nothing and restarts nothing
+  (unless the one saved could not be put to use as the software started: saving it again restarts it).
 - Updates never trust it: they check GitHub's certificate and the release signature only, and so do
   the add-on catalog and add-on downloads.
 - Wi-Fi with a username and password (WPA-Enterprise) doesn't use it: the network's server is checked
