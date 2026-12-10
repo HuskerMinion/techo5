@@ -8,7 +8,7 @@ import (
 )
 
 // What a skin draws behind the home clock (skinLooks): Synthwave's sunset over a
-// grid, HAL 9000's eye. Each is drawn on the ground before the clock, never over a photo, and changes
+// grid, HAL 9000's eye, Jarvis's ring (skin_jarvis.go). Each is drawn on the ground before the clock, never over a photo, and changes
 // at most once a minute, so it costs one drawing a frame and no frames of its own.
 
 // synthwaveSun is the neon sunset: a sun from yellow at its top to pink at the horizon, cut by bands

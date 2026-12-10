@@ -24,7 +24,7 @@ func TestEmbeddedSkinPacksMatchConstants(t *testing.T) {
 	constants := []string{
 		skinLCARS, skinEInk, skinSynthwave, skinHAL, skinC64,
 		skinBASIC, skinControl, skinPrairie, skinPlain, skinEarthrise,
-		skinFieldNotes,
+		skinFieldNotes, skinJarvis,
 	}
 	allowed := make(map[string]bool, len(constants))
 	for _, id := range constants {
@@ -96,6 +96,7 @@ func TestBuiltinSkinsTableAndLooks(t *testing.T) {
 		{label: "Big and plain", value: skinPlain, font: "inter"},
 		{label: "Earthrise", value: skinEarthrise, font: "inter"},
 		{label: "Field notes", value: skinFieldNotes, font: "googlesansflex"},
+		{label: "Jarvis", value: skinJarvis, font: "saira"},
 	}
 	if len(skins) != len(wantSkins) {
 		t.Fatalf("len(skins) = %d, want %d", len(skins), len(wantSkins))
@@ -123,6 +124,7 @@ func TestBuiltinSkinsTableAndLooks(t *testing.T) {
 		{skinPlain, preset("Big and plain", 0x000000, 0xffd60a, 0xffffff, 0xe6e6e6, 0x5a5a5a), nil, ""},
 		{skinEarthrise, preset("Earthrise", 0x000000, 0x7fb2ff, 0xffffff, 0xd2d8e2, 0x39424f), nil, "earthrise"},
 		{skinFieldNotes, preset("Field notes", 0xefe8d8, 0x1d4f91, 0x1f2328, 0x4f5661, 0xcfc5b0), nil, ""},
+		{skinJarvis, preset("Jarvis", 0x05080c, 0x4fd8ff, 0xe6f6ff, 0x8fb4c6, 0x1f3d4d), nil, "jarvis"},
 	}
 	if len(skinLooks) != len(wantLooks) {
 		t.Fatalf("len(skinLooks) = %d, want %d", len(skinLooks), len(wantLooks))

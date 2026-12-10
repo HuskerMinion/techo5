@@ -1174,7 +1174,12 @@ other Shows don't have the switches.
   bars around the home clock. **E-ink** is ink on paper, and photos turn black and white.
   **Synthwave** is a neon sunset over a grid, the sun only behind a clock in the middle. **HAL 9000** is
   black and red with the computer's eye at the top right (not behind the Overlap style, whose figures
-  reach into that corner). **Commodore 64** is the home computer's blue screen in its light blue
+  reach into that corner). **Jarvis** is a heads-up display: near-black with cyan and amber, the
+  Saira font, cards with a thin glowing edge, and behind the home clock a faint grid with brackets in
+  the corners and a ring like the **Jarvis** turn screen's, dim enough that the words over it keep
+  4.5:1. Its segments stand a little further around each minute, so it costs no frames of its own.
+  Beside a clock that is not in the middle (the analog clock, the dashboard) the ring is small, at the
+  top right. **Commodore 64** is the home computer's blue screen in its light blue
   border, in an 8 by 8 pixel font drawn in its style: the home clock is its start-up screen, the
   banner, READY., the time as PRINT TI$ answers it in big characters, the date and weather, a line for
   each timer and the next alarm, and the cursor blinking as the computer's does (it redraws the screen

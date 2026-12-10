@@ -40,7 +40,7 @@ var Filters = []string{"eink"}
 
 // Backdrops lists the named home clock backdrops a skin pack may request.
 var Backdrops = []string{
-	"lcars", "c64", "basic", "synthwave", "hal", "prairie", "earthrise", "controlroom",
+	"lcars", "c64", "basic", "synthwave", "hal", "prairie", "earthrise", "controlroom", "jarvis",
 }
 
 var (

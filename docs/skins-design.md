@@ -25,7 +25,8 @@ something that is on shows it. Skins used to be Go code, so only the firmware co
 - `echod/internal/feature/display/skinpacks/`: the built-in packs.
 - `echod/internal/feature/display/skin.go`, `skin_looks.go`, `skin_packs.go`, `skin_cards*.go`:
   the skin list, how a pack is applied, and how cards are drawn from a pack.
-- `skin_backdrops.go`, `skin_lcars.go`, `skin_c64.go`: named backdrops drawn behind the home clock.
+- `skin_backdrops.go`, `skin_lcars.go`, `skin_c64.go`, `skin_jarvis.go`: named backdrops drawn behind the
+  home clock.
 - `echod/pkg/addonapi/skin.go`, `pkg/addonapi/serve/skin.go`, `internal/feature/display/addon_skin.go`:
   skins from add-ons.
 - `tools/golden/skins.sh`: hashes every preview in every skin.
@@ -55,7 +56,7 @@ something that is on shows it. Skins used to be Go code, so only the firmware co
 - `on.style`: `fill`, `glow`, `brightness` (a light's tile filled to its brightness), `outline`.
 - `background.kind`: `color`, `image` (from the pack), `slideshow` (the photo slideshow).
 - `filter`: `eink` (named filters, in code). `clock.backdrop`: `lcars`, `c64`, `basic`, `synthwave`,
-  `hal`, `prairie`, `earthrise`, `controlroom` (named backdrops, in code).
+  `hal`, `prairie`, `earthrise`, `controlroom`, `jarvis` (named backdrops, in code).
 - `font`: a name `lib/fonts` knows; anything else falls back to the default and the check says so.
 - Images: PNG or JPEG, at most 8, a pack at most 4 MB, each at most 2560 pixels a side and 2,304,000 pixels (1920 by 1200),
   checked by header before any decode; all of a pack's images together at most 16 MB decoded (four bytes a pixel, eight for a 16-bit

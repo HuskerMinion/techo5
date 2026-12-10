@@ -176,7 +176,8 @@ type Screen struct {
 
 	// Skin is a whole look for the screen over the theme and the font, on the Show, the Spot and the
 	// Panel app: empty for none, "lcars" for the starship console, "eink" for ink on paper,
-	// "synthwave", "hal9000", "c64", "techo5basic", "bigplain", "controlroom" or "prairie".
+	// "synthwave", "hal9000", "c64", "techo5basic", "bigplain", "controlroom", "prairie", "earthrise",
+	// "fieldnotes" or "jarvis".
 	// The one-color skins taken out in v1.6.9 read as their replacements (display.skinsGone).
 	Skin string `json:"skin,omitempty"`
 

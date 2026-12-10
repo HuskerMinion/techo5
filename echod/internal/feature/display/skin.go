@@ -30,6 +30,7 @@ const (
 	skinPlain      = "bigplain"
 	skinEarthrise  = "earthrise"
 	skinFieldNotes = "fieldnotes"
+	skinJarvis     = "jarvis"
 )
 
 // skinChoice is one option in the screen skin select: the label shown, the id saved in config, and

@@ -9,7 +9,7 @@ import (
 
 // The Show's skins at work (skin.go, skin_looks.go): each frame, after the theme, the skin's own palette
 // and its filter over the panel's rows; on the home clock, what it draws behind the time
-// (skin_backdrops.go) and LCARS's frame (skin_lcars.go).
+// (skin_backdrops.go, skin_jarvis.go) and LCARS's frame (skin_lcars.go).
 
 // skinBackdrops are what the skins draw behind the home clock, keyed by the pack's backdrop name.
 var skinBackdrops = map[string]func(r *renderer, s scene){
@@ -18,6 +18,7 @@ var skinBackdrops = map[string]func(r *renderer, s scene){
 	"prairie":     (*renderer).prairiePhoto,
 	"earthrise":   (*renderer).earthrisePhoto,
 	"controlroom": (*renderer).controlFrame,
+	"jarvis":      (*renderer).jarvisBackdrop,
 }
 
 // applySkin puts the skin in force on the palette and the panel.

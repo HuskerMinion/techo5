@@ -1,0 +1,26 @@
+{
+  "skin": 1,
+  "id": "jarvis",
+  "name": "Jarvis",
+  "colors": {
+    "ground": "#05080c",
+    "card": "#0b141c",
+    "accent": "#4fd8ff",
+    "text": "#e6f6ff",
+    "dim": "#8fb4c6",
+    "rules": "#1f3d4d",
+    "on": "#ffb347"
+  },
+  "font": "saira",
+  "clock": {
+    "backdrop": "jarvis"
+  },
+  "card": {
+    "radius": 4,
+    "outline": 1,
+    "glow": 0.35
+  },
+  "on": {
+    "style": "glow"
+  }
+}

@@ -34,6 +34,7 @@ var builtinSkinOrder = []string{
 	skinPlain,
 	skinEarthrise,
 	skinFieldNotes,
+	skinJarvis,
 }
 
 // skinKnownFont reports whether a skin pack may draw in name: every font on offer in the picker,

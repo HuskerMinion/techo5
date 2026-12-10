@@ -14,7 +14,7 @@ set -u
 out=${1:?usage: skins.sh out.txt [skin ...]}
 shift
 skins=("$@")
-[ ${#skins[@]} -eq 0 ] && skins=(none lcars eink synthwave hal9000 c64 techo5basic prairie controlroom bigplain earthrise fieldnotes)
+[ ${#skins[@]} -eq 0 ] && skins=(none lcars eink synthwave hal9000 c64 techo5basic prairie controlroom bigplain earthrise fieldnotes jarvis)
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 : >"$tmp/all"

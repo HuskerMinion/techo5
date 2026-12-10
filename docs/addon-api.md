@@ -1175,7 +1175,7 @@ is) and at most once a second, taken or refused (`rate_limited`, saying how long
   lifted on frames with status or safety colors such as the red night clock, muted-microphone mark,
   live Talk, or Spot camera mark).
 - `clock` (optional): `{"backdrop": "…"}` — `""`, `"none"`, or one of the device's built-in home clock
-  backdrops (`lcars`, `c64`, `basic`, `synthwave`, `hal`, `prairie`, `earthrise`, `controlroom`),
+  backdrops (`lcars`, `c64`, `basic`, `synthwave`, `hal`, `prairie`, `earthrise`, `controlroom`, `jarvis`),
   drawn on Echo Show home clocks.
 - `card` (optional):
   - `radius`: `0` to `40`, in pixels at the Show 5's 960 px width (scaled to other screens and capped

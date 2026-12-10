@@ -962,6 +962,7 @@ func TestBuiltinPalettesPass(t *testing.T) {
 		{"prairie", "Prairie", "#0e1a30", "#f4c45a", "#fbf5e6", "#cdd3e0", "#2f4266"},
 		{"controlroom", "Control room", "#111418", "#52e07c", "#f4f6f8", "#bcc3cc", "#3b434d"},
 		{"bigplain", "Big and plain", "#000000", "#ffd60a", "#ffffff", "#e6e6e6", "#5a5a5a"},
+		{"jarvis", "Jarvis", "#05080c", "#4fd8ff", "#e6f6ff", "#8fb4c6", "#1f3d4d"},
 	}
 
 	for _, p := range palettes {

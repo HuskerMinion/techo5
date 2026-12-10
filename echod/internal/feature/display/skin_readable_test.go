@@ -27,7 +27,7 @@ func contrast(a, b color.RGBA) float64 {
 // The readable skins keep their words at 7:1 or more on their ground, quiet words included, and what
 // they mark at 4.5:1.
 func TestReadableSkinsContrast(t *testing.T) {
-	for _, id := range []string{skinPrairie, skinEarthrise, skinControl, skinPlain} {
+	for _, id := range []string{skinPrairie, skinEarthrise, skinControl, skinPlain, skinJarvis} {
 		th := skinLooks[id].theme
 		if th == nil {
 			t.Fatalf("%s: missing theme", id)

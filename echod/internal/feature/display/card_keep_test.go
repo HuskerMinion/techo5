@@ -44,6 +44,10 @@ func TestKeptCardsAreTheCardsDrawn(t *testing.T) {
 
 	check := func(t *testing.T) {
 		applyTheme(current())
+		// Frosted and glowing cards on the dashboard are drawn each time (card_keep.go), so a pack with
+		// them keeps none to copy back.
+		p := skinPack()
+		keeps := p == nil || (p.Card.Blur == 0 && p.Card.Glow == 0)
 		kept := newRenderer(image.NewRGBA(image.Rect(0, 0, showWide, showHigh)))
 		for i, s := range frames {
 			fresh := newRenderer(image.NewRGBA(image.Rect(0, 0, showWide, showHigh)))
@@ -53,11 +57,11 @@ func TestKeptCardsAreTheCardsDrawn(t *testing.T) {
 			if !bytes.Equal(fresh.dst.Pix, kept.dst.Pix) {
 				t.Fatalf("frame %d: the kept cards differ from the cards drawn", i)
 			}
-			if i == 2 && kept.kept.hits == 0 {
+			if i == 2 && keeps && kept.kept.hits == 0 {
 				t.Error("the same page again drew every card rather than copying them back")
 			}
 		}
-		if p := skinPack(); p != nil && cardHasLook(p.Card) && p.Card.Blur == 0 && len(kept.kept.cards) == 0 {
+		if p != nil && cardHasLook(p.Card) && keeps && len(kept.kept.cards) == 0 {
 			t.Error("no card was kept")
 		}
 	}
