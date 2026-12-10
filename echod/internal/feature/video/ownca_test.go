@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/HuskerMinion/techo5/echod/internal/lib/ownca"
+	"github.com/HuskerMinion/techo5/echod/internal/lib/rootonly"
 )
 
 // caArg is the file ffmpeg is told to check https against, or "" for none.
@@ -31,8 +32,11 @@ func caArg(a []string) string {
 // The decoder checks https against the image's bundle with no certificate authority of the owner's own
 // saved, exactly as before there was one, and against the image's roots and the authority with one.
 func TestTheDecoderTrustsACertificateAuthorityOfTheOwnersOwn(t *testing.T) {
-	wasFile, wasDir, wasBundles := caFile, ownca.Dir, ownca.BundleDir
-	t.Cleanup(func() { caFile, ownca.Dir, ownca.BundleDir = wasFile, wasDir, wasBundles })
+	wasFile, wasDir, wasBundles, wasOwner := caFile, ownca.Dir, ownca.BundleDir, rootonly.Owner
+	t.Cleanup(func() { caFile, ownca.Dir, ownca.BundleDir, rootonly.Owner = wasFile, wasDir, wasBundles, wasOwner })
+	// The test runs as somebody other than root: the folder lib/ownca makes for its bundle passes as
+	// root's would.
+	rootonly.Owner = os.Getuid()
 	caFile = filepath.Join(t.TempDir(), "ca-certificates.crt")
 	ownca.Dir = filepath.Join(t.TempDir(), "own-ca")
 	ownca.BundleDir = filepath.Join(t.TempDir(), "run")

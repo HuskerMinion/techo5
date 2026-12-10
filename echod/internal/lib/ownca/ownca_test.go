@@ -13,6 +13,7 @@ import (
 	"io/fs"
 	"math/big"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -604,9 +605,15 @@ func TestTrustAddsTheFolderOnceAfterTheOthers(t *testing.T) {
 }
 
 // Once Trust has run, crypto/x509's own roots take a certificate the saved authority issued: everything
-// that checks against them (a nil RootCAs) trusts it, with nothing else to change. This is the only test
-// here that reads the system roots, which crypto/x509 reads once.
+// that checks against them (a nil RootCAs) trusts it, with nothing else to change. crypto/x509 reads the
+// system roots once a process and keeps them (x509.SystemCertPool), so the check is made in a fresh run of
+// this test binary, with the environment Trust left: in this one, a second run (-count=2) would be shown
+// the roots the first read, without this run's folder.
 func TestTheSystemRootsTrustTheSavedAuthority(t *testing.T) {
+	if leafFile := os.Getenv(systemRootsLeaf); leafFile != "" {
+		verifyAgainstTheSystemRoots(t, leafFile)
+		return
+	}
 	useDir(t)
 	t.Setenv("SSL_CERT_DIR", "")
 	start := time.Now()
@@ -618,12 +625,42 @@ func TestTheSystemRootsTrustTheSavedAuthority(t *testing.T) {
 	if err := Trust(); err != nil {
 		t.Fatal(err)
 	}
+	leafFile := filepath.Join(t.TempDir(), "leaf.pem")
+	if err := os.WriteFile(leafFile, []byte(pemOf(leaf)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(os.Args[0], "-test.run=^TestTheSystemRootsTrustTheSavedAuthority$", "-test.count=1")
+	cmd.Env = append(os.Environ(), systemRootsLeaf+"="+leafFile)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Errorf("a certificate from the saved authority does not verify against the system roots: %v\n%s", err, out)
+	}
+}
+
+// systemRootsLeaf names, for the fresh run TestTheSystemRootsTrustTheSavedAuthority starts, the file
+// holding the certificate to verify.
+const systemRootsLeaf = "TECHO5_OWNCA_TEST_SYSTEM_ROOTS_LEAF"
+
+// verifyAgainstTheSystemRoots is that fresh run: the certificate in leafFile, against the roots
+// crypto/x509 reads from this process's environment.
+func verifyAgainstTheSystemRoots(t *testing.T, leafFile string) {
+	b, err := os.ReadFile(leafFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	block, _ := pem.Decode(b)
+	if block == nil {
+		t.Fatal("the certificate to verify is not PEM")
+	}
+	leaf, err := x509.ParseCertificate(block.Bytes)
+	if err != nil {
+		t.Fatal(err)
+	}
 	pool, err := x509.SystemCertPool()
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := leaf.Verify(x509.VerifyOptions{DNSName: "ha.home.arpa", Roots: pool}); err != nil {
-		t.Errorf("a certificate from the saved authority does not verify: %v", err)
+		t.Errorf("SSL_CERT_DIR %q: %v", os.Getenv("SSL_CERT_DIR"), err)
 	}
 }
 
