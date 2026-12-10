@@ -205,6 +205,8 @@ trap 'rm -rf -- "$WORK"' EXIT
 # cache, other builds) stays out of the image. gh keeps its own login for the attestation check.
 APK_STATIC=${APK_STATIC:-$HOME/apk/apk.static}
 [ -x "$APK_STATIC" ] || die "Alpine's static apk not found at $APK_STATIC (tools/fetch-inputs.py fetches it)"
+# Absolute, as the link below is read from inside the work home.
+APK_STATIC=$(realpath -- "$APK_STATIC")
 export GH_CONFIG_DIR=${GH_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/gh}
 mkdir -p "$WORK/home/apk"
 ln -s "$APK_STATIC" "$WORK/home/apk/apk.static"
