@@ -201,7 +201,7 @@ WORK=$(mktemp -d "$(cd "$OUT_DIR" && pwd)/.thinksmart-work.XXXXXX")
 trap 'rm -rf -- "$WORK"' EXIT
 
 # The builds run with a home of their own holding only Alpine's static apk, as the release's other
-# images are built (session tools' forger-release.sh): whatever else is in the builder's home (an apk
+# images are built: whatever else is in the builder's home (an apk
 # cache, other builds) stays out of the image. gh keeps its own login for the attestation check.
 APK_STATIC=${APK_STATIC:-$HOME/apk/apk.static}
 [ -x "$APK_STATIC" ] || die "Alpine's static apk not found at $APK_STATIC (tools/fetch-inputs.py fetches it)"
@@ -211,8 +211,14 @@ ln -s "$APK_STATIC" "$WORK/home/apk/apk.static"
 export HOME="$WORK/home"
 
 # The release's helpers into bin/ (git-ignored), as the release build does for the other images;
-# deploy-rootfs.sh takes from it what this board carries.
+# deploy-rootfs.sh takes from it what this board carries. bin/ must hold nothing but the release's:
+# deploy-rootfs.sh ships an optional helper whenever one is there, so a development build left in
+# bin/ would go into the image unseen (the clean-tree check does not see git-ignored files).
 mkdir -p -- "$BIN_DIR"
+for f in "$BIN_DIR"/* "$BIN_DIR"/.[!.]*; do
+	[ -e "$f" ] || continue
+	[ -e "$BIN_SRC/$(basename -- "$f")" ] || die "$f is not one of the release's helpers ($BIN_SRC): move it out of bin/ first, or it could go into the image"
+done
 cp -- "$BIN_SRC"/* "$BIN_DIR/"
 
 say "building ThinkSmart rootfs ($VERSION)"

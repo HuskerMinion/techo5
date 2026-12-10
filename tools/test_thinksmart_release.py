@@ -561,5 +561,13 @@ class ReleaseImages(unittest.TestCase):
         self.assertNotEqual(r.returncode, 0)
         self.assertIn('--bin-src is required', r.stderr)
 
+    def test_refuses_a_helper_in_bin_that_is_not_the_releases(self):
+        os.makedirs(self.bin_dir, exist_ok=True)
+        self.write_bytes(os.path.join(self.bin_dir, 'techo5-aec-arm'), b'DEV-BUILD')
+        r = self.run_script()
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn('is not one of the release', r.stderr)
+        self.assertEqual([c['tool'] for c in self.calls() if c['tool'] == 'deploy-rootfs.sh'], [])
+
 if __name__ == '__main__':
     unittest.main()
