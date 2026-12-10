@@ -37,6 +37,7 @@ type vevent struct {
 	start, end              time.Time
 	allDay                  bool
 	hasEnd                  bool
+	durationDays            int // a DURATION's days, apart from its hours: a day is not always 24 hours
 	duration                time.Duration
 	rrule                   string
 	exdates                 []time.Time
@@ -100,8 +101,8 @@ func (v *vevent) endFor(start time.Time) time.Time {
 			return time.Date(start.Year(), start.Month(), start.Day()+days, 0, 0, 0, 0, start.Location())
 		}
 		return start.Add(v.end.Sub(v.start))
-	case v.duration > 0:
-		return start.Add(v.duration)
+	case v.durationDays > 0 || v.duration > 0:
+		return start.AddDate(0, 0, v.durationDays).Add(v.duration)
 	case v.allDay:
 		return time.Date(start.Year(), start.Month(), start.Day()+1, 0, 0, 0, 0, start.Location())
 	}
@@ -157,7 +158,7 @@ func (v *vevent) set(p prop) {
 		v.end, _ = when(p)
 		v.hasEnd = !v.end.IsZero()
 	case "DURATION":
-		v.duration = duration(p.value)
+		v.durationDays, v.duration = duration(p.value)
 	case "RRULE":
 		v.rrule = p.value
 	case "EXDATE":
@@ -289,10 +290,10 @@ func zone(name string) *time.Location {
 	return time.Local
 }
 
-// duration reads P1DT2H30M, P2W and the like.
-func duration(s string) time.Duration {
+// duration reads P1DT2H30M, P2W and the like, as days on the calendar (a week is seven) and a time to add
+// after them: across a change of clocks a day is 23 or 25 hours (RFC 5545 3.3.6).
+func duration(s string) (days int, d time.Duration) {
 	s = strings.TrimPrefix(strings.TrimPrefix(strings.ToUpper(strings.TrimSpace(s)), "+"), "P")
-	var d time.Duration
 	num := ""
 	inTime := false
 	for _, c := range s {
@@ -306,9 +307,9 @@ func duration(s string) time.Duration {
 			num = ""
 			switch {
 			case c == 'W':
-				d += time.Duration(n) * 7 * 24 * time.Hour
+				days += 7 * n
 			case c == 'D':
-				d += time.Duration(n) * 24 * time.Hour
+				days += n
 			case c == 'H' && inTime:
 				d += time.Duration(n) * time.Hour
 			case c == 'M' && inTime:
@@ -318,5 +319,5 @@ func duration(s string) time.Duration {
 			}
 		}
 	}
-	return d
+	return days, d
 }

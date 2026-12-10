@@ -159,6 +159,31 @@ func TestDailyByDay(t *testing.T) {
 	}
 }
 
+// A DURATION in days is days on the calendar, not 24 hours each (RFC 5545 3.3.6): across the change of
+// clocks a day is 23 or 25 hours, so an all-day event still ends at midnight and a timed one at its hour.
+func TestDurationInDaysAcrossTheClockChange(t *testing.T) {
+	old := time.Local
+	time.Local = denver(t)
+	defer func() { time.Local = old }()
+	ics := cal(
+		ev("UID:s", "SUMMARY:Sundays", "DTSTART;VALUE=DATE:20260301", "DURATION:P1D", "RRULE:FREQ=WEEKLY;COUNT=2"),
+		ev("UID:f", "SUMMARY:Retreat", "DTSTART;TZID=America/Denver:20261031T120000", "DURATION:P1DT30M"),
+	)
+	got := events(t, ics, time.Date(2026, 1, 1, 0, 0, 0, 0, time.Local), time.Date(2027, 1, 1, 0, 0, 0, 0, time.Local))
+	if len(got) != 3 {
+		t.Fatalf("got %d events: %+v", len(got), got)
+	}
+	if want := time.Date(2026, 3, 9, 0, 0, 0, 0, time.Local); !got[1].End.Equal(want) {
+		t.Errorf("the Sunday clocks go forward ends %v, want %v", got[1].End, want)
+	}
+	if want := time.Date(2026, 11, 1, 12, 30, 0, 0, time.Local); !got[2].End.Equal(want) {
+		t.Errorf("a day and half an hour from noon the day before clocks go back ends %v, want %v", got[2].End, want)
+	}
+	if got := events(t, ics, time.Date(2026, 3, 9, 0, 0, 0, 0, time.Local), time.Date(2026, 3, 10, 0, 0, 0, 0, time.Local)); len(got) != 0 {
+		t.Errorf("the Sunday spills into Monday: %+v", got)
+	}
+}
+
 // WKST is the day a rule's weeks start on, which picks the days of a weekly rule with an INTERVAL: RFC
 // 5545's own example, every other week on Tuesday and Sunday, is other Sundays when weeks start on Sunday.
 func TestWeeklyWeekStart(t *testing.T) {
