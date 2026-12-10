@@ -82,8 +82,8 @@ type Authority struct {
 // anyway: what SSL_CERT_DIR already says (android/setup sets it on Android), or Linux's default folders.
 // With no certificate saved it changes nothing, so a device without one has the environment it always
 // had; a second time, nothing either. It clears what a save or a removal cut short left: a certificate
-// being written (Save), a bundle being written and a bundle made with one since removed (Bundle); a
-// reset removes the folder with the daemon stopped, and this is the start after it. The bundle file
+// being written (Save), a bundle being written and a bundle made with one since removed (Bundle), from a
+// BundleDir that is root's own only; a reset removes the folder with the daemon stopped, and this is the start after it. The bundle file
 // crypto/x509 reads (/etc/ssl/certs/ca-certificates.crt) is not SSL_CERT_DIR's to change. It has to run
 // before anything checks a certificate: crypto/x509 reads the roots once, the first time, and keeps
 // them for the life of the process (boot.Run, through android/setup's ApplyRoots). A program started
@@ -98,10 +98,12 @@ type Authority struct {
 func Trust() error {
 	mu.Lock()
 	defer mu.Unlock()
-	for _, pattern := range []string{
-		filepath.Join(filepath.Dir(Dir), filepath.Base(Dir)+"-*.tmp"), // a save's (Save)
-		filepath.Join(BundleDir, bundleFile+"-*.tmp"),                 // a bundle's (Bundle)
-	} {
+	patterns := []string{filepath.Join(filepath.Dir(Dir), filepath.Base(Dir)+"-*.tmp")} // a save's (Save)
+	bundles := bundleDirOwn()
+	if bundles {
+		patterns = append(patterns, filepath.Join(BundleDir, bundleFile+"-*.tmp")) // a bundle's (Bundle)
+	}
+	for _, pattern := range patterns {
 		if left, err := filepath.Glob(pattern); err == nil {
 			for _, p := range left {
 				_ = os.Remove(p)
@@ -109,7 +111,9 @@ func Trust() error {
 		}
 	}
 	if _, err := os.Stat(filepath.Join(Dir, file)); errors.Is(err, fs.ErrNotExist) {
-		_ = os.Remove(filepath.Join(BundleDir, bundleFile))
+		if bundles {
+			_ = os.Remove(filepath.Join(BundleDir, bundleFile))
+		}
 		return nil
 	} else if err != nil {
 		return fmt.Errorf("looking for the saved certificate: %w", err)
@@ -204,11 +208,20 @@ func Remove() (changed bool, err error) {
 		return false, err
 	}
 	// The bundle is in RAM: nothing to sync, and one left from before is no change to restart for.
+	if !bundleDirOwn() {
+		return changed, nil
+	}
 	if err := os.Remove(filepath.Join(BundleDir, bundleFile)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return changed, err
 	}
 	return changed, nil
 }
+
+// bundleDirOwn is whether BundleDir is a folder to clear a bundle from: root's own, as bundle makes it.
+// On an image whose /run is anybody's to write in, a folder or a link someone else put at that fixed
+// name would otherwise be looked into, and what is in it or what it points at removed, as root. Bundle
+// never writes into such a folder, so there is nothing of the daemon's in it to clear.
+func bundleDirOwn() bool { return rootonly.Dir(BundleDir) }
 
 // syncDir puts a folder's entries (a rename, an unlink) on the storage. At best, as writeWhole's: the
 // change is made either way.

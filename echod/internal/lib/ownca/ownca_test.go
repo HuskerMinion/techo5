@@ -743,3 +743,57 @@ func TestAStartClearsASaveCutShort(t *testing.T) {
 		t.Errorf("the saved certificate went with it: %v", err)
 	}
 }
+
+// A start and a removal clear a bundle only from a BundleDir that is root's own, as Bundle makes it. On
+// an image whose /run is anybody's to write in, a link someone else put at that name, or a folder others
+// can write in, is not looked into: what is there, or what the link points at, is left as it is.
+func TestABundleFolderNotRootsOwnIsNotCleared(t *testing.T) {
+	for _, kind := range []string{"a link", "a folder others can write in"} {
+		t.Run(kind, func(t *testing.T) {
+			useDir(t)
+			t.Setenv("SSL_CERT_DIR", "")
+			// What the link points at: somebody's files, by the names a bundle has.
+			target := t.TempDir()
+			dir := target
+			switch kind {
+			case "a link":
+				if err := os.Symlink(target, BundleDir); err != nil {
+					t.Fatal(err)
+				}
+			case "a folder others can write in":
+				if err := os.Mkdir(BundleDir, 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Chmod(BundleDir, 0o777); err != nil {
+					t.Fatal(err)
+				}
+				dir = BundleDir
+			}
+			files := []string{filepath.Join(dir, bundleFile), filepath.Join(dir, bundleFile+"-654321.tmp")}
+			for _, f := range files {
+				if err := os.WriteFile(f, []byte("not the daemon's"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			// A start with none saved, one with one saved, and a removal: each would clear a bundle.
+			if err := Trust(); err != nil {
+				t.Fatal(err)
+			}
+			ca, _ := cert(t, "Home CA", true, now.AddDate(-1, 0, 0), now.AddDate(5, 0, 0), nil, nil)
+			if _, _, err := Save(pemOf(ca), now); err != nil {
+				t.Fatal(err)
+			}
+			if err := Trust(); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := Remove(); err != nil {
+				t.Fatal(err)
+			}
+			for _, f := range files {
+				if _, err := os.Stat(f); err != nil {
+					t.Errorf("%s was removed through %s: %v", filepath.Base(f), kind, err)
+				}
+			}
+		})
+	}
+}
