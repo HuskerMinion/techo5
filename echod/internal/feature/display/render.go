@@ -1043,6 +1043,8 @@ func (r *renderer) draw(s scene) {
 			r.wave(s)
 		case s.eq.style == "vu" || s.eq.style == "orb" || s.eq.style == "hal":
 			r.turnVisual(s)
+		case s.eq.style == "jarvis":
+			r.jarvisTurn(s)
 		case s.eq.style == "face":
 			r.faceTurn(s)
 		case addonTurnReady(s.eq.style):

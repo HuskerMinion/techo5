@@ -73,7 +73,7 @@ func TestTurnPicturesSayARequestFailed(t *testing.T) {
 	if last := night[len(night)-1]; last.c == amber || last.c.R <= last.c.B {
 		t.Errorf("at night the reason's line is %v, want the night's red", last.c)
 	}
-	for _, style := range []string{"bars", "wave", "vu", "orb", "hal", "face"} {
+	for _, style := range []string{"bars", "wave", "vu", "orb", "hal", "face", "jarvis"} {
 		s.eq = quiet(false)
 		s.eq.wave, s.eq.style, s.eq.phase = style == "wave", style, s.phase
 		faceState.set = false

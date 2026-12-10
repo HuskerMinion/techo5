@@ -16,7 +16,7 @@ func TestTheSpotSaysARequestFailed(t *testing.T) {
 	at := time.Date(2026, 10, 20, 9, 30, 0, 0, time.Local)
 	face := func(s roundScene) *image.RGBA {
 		img := image.NewRGBA(image.Rect(0, 0, side, side))
-		faceState.set = false
+		faceState.set, jarvisState.set = false, false
 		newRoundRenderer(img).draw(s)
 		return img
 	}
@@ -35,6 +35,7 @@ func TestTheSpotSaysARequestFailed(t *testing.T) {
 		"bars":        {heard: "Turn off the porch light", failed: voice.FailedTimeout, eq: quiet("bars")},
 		"wave":        {failed: voice.FailedError, eq: quiet("wave")},
 		"orb":         {failed: voice.FailedTimeout, eq: quiet("orb")},
+		"jarvis":      {failed: voice.FailedTimeout, eq: quiet("jarvis")},
 	} {
 		s.now, s.phase = at, "lingering"
 		img := face(s)

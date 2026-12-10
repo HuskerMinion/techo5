@@ -15,6 +15,7 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/feature/alarm"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/home"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/tessera"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/voice"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/hass"
 )
 
@@ -64,7 +65,8 @@ func goldenDraw(t *testing.T, name string, wide, high int, s scene) *renderer {
 }
 
 // A turn on the Show 8, as the Spot's previews have it: the plain pages (listening, the words heard,
-// the answer), and the Bars and Orb pictures for the styles that draw one.
+// the answer), the Bars and Orb pictures for the styles that draw one, and the Jarvis ring in each
+// phase, a failed request's too.
 func TestShowTurnPreviews(t *testing.T) {
 	config.Use(filepath.Join(t.TempDir(), "state.json"))
 	at := time.Date(2026, 9, 16, 14, 7, 0, 0, time.Local)
@@ -75,6 +77,15 @@ func TestShowTurnPreviews(t *testing.T) {
 	said, saidPk := eqVoice(0.95, 7)
 	think := eqFor("thinking", false, at)
 	think.style, think.phase = "orb", "thinking"
+	jarvis := func(phase string, level, peak []float64) *eqView {
+		if phase == "thinking" {
+			v := eqFor("thinking", false, at)
+			v.style, v.phase = "jarvis", phase
+			return v
+		}
+		return &eqView{level: level, peak: peak, style: "jarvis", phase: phase, quiet: phase == "lingering"}
+	}
+	quiet := make([]float64, eqBands)
 	for name, s := range map[string]scene{
 		"turn-classic-listening": {now: at, since: since, phase: "listening"},
 		"turn-classic-thinking":  {now: at, since: since, phase: "thinking", heard: heard},
@@ -82,7 +93,14 @@ func TestShowTurnPreviews(t *testing.T) {
 		"turn-bars-listening":    {now: at, since: since, phase: "listening", eq: &eqView{level: listen, peak: listenPk}},
 		"turn-bars-replying":     {now: at, since: since, phase: "replying", heard: heard, reply: reply, eq: &eqView{level: said, peak: saidPk}},
 		"turn-orb-thinking":      {now: at, since: since, phase: "thinking", heard: heard, eq: think},
+		"turn-jarvis-listening":  {now: at, since: since, phase: "listening", eq: jarvis("listening", listen, listenPk)},
+		"turn-jarvis-thinking":   {now: at, since: since, phase: "thinking", heard: heard, eq: jarvis("thinking", nil, nil)},
+		"turn-jarvis-replying":   {now: at, since: since, phase: "replying", heard: heard, reply: reply, eq: jarvis("replying", said, saidPk)},
+		"turn-jarvis-done":       {now: at, since: since, phase: "lingering", heard: heard, reply: reply, eq: jarvis("lingering", quiet, quiet)},
+		"turn-jarvis-failed": {now: at, since: since, phase: "lingering", heard: heard, failed: voice.FailedTimeout,
+			eq: jarvis("lingering", quiet, quiet)},
 	} {
+		jarvisState.set = false
 		goldenDraw(t, name+"-show8", show8Wide, show8High, s)
 	}
 }

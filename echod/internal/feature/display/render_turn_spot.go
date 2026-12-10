@@ -12,7 +12,7 @@ import (
 	"github.com/HuskerMinion/techo5/echod/pkg/addonapi"
 )
 
-// The Spot's turn screen in the Wave, Bars, VU, Orb, HAL 9000 or Face style (turn_draw.go, turn_visual.go): the picture across the upper
+// The Spot's turn screen in the Wave, Bars, VU, Orb, HAL 9000, Face or Jarvis style (turn_draw.go, turn_visual.go): the picture across the upper
 // middle of the face, clear of the rim, which still says listening, thinking or muted around it, and
 // the words beneath, narrowing with the circle.
 
@@ -28,9 +28,22 @@ const (
 	turnWordsTop = 318 // the first line of words' baseline
 )
 
+// turnJarvisBand is where the Jarvis ring goes on its own: in the middle of the face, clear of the rim.
+var turnJarvisBand = image.Rect(64, center-140, side-64, center+140)
+
 // turnFace draws a turn with its picture.
 func (r *roundRenderer) turnFace(s roundScene) {
 	v := s.eq
+	if v.style == "jarvis" {
+		// The ring alone, with no words (turn_jarvis.go); over the reason a request failed, when it did.
+		if s.failed == "" {
+			drawJarvis(r.dst, turnJarvisBand, v, false, s.now, colBackground)
+			return
+		}
+		drawJarvis(r.dst, turnWaveBand, v, true, s.now, colBackground)
+		r.failedWords(s, turnWordsTop)
+		return
+	}
 	var pack *turnPackView
 	switch {
 	case v.wave:

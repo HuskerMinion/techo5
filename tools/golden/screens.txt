@@ -178,6 +178,7 @@ spot/photo-sky.png
 spot/video-spot-controls.png
 spot/turn-wave-listening.png
 spot/turn-orb-thinking.png
+spot/turn-jarvis-replying.png
 spot/style-Analog.png
 spot/style-Binary.png
 spot/style-Nixie.png
@@ -207,6 +208,11 @@ show/turn-classic-replying-show8.png
 show/turn-bars-listening-show8.png
 show/turn-bars-replying-show8.png
 show/turn-orb-thinking-show8.png
+show/turn-jarvis-listening-show8.png
+show/turn-jarvis-thinking-show8.png
+show/turn-jarvis-replying-show8.png
+show/turn-jarvis-done-show8.png
+show/turn-jarvis-failed-show8.png
 show/turn-addon-beside-listening-show5.png
 show/turn-addon-beside-listening-show8.png
 show/turn-addon-above-replying-show5.png

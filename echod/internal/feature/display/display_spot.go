@@ -1874,6 +1874,10 @@ func (d *Display) frame() (next time.Duration) {
 	if cueOn() {
 		s.cue, s.phase, s.heard, s.reply = cueFailed(s.phase, s.heard, s.reply, s.failed, captionsOn())
 	}
+	if s.phase == "lingering" && jarvisOver(s.failed, now.Sub(at)) {
+		// The Jarvis ring shows no words to read: once it has come to rest, back to the page.
+		s.phase, s.heard, s.reply = "idle", "", ""
+	}
 	s.said = voice.Spoken(s.reply, now)
 	if equalizerOn() && (s.phase == "listening" || s.phase == "thinking" || s.phase == "replying" || s.phase == "lingering") {
 		s.eq = eqFor(s.phase, nightNow(now), now)
@@ -2230,12 +2234,12 @@ func (d *Display) frame() (next time.Duration) {
 		return skyPace(artFxFrame, time.Since(began)) // rain or snow is falling over the weather art on the screen
 	case s.eq != nil && !s.showVolume && !s.menuOpen && !s.sheetOpen && !s.showCamera && s.call.Phase == phone.Idle &&
 		!s.ringing.any() && !s.setupAsking && !s.announceRecording && !s.showReminder && !s.showAnnouncement && !s.showNotification &&
-		!s.showAlert && !(s.phase == "lingering" && s.eq.quiet && faceSettled(s.eq) && turnPackSettled(s.eq, s.failed != "", s.now)):
+		!s.showAlert && !(s.phase == "lingering" && s.eq.quiet && faceSettled(s.eq) && jarvisSettled(s.eq, s.failed != "") && turnPackSettled(s.eq, s.failed != "", s.now)):
 		if every, ok := turnPackEvery(s.eq.style); ok {
 			return every // an add-on's look, as fast as its frames play
 		}
-		if s.eq.wave || s.eq.style == "orb" || s.eq.style == "face" {
-			return waveFrame // ten a second: the orb and the face are soft and need no more
+		if s.eq.wave || s.eq.style == "orb" || s.eq.style == "face" || s.eq.style == "jarvis" {
+			return waveFrame // ten a second: the orb, the face and the ring are soft and need no more
 		}
 		return eqFrame // the bars are moving
 	case s.phase == "listening" || s.phase == "thinking" || s.phase == "replying" || s.showVolume || s.menuOpen || s.btPairing || s.call.Phase != phone.Idle || s.ringing.any():

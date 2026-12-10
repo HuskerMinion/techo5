@@ -309,7 +309,7 @@ func TestRoundScenesDraw(t *testing.T) {
 			eq: &eqView{level: night, peak: nightPk, night: true, wave: wave}}
 	}
 	// The pictures of turn_visual.go, which take the turn's phase.
-	for _, style := range []string{"vu", "orb", "hal", "face"} {
+	for _, style := range []string{"vu", "orb", "hal", "face", "jarvis"} {
 		think := eqFor("thinking", false, at)
 		think.style, think.phase = style, "thinking"
 		scenes["turn-"+style+"-listening"] = roundScene{now: at, phase: "listening", eq: &eqView{level: listen, peak: listenPk, style: style, phase: "listening"}}

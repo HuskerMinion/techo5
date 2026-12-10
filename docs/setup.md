@@ -1259,7 +1259,13 @@ other Shows don't have the switches.
   answers) and **HAL 9000** is the computer's red eye, all moving with the voice. **Face** is a little
   face of glowing strokes with the words beside it (under it on the Spot): wide eyes while it listens,
   a squint and a sideways mouth while it thinks, a mouth moving with the answer, and smiling eyes after
-  ([see it move](screenshots/turn-face.gif)). **Cue light** leaves
+  ([see it move](screenshots/turn-face.gif)). **Jarvis** is a heads-up display's ring in cyan, alone
+  on the screen with no words: it breathes and swells with your voice while it listens, its segments
+  turn and a sweep scans around while it thinks, and it pulses with the answer. When the answer is done
+  the ring comes to rest and the screen goes back to what was up before, without waiting out
+  **Answer time**. A request that failed turns the ring amber over the line that says why, which
+  stays up as an answer would ([see it move](screenshots/turn-jarvis.gif)).
+  **Cue light** leaves
   the screen as it is (the clock, the dashboard, the music, the photos, the night clock) and shows the
   request as a light along the top edge instead, with a microphone on it while the device listens: it
   breathes while the device listens, runs while it thinks and stays on while it answers. On the Spot
