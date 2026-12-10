@@ -2219,6 +2219,7 @@ func (d *Display) gesture(g touch.Gesture) {
 		playing, _ := media.Get().ScreenState()
 		d.mu.Lock()
 		d.away, d.awayTrack, d.awayStation, d.awayPlaying, d.awayQuiet = true, rd.Title, nowKey(rd), playing, false
+		d.stripFullUntil = time.Time{}
 		d.mu.Unlock()
 		d.wake()
 	}
@@ -2268,6 +2269,7 @@ func (d *Display) endMusic() {
 	d.musicPendingEnd()
 	d.mu.Lock()
 	d.away, d.awayTrack, d.awayStation, d.awayPlaying, d.awayQuiet = true, rd.Title, nowKey(rd), false, false
+	d.stripFullUntil = time.Time{}
 	d.mu.Unlock()
 	d.wake()
 }
@@ -2325,6 +2327,7 @@ func (d *Display) quietAway(now time.Time, rd home.Radio, music, wants, playing 
 	defer d.mu.Unlock()
 	if d.musicQuiet.over(now, music, playing) && wants {
 		d.away, d.awayTrack, d.awayStation, d.awayPlaying, d.awayQuiet = true, rd.Title, nowKey(rd), false, true
+		d.stripFullUntil = time.Time{}
 	}
 }
 

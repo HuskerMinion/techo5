@@ -23,9 +23,9 @@ func (d *Display) setMusicStrip(i int) { setStrip(d.strip, i) }
 
 // stripDue reports whether the music goes in the strip rather than on the full page: a page put away
 // by a swipe always does when the strip is on, one put away by the quiet does until the music has been
-// quiet for stripQuietAway, "Strip at once" always does unless a tap on the strip's song brought the
-// full page back, and the timed choices do once their seconds have gone by for the track. Called with
-// d.mu held.
+// quiet for stripQuietAway, "Strip at once" always does unless the full page was explicitly opened
+// (a tap on the strip's song or showMusicPage), and the timed choices do once their seconds have gone
+// by for the track. Called with d.mu held.
 func (d *Display) stripDue(now time.Time, rd home.Radio, page bool) bool {
 	secs := config.Get().Screen.MusicStrip
 	if secs <= 0 {

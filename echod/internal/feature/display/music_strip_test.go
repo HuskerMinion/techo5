@@ -3,6 +3,7 @@
 package display
 
 import (
+	"image"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -11,6 +12,8 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/config"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/dashboard"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/home"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/voice"
+	"github.com/HuskerMinion/techo5/echod/internal/hardware/touch"
 )
 
 // The strip takes over from the full page once the setting's time has gone by for a track, straight
@@ -190,4 +193,141 @@ func TestStripAtOnceKeepsIdleDashboardUp(t *testing.T) {
 		t.Errorf("Strip at once on clock: nowPlaying=%v strip=%v showDash=%v, want false/true/false",
 			s.nowPlaying, s.strip, s.showDash)
 	}
+}
+
+// Explicitly opening Now Playing (the library's Now Playing button or the Music Assistant tile via
+// showMusicPage) always shows the full page for stripFull, under both Strip at once and the timed
+// strip choices once a track is past its seconds, rather than closing the idle dashboard onto
+// clock+strip.
+func TestShowMusicPageShowsFullPage(t *testing.T) {
+	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	if err := config.Set().Dashboard().Mode(config.DashboardStreamed); err != nil {
+		t.Fatal(err)
+	}
+	if err := config.Set().Dashboard().Idle(true); err != nil {
+		t.Fatal(err)
+	}
+	f := dashboard.Get()
+	t.Cleanup(func() {
+		f.ClearOverride()
+		f.Close()
+		_ = config.Set().Dashboard().Mode(config.DashboardOff)
+		_ = config.Set().Dashboard().Idle(false)
+	})
+
+	song := home.Radio{Title: "Africa", Now: "Music Assistant"}
+	for _, label := range []string{"Strip at once", "Strip after 10 s", "Strip after 30 s"} {
+		setStrip(nil, slices.Index(stripOptions, label))
+		now := time.Now()
+		d := &Display{poke: make(chan struct{}, 1), dash: true, dashLibrary: &librarySheet{}}
+
+		// Prime the track as having played long enough to already be in the strip.
+		d.mu.Lock()
+		_ = d.stripDue(now.Add(-time.Minute), song, true)
+		before := d.stripDue(now, song, true)
+		d.mu.Unlock()
+		if !before {
+			t.Fatalf("%s: expected track to be in the strip before showMusicPage", label)
+		}
+
+		d.showMusicPage()
+
+		d.mu.Lock()
+		dashUp, libUp := d.dash, d.dashLibrary != nil
+		d.mu.Unlock()
+		if dashUp || libUp {
+			t.Errorf("%s: showMusicPage left dash=%v library=%v", label, dashUp, libUp)
+		}
+
+		after := time.Now()
+		s := scene{phase: "idle", radio: song, nowPlaying: true}
+		d.mu.Lock()
+		d.applyStripLocked(&s, after, false)
+		d.mu.Unlock()
+		d.dashScene(&s, false)
+		if !s.nowPlaying || s.strip || s.showDash {
+			t.Errorf("%s: showMusicPage landed on nowPlaying=%v strip=%v showDash=%v, want true/false/false",
+				label, s.nowPlaying, s.strip, s.showDash)
+		}
+
+		d.mu.Lock()
+		expired := d.stripDue(after.Add(stripFull+time.Second), song, true)
+		d.mu.Unlock()
+		if !expired {
+			t.Errorf("%s: strip did not return after stripFull expired", label)
+		}
+	}
+}
+
+// Putting the full Now Playing page away (SwipeRight, Done / endMusic, or quietAway) after a tap on
+// the strip's song clears stripFullUntil, so a track change within stripFull does not flash the full
+// page under Strip at once.
+func TestPuttingAwayMusicPageClearsStripFullUntil(t *testing.T) {
+	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	setStrip(nil, slices.Index(stripOptions, "Strip at once"))
+
+	newDisplay := func() *Display {
+		return &Display{
+			r:            newRenderer(image.NewRGBA(image.Rect(0, 0, showWide, showHigh))),
+			poke:         make(chan struct{}, 1),
+			on:           true,
+			view:         voice.State{Phase: "idle"},
+			showingStrip: true,
+		}
+	}
+
+	tapStripSong := func(t *testing.T, d *Display) time.Time {
+		t.Helper()
+		before := time.Now()
+		sr := d.r.stripSong()
+		d.gesture(touch.Gesture{Kind: touch.Tap, X: (sr.Min.X + sr.Max.X) / 2, Y: (sr.Min.Y + sr.Max.Y) / 2})
+		d.mu.Lock()
+		until := d.stripFullUntil
+		d.showingStrip, d.showingPlaying = false, true
+		d.mu.Unlock()
+		if !until.After(before) {
+			t.Fatal("tapping the strip song did not set stripFullUntil")
+		}
+		return before
+	}
+
+	checkNextTrack := func(t *testing.T, name string, d *Display, since time.Time) {
+		t.Helper()
+		d.mu.Lock()
+		away, until := d.away, d.stripFullUntil
+		d.mu.Unlock()
+		if !away {
+			t.Fatalf("%s did not put the page away", name)
+		}
+		if !until.IsZero() {
+			t.Errorf("%s left stripFullUntil set (%v)", name, until)
+		}
+		next := home.Radio{Title: "Rosanna", Now: "Music Assistant"}
+		s := scene{phase: "idle", radio: next, nowPlaying: !d.putAway(next, true, true)}
+		d.mu.Lock()
+		d.applyStripLocked(&s, since.Add(5*time.Second), false)
+		d.mu.Unlock()
+		if s.nowPlaying || !s.strip {
+			t.Errorf("%s: track change within stripFull showed nowPlaying=%v strip=%v, want false/true",
+				name, s.nowPlaying, s.strip)
+		}
+	}
+
+	d := newDisplay()
+	tappedAt := tapStripSong(t, d)
+	d.gesture(touch.Gesture{Kind: touch.SwipeRight, X: showWide / 2, Y: showHigh / 2})
+	checkNextTrack(t, "SwipeRight", d, tappedAt)
+
+	d = newDisplay()
+	tappedAt = tapStripSong(t, d)
+	d.endMusic()
+	checkNextTrack(t, "Done", d, tappedAt)
+
+	d = newDisplay()
+	tappedAt = tapStripSong(t, d)
+	d.mu.Lock()
+	d.musicQuiet.since = tappedAt.Add(-pausedAway)
+	d.mu.Unlock()
+	d.quietAway(tappedAt.Add(time.Second), home.Radio{Title: "Africa", Now: "Music Assistant"}, true, true, false)
+	checkNextTrack(t, "quietAway", d, tappedAt)
 }
