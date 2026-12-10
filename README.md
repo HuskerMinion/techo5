@@ -69,7 +69,7 @@ but no port yet. All of them run the same daemon:
 | <img src="docs/images/badges/cupcake.png" alt="" width="36" align="absmiddle"> **Echo Input** (2018, `cupcake`) | C1125P | [TECHO5 Dot](https://github.com/HuskerMinion/techo5-dot#echo-input), the Echo Dot 3rd gen's release and daemon build | Working on one unit |
 | <img src="docs/images/badges/brownie.png" alt="" width="36" align="absmiddle"> **Echo Dot, 4th gen** (2020, `brownie`) | B7W64E | [TECHO5 Dot](https://github.com/HuskerMinion/techo5-dot#echo-dot-4th-gen), its own daemon build; the installer builds its image from Amazon's update | Working on one unit |
 | <img src="docs/images/badges/cannoli.png" alt="" width="36" align="absmiddle"> **Echo Dot, 5th gen** (2022, `cannoli`) | C2N6L4 | [TECHO5 Dot](https://github.com/HuskerMinion/techo5-dot#echo-dot-5th-gen), its own daemon build, built per unit from its backup | In daily use on several units |
-| **Lenovo ThinkSmart View** | CD-18781Y | this one, its own image, ported by [@tfitts](https://github.com/tfitts) and installed over EDL from stock Android ([docs/install-thinksmart.md](docs/install-thinksmart.md)) | Working on two units (community reports, [#655](https://github.com/HuskerMinion/techo5/issues/655)); no release image yet, built from the unit's own files |
+| **Lenovo ThinkSmart View** | CD-18781Y | this one, its own image, ported by [@tfitts](https://github.com/tfitts) and installed over EDL from stock Android ([docs/install-thinksmart.md](docs/install-thinksmart.md)) | Working on two units (community reports, [#655](https://github.com/HuskerMinion/techo5/issues/655)); its images come with every release since v1.6.72 |
 | **Skylight Calendar 15**, no unlock | 150-CAL | this one, the same daemon on its own 64-bit mainline kernel, installed over adb ([docs/install-skylight.md](docs/install-skylight.md)) | Working on one unit; a screen and a speaker, no microphone |
 | **Meta Portal**, no unlock | Portal (2nd gen), Android 10 | [TECHO5 Panel](https://github.com/HuskerMinion/techo5-panel), an app with the same daemon inside ([docs/panel.md](docs/panel.md)) | Tested on one |
 | **Android tablets**, no unlock | Android 7.1 or later, ARM | [TECHO5 Panel](https://github.com/HuskerMinion/techo5-panel), the same app | Tested on a Fire HD 8 (10th gen), a Galaxy Tab S6 Lite and a Moderness MB1001 wall panel; other tablets may work |
@@ -97,6 +97,18 @@ How it compares with EchoLocal, EchoMuse, echo-dot-assist, Kiosk Satellite and V
 
 The bigger changes of September to December 2026. Every release lists the rest.
 
+- 📞 **Your voice gets through while the far end talks** (v1.6.72, spot-v1.4.72, dot-v1.0.99). During
+  a call or Drop In the device tells someone speaking in the room from the far end's own sound: with
+  Wake word during calls on, the wake word and the hang-up word work while the far end talks, and the
+  far end's sound still can't end the call ([#484](https://github.com/HuskerMinion/techo5/issues/484),
+  thanks rabacen; [#948](https://github.com/HuskerMinion/techo5/issues/948), thanks gungun974). Skip
+  certificate checks now covers media streams and the other downloads (the updater stays checked), from boot
+  ([#953](https://github.com/HuskerMinion/techo5/issues/953), thanks mzsven); a slideshow folder walk
+  that breaks off keeps the photos it read ([#940](https://github.com/HuskerMinion/techo5/issues/940),
+  thanks rubenzori86); calendar events with a DURATION end at their hour across a change of clocks
+  ([#952](https://github.com/HuskerMinion/techo5/issues/952), thanks Xeltic69); installed add-ons show
+  as rows on the setup page; and the Lenovo ThinkSmart View's images are built from the release tag
+  and published with the release.
 - 🖼️ **Slideshow photo source, On this day, and timers in Home Assistant** (v1.6.71, spot-v1.4.71,
   dot-v1.0.98). The slideshow's photos are set on the setup page or from Home Assistant: several
   folders or albums, folders left out, NAS system folders skipped (#940, thanks rubenzori86), a long

@@ -15,7 +15,9 @@ unit's stock Android, and only on the partition table it knows.
 > the whole time, and never unplug it while the install runs. This is a hobby project, not a
 > product.
 
-No release carries this board's image yet, so for now you build it (below) and pass it in.
+Every release since v1.6.72 carries this board's images (its system image, lk2nd and root filesystem,
+checked against the release's signed manifest), and the installer takes them from the latest release
+unless you give it `--release` or images of your own, built as below.
 
 ## What works
 
@@ -152,8 +154,9 @@ installed without a network shows the Wi-Fi page first.
 
 ## Updates
 
-No release carries a root filesystem for this board yet, so Home Assistant offers nothing.
-By hand, a new one goes into the other slot on trial:
+Since v1.6.72 every release carries this board's root filesystem (`arm-thinksmart` in the signed
+manifest), so Home Assistant offers each new release as it does on the Echos, and it goes into the
+other slot on trial. A root filesystem of your own goes in by hand the same way:
 
 ```
 scp -O rootfs.tar.gz root@<unit>:/data/techo5-linux/
