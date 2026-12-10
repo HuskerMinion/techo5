@@ -159,6 +159,8 @@ type Server struct {
 	// NoTurnScreen is a device with a light ring and no screen (a Dot): an add-on's turn frames are
 	// taken and let go, so one add-on serves every device, and only its pack's ring look is kept.
 	NoTurnScreen bool
+	// Audio plays an audio.play add-on's PCM, as Panel.AudioStream does; nil gives it no socket.
+	Audio func(ctx context.Context, id string, r io.Reader)
 
 	mu                sync.Mutex
 	addons            map[string]*addon
@@ -354,6 +356,17 @@ func (s *Server) Open(g Grant) (string, error) {
 	}
 	s.addons[g.ID] = a
 	s.mu.Unlock()
+	if g.Has(addonapi.CapAudioPlay) && s.Audio != nil {
+		aln, _, err := s.openPanelSocket(a)
+		if err != nil {
+			go s.accept(a)
+			s.Close(g.ID)
+			return "", fmt.Errorf("serve: making the audio socket: %w", err)
+		}
+		s.mu.Lock()
+		a.panel.audioLn = aln
+		s.mu.Unlock()
+	}
 	go s.accept(a)
 	if libLn != nil {
 		go s.acceptLibrary(a, libLn)

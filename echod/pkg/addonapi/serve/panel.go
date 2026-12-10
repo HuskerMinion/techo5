@@ -12,7 +12,7 @@ import (
 )
 
 // AudioSocketName is the Unix stream socket in an add-on's folder that takes 48 kHz S16_LE stereo PCM
-// while the add-on owns the panel.
+// while the add-on owns the panel, or while it runs with audio.play.
 const AudioSocketName = "audio.sock"
 
 // Panel is the display and speaker's side of direct panel handoff ("panel1"). Methods are called
@@ -159,8 +159,15 @@ func (s *Server) serveAudio(a *addon, nc net.Conn) {
 		return
 	}
 	s.mu.Lock()
-	p := s.panel
-	if s.addons[a.grant.ID] != a || !a.panel.active || p == nil {
+	var play func(context.Context, string, io.Reader)
+	if s.addons[a.grant.ID] == a {
+		if a.panel.active && s.panel != nil {
+			play = s.panel.AudioStream
+		} else if a.grant.Has(addonapi.CapAudioPlay) {
+			play = s.Audio
+		}
+	}
+	if play == nil {
 		s.mu.Unlock()
 		return
 	}
@@ -185,7 +192,7 @@ func (s *Server) serveAudio(a *addon, nc net.Conn) {
 		s.mu.Unlock()
 	}()
 
-	p.AudioStream(ctx, a.grant.ID, nc)
+	play(ctx, a.grant.ID, nc)
 }
 
 func (s *Server) panelOp(c *conn, req addonapi.Request) (any, error) {
@@ -410,6 +417,10 @@ func (s *Server) panelDrop(a *addon, _ bool) {
 	audioLn := a.panel.audioLn
 	a.panel.audioLn = nil
 	if !a.panel.active {
+		if a.panel.audioCancel != nil {
+			a.panel.audioCancel()
+			a.panel.audioCancel = nil
+		}
 		s.mu.Unlock()
 		if audioLn != nil {
 			_ = audioLn.Close()
