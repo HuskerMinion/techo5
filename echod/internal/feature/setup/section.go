@@ -82,6 +82,7 @@ type sectionWriter struct {
 	body               bytes.Buffer
 	saved, problem, at string
 	open               string
+	addon              string
 	photoBrowse        string
 	said               bool
 	cards              []card
@@ -112,6 +113,15 @@ func anyClosable(cards []card) bool {
 		}
 	}
 	return false
+}
+
+// openAddonOf is the add-on id the address asked to draw open, or "" when writing directly to a
+// plain writer (for example in a unit test).
+func openAddonOf(w io.Writer) string {
+	if s, ok := w.(*sectionWriter); ok {
+		return s.addon
+	}
+	return ""
 }
 
 // openOf is which cards an address's open= asks for: all of them ("all"), none and forget the ones

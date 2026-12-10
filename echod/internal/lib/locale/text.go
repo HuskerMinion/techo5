@@ -1550,6 +1550,11 @@ var uiEnglish = map[string]string{
 	"web_addons_state_failed":     "Could not start",
 	"web_addons_state_too_big":    "Stopped, using too much storage",
 	"web_addons_installed":        "Installed",
+	// Short status word next to an installed add-on's dot in the collapsed row.
+	"web_addons_row_update_s":  "Update %s",
+	"web_addons_row_withdrawn": "Withdrawn",
+	"web_addons_row_firewall":  "Ports blocked",
+	"web_addons_row_banned":    "Disconnected",
 	// An add-on's version, then its author.
 	"web_addons_version_by_s_s": "%s, by %s",
 	// Start is the button's name.
@@ -6382,6 +6387,10 @@ var uiTranslations = map[string]map[string]string{
 		"ui_hide_this_folder":               "Amaga aquesta carpeta",
 		"ui_on_this_day":                    "Un dia com avui",
 		"ui_menu":                           "Menú",
+		"web_addons_row_update_s":           "Actualització %s",
+		"web_addons_row_withdrawn":          "Retirat",
+		"web_addons_row_firewall":           "Ports bloquejats",
+		"web_addons_row_banned":             "Desconnectat",
 	},
 	"ca-valencia": {
 		"show_microphone_off":                 "Mostra Micròfon apagat",
@@ -9343,6 +9352,10 @@ var uiTranslations = map[string]map[string]string{
 		"ui_hide_this_folder":               "Amaga esta carpeta",
 		"ui_on_this_day":                    "Un dia com hui",
 		"ui_menu":                           "Menú",
+		"web_addons_row_update_s":           "Actualització %s",
+		"web_addons_row_withdrawn":          "Retirat",
+		"web_addons_row_firewall":           "Ports bloquejats",
+		"web_addons_row_banned":             "Desconnectat",
 	},
 	"es": {
 		"show_microphone_off":                 "Mostrar Micrófono apagado",
@@ -12323,6 +12336,10 @@ var uiTranslations = map[string]map[string]string{
 		"ui_hide_this_folder":               "Ocultar esta carpeta",
 		"ui_on_this_day":                    "Tal día como hoy",
 		"ui_menu":                           "Menú",
+		"web_addons_row_update_s":           "Actualización %s",
+		"web_addons_row_withdrawn":          "Retirado",
+		"web_addons_row_firewall":           "Puertos bloqueados",
+		"web_addons_row_banned":             "Desconectado",
 	},
 	"fr": {
 		"show_microphone_off":                 "Afficher Micro désactivé",
@@ -15298,6 +15315,10 @@ var uiTranslations = map[string]map[string]string{
 		"ui_hide_this_folder":               "Masquer ce dossier",
 		"ui_on_this_day":                    "Ce jour-là",
 		"ui_menu":                           "Menu",
+		"web_addons_row_update_s":           "Mise à jour %s",
+		"web_addons_row_withdrawn":          "Retiré",
+		"web_addons_row_firewall":           "Ports bloqués",
+		"web_addons_row_banned":             "Déconnecté",
 	},
 	"gl": {
 		"show_microphone_off":                 "Mostrar Micrófono apagado",
@@ -18269,6 +18290,10 @@ var uiTranslations = map[string]map[string]string{
 		"ui_hide_this_folder":               "Ocultar este cartafol",
 		"ui_on_this_day":                    "Tal día como hoxe",
 		"ui_menu":                           "Menú",
+		"web_addons_row_update_s":           "Actualización %s",
+		"web_addons_row_withdrawn":          "Retirado",
+		"web_addons_row_firewall":           "Portos bloqueados",
+		"web_addons_row_banned":             "Desconectado",
 	},
 	"it": {
 		"show_microphone_off":                 "Mostra Microfono disattivato",
@@ -21244,6 +21269,10 @@ var uiTranslations = map[string]map[string]string{
 		"ui_hide_this_folder":               "Nascondi questa cartella",
 		"ui_on_this_day":                    "Accadde oggi",
 		"ui_menu":                           "Menu",
+		"web_addons_row_update_s":           "Aggiornamento %s",
+		"web_addons_row_withdrawn":          "Ritirato",
+		"web_addons_row_firewall":           "Porte bloccate",
+		"web_addons_row_banned":             "Disconnesso",
 	},
 	"nl": {
 		"show_microphone_off":                 "Microfoon uit tonen",
@@ -24966,6 +24995,10 @@ var uiTranslations = map[string]map[string]string{
 		"ui_hide_this_folder":               "Deze map verbergen",
 		"ui_on_this_day":                    "Op deze dag",
 		"ui_menu":                           "Menu",
+		"web_addons_row_update_s":           "Update %s",
+		"web_addons_row_withdrawn":          "Ingetrokken",
+		"web_addons_row_firewall":           "Poorten geblokkeerd",
+		"web_addons_row_banned":             "Losgekoppeld",
 	},
 	"ja": {
 		"show_microphone_off":                 "マイクオフを表示",
@@ -27941,6 +27974,10 @@ var uiTranslations = map[string]map[string]string{
 		"ui_hide_this_folder":               "このフォルダーを非表示",
 		"ui_on_this_day":                    "過去の今日",
 		"ui_menu":                           "メニュー",
+		"web_addons_row_update_s":           "更新 %s",
+		"web_addons_row_withdrawn":          "取り下げ済み",
+		"web_addons_row_firewall":           "ポートがブロック中",
+		"web_addons_row_banned":             "切断中",
 	},
 
 	// de is the German catalog. The English of every entry is above it, so a
@@ -31559,6 +31596,10 @@ var uiTranslations = map[string]map[string]string{
 		"ui_hide_this_folder":               "Diesen Ordner ausblenden",
 		"ui_on_this_day":                    "An diesem Tag",
 		"ui_menu":                           "Menü",
+		"web_addons_row_update_s":           "Update %s",
+		"web_addons_row_withdrawn":          "Zurückgezogen",
+		"web_addons_row_firewall":           "Ports blockiert",
+		"web_addons_row_banned":             "Getrennt",
 	},
 	"ro": {
 		"show_microphone_off":                 "Afișează Microfon oprit",
@@ -34520,6 +34561,10 @@ var uiTranslations = map[string]map[string]string{
 		"ui_hide_this_folder":               "Ascunde acest dosar",
 		"ui_on_this_day":                    "În această zi",
 		"ui_menu":                           "Meniu",
+		"web_addons_row_update_s":           "Actualizare %s",
+		"web_addons_row_withdrawn":          "Retras",
+		"web_addons_row_firewall":           "Porturi blocate",
+		"web_addons_row_banned":             "Deconectat",
 	},
 	"tr": {
 		"show_microphone_off":                 "Mikrofon kapalı yazısını göster",
@@ -37496,6 +37541,10 @@ var uiTranslations = map[string]map[string]string{
 		"ui_hide_this_folder":               "Bu klasörü gizle",
 		"ui_on_this_day":                    "Bugün geçmişte",
 		"ui_menu":                           "Menü",
+		"web_addons_row_update_s":           "Güncelleme %s",
+		"web_addons_row_withdrawn":          "Geri çekildi",
+		"web_addons_row_firewall":           "Portlar engelli",
+		"web_addons_row_banned":             "Bağlantı kesildi",
 	},
 	"pl": {
 		"show_microphone_off":                 "Pokaż Mikrofon wyłączony",
@@ -40455,5 +40504,9 @@ var uiTranslations = map[string]map[string]string{
 		"ui_hide_this_folder":               "Ukryj ten folder",
 		"ui_on_this_day":                    "Tego dnia",
 		"ui_menu":                           "Menu",
+		"web_addons_row_update_s":           "Aktualizacja %s",
+		"web_addons_row_withdrawn":          "Wycofany",
+		"web_addons_row_firewall":           "Porty zablokowane",
+		"web_addons_row_banned":             "Rozłączony",
 	},
 }

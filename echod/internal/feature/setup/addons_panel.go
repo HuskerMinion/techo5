@@ -15,3 +15,5 @@ func addonsSection(w http.ResponseWriter, _ string) {
 	fmt.Fprintf(w, `<p class="note" style="margin:0">%s</p>`, tr("web_addons_panel_why"))
 	sectionClose(w)
 }
+
+func validAddonRowID(string) string { return "" }

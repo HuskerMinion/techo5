@@ -95,15 +95,15 @@ func tabOf(id string) string {
 func head(w http.ResponseWriter) {
 	p := pageColors()
 	c := p.Hex()
-	scheme, ok, bad := "dark", "#8bc34a", "#ff8a65"
+	scheme, ok, bad, upd := "dark", "#8bc34a", "#ff8a65", "#64b5f6"
 	if p.Light() {
-		scheme, ok, bad = "light", "#3f7a1c", "#b3401e"
+		scheme, ok, bad, upd = "light", "#3f7a1c", "#b3401e", "#1565c0"
 	}
 	fmt.Fprintf(w, `<!doctype html><html lang="%s"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>%s</title>
 <style>
- :root{--bg:%s;--accent:%s;--text:%s;--dim:%s;--line:%s;--ok:%s;--bad:%s;color-scheme:%s;
+ :root{--bg:%s;--accent:%s;--text:%s;--dim:%s;--line:%s;--ok:%s;--bad:%s;--upd:%s;color-scheme:%s;
   --field:color-mix(in srgb,var(--text) 6%%,var(--bg));--drawer:color-mix(in srgb,var(--text) 3%%,var(--bg));
   --dimtext:color-mix(in srgb,var(--dim) 70%%,var(--text));
   --edge:color-mix(in srgb,var(--text) 55%%,var(--bg));--tap:2.75rem}
@@ -187,6 +187,7 @@ func head(w http.ResponseWriter) {
  .addons{border-top:1px solid var(--edge);margin:.4rem 0 .8rem}
  details.addon{border:0;border-bottom:1px solid var(--edge);border-radius:0;margin:0;background:transparent}
  details.addon>summary{padding:.55rem .2rem;min-height:var(--tap);flex-wrap:nowrap;gap:.7rem}
+ details.addon>summary .dot{width:.6em;height:.6em;transform:none}
  details.addon>summary .ttl{font-weight:600;min-width:0;flex:0 1 auto}
  details.addon>summary .sum{flex:1 1 0;min-width:0;color:var(--dimtext);font-size:.9rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
  details.addon>summary .ver{flex:0 1 auto;min-width:0;color:var(--dimtext);font-size:.8rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -223,7 +224,7 @@ func head(w http.ResponseWriter) {
  .btns form{display:inline}
  .st{display:flex;gap:.7rem;align-items:baseline;margin:.5rem 0} .st:first-of-type{margin-top:0} .st:last-of-type{margin-bottom:0}
  .dot{flex:none;width:.65rem;height:.65rem;border-radius:50%%;background:var(--dim);transform:translateY(.05rem)}
- .dot.ok{background:var(--ok)} .dot.bad{background:var(--bad)}
+ .dot.ok{background:var(--ok)} .dot.bad{background:var(--bad)} .dot.upd{background:var(--upd)}
  .top{display:flex;justify-content:space-between;align-items:flex-start;gap:1rem} .top form{flex:none}
  span.busy{margin-left:.6rem} button:disabled{opacity:.6;cursor:default}
  label.show{margin:.3rem 0 0} label.show[hidden]{display:none} p.secret{margin:.2rem 0 .6rem} p.secret label{margin:0}
@@ -233,7 +234,7 @@ func head(w http.ResponseWriter) {
  ul.folders a:hover{background:var(--field)}
  .checks{display:flex;flex-wrap:wrap;gap:.3rem 1.2rem;margin:.4rem 0 .8rem}
  .checks label{display:flex;align-items:center;margin:0;min-height:var(--tap);color:var(--text)}
-</style>`, htmlLang(), html.EscapeString(tr("web_page_title")), c[0], c[1], c[2], c[3], c[4], ok, bad, scheme)
+</style>`, htmlLang(), html.EscapeString(tr("web_page_title")), c[0], c[1], c[2], c[3], c[4], ok, bad, upd, scheme)
 }
 
 // nav is the tabs, the one being shown marked, with its sections listed under it (toc).
@@ -336,4 +337,21 @@ func back(what, key, value string) string {
 		q.Set("open", section) // nothing to say, but the card it came from is opened all the same
 	}
 	return "/setup?" + q.Encode() + "#sec-" + section
+}
+
+// backAddon adds the add-on's id to a redirect from an Add-ons form so the page reopens that row
+// (addons.go). Anything that is not a valid add-on id leaves the redirect alone.
+func backAddon(to, id string) string {
+	id = validAddonRowID(id)
+	if id == "" {
+		return to
+	}
+	u, err := url.Parse(to)
+	if err != nil {
+		return to
+	}
+	q := u.Query()
+	q.Set("addon", id)
+	u.RawQuery = q.Encode()
+	return u.String()
 }

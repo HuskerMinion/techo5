@@ -179,7 +179,7 @@ func (f *Feature) index(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	f.settingsPage(r.Context(), w, token, tabOf(q.Get("tab")), q.Get("saved"), q.Get("renamed"), q.Get("problem"),
-		sectionNamed(q.Get("at")), openOf(q.Get("open")), q.Get("scan") != "", q.Get("folder"))
+		sectionNamed(q.Get("at")), openOf(q.Get("open")), validAddonRowID(q.Get("addon")), q.Get("scan") != "", q.Get("folder"))
 }
 
 // wait starts this browser waiting for a press and gives it the cookie the press will let in.
@@ -455,6 +455,9 @@ func (f *Feature) save(w http.ResponseWriter, r *http.Request) {
 	} else {
 		alsoOnSave(r, token, what) // and on the devices ticked on the card (alsoon.go)
 	}
+	if sectionOf(what) == "addons" {
+		to = backAddon(to, r.PostFormValue("id"))
+	}
 	http.Redirect(w, r, to, http.StatusSeeOther)
 }
 
@@ -581,14 +584,15 @@ func (f *Feature) lockedPage(w http.ResponseWriter, mine bool, said string) {
 	fmt.Fprintf(w, `<p class="note">%s</p>`, tr("web_own_network_no_encryption"))
 }
 
-// settingsPage draws a tab. open is which of its cards the address asks to be drawn open (openOf).
-func (f *Feature) settingsPage(ctx context.Context, w http.ResponseWriter, token, tab, saved, renamed, problem, at, open string, scan bool, photoBrowse string) {
+// settingsPage draws a tab. open is which of its cards the address asks to be drawn open (openOf),
+// and addon is which add-on row on the Add-ons card should be drawn open (validAddonRowID).
+func (f *Feature) settingsPage(ctx context.Context, w http.ResponseWriter, token, tab, saved, renamed, problem, at, open, addon string, scan bool, photoBrowse string) {
 	head(w)
 	pageTop(w, token)
 	// What the last save did is said in the section it was made in (section.go). The sections are
 	// drawn first and sent after, so that when none of them is that section it can still be said here,
 	// above them; and so that the rail, sent before them, can list the cards they drew.
-	page, sections := w, &sectionWriter{ResponseWriter: w, saved: saved, problem: problem, at: at, open: open, photoBrowse: photoBrowse}
+	page, sections := w, &sectionWriter{ResponseWriter: w, saved: saved, problem: problem, at: at, open: open, addon: addon, photoBrowse: photoBrowse}
 	w = sections
 	defer func() {
 		fmt.Fprint(page, `<div class="layout">`)
