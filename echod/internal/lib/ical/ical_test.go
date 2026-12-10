@@ -241,3 +241,18 @@ func TestOutlookZonesFoldingAndAlarms(t *testing.T) {
 		t.Errorf("got %+v (10:00 Eastern is 8:00 Mountain)", got[0])
 	}
 }
+
+// An event starting in the hour repeated when the clocks go back ends after it starts: 01:30 MST
+// (the second 01:30) plus PT30M is 02:00 MST, not 01:00 MST.
+func TestDurationInTheRepeatedHour(t *testing.T) {
+	den, err := time.LoadLocation("America/Denver")
+	if err != nil {
+		t.Skip("no tz database:", err)
+	}
+	start := time.Date(2026, 11, 1, 8, 30, 0, 0, time.UTC).In(den) // 01:30 MST, after the change
+	v := &vevent{duration: 30 * time.Minute}
+	end := v.endFor(start)
+	if got := end.Sub(start); got != 30*time.Minute {
+		t.Errorf("end %v is %v after start %v, want 30m", end, got, start)
+	}
+}

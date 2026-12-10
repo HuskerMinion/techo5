@@ -102,7 +102,13 @@ func (v *vevent) endFor(start time.Time) time.Time {
 		}
 		return start.Add(v.end.Sub(v.start))
 	case v.durationDays > 0 || v.duration > 0:
-		return start.AddDate(0, 0, v.durationDays).Add(v.duration)
+		// AddDate even by zero days re-resolves the wall clock, which in the hour repeated when the
+		// clocks go back picks the first offset: 01:30 MST plus 30 minutes would end at 01:00 MST.
+		end := start
+		if v.durationDays > 0 {
+			end = end.AddDate(0, 0, v.durationDays)
+		}
+		return end.Add(v.duration)
 	case v.allDay:
 		return time.Date(start.Year(), start.Month(), start.Day()+1, 0, 0, 0, 0, start.Location())
 	}

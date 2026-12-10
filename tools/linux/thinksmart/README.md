@@ -109,8 +109,12 @@ PREBUILT_DAEMON=/path/to/echod-arm \
 	--version vX.Y.Z \
 	--kernel-dir ~/techo5-thinksmart-kbuild/out \
 	--lk2nd-dir ~/techo5-thinksmart-lk2nd/out \
+	--bin-src /path/to/release-helpers \
 	--out build/thinksmart-vX.Y.Z
 ```
+
+`--bin-src` is the folder of the release's prebuilt helpers (librespot and the rest) that the release's
+other images are built with. They are copied into `bin/`, which must hold nothing else.
 
 `release-images.sh` refuses a dirty working tree or any checkout other than the exact tag, checks
 `boot-thinksmart.img` with `kernel/pack.py check`, builds the root filesystem (`deploy-rootfs.sh --out`
