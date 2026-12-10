@@ -642,6 +642,20 @@ func (s *Source) NearOverEcho() bool {
 	return s.cancel.nearOverEcho(s.cancel.clock())
 }
 
+// ResetNear makes the near-voice check start over: a call coming up calls it, so what the check learned
+// while the device rang (its own ring tone, which a filter can cancel without learning the room)
+// carries nothing into the call. The canceller's filter keeps what it learned.
+func (s *Source) ResetNear() {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.cancel != nil {
+		s.cancel.resetStats()
+	}
+}
+
 // NearOverEchoInfo reports the current NearOverEcho decision together with the canceller's latest
 // check inputs (in dBFS), sustained pure-echo ERLE, and which bar failed.
 func (s *Source) NearOverEchoInfo() NearOverEchoInfo {

@@ -277,6 +277,9 @@ func callSwitch(id, name, icon string, save func(bool) error) *esphome.Switch {
 // nearOverEcho is the microphone's near-end-over-echo check; tests may swap it.
 var nearOverEcho = func() bool { return mic.Get().NearOverEcho() }
 
+// resetNear starts the near-voice check over when a call comes up (mic.Source.ResetNear).
+var resetNear = func() { mic.Get().ResetNear() }
+
 // WakeAllowed reports whether the wake word may open a turn now, as far as the phone is concerned: no
 // call, or with Wake word during calls on, one ringing here (to answer it by voice) or one that is up
 // while the far end was not talking just then (their wake word comes out of the speaker too), unless
@@ -814,6 +817,7 @@ func (p *Phone) talk(ctx, callCtx context.Context, audio func(context.Context) e
 	p.set(func(s *State) { s.Phase = Talking })
 	fire("answered", p.State())
 	slog.Info("phone: call up", "peer", loggedPeer(p.State().Peer))
+	resetNear()
 
 	// Anything said before the call was up is not for this call.
 	for len(p.say) > 0 {
