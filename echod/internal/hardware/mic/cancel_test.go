@@ -1206,3 +1206,28 @@ func TestNearOverEchoUnconvergedHighCouplingPureFarEnd(t *testing.T) {
 		})
 	}
 }
+
+// A muted mic (all zeros) heard nobody: an engine that hands on its echo estimate there (WebRTC's, or
+// any filter's -estimate) must not make NearOverEcho report a voice during the mute or after it.
+func TestNearOverEchoNeverOnAMutedMic(t *testing.T) {
+	for _, ext := range []bool{false, true} {
+		now := time.Unix(1_700_000_000, 0)
+		c := &canceller{now: func() time.Time { return now }}
+		if ext {
+			c.ext = &externalStub
+		}
+		c.active.Store(true)
+		s := &Source{cancel: c}
+
+		ref := cancelTone(400, -20)
+		mic := make([]int16, len(ref))
+		out := cancelTone(400, -22)
+		for i := range 40 {
+			c.noteNear(mic, out, ref, 12)
+			now = now.Add(20 * time.Millisecond)
+			if s.NearOverEcho() {
+				t.Fatalf("external=%v: a muted mic counted as a voice at frame %d", ext, i)
+			}
+		}
+	}
+}

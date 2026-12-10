@@ -796,6 +796,11 @@ func (c *canceller) noteNear(mic, out, ref []int16, erleDB float64) {
 		evalLeak = c.leak
 	}
 	ok, failed := nearEval(outMS, outWin, denomWin, refMS, refWin, external, converged, c.roomFloor, c.tailRefMS, evalLeak)
+	// A muted mic (all zeros) heard nobody: whatever an engine hands on there is at most its echo
+	// estimate, which must not count as a voice in the room.
+	if inMS == 0 && ok {
+		ok, failed = false, "muted"
+	}
 	if ok {
 		if c.nearStreak++; c.nearStreak >= nearFrames {
 			c.nearAt.Store(now)
