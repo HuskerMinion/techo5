@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 )
 
@@ -107,13 +108,42 @@ func writeFile(path, body string) error {
 }
 
 // conf is a whole configuration file: the header the boot scripts expect, then the networks.
+//
+// When more than one network is saved, each gets a descending priority (highest first) so the
+// supplicant tries them in the order they were joined rather than leaving them tied at priority 0.
+// Without priorities, enabling every saved network after a join lets the supplicant roam back to an
+// older network with a stronger signal — for instance from a newly chosen 5 GHz SSID back to a
+// previously saved 2.4 GHz SSID on the next periodic scan — and ignores the order on reboot. A
+// single network keeps no priority line so it stays identical to what the boot script writes.
 func conf(networks []string) string {
 	var b strings.Builder
 	b.WriteString("ctrl_interface=" + ctrlDir + "\nupdate_config=0\n")
-	for _, n := range networks {
-		b.WriteString(n)
+	for i, n := range networks {
+		prio := 0
+		if len(networks) > 1 {
+			prio = len(networks) - i
+		}
+		b.WriteString(withPriority(n, prio))
 	}
 	return b.String()
+}
+
+// withPriority returns a network= stanza with its priority set to prio, or with any earlier
+// priority line removed when prio is zero. Every other line in the stanza is left untouched.
+func withPriority(blockText string, prio int) string {
+	trimmed := strings.TrimSuffix(blockText, "\n")
+	lines := strings.Split(trimmed, "\n")
+	out := make([]string, 0, len(lines)+1)
+	for _, line := range lines {
+		if k, _, ok := strings.Cut(strings.TrimSpace(line), "="); ok && strings.TrimSpace(k) == "priority" {
+			continue
+		}
+		if strings.TrimSpace(line) == "}" && prio > 0 {
+			out = append(out, "\tpriority="+strconv.Itoa(prio))
+		}
+		out = append(out, line)
+	}
+	return strings.Join(out, "\n") + "\n"
 }
 
 // block is one network= stanza.

@@ -312,3 +312,44 @@ func TestEveryBlockProbesForItsName(t *testing.T) {
 		}
 	}
 }
+
+// Multiple saved networks get descending priorities so the supplicant keeps the network most
+// recently joined ahead of older ones, updates priorities without duplicating them when reordered,
+// and drops the priority line again when only one network remains.
+func TestSavedNetworksGetDescendingPriority(t *testing.T) {
+	first := blocks(conf([]string{block("Home5", "hunter2hunter"), block("Home24", "hunter2hunter")}))
+	if len(first) != 2 {
+		t.Fatalf("read %d networks, want 2", len(first))
+	}
+	if got := setting(first[0], "priority"); got != "2" {
+		t.Errorf("first network priority = %q, want 2:\n%s", got, first[0])
+	}
+	if got := setting(first[1], "priority"); got != "1" {
+		t.Errorf("second network priority = %q, want 1:\n%s", got, first[1])
+	}
+
+	reordered := blocks(conf(append([]string{block("Cafe", "")}, first...)))
+	want := []struct{ ssid, prio string }{
+		{"Cafe", "3"},
+		{"Home5", "2"},
+		{"Home24", "1"},
+	}
+	if len(reordered) != len(want) {
+		t.Fatalf("read %d networks after reorder, want %d", len(reordered), len(want))
+	}
+	for i, w := range want {
+		if got := ssidOf(reordered[i]); got != w.ssid {
+			t.Errorf("network %d ssid = %q, want %q", i, got, w.ssid)
+		}
+		if got := setting(reordered[i], "priority"); got != w.prio {
+			t.Errorf("network %d (%s) priority = %q, want %q:\n%s", i, w.ssid, got, w.prio, reordered[i])
+		}
+		if n := strings.Count(reordered[i], "priority="); n != 1 {
+			t.Errorf("network %d (%s) has %d priority lines, want 1:\n%s", i, w.ssid, n, reordered[i])
+		}
+	}
+
+	if single := conf([]string{reordered[0]}); strings.Contains(single, "priority=") {
+		t.Errorf("a single network kept a priority line:\n%s", single)
+	}
+}
