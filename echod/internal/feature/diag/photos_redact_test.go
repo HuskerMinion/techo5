@@ -38,7 +38,7 @@ func TestSlideshowPathsAreTakenOut(t *testing.T) {
 // exclude typed "grandma ruth*" still hides "Grandma Ruth 2024" in the log.
 func TestAFolderLeftOutIsTakenOutWhateverItsCase(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "state.json")
-	state := `{"home":{"slideshow":{"sources":["device:photos"],"exclude":["grandma ruth*","UNCLE BOB","old"]}}}`
+	state := `{"home":{"slideshow":{"sources":["device:photos"],"exclude":["grandma ruth*","UNCLE BOB","old","2026","*.jpg"]}}}`
 	if err := os.WriteFile(path, []byte(state), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -52,5 +52,8 @@ func TestAFolderLeftOutIsTakenOutWhateverItsCase(t *testing.T) {
 	}
 	if got := Redactor().Text("path=Old/z.jpg"); strings.Contains(got, "Old") {
 		t.Errorf("a short folder left out is still there as a whole word: %q", got)
+	}
+	if got := Redactor().Text("2026-12-10T10:00:00Z photo.jpg"); !strings.Contains(got, "2026-12-10") || !strings.Contains(got, ".jpg") {
+		t.Errorf("a number or extension left out was taken out of the log: %q", got)
 	}
 }

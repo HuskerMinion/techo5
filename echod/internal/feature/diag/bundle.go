@@ -113,11 +113,18 @@ func Redactor() *redact.Redactor {
 	// each piece of it between slashes and wildcards, since a pattern such as "Grandma*/2019" never
 	// appears whole in a path the log names ("Grandma 2024/2019").
 	// The slideshow matches them without regard to case, so they are taken out whatever their case.
+	// A year or other number is nobody's name and is everywhere else in the log (every timestamp), a
+	// whole pattern with a wildcard never appears in a log line as it is, and a file extension (.jpg
+	// from *.jpg) names nobody: none of those is taken out.
+	keep := func(v string) bool {
+		return strings.Trim(v, "0123456789") != "" && !strings.HasPrefix(v, ".")
+	}
 	for _, ex := range sl.Exclude {
-		r.KnownFold("photos", ex)
+		if keep(ex) && !strings.Contains(ex, "*") {
+			r.KnownFold("photos", ex)
+		}
 		for piece := range strings.FieldsFuncSeq(ex, func(c rune) bool { return c == '/' || c == '*' }) {
-			// A year or other number is nobody's name, and is everywhere else in the log.
-			if strings.Trim(piece, "0123456789") != "" {
+			if keep(piece) {
 				r.KnownFold("photos", piece)
 			}
 		}
