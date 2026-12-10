@@ -110,13 +110,12 @@ func Redactor() *redact.Redactor {
 		}
 	}
 	// Folders left out are paths relative to each source, often a bare name ("Grandma"): each one, and
-	// each part of one that has no wildcard, since a pattern such as "Grandma/*" never appears whole.
+	// each piece of it between slashes and wildcards, since a pattern such as "Grandma*/2019" never
+	// appears whole in a path the log names ("Grandma 2024/2019").
 	for _, ex := range sl.Exclude {
 		r.Known("photos", ex)
-		for part := range strings.SplitSeq(ex, "/") {
-			if !strings.Contains(part, "*") {
-				r.Known("photos", part)
-			}
+		for piece := range strings.FieldsFuncSeq(ex, func(c rune) bool { return c == '/' || c == '*' }) {
+			r.Known("photos", piece)
 		}
 	}
 	// The phone book's names are often people's, and a turn's transcript in the log can carry one.
