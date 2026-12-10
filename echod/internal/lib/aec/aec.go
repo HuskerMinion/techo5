@@ -418,13 +418,17 @@ func (c *Canceller) step(x, d float32) float32 {
 			// negative correlation between the error and the echo estimate, or sees its
 			// echo-estimate gain collapse relative to the reference. Genuine double talk adds
 			// independent near-end speech, leaving E[e*y] near zero and sY/sX unchanged.
-			// Neither check is gated on dtdHold: if the mic is silent during playback, pD <= quiet
-			// keeps dtdHold at zero while weights decay toward zero, which would otherwise leave
-			// converged latched with tiny pY and stall re-learning once the echo returns.
+			// Outside a double-talk hold the checks count only when cancellation has actually
+			// failed (residual above the convergence bar): a mic that went silent during playback
+			// never sets dtdHold while the weights decay toward zero, and once the echo returns the
+			// residual is about the whole echo, so converged unlatches instead of stalling. A filter
+			// that is still cancelling well (a small gain drop it is tracking, playback in a band the
+			// speaker barely makes) stays converged.
 			pathChanged := c.sE > dtdEps && c.sY > dtdEps && c.sEY < 0 &&
 				c.sEY*c.sEY > dtdPathChangeCorrSq*c.sE*c.sY
 			gainCollapsed := c.convGain > 0 && c.sX > dtdEps && c.sY < dtdGainDropRatio*c.convGain*c.sX
-			if c.converged && !loudNear && (pathChanged || gainCollapsed) {
+			failing := c.dtdHold > 0 || c.pE > dtdConvergeRatio*c.pD
+			if c.converged && !loudNear && failing && (pathChanged || gainCollapsed) {
 				if c.diverged++; c.diverged >= dtdDivergeLimit {
 					c.converged = false
 					c.convergeCount = 0

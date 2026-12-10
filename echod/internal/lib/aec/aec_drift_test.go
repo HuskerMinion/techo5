@@ -641,3 +641,91 @@ func TestZeroMicWhilePlayingRecovers(t *testing.T) {
 		})
 	}
 }
+
+// runConvergedAfter runs mic and ref through the production filter and reports whether it was
+// converged at sample `from` and whether it ever left convergence after that.
+func runConvergedAfter(t *testing.T, mic, ref []int16, from int) (convAt, lostAfter bool) {
+	t.Helper()
+	c, err := New(Config{Taps: 1024, Mu: 0.1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i+frame <= len(mic); i += frame {
+		if _, err := c.Process(mic[i:i+frame], ref[i:i+frame]); err != nil {
+			t.Fatal(err)
+		}
+		if i+frame == from {
+			convAt = c.converged
+		}
+		if i+frame > from && convAt && !c.converged {
+			lostAfter = true
+		}
+	}
+	return convAt, lostAfter
+}
+
+// TestSmallEchoGainDropStaysConverged: the echo drops 15% (a volume step or a speaker limiter on
+// peaks) while cancellation stays good. The filter over-subtracts a little, so the error is
+// strongly anti-correlated with the estimate until it tracks the change, but nothing has broken:
+// it must stay converged, or near-end detection falls back to its much stricter unconverged bar.
+func TestSmallEchoGainDropStaysConverged(t *testing.T) {
+	const trainSec, afterSec = 4, 4
+	n := (trainSec + afterSec) * 16000
+	ref := musicLike(n, 6000, 101)
+	h := decayingPath(200, 20, 0.6, 102)
+	clean := driftingEcho(ref, h, h, nil, make([]int16, n))
+	noise := noiseAt(n, 20, 103)
+	mic := make([]int16, n)
+	step := trainSec * 16000
+	for i := range mic {
+		g := 1.0
+		if i >= step {
+			g = 0.85
+		}
+		mic[i] = clampInt16(g*float64(clean[i]) + float64(noise[i]))
+	}
+	convAt, lost := runConvergedAfter(t, mic, ref, step)
+	if !convAt {
+		t.Fatal("not converged before the gain drop")
+	}
+	if lost {
+		t.Error("a 15% echo gain drop with cancellation still working unlatched convergence")
+	}
+}
+
+// TestBassOnlyPlaybackStaysConverged: after converging on broadband playback, the far end plays
+// mostly bass, which this speaker barely makes. The echo estimate's gain against the reference
+// falls far below the broadband gain taken earlier, but the filter is still right (the error stays
+// tiny), so it must stay converged.
+func TestBassOnlyPlaybackStaysConverged(t *testing.T) {
+	const trainSec, afterSec = 4, 4
+	n := (trainSec + afterSec) * 16000
+	step := trainSec * 16000
+	ref := musicLike(n, 6000, 111)
+	// Low-pass the second part with a 32-sample moving average (mostly under ~250 Hz).
+	low := make([]int16, n)
+	var acc float64
+	for i := range ref {
+		acc += float64(ref[i])
+		if i >= 32 {
+			acc -= float64(ref[i-32])
+		}
+		low[i] = clampInt16(acc / 32 * 3)
+	}
+	copy(ref[step:], low[step:])
+	// A small speaker: the room path after a first difference, so little bass reaches the mic.
+	h := decayingPath(200, 20, 0.6, 112)
+	hp := make([]float64, len(h)+1)
+	for k := range h {
+		hp[k] += h[k]
+		hp[k+1] -= h[k]
+	}
+	mic := driftingEcho(ref, hp, hp, nil, noiseAt(n, 20, 113))
+	convAt, lost := runConvergedAfter(t, mic, ref, step)
+	if !convAt {
+		t.Fatal("not converged before the bass-only playback")
+	}
+	if lost {
+		t.Error("bass-only playback the speaker barely makes unlatched convergence on a working filter")
+	}
+}
