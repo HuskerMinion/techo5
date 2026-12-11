@@ -811,6 +811,14 @@ func setClock(fd uintptr, how string) error {
 	return show(fd)
 }
 
+// ignoreSignals keeps a change from ending between its writes, or between a page select and the
+// return to page 0: Ctrl-C and a closed terminal are ignored, and so is a closed output (run over ssh
+// without a terminal, a dropped connection makes the next line printed raise SIGPIPE, which ends a Go
+// program writing to its standard output). With it ignored the lines are lost and the run completes.
+func ignoreSignals() {
+	signal.Ignore(syscall.SIGINT, syscall.SIGHUP, syscall.SIGPIPE)
+}
+
 func main() {
 	os.Exit(run(os.Args[1:]))
 }
@@ -856,9 +864,7 @@ func run(args []string) int {
 		}
 	}
 	if args[0] != "show" {
-		// A closed terminal or Ctrl-C must not end a change between its writes, or between a page
-		// select and the return to page 0.
-		signal.Ignore(syscall.SIGINT, syscall.SIGHUP)
+		ignoreSignals()
 	}
 	f, err := os.Open(dev)
 	if err != nil {

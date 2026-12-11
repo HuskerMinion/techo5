@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"syscall"
@@ -592,6 +593,42 @@ func TestHporchOnlyOnTheShow5FirstGen(t *testing.T) {
 		cmdlinePath = p
 		if got := checkersPanel(); got != want {
 			t.Errorf("checkersPanel() with %q = %v, want %v", line, got, want)
+		}
+	}
+}
+
+// A preset run whose output has gone away (ssh without a terminal, the connection dropped) still
+// finishes and leaves the chip on page 0; without the signals ignored, the first line printed ends
+// the program on the preset's page. Each case runs this test binary again with its standard output a
+// pipe nobody reads.
+func TestPresetSurvivesAClosedOutput(t *testing.T) {
+	if mode := os.Getenv("PANELPROBE_CLOSED_OUTPUT"); mode != "" {
+		k := innolux(t)
+		if mode == "ignore" {
+			ignoreSignals()
+		}
+		err := runPreset(0, presets["hsd-bb-c0"])
+		fmt.Fprintf(os.Stderr, "finished: err %v, page %02X, C0 %02X\n", err, k.page, k.regs[[2]byte{0x11, 0xC0}])
+		os.Exit(0)
+	}
+	for mode, want := range map[string]string{"ignore": "finished: err <nil>, page 00, C0 09\n", "default": ""} {
+		r, w, err := os.Pipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.Close()
+		cmd := exec.Command(os.Args[0], "-test.run=^TestPresetSurvivesAClosedOutput$")
+		cmd.Env = append(os.Environ(), "PANELPROBE_CLOSED_OUTPUT="+mode)
+		cmd.Stdout = w
+		var stderr strings.Builder
+		cmd.Stderr = &stderr
+		runErr := cmd.Run()
+		w.Close()
+		if stderr.String() != want {
+			t.Errorf("%s: stderr %q, want %q", mode, stderr.String(), want)
+		}
+		if died := runErr != nil; died != (mode == "default") {
+			t.Errorf("%s: run ended with %v", mode, runErr)
 		}
 	}
 }
