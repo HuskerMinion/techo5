@@ -325,6 +325,8 @@ func (w *hostWake) snapshotModelsLocked() []wake.Model {
 	return out
 }
 
+// modelsChangedLocked reports whether what Home Assistant is offered (id, phrase, add-on and
+// languages) changed. Tail is never advertised, so changing it alone must not drop the connection.
 func (w *hostWake) modelsChangedLocked(next []wake.Model) bool {
 	if len(w.lastModels) != len(next) {
 		w.lastModels = cloneWakeModels(next)
@@ -332,7 +334,7 @@ func (w *hostWake) modelsChangedLocked(next []wake.Model) bool {
 	}
 	for i := range next {
 		a, b := w.lastModels[i], next[i]
-		if a.ID != b.ID || a.Phrase != b.Phrase || a.Addon != b.Addon || a.Tail != b.Tail || !slices.Equal(a.Languages, b.Languages) {
+		if a.ID != b.ID || a.Phrase != b.Phrase || a.Addon != b.Addon || !slices.Equal(a.Languages, b.Languages) {
 			w.lastModels = cloneWakeModels(next)
 			return true
 		}

@@ -1468,9 +1468,16 @@ func (p *Player) fill(buf []byte) {
 	// the vendor MBCL limiter, and the +3 dB output trim, and before the samples go out to the DAC
 	// and the software echo reference (top_limit.go).
 	if topLimit || !p.topLim.idle() {
+		// The post gain is folded into every lane that goes out, so a stereo output's right lane
+		// never loses it. The limiter itself holds lane 0 only: it runs on radar, which is mono.
 		if from.post != 1 || post != 1 {
-			for j := range p.lanes[0] {
-				p.lanes[0][j] *= ramped(from.post, post, j)
+			for i := range p.lanes {
+				if i > 0 && !stereo {
+					break
+				}
+				for j := range p.lanes[i] {
+					p.lanes[i][j] *= ramped(from.post, post, j)
+				}
 			}
 			from.post, post = 1, 1
 		}

@@ -3006,9 +3006,8 @@ func savedSlotIsAddon(s config.WakeWord) bool {
 // actually load. Home Assistant takes it as authoritative, so claiming a model that is not here would
 // leave a slot looking armed and deaf.
 //
-// When slot 0's saved add-on word is currently offline, slot 0 falls back to wake.DefaultModel if it
-// is not already armed in another slot (leaving slot 0 empty rather than arming an unrelated
-// built-in model when another slot is already active). Slot 1 being offline leaves slot 1 off.
+// When slot 0's saved add-on word is currently offline, slot 0 falls back to a built-in model so the
+// device keeps hearing wakes while slot 1 stays in slot 1. Slot 1 being offline leaves slot 1 off.
 // When no add-on word is saved in slot 0, the fallback only runs if no saved slot matched at all.
 func activeWakeWords(models []wake.Model, slots int) []string {
 	saved := config.Get().Wake
@@ -3052,7 +3051,7 @@ func activeWakeWords(models []wake.Model, slots int) []string {
 		}
 		if m, ok := wake.Find(models, wake.DefaultModel); ok && m.Kind != wake.KindAddon && !used(m.ID) {
 			slotIDs[0] = m.ID
-		} else if activeCount == 0 {
+		} else {
 			for _, m := range models {
 				if m.Kind != wake.KindAddon && !used(m.ID) {
 					slotIDs[0] = m.ID

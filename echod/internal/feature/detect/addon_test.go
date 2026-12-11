@@ -139,7 +139,6 @@ func TestReportAddonWakeGatesAndPath(t *testing.T) {
 	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
 	var (
 		muted, softCut, listening, turnOpen, talkBack, ringing, takesHeld bool
-		callWake                                                          bool
 		canAnswer                                                         = true
 		phoneSt                                                           = phone.State{Phase: phone.Idle}
 		crossedCount, triggerCount                                        int
@@ -159,7 +158,6 @@ func TestReportAddonWakeGatesAndPath(t *testing.T) {
 		talkBack:     func() bool { return talkBack },
 		ringing:      func() bool { return ringing },
 		takes:        func() bool { return takesHeld },
-		callWake:     func() bool { return callWake },
 		stopHang:     func() bool { return false },
 		commands:     func() int { return 0 },
 		wakeCrossed: func(slot int, score, cutoff float64, endAt time.Time, endSample uint64, tail bool) uint64 {
@@ -220,10 +218,14 @@ func TestReportAddonWakeGatesAndPath(t *testing.T) {
 	}
 	listening = false
 
-	// Call (with callWake=false), camera talk-back, and takes are refused.
+	// A call (even with Wake word during calls on: add-on words never wake in a call), camera
+	// talk-back, and takes are refused.
 	phoneSt = phone.State{Phase: phone.Talking}
+	if err := config.Set().Home().CallWake(true); err != nil {
+		t.Fatal(err)
+	}
 	if slot, _ := d.ReportAddonWake("w", "addon_w_alexa", 0.9, 0.5, now, 1000); slot != 0 {
-		t.Fatal("accepted during call with callWake=false")
+		t.Fatal("accepted during a call with Wake word during calls on")
 	}
 	phoneSt = phone.State{Phase: phone.Idle}
 	talkBack = true
@@ -307,7 +309,6 @@ func TestDroppedModelReloadPreservesAddonSlot(t *testing.T) {
 		talkBack:     func() bool { return false },
 		ringing:      func() bool { return false },
 		takes:        func() bool { return false },
-		callWake:     func() bool { return false },
 		stopHang:     func() bool { return false },
 		commands:     func() int { return 0 },
 		wakeCrossed:  func(int, float64, float64, time.Time, uint64, bool) uint64 { return 1 },
@@ -400,7 +401,6 @@ func TestReportAddonWakeContestFixedMarginAndRefractoryOrder(t *testing.T) {
 		talkBack:     func() bool { return false },
 		ringing:      func() bool { return false },
 		takes:        func() bool { return false },
-		callWake:     func() bool { return false },
 		stopHang:     func() bool { return false },
 		commands:     func() int { return 1 },
 		wakeCrossed:  func(int, float64, float64, time.Time, uint64, bool) uint64 { return 1 },
@@ -459,7 +459,6 @@ func TestReportAddonWakeReplayWatermark(t *testing.T) {
 		talkBack:     func() bool { return false },
 		ringing:      func() bool { return false },
 		takes:        func() bool { return false },
-		callWake:     func() bool { return false },
 		stopHang:     func() bool { return false },
 		commands:     func() int { return 0 },
 		wakeCrossed:  func(int, float64, float64, time.Time, uint64, bool) uint64 { return 1 },
@@ -518,7 +517,6 @@ func TestReportAddonWakeTriggerUsesNowNotOldEndAt(t *testing.T) {
 		talkBack:     func() bool { return false },
 		ringing:      func() bool { return false },
 		takes:        func() bool { return false },
-		callWake:     func() bool { return false },
 		stopHang:     func() bool { return false },
 		commands:     func() int { return 1 },
 		wakeCrossed: func(_ int, _, _ float64, at time.Time, _ uint64, _ bool) uint64 {

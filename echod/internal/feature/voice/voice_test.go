@@ -67,35 +67,6 @@ func TestNoWakeWordStaysChosen(t *testing.T) {
 	}
 }
 
-// When slot 1 holds an offline add-on word and wake.DefaultModel is already armed in slot 2,
-// fallback leaves slot 1 unarmed rather than arming an unrelated built-in word, while keeping the
-// saved add-on choice untouched.
-func TestOfflineAddonFallbackDoesNotArmUnrelatedWord(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
-	if err := config.Set().Wake(0).Choice("addon_custom:alexa", "custom"); err != nil {
-		t.Fatal(err)
-	}
-	if err := config.Set().Wake(1).Choice(wake.DefaultModel, ""); err != nil {
-		t.Fatal(err)
-	}
-	if err := config.Set().NoneChosen(false); err != nil {
-		t.Fatal(err)
-	}
-
-	models := []wake.Model{
-		{ID: "hey_jarvis", Phrase: "Hey Jarvis"},
-		{ID: wake.DefaultModel, Phrase: "Okay Nabu"},
-	}
-	active := activeWakeWords(models, wakeword.Slots)
-	if len(active) != 1 || active[0] != wake.DefaultModel {
-		t.Fatalf("activeWakeWords = %v, want only [%q] (must not arm unrelated built-in word)", active, wake.DefaultModel)
-	}
-	sw := config.Get().Wake.Slot(0)
-	if sw.ID != "addon_custom:alexa" || sw.Addon != "custom" {
-		t.Fatalf("saved slot 0 changed to %+v, want offline add-on choice preserved", sw)
-	}
-}
-
 // When slot 1 is showing a built-in fallback for an offline add-on word, Home Assistant echoing
 // that fallback back must preserve the saved add-on choice, whereas an explicit owner choice of the
 // fallback word through ChooseWakeWord (setup page or settings sheet) must save the built-in word.

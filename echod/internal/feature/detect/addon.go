@@ -40,7 +40,6 @@ type addonWakeGates struct {
 	talkBack     func() bool
 	ringing      func() bool
 	takes        func() bool
-	callWake     func() bool
 	stopHang     func() bool
 	commands     func() int
 	wakeCrossed  func(slot int, score, cutoff float64, endAt time.Time, endSample uint64, tail bool) uint64
@@ -90,9 +89,6 @@ func (d *Detect) gates() addonWakeGates {
 	}
 	if g.takes == nil {
 		g.takes = func() bool { return takes.Get().Holding() }
-	}
-	if g.callWake == nil {
-		g.callWake = func() bool { return config.Get().Home.CallWake }
 	}
 	if g.stopHang == nil {
 		g.stopHang = func() bool { return config.Get().Wake.Hangup.StopWord() }
@@ -267,7 +263,9 @@ func (d *Detect) ReportAddonWake(addonID, globalID string, score, cutoff float64
 		talkBack: g.talkBack(),
 		ringing:  g.ringing(),
 		stopHang: g.stopHang(),
-		callWake: g.callWake(),
+		// An add-on word never wakes during a call, whatever Wake word during calls says
+		// (docs/addon-wake-plan.md): the 20 ms frame drain is not the only thing holding that.
+		callWake: false,
 		farEnd:   talking && !near,
 		turnOpen: g.turnOpen(),
 		waiting:  st.Waiting,
