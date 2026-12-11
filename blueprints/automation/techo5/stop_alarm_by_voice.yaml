@@ -8,9 +8,9 @@ blueprint:
     - <ha-icon icon="mdi:alarm-off"></ha-icon> **"Stop the alarm"**, **"turn off the timer"**, **"stop the ringing"**
     - <ha-icon icon="mdi:message-reply-text-outline"></ha-icon> **Home Assistant answers** "Stopped." for a ring, rather than not understanding
     - <ha-icon icon="mdi:timer-off-outline"></ha-icon> **Before a timer rings**, "stop the timer" cancels the soonest one, the device's own or Home Assistant's
+    - <ha-icon icon="mdi:speaker"></ha-icon> **A speaker that is not a TECHO5 device** is left alone
 
     <ha-alert alert-type="info" title="Updating">An automation made from an earlier copy keeps working as it did. Re-import the blueprint to get the timer canceling.</ha-alert>
-    - <ha-icon icon="mdi:speaker"></ha-icon> **A speaker that is not a TECHO5 device** is left alone
 
     <ha-alert alert-type="success" title="Nothing to set">Create an automation from it and it works on every TECHO5 device.</ha-alert>
 

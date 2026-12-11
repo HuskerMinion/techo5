@@ -65,8 +65,8 @@ Home Assistant's base URL, reachable from the device.
 
 *string*
 
-A long-lived access token, created from your Home Assistant user profile (**Settings → your
-profile → Security → Long-lived access tokens**).
+A long-lived access token, created from your Home Assistant user profile (open your profile, bottom
+left, then **Security**, and create one under **Long-lived access tokens**).
 
 ```yaml
 action: esphome.office_home_assistant
@@ -285,13 +285,13 @@ in [docs/setup.md](setup.md). The same choice is **Wake with** in an alarm's edi
 on the setup page. Fails if no alarm has that id, if the station or favorite isn't found, or if the
 alarm is light only or silent.
 
-### id
+### id (Required)
 
 *string*
 
 An alarm's `id` from `alarms_list`.
 
-### wake_with
+### wake_with (Required)
 
 *string*
 
@@ -574,8 +574,9 @@ catches a sentence takes it from Home Assistant. So with nothing ringing, the fi
 the soonest timer itself: one of the device's own with `timer_cancel`, leaving out silent ones, or one
 of Home Assistant's by handing "cancel the timer" to Home Assistant. A ring that ended in the last 15
 seconds, to the wake word or to the device hearing "stop", still answers "Stopped." An automation made
-from an earlier copy of this one, or of the blueprint, answered "Stopped." with nothing ringing and
-left the timer running: replace it with this, or re-import the blueprint.
+from an earlier copy of this one, or of the [Stop alarm or timer](../blueprints/automation/techo5/stop_alarm_by_voice.yaml)
+blueprint, answered "Stopped." with nothing ringing and left the timer running: replace it with this,
+or re-import the blueprint.
 
 ```yaml
 alias: TECHO5 - stop alarm or timer by voice
@@ -1014,8 +1015,8 @@ actions:
 mode: queued
 ```
 
-Like the two above, each one finds the device that heard the sentence, so one of each covers every
-TECHO5 device in the house. The volume one works for any voice satellite that has its own media
+Like the stop, snooze and reminder automations above, each of these three finds the device that heard
+the sentence, so one of each covers every TECHO5 device in the house. The volume one works for any voice satellite that has its own media
 player. "Cancel the alarm" cancels
 the only alarm there is, or lists them and asks which when there are several; "cancel all alarms"
 cancels every one; "cancel the 6 AM alarm" cancels the ones at that time. Reminders are never
@@ -1081,7 +1082,7 @@ alarm on the screen. An alarm that is off keeps its time, days and label and doe
 turning it off drops its snooze. Fails if no alarm matches. To switch one alarm by its `id`, use
 [`alarm_turn_off_id` and `alarm_turn_on_id`](#turn-an-alarm-off-or-on-by-its-id).
 
-### time
+### time (Required)
 
 *string*
 
@@ -1116,7 +1117,7 @@ In YAML, refer to these actions as `esphome.<node>_alarm_turn_off_id` and
 The same as [`alarm_turn_off` and `alarm_turn_on`](#turn-an-alarm-off-or-on), for the one alarm an
 `id` names. Fails if no alarm has that id.
 
-### id
+### id (Required)
 
 *string*
 
@@ -1253,7 +1254,8 @@ response_variable: listing
 ```
 
 The answer looks like this. Times are in the device's time zone; `next` is empty for an alarm that
-is off or will not ring again.
+is off or will not ring again. An alarm or reminder for a particular day also has `date` (`2026-09-29`),
+and its `days` reads that day (`Mon, Sep 29`). A timer an add-on set also has `owner`.
 
 ```yaml
 ringing: null            # or {label: "Wake up", since: "2026-09-24T06:45:00-05:00", kind: alarm}
@@ -1508,8 +1510,8 @@ stand-in there, and dashboards, automations and voice see it beside Home Assista
   add-on's timers: they belong to the add-on and are not kept over a restart.
 
 The device adds the stand-ins through actions, which needs **Allow the device to perform Home Assistant
-actions** on in the device's ESPHome options (Settings > Devices & services > ESPHome > the device >
-Configure). There is no setting on the device for it: the device cannot tell whether that is on, so it
+actions** on in the device's ESPHome options (**Settings → Devices & services → ESPHome → the device →
+Configure**). There is no setting on the device for it: the device cannot tell whether that is on, so it
 asks once per connection, when it first has a timer of its own. With actions off, Home Assistant does
 not answer and raises one repair saying how to turn them on; the device then leaves its timers out of
 the list until Home Assistant connects again. Nothing is asked while the device has no timers of its
@@ -1682,7 +1684,7 @@ recorder's, and go2rtc's streams (`go2rtc:name`).
 
 ### seconds (Required)
 
-*int*
+*integer*
 
 How long the grid stays up, an hour at most from this action; 0 for 30 seconds. A grid opened on the device stays for its Camera time on screen, "Until tapped" too.
 
@@ -1729,9 +1731,9 @@ How long to show it for. `0` means the default, 30 seconds.
 
 *string*
 
-Whether to play the camera's audio with the view: `on` or `off`, or `muted` to have it come up
-silent with **Unmute** on the view. Anything else — an empty string included — leaves it to the
-device's own **Camera sound** setting, off on a new device.
+Whether to play the camera's audio with the view: `on` (or `true`, `yes`, `1`) or `off` (or `false`,
+`no`, `0`), or `muted` to have it come up silent with **Unmute** on the view. Anything else — an empty
+string included — leaves it to the device's own **Camera sound** setting, off on a new device.
 
 `muted` is for a doorbell put up on every screen: no room hears the street unasked, and whoever walks
 up to one device can listen in on that one alone. The stream is asked for and kept coming, silenced,
@@ -1841,7 +1843,7 @@ runs out or **Cancel** is tapped; then the action fails with `no code was read`.
 
 ### seconds (Required)
 
-*int*
+*integer*
 
 How long the page waits for a code, at most 25 seconds (Home Assistant gives up on an answer after
 30). `0` is 20 seconds.
@@ -1971,7 +1973,7 @@ comes up, and once more as it goes.
 | `action` | The `id` of the button that was tapped, with `event: action`; `""` on every other event |
 | `id` | The notification's own, unique on its device: the numbers count up from a random start each time the device starts, so one from before a restart is very unlikely to come again. Pair it with `device` |
 | `tag` | The `tag` the call passed, `""` for none |
-| `kind` | `text` for `notify`, `notify_buttons` and `notify_critical`, `picture` for `notify_picture` |
+| `kind` | `text` for `notify`, `notify_sized`, `notify_buttons` and `notify_critical`, `picture` for `notify_picture` and `notify_picture_sized` |
 | `title` | The title as shown (clipped), `""` for none |
 | `message` | The message as shown (clipped), `""` for none |
 | `device` | The device's own name, as set on the device (`Kitchen`), not the node in the action's name (`kitchen`). A name given to the device in Home Assistant's own settings is not seen by the device, so the event still carries the device's own |
@@ -2021,8 +2023,8 @@ data:
 
 There is no "all devices" action. Each device shows what it is sent, so a script that calls every
 device's action does it, and an automation calls the script once. (To say words on every other
-device at once, see [Announce to the house](#announce-to-the-house); a Dot chimes there rather than
-speaking the text.)
+device at once, see [Announce to the house](#announce-to-the-house); every device, a Dot included,
+chimes and has Home Assistant say the text.)
 
 ```yaml
 script:
@@ -2080,9 +2082,9 @@ its time runs out. It chimes, speaks, replaces and reports exactly as `notify` d
 > by the device itself, from Home Assistant's REST API, with the URL and long-lived access token that
 > [Connect the device to Home Assistant](#connect-the-device-to-home-assistant)
 > (`esphome.<node>_home_assistant`) stores. The ESPHome connection Home Assistant uses to reach the
-> device carries no token the other way. Until that action has been called on the device, the
-> notification still comes up, with its words, but with `hass: no access configured` in place of the
-> picture. Only an `http(s)://` address on another server works without it.
+> device carries no token the other way. Until the device has that access, from **Connect to Home Assistant** on its setup page or from
+> that action, the notification still comes up, with its words, but with `hass: no access configured`
+> in place of the picture. Only an `http(s)://` address on another server works without it.
 >
 > Home Assistant requires every argument on every call. To leave one out, pass `""` (or `0` for
 > `seconds`).
@@ -2677,9 +2679,13 @@ on the device's setup page, which is easier for a long key. See [Dashboards](das
 
 ### address (Required)
 
+*string*
+
 The server's address and port, like `192.168.1.20:9555`.
 
 ### key (Required)
+
+*string*
 
 The key the server was started with (`DASHCAST_KEY`).
 
@@ -2691,6 +2697,8 @@ Which dashboard the screen shows, as its path in Home Assistant's address bar. T
 **Dashboard to show** list sets the same thing, and is usually easier. See [Dashboards](dashboards.md).
 
 ### path (Can be empty)
+
+*string*
 
 `lovelace/0`, `dashboard-kitchen/lights`, `energy`, … Empty is the Rooms dashboard when drawn, and
 the default dashboard when streamed.
@@ -2797,9 +2805,13 @@ an OBS scene or start the stream with it. Show only. See [TECHO5 Deck](deck.md).
 
 ### page (Required)
 
+*integer*
+
 The page, counting from 1.
 
 ### button (Required)
+
+*integer*
 
 The button on that page, counting from 1, row by row: on a 4-across deck the second row starts at 5.
 
@@ -2807,7 +2819,7 @@ The button on that page, counting from 1, row by row: on a 4-across deck the sec
 
 In YAML, refer to this action as `esphome.<node>_play_video`.
 
-Plays a video full screen, with its sound, in place of any video already playing. Show and Spot,
+Plays a video full screen, with its sound, in place of any video already playing. On the Show, Spot, Skylight Calendar and Panel app,
 and only while the **Video** switch is on. See [Video](video.md).
 
 ### url (Required)
@@ -3146,7 +3158,7 @@ Sets the Home Assistant media source the idle-screen slideshow shows photos from
 as the screen's own folder picker. Screen devices only. Whether the photos show behind the ordinary
 clock (Background mode) or take over the whole screen after a wait (Screensaver mode), and options
 like shuffle, subfolders and time per photo, are set separately as entities
-(`select.<node>_slideshow`, `switch.<node>_slideshow_shuffle`, `number.<node>_slideshow_interval`,
+(`select.<node>_slideshow`, `switch.<node>_slideshow_shuffle`, `number.<node>_slideshow_time_per_photo`,
 and so on), not by this action. Needs `home_assistant` set up first, or no photos will show. The
 screensaver is put up and taken down by two buttons, `button.<node>_show_screensaver` and
 `button.<node>_hide_screensaver`; [the slideshow setup](setup.md#2-photos) has an automation
@@ -3196,9 +3208,9 @@ actions:
 Screen devices also expose these entities alongside `sensor.<node>_slideshow_folder`:
 
 - `text.<node>_slideshow_source` (**Slideshow source**, configuration): the primary source ID directly. Setting it has the same effect as calling `home_slideshow` (and sending the current source again rescans it).
-- `text.<node>_slideshow_sources` (**Slideshow extra sources**, configuration): comma-separated additional source IDs gathered alongside the primary source into one shared slideshow. Longer lists are kept from the setup page under **Screen → Photo source** (**Add this folder too**): when the stored list exceeds Home Assistant's 255-character text limit, the entity shows as much as fits ending with `…` and ignores Home Assistant echoing that shortened value back.
+- `text.<node>_slideshow_extra_sources` (**Slideshow extra sources**, configuration): comma-separated additional source IDs gathered alongside the primary source into one shared slideshow. Longer lists are kept from the setup page under **Screen → Photo source** (**Add this folder too**): when the stored list exceeds Home Assistant's 255-character text limit, the entity shows as much as fits ending with `…` and ignores Home Assistant echoing that shortened value back.
 - `text.<node>_slideshow_exclude` (**Slideshow exclude**, configuration): comma-separated folder paths to leave out of each source's walk. Changing it saves and rescans right away. Home Assistant limits `text` entities to 255 characters; longer lists are kept from the setup page under **Screen → Photo source** — when truncated with `…`, an echoed shortened value from Home Assistant is ignored so the full list is never cut down.
-- `switch.<node>_slideshow_memories` (**Slideshow on this day**, configuration): enables "On this day" memories with collages (first run after 05:00 local time and about once an hour, using dates from filenames, folder paths, or Immich listings without opening image files).
+- `switch.<node>_slideshow_on_this_day` (**Slideshow on this day**, configuration): enables "On this day" memories with collages (first run after 05:00 local time and about once an hour, using dates from filenames, folder paths, or Immich listings without opening image files).
 - `sensor.<node>_slideshow_scan` (**Slideshow scan**, diagnostic): what the last completed scan found across all configured sources — total photos seen, folders walked, folders left out (excluded, hidden, and NAS system folders), and when it finished (for example, `8,412 photos in 212 folders, 3 folders left out, scanned 14:05`).
 
 Long-pressing a slideshow photo on the screen opens a sheet to **Hide this photo** or **Hide this folder** (moving on at once and skipping it in future scans); hidden items are listed and can be unhidden on the setup page under **Screen → Photo source**.
@@ -3243,7 +3255,7 @@ In YAML, refer to this action as `esphome.<node>_recordings`.
 
 Returns the IDs of the voice-turn recordings currently kept on the device, most recent first, so
 Home Assistant can offer them for playback. The device keeps 0–10 of them per assistant (set with
-the "keep recordings" number entity; off by default). This action answers with data — call it with
+the **Recordings kept** number of each assistant; off by default). This action answers with data — call it with
 a `response_variable` rather than as a plain fire-and-forget action.
 
 Takes no parameters.
@@ -3435,7 +3447,7 @@ throw the old one away. Either way every paired phone has to scan the pairing co
 > encrypted the key crosses the network in the clear. Give the device's ESPHome link an encryption key
 > first. The key is an action argument, not an entity state, so Home Assistant does not keep it.
 
-### key
+### key (Can be empty)
 
 *string*
 

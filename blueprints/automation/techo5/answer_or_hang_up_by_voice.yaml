@@ -6,7 +6,7 @@ blueprint:
     Answers or hangs up a TECHO5 phone or intercom call by voice.
 
     - <ha-icon icon="mdi:phone"></ha-icon> **"Answer"**, **"pick up the call"**: answers the one that is ringing
-    - <ha-icon icon="mdi:phone-hangup"></ha-icon> **"Hang up"**, **"end the call"**, **"decline"**: hangs up every TECHO5 call
+    - <ha-icon icon="mdi:phone-hangup"></ha-icon> **"Hang up"**, **"end the call"**, **"decline"**: hangs up the call on the device you say it to, or every TECHO5 call when that device has none
     - <ha-icon icon="mdi:map-marker-outline"></ha-icon> **Name one to pick it**: "answer the call in the kitchen", "hang up the office"
     - <ha-icon icon="mdi:microphone"></ha-icon> **Say it** to any voice device or the Home Assistant app, or to the device in the call when its wake word during calls is on
 
