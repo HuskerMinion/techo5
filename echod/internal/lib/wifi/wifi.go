@@ -278,8 +278,10 @@ func join(ctx context.Context, ssid, stanza string) error {
 	// fail at the 40 seconds this was, with the right passphrase, before a third joined. The web
 	// setup page gives the whole join 70 (setup.joinWifi).
 	deadline := time.Now().Add(joinTimeout)
+	seen := joinProgress{ssid: ssid}
 	for time.Now().Before(deadline) {
 		st := Current(ctx)
+		seen.see(st)
 		if st.Connected && st.SSID == ssid {
 			joined = true
 			// Everything else comes back now that this one has been joined: the way home is only kept
@@ -295,11 +297,14 @@ func join(ctx context.Context, ssid, stanza string) error {
 		}
 		select {
 		case <-ctx.Done():
+			seen.failed(Current(context.Background()), ctx.Err())
 			return ctx.Err()
 		case <-time.After(joinPoll):
 		}
 	}
-	return fmt.Errorf("wifi: could not join %q (%s)", ssid, Current(ctx).State)
+	st := Current(ctx)
+	seen.see(st)
+	return seen.failed(st, nil)
 }
 
 // networkID is the supplicant's own number for a saved network, which is what select_network takes.
