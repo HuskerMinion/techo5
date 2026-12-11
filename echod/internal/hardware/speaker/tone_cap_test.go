@@ -147,14 +147,17 @@ func TestRadarTonePeakCapOnClipsAndSynth(t *testing.T) {
 	}
 }
 
-// Chime, Beep, and Bell all respect the radar peak cap, while music (Bed, Play) and speech
+// At the top steps on the speaker, Chime, Beep, and Bell all respect the radar peak cap, while music (Bed, Play) and speech
 // (PlayVoice, PlayVoiceAt) pass through untouched.
 func TestRadarTonePeakCapLeavesMusicAndSpeechAlone(t *testing.T) {
 	capLimit := int(math.Round(radarTonePeak * math.MaxInt16))
 	withTonePeakCap(t, radarTonePeak)
+	withTopLimitStep(t, radarTopLimitStep)
 
 	p := &Player{pb: toneCapPlayback{}}
 	p.SetResampling(config.ResampleSinc)
+	p.outNow.Store(OutputSpeaker)
+	p.step.Store(int32(VolumeSteps))
 
 	p.Chime(toneLevel, ToneVolume...)
 	if peak := tonePeak(p.Take()); peak == 0 || peak > capLimit {
@@ -199,5 +202,65 @@ func TestRadarTonePeakCapLeavesMusicAndSpeechAlone(t *testing.T) {
 	p.PlayVoiceAt(speech, Rate)
 	if peak := tonePeak(p.Take()); peak <= capLimit {
 		t.Errorf("PlayVoiceAt speech peaked at %d, expected above radar tone cap %d", peak, capLimit)
+	}
+}
+
+// The cap applies only on the internal speaker at the top-limit steps (#951): below step 29, on the
+// headphone output or a sink, tones, bells and rings play as loud as they did before the cap; a bell
+// or ring going out at step 30 is capped even while the media volume is low.
+func TestRadarToneCapOnlyAtTopStepsOnSpeaker(t *testing.T) {
+	capLimit := int(math.Round(radarTonePeak * math.MaxInt16))
+	withTonePeakCap(t, radarTonePeak)
+	withTopLimitStep(t, radarTopLimitStep)
+
+	p := &Player{pb: toneCapPlayback{}}
+	p.SetResampling(config.ResampleSinc)
+	p.outNow.Store(OutputSpeaker)
+
+	ring := make([]int16, 800)
+	for i := range ring {
+		ring[i] = int16(0.275 * math.MaxInt16 * math.Sin(2*math.Pi*1300*float64(i)/VoiceRate))
+	}
+	chime := func() int {
+		p.Chime(0.6, ToneTimer...)
+		return tonePeak(p.Take())
+	}
+
+	p.step.Store(int32(radarTopLimitStep - 1))
+	if peak := chime(); peak <= capLimit {
+		t.Errorf("a step-28 timer tone peaked at %d: capped below the top steps", peak)
+	}
+	if got := p.CapRing(ring); tonePeak(got) != tonePeak(ring) {
+		t.Errorf("a step-28 ring was changed: peak %d, want %d", tonePeak(got), tonePeak(ring))
+	}
+
+	for _, step := range []int{radarTopLimitStep, VolumeSteps} {
+		p.step.Store(int32(step))
+		if peak := chime(); peak == 0 || peak > capLimit {
+			t.Errorf("a step-%d timer tone peaked at %d, want within (0, %d]", step, peak, capLimit)
+		}
+		if peak := tonePeak(p.CapRing(ring)); peak == 0 || peak > capLimit {
+			t.Errorf("a step-%d ring peaked at %d, want within (0, %d]", step, peak, capLimit)
+		}
+	}
+
+	p.step.Store(5)
+	p.Bell(VolumeSteps, 0.9, ToneTimer...)
+	p.mu.Lock()
+	bellPeak := tonePeak(p.bell)
+	p.bell = nil
+	p.mu.Unlock()
+	if bellPeak == 0 || bellPeak > capLimit {
+		t.Errorf("a bell at step 30 with media at 5 peaked at %d, want within (0, %d]", bellPeak, capLimit)
+	}
+	p.bellStep.Store(0)
+
+	p.step.Store(int32(VolumeSteps))
+	p.outNow.Store(OutputHeadphone)
+	if peak := chime(); peak <= capLimit {
+		t.Errorf("a step-30 timer tone on the headphone output peaked at %d: capped off the speaker", peak)
+	}
+	if got := p.CapRing(ring); tonePeak(got) != tonePeak(ring) {
+		t.Errorf("a step-30 ring on the headphone output was changed")
 	}
 }

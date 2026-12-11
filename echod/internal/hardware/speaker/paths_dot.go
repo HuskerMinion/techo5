@@ -40,8 +40,9 @@ func boardPaths(radar bool, files []string) ([]kctl, map[Output][]kctl, []kctl) 
 
 // The Echo 2nd gen's amplifier hisses for as long as it is awake after a sound (techo5-dot#93), so it
 // sleeps sooner than the other gated boards' (ampIdleAfter). Its speaker supply can also brown out on
-// loud steady output at the top two volume steps (#951), so system tones are capped to radarTonePeak
-// and all speaker output at steps 29 and 30 goes through the sustained-output limiter (top_limit.go).
+// loud steady output at the top two volume steps (#951), so at steps 29 and 30 on the speaker system
+// tones and rings are capped to radarTonePeak and all output goes through the sustained-output limiter
+// (top_limit.go). Below step 29, and on a line-out or Bluetooth, nothing is capped.
 func init() {
 	hissingAmp = layout.Radar
 	tonePeakCap = func() float64 {
