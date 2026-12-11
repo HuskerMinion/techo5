@@ -45,16 +45,22 @@ const debugfsMagic = 0x64626720
 // compatiblePath is the device tree compatible property; a variable so tests can replace it.
 var compatiblePath = "/proc/device-tree/compatible"
 
-// mt8163 is whether the device tree names an MT8163 SoC (one of its NUL-separated compatible
-// strings contains "mediatek,mt8163").
+// mt8163Names are compatible strings of the MT8163 vendor kernels: some device trees name the SoC
+// (checkers: "mediatek,mt8163"), others only the board (crown: "amzn,crown-pvt").
+var mt8163Names = []string{"mediatek,mt8163", "amzn,checkers", "amzn,cronos", "amzn,crown", "amzn,rook"}
+
+// mt8163 is whether one of the device tree's NUL-separated compatible strings names an MT8163 SoC
+// or one of its boards.
 func mt8163() bool {
 	b, err := os.ReadFile(compatiblePath)
 	if err != nil {
 		return false
 	}
 	for _, s := range strings.Split(string(b), "\x00") {
-		if strings.Contains(s, "mediatek,mt8163") {
-			return true
+		for _, n := range mt8163Names {
+			if strings.HasPrefix(s, n) {
+				return true
+			}
 		}
 	}
 	return false
@@ -319,7 +325,7 @@ func run(args []string) int {
 	case "show", "clock", "preset", "dcs":
 		// Panel Master ioctl numbers are specific to the vendor MT8163 kernel.
 		if !mt8163() {
-			fmt.Fprintln(os.Stderr, "panelprobe: this device is not an MT8163 (mediatek,mt8163 not found in /proc/device-tree/compatible); refusing to issue ioctls")
+			fmt.Fprintln(os.Stderr, "panelprobe: this device is not an MT8163 board (/proc/device-tree/compatible names none); refusing to issue ioctls")
 			return 1
 		}
 		if args[0] == "preset" || args[0] == "dcs" {

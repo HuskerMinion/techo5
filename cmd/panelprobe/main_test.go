@@ -19,7 +19,8 @@ func TestMT8163Gate(t *testing.T) {
 	}{
 		{name: "exact entry", data: []byte("amzn,checkers\x00mediatek,mt8163\x00"), want: true},
 		{name: "variant suffix", data: []byte("mediatek,mt8163-evb\x00"), want: true},
-		{name: "different SoC", data: []byte("amzn,cronos\x00mediatek,mt8167\x00"), want: false},
+		{name: "board name only (crown)", data: []byte("amzn,crown-pvt\x00"), want: true},
+		{name: "different SoC", data: []byte("amzn,brownie\x00mediatek,mt8512\x00"), want: false},
 		{name: "split across NUL", data: []byte("mediatek,\x00mt8163\x00"), want: false},
 		{name: "empty file", data: nil, want: false},
 	}
@@ -47,7 +48,7 @@ func TestMT8163Gate(t *testing.T) {
 
 	t.Run("refuses all ioctl commands on non-MT8163", func(t *testing.T) {
 		p := filepath.Join(dir, "non-mt8163")
-		if err := os.WriteFile(p, []byte("amzn,cronos\x00mediatek,mt8167\x00"), 0o644); err != nil {
+		if err := os.WriteFile(p, []byte("amzn,brownie\x00mediatek,mt8512\x00"), 0o644); err != nil {
 			t.Fatal(err)
 		}
 		compatiblePath = p
