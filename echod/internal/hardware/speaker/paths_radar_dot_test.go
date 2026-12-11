@@ -260,6 +260,60 @@ func TestRadarTonePeakCapWiredInInit(t *testing.T) {
 	}
 }
 
+// On the dot build, init wires topLimitStep to engage the sustained-output limiter at steps 29 and
+// 30 on radar alone (with Speaker EQ both on and off) and leave step 28 and the Dot 2nd gen
+// (biscuit) untouched.
+func TestRadarTopLimiterWiredInInit(t *testing.T) {
+	was := layout.Board
+	t.Cleanup(func() { layout.Board = was })
+
+	const settlePeriods = 25
+
+	layout.Board = "radar"
+	if got := topLimitStep(); got != radarTopLimitStep {
+		t.Fatalf("radar topLimitStep = %d, want %d", got, radarTopLimitStep)
+	}
+	for _, tuned := range []bool{true, false} {
+		p28 := newTestRadarPlayer(t, tuned)
+		p28.SetVolume(28)
+		rms28 := rmsS16(fillSteady(p28, settlePeriods, 880, 1.0))
+		if !p28.topLim.idle() {
+			t.Errorf("radar tuned=%v step 28: topLim was not idle", tuned)
+		}
+		if rms28 <= topLimitCeiling*1.2 {
+			t.Errorf("radar tuned=%v step 28: RMS = %.4f, expected unlimited above %.4f", tuned, rms28, topLimitCeiling*1.2)
+		}
+
+		for _, step := range []int{29, 30} {
+			p := newTestRadarPlayer(t, tuned)
+			p.SetVolume(step)
+			got := rmsS16(fillSteady(p, settlePeriods, 880, 1.0))
+			if math.Abs(got-topLimitCeiling) > topLimitCeiling*0.05 {
+				t.Errorf("radar tuned=%v step %d: settled RMS = %.4f, want %.4f (±5%%)", tuned, step, got, topLimitCeiling)
+			}
+			if got > rms28 {
+				t.Errorf("radar tuned=%v step %d: RMS %.4f exceeded step 28 RMS %.4f", tuned, step, got, rms28)
+			}
+		}
+	}
+
+	layout.Board = "biscuit"
+	if got := topLimitStep(); got != 0 {
+		t.Fatalf("biscuit topLimitStep = %d, want 0", got)
+	}
+	for _, tuned := range []bool{true, false} {
+		p := newTestRadarPlayer(t, tuned)
+		p.SetVolume(30)
+		got := rmsS16(fillSteady(p, settlePeriods, 880, 1.0))
+		if !p.topLim.idle() {
+			t.Errorf("biscuit tuned=%v step 30: topLim was not idle", tuned)
+		}
+		if got < topLimitCeiling*1.5 {
+			t.Errorf("biscuit tuned=%v step 30: RMS = %.4f, expected unlimited well above %.4f", tuned, got, topLimitCeiling)
+		}
+	}
+}
+
 // is is whether k sets the enum name to value.
 func is(k kctl, name, value string) bool { return k.name == name && k.value == value }
 

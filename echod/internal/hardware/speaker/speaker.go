@@ -207,6 +207,10 @@ type Player struct {
 	// ramp is the levels the last period ended at, the write loop's alone.
 	ramp rampLevels
 
+	// topLim holds loud, steady speaker output under topLimitCeiling at steps 29 and 30 on radar
+	// (top_limit.go), the write loop's alone.
+	topLim topLimiter
+
 	// tuneDelay is how late the tuning lets its input out; tuneLate is that while the tuning plays and
 	// upLate the upsampler's, both in nanoseconds (lateBy).
 	tuneDelay time.Duration
@@ -1353,6 +1357,12 @@ func (p *Player) fill(buf []byte) {
 		}
 	}
 
+	minStep := topLimitStep()
+	topLimit := speaker && minStep > 0 && step >= minStep
+	if !speaker {
+		p.topLim.reset()
+	}
+
 	for i, j := 0, 0; i < period*Channels; i, j = i+Channels, j+1 {
 		var l, r int32
 		if i < len(chunk) {
@@ -1421,6 +1431,9 @@ func (p *Player) fill(buf []byte) {
 		binary.LittleEndian.PutUint16(buf[(i+1)*2:], uint16(limit(float32(r)*OutputBoost*k)))
 	}
 	if !tuned {
+		if (topLimit && drain) || !p.topLim.idle() {
+			p.topLim.processS16Stereo(buf, topLimit)
+		}
 		return
 	}
 
@@ -1450,6 +1463,18 @@ func (p *Player) fill(buf []byte) {
 				chain.Process(p.lanes[i])
 			}
 		}
+	}
+	// On radar at steps 29 and 30, hold loud sustained output under topLimitCeiling after the EQ,
+	// the vendor MBCL limiter, and the +3 dB output trim, and before the samples go out to the DAC
+	// and the software echo reference (top_limit.go).
+	if topLimit || !p.topLim.idle() {
+		if from.post != 1 || post != 1 {
+			for j := range p.lanes[0] {
+				p.lanes[0][j] *= ramped(from.post, post, j)
+			}
+			from.post, post = 1, 1
+		}
+		p.topLim.processFloat(p.lanes[0], topLimit)
 	}
 	right := p.lanes[0]
 	if stereo {
