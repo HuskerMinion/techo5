@@ -4,7 +4,6 @@ package display
 
 import (
 	"image"
-	"time"
 
 	"github.com/HuskerMinion/techo5/echod/internal/lib/rainbow"
 )
@@ -23,7 +22,7 @@ import (
 // rainbowBreath, which leaves the slowest Shows' processor to the voice and the reply between frames.
 const (
 	rainbowFrame  = eqFrame
-	rainbowBreath = 20 * time.Millisecond
+	rainbowBreath = turnBreath
 )
 
 // rainbowHere is whether a turn is drawn as Rainbow in this scene: chosen, and not at night, when its

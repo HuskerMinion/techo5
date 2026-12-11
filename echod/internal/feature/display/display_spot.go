@@ -2252,7 +2252,7 @@ func (d *Display) frame() (next time.Duration) {
 	}
 	if every, ok := d.r.packOverEvery(s); ok {
 		// An add-on's pictures over the face, as fast as their frames play (render_pack_over_spot.go).
-		defer func() { next = min(next, every) }()
+		defer func() { next = min(next, turnPace(every, time.Since(began))) }()
 	}
 	switch {
 	case turning || (s.menuOpen && d.isSpinning()):
@@ -2283,7 +2283,7 @@ func (d *Display) frame() (next time.Duration) {
 		!s.ringing.any() && !s.setupAsking && !s.announceRecording && !s.showReminder && !s.showAnnouncement && !s.showNotification &&
 		!s.showAlert && !(s.phase == "lingering" && s.eq.quiet && faceSettled(s.eq) && turnPackSettled(s.eq, s.failed != "", s.now)):
 		if every, ok := turnPackEvery(s.eq.style); ok {
-			return every // an add-on's look, as fast as its frames play
+			return turnPace(every, time.Since(began)) // an add-on's look, as fast as its frames play
 		}
 		if s.eq.wave || s.eq.style == "orb" || s.eq.style == "face" {
 			return waveFrame // ten a second: the orb and the face are soft and need no more

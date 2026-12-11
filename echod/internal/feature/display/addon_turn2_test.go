@@ -685,3 +685,48 @@ func TestAddonTurn2Preview(t *testing.T) {
 		}
 	}
 }
+
+// A pack asks to be drawn as often as its fastest phase plays, up to the frame rate the format allows,
+// and not at the bars' pace at most.
+func TestTurnPackEveryFollowsTheFastestPhase(t *testing.T) {
+	for _, fps := range []int{10, 24, addonapi.MaxTurnFPS} {
+		h := useTurnHost(t, addonapi.TurnAbove)
+		h.has = true
+		h.frames.Pack.Phases = map[string]addonapi.TurnPhase{
+			addonapi.TurnListening: {Frames: []string{"red", "green"}, FPS: 2},
+			addonapi.TurnThinking:  {Frames: []string{"red", "green"}, FPS: fps},
+		}
+		setTurnStyle(nil, slices.Index(turnStyleOptions(), "Glow"))
+		decodeTurnPack("glow")
+		waitPack(t, "addon:glow", true)
+		every, ok := turnPackEvery("addon:glow")
+		if want := time.Second / time.Duration(fps); !ok || every != want {
+			t.Errorf("fps %d: turnPackEvery = %v (%v), want %v", fps, every, ok, want)
+		}
+	}
+}
+
+// A phase that follows the voice is drawn ten a second, or as often as its phase or the pack asks for.
+func TestTurnPackEveryFollowsTheVoiceAtTheRateAsked(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		fps  int
+		want time.Duration
+	}{
+		{"none asked", 0, 100 * time.Millisecond},
+		{"slower than ten", 4, 100 * time.Millisecond},
+		{"24", 24, time.Second / 24},
+	} {
+		h := useTurnHost(t, addonapi.TurnAbove)
+		h.has = true
+		h.frames.Pack.Phases = map[string]addonapi.TurnPhase{
+			addonapi.TurnListening: {Loud: []string{"red", "green"}, FPS: c.fps},
+		}
+		setTurnStyle(nil, slices.Index(turnStyleOptions(), "Glow"))
+		decodeTurnPack("glow")
+		waitPack(t, "addon:glow", true)
+		if every, ok := turnPackEvery("addon:glow"); !ok || every != c.want {
+			t.Errorf("%s: turnPackEvery = %v (%v), want %v", c.name, every, ok, c.want)
+		}
+	}
+}

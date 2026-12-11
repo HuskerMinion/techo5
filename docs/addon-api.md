@@ -977,6 +977,10 @@ is a request like any other, held to 20 a second: put a pack's frames at ten a s
   how loud the voice is, drawn over the frame by time: a mouth, a swelling ring. A phase may have only
   `loud`. `night` frames are played in place of `frames` while the screen is dimmed for the night;
   without them the daemon dims the day frames.
+- The device draws a turn as often as its fastest phase asks (at most 30 a second), and ten a second
+  where a phase follows the voice, or as often as that phase's or the pack's `fps` if that is more. A
+  screen that cannot keep the pace draws as fast as it can, leaving a moment between frames for the
+  voice and the reply.
 
 The daemon scales every frame to fit the room, its shape kept, in the middle. Every name must be a
 frame put already; the pack replaces the last one, and a pack that is refused leaves the last one in
