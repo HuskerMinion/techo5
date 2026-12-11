@@ -23,25 +23,13 @@ ISSUES = "https://github.com/HuskerMinion/techo5/issues"
 
 SYMBOL = {"Yes": "✅", "Partly": "🟡", "No": "❌", "Not found": "❔", "In progress": "🚧", "n/a": "—"}
 DEVSYMBOL = {"yes": "✅", "lineage": "🔧", "progress": "🚧", "no": "❌", "unknown": "❔"}
-ZW = "​"
-
-
-def soft(word):
-    """A break point after / _ . , ; ) and every 12 letters in a long word, so a narrow cell can wrap."""
-    if len(word) <= 12:
-        return word
-    out, run = [], 0
-    for ch in word:
-        out.append(ch)
-        run += 1
-        if ch in "/_.,;)" or run >= 12:
-            out.append(ZW)
-            run = 0
-    return "".join(out).rstrip(ZW)
 
 
 def text(s):
-    return " ".join(soft(w) for w in s.split(" ")).replace("|", "\\|")
+    """A note as it goes into a list item: only "|" is escaped. No zero-width spaces are put into long
+    words (file paths, version numbers, entity names): the notes are list text, which wraps on its own,
+    and a word with a hidden break in it is not found by a search of the page or matched when pasted."""
+    return s.replace("|", "\\|")
 
 
 def checked_words(iso):
