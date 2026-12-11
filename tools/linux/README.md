@@ -155,9 +155,11 @@ Windows paths to python and normalize line endings on the way to the device.
 
 ## Why these choices
 
-- **Boot slot, not recovery.** amonet's LK boots 64-bit kernels only from
-  `boot`; from `recovery` even the stock LineageOS image fails silently and the
-  watchdog falls back to `boot`. TWRP's 32-bit kernel is what makes `recovery` work.
+- **Boot slot, not recovery.** 64-bit kernels go in `boot`. On kaeru, recovery
+  mode boots the `swdl` partition (TWRP) and always enters the kernel in 32-bit
+  mode, because kaeru's 64-bit switch only covers the normal boot path. So a
+  64-bit kernel there, even the stock LineageOS image, fails silently and the
+  watchdog falls back to `boot`. TWRP works there because it is 32-bit.
 - **Directories as slots, not partitions.** The kernel has ext4 and loop but
   no overlayfs or squashfs, and repartitioning the eMMC under amonet's LK is
   not something a single fastboot command undoes. Two directories on one ext4
