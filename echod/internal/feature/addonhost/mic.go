@@ -11,6 +11,7 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/feature/mute"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/phone"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/ring"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/takes"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/talkback"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/voice"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/mic"
@@ -47,8 +48,9 @@ type micDevice struct {
 	muted         func() bool
 	watchMuted    func(func(bool))
 	softwareCut   func() bool
-	// callBusy is whether a phone call, Drop In or intercom (phone), or a talk through a camera
-	// (talkback) has the microphones: a conversation is not the room an add-on was allowed to hear.
+	// callBusy is whether a phone call, Drop In or intercom (phone), a talk through a camera
+	// (talkback), or wake word take recording (takes) has the microphones: private recordings and
+	// conversations are not the room an add-on was allowed to hear.
 	callBusy       func() bool
 	speakerPlaying func() bool
 	voiceTurn      func() bool
@@ -102,9 +104,7 @@ func (h *Host) startMic() {
 			mute.Get().Changed.Listen(fn)
 		},
 		softwareCut: privacy.SoftwareCut,
-		callBusy: func() bool {
-			return phone.Get().Busy() || talkback.Get().Busy()
-		},
+		callBusy:    micCallBusy,
 		speakerPlaying: func() bool {
 			return speaker.Get().Sounding() || speaker.Sound().Busy() || ring.IsSounding()
 		},
@@ -217,9 +217,19 @@ func (h *Host) micActiveChanged(ids []string) {
 	MicListeningChanged.Emit(struct{}{})
 }
 
-// micCallTail is how long after a call or a talk through a camera ends that frames are still held
-// back: those captured in its last moments may still be waiting in the tap's buffer.
+// micCallTail is how long after a call, camera talk-back, or takes recording ends that frames are
+// still held back: those captured in its last moments may still be waiting in the tap's buffer.
 var micCallTail = time.Second
+
+var (
+	micPhoneBusy    = func() bool { return phone.Get().Busy() }
+	micTalkbackBusy = func() bool { return talkback.Get().Busy() }
+	micTakesHolding = func() bool { return takes.Get().Holding() }
+)
+
+func micCallBusy() bool {
+	return micPhoneBusy() || micTalkbackBusy() || micTakesHolding()
+}
 
 func (h *Host) runMicTap(frames <-chan []int16, done <-chan struct{}, d micDevice) {
 	var callQuietUntil time.Time

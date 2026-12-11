@@ -187,7 +187,19 @@ func (s *Server) wakeUnregisterOp(c *conn, req addonapi.Request) (any, error) {
 	}
 	s.wakeMu.Lock()
 	defer s.wakeMu.Unlock()
-	sink := s.wakeSink()
+	s.mu.Lock()
+	select {
+	case <-c.gone:
+		s.mu.Unlock()
+		return nil, addonapi.Errorf(addonapi.CodeUnavailable, "the connection has closed")
+	default:
+	}
+	if s.addons[c.a.grant.ID] != c.a || c.a.ctx.Err() != nil {
+		s.mu.Unlock()
+		return nil, addonapi.Errorf(addonapi.CodeUnavailable, "the add-on has stopped")
+	}
+	sink := s.wake
+	s.mu.Unlock()
 	if sink == nil {
 		return nil, addonapi.Errorf(addonapi.CodeUnavailable, "this device has no wake word support for an add-on")
 	}
@@ -307,8 +319,8 @@ func (s *Server) wakeReportOp(c *conn, req addonapi.Request, sink Wake) (any, er
 }
 
 // wakeDrop drops every wake word registered by an add-on when its last API connection closes or
-// when its grant is closed. When force is false, it re-checks len(a.conns) under s.mu while
-// holding s.wakeMu so a quick reconnect is never dropped by the closing old connection.
+// when its grant is closed. Under s.wakeMu and s.mu it ignores stale grants so a delayed disconnect
+// or Close from an older grant can never wipe words registered by a replacement grant.
 func (s *Server) wakeDrop(a *addon, force bool) {
 	if !a.grant.Has(addonapi.CapWakeDetect) {
 		return
@@ -316,7 +328,13 @@ func (s *Server) wakeDrop(a *addon, force bool) {
 	s.wakeMu.Lock()
 	defer s.wakeMu.Unlock()
 	s.mu.Lock()
-	if !force && s.addons[a.grant.ID] == a && len(a.conns) > 0 {
+	cur := s.addons[a.grant.ID]
+	if force {
+		if cur != nil && cur != a {
+			s.mu.Unlock()
+			return
+		}
+	} else if cur != a || len(a.conns) > 0 {
 		s.mu.Unlock()
 		return
 	}

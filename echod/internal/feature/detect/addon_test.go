@@ -193,16 +193,23 @@ func TestReportAddonWakeGatesAndPath(t *testing.T) {
 	}
 	softCut = false
 
-	// Post-unmute settle window is refused both during the window and for delayed reports whose
-	// endAt fell inside the settle window.
+	// Post-unmute settle window is refused during the window, for pre-mute or in-settle frames
+	// reported after settle has passed, and for zero endAt.
+	preMuteAt := now.Add(-500 * time.Millisecond)
 	d.setAddonSettle(2 * time.Second)
 	inSettleAt := now.Add(time.Second)
 	if slot, _ := d.ReportAddonWake("w", "addon_w_alexa", 0.9, 0.5, now, 1000); slot != 0 {
 		t.Fatal("accepted during unmute settle")
 	}
 	now = now.Add(3 * time.Second)
+	if slot, _ := d.ReportAddonWake("w", "addon_w_alexa", 0.9, 0.5, preMuteAt, 1000); slot != 0 {
+		t.Fatal("accepted pre-mute report after quick mute/unmute")
+	}
 	if slot, _ := d.ReportAddonWake("w", "addon_w_alexa", 0.9, 0.5, inSettleAt, 1000); slot != 0 {
 		t.Fatal("accepted delayed report whose endAt was before settleUntil")
+	}
+	if slot, _ := d.ReportAddonWake("w", "addon_w_alexa", 0.9, 0.5, time.Time{}, 1000); slot != 0 {
+		t.Fatal("accepted zero endAt while settleUntil was set")
 	}
 
 	// Listening phase is refused; thinking/replying (turnOpen=true, listening=false) is allowed.
@@ -400,12 +407,13 @@ func TestReportAddonWakeContestFixedMarginAndRefractoryOrder(t *testing.T) {
 		trigger:      func(int, time.Time, uint64, bool, func(func())) {},
 	}
 
-	// Fixed margin: even with score=1.0 and cutoff=0, a real command word (margin 0.15) beats it.
+	// Zero contest margin: even with score=1.0 and cutoff=0, a real command word with a tiny
+	// positive margin (0.01) beats it.
 	if slot, reason := d.ReportAddonWake("w", "addon_w_alexa", 1.0, 0, now, 1000); slot != 1 || reason != "" {
 		t.Fatalf("first report: got (%d, %q), want accepted", slot, reason)
 	}
-	if !d.contest.commandCrossed(0.15) {
-		t.Fatal("command word with 0.15 margin lost to add-on reporting score=1.0, cutoff=0")
+	if !d.contest.commandCrossed(0.01) {
+		t.Fatal("command word with 0.01 margin lost to add-on reporting score=1.0, cutoff=0")
 	}
 
 	// Refractory before contest: simulate a simultaneous winning report stamping refractory right
@@ -424,5 +432,112 @@ func TestReportAddonWakeContestFixedMarginAndRefractoryOrder(t *testing.T) {
 	}
 	if !d.contest.commandCrossed(0.01) {
 		t.Fatal("losing refractory report left a held wake in contest that suppressed a command word")
+	}
+}
+
+// Replaying an accepted EndSample (back-to-back across slots 1 and 2, or again after refractory)
+// is refused by the per-add-on EndSample watermark, while a strictly newer EndSample succeeds.
+func TestReportAddonWakeReplayWatermark(t *testing.T) {
+	d, _ := newAddonDetectRig(t)
+	d.lib.SetAddonWords([]wake.Model{
+		{ID: "addon_w:first", Phrase: "First (Wake)", Kind: wake.KindAddon, Addon: "w"},
+		{ID: "addon_w:second", Phrase: "Second (Wake)", Kind: wake.KindAddon, Addon: "w"},
+	})
+	d.load([]string{"addon_w:first", "addon_w:second"})
+
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	d.addonGates = &addonWakeGates{
+		now:          func() time.Time { return now },
+		muted:        func() bool { return false },
+		softwareCut:  func() bool { return false },
+		listening:    func() bool { return false },
+		turnOpen:     func() bool { return false },
+		canAnswer:    func(int) bool { return true },
+		phoneState:   func() phone.State { return phone.State{Phase: phone.Idle} },
+		farEnd:       func() bool { return false },
+		nearOverEcho: func() bool { return false },
+		talkBack:     func() bool { return false },
+		ringing:      func() bool { return false },
+		takes:        func() bool { return false },
+		callWake:     func() bool { return false },
+		stopHang:     func() bool { return false },
+		commands:     func() int { return 0 },
+		wakeCrossed:  func(int, float64, float64, time.Time, uint64, bool) uint64 { return 1 },
+		trigger:      func(int, time.Time, uint64, bool, func(func())) {},
+	}
+
+	// Accept slot 1 at endSample 16000.
+	if slot, reason := d.ReportAddonWake("w", "addon_w:first", 0.9, 0.5, now, 16000); slot != 1 || reason != "" {
+		t.Fatalf("slot 1 first report: got (%d, %q), want (1, \"\")", slot, reason)
+	}
+	// Back-to-back replay of the same endSample (or an older one) on slot 2 must be refused even
+	// though slot 2 has its own refractory clock.
+	if slot, _ := d.ReportAddonWake("w", "addon_w:second", 0.9, 0.5, now, 16000); slot != 0 {
+		t.Fatal("replayed same endSample on slot 2 was accepted")
+	}
+	if slot, _ := d.ReportAddonWake("w", "addon_w:second", 0.9, 0.5, now, 15680); slot != 0 {
+		t.Fatal("replayed older endSample on slot 2 was accepted")
+	}
+	// After refractory passes, replaying 16000 on slot 1 is still refused.
+	now = now.Add(Refractory + time.Second)
+	if slot, _ := d.ReportAddonWake("w", "addon_w:first", 0.9, 0.5, now, 16000); slot != 0 {
+		t.Fatal("replayed endSample on slot 1 after refractory was accepted")
+	}
+	// A strictly newer endSample succeeds.
+	if slot, reason := d.ReportAddonWake("w", "addon_w:first", 0.9, 0.5, now, 16320); slot != 1 || reason != "" {
+		t.Fatalf("strictly newer endSample: got (%d, %q), want (1, \"\")", slot, reason)
+	}
+}
+
+// ReportAddonWake passes the exact endAt to wakeCrossed (for audio slicing) but passes now (not
+// an up-to-4 s old endAt) to nearest-device arbitration (trigger) so decide/kept are never skewed.
+func TestReportAddonWakeTriggerUsesNowNotOldEndAt(t *testing.T) {
+	d, _ := newAddonDetectRig(t)
+	d.lib.SetAddonWords([]wake.Model{{
+		ID: "addon_w:alexa", Phrase: "Alexa (Wake)", Kind: wake.KindAddon, Addon: "w",
+	}})
+	d.load([]string{"addon_w:alexa"})
+
+	now := time.Date(2026, 6, 1, 12, 0, 10, 0, time.UTC)
+	endAt := now.Add(-3500 * time.Millisecond)
+	d.contest.now = func() time.Time { return now }
+	d.contest.after = func(time.Duration, func()) {}
+
+	var gotCrossedAt, gotTriggerAt time.Time
+	var gotHold bool
+	d.addonGates = &addonWakeGates{
+		now:          func() time.Time { return now },
+		muted:        func() bool { return false },
+		softwareCut:  func() bool { return false },
+		listening:    func() bool { return false },
+		turnOpen:     func() bool { return false },
+		canAnswer:    func(int) bool { return true },
+		phoneState:   func() phone.State { return phone.State{Phase: phone.Idle} },
+		farEnd:       func() bool { return false },
+		nearOverEcho: func() bool { return false },
+		talkBack:     func() bool { return false },
+		ringing:      func() bool { return false },
+		takes:        func() bool { return false },
+		callWake:     func() bool { return false },
+		stopHang:     func() bool { return false },
+		commands:     func() int { return 1 },
+		wakeCrossed: func(_ int, _, _ float64, at time.Time, _ uint64, _ bool) uint64 {
+			gotCrossedAt = at
+			return 9
+		},
+		trigger: func(_ int, at time.Time, _ uint64, hold bool, _ func(func())) {
+			gotTriggerAt = at
+			gotHold = hold
+		},
+	}
+
+	if slot, reason := d.ReportAddonWake("w", "addon_w:alexa", 0.9, 0.5, endAt, 16000); slot != 1 || reason != "" {
+		t.Fatalf("ReportAddonWake = (%d, %q), want (1, \"\")", slot, reason)
+	}
+	if !gotCrossedAt.Equal(endAt) {
+		t.Fatalf("wakeCrossed at = %v, want endAt %v", gotCrossedAt, endAt)
+	}
+	if !gotHold || !gotTriggerAt.Equal(now) {
+		t.Fatalf("trigger(hold=%v, at=%v), want hold=true at=now(%v)", gotHold, gotTriggerAt, now)
 	}
 }

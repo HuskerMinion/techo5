@@ -19,11 +19,11 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/lib/wake"
 )
 
-// addonContestMargin is the fixed contest margin used for add-on wake word detections when
-// competing against a local command word. An add-on's own score and cutoff are untrusted and on an
-// arbitrary scale, so a fixed margin prevents an add-on from reporting score=1, cutoff=0 to beat
-// every command word.
-const addonContestMargin = 0.05
+// addonContestMargin is the contest margin used for add-on wake word detections when competing
+// against a local command word. An add-on's own score and cutoff are untrusted and on an arbitrary
+// scale, so zero margin ensures a real built-in command word crossing above its cutoff always wins
+// over an add-on wake word while add-on wakes still proceed when no command word crossed.
+const addonContestMargin = 0
 
 // addonWakeGates holds the device checks and side effects for ReportAddonWake so unit tests can
 // drive every gate without touching global singletons. Nil fields fall back to the real features.
@@ -167,11 +167,13 @@ func (d *Detect) AddonSlotOf(addonID, globalID string) (int, bool) {
 // device is never left deaf.
 func (d *Detect) ReconcileAddonWords() {
 	turn := voice.Get()
-	d.reconcileAddonWords(
-		func() []string { return voice.SavedWakeWords(d.library().AssistantModels()) },
-		turn.ActiveWakeWords,
-		turn.SetActiveWakeWords,
-	)
+	turn.WithWakeSelectLock(func() {
+		d.reconcileAddonWords(
+			func() []string { return voice.SavedWakeWords(d.library().AssistantModels()) },
+			turn.ActiveWakeWords,
+			turn.SetActiveWakeWords,
+		)
+	})
 }
 
 func (d *Detect) reconcileAddonWords(saved, running func() []string, setActive func([]string)) {
@@ -228,6 +230,7 @@ func (d *Detect) ReportAddonWake(addonID, globalID string, score, cutoff float64
 		}
 	}
 	settleUntil := d.addonSettleUntil
+	prevEnd, hadPrevEnd := d.addonLastEnd[addonID]
 	var lastHit time.Time
 	if slotIdx >= 0 {
 		lastHit = d.addonRefractory[slotIdx]
@@ -240,11 +243,14 @@ func (d *Detect) ReportAddonWake(addonID, globalID string, score, cutoff float64
 	if g.muted() || g.softwareCut() {
 		return 0, "microphones are muted"
 	}
-	if !settleUntil.IsZero() && (now.Before(settleUntil) || (!endAt.IsZero() && endAt.Before(settleUntil))) {
+	if !settleUntil.IsZero() && (now.Before(settleUntil) || endAt.IsZero() || endAt.Before(settleUntil)) {
 		return 0, "wake words are settling after unmute"
 	}
 	if !lastHit.IsZero() && now.Sub(lastHit) < Refractory {
 		return 0, "wake word slot is in refractory period"
+	}
+	if hadPrevEnd && endSample <= prevEnd {
+		return 0, "wake word frame has already been reported"
 	}
 	if g.listening() {
 		return 0, "a voice turn is already listening"
@@ -274,18 +280,27 @@ func (d *Detect) ReportAddonWake(addonID, globalID string, score, cutoff float64
 		return 0, "device cannot answer a voice turn right now"
 	}
 
-	// Atomically verify the slot still holds (addonID, globalID) and stamp refractory before
-	// entering the command-word contest so a losing concurrent report cannot leave a held wake in
-	// contest that suppresses a real command word.
+	// Atomically verify the slot still holds (addonID, globalID), stamp refractory, and advance the
+	// per-add-on EndSample watermark before entering the command-word contest so a losing concurrent
+	// report cannot leave a held wake in contest or replay an accepted sample across slots.
 	d.addonMu.Lock()
 	still := d.addonSlots[slotIdx] != nil && d.addonSlots[slotIdx].ID == globalID && d.addonSlots[slotIdx].Addon == addonID
 	prevHit := d.addonRefractory[slotIdx]
+	prevEnd, hadPrevEnd = d.addonLastEnd[addonID]
 	if still && !prevHit.IsZero() && now.Sub(prevHit) < Refractory {
 		d.addonMu.Unlock()
 		return 0, "wake word slot is in refractory period"
 	}
+	if still && hadPrevEnd && endSample <= prevEnd {
+		d.addonMu.Unlock()
+		return 0, "wake word frame has already been reported"
+	}
 	if still {
 		d.addonRefractory[slotIdx] = now
+		if d.addonLastEnd == nil {
+			d.addonLastEnd = map[string]uint64{}
+		}
+		d.addonLastEnd[addonID] = endSample
 	}
 	d.addonMu.Unlock()
 	if !still {
@@ -298,6 +313,13 @@ func (d *Detect) ReportAddonWake(addonID, globalID string, score, cutoff float64
 		d.addonMu.Lock()
 		if d.addonRefractory[slotIdx].Equal(now) {
 			d.addonRefractory[slotIdx] = prevHit
+		}
+		if d.addonLastEnd[addonID] == endSample {
+			if hadPrevEnd {
+				d.addonLastEnd[addonID] = prevEnd
+			} else {
+				delete(d.addonLastEnd, addonID)
+			}
 		}
 		d.addonMu.Unlock()
 		return 0, "a command word was heard more surely"
@@ -312,6 +334,8 @@ func (d *Detect) ReportAddonWake(addonID, globalID string, score, cutoff float64
 		d.score.Set(float32(score))
 	}
 	token := g.wakeCrossed(slotIdx, score, cutoff, endAt, endSample, model.Tail)
-	g.trigger(slotIdx, endAt, token, hold, gate)
+	// Pass now (not endAt, which can be up to 4 s old) into nearest-device arbitration so window,
+	// repeat suppression (kept = 3 s), and waited timing are anchored to when the claim is made.
+	g.trigger(slotIdx, now, token, hold, gate)
 	return slotIdx + 1, ""
 }

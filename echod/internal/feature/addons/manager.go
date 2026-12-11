@@ -155,6 +155,14 @@ type Stopper interface {
 	Stopping(id, why string, in time.Duration) bool
 }
 
+// Updater is an API that is told once an add-on update has committed (after the new version's
+// record is written: after its trial passes when running, or immediately when updated while
+// stopped). Never called during a trial or on rollback, so saved device state is cleared only once
+// an update that dropped a capability is kept.
+type Updater interface {
+	Updated(g APIGrant)
+}
+
 // APIGrant is an add-on as the API serves it: who it runs as, its manifest, and what the owner agreed
 // to, of which it is granted the capabilities that are in both.
 type APIGrant struct {
@@ -1531,6 +1539,7 @@ func (m *Manager) Update(ctx context.Context, id, shown string, agreed, fromHA b
 			return err
 		}
 		_ = os.RemoveAll(old)
+		m.notifyUpdated(next, man, dir)
 		slog.Info("addons: updated while stopped", "id", id, "from", rec.Version, "to", v.Version)
 		return nil
 	}
@@ -1578,8 +1587,28 @@ func (m *Manager) Update(ctx context.Context, id, shown string, agreed, fromHA b
 		return err
 	}
 	_ = os.RemoveAll(old)
+	m.notifyUpdated(kept, man, dir)
 	slog.Info("addons: updated", "id", id, "from", rec.Version, "to", v.Version)
 	return nil
+}
+
+func (m *Manager) notifyUpdated(rec record, man catalog.Manifest, dir string) {
+	m.mu.Lock()
+	api := m.api
+	m.mu.Unlock()
+	u, ok := api.(Updater)
+	if !ok {
+		return
+	}
+	u.Updated(APIGrant{
+		ID:       rec.ID,
+		Name:     rec.Name,
+		UID:      rec.UID,
+		Man:      man,
+		Agreed:   rec.Agreed,
+		Requires: slices.Clone(rec.Requires),
+		BinDir:   filepath.Join(dir, "bin"),
+	})
 }
 
 // putBack moves the version in old back over whatever is in dir, name by name, deleting a name in dir

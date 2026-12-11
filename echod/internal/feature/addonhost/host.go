@@ -177,14 +177,19 @@ func (h *Host) Open(g addons.APIGrant) (string, error) {
 	if err == nil && has(g.Capabilities(), addonapi.CapScreenFace) {
 		FacesChanged.Emit(struct{}{})
 	}
-	if err == nil && !has(g.Capabilities(), addonapi.CapWakeDetect) {
-		h.wakeClearSaved(g.ID)
-	}
 	return path, err
 }
 
 // Close takes an add-on's socket away as it stops: its connections and keep-awake holds go with it.
 func (h *Host) Close(id string) { h.srv.Close(id) }
+
+// Updated is an add-on update that has committed (after its trial passed, or while stopped). If
+// the new version no longer holds wake.detect, any saved wake word slots owned by it are cleared.
+func (h *Host) Updated(g addons.APIGrant) {
+	if !has(g.Capabilities(), addonapi.CapWakeDetect) {
+		h.wakeClearSaved(g.ID)
+	}
+}
 
 // Removed is an add-on gone from the device: its timers are canceled, and what it played stopped, and
 // its entities are not made again (Home Assistant reads the list again on the reconnect the removal

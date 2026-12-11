@@ -131,8 +131,8 @@ func TestTheFakeWakeSelectUnselectAndReport(t *testing.T) {
 		if err != nil {
 			t.Fatalf("WakeRegister: %v", err)
 		}
-		if reg.WakeWordID != "addon_custom_wake_alexa" || reg.Active {
-			t.Fatalf("WakeRegister = %+v, want inactive addon_custom_wake_alexa", reg)
+		if reg.WakeWordID != "addon_custom-wake:alexa" || reg.Active {
+			t.Fatalf("WakeRegister = %+v, want inactive addon_custom-wake:alexa", reg)
 		}
 		if _, err := h.c.MicStart(ctx); err != nil {
 			t.Fatalf("MicStart: %v", err)
@@ -178,7 +178,7 @@ func TestTheFakeWakeSelectUnselectAndReport(t *testing.T) {
 		if err != nil || !res.Accepted || res.Slot != 1 {
 			t.Fatalf("selected WakeReport: res=%+v err=%v", res, err)
 		}
-		waitFor(t, h.out, "wake reported alexa (addon_custom_wake_alexa, slot 1")
+		waitFor(t, h.out, "wake reported alexa (addon_custom-wake:alexa, slot 1")
 
 		// Immediate second report (token 2 of burst 2) hits 800 ms refractory (busy).
 		if _, err := h.c.WakeReport(ctx, addonapi.WakeReport{ID: "alexa", Seq: f.Seq, Score: 0.95}); addonapi.CodeOf(err) != addonapi.CodeBusy {

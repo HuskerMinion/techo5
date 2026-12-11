@@ -133,6 +133,13 @@ type Voice struct {
 	turn      *conversation
 	effect    *esphome.Action
 	wakeCalls wakeCallSelects // Call on wake word (wakecall_select.go)
+
+	// wakeSelectMu serializes owner wake word selections (OnSetActiveWakeWords and ChooseWakeWord)
+	// against detect.ReconcileAddonWords so a reconcile cannot interleave between load() and the
+	// state.json save and leave running slots desynced from saved slots.
+	wakeSelectMu sync.Mutex
+	wakeLoad     func([]string) []string
+	wakeSelected func()
 }
 
 var (
@@ -708,6 +715,15 @@ func heldBy() string {
 	return y.name
 }
 
+// WithWakeSelectLock runs fn while holding Voice's wake-selection lock, serializing add-on slot
+// reconciliation against Home Assistant and settings-sheet wake word changes so running and saved
+// selections cannot diverge.
+func (v *Voice) WithWakeSelectLock(fn func()) {
+	v.wakeSelectMu.Lock()
+	defer v.wakeSelectMu.Unlock()
+	fn()
+}
+
 // OnWakeWord is called when Home Assistant changes the selection, so the engine can follow. It is
 // given every slot: load reports which of them it accepted, and only those are echoed back as
 // active, because Home Assistant takes the echo as authoritative and reverts a slot whose word is
@@ -716,69 +732,109 @@ func heldBy() string {
 //
 // selected is called after the slots have been written, for whatever else a new selection changes.
 func (v *Voice) OnWakeWord(load func(ids []string) []string, selected func()) {
-	v.vs.OnSetActiveWakeWords = func(ids []string) {
-		prevActive := v.ActiveWakeWords()
-		prevSaved := config.Get().Wake
-		accepted := load(ids)
-		v.setActiveWakeWords(accepted)
+	v.wakeSelectMu.Lock()
+	v.wakeLoad = load
+	v.wakeSelected = selected
+	v.wakeSelectMu.Unlock()
 
-		models := wake.Lib().AssistantModels()
-		release := config.HoldWrites()
-		for slot := range wakeword.Slots {
-			prevShown := ""
-			if slot < len(prevActive) {
-				prevShown = prevActive[slot]
-			}
-			id := ""
-			if slot < len(accepted) {
-				id = accepted[slot]
-			}
-			sw := prevSaved.Slot(slot)
-			// When a slot is only showing a fallback for an offline add-on word and this selection
-			// did not change that slot (for instance, the owner changed the other slot in Home
-			// Assistant or on the screen), keep the saved add-on choice in state.json.
-			if len(ids) > 0 && savedSlotIsAddon(sw) && sw.ID != prevShown && id == prevShown {
-				continue
-			}
-			addon := ""
-			if id != "" {
-				if m, ok := wake.Find(models, id); ok && m.Kind == wake.KindAddon {
-					addon = m.Addon
-				}
-			}
-			if err := config.Set().Wake(slot).Choice(id, addon); err != nil {
-				slog.Error("saving the wake word failed", "slot", slot+1, "err", err)
-			}
-		}
-		// Nothing asked for is "No wake word", which must survive a restart; something asked for and
-		// refused is not, and leaves the start-up default to do its job.
-		if err := config.Set().NoneChosen(len(ids) == 0); err != nil {
-			slog.Error("saving the wake word choice failed", "err", err)
-		}
-		release()
-		if len(accepted) != len(ids) {
-			slog.Warn("some wake words were refused", "asked", ids, "running", accepted)
-		}
+	v.vs.OnSetActiveWakeWords = func(ids []string) {
+		v.wakeSelectMu.Lock()
+		v.applyWakeWordSelectionLocked(ids, load)
+		v.wakeSelectMu.Unlock()
 		warnRepeatedWord()
-		selected()
+		if selected != nil {
+			selected()
+		}
+	}
+}
+
+func (v *Voice) applyWakeWordSelectionLocked(ids []string, load func(ids []string) []string) {
+	prevActive := v.ActiveWakeWords()
+	prevSaved := config.Get().Wake
+	accepted := load(ids)
+	v.setActiveWakeWords(accepted)
+
+	models := wake.Lib().AssistantModels()
+	release := config.HoldWrites()
+	for slot := range wakeword.Slots {
+		prevShown := ""
+		if slot < len(prevActive) {
+			prevShown = prevActive[slot]
+		}
+		id := ""
+		if slot < len(accepted) {
+			id = accepted[slot]
+		}
+		sw := prevSaved.Slot(slot)
+		// When a slot is only showing a fallback for an offline add-on word and this selection
+		// did not change that slot (for instance, the owner changed the other slot in Home
+		// Assistant or on the screen), keep the saved add-on choice in state.json.
+		if len(ids) > 0 && savedSlotIsAddon(sw) && sw.ID != prevShown && id == prevShown {
+			continue
+		}
+		addon := ""
+		if id != "" {
+			if m, ok := wake.Find(models, id); ok && m.Kind == wake.KindAddon {
+				addon = m.Addon
+			}
+		}
+		if err := config.Set().Wake(slot).Choice(id, addon); err != nil {
+			slog.Error("saving the wake word failed", "slot", slot+1, "err", err)
+		}
+	}
+	// Nothing asked for is "No wake word", which must survive a restart; something asked for and
+	// refused is not, and leaves the start-up default to do its job.
+	if err := config.Set().NoneChosen(len(ids) == 0); err != nil {
+		slog.Error("saving the wake word choice failed", "err", err)
+	}
+	release()
+	if len(accepted) != len(ids) {
+		slog.Warn("some wake words were refused", "asked", ids, "running", accepted)
 	}
 }
 
 // ChooseWakeWord puts id in the first slot from the device itself — the settings sheet — by the same
-// path Home Assistant's selection takes, keeping a second slot if one is set. The API then reconnects,
-// because Home Assistant reads the selection once per connection and would otherwise keep showing
-// the old word.
+// path Home Assistant's selection takes, keeping a second slot if one is set (including a saved
+// add-on word whose add-on is offline or just reconnected). The API then reconnects, because Home
+// Assistant reads the selection once per connection and would otherwise keep showing the old word.
 func (v *Voice) ChooseWakeWord(id string) {
-	set := v.vs.OnSetActiveWakeWords
-	if set == nil || id == "" {
+	if id == "" {
+		return
+	}
+	v.wakeSelectMu.Lock()
+	load := v.wakeLoad
+	selected := v.wakeSelected
+	if load == nil {
+		set := v.vs.OnSetActiveWakeWords
+		v.wakeSelectMu.Unlock()
+		if set == nil {
+			return
+		}
+		ids := []string{id}
+		if cur := v.ActiveWakeWords(); len(cur) > 1 && cur[1] != id {
+			ids = append(ids, cur[1])
+		}
+		slog.Info("wake word chosen on the device", "id", id)
+		set(ids)
+		component.Reconnect.Emit(struct{}{})
 		return
 	}
 	ids := []string{id}
-	if cur := v.ActiveWakeWords(); len(cur) > 1 && cur[1] != id {
+	cur := v.ActiveWakeWords()
+	if len(cur) > 1 && cur[1] != id {
 		ids = append(ids, cur[1])
+	} else if sw := config.Get().Wake.Slot(1); savedSlotIsAddon(sw) && sw.ID != id {
+		if m, ok := wake.Find(wake.Lib().AssistantModels(), sw.ID); ok && m.Kind == wake.KindAddon && m.Addon == sw.Addon {
+			ids = append(ids, sw.ID)
+		}
 	}
 	slog.Info("wake word chosen on the device", "id", id)
-	set(ids)
+	v.applyWakeWordSelectionLocked(ids, load)
+	v.wakeSelectMu.Unlock()
+	warnRepeatedWord()
+	if selected != nil {
+		selected()
+	}
 	component.Reconnect.Emit(struct{}{})
 }
 

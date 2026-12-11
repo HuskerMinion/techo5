@@ -10,8 +10,20 @@ func TestWakeConstantsAndHelpers(t *testing.T) {
 	if !slices.Contains(Capabilities, CapWakeDetect) {
 		t.Fatalf("Capabilities lacks %s", CapWakeDetect)
 	}
-	if got := WakeWordID("my-wake", "hey_jarvis"); got != "addon_my_wake_hey_jarvis" {
-		t.Errorf("WakeWordID = %q, want addon_my_wake_hey_jarvis", got)
+	if got := WakeWordID("my-wake", "hey_jarvis"); got != "addon_my-wake:hey_jarvis" {
+		t.Errorf("WakeWordID = %q, want addon_my-wake:hey_jarvis", got)
+	}
+	// Injectivity: distinct (addonID, localID) pairs never map to the same WakeWordID.
+	for _, pair := range [][4]string{
+		{"a-b", "c", "a", "b_c"},
+		{"custom-wake", "alexa", "custom", "wake_alexa"},
+		{"wake-a", "w_0", "wake_a", "w_0"},
+	} {
+		id1 := WakeWordID(pair[0], pair[1])
+		id2 := WakeWordID(pair[2], pair[3])
+		if id1 == id2 {
+			t.Errorf("WakeWordID collision: (%q,%q) and (%q,%q) both gave %q", pair[0], pair[1], pair[2], pair[3], id1)
+		}
 	}
 	if !ValidWakeLanguageTag("en") || !ValidWakeLanguageTag("en-US") || !ValidWakeLanguageTag("ca-valencia") {
 		t.Error("valid language tag rejected")

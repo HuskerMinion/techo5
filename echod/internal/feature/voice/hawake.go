@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"math"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -18,6 +19,7 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/mic"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/hook"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/safe"
+	"github.com/HuskerMinion/techo5/echod/internal/lib/wake"
 )
 
 // Home Assistant's own wake word engine (config.OnHA), two ways:
@@ -772,12 +774,18 @@ func (c *conversation) closeRun() {
 	}
 }
 
+// isAddonSlot reports whether slot is currently running a wake1 add-on wake word, which Home
+// Assistant's wake word verifier does not have a model for.
+func (c *conversation) isAddonSlot(slot int) bool {
+	return strings.HasPrefix(c.wordID(slot), wake.AddonPrefix)
+}
+
 // confirm asks Home Assistant about a wake the device was not sure of. Only the first slot's: a run at
 // the wake word stage carries no phrase (openWatch), which reaches the first pipeline.
 func (c *conversation) confirm(slot int, peak float64) {
 	on := config.Get().Wake.OnHA
 	switch {
-	case !on.Confirm || slot != 0:
+	case !on.Confirm || slot != 0 || c.isAddonSlot(slot):
 		return
 	case c.phase != phaseIdle || c.watch != nil || c.deciding != nil || c.pending != nil || c.draining || c.grace != nil:
 		slog.Debug("wake candidate not asked about, busy", "slot", slot+1, "phase", c.phase)
@@ -837,7 +845,7 @@ func (c *conversation) confirm(slot int, peak float64) {
 func (c *conversation) mayConfirm(slot int) bool {
 	on := config.Get().Wake.OnHA
 	switch {
-	case !on.Confirm || slot != 0:
+	case !on.Confirm || slot != 0 || c.isAddonSlot(slot):
 		return false
 	case c.phase != phaseIdle || c.watch != nil || c.deciding != nil || c.pending != nil || c.draining || c.grace != nil:
 		return false
@@ -857,7 +865,7 @@ func (c *conversation) mayConfirm(slot int) bool {
 // questions doesn't hold it back, since a wake over the threshold is not a steady sound near the word.
 func (c *conversation) confirmFaint(slot int, at time.Time, heard wakeClarity) bool {
 	switch {
-	case slot != 0 || config.Get().Wake.OnHA.FaintBelow() <= 0:
+	case slot != 0 || config.Get().Wake.OnHA.FaintBelow() <= 0 || c.isAddonSlot(slot):
 		return false
 	case c.phase != phaseIdle || c.watch != nil || c.deciding != nil || c.pending != nil || c.draining || c.grace != nil:
 		slog.Info("faint wake not asked about, busy; answering it", "phase", c.phase)

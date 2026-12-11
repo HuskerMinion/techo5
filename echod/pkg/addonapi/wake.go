@@ -3,7 +3,6 @@ package addonapi
 import (
 	"context"
 	"encoding/json"
-	"strings"
 	"time"
 )
 
@@ -37,7 +36,7 @@ const (
 const EventWakeActive = "wake.active"
 
 // WakePrefix is the reserved prefix for all add-on wake word global IDs:
-// addon_<addon_id_underscored>_<local_id>.
+// addon_<addon_id>:<local_id>.
 const WakePrefix = "addon_"
 
 // Limits and rate budgets for wake1.
@@ -148,9 +147,11 @@ type WakeActive struct {
 }
 
 // WakeWordID builds the global wake word ID for an add-on's local word ID:
-// addon_<addon_id_with_underscores>_<local_id>.
+// addon_<addon_id>:<local_id>. Because neither add-on IDs (lowercase letters, digits, hyphens) nor
+// local wake word IDs (lowercase letters, digits, underscores) can contain ':', the mapping is
+// injective across all (addonID, localID) pairs.
 func WakeWordID(addonID, localID string) string {
-	return WakePrefix + strings.ReplaceAll(addonID, "-", "_") + "_" + localID
+	return WakePrefix + addonID + ":" + localID
 }
 
 // WakeOffset returns a pointer to n for WakeReport.Offset.

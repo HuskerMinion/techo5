@@ -123,10 +123,12 @@ type Detect struct {
 	ducker *ducker
 
 	// addonMu guards add-on wake word slots (wake1, docs/addon-wake-plan.md), per-slot refractory
-	// timestamps, the post-unmute settle deadline, and the active-slot notification callback.
+	// timestamps, per-add-on last-accepted EndSample replay watermarks, the post-unmute settle
+	// deadline, and the active-slot notification callback.
 	addonMu          sync.Mutex
 	addonSlots       [wakeword.Slots]*wake.Model
 	addonRefractory  [wakeword.Slots]time.Time
+	addonLastEnd     map[string]uint64
 	addonSettleUntil time.Time
 	onSlotsChanged   func()
 	addonGates       *addonWakeGates
@@ -427,6 +429,7 @@ func newDetect() *Detect {
 	// engines run on over the silence, so the word that ends it is heard rather than lost to a reload.
 	// What decides is whether the device cut the microphones (CutHere), and the engines' own state says
 	// whether they are coming back.
+	addonWasMuted, _ := mute.Get().Muted()
 	mute.Get().Changed.Listen(func(muted bool) {
 		cut := muted && mute.Get().CutHere()
 		was := e.Quieted()
@@ -443,7 +446,12 @@ func newDetect() *Detect {
 			}
 			d.setAddonSettle(settle)
 			slog.Info("wake words settling after unmute", "for", settle)
+		} else if addonWasMuted && !muted {
+			// Also stamp add-on settle on any mute -> unmute transition even if CutHere was false
+			// or the unmute happened quickly, so pre-mute frames cannot be reported after unmute.
+			d.setAddonSettle(unmuteSettle())
 		}
+		addonWasMuted = muted
 	})
 	e.OnReady = d.busy.scored
 	e.OnDropped = d.dropped

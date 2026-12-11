@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/HuskerMinion/techo5/echod/internal/config"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/addons"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/addons/catalog"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/wakeword"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/wake"
 	"github.com/HuskerMinion/techo5/echod/pkg/addonapi"
@@ -107,7 +109,7 @@ func TestWakeRegistryLimitsAndFormatting(t *testing.T) {
 		if err != nil {
 			t.Fatalf("register %d: %v", i, err)
 		}
-		if res.WakeWordID != fmt.Sprintf("addon_wake_a_w_%d", i) || res.Phrase != fmt.Sprintf("Phrase %d (Wake A)", i) {
+		if res.WakeWordID != fmt.Sprintf("addon_wake-a:w_%d", i) || res.Phrase != fmt.Sprintf("Phrase %d (Wake A)", i) {
 			t.Fatalf("unexpected register result: %+v", res)
 		}
 	}
@@ -124,11 +126,6 @@ func TestWakeRegistryLimitsAndFormatting(t *testing.T) {
 	// Case-folded duplicate phrase on the same add-on is refused with bad_request.
 	if _, err := w.Register("wake-a", addonapi.WakeRegister{ID: "w_1", Phrase: "updated zero"}); addonapi.CodeOf(err) != addonapi.CodeBadRequest {
 		t.Fatalf("duplicate phrase: got %v, want bad_request", err)
-	}
-
-	// Global ID collision between wake-a and wake_a (both map to addon_wake_a_w_0) is refused.
-	if _, err := w.Register("wake_a", addonapi.WakeRegister{ID: "w_0", Phrase: "Other"}); addonapi.CodeOf(err) != addonapi.CodeBadRequest {
-		t.Fatalf("global id collision: got %v, want bad_request", err)
 	}
 
 	// Fill 8 more on wake-b (total 16); 17th on wake-c is refused with busy.
@@ -160,7 +157,7 @@ func TestWakeLifecycleDropAndClearSaved(t *testing.T) {
 	w := h.wake
 
 	// Pre-select the add-on's wake word in slot 1 (simulating boot with saved state.json).
-	(*saved)[0] = config.WakeWord{ID: "addon_custom_wake_alexa", Addon: "custom-wake"}
+	(*saved)[0] = config.WakeWord{ID: "addon_custom-wake:alexa", Addon: "custom-wake"}
 
 	res, err := w.Register("custom-wake", addonapi.WakeRegister{ID: "alexa", Phrase: "Alexa"})
 	if err != nil {
@@ -184,7 +181,7 @@ func TestWakeLifecycleDropAndClearSaved(t *testing.T) {
 	if len(lib.AddonModels()) != 0 {
 		t.Fatal("AddonModels not empty after Drop")
 	}
-	if (*saved)[0].ID != "addon_custom_wake_alexa" || (*saved)[0].Addon != "custom-wake" {
+	if (*saved)[0].ID != "addon_custom-wake:alexa" || (*saved)[0].Addon != "custom-wake" {
 		t.Fatalf("Drop modified saved slot: %+v", (*saved)[0])
 	}
 
@@ -217,11 +214,11 @@ func TestWakeClearSavedDoesNotCollideByPrefix(t *testing.T) {
 		"custom":      "Custom",
 		"custom-wake": "Custom Wake",
 	})
-	(*saved)[0] = config.WakeWord{ID: "addon_custom_wake_alexa", Addon: "custom-wake"}
-	(*saved)[1] = config.WakeWord{ID: "addon_custom_hey", Addon: "custom"}
+	(*saved)[0] = config.WakeWord{ID: "addon_custom-wake:alexa", Addon: "custom-wake"}
+	(*saved)[1] = config.WakeWord{ID: "addon_custom:hey", Addon: "custom"}
 
 	h.wakeClearSaved("custom")
-	if (*saved)[0].ID != "addon_custom_wake_alexa" || (*saved)[0].Addon != "custom-wake" {
+	if (*saved)[0].ID != "addon_custom-wake:alexa" || (*saved)[0].Addon != "custom-wake" {
 		t.Fatalf("clearing \"custom\" wiped \"custom-wake\" slot: %+v", (*saved)[0])
 	}
 	if (*saved)[1].ID != "" || (*saved)[1].Addon != "" {
@@ -234,15 +231,15 @@ func TestWakeClearSavedDoesNotCollideByPrefix(t *testing.T) {
 	}
 }
 
-// After add-on "a-b" stops while its word "c" (addon_a_b_c) is saved in state.json, another add-on
-// "a" cannot register "b_c" (which also maps to addon_a_b_c) to hijack the owner's saved slot.
+// After add-on "a-b" stops while its word "c" (addon_a-b:c) is saved in state.json, another add-on
+// "a" registering "b_c" gets a distinct injective ID (addon_a:b_c) and cannot hijack "a-b"'s slot.
 func TestWakeIDCollisionAfterOwnerStops(t *testing.T) {
 	h, _, _, _, _, saved := newTestHostWake(t, map[string]string{
 		"a-b": "Add-on AB",
 		"a":   "Add-on A",
 	})
 	w := h.wake
-	(*saved)[0] = config.WakeWord{ID: "addon_a_b_c", Addon: "a-b"}
+	(*saved)[0] = config.WakeWord{ID: addonapi.WakeWordID("a-b", "c"), Addon: "a-b"}
 
 	res, err := w.Register("a-b", addonapi.WakeRegister{ID: "c", Phrase: "Alpha"})
 	if err != nil || !res.Active || res.Slot != 1 {
@@ -252,8 +249,162 @@ func TestWakeIDCollisionAfterOwnerStops(t *testing.T) {
 	// Owner stops; saved slot remains owned by "a-b".
 	w.Drop("a-b")
 
-	// Colliding add-on "a" registering "b_c" (same global ID addon_a_b_c) must be refused.
-	if _, err := w.Register("a", addonapi.WakeRegister{ID: "b_c", Phrase: "Hijack"}); addonapi.CodeOf(err) != addonapi.CodeBadRequest {
-		t.Fatalf("colliding register after owner stop: got %v, want bad_request", err)
+	// Add-on "a" registering "b_c" produces a distinct WakeWordID and must not activate slot 1.
+	other, err := w.Register("a", addonapi.WakeRegister{ID: "b_c", Phrase: "Beta"})
+	if err != nil {
+		t.Fatalf("other add-on register: %v", err)
+	}
+	if other.WakeWordID == res.WakeWordID {
+		t.Fatalf("WakeWordID collided: both got %q", other.WakeWordID)
+	}
+	if other.Active || other.Slot != 0 {
+		t.Fatalf("other add-on hijacked saved slot: %+v", other)
+	}
+}
+
+// notifyActive runs outside caller locks (never blocking Register/onSlotsChanged) and serializes
+// passes so a newer slot change cannot be overwritten by an older snapshot leaving lastActive stale.
+func TestWakeNotifyActiveAsyncAndSerialized(t *testing.T) {
+	h, _, slots, slotsMu, _, saved := newTestHostWake(t, map[string]string{"custom-wake": "Custom Wake"})
+	w := h.wake
+
+	firstEntered := make(chan struct{})
+	releaseFirst := make(chan struct{})
+	var calls atomic.Int32
+
+	origActive := w.dev.activeSlots
+	w.dev.activeSlots = func() [wakeword.Slots]*wake.Model {
+		n := calls.Add(1)
+		snap := origActive()
+		if n == 1 {
+			close(firstEntered)
+			<-releaseFirst
+		}
+		return snap
+	}
+
+	(*saved)[0] = config.WakeWord{ID: addonapi.WakeWordID("custom-wake", "alexa"), Addon: "custom-wake"}
+	done := make(chan error, 1)
+	go func() {
+		_, err := w.Register("custom-wake", addonapi.WakeRegister{ID: "alexa", Phrase: "Alexa"})
+		done <- err
+	}()
+
+	// Register must return immediately while drainNotify is blocked in pass 1.
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("Register: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		close(releaseFirst)
+		t.Fatal("Register blocked waiting for notifyActive")
+	}
+
+	select {
+	case <-firstEntered:
+	case <-time.After(2 * time.Second):
+		close(releaseFirst)
+		t.Fatal("drainNotify did not start")
+	}
+
+	// While pass 1 holds the stale [alexa] snapshot, clear the slot and trigger notifyActive again.
+	slotsMu.Lock()
+	slots[0] = nil
+	slotsMu.Unlock()
+	w.notifyActive()
+
+	close(releaseFirst)
+
+	// Wait until pass 2 has settled and left lastActive empty (not stale with [alexa]).
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		w.mu.Lock()
+		running := w.notifyRunning
+		pending := w.notifyPending
+		active := slices.Clone(w.lastActive["custom-wake"])
+		w.mu.Unlock()
+		if calls.Load() >= 2 && !running && !pending {
+			if len(active) != 0 {
+				t.Fatalf("lastActive = %+v, want empty after second pass", active)
+			}
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatalf("timed out waiting for serialized notifyActive passes (calls=%d)", calls.Load())
+}
+
+// Open (which runs during update trials) must never erase saved wake words from state.json; only
+// a committed Updated without wake.detect (or Removed) clears them.
+func TestWakeClearSavedOnlyOnCommittedUpdateOrRemoval(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("the API refuses root")
+	}
+	h, _, _, _, _, saved := newTestHostWake(t, map[string]string{"custom-wake": "Custom Wake"})
+	runDir, err := os.MkdirTemp("", "awakehost")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(runDir) })
+	h.srv.Dir = runDir
+	h.srv.Chown = func(string, int) error { return nil }
+	(*saved)[0] = config.WakeWord{ID: addonapi.WakeWordID("custom-wake", "alexa"), Addon: "custom-wake"}
+	t.Cleanup(func() { h.Close("custom-wake") })
+
+	withoutWake := addons.APIGrant{
+		ID:   "custom-wake",
+		Name: "Custom Wake",
+		UID:  uint32(os.Getuid()),
+		Man: catalog.Manifest{
+			ID: "custom-wake", Version: "0.2.0", Command: []string{"custom-wake"}, MemoryMB: 40, API: 1,
+			Capabilities: []string{addonapi.CapMicListen},
+		},
+		Agreed: catalog.Asks{Capabilities: []string{addonapi.CapMicListen}},
+	}
+	withWake := addons.APIGrant{
+		ID:   "custom-wake",
+		Name: "Custom Wake",
+		UID:  uint32(os.Getuid()),
+		Man: catalog.Manifest{
+			ID: "custom-wake", Version: "0.2.0", Command: []string{"custom-wake"}, MemoryMB: 40, API: 1,
+			Capabilities: []string{addonapi.CapMicListen, addonapi.CapWakeDetect},
+		},
+		Agreed: catalog.Asks{Capabilities: []string{addonapi.CapMicListen, addonapi.CapWakeDetect}},
+	}
+
+	// Open during a trial (even without wake.detect) must leave saved state untouched.
+	if _, err := h.Open(withoutWake); err != nil {
+		t.Fatal(err)
+	}
+	if (*saved)[0].ID != addonapi.WakeWordID("custom-wake", "alexa") {
+		t.Fatalf("Open erased saved wake word during trial: %+v", (*saved)[0])
+	}
+
+	// Committed update that keeps wake.detect leaves saved state untouched.
+	h.Updated(withWake)
+	if (*saved)[0].ID != addonapi.WakeWordID("custom-wake", "alexa") {
+		t.Fatalf("Updated with wake.detect cleared saved wake word: %+v", (*saved)[0])
+	}
+
+	// Committed update that dropped wake.detect clears the saved slot.
+	h.Updated(withoutWake)
+	if (*saved)[0].ID != "" || (*saved)[0].Addon != "" {
+		t.Fatalf("Updated without wake.detect did not clear saved slot: %+v", (*saved)[0])
+	}
+}
+
+// addonDisplayName strips hidden and bidi-override runes from the add-on's catalog name before
+// formatting "<phrase> (<Add-on Name>)".
+func TestWakeAddonDisplayNameStripsHidden(t *testing.T) {
+	h, _, _, _, _, _ := newTestHostWake(t, map[string]string{
+		"custom-wake": "  Wake\u202e\u200bName  ",
+	})
+	res, err := h.wake.Register("custom-wake", addonapi.WakeRegister{ID: "alexa", Phrase: "Alexa"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Phrase != "Alexa (WakeName)" {
+		t.Fatalf("Phrase = %q, want %q", res.Phrase, "Alexa (WakeName)")
 	}
 }

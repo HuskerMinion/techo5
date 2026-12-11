@@ -492,3 +492,49 @@ func waitCallSeen(t *testing.T, ch <-chan bool, want bool) {
 		}
 	}
 }
+
+// Wake word take recording (takes.Get().Holding()) gates mic.sock frames just like calls so an
+// add-on never hears takes audio and never receives takes-time seqRing entries.
+func TestHostMicGatesTakesRecording(t *testing.T) {
+	var holding atomic.Bool
+	origPhone, origTalkback, origTakes := micPhoneBusy, micTalkbackBusy, micTakesHolding
+	micPhoneBusy = func() bool { return false }
+	micTalkbackBusy = func() bool { return false }
+	micTakesHolding = func() bool { return holding.Load() }
+	t.Cleanup(func() {
+		micPhoneBusy, micTalkbackBusy, micTakesHolding = origPhone, origTalkback, origTakes
+	})
+
+	oldTail := micCallTail
+	micCallTail = 50 * time.Millisecond
+	t.Cleanup(func() { micCallTail = oldTail })
+
+	dev := micDevice{
+		muted:       func() bool { return false },
+		softwareCut: func() bool { return false },
+		callBusy:    micCallBusy,
+	}
+	var quietUntil time.Time
+
+	if _, send := micFrameFlags(dev, &quietUntil); !send {
+		t.Fatal("frame blocked before takes started")
+	}
+
+	holding.Store(true)
+	if _, send := micFrameFlags(dev, &quietUntil); send {
+		t.Fatal("frame allowed while takes.Holding() is true")
+	}
+	if quietUntil.IsZero() {
+		t.Fatal("takes did not arm micCallTail quiet window")
+	}
+
+	// Right after takes ends, frames remain gated for micCallTail.
+	holding.Store(false)
+	if _, send := micFrameFlags(dev, &quietUntil); send {
+		t.Fatal("frame allowed immediately after takes ended (within micCallTail)")
+	}
+	time.Sleep(micCallTail + 10*time.Millisecond)
+	if _, send := micFrameFlags(dev, &quietUntil); !send {
+		t.Fatal("frame still blocked after micCallTail elapsed")
+	}
+}

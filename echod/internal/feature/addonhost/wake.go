@@ -55,11 +55,13 @@ type hostWake struct {
 	h   *Host
 	dev wakeDevice
 
-	mu         sync.Mutex
-	byAddon    map[string]map[string]wakeEntry // addonID -> localID -> entry
-	lastActive map[string][]addonapi.WakeActiveWord
-	lastModels []wake.Model
-	reconn     *time.Timer
+	mu            sync.Mutex
+	byAddon       map[string]map[string]wakeEntry // addonID -> localID -> entry
+	lastActive    map[string][]addonapi.WakeActiveWord
+	lastModels    []wake.Model
+	reconn        *time.Timer
+	notifyPending bool
+	notifyRunning bool
 }
 
 // startWake wires add-on wake word detection (wake1) on devices with microphones.
@@ -111,7 +113,7 @@ func (h *Host) startWakeWith(dev wakeDevice) {
 
 func (w *hostWake) addonDisplayName(addonID string) string {
 	if w.h != nil && w.h.names != nil {
-		if name := strings.TrimSpace(w.h.names()[addonID]); name != "" {
+		if name := strings.TrimSpace(addonapi.StripHidden(w.h.names()[addonID])); name != "" {
 			return name
 		}
 	}
@@ -357,8 +359,51 @@ func (w *hostWake) apply(models []wake.Model, advertisedChanged bool) {
 	}
 }
 
-// notifyActive sends wake.active to every add-on whose active slot set changed.
+// notifyActive schedules wake.active delivery outside the caller's locks (such as serve's wakeMu
+// and detect's loading lock) and serializes snapshots on one worker so concurrent changes cannot
+// overtake each other and leave lastActive stale.
 func (w *hostWake) notifyActive() {
+	if w.dev.activeSlots == nil {
+		return
+	}
+	w.mu.Lock()
+	w.notifyPending = true
+	if w.notifyRunning {
+		w.mu.Unlock()
+		return
+	}
+	w.notifyRunning = true
+	w.mu.Unlock()
+	safe.Go("wake1 active notify", w.drainNotify)
+}
+
+func (w *hostWake) drainNotify() {
+	done := false
+	defer func() {
+		if !done {
+			w.mu.Lock()
+			w.notifyRunning = false
+			w.mu.Unlock()
+		}
+	}()
+	for {
+		w.mu.Lock()
+		if !w.notifyPending {
+			w.notifyRunning = false
+			done = true
+			w.mu.Unlock()
+			return
+		}
+		w.notifyPending = false
+		w.mu.Unlock()
+
+		w.emitActiveOnce()
+	}
+}
+
+// emitActiveOnce compares current active add-on slots against lastActive and sends wake.active to
+// every add-on whose active slot set changed. Always called from drainNotify, one pass at a time.
+func (w *hostWake) emitActiveOnce() {
 	if w.dev.activeSlots == nil {
 		return
 	}

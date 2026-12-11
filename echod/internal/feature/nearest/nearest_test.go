@@ -918,3 +918,68 @@ func TestWokeAddonTokenAndDropOnLoss(t *testing.T) {
 		t.Fatalf("on win: dropped=%v won=%v, want dropped=[42] won=[43]", dropped, wonTokens)
 	}
 }
+
+// Add-on wake words skip Home Assistant's faint verifier even when OnHA.Confirm and
+// ConfirmBelowScore are enabled and the standout clarity is below the threshold: they chime early,
+// mark the claim answered (not provisional), and open directly without calling faint.
+func TestWokeAddonSkipsFaintConfirm(t *testing.T) {
+	h := newHouse(t)
+	if err := config.Set().OnHA().Confirm(true); err != nil {
+		t.Fatal(err)
+	}
+	if err := config.Set().OnHA().ConfirmBelowScore(25); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = config.Set().OnHA().Confirm(false)
+		_ = config.Set().OnHA().ConfirmBelowScore(0)
+	})
+
+	h.n.wakeWord = func(int) string { return "addon_porcupine:jarvis" }
+	h.n.score = func() float64 { return 8 } // well below ConfirmBelowScore (25)
+
+	var wonTokens []uint64
+	h.n.wokeAddonClear = func(_ int, _ time.Time, _ float64, _ time.Time, _ bool, token uint64) {
+		wonTokens = append(wonTokens, token)
+	}
+
+	h.n.WokeAddon(0, h.now, 77, false, nil)
+	h.wait(300 * time.Millisecond)
+
+	if len(h.faint) != 0 {
+		t.Fatalf("add-on wake called faint verifier: %v", h.faint)
+	}
+	if len(wonTokens) != 1 || wonTokens[0] != 77 {
+		t.Fatalf("wonTokens = %v, want [77]", wonTokens)
+	}
+	if h.mine == nil || h.mine.provisional || !h.mine.answered {
+		t.Fatalf("mine = %+v, want answered=true provisional=false", h.mine)
+	}
+	if len(h.chimes) != 1 || h.chimes[0] != 0 {
+		t.Fatalf("early chimes = %v, want [0]", h.chimes)
+	}
+}
+
+// Gated WokeAddon anchors the nearest-device claim to now even if the caller passes an older endAt,
+// so a peer claim arriving at now is weighed in the same window.
+func TestWokeAddonGatedUsesNowNotOldEndAt(t *testing.T) {
+	h := newHouse(t)
+	var wonTokens, dropped []uint64
+	h.n.wokeAddonClear = func(_ int, _ time.Time, _ float64, _ time.Time, _ bool, token uint64) {
+		wonTokens = append(wonTokens, token)
+	}
+	h.n.dropCrossing = func(_ int, token uint64) {
+		dropped = append(dropped, token)
+	}
+
+	oldEndAt := h.now.Add(-3500 * time.Millisecond)
+	h.n.WokeAddon(0, oldEndAt, 88, true, func(open func()) { open() })
+	if h.mine == nil || !h.mine.at.Equal(h.now) {
+		t.Fatalf("gated WokeAddon mine.at = %v, want now %v", h.mine.at, h.now)
+	}
+	h.claimFrom("Kitchen", 35)
+	h.wait(300 * time.Millisecond)
+	if len(dropped) != 1 || dropped[0] != 88 || len(wonTokens) != 0 {
+		t.Fatalf("gated loss: dropped=%v won=%v, want dropped=[88] won=[]", dropped, wonTokens)
+	}
+}

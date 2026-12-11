@@ -2250,10 +2250,11 @@ In Go, `addonapi.DialMic(ctx, "")` connects to `mic.sock` beside `TECHO5_ADDON_A
   sent at all — not even zeroed frames — any queued frames in the add-on's ring are discarded
   immediately, and `mic.state` says `"muted"`. Frames already handed to the socket before a mute or
   `mic.stop` may still be read from `mic.sock`, but none captured after it are ever sent.
-- **Never a conversation.** From the first ring of a phone call, Drop In or intercom, or the start of a
-  talk through a camera, until it ends, no frames are sent either: an add-on hears the room, not a
-  call. `mic.state` does not change for it; the frames simply stop, and resume a second after it
-  ends (so none from its last moments, still buffered, get through).
+- **Never a conversation or take recording.** From the first ring of a phone call, Drop In or
+  intercom, the start of a talk through a camera, or while recording wake word takes, until it ends,
+  no frames are sent either: an add-on hears the room, not a call or private recording. `mic.state`
+  does not change for it; the frames simply stop, and resume a second after it ends (so none from
+  its last moments, still buffered, get through).
 - **Visible to the owner.** While any add-on receives room audio, Shows and the Spot draw a small
   amber listening mark in the device's pill (a dim red one on the red night clock), and every device with
   microphones (Dots included) turns on its diagnostic Home Assistant binary sensor *Add-on listening*
@@ -2297,8 +2298,9 @@ Its consent line is drawn in bold in every screen language, separate from `mic.l
 
 ### Identity, display, and slots
 
-- **Global ID**: TECHO5 namespaces every registered word as `addon_<addon-id>_<local-id>` (replacing
-  `-` with `_` in `<addon-id>`). The `addon_` prefix is reserved: uploaded wake words and Home
+- **Global ID**: TECHO5 namespaces every registered word as `addon_<addon-id>:<local-id>`. Because
+  neither `<addon-id>` nor `<local-id>` can contain `:`, the mapping is injective across all
+  `(addon-id, local-id)` pairs. The `addon_` prefix is reserved: uploaded wake words and Home
   Assistant `custom_wake_words` offers using it are refused or ignored so nothing can spoof or shadow
   an add-on word.
 - **Display phrase**: Every registered word appears in Home Assistant's **Wake word 1** and
@@ -2320,7 +2322,7 @@ Its consent line is drawn in bold in every screen language, separate from `mic.l
 
 - **`wake.register`** (`{"id": "alexa", "phrase": "Alexa", "languages": ["en"], "tail": false}`):
   registers or updates one wake word owned by this add-on and answers
-  `{"id": "alexa", "wake_word_id": "addon_custom_wake_alexa", "phrase": "Alexa (Custom Wake)", "active": true, "slot": 1}`.
+  `{"id": "alexa", "wake_word_id": "addon_custom-wake:alexa", "phrase": "Alexa (Custom Wake)", "active": true, "slot": 1}`.
   Set `"tail": true` when the detector fires before the word ends so TECHO5 waits up to 300 ms past
   the reported end sample before cutting wake word audio for Home Assistant; the default `false`
   slices ending at the reported sample with no added wait.

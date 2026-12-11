@@ -540,10 +540,11 @@ type conn struct {
 	nc net.Conn
 	id uint64
 
-	out  chan []byte
-	work chan job
-	gone chan struct{}
-	once sync.Once
+	out      chan []byte
+	work     chan job
+	gone     chan struct{}
+	once     sync.Once
+	dropping atomic.Bool
 	// big is held while an image.put, the one message longer than addonapi.MaxMessage, is read and
 	// answered: the reader takes the next only once it is done, so a connection holds one at a time
 	// rather than MaxOutstanding of them.
@@ -607,8 +608,12 @@ func (c *conn) send(v any) {
 	case <-c.gone:
 	case c.out <- b:
 	default:
-		c.s.warn(c.a.grant.ID, "unread", "addonapi: an add-on is not reading what is sent to it; disconnected")
-		c.close()
+		// Close asynchronously so a slow reader can never re-enter close/drop hooks (such as
+		// wakeDrop taking s.wakeMu) synchronously on the caller's goroutine.
+		if c.dropping.CompareAndSwap(false, true) {
+			c.s.warn(c.a.grant.ID, "unread", "addonapi: an add-on is not reading what is sent to it; disconnected")
+			go c.close()
+		}
 	}
 }
 

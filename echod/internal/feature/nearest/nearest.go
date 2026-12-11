@@ -70,6 +70,7 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/layout"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/safe"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/tlsskip"
+	"github.com/HuskerMinion/techo5/echod/internal/lib/wake"
 )
 
 func init() {
@@ -178,6 +179,7 @@ type pending struct {
 	at     time.Time // when the word was heard
 	window time.Duration
 	wake   bool // a wake word rather than a command word (Answer, #102)
+	addon  bool // an add-on wake word (wake1), never sent to Home Assistant's faint verifier
 
 	// peers is how many devices were told of it, for the log.
 	peers int
@@ -600,7 +602,7 @@ func (n *Nearest) WokeAddon(slot int, at time.Time, token uint64, hold bool, gat
 		n.wonAddon(over, overTurn, slot, heardAt, score, chimed, token)
 	}
 	if hold && gate != nil {
-		n.contend(slot, n.wakeWord(slot), at, true, over,
+		n.contendAddon(slot, n.wakeWord(slot), n.now(), over,
 			func() bool { return n.canAnswer(slot) },
 			func(heardAt time.Time, score float64, _ time.Time, overTurn bool) {
 				gate(func() { openWon(heardAt, score, time.Time{}, overTurn) })
@@ -609,10 +611,12 @@ func (n *Nearest) WokeAddon(slot int, at time.Time, token uint64, hold bool, gat
 		return
 	}
 	var early func(clarity float64) time.Time
-	if !over {
-		early = func(clarity float64) time.Time { return n.chimeAtOnce(slot, clarity) }
+	if !over && n.chime != nil {
+		// Add-on wake words are never sent to Home Assistant's faint verifier, so they chime at
+		// once regardless of ConfirmBelowScore.
+		early = func(float64) time.Time { return n.chime(slot) }
 	}
-	n.contend(slot, n.wakeWord(slot), n.now(), true, over,
+	n.contendAddon(slot, n.wakeWord(slot), n.now(), over,
 		func() bool { return n.canAnswer(slot) },
 		openWon, openNow, lost, early)
 }
@@ -624,19 +628,6 @@ func (n *Nearest) wonAddon(over, overTurn bool, slot int, at time.Time, score fl
 			return
 		}
 		n.wokeClear(slot, at, score, time.Time{}, true)
-		return
-	}
-	if isFaint(slot, score) {
-		slog.Info("nearest device: heard it faintly, asking home assistant", "score", round(score),
-			"below", config.Get().Wake.OnHA.FaintBelow())
-		n.faint(slot, at, score, overTurn)
-		return
-	}
-	if by, theirs, beaten := n.FaintAnswered(at); beaten {
-		slog.Info("nearest device: another heard it better before the wake opened", "by", by, "score", round(theirs))
-		if n.dropCrossing != nil {
-			n.dropCrossing(slot, token)
-		}
 		return
 	}
 	if n.wokeAddonClear != nil {
@@ -691,7 +682,7 @@ func (n *Nearest) wonOver(over, overTurn bool, slot int, at time.Time, score flo
 // not asked about again (#503).
 func (n *Nearest) Confirmed(slot int, at time.Time, clarity, mean float64, settled func(confirmed bool), decide func(answer, claimed, overTurn bool)) {
 	over := n.busy()
-	n.contendHeard(slot, n.wakeWord(slot), at, clarity, finite(mean), true, true, over,
+	n.contendHeard(slot, n.wakeWord(slot), at, clarity, finite(mean), true, true, over, false,
 		func() bool { return n.canAnswer(slot) },
 		func(_ time.Time, _ float64, _ time.Time, overTurn bool) { decide(true, true, overTurn) },
 		func() {
@@ -797,7 +788,15 @@ func (n *Nearest) contend(slot int, word string, at time.Time, wake, over bool, 
 		now()
 		return
 	}
-	n.contendHeard(slot, word, at, n.score(), n.measured(wake), wake, false, over, can, open, now, lost, early)
+	n.contendHeard(slot, word, at, n.score(), n.measured(wake), wake, false, over, false, can, open, now, lost, early)
+}
+
+func (n *Nearest) contendAddon(slot int, word string, at time.Time, over bool, can func() bool, open func(time.Time, float64, time.Time, bool), now, lost func(), early func(clarity float64) time.Time) {
+	if n.passes(true, can) {
+		now()
+		return
+	}
+	n.contendHeard(slot, word, at, n.score(), n.measured(true), true, false, over, true, can, open, now, lost, early)
 }
 
 // measured is this device's mean standout for a wake word's claim, or nil for any other word or when it is
@@ -882,8 +881,8 @@ func (n *Nearest) lastPeerHeard() time.Time {
 // standout, nil when it was not measured; confirmed marks a wake Home Assistant confirmed (#832), over
 // marks a turn running here as the word was heard (#102), lost, if not nil, runs when another device has
 // it instead, and early, if not nil, chimes as the word is claimed.
-func (n *Nearest) contendHeard(slot int, word string, at time.Time, clarity float64, mean *float64, wake, confirmed, over bool, can func() bool, open func(time.Time, float64, time.Time, bool), now, lost func(), early func(clarity float64) time.Time) {
-	if n.passes(wake, can) {
+func (n *Nearest) contendHeard(slot int, word string, at time.Time, clarity float64, mean *float64, isWake, confirmed, over, addon bool, can func() bool, open func(time.Time, float64, time.Time, bool), now, lost func(), early func(clarity float64) time.Time) {
+	if n.passes(isWake, can) {
 		now()
 		return
 	}
@@ -896,7 +895,7 @@ func (n *Nearest) contendHeard(slot int, word string, at time.Time, clarity floa
 		if t := n.lastPeerHeard(); !t.IsZero() {
 			last = n.now().Sub(t).Round(time.Second).String()
 		}
-		n.skip(wake, "no other devices known", "devices", len(all), "last_heard_ago", last)
+		n.skip(isWake, "no other devices known", "devices", len(all), "last_heard_ago", last)
 		now()
 		return
 	}
@@ -905,10 +904,11 @@ func (n *Nearest) contendHeard(slot int, word string, at time.Time, clarity floa
 	window := c.Nearest.Window()
 	mine := &pending{
 		claim: claim{From: c.Device.Name, Turn: newTurn(), Word: word, Confirmed: confirmed, Over: over,
-			Score: clarity + float64(c.Nearest.Offset) + n.lead(wake), Mean: mean},
+			Score: clarity + float64(c.Nearest.Offset) + n.lead(isWake), Mean: mean},
 		at:      at,
 		window:  window,
-		wake:    wake,
+		wake:    isWake,
+		addon:   addon || strings.HasPrefix(word, wake.AddonPrefix),
 		slot:    slot,
 		clarity: clarity,
 		peers:   len(peers),
@@ -965,9 +965,9 @@ func (n *Nearest) decide(word string, mine *pending, can func() bool, open func(
 
 	able := can()
 	// A faint win is asked about before it opens (won), and is only provisional until Home Assistant
-	// hears it too (#944). Not one said over a turn of this device's own (wonOver), nor one Home
-	// Assistant already confirmed.
-	faint := mine.wake && mine.slot >= 0 && !mine.Confirmed && !mine.Over && isFaint(mine.slot, mine.clarity)
+	// hears it too (#944). Not one said over a turn of this device's own (wonOver), not an add-on
+	// wake word (Home Assistant lacks the add-on's model), nor one Home Assistant already confirmed.
+	faint := mine.wake && !mine.addon && mine.slot >= 0 && !mine.Confirmed && !mine.Over && isFaint(mine.slot, mine.clarity)
 	now := n.now()
 	var best, unsure arrived
 	var inWindow, posted int

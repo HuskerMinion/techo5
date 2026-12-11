@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -746,4 +747,95 @@ sleep 5
 			t.Error("an argument was shown")
 		}
 	}
+}
+
+type stubUpdaterAPI struct {
+	mu      sync.Mutex
+	updated []APIGrant
+}
+
+func (a *stubUpdaterAPI) Open(APIGrant) (string, error) { return "/tmp/unused.sock", nil }
+func (a *stubUpdaterAPI) Close(string)                  {}
+func (a *stubUpdaterAPI) Removed(string)                {}
+func (a *stubUpdaterAPI) Updated(g APIGrant) {
+	a.mu.Lock()
+	a.updated = append(a.updated, g)
+	a.mu.Unlock()
+}
+func (a *stubUpdaterAPI) count() int {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return len(a.updated)
+}
+
+// Updater.Updated is called only after an update commits (post-trial when running, or right away
+// when updated while stopped) and never during a trial or on rollback.
+func TestUpdaterCalledOnlyOnCommittedUpdate(t *testing.T) {
+	t.Run("rollback never calls Updated", func(t *testing.T) {
+		r, _ := updateRig(t, sameAsks)
+		api := &stubUpdaterAPI{}
+		r.m.mu.Lock()
+		r.m.api = api
+		r.m.mu.Unlock()
+
+		done := make(chan error, 1)
+		go func() {
+			done <- r.m.Update(context.Background(), "techo5-plex", r.offered("techo5-plex"), false, false)
+		}()
+		eventually(t, "trial version to start", func() bool { return r.procs.count() == 2 })
+		r.waitState("techo5-plex", StateRunning)
+		if api.count() != 0 {
+			t.Fatalf("Updated called during trial before commit: %d", api.count())
+		}
+		r.procs.last().exit(errors.New("exit status 1"))
+		if err := <-done; err == nil {
+			t.Fatal("expected rollback error")
+		}
+		if api.count() != 0 {
+			t.Fatalf("Updated called after rollback: %d", api.count())
+		}
+	})
+
+	t.Run("committed trial calls Updated once", func(t *testing.T) {
+		r, _ := updateRig(t, sameAsks)
+		api := &stubUpdaterAPI{}
+		r.m.mu.Lock()
+		r.m.api = api
+		r.m.mu.Unlock()
+
+		done := make(chan error, 1)
+		go func() {
+			done <- r.m.Update(context.Background(), "techo5-plex", r.offered("techo5-plex"), false, true)
+		}()
+		eventually(t, "trial version to start", func() bool { return r.procs.count() == 2 })
+		r.clock.waitPending(t, 1, trialFor)
+		if api.count() != 0 {
+			t.Fatalf("Updated called before trial ended: %d", api.count())
+		}
+		r.clock.Advance(trialFor)
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+		if api.count() != 1 {
+			t.Fatalf("Updated count after committed trial = %d, want 1", api.count())
+		}
+	})
+
+	t.Run("update while stopped calls Updated once", func(t *testing.T) {
+		r, _ := updateRig(t, sameAsks)
+		if err := r.m.Stop("techo5-plex"); err != nil {
+			t.Fatal(err)
+		}
+		api := &stubUpdaterAPI{}
+		r.m.mu.Lock()
+		r.m.api = api
+		r.m.mu.Unlock()
+
+		if err := r.m.Update(context.Background(), "techo5-plex", r.offered("techo5-plex"), false, true); err != nil {
+			t.Fatal(err)
+		}
+		if api.count() != 1 {
+			t.Fatalf("Updated count after stopped update = %d, want 1", api.count())
+		}
+	})
 }

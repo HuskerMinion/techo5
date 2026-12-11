@@ -2,6 +2,7 @@ package serve
 
 import (
 	"context"
+	"encoding/json"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -194,7 +195,7 @@ func TestWakeRegisterAndUnregisterValidation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("valid register: %v", err)
 	}
-	if res.ID != "jarvis" || res.WakeWordID != "addon_detector_jarvis" || res.Phrase != "Hey Jarvis (Test)" {
+	if res.ID != "jarvis" || res.WakeWordID != "addon_detector:jarvis" || res.Phrase != "Hey Jarvis (Test)" {
 		t.Fatalf("register result = %+v", res)
 	}
 	wk.mu.Lock()
@@ -871,5 +872,155 @@ func TestWakeRefusalLoggingThrottled(t *testing.T) {
 	}
 	if suppressed, ok := got[1].attrs["left_out_since_last"].(int64); !ok || suppressed != 4 {
 		t.Fatalf("left_out_since_last = %v (%T), want int64(4)", got[1].attrs["left_out_since_last"], got[1].attrs["left_out_since_last"])
+	}
+}
+
+type deadlockWake struct {
+	*stubWake
+	onRegister func(addonID string, req addonapi.WakeRegister)
+}
+
+func (w *deadlockWake) Register(addonID string, req addonapi.WakeRegister) (addonapi.WakeRegisterResult, error) {
+	if w.onRegister != nil {
+		w.onRegister(addonID, req)
+	}
+	return w.stubWake.Register(addonID, req)
+}
+
+// Emitting wake.active while wakeMu is held to an add-on whose c.out queue is full must not
+// deadlock by calling c.close -> wakeDrop -> wakeMu.Lock synchronously on the same goroutine.
+func TestWakeFullOutQueueNoDeadlock(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("the API refuses root")
+	}
+	r := newRig(t, micGrant("detector", addonapi.CapMicListen, addonapi.CapWakeDetect))
+	t.Cleanup(func() { r.s.Close("detector") })
+	r.s.SetMic(&stubMic{})
+
+	regDone := make(chan struct{})
+	base := newStubWake()
+	wk := &deadlockWake{
+		stubWake: base,
+		onRegister: func(addonID string, req addonapi.WakeRegister) {
+			defer close(regDone)
+			r.s.mu.Lock()
+			var sc *conn
+			if a := r.s.addons[addonID]; a != nil {
+				for c := range a.conns {
+					sc = c
+					break
+				}
+			}
+			r.s.mu.Unlock()
+			if sc == nil {
+				return
+			}
+			big, err := addonapi.Marshal(addonapi.Event{
+				Event: "settings",
+				Data:  json.RawMessage(`{"pad":"` + strings.Repeat("x", 60<<10) + `"}`),
+			})
+			if err != nil {
+				return
+			}
+			// Fill the unread socket buffer and c.out so the next c.send hits default.
+		fill:
+			for range outQueue * 16 {
+				select {
+				case sc.out <- big:
+				case <-time.After(50 * time.Millisecond):
+					break fill
+				}
+			}
+			// Runs synchronously while wakeRegisterOp holds r.s.wakeMu.
+			r.s.WakeActive(addonID, []addonapi.WakeActiveWord{{ID: req.ID, Slot: 1}})
+		},
+	}
+	r.s.SetWake(wk)
+
+	w := r.raw()
+	w.send(`{"id":1,"op":"hello","args":{"api":1}}`)
+	w.read()
+	w.send(`{"id":2,"op":"wake.register","args":{"id":"jarvis","phrase":"Hey Jarvis"}}`)
+
+	select {
+	case <-regDone:
+	case <-time.After(5 * time.Second):
+		t.Fatal("wake.register deadlocked when emitting wake.active to a full c.out")
+	}
+	eventually(t, "unread add-on disconnected and dropped", func() bool {
+		return r.s.Connected("detector") == 0 && base.dropCount() == 1
+	})
+}
+
+// Stale grants (after an add-on restarts and installs a replacement grant a2) must not wipe a2's
+// registered wake words via delayed wakeDrop(a1, false/true) or wakeUnregisterOp, and a closed
+// connection must not unregister a live word.
+func TestWakeStaleGrantCannotDropOrUnregister(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("the API refuses root")
+	}
+	grant := micGrant("detector", addonapi.CapMicListen, addonapi.CapWakeDetect)
+	r := newRig(t, grant)
+	t.Cleanup(func() { r.s.Close("detector") })
+	r.s.SetMic(&stubMic{})
+	wk := newStubWake()
+	r.s.SetWake(wk)
+
+	cctx := ctx(t)
+	c1 := r.dial()
+	if _, err := c1.WakeRegister(cctx, addonapi.WakeRegister{ID: "jarvis", Phrase: "Hey Jarvis"}); err != nil {
+		t.Fatal(err)
+	}
+	r.s.mu.Lock()
+	a1 := r.s.addons["detector"]
+	r.s.mu.Unlock()
+
+	// Restart the add-on so a2 replaces a1, then register fresh words on a2.
+	path2, err := r.s.Open(grant("detector"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c2, err := addonapi.Dial(cctx, path2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { c2.Close() })
+	if _, err := c2.WakeRegister(cctx, addonapi.WakeRegister{ID: "jarvis", Phrase: "Hey Jarvis"}); err != nil {
+		t.Fatal(err)
+	}
+	r.s.mu.Lock()
+	a2 := r.s.addons["detector"]
+	r.s.mu.Unlock()
+
+	dropsBefore := wk.dropCount()
+	// Delayed disconnect or force-drop from stale grant a1 must be ignored.
+	r.s.wakeDrop(a1, false)
+	r.s.wakeDrop(a1, true)
+	if got := wk.dropCount(); got != dropsBefore {
+		t.Fatalf("stale grant wakeDrop called sink.Drop: got %d drops, want %d", got, dropsBefore)
+	}
+
+	// Stale grant a1 attempting wake.unregister must be refused without touching a2's word.
+	staleConn := &conn{s: r.s, a: a1, gone: make(chan struct{})}
+	req := addonapi.Request{ID: 1, Op: addonapi.OpWakeUnregister, Args: []byte(`{"id":"jarvis"}`)}
+	if _, err := r.s.wakeUnregisterOp(staleConn, req); addonapi.CodeOf(err) != addonapi.CodeUnavailable {
+		t.Fatalf("stale grant wakeUnregisterOp: got %v, want unavailable", err)
+	}
+
+	// A closed connection on the live grant a2 must also be refused.
+	closedGone := make(chan struct{})
+	close(closedGone)
+	closedConn := &conn{s: r.s, a: a2, gone: closedGone}
+	if _, err := r.s.wakeUnregisterOp(closedConn, req); addonapi.CodeOf(err) != addonapi.CodeUnavailable {
+		t.Fatalf("closed conn wakeUnregisterOp: got %v, want unavailable", err)
+	}
+
+	// a2's word must remain registered throughout.
+	st, err := c2.WakeStatus(cctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(st.Words) != 1 || st.Words[0].ID != "jarvis" {
+		t.Fatalf("a2 WakeStatus = %+v, want jarvis still registered", st.Words)
 	}
 }

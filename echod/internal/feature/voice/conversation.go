@@ -1645,7 +1645,12 @@ func (c *conversation) start(n nextTurn) (started bool) {
 		// Plain start for an add-on wake word (wake word audio off, direct/realtime backend, or
 		// clamped below wakeAudioMin): slice history starting cleanly at the reported end sample so
 		// speech said during arbitration is kept without leaking the wake word into speech-to-text.
-		frames, pre, _, _, unlisten := c.listenSample("turn", cr.endSample)
+		// If endSample was already evicted from the ring (clamped forward to startSample), drop pre
+		// and start from live audio so pre-wake room audio is never sent to speech-to-text.
+		frames, pre, startSample, _, unlisten := c.listenSample("turn", cr.endSample)
+		if cr.endSample < startSample {
+			pre = nil
+		}
 		preAudio = &preOpenedAudio{
 			frames:   frames,
 			pre:      pre,
@@ -3033,18 +3038,6 @@ func activeWakeWords(models []wake.Model, slots int) []string {
 				if m.Kind != wake.KindAddon && !used(m.ID) {
 					slotIDs[0] = m.ID
 					break
-				}
-			}
-		}
-		if slotIDs[0] == "" {
-			if m, ok := wake.Find(models, wake.DefaultModel); ok && m.Kind != wake.KindAddon {
-				slotIDs[0] = m.ID
-			} else {
-				for _, m := range models {
-					if m.Kind != wake.KindAddon {
-						slotIDs[0] = m.ID
-						break
-					}
 				}
 			}
 		}
