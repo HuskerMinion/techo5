@@ -9,6 +9,7 @@ __pycache__/
 # probe binaries built at the root by hand
 /audioprobe
 /fbprobe
+/panelprobe
 /rebootto
 /btbridge
 

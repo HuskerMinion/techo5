@@ -156,7 +156,7 @@ over EDL.
 ## Updates
 
 A ThinkSmart View takes a rootfs keyed `arm-thinksmart` into its other slot, on trial, as the Shows
-take theirs; no release carries one yet. `slotctl install <rootfs.tar.gz>` does the same by hand,
+take theirs; every release since v1.6.72 carries one. `slotctl install <rootfs.tar.gz>` does the same by hand,
 and was tried on the unit both ways round.
 
 Each slot carries its own kernel (`usr/share/techo5/kernel/boot-thinksmart.img`, which `slotctl`

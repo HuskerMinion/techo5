@@ -98,7 +98,8 @@ for c in fbprobe audioprobe rebootto btbridge; do
 	(cd "$m" && "$GO" build -trimpath -ldflags "-s -w" -o "$ROOT/bin/$c-arm" "./cmd/$c")
 done
 # panelprobe talks to the MT8163 vendor kernel's Panel Master, which answers only a 64-bit caller, so it
-# is the one tool built for arm64 (every board this image runs on has a 64-bit kernel). It is for #494.
+# is the one tool built for arm64 (64-bit on every board but an athena still on Amazon's 32-bit kernel, where it
+# does not run; only the MT8163 boards have Panel Master at all). It is for #494.
 (cd "$ROOT" && GOARCH=arm64 GOARM= "$GO" build -trimpath -ldflags "-s -w" -o "$ROOT/bin/panelprobe-arm64" ./cmd/panelprobe)
 unset GOOS GOARCH GOARM CGO_ENABLED
 
