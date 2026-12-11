@@ -254,7 +254,9 @@ func join(ctx context.Context, ssid, stanza string) error {
 		if hadOld {
 			_ = writeFile(Conf, string(old))
 		} else if errors.Is(oldErr, os.ErrNotExist) {
-			_ = os.Remove(Conf)
+			// Write a minimal header-only config rather than removing Conf so wpa_supplicant's
+			// reconfigure succeeds and drops the unverified network from memory.
+			_ = writeFile(Conf, conf(nil))
 		}
 		_, _ = cli(context.Background(), "reconfigure")
 	}()

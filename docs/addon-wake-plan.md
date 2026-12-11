@@ -22,7 +22,7 @@ TECHO5's own detector.
   every screen language (as `mic.listen` and `voice.transcripts` are), and pinned in
   `catalog.Shown`. An update that adds `wake.detect` asks for consent again:
 
-  > **Adds wake words to this device and starts a voice turn when a wake word you chose from it is heard.**
+  > **Adds wake words to this device and starts a voice turn whenever it reports hearing a wake word you chose from it.**
 
 - **Devices:** Every device family with microphones (`show`, `spot`, `dot`). On a device without
   microphones (such as the Skylight Calendar, `!layout.HasMicrophone()`), every `wake.*` op answers

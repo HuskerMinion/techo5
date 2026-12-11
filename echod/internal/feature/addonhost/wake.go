@@ -30,6 +30,10 @@ import (
 
 const wakeReconnectCoalesce = 500 * time.Millisecond
 
+// wakeReconnectFloor is the minimum interval between add-on-driven Home Assistant reconnects;
+// a variable so tests can shorten it.
+var wakeReconnectFloor = 60 * time.Second
+
 type wakeDevice struct {
 	lib           *wake.Library
 	reconcile     func()
@@ -60,6 +64,8 @@ type hostWake struct {
 	lastActive    map[string][]addonapi.WakeActiveWord
 	lastModels    []wake.Model
 	reconn        *time.Timer
+	reconnGen     uint64
+	lastReconnect time.Time
 	notifyPending bool
 	notifyRunning bool
 }
@@ -470,14 +476,44 @@ func (w *hostWake) scheduleReconnect() {
 		return
 	}
 	w.mu.Lock()
+	now := time.Now()
+	floor := wakeReconnectFloor
+	if !w.lastReconnect.IsZero() && floor > 0 {
+		if end := w.lastReconnect.Add(floor); now.Before(end) {
+			// A change inside the floor window schedules one trailing reconnect at the window's
+			// end; further changes inside the window do not schedule more.
+			if w.reconn != nil {
+				w.mu.Unlock()
+				return
+			}
+			wait := max(w.dev.reconnectWait, end.Sub(now))
+			w.reconnGen++
+			gen := w.reconnGen
+			w.reconn = time.AfterFunc(wait, func() { w.fireReconnect(gen) })
+			w.mu.Unlock()
+			return
+		}
+	}
 	if w.reconn != nil {
 		w.reconn.Stop()
 	}
+	w.reconnGen++
+	gen := w.reconnGen
 	wait := w.dev.reconnectWait
-	w.reconn = time.AfterFunc(wait, func() {
-		safe.Go("wake1 reconnect", w.dev.reconnect)
-	})
+	w.reconn = time.AfterFunc(wait, func() { w.fireReconnect(gen) })
 	w.mu.Unlock()
+}
+
+func (w *hostWake) fireReconnect(gen uint64) {
+	w.mu.Lock()
+	if w.reconnGen != gen {
+		w.mu.Unlock()
+		return
+	}
+	w.reconn = nil
+	w.lastReconnect = time.Now()
+	w.mu.Unlock()
+	safe.Go("wake1 reconnect", w.dev.reconnect)
 }
 
 // wakeClearSaved removes any saved state.json wake word slots owned by addonID (used only when

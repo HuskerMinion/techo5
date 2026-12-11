@@ -109,7 +109,7 @@ Each is one line on the consent screen, word for word:
 | `voice.events` | Knows when somebody talks to this device (listening, thinking, answering), never what is said. | `voice.status`; the `voice` event (stage 3, requires `voice1`); the `turn` and `near_miss` events (stage 4, requires `device1`) |
 | `voice.transcripts` | **Gets the words of everything said to this device, and its answers, as text: what anyone near it says to it reaches this add-on's code.** | the words in the `voice` event (stage 3, requires `voice1`; only beside `voice.events`) |
 | `mic.listen` | **Hears the room through this device's microphones, all the time, as audio: anything said or played near it reaches this add-on's code.** | `mic.start`, `mic.stop`, `mic.status`; `mic.state` events and `mic.sock` (requires `mic1`; Shows, Spot and Dots) |
-| `wake.detect` | **Adds wake words to this device and starts a voice turn when a wake word you chose from it is heard.** | `wake.register`, `wake.unregister`, `wake.status`, `wake.report`; `wake.active` events (requires `mic1` and `wake1`; only beside `mic.listen`; Shows, Spot and Dots) |
+| `wake.detect` | **Adds wake words to this device and starts a voice turn whenever it reports hearing a wake word you chose from it.** | `wake.register`, `wake.unregister`, `wake.status`, `wake.report`; `wake.active` events (requires `mic1` and `wake1`; only beside `mic.listen`; Shows, Spot and Dots) |
 | `ha.read` | **Reads these from Home Assistant, as they change: *light.example, weather.example (its temperature)*.** | `ha.get`; `ha.state` events (stage 3, requires `voice1`) |
 | `ha.call` | **Asks Home Assistant to run these actions, on the entities it reads and no others: *light.turn_on*.** | `ha.call` (stage 3, requires `voice1`) |
 | `buttons` | Is told when this device's buttons are pressed; the device still does what it always does. | the `button` event (stage 4, requires `device1`) |
@@ -2294,7 +2294,7 @@ Dots); on a device without microphones, every wake op answers `unavailable`.
 Its consent line is drawn in bold in every screen language, separate from `mic.listen` so adding
 `wake.detect` in an update asks the owner for consent again:
 
-> **Adds wake words to this device and starts a voice turn when a wake word you chose from it is heard.**
+> **Adds wake words to this device and starts a voice turn whenever it reports hearing a wake word you chose from it.**
 
 ### Identity, display, and slots
 

@@ -342,7 +342,7 @@ func TestSoundToneConsentText(t *testing.T) {
 func TestWakeDetectConsentText(t *testing.T) {
 	config.Use(filepath.Join(t.TempDir(), "state.json"))
 	_ = config.Set().Screen().Language("en")
-	want := "Adds wake words to this device and starts a voice turn when a wake word you chose from it is heard."
+	want := "Adds wake words to this device and starts a voice turn whenever it reports hearing a wake word you chose from it."
 	if got := capabilityLine("wake.detect", catalog.Version{}); got != want {
 		t.Errorf("wake.detect consent text = %q, want %q", got, want)
 	}

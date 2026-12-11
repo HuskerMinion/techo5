@@ -32,8 +32,33 @@ import (
 
 const dev = "/sys/kernel/debug/fbconfig"
 
+// debugfsDir is where debugfs is mounted when absent, with flags that keep it non-executable and
+// without device nodes or setuid bits.
+const (
+	debugfsDir   = "/sys/kernel/debug"
+	debugfsFlags = syscall.MS_NOSUID | syscall.MS_NODEV | syscall.MS_NOEXEC
+)
+
 // debugfsMagic is debugfs's statfs type, so it is mounted only when it is not there yet.
 const debugfsMagic = 0x64626720
+
+// compatiblePath is the device tree compatible property; a variable so tests can replace it.
+var compatiblePath = "/proc/device-tree/compatible"
+
+// mt8163 is whether the device tree names an MT8163 SoC (one of its NUL-separated compatible
+// strings contains "mediatek,mt8163").
+func mt8163() bool {
+	b, err := os.ReadFile(compatiblePath)
+	if err != nil {
+		return false
+	}
+	for _, s := range strings.Split(string(b), "\x00") {
+		if strings.Contains(s, "mediatek,mt8163") {
+			return true
+		}
+	}
+	return false
+}
 
 // st7701s is whether the bootloader names an ST7701S panel on the kernel command line (lcm=...).
 func st7701s() bool {
@@ -282,61 +307,74 @@ func setClock(fd uintptr, how string) error {
 }
 
 func main() {
-	if len(os.Args) < 2 {
+	os.Exit(run(os.Args[1:]))
+}
+
+func run(args []string) int {
+	if len(args) < 1 {
 		fmt.Fprintln(os.Stderr, "usage: panelprobe show | clock continuous|lp | preset hsd-c6|hsd-bb-c0 | dcs CC:P1,P2 ...")
-		os.Exit(2)
+		return 2
 	}
-	switch os.Args[1] {
-	case "show", "clock":
-	case "preset", "dcs":
-		// The presets and raw writes are ST7701S registers: refuse them on any other panel.
-		if !st7701s() {
-			fmt.Fprintln(os.Stderr, "panelprobe: this unit's panel is not an ST7701S (lcm= in /proc/cmdline); preset and dcs are only for it")
-			os.Exit(1)
+	switch args[0] {
+	case "show", "clock", "preset", "dcs":
+		// Panel Master ioctl numbers are specific to the vendor MT8163 kernel.
+		if !mt8163() {
+			fmt.Fprintln(os.Stderr, "panelprobe: this device is not an MT8163 (mediatek,mt8163 not found in /proc/device-tree/compatible); refusing to issue ioctls")
+			return 1
+		}
+		if args[0] == "preset" || args[0] == "dcs" {
+			// The presets and raw writes are ST7701S registers: refuse them on any other panel.
+			if !st7701s() {
+				fmt.Fprintln(os.Stderr, "panelprobe: this unit's panel is not an ST7701S (lcm= in /proc/cmdline); preset and dcs are only for it")
+				return 1
+			}
 		}
 	default:
-		fmt.Fprintf(os.Stderr, "panelprobe: unknown command %q\n", os.Args[1])
-		os.Exit(2)
+		fmt.Fprintf(os.Stderr, "panelprobe: unknown command %q\n", args[0])
+		return 2
 	}
 	var st syscall.Statfs_t
-	if err := syscall.Statfs("/sys/kernel/debug", &st); err != nil || st.Type != debugfsMagic {
+	if err := syscall.Statfs(debugfsDir, &st); err != nil || st.Type != debugfsMagic {
 		// debugfs is not always mounted on TECHO5; mounting it changes nothing on the panel.
-		_ = syscall.Mount("debugfs", "/sys/kernel/debug", "debugfs", 0, "")
+		if err := syscall.Mount("debugfs", debugfsDir, "debugfs", debugfsFlags, ""); err == nil {
+			defer func() { _ = syscall.Unmount(debugfsDir, 0) }()
+		}
 	}
 	f, err := os.Open(dev)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "panelprobe: %v (this kernel has no Panel Master)\n", err)
-		os.Exit(1)
+		return 1
 	}
 	defer f.Close()
 	fd := f.Fd()
-	switch os.Args[1] {
+	switch args[0] {
 	case "show":
 		err = show(fd)
 	case "clock":
-		if len(os.Args) != 3 {
+		if len(args) != 2 {
 			err = errors.New("clock takes continuous or lp")
 		} else {
-			err = setClock(fd, os.Args[2])
+			err = setClock(fd, args[1])
 		}
 	case "preset":
-		cmds, ok := presets[strings.Join(os.Args[2:], "")]
-		if len(os.Args) != 3 || !ok {
+		cmds, ok := presets[strings.Join(args[1:], "")]
+		if len(args) != 2 || !ok {
 			err = errors.New("preset takes hsd-c6 or hsd-bb-c0")
 		} else {
 			err = dcs(fd, cmds)
 		}
 	case "dcs":
-		if len(os.Args) < 3 {
+		if len(args) < 2 {
 			err = errors.New("dcs takes one or more CC:P1,P2 commands")
 		} else {
-			err = dcs(fd, os.Args[2:])
+			err = dcs(fd, args[1:])
 		}
 	default:
-		err = fmt.Errorf("unknown command %q", os.Args[1])
+		err = fmt.Errorf("unknown command %q", args[0])
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "panelprobe:", err)
-		os.Exit(1)
+		return 1
 	}
+	return 0
 }

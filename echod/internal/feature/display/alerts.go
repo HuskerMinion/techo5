@@ -330,7 +330,10 @@ func (r *renderer) alertBadge(s scene) {
 	top := r.badgeTop()
 	if r.weatherRight {
 		right = r.weatherLeft - r.s(16)
-		if right-left-mark-r.s(28)-r.width(r.tiny, more) < r.width(r.tiny, "Wind…") {
+		// Judge whether the badge fits beside the weather at worst-case leftward drift so the
+		// layout never flips between beside and under as the weather drifts.
+		minRight := r.weatherBaseLeft - r.s(driftAcross) - r.s(16)
+		if minRight-left-mark-r.s(28)-r.width(r.tiny, more) < r.width(r.tiny, "Wind…") {
 			right, top = r.w-r.margin, r.weatherFoot
 		}
 	}

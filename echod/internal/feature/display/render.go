@@ -547,10 +547,11 @@ type renderer struct {
 	// the badge and the timer did. weatherDrawn is this frame having drawn the weather at all, in either
 	// corner, so the Corner timer can level with it where it is at the top left. The drawing
 	// goroutine's alone.
-	weatherRight bool
-	weatherDrawn bool
-	weatherLeft  int
-	weatherFoot  int
+	weatherRight    bool
+	weatherDrawn    bool
+	weatherLeft     int
+	weatherBaseLeft int
+	weatherFoot     int
 
 	// cameraSoundAt is where the camera page's sound control was drawn in the frame last drawn, for a
 	// tap there to silence the sound rather than take the view down; empty when there was no control to
@@ -1511,6 +1512,7 @@ func (r *renderer) weatherCornerAt(s scene, right bool) {
 		}
 		break
 	}
+	baseLeft := left
 	left += drift.X
 	x, ix := left, left // where the words start, and the icon
 	if icon {
@@ -1527,7 +1529,7 @@ func (r *renderer) weatherCornerAt(s scene, right bool) {
 	r.setWeatherAt(image.Rect(left, mid-mark/2, left+width, mid+mark/2).Inset(-r.s(14)))
 	r.weatherRight = right
 	r.weatherDrawn = true
-	r.weatherLeft, r.weatherFoot = left, mid+mark/2+r.s(10)
+	r.weatherLeft, r.weatherBaseLeft, r.weatherFoot = left, baseLeft, mid+mark/2+r.s(10)
 }
 
 func (r *renderer) setDateAt(b image.Rectangle) {

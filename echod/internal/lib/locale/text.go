@@ -3300,7 +3300,7 @@ var uiEnglish = map[string]string{
 	"web_addon_cap_voice_events":      "Knows when somebody talks to this device (listening, thinking, answering), never what is said.",
 	"web_addon_cap_voice_transcripts": "Gets the words of everything said to this device, and its answers, as text: what anyone near it says to it reaches this add-on's code.",
 	"web_addon_cap_mic_listen":        "Hears the room through this device's microphones, all the time, as audio: anything said or played near it reaches this add-on's code.",
-	"web_addon_cap_wake_detect":       "Adds wake words to this device and starts a voice turn when a wake word you chose from it is heard.",
+	"web_addon_cap_wake_detect":       "Adds wake words to this device and starts a voice turn whenever it reports hearing a wake word you chose from it.",
 	"web_addon_cap_ha_read":           "Reads these from Home Assistant, as they change: %s.",
 	"web_addon_cap_ha_call":           "Asks Home Assistant to run these actions, on the entities it reads and no others: %s.",
 	"web_addon_cap_library_read":      "Reads the files in the folders of your network libraries that you choose for it: %s.",

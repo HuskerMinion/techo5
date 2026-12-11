@@ -650,6 +650,7 @@ func TestFollowUpHistoryBoundaries(t *testing.T) {
 		tone     config.Tone
 		cancel   bool
 		preroll  bool
+		sinking  bool
 		sinceEnd time.Duration
 		output   time.Duration
 		want     time.Duration
@@ -744,6 +745,16 @@ func TestFollowUpHistoryBoundaries(t *testing.T) {
 			output:   dotOut,
 			want:     mic.Held,
 		},
+		{
+			name:     "bluetooth sink adds HardwareTail plus 250ms allowance",
+			tone:     config.ToneNone,
+			cancel:   true,
+			preroll:  true,
+			sinking:  true,
+			sinceEnd: 500 * time.Millisecond,
+			output:   dotOut,
+			want:     500*time.Millisecond - (speaker.HardwareTail + followUpSinkLag) - captureLag,
+		},
 	}
 
 	for _, tc := range cases {
@@ -754,7 +765,7 @@ func TestFollowUpHistoryBoundaries(t *testing.T) {
 			_ = config.Set().Microphone().Cancel(tc.cancel)
 			_ = config.Set().Microphone().PrerollWithSound(tc.preroll)
 
-			if got := followUpHistory(0, true, tc.sinceEnd, tc.output); got != tc.want {
+			if got := followUpHistory(0, true, tc.sinceEnd, tc.output, tc.sinking); got != tc.want {
 				t.Errorf("followUpHistory = %v, want %v", got, tc.want)
 			}
 		})
@@ -767,6 +778,7 @@ func TestFollowUpHoldBoundaries(t *testing.T) {
 	cases := []struct {
 		name     string
 		cancel   bool
+		sinking  bool
 		sinceEnd time.Duration
 		output   time.Duration
 		want     time.Duration
@@ -820,6 +832,14 @@ func TestFollowUpHoldBoundaries(t *testing.T) {
 			output:   180 * time.Millisecond,
 			want:     180*time.Millisecond + captureLag - speaker.HardwareTail,
 		},
+		{
+			name:     "bluetooth sink holds HardwareTail plus 250ms plus captureLag",
+			cancel:   true,
+			sinking:  true,
+			sinceEnd: speaker.HardwareTail,
+			output:   86 * time.Millisecond,
+			want:     followUpSinkLag + captureLag,
+		},
 	}
 
 	for _, tc := range cases {
@@ -827,9 +847,86 @@ func TestFollowUpHoldBoundaries(t *testing.T) {
 			config.Use(filepath.Join(t.TempDir(), "state.json"))
 			_ = config.Set().Microphone().Cancel(tc.cancel)
 
-			if got := followUpHold(tc.sinceEnd, tc.output); got != tc.want {
+			if got := followUpHold(tc.sinceEnd, tc.output, tc.sinking); got != tc.want {
 				t.Errorf("followUpHold = %v, want %v", got, tc.want)
 			}
 		})
+	}
+}
+
+type noopSink struct{}
+
+func (noopSink) Write(b []byte) (int, error) { return len(b), nil }
+func (noopSink) Pause() error                { return nil }
+func (noopSink) Resume() error               { return nil }
+func (noopSink) Close() error                { return nil }
+
+// With an external sink (Bluetooth) attached, followUpClearLag is at least 250 ms larger than
+// without one, and a follow-up turn on a sinking speaker holds history back by that allowance (#960).
+func TestFollowUpSinkAllowance(t *testing.T) {
+	for _, cancel := range []bool{true, false} {
+		for _, out := range []time.Duration{65 * time.Millisecond, 86 * time.Millisecond, 220 * time.Millisecond} {
+			config.Use(filepath.Join(t.TempDir(), "state.json"))
+			_ = config.Set().Microphone().Cancel(cancel)
+
+			plain := followUpClearLag(out, false)
+			withSink := followUpClearLag(out, true)
+			if diff := withSink - plain; diff < 250*time.Millisecond {
+				t.Errorf("cancel=%v out=%v: clearLag with sink %v - without %v = %v, want >= 250ms",
+					cancel, out, withSink, plain, diff)
+			}
+			if wantMin := speaker.HardwareTail + 250*time.Millisecond; withSink < wantMin {
+				t.Errorf("cancel=%v out=%v: clearLag with sink = %v, want >= %v", cancel, out, withSink, wantMin)
+			}
+		}
+	}
+
+	c, _, _ := followUpRig(t, config.DeliveryStream, config.ToneNone, true, true)
+	c.handle(event{kind: evCancel})
+	streams.Wait()
+
+	c.speaker.SetSink(noopSink{}, "bt-speaker", speaker.Rate, speaker.Channels)
+	t.Cleanup(func() { c.speaker.SetSink(nil, "", 0, 0) })
+	if !c.speakerSinking() {
+		t.Fatal("speakerSinking() = false with sink attached")
+	}
+
+	t0 := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	c.now = func() time.Time { return t0 }
+	wasClock := clock
+	clock = func() time.Time { return t0 }
+	t.Cleanup(func() { clock = wasClock })
+
+	var gotHist time.Duration
+	c.listen = func(_ string, d time.Duration) (<-chan []int16, []int16, func()) {
+		gotHist = d
+		ch := make(chan []int16)
+		close(ch)
+		return ch, nil, func() {}
+	}
+
+	// 250 ms after replyEnd would yield positive history without a sink, but with a Bluetooth sink
+	// active (clear lag >= 400 ms) history must stay 0 so the question is never sent back.
+	if !c.start(nextTurn{slot: 0, followUp: true, replyEnd: t0.Add(-250 * time.Millisecond)}) {
+		t.Fatal("follow-up turn did not start")
+	}
+	streams.Wait()
+	if gotHist != 0 {
+		t.Fatalf("with Bluetooth sink at 250ms after replyEnd, history = %v, want 0", gotHist)
+	}
+}
+
+// Interrupting an active turn with a nextTurn that carries replyEnd preserves replyEnd on c.pending
+// so the delayed turn still anchors its history and hold to the preceding reply.
+func TestInterruptPreservesReplyEnd(t *testing.T) {
+	c, _, _ := followUpRig(t, config.DeliveryWhole, config.ToneNone, true, true)
+	replyEnd := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	c.handle(event{kind: evStart, slot: 0, asked: true, at: replyEnd.Add(200 * time.Millisecond), replyEnd: replyEnd})
+
+	if c.phase != phaseIdle || c.pending == nil {
+		t.Fatalf("after interrupt: phase=%s pending=%+v, want idle with pending turn", c.phase, c.pending)
+	}
+	if !c.pending.replyEnd.Equal(replyEnd) {
+		t.Fatalf("c.pending.replyEnd = %v, want %v", c.pending.replyEnd, replyEnd)
 	}
 }

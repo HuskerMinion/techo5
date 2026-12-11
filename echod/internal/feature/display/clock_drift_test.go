@@ -376,3 +376,57 @@ func TestWeatherCornerClearsAtEveryDriftAndPanel(t *testing.T) {
 		}
 	}
 }
+
+// With the weather at the top right, whether the alert badge sits beside the weather or drops under
+// it stays constant across the entire two-hour drift cycle instead of flipping as the drift moves.
+func TestAlertBadgeLayoutStableAcrossDrift(t *testing.T) {
+	isolateDriftTest(t)
+	if err := config.Set().Screen().TextSize(100); err != nil {
+		t.Fatal(err)
+	}
+	if err := config.Set().Screen().WeatherPosition("top-right"); err != nil {
+		t.Fatal(err)
+	}
+
+	day := time.Date(2026, 9, 16, 0, 0, 0, 0, time.UTC)
+	bounds := image.Rect(0, 0, showWide, showHigh)
+	sky := home.Weather{Condition: "partlycloudy", Temp: "102°"}
+	wind := home.Alert{ID: "a", Event: "Wind Advisory", Severity: "Moderate", Color: home.AlertColor("Wind Advisory", ""), Here: true, Ends: day.Add(3 * time.Hour)}
+	flood := home.Alert{ID: "b", Event: "Flood Watch", Severity: "Moderate", Color: home.AlertColor("Flood Watch", ""), Here: true, Ends: day.Add(3 * time.Hour)}
+
+	for _, tc := range []struct {
+		name   string
+		muted  bool
+		alerts []home.Alert
+	}{
+		{"unmuted single alert", false, []home.Alert{wind}},
+		{"muted single alert", true, []home.Alert{wind}},
+		{"muted two alerts", true, []home.Alert{wind, flood}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRenderer(image.NewRGBA(bounds))
+			var wantBeside bool
+			for m := range 120 {
+				at := day.Add(time.Duration(m) * time.Minute)
+				s := scene{now: at, phase: "idle", weather: sky, muted: tc.muted,
+					alerts: home.AlertView{Here: tc.alerts}}
+				r.draw(s)
+				badge := r.alertBadgeAt()
+				drawn := r.weatherAt.Inset(r.s(14))
+				if badge.Empty() || drawn.Empty() {
+					t.Fatalf("m=%d: badge %v or weather %v empty", m, badge, drawn)
+				}
+				beside := badge.Min.Y == r.badgeTop()
+				if m == 0 {
+					wantBeside = beside
+				} else if beside != wantBeside {
+					t.Fatalf("m=%d: alert badge flipped layout (beside=%v, want %v; badge=%v weather=%v)",
+						m, beside, wantBeside, badge, drawn)
+				}
+				if drawn.Overlaps(badge) {
+					t.Errorf("m=%d: weather %v overlaps badge %v", m, drawn, badge)
+				}
+			}
+		})
+	}
+}

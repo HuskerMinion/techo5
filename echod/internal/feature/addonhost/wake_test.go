@@ -408,3 +408,82 @@ func TestWakeAddonDisplayNameStripsHidden(t *testing.T) {
 		t.Fatalf("Phrase = %q, want %q", res.Phrase, "Alexa (WakeName)")
 	}
 }
+
+// Add-on wake-word changes trigger Home Assistant reconnects at most once per wakeReconnectFloor
+// (trailing): a burst produces one reconnect, further changes inside the floor window schedule a
+// single trailing reconnect at the window's end, and no extra reconnects follow.
+func TestWakeReconnectFloor(t *testing.T) {
+	prevFloor := wakeReconnectFloor
+	wakeReconnectFloor = 150 * time.Millisecond
+	t.Cleanup(func() { wakeReconnectFloor = prevFloor })
+
+	h, _, _, _, _, _ := newTestHostWake(t, map[string]string{"wake-a": "Wake A"})
+	w := h.wake
+
+	var mu sync.Mutex
+	var times []time.Time
+	w.dev.reconnect = func() {
+		mu.Lock()
+		times = append(times, time.Now())
+		mu.Unlock()
+	}
+	count := func() int {
+		mu.Lock()
+		defer mu.Unlock()
+		return len(times)
+	}
+	waitFor := func(want int, limit time.Duration) {
+		t.Helper()
+		deadline := time.Now().Add(limit)
+		for time.Now().Before(deadline) {
+			if count() >= want {
+				return
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		t.Fatalf("timed out waiting for %d reconnects (got %d)", want, count())
+	}
+
+	// Initial burst coalesces to one reconnect.
+	for i := range 4 {
+		if _, err := w.Register("wake-a", addonapi.WakeRegister{
+			ID:     fmt.Sprintf("w_%d", i),
+			Phrase: fmt.Sprintf("Phrase %d", i),
+		}); err != nil {
+			t.Fatalf("register %d: %v", i, err)
+		}
+	}
+	waitFor(1, time.Second)
+
+	// Many changes inside the floor window schedule at most one trailing reconnect at the window's end.
+	if _, err := w.Register("wake-a", addonapi.WakeRegister{ID: "w_4", Phrase: "Phrase 4"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Unregister("wake-a", "w_1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Register("wake-a", addonapi.WakeRegister{ID: "w_5", Phrase: "Phrase 5"}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Past reconnectWait (20 ms) but still inside the floor (150 ms): still only 1 reconnect.
+	time.Sleep(60 * time.Millisecond)
+	if got := count(); got != 1 {
+		t.Fatalf("reconnect count inside floor window = %d, want 1", got)
+	}
+
+	// Trailing reconnect fires once the floor elapses.
+	waitFor(2, time.Second)
+	mu.Lock()
+	gap := times[1].Sub(times[0])
+	mu.Unlock()
+	if gap < wakeReconnectFloor-20*time.Millisecond {
+		t.Fatalf("gap between reconnects = %v, want at least ~%v", gap, wakeReconnectFloor)
+	}
+
+	// No extra reconnects follow once the trailing one has fired.
+	time.Sleep(60 * time.Millisecond)
+	if got := count(); got != 2 {
+		t.Fatalf("final reconnect count = %d, want 2", got)
+	}
+}

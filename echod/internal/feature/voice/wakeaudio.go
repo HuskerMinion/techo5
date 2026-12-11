@@ -164,8 +164,9 @@ func (c *conversation) dropWakeCrossing(slot int, token uint64) {
 }
 
 // crossingEntryFor consumes and returns the wakeCrossing recorded for slot. Local crossings match
-// within crossingWindow of at; add-on crossings match only the exact turn token returned by
-// WakeCrossedAddon so a stale add-on detection can never be consumed by another woke start.
+// within crossingWindow of at when token is 0; add-on crossings match only the exact turn token
+// returned by WakeCrossedAddon so a stale add-on detection can never be consumed by another woke
+// start, and an add-on token never consumes a local crossing.
 func (c *conversation) crossingEntryFor(slot int, at time.Time, token uint64) (wakeCrossing, bool) {
 	c.crossingMu.Lock()
 	defer c.crossingMu.Unlock()
@@ -179,6 +180,9 @@ func (c *conversation) crossingEntryFor(slot int, at time.Time, token uint64) (w
 		}
 		delete(c.crossings, slot)
 		return cr, true
+	}
+	if token != 0 {
+		return wakeCrossing{}, false
 	}
 	d := at.Sub(cr.at)
 	if d < 0 {

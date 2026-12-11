@@ -739,7 +739,7 @@ func (v *Voice) OnWakeWord(load func(ids []string) []string, selected func()) {
 
 	v.vs.OnSetActiveWakeWords = func(ids []string) {
 		v.wakeSelectMu.Lock()
-		v.applyWakeWordSelectionLocked(ids, load)
+		v.applyWakeWordSelectionLocked(ids, load, false)
 		v.wakeSelectMu.Unlock()
 		warnRepeatedWord()
 		if selected != nil {
@@ -748,7 +748,7 @@ func (v *Voice) OnWakeWord(load func(ids []string) []string, selected func()) {
 	}
 }
 
-func (v *Voice) applyWakeWordSelectionLocked(ids []string, load func(ids []string) []string) {
+func (v *Voice) applyWakeWordSelectionLocked(ids []string, load func(ids []string) []string, explicitSlot0 bool) {
 	prevActive := v.ActiveWakeWords()
 	prevSaved := config.Get().Wake
 	accepted := load(ids)
@@ -766,10 +766,12 @@ func (v *Voice) applyWakeWordSelectionLocked(ids []string, load func(ids []strin
 			id = accepted[slot]
 		}
 		sw := prevSaved.Slot(slot)
-		// When a slot is only showing a fallback for an offline add-on word and this selection
-		// did not change that slot (for instance, the owner changed the other slot in Home
-		// Assistant or on the screen), keep the saved add-on choice in state.json.
-		if len(ids) > 0 && savedSlotIsAddon(sw) && sw.ID != prevShown && id == prevShown {
+		// When a slot is only showing a fallback for an offline add-on word and Home Assistant
+		// echoes that fallback back unchanged (for instance, the owner changed the other slot in
+		// Home Assistant), keep the saved add-on choice in state.json. An explicit owner pick of
+		// slot 0 through ChooseWakeWord (setup page or device settings sheet) saves the chosen
+		// built-in word even when it matches the fallback currently shown.
+		if !(explicitSlot0 && slot == 0) && len(ids) > 0 && savedSlotIsAddon(sw) && sw.ID != prevShown && id == prevShown {
 			continue
 		}
 		addon := ""
@@ -829,7 +831,7 @@ func (v *Voice) ChooseWakeWord(id string) {
 		}
 	}
 	slog.Info("wake word chosen on the device", "id", id)
-	v.applyWakeWordSelectionLocked(ids, load)
+	v.applyWakeWordSelectionLocked(ids, load, true)
 	v.wakeSelectMu.Unlock()
 	warnRepeatedWord()
 	if selected != nil {

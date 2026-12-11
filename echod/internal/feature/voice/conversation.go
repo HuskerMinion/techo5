@@ -1374,7 +1374,8 @@ func (c *conversation) start(n nextTurn) (started bool) {
 		c.pending = &nextTurn{
 			slot: slot, woke: n.woke, asked: n.asked, at: n.at, waited: n.waited,
 			afterWatch: n.afterWatch, confirmed: n.confirmed, candidate: n.candidate, peak: n.peak,
-			clarity: n.clarity, chimed: chimed, overTurn: n.overTurn || n.woke, wakeToken: n.wakeToken,
+			clarity: n.clarity, chimed: chimed, overTurn: n.overTurn || n.woke, replyEnd: n.replyEnd,
+			wakeToken: n.wakeToken,
 		}
 		c.turn.Cancels(activity.Interrupted)
 		c.idle("interrupted", activity.Canceled)
@@ -1694,8 +1695,9 @@ func (c *conversation) start(n nextTurn) (started bool) {
 		} else if !n.replyEnd.IsZero() {
 			sinceEnd := max(c.now().Sub(n.replyEnd), 0)
 			out := c.speakerLatency()
-			history = followUpHistory(slot, n.followUp, sinceEnd, out)
-			replyHold = followUpHold(sinceEnd, out)
+			sinking := c.speakerSinking()
+			history = followUpHistory(slot, n.followUp, sinceEnd, out, sinking)
+			replyHold = followUpHold(sinceEnd, out, sinking)
 		} else {
 			history = historyFor(slot, n.followUp, n.confirmed, n.waited, heard)
 		}
@@ -2479,10 +2481,24 @@ func (c *conversation) speakerLatency() time.Duration {
 	return speaker.DefaultLatency
 }
 
+// speakerSinking reports whether replies are currently routed to an external sink (Bluetooth).
+func (c *conversation) speakerSinking() bool {
+	return c.speaker != nil && c.speaker.Sinking() != ""
+}
+
+// followUpSinkLag is the extra playback delay added when replies go to a sink (Bluetooth):
+// Player.Latency counts only the codec ring, not bluez-alsa and the A2DP link, so HardwareTail plus
+// this allowance keeps a Bluetooth speaker's question out of the follow-up's history (#960).
+const followUpSinkLag = 250 * time.Millisecond
+
 // followUpClearLag is how long after the last speech sample leaves the speaker's queue the room is
 // still carrying it. With echo cancellation on, the speaker's playback latency (output) is enough;
 // without it, HardwareTail floors output so room tail and driver margin stay out as well (#960).
-func followUpClearLag(output time.Duration) time.Duration {
+// When replies go to a sink (Bluetooth), HardwareTail plus followUpSinkLag applies on top.
+func followUpClearLag(output time.Duration, sinking bool) time.Duration {
+	if sinking {
+		return max(output, speaker.HardwareTail) + followUpSinkLag
+	}
 	if !config.Get().Microphone.Cancel {
 		return max(output, speaker.HardwareTail)
 	}
@@ -2490,32 +2506,34 @@ func followUpClearLag(output time.Duration) time.Duration {
 }
 
 // followUpHold is how long live microphone frames must wait after a follow-up turn opens so no
-// frame captured before replyEnd + followUpClearLag(output) is forwarded (#960). Live frames lag
-// wall-clock time by captureLag, so live audio must start no earlier than
-// replyEnd + followUpClearLag(output) + captureLag.
+// frame captured before replyEnd + followUpClearLag(output, sinking) is forwarded (#960). Live
+// frames lag wall-clock time by captureLag, so live audio must start no earlier than
+// replyEnd + followUpClearLag(output, sinking) + captureLag.
 //
 // With echo cancellation on and normal playback latency (65–86 ms), output + captureLag stays below
 // HardwareTail (150 ms), so ClaimSpeech's HardwareTail wait has already cleared this point and this
-// returns 0. Without echo cancellation on a streamed/early reply (tail == 0), or on any output where
-// output + captureLag exceeds sinceEnd, it returns the remaining wait.
-func followUpHold(sinceEnd, output time.Duration) time.Duration {
-	return max(followUpClearLag(output)+captureLag-sinceEnd, 0)
+// returns 0. Without echo cancellation on a streamed/early reply (tail == 0), on a Bluetooth sink,
+// or on any output where clear lag + captureLag exceeds sinceEnd, it returns the remaining wait.
+func followUpHold(sinceEnd, output time.Duration, sinking bool) time.Duration {
+	return max(followUpClearLag(output, sinking)+captureLag-sinceEnd, 0)
 }
 
 // followUpHistory is how far back a turn opened right after a spoken reply or announcement reaches
 // (#960). sinceEnd is how long ago the last speech sample left the speaker's queue (excluding any
-// trailing silence tail), and output is the speaker's playback latency (Player.Latency).
+// trailing silence tail), output is the speaker's playback latency (Player.Latency), and sinking is
+// whether playback is routed to an external sink (Bluetooth).
 //
 // The last speech sample finished sounding output after sinceEnd and the newest microphone history
 // sample ends captureLag before now, so clean is everything captured strictly after the question
 // ended: reaching any further back would send the device's own speech as the user's answer. Without
-// the echo canceller, HardwareTail floors output so room tail and driver margin stay out as well.
+// the echo canceller, HardwareTail floors output so room tail and driver margin stay out as well;
+// with a sink active, HardwareTail plus followUpSinkLag covers the unmeasured Bluetooth delay.
 //
 // With no follow-up tone, all of clean is sent (up to mic.Held), capturing speech that starts right
 // when the question ends. With a tone, the wake-sound rules hold: no history unless Microphone
 // pre-roll with wake sound is on (with the canceller), and even then never back into the reply.
-func followUpHistory(slot int, followUp bool, sinceEnd, output time.Duration) time.Duration {
-	clean := min(chimedAgo(sinceEnd, followUpClearLag(output)), mic.Held)
+func followUpHistory(slot int, followUp bool, sinceEnd, output time.Duration, sinking bool) time.Duration {
+	clean := min(chimedAgo(sinceEnd, followUpClearLag(output, sinking)), mic.Held)
 	if wakeword.Tones(slot, followUp) {
 		if prerollWithSound() {
 			return min(mic.History, clean)
@@ -2988,8 +3006,9 @@ func savedSlotIsAddon(s config.WakeWord) bool {
 // actually load. Home Assistant takes it as authoritative, so claiming a model that is not here would
 // leave a slot looking armed and deaf.
 //
-// When slot 0's saved add-on word is currently offline, slot 0 falls back to a built-in model so the
-// device keeps hearing wakes while slot 1 stays in slot 1. Slot 1 being offline leaves slot 1 off.
+// When slot 0's saved add-on word is currently offline, slot 0 falls back to wake.DefaultModel if it
+// is not already armed in another slot (leaving slot 0 empty rather than arming an unrelated
+// built-in model when another slot is already active). Slot 1 being offline leaves slot 1 off.
 // When no add-on word is saved in slot 0, the fallback only runs if no saved slot matched at all.
 func activeWakeWords(models []wake.Model, slots int) []string {
 	saved := config.Get().Wake
@@ -3033,7 +3052,7 @@ func activeWakeWords(models []wake.Model, slots int) []string {
 		}
 		if m, ok := wake.Find(models, wake.DefaultModel); ok && m.Kind != wake.KindAddon && !used(m.ID) {
 			slotIDs[0] = m.ID
-		} else {
+		} else if activeCount == 0 {
 			for _, m := range models {
 				if m.Kind != wake.KindAddon && !used(m.ID) {
 					slotIDs[0] = m.ID
