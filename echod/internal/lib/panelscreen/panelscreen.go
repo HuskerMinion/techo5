@@ -3,6 +3,8 @@
 // changed; the app puts them on a surface and sends back where fingers go.
 //
 // The app speaks first, saying how big a canvas it wants, and both directions are records after that.
+// A canvas taller than it is wide is a tablet stood on end; the app says a new size by ending the
+// connection and saying it in the next one's hello.
 // All numbers are little-endian.
 //
 // App to daemon:
@@ -26,6 +28,7 @@ import (
 	"log/slog"
 	"net"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/HuskerMinion/techo5/echod/internal/lib/panelsock"
@@ -33,6 +36,24 @@ import (
 
 // Socket is the abstract socket the app serves the screen on.
 const Socket = "@techo5.screen"
+
+// dialAt is the socket Get dials: Socket, but for a test that serves the app's side itself (DialAt).
+var dialAt = Socket
+
+// DialAt has Get dial name in Socket's place, and returns the function that puts Socket back, having
+// dropped whatever is connected: for a test that plays the app (panelfake), on a name of its own so
+// that tests of other packages running beside it are not handed its connection.
+func DialAt(name string) (restore func()) {
+	mu.Lock()
+	dialAt = name
+	mu.Unlock()
+	return func() {
+		Drop(Current())
+		mu.Lock()
+		dialAt = Socket
+		mu.Unlock()
+	}
+}
 
 const (
 	magic    = "T5P1"
@@ -98,7 +119,7 @@ func Get() (*Conn, error) {
 	var c net.Conn
 	for {
 		var err error
-		c, err = panelsock.Dial(Socket)
+		c, err = panelsock.Dial(dialAt)
 		if err == nil {
 			break
 		}
@@ -134,11 +155,30 @@ func Get() (*Conn, error) {
 // Drop forgets a connection that failed, so the next Get makes a new one. It leaves a newer one alone.
 func Drop(c *Conn) {
 	mu.Lock()
-	defer mu.Unlock()
-	if current == c {
+	was := c != nil && current == c
+	if was {
 		current = nil
 		_ = c.c.Close()
 	}
+	mu.Unlock()
+	if f := dropped.Load(); was && f != nil {
+		(*f)()
+	}
+}
+
+// dropped is what OnDrop was given.
+var dropped atomic.Pointer[func()]
+
+// OnDrop has f called each time the connection there was is dropped, on whatever goroutine found it
+// gone (the touchscreen's reader, as a rule): f must not block. The app ends the connection when the
+// tablet is turned, to say its new canvas in the hello of the next one, and the display has itself
+// looked at again at once rather than at its next frame. One listener; nil takes it away.
+func OnDrop(f func()) {
+	if f == nil {
+		dropped.Store(nil)
+		return
+	}
+	dropped.Store(&f)
 }
 
 // Frame sends the rectangle r of a canvas laid out as image.RGBA's Pix with the given stride.
