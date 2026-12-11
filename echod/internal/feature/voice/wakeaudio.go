@@ -191,16 +191,6 @@ func (c *conversation) crossingEntryFor(slot int, at time.Time, token uint64) (w
 	return cr, true
 }
 
-// crossingFor returns the crossing score and cutoff recorded for slot near at, or zeros when none
-// matches.
-func (c *conversation) crossingFor(slot int, at time.Time) (probability, cutoff float32) {
-	cr, ok := c.crossingEntryFor(slot, at, 0)
-	if !ok {
-		return 0, 0
-	}
-	return cr.probability, cr.cutoff
-}
-
 // subscribe updates the active Home Assistant connection and whether it asked for wake word audio.
 // Serialized under subMu so an older connection unsubscribing or closing cannot clear a newer
 // connection's subscription.

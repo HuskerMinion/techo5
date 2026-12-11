@@ -21,14 +21,9 @@ func withTopLimitStep(t *testing.T, step int) {
 	t.Cleanup(func() { topLimitStep = was })
 }
 
-// syntheticRadarTuning builds an asp.Radar tuning in a temporary directory: flat 2048-tap FIRs,
-// bypassed PEQ/UserEQ, a 4-band vendor MBCL with a -3 dBFS full-band limiter, and asp.Radar's
-// +3 dB OutputTrim.
-func syntheticRadarTuning(t *testing.T) *asp.Tuning {
-	return syntheticRadarTuningWithGain(t, 0)
-}
-
-// syntheticRadarTuningWithGain is syntheticRadarTuning with MBCL inVol set to inVolDB dB, used to
+// syntheticRadarTuningWithGain builds an asp.Radar tuning in a temporary directory (flat 2048-tap FIRs,
+// bypassed PEQ/UserEQ, a 4-band vendor MBCL with a -3 dBFS full-band limiter, asp.Radar's +3 dB
+// OutputTrim) with MBCL inVol set to inVolDB dB, used to
 // model asp.Radar's real passband lift (~+8.7 dB in EQ_100/MBCL) on mid-level inputs like call rings.
 func syntheticRadarTuningWithGain(t *testing.T, inVolDB float64) *asp.Tuning {
 	t.Helper()
