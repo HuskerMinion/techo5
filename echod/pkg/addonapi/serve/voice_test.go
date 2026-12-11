@@ -377,3 +377,28 @@ func TestVoiceReplyingAudio(t *testing.T) {
 		}
 	})
 }
+
+// A second question Home Assistant asks while the first is still sounding drops Audio to false before
+// its own sound starts: an add-on without voice.transcripts is told the fall, so the next rise reads as
+// the new question's sound rather than a repeat ([ring]'s review of #962).
+func TestVoiceReplyingAudioFallIsNews(t *testing.T) {
+	r := newRig(t, voiceGrant(addonapi.CapVoiceEvents))
+	c := r.dial()
+	voice := c.WatchVoice()
+
+	r.s.Voice(addonapi.VoiceEvent{State: addonapi.VoiceReplying, Reply: "First question?"})
+	r.s.Voice(addonapi.VoiceEvent{State: addonapi.VoiceReplying, Reply: "First question?", Audio: true})
+	r.s.Voice(addonapi.VoiceEvent{State: addonapi.VoiceReplying, Reply: "Second question?"})
+	r.s.Voice(addonapi.VoiceEvent{State: addonapi.VoiceReplying, Reply: "Second question?", Audio: true})
+	for _, want := range []addonapi.VoiceEvent{
+		{State: addonapi.VoiceReplying},
+		{State: addonapi.VoiceReplying, Audio: true},
+		{State: addonapi.VoiceReplying},
+		{State: addonapi.VoiceReplying, Audio: true},
+	} {
+		if v := nextVoice(t, voice); v != want {
+			t.Fatalf("got %+v, want %+v", v, want)
+		}
+	}
+	noVoice(t, voice, 100*time.Millisecond)
+}

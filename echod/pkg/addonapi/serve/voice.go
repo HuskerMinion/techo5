@@ -108,7 +108,11 @@ func (s *Server) voiceRun() {
 // well.
 func (s *Server) voiceSend(last, st addonapi.VoiceEvent) {
 	phase := st.State != last.State
-	audio := st.State == addonapi.VoiceReplying && st.Audio && !last.Audio
+	// Any change of Audio within replying is news, the fall too: a second question Home Assistant asks
+	// while the first is still sounding drops it to false before its own sound starts, and an add-on
+	// without voice.transcripts must see that fall to read the next rise as the new question's sound.
+	audio := st.State == addonapi.VoiceReplying && last.State == addonapi.VoiceReplying && st.Audio != last.Audio ||
+		st.State == addonapi.VoiceReplying && st.Audio && !last.Audio
 	words := st.Heard != last.Heard || st.Reply != last.Reply
 	if !phase && !audio && !words {
 		return
