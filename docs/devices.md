@@ -121,7 +121,7 @@ Key: `✓` supported, `✗` not supported / not compiled, `?` not present or not
 - **Mali `kbase` GPU reset oops:** Killing `techo5-gpu` during a 5 s `kbase` hard-stop GPU reset oopses the kernel in `kbasep_js_kctx_term` (seen on Spot 2026-12-06). `echod` waits 8 s (`kbaseWait`) and settles pending GPU work before yielding or closing the screen.
 - **`cronos` Maxim MAX98396 Speaker Safe Mode & reset line:** The amp boots with `Speaker Safe Mode A = 1` (−30 dB cap), which must be cleared. Never toggle `Ext_Speaker_Amp_Switch` on `cronos`: it drives the MAX98396 reset line, wiping probe-time registers and leaving the speaker silent until reboot.
 - **`checkers` / `crown` speaker switch, mute latch, and boot jack hang:** `Ext_Speaker_Amp_Switch` is active-low (`Off` turns the amp on). Without `checkers-0001..0003` kernel patches, the `amazon-gating` mute latch breaks mic capture and camera recovery. Without `checkers-0004`, booting with a 3.5 mm plug inserted hangs at the logo. `checkers` amps hum when idle (#291), so `echod` sleeps the amp after 10 s of silence.
-- **Bootloader & slots:** Never patch the `lk` partition (relocks the unit). Custom boot logos go in-place in `expdb` (`kaeru`). On `cronos`, the `recovery` slot only boots 32-bit kernels.
+- **Bootloader & slots:** Never patch the `lk` partition (relocks the unit). Custom boot logos go in-place in `expdb` (`kaeru`). On `cronos`, recovery mode boots the `swdl` partition (TWRP), always in 32-bit mode; the `recovery` partition itself is not booted.
 - **Bluetooth HID controllers on 4.9:** `hid_have_special_driver[]` blocks PlayStation 4 controllers unless `hid.ignore_special_drivers=1` is passed on the kernel command line.
 
 ### Broadcom BCM43569 (`amzn-bcmdhd.ko`) — Echo Spot

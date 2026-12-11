@@ -530,11 +530,16 @@ and `productid2` read `0` on the unit seen.
   images must be flashed. After `adb reboot bootloader`, `fastboot reboot` lands
   back in fastboot; use `fastboot continue` to boot normally. Volume-down while
   plugging in enters fastboot (`TW_HACKED_BL_BUTTON`).
-- **The `recovery` slot boots 32-bit kernels only.** The 64-bit LineageOS
-  kernel flashed to `recovery` (even the untouched stock image) produces no
-  kernel output at all; the watchdog resets the unit (`bootreason
-  wdt_by_pass_pwk`) and LK boots `boot` instead. Verified with a command-line
-  marker. 64-bit images go in `boot`.
+- **Recovery mode boots `swdl`, in 32-bit mode only.** kaeru sends recovery
+  mode to the `swdl` partition (p11), which holds TWRP. The partition named
+  `recovery` (p10) is an unused copy and is never booted. kaeru's 64-bit
+  switch (the `bootopt` 64N2 field) is only hooked into the normal boot path,
+  so recovery mode always enters the kernel in 32-bit mode. A 64-bit kernel
+  there (even the untouched stock LineageOS image) produces no kernel output
+  at all; the watchdog resets the unit (`bootreason wdt_by_pass_pwk`) and LK
+  boots `boot` instead. Verified with a command-line marker. 64-bit images go
+  in `boot`.
+- On kaeru, `fastboot flash recovery` writes `swdl`.
 - `reboot recovery` is signaled through the RTC spare register
   (`rtc_mark_recovery` in the kernel log), not the MISC bootloader message;
   MISC stays zero. LK keeps a boot counter in idme (`/proc/idme/bootcount`) and
