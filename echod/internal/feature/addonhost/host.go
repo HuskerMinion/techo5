@@ -66,6 +66,7 @@ type Host struct {
 
 	watch deviceWatch // stage 4's looks at the device (device1.go)
 	mic   hostMic     // room audio tap and Home Assistant sensor (mic.go)
+	wake  *hostWake   // add-on wake words (wake.go)
 }
 
 var (
@@ -112,6 +113,8 @@ func Get() *Host {
 		shared.startTone()
 		// Add-ons' room audio (mic1), available on every device with microphones (Shows, Spot and Dots).
 		shared.startMic()
+		// Add-ons' wake words (wake1), available on every device with microphones (Shows, Spot and Dots).
+		shared.startWake()
 		// Libraries (library1), on the Shows and the Spot: the owner's folders, by add-on and use.
 		if hasScreen() {
 			lib := libraries.Get()
@@ -174,6 +177,9 @@ func (h *Host) Open(g addons.APIGrant) (string, error) {
 	if err == nil && has(g.Capabilities(), addonapi.CapScreenFace) {
 		FacesChanged.Emit(struct{}{})
 	}
+	if err == nil && !has(g.Capabilities(), addonapi.CapWakeDetect) {
+		h.wakeClearSaved(g.ID)
+	}
 	return path, err
 }
 
@@ -185,6 +191,7 @@ func (h *Host) Close(id string) { h.srv.Close(id) }
 // asks for).
 func (h *Host) Removed(id string) {
 	h.srv.Close(id)
+	h.wakeClearSaved(id)
 	if n := timer.Get().CancelAllOwned(id); n > 0 {
 		slog.Info("addonhost: a removed add-on's timers were canceled", "addon", id, "count", n)
 	}

@@ -121,6 +121,15 @@ type Detect struct {
 
 	// ducker gets the music out of the way after an utterance that nearly fired; see nearmiss.go.
 	ducker *ducker
+
+	// addonMu guards add-on wake word slots (wake1, docs/addon-wake-plan.md), per-slot refractory
+	// timestamps, the post-unmute settle deadline, and the active-slot notification callback.
+	addonMu          sync.Mutex
+	addonSlots       [wakeword.Slots]*wake.Model
+	addonRefractory  [wakeword.Slots]time.Time
+	addonSettleUntil time.Time
+	onSlotsChanged   func()
+	addonGates       *addonWakeGates
 }
 
 var (
@@ -432,6 +441,7 @@ func newDetect() *Detect {
 			} else {
 				e.Settle(settle)
 			}
+			d.setAddonSettle(settle)
 			slog.Info("wake words settling after unmute", "for", settle)
 		}
 	})
@@ -445,7 +455,7 @@ func newDetect() *Detect {
 		// The saved selection, not what was said last: a start that loaded nothing would otherwise be
 		// what every later start loads too (#657).
 		turn := voice.Get()
-		turn.SetActiveWakeWords(d.load(voice.SavedWakeWords(d.library().Ours())))
+		turn.SetActiveWakeWords(d.load(voice.SavedWakeWords(d.library().AssistantModels())))
 		// The load above has usually put the stop word in already (loadFrom); quiet, so a start says
 		// "stop word listening" once.
 		d.followStop()
@@ -544,7 +554,7 @@ type refusal struct {
 // wake word" there, and choosing it again was the only way back.
 func (d *Detect) restore() {
 	turn := voice.Get()
-	saved := func() []string { return voice.SavedWakeWords(d.library().Ours()) }
+	saved := func() []string { return voice.SavedWakeWords(d.library().AssistantModels()) }
 	if accepted, ok := d.restoreFrom(saved, turn.ActiveWakeWords); ok {
 		turn.SetActiveWakeWords(accepted)
 	}
@@ -649,6 +659,7 @@ func (d *Detect) loadFrom(ids []string, resolve func([]string) []wake.Model) []s
 	var accepted []string
 	var loaded []int
 	var problems []string
+	var addonLoaded [wakeword.Slots]*wake.Model
 	for slot := range wakeword.Slots {
 		if slot >= len(ids) || ids[slot] == "" {
 			d.engine.Clear(slot)
@@ -662,6 +673,15 @@ func (d *Detect) loadFrom(ids []string, resolve func([]string) []wake.Model) []s
 			d.engine.Clear(slot)
 			continue
 		}
+		if m.Kind == wake.KindAddon {
+			// Add-on wake words run in the add-on's own process; keep TECHO5's local detector clear
+			// in this slot so it uses no CPU or RAM and ignores TECHO5's threshold sliders.
+			d.engine.Clear(slot)
+			mc := m
+			addonLoaded[slot] = &mc
+			accepted = append(accepted, m.ID)
+			continue
+		}
 		if err := d.engine.Use(slot, m); err != nil {
 			slog.Error("loading the selected wake word failed", "slot", slot+1, "id", m.ID, "err", err)
 			problems = append(problems, fmt.Sprintf("Wake word %d (%s): %s", slot+1, m.ID, wakeProblemText(err)))
@@ -671,6 +691,10 @@ func (d *Detect) loadFrom(ids []string, resolve func([]string) []wake.Model) []s
 		accepted = append(accepted, m.ID)
 		loaded = append(loaded, slot)
 	}
+	d.addonMu.Lock()
+	d.addonSlots = addonLoaded
+	onChanged := d.onSlotsChanged
+	d.addonMu.Unlock()
 	d.library().Loaded(accepted)
 	d.setWakeProblem(problems)
 	// A word running as a wake word now is not listened for as a command word too. A selection looks
@@ -695,6 +719,9 @@ func (d *Detect) loadFrom(ids []string, resolve func([]string) []wake.Model) []s
 	// warm up, so the ring goes back to what it was showing rather than animating for a device that is
 	// not going to hear anything.
 	d.busy.waitFor(loaded)
+	if onChanged != nil {
+		onChanged()
+	}
 	return accepted
 }
 

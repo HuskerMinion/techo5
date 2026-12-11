@@ -109,6 +109,7 @@ Each is one line on the consent screen, word for word:
 | `voice.events` | Knows when somebody talks to this device (listening, thinking, answering), never what is said. | `voice.status`; the `voice` event (stage 3, requires `voice1`); the `turn` and `near_miss` events (stage 4, requires `device1`) |
 | `voice.transcripts` | **Gets the words of everything said to this device, and its answers, as text: what anyone near it says to it reaches this add-on's code.** | the words in the `voice` event (stage 3, requires `voice1`; only beside `voice.events`) |
 | `mic.listen` | **Hears the room through this device's microphones, all the time, as audio: anything said or played near it reaches this add-on's code.** | `mic.start`, `mic.stop`, `mic.status`; `mic.state` events and `mic.sock` (requires `mic1`; Shows, Spot and Dots) |
+| `wake.detect` | **Adds wake words to this device and starts a voice turn when a wake word you chose from it is heard.** | `wake.register`, `wake.unregister`, `wake.status`, `wake.report`; `wake.active` events (requires `mic1` and `wake1`; only beside `mic.listen`; Shows, Spot and Dots) |
 | `ha.read` | **Reads these from Home Assistant, as they change: *light.example, weather.example (its temperature)*.** | `ha.get`; `ha.state` events (stage 3, requires `voice1`) |
 | `ha.call` | **Asks Home Assistant to run these actions, on the entities it reads and no others: *light.turn_on*.** | `ha.call` (stage 3, requires `voice1`) |
 | `buttons` | Is told when this device's buttons are pressed; the device still does what it always does. | the `button` event (stage 4, requires `device1`) |
@@ -118,7 +119,7 @@ Each is one line on the consent screen, word for word:
 
 `commands`, `settings` and `entities` are declared in `addon.json` exactly when their capability is
 listed, and so are `ha_read`, `ha_call` and `libraries` (below). The `screen.hold`, `panel`,
-`voice.transcripts`, `mic.listen`, `ha.read`, `ha.call` and `library.read` lines are drawn in bold,
+`voice.transcripts`, `mic.listen`, `wake.detect`, `ha.read`, `ha.call` and `library.read` lines are drawn in bold,
 as running as root is, and every capability's consent line is in every screen language's catalog.
 
 ### Commands
@@ -2275,6 +2276,103 @@ all the time or on request, is never listed. It keeps nothing on flash except wh
 explicitly asks it to save, and its README must state what it detects, what it sends and whether it
 keeps alert clips.
 
+## Wake words (`wake1`)
+
+With `wake.detect` (only beside `mic.listen`), an add-on can run its own wake word detector in its
+own unprivileged process over `mic.sock`, register up to 8 wake words on the device, and report
+detections that enter TECHO5's normal voice pipeline. A version that uses `wake.detect` requires
+`wake1` beside `mic1` and `api1`, so a device built before `wake1` skips the version rather than
+refusing the catalog. `wake.detect` works on every device family with microphones (Shows, Spot and
+Dots); on a device without microphones, every wake op answers `unavailable`.
+
+```json
+{"id": "custom-wake", "api": 1, "capabilities": ["mic.listen", "wake.detect"], "...": "the rest as for any add-on"}
+{"version": "0.1.0", "requires": ["api1", "mic1", "wake1"], "api": 1, "capabilities": ["mic.listen", "wake.detect"], "...": "..."}
+```
+
+Its consent line is drawn in bold in every screen language, separate from `mic.listen` so adding
+`wake.detect` in an update asks the owner for consent again:
+
+> **Adds wake words to this device and starts a voice turn when a wake word you chose from it is heard.**
+
+### Identity, display, and slots
+
+- **Global ID**: TECHO5 namespaces every registered word as `addon_<addon-id>_<local-id>` (replacing
+  `-` with `_` in `<addon-id>`). The `addon_` prefix is reserved: uploaded wake words and Home
+  Assistant `custom_wake_words` offers using it are refused or ignored so nothing can spoof or shadow
+  an add-on word.
+- **Display phrase**: Every registered word appears in Home Assistant's **Wake word 1** and
+  **Wake word 2** selects, on the device settings sheet, and on the setup page as
+  `<phrase> (<Add-on Name>)`. Case-folded duplicate phrases across built-in and add-on words are
+  refused (`bad_request`).
+- **Limits**: At most 8 registered words per add-on and 16 across all add-ons (`busy` past either
+  limit). Local `id` matches `^[a-z][a-z0-9_]{0,31}$`; `phrase` is 1 to 40 UTF-8 characters with no
+  control or invisible/bidi characters; `languages` lists up to 20 BCP-47 tags (defaulting to
+  `["en"]`).
+- **Stop word stays ours**: Add-on words appear only in Wake word 1 and 2, never on the stop word,
+  hang-up word, or music command-word lists.
+- **Threshold sliders**: When an add-on word is selected in a slot, TECHO5 clears its own local
+  detector in that slot (zero local CPU/RAM) and ignores Home Assistant's threshold sliders for that
+  slot; the add-on owns its sensitivity in its own settings, and the sliders apply again if the slot
+  switches back to a built-in word.
+
+### Ops and `wake.active`
+
+- **`wake.register`** (`{"id": "alexa", "phrase": "Alexa", "languages": ["en"], "tail": false}`):
+  registers or updates one wake word owned by this add-on and answers
+  `{"id": "alexa", "wake_word_id": "addon_custom_wake_alexa", "phrase": "Alexa (Custom Wake)", "active": true, "slot": 1}`.
+  Set `"tail": true` when the detector fires before the word ends so TECHO5 waits up to 300 ms past
+  the reported end sample before cutting wake word audio for Home Assistant; the default `false`
+  slices ending at the reported sample with no added wait.
+- **`wake.unregister`** (`{"id": "alexa"}`): removes one registered word (`not_found` if unknown)
+  and immediately falls back any slot using it.
+- **`wake.status`** (`{}`): answers `{"words": [{"id": "...", "wake_word_id": "...", "phrase": "...", "active": bool, "slot": 1}]}`
+  sorted by local `id`.
+- **`wake.report`** (`{"id": "alexa", "seq": 14820, "offset": 192, "start_seq": 14785, "start_offset": 64, "score": 0.94, "cutoff": 0.85}`):
+  reports a detection anchored to a `mic.sock` frame sequence number (`offset`, `start_seq`,
+  `start_offset` and `cutoff` are optional; omitted `offset` defaults to `320`, the end of frame
+  `seq`). Accepted reports answer `{"accepted": true, "slot": 1}` and enter TECHO5's normal wake
+  path (chime, ducking, direction, `Last wake score`, command-word contest, nearest-device
+  arbitration by exact `wake_word_id` using TECHO5's own microphone standout clarity, and Home
+  Assistant voice pipeline slicing command audio cleanly from the reported end sample and wake audio
+  from TECHO5's own microphone history).
+- **`wake.active` event**: `{"words": [{"id": "alexa", "slot": 1}]}` sent whenever the set of this
+  add-on's own registered words selected in slots 1–2 changes (empty `[]` when none are selected, so
+  the add-on can call `mic.stop` and pause its models). An add-on is never told what other words are
+  selected.
+
+### Validation, rate limits, and privacy gates
+
+- **Sequence freshness**: `seq` must be a recent frame actually sent to this add-on over `mic.sock`
+  within the last 4 s (200 frames). Mute, `SoftwareCut`, call/talk-back drain, `mic.stop`, and
+  `mic.sock` reconnects invalidate prior sequence numbers (`bad_request`). `score` must be in
+  `(0, 1]`, `cutoff` in `[0, 1]`, `offset` in `0..320`, and optional `start_seq` strictly before
+  `seq` within 2 s.
+- **Refusals (`busy`)**: An add-on can never open a turn for an unselected word, while microphones
+  are muted or under `SoftwareCut` or post-unmute settle, during a call/camera talk-back/recording
+  when TECHO5's own detector would not wake, while a voice turn is already `listening` (interrupting
+  `thinking` or `replying` is allowed), during a slot's 800 ms refractory window, or if a command
+  word won the contest.
+- **Rate limits**: `wake.register` and `wake.unregister` share a bucket of burst 8 then 1 per 5 s;
+  `wake.report` allows burst 2 then 1 per 2 s (`rate_limited`, counting as a strike toward the
+  1-minute disconnect/ban).
+
+### Lifecycle and fallback
+
+Registrations live in RAM only. At boot, if `state.json` names an add-on wake word not yet
+registered, slot 1 runs the default built-in word without overwriting `state.json` and switches to
+the add-on word once the add-on registers it. If the add-on stops, crashes, closes its last API
+connection, or is disabled, TECHO5 unregisters its words at once and falls back any active slot to
+the built-in detector so the device is never left deaf, while keeping the saved choice in
+`state.json`. Removing the add-on or updating it to a version without `wake.detect` clears any
+`addon_<id>_*` entries from `state.json` and refreshes Home Assistant when idle.
+
+### Catalog review rule for `wake.detect`
+
+Mirrors `mic.listen`: a catalog-listed `wake.detect` add-on must perform wake detection on the
+device, never stream room audio off-device, ship no proprietary vendor binaries, and document its
+wake words and engine in its README.
+
 ## From Home Assistant
 
 The `addon_command` action (`esphome.<device>_addon_command`) calls a command:
@@ -2309,8 +2407,10 @@ The daemon writes nothing per message, and logs nothing per message or connectio
 media is doing and the voice's events are in memory only; nothing about `media.state` is logged above
 Debug, and nothing about the voice or a scene at all. What it reads from Home Assistant, and its calls,
 are in memory only too, and logged at Debug at most. Its images, put or fetched, its skin pack
-and files, its tone filters (`sound.tone`), and its room audio ring (`mic.listen`, 16 frames / ~10 KB
-per listening add-on) are in memory only too, never written; a fetch that fails
+and files, its tone filters (`sound.tone`), its room audio ring (`mic.listen`, 16 frames / ~10 KB
+per listening add-on), and its registered wake words and sequence ring (`wake.detect`) are in memory
+only too, never written (`state.json` is written only when the owner selects a wake word, or when an
+add-on is removed or drops `wake.detect` while selected); a fetch that fails
 is said in the log at most once a minute for each add-on.
 
 ## The fake daemon
@@ -2391,6 +2491,14 @@ boundary (`mic.state` `"muted"` / `"started"`, zero frames while muted). Without
 flow so the lifecycle can still be tested. In Go, `Client.MicStart`, `MicStop` and `MicStatus` call
 the JSON ops, `addonapi.DialMic` / `MicReader` reads `mic.sock` frames, and `addonapi.MicStateOf`
 reads `mic.state` events.
+
+Wake words (`wake1`) are served on every family (including `-family dot`) beside `mic1`. After an
+add-on registers words with `wake.register`, type `select ID [1|2]` to assign one to slot 1 or 2
+and send `wake.active`, or `unselect [ID|1|2]` to clear a slot (or all slots). `wake.report` is
+validated against the live `mic.sock` sequence ring, selection, mute, listening voice phase, and
+800 ms refractory, and logged with the resolved sample offset. In Go, `Client.WakeRegister`,
+`WakeUnregister`, `WakeStatus` and `WakeReport` call the JSON ops, and `addonapi.WakeActiveOf` reads
+`wake.active` events.
 
 In Go, `Client.StartMedia` answers the media's id, `Client.MediaStatus` asks `media.status`, and
 `Client.WatchMedia` has `media.state` events arrive decoded on a channel of their own instead of on

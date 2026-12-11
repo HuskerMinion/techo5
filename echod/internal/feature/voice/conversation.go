@@ -259,6 +259,9 @@ type conversation struct {
 	// listen stands in for source.ListenHistory, for tests.
 	listen func(name string, d time.Duration) (<-chan []int16, []int16, func())
 
+	// listenFromSample stands in for source.ListenFromSample, for tests.
+	listenFromSample func(name string, fromSample uint64) (<-chan []int16, []int16, uint64, uint64, func())
+
 	// visible is the phase, published for anything outside the loop that needs to ask. Only the loop
 	// writes it, and a reader tolerates being a moment out of date: the button uses it to choose
 	// between starting and canceling, and posting either is safe whichever it picks.
@@ -1486,6 +1489,13 @@ func (c *conversation) start(n nextTurn) (started bool) {
 	c.lateRun = onHA && !n.continued && c.runTail
 	var preAudio *preOpenedAudio
 	var wakeSamples int
+	var cr wakeCrossing
+	if n.woke && !n.followUp {
+		cr, _ = c.crossingEntryFor(slot, c.opened)
+		if cr.addon && cr.probability > 0 {
+			c.turn.Scored(float64(cr.probability))
+		}
+	}
 	if !n.continued {
 		asked := phrase
 		if n.afterWatch && slot == 0 {
@@ -1506,30 +1516,66 @@ func (c *conversation) start(n nextTurn) (started bool) {
 			}
 		} else if h, ok := be.(ha); ok && c.wantsWakeAudio(n, phrase, slot) {
 			conn, want := c.wakeAudioSub()
+			wakeAt := c.opened
+			if cr.addon && !cr.at.IsZero() {
+				wakeAt = cr.at
+			}
 			now := c.now()
-			after := max(now.Sub(c.opened), 0)
+			after := max(now.Sub(wakeAt), 0)
 			// A sound played at the word, heard as it is with no echo canceller, would be in the word's
-			// tail: the wake audio then ends at the detection, as it did before the tail.
+			// tail: the wake audio then ends at the detection, as it did before the tail. For an add-on
+			// wake word, the tail wait is opt-in (wake.register.tail, default false) because an add-on
+			// reports the exact sample where its wake word ended.
 			tail := wakeAudioTail
+			if cr.addon && !cr.tail {
+				tail = 0
+			}
 			if !n.chimed.IsZero() && holdsForTone(slot, n.followUp) {
 				tail = 0
 			}
-			if want && after < tail && c.wakeAudioDuration(c.opened, after) > 0 {
+			if want && after < tail && c.wakeAudioDuration(wakeAt, after) > 0 {
 				// The end of the word is still being heard: at most wakeAudioTail, once, before the start.
 				// Not for a start that sends no wake audio anyway.
 				waitWakeTail(tail - after)
 				now = c.now()
-				after = max(now.Sub(c.opened), 0)
+				after = max(now.Sub(wakeAt), 0)
 			}
-			if wakeDur := c.wakeAudioDuration(c.opened, after); want && wakeDur > 0 {
+			if wakeDur := c.wakeAudioDuration(wakeAt, after); want && wakeDur > 0 {
 				// Take the history and subscribe to live frames before queueing the start request, so
 				// wake_word_audio_bytes matches the exact samples in pre even when the ring is only
 				// partially filled. If the ring holds less than wakeAudioMin before detection (for
 				// instance right after start-up), drop the subscription and fall back to a plain start.
-				reqDur := wakeDur.Truncate(time.Millisecond) + after.Truncate(time.Millisecond)
-				frames, pre, unlisten := c.listenHistory("turn", reqDur)
-				afterSamples := int(after/time.Millisecond) * mic.Rate / 1000
-				if got := max(len(pre)-afterSamples, 0); got >= samplesIn(wakeAudioMin) {
+				var (
+					frames       <-chan []int16
+					pre          []int16
+					unlisten     func()
+					got          int
+					afterSamples int
+				)
+				if cr.addon {
+					beforeSamples := uint64(samplesIn(wakeDur.Truncate(time.Millisecond)))
+					var fromSample uint64
+					if cr.endSample > beforeSamples {
+						fromSample = cr.endSample - beforeSamples
+					}
+					var startSample, endSample uint64
+					frames, pre, startSample, endSample, unlisten = c.listenSample("turn", fromSample)
+					switch {
+					case cr.endSample <= startSample:
+						got = 0
+					case cr.endSample >= endSample:
+						got = len(pre)
+					default:
+						got = int(cr.endSample - startSample)
+					}
+					afterSamples = len(pre) - got
+				} else {
+					reqDur := wakeDur.Truncate(time.Millisecond) + after.Truncate(time.Millisecond)
+					frames, pre, unlisten = c.listenHistory("turn", reqDur)
+					afterSamples = int(after/time.Millisecond) * mic.Rate / 1000
+					got = max(len(pre)-afterSamples, 0)
+				}
+				if got >= samplesIn(wakeAudioMin) {
 					// The word's tail, heard after the detection, is the wake word's too (wakeAudioTail).
 					wakeSamples = got + min(samplesIn(tail), afterSamples)
 					audioCtx, cancelAudio := context.WithCancel(context.Background())
@@ -1546,7 +1592,6 @@ func (c *conversation) start(n nextTurn) (started bool) {
 						cancel:      cancelAudio,
 						done:        audioDone,
 					}
-					prob, cutoff := c.crossingFor(slot, c.opened)
 					bytes := uint32(wakeSamples * 2)
 					var bytes2 uint32
 					if lv != nil {
@@ -1558,8 +1603,8 @@ func (c *conversation) start(n nextTurn) (started bool) {
 						id:          c.wordID(slot),
 						audioBytes:  bytes,
 						audioBytes2: bytes2,
-						probability: prob,
-						cutoff:      cutoff,
+						probability: cr.probability,
+						cutoff:      cr.cutoff,
 					}
 					id := c.turn.ID()
 					c.send("start", func() error {
@@ -1586,6 +1631,19 @@ func (c *conversation) start(n nextTurn) (started bool) {
 			}
 		} else {
 			c.send("start", func() error { return be.Start(asked) })
+		}
+	}
+	if preAudio == nil && cr.addon && !n.continued {
+		// Plain start for an add-on wake word (wake word audio off, direct/realtime backend, or
+		// clamped below wakeAudioMin): slice history starting cleanly at the reported end sample so
+		// speech said during arbitration is kept without leaking the wake word into speech-to-text.
+		frames, pre, _, _, unlisten := c.listenSample("turn", cr.endSample)
+		preAudio = &preOpenedAudio{
+			frames:   frames,
+			pre:      pre,
+			unlisten: unlisten,
+			lv:       c.assistLeveler(be),
+			at:       c.now(),
 		}
 	}
 	if !c.stopsAtOnce() {
@@ -2134,10 +2192,9 @@ func (c *conversation) phraseFor(slot int) (string, bool) {
 		return "", false
 	}
 
-	// From what is on disk, because a slot is only active once its model loaded, and the advertised list
-	// is not kept anywhere to be read.
+	// Look up in AssistantModels so live add-on wake words report their registered phrase too.
 	id := words[slot]
-	if m, ok := wake.Find(wake.Lib().Ours(), id); ok {
+	if m, ok := wake.Find(wake.Lib().AssistantModels(), id); ok {
 		return m.Phrase, true
 	}
 	return id, true
@@ -2274,6 +2331,15 @@ func (c *conversation) listenHistory(name string, d time.Duration) (<-chan []int
 		return c.listen(name, d)
 	}
 	return c.source.ListenHistory(name, d)
+}
+
+// listenSample reads microphone history starting at monotonic sample position fromSample and
+// subscribes to live frames atomically.
+func (c *conversation) listenSample(name string, fromSample uint64) (<-chan []int16, []int16, uint64, uint64, func()) {
+	if c.listenFromSample != nil {
+		return c.listenFromSample(name, fromSample)
+	}
+	return c.source.ListenFromSample(name, fromSample)
 }
 
 // startAudio begins sending microphone frames. The streamer only reads, so it needs no coordination
@@ -2899,26 +2965,53 @@ func SavedWakeWords(models []wake.Model) []string { return activeWakeWords(model
 // activeWakeWords is the per-slot selection the user last made, filtered to what the device can
 // actually load. Home Assistant takes it as authoritative, so claiming a model that is not here would
 // leave a slot looking armed and deaf.
+//
+// When slot 0's saved word is currently unavailable (for example an add-on wake word while the add-on
+// is starting, stopped, or crashed), slot 0 falls back to a built-in model so the device keeps hearing
+// wakes while slot 1 stays in slot 1. Slot 1 being unavailable leaves slot 1 off.
 func activeWakeWords(models []wake.Model, slots int) []string {
 	saved := config.Get().Wake
-	var active []string
+	slotIDs := make([]string, slots)
 	for i := range slots {
 		if id := saved.Slot(i).ID; id != "" {
 			if _, ok := wake.Find(models, id); ok {
-				active = append(active, id)
+				slotIDs[i] = id
 			}
 		}
 	}
 
-	// Nothing chosen yet: start listening for something rather than nothing, or a fresh device looks
-	// broken until the user finds the select. The shipped default when it is installed, and otherwise
-	// whatever this device does have — a device carrying one model somebody copied on should listen for
-	// that one rather than for nothing. "No wake word" chosen on purpose stays chosen.
-	if len(active) == 0 && !saved.NoneChosen {
-		if m, ok := wake.Find(models, wake.DefaultModel); ok {
-			active = []string{m.ID}
-		} else if len(models) > 0 {
-			active = []string{models[0].ID}
+	if slots > 0 && slotIDs[0] == "" && !saved.NoneChosen {
+		used := func(id string) bool {
+			for i := 1; i < slots; i++ {
+				if slotIDs[i] == id {
+					return true
+				}
+			}
+			return false
+		}
+		if m, ok := wake.Find(models, wake.DefaultModel); ok && !used(m.ID) {
+			slotIDs[0] = m.ID
+		} else {
+			for _, m := range models {
+				if m.Kind != wake.KindAddon && !used(m.ID) {
+					slotIDs[0] = m.ID
+					break
+				}
+			}
+		}
+		if slotIDs[0] == "" {
+			if m, ok := wake.Find(models, wake.DefaultModel); ok {
+				slotIDs[0] = m.ID
+			} else if len(models) > 0 {
+				slotIDs[0] = models[0].ID
+			}
+		}
+	}
+
+	var active []string
+	for _, id := range slotIDs {
+		if id != "" {
+			active = append(active, id)
 		}
 	}
 	return active

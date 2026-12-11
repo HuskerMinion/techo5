@@ -770,7 +770,7 @@ func pickerForRaw(id string, sv sheetView) (pickerView, bool) {
 	case "wakeword":
 		p := pickerView{title: tr("wake_word"), cur: -1}
 		cur := config.Get().Wake.Slot(0).ID
-		for i, m := range wake.Lib().Ours() {
+		for i, m := range wake.Lib().AssistantModels() {
 			p.opts = append(p.opts, cmpOr(m.Phrase, strings.ReplaceAll(m.ID, "_", " ")))
 			if m.ID == cur {
 				p.cur = i
@@ -1036,7 +1036,7 @@ func (d *Display) choose(id string, i int) {
 			d.openPicker("calpopcals")
 		}
 	case "wakeword":
-		if models := wake.Lib().Ours(); i < len(models) {
+		if models := wake.Lib().AssistantModels(); i < len(models) {
 			id := models[i].ID
 			safe.Go("wake word from the screen", func() { voice.Get().ChooseWakeWord(id) })
 		}

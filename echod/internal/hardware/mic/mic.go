@@ -70,6 +70,7 @@ type Source struct {
 	aspActiveChanged func(config.ASPMode)
 	aspNotify        chan struct{} // wakes notifyASPActive; made with the first change
 	listeners        map[int]*listener
+	stamped          map[int]*stampedListener
 	raw              map[int]chan []byte
 	next             int
 
@@ -148,6 +149,7 @@ func New() *Source {
 	mixer, mixing := NewMixer(config.Get().Microphone.Mixing)
 	s := &Source{
 		listeners:   map[int]*listener{},
+		stamped:     map[int]*stampedListener{},
 		aspSelected: config.ASPBuiltin,
 		aspActive:   config.ASPBuiltin,
 		aspOpen: func(ctx context.Context, d asp.Descriptor) (aspProcess, error) {
@@ -295,6 +297,39 @@ type listener struct {
 	ch      chan []int16
 	dropped uint64
 	told    uint64
+}
+
+type stampedListener struct {
+	name    string
+	ch      chan StampedFrame
+	dropped uint64
+	told    uint64
+}
+
+// ListenStamped returns a channel of mono frames tagged with their monotonic history sample position
+// and capture time, plus a function that stops the subscription.
+func (s *Source) ListenStamped(name string) (<-chan StampedFrame, func()) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	l := &stampedListener{name: name, ch: make(chan StampedFrame, 8)}
+	id := s.next
+	s.next++
+	if s.stamped == nil {
+		s.stamped = map[int]*stampedListener{}
+	}
+	s.stamped[id] = l
+
+	return l.ch, func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if was, ok := s.stamped[id]; ok {
+			delete(s.stamped, id)
+			close(was.ch)
+			if lost := was.dropped - was.told; lost > 0 {
+				slog.Warn("listener behind", "who", was.name, "frames", lost, "total", was.dropped)
+			}
+		}
+	}
 }
 
 // Listen returns a channel of mono frames and a function that stops the subscription. The name is
@@ -458,6 +493,15 @@ func (s *Source) reportDrops() {
 		slog.Warn("listener behind", "who", l.name, "frames", since,
 			"per_second", float64(since)/dropReport.Seconds(), "total", l.dropped)
 	}
+	for _, l := range s.stamped {
+		since := l.dropped - l.told
+		if since == 0 {
+			continue
+		}
+		l.told = l.dropped
+		slog.Warn("listener behind", "who", l.name, "frames", since,
+			"per_second", float64(since)/dropReport.Seconds(), "total", l.dropped)
+	}
 }
 
 // broadcast hands the frame to every listener, dropping it for any that is behind. The mono mix is
@@ -562,7 +606,7 @@ func (s *Source) broadcastSelected(raw []byte, cut bool, external *aspResponse) 
 	// Stock DSP and sensors above always process stock data; one final
 	// synchronized selection governs all history, wake, STT and mono listeners.
 	frame = s.aspFrameLocked(external, frame)
-	s.remember(frame)
+	pos := s.remember(frame)
 	spectrum.Mic.Push(frame)
 
 	for _, l := range s.listeners {
@@ -571,6 +615,17 @@ func (s *Source) broadcastSelected(raw []byte, cut bool, external *aspResponse) 
 		default:
 			l.dropped++
 			s.dropped.Add(1)
+		}
+	}
+	if len(s.stamped) > 0 {
+		sf := StampedFrame{Samples: frame, SamplePos: pos, At: time.Now()}
+		for _, l := range s.stamped {
+			select {
+			case l.ch <- sf:
+			default:
+				l.dropped++
+				s.dropped.Add(1)
+			}
 		}
 	}
 
@@ -607,6 +662,11 @@ func (s *Source) DroppedBy(name string) uint64 {
 	defer s.mu.Unlock()
 	var n uint64
 	for _, l := range s.listeners {
+		if l.name == name {
+			n += l.dropped
+		}
+	}
+	for _, l := range s.stamped {
 		if l.name == name {
 			n += l.dropped
 		}

@@ -50,7 +50,7 @@ func speakerSection(w http.ResponseWriter, token string) {
 	louder := c.Speaker.LouderSpeech
 	fmt.Fprintf(w, `<p><label><input type="checkbox" name="louder" value="yes" style="width:auto"%s> %s</label><input type="hidden" name="was_louder" value="%t"></p>`, checkedIf(louder), tr("web_speaker_louder_speech"), louder)
 
-	if models := wake.Lib().Ours(); len(models) > 0 {
+	if models := wake.Lib().AssistantModels(); len(models) > 0 {
 		cur := c.Wake.Slot(0).ID
 		fmt.Fprintf(w, `<label for="wakeword">%s</label><select id="wakeword" name="wakeword">`, tr("web_speaker_wake_word"))
 		// What is in force now is always the one shown, even when it is none of these (off, or a word
@@ -203,7 +203,7 @@ func saveSpeaker(r *http.Request) string {
 	// Off is shown, but not chosen here: the page offers words, and the screen or Home Assistant turns it off.
 	if v, ok := changed(r, "wakeword"); ok && v != "" {
 		known := false
-		for _, m := range wake.Lib().Ours() {
+		for _, m := range wake.Lib().AssistantModels() {
 			known = known || m.ID == v
 		}
 		if !known {

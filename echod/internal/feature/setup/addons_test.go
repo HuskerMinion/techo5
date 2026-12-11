@@ -338,6 +338,21 @@ func TestSoundToneConsentText(t *testing.T) {
 	}
 }
 
+// wake.detect's consent line matches the agreed text word for word and is drawn in bold (#866).
+func TestWakeDetectConsentText(t *testing.T) {
+	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	_ = config.Set().Screen().Language("en")
+	want := "Adds wake words to this device and starts a voice turn when a wake word you chose from it is heard."
+	if got := capabilityLine("wake.detect", catalog.Version{}); got != want {
+		t.Errorf("wake.detect consent text = %q, want %q", got, want)
+	}
+	w := httptest.NewRecorder()
+	addonsCapabilities(w, catalog.Version{Capabilities: []string{"mic.listen", "wake.detect"}})
+	if !strings.Contains(w.Body.String(), "<strong>"+want+"</strong>") {
+		t.Errorf("wake.detect is not rendered in bold:\n%s", w.Body.String())
+	}
+}
+
 // Each installed add-on row carries a colored status dot with a matching word beside it (and the
 // same word on aria-label and title): red for problems, blue for updates, green for running, gray
 // for stopped/starting/restarting; red wins over blue, blue wins over green.

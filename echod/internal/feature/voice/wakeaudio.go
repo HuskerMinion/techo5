@@ -72,10 +72,16 @@ type wakeStart struct {
 }
 
 // wakeCrossing is the score and cutoff a wake word slot crossed at, kept briefly until its turn opens.
+// For an add-on wake word (wake1), addon is true, endSample is the exact monotonic history sample
+// boundary reported via mic.sock seq+offset, and tail says whether Home Assistant wake word audio
+// should wait for wakeAudioTail past endSample.
 type wakeCrossing struct {
 	probability float32
 	cutoff      float32
 	at          time.Time
+	addon       bool
+	endSample   uint64
+	tail        bool
 }
 
 // preOpenedAudio is a turn's history and live-frame subscription taken in start before queueing the
@@ -100,6 +106,13 @@ func (v *Voice) WakeCrossed(slot int, probability, cutoff float64, at time.Time)
 	v.turn.wakeCrossed(slot, probability, cutoff, at)
 }
 
+// WakeCrossedAddon records a wake1 add-on detection for slot with its exact monotonic history
+// sample boundary (endSample) and tail flag so the turn slices wake word and command audio at the
+// exact reported PCM offset.
+func (v *Voice) WakeCrossedAddon(slot int, probability, cutoff float64, endAt time.Time, endSample uint64, tail bool) {
+	v.turn.wakeCrossedAddon(slot, probability, cutoff, endAt, endSample, tail)
+}
+
 func (c *conversation) wakeCrossed(slot int, probability, cutoff float64, at time.Time) {
 	c.crossingMu.Lock()
 	defer c.crossingMu.Unlock()
@@ -113,23 +126,54 @@ func (c *conversation) wakeCrossed(slot int, probability, cutoff float64, at tim
 	}
 }
 
-// crossingFor returns the crossing score and cutoff recorded for slot near at, or zeros when none
-// matches.
-func (c *conversation) crossingFor(slot int, at time.Time) (probability, cutoff float32) {
+func (c *conversation) wakeCrossedAddon(slot int, probability, cutoff float64, endAt time.Time, endSample uint64, tail bool) {
+	c.crossingMu.Lock()
+	defer c.crossingMu.Unlock()
+	if c.crossings == nil {
+		c.crossings = map[int]wakeCrossing{}
+	}
+	c.crossings[slot] = wakeCrossing{
+		probability: float32(probability),
+		cutoff:      float32(cutoff),
+		at:          endAt,
+		addon:       true,
+		endSample:   endSample,
+		tail:        tail,
+	}
+}
+
+// crossingEntryFor consumes and returns the wakeCrossing recorded for slot near at.
+func (c *conversation) crossingEntryFor(slot int, at time.Time) (wakeCrossing, bool) {
 	c.crossingMu.Lock()
 	defer c.crossingMu.Unlock()
 	cr, ok := c.crossings[slot]
 	if !ok || cr.at.IsZero() {
-		return 0, 0
+		return wakeCrossing{}, false
 	}
 	d := at.Sub(cr.at)
 	if d < 0 {
 		d = -d
 	}
-	if d > crossingWindow {
-		return 0, 0
+	window := crossingWindow
+	if cr.addon {
+		// An add-on report may anchor up to 4 s behind now, plus up to ~2.2 s of nearest-device
+		// arbitration; keep the crossing alive through both inside mic.Held (10 s).
+		window = 8 * time.Second
+	}
+	if d > window {
+		return wakeCrossing{}, false
 	}
 	delete(c.crossings, slot)
+	return cr, true
+}
+
+// crossingFor returns the crossing score and cutoff recorded for slot near at, or zeros when none
+// matches.
+func (c *conversation) crossingFor(slot int, at time.Time) (probability, cutoff float32) {
+	cr, ok := c.crossingEntryFor(slot, at)
+	if !ok {
+		return 0, 0
+	}
 	return cr.probability, cr.cutoff
 }
 

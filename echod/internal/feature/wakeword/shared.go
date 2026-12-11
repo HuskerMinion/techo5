@@ -1,6 +1,11 @@
 package wakeword
 
-import "regexp"
+import (
+	"regexp"
+	"strings"
+
+	"github.com/HuskerMinion/techo5/echod/internal/lib/wake"
+)
 
 // trialSuffix is the version a trial build of a word carries at the end of its ID or name: "Hey Alfred
 // v8test", "hey_alfred_v7test", "okay_nabu_v2".
@@ -10,6 +15,12 @@ var trialSuffix = regexp.MustCompile(`(?i)[\s_-]+v[0-9]+[a-z]*$`)
 // matching another device's confirmed wake to its own, #832): its ID without a trial version on the end,
 // so a house trying a new version of its word on one device still has one word to share. Compared by ID, a
 // kitchen on "Hey Alfred v8test" and the rest on v7test each took the word for theirs alone, and two or
-// more of them answered (seen 2026-12-06). Nothing else changes: an ID with no version on the end is the
-// same as it was, so a device on an older release still matches it.
-func SharedName(id string) string { return trialSuffix.ReplaceAllString(id, "") }
+// more of them answered (seen 2026-12-06). Add-on wake words (addon_<addon>_<word>) are kept intact so
+// nearest-device arbitration always matches them by exact id. Nothing else changes: an ID with no
+// version on the end is the same as it was, so a device on an older release still matches it.
+func SharedName(id string) string {
+	if strings.HasPrefix(id, wake.AddonPrefix) {
+		return id
+	}
+	return trialSuffix.ReplaceAllString(id, "")
+}

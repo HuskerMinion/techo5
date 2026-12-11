@@ -156,10 +156,13 @@ func runFake(manifest, values, socket, family string, program []string, in io.Re
 	fm := newFakeMic(d, micSamples)
 	s.SetMic(fm)
 	defer fm.close()
+	fw := newFakeWake(d)
+	d.wake = fw
+	s.SetWake(fw)
 	path, err := s.Open(serve.Grant{ID: m.ID, UID: uid, Caps: m.Capabilities, Commands: m.Commands, Entities: m.Entities,
 		Settings: m.Settings, Files: m.Files, BinDir: filepath.Dir(manifest), HARead: m.HARead, HACall: m.HACall,
 		Libraries: libUses, FaceTime: m.Face != nil && m.Face.Time, Looks: m.Looks,
-		Levels: []string{addonapi.LevelDevice1, addonapi.LevelSound1, addonapi.LevelFace1, addonapi.LevelRadio1, addonapi.LevelLook1, addonapi.LevelMic1}}) // as a listing that requires device1, sound1, face1, radio1, look1 and mic1 would be
+		Levels: []string{addonapi.LevelDevice1, addonapi.LevelSound1, addonapi.LevelFace1, addonapi.LevelRadio1, addonapi.LevelLook1, addonapi.LevelMic1, addonapi.LevelWake1}}) // as a listing that requires device1, sound1, face1, radio1, look1, mic1 and wake1 would be
 	if err != nil {
 		return err
 	}
@@ -229,6 +232,9 @@ type fake struct {
 	// The built-in radio (radio1, radio.go), as the add-on or the keyboard drives it.
 	radioStations []addonapi.RadioStation
 	radio         addonapi.RadioState
+
+	// Add-on wake words (wake1, wake.go), as registered by the add-on and selected from the keyboard.
+	wake *fakeWake
 }
 
 type fakeTimer struct {
@@ -597,6 +603,8 @@ const help = `the keyboard's commands:
   voice heard WORDS     the words heard in this turn, for an add-on granted voice.transcripts
   voice reply WORDS     the reply in this turn, likewise
   voice turn WORDS      a whole turn: listening, thinking with WORDS heard, replying "Done." (then with audio), then idle, and its turn event
+  select ID [1|2]       select a registered add-on wake word in slot 1 (default) or 2 and send wake.active
+  unselect [ID|1|2]     clear one wake word slot (or all slots) and send wake.active
   nearmiss WORD PEAK [CUTOFF] a wake word came close (near_miss, to an add-on granted voice.events)
   button NAME [PRESS]   a button is pressed: action, mute, volume_down or volume_up; press, hold, long_hold,
                         double_press or triple_press (to an add-on granted buttons)
@@ -703,6 +711,8 @@ func (d *fake) keyboard(in io.Reader, m catalog.Manifest) error {
 			d.radioKeys(rest)
 		case "voice":
 			d.voiceKeys(rest)
+		case "select", "unselect":
+			d.wake.keys(verb, rest)
 		case "button", "nearmiss", "state", "alarm", "locale", "shutdown":
 			d.deviceKeys(verb, rest)
 		case "ha", "actions", "calls":

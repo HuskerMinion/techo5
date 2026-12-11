@@ -177,7 +177,7 @@ func pressOwned() bool {
 // What the device can hear is not stored — it is worked out on every configuration request, because
 // models arrive and are deleted while the device runs.
 func build() *Voice {
-	ours := wake.Lib().Ours()
+	ours := wake.Lib().AssistantModels()
 	active := activeWakeWords(ours, wakeword.Slots)
 
 	v := &Voice{
@@ -463,6 +463,10 @@ func (v *Voice) open(slot int, woke bool, at time.Time, heard wakeClarity, chime
 // Busy reports whether a turn is running, for anything that has to leave the speaker alone while one
 // is.
 func (v *Voice) Busy() bool { return v.turn.Busy() }
+
+// Listening reports whether a voice turn is currently listening to the microphone. While listening,
+// a reported add-on wake word is part of the user's command and is ignored rather than interrupting.
+func (v *Voice) Listening() bool { return v.turn.Phase() == phaseListening }
 
 // Interruptible reports whether a wake word heard now takes the turn over: thinking or replying. While
 // listening, one is part of what is being said and is ignored (conversation.start).

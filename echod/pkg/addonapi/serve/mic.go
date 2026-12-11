@@ -148,6 +148,43 @@ func (r *micRing) close() {
 	}
 }
 
+// micSeqEntry maps one mic.sock frame sequence number to the monotonic history sample position of
+// its first sample and the wall-clock time the frame was published.
+type micSeqEntry struct {
+	seq       uint64
+	samplePos uint64
+	at        time.Time
+}
+
+// micSeqRing remembers the last WakeSeqRingFrames frames pushed to one add-on on mic.sock so
+// wake.report can validate sequence numbers and slice the exact history sample offset.
+type micSeqRing struct {
+	entries   [addonapi.WakeSeqRingFrames]micSeqEntry
+	latestSeq uint64
+	latestAt  time.Time
+}
+
+func (r *micSeqRing) record(seq, samplePos uint64, at time.Time) {
+	r.entries[seq%addonapi.WakeSeqRingFrames] = micSeqEntry{seq: seq, samplePos: samplePos, at: at}
+	r.latestSeq = seq
+	r.latestAt = at
+}
+
+func (r *micSeqRing) lookup(seq uint64) (micSeqEntry, bool) {
+	if seq == 0 {
+		return micSeqEntry{}, false
+	}
+	e := r.entries[seq%addonapi.WakeSeqRingFrames]
+	if e.seq != seq {
+		return micSeqEntry{}, false
+	}
+	return e, true
+}
+
+func (r *micSeqRing) clear() {
+	*r = micSeqRing{}
+}
+
 // micState holds one add-on's room audio socket, active stream connection, ring buffer, and flow
 // state, guarded by the server's mu.
 type micState struct {
@@ -158,6 +195,7 @@ type micState struct {
 	wanted    bool // add-on called mic.start and has not called mic.stop
 	flowing   bool // wanted && !muted
 	seq       uint64
+	seqRing   micSeqRing
 	stateSent bool
 	lastState addonapi.MicState
 }
@@ -229,6 +267,9 @@ func (s *Server) MicMuted(muted bool) {
 	s.mu.Lock()
 	s.micMuted = muted
 	for _, a := range s.addons {
+		if muted {
+			a.mic.seqRing.clear()
+		}
 		if !a.mic.wanted {
 			continue
 		}
@@ -255,12 +296,35 @@ func (s *Server) MicMuted(muted bool) {
 	s.notifyMicActiveLocked(sink, ids)
 }
 
+// MicDrain discards queued frames and clears every add-on's sequence-number ring without changing
+// mic.start state. Called when audio is withheld for a phone call or software cut so an add-on
+// cannot receive queued pre-call frames or report wakes against them.
+func (s *Server) MicDrain() {
+	s.mu.Lock()
+	for _, a := range s.addons {
+		if a.mic.ring != nil {
+			a.mic.ring.drain()
+		}
+		a.mic.seqRing.clear()
+	}
+	s.mu.Unlock()
+}
+
 // PushMicFrame enqueues one 20 ms frame (320 samples at 16 kHz mono) to every add-on currently
 // receiving room audio. It never blocks on socket I/O and drops frames for any add-on whose
 // 16-frame ring is full. While muted, it does nothing.
 func (s *Server) PushMicFrame(samples []int16, flags uint16) {
+	s.PushMicFrameAt(samples, flags, 0, s.Now())
+}
+
+// PushMicFrameAt enqueues one 20 ms frame tagged with its monotonic history sample position and
+// capture time so wake.report can map mic.sock sequence numbers back to exact PCM boundaries.
+func (s *Server) PushMicFrameAt(samples []int16, flags uint16, samplePos uint64, capturedAt time.Time) {
 	if len(samples) != addonapi.MicFrameSamples {
 		return
+	}
+	if capturedAt.IsZero() {
+		capturedAt = s.Now()
 	}
 	s.mu.Lock()
 	if s.micMuted {
@@ -272,8 +336,8 @@ func (s *Server) PushMicFrame(samples []int16, flags uint16) {
 			continue
 		}
 		a.mic.seq++
-		if a.mic.ring != nil {
-			a.mic.ring.push(a.mic.seq, flags, samples)
+		if a.mic.ring != nil && a.mic.ring.push(a.mic.seq, flags, samples) {
+			a.mic.seqRing.record(a.mic.seq, samplePos, capturedAt)
 		}
 	}
 	s.mu.Unlock()
@@ -345,6 +409,7 @@ func (s *Server) micOp(c *conn, req addonapi.Request) (any, error) {
 		}
 		a.mic.wanted = false
 		a.mic.flowing = false
+		a.mic.seqRing.clear()
 		if a.mic.ring != nil {
 			a.mic.ring.drain()
 		}
@@ -436,6 +501,7 @@ func (s *Server) serveMicConn(a *addon, nc net.Conn) {
 	gen := a.mic.connGen
 	a.mic.conn = nc
 	a.mic.ring = ring
+	a.mic.seqRing.clear()
 	s.mu.Unlock()
 
 	if oldRing != nil {
@@ -451,6 +517,7 @@ func (s *Server) serveMicConn(a *addon, nc net.Conn) {
 		if a.mic.connGen == gen {
 			a.mic.conn = nil
 			a.mic.ring = nil
+			a.mic.seqRing.clear()
 		}
 		s.mu.Unlock()
 	}()
@@ -502,6 +569,7 @@ func (s *Server) micClearLocked(a *addon) (net.Conn, *micRing) {
 	a.mic.ring = nil
 	a.mic.wanted = false
 	a.mic.flowing = false
+	a.mic.seqRing.clear()
 	a.mic.stateSent = false
 	return conn, ring
 }
@@ -536,6 +604,7 @@ func (s *Server) micClose(a *addon) {
 	a.mic.ring = nil
 	a.mic.wanted = false
 	a.mic.flowing = false
+	a.mic.seqRing.clear()
 	ids := s.micListenersLocked()
 	sink := s.mic
 	s.mu.Unlock()

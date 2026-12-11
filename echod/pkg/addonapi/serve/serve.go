@@ -181,6 +181,7 @@ type Server struct {
 	radioWatch        radioWatch
 	mic               Mic  // room audio; nil without microphones (SetMic)
 	micMuted          bool // true while the device's microphones are muted
+	wake              Wake // add-on wake words; nil without wake1 support (SetWake)
 	voice             voiceFeed
 	device            deviceFeed
 
@@ -190,6 +191,7 @@ type Server struct {
 	faceMu    sync.Mutex // serializes SetFaceState compute, flush and face.state emits
 	micMu     sync.Mutex // serializes mic state transitions and Mic.ActiveChanged calls
 	micActive []string   // last active listener IDs sent to Mic.ActiveChanged
+	wakeMu    sync.Mutex // serializes wake.register, wake.unregister, and disconnect Drop calls
 
 	logs logLimit
 }
@@ -229,6 +231,8 @@ type addon struct {
 	plays      bucket             // media.play
 	radioPlays bucket             // radio.play
 	toneSets   bucket             // tone.set
+	wakeReg    bucket             // wake.register and wake.unregister together
+	wakeRep    bucket             // wake.report
 	timerMu    sync.Mutex         // held across the count and the start, so connections cannot pass MaxTimers together
 
 	holds    map[string]*hold
@@ -333,6 +337,8 @@ func (s *Server) Open(g Grant) (string, error) {
 		plays:      bucket{rate: 1 / addonapi.MediaPlayEvery.Seconds(), burst: addonapi.MediaPlayBurst},
 		radioPlays: bucket{rate: 1 / addonapi.RadioPlayEvery.Seconds(), burst: addonapi.RadioPlayBurst},
 		toneSets:   bucket{rate: addonapi.ToneSetsPerSecond, burst: addonapi.ToneSetBurst},
+		wakeReg:    bucket{rate: 1 / addonapi.WakeRegisterEvery.Seconds(), burst: addonapi.WakeRegisterBurst},
+		wakeRep:    bucket{rate: 1 / addonapi.WakeReportEvery.Seconds(), burst: addonapi.WakeReportBurst},
 		screen:     screenState{opens: bucket{rate: 1 / addonapi.ScreenOpenEvery.Seconds(), burst: addonapi.ScreenOpenBurst}},
 		ha:         haWatch{calls: bucket{rate: 1 / addonapi.HACallEvery.Seconds(), burst: addonapi.HACallBurst}},
 		lib:        libraryState{ln: libLn},
@@ -390,6 +396,7 @@ func (s *Server) Close(id string) {
 	s.haClose(a)
 	s.libraryClose(a)
 	s.radioClose()
+	s.wakeDrop(a, true)
 	s.micClose(a)
 	_ = os.Remove(filepath.Join(a.dir, SocketName))
 	_ = os.Remove(filepath.Join(a.dir, AudioSocketName))
@@ -583,6 +590,7 @@ func (c *conn) close() {
 			c.s.skinDrop(c.a)
 			c.s.toneDrop(c.a)
 			c.s.libraryDrop(c.a)
+			c.s.wakeDrop(c.a, false)
 			c.s.micDrop(c.a)
 		}
 	})
