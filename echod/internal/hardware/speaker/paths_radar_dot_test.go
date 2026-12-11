@@ -235,28 +235,19 @@ func TestRadarCurve(t *testing.T) {
 	}
 }
 
-// On the dot build, init wires tonePeakCap to cap system tones on radar alone and leave the Dot 2nd
-// gen uncapped.
-func TestRadarTonePeakCapWiredInInit(t *testing.T) {
+// On the dot build, init wires the tone ceiling to the Echo 2nd gen alone, a feedback tone's level at
+// step 28, and leaves the Dot 2nd gen with none.
+func TestRadarToneCeilingWiredInInit(t *testing.T) {
 	was := layout.Board
 	t.Cleanup(func() { layout.Board = was })
 
-	capLimit := int(math.Round(radarTonePeak * math.MaxInt16))
-
 	layout.Board = "radar"
-	if got := tonePeakCap(); got != radarTonePeak {
-		t.Fatalf("radar tonePeakCap = %g, want %g", got, radarTonePeak)
+	if got := toneCeilingStep(); got != 28 {
+		t.Fatalf("radar toneCeilingStep = %d, want 28", got)
 	}
-	if peak := tonePeak(tone(ToneVolume[0], toneLevel)); peak == 0 || peak > capLimit {
-		t.Errorf("radar volume tone peaked at %d, want within (0, %d]", peak, capLimit)
-	}
-
 	layout.Board = "biscuit"
-	if got := tonePeakCap(); got != 0 {
-		t.Fatalf("biscuit tonePeakCap = %g, want 0", got)
-	}
-	if peak := tonePeak(tone(ToneVolume[0], toneLevel)); peak <= capLimit {
-		t.Errorf("biscuit volume tone peaked at %d, expected above radar cap %d", peak, capLimit)
+	if got := toneCeilingStep(); got != 0 {
+		t.Fatalf("biscuit toneCeilingStep = %d, want 0", got)
 	}
 }
 

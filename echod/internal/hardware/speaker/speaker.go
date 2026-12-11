@@ -1870,13 +1870,17 @@ func clamp(v int32) int16 {
 	return int16(v)
 }
 
-// toneCapAt is the peak cap a tone or ring sounding now takes: the board's (tonePeakCap) only while
-// the output is the internal speaker (not a line-out or Bluetooth) and the media, reply, call or
-// ringing bell step it can go out at (step included) is at the board's top-limit step or above (#951: the
-// Echo 2nd gen's supply browns out only at steps 29 and 30). 0 means uncapped.
+// toneCapAt is the peak a tone or ring sounding now may have, as a share of full scale, so that it
+// goes out no louder than the board's tone ceiling: a feedback tone's level (toneLevel) at the
+// board's ceiling step (toneCeilingStep; #951, the Echo 2nd gen's supply browns out above it). That
+// is toneLevel times the ceiling step's gain over the gain of the step the sound can go out at, the
+// highest of the media, reply, call and ringing bell steps (step included): under the ceiling step it
+// is above toneLevel, so a feedback tone is untouched there and only a louder sound is held, and from
+// the ceiling step up every tone comes out at the ceiling. The output level therefore never falls as
+// the volume rises. Only on the internal speaker (not a line-out or Bluetooth); 0 means uncapped.
 func (p *Player) toneCapAt(step int) float64 {
-	peak, least := tonePeakCap(), topLimitStep()
-	if peak <= 0 || least <= 0 || p.sink.Load() != nil {
+	ceiling := toneCeilingStep()
+	if ceiling <= 0 || p.sink.Load() != nil {
 		return 0
 	}
 	if out := p.Output(); out != OutputSpeaker && out != OutputBoth {
@@ -1885,19 +1889,36 @@ func (p *Player) toneCapAt(step int) float64 {
 	media := int(p.step.Load())
 	queue, under := p.laneSteps(media)
 	// The bell's step counts only while it rings: it is kept after a ring ends, and a chime long after
-	// an alarm at step 30 must not stay capped. Bell passes its own step in.
+	// an alarm at step 30 must not stay held to it. Bell passes its own step in.
 	bell := 0
 	if p.ringing.Load() {
 		bell = int(p.bellStep.Load())
 	}
-	if max(step, media, queue, under, bell) < least {
-		return 0
+	at, top := p.frontGain(max(step, media, queue, under, bell)), p.frontGain(ceiling)
+	if at <= 0 || top <= 0 {
+		return 0 // silent at this step, or a curve with nothing at the ceiling step to hold to
 	}
-	return peak
+	return toneLevel * top / at
 }
 
-// CapRing returns pcm held to the tone cap when one applies now (toneCapAt), scaled as a whole so the
-// ring keeps its shape, or pcm itself when none does or it is already under the cap. Rings go out by
+// frontGain is the linear gain a step plays at on the internal speaker now: the curve in front of the
+// tuning while the tuning is on and has one (the unit's own VolumeCurves.xml on the Echo 2nd gen),
+// the board's usual curve otherwise, as the write loop has it.
+func (p *Player) frontGain(step int) float64 {
+	step = max(0, min(step, VolumeSteps))
+	if p.hasTuning() && p.on.Load() {
+		if curve := p.inFront(); curve != nil {
+			if curve[step] <= mute {
+				return 0
+			}
+			return math.Pow(10, curve[step]/20)
+		}
+	}
+	return float64(gainForStep(p.Output(), step))
+}
+
+// CapRing returns pcm held to the tone ceiling where the board has one (toneCapAt), scaled as a whole
+// so the ring keeps its shape, or pcm itself when there is none or it is already under it. Rings go out by
 // PlayVoice or Play, outside the tones' path, and are looked at again each cycle.
 func (p *Player) CapRing(pcm []int16) []int16 {
 	peak := p.toneCapAt(0)

@@ -642,7 +642,7 @@ func TestTopLimiterZeroAllocs(t *testing.T) {
 	}
 }
 
-// Sources that never pass through tone()'s radarTonePeak cap — call rings played by PlayVoice, an
+// Sources that never pass through the tones' ceiling — call rings played by PlayVoice, an
 // owner's raw ClipIntercomRing.OwnSamples played by Play, the diagnostics VoiceSweep played by
 // PlayVoice, and overlapping capped tones summing in Overlay/Bell — all pass through Player.fill
 // and are held to topLimitCeiling at steps 29 and 30 on radar while staying unlimited on other
@@ -653,7 +653,7 @@ func TestTopLimiterHoldsUncappedSourcesAtSteps29And30(t *testing.T) {
 		hopFrames    = Rate / 100 // 10 ms hop
 		settleFrames = 150 * Rate / 1000
 	)
-	capLimit := int(math.Round(radarTonePeak * math.MaxInt16))
+	capLimit := int(math.Round(halfTone * math.MaxInt16))
 	extra := periodsForMs(50)
 
 	settledPeakRMS := func(t *testing.T, out []int16) float64 {
@@ -676,8 +676,6 @@ func TestTopLimiterHoldsUncappedSourcesAtSteps29And30(t *testing.T) {
 			v := 0.5*math.Sin(2*math.Pi*660*tm) + 0.5*math.Sin(2*math.Pi*880*tm)
 			ring[i] = int16(9000 * env * v)
 		}
-
-		withTonePeakCap(t, radarTonePeak)
 
 		run := func(limitStep, mediaStep, callOff int) (queuedPeak int, peakRMS float64, idle bool) {
 			withTopLimitStep(t, limitStep)
@@ -732,7 +730,6 @@ func TestTopLimiterHoldsUncappedSourcesAtSteps29And30(t *testing.T) {
 		dir := ownSounds(t)
 		writeSineWAV(t, filepath.Join(dir, "intercom_ring.wav"), 1000, 880, 1.0)
 
-		withTonePeakCap(t, radarTonePeak)
 		mono := ClipIntercomRing.OwnSamples()
 		if len(mono) == 0 {
 			t.Fatal("ClipIntercomRing.OwnSamples returned empty")
@@ -789,7 +786,6 @@ func TestTopLimiterHoldsUncappedSourcesAtSteps29And30(t *testing.T) {
 	// (matching feature/diag/diag.go playback).
 	t.Run("diagnostics_voice_sweep", func(t *testing.T) {
 		sweep := VoiceSweep()
-		withTonePeakCap(t, radarTonePeak)
 
 		run := func(limitStep, step int, inVolDB float64) (queuedPeak int, peakRMS float64, idle bool) {
 			withTopLimitStep(t, limitStep)
@@ -836,12 +832,13 @@ func TestTopLimiterHoldsUncappedSourcesAtSteps29And30(t *testing.T) {
 	// 4. Overlapping capped tones summing in Overlay (rapid Vol+ taps 28->30) and across the
 	// Overlay/Bell mix.
 	t.Run("overlapped_tones_overlay_and_bell", func(t *testing.T) {
-		withTonePeakCap(t, radarTonePeak)
+		withTonePeakCap(t, halfTone)
+		withToneCeilingStep(t, radarToneCeilingStep)
 		if single := tonePeak(tone(ToneVolume[0], toneLevel)); single == 0 || single > capLimit {
 			t.Fatalf("single capped ToneVolume peaked at %d, want within (0, %d]", single, capLimit)
 		}
 
-		// Rapid Vol+ taps stepping 28 -> 29 -> 30 -> 30 sum four capped 0.15 FS ToneVolume notes
+		// Rapid Vol+ taps stepping 28 -> 29 -> 30 -> 30 sum four ToneVolume notes, each held to the ceiling,
 		// in Overlay to 0.60 FS. Even within an 80 ms burst, topLim pulls the tail down to the ceiling.
 		runRapidVol := func(limitStep int) (queuedPeak int, tailRMS float64, idle bool) {
 			withTopLimitStep(t, limitStep)
@@ -883,7 +880,7 @@ func TestTopLimiterHoldsUncappedSourcesAtSteps29And30(t *testing.T) {
 			t.Errorf("radar rapid Vol+ tail RMS = %.4f, over-attenuated below %.4f", limVol, topLimitCeiling*0.92)
 		}
 
-		// Sustained overlap across Overlay and Bell: individually capped 0.15 FS notes summed in
+		// Sustained overlap across Overlay and Bell: notes each held to the tone ceiling summed in
 		// Overlay + Bell (and in Bell alone at step 30 over quiet media) are held to topLimitCeiling.
 		longNote := Note{Freq: 880, Ms: 400}
 		runMix := func(limitStep, mediaStep int, bellOnly bool) (peakRMS float64, idle bool) {
