@@ -19,6 +19,16 @@ type BandCheck struct {
 // a few milliseconds to lock onto a tone, and until then a chime's onset reads as broadband.
 const bandFrames = 5
 
+// bandRatio is the least share of the reference's power the predictor may leave for a frame to count
+// as broadband: about -30 dB. The filter's own double-talk latch uses dtdBroadbandRatio (8%), which a
+// call's far end hardly ever reaches: what plays in a call is a voice picked up across a room at the
+// other end, its energy low and narrow, and on the reference of an Echo Dot 2 in a call (#948) it left
+// 0.2 to 0.4% at the median, so no frame of a call ever counted and the near-voice check stayed on its
+// unconverged bar for every call on every board. A two-tone chime, the call's Chime ring among them,
+// leaves under 0.1% once the predictor has locked on, and never for bandFrames frames in a row; the
+// Old phone ring and most frames of recorded speech are over 8% as they were.
+const bandRatio = 0.001
+
 // Frame takes the next block of the reference and says whether it has been broadband for the last
 // bandFrames blocks (100 ms of 20 ms blocks). Silence is not broadband.
 func (b *BandCheck) Frame(ref []int16) bool {
@@ -51,7 +61,7 @@ func (b *BandCheck) Frame(ref []int16) bool {
 			b.w[3] += g * p3
 		}
 	}
-	if b.pX > 0 && b.pPredE >= dtdBroadbandRatio*b.pX {
+	if b.pX > 0 && b.pPredE >= bandRatio*b.pX {
 		b.run++
 	} else {
 		b.run = 0
