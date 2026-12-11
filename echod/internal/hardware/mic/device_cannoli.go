@@ -81,6 +81,13 @@ var cannoliRefControls = []athenaControl{
 	{"O31 I41 Switch", 1},
 }
 
+// boardReferenceFollows reports whether a silent reference means a silent speaker here
+// (Source.ReferenceFollowsSpeaker): only while the reference is the playback looped back into the
+// microphones' own stream (cannoliStreamRef, the digital stream ahead of the amplifier: pairedHardRef).
+// Where those routes cannot be set the software reference stands in, and a silent one says nothing about
+// the speaker.
+func boardReferenceFollows() bool { return pairedHardRef.Load() }
+
 // adcs is empty: the TLV320ADC3101 routes gain.go writes are the older Dots'. The TLV320ADC5140's gain is
 // setBoardGain's.
 var adcs []string

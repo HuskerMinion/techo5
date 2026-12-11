@@ -36,6 +36,7 @@ type addonWakeGates struct {
 	canAnswer    func(slot int) bool
 	phoneState   func() phone.State
 	farEnd       func() bool
+	farAudible   func() bool
 	nearOverEcho func() bool
 	talkBack     func() bool
 	ringing      func() bool
@@ -77,6 +78,9 @@ func (d *Detect) gates() addonWakeGates {
 	}
 	if g.farEnd == nil {
 		g.farEnd = func() bool { return phone.Get().FarEndTalking() }
+	}
+	if g.farAudible == nil {
+		g.farAudible = func() bool { return phone.Get().FarEndAudible() }
 	}
 	if g.nearOverEcho == nil {
 		g.nearOverEcho = func() bool { return mic.Get().NearOverEchoInfo().Near }
@@ -253,9 +257,10 @@ func (d *Detect) ReportAddonWake(addonID, globalID string, score, cutoff float64
 	}
 
 	st := g.phoneState()
-	var talking, near bool
+	var talking, audible, near bool
 	if st.Phase != phone.Idle {
 		talking = g.farEnd()
+		audible = g.farAudible()
 		near = g.nearOverEcho()
 	}
 	h := heard{
@@ -266,7 +271,7 @@ func (d *Detect) ReportAddonWake(addonID, globalID string, score, cutoff float64
 		// An add-on word never wakes during a call, whatever Wake word during calls says
 		// (docs/addon-wake-plan.md): the 20 ms frame drain is not the only thing holding that.
 		callWake: false,
-		farEnd:   talking && !near,
+		farEnd:   phone.FarEndBlocks(talking, audible, near),
 		turnOpen: g.turnOpen(),
 		waiting:  st.Waiting,
 		takes:    g.takes(),

@@ -3,7 +3,9 @@
 package mic
 
 import (
+	"github.com/HuskerMinion/techo5/echod/internal/layout"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/alsa"
+	"github.com/HuskerMinion/techo5/echod/internal/lib/echoref"
 )
 
 // The Echo Dot 2 (biscuit) capture codec accepts one format only: 16 kHz, S24_3LE, 9 channels. The
@@ -33,6 +35,16 @@ const (
 	// speech over music 5.4 dB better than the canceled center microphone, at the same cost.
 	CancelOnMix = true
 )
+
+// boardReferenceFollows reports whether a silent reference means a silent speaker here
+// (Source.ReferenceFollowsSpeaker). On the Echo Dot 2 it does: ch7 and ch8 are the card's digital
+// loopback of what it plays, ahead of the codec's analog gain, in the same frame as the microphones, and
+// a call at volume 0 leaves it silent and the canceller idle (the log in #948). Not on the Echo 2nd gen:
+// its reference is the software one (softref_radar.go), which carries silence whenever a read cannot be
+// placed in time (softRefCapture.Read) or the speaker's stamps have gone stale, playing or not, and its
+// own loopback has the room in it and is never silent. Nor wherever else the software reference is in
+// use.
+func boardReferenceFollows() bool { return !layout.Radar() && !echoref.InUse() }
 
 // adcs are the four converters the seven microphones arrive on.
 var adcs = []string{"A", "B", "C", "D"}

@@ -270,11 +270,13 @@ func newDetect() *Detect {
 		st := phone.Get().State()
 		var (
 			talking  bool
+			audible  bool
 			near     bool
 			nearInfo mic.NearOverEchoInfo
 		)
 		if st.Phase != phone.Idle {
 			talking = phone.Get().FarEndTalking()
+			audible = phone.Get().FarEndAudible()
 			nearInfo = mic.Get().NearOverEchoInfo()
 			near = nearInfo.Near
 		}
@@ -284,7 +286,7 @@ func newDetect() *Detect {
 			ringing:  ring.IsSounding(),
 			stopHang: c.Wake.Hangup.StopWord(),
 			callWake: c.Home.CallWake,
-			farEnd:   talking && !near,
+			farEnd:   phone.FarEndBlocks(talking, audible, near),
 			turnOpen: voice.Get().Busy(),
 			waiting:  st.Waiting,
 			takes:    takes.Get().Holding(),
@@ -314,14 +316,14 @@ func newDetect() *Detect {
 		case routeInterrupt:
 			voice.Get().Interrupt()
 		case routeFarEnd:
-			attrs := []any{"slot", slot + 1, "far_end_talking", talking, "erle_db", mic.Get().ERLE(), "near_over_echo", near}
+			attrs := []any{"slot", slot + 1, "far_end_talking", talking, "far_end_audible", audible, "erle_db", mic.Get().ERLE(), "near_over_echo", near}
 			attrs = append(attrs, nearInfo.LogAttrs()...)
 			slog.Info("wake word during a call ignored, the far end was talking", attrs...)
 		case routeTurn:
 			if h.phase != phone.Idle {
-				attrs := []any{"slot", slot + 1, "far_end_talking", talking, "erle_db", mic.Get().ERLE(), "near_over_echo", near}
+				attrs := []any{"slot", slot + 1, "far_end_talking", talking, "far_end_audible", audible, "erle_db", mic.Get().ERLE(), "near_over_echo", near}
 				attrs = append(attrs, nearInfo.LogAttrs()...)
-				if talking && near {
+				if talking && audible && near {
 					slog.Info("wake word during a call heard over the far end", attrs...)
 				} else {
 					slog.Info("wake word during a call", attrs...)

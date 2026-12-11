@@ -34,6 +34,7 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/feature/web"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/led"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/mic"
+	"github.com/HuskerMinion/techo5/echod/internal/hardware/speaker"
 	"github.com/HuskerMinion/techo5/echod/internal/layout"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/hook"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/safe"
@@ -280,13 +281,45 @@ var nearOverEcho = func() bool { return mic.Get().NearOverEcho() }
 // resetNear starts the near-voice check over when a call comes up (mic.Source.ResetNear).
 var resetNear = func() { mic.Get().ResetNear() }
 
+// farEndAudible is whether the far end's audio could be coming out of this device's speaker just now
+// (Phone.FarEndAudible); tests may swap it.
+var farEndAudible = func() bool {
+	m := mic.Get()
+	trusted := m.ReferenceFollowsSpeaker() && speaker.Get().OwnSpeakerOnly()
+	return FarEndAudibleIn(trusted, m.Canceling())
+}
+
+// FarEndAudible reports whether the far end's audio could be coming out of a speaker in the room just
+// now. FarEndTalking only says the call's audio had sound in it as it came off the network; with this
+// device at volume 0 nothing of it is played, and a word heard then is somebody in the room (#948).
+func (p *Phone) FarEndAudible() bool { return farEndAudible() }
+
+// FarEndAudibleIn is FarEndAudible for whether the echo reference can be trusted to follow the speaker
+// (mic.Source.ReferenceFollowsSpeaker, with the playback on the device's own speaker alone:
+// speaker.Player.OwnSpeakerOnly) and whether the echo canceller is running, which it does while the
+// reference carries sound and for a second after (mic.Source.Canceling), longer than a word takes to be
+// reported after it is played. Where the reference is trusted, the far end is audible only while the
+// canceller runs. Anywhere else it always counts as audible, as it did before: the canceller switched
+// off, a board whose reference may be silent while its speaker plays (the Panel, the software
+// reference), and Bluetooth or the headphone jack, which play on a speaker the reference says nothing
+// of.
+func FarEndAudibleIn(trusted, canceling bool) bool { return !trusted || canceling }
+
+// FarEndBlocks reports whether the far end keeps a word heard during a call out, as theirs coming out of
+// the speaker: it was talking (FarEndTalking), what it said was audible here (FarEndAudible), and the
+// echo canceller did not hear near-end energy clearly above its echo estimate (mic.Source.NearOverEcho).
+func FarEndBlocks(talking, audible, nearOverEcho bool) bool {
+	return talking && audible && !nearOverEcho
+}
+
 // WakeAllowed reports whether the wake word may open a turn now, as far as the phone is concerned: no
 // call, or with Wake word during calls on, one ringing here (to answer it by voice) or one that is up
 // while the far end was not talking just then (their wake word comes out of the speaker too), unless
-// the echo canceller heard near-end energy clearly above its echo estimate. Not a call being placed:
-// what comes back while it rings out is the far end's.
+// nothing of the far end was coming out of the speaker (FarEndAudible) or the echo canceller heard
+// near-end energy clearly above its echo estimate. Not a call being placed: what comes back while it
+// rings out is the far end's.
 func (p *Phone) WakeAllowed() bool {
-	farEnd := p.FarEndTalking() && !nearOverEcho()
+	farEnd := FarEndBlocks(p.FarEndTalking(), p.FarEndAudible(), nearOverEcho())
 	return WakeAllowedIn(p.State().Phase, config.Get().Home.CallWake, farEnd)
 }
 

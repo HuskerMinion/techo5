@@ -3,6 +3,7 @@
 package mic
 
 import (
+	"github.com/HuskerMinion/techo5/echod/internal/layout"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/alsa"
 )
 
@@ -42,6 +43,13 @@ const (
 	donutMicDevice = 1
 	donutRefDevice = 7
 )
+
+// boardReferenceFollows reports whether a silent reference means a silent speaker here
+// (Source.ReferenceFollowsSpeaker): only while the reference is the card's DL1_AWB_Record, the AFE's own
+// copy of what DL1 plays (pairedHardRef). Where that device did not open, the software reference stands
+// in, or nothing does, and a silent one says nothing about the speaker. Not on the Echo Input either:
+// it has no speaker, and what its line out feeds across the room is as the headphone jack is elsewhere.
+func boardReferenceFollows() bool { return pairedHardRef.Load() && !layout.Cupcake() }
 
 // adcs are the two converters the microphones arrive on. gain.go routes their differential inputs,
 // unmutes them and sets their PGA (0 to 40 dB in half-dB steps here, where the Dot 2's goes to 119).

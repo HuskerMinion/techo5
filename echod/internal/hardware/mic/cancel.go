@@ -616,6 +616,27 @@ func (s *Source) Canceling() bool {
 	return s.cancel != nil && s.cancel.active.Load()
 }
 
+// ReferenceFollowsSpeaker reports whether a silent reference here means a silent speaker: the canceller
+// is switched on, and the board's reference is the card's own copy of what it plays
+// (boardReferenceFollows), so that while the canceller sits idle nothing is coming out of this device's
+// speaker. A call's far-end gate reads it with Canceling: where it holds and the canceller is idle, the
+// far end cannot be what said a word, however loud the call's audio is on the network (#948: a device
+// at volume 0 dropped every wake word while the far end talked).
+//
+// It is false wherever an idle canceller says nothing about the speaker: the canceller switched off or
+// missing (never running, whatever plays), and the boards boardReferenceFollows turns down. It knows
+// nothing of where the playback goes: Bluetooth and the headphone jack are the caller's to rule out
+// (speaker.Player.OwnSpeakerOnly).
+func (s *Source) ReferenceFollowsSpeaker() bool {
+	if s == nil || s.cancel == nil {
+		return false
+	}
+	s.mu.Lock()
+	on := s.canceling
+	s.mu.Unlock()
+	return on && boardReferenceFollows()
+}
+
 // ERLE is how much echo the canceller is removing, in dB, or zero when it is not running.
 func (s *Source) ERLE() float64 {
 	if s.cancel == nil {
