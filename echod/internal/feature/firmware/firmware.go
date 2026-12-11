@@ -480,6 +480,11 @@ func (u *Firmware) publish(found update.Manifest) { u.entity.Set(u.state(found))
 
 // state names the channel rather than the version, which Home Assistant already shows twice on its own.
 // The channel is the device's, not the release's, so it is not something a manifest could say.
+//
+// The notes go out whole, as the manifest has them. Home Assistant's ESPHome integration does not copy
+// this field into the entity's release_summary attribute (that one stays empty for every ESPHome
+// device, and would be cut at 255 characters): it serves the field as the release notes, read when the
+// card is opened and drawn as Markdown. So a summary cut short here would only shorten what is shown.
 func (u *Firmware) state(found update.Manifest) esphome.UpdateState {
 	// Home Assistant offers an update whenever the two versions differ. A release with nothing this
 	// device can install reports the running version as the latest, so there is no card to press.
@@ -492,8 +497,19 @@ func (u *Firmware) state(found update.Manifest) esphome.UpdateState {
 		LatestVersion:  latest,
 		Title:          "TECHO5 (" + u.Channel().Label() + " channel)",
 		ReleaseSummary: found.Notes,
-		ReleaseURL:     found.ReleaseURL,
+		ReleaseURL:     releaseLink(found),
 	}
+}
+
+// releaseLink is the card's link: the release's own page as its manifest names it, and the latest
+// release's page until a manifest has been read, so the card is not without a link just after a boot or
+// while the channel cannot be reached. The notes need no such stand-in: Home Assistant asks for them
+// when the card is opened and shows nothing for none.
+func releaseLink(found update.Manifest) string {
+	if found.ReleaseURL != "" {
+		return found.ReleaseURL
+	}
+	return update.ReleasesPage()
 }
 
 func (u *Firmware) Name() string { return "firmware" }
