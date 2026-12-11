@@ -105,7 +105,7 @@ For each release, from a clean checkout of the release tag `vX.Y.Z`, with the CI
 
 ```
 PREBUILT_DAEMON=/path/to/echod-arm \
-	tools/linux/thinksmart/release-images.sh \
+	bash tools/linux/thinksmart/release-images.sh \
 	--version vX.Y.Z \
 	--kernel-dir ~/techo5-thinksmart-kbuild/out \
 	--lk2nd-dir ~/techo5-thinksmart-lk2nd/out \

@@ -131,11 +131,11 @@ install the result into the inactive slot:
 HOST=<device address> bash tools/linux/deploy-rootfs.sh --version v0.1.5 [--install [--reboot]] [--on-device]
 ```
 
-It builds **in WSL** when it can: apk needs to run the packages' triggers
+It builds **on Linux, or in WSL when started from Git Bash,** when it can: apk needs to run the packages' triggers
 inside an armv7 root, which QEMU user emulation provides (`apt install
 qemu-user-static binfmt-support`), Alpine's static `apk` sits at
-`~/apk/apk.static` (from gitlab.alpinelinux.org, "apk-tools" package
-registry), and `unshare -Ur --map-auto` gives the build root-owned files
+`~/apk/apk.static` (`tools/fetch-inputs.py` fetches it into `inputs/`;
+step 2 of docs/building.md copies it there), and `unshare -Ur --map-auto` gives the build root-owned files
 without sudo. That takes a minute and only the tarball crosses the Wi-Fi.
 Without those it builds on the device (`--on-device` forces that), which takes
 about ten minutes.
@@ -242,7 +242,8 @@ browser the setup page has let in. With both off the port is closed.
 ## Updates on the slots
 
 A release may carry a rootfs tarball (`release.ps1 -Rootfs <techo5-rootfs-*.tar.gz>`, built by
-`deploy-rootfs.sh` and copied back from `/data/techo5-linux/`). A device that boots from a slot
+`deploy-rootfs.sh --out` from the release's tag with the daemon CI built; docs/building.md, "Releases
+(maintainer)"). A device that boots from a slot
 installs that through `slotctl install` into the other slot and reboots; the boot scripts run the
 trial and commit or fall back. The daemon-only binary in the manifest is for the Android install.
 
@@ -304,10 +305,3 @@ installer packs it into that release's boot image with `pack-uboot.py` and fills
 `python3 tools/test_boot_layer.py` runs bootctl, slotctl and the command line checks under
 busybox, in Docker, both with and without a record.
 
-## Next
-
-The camera: the kernel at this commit already carries the OV02B10 sensor
-driver and the imgsensor fixes (jxlarrea's work, upstreamed into amazon-oss),
-and `/dev/kd_camera_hw` and `/dev/camera-isp` exist on the running image;
-pictures need the ISP driven from its ioctls — `docs/porting-plan.md` item 9.
-Then the Echo Dot on the same image.

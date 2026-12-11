@@ -34,7 +34,8 @@ daemon can run on a device that already has TECHO5:
    ssh root@$DEVICE 'mount --bind /run/echod-test /usr/local/bin/techo5 && killall techo5'
    ```
 
-   For a Spot add `-tags spot`. For a Dot add `-tags dot`, and the daemon there is `echod`:
+   For a Spot add `-tags spot`. For a Dot add `-tags dot` (`-tags dot,donut` on an Echo Dot 3rd gen or Echo Input, `-tags dot,cannoli` on an
+   Echo Dot 5th gen, `-tags dot,cannoli,brownie` on an Echo Dot 4th gen), and the daemon there is `echod`:
    `mount --bind /run/echod-test /usr/local/bin/echod && killall echod`.
 
 The test daemon runs until the next reboot, and the device then comes back on the release it had. A
@@ -49,13 +50,17 @@ Turn SSH off again when you're done.
 
 ## Before you open a pull request
 
-Run the tests for all three builds, since some packages differ per device:
+Run the tests for every device build, since some packages differ per device:
 
 ```
 cd echod
 go test ./...
 go test -tags dot ./...
+go test -tags dot,donut ./...
+go test -tags dot,cannoli ./...
+go test -tags dot,cannoli,brownie ./...
 go test -tags spot ./...
+go test -tags panel ./...
 go vet ./...
 gofmt -l .
 ```

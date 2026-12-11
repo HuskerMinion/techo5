@@ -50,7 +50,7 @@ are built in, and so is everything else: there are no modules, so the kernel is 
 update moves (`../README.md`, "Updates").
 
 Built-in drivers probe before `/` is mounted, when no firmware can be read. The audio DSP's and the
-video decoder's are the unit's own, in the modem partition, and Wi-Fi's is the store's. `init` links
+video decoder's are the unit's own, in the modem partition, and Wi-Fi's is made at boot from the modem partition's files (`thinksmart-firmware`). `init` links
 the modem partition's where the kernel looks, then starts the remote processors that stayed offline,
 probes again the devices left without a driver, and binds Wi-Fi again. Bluetooth and the GPU ask for
 theirs later, when they are first used.

@@ -51,7 +51,8 @@ echod.
    in `lib/triggers/triggers.go`. A rain map word must also count as a weather word: the map is on
    the weather page.
 4. **The language list.** Its own name for itself in the Screen language choices
-   (`feature/display/triggers.go`).
+   (`Languages` in `feature/firstrun/language.go`, which the Screen language setting in
+   `feature/display/triggers.go` lists).
 5. **Complete catalogs.** Add the code to `completeCatalogs` in `text_test.go`. From then on a new
    English string fails the tests until it is translated here too.
 6. **Capitals.** Headings and some dates are drawn in capitals with `locale.Upper`. If the language
