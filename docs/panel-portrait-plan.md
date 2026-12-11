@@ -36,6 +36,49 @@ choice, these are what is built.
 7. **Release order.** A first release with only the dashboard tall (stages 0 and 1) is fine.
 8. **Text size in the band** on 7-inch tablets is accepted.
 
+## Built: stages 0 and 1 (2026-12-11, not released)
+
+On `feat-panel-portrait` here and `feat-portrait` in `techo5-panel`. Where the build differs from the
+text below, this is what was built and why.
+
+- **Where it lives.** `hardware/screen/portrait_panel.go` (the band, the tall page, a canvas made
+  again after a turn), `hardware/touch/bezel_panel.go` (touches moved into the page's frame, the
+  bands as a bezel), `feature/display/portrait_panel.go` (which of the two a frame is drawn on, the
+  sizing after a turn, the bands' color) and `lib/panelscreen` (the dropped connection wakes the
+  display; `panelfake` plays the app in tests). The seams in shared code are one commit, marked
+  `PANEL PORTRAIT SEAM`: `Start`, the start of `frame`, before `draw`, two in `dashScene`, and the
+  calendar's `look`. `feature/display/portrait.go` is their twin for the Shows.
+- **The band is made in the screen device**, not in the display: `Canvas` and `Size` are the band
+  on a portrait canvas, so every page, the splash and first run included, is drawn there with no
+  call of its own, and `Present` sets the band between its bands.
+- **Two renderers, not one with two targets.** The tall page has a renderer of its own, made when
+  it is first drawn. What a renderer keeps between frames (the page under the drawer, the places to
+  tap, pictures a style made) is then never used at the other size. Faces and sizes are the same in
+  both, since the scale goes by width.
+- **A frame that changes target is made again.** The scene is fitted to the renderer's size as it
+  is made (photos, the music page), so when the target changes the frame is dropped before it is
+  drawn and the next one starts at the new size. One frame, a few milliseconds.
+- **The keyboard over a tapped field is the band's**, not the tall page's. It is a page drawn in
+  the picture's place and laid out from the top for a wide screen: tall, it would fill the top
+  third and leave the rest empty, not sit at the foot as the text below assumed. On the band it is
+  the landscape keyboard page. The dashboard stays the page under it and the stream is still asked
+  for at the whole canvas's size, so dashcast loads nothing.
+- **Over the tall dashboard:** the handle, the volume bar, the header's pill, the drawer, and the
+  connecting, lost and stale texts, each with a golden. A card, a call's bar, an announcement's
+  strip, the update's dialog, the apps list and a turn shown as a cue put the dashboard by: the
+  clock is under them, on the band, and the dashboard returns when they go.
+- **`home` is told the band's size**, not the whole canvas: a camera frame is drawn as it comes, and
+  one made for 800x1280 does not fit an 800x500 page. Stage 2's tall clock wants its photo made for
+  the whole canvas and changes this in one place (`surfaceSize`).
+- **The bands' color** is the skin's background, and what a one-color skin's filter makes of it;
+  black around the splash, the red night clock and the dot on a dark screen.
+- **A screenshot** is the page as drawn: the band alone, or the tall dashboard.
+- **Goldens.** 47 `panel/` screens (`TestPanelPortraitPreviews`): six pages on their band at
+  800x1280 and 768x1280 and on the same tablets lying on their side, the bands in a light theme,
+  around the night clock and under E-ink, and the tall dashboard with each thing over it.
+- **Still to do before a release:** a tablet in the hand (the list under Tests), the note in
+  `docs/devices.md` and `docs/panel.md`, and the reviews.
+
 ## What is there today
 
 - **The app** (`techo5-panel`, Java). `AndroidManifest.xml:46` holds the activity in
