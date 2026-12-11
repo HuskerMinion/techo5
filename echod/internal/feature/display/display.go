@@ -694,10 +694,13 @@ func build() *Display {
 	media.Get().OnVolume.Listen(d.volumeMoved)
 	home.Get().FollowVolume.Listen(d.followedVolumeHeard)
 	ambient.Get().Lux.Listen(d.lux)
-	touch.Get().Gestures.Listen(d.gesture)
-	touch.Get().Contacts.Listen(d.panelContact)
-	touch.Get().Landed.Listen(d.fingerLanded)
-	touch.Get().Down.Listen(d.fingerDown)
+	// PANEL PORTRAIT SEAM: on a Panel the renderer is changed for another when the tablet is turned and
+	// between a band's page and a tall one, and what a finger does is kept apart from that change
+	// (touchHeld, portrait_panel.go). On every other device touchHeld gives back the function it got.
+	touch.Get().Gestures.Listen(touchHeld(d.gesture))
+	touch.Get().Contacts.Listen(touchHeld(d.panelContact))
+	touch.Get().Landed.Listen(touchHeld(d.fingerLanded))
+	touch.Get().Down.Listen(touchHeld(d.fingerDown))
 	touch.Get().Down.Listen(func(down bool) {
 		if !down {
 			d.clearCameraClose()

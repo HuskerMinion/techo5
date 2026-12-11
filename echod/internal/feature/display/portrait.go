@@ -28,3 +28,11 @@ func surfaceSize(_ *screen.Device, w, h int) (int, int) { return w, h }
 
 // lookSize is the size a renderer's calendar look goes by: its own.
 func lookSize(w, h int) (int, int) { return w, h }
+
+// touchHeld is f as the touchscreen calls it: f itself. The renderer is set once, at Start.
+func touchHeld[T any](f func(T)) func(T) { return f }
+
+// rendererHold and rendererLet are the same for a Bluetooth keyboard's key: nothing.
+func rendererHold() {}
+
+func rendererLet() {}

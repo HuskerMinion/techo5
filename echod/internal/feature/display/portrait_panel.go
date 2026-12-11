@@ -49,6 +49,13 @@ var port struct {
 	// again at once, to see whether the tablet was turned, rather than when it next presents.
 	dropped atomic.Bool
 
+	// swap keeps what a finger does apart from the renderer being changed for another. d.r is written
+	// only on the frame's goroutine, under swap's write lock (setRenderer), and only there read without
+	// it; the touchscreen's reader, its hold timer and a Bluetooth keyboard's reader, which read d.r for
+	// sizes and places to tap, hold the read lock for as long as one event takes (touchHeld, rendererHold). Each
+	// renderer's own size never changes, so an event sees one renderer throughout.
+	swap sync.RWMutex
+
 	// band and tall are the renderer of the band's pages and the renderer of the whole canvas; tall
 	// is made when the first tall page is drawn. d.r is one of the two. On a tablet lying on its side
 	// band is the only one.
@@ -80,7 +87,7 @@ func (d *Display) portraitBegin() {
 			d.wake()
 		})
 		dev.OnStale(d.wake)
-		touch.BandTap.Listen(d.bandTapped)
+		touch.BandTap.Listen(touchHeld(d.bandTapped))
 		d.portraitSized()
 	}
 	if dev.Refit(port.dropped.Swap(false)) {
@@ -122,7 +129,7 @@ func (d *Display) resized() {
 	port.mu.Lock()
 	port.band, port.tall = r, nil
 	port.mu.Unlock()
-	d.r = r
+	d.setRenderer(r)
 	w, h := dev.Size()
 	lw, lh := landscapeSize(dev, w, h)
 	d.mu.Lock()
@@ -172,11 +179,37 @@ func (d *Display) portraitTarget(tall bool) bool {
 		r = port.tall
 	}
 	port.mu.Unlock()
-	d.r = r
+	d.setRenderer(r)
 	d.clockDrawn, d.deckDrawn, d.clockKeyAt = "", "", 0
 	touch.SetFrame(d.dev.Frame())
 	return true
 }
+
+// setRenderer makes r the renderer in use, between two events of the touchscreen and never during one
+// (port.swap). Called on the frame's goroutine with no other lock held: an event in hand may take d.mu.
+func (d *Display) setRenderer(r *renderer) {
+	port.swap.Lock()
+	d.r = r
+	port.swap.Unlock()
+}
+
+// touchHeld is f as the touchscreen calls it, on its reader's goroutine or its hold timer's: with the
+// renderer held as it is for as long as f runs (port.swap), so that a tablet turned, or a page going
+// from the band to the whole canvas, under a finger does not change d.r while f reads its size and
+// its places to tap. Listeners do not block (lib/hook), so the frame waits a moment at most.
+func touchHeld[T any](f func(T)) func(T) {
+	return func(v T) {
+		port.swap.RLock()
+		defer port.swap.RUnlock()
+		f(v)
+	}
+}
+
+// rendererHold and rendererLet are the same around a Bluetooth keyboard's key, which arrives on its
+// own reader's goroutine.
+func rendererHold() { port.swap.RLock() }
+
+func rendererLet() { port.swap.RUnlock() }
 
 // portraitAim settles, with the frame's scene made, what it is drawn on: the whole canvas for the
 // streamed dashboard with nothing unchecked over it (tallClear), the band for everything else. When
