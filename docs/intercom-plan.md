@@ -6,7 +6,10 @@ announcing does.
 
 **Status (2026-09-24):** steps 1 to 4 are built and tested on two Show 5s, a Spot and a Dot; docs are
 in phone.md and actions.md. Settings landed in Settings, Display (the Call button), Sound & Voice (Do
-not disturb) and Privacy & Security (Allow Drop In). A Dot's call costs it about 15 to 20% more CPU.
+not disturb) and Privacy & Security (Allow Drop In). The drawer tab and the Spot's ring menu item shipped as **Call**,
+not as "Intercom" below. A Dot's call costs it about 15 to 20% more CPU. Announcing was not moved onto the Noise handshake
+(last item under "Later"): announcements are signed with the house word (an HMAC) instead, so the
+word no longer crosses the network.
 
 Agreed 2026-09-24: our own stream rather
 than SIP, and Drop In off by default with a setting to turn it on.

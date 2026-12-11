@@ -1,5 +1,7 @@
 # Idle photo slideshow — plan
 
+Status: shipped; the user guide is [Photos](setup.md#2-photos). The device now also reads an Immich server itself and keeps photos of its own, which the design below rules out. The notes are from September 2026 and kept for history.
+
 Show and Spot only — the Dot has no screen, so it gets none of this: no `slideshow_mode` select, no
 `home_slideshow` action, no background fetch loop (gated by a `hasScreen` build-time constant,
 `screen.go`/`screen_dot.go`, the same pattern `hardware/camera`'s `Available()` already uses for

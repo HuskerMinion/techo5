@@ -12,7 +12,7 @@ half-done, and which were dropped on purpose.
 
 ## Where this stands
 
-Checked in the code, 2026-09-21, against releases v0.7.11 / v0.4.8 / v0.5.8.
+Checked in the code, 2026-09-21, against releases v0.7.11 / v0.4.8 / v0.5.8. Since then announcing, the intercom, quiet hours, the night clock, first run with *On its own*, Improv for the Dot and an assistant that needs no Home Assistant have all shipped (see [setup.md](setup.md) and [phone.md](phone.md)); the rest of this page is as of that date.
 
 **Done and released.** M1 timers, M2 radio without Home Assistant (stations kept on the device), M3
 the setup page, M4 the time zone. With them: multi-network Wi-Fi, renaming, the diagnostics bundle,

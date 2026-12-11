@@ -1,6 +1,6 @@
 # First run: a device that sets itself up
 
-A plan, not built. The goal: TECHO5 goes onto a device, the device goes to someone else, and they plug
+Mostly built: "Built so far" below says what, and the user guide is [First run](setup.md#first-run) and [Giving a device to someone else](setup.md#giving-a-device-to-someone-else). The plan is kept for history. The goal: TECHO5 goes onto a device, the device goes to someone else, and they plug
 it in and are walked through the rest, the way a new Echo is. Wi-Fi is the bare minimum. Everything
 after it is there to make the device right for that home without a computer or the installer.
 
@@ -79,13 +79,13 @@ name and key and runs the routine again, for passing a device on a second time.
   card. Faces: a Show's screen (tried on a Show 8 2nd gen), the Spot's round screen, a Panel's screen
   (no Wi-Fi or Updates step), and the setup page, which is the Dot's and works on any device. Every
   step after the first has Back, on every face (#589). In
-  English only so far.
+  every screen language.
 - **One done flag for every device**, set by finishing first run anywhere. A device in use before
   first run (a Show whose welcome card was put away, or one Home Assistant has had) is done from the
   start. Overnight automatic updates wait until first run is done.
 - **The Dot's ring** breathes orange while first run is to do and nothing is connected, and a short
-  press of the action button then opens the setup page. No spoken prompts: the Dot has no speech of
-  its own yet, so its steps are the setup page's.
+  press of the action button then opens the setup page. It speaks only while it takes Wi-Fi over
+  Improv ("I'm ready for Wi-Fi", "I'm on Wi-Fi. Add me in Home Assistant"); its other steps are the setup page's.
 - **The gift install, device side**: the installers' `--for-someone-else` leaves a `firstrun` marker
   in the state directory, no network and no key. The device starts first run from the beginning,
   whatever its settings say, past the hello card when no network is saved (on the language step,

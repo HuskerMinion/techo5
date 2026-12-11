@@ -56,7 +56,7 @@ views:
                 name: CPU
               - entity: sensor.kitchen_echo_cpu_usage
                 name: CPU usage
-              - entity: sensor.kitchen_echo_wake_word_load
+              - entity: sensor.kitchen_echo_microphone_wake_word_load
                 name: Wake word
               - entity: sensor.kitchen_echo_memory_available
                 name: Memory
@@ -161,8 +161,10 @@ its settings grouped by section, and change them. It also has:
 
 - **All devices.** Turn it on and each change you make to the selected device is copied to every other
   device that has that setting. Settings that belong to one device are never copied: microphone mute,
-  screen power, the LED ring, Bluetooth, SSH and web access, Drop In and talking through cameras,
-  AirPlay, Spotify Connect and DLNA, and the update channel and automatic updates.
+  screen power, the LED ring, Bluetooth, SSH, web access and the settings lock, Drop In and talking
+  through cameras, AirPlay, Spotify Connect, DLNA and Sendspin, which dashboard to show, what Now
+  Playing follows, the media sleep timer, the update channel and automatic updates, and Minimum CPU
+  cores.
 - **Copy all to others.** Copies every copyable setting from the selected device to the rest.
 - **Update all** and **Check all for updates.**
 - A **Compare** page with one table per section that marks the settings that differ between devices.

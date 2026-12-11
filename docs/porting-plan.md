@@ -1,5 +1,7 @@
 # Porting plan
 
+Status: done: TECHO5 installs the Linux-only image M4 describes. This page is the record of the first port, from September 2026, and is not kept up to date; for the device as it is now, see [overview.md](overview.md) and [hardware.md](hardware.md).
+
 The order is chosen so that every milestone leaves a usable device.
 
 ## M0 — Ground truth on the hardware — done

@@ -1,6 +1,6 @@
 # Home Assistant dashboards on the screen
 
-The Echo Show and the Echo Spot can show a Home Assistant dashboard, as a page you open or in place
+The Echo Show, the Echo Spot, the Skylight and the TECHO5 Panel app can show a Home Assistant dashboard, as a page you open or in place
 of the clock. There are two ways to do it, and they are for different things. Pick the one that
 matches what you want before you set anything up.
 
@@ -67,7 +67,7 @@ done and there's nothing to do.
 
 The easy way: on the device's setup page, **Network** tab, choose **Connect to Home Assistant** and
 sign in with Home Assistant's own login. The device gets its own sign-in, listed in your Home
-Assistant profile under the device's name, where you can take it back. A Home Assistant user without
+Assistant profile (**Security**, **Refresh tokens**) by the device's address, where you can take it back. A Home Assistant user without
 administrator rights is fine for this.
 
 Or give it a long-lived access token, once, with the device's `home_assistant` action:
@@ -85,8 +85,8 @@ Or give it a long-lived access token, once, with the device's `home_assistant` a
      token: "paste the token here"
    ```
 
-The device keeps both from then on. The setup page's **Screen** tab says whether the device has a
-token, and with none, shows the action with this device's own name in it. More on the address (a
+The device keeps both from then on. The setup page's **Screen** tab says whether the device has access
+to Home Assistant, and with none, points to **Connect to Home Assistant** on the **Network** tab. More on the address (a
 `.local` name, `https://`) is in [setup step 1](setup.md#1-give-the-device-access-to-home-assistant)
 and under [the action itself](actions.md#connect-the-device-to-home-assistant).
 

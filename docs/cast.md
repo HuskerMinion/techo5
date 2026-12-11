@@ -12,7 +12,7 @@ have open by default.
 ## Turn it on and pair a phone
 
 1. On the Show, swipe down for the settings, open **Connections**, and turn **Cast from a phone** on. (Or
-   use the **Cast** switch on the device's page in Home Assistant, under Configuration.)
+   use the **Cast** switch in Home Assistant, on the device's playback sub-device (*name* playback), under Configuration.)
 2. Tap **Show** on **Pairing code**. A QR code comes up with the Show's address and key in letters beside it.
    A touch, or two minutes, puts it away.
 3. On the phone, in TECHO5 Cast: **Add a Show → Scan the code**, then **Check connection** and **Save**.
@@ -114,8 +114,8 @@ the daemon and bind it in place until the next reboot ([building.md](building.md
 sftp server, so where `scp` fails, stream the file:
 
 ```
-ssh -i techo5_ed25519 root@<address> 'cat > /tmp/echod-test' < bin/echod-arm
-ssh -i techo5_ed25519 root@<address> 'chmod +x /tmp/echod-test && mount --bind /tmp/echod-test /usr/local/bin/techo5 && killall techo5'
+ssh -i techo5_ed25519 root@<address> 'cat > /run/echod-test' < bin/echod-arm
+ssh -i techo5_ed25519 root@<address> 'chmod +x /run/echod-test && mount --bind /run/echod-test /usr/local/bin/techo5 && killall techo5'
 ```
 
 The receiver is `echod/internal/feature/cast`; its `secure.go` and `proto.go` are copies of the

@@ -3,6 +3,10 @@
 Put a video, or a computer's or phone's screen, on a Show. Our own version, built on what the daemon
 already has, not a merge of a fork.
 
+**Status now:** steps 1 and 2 shipped as Video, on the Spot too ([video.md](video.md)); a phone's screen
+(step 4) shipped as Cast, through the separate TECHO5 Cast app for Android ([cast.md](cast.md)); step 3,
+sharing a screen from a browser, was not built. The status below is from 2026-10-06, kept for history.
+
 **Status (2026-10-06):** steps 0, 1 and 2 built on branch `cast` and tried on a Show 5 (2nd gen):
 on-device ffmpeg, the video page, Home Assistant's `play_video`, and DLNA video with the question on
 the screen. User doc: [Video](video.md). Steps 3 and 4 not started. See "What step 0 measured" and

@@ -54,7 +54,11 @@ This is optional, and the biggest gain:
 - **Your device's clips.** Turn on **Keep wake clips** on the device
   ([Wake word clips](setup.md#wake-word-clips)), use it for a while, then copy the clips off (the
   `wake_clips` and `wake_clip_audio` actions, or SSH) into a folder and import it under **Real
-  voices**, **Device clips**. wakesmith reads the score and time from the `.json` beside each clip,
+  voices**, **Device clips**. Or have the device send each new clip to wakesmith itself: create a token
+  under **Device upload** in wakesmith and set **Send wake clips to** to **wakesmith**
+  ([Sending clips to a trainer](setup.md#sending-clips-to-a-trainer)). With that set, **Record wake word**
+  on the device also sends wakesmith a counted run of takes of the word
+  ([Record wake word](setup.md#record-wake-word)). wakesmith reads the score and time from the `.json` beside each clip,
   transcribes them, and asks you about the ones only a person can judge. The clips your current
   model got wrong are the best training a new one can have.
 
@@ -252,7 +256,9 @@ These recordings are your own voices. Keep them on your own machine.
 
 microWakeWord trains on spectrogram features, not on the audio itself. This step mixes room echo,
 background sound and level changes into each sample and saves the result. Here it is for the
-synthetic samples; the same script with `input_directory` pointing at your takes makes theirs.
+synthetic samples; the same script with `input_directory` pointing at your takes, and `out` set to a folder of their
+own (`takes_augmented_features`, say), makes theirs. Add that folder to the YAML in step 6 as a
+feature set of its own, with `truth: true`.
 
 ```python
 import os

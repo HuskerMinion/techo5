@@ -1,7 +1,7 @@
 # Plan: calendar, event pop-ups, home screen taps, and the night
 
 Five changes to the screen devices, planned together because they share the home screen and its
-settings. This is a plan, not a feature yet. Decided 2026-09-26: each device shows its own chosen
+settings. All five have shipped since, and the calendar's look (6) after them; the user guide is [Calendar](setup.md#calendar) and [Night](setup.md#night), with the actions in [actions.md](actions.md). The plan is kept for history. Decided 2026-09-26: each device shows its own chosen
 calendars; the Shows get a month view with events on their days; event pop-ups are off until turned on, and configurable; night hours can be set to any
 time; a red night clock is one of the choices for the night.
 
@@ -107,6 +107,8 @@ bed at 7 PM, or whose household wakes at different times, cannot say so.
 - Both the Show and the Spot.
 
 ## 5. A red night clock
+
+As built, the choice is named **Night clock**, not Red clock, with its own **Night clock** select (*Red*, *Red LED* or *Flip*), and the Spot has it too; see [Night](setup.md#night).
 
 A third choice for the night on the Show, beside "Screen off" and "Night light": **Red clock**. The
 clock alone, large, in dim red on black, with the backlight at its lowest. Red keeps a dark room dark

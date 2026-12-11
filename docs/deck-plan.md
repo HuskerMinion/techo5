@@ -1,5 +1,7 @@
 # TECHO5 Deck plan
 
+Status: shipped; the user guide is [deck.md](deck.md), and the agent comes with every release. The notes below are from 2026-10-05 and kept for history.
+
 A Show as a stream deck: a grid of touch buttons that switch OBS scenes, start and stop a stream,
 press keyboard shortcuts on a computer, open apps and run scripts. The presses go straight to OBS
 or the computer, not through Home Assistant, so they feel instant and work without it.

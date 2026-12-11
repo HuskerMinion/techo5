@@ -1,5 +1,9 @@
 # Multi-room / follow-me audio — plan
 
+Status: follow-me is not built, and it would be a Home Assistant automation (M2 and M3 below), not a
+TECHO5 feature. The notes are one house's record from September 2026; how a device joins Music Assistant
+now is in [Music](setup.md#5-music).
+
 ## What already exists
 
 Multi-room sync is already shipped, not a new feature: every TECHO5 device runs

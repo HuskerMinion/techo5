@@ -3,7 +3,7 @@
 What happens when an alarm or a timer goes off, and why people say it is hard to stop.
 
 Written 2026-09-22 from a read-only survey of the code. Every claim below carries a file reference;
-where something is inferred rather than read, it says so. Nothing here has been built yet.
+where something is inferred rather than read, it says so. All of it has been built since, except R3, which was dropped; "What is true today" describes the code before that work.
 
 ## The complaint
 

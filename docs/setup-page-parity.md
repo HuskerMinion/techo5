@@ -29,7 +29,8 @@ The setup page (`echod/internal/feature/setup/`) should be the one place where e
 | Glance chip size | Screen (Show Display -> Glance chip size); Home Assistant (`screen_glance_chip_size`) | Screen | To do |
 | Chips while music plays | Screen (Show Display -> Chips while music plays); Home Assistant (`screen_glance_with_music`) | Screen | To do |
 | Idle screen | Home Assistant (`Idle screen` select where offered) | Screen | To do |
-| Slideshow photo folder, interval, shuffle, subfolders, whole photo, and screensaver idle timeout | Screen (Display -> Photos); Home Assistant (`slideshow_source` action, `slideshow_interval`, `slideshow_shuffle`, `slideshow_subfolders`, `slideshow_whole_photo`, `slideshow_screensaver_idle`) | Screen | To do |
+| Slideshow photo folder and subfolders | Screen (Display -> Photos); Home Assistant (`slideshow_source` action, `slideshow_subfolders`) | Screen | Done |
+| Slideshow interval, shuffle, whole photo, and screensaver idle timeout | Screen (Display -> Photos); Home Assistant (`slideshow_interval`, `slideshow_shuffle`, `slideshow_whole_photo`, `slideshow_screensaver_idle`) | Screen | To do |
 | Slideshow photo pairs and caption outside Immich | Screen (Display -> Photos); Home Assistant (`slideshow_pairs`, `slideshow_caption`); setup page currently shows these only inside the Immich card | Screen | To do |
 | Now playing mode, layout, follows, and lyrics | Screen (Display -> Now playing, Now playing layout, Now playing follows, Lyrics); Home Assistant (`screen_now_playing`, `lyrics`) | Screen | To do |
 | Call button and call screen | Screen (Display -> Call button, Call screen); Home Assistant (`screen_call_button`, `screen_call_screen`) | Screen | To do |

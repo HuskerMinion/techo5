@@ -1,6 +1,8 @@
 # The setup page: a design to argue with
 
-Nothing here is built. This is the write-up asked for before any code, because this is the first
+Built since; the user guide is [The setup page](setup.md#the-setup-page). Where it differs from this
+design, setup.md is right: Home Assistant can let a browser in, the page installs add-ons from the signed
+catalog, and of "Still to build" only the SIP account is still missing. This is the write-up asked for before any code, because this is the first
 thing on a TECHO5 device that **accepts input** rather than serving pictures, and the first that a
 browser on the network can change the device with.
 
