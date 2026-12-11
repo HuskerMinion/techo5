@@ -8,14 +8,14 @@ Photos, weather, cameras, the screen and the settings lock are for devices with 
 and the Spot. On a Dot, steps 1, 5, 7, 10, 11 and 13 apply, and so does **Wi-Fi quiet hours**, under [Night](#night).
 
 In the examples the device is named `office`. Use your own device's name: the actions are
-`esphome.<name>_...` and the entities `switch.<name>_...` and so on.
+`esphome.<node>_...` and the entities `switch.<node>_...` and so on.
 
 The setup page, the camera stream and its ONVIF login, and a go2rtc server's login all cross your
 network over plain HTTP or RTSP, as most home devices' do: they are made for a home network you
 trust. Somebody on it who records a login can try passwords against it, so give each a long password
 you use nowhere else.
 
-### First run
+## First run
 
 The first time a TECHO5 device starts, it walks whoever plugged it in through seven steps: **Language
 and clock**, **Wi-Fi**, **Time zone**, **Name and room**, **Home Assistant**, **Updates** and a **Sound
@@ -64,12 +64,13 @@ The steps:
 A device that was already set up before first run came in never shows it: a Show whose welcome card
 was put away, or any device Home Assistant has had.
 
-### Giving a device to someone else
+## Giving a device to someone else
 
 Install it with the installer's `--for-someone-else`: no Wi-Fi, no Home Assistant key and no name go
 on it, and it starts in first run from the beginning, whatever it was before: its first start clears
-everything an earlier owner left, as a reset does (the list below). A Show, a Spot or a Panel with no
-Wi-Fi starts on the **Wi-Fi** step (a Panel's tablet joins the network itself). A Dot or an Echo 2nd
+everything an earlier owner left, as a reset does (the list below). A Show or a Spot with no
+Wi-Fi goes past the welcome card to **Language and clock**, then **Wi-Fi**; a Panel has no Wi-Fi step, since
+its tablet joins the network itself. A Dot or an Echo 2nd
 gen with no Wi-Fi gets its network over Bluetooth with Improv
 ([Another Wi-Fi on an Echo Dot](#another-wi-fi-on-an-echo-dot)): its ring breathes orange while it
 waits and pulses teal once it offers Improv, 45 seconds after it starts. Press any of its buttons
@@ -103,7 +104,7 @@ Your Home Assistant's entry for the device would only fail afterward, since the 
 A device that was given access to your Home Assistant with an administrator's token deletes its own
 ESPHome entry there first. Otherwise, delete it from **Settings → Devices & services → ESPHome**.
 
-### The setup page
+## The setup page
 
 Many steps here mention the setup page. It's the device's own web page, at
 `http://<device address>:8181/setup` in a browser on the same network. It's off until you open it:
@@ -111,7 +112,7 @@ turn on the device's **Setup page** switch in Home Assistant, open it from the d
 screen, or on a Dot hold the action button. It turns itself off again after seven minutes with nothing
 asked of it, or an hour after it opened. To let a browser in, choose **Ask to be let in** on the page,
 then answer at the device within a minute: tap **Allow** on a device with a screen, or press the action
-button on one without. There's no password, the answer at the device is what proves you are there. If
+button on one without. There's no password: the answer at the device is what proves you are there. If
 nobody answers, the page says so and offers to ask again.
 For a device out of reach, such as a Dot on a shelf, Home Assistant can answer instead: **Setup page
 asking** shows the address of the browser asking, and **Let in from Home Assistant** lets it in, the same
@@ -360,7 +361,7 @@ in Home Assistant's general settings).
 
 ## 4. Cameras
 
-With access set up, the Cameras drawer (swipe in from the right edge) lists every camera Home
+With access set up, the Cameras drawer (swipe in from the right edge; on the Spot, Cameras in the ring menu) lists every camera Home
 Assistant has. That is the default (All) for a device never set. To show only some, with friendlier
 names (These), or none of them (None), use the setup page (Cameras → Home Assistant cameras) or
 [`home_cameras`](actions.md#choose-which-cameras-the-device-shows). A device that shares a Home
@@ -657,7 +658,7 @@ HTTP.
   under the same section, picks a service to search first (YouTube Music, Spotify, a folder of files);
   the rest of the library is searched only when it has nothing by that name. Naming the service picks
   one for that request: "play Taylor Swift on YouTube Music". This is for a device whose voice
-  assistant [answers directly](#voice-without-home-assistant); under Home Assistant, its own Music Assistant support decides. It needs
+  assistant [answers directly](#voice-without-home-assistant); under Home Assistant, its own Music Assistant support decides. **Music source** needs
   Music Assistant 2.10 or later.
 - **AirPlay and Spotify Connect.** On every device but the Panel app, two switches make the device a
   speaker other apps play to, under its own name: **AirPlay** from an iPhone, iPad or Mac, and
@@ -692,12 +693,12 @@ HTTP.
   device with other AirPlay 2 speakers (a HomePod, a Sonos) and play to all of them at once. Where it
   can't run (it won't start, or the kernel can't take the firewall's AirPlay 2 rules, which the
   firewall's log says), the device is a classic AirPlay speaker, which plays on its own. A third
-  switch, **AirPlay 2** (on unless turned off), keeps it to classic AirPlay: for a group it doesn't
+  switch, **AirPlay 2** (on unless turned off), keeps it to classic AirPlay when turned off: for a group it doesn't
   play in step with. The receiver keeps in step on its own, from how much of what it sent is still
   to be heard on the device, so it lands in the same place each time it starts or joins a group.
   If something doesn't work, open an issue.
 - **AirPlay sets the volume.** Wherever AirPlay is (the Show, the Spot and the Dot), the
-  **AirPlay sets the volume** switch (Settings > Sound, the setup page's Play to this device, or Home
+  **AirPlay sets the volume** switch (Settings → Sound, the setup page's Play to this device, or Home
   Assistant) is off by default, so nothing changes for a device that has AirPlay already (#312). Off,
   the volume slider on an iPhone, iPad or Mac only scales the stream, and the device's own volume,
   the one Home Assistant shows, stays where it is: two volumes, one on top of the other. On, the
@@ -706,7 +707,7 @@ HTTP.
   step 0 (the device's mute is left alone). Night volume still caps a raise from the phone. The other
   way does not work: AirPlay gives the device no way to move the phone's slider, so it stays where
   the phone left it when a button or Home Assistant moves the device's volume, and the next move of
-  the slider sets the device's volume again. It works for AirPlay and AirPlay 2 alike. Turning it
+  the slider sets the device's volume again. It works for AirPlay and AirPlay 2 alike. Turning it on or off
   restarts AirPlay and Spotify Connect for a moment. Shared with the other devices like the rest of the speaker
   settings, when sharing is on.
 - **DLNA.** On every device, the **DLNA** switch (Settings → Sound, the setup page's Play to
@@ -827,8 +828,7 @@ HTTP.
   Bluetooth bulb, can be paired and unpaired from Home Assistant through the device, with no code to
   enter. Only that device is bonded or forgotten; the phones and speakers paired to the device are not
   touched. Cache clearing is not supported.
-  Scanning pauses for the second or two a connection takes. Pairing is offered, as above;
-  clearing the cache from Home Assistant is not. Devices that authenticate in their own protocol work. Tried on
+  Scanning pauses for the second or two a connection takes. Devices that authenticate in their own protocol work. Tried on
   a Spot with a Boneco H400 through the Boneco integration; the Show has not made an LE connection yet.
   Tried on an Echo Dot 5th gen with a Xiaomi Flower Care plant sensor, whose battery Home Assistant
   reads over a connection; the scan goes on during and after it, and Wi-Fi was unaffected. The older
@@ -855,7 +855,7 @@ HTTP.
   phone or stops, but not after AirPlay, Spotify Connect or Music Assistant played, or after a pause
   or a stop on the device. While earbuds or a speaker are connected, a phone's audio goes on to them.
   A short rising tone says a Bluetooth device connected and a falling one that it went, except in
-  quiet hours and during a call. **Forget**, under the earbuds or speaker in **Settings >
+  quiet hours and during a call. **Forget**, under the earbuds or speaker in **Settings →
   Connections** (it asks twice), or the **Bluetooth forget** button in Home Assistant on any device,
   forgets them, so new ones can be paired.
 - **Bluetooth sets the volume.** On the Show, the Spot and the Dot, the **Bluetooth sets the
@@ -871,7 +871,7 @@ HTTP.
   and now turns its own sound down from there; turned on, the phone's slider jumps to the device's
   volume. Shared with the other devices like the rest of the speaker settings, when sharing is on.
 - **Bluetooth Secure Connections.** On the Show, the Spot and the Dot, the **Bluetooth Secure
-  Connections** switch (Settings > Connections, the setup page's Sound tab, or Home Assistant)
+  Connections** switch (Settings → Connections, the setup page's Sound tab, or Home Assistant)
   is on by default, as it always was. **A phone pairs, then drops after a second or two: turn off
   Bluetooth Secure Connections.** Some newer phones do that with it on (a POCO F8 Pro on Android 16,
   #183); with it off they pair the older way and stay. What it costs: a phone set to pair
@@ -895,8 +895,8 @@ HTTP.
   artist. A Music Assistant track is named by the service it plays from when Home Assistant says which
   (Spotify, Plex, YouTube Music, Tidal, Qobuz, Deezer, Apple Music, SoundCloud, Jellyfin, Radio for
   Radio Browser and TuneIn, Library for its own files), on the sensor and on the Now Playing page alike.
-  This needs the device's Home Assistant token
-  ([home_assistant action](actions.md#connect-the-device-to-home-assistant)); without it, or for another
+  This needs the device's access to Home Assistant
+  ([step 1](#1-give-the-device-access-to-home-assistant)); without it, or for another
   provider, it stays Music Assistant. While the device holds a track the state says whether it is
   playing or paused; once it lets the track go the others are empty and the state reads idle. When an
   app is paused on the phone, the
@@ -942,21 +942,21 @@ HTTP.
   wind, fire, crickets, a fan or a cabin. Pick one alone, or one in each to mix them, crickets under
   wind say. They are made as they play, so they never loop and take no storage. **None** in both
   stops them.
-- **Sleep timer** (Settings > Sound, or the **Sleep timer** select in Home Assistant): whatever is
+- **Sleep timer** (Settings → Sound, or the **Sleep timer** select in Home Assistant): whatever is
   playing stops after 15 minutes to 2 hours. Nothing rings when it does. It isn't kept over a
   restart, so a device that restarts in the night comes back quiet.
 - **Clearer speech** (a switch in Home Assistant, off by default): while a reply or an announcement
   plays, the speaker's tuning takes its bass lift down, so words come through with less boom. Music
   keeps the full tuning. It needs **Speaker EQ** on. On a Dot 2nd generation it can also let you use
   **Speaker gain** for louder replies without the bass distorting.
-- **Bass and treble** (Settings > Sound, or **Bass** and **Treble** in Home Assistant): -6 to +6 dB
+- **Bass and treble** (Settings → Sound, or **Bass** and **Treble** in Home Assistant): -6 to +6 dB
   each. They change the speaker's own tuning, so they need **Speaker EQ** on, a switch in Home
   Assistant that is on unless you turn it off.
-- **LED ring** (Echo Dot 2nd and 3rd generation and Echo 2nd generation): a light in Home Assistant,
+- **LED ring** (Echo Dot 2nd, 3rd and 5th generation and Echo 2nd generation): a light in Home Assistant,
   under the device's configuration. Assist leaves it alone unless you expose it (**Settings → Voice
   assistants → Expose**), so "lights on" in its room doesn't light the ring too. A Home Assistant that
   already had it exposed keeps it that way until you change it there.
-- **Light ring that follows the music** (Echo Dot 2nd and 3rd generation and Echo 2nd generation, in
+- **Light ring that follows the music** (Echo Dot 2nd, 3rd and 5th generation and Echo 2nd generation, in
   Home Assistant): choose **Follows the Music** in **Ring follows the room**, the same select that
   lights the ring from the sound of the room. While music plays (music, radio, AirPlay, Spotify or
   Sendspin) the ring gets brighter and dimmer with the level, the bass, middle and treble each light a
@@ -1031,7 +1031,7 @@ other Shows don't have the switches.
   dark, a faint glow, or a clock alone; on a Spot, dimmed, a clock alone, or dark. The clock alone is the
   night clock, the time in dim red on black (**Night clock** picks *Red*, *Red LED* or *Flip*), with
   **Night light brightness** in Home Assistant setting how bright it is (on a Show, never brighter than
-  the screen already is); on a Spot also **Night clock brightness** under Display, 1 to 10 from a faint glow, shown on the screen as it is
+  the screen already is); on a Show or a Spot also **Night clock brightness** under Display (**Night light brightness** when the night clock is off), 1 to 10 from a faint glow, shown on the screen as it is
   changed at night. During the night only a call
   wakes a Show's screen, or a tap when **Tap on the clock** is set to *Dashboard*, which opens the
   dashboard ([docs/dashboards.md](dashboards.md)). A press and hold on a Show's glow or night clock
@@ -1120,10 +1120,10 @@ other Shows don't have the switches.
   is unavailable, is not a time, holds a time on another day, or leaves sunrise after sunset falls back
   to the worked-out time, each sensor on its own. A state with no offset is read in the device's time
   zone. Settings files carry both.
-- **Brightness** (Settings > Display): on the screen it moves in steps of 5 from 5 to 30, then in
+- **Brightness** (Settings → Display): on the screen it moves in steps of 5 from 5 to 30, then in
   steps of 10 up to 100. With auto-brightness on, it is the most the screen goes to. In Home
   Assistant it is the brightness of the **Screen** light.
-- **Auto-brightness** (Settings > Display, or **Screen auto-brightness** in Home Assistant): on a
+- **Auto-brightness** (Settings → Display, or **Screen auto-brightness** in Home Assistant): on a
   device with a light sensor, the screen follows the room's light, up to the brightness you set. On
   the Show, **Dimmest** (**Auto-brightness dimmest** in Home Assistant) sets how dark it goes in a
   dark room. Both are shares of **Brightness**, not levels of their own: with the **Screen** light at
@@ -1131,7 +1131,7 @@ other Shows don't have the switches.
   once, a darker one only once it has lasted three seconds, so a hand reaching for the screen and
   shading the sensor doesn't dim it. It is the backlight itself that changes, not a layer drawn over
   the picture.
-- **Dim after idle** (Show and Panel, Never by default; Settings > Display, or **Dim after idle** in Home
+- **Dim after idle** (Show and Panel, Never by default; Settings → Display, or **Dim after idle** in Home
   Assistant): after 1 to 30 minutes with no touch, no voice turn and, with Presence detection on,
   nobody seen near, the screen fades down to its **Dimmest** share of the brightness. A touch, a turn
   or somebody coming near brings it straight back. Not at night, which has its own rules, and not
@@ -1149,12 +1149,12 @@ other Shows don't have the switches.
   takes about the room it takes in Go, and a new choice shows at once. A character a font doesn't
   have, like the ♪ in "♪ playing", is drawn in Go. Under Look, also **Screen font** in Home Assistant
   and on the setup page's Screen tab.
-- **Text size** (70% to 125%, 100% by default): how large every word the screen draws is, in every
+- **Text size** (70% to 125%, 100% by default; on the Skylight up to 150%, 125% by default): how large every word the screen draws is, in every
   font and skin. Buttons and dashboard tiles keep their size, and settings rows grow a little above
   100%; a word too long for its place is cut short with an ellipsis, as it is in a language with
   longer words. At a large size, the *Name below* **Dashboard tile layout** gives long tile names more
   room. A new size shows at once. Under Look, below Font, also **Screen text size** in Home Assistant.
-- **Skin** (Show, Spot and the Panel app; Settings > Display > Look, or **Screen skin** in Home
+- **Skin** (Show, Spot and the Panel app; Settings → Display → Look, or **Screen skin** in Home
   Assistant): a whole look over the theme and the font. The Panel app wears skins as the Show does. On
   the Spot a skin brings its colors, font and filter; the frames, backdrops and the eye drawn around
   the clock are the Show's. The theme and custom colors you chose, and your font when the skin has
@@ -1183,7 +1183,8 @@ other Shows don't have the switches.
   BASIC** is the same screen with TECHO5's banner: the version running, the device's memory and how
   much of it is free. On the Spot both bring their colors and font. On the turn screens a skin brings
   its ground and colors too, except at
-  night. **None** puts back the theme and font you chose. It costs a little time on each frame.
+  night. **Field notes** is dark ink on cream paper with a blue accent, in Google Sans Flex. A skin an add-on
+  offers is in the same list, after the built-in ones. **None** puts back the theme and font you chose. It costs a little time on each frame.
   Pip-Boy, Amber terminal, Matrix, Blueprint and Game Boy were taken out in v1.6.9, being hard to read
   on some screens: a screen that wore Pip-Boy, Amber terminal or Matrix wears Control room, Blueprint
   Prairie, and Game Boy Big and plain.
@@ -1198,7 +1199,7 @@ other Shows don't have the switches.
 - **World clock places** (setup page, Screen tab): the World style's places, as time zone
   names with commas between them, like `America/Chicago, Europe/Paris, Asia/Tokyo`. Up to three; the
   Spot shows the first two. Leave it empty for New York, London and Tokyo.
-- **Answer time** (Settings > Display > Pop-ups, or **Answer time on screen** in Home Assistant): how
+- **Answer time** (Settings → Display → Pop-ups, or **Answer time on screen** in Home Assistant): how
   long a voice turn's words stay on the screen once it is over: 5 seconds (the default), 10 or
   20 seconds, or until tapped. A tap clears them at any length.
 - **Now playing layout** (Display → Home screen). **Classic** is the default. **Modern** puts
@@ -1227,7 +1228,7 @@ other Shows don't have the switches.
   theme as before. *Light* wears the light one. *Auto* follows the light sensor: the light theme in a
   lit room, the dark one in a dim room, once the room has stayed that way about a minute. In Home
   Assistant: **Theme mode** (*Dark*, *Light*, *Auto*), **Theme** (the dark theme) and **Light theme**;
-  neither theme select changes when the mode does. On the screen, Settings > Display > Theme sets the
+  neither theme select changes when the mode does. On the screen, Settings → Display → Theme sets the
   theme it is wearing. The night clock keeps its own look.
 - **Tap on the clock** (Show and Spot): *Assist*, as it always was, *Dashboard* to open the
   dashboard, *Deck* to open TECHO5 Deck (Show only; until a deck has buttons, a tap still starts
@@ -1426,7 +1427,9 @@ chosen the name can be left out.
 ### Fonts of your own
 
 The screen's fonts draw Latin letters, and Go adds Greek and Cyrillic. Words in other scripts, such as
-a Korean song title or a Japanese calendar event, show as boxes. A font of your own fills that in: the
+a Korean song title or a Japanese calendar event, show as boxes. A Show or a Spot whose screen language is
+Japanese downloads a Japanese font of its own (kana and the everyday kanji, about 0.6 MB) into the fonts
+folder, so most Japanese draws there with nothing added. A font of your own fills that in: the
 screen draws any character its font and Go don't have from it. Each one that works is also offered at the end of **Font**, above, to draw the whole screen.
 
 Emoji need nothing of your own. The first time the screen has an emoji to draw (in a calendar event,
@@ -1493,7 +1496,6 @@ device's fonts folder over SSH ([Set the SSH authorized keys](actions.md#set-the
   event (`gesture: cover`, `device`) for automations. A hand held a few inches away is not counted:
   the camera cannot tell it from somebody leaning in. While Gestures is on the camera looks eight
   times a second, which costs a little more than presence alone.
-
 - **Clap gesture** (every device, off by default; the **Clap gesture** switch in Home
   Assistant): two sharp claps 0.15 to 0.7 seconds apart, then quiet, send Home Assistant an
   `esphome.techo5_gesture` event with `gesture: double_clap` and the `device`, for an automation to
@@ -1588,7 +1590,7 @@ Under Settings → **Sound**, or on the device's Assist satellite in Home Assist
   plays and echo cancellation is active, a ringing timer or alarm included. Until you change it, the device keeps the old behavior:
   0.10 below the normal threshold, but no lower than 0.50. Once set, it is independent of the
   normal threshold. The screen sets the first wake word; Home Assistant has one for each assistant.
-- **Wake word on Home Assistant** and **Confirm wake with Home Assistant** (both off by default):
+- **Wake word on Home Assistant** and **Confirm wake with Home Assistant** (both off by default, under the device's microphone settings in Home Assistant):
   let Home Assistant's own wake word engine listen as well as the device, or check a wake the device
   wasn't sure of. See [Wake word on Home Assistant](#wake-word-on-home-assistant) below.
 - **Wake**, a button for each wake word, and **Cancel request**, in Home Assistant. Wake starts
@@ -1664,8 +1666,10 @@ result, so a change here changes all of them.
   level, not a cleaner signal, and it leaves less room before a loud voice up close clips. Leveling
   (below) already brings speech up, so raise the gain only if the device misses you from across the
   room with leveling on.
-- **Microphone mixing**: how the microphones are combined into the one channel everything hears. On
-  the Echo Show 8 1st gen there are three choices:
+- **Microphone mixing**: how the microphones are combined into the one channel everything hears. **Center mic** and **All
+  microphones** are always offered. **Delay and sum** is too on the Show 8s, the Spot, the Echo Dot 2nd and 3rd
+  gen, the Echo 2nd gen and the Echo Input, but not on the Show 5, which has two microphones; the Echo Dot 4th
+  and 5th gen offer **Superdirective beam** in its place. On the Echo Show 8 1st gen the three are:
   - **All microphones** (the default): the four averaged. No steering, so nothing to get wrong, and a
     little less of whatever only one microphone hears, like a tap on the case.
   - **Center mic**: one microphone alone. The Show 8 has no center microphone, so this is the first
@@ -1841,8 +1845,8 @@ long-term memory of its own remembers across conversations too, whichever wake w
 
 **Listening after an answer.** After an answer, the device can listen again without the wake word.
 **Follow-up time** (0 to 30 seconds) is how long, and **Follow-ups in a row** (0 to 10, 0 for no
-limit) how many times. At 0 seconds it listens again only when the assistant asks a question, which
-it always does. **Follow-up tone** is the sound it makes as it listens again. For the first wake
+limit) how many times. At 0 seconds it listens again only when the assistant asks a question, and a question is
+always listened for, whatever the two are set to. **Follow-up tone** is the sound it makes as it listens again. For the first wake
 word, the setup page has the same under **Voice**, **Listening after an answer**.
 
 To end the conversation sooner, say only "thank you", "that's all", "never mind" or "goodbye" (or the
@@ -1852,7 +1856,7 @@ ordinary turn.
 
 **The stop word.** Say "stop", with no wake word, while the device is making a sound: it stops a
 ringing alarm or timer, an answer, an announcement or the music, and it ends a video playing on the
-screen (music is paused, a video stopped). After an alarm it also lets go of a wake light held on. With nothing playing it does nothing, so "stop the timer" said to Home Assistant
+screen (music is paused, a video stopped). After an alarm it also lets go of a wake light held on, even with nothing playing. With nothing else to stop it does nothing, so "stop the timer" said to Home Assistant
 isn't cut off. **Stop word threshold** (on the device's microphone in Home Assistant, 0.70 to start
 with) sets how sure it has to be. At the top of its range, the stop word is off. A "stop" that came
 close and wasn't heard leaves a `wake near miss` line with `slot=101` in the device's log, and shows in
@@ -1970,8 +1974,8 @@ What goes and what stays:
 
 Listening again after a reply: this device cannot hear when another speaker finishes. It waits for the
 length of the reply plus two seconds, then listens, so a question gets its answer without the wake
-word. If the player is in the same room it may hear the end of the reply: turn continued conversation
-off for that wake word. Saying "stop" silences this device, not the other player.
+word. If the player is in the same room it may hear the end of the reply: set that wake word's **Follow-up time**
+to 0 (a question from the assistant is still listened for). Saying "stop" silences this device, not the other player.
 
 ### Voice without Home Assistant
 
@@ -2164,7 +2168,7 @@ For training a wake word model of your own on what your room really says and hea
 keep short clips of the wake word itself ([wakesmith](https://github.com/HuskerMinion/wakesmith) takes a
 folder of them as real voices). Turn on **Keep wake clips** on the setup page, under **Voice**, or in
 Home Assistant, on the device's microphone (for example "Office microphone"). It is off by default, and
-set for each device. Turning it off on the setup page asks you to tick **Delete every clip on this
+set for each device. Turning it off on the setup page asks you to tick **Delete the wake clips on this
 device** first, since it deletes them.
 
 While it is on, the device keeps the four seconds of audio up to each of these, sorted by kind:
@@ -2443,7 +2447,7 @@ voices: keep them on your own machine.
 ### Recent voice requests
 
 The last 10 voice requests the device took are listed on the setup page, under **Voice**, after
-**Record takes of a word**, on a device with microphones. Newest first, each line shows the time, which
+**Send wake clips to**, on a device with microphones. Newest first, each line shows the time, which
 assistant (slot) answered, the wake word's score, what was heard, the reply, how it ended (completed,
 stopped, interrupted, cut_off, answered_elsewhere or wake_rejected, or no_speech or error), and how long listening,
 thinking and replying took, where the device has those times. Refresh brings it up to date, and Clear
@@ -2526,8 +2530,8 @@ What to know before turning them on:
 
 ### The nearest device answers
 
-**Nearest device answers** (a switch of the device's in Home Assistant, under its configuration; on
-by default, and it does nothing until the devices share a house word). With two devices in earshot, Home Assistant answers whichever reaches it first,
+**Nearest device answers** is a switch of the device's in Home Assistant, under its configuration, on
+by default; it does nothing until the devices share a house word. With two devices in earshot, Home Assistant answers whichever reaches it first,
 which is the faster one and not always the one you spoke to. With this on, a device that hears its
 wake word tells the others how clearly it heard it and waits a moment to hear from them, and only
 the one that heard it best answers. The others go back to listening. It is on on
@@ -2598,10 +2602,10 @@ running and every wake word active on the device is one the app checks ("Okay Na
 and "Hey Mycroft" in its 0.3.0). A device whose wake word the app doesn't know works exactly as
 before.
 
-When Home Assistant asks, a turn opened by the device's own wake word sends the two seconds that led
-up to the word ahead of the command, with the word's id and how surely the device heard it. The
-device's own end of speech, its "did you say anything" check and turn recordings leave those two
-seconds out. A wake the app turns down ends quietly, with no error sound or red light. During a call,
+When Home Assistant asks, a turn opened by the device's own wake word sends the two seconds up to the moment it
+heard the word, and the 0.3 seconds after it, ahead of the command, with the word's id and how surely the device heard it. The
+device's own end of speech, its "did you say anything" check and turn recordings leave that audio
+out. A wake the app turns down ends quietly, with no error sound or red light. During a call,
 or just after one, the device sends no wake audio when less than a second of it is free of the call.
 The log says "home assistant requested wake word audio" when Home Assistant asks for it and "stopped
 requesting" when it no longer does. Nearest device answers keeps working beside it: the devices
@@ -2713,7 +2717,7 @@ ffmpeg -i chime.flac -ac 1 -ar 48000 -c:a pcm_s16le wake_word_triggered.wav
 
 The volume, button, Bluetooth, listening-ended, Drop In and announcement sounds are quick, so they may be at most
 2 seconds long; the others keep 10 seconds. A sound that is too long is refused with the reason.
-The wake sound is the one for **Wake sound: Home Assistant** on each assistant; the built-in tones
+The wake sound is the one for **Wake word tone** (**Wake sound** on the screen) set to **Home Assistant** on each assistant; the built-in tones
 (chirp, ding, rise) stay as they are.
 
 **Sound packs** keep all of this together. **Save sound pack** (under **Sounds of your own**)
@@ -2921,7 +2925,7 @@ the PIN pad, an alarm open in its editor, the custom colors, or the Wi-Fi and ne
 ## 9. A fixed address
 
 The device gets its address from the router (DHCP). On an Echo Show or an Echo Spot (not an Echo
-Dot) it can be given a fixed one instead: for example from a range the router does not hand out,
+Dot) it can be given a fixed one instead, for example one from a range the router does not hand out:
 open the setup page, go to **Network → Network address**, choose **Fixed**, and type the
 address (`192.168.1.50`, or `192.168.1.50/24` with its prefix), the gateway, and DNS servers if they are not the gateway. On an Echo Show the
 same is on the screen, under Settings → Connections → **Network address**, with a keypad; the
@@ -2946,20 +2950,20 @@ that the old connection is gone. To go back to DHCP, choose **Automatic**.
 
 ### Wi-Fi country
 
-A Show 8 2nd gen and a Skylight set their Wi-Fi country once they join a network: the country the router
+A Show 8 2nd gen, a Skylight and a ThinkSmart View set their Wi-Fi country once they join a network: the country the router
 announces, or, if it announces none, the one their time zone names (America/Chicago is the US). On the
 world setting they had before, 5 GHz channels are found more slowly and used at lower power. With neither,
 the world setting stays. Other devices keep their Wi-Fi driver's own setting.
 
 ### Staying on one band
 
-Every few minutes the Show looks for a stronger 5 GHz radio of your network and moves its link to one it finds.
+Every few minutes a Show, the Spot, a Skylight or a ThinkSmart View looks for a stronger 5 GHz radio of your network and moves its link to one it finds.
 On a mesh that steers its devices between its own units, the radio it moves to can be one it cannot join: the
 link is gone until it gives up after half a minute, and tries again half an hour later. A song or a stream does
-not ride that out.
+not ride that out. The Dots don't do this.
 
 The **Prefer 5 GHz** switch in Home Assistant (a configuration entity, on by default) turns that off. With it off
-the Show stays on the band its Wi-Fi joined, and takes off a channel it had held the link to. The Wi-Fi still
+the device stays on the band its Wi-Fi joined, and takes off a channel it had held the link to. The Wi-Fi still
 picks a band when it joins, and the network can still move the device itself; to keep it on 2.4 GHz for good,
 do that in the router or the mesh app (pin the device, or give it a 2.4 GHz-only network). It is saved on the
 device and is not copied by a settings file from another.
@@ -3029,7 +3033,7 @@ What it can and can't reach:
 
 Which devices: the Echo Show 5 1st gen has been tried. The Echo Show 5 2nd gen and Echo Show 8 1st gen
 have the same MT7668 Wi-Fi chip. On MT7668 boards the Wi-Fi driver runs without its Wi-Fi Direct side
-(which nearby Apple devices' AirDrop flooded, #917) and switches it on when you start the hotspot, which
+(which nearby Apple devices' AirDrop flooded, [#917](https://github.com/HuskerMinion/techo5/issues/917)) and switches it on when you start the hotspot, which
 takes about half a minute. Others get the button only if their Wi-Fi has the second interface it needs
 (`ap0`); on a device where it won't start, the screen says so once and from then on shows only the notice. The
 Echo Spot does the same on its round screen, with the code, the network's name and the password one
@@ -3038,7 +3042,7 @@ phone joins it on 5 GHz, and on one of the 5 GHz channels shared with weather ra
 screen says so). The Echo Dot 3rd gen, the
 Echo Input, the Echo Dot 2nd gen and the Echo 2nd gen sign in by voice (below); the Echo Dot 2nd gen
 and the Echo 2nd gen need a kernel from a TECHO5 release that has the Wi-Fi fix for it (on an older one,
-or the Echo 2nd gen's Linux 6.1, they only say a sign-in is wanted). The Echo Dot 5th gen says a sign-in
+or the Echo 2nd gen's Linux 6.1, they only say a sign-in is wanted). The Echo Dot 4th and 5th gen say a sign-in
 is wanted and how else to get on, without the hotspot. The tablets don't check.
 
 On those Dots, which have no screen, the Dot speaks instead (the Echo Input through what is plugged
@@ -3081,7 +3085,8 @@ starting**. While first run is still to do, the ring breathes orange instead, fo
 ### Another Wi-Fi on an Echo Dot
 
 An Echo Dot or an Echo 2nd gen has no screen to pick a network on, so it takes one over Bluetooth
-with [Improv Wi-Fi](https://www.improv-wifi.com), the way an ESPHome device does. Home Assistant
+with [Improv Wi-Fi](https://www.improv-wifi.com), the way an ESPHome device does. The Echo Dot 4th gen
+cannot yet: its Bluetooth does not work yet. Home Assistant
 finds it on its own (it shows up under **Settings → Devices & services** as an Improv device, if
 Home Assistant has Bluetooth), and so does [improv-wifi.com](https://www.improv-wifi.com) in Chrome or
 Edge on a phone or a computer with Bluetooth.
@@ -3167,8 +3172,8 @@ then restarts to use them and is back in about a minute. Anything changed on the
 were deciding stays.
 
 The file leaves out what should not travel: keys and passwords (Home Assistant's, Music Assistant's,
-Immich's, the doorbell recorder's, the dashboard server's, the assistant's, OBS's and paired
-computers'), cameras' stream addresses and their login, calendars' private addresses, the settings
+Immich's, the doorbell recorder's, the dashboard server's, the assistant's, realtime voice's (its key and its Home Assistant token),
+the wake clip trainer's, OBS's and paired computers'), cameras' stream addresses and their login, calendars' private addresses, the settings
 lock's PIN, the house word, and any user, password or key written into an address. A restore keeps
 the device's own, but only for the same server: if the file points a setting at a different server,
 that setting's key or password is left empty for you to enter again. The page shows every server
@@ -3177,7 +3182,7 @@ links and paired computers that only the device the file came from has.
 
 A restore never opens a door on the device or has it listen or watch. Its privacy switches (SSH, the
 camera and screen pages, talking through cameras, recording takes of a word, the baby monitor), AirPlay, Spotify
-Connect, DLNA, Sendspin, the
+Connect, DLNA, Sendspin, Snapcast, casting from a phone, Tailscale, Wi-Fi quiet hours, the
 Bluetooth proxy, video and the addresses allowed to send it video, the diagnostics settings, Drop
 In, sending the room to Home Assistant's wake word engine (streaming or confirming), keeping wake
 word clips and recordings, presence and gestures, the remote API, camera streaming and its login, the
@@ -3230,8 +3235,8 @@ here.
   passed on to the rest of the link as a change made there would be.
 
 Only everyday settings can be shared: the speaker's sound, how an answer is shown and spoken, alarms'
-sound and snooze, the screen, night, photos' timing and look, calendar pop-up timing and the calendar's look, and the
-dashboard's behavior. Never what opens the device to the network or has it listen or
+sound and snooze, the screen, night, photos' timing and look, calendar pop-up timing and the calendar's look, the
+dashboard's behavior, and how a call rings and whether a camera's own sound plays. Never what opens the device to the network or has it listen or
 watch (the same list a restore leaves alone, above), and never a password, a key, a server's address
 or the device's name. Also never anything about the microphones: what they hear, how readily and how
 long they listen, and how readily a stop word stops something. Nor the signs that they are listening
@@ -3293,7 +3298,7 @@ What it answers:
 | Request | What it does |
 | --- | --- |
 | `GET /api/v1/device` | The device's name, model, software and how long it has been running. |
-| `GET /api/v1/entities` | Every setting and reading the device has, as Home Assistant sees them: `id`, `name`, `kind` (switch, number, select, text, button, sensor, binary_sensor, text_sensor), `state`, whether it is `writable` here, and a number's `min`, `max` and `unit` or a select's `options`. |
+| `GET /api/v1/entities` | Every setting and reading the device has, as Home Assistant sees them: `id`, `name`, `kind` (switch, number, select, text, button, sensor, binary_sensor, text_sensor), `state`, whether it is `writable` here, and a number's `min`, `max`, `step` and `unit` or a select's `options`. |
 | `POST /api/v1/entities/<id>` | Changes one: `{"state": true}` for a switch, a number for a number, one of the options for a select, a string for a text, and nothing for a button, which presses it. A setting that is not writable here answers 403. |
 | `GET /api/v1/logs` | The log as server-sent events: the last 200 lines, then each line as it is written, for up to 30 minutes; two at a time at most. |
 | `GET /api/v1/deck` | The [Deck](deck.md) (Show only): its grid, pages and buttons, the paired computers and the apps each one's agent lists, and the actions, colors and limits a button can have. |
@@ -3332,7 +3337,7 @@ For an app that edits the [Deck](deck.md) away from the setup page. `GET /api/v1
 }
 ```
 
-(`actions` lists all ten; two are shown here.) A page's buttons are its squares row by row, `{}` an
+(`actions` lists all ten; three are shown here.) A page's buttons are its squares row by row, `{}` an
 empty one; a button has `label`, `icon` (a Material Design icon name), `color` (empty is the action's
 own), `action`, and what the action needs: `scene` (`obs_scene`, and `obs_source` with `source`),
 `input` (`obs_mute`), `computer` and `value` (the `pc_` actions). A computer is named only, with whether
@@ -3363,7 +3368,7 @@ its key.
 
 ## 12. Reaching the device from away
 
-An Echo Show, Echo Spot or Skylight can join your Tailscale network, so a device in another house
+An Echo Show, Echo Spot, Skylight or ThinkSmart View can join your Tailscale network, so a device in another house
 stays in your own Home Assistant, and its setup page can be opened from afar with **Remote setup**.
 Off until you give it a key: see [Tailscale: reaching a device from away](tailscale.md). It can also
 join your own Headscale server instead of Tailscale's. NetBird is no longer built in: it runs as an
@@ -3497,7 +3502,7 @@ How the device runs them:
 - **Not as root.** Each add-on runs as a user of its own, never given to another add-on, with its
   `state` folder as its home, unless its manifest asks for root (something like a VPN, which makes a
   network interface needs it); the card then says so in bold. It can't gain privileges through a setuid
-  program (no_new_privs), has at most 128 processes and threads and a bounded address space, can't read
+  program (no_new_privs), has at most 128 processes and threads and a bounded address space (512, with no address bound, for one allowed to run its own display server, `panel1`), can't read
   TECHO5's state or logs, and can't use Bluetooth or publish names through Avahi on the system bus.
   When it stops or is removed, everything its user still runs is killed, and what it left in `/tmp`
   and `/dev/shm` goes.
@@ -3507,7 +3512,7 @@ How the device runs them:
 - **Kept running.** It is started after the daemon is up, and restarted if it stops, waiting longer each
   time; after five quick crashes in a row it is left stopped, and the card says so until **Start**.
 - **A bounded log**, at most about 512 KB on the device's storage, shown on its card. What it keeps in
-  its `state` folder is held to four times the storage its listing gives (at least 64 MB); one that
+  its `state` folder is held to four times the storage its listing gives, at most 256 MB over it (and at least 64 MB); one that
   grows past that is stopped, and the card says so.
 - **Its writes measured.** Every ten minutes the device reads how much each running add-on has
   written to its storage (the kernel's `write_bytes` in `/proc/<pid>/io`, for its program, everything
@@ -3631,7 +3636,7 @@ full what an add-on needs and how it is reviewed. In short, it needs:
 We look it over, as with techo5-sound-ai and techo5-netbird, add an entry for that version to the
 catalog and sign it. A version requesting `mic.listen` (`"requires": ["api1", "mic1"]`) is listed
 only if it analyzes the audio on the device and sends results, not audio (short alert clips may be
-played back on the local network once the owner turns that on; see [Room audio](addon-api.md)), and
+played back on the local network once the owner turns that on; see [Room audio](addon-api.md#room-audio-mic1)), and
 keeps nothing on flash except what the owner explicitly asks it to save; its README must say what it
 detects, what it sends and whether it keeps alert clips. `go run ./cmd/mkcatalog -manifest addon.json` (from `echod`) checks a manifest the
 way a device does. Each new version gets a new entry: a version is never trusted because an earlier
