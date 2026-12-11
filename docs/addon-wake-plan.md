@@ -1,5 +1,8 @@
 # Plan: wake words from add-ons (`wake1`)
 
+Status: built (#866, v1.6.73). The reference is [Wake words](addon-api.md#wake-words-wake1) in
+addon-api.md; this page keeps the plan and, in section 8, the decisions behind it.
+
 A general interface in the add-on API that lets an unprivileged add-on supply wake words to TECHO5
 (GitHub issue #866). An add-on reads room audio through `mic1`, runs whatever detector it brings in
 its own process, registers its wake words so they appear in the device's wake word selects, and

@@ -5,7 +5,10 @@ a NAS, the Home Assistant Samba add-on, a folder shared from a PC. The owner add
 setup page; each add-on that wants files is given one folder of it, read only or read and write; the
 device does the network side itself, so the share's password never reaches an add-on.
 
-**Status (2026-12-03):** plan only; the owner answered its questions the same day (below). Asked for by [media] for Games
+**Status:** stage 1 (`library1`, read only) shipped in v1.6.63; the add-on side is in
+[addon-api.md](addon-api.md#libraries-library1), where ops name a folder with `use`, not `library`.
+Stage 2 (`library.write`) is not built. The plan below is kept for history; the owner answered its
+questions on 2026-12-03 (below). Asked for by [media] for Games
 (2026-12-02); the owner decided it belongs in TECHO5 itself, since more add-ons than Games will want
 files (recipes, photos, music).
 
@@ -41,7 +44,7 @@ own features reading libraries (photos for the clock, say; possible later, not i
 
 ## On the setup page
 
-**Libraries,** a section of its own under Add-ons:
+**Libraries,** a card of its own on the System tab:
 
 - **Add a library:** a name ("NAS games"), the share as `\\host\share` or `smb://host/share`, a folder
   inside it (optional), user and password (optional, for a guest share). **Test** before saving: the

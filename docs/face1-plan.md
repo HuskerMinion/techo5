@@ -1,5 +1,8 @@
 # Plan: add-on home faces (face1) and the radio for add-ons (radio1)
 
+Status: face1 and radio1 shipped in v1.6.69, with look1; the reference is
+[addon-api.md](addon-api.md#home-faces-face1). The plan below is kept for history.
+
 Approved by the owner on 2026-12-08 (from D935: a Show as a dedicated radio). Two API stages, built
 together on feat-face1, shipped when the owner says. Their first user is the TECHO5-Radio add-on
 (separate repository, after these land).

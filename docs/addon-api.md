@@ -12,8 +12,11 @@ lists and ask Home Assistant to run the actions it lists, through the device (se
 [Stage 3: Home Assistant](#stage-3-home-assistant)). Stage 4 (`device1`) tells it more about the
 device, read only: how each turn went, near misses of the wake word, button presses, the device's
 state, its alarms and timers, its clock and units, and that it is about to be stopped (see
-[Stage 4: the device](#stage-4-the-device-device1)). The plan it was built from, and the stages after it, are in
-[addon-api-plan.md](addon-api-plan.md).
+[Stage 4: the device](#stage-4-the-device-device1)). The plan it was built from is in
+[addon-api-plan.md](addon-api-plan.md); later levels have plans of their own:
+[face1-plan.md](face1-plan.md) (`face1`, `radio1`), [libraries-plan.md](libraries-plan.md)
+(`library1`), [mic1-plan.md](mic1-plan.md) (`mic1`) and [addon-wake-plan.md](addon-wake-plan.md)
+(`wake1`).
 
 Everything here is checked by the daemon on every request. An add-on gets only the capabilities its
 catalog entry lists, which the owner saw on the consent screen before ticking the box.
@@ -115,7 +118,7 @@ Each is one line on the consent screen, word for word:
 | `buttons` | Is told when this device's buttons are pressed; the device still does what it always does. | the `button` event (stage 4, requires `device1`) |
 | `device.state` | Knows whether the microphones are muted, the volume, the screen, night, Do not disturb and quiet hours, and whether Home Assistant and Wi-Fi are connected, with the signal's strength. | `device.status`; the `device.state` event (stage 4, requires `device1`) |
 | `alarms.read` | Sees the alarms and timers set on this device. | `alarms.list`; the `alarms` event (stage 4, requires `device1`) |
-| `library.read` | **Reads the files in the folders of your network libraries that you choose for it.** | `library.status`, `library.list`, `library.stat`, `library.open`, `library.close`, `library.forget`; `library.state` events and `files.sock` (requires `library1`; not on the Dots) |
+| `library.read` | **Reads the files in the folders of your network libraries that you choose for it: *Your game collection (.nes, .gba, .chd); System firmware files*.** | `library.status`, `library.list`, `library.stat`, `library.open`, `library.close`, `library.forget`; `library.state` events and `files.sock` (requires `library1`; not on the Dots) |
 
 `commands`, `settings` and `entities` are declared in `addon.json` exactly when their capability is
 listed, and so are `ha_read`, `ha_call` and `libraries` (below). The `screen.hold`, `panel`,
@@ -218,8 +221,8 @@ at all is answered with id 0.
 
 - 64 KB a message; one that says it is longer is answered `too_large` and skipped, and one claiming
   more than 1 MB is hung up on. An `image.put` (with `screen`), `turn.frame` (with `turn.style`) or
-  `skin.file` (with `screen.skin`) may be up to 352 KB (256 KB of image in base64, and the rest of the
-  request); a connection has one of those read and answered at a time, the next waiting for it.
+  `skin.file` (with `screen.skin`) may be up to 345 KB, 353,624 bytes (256 KB of image in base64, and 4 KB for
+  the rest of the request); a connection has one of those read and answered at a time, the next waiting for it.
 - 20 requests a second on a connection, with a burst of 40, counted as each message arrives, before
   it is read.
 - 4 connections per add-on, 64 requests waiting for their answers on each.
@@ -256,7 +259,8 @@ with.
 
 `{"name": "step_changed", "data": {"step": "3"}}` puts `esphome.techo5_addon` on Home Assistant's bus
 with `addon`, `name` and the data's keys beside them (which may not be `addon` or `name`). The data is
-at most 1 KB as JSON. At most 2 a second.
+at most 1 KB as JSON, and each of its values is a string. The name is lowercase letters, digits and
+underscores, starting with a letter, at most 32 characters. At most 2 a second.
 
 ### speak
 
@@ -387,18 +391,6 @@ connects later asks `media.status`.
 one of the add-on's entities. The add-on carries it out and sets the state itself with `entity.set`,
 so the entity never says what didn't happen.
 
-### Out of the drawer (`"drawer": false`)
-
-An add-on with the `screen` capability whose page is only ever brought up by a command or an event, never
-opened by hand (a picker that comes up in a voice flow, say), may set `"drawer": false` in both
-`addon.json` and its catalog entry (which must then include `"page1"` in `requires`). It has no tile
-under the drawer's Add-ons tab (on a Spot, no item on the add-ons dial), and with no other add-on with a
-tile the tab is not there. Nothing else changes: it runs, answers its commands and entities, its page
-opens when it brings it up (`screen.open`, in answer to somebody), and the setup page lists it as any
-other add-on, where the owner can always stop or remove it. Without the `screen` capability the field is
-refused, and `"drawer": true` is the same as leaving it out. A catalog reviewer lets it through only for a
-page that is brought up by a command or an event: a page meant to be browsed at leisure keeps its tile.
-
 ## Stage 2: the screen
 
 With the `screen` capability an add-on has a **page** of its own, a tile under the Add-ons tab that
@@ -491,7 +483,7 @@ than declared in `addon.json`, the catalog cannot infer `card1` itself, and list
 before line cards skip that version instead of refusing each `scene.set` with a `form` (`bad_request`, as
 for any key they do not know). A version that does not list it sends the card.
 
-A version that uses it requires `screen1` beside `api1` in the catalog, and names no Dot, which has no
+A version with the `screen` capability requires `screen1` beside `api1` in the catalog, and names no Dot, which has no
 screen; the API level in `addon.json` stays 1.
 
 **The icon.** A screen version's catalog entry may have an `icon`, chosen by whoever reviews the
@@ -731,7 +723,9 @@ every limit; a patch of an id the scene does not have is `bad_request`.
 `screen.open` asks for the add-on's page to be brought up, in answer to somebody: so "start cooking"
 opens the recipe. It is allowed only for 5 seconds after a person asked something of the add-on, which
 is one of its commands sent to it (from Home Assistant, by voice, or by its button), or a tap on its
-tile, its card or one of its blocks; at any other time it is answered `busy`, and nothing is brought
+tile, its card or one of its blocks (a command that comes during a voice turn keeps that window open
+until the turn ends, at most 30 seconds, and it starts again when the voice goes back to `idle`);
+at any other time it is answered `busy`, and nothing is brought
 up. Each time a person asks allows one open: an open that is answered `ok` uses it up, and so does the
 owner putting the page away (the name bar's way out, or the back gesture), so a page somebody just
 closed is not brought straight back. A command counts as somebody asking whoever runs it: a Home
@@ -866,6 +860,18 @@ page: the scene is laid out in the screen less its margins, the back gesture and
 reach it, and a page held with `screen.hold` has no way out drawn and the top swipe does nothing. The
 add-on can put its own title in its scene. It is a line on the consent screen, and a catalog reviewer
 lets it through only for a page that needs the room.
+
+### Out of the drawer (`"drawer": false`)
+
+An add-on with the `screen` capability whose page is only ever brought up by a command or an event, never
+opened by hand (a picker that comes up in a voice flow, say), may set `"drawer": false` in both
+`addon.json` and its catalog entry (which must then include `"page1"` in `requires`). It has no tile
+under the drawer's Add-ons tab (on a Spot, no item on the add-ons dial), and with no other add-on with a
+tile the tab is not there. Nothing else changes: it runs, answers its commands and entities, its page
+opens when it brings it up (`screen.open`, in answer to somebody), and the setup page lists it as any
+other add-on, where the owner can always stop or remove it. Without the `screen` capability the field is
+refused, and `"drawer": true` is the same as leaving it out. A catalog reviewer lets it through only for a
+page that is brought up by a command or an event: a page meant to be browsed at leisure keeps its tile.
 
 ### What stays
 
@@ -1072,7 +1078,8 @@ listing `"turn2"` makes devices from before `turn2` skip that version instead of
 - `font` (optional, at most 80 characters): the name of a font the owner has installed on the setup
   page (the same custom fonts used for the screen and clock), matched case-insensitively against the
   font's name on the setup page, its family name, or its file name with or without extension. Add-ons
-  never ship font files; if the device has no matching installed font, it falls back silently to its
+  never ship font files, and the device's built-in fonts (Comic Neue among them) are never matched,
+  only the owner's; if the device has no matching installed font, it falls back silently to its
   own font.
 - `fps` (optional, `1` to `30`): a pack-wide frame rate used by any phase whose own `fps` is omitted;
   a phase's `fps` (`1` to `30`) overrides the pack's rate for that phase. Every phase with `frames`
@@ -1306,6 +1313,7 @@ for ev := range c.Events() {
 		return nil
 	}
 }
+return c.Err()
 ```
 
 ### Testing with the fake daemon
@@ -1611,7 +1619,8 @@ In Go, `addonapi.ValidLook(lookJSON, files, opts)` checks a look pack offline in
 look editor, modeled on `addonapi.ValidSkinPack`. It parses `look.json` strictly, checks every image
 file's header and the 8 MB decoded budget, validates the canvas against `opts` (screen dimensions, Spot
 circle, face/full pill and close button, face small time, known font, slot block types), and checks
-every `text` slot at 4.5:1 against the decoded background under its box, returning every failure
+every `text` slot that sets a `color` at 4.5:1 against the decoded background under its box (a slot
+without one is left to the device's readability fallback), returning every failure
 together. `addonapi.ValidCanvas(root, opts, timer)` runs the runtime validation rules on a `Block`
 directly.
 
@@ -1658,9 +1667,12 @@ omitted in `library1`, which is read only):
 }
 ```
 
+The catalog entry repeats `libraries` exactly, in the same order and with the same words, and an
+update that adds a use asks for the box again.
+
 Every path passed to a library op is relative to the use's folder, `/`-separated, cleaned, valid
 UTF-8, at most 1024 bytes, with no leading `/`, no `..` or `.` segments, no trailing `/`, no `//`, no
-backslash and no NUL or control characters. `""` names the folder itself (for `library.list` and
+backslash, no colon and no NUL or control characters. `""` names the folder itself (for `library.list` and
 `library.stat`; `library.open` requires a file path). Paths that violate these rules, or symlinks that
 lead out of the folder, are refused (`bad_request`).
 
@@ -1699,7 +1711,8 @@ Result:
 ], "cursor": "500"}
 ```
 
-`mtime` is Unix seconds. `cursor` is omitted on the last page.
+`mtime` is Unix seconds. `cursor` is opaque: pass it back as it came, and never make one yourself.
+It is omitted on the last page.
 
 #### `library.stat`
 
@@ -1808,7 +1821,7 @@ in-flight requests closes the connection.
 | Limit | |
 | --- | --- |
 | Uses (`libraries`) | 2 per add-on; `for` at most 64 characters; `write` refused in `library1` |
-| Path | 1024 bytes, relative, `/`-separated, cleaned, no `..`, no backslash, no control characters |
+| Path | 1024 bytes, relative, `/`-separated, cleaned, no `..`, no backslash, no colon, no control characters |
 | `library.list` | 500 entries per answer; paginate with `cursor` |
 | Open handles | 16 per add-on (`busy` past that); closed when the last connection closes or the add-on stops |
 | Data socket read | 1 MB (`1048576` bytes) per request (`status = 3` past that) |
@@ -1835,7 +1848,7 @@ With `voice.events` an add-on is told when somebody talks to the device: the `vo
 the device's voice goes into another phase of a turn, as the screen's cue follows it. With
 `voice.transcripts` as well, a capability of its own whose line on the consent screen is in bold, the
 same events carry the words heard and the reply, as the device's `esphome.techo5_voice` event gives them
-to Home Assistant. Never audio, by any capability. A version that uses either requires `voice1` beside
+to Home Assistant. Neither carries audio: room audio is a capability of its own, `mic.listen` ([Room audio](#room-audio-mic1)). A version that uses either requires `voice1` beside
 `api1`, so a device before stage 3 skips it; `voice.transcripts` is refused without `voice.events`. The
 voice is on every device, the Dot too.
 
@@ -2076,7 +2089,7 @@ Home Assistant or by any add-on; the `alarms` event sends the whole list again e
 ```
 
 `next` is when the alarm rings next, in the device's time zone; it is left out for an alarm that is
-off. `days` is empty for an alarm that rings once. A timer's `seconds` is its whole length. The labels
+off. `days` is empty for an alarm that rings once. A timer's `ends` is when it rings, left out while it is paused, and its `seconds` is its whole length. The labels
 are what somebody named them, at most 64 characters. Nothing here can set, change or cancel an alarm
 or a timer: an add-on sets its own timers with `timers`.
 
@@ -2430,7 +2443,10 @@ go run ./cmd/techo5-addon-fake -manifest ../path/to/addon.json -- ../path/to/you
 It reads `addon.json` as a device would, serves the socket with the device's own server (as yourself,
 not as root), grants every capability the manifest lists, logs every request and what it would have
 done, and takes from the keyboard what a device would send: `command NAME [JSON]`, `press NAME`,
-`entity ID JSON`, `push ID`, `settings JSON`, `test [JSON]`, `stop` and `quit`. `-settings values.json`
+`entity ID JSON`, `push ID`, `settings JSON`, `test [JSON]`, `stop` and `quit`; for stage 4, `nearmiss WORD PEAK
+[CUTOFF]`, `button NAME [PRESS]`, `state FIELD VALUE`, `alarm HH:MM [DAYS]`, `locale FIELD VALUE` and
+`shutdown [WHY]` send `near_miss`, `button`, `device.state`, `alarms`, `locale` and `shutdown`, and
+`help` lists them all. `-settings values.json`
 gives it settings to start with, and `-family spot` or `dot` changes the device hello describes (a dot
 refuses the screen, as a Dot does).
 
