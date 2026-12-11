@@ -9,7 +9,7 @@ blueprint:
     - <ha-icon icon="mdi:image-outline"></ha-icon> **A picture** full screen with the words over it; a camera's picture is its live view
     - <ha-icon icon="mdi:devices"></ha-icon> **Goes to** the devices the call names, or else the ones chosen here, or else every TECHO5 device in the house, found by their manufacturer so a new one is picked up by itself
     - <ha-icon icon="mdi:gesture-tap-button"></ha-icon> **Buttons** on the card, whose taps come back as a `esphome.techo5_notification` event with `event: action`
-    - <ha-icon icon="mdi:alarm-light-outline"></ha-icon> **Critical** rings through the night and quiet hours, at a volume of its own, and pulses the screen red at a brightness of its own, until a button answers it
+    - <ha-icon icon="mdi:alarm-light-outline"></ha-icon> **Critical** rings through the night and quiet hours, at a volume of its own, and pulses the screen red at a brightness of its own, until it is quieted or answered (15 minutes at most); its card stays until a button answers it
     - <ha-icon icon="mdi:bell-ring-outline"></ha-icon> **A Dot** has no screen: it chimes and says the words if asked, and rings a critical one until stopped
 
     Named `notify_techo5`, it is called with, for example:
@@ -121,8 +121,9 @@ fields:
   critical:
     name: Critical
     description: >-
-      Rings until a button answers it (an OK button when none are given), also at night and in quiet
-      hours. Chime and Say it aloud are not used. Not with a picture.
+      Rings, also at night and in quiet hours, until it is quieted or answered (15 minutes at most);
+      the card stays until a button answers it (an OK button when none are given). Chime and Say it
+      aloud are not used. Not with a picture.
     default: false
     selector:
       boolean:

@@ -216,7 +216,8 @@ A time of day: `7:30`, `07:30`, `19:30:00`, `7:30 pm`, `7:30pm`, `3 pm`, or `3pm
 Which days it repeats on. One of `once` (the default — rings once and turns itself off), `daily`
 (or `every day`, `everyday`), `weekdays`, `weekends`, or a comma- or space-separated list of days,
 matched by prefix: `mon,wed,fri`, `tue thu`. The English two-letter names work too: `Mo,We,Fr`.
-Numbers and ranges (`mon-fri`) are not days.
+Numbers and ranges (`mon-fri`) are not days. For a one-off on a particular day, give the day instead:
+`today`, `tomorrow`, or a date written `2026-09-29`. A day whose time has already gone by is refused.
 
 ### label (Can be empty)
 
@@ -550,8 +551,13 @@ response_variable: set
 
 Home Assistant keeps no alarms or reminders of its own, so "stop the alarm" or "remind me to..." said
 to a TECHO5 device reaches Home Assistant with nothing there to act on, and it answers "OK" having
-done nothing. Three automations hand those sentences back to the device that heard them. Add each one
-in Settings > Automations & scenes > Create automation > Edit in YAML.
+done nothing. Three automations hand those sentences back to the device that heard them. Each is also an importable
+blueprint: [Stop alarm or timer](../blueprints/automation/techo5/stop_alarm_by_voice.yaml),
+[Snooze an alarm](../blueprints/automation/techo5/snooze_alarm_by_voice.yaml) and
+[Set a reminder](../blueprints/automation/techo5/set_reminder_by_voice.yaml) (all of them are in
+[blueprints](../blueprints/README.md)). [Timers by voice](../blueprints/automation/techo5/timers_by_voice.yaml)
+answers everything the first one does and replaces it. Use a blueprint or a copy from here, not both, or
+both will answer. To paste one, add it in Settings > Automations & scenes > Create automation > Edit in YAML.
 
 The device stops a ring by itself as well, without these: while an alarm or timer rings, the wake
 word silences it, and a sentence that only asks to stop ("stop", "stop the alarm", "turn it off")
@@ -699,6 +705,7 @@ actions:
     p: |2-
 
       {%- set raw = (trigger.slots.rest | default('')) | replace('A.M.','am') | replace('a.m.','am') | replace('P.M.','pm') | replace('p.m.','pm') | replace('A.M','am') | replace('a.m','am') | replace('P.M','pm') | replace('p.m','pm') | replace('AM','am') | replace('PM','pm') -%}
+      {%- set raw = raw | regex_replace('(?i)([0-9]) ?([ap]) m(?=[^a-z]|$)', '\\1 \\2m') | regex_replace('(?i)(^|[^0-9:.])([0-9]{1,2})([0-9]{2}) ?(am|pm)(?=[^a-z]|$)', '\\1\\2:\\3 \\4') | regex_replace('(?i)(^|[ ])(at|for|by) ([0-9]{1,2})([0-9]{2})(?=[^0-9a-z:]|$)', '\\1\\2 \\3:\\4') -%}
       {%- set whole = (trigger.sentence ~ ' ' ~ raw) | lower -%}
       {%- set clock = (raw | regex_findall('(?i)(?:^|[^0-9])([0-9]{1,2}(?:[.:-][0-9]{2})? ?(?:am|pm)|[0-9]{1,2}[.:-][0-9]{2}|noon|midnight)(?=[^0-9a-z]|$)') | first) if raw | regex_search('(?i)(?:^|[^0-9])([0-9]{1,2}(?:[.:-][0-9]{2})? ?(?:am|pm)|[0-9]{1,2}[.:-][0-9]{2}|noon|midnight)(?=[^0-9a-z]|$)') else '' -%}
       {%- set span = (raw | regex_findall('(?i)(?:^|[^a-z0-9])((?:[0-9]+|an?|one|two|three|four|five|ten|fifteen|twenty|thirty|half an?) ?(?:seconds?|secs?|minutes?|mins?|hours?|hrs?))(?=[^a-z]|$)') | first) if raw | regex_search('(?i)(?:^|[^a-z0-9])((?:[0-9]+|an?|one|two|three|four|five|ten|fifteen|twenty|thirty|half an?) ?(?:seconds?|secs?|minutes?|mins?|hours?|hrs?))(?=[^a-z]|$)') else '' -%}
@@ -768,10 +775,10 @@ consistent about how it writes a time: "8.14am", "8.14 a.m." and "8-18 AM" all t
 time of day or a length of time ("for 3 minutes", "in 20 minutes"), days with "weekly", "every" or
 "daily" ("every weekday", "weekly ... on Wednesday"), and the words to say, and it answers with what
 it set. It also catches "set a reminder...", which Home Assistant would otherwise take as a timer. A
-one-time reminder on a particular day ("for Tuesday at 6 PM") is not something the device can hold
-yet, and it says so. The reminder's action name comes from the
-device's name in Home Assistant (`esphome.<name>_reminder_set`); if you renamed the device there,
-put its action name in by hand.
+one-time reminder on a particular day ("for Tuesday at 6 PM") is one the device can hold, with `reminder_set`'s
+`days` as a date, but this automation doesn't set one yet, and it says so. The reminder's action name comes from the
+device's own name (`esphome.<name>_reminder_set`), so renaming the device in Home Assistant is fine,
+but a device whose name has letters outside a to z (Café) needs its action name put in by hand.
 
 ## Set, cancel and list alarms, and change the volume, by voice
 
@@ -785,7 +792,8 @@ digits or as words ("6:30" or "six thirty"); both work.
 
 To make the alarm repeat, say the days too: "set an alarm for 7:30 am on weekdays", "Monday to Friday",
 "on weekends", "every day", "Mondays and Thursdays". Days can also be left out ("every day except
-Sunday"). A named day repeats every week, because a device alarm has no way to hold a one-off date.
+Sunday"). A named day repeats every week: these don't set a one-off on a particular day yet, though
+`alarm_set` takes one, with `days` as a date.
 The importable [set an alarm by voice](../blueprints/automation/techo5/set_alarm_by_voice.yaml)
 blueprint is the maintained version of the first automation and reads all of these, and a time said
 as "half past six" or "quarter to seven"; the shorter copy below sets a one-time alarm and reads a
@@ -1013,15 +1021,16 @@ the only alarm there is, or lists them and asks which when there are several; "c
 cancels every one; "cancel the 6 AM alarm" cancels the ones at that time. Reminders are never
 canceled by these. These sentences now belong to the automations wherever they are said, so from the
 Home Assistant app, which has no alarms or speaker of its own, they answer by saying which device
-to ask. The alarm actions' names come from the device's name in
-Home Assistant (`esphome.<name>_alarm_set`); if you renamed the device there, put its action name in
-by hand.
+to ask. The alarm actions' names come from the device's own
+name (`esphome.<name>_alarm_set`), so renaming the device in Home Assistant is fine, but a device whose
+name has letters outside a to z (Café) needs its action names put in by hand.
 
 ## Delete an alarm
 
 In YAML, refer to this action as `esphome.<node>_alarm_delete`.
 
-Deletes every device alarm at the given time. Fails if none is found.
+Deletes every device alarm at the given time, and every reminder at that time too. Fails if none is
+found.
 
 ### time (Required)
 
@@ -2352,10 +2361,12 @@ alarm does: a repeating three-note tone, the light ring pulsing and music ducked
 - **Quieting leaves the card up.** Only a button answers it: the tap fires the event with
   `event: action`, and the notification ends. An automation can also take it down with
   [`notify_clear`](#take-a-notification-down), or let `seconds` run out.
-- **Nothing takes its place but another critical one.** A notification that comes while it is up
-  waits, the latest one only, and shows without its chime once the critical one goes. One that is
-  replaced while waiting reports `replaced`. A picture notification is refused while one is up: it is
-  not shown, and the device's log says *a critical notification is up*. (Home Assistant reports the
+- **While it rings, nothing takes its place but another critical one.** A notification that comes
+  while it rings waits, the latest one only, and shows without its chime as soon as the ring stops
+  (quieted, rung out or answered); one sent after that replaces the card as any notification does.
+  One that is replaced while waiting reports `replaced`. A picture notification is refused while it
+  rings: it is not shown, and the device's log says *a critical notification is ringing; the picture
+  is not shown over it*. (Home Assistant reports the
   call as done either way, since an ESPHome action does not carry an error back.)
 - **Sound.** There is no `chime` and no `speak`: the ring is the sound.
 - **A Dot** has no screen and no buttons. It rings. The stop word or the action button ends the
@@ -3646,7 +3657,8 @@ fires the same `esphome.techo5_phone` events, with `kind: intercom`.
 
 *string*
 
-The name of the device to call, as it shows in Home Assistant ("Kitchen"). Capitals do not matter.
+The name of the device to call, as it has in TECHO5 ("Kitchen"), not a name given to it in Home Assistant.
+Capitals do not matter.
 The device has to be on and on the same network; the call fails at once if it is not found.
 
 ```yaml
@@ -3717,8 +3729,9 @@ In YAML, refer to this action as `esphome.<node>_announce_house`.
 Says something on every other TECHO5 device in the house. What it does depends on whether you
 give it words:
 
-- **With `text`**, it speaks those words. Devices with a screen show them; a Dot chimes and stays
-  quiet, since it has no way to read them aloud.
+- **With `text`**, it speaks those words. Devices with a screen show them, and every device, a Dot
+  included, chimes and then has Home Assistant say them on its speaker (this needs **Allow the device
+  to perform Home Assistant actions** on each device; without it there is only the chime and the screen).
 - **With no `text`**, it opens the device's microphone, plays a tone, and sends what is said as
   audio. That is the announcement people mean: your own voice in every room, recorded on one
   device and played on the others.

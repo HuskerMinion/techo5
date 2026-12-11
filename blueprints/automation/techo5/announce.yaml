@@ -8,10 +8,10 @@ blueprint:
     - <ha-icon icon="mdi:access-point-network"></ha-icon> **Sent over the house's own network**: one device sends it to the others
     - <ha-icon icon="mdi:account-voice"></ha-icon> **The sending device** puts the words up and says them as well
     - <ha-icon icon="mdi:tablet"></ha-icon> **Devices with a screen** show the words
-    - <ha-icon icon="mdi:bell-ring-outline"></ha-icon> **A Dot** chimes, and says them only on the sending device
+    - <ha-icon icon="mdi:bell-ring-outline"></ha-icon> **Every device**, a Dot included, chimes and has Home Assistant say the words
     - <ha-icon icon="mdi:weather-night"></ha-icon> **In a device's quiet hours** it is shown and not sounded
 
-    <ha-alert alert-type="info" title="Before you start">Every device needs the same <b>house word</b>, set on its setup page. Speaking on the sending device needs <b>Allow the device to perform Home Assistant actions</b> turned on in its ESPHome integration options.</ha-alert>
+    <ha-alert alert-type="info" title="Before you start">Every device needs the same <b>house word</b>, set on its setup page. Speaking needs <b>Allow the device to perform Home Assistant actions</b> turned on in each device's ESPHome integration options.</ha-alert>
 
     ---
 

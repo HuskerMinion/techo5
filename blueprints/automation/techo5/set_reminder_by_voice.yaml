@@ -14,7 +14,7 @@ blueprint:
 
     <details><summary>Good to know</summary>
 
-    The sentence is taken apart here, because speech to text writes times many ways ("8.14am", "8 a m", "830pm", "8-18 AM"). A one-time reminder on a particular day is not something the device can hold yet, and it says so. The action name comes from the device's name in Home Assistant.
+    The sentence is taken apart here, because speech to text writes times many ways ("8.14am", "8 a m", "830pm", "8-18 AM"). This blueprint does not set a one-time reminder on a particular day yet, and it says so. The action name comes from the device's name in Home Assistant.
 
     </details>
 
