@@ -12,6 +12,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/HuskerMinion/techo5/echod/internal/lib/ownca"
 )
 
 // Restarting: soon after a program that ran a while stops, then backing off to a minute for one that
@@ -23,9 +25,9 @@ var (
 )
 
 // program is one of the programs this runs: what to run, where its standard output goes (nil for
-// nowhere), what is added to the daemon's environment for it, and who it runs as (nil for root).
-// What it logs goes to the daemon's log, a line at a time, under name, and only the lines keep says
-// are worth keeping (nil keeps every one).
+// nowhere), what is added to the daemon's environment (less the owner's authority) for it, and who it
+// runs as (nil for root). What it logs goes to the daemon's log, a line at a time, under name, and only
+// the lines keep says are worth keeping (nil keeps every one).
 type program struct {
 	name   string
 	path   string
@@ -82,9 +84,10 @@ func superviseTries(ctx context.Context, p program, tries int) (gaveUp bool) {
 func runProgram(ctx context.Context, p program) error {
 	cmd := exec.CommandContext(ctx, p.path, p.args...)
 	cmd.Stdout = p.stdout
-	if len(p.env) > 0 {
-		cmd.Env = append(os.Environ(), p.env...)
-	}
+	// The daemon's environment less a certificate authority of the owner's own (lib/ownca): these take in
+	// what any phone on the network sends, and what they reach out to (Spotify's servers) is vouched for
+	// by the public roots alone, as it is for add-ons.
+	cmd.Env = append(ownca.Environ(), p.env...)
 	if p.cred != nil {
 		cmd.SysProcAttr = &syscall.SysProcAttr{Credential: p.cred}
 	}

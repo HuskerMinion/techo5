@@ -110,6 +110,7 @@ var findKeywords = map[string][]string{
 	"timeserver": {"ntp", "time"},
 	"tailscale":  {"vpn", "tailnet", "away"},
 	"netbird":    {"vpn", "away"},
+	"ownca":      {"certificate", "https", "tls", "ssl", "pem", "x509", "ca"},
 
 	"lock":   {"pin", "lock", "code"},
 	"baby":   {"monitor"},

@@ -92,7 +92,8 @@ goes down. The device then restarts into first run. A reset clears:
 - the SIP account and the phone book
 - the slideshow's photos, sounds and fonts of its own, wake word recordings and clips
 - SSH keys, Tailscale's login and what the built-in NetBird left, Spotify's login
-- the Tessera dashboard's layout, the time server, and the time zone chosen on the device
+- the Tessera dashboard's layout, the time server, the time zone chosen on the device, and the
+  certificate authority of your own
 - crash reports and logs, which can hold names and addresses
 
 It keeps the wake word models, the device's own MAC address and serial, and what the hardware has
@@ -168,9 +169,10 @@ Calendar can also take a `.local` name like `homeassistant.local`: it looks the 
 Dot and the Echo 2nd gen can't, and on a panel it works only where Android looks `.local` names up.
 Any address the device can reach on your own network works, including an `https://` name that your
 local DNS points at Home Assistant or a reverse proxy on the LAN, as long as its certificate is valid
-for that name (for a self-signed one, see "Home Assistant on HTTPS with its own certificate" in
-[getting-started.md](getting-started.md)). An address that only works from outside your home, such
-as a Nabu Casa URL, does not.
+for that name (for one from a certificate authority of your own, see
+[A certificate authority of your own](#a-certificate-authority-of-your-own); for a self-signed one,
+see "Home Assistant on HTTPS with its own certificate" in [getting-started.md](getting-started.md)).
+An address that only works from outside your home, such as a Nabu Casa URL, does not.
 
 If a photo folder says **Couldn't open this folder**, the line under it says why: *Home Assistant
 isn't set up here* is this step missing, *Address not found* a name the device can't look up (give the
@@ -2260,7 +2262,9 @@ What is sent, and when:
   `.local` one, that resolves to one. An IPv6 address with a zone (`fe80::1%eth0`) is not supported. That is checked when you save, and again before every clip, and the connection
   is made only to such an address. Redirects are not followed. `http` and `https` both work. `https`
   is checked as usual; with an `http://` address the token and the clips cross the network unencrypted,
-  so use `https` (and **Trust this certificate**) where your trainer supports it. A self-signed certificate (wakesmith with `--https`, for example) is refused until
+  so use `https` (and **Trust this certificate**) where your trainer supports it. A certificate from a
+  [certificate authority of your own](#a-certificate-authority-of-your-own) saved on the setup page is
+  checked against it, with nothing to trust here. A self-signed certificate (wakesmith with `--https`, for example) is refused until
   you press **Test**, check the SHA-256 fingerprint the page shows against your trainer's, and press
   **Trust this certificate**. The device then sends only to a trainer showing exactly that certificate,
   and says "certificate changed" if it ever shows another. Changing the address forgets the trust.
@@ -3103,6 +3107,55 @@ pauses, and Home Assistant sees its scanner stopped; it carries on by itself aft
 On the stock 3.18 kernel of the Echo Dot 2nd gen and the Echo 2nd gen, bluetoothd cannot advertise
 by itself. The Dot then advertises Improv through the same radio the Bluetooth proxy uses, and
 bluetoothd still serves it, so it works the same.
+
+### A certificate authority of your own
+
+If Home Assistant, Music Assistant, a wake word trainer, a video stream or another server on your
+network has an HTTPS certificate from a certificate authority of your own (one made with step-ca or
+OpenSSL, or by a router or a NAS), give the device that authority: setup page, **Network** tab,
+**Certificate authority of your own**. Paste the authority's certificate, from
+`-----BEGIN CERTIFICATE-----` to `-----END CERTIFICATE-----`, and choose **Save**. The device then
+checks those servers' certificates against it, for the name it was given, as it does a public one,
+instead of refusing them.
+
+- One certificate: the authority's own. The page refuses a private key, more than one certificate, a
+  server's certificate rather than an authority's, an authority that can't sign certificates (its key
+  usage leaves out keyCertSign), and an authority that has expired or is not yet valid. While the
+  device's clock isn't set yet (just after it starts, before it has the time from the network) it
+  refuses every certificate, since their dates can't be checked: try again a minute later.
+- The box takes one PEM certificate of up to 8192 characters, each line ending counted as one. That is
+  the length of the certificate's text, not its key size: an authority's certificate is far shorter
+  (about 1.9 KB with an RSA-4096 key, 1.2 KB with RSA-2048 and 0.7 KB with ECDSA P-384, measured with
+  OpenSSL). A longer paste is refused with "That is longer than one certificate (8 KB at most)."
+- Only a version 3 authority certificate that says CA:TRUE in its basic constraints is taken. An old
+  version 1 certificate has no basic constraints and is refused: issue the authority's certificate
+  again as a version 3 CA certificate (CA:TRUE; with OpenSSL, `-addext basicConstraints=critical,CA:TRUE`
+  or the `v3_ca` extensions) and paste that.
+- It is trusted beside the public authorities, never in their place, for any name the device connects
+  to itself (wake word model downloads too), except updates. Saving another replaces it; **Remove**
+  takes it away.
+- Tailscale trusts it too: what the device's Tailscale connects to over HTTPS, its control server
+  (Tailscale's, or [your own Headscale](tailscale.md#your-own-headscale)), its DERP relays and its
+  login, is checked against it as well as the public authorities. That is on purpose: a self-hosted
+  Headscale often has a certificate from a home's own authority, and with that authority saved the
+  device can join it, with nothing else to set.
+- The card shows its subject, its SHA-384 fingerprint, in the form
+  `openssl x509 -noout -fingerprint -sha384 -in ca.pem` prints it, and the day it expires, with a
+  warning from 30 days before.
+- Saving or removing it restarts the device's software, which is back in about a minute: the
+  certificates the device trusts are read as it starts. A call in progress is waited out first.
+  Saving the one saved already, or removing with none saved, changes nothing and restarts nothing
+  (unless the one saved could not be put to use as the software started: saving it again restarts it).
+- Updates never trust it: they check GitHub's certificate and the release signature only, and so do
+  the add-on catalog and add-on downloads.
+- Wi-Fi with a username and password (WPA-Enterprise) doesn't use it: the network's server is checked
+  against the public authorities only.
+- Pictures and media the device fetches for an add-on are checked like the device's own connections,
+  against it too. An add-on program's own connections are checked against the public authorities only,
+  and so are the Spotify Connect and AirPlay receivers'.
+- It is set and removed on the setup page only: Home Assistant can neither see it nor set it, though a
+  reset for someone else, from Home Assistant as from anywhere, removes it. A settings file neither
+  carries it nor brings one in. It is kept on userdata and outlasts updates.
 
 ## 10. Saving the settings
 

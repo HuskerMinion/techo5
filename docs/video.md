@@ -140,7 +140,8 @@ A live stream can't be moved through: the app is told so, and it plays on.
   an address whose name, or a redirect, leads back to the device is refused, by the device's
   firewall on the Show and by a proxy in the daemon that the player goes through on the Spot.
 - An `https://` address has its certificate checked, unless **Skip certificate checks** is on (a
-  diagnostic switch in Home Assistant).
+  diagnostic switch in Home Assistant), against the public authorities and a
+  [certificate authority of your own](setup.md#a-certificate-authority-of-your-own) if one is saved.
 - A Show 5 uses about one core for a 480p video and one and a half for 720p, with the rest of the
   Show still answering.
 - **Over Bluetooth headphones or a speaker**, the picture may run ahead of the sound: the player

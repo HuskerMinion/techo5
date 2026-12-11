@@ -63,9 +63,14 @@ func TestTheGiftMarkerMeansFirstRun(t *testing.T) {
 	_ = config.Set().FirstRun().Step(Sound)
 	_ = config.Set().Screen().Welcomed(true)
 	_ = config.Set().Home().Area("Kitchen")
-	// And the giver's own files, which the first start wipes as a reset would.
-	for _, f := range []string{"hass.json", "phone.json"} {
-		if err := os.WriteFile(filepath.Join(dir, f), []byte("{}"), 0o600); err != nil {
+	// And the giver's own files, which the first start wipes as a reset would: their certificate
+	// authority among them, which is why boot applies the roots only after this.
+	for _, f := range []string{"hass.json", "phone.json", "own-ca/ca.pem"} {
+		p := filepath.Join(dir, f)
+		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("{}"), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -76,7 +81,7 @@ func TestTheGiftMarkerMeansFirstRun(t *testing.T) {
 	if !Pending() || Step() != Hello || config.Get().Home.Area != "" {
 		t.Fatalf("with the marker: pending %v, step %q, room %q", Pending(), Step(), config.Get().Home.Area)
 	}
-	for _, f := range []string{"hass.json", "phone.json"} {
+	for _, f := range []string{"hass.json", "phone.json", "own-ca"} {
 		if _, err := os.Stat(filepath.Join(dir, f)); err == nil {
 			t.Errorf("a gift install kept the giver's %s", f)
 		}
@@ -147,7 +152,7 @@ func TestResetClearsForSomeoneElse(t *testing.T) {
 	restart = func() { restarted <- struct{}{} }
 	t.Cleanup(func() { restart = was })
 
-	for _, f := range []string{"psk", "name", "phone.json", "phone-contacts.json", "hass.json", "photos/a.jpg", "ssh/authorized_keys", "models/okay_nabu.tflite", "mac"} {
+	for _, f := range []string{"psk", "name", "phone.json", "phone-contacts.json", "hass.json", "photos/a.jpg", "ssh/authorized_keys", "own-ca/ca.pem", "models/okay_nabu.tflite", "mac"} {
 		p := filepath.Join(dir, f)
 		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
 			t.Fatal(err)
@@ -179,7 +184,7 @@ func TestResetClearsForSomeoneElse(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dir, "reset")); !os.IsNotExist(err) {
 		t.Errorf("the reset marker is still there: %v", err)
 	}
-	for _, gone := range []string{"psk", "name", "phone.json", "phone-contacts.json", "hass.json", "photos", "ssh"} {
+	for _, gone := range []string{"psk", "name", "phone.json", "phone-contacts.json", "hass.json", "photos", "ssh", "own-ca"} {
 		if _, err := os.Stat(filepath.Join(dir, gone)); !os.IsNotExist(err) {
 			t.Errorf("%s is still there", gone)
 		}
