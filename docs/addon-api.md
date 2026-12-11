@@ -129,14 +129,15 @@ as running as root is, and every capability's consent line is in every screen la
 
 Each has a name (lowercase letters, digits and underscores, starting with a letter, at most 32) and
 arguments, each a `string` (with `max`, its longest length, at most 1024), a `number` or a `bool`, and
-`required` or not. At most 32 commands with 8 arguments each.
+`required` or not. At most 32 commands with 8 arguments each. A command may not have the name of one
+of the add-on's entities.
 
 ### Settings
 
 | Type | Notes |
 | --- | --- |
 | `string` | `max`: longest length |
-| `secret` | never shown again on the page, never kept in a refused form, never in a backup |
+| `secret` | `max`: longest length; never shown again on the page, never kept in a refused form, never in a backup |
 | `bool` | a box |
 | `number` | `min`, `max`, `step` |
 | `select` | `options` |
@@ -171,8 +172,9 @@ Some actions can never be listed, whatever the owner would agree to: every actio
 `modbus`, `matter`, `esphome`, `update`, `conversation`, `assist_satellite`, `assist_pipeline` and
 `intent_script`, and also `scene.apply`, `scene.create`, `scene.delete`, `group.set`, `group.remove`,
 `camera.snapshot`, `camera.record` and `media_player.join`. These are Home Assistant itself, its users
-and sign-ins, code and raw device networks, files, this device's own ESPHome actions (and every other
-device's), and actions that act on entities named in their data.
+and sign-ins, backups, logs and the recorder, code and raw device networks, files, this device's own
+ESPHome actions (and every other device's), firmware updates, the voice pipeline and its satellites
+(announcements on every speaker), and actions that act on entities named in their data.
 
 ## Connecting
 
@@ -208,7 +210,7 @@ at all is answered with id 0.
 | Code | Means |
 | --- | --- |
 | `bad_request` | the arguments are wrong, or the first request wasn't `hello` |
-| `denied` | the capability for it was not granted |
+| `denied` | the capability for it was not granted; for `ha.get` and `ha.call`, also an entity, attribute or action its `ha_read` or `ha_call` does not list |
 | `unknown_op` | no such op at this level |
 | `too_large` | a message, or a field, past its limit |
 | `rate_limited` | past a rate limit |
@@ -317,8 +319,8 @@ already costs nothing and is not sent on. States are not saved: set them again a
 
 `media.play` `{"url": "https://…", "kind": "video", "title": "Step 3", "start_ms": 754000}` plays a
 video full screen (not on a Dot: `unavailable`), or with `"kind": "audio"` audio on the speaker, from
-an http or https address, never from the device itself, loopback or link-local, whatever the name
-resolves to. Optional `"start_ms"` (`0` to `86400000`, `"video"` only) begins a seekable video that
+an http or https address of at most 2048 characters, never from the device itself, loopback or link-local, whatever the name
+resolves to. Its `title` is at most 100 characters, without control characters. Optional `"start_ms"` (`0` to `86400000`, `"video"` only) begins a seekable video that
 many milliseconds in; a live stream with no length starts where it is. At most 3 at once, then one
 every 30 seconds. It answers `{"media": "7"}`, the id the `media.state` events of what it started
 carry. `media.pause`, `media.resume` and `media.stop` act on what the add-on started, while it is
@@ -339,7 +341,8 @@ nothing since the daemon started. It never says anything about media the add-on 
 `{"call": 3, "command": "step", "args": {"to": "3"}, "from": "action"}`: a command called from Home
 Assistant, its arguments checked against its declaration. With a `call`, Home Assistant waits up to 4
 seconds for a `command.reply`, and answers with its text; without one (`"from": "button"`, a press of
-the command's button) nothing waits.
+the command's button) nothing waits. A command, like a `settings.test`, goes only to the connection
+that said hello first, where the other events go to every connection.
 
 ### timer
 
@@ -397,11 +400,12 @@ With the `screen` capability an add-on has a **page** of its own, a tile under t
 opens full screen under a name bar, and a **card**, a small one over the clock (at most a third of the
 screen), that may stay over the night clock, drawn in its dim colors. It draws neither: it sends a
 **scene**, a tree of blocks, and the daemon lays it out and draws it in the device's own theme, fonts
-and colors, at the Show 5's, the Show 8's or the Spot's size. No pixels come from the add-on but its
+and colors, at the screen's own size: 960 by 480 on a Show 5, 1280 by 800 on a Show 8 or a ThinkSmart View,
+1920 by 1080 on the Skylight Calendar 15, 480 by 480 on the Spot. No pixels come from the add-on but its
 images.
 
 **Where it shows.** On a Show the drawer (a swipe in from the right edge of the clock) has an
-**Add-ons** tab while an add-on with the screen runs, with a row for each; Open brings its page up. On a
+**Add-ons** tab while an add-on with the screen runs, with a tile for each, a row whose Open button brings its page up. On a
 Spot the ring menu (a long press) has an **Add-ons** item: with one such add-on it opens its page, with
 more a dial of them, each marked by its mark (below). The page fills the screen under the name bar: on a
 Show along the top, with the way out (×) at its end; on a Spot a band across the top of the circle,
@@ -695,7 +699,7 @@ one line) or an `image`, or one `row` of them and `spacer`s, none with a `weight
 | Images kept | 8 MB an add-on, those put and those fetched together, each counted as its pixels at four bytes (or its bytes, when more); 64 put at once |
 | Drawing | the page at most 10 times a second; the card at most once a second, once in 5 seconds over the night clock |
 | Decoding | an add-on's images are decoded for the screen 8 at once, then 2 a second; the rest are drawn empty until their turn |
-| `screen.open`, `screen.hold` | one for each time a person asks (`screen.hold`: only Home Assistant calling a command or switch); 3 at once, then one every 10 seconds |
+| `screen.open`, `screen.hold`, `panel.take` | one for each time a person asks (`screen.hold`: only Home Assistant calling a command or switch); 3 at once, then one every 10 seconds, the three together |
 
 A scene past a size, a count, a depth or a length is answered `too_large`; any other fault, `bad_request`.
 Either way nothing changes. An add-on may set and patch as fast as its connection allows (20 a second):
@@ -1006,8 +1010,8 @@ A pack may also, or only, have a ring look, for the Dots:
 ```json
 {"ring": {
    "listening": {"frames": [["4fc3f7","1a5f80","000000","000000","000000","000000","000000","000000","000000","000000","1a5f80","4fc3f7"]], "fps": 1},
-   "thinking":  {"frames": [[...12 colors...], [...]], "fps": 12},
-   "replying":  {"frames": [[...]], "fps": 4, "once": true}}}
+   "thinking":  {"frames": [["4fc3f7","000000","000000","000000","000000","000000","000000","000000","000000","000000","000000","000000"], ["000000","4fc3f7","000000","000000","000000","000000","000000","000000","000000","000000","000000","000000"]], "fps": 12},
+   "replying":  {"frames": [["ffffff","ffffff","ffffff","ffffff","ffffff","ffffff","ffffff","ffffff","ffffff","ffffff","ffffff","ffffff"]], "fps": 4, "once": true}}}
 ```
 
 Each frame is the ring's 12 segments, clockwise from the top, as `rrggbb` (`000000` leaves a segment
@@ -1149,7 +1153,7 @@ larger; `addonapi.SkinFileCost`).
   files in a pack, at most 16 MB (`MaxSkinBudget`) of decoded pixel budget across all put files, and
   at most 4 MB (4 MiB) across the manifest JSON and all raw file bytes together when `skin.pack` runs.
 - Like `image.put` and `turn.frame`, a `skin.file` message may be longer than the 64 KB of other
-  messages (up to 352 KB), read and answered one at a time per connection and held to the 20 requests
+  messages (up to 345 KB, 353,624 bytes), read and answered one at a time per connection and held to the 20 requests
   a second limit. Putting a name again replaces its bytes; a pack already in force keeps the bytes it
   was checked with until the next `skin.pack` is accepted.
 
@@ -1197,7 +1201,7 @@ is) and at most once a second, taken or refused (`rate_limited`, saying how long
     `colors.card` to `card.gradient`, which is required as `#rrggbb`), or `"texture"` (tiles
     `card.texture`, required as a file name put with `skin.file`, at its own pixel size over the card
     fill).
-  - `shadow`: `0` to `1`, drop shadow strength (`0` or omitted for none); drawn today.
+  - `shadow`: `0` to `1`, drop shadow strength (`0` or omitted for none).
   - `blur`: `0` to `1`, frosted glass: a card that sits on the backdrop (the home clock's panels, the
     drawn dashboard's tiles) shows what is behind it blurred, this far, under its fill made
     see-through by as much, but never so far that the words read under 4.5:1 over what is behind
@@ -1646,7 +1650,7 @@ state is `none`, and ops on that use are answered `unavailable`.
 
 An add-on with `library.read` declares `"libraries"`, listing up to 2 uses (folders) it wants. Each
 entry has an `id` (lowercase letters, digits and underscores, starting with a letter, at most 32
-characters, unique), a `for` description shown under the consent line and on the card (non-empty, at
+characters, unique), a `for` description named in the consent line and shown on the card (non-empty, at
 most 64 characters, no control or hidden characters), and an optional `write` flag (must be `false` or
 omitted in `library1`, which is read only):
 
@@ -1769,7 +1773,7 @@ Closes an open handle:
 {"handle": 1}
 ```
 
-Result: `{}`. Closing an unknown handle is answered `bad_request`.
+The answer has no `result`. Closing an unknown handle is answered `bad_request`.
 
 #### `library.forget`
 
@@ -2173,7 +2177,7 @@ updated to a version without `sound.tone`.
 
 ### tone.set
 
-Sets up to 5 peaking filters:
+Sets up to 5 peaking filters, at most 4 times a second after a burst of 10 (`rate_limited` past that):
 
 ```json
 {"filters": [
@@ -2535,4 +2539,9 @@ skin pack (`skin1`). `Client.FaceStatus` asks `face.status` (`face1`), and `face
 in `techo5-addon-fake` sends `face.state` and draws `NAME-face.png` with `-png`. `Client.RadioList`,
 `RadioPlay`, `RadioStop` and `RadioStatus` drive the built-in radio (`radio1`), and `radio list|play NAME|stop|pause|resume|title TEXT|artist TEXT`
 in `techo5-addon-fake` exercises `radio.state` against a small fake station list. `Client.SetTone` and `ClearTone` set and clear peaking filters (`sound1`), which
-`techo5-addon-fake` checks and logs on every family including `dot`.
+`techo5-addon-fake` checks and logs on every family including `dot`. `Client.PutTurnFrame`,
+`SetTurnPack` and `ClearTurnPack` send and clear a turn look (`turn1`); `Client.PanelTake` and
+`PanelRelease` take and give back the panel, and `Client.WatchPanel` has its events arrive decoded on
+a channel of their own (`panel1`); `Client.DeviceStatus` and `AlarmsList` ask `device.status` and
+`alarms.list` (`device1`); `Client.LibraryForget` asks `library.forget`; and `Canvas` and
+`CanvasSlot` build a `canvas` (`look1`).
