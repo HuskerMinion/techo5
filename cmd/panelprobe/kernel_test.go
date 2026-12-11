@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"testing"
@@ -23,6 +24,8 @@ type fakeKernel struct {
 	hfpWC      uint32
 	hbpWC      uint32
 	screenOff  bool            // MIPI_SET_TIMING answers EFAULT
+	offAfter   int             // the screen goes off after this many timing writes (0 = stays on)
+	asleep     bool            // the display path is slept: reads answer nothing but zeros, without an error
 	stuck      map[uint32]bool // timing types whose writes do nothing
 	mute       bool            // the panel answers no read
 	muteAbove  byte            // or none of a register at or above this (0 = answers all)
@@ -40,14 +43,17 @@ type fakeKernel struct {
 // innolux is a fake of an Innolux unit as its show read in #494: VFP 20, VBP 16, HFP 30, HBP 20.
 func innolux(t *testing.T) *fakeKernel {
 	k := &fakeKernel{t: t, cklp: 1, vfp: 20, vbp: 16, regs: map[[2]byte]byte{{0x11, 0xC0}: 0x80}}
-	k.hfpWC, k.hbpWC = align4(30*3-12), align4((20+6)*3-10)
+	k.hfpWC, k.hbpWC = a4(30*3-12), a4((20+6)*3-10)
 	orig := ioctl
 	ioctl = k.ioctl
 	t.Cleanup(func() { ioctl = orig })
 	return k
 }
 
-func align4(v uint32) uint32 { return (v + 3) &^ 3 }
+func a4(v uint32) uint32 { return uint32(align4(uint64(v))) }
+
+// laneTimings are the lane timings both the Innolux and the HannStar unit read (#494), by type.
+var laneTimings = map[uint32]uint32{0: 4, 1: 8, 2: 4, 7: 21, 8: 6, 10: 3, 11: 23, 12: 8, 19: 4}
 
 func (k *fakeKernel) get(typ uint32) uint32 {
 	switch typ {
@@ -64,7 +70,11 @@ func (k *fakeKernel) get(typ uint32) uint32 {
 	case tVBP:
 		return k.vbp
 	}
-	return 4
+	v, ok := laneTimings[typ]
+	if !ok {
+		k.t.Errorf("read of timing type %d", typ)
+	}
+	return v
 }
 
 func (k *fakeKernel) ioctl(_ uintptr, req uintptr, arg unsafe.Pointer) error {
@@ -90,6 +100,9 @@ func (k *fakeKernel) ioctl(_ uintptr, req uintptr, arg unsafe.Pointer) error {
 			return syscall.EFAULT
 		}
 		k.sets = append(k.sets, v)
+		if len(k.sets) == k.offAfter {
+			k.screenOff = true
+		}
 		if k.stuck[v[0]] {
 			return nil
 		}
@@ -99,9 +112,9 @@ func (k *fakeKernel) ioctl(_ uintptr, req uintptr, arg unsafe.Pointer) error {
 		case tVBP:
 			k.vbp = v[1]
 		case tHFP:
-			k.hfpWC = align4(v[1]*3 - 12)
+			k.hfpWC = a4(v[1]*3 - 12)
 		case tHBP:
-			k.hbpWC = align4((v[1]+6)*3 - 10)
+			k.hbpWC = a4((v[1]+6)*3 - 10)
 		default:
 			k.t.Errorf("MIPI_SET_TIMING of type %d: only the porches may be written", v[0])
 		}
@@ -132,6 +145,9 @@ func (k *fakeKernel) ioctl(_ uintptr, req uintptr, arg unsafe.Pointer) error {
 		reg := byte(p.addr)
 		if k.mute || k.muteAbove != 0 && reg >= k.muteAbove {
 			return syscall.EFAULT
+		}
+		if k.asleep {
+			return nil
 		}
 		k.readsOn = append(k.readsOn, k.page)
 		if p.n != 1 {
@@ -229,18 +245,42 @@ func TestPorchSetsTheHannStarValues(t *testing.T) {
 	}
 }
 
-// hporch 20 30 does the same for the horizontal porches, through the kernel's byte rounding.
+// hporch 52 30 does the same for the horizontal porches, through the kernel's byte rounding, though
+// the pair adds up to more than the Innolux one: the line gets longer, as the HannStar unit's is.
 func TestHporchSetsTheHannStarValues(t *testing.T) {
 	k := innolux(t)
-	out, err := output(t, func() error { return setPorch(0, horizontal, []string{"20", "30"}) })
+	out, err := output(t, func() error { return setPorch(0, horizontal, []string{"52", "30"}) })
 	if err != nil {
 		t.Fatal(err)
 	}
-	if k.get(tHFP) != 20 || k.get(tHBP) != 30 || k.vfp != 20 || k.vbp != 16 {
+	if k.get(tHFP) != 52 || k.get(tHBP) != 30 || k.vfp != 20 || k.vbp != 16 {
 		t.Errorf("HFP %d HBP %d VFP %d VBP %d", k.get(tHFP), k.get(tHBP), k.vfp, k.vbp)
 	}
-	if !strings.Contains(out, "HFP 30 -> 20 and HBP 20 -> 30, read back") {
+	if !strings.Contains(out, "HFP 30 -> 52 and HBP 20 -> 30, read back from the controller; the refresh rate works out to about 61.6 Hz, from about 65.3 Hz; kept") {
 		t.Errorf("output:\n%s", out)
+	}
+}
+
+// The refresh rate is worked out as the controller times a frame: 65.3 Hz for the Innolux settings,
+// 61.6 Hz for the HannStar unit's, and the kernel's per-line HFP for the lane timings both read is the
+// 52 the HannStar unit shows.
+func TestRefreshAndPerLineHFP(t *testing.T) {
+	for _, tc := range []struct {
+		vfp, vbp, hfp, hbp uint64
+		want               string
+	}{{20, 16, 30, 20, "65.3"}, {16, 20, 52, 30, "61.6"}, {20, 16, 20, 20, "66.6"}, {20, 16, 52, 50, "59.6"}} {
+		if got := fmt.Sprintf("%.1f", refresh(212, 2, tc.vfp, tc.vbp, tc.hfp, tc.hbp)); got != tc.want {
+			t.Errorf("refresh with HFP %d HBP %d = %s Hz, want %s", tc.hfp, tc.hbp, got, tc.want)
+		}
+	}
+	if hz := refresh(212, 2, 20, 16, 2, 20); hz != 0 {
+		t.Errorf("an HFP below 4 works out to %v Hz, want 0", hz)
+	}
+	if got := perLineHFP(hsd); got != 52 {
+		t.Errorf("perLineHFP = %d, want 52", got)
+	}
+	if hz := rateOf(hsd); hz < minHz || hz > maxHz {
+		t.Errorf("the HannStar unit's own values work out to %.1f Hz, outside the allowed range", hz)
 	}
 }
 
@@ -248,15 +288,16 @@ func TestHporchSetsTheHannStarValues(t *testing.T) {
 func TestEvenHorizontalValuesReadBackExactly(t *testing.T) {
 	k := innolux(t)
 	for v := uint32(horizontal.min); v <= uint32(horizontal.max); v += 2 {
-		k.hfpWC, k.hbpWC = align4(v*3-12), align4((v+6)*3-10)
+		k.hfpWC, k.hbpWC = a4(v*3-12), a4((v+6)*3-10)
 		if k.get(tHFP) != v || k.get(tHBP) != v {
 			t.Errorf("%d reads back as HFP %d, HBP %d", v, k.get(tHFP), k.get(tHBP))
 		}
 	}
 }
 
-// Values out of range, odd horizontal ones, anything that is not a plain number, and any pair that
-// would change the frame's size are refused before the kernel is asked to write anything.
+// Values out of range, odd horizontal ones, anything that is not a plain number, a vertical pair that
+// would change the frame's number of lines and a horizontal pair that would take the refresh rate
+// outside 60 to 66 Hz are refused before the kernel is asked to write anything.
 func TestPorchRefusesUnsafeValues(t *testing.T) {
 	for _, tc := range []struct {
 		kind porchKind
@@ -276,11 +317,13 @@ func TestPorchRefusesUnsafeValues(t *testing.T) {
 		{vertical, []string{"16", "21"}, "must stay 36"},
 		{vertical, []string{"16", "16"}, "must stay 36"},
 		{vertical, []string{"20", "20"}, "must stay 36"},
-		{horizontal, []string{"10", "40"}, "outside 12 to 50"},
-		{horizontal, []string{"20", "52"}, "outside 12 to 50"},
+		{horizontal, []string{"10", "40"}, "outside 12 to 52"},
+		{horizontal, []string{"20", "54"}, "outside 12 to 52"},
 		{horizontal, []string{"21", "29"}, "odd"},
-		{horizontal, []string{"20", "20"}, "must stay 50"},
-		{horizontal, []string{"30", "30"}, "must stay 50"},
+		{horizontal, []string{"20", "20"}, "about 66.6 Hz (it is about 65.3 Hz now), outside 60 to 66 Hz"},
+		{horizontal, []string{"12", "12"}, "outside 60 to 66 Hz"},
+		{horizontal, []string{"52", "50"}, "about 59.6 Hz (it is about 65.3 Hz now), outside 60 to 66 Hz"},
+		{horizontal, []string{"52", "52"}, "outside 60 to 66 Hz"},
 	} {
 		k := innolux(t)
 		_, err := output(t, func() error { return setPorch(0, tc.kind, tc.args) })
@@ -307,8 +350,23 @@ func TestPorchWithTheScreenOff(t *testing.T) {
 	k := innolux(t)
 	k.screenOff = true
 	_, err := output(t, func() error { return setPorch(0, vertical, []string{"16", "20"}) })
-	if err == nil || !strings.Contains(err.Error(), "screen is off") {
+	if err == nil || !strings.Contains(err.Error(), "screen is off; nothing changed") {
 		t.Errorf("err = %v", err)
+	}
+}
+
+// The screen going off between the two writes leaves a mixed pair the kernel will not let be put
+// back: the error says so plainly, with what the controller holds and that a reboot undoes it.
+func TestPorchSaysWhenItCouldNotRestore(t *testing.T) {
+	k := innolux(t)
+	k.offAfter = 1
+	_, err := output(t, func() error { return setPorch(0, vertical, []string{"16", "20"}) })
+	if err == nil || !strings.Contains(err.Error(), "setting VBP: the kernel refused it") ||
+		!strings.Contains(err.Error(), "NOT restored: VFP reads 16 and VBP reads 16, where they were 20 and 16; a reboot puts the boot values back") {
+		t.Errorf("err = %v", err)
+	}
+	if strings.Contains(err.Error(), "nothing changed") || strings.Contains(err.Error(), "written back") {
+		t.Errorf("err claims a restore that did not happen: %v", err)
 	}
 }
 
@@ -318,7 +376,7 @@ func TestPorchPutsBackAHalfAppliedPair(t *testing.T) {
 	k := innolux(t)
 	k.stuck = map[uint32]bool{tVBP: true}
 	_, err := output(t, func() error { return setPorch(0, vertical, []string{"16", "20"}) })
-	if err == nil || !strings.Contains(err.Error(), "did not take") {
+	if err == nil || !strings.Contains(err.Error(), "did not take") || !strings.Contains(err.Error(), "VFP 20 and VBP 16 were written back") {
 		t.Errorf("err = %v", err)
 	}
 	if k.vfp != 20 || k.vbp != 16 {
@@ -364,6 +422,20 @@ func TestPresetSaysWhenAWriteDidNotTake(t *testing.T) {
 	out, err := output(t, func() error { return runPreset(0, presets["hsd-c6"]) })
 	if err != nil || !strings.Contains(out, "0xC6: did NOT read back: wrote 0x21, reads 0x00") || k.page != 0 {
 		t.Errorf("err %v, page %#x, output:\n%s", err, k.page, out)
+	}
+}
+
+// With the screen off the kernel answers a read with zeros and no error, and sends no write: the
+// preset is refused, with nothing queued and no verdict made from the zeros.
+func TestPresetWithTheScreenOff(t *testing.T) {
+	k := innolux(t)
+	k.asleep = true
+	out, err := output(t, func() error { return runPreset(0, presets["hsd-bb-c0"]) })
+	if err == nil || !strings.Contains(err.Error(), "screen is off: nothing was sent") {
+		t.Errorf("err = %v", err)
+	}
+	if len(k.sent) != 0 || k.queueCalls != 0 || strings.Contains(out, "0x") {
+		t.Errorf("sent %v after %d queue calls, output:\n%s", k.sent, k.queueCalls, out)
 	}
 }
 
@@ -445,17 +517,20 @@ func TestShowAndDiff(t *testing.T) {
 	for _, want := range []string{
 		"clock lane       low power    continuous   differs",
 		"VFP              20           16   differs",
-		"LPX              4            -\n",
+		"LPX              4            4\n",
+		"HFP              30           52   differs",
+		"HannStar values are as panelprobe show read them on a HannStar unit\n",
+		"refresh rate these work out to: 65.3 Hz here, 61.6 Hz on the HannStar unit\n",
+		"about HFP: the HannStar's 52 is not its table's 20.",
+		"with this unit's it comes to 52. clock continuous does not change HFP; only hporch does\n",
 		"differs from the HannStar panel's: clock lane, HFP, HBP, VFP, VBP\n",
-		"to try the HannStar value: panelprobe clock continuous\n",
-		"to try the HannStar value: panelprobe hporch 20 30\n",
-		"to try the HannStar value: panelprobe porch 16 20\n",
+		"to try the HannStar value: panelprobe clock continuous\nto try the HannStar value: panelprobe porch 16 20\nto try the HannStar value: panelprobe hporch 52 30\n",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("diff-hsd lacks %q:\n%s", want, out)
 		}
 	}
-	if strings.Count(out, "panelprobe porch 16 20") != 1 || strings.Count(out, "panelprobe hporch 20 30") != 1 {
+	if strings.Count(out, "panelprobe porch 16 20") != 1 || strings.Count(out, "panelprobe hporch 52 30") != 1 {
 		t.Errorf("a command is named more than once:\n%s", out)
 	}
 }
@@ -470,12 +545,13 @@ func TestDiffAfterTheHannStarSettings(t *testing.T) {
 		if err := setPorch(0, vertical, []string{"16", "20"}); err != nil {
 			return err
 		}
-		if err := setPorch(0, horizontal, []string{"20", "30"}); err != nil {
+		if err := setPorch(0, horizontal, []string{"52", "30"}); err != nil {
 			return err
 		}
 		return showDiff(0)
 	})
-	if err != nil || k.cklp != 0 || !strings.Contains(out, "nothing differs from the HannStar panel's values") {
+	if err != nil || k.cklp != 0 || !strings.Contains(out, "nothing differs from the HannStar panel's values") ||
+		strings.Contains(out, "about HFP") {
 		t.Errorf("err %v, output:\n%s", err, out)
 	}
 }
@@ -494,6 +570,28 @@ func TestHannStarTableNamesShownValues(t *testing.T) {
 	for name := range hsdTry {
 		if _, ok := hsd[name]; !ok {
 			t.Errorf("hsdTry has %q, which has no HannStar value", name)
+		}
+	}
+}
+
+// hporch works the refresh rate out from the Show 5 1st gen panels' size, so it runs on those alone.
+func TestHporchOnlyOnTheShow5FirstGen(t *testing.T) {
+	orig := cmdlinePath
+	t.Cleanup(func() { cmdlinePath = orig })
+	dir := t.TempDir()
+	for line, want := range map[string]bool{
+		"console=tty0 lcm=1-st7701s_wsvga_dsi_vdo_checkers_st_inx fps=5893":    true,
+		"console=tty0 lcm=1-st7701s_wsvga_dsi_vdo_checkers_st_kd_hsd fps=5893": true,
+		"console=tty0 lcm=1-st7701s_wsvga_dsi_vdo_cronos_st_inx":               false,
+		"console=tty0 lcm=1-jd936x_wxga_dsi_vdo_crown_st_kd_hsd":               false,
+	} {
+		p := filepath.Join(dir, "cmdline")
+		if err := os.WriteFile(p, []byte(line+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		cmdlinePath = p
+		if got := checkersPanel(); got != want {
+			t.Errorf("checkersPanel() with %q = %v, want %v", line, got, want)
 		}
 	}
 }
