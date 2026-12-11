@@ -884,7 +884,7 @@ actions:
         {%- set s = ' ' ~ spoken ~ ' ' -%}
         {%- set s = s | replace('.', '') | replace(',', ' ') | replace(':', ' ') | replace('-', ' ') | replace("o'clock", ' ') | replace('oclock', ' ') | replace(' a m ', ' am ') | replace(' p m ', ' pm ') -%}
         {%- set W = {'zero':0,'one':1,'two':2,'three':3,'four':4,'five':5,'six':6,'seven':7,'eight':8,'nine':9,'ten':10,'eleven':11,'twelve':12,'thirteen':13,'fourteen':14,'fifteen':15,'sixteen':16,'seventeen':17,'eighteen':18,'nineteen':19,'twenty':20,'thirty':30,'forty':40,'fifty':50} -%}
-        {%- set ns = namespace(n=[], tens=false, ap='', rel=0, to=false) -%}
+        {%- set ns = namespace(n=[], tens=false, ap='', rel=0, to=false, toat=-1) -%}
         {%- for t0 in s.split() -%}
           {%- set t = t0 -%}
           {%- if t | length > 2 and t[-2:] in ['am','pm'] and t[:-2] | regex_match('^[0-9]+$') -%}{%- set ns.ap = t[-2:] -%}{%- set t = t[:-2] -%}{%- endif -%}
@@ -897,7 +897,7 @@ actions:
           {%- elif t == 'midnight' -%}{%- set ns.n = ns.n if ns.n else [12] -%}{%- set ns.ap = 'am' -%}
           {%- elif t == 'half' -%}{%- set ns.rel = 30 -%}
           {%- elif t == 'quarter' -%}{%- set ns.rel = 15 -%}
-          {%- elif t in ['to','till','til','before'] -%}{%- set ns.to = true -%}
+          {%- elif t in ['to','till','til','before'] -%}{%- set ns.to = true -%}{%- set ns.tens = false -%}{%- if ns.toat < 0 -%}{%- set ns.toat = ns.n | count -%}{%- endif -%}
           {%- elif t == 'morning' and not ns.ap -%}{%- set ns.ap = 'am' -%}
           {%- elif t in ['afternoon','evening','tonight','night'] and not ns.ap -%}{%- set ns.ap = 'pm' -%}
           {%- endif -%}
@@ -906,7 +906,8 @@ actions:
         {%- if n and n[0] >= 100 -%}{%- set n = [n[0] // 100, n[0] % 100] + n[1:] -%}{%- endif -%}
         {%- set h = n[0] if n else -1 -%}
         {%- set mm = n[1] if n | count > 1 else 0 -%}
-        {%- if ns.rel and n -%}{%- if ns.to -%}{%- set mm = 60 - ns.rel -%}{%- set h = h - 1 if h > 1 else 12 -%}{%- else -%}{%- set mm = ns.rel -%}{%- endif -%}{%- endif -%}
+        {%- if ns.rel and n -%}{%- if ns.to -%}{%- set mm = 60 - ns.rel -%}{%- set h = h - 1 if h > 1 else 12 -%}{%- else -%}{%- set mm = ns.rel -%}{%- endif -%}
+        {%- elif ns.to and ns.toat == 1 and n | count == 2 and 1 <= n[0] <= 59 and 1 <= n[1] <= 23 -%}{%- set mm = 60 - n[0] -%}{%- set h = n[1] - 1 if n[1] > 1 else 12 -%}{%- endif -%}
         {{ {'h': h if 0 <= h <= 23 and 0 <= mm <= 59 else -1, 'm': mm, 'ap': ns.ap} }}
       pm: "{{ c.ap == 'pm' }}"
       am: "{{ c.ap == 'am' }}"
