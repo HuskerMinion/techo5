@@ -24,12 +24,30 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 	"syscall"
 	"unsafe"
 )
 
 const dev = "/sys/kernel/debug/fbconfig"
+
+// debugfsMagic is debugfs's statfs type, so it is mounted only when it is not there yet.
+const debugfsMagic = 0x64626720
+
+// st7701s is whether the bootloader names an ST7701S panel on the kernel command line (lcm=...).
+func st7701s() bool {
+	b, err := os.ReadFile("/proc/cmdline")
+	if err != nil {
+		return false
+	}
+	for _, f := range strings.Fields(string(b)) {
+		if strings.HasPrefix(f, "lcm=") && strings.Contains(f, "st7701s") {
+			return true
+		}
+	}
+	return false
+}
 
 // The Panel Master ioctl numbers, _IOR/_IOW('X', n, unsigned int), as the vendor kernel defines them
 // (fbconfig_kdebug_platform.c). Each carries a 4-byte size in its number; the read-backs that use
@@ -98,19 +116,22 @@ var presets = map[string][]string{
 	"hsd-bb-c0": {"FF:77,01,00,00,11", "BB:00", "C0:09", "FF:77,01,00,00,00"},
 }
 
-// parseCmd reads "CC:P1,P2,..." (hex bytes) into a command and its parameters.
+// parseCmd reads "CC:P1,P2,..." (hex bytes, each with or without 0x) into a command and its parameters.
 func parseCmd(s string) (byte, []byte, error) {
-	var cmd byte
-	head, tail, _ := strings.Cut(s, ":")
-	if _, err := fmt.Sscanf(head, "%x", &cmd); err != nil {
-		return 0, nil, fmt.Errorf("bad command %q", s)
+	head, tail, hasTail := strings.Cut(s, ":")
+	cmd, err := hexByte(head)
+	if err != nil {
+		return 0, nil, fmt.Errorf("bad command in %q: %w", s, err)
+	}
+	if hasTail && strings.TrimSpace(tail) == "" {
+		return 0, nil, fmt.Errorf("%q has ':' but no parameters", s)
 	}
 	var params []byte
-	if tail != "" {
+	if hasTail {
 		for _, p := range strings.Split(tail, ",") {
-			var v byte
-			if _, err := fmt.Sscanf(p, "%x", &v); err != nil {
-				return 0, nil, fmt.Errorf("bad parameter %q in %q", p, s)
+			v, err := hexByte(p)
+			if err != nil {
+				return 0, nil, fmt.Errorf("bad parameter in %q: %w", s, err)
 			}
 			params = append(params, v)
 		}
@@ -118,8 +139,26 @@ func parseCmd(s string) (byte, []byte, error) {
 	return cmd, params, nil
 }
 
-// dcs sends the commands in order through Panel Master, as one batch.
+// hexByte reads one byte in hex, with or without a 0x prefix, and nothing else.
+func hexByte(t string) (byte, error) {
+	t = strings.TrimSpace(t)
+	t = strings.TrimPrefix(strings.TrimPrefix(t, "0x"), "0X")
+	v, err := strconv.ParseUint(t, 16, 8)
+	if err != nil {
+		return 0, fmt.Errorf("%q is not a hex byte", t)
+	}
+	return byte(v), nil
+}
+
+// pageZero returns the ST7701S to its normal command page.
+var pageZero = []uint32{0x00063902, 0x000177FF, 0x00000000}
+
+// dcs sends the commands in order through Panel Master, as one batch. Everything is parsed and packed
+// before anything is queued: the kernel keeps its queue between runs and empties it only when the batch
+// is sent, so a half-queued batch would go out first the next time. If queueing fails partway, a return
+// to page 0 is queued and the batch is sent, so nothing is left behind.
 func dcs(fd uintptr, cmds []string) error {
+	var batch []record
 	for _, c := range cmds {
 		cmd, params, err := parseCmd(c)
 		if err != nil {
@@ -132,13 +171,25 @@ func dcs(fd uintptr, cmds []string) error {
 		var r record
 		r.n = int32(len(words))
 		copy(r.ins[:], words)
-		if err := ioctl(fd, ddicConfig, unsafe.Pointer(&r)); err != nil {
-			return fmt.Errorf("queueing %s: %w", c, err)
-		}
-		fmt.Printf("queued %s\n", c)
+		batch = append(batch, r)
 	}
-	if err := ioctl(fd, ddicDone, nil); err != nil {
-		return fmt.Errorf("sending: %w", err)
+	var qerr error
+	for i := range batch {
+		if err := ioctl(fd, ddicConfig, unsafe.Pointer(&batch[i])); err != nil {
+			qerr = fmt.Errorf("queueing %s: %w", cmds[i], err)
+			var z record
+			z.n = int32(len(pageZero))
+			copy(z.ins[:], pageZero)
+			_ = ioctl(fd, ddicConfig, unsafe.Pointer(&z))
+			break
+		}
+		fmt.Printf("queued %s\n", cmds[i])
+	}
+	if err := ioctl(fd, ddicDone, nil); err != nil && qerr == nil {
+		qerr = fmt.Errorf("sending: %w", err)
+	}
+	if qerr != nil {
+		return qerr
 	}
 	fmt.Println("sent; the panel keeps it until the next boot")
 	return nil
@@ -235,7 +286,20 @@ func main() {
 		fmt.Fprintln(os.Stderr, "usage: panelprobe show | clock continuous|lp | preset hsd-c6|hsd-bb-c0 | dcs CC:P1,P2 ...")
 		os.Exit(2)
 	}
-	if _, err := os.Stat(dev); err != nil {
+	switch os.Args[1] {
+	case "show", "clock":
+	case "preset", "dcs":
+		// The presets and raw writes are ST7701S registers: refuse them on any other panel.
+		if !st7701s() {
+			fmt.Fprintln(os.Stderr, "panelprobe: this unit's panel is not an ST7701S (lcm= in /proc/cmdline); preset and dcs are only for it")
+			os.Exit(1)
+		}
+	default:
+		fmt.Fprintf(os.Stderr, "panelprobe: unknown command %q\n", os.Args[1])
+		os.Exit(2)
+	}
+	var st syscall.Statfs_t
+	if err := syscall.Statfs("/sys/kernel/debug", &st); err != nil || st.Type != debugfsMagic {
 		// debugfs is not always mounted on TECHO5; mounting it changes nothing on the panel.
 		_ = syscall.Mount("debugfs", "/sys/kernel/debug", "debugfs", 0, "")
 	}

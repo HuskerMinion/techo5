@@ -40,3 +40,16 @@ func TestPresetsParseAndEndOnPageZero(t *testing.T) {
 		}
 	}
 }
+
+// Values typed with 0x, or wrong, are read strictly: 0xC6 is 0xC6, never 0x00, and a ':' with nothing
+// after it is refused rather than sent as a write with no parameters.
+func TestParseCmdIsStrict(t *testing.T) {
+	if c, p, err := parseCmd("0xC6:0x21"); err != nil || c != 0xC6 || len(p) != 1 || p[0] != 0x21 {
+		t.Errorf("0xC6:0x21 = %#x % x %v", c, p, err)
+	}
+	for _, bad := range []string{"C6g", "C6:", "C6:2G", "", "1C6", "C6:21,"} {
+		if _, _, err := parseCmd(bad); err == nil {
+			t.Errorf("%q was accepted", bad)
+		}
+	}
+}
