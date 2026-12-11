@@ -1471,11 +1471,13 @@ func (r *renderer) weatherCornerAt(s scene, right bool) {
 	// At the top right with an alert, the temperature alone, so the alert's badge fits beside it: the
 	// icon still says what the sky is doing.
 	short := right && len(s.alerts.Here) > 0 && w.Temp != ""
+	drift := r.clockDrift(s.now) // a few pixels, as the clock does, against image retention (clock_drift.go, #892)
 	mark, mid := r.s(weatherMark), r.weatherMid()
 	if right {
 		// On the badges' row, so the Corner timer's row under it stays clear of the icon.
 		mid = min(mid, r.badgeTop()+r.s(20))
 	}
+	mid += drift.Y
 	icon := w.Condition != "" && conditionWords(w.Condition) != ""
 	var line string
 	var lw, width, left int
@@ -1501,13 +1503,15 @@ func (r *renderer) weatherCornerAt(s scene, right bool) {
 			left = edge - width
 		}
 		// Muted or listening, the header's pill is on this row too: the temperature alone when the
-		// whole line would run under it.
-		if right && s.headerShown() && !short && w.Temp != "" && left < r.micPillRight(s)+r.s(12) {
+		// whole line would run under it at any drift offset, so the condition words neither overlap
+		// the pill nor come and go as the drift passes.
+		if right && s.headerShown() && !short && w.Temp != "" && left-r.s(driftAcross) < r.micPillRight(s)+r.s(12) {
 			short = true
 			continue
 		}
 		break
 	}
+	left += drift.X
 	x, ix := left, left // where the words start, and the icon
 	if icon {
 		if right {

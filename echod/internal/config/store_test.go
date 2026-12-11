@@ -153,3 +153,44 @@ func TestACheckedChangeOnDiskIsNotTakenBack(t *testing.T) {
 		t.Fatalf("the change was not on disk: %+v", got)
 	}
 }
+
+// UseWithRestore swaps the process-wide store for a test path and puts the previous store back when
+// its restore function runs, even if restore is called more than once.
+func TestUseWithRestorePutsPreviousStoreBack(t *testing.T) {
+	dir := t.TempDir()
+	t.Cleanup(UseWithRestore(filepath.Join(dir, "outer.json")))
+
+	if err := Set().Screen().Theme("Ocean"); err != nil {
+		t.Fatal(err)
+	}
+	if err := Set().Screen().Language("de"); err != nil {
+		t.Fatal(err)
+	}
+
+	restoreInner := UseWithRestore(filepath.Join(dir, "inner.json"))
+	if got := Get().Screen; got.Theme != DefaultTheme || got.Language != "" {
+		t.Fatalf("inner store started as theme %q language %q", got.Theme, got.Language)
+	}
+	if err := Set().Screen().Theme("Forest"); err != nil {
+		t.Fatal(err)
+	}
+	if err := Set().Screen().Language("es"); err != nil {
+		t.Fatal(err)
+	}
+
+	restoreInner()
+	if got := Get().Screen; got.Theme != "Ocean" || got.Language != "de" {
+		t.Fatalf("after restore, got theme %q language %q, want Ocean / de", got.Theme, got.Language)
+	}
+
+	// Calling restore a second time must not clobber a later store.
+	restoreThird := UseWithRestore(filepath.Join(dir, "third.json"))
+	t.Cleanup(restoreThird)
+	if err := Set().Screen().Theme("Mint"); err != nil {
+		t.Fatal(err)
+	}
+	restoreInner()
+	if got := Get().Screen.Theme; got != "Mint" {
+		t.Fatalf("second restore call changed theme to %q, want Mint", got)
+	}
+}
