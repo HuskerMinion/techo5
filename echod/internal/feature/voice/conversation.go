@@ -446,15 +446,10 @@ type conversation struct {
 	quietAt    time.Time
 	soundEnded atomic.Int64
 
-	// quietMark is quietAt in Unix nanoseconds, for a reader off the loop (QuietSince): quietAt itself
-	// is the loop's own and is not read from anywhere else.
-	quietMark atomic.Int64
-
-	// busySeen is when a reader off the loop last saw the device speaking, and quietSeen when one
-	// first saw it silent again before the loop had noted the end (quietSinceOffLoop), both in Unix
-	// nanoseconds and zero for never.
-	busySeen  atomic.Int64
-	quietSeen atomic.Int64
+	// replyEnded is when this device last finished speaking a reply (replyOver), in Unix nanoseconds
+	// and zero for never, for a reader off the loop (spokeSince). It is not quietAt: that also moves
+	// for a failure tone and for any sound a cancel stopped, and neither is speech.
+	replyEnded atomic.Int64
 
 	// announcing counts Home Assistant announcements currently holding or awaiting AnnounceFinished,
 	// questions numbers announced questions shown as replying so their audio and cut-off events stay
@@ -1295,7 +1290,7 @@ func (c *conversation) turnEvent(e event) {
 		sounding := c.sound.Busy()
 		c.sound.Silence()
 		if sounding {
-			c.markQuiet()
+			c.quietAt = c.now()
 		}
 
 		// The track is left alone. Canceling means the turn is over, and a turn ending is what puts
@@ -2019,7 +2014,7 @@ func (c *conversation) speakReply(url string, early, offered bool) {
 func (c *conversation) idle(why string, how activity.Ending) {
 	was := c.phase
 	replyID := c.reply.id
-	c.replyingID.Store(0)
+	c.replyOver()
 	c.clearHeldChime()
 	c.stopStreaming()
 	c.disarm()
@@ -2051,7 +2046,7 @@ func (c *conversation) idle(why string, how activity.Ending) {
 		}
 		c.stoppedAt = c.now()
 		if was == phaseReplying {
-			c.markQuiet()
+			c.quietAt = c.now()
 		}
 	}
 
@@ -2297,14 +2292,8 @@ func (c *conversation) clearHeldChime() {
 // trouble says a request could not be served. It takes its own claim at a priority above the turn,
 // so ending the turn that failed cannot take the indication away with it.
 func (c *conversation) trouble() {
-	c.markQuiet()
-	feedback.Failure()
-}
-
-// markQuiet notes that this device has just finished speaking a reply or a chime on the loop.
-func (c *conversation) markQuiet() {
 	c.quietAt = c.now()
-	c.quietMark.Store(c.quietAt.UnixNano())
+	feedback.Failure()
 }
 
 // quietSince is the latest time this device finished (or was still playing) a reply, an announcement,
@@ -2320,29 +2309,40 @@ func (c *conversation) quietSince() time.Time {
 	return t
 }
 
-// quietSinceOffLoop is quietSince for a caller that is not the loop, and for one that wants to take
-// the microphones' history from there (a recorded announcement after a question, #970): now while
-// something plays, and afterwards when the room was clear of it (roomClearAt), which is a little
-// after the speech ended and can still be ahead of now. It reads only what is safe to read from
-// another goroutine: quietMark in place of quietAt, and the speaker's own atomics.
+// replyOver notes that the reply holding the speaker, if there is one, is over. The end is stored
+// before replyingID is cleared, so a reader off the loop (spokeSince) that no longer finds the reply
+// speaking always finds its end, and never an older one.
+func (c *conversation) replyOver() {
+	if c.replyingID.Load() != 0 {
+		c.replyEnded.Store(c.now().UnixNano())
+	}
+	c.replyingID.Store(0)
+}
+
+// spokeSince is when the room was last clear of this device's own speech, for a caller off the loop
+// that wants to know whether the device has just asked something, and to take the microphones'
+// history from there (a recorded announcement after a question, #970): now while it is speaking,
+// afterwards when the room was clear of it (roomClearAt, a little after the speech ended, which can
+// still be ahead of now), and zero if it has not spoken.
 //
-// The loop notes the end of a reply a moment after the speaker falls silent. A caller that watched
-// the speech play and looks between the two would be told of an older end, so the first such look
-// is kept as the end (quietSeen) until the loop's own, which is later, replaces it.
-func (c *conversation) quietSinceOffLoop() time.Time {
-	now := c.now()
-	if c.announcing.Load() > 0 || c.sound != nil && c.sound.Busy() {
-		c.busySeen.Store(now.UnixNano())
-		return now
+// Only speech counts, and speech is the two things the conversation itself puts on the speaker: a
+// reply, from the moment it claims the speaker (replyingID) until the loop is done with it
+// (replyOver), and an announcement from Home Assistant through the voice assistant (announcing,
+// which ends at soundEnded). It is deliberately not quietSince, which goes by whatever holds the
+// speaker (Driver.Busy) and by quietAt: a call ringing, a Drop In, a timer or alarm, a chime, the
+// media player's own announce and the failure tone all hold the speaker or move quietAt, and none
+// of them asked anybody anything. The claim's name would not do either: the media player's announce
+// claims the speaker as "announce" too.
+//
+// It keeps nothing between calls, so a caller that gave up while the device was speaking leaves
+// nothing behind for the next one, however much later, and it reads only atomics: replyEnded and
+// soundEnded are each stored before the count or the id that says "speaking" is cleared, so there is
+// no moment at which the speech is neither playing nor ended.
+func (c *conversation) spokeSince() time.Time {
+	if c.announcing.Load() > 0 || c.replyingID.Load() != 0 {
+		return c.now()
 	}
-	var ended int64
-	for _, ns := range [...]int64{c.quietMark.Load(), c.soundEnded.Load(), c.quietSeen.Load()} {
-		ended = max(ended, ns)
-	}
-	if seen := c.busySeen.Swap(0); seen > ended {
-		ended = now.UnixNano()
-		c.quietSeen.Store(ended)
-	}
+	ended := max(c.replyEnded.Load(), c.soundEnded.Load())
 	if ended == 0 {
 		return time.Time{}
 	}

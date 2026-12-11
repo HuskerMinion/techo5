@@ -1,6 +1,7 @@
 package voice
 
 import (
+	"context"
 	"path/filepath"
 	"testing"
 	"time"
@@ -51,55 +52,110 @@ func TestWhenTheRoomIsClearOfTheDevicesSpeech(t *testing.T) {
 	}
 }
 
-// What another package is told about when the device last spoke (QuietSince, #970) is read from
-// what is safe off the loop: the ends the loop goes by, each moved on to when the room was clear.
-func TestQuietSinceOffTheLoop(t *testing.T) {
+// What another package is told about when the device last spoke (QuietSince, #970) counts a reply:
+// now while it holds the speaker, and when the room was clear of it once the loop is done with it.
+func TestSpokeSinceAfterAReply(t *testing.T) {
 	echoCancel(t, true)
 	at := time.Unix(1000, 0)
 	c := &conversation{now: func() time.Time { return at }}
 	clear := func(ended time.Time) time.Time { return roomClearAt(ended, speaker.DefaultLatency, false) }
 
-	if got := c.quietSinceOffLoop(); !got.IsZero() {
-		t.Fatalf("a device that never spoke was quiet since %v, want zero", got)
+	if got := c.spokeSince(); !got.IsZero() {
+		t.Fatalf("a device that never spoke spoke since %v, want zero", got)
 	}
 
-	// A reply or a failure tone that ended on the loop: the room is clear a moment after it, which is
-	// still ahead of the clock at the end itself, so whoever asks then hears "still speaking".
-	c.markQuiet()
-	if got := c.quietSinceOffLoop(); !got.Equal(clear(c.quietSince())) || !got.After(at) {
-		t.Fatalf("quiet since %v, want %v, after the end at %v", got, clear(c.quietSince()), at)
+	c.replyingID.Store(7) // the reply claims the speaker
+	at = at.Add(2 * time.Second)
+	if got := c.spokeSince(); !got.Equal(at) {
+		t.Fatalf("spoke since %v while replying, want now (%v)", got, at)
 	}
 
-	// An announcement that ended later, off the loop, is the later of the two.
-	ended := at.Add(4 * time.Second)
-	c.soundEnded.Store(ended.UnixNano())
-	if got := c.quietSinceOffLoop(); !got.Equal(clear(ended)) || !ended.Equal(c.quietSince()) {
-		t.Fatalf("quiet since %v, want %v", got, clear(ended))
+	// The loop is done with it: the room is clear a moment after, which is still ahead of the clock
+	// at the end itself, so whoever asks then hears "still speaking".
+	c.replyOver()
+	if got := c.spokeSince(); !got.Equal(clear(at)) || !got.After(at) {
+		t.Fatalf("spoke since %v after the reply, want %v, after its end at %v", got, clear(at), at)
+	}
+	// And it stays there, however much later it is asked, and whoever asked in between.
+	ended := at
+	at = at.Add(time.Hour)
+	if got := c.spokeSince(); !got.Equal(clear(ended)) {
+		t.Fatalf("spoke since %v an hour later, want %v still", got, clear(ended))
 	}
 
-	// While an announcement plays, it is now.
-	at = at.Add(10 * time.Second)
+	// A turn that ends with no reply on the speaker is not the end of one.
+	c.replyOver()
+	if got := c.spokeSince(); !got.Equal(clear(ended)) {
+		t.Fatalf("spoke since %v after a turn with no reply, want %v still", got, clear(ended))
+	}
+}
+
+// And it counts an announcement from Home Assistant: now while one plays or waits to be reported,
+// and when the room was clear of it afterwards.
+func TestSpokeSinceAfterAnAnnouncement(t *testing.T) {
+	echoCancel(t, true)
+	at := time.Unix(1000, 0)
+	c := &conversation{now: func() time.Time { return at }}
+
 	c.announcing.Add(1)
-	if got := c.quietSinceOffLoop(); !got.Equal(at) {
-		t.Fatalf("quiet since %v while announcing, want now (%v)", got, at)
+	if got := c.spokeSince(); !got.Equal(at) {
+		t.Fatalf("spoke since %v while announcing, want now (%v)", got, at)
 	}
 
-	// It stops, and a look comes before anything has noted the end: this look is the end, not the
-	// older one, and stays the end at the looks after it.
+	// As announce does it: the end is stored, and only then is the count taken down.
+	ended := at.Add(3 * time.Second)
+	at = ended
+	c.soundEnded.Store(ended.UnixNano())
 	c.announcing.Add(-1)
-	at = at.Add(20 * time.Millisecond)
-	seen := at
-	if got := c.quietSinceOffLoop(); !got.Equal(clear(seen)) {
-		t.Fatalf("quiet since %v at the first look after the sound, want %v", got, clear(seen))
+	if got, want := c.spokeSince(), roomClearAt(ended, speaker.DefaultLatency, false); !got.Equal(want) {
+		t.Fatalf("spoke since %v after the announcement, want %v", got, want)
+	}
+}
+
+// Nothing else that sounds is speech. A call ringing holds the speaker, and the failure tone and a
+// sound stopped by a cancel move quietAt, which the wake word's history goes by (quietSince); none of
+// them asked anybody anything, and an announcement recorded after one keeps its tone (#970).
+func TestSpokeSinceIsNotMovedByOtherSounds(t *testing.T) {
+	echoCancel(t, true)
+	at := time.Unix(1000, 0)
+	p := speaker.NewBuffered(0)
+	t.Cleanup(func() { _ = p.Close() })
+	c := &conversation{now: func() time.Time { return at }, speaker: p, sound: speaker.NewDriver(p)}
+
+	// A ring: the speaker is held, by something that is not the conversation's.
+	ring := c.sound.ClaimCall("ringing", func(ctx context.Context, _ *speaker.Player) error {
+		<-ctx.Done()
+		return ctx.Err()
+	})
+	if !c.sound.Busy() {
+		t.Fatal("the ring does not hold the speaker")
+	}
+	if got := c.quietSince(); !got.Equal(at) {
+		t.Fatalf("quietSince = %v while ringing, want now: the test is not ringing", got)
+	}
+	if got := c.spokeSince(); !got.IsZero() {
+		t.Fatalf("spoke since %v while a call rings, want zero", got)
+	}
+	// The media player's announce takes the speaker under the same name as the voice assistant's.
+	c.sound.Silence()
+	<-ring.Done()
+	chime := c.sound.ClaimSpeech("announce", func(ctx context.Context, _ *speaker.Player) error {
+		<-ctx.Done()
+		return ctx.Err()
+	})
+	if got := c.spokeSince(); !got.IsZero() {
+		t.Fatalf("spoke since %v while the media player announces, want zero", got)
+	}
+	c.sound.Silence()
+	<-chime.Done()
+
+	// The failure tone, and a sound a cancel stopped: both are quietAt, on the loop.
+	c.quietAt = at
+	if got := c.quietSince(); !got.Equal(at) {
+		t.Fatalf("quietSince = %v after a failure tone, want %v", got, at)
 	}
 	at = at.Add(time.Second)
-	if got := c.quietSinceOffLoop(); !got.Equal(clear(seen)) {
-		t.Fatalf("quiet since %v a second later, want %v still", got, clear(seen))
-	}
-
-	// The loop's own note of the end, which is later, replaces it.
-	c.markQuiet()
-	if got := c.quietSinceOffLoop(); !got.Equal(clear(at)) {
-		t.Fatalf("quiet since %v after the loop noted the end, want %v", got, clear(at))
+	if got := c.spokeSince(); !got.IsZero() {
+		t.Fatalf("spoke since %v after a failure tone, want zero", got)
 	}
 }

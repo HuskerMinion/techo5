@@ -234,9 +234,17 @@ func TestTheActionWaitsForTheQuestionToFinish(t *testing.T) {
 }
 
 // A device that never stops speaking is not asking a question: the recording gives up, as it does
-// when one is already being made, and the microphone is never opened.
+// when one is already being made, and the microphone is never opened. And giving up leaves nothing
+// behind: the action called cold much later, with nothing spoken since, plays the prompt.
 func TestTheActionGivesUpOnADeviceThatKeepsSpeaking(t *testing.T) {
-	h := fakes(t, time.Now)
+	var over atomic.Bool
+	var ended time.Time
+	h := fakes(t, func() time.Time {
+		if over.Load() {
+			return ended
+		}
+		return time.Now()
+	})
 
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
 	defer cancel()
@@ -252,9 +260,53 @@ func TestTheActionGivesUpOnADeviceThatKeepsSpeaking(t *testing.T) {
 	if changes.Load() != 0 {
 		t.Errorf("Changed fired %d times for a recording that never started", changes.Load())
 	}
-	// And the next one is not turned away as already recording.
-	f.Speak(ctx, FromScreen)
-	if h.prompts.Load() != 1 {
-		t.Error("a recording after the one that gave up was turned away")
+
+	// Hours later, by the device's own account of when it last spoke: a cold call, with the prompt,
+	// and not turned away as already recording.
+	ended = time.Now().Add(-3 * time.Hour)
+	over.Store(true)
+	f.Speak(context.Background(), FromAction)
+	if h.prompts.Load() != 1 || h.live.Load() != 1 || h.history.Load() != 0 {
+		t.Errorf("after giving up: prompts %d, live %d, from history %d; want the prompt and a live microphone",
+			h.prompts.Load(), h.live.Load(), h.history.Load())
+	}
+}
+
+// Speech that stops and starts again before the room has cleared (a chime ahead of the question, a
+// reply and then an announcement) is still speech: the recording keeps waiting, and starts after
+// the second end, not the first.
+func TestTheActionWaitsThroughSpeechThatStartsAgain(t *testing.T) {
+	const lag = 100 * time.Millisecond // the room's, after each end
+	t0 := time.Now()
+	first, again, second := t0.Add(80*time.Millisecond), t0.Add(140*time.Millisecond), t0.Add(260*time.Millisecond)
+	h := fakes(t, func() time.Time {
+		switch now := time.Now(); {
+		case now.Before(first):
+			return now // speaking
+		case now.Before(again):
+			return first.Add(lag) // over, the room not clear yet
+		case now.Before(second):
+			return now // speaking again
+		default:
+			return second.Add(lag)
+		}
+	})
+
+	f := &Feature{}
+	f.Speak(context.Background(), FromAction)
+	opened := time.Now()
+
+	if h.prompts.Load() != 0 || h.history.Load() != 1 {
+		t.Fatalf("prompts %d, from history %d; want no prompt and the microphone's history",
+			h.prompts.Load(), h.history.Load())
+	}
+	clear := second.Add(lag)
+	if opened.Before(clear) {
+		t.Errorf("recorded %v before the room was clear of the second speech", clear.Sub(opened))
+	}
+	// It starts no earlier than that, give or take a sample's rounding.
+	back := time.Duration(total-h.from.Load()) * time.Second / mic.Rate
+	if back > opened.Sub(clear)+time.Millisecond {
+		t.Errorf("started %v back, %v after the second speech cleared: into the speech", back, opened.Sub(clear))
 	}
 }

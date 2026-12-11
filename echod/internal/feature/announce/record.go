@@ -53,7 +53,8 @@ var (
 // to start, and the recording begins after it. But Home Assistant can ask "What would you like to
 // announce?" on this device and then call announce_house, and there the question is the prompt:
 // people answer as it ends, and a tone played after it, with the microphone opened after that, lost
-// their first words (#970). So a recording asked for while this device is speaking, or just after,
+// their first words (#970). So a recording asked for while this device is speaking a reply or an
+// announcement from Home Assistant (nothing else it sounds is a question), or just after,
 // waits for the speech to end, plays no tone, and starts from where the speech ended, which the
 // microphone's history still holds.
 const (
@@ -68,7 +69,7 @@ const (
 	mostBefore = 2 * time.Second
 
 	// questionMost is how long a recording waits for the device to finish speaking before it gives
-	// up. No question is this long, and something else holding the speaker is not a question.
+	// up. No question is this long.
 	questionMost = 15 * time.Second
 
 	// questionLook is how often it looks whether the speech is over.
@@ -95,8 +96,10 @@ var (
 
 // quietSince is when the room was last clear of this device's own speech: now while it is still
 // speaking, a moment after the speech ended otherwise (which can still be ahead of now), and zero
-// when it has not spoken (wired by feature/voice). Zero is also the answer on a device with no voice
-// at all, where there is never a question and the tone always plays.
+// when it has not spoken (wired by feature/voice). Speech is a reply or an announcement from Home
+// Assistant, which is what a question is made of; a call ringing, a timer, a chime or the failure
+// tone is not, and after one of those the tone still plays. Zero is also the answer on a device with
+// no voice at all, where there is never a question and the tone always plays.
 var quietSince = func() time.Time { return time.Time{} }
 
 // SetQuietSince wires how this package learns when the device last finished speaking.
@@ -142,9 +145,9 @@ func afterQuestion(ctx context.Context) (o opening, ok bool) {
 			if last.IsZero() && !lately {
 				return opening{}, true
 			}
-			// The moment the speech ended is noted a little after the speaker falls silent, and a
-			// look between the two finds an older time. The speech was over by this look at the
-			// latest, and starting from here cannot reach back into it.
+			// An end from before a look that found it speaking is not the end of that speech. The
+			// speech was over by this look at the latest, and starting from here cannot reach back
+			// into it. feature/voice does not answer so; this holds whatever does the answering.
 			if quiet.Before(last) {
 				quiet = at
 			}

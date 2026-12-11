@@ -3860,7 +3860,9 @@ give it words:
 When the device has just asked for the announcement in words (a script that has it say "What would
 you like to announce?" and then calls this action), there is no tone: the recording starts where
 the question ended, so you can answer as soon as it has finished. This applies when the action is
-called while the device is speaking or within three seconds after.
+called while the device is speaking a reply or an announcement from Home Assistant, or within three
+seconds after. Other sounds (a call ringing, a timer or alarm, a chime) are not a question, and the
+tone plays after them as usual.
 
 The recording ends when you stop talking, or at fifteen seconds, or when somebody taps the screen
 of the device that is listening. One that nobody spoke into is dropped rather than sent as a chime
