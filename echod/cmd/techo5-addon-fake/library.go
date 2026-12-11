@@ -10,6 +10,7 @@ import (
 	"path"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/HuskerMinion/techo5/echod/internal/feature/addons/catalog"
@@ -203,12 +204,27 @@ func mapLibraryErr(err error) error {
 	return err
 }
 
+// List pages the way the device does (libraries.Manager.List): the cursor is the number of entries
+// already given, anything else is refused with the device's error, and max is held to
+// addonapi.MaxLibraryList. An add-on that pages here pages the same on a device.
 func (l *fakeLibrary) List(_ context.Context, _, use, p, cursor string, max int) ([]addonapi.LibraryEntry, string, error) {
 	root, err := l.openRoot(use)
 	if err != nil {
 		return nil, "", err
 	}
 	defer root.Close()
+
+	offset := 0
+	if cursor != "" {
+		n, perr := strconv.Atoi(cursor)
+		if perr != nil || n < 0 {
+			return nil, "", addonapi.Errorf(addonapi.CodeBadRequest, "the cursor is not valid")
+		}
+		offset = n
+	}
+	if max <= 0 || max > addonapi.MaxLibraryList {
+		max = addonapi.MaxLibraryList
+	}
 
 	target := "."
 	if p != "" {
@@ -230,7 +246,7 @@ func (l *fakeLibrary) List(_ context.Context, _, use, p, cursor string, max int)
 	if err != nil {
 		return nil, "", err
 	}
-	var entries []addonapi.LibraryEntry
+	entries := make([]addonapi.LibraryEntry, 0, len(des))
 	for _, de := range des {
 		name := de.Name()
 		if strings.HasPrefix(name, ".") {
@@ -256,19 +272,15 @@ func (l *fakeLibrary) List(_ context.Context, _, use, p, cursor string, max int)
 		})
 	}
 	slices.SortFunc(entries, func(a, b addonapi.LibraryEntry) int { return cmp.Compare(a.Name, b.Name) })
-	if cursor != "" {
-		i := 0
-		for i < len(entries) && entries[i].Name <= cursor {
-			i++
-		}
-		entries = entries[i:]
+	if offset >= len(entries) {
+		return []addonapi.LibraryEntry{}, "", nil
 	}
-	var next string
-	if max > 0 && len(entries) > max {
-		entries = entries[:max]
-		next = entries[len(entries)-1].Name
+	end := min(offset+max, len(entries))
+	next := ""
+	if end < len(entries) {
+		next = strconv.Itoa(end)
 	}
-	return entries, next, nil
+	return entries[offset:end], next, nil
 }
 
 func (l *fakeLibrary) Stat(_ context.Context, _, use, p string) (addonapi.LibraryEntry, error) {
