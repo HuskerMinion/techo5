@@ -104,7 +104,14 @@ View**: the stock bootloader crashes on them to a black screen, and the installe
 
 ## 2. Install
 
-Put the unit in EDL, then:
+Put the unit in EDL, then run the installer. It takes this board's images from the latest release, so
+step 1 is only for images of your own:
+
+```
+python3 tools/install-thinksmart.py --name Office --wifi MyNetwork
+```
+
+With images you built, pass them too:
 
 ```
 python3 tools/install-thinksmart.py --system system.img \

@@ -54,8 +54,8 @@ anyway.
 
 ## What you need
 
-- An Echo Show, **unlocked as above**, running LineageOS 18.1 — the `cronos`, `checkers` or `crown`
-  build — connected to your Wi-Fi in Android, with USB debugging on.
+- An Echo Show, **unlocked as above**, running LineageOS 18.1 — the 2026-09-04 `cronos` (v0.4),
+  `checkers` (v0.7) or `crown` (v0.5) build, not a newer one — connected to your Wi-Fi in Android, with USB debugging on.
 - Its power adapter and a USB **data** cable to the PC. Keep it on mains power while flashing.
 - A Windows, Linux or macOS computer with `adb` and `fastboot` (Android platform tools).
 - Home Assistant with the ESPHome integration.
@@ -226,6 +226,7 @@ slot store yet - normal at install".) Open a root shell on it:
 In the rescue shell. `mkstore` is the step that erases LineageOS.
 
 ```
+touch /tmp/stay                                   # keep the rescue environment up
 cat /proc/idme/serial                             # the unit you mean
 mkdir -p /data/techo5-linux
 tar -cf /data/techo5-linux/vendor.tar -C /android/system vendor   # this unit's drivers and firmware
@@ -348,7 +349,7 @@ scp -O techo5-boot-<board>-<version>.img root@<address>:/tmp/boot.img
 ssh root@<address>
 ```
 
-On the unit, check that the board is the one the image is for (`checkers` or `crown`), that the
+On the unit, check that the board is the one the image is for (`cronos`, `checkers` or `crown`), that the
 checksum matches the release's `SHA256SUMS`, then write it to the boot partition and restart:
 
 ```
@@ -591,7 +592,7 @@ isn't lost. The installer's message says whether anything was erased:
 - **The system partition may be, or is, erased**: finish by hand as below.
 
 Finish on the unit's USB console: a terminal on the port the installer named, at 115200 (`screen
-/dev/ttyACM0 115200` on Linux or macOS, PuTTY on Windows). The port can come back under another name
+/dev/ttyACM0 115200` on Linux, `screen /dev/cu.usbmodem* 115200` on macOS, PuTTY on Windows). The port can come back under another name
 after a restart.
 
 If the unit restarted by itself, also run these once it is back on the console, and attach what they

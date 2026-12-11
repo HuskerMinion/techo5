@@ -265,7 +265,8 @@ Volume Ctrl` 0, no `ADC_A * Ip Select` input chosen. Playback is audible as is
 below). Capture reads −95 dBFS until the inputs are routed: set `ADC_A Left Ip
 Select ADC_A DIF1_L switch` and `… Right … DIF1_R switch` to 1 and `ADC_A MICPGA
 Volume Ctrl` to 40, after which the floor is −70 dBFS, the same as under
-LineageOS. `tools/linux/init` does this; the daemon should take it over.
+LineageOS. The daemon does this each time it opens the microphones
+(`echod/internal/hardware/mic/gain.go`).
 
 ### Do not toggle `Ext_Speaker_Amp_Switch`
 
@@ -578,5 +579,7 @@ This page is about the Show 5 (cronos). The other devices have their own notes:
 - Skylight Calendar 15: [install-skylight.md](install-skylight.md),
   [tools/linux/skylight/README.md](../tools/linux/skylight/README.md) and
   [tools/linux/skylight/kernel/README.md](../tools/linux/skylight/kernel/README.md).
-- Echo Show 5 1st gen, Echo Spot and Echo Dot: [getting-started.md](getting-started.md) links each
-  one's repository.
+- Echo Show 5 1st gen and Echo Show 8 1st gen: they install from this repository, as
+  [install.md](install.md) describes; the Show 5 1st gen's hardware notes are in
+  [techo5-checkers](https://github.com/HuskerMinion/techo5-checkers).
+- Echo Spot and Echo Dot: [getting-started.md](getting-started.md) links each one's repository.

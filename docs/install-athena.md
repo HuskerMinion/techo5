@@ -9,7 +9,8 @@ no LineageOS for it. TECHO5 brings its own 64-bit mainline Linux kernel and writ
 
 The kernel mounts `system` read-only as `/` and runs `/init` there. TECHO5 keeps its state in one
 folder on `userdata` (`userdata/techo5`, which is `/data` on the unit) and touches nothing else there.
-`vendor`, `recovery` (TWRP) and the unlock's own partitions are never written. The
+`vendor`, `recovery` (TWRP) and the unlock's own partitions are never written, but for the boot
+logo's slot in `lk` (step 7 below; `--amazon-logo` skips it). The
 [boot layer](#the-boot-layer-opt-in), opt-in, puts a boot menu in `boot` instead of the kernel.
 
 There is also an older way that keeps Amazon's 32-bit kernel: see
@@ -101,8 +102,9 @@ What it does, each step checked before the next:
    matches the backup; it is then read back from the flash whole, and a wrong read back puts the
    saved `lk` back at once, before anything restarts the unit. Any other `lk` keeps Amazon's logo.
    `--amazon-logo` keeps it too.
-8. **First boot.** TWRP restarts the unit. The first boot grows the store to fill the partition (see
-   below), then starts slot `a`. The installer watches the USB serial console for the daemon (up to
+8. **First boot.** TWRP restarts the unit, and slot `a` starts. The store already fills the partition: the installer
+   grew it right after writing `system`, and the first boot does it only if that didn't work (see
+   below). The installer watches the USB serial console for the daemon (up to
    five minutes; `--no-watch` skips this).
 
 `--dry-run` does all the checks, reads the speaker tuning and fills the boot image on the computer,
@@ -116,7 +118,7 @@ Add `--for-someone-else` to install a Show that is going to another person:
 python3 tools/install-athena.py --for-someone-else
 ```
 
-It asks for no Wi-Fi network, name or key, and writes none. It also clears any name, key and saved network an earlier install left, so the new owner starts fresh. The Show's screen then shows its own setup, so it can be unplugged and given away as it is, and the new owner's Home Assistant can add it with nothing typed. Everything else (backups, image, first boot) is the same. It cannot be used with `--name`, `--wifi` or `--key-file`.
+It asks for no Wi-Fi network, name or key, and writes none. It also clears any name, key and saved network an earlier install left, so the new owner starts fresh. The Show's screen then shows its own setup, so it can be unplugged and given away as it is, and the new owner's Home Assistant can add it with nothing typed. Everything else (backups, image, first boot) is the same. It cannot be used with `--name`, `--wifi`, `--wifi-passphrase-file`, `--key-file` or `--ssh-key`.
 
 ### Letting Home Assistant add it
 
@@ -333,7 +335,7 @@ A unit installed before v1.2.24 on **Amazon's kernel** (`--kernel amazon`) may n
 kernel marks the store as having errors each time it mounts it, so the online grow is refused at every
 boot, and `e2fsck` from TWRP doesn't help for long ([#192](https://github.com/HuskerMinion/techo5/issues/192)).
 The store stays at about 200 MB, and an update fails with "the store has no room for the new slot"
-(`tar: write error: No space left on device` in the log). `STORE=/store slotctl status` shows the size,
+(`tar: write error: No space left on device` in the log). `df -h /store` shows the size,
 and `/data/techo5-linux/grow.log` says why it wasn't grown.
 
 Grow it once from TWRP, with nothing mounted (thanks to the reporter of #192 for working this out):
