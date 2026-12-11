@@ -1,6 +1,9 @@
 # Getting started
 
-From a stock Amazon Echo to one running TECHO5, step by step, for each device TECHO5 supports. Each
+From a stock Amazon Echo to one running TECHO5, step by step, for the devices covered below. The Echo Dot
+4th and 5th gen have their guides in the [TECHO5 Dot README](https://github.com/HuskerMinion/techo5-dot), the
+Lenovo ThinkSmart View in [install-thinksmart.md](install-thinksmart.md) and the Panel app in
+[panel.md](panel.md). Each
 step links to the guide that does it; this page is the order to do them in, and what to check before
 moving on.
 
@@ -151,7 +154,7 @@ board is called out — `checkers`, `cronos`, `crown`.
    waits for the first boot, saying what it is waiting for as it goes. For a script, every question
    has a switch: `--serial <serial> --name "Kitchen" --force`. Turning on **Rooted debugging** first lets it keep a backup of LineageOS's boot
    image. Every step by hand, and troubleshooting: [docs/install.md](install.md).
-   *Check:* the screen shows the TECHO5 clock.
+   *Check:* the screen shows TECHO5's first run, one card for each step ([First run](setup.md#first-run)); the clock comes up once it is finished.
 5. **Add it to Home Assistant**: see [After installing](#after-installing-every-device).
 
 ## Echo Dot (2nd gen)
@@ -245,8 +248,8 @@ recognizes it when it starts and drives its speaker, which has an amplifier of i
 dot-v1.0.19 the release carries its own Bluetooth kernel. Supported, tested on one unit so far.
 
 Its USB is only on pads inside the case, so the install starts with opening it. The steps are in
-the [TECHO5 Dot README](https://github.com/HuskerMinion/techo5-dot#echo-2nd-gen). It plays without
-Amazon's sound tuning files, and the volume curve is a first guess.
+the [TECHO5 Dot README](https://github.com/HuskerMinion/techo5-dot#echo-2nd-gen). It plays through
+Amazon's own speaker tuning, read from the unit's files.
 
 ### The Echo Dot 3rd gen (donut)
 
@@ -358,7 +361,7 @@ python3 tools/install-show.py --name "Kitchen" --let-home-assistant-add
 ## After installing (every device)
 
 1. **Add it.** Home Assistant discovers it as an ESPHome device (Settings → Devices & services).
-   Paste the encryption key the installer printed. It's also saved in
+   Paste the encryption key the installer printed (unless first run's Home Assistant step was answered with **Add it**: that sets a new key, so choose **Add** on the discovered device instead, with nothing to type). It's also saved in
    `backups/<serial>/home-assistant.key` (a Show or Spot installed before 2026-09-19:
    `backups/<serial>/api.psk`); keep that folder. Installed with `--let-home-assistant-add`, there is
    no key to paste: choose Add within 30 minutes of its first start (see
@@ -367,8 +370,8 @@ python3 tools/install-show.py --name "Kitchen" --let-home-assistant-add
    **Allow the device to perform Home Assistant actions**. The radio favorites, phone call events and
    some screen features need it.
 3. **Pick a wake word** on the device's Assist satellite: Okay Nabu, Hey Jarvis, Hey Mycroft, Alexa,
-   and eight more (Computer, Jarvis, Home Assistant and others), the same on every device. The first
-   four are the light ones; the other eight take about seven times the processor time (see the
+   and seven more (Computer, Jarvis, Home Assistant and others), the same on every device. The first
+   four are the light ones; the other seven take about seven times the processor time (see the
    [voice settings](setup.md#7-voice)).
 4. **Updates** from then on come from Home Assistant's update card: signed releases install into the
    spare slot and roll back on their own if they don't come up healthy. **Update channel** in Home
@@ -461,8 +464,8 @@ pipeline rather than the device: Home Assistant is replying in text only.
    address on your network works too; where Home Assistant serves HTTPS itself, the internal URL has
    to be `https://` as well, or radio streams and replies get no answer. Otherwise turn on
    **Skip certificate checks**, a diagnostic switch on the device in Home Assistant. It covers what
-   the device downloads for Home Assistant and the screen (replies and announcements, wake word
-   models, slideshow pictures), which is why it is off by default; the device's Settings screen shows
+   the device downloads for Home Assistant and the screen and the media it plays (replies and announcements, wake word
+   models, slideshow pictures, radio and video streams), which is why it is off by default; the device's Settings screen shows
    *Certificate checks: Off* while it is on. Updates never use it: they always check GitHub's
    certificate and the release signature.
 

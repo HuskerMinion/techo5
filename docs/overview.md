@@ -5,10 +5,12 @@ is the state.
 
 ## What a TECHO5 is
 
-An Amazon Echo (the Show 5 and Show 8, both generations, the Spot, the Dot and the Echo 2nd gen), a
-Skylight Calendar 15 or an Android tablet (the Panel app) running our own Linux image instead of
-the vendor's system. One Go daemon, `echod`, does everything the device does; only the boot image and
-kernel differ per device. This page describes the Show 5 (MediaTek MT8163, "cronos"), the one the
+An Amazon Echo (the Show 5 and Show 8, both generations, the Spot, the Dot 2nd to 5th gen, the Echo 2nd
+gen and the Echo Input), a Lenovo ThinkSmart View or a Skylight Calendar 15 running our own Linux image
+instead of the vendor's system, or an Android tablet or Meta Portal running the same daemon inside an
+app (TECHO5 Panel). One Go daemon, `echod`, does everything the device does; it is built per device
+family (the Spot, the Dots and the Panel have build tags of their own, see [devices.md](devices.md)), and
+the boot image, kernel and root filesystem differ per device. This page describes the Show 5 (MediaTek MT8163, "cronos"), the one the
 project started on:
 
 - **Voice satellite for Home Assistant** over the ESPHome API: local wake word (microWakeWord on
@@ -130,10 +132,10 @@ project started on:
 
 | Layer | What | Where |
 |---|---|---|
-| Bootloader | Amazon's LK, patched for our logo and unlocked with the amonet/kaeru chain | `tools/linux/patch-lk-logo.py`, `docs/hardware.md` |
+| Bootloader | Amazon's LK, unlocked with the amonet/kaeru chain; our logo goes into kaeru's copy of LK in `expdb`, never the stock `lk` | `tools/linux/patch-lk-logo.py`, `docs/hardware.md` |
 | Kernel | LineageOS cronos 4.9 rebuilt with Bluetooth and MODVERSIONS, vendor Wi-Fi/BT modules | `tools/linux/build-kernel.sh`, `patch-dtb.py`, `build-image.sh` |
 | Mainline kernel | The Show 8 2nd gen (athena) and the Skylight run TECHO5's own 64-bit mainline kernel instead of a vendor one | `tools/linux/athena/kernel`, `tools/linux/skylight/kernel` |
-| Root filesystem | Alpine armv7 plus our overlay, built in WSL, two slots on the userdata partition | `tools/linux/mkrootfs.sh`, `wsl-build.sh`, `deploy-rootfs.sh`, `rootfs/` overlay, `slotctl` |
+| Root filesystem | Alpine armv7 plus our overlay, built on Linux (in WSL on Windows), two slots in the store on the `system` partition | `tools/linux/mkrootfs.sh`, `wsl-build.sh`, `deploy-rootfs.sh`, `rootfs/` overlay, `slotctl` |
 | Daemon | Go, one binary, features as components registered at init | `echod/` |
 | Audio | ALSA directly on the vendor PCM devices; MAX98396 amplifier controls; echo canceller in `hardware/mic` | `echod/internal/hardware/{speaker,mic}` |
 | Screen | Framebuffer, our own renderer, touch from the input device | `echod/internal/hardware/{screen,touch}`, `feature/display` |
@@ -154,8 +156,9 @@ needs no external helper.
 - **Get in**: send your public key with the `esphome.<device>_ssh_keys` action and turn on the
   SSH switch (Home Assistant, or Privacy on the settings screen). Switching it off stops the listener; open
   sessions stay.
-- **Try a build on the bench**: copy the binary over SSH to `/usr/local/bin/techo5` (remount `/`
-  read-write first) and kill the running daemon; the supervisor restarts it. `deploy-rootfs.sh`
+- **Try a build on the bench**: copy the binary over SSH to `/run/echod-test`, bind it over `/usr/local/bin/techo5`
+  (`mount --bind /run/echod-test /usr/local/bin/techo5`) and kill the running daemon; the supervisor
+  restarts it, and the next reboot brings the release back. `deploy-rootfs.sh`
   is the real path: it builds a rootfs and installs it into the spare slot, on trial.
 - **See the screen from the PC**: turn on Screen web access, then `http://<device>:8181/screen.png` with `?sheet=<category>`
   (or `cameras`/`radio` for the drawer), `?list=<row>` for a row's list of choices, `?theme=<name>`, `?radio=<station>`, `?wifi=list|keyboard` to put pages up first.
@@ -173,10 +176,12 @@ needs no external helper.
 ## Known gaps
 
 - The Bluetooth proxy on the Show and the Spot has no beacon: BlueZ owns the controller. Its active
-  connections have no pairing or cache clearing, and the Dot's proxy only scans. It stays off by
+  connections have no cache clearing, and on the Dot 2nd and 3rd gen, the Echo 2nd gen and the Echo Input the
+  proxy only scans. It stays off by
   default until it has run a while.
 - The screen page has no login, and the camera pages take the stream's Digest login (or a browser
-  the setup page has let in). Both are for a trusted network, and off until switched on. The rescue environment (boot image) still trusts the key built into that image.
+  the setup page has let in). Both are for a trusted network, and off until switched on. The rescue environment (boot image) of a release accepts only SSH keys already on userdata; one built without
+  `--no-key` still trusts the key built into it.
 - Song metadata rests on two undocumented service endpoints; when one changes shape the page
   falls back to the station logo.
 - Exposure knows the middle of the frame, not faces: somebody off to one side of a window is still

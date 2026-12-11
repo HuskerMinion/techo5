@@ -5160,17 +5160,17 @@
    ],
    "bluetooth-in": [
     "Partly",
-    "Show, Spot, Dot and Echo gen 2; a phone's song shows its title, artist and album, and the time into it when the phone gives a length (v1.6.56); the Panel app has no Bluetooth",
+    "Show, Spot, Skylight, ThinkSmart View, Dot and Echo gen 2 (not yet the Dot gen 4); a phone's song shows its title, artist and album, and the time into it when the phone gives a length (v1.6.56); the Panel app leaves Bluetooth audio to Android",
     "https://github.com/HuskerMinion/techo5/blob/v1.6.73/docs/panel.md#L70-L72"
    ],
    "bluetooth-out": [
     "Yes",
-    "Echos; not the Panel app (no Bluetooth); the Echo's volume sets the speaker's own (AVRCP absolute volume) and the speaker's buttons set the Echo's (v1.6.40)",
+    "Echos, the Skylight and the ThinkSmart View (not yet the Dot gen 4); not the Panel app, which leaves Bluetooth audio to Android; the Echo's volume sets the speaker's own (AVRCP absolute volume) and the speaker's buttons set the Echo's (v1.6.40)",
     "https://github.com/HuskerMinion/techo5/blob/v1.6.73/docs/panel.md#L70-L72"
    ],
    "line-out": [
     "Partly",
-    "devices with a jack only (Spot, Dot, Dot gen 3, Echo gen 2 mono)",
+    "on the devices that have a jack: the Show 5 gen 1 and Show 8 gen 1 (speaker and jack at once too), Spot, Dot, Dot gen 3, Echo gen 2 (mono) and the Echo Input, whose line out is its only output; not yet the Dot gen 4",
     "https://github.com/HuskerMinion/techo5-dot/blob/dot-v1.0.35/README.md#L195"
    ],
    "airplay": [
@@ -5200,7 +5200,7 @@
    ],
    "speaker-gain": [
     "Partly",
-    "Show 5 gen 2, Show 8 gen 2, Dot and Echo 2nd gen; not the other Shows or the Spot; Louder top volume setting for the Dot 2nd gen (off by default, v1.6.30)",
+    "Echo Dot 2nd, 3rd and 5th gen, Echo 2nd gen, Echo Spot, Show 5 gen 2 units with a TI TAS5805M and Show 8 gen 2; not the other Shows; Louder top volume setting for the Dot 2nd gen (off by default, v1.6.30)",
     "https://github.com/HuskerMinion/techo5/blob/v1.6.73/README.md"
    ],
    "custom-sounds": [
@@ -5275,7 +5275,7 @@
    ],
    "app-drawer": [
     "Partly",
-    "fixed drawer tabs (Cameras, Radio, Call)",
+    "drawer tabs: Cameras, Radio, Announce and Call (where there is a microphone), To-do once a list is chosen, and Add-ons when an add-on has a tile",
     "https://github.com/HuskerMinion/techo5/blob/v1.6.73/docs/overview.md"
    ],
    "return-home": [
@@ -5300,7 +5300,7 @@
    ],
    "clock": [
     "Yes",
-    "15 styles, incl. Nixie, Stack and Overlap; bottom left, center or right position; the screensaver's clock at the top, in the middle or at the bottom (v1.6.42); a 12-hour, no AM/PM clock format (v1.6.46); the Sun clock can take sunrise and sunset from HA sensors (v1.6.55); the Classic corner clock about 40% larger on a Show 8 (v1.6.64); the weather corner moves with the clock's drift, so it no longer stays on the same pixels for hours (v1.6.73, #892)",
+    "16 styles, incl. Nixie, Stack, Overlap and Weather, and an add-on's page as a home face (v1.6.69); bottom left, center or right position; the screensaver's clock at the top, in the middle or at the bottom (v1.6.42); a 12-hour, no AM/PM clock format (v1.6.46); the Sun clock can take sunrise and sunset from HA sensors (v1.6.55); the Classic corner clock about 40% larger on a Show 8 (v1.6.64); the weather corner moves with the clock's drift, so it no longer stays on the same pixels for hours (v1.6.73, #892)",
     "https://github.com/HuskerMinion/techo5/blob/v1.6.73/docs/setup.md#clock-and-home-screen"
    ],
    "weather": [
@@ -5525,7 +5525,7 @@
    ],
    "sound-events": [
     "Not found",
-    "smoke alarm listed only as future research",
+    "none built in; since v1.6.69 an add-on you allow can hear the room (mic1) for sound alerts such as a smoke alarm or glass breaking",
     "https://github.com/HuskerMinion/techo5/blob/v1.6.73/docs/standalone-plan.md"
    ],
    "wifi-motion": [
@@ -7883,7 +7883,7 @@
     ],
     "other": [
      "yes",
-     "Skylight Calendar 15 (150-CAL); no unlock; no microphone, so a screen and speaker only, no voice. Lenovo ThinkSmart View (CD-18781Y): community port, installed over EDL from stock Android, release images since v1.6.72",
+     "Echo Input (cupcake): TECHO5 Dot, the Dot 3rd gen's release, unlocked with kamakiri-cupcake over micro-USB, no speaker (line out), one unit. Skylight Calendar 15 (150-CAL); no unlock; no microphone, so a screen and speaker only, no voice. Lenovo ThinkSmart View (CD-18781Y): community port, installed over EDL from stock Android, release images since v1.6.72",
      "https://github.com/HuskerMinion/techo5/blob/v1.6.42/docs/install-skylight.md"
     ],
     "echo-dot-4": [
