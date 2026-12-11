@@ -147,6 +147,12 @@ func queuedPeak(p *Player) float64 { return float64(tonePeak(p.Take())) / math.M
 // that leaves them under it, hold at the ceiling above it rather than dropping, and so are never
 // quieter at a higher step: v1.6.73's halving at steps 29 and 30 left a tap at 29 quieter than at 28.
 func TestToneCeilingAcrossSteps(t *testing.T) {
+	if panelBuild {
+		// The ceiling is the Echo 2nd gen's alone (toneCeilingStep is set only in paths_dot.go), and this
+		// test reads a step's level as the queued peak times the step's gain, which the Panel's player has
+		// already applied to what it queues.
+		t.Skip("the tone ceiling is not used on the Panel, and its queued audio already carries the step's gain")
+	}
 	quietRing := make([]int16, 800)
 	loudRing := make([]int16, 800)
 	for i := range quietRing {
