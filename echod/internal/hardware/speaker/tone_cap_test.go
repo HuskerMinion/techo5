@@ -253,7 +253,17 @@ func TestRadarToneCapOnlyAtTopStepsOnSpeaker(t *testing.T) {
 	if bellPeak == 0 || bellPeak > capLimit {
 		t.Errorf("a bell at step 30 with media at 5 peaked at %d, want within (0, %d]", bellPeak, capLimit)
 	}
-	p.bellStep.Store(0)
+
+	// An alarm rings at step 30 and stops: a later chime at step 10 plays uncapped.
+	p.Ringing(true, VolumeSteps)
+	p.step.Store(10)
+	if peak := chime(); peak == 0 || peak > capLimit {
+		t.Errorf("a chime during a step-30 ring peaked at %d, want within (0, %d]", peak, capLimit)
+	}
+	p.Ringing(false, VolumeSteps)
+	if peak := chime(); peak <= capLimit {
+		t.Errorf("a step-10 chime after a step-30 ring ended peaked at %d: still capped", peak)
+	}
 
 	p.step.Store(int32(VolumeSteps))
 	p.outNow.Store(OutputHeadphone)

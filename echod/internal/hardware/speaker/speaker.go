@@ -1872,7 +1872,7 @@ func clamp(v int32) int16 {
 
 // toneCapAt is the peak cap a tone or ring sounding now takes: the board's (tonePeakCap) only while
 // the output is the internal speaker (not a line-out or Bluetooth) and the media, reply, call or
-// bell step it can go out at (step included) is at the board's top-limit step or above (#951: the
+// ringing bell step it can go out at (step included) is at the board's top-limit step or above (#951: the
 // Echo 2nd gen's supply browns out only at steps 29 and 30). 0 means uncapped.
 func (p *Player) toneCapAt(step int) float64 {
 	peak, least := tonePeakCap(), topLimitStep()
@@ -1884,7 +1884,13 @@ func (p *Player) toneCapAt(step int) float64 {
 	}
 	media := int(p.step.Load())
 	queue, under := p.laneSteps(media)
-	if max(step, media, queue, under, int(p.bellStep.Load())) < least {
+	// The bell's step counts only while it rings: it is kept after a ring ends, and a chime long after
+	// an alarm at step 30 must not stay capped. Bell passes its own step in.
+	bell := 0
+	if p.ringing.Load() {
+		bell = int(p.bellStep.Load())
+	}
+	if max(step, media, queue, under, bell) < least {
 		return 0
 	}
 	return peak
