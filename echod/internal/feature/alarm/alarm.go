@@ -1314,28 +1314,12 @@ func (a *Alarms) Actions() []*esphome.Action {
 			Run:     func(c esphome.Call) (any, error) { return a.snoozeAnswer(c.String("sentence")), nil },
 		},
 		{
+			// alarm_delete deletes alarms by time and label and leaves reminders alone, as alarm_turn_off
+			// and alarm_turn_on do; a reminder is deleted by its id, with alarm_delete_id.
 			Name: "alarm_delete",
 			Args: []esphome.Arg{{Name: "time", Type: esphome.ArgString}, {Name: "label", Type: esphome.ArgString}},
 			Run: func(c esphome.Call) (any, error) {
-				hour, minute, err := parseClock(c.String("time"))
-				if err != nil {
-					return nil, err
-				}
-				label := strings.TrimSpace(c.String("label"))
-				n := 0
-				for _, al := range config.Get().Alarms.List {
-					if al.Hour == hour && al.Minute == minute && (label == "" || strings.EqualFold(al.Label, label)) {
-						if err := a.Delete(al.ID); err != nil {
-							return nil, err
-						}
-						n++
-					}
-				}
-				if n == 0 {
-					return nil, fmt.Errorf("alarms: none at %d:%02d", hour, minute)
-				}
-				slog.Info("alarms deleted from home assistant", "count", n)
-				return nil, nil
+				return nil, a.deleteAtFromHA(c.String("time"), c.String("label"))
 			},
 		},
 		{
@@ -1618,6 +1602,32 @@ func (a *Alarms) switchFromHA(on bool, clock, label, id string) error {
 		return fmt.Errorf("alarms: none at %d:%02d", hour, minute)
 	}
 	slog.Info("alarms switched from home assistant", "on", on, "count", n)
+	return nil
+}
+
+// deleteAtFromHA is alarm_delete: it deletes every alarm at clock whose label matches (any label when
+// label is blank). Reminders at that time are left alone, as switchFromHA leaves them: with only a
+// reminder there it fails as it does with nothing there.
+func (a *Alarms) deleteAtFromHA(clock, label string) error {
+	hour, minute, err := parseClock(clock)
+	if err != nil {
+		return err
+	}
+	label = strings.TrimSpace(label)
+	n := 0
+	for _, al := range config.Get().Alarms.List {
+		if al.Remind || al.Hour != hour || al.Minute != minute || label != "" && !strings.EqualFold(al.Label, label) {
+			continue
+		}
+		if err := a.Delete(al.ID); err != nil {
+			return err
+		}
+		n++
+	}
+	if n == 0 {
+		return fmt.Errorf("alarms: none at %d:%02d", hour, minute)
+	}
+	slog.Info("alarms deleted from home assistant", "count", n)
 	return nil
 }
 

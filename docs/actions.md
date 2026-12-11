@@ -1031,8 +1031,9 @@ name has letters outside a to z (Café) needs its action names put in by hand.
 
 In YAML, refer to this action as `esphome.<node>_alarm_delete`.
 
-Deletes every device alarm at the given time, and every reminder at that time too. Fails if none is
-found.
+Deletes every device alarm at the given time. Reminders at that time are left alone, as
+`alarm_turn_off` leaves them; [`alarm_delete_id`](#delete-one-alarm-by-its-id) deletes a reminder.
+Fails if no alarm is found.
 
 ### time (Required)
 
