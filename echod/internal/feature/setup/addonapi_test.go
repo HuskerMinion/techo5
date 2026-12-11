@@ -38,7 +38,7 @@ func TestEveryCapabilityHasItsConsentLine(t *testing.T) {
 		"voice.events":      "Knows when somebody talks to this device (listening, thinking, answering), never what is said.",
 		"voice.transcripts": "Gets the words of everything said to this device, and its answers, as text: what anyone near it says to it reaches this add-on's code.",
 		"mic.listen":        "Hears the room through this device's microphones, all the time, as audio: anything said or played near it reaches this add-on's code.",
-		"wake.detect":       "Adds wake words to this device and starts a voice turn when a wake word you chose from it is heard.",
+		"wake.detect":       "Adds wake words to this device and starts a voice turn whenever it reports hearing a wake word you chose from it.",
 		"ha.read":           "Reads these from Home Assistant, as they change: light.example, weather.example (its temperature).",
 		"ha.call":           "Asks Home Assistant to run these actions, on the entities it reads and no others: light.turn_on, light.turn_off.",
 		"buttons":           "Is told when this device's buttons are pressed; the device still does what it always does.",
