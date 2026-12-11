@@ -14,7 +14,9 @@ import (
 // conn is the app's screen connection while the touchscreen is started.
 var conn *panelscreen.Conn
 
-// Start takes the app's connection, which says how big the canvas is.
+// Start takes the app's connection, which says how big the canvas is. A tablet turned ends the
+// connection: Run's read fails, the supervisor closes and starts the touchscreen again (a second
+// later), and this takes the new connection's canvas.
 func (s *Screen) Start(context.Context) error {
 	c, err := panelscreen.Get()
 	if err != nil {
@@ -45,6 +47,9 @@ func (s *Screen) Run(ctx context.Context) error {
 	stop := context.AfterFunc(ctx, func() { _ = c.Close() })
 	defer stop()
 
+	// The canvas of the connection being read, which Start made Width and Height (scaleTo): a touch
+	// is held inside the canvas its own connection said.
+	cw, ch := c.W, c.H
 	var pending []input.Event
 	ids := int32(0)
 	// The page's place in the canvas, and the bands of a tablet stood on end as its bezel (bezel_panel.go).
@@ -64,7 +69,7 @@ func (s *Screen) Run(ctx context.Context) error {
 				BandTap.Emit(struct{}{})
 			}
 			for _, t := range touches {
-				x, y := min(max(t.X, 0), Width-1), min(max(t.Y, 0), Height-1)
+				x, y := min(max(t.X, 0), cw-1), min(max(t.Y, 0), ch-1)
 				pending = append(pending, abs(absMTSlot, t.Pointer))
 				switch t.Action {
 				case panelscreen.Down:

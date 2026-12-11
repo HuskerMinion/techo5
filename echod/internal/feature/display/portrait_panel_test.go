@@ -3,6 +3,7 @@
 package display
 
 import (
+	"context"
 	"fmt"
 	"image"
 	"image/color"
@@ -10,6 +11,7 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -744,5 +746,144 @@ func TestPanelPortraitPreviews(t *testing.T) {
 			t.Fatal("a reminder's card was drawn over the tall dashboard")
 		}
 		panelSave(t, "band-reminder-over-dashboard"+tag(size.w, size.h), got)
+	}
+}
+
+// Fingers arriving while the tablet is turned and while the page goes between the band and the whole
+// canvas: the touchscreen's goroutine reads the renderer (its size, its places to tap) as the frame's
+// goroutine changes it for another, and the two are kept apart (touchHeld). Run with -race.
+func TestTouchesDuringATurnAndATargetChangeDoNotRaceTheRenderer(t *testing.T) {
+	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	at := time.Date(2026, 12, 11, 14, 7, 0, 0, time.Local)
+	app := panelfake.Start(t, 800, 1280)
+	dev, err := screen.Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := portraitDisplay(t, dev)
+	defer func(w, h int) { touch.Width, touch.Height = w, h }(touch.Width, touch.Height)
+
+	// The touchscreen as the daemon runs it: started, run, and started again when its read fails.
+	ts := &touch.Screen{}
+	var seen atomic.Int64
+	ts.Gestures.Listen(touchHeld(func(g touch.Gesture) {
+		// What d.gesture and dashGesture read of the renderer for a finger, without the rest of the daemon.
+		// (A finger that came down on one page and lifts on the other is in the frame it came down
+		// on, as the plan has it, so its place is not checked against this page's size.)
+		r := d.r
+		w, h := r.w, r.h
+		_ = r.dashHandleAt(g.X, g.Y)
+		if r.w != w || r.h != h {
+			t.Error("a renderer's size changed")
+		}
+		_ = d.r.drawerEdge()
+		if d.r != r {
+			t.Error("the renderer changed during one event")
+		}
+		seen.Add(1)
+	}))
+	ts.Landed.Listen(touchHeld(d.fingerLanded))
+	ts.Down.Listen(touchHeld(d.fingerDown))
+	ctx, cancel := context.WithCancel(context.Background())
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		for ctx.Err() == nil {
+			if err := ts.Start(ctx); err != nil {
+				time.Sleep(time.Millisecond)
+				continue
+			}
+			_ = ts.Run(ctx)
+			_ = ts.Close()
+		}
+	}()
+	// The app's fingers: taps all over whatever canvas there is.
+	fingers := make(chan struct{})
+	go func() {
+		defer close(fingers)
+		for i := 0; ctx.Err() == nil; i++ {
+			x, y := 30+(i*37)%700, 30+(i*91)%700
+			_ = app.Touch(panelscreen.Down, 0, x, y)
+			_ = app.Touch(panelscreen.Up, 0, x, y)
+			time.Sleep(200 * time.Microsecond)
+		}
+	}()
+
+	streamedPicture(t)
+	clock, dash := scene{now: at, phase: "idle"}, streamedScene(at)
+	frame := func(s scene) {
+		d.portraitBegin()
+		if d.portraitAim(&s) {
+			d.portraitBegin()
+			if d.portraitAim(&s) {
+				t.Fatal("the frame was made again twice")
+			}
+		}
+		d.r.draw(s)
+		_ = dev.Present()
+	}
+	for round := 0; round < 6; round++ {
+		for i := 0; i < 15; i++ {
+			frame(clock)
+			frame(dash)
+		}
+		if round%2 == 0 {
+			app.Turn(1280, 800)
+		} else {
+			app.Turn(800, 1280)
+		}
+		// The reader finds the connection gone and wakes the display; give it a moment to.
+		for end := time.Now().Add(2 * time.Second); time.Now().Before(end) && !port.dropped.Load(); {
+			time.Sleep(time.Millisecond)
+		}
+	}
+	frame(clock)
+	cancel()
+	app.Turn(800, 1280) // ends the read the touchscreen is blocked in
+	<-fingers
+	<-stopped
+	if seen.Load() == 0 {
+		t.Fatal("no finger got through: the test exercised nothing")
+	}
+}
+
+// Making a frame again when its target changed cannot go round: what decides the target is the scene
+// alone, never the renderer or the canvas in use, so the frame made again for the new size decides the
+// same and is drawn. From either target, for every kind of scene, at most one change.
+func TestAFrameMadeAgainIsNotMadeAgainTwice(t *testing.T) {
+	at := time.Date(2026, 12, 11, 14, 7, 0, 0, time.Local)
+	d := portraitDisplay(t, screen.Offline(800, 1280))
+	scenes := map[string]scene{
+		"the clock":            {now: at, phase: "idle"},
+		"the dashboard":        streamedScene(at),
+		"a turn":               {now: at, phase: "replying", heard: "hi", reply: "hello"},
+		"music":                {now: at, phase: "idle", nowPlaying: true, modernMusic: true},
+		"a drawn dashboard":    {now: at, phase: "idle", showDash: true, dashMode: config.DashboardDrawn},
+		"the settings over it": {now: at, phase: "idle", showDash: true, dashMode: config.DashboardStreamed, showSheet: true},
+		"a card over it":       {now: at, phase: "idle", showDash: true, dashMode: config.DashboardStreamed, showReminder: true},
+		"its keyboard":         {now: at, phase: "idle", showDash: true, dashMode: config.DashboardStreamed, dashKbd: dashKeyboard{up: true}},
+		"the drawer over it":   {now: at, phase: "idle", showDash: true, dashMode: config.DashboardStreamed, showDrawer: true},
+		"the night clock":      {now: at, phase: "idle", redClock: true},
+	}
+	for _, from := range []bool{false, true} {
+		for name, s := range scenes {
+			d.portraitTarget(from)
+			first := s
+			changed := d.portraitAim(&first)
+			if want := tallClear(&s) != from; changed != want {
+				t.Errorf("%s from tall=%v: changed %v, want %v", name, from, changed, want)
+			}
+			// The frame made again: the scene is built anew, for the renderer now in use, whose size
+			// the decision does not read.
+			for i := 0; i < 3; i++ {
+				again := s
+				if d.portraitAim(&again) {
+					t.Fatalf("%s from tall=%v: the frame made again changed the target once more (pass %d)", name, from, i)
+				}
+			}
+			if d.dev.Tall() != tallClear(&s) {
+				t.Errorf("%s from tall=%v: settled tall=%v, the scene says %v", name, from, d.dev.Tall(), tallClear(&s))
+			}
+		}
 	}
 }

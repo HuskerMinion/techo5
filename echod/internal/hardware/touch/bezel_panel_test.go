@@ -218,3 +218,71 @@ func TestThePortraitBandFromTheAppToTheGestures(t *testing.T) {
 	}
 	mu.Unlock()
 }
+
+// A tablet turned from its side onto its end: the app ends the connection, Run's read fails with an
+// error (so the supervisor starts the touchscreen again), the start after it takes the new canvas, and
+// a tap low on the tall page, below where the old canvas ended, lands where it is and is not held at
+// the old canvas's last row.
+func TestATurnRestartsTheTouchscreenAtTheNewSize(t *testing.T) {
+	app := panelfake.Start(t, 1280, 800)
+	defer func(w, h, tm, n int) { Width, Height, tapMove, notch = w, h, tm, n }(Width, Height, tapMove, notch)
+	defer SetFrame(0, 0)
+	s := &Screen{}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if err := s.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if Width != 1280 || Height != 800 {
+		t.Fatalf("frame %dx%d, want 1280x800", Width, Height)
+	}
+	SetFrame(0, 800)
+	var mu sync.Mutex
+	var got []Gesture
+	s.Gestures.Listen(func(g Gesture) { mu.Lock(); got = append(got, g); mu.Unlock() })
+	ended := make(chan error, 1)
+	go func() { ended <- s.Run(ctx) }()
+
+	app.Turn(800, 1280)
+	select {
+	case err := <-ended:
+		if err == nil {
+			t.Fatal("Run ended without an error when the app ended the connection: the supervisor would not start it again")
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("Run did not end when the app ended the connection")
+	}
+	if panelscreen.Current() != nil {
+		t.Fatal("the ended connection was not dropped")
+	}
+
+	// The supervisor's restart: close, start, run.
+	_ = s.Close()
+	if err := s.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if Width != 800 || Height != 1280 {
+		t.Fatalf("after the turn the frame is %dx%d, want 800x1280", Width, Height)
+	}
+	SetFrame(0, 1280) // a tall page
+	go func() { ended <- s.Run(ctx) }()
+	if err := app.Touch(dn, 0, 400, 1200); err != nil {
+		t.Fatal(err)
+	}
+	if err := app.Touch(up, 0, 400, 1200); err != nil {
+		t.Fatal(err)
+	}
+	for end := time.Now().Add(3 * time.Second); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+		mu.Lock()
+		n := len(got)
+		mu.Unlock()
+		if n > 0 {
+			break
+		}
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(got) != 1 || got[0] != (Gesture{Kind: Tap, X: 400, Y: 1200}) {
+		t.Fatalf("a tap at 400,1200 on the tall page came as %v", got)
+	}
+}
