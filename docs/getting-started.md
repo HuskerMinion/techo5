@@ -24,7 +24,7 @@ The model number is on the bottom of the device, or in the Alexa app under the d
 | <img src="images/badges/checkers.png" alt="" width="36" align="absmiddle"> **Echo Show 5, 1st gen** (2019) | `checkers` | H23K37 | [TECHO5](https://github.com/HuskerMinion/techo5) | Moderate: the unlock and LineageOS by hand, then the same one-command installer |
 | <img src="images/badges/crown.png" alt="" width="36" align="absmiddle"> **Echo Show 8, 1st gen** (2019) | `crown` | C7H6N3 | [TECHO5](https://github.com/HuskerMinion/techo5) | Moderate: the unlock and LineageOS by hand, then the same one-command installer |
 | <img src="images/badges/athena.png" alt="" width="36" align="absmiddle"> **Echo Show 8, 2nd gen** (2021) | `athena` | A8H3N2 | [TECHO5](https://github.com/HuskerMinion/techo5) | Harder: the saiyaku-athena unlock, then `install-athena.py` from TWRP, see [install-athena.md](install-athena.md) |
-| **Skylight Calendar 15** | `150-CAL` | | [TECHO5](https://github.com/HuskerMinion/techo5) | Different: no unlock, adb is open on its stock firmware; `install-skylight.py`, see [install-skylight.md](install-skylight.md) |
+| **Skylight Calendar 15** | `skylight` | 150-CAL | [TECHO5](https://github.com/HuskerMinion/techo5) | Different: no unlock, adb is open on its stock firmware; `install-skylight.py`, see [install-skylight.md](install-skylight.md) |
 
 All three LineageOS-based Shows (the Show 5 1st and 2nd gen and the Show 8 1st gen) install with the same command and run the same build, which tells them apart when it
 starts; the installer picks each one's boot image out of the release. The Show 5 1st gen has been
@@ -339,12 +339,12 @@ is built on, runs on the unlocked Dot's Fire OS 6 with its own installer, and is
    Assistant, asks once, with a summary, before anything is erased, then replaces LineageOS with TECHO5,
    with Bluetooth, and waits for the first boot. For a script: `--serial <serial> --name "Kitchen" --force`. `--logo` also replaces the bootloader's
    Amazon picture (needs `python3 -m pip install pillow`).
-   *Check:* the round screen shows the TECHO5 clock.
-7. **Add it to Home Assistant**: see below.
+   *Check:* the round screen shows TECHO5's first run, with what needs typing done from a phone ([First run](setup.md#first-run)); the clock comes up once it is finished.
+7. **Add it to Home Assistant**: see [After installing](#after-installing-every-device).
 
 ## Giving a device to someone else
 
-Every installer (`install-show.py`, `install-athena.py`, `install-skylight.py`, `install-dot.py`, `install-spot.py`) takes `--for-someone-else`; a Dot installed that way gets its network over Bluetooth with Improv. It asks for no Wi-Fi network, name or key, and writes none, and the device's first start clears anything an earlier owner left (the list is in the [setup guide](setup.md#giving-a-device-to-someone-else)). It leaves a small marker on the device, which then starts its own setup (on a Show the screen shows it as soon as the install ends, and it can be unplugged and given away as it is; the others start it the next time they are powered on). The new owner's Home Assistant can add it with nothing typed. Backups, the image and the first boot are the same as usual. It cannot be used with `--name`, `--wifi`, `--key-file` or `--ssh-key`.
+Every installer (`install-show.py`, `install-athena.py`, `install-skylight.py`, `install-thinksmart.py`, `install-dot.py`, `install-spot.py`) takes `--for-someone-else`; a Dot installed that way gets its network over Bluetooth with Improv. It asks for no Wi-Fi network, name or key, and writes none, and the device's first start clears anything an earlier owner left (the list is in the [setup guide](setup.md#giving-a-device-to-someone-else)). It leaves a small marker on the device, which then starts its own setup (on a Show the screen shows it as soon as the install ends, and it can be unplugged and given away as it is; the others start it the next time they are powered on). The new owner's Home Assistant can add it with nothing typed. Backups, the image and the first boot are the same as usual. It cannot be used with `--name`, `--wifi`, `--key-file` or `--ssh-key`.
 
 ```
 python3 tools/install-show.py --for-someone-else
@@ -352,7 +352,7 @@ python3 tools/install-show.py --for-someone-else
 
 ## Letting Home Assistant add it with nothing typed
 
-`install-show.py`, `install-athena.py` and `install-skylight.py` take `--let-home-assistant-add` for a device you install for yourself. Name, Wi-Fi and SSH key are written as usual, but no Home Assistant key: none is printed or kept in `backups/<serial>/`, and a key an earlier install left on the device is removed. On its first start with a network, the device lets a Home Assistant add it for 30 minutes: choose **Add** under Discovered, with nothing to type, and Home Assistant sets the key. If nobody adds it in time, the window shuts with a random key, and the setup page's **Let a Home Assistant add this device** (Network) opens another. SSH, with `--ssh-key`, starts once Home Assistant has added the device: the device keeps SSH off while it has no key. Home Assistant sends the key it sets over your network unencrypted, as it does for ESPHome devices, so use it on a network you trust. Adding a device with nothing typed needs a recent Home Assistant (tested with 2026.9). It cannot be used with `--key-file` or `--for-someone-else`.
+`install-show.py`, `install-athena.py`, `install-skylight.py` and `install-thinksmart.py` take `--let-home-assistant-add` for a device you install for yourself. Name, Wi-Fi and SSH key are written as usual, but no Home Assistant key: none is printed or kept in `backups/<serial>/`, and a key an earlier install left on the device is removed. On its first start with a network, the device lets a Home Assistant add it for 30 minutes: choose **Add** under Discovered, with nothing to type, and Home Assistant sets the key. If nobody adds it in time, the window shuts with a random key, and the setup page's **Let a Home Assistant add this device** (Network) opens another. SSH, with `--ssh-key`, starts once Home Assistant has added the device: the device keeps SSH off while it has no key. Home Assistant sends the key it sets over your network unencrypted, as it does for ESPHome devices, so use it on a network you trust. Adding a device with nothing typed needs a recent Home Assistant (tested with 2026.9). It cannot be used with `--key-file` or `--for-someone-else`.
 
 ```
 python3 tools/install-show.py --name "Kitchen" --let-home-assistant-add
@@ -386,7 +386,7 @@ python3 tools/install-show.py --name "Kitchen" --let-home-assistant-add
 5. **Optional:**
    - [phone calls](phone.md) through your own SIP provider;
    - SSH (keys only) through the `ssh_keys` action and the SSH switch;
-   - cameras, radio lists and weather from the device's Home Assistant actions (see each README);
+   - cameras, radio lists and weather from the device's Home Assistant actions (see [actions.md](actions.md));
    - [to-do and shopping lists](setup.md#to-do-and-shopping-lists) on a Show, the Skylight or the Panel;
    - the [baby monitor](setup.md#the-baby-monitor), on a device with microphones;
    - one settings dashboard for all your devices ([ha-dashboard.md](ha-dashboard.md#a-settings-dashboard-for-all-your-devices));
@@ -406,8 +406,8 @@ python3 tools/install-show.py --name "Kitchen" --let-home-assistant-add
    Sendspin switch in Home Assistant, and leave those two off.
 
    Inbound, a device takes nothing on Wi-Fi but what it serves: the Home Assistant API, mDNS, SSH
-   (only while its switch is on), Sendspin, the setup page and its views, and AirPlay and Spotify
-   Connect (only while theirs are). The Snapcast client listens on nothing: it dials the server it is
+   (only while its switch is on), Sendspin, the setup page and its views, and AirPlay, Spotify
+   Connect, DLNA, phone casting and the camera's RTSP stream and ONVIF discovery (only while theirs are). The Snapcast client listens on nothing: it dials the server it is
    given, only while its switch is on.
 
 Next: **[Setting it up](setup.md)**, for photos, weather, cameras, music and the night settings.

@@ -319,7 +319,7 @@
     "Weather and radar centered on another HA zone",
     "Custom boot logo replacing Amazon's",
     "Volume down, volume up and next song words over music, no wake word",
-    "Importable HA blueprints for voice commands and events (21 automation blueprints, 2 scripts)",
+    "Importable HA blueprints for voice commands and events (22 automation blueprints, 2 scripts)",
     "Screen skins (LCARS, Commodore 64, a Nebraska prairie photo and more) and turn screens (Face, Rainbow, Orb)",
     "Calls show the contact's name (phone_call_named action)",
     "Phone without encryption switch for a home SIP server (FRITZ!Box)",
@@ -4975,7 +4975,7 @@
    ],
    "os-replaced": [
     "Partly",
-    "Echos and Skylight: yes; the Panel app runs on Android",
+    "Echos, the Skylight and the ThinkSmart View: yes; the Panel app runs on Android",
     "https://github.com/HuskerMinion/techo5/blob/v1.6.73/README.md"
    ],
    "third-party-parts": [
@@ -5130,7 +5130,7 @@
    ],
    "voice-command-library": [
     "Yes",
-    "10 voice blueprints (alarms, reminders, volume, calls, help) plus 11 event blueprints and 2 scripts, with import buttons; all now branded with steps and links",
+    "11 voice blueprints (timers, alarms, reminders, volume, calls, help) plus 11 event blueprints and 2 scripts, with import buttons; all now branded with steps and links",
     "https://github.com/HuskerMinion/techo5/blob/v1.6.73/blueprints/README.md#voice"
    ],
    "music-by-voice": [
@@ -5195,7 +5195,7 @@
    ],
    "equalizer": [
     "Yes",
-    "bass and treble Â±6 dB",
+    "bass and treble ±6 dB",
     "https://github.com/HuskerMinion/techo5/blob/v1.6.73/docs/setup.md#5-music"
    ],
    "speaker-gain": [
@@ -5475,7 +5475,7 @@
    ],
    "ble-proxy": [
     "Yes",
-    "off by default; active connections on the Show, the Spot and the Panel app (own switch, off by default, needs an API encryption key), scanning only on the Dot; pairing a device from HA through the proxy on the Show and Spot (not the Dot)",
+    "off by default; active connections on the Show, the Spot, the Echo Dot 5th gen and the Panel app (own switch, off by default, needs an API encryption key), scanning only on the older Dots; pairing a device from HA through the proxy on the Show and Spot (offered on the Dot 5th gen, not tried there; not on the Panel app or the older Dots)",
     "https://github.com/HuskerMinion/techo5/blob/v1.6.73/docs/setup.md"
    ],
    "led-ring": [
@@ -5550,7 +5550,7 @@
    ],
    "ha-actions": [
     "Yes",
-    "Connect to Home Assistant on the setup page signs the device in with Home Assistant's own login, no long-lived token to paste; the sign-in renews itself and shows in the HA profile, where it can be taken back (v1.6.42)",
+    "",
     "https://github.com/HuskerMinion/techo5/blob/v1.6.73/docs/actions.md"
    ],
    "ha-events": [
