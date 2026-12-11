@@ -52,10 +52,6 @@ func writeMachine(t *testing.T, root string, busy, idle uint64, procs []fakeProc
 		dir := fmt.Sprintf("proc/%d/", p.pid)
 		files[dir+"stat"] = fmt.Sprintf("%d (%s) S 1 1 1 0 -1 %d 0 0 0 0 %d 0 0 0 20 0 1 0 5 1000 %d 0\n",
 			p.pid, p.name, flags, p.ticks, p.pages)
-		files[dir+"cmdline"] = ""
-		if !p.kernel {
-			files[dir+"cmdline"] = "/usr/bin/" + p.name + "\x00"
-		}
 	}
 	for name, body := range files {
 		path := filepath.Join(root, name)
