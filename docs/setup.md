@@ -5,7 +5,7 @@ works. [Getting started](getting-started.md) gets you to that point. Everything 
 later, and most of it is optional.
 
 Photos, weather, cameras, the screen and the settings lock are for devices with a screen: the Show
-and the Spot. On a Dot, steps 1, 5 and 7 apply.
+and the Spot. On a Dot, steps 1, 5, 7, 10, 11 and 13 apply, and so does **Wi-Fi quiet hours**, under [Night](#night).
 
 In the examples the device is named `office`. Use your own device's name: the actions are
 `esphome.<name>_...` and the entities `switch.<name>_...` and so on.
@@ -233,7 +233,7 @@ usual one, and the steps below start with it.
      shape; turn Show whole photo on to see them whole there.
    - **Photo pairs** (the Show) puts two tall photos side by side, each filling half the screen,
      in place of one with blurred sides. A tall photo with no other near it in the list shows alone.
-   - **Screensaver clock position** puts the screensaver's clock at the top, in the middle or at the
+   - **Screensaver clock position** (on the setup page's Screen tab and in Home Assistant, not on the screen) puts the screensaver's clock at the top, in the middle or at the
      bottom, so it need not cover faces. The photo's date and place go to the other side: along the foot
      for a clock at the top or in the middle, at the top for a clock at the bottom. Top is where Small
      and Medium always were; Normal sits mid-screen as before at Top and Center.
@@ -245,8 +245,7 @@ usual one, and the steps below start with it.
      starts again with each new photo, and with one you swiped to. Off at first.
    - With an Immich source, **Favorites only** is here too.
 
-**The screensaver.** **Screensaver clock** (in Home Assistant, or on the setup page under **Screen &
-Photos**) is Off, Small, Medium or Normal. Medium is readable across a room without covering the
+**The screensaver.** **Screensaver clock** (in Home Assistant, or on the setup page under **Screen**) is Off, Small, Medium or Normal. Medium is readable across a room without covering the
 middle of the photo. **Screensaver weather** adds the sky's icon and the temperature to the clock.
 **Photo countdown** (a switch in Home Assistant, a box on the setup page, a row under Display) shows
 how much of each photo's time has gone, as above.
@@ -307,11 +306,11 @@ items can be managed in three places:
     the last scan summary underneath (counting all sources together).
   - Manage **Hidden photos and folders** with per-item **Unhide** buttons or **Unhide all**.
 - **As entities in Home Assistant**: `text.<node>_slideshow_source` (**Slideshow source**) sets the
-  primary media source ID, `text.<node>_slideshow_sources` (**Slideshow extra sources**,
+  primary media source ID, `text.<node>_slideshow_extra_sources` (**Slideshow extra sources**,
   comma-separated) sets additional source IDs, `text.<node>_slideshow_exclude` (**Slideshow
   exclude**, comma-separated; a folder with a comma in its name goes in on the setup page, one per
   line) sets excluded folders relative to each source and rescans right away,
-  `switch.<node>_slideshow_memories` (**Slideshow on this day**) turns memories on or off,
+  `switch.<node>_slideshow_on_this_day` (**Slideshow on this day**) turns memories on or off,
   `sensor.<node>_slideshow_folder` shows the primary folder's name, and
   `sensor.<node>_slideshow_scan` shows the combined scan summary (photos found, folders walked,
   folders left out, and time). Home Assistant caps text entities at 255 characters: when a list saved
@@ -918,7 +917,7 @@ HTTP.
   control it. With several playing, it shows the one that started last, and when that one stops,
   another that is still playing. **Done** puts it away until the next song without stopping it (over
   this device's own music the same button says **Stop**, and ends the music). Needs
-  the home_assistant action (address and token).
+  the device's access to Home Assistant ([step 1](#1-give-the-device-access-to-home-assistant)).
   On the Spot, a swipe across a followed player's page skips to the next or previous song. **Stop**
   on a followed page puts it away and leaves the other player playing.
   The speaker button on Now Playing (beside forward on the Show, and on the music strip; beside the
@@ -1071,7 +1070,7 @@ other Shows don't have the switches.
   nothing that needs the network works, but alarms and timers set on the device still ring. These
   hours are separate from Night hours. A device restarted during them, or whose clock isn't set yet,
   stays on the Wi-Fi. Turned on during the hours, it leaves the Wi-Fi at once, and Home Assistant can't
-  turn it off again until they end: change it on the device's screen or setup page instead. Not in the
+  turn it off again until they end: restart the device, or join the network by hand on its screen's Wi-Fi page: either way it stays on the Wi-Fi until the hours next start. Not in the
   Panel app, whose Wi-Fi is the tablet's. The device's remote API can read these three settings but not
   change them, and a settings file neither carries them nor brings them in.
 
@@ -1243,9 +1242,9 @@ other Shows don't have the switches.
 - **Video** (Show and Spot): videos full screen from Home Assistant's `play_video` action and, with **DLNA
   video** on, from DLNA apps. Off on a new device. On the setup page's Screen tab. See
   [Video](video.md).
-- **Screen language** (Settings → General): the language of the screen. German, Catalan, French, Galician,
-  Italian, Japanese, Romanian, Spanish, Turkish and Valencian translate the whole screen, settings included, and Dutch
-  its labels and buttons. Dutch, Portuguese and Russian write the clock's day and date, the forecast's days, the weather's
+- **Screen language** (Settings → General): the language of the screen. German, Catalan, Dutch, French, Galician,
+  Italian, Japanese, Polish, Romanian, Spanish, Turkish and Valencian translate the whole screen, settings included (Dutch
+  almost all of it). Portuguese and Russian write the clock's day and date, the forecast's days, the weather's
   words and the alarm after the date; the rest stays in English, as with *Match all* or *English*.
   Untranslated messages fall back to English ([how far each language is](translating.md)). The setup
   page follows it too. It also picks which words the screen listens for. It
@@ -1428,8 +1427,7 @@ chosen the name can be left out.
 
 The screen's fonts draw Latin letters, and Go adds Greek and Cyrillic. Words in other scripts, such as
 a Korean song title or a Japanese calendar event, show as boxes. A font of your own fills that in: the
-screen draws any character its font and Go don't have from it. It's never the font for everything;
-that's **Font**, above.
+screen draws any character its font and Go don't have from it. Each one that works is also offered at the end of **Font**, above, to draw the whole screen.
 
 Emoji need nothing of your own. The first time the screen has an emoji to draw (in a calendar event,
 a notification or a song title, say), the Show or Spot downloads Microsoft's Fluent Emoji and Google's
@@ -1565,7 +1563,7 @@ their way to the speaker: the quiet parts of words come up by 8 dB and the loud 
 Music, alarms, the intercom, and what is sent for transcription or into a call are not
 changed. It works on every device with Speaker gain or without it.
 
-On the **Echo Dot (2nd gen) and the Echo (2nd gen)** the same setting raises the speaker driver
+On the **Echo Dot (2nd gen) and the Echo (2nd gen)**, **Speaker gain** raises the speaker driver
 in the audio chip, in Home Assistant's **Playback** configuration and on the setup page (the Dot
 has no screen). It is off (0 dB) by default. Each dB is added at every volume step, most
 noticeable near the top. It applies to the speaker only: the headphone jack and Bluetooth speakers are not changed.
@@ -1678,7 +1676,7 @@ result, so a change here changes all of them.
     Show 8 it comes out close to **All microphones**.
 
   **Beamformer** is offered only on the Echo Dot 2nd gen and the Echo 2nd gen, whose own Amazon
-  coefficients it reads, and **Superdirective beam** only on the Echo Dot 5th gen (see below).
+  coefficients it reads, and **Superdirective beam** only on the Echo Dot 5th gen and the Echo Dot 4th gen, whose microphones' places were measured (see below).
 - **Microphone echo cancellation** (on by default) and **Microphone echo canceller** (**Built-in** by
   default, or **WebRTC** where the image has it): take what the device itself plays out of what the
   microphones hear, so a wake word or a request over music or a reply is heard.
@@ -1765,11 +1763,11 @@ See [External microphone ASP](external-asp.md) for the helper interface, require
 ### The Echo Dot 5th gen's microphones
 
 The Echo Dot 5th gen has three microphones in an L, 22.5 mm a side, under the top. Their places were
-measured on a unit, so it can tell which way a voice comes from, which no other device here does. Three
+measured on a unit, so it can tell which way a voice comes from, as the Echo Dot 4th gen's four can; no other device here does. Three
 things use that.
 
 **Superdirective beam** is a choice of **Microphone mixing** (the device's microphone settings in Home
-Assistant), and the Dot 5's default. The others are **Center mic** and **All microphones**. It
+Assistant), and the Dot 5's default (the Echo Dot 4th gen keeps **All microphones**). The others are **Center mic** and **All microphones**. It
 listens toward whoever spoke last and turns down sound from everywhere else, the room's reflections
 included. While the device plays music or speaks, the beam stops turning and puts a null on the Dot's
 own speaker, which it learns from what is being played. That is where it helps most, and the
@@ -2043,7 +2041,7 @@ with microWakeWord's own tools for a language other than English.
 Each model comes as two files, a `.json` and a `.tflite` with the same name (for example
 `echo.json` and `echo.tflite`).
 
-Not every one does: the device runs microWakeWord models with its own small engine, which doesn't
+Not every model works: the device runs microWakeWord models with its own small engine, which doesn't
 have every operation ESPHome's does. A model that needs one it lacks is refused when you add it, with
 the operation named ([#190](https://github.com/HuskerMinion/techo5/issues/190)). Models built with
 residual connections or pooling (`ADD`, `AVERAGE_POOL_2D`, `MAX_POOL_2D`) run.
@@ -2276,6 +2274,32 @@ What is sent, and when:
   Takes from **Record wake word** waiting to be sent go with them, unless **Send wake clips to** is
   **wakesmith**: then they stay until they reach it.
 
+**The format a custom receiver gets**, for anyone building one. For each clip:
+
+```
+POST {url}/api/clips
+Authorization: Bearer <token>            (only when a token is set)
+Content-Type: multipart/form-data
+```
+
+with two parts:
+
+- `meta`: `application/json`, for example
+  `{"name":"20261012-213301-123-s1-p0.79-c0.90","device":"office","kind":"wake","at":"2026-10-12T21:33:01Z","slot":1,"model":"hey_jarvis","score":0.79,"cutoff":0.9}`.
+  `name` is the file's name without `.wav`, `device` the device's node name as Home Assistant spells it in its actions (`esphome.living_room_wake_clips` is `living_room`), the same in `X-Source-Device`, `kind` is
+  `wake`, `mistake`, `noise` or `nearmiss`, and `at` is UTC.
+- `audio`: `audio/wav`, 16 kHz mono 16-bit, about four seconds, with the filename `<name>.wav`.
+
+Errors are best answered as JSON, `{"ok": false, "error": "..."}`: the `error` text is shown in **Wake clip sending** and by Test. Answer with any 2xx when you have it (`{"duplicate": true}` for one you already had counts as sent), 401
+for a token you refuse, 400, 415 or 422 for a clip you will never take, and 5xx, 408 or 429 for a try
+later. Any other answer, a redirect included, stops the device from sending until its settings are saved
+again. The test is `GET {url}/api/clips/ping` with the same header: answer 2xx.
+
+Tater Trainer gets its own format instead: `POST {url}/api/upload_captured_audio_raw` with the WAV as the
+body, and the details in `X-Audio-Format`, `X-Original-Name`, `X-Source-Device`, `X-Wake-Word`,
+`X-Event-Type`, `X-Captured-At`, `X-Max-Probability`, `X-Probability-Cutoff` (these last two on
+microWakeWord's own 0 to 255 scale, which is what it reads) and `X-Notes` headers.
+
 #### Record wake word
 
 For wakesmith, the device can record a counted run of takes of its own wake word and send each one as
@@ -2319,32 +2343,6 @@ have no wakesmith to go to. Their `meta` is `name`, `device`, `"kind": "take"`,
 from 1), `run` (one id for the whole run), `frame` (`"heard"` with the noise reduction on, `"plain"`
 with it off) and `front` (the wake word's front end: `"tflm"`, `"zserge"` or `"oww"`).
 
-**The format a custom receiver gets**, for anyone building one. For each clip:
-
-```
-POST {url}/api/clips
-Authorization: Bearer <token>            (only when a token is set)
-Content-Type: multipart/form-data
-```
-
-with two parts:
-
-- `meta`: `application/json`, for example
-  `{"name":"20261012-213301-123-s1-p0.79-c0.90","device":"office","kind":"wake","at":"2026-10-12T21:33:01Z","slot":1,"model":"hey_jarvis","score":0.79,"cutoff":0.9}`.
-  `name` is the file's name without `.wav`, `device` the device's node name as Home Assistant spells it in its actions (`esphome.living_room_wake_clips` is `living_room`), the same in `X-Source-Device`, `kind` is
-  `wake`, `mistake`, `noise` or `nearmiss`, and `at` is UTC.
-- `audio`: `audio/wav`, 16 kHz mono 16-bit, about four seconds, with the filename `<name>.wav`.
-
-Errors are best answered as JSON, `{"ok": false, "error": "..."}`: the `error` text is shown in **Wake clip sending** and by Test. Answer with any 2xx when you have it (`{"duplicate": true}` for one you already had counts as sent), 401
-for a token you refuse, 400, 415 or 422 for a clip you will never take, and 5xx, 408 or 429 for a try
-later. Any other answer, a redirect included, stops the device from sending until its settings are saved
-again. The test is `GET {url}/api/clips/ping` with the same header: answer 2xx.
-
-Tater Trainer gets its own format instead: `POST {url}/api/upload_captured_audio_raw` with the WAV as the
-body, and the details in `X-Audio-Format`, `X-Original-Name`, `X-Source-Device`, `X-Wake-Word`,
-`X-Event-Type`, `X-Captured-At`, `X-Max-Probability`, `X-Probability-Cutoff` (these last two on
-microWakeWord's own 0 to 255 scale, which is what it reads) and `X-Notes` headers.
-
 ### Watching the wake word scores
 
 The setup page shows what each word the device listens for is scoring, so a threshold can be picked by
@@ -2366,9 +2364,10 @@ your own**, on a device with microphones.
   up to 0.60, and a try that came close would leave nothing behind. With a 0.60 cutoff that is from
   0.45, with 0.50 from 0.35; in a quiet room it is 0.5, as for every other word. The ones under 0.5 have
   the floor they were judged by at the end of the log line (`floor=0.35`), and the cutoff in force when
-  the word peaked (for a "stop" said just as an answer ends, the one for playback). They are only
-  listed and logged: they don't duck the music, hush a ringing alarm or get kept as a wake clip, as a
-  near miss from 0.5 up still does.
+  the word peaked (for a "stop" said just as an answer ends, the one for playback). While the device's own alarm, timer or
+  reply sounds, the stop word's floor is 0.20 instead, and a near miss from there hushes the ring or turns the
+  reply down for a moment so the next "stop" is heard. Otherwise they are only listed and logged: they don't
+  duck the music or get kept as a wake clip, as a near miss from 0.5 up still does.
 - **Watch** draws each word's highest score in the last two seconds as a bar, with a line where its
   cutoff is, and adds what is heard as it happens. Scores just after a wake or an unmute, while the device
   holds detections back, don't count toward the bar. Without script, **Refresh** brings the table and the
@@ -2693,6 +2692,7 @@ Or copy a WAVE file named for the sound into the device's sounds folder over SSH
 | `bluetooth_connected.wav` | a Bluetooth device connecting |
 | `drop_in.wav` | the chime before a Drop In opens a room's microphones |
 | `announcement.wav` | the chime before an announcement, spoken or recorded |
+| `intercom_ring.wav` | the ring of every incoming call, intercom or phone, where **Call ring** is **Your own** |
 
 The timer and mute files play where **Home Assistant sounds** is on, and an alarm set to the
 Home Assistant sound plays `timer_finished.wav` either way. A file has to be 16-bit, at
@@ -2875,8 +2875,8 @@ remote API can read it but not change it, and a settings file or settings sharin
 
 **The sound.** It is what the wake word hears, after echo cancellation and leveling, at 16 kHz mono,
 a fraction of a second behind the room (the page keeps about a fifth of a second in hand). On an
-iPhone, turn the ringer switch on and the volume up, or the browser plays nothing. The remote API cannot see or change the switch, and a saved settings file,
-settings sharing and the diagnostics download neither carry it nor change it. After a restart it comes
+iPhone, turn the ringer switch on and the volume up, or the browser plays nothing. The remote API can read the switch but not change it; a saved settings file and
+settings sharing neither carry it nor change it, and the diagnostics download only says whether it is on. After a restart it comes
 back as you left it.
 
 ## 8. Settings lock
@@ -2978,7 +2978,7 @@ instructions:
   server whose certificate comes from a known authority and carries that name, so a look-alike
   network can't collect it. **Don't check the server** is for networks whose instructions say not to
   validate the certificate. Some schools sign their server with a certificate of their own; a join that fails with the right
-  username and password there needs it too. **Anonymous identity** is only for networks that give one.
+  username and password there needs **Don't check the server** too. **Anonymous identity** is only for networks that give one.
 - **On an Echo Show's screen:** a network marked "login" asks for the username, then the password,
   then the server name, and uses PEAP with MSCHAPv2. An empty server name joins without checking the
   server. For another method, use the setup page.
@@ -3248,8 +3248,10 @@ say, changes its everyday settings, and follows its log as it is written. It nev
 security setting (SSH, the camera and screen pages, the setup page, Drop In, talking through cameras,
 recording takes of a word, the baby monitor, presence and gestures, sending the room to Home Assistant, keeping clips, calls, Bluetooth pairing and
 the proxy, AirPlay, Spotify Connect, DLNA, video, Sendspin, the settings lock, updates, restarts, camera
-streaming, the ambient noise sensor, the clap gesture, hold on the clock, nearest device answers, or the
-API itself): those it can read, not change. It never runs Home Assistant actions, and it carries none
+streaming, the ambient noise sensor, the clap gesture, hold on the clock, nearest device answers, the microphone mute, the wake words' thresholds and
+listening time, the stop word's model, Send voice text, Wi-Fi quiet hours, Snapcast, casting,
+Tailscale, settings sharing, an add-on's entities, any diagnostic entity, or the API itself): those
+it can read, not change. It never runs Home Assistant actions, and it carries none
 of what was said to the device or what it answered.
 
 1. On the setup page, **Privacy**, **Remote API**, press **Make a key**. The key is shown
@@ -3404,8 +3406,9 @@ has the radio lent out: **Pair the clock** says the radio is busy rather than se
 the setup connection; try again once Wi-Fi setup has finished.
 
 Tested on a Show 8 (1st gen, crown) and an Echo Dot 2nd gen (biscuit). It should work on the other
-boards whose Bluetooth is the daemon's — checkers, cronos, crown, athena, the Spot, the Echo 2nd gen,
-the Dot 3rd gen and the Echo Input — but not on the Panel, whose Bluetooth is Android's. The Skylight
+boards whose Bluetooth is the daemon's — checkers, cronos, athena, the ThinkSmart View, the Spot, the
+Echo 2nd gen, the Dot 3rd gen, the Echo Input and the Echo Dot 5th gen — but not on the Panel, whose
+Bluetooth is Android's, and not yet on the Echo Dot 4th gen, whose Bluetooth does not work yet. The Skylight
 has not been tried.
 
 ## More
