@@ -5,7 +5,7 @@ an Android boot image (header v2, the stock load addresses) whose second stage i
 image holding the device tree (as `rk-kernel.dtb`, `d156-mipi.dtb` and `d156-edp.dtb`, so the stock
 U-Boot cannot pick one of its own) and the boot logo. `uname -r` says `6.18.56-skylight`.
 
-`INSTALLER=1 build.sh` is a release build. It makes, in `$WORK/out`:
+`INSTALLER=1 build.sh` is a release build. It makes, in `$WORK/out` (`WORK` defaults to `~/techo5-skylight-kbuild`):
 
 - `boot-skylight.img`: TECHO5's kernel, which goes into `recovery`. Its ramdisk is empty: the root is
   `techo5-store`.

@@ -240,7 +240,7 @@ The `techo5-aec` WebRTC echo canceller is separate from the optional
 [External microphone ASP interface](external-asp.md). Building or installing one does not install or
 enable the other.
 
-## The GPU helper (every screen model)
+## The GPU helper (every screen model but the ThinkSmart View)
 
 [tools/gpu/build.sh](../tools/gpu/build.sh) builds `bin/techo5-gpu-arm`, the helper that draws the
 screen on the GPU, and [tools/linux/build-mesa.sh](../tools/linux/build-mesa.sh) the cut-down Mesa it
@@ -291,7 +291,8 @@ it.
 
 [tools/linux/build-shairport-sync.sh](../tools/linux/build-shairport-sync.sh) builds
 `bin/techo5-shairport-sync-arm`, shairport-sync with AirPlay 2, and `bin/techo5-nqptp-arm`, the clock it
-needs (Linux or WSL, with zig). Every image `deploy-rootfs.sh` builds carries both, and it stops when they
+needs (Linux or WSL, with zig and, from apt,
+`autoconf automake libtool pkg-config xxd libplist-utils`). Every image `deploy-rootfs.sh` builds carries both, and it stops when they
 are missing; a release built from a worktree needs them copied into its `bin/`. On the device they let an
 iPhone group it with other AirPlay 2 speakers; where they can't run, the daemon keeps the classic receiver
 from Alpine. Its sources are checked against the SHA-256s in the script, and it prints the binaries' own.
@@ -326,7 +327,7 @@ it copied into its `bin/` as well, with `tailscaled-arm64.LICENSE`.
 
 ## The Japanese font
 
-No image carries a Japanese font either: a Show or a Spot whose screen language is Japanese downloads
+No image carries a Japanese font: a Show or a Spot whose screen language is Japanese downloads
 one into its fonts folder (`echod/internal/feature/cjkfont`), from the release that first published it,
 checked against the size and SHA-256 pinned there. [tools/fonts/make_cjk_font.py](../tools/fonts/make_cjk_font.py)
 builds `bin/techo5-noto-sans-jp.tar.gz`, Noto Sans JP (SIL Open Font License) cut down to kana and the
@@ -386,8 +387,8 @@ is published with the release, and the lists are brought up to date (and tested)
 
 What version arrives floats; what arrives unchecked does not. Every package `fetch-inputs.py` keeps has
 to match the checksum Alpine's index gives for it and the datahash inside the package itself, and the
-wake word models come from a commit pinned in the script, each file pinned to a sha256. Moving a model
-pin is a two-line edit at the top of `tools/fetch-inputs.py`; the script prints what a file now hashes
+wake word models come from two commits pinned in the script, each file pinned to a sha256. Moving a model
+pin is an edit at the top of `tools/fetch-inputs.py`, the commit and the sum of each file that changed; the script prints what a file now hashes
 to when it does not match, and techo5-dot's `tools/install-dot.py` carries the same pins for the models
 it puts on a Dot.
 

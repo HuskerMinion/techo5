@@ -204,6 +204,8 @@ The firmware is outside the slots: it is made from the unit's partitions at ever
 ## Files
 
 - `init`: the store's `/sbin/init`.
+- `lk2nd-ab`: the boot layer, the first thing `init` runs ("Updates" above).
+- `firmware-licenses/`: the licenses of the firmware the image ships.
 - `thinksmart-firmware`: makes the firmware from the unit's own partitions at every boot.
 - `mkstore.sh`, `mkimage.sh`: the store and the image for `system`.
 - `release-images.sh`: builds and names all six release assets and `SHA256SUMS` for `tools/release.ps1`.

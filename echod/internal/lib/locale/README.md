@@ -13,7 +13,7 @@ The web setup page (`feature/setup`) uses the same catalog, in the same Screen l
 start with `web_`, and its `tr`, `trf`, `trAttr` and `trJS` (`feature/setup/words.go`) read them as the
 page is drawn. A `web_` string may hold the page's inline markup, which a translation keeps tag for tag;
 `HTMLLang` is the page's `lang` attribute, English for a language without a catalog. The tests check that
-every `web_` key the page names exists, that every catalog has them all, Dutch too, and that the markup
+every `web_` key the page names exists, that every catalog has them all, even a partial one such as Dutch, and that the markup
 and formatting arguments match the English.
 
 Existing date, weather, phrase and update APIs remain available. UI text, phrases
@@ -38,7 +38,7 @@ base and its shared shell do this).
 
 ## Adding a language
 
-A full screen language is a few small pieces, all in this folder and `lib/triggers`. Nothing is
+A full screen language is a few small pieces, most in this folder and `lib/triggers`. Nothing is
 downloaded for a language that draws with the screen's own fonts: a catalog adds about 25 KB to
 echod.
 

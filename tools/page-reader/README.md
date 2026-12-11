@@ -35,7 +35,7 @@ user that cannot change it. IPv6 is turned off in the container; if it is on and
 cannot be set, the reader does not start.
 
 Your own public address is not private, so the firewall does not know it, and a router can show its
-admin page there. Add it, and anything else to keep the browser off, with `READER_BLOCK` (addresses
+admin page there. Add it, and anything else to keep the browser off, with `READER_BLOCK` (IPv4 addresses
 or ranges, separated by spaces or commas):
 
 ```

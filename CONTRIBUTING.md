@@ -6,9 +6,11 @@ Thanks for wanting to help. Bug reports, testing on your own devices and pull re
 
 Open an issue with:
 
-- the device (Echo Show 5 1st or 2nd gen, Show 8 1st gen, Spot, Dot) and the TECHO5 version
+- the device and its generation (for example Echo Show 8 2nd gen, Echo Dot 3rd gen, Skylight Calendar 15
+  or ThinkSmart View) and the TECHO5 version
 - what you did, what you expected, and what happened
-- the device's log around the time, if you can get it: with SSH on it is `/data/techo5-linux/techo5.log`
+- the device's diagnostics, if you can get them: on its setup page, **Status** → **Download diagnostics**
+  ([docs/setup.md](docs/setup.md#questions-and-problems)); with SSH on, the whole log is `/data/techo5-linux/techo5.log`
   (`echod.log` on a Dot)
 
 Please remove anything personal first: serial numbers, MAC addresses, IP addresses, Wi-Fi names,

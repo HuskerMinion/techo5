@@ -21,6 +21,7 @@ system    (p12, 3 GB)   the "store", ext4, label techo5-store — mounted at /st
   slots/a, slots/b       two complete root filesystems (plain directories)
   slots/<x>.state        good | trial <tries left> | bad
   rescue                 present → the next boot stays in the initramfs (one boot)
+  vendor/                the unit's own LineageOS vendor tree, copied into a slot installed without one
 userdata  (p16, 3.9 GB) /data — daemon state (/data/misc/techo5), logs, Wi-Fi
                          config and dropbear host keys (/data/techo5-linux)
 recovery  (p10)         TWRP, untouched
