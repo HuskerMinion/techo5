@@ -22,6 +22,11 @@
 //	                           # before and after to say whether each write took
 //	panelprobe dcs CC:P1,P2 ...
 //	                           # sends DCS writes as given (hex), in order, until the next boot
+//	panelprobe watch [SECONDS [INTERVAL_MS]]
+//	                           # read-only: reads the panel's DSI error count every INTERVAL_MS
+//	                           # (default 5000, at least 1000) for SECONDS (default 60), and its power,
+//	                           # address, display and signal mode and self-diagnostic at the start and
+//	                           # end, printing each change; every read shows as a short flash
 //
 // Each porch value must lie in the range this controller's panels run. The vertical pair must add up
 // to what it adds up to now, so the frame keeps its number of lines. The horizontal pair changes the
@@ -302,8 +307,10 @@ func dcs(fd uintptr, cmds []string) error {
 	return nil
 }
 
-// readReg reads the first byte of a register of the panel's driver chip, in the page the chip is on.
-func readReg(fd uintptr, reg byte) (byte, error) {
+// readOnce sends one register read and returns the byte the kernel hands back. On this controller that
+// byte is the panel's answer to the read before it, not to this one: a read of 0x0A after a read of 0x0F
+// returns 0x0F's value, and a second read of 0x0A returns 0x0A's (measured on a checkers Show, #494).
+func readOnce(fd uintptr, reg byte) (byte, error) {
 	var b [4]byte
 	p := esdPara{addr: int32(reg), n: 1, buf: &b[0]}
 	err := ioctl(fd, getESD, unsafe.Pointer(&p))
@@ -312,6 +319,41 @@ func readReg(fd uintptr, reg byte) (byte, error) {
 		return 0, err
 	}
 	return b[0], nil
+}
+
+// readRegs reads the first byte of each register of the panel's driver chip, in the page the chip is
+// on. The answers come one read late, so the reads are sent in order with the last one sent again at
+// the end, and each register's value is what the read after it returned. A read that fails leaves its
+// own register and the one before it unanswered.
+func readRegs(fd uintptr, regs []byte) ([]byte, []error) {
+	vals := make([]byte, len(regs))
+	errs := make([]error, len(regs))
+	if len(regs) == 0 {
+		return vals, errs
+	}
+	seq := append(append([]byte{}, regs...), regs[len(regs)-1])
+	var prevErr error
+	for i, r := range seq {
+		v, err := readOnce(fd, r)
+		if i > 0 {
+			switch {
+			case prevErr != nil:
+				errs[i-1] = prevErr
+			case err != nil:
+				errs[i-1] = err
+			default:
+				vals[i-1] = v
+			}
+		}
+		prevErr = err
+	}
+	return vals, errs
+}
+
+// readReg reads one register, through readRegs.
+func readReg(fd uintptr, reg byte) (byte, error) {
+	v, e := readRegs(fd, []byte{reg})
+	return v[0], e[0]
 }
 
 // powerMode is the standard DCS "get power mode" register, which every panel answers: the test read
@@ -825,17 +867,17 @@ func main() {
 
 func run(args []string) int {
 	if len(args) < 1 {
-		fmt.Fprintln(os.Stderr, "usage: panelprobe show [diff-hsd] | clock continuous|lp | porch VFP VBP | hporch HFP HBP | preset hsd-c6|hsd-bb-c0 | dcs CC:P1,P2 ...")
+		fmt.Fprintln(os.Stderr, "usage: panelprobe show [diff-hsd] | clock continuous|lp | porch VFP VBP | hporch HFP HBP | preset hsd-c6|hsd-bb-c0 | dcs CC:P1,P2 ... | watch [SECONDS [INTERVAL_MS]]")
 		return 2
 	}
 	switch args[0] {
-	case "show", "clock", "porch", "hporch", "preset", "dcs":
+	case "show", "clock", "porch", "hporch", "preset", "dcs", "watch":
 		// Panel Master ioctl numbers are specific to the vendor MT8163 kernel.
 		if !mt8163() {
 			fmt.Fprintln(os.Stderr, "panelprobe: this device is not an MT8163 board (/proc/device-tree/compatible names none); refusing to issue ioctls")
 			return 1
 		}
-		if args[0] != "show" && args[0] != "clock" {
+		if args[0] != "show" && args[0] != "clock" && args[0] != "watch" {
 			// The presets and raw writes are ST7701S registers, and the porch ranges come from its
 			// panel tables: refuse them on any other panel.
 			if !st7701s() {
@@ -852,6 +894,12 @@ func run(args []string) int {
 			fmt.Fprintln(os.Stderr, "panelprobe: show takes nothing or diff-hsd")
 			return 2
 		}
+		if args[0] == "watch" {
+			if _, _, err := parseWatch(args[1:]); err != nil {
+				fmt.Fprintln(os.Stderr, "panelprobe:", err)
+				return 2
+			}
+		}
 	default:
 		fmt.Fprintf(os.Stderr, "panelprobe: unknown command %q\n", args[0])
 		return 2
@@ -863,7 +911,7 @@ func run(args []string) int {
 			defer func() { _ = syscall.Unmount(debugfsDir, 0) }()
 		}
 	}
-	if args[0] != "show" {
+	if args[0] != "show" && args[0] != "watch" {
 		ignoreSignals()
 	}
 	f, err := os.Open(dev)
@@ -897,6 +945,9 @@ func run(args []string) int {
 		} else {
 			err = runPreset(fd, p)
 		}
+	case "watch":
+		secs, ms, _ := parseWatch(args[1:])
+		err = watch(fd, secs, ms)
 	case "dcs":
 		if len(args) < 2 {
 			err = errors.New("dcs takes one or more CC:P1,P2 commands")

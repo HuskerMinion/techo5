@@ -60,6 +60,7 @@ func TestMT8163Gate(t *testing.T) {
 			{"show", "diff-hsd"},
 			{"preset", "hsd-c6"},
 			{"dcs", "C6:21"},
+			{"watch"},
 		} {
 			if code := run(args); code != 1 {
 				t.Errorf("run(%v) on non-MT8163 = %d, want 1", args, code)

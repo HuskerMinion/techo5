@@ -30,6 +30,7 @@ type fakeKernel struct {
 	stuck      map[uint32]bool // timing types whose writes do nothing
 	mute       bool            // the panel answers no read
 	muteAbove  byte            // or none of a register at or above this (0 = answers all)
+	answer     byte            // the panel's answer to the last read, which the next read returns
 	deaf       map[byte]bool   // registers whose writes do nothing
 	page       byte
 	regs       map[[2]byte]byte
@@ -154,10 +155,12 @@ func (k *fakeKernel) ioctl(_ uintptr, req uintptr, arg unsafe.Pointer) error {
 		if p.n != 1 {
 			k.t.Errorf("read of %d bytes, want 1", p.n)
 		}
+		// As on the real controller, a read returns the answer to the read before it.
+		*p.buf = k.answer
 		if reg == powerMode {
-			*p.buf = 0x9C
+			k.answer = 0x9C
 		} else {
-			*p.buf = k.regs[[2]byte{k.page, reg}]
+			k.answer = k.regs[[2]byte{k.page, reg}]
 		}
 	default:
 		k.t.Errorf("unexpected ioctl %#x", req)
@@ -400,8 +403,9 @@ func TestPresetReadsBack(t *testing.T) {
 		got != "page 11 | 11:BB=00 11:C0=09 | page 00" {
 		t.Errorf("sent %v", k.sent)
 	}
-	// The test read on page 0, then both registers twice on the preset's page.
-	if string(k.readsOn) != "\x00\x11\x11\x11\x11" {
+	// The test read on page 0, then both registers before and after on the preset's page, each read
+	// sent twice since the answer comes one read late.
+	if string(k.readsOn) != "\x00\x00"+strings.Repeat("\x11", 8) {
 		t.Errorf("reads were made on pages %x", k.readsOn)
 	}
 	for _, want := range []string{
@@ -630,5 +634,47 @@ func TestPresetSurvivesAClosedOutput(t *testing.T) {
 		if died := runErr != nil; died != (mode == "default") {
 			t.Errorf("%s: run ended with %v", mode, runErr)
 		}
+	}
+}
+
+// Answers come one read late: a stale answer left from before is dropped, and each register gets the
+// answer the read after it returned.
+func TestReadRegsAnswersComeOneLate(t *testing.T) {
+	k := innolux(t)
+	k.answer = 0x77
+	k.regs[[2]byte{0x00, 0x0B}] = 0x40
+	k.regs[[2]byte{0x00, 0x05}] = 0x03
+	v, e := readRegs(0, []byte{0x0A, 0x0B, 0x05})
+	if e[0] != nil || e[1] != nil || e[2] != nil || v[0] != 0x9C || v[1] != 0x40 || v[2] != 0x03 {
+		t.Errorf("values % X, errors %v", v, e)
+	}
+	if len(k.readsOn) != 4 {
+		t.Errorf("%d reads, want 4", len(k.readsOn))
+	}
+}
+
+// A watch round on a panel that answers nothing reports every register unanswered.
+func TestReadRegsMute(t *testing.T) {
+	k := innolux(t)
+	k.mute = true
+	_, e := readRegs(0, []byte{0x0A, 0x0B})
+	if e[0] == nil || e[1] == nil {
+		t.Errorf("errors %v", e)
+	}
+}
+
+// A round between the first and last reads only the error count (two reads, the answer one late)
+// and keeps the other values it was given.
+func TestReadSampleErrorCountOnly(t *testing.T) {
+	k := innolux(t)
+	k.regs[[2]byte{0x00, 0x05}] = 0x02
+	prev := mk(0x00, 0x9C, 0x00, 0x00, 0x00, 0xC0)
+	s := readSample(0, &prev)
+	if len(k.readsOn) != 2 || s.vals[0] != 0x02 || s.vals[1] != 0x9C || s.vals[5] != 0xC0 {
+		t.Errorf("%d reads, values % X", len(k.readsOn), s.vals)
+	}
+	full := readSample(0, nil)
+	if len(k.readsOn) != 2+len(watchRegs)+1 || full.vals[1] != 0x9C {
+		t.Errorf("%d reads, values % X", len(k.readsOn), full.vals)
 	}
 }
