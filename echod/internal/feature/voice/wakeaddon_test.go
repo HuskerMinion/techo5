@@ -55,8 +55,8 @@ func TestAddonWakeAudioTailFalseZeroWait(t *testing.T) {
 	attachSampleRing(r, 0)
 
 	endAt := r.at.Add(-500 * time.Millisecond)
-	r.wakeCrossedAddon(0, 0.92, 0.5, endAt, uint64(len(wakePart)), false)
-	if !r.start(nextTurn{slot: 0, woke: true, at: endAt}) {
+	tok := r.wakeCrossedAddon(0, 0.92, 0.5, endAt, uint64(len(wakePart)), false)
+	if !r.start(nextTurn{slot: 0, woke: true, at: endAt, wakeToken: tok}) {
 		t.Fatal("start returned false")
 	}
 	r.drain()
@@ -95,8 +95,8 @@ func TestAddonWakeAudioTailTrueWaits(t *testing.T) {
 	attachSampleRing(r, 0)
 
 	endAt := r.at
-	r.wakeCrossedAddon(0, 0.9, 0.5, endAt, uint64(len(wakePart)), true)
-	if !r.start(nextTurn{slot: 0, woke: true, at: endAt}) {
+	tok := r.wakeCrossedAddon(0, 0.9, 0.5, endAt, uint64(len(wakePart)), true)
+	if !r.start(nextTurn{slot: 0, woke: true, at: endAt, wakeToken: tok}) {
 		t.Fatal("start returned false")
 	}
 	r.drain()
@@ -128,8 +128,8 @@ func TestAddonWakePlainStartSlicesAtEndSample(t *testing.T) {
 
 	endSample := uint64(1000 + len(wakePart))
 	endAt := r.at.Add(-400 * time.Millisecond)
-	r.wakeCrossedAddon(0, 0.9, 0.5, endAt, endSample, false)
-	if !r.start(nextTurn{slot: 0, woke: true, at: endAt}) {
+	tok := r.wakeCrossedAddon(0, 0.9, 0.5, endAt, endSample, false)
+	if !r.start(nextTurn{slot: 0, woke: true, at: endAt, wakeToken: tok}) {
 		t.Fatal("start returned false")
 	}
 	r.drain()
@@ -165,8 +165,8 @@ func TestAddonWakeAudioBusyClampFallsBackToPlainStart(t *testing.T) {
 	endAt := r.at.Add(-200 * time.Millisecond)
 	// busyAt only 300 ms before endAt -> clamped below wakeAudioMin (1 s).
 	r.busyAt = endAt.Add(-300 * time.Millisecond)
-	r.wakeCrossedAddon(0, 0.9, 0.5, endAt, uint64(len(wakePart)), false)
-	if !r.start(nextTurn{slot: 0, woke: true, at: endAt}) {
+	tok := r.wakeCrossedAddon(0, 0.9, 0.5, endAt, uint64(len(wakePart)), false)
+	if !r.start(nextTurn{slot: 0, woke: true, at: endAt, wakeToken: tok}) {
 		t.Fatal("start returned false")
 	}
 	r.drain()
@@ -180,7 +180,9 @@ func TestAddonWakeAudioBusyClampFallsBackToPlainStart(t *testing.T) {
 }
 
 // activeWakeWords preserves slot 1 when slot 0's add-on word is offline and falls back slot 0 to a
-// built-in word, while leaving slot 1 off when slot 1's add-on word is offline.
+// built-in word, leaves slot 1 off when slot 1's add-on word is offline, verifies the saved add-on
+// owner, never falls back to a KindAddon word, and preserves the old non-add-on behavior when slot 0
+// has an invalid built-in word alongside a valid slot 1.
 func TestActiveWakeWordsAddonFallbackPreservesSlots(t *testing.T) {
 	config.Use(filepath.Join(t.TempDir(), "state.json"))
 	models := []wake.Model{
@@ -189,7 +191,7 @@ func TestActiveWakeWordsAddonFallbackPreservesSlots(t *testing.T) {
 	}
 
 	// Slot 0 = offline add-on, Slot 1 = built-in hey_jarvis -> slot 0 falls back to okay_nabu, slot 1 stays hey_jarvis.
-	_ = config.Set().Wake(0).ID("addon_porcupine_custom")
+	_ = config.Set().Wake(0).Choice("addon_porcupine_custom", "porcupine")
 	_ = config.Set().Wake(1).ID("hey_jarvis")
 	_ = config.Set().NoneChosen(false)
 	if got := activeWakeWords(models, 2); !slices.Equal(got, []string{wake.DefaultModel, "hey_jarvis"}) {
@@ -197,7 +199,7 @@ func TestActiveWakeWordsAddonFallbackPreservesSlots(t *testing.T) {
 	}
 
 	// Slot 0 = offline add-on, Slot 1 = okay_nabu -> slot 0 picks other built-in so slots don't duplicate.
-	_ = config.Set().Wake(0).ID("addon_porcupine_custom")
+	_ = config.Set().Wake(0).Choice("addon_porcupine_custom", "porcupine")
 	_ = config.Set().Wake(1).ID(wake.DefaultModel)
 	if got := activeWakeWords(models, 2); !slices.Equal(got, []string{"hey_jarvis", wake.DefaultModel}) {
 		t.Fatalf("slot 0 offline with default in slot 1: got %v, want [hey_jarvis okay_nabu]", got)
@@ -205,18 +207,147 @@ func TestActiveWakeWordsAddonFallbackPreservesSlots(t *testing.T) {
 
 	// Slot 0 = okay_nabu, Slot 1 = offline add-on -> slot 1 left off.
 	_ = config.Set().Wake(0).ID(wake.DefaultModel)
-	_ = config.Set().Wake(1).ID("addon_porcupine_custom")
+	_ = config.Set().Wake(1).Choice("addon_porcupine_custom", "porcupine")
 	if got := activeWakeWords(models, 2); !slices.Equal(got, []string{wake.DefaultModel}) {
 		t.Fatalf("slot 1 offline: got %v, want [okay_nabu]", got)
 	}
 
-	// Once add-on registers its word, slot 0 restores to it without modifying state.json.
+	// Once add-on registers its word with matching owner, slot 0 restores to it without modifying state.json.
 	withAddon := append(slices.Clone(models), wake.Model{
 		ID: "addon_porcupine_custom", Phrase: "Custom (Porcupine)", Kind: wake.KindAddon, Addon: "porcupine",
 	})
-	_ = config.Set().Wake(0).ID("addon_porcupine_custom")
+	_ = config.Set().Wake(0).Choice("addon_porcupine_custom", "porcupine")
 	_ = config.Set().Wake(1).ID("hey_jarvis")
 	if got := activeWakeWords(withAddon, 2); !slices.Equal(got, []string{"addon_porcupine_custom", "hey_jarvis"}) {
 		t.Fatalf("after add-on online: got %v", got)
+	}
+
+	// Owner check (#3): a colliding word from add-on "a" must not fill a slot owned by "a-b".
+	_ = config.Set().Wake(0).Choice("addon_a_b_c", "a-b")
+	_ = config.Set().Wake(1).ID("")
+	wrongOwner := append(slices.Clone(models), wake.Model{
+		ID: "addon_a_b_c", Phrase: "Hijack (A)", Kind: wake.KindAddon, Addon: "a",
+	})
+	if got := activeWakeWords(wrongOwner, 2); !slices.Equal(got, []string{wake.DefaultModel}) {
+		t.Fatalf("wrong owner filled slot 0: got %v, want [okay_nabu]", got)
+	}
+	rightOwner := append(slices.Clone(models), wake.Model{
+		ID: "addon_a_b_c", Phrase: "Real (AB)", Kind: wake.KindAddon, Addon: "a-b",
+	})
+	if got := activeWakeWords(rightOwner, 2); !slices.Equal(got, []string{"addon_a_b_c"}) {
+		t.Fatalf("right owner did not restore slot 0: got %v, want [addon_a_b_c]", got)
+	}
+
+	// Last-resort fallback (#4): never pick a KindAddon model the owner did not choose.
+	onlyAddon := []wake.Model{{
+		ID: "addon_other_word", Phrase: "Word (Other)", Kind: wake.KindAddon, Addon: "other",
+	}}
+	_ = config.Set().Wake(0).ID("missing_builtin")
+	_ = config.Set().Wake(1).ID("")
+	if got := activeWakeWords(onlyAddon, 2); len(got) != 0 {
+		t.Fatalf("last-resort fallback picked add-on word: got %v, want []", got)
+	}
+	// When slot 1 holds the only built-in word and slot 0's add-on is offline, last-resort must
+	// still pick the built-in word rather than models[0] (an unrelated add-on word).
+	addonFirst := []wake.Model{
+		{ID: "addon_other_word", Phrase: "Word (Other)", Kind: wake.KindAddon, Addon: "other"},
+		{ID: "hey_jarvis", Phrase: "Hey Jarvis", Kind: wake.KindMicroWakeWord},
+	}
+	_ = config.Set().Wake(0).Choice("addon_porcupine_custom", "porcupine")
+	_ = config.Set().Wake(1).ID("hey_jarvis")
+	if got := activeWakeWords(addonFirst, 2); !slices.Equal(got, []string{"hey_jarvis", "hey_jarvis"}) {
+		t.Fatalf("last-resort fallback with addon at models[0]: got %v, want [hey_jarvis hey_jarvis]", got)
+	}
+
+	// Non-add-on invalid slot 0 with valid slot 1 (#11): preserve old behavior ([slot1], not [okay_nabu, slot1]).
+	_ = config.Set().Wake(0).ID("removed_builtin")
+	_ = config.Set().Wake(1).ID("hey_jarvis")
+	if got := activeWakeWords(models, 2); !slices.Equal(got, []string{"hey_jarvis"}) {
+		t.Fatalf("non-addon invalid slot 0: got %v, want [hey_jarvis]", got)
+	}
+}
+
+// A stale add-on crossing (for example after a lost nearest-device claim) is never consumed by a
+// different woke start in that slot, and DropWakeCrossing removes it cleanly.
+func TestAddonWakeCrossingRequiresMatchingToken(t *testing.T) {
+	r := newWakeRig(t, "")
+	r.vs.ActiveWakeWords = []string{"addon_porcupine_jarvis"}
+	words := []string{"addon_porcupine_jarvis"}
+	r.words.Store(&words)
+
+	wakePart := filledSamples(samplesIn(1500*time.Millisecond), 111)
+	cmdPart := filledSamples(samplesIn(400*time.Millisecond), 333)
+	r.ring = append(append([]int16(nil), wakePart...), cmdPart...)
+	attachSampleRing(r, 1000)
+
+	endSample := uint64(1000 + len(wakePart))
+	endAt := r.at.Add(-400 * time.Millisecond)
+	tok := r.wakeCrossedAddon(0, 0.9, 0.5, endAt, endSample, false)
+
+	// A different woke start without this token (e.g. token=0) 10 ms later must not consume the
+	// add-on crossing or slice from its endSample.
+	if cr, ok := r.crossingEntryFor(0, endAt.Add(10*time.Millisecond), 0); ok || cr.addon {
+		t.Fatalf("token=0 consumed add-on crossing: %+v", cr)
+	}
+	if cr, ok := r.crossingEntryFor(0, endAt.Add(10*time.Millisecond), tok+1); ok || cr.addon {
+		t.Fatalf("wrong token consumed add-on crossing: %+v", cr)
+	}
+
+	// DropWakeCrossing removes it so even the original token no longer matches.
+	r.dropWakeCrossing(0, tok)
+	if cr, ok := r.crossingEntryFor(0, endAt, tok); ok {
+		t.Fatalf("dropped crossing still matched: %+v", cr)
+	}
+}
+
+// Selecting an add-on wake word records its Addon owner in state.json, and changing another slot
+// from Home Assistant or the screen while an add-on is offline preserves the saved add-on choice
+// instead of overwriting it with the fallback.
+func TestOnSetActiveWakeWordsKeepsOfflineAddonSlot(t *testing.T) {
+	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	wake.Lib().SetAddonWords([]wake.Model{{
+		ID: "addon_w_alexa", Phrase: "Alexa (W)", Kind: wake.KindAddon, Addon: "w",
+	}})
+	t.Cleanup(func() { wake.Lib().SetAddonWords(nil) })
+
+	v := &Voice{vs: &esphome.VoiceSatellite{}}
+	v.OnWakeWord(func(ids []string) []string { return ids }, func() {})
+
+	// Owner selects add-on word in slot 0 and built-in word in slot 1: owner "w" is saved next to ID.
+	v.vs.OnSetActiveWakeWords([]string{"addon_w_alexa", "hey_jarvis"})
+	if got := config.Get().Wake.Slot(0); got.ID != "addon_w_alexa" || got.Addon != "w" {
+		t.Fatalf("saved slot 0 = %+v, want ID=addon_w_alexa Addon=w", got)
+	}
+
+	// Add-on goes offline; slot 0 is now showing fallback okay_nabu in Home Assistant.
+	wake.Lib().SetAddonWords(nil)
+	v.SetActiveWakeWords([]string{wake.DefaultModel, "hey_jarvis"})
+
+	// Home Assistant changes slot 1 while slot 0 still echoes fallback okay_nabu -> slot 0 stays addon_w_alexa.
+	v.vs.OnSetActiveWakeWords([]string{wake.DefaultModel, "hey_mycroft"})
+	if got := config.Get().Wake.Slot(0); got.ID != "addon_w_alexa" || got.Addon != "w" {
+		t.Fatalf("slot 0 overwritten by fallback during HA slot 1 change: %+v", got)
+	}
+	if got := config.Get().Wake.Slot(1); got.ID != "hey_mycroft" || got.Addon != "" {
+		t.Fatalf("slot 1 not updated: %+v", got)
+	}
+
+	// Explicitly changing slot 0 to another word replaces the saved offline add-on.
+	v.vs.OnSetActiveWakeWords([]string{"hey_jarvis", "hey_mycroft"})
+	if got := config.Get().Wake.Slot(0); got.ID != "hey_jarvis" || got.Addon != "" {
+		t.Fatalf("explicit slot 0 change did not replace offline add-on: %+v", got)
+	}
+
+	// Offline add-on in slot 1 (showing nothing in active slot 1): changing slot 0 on the screen
+	// (ChooseWakeWord) preserves the saved offline add-on in slot 1.
+	_ = config.Set().Wake(0).ID(wake.DefaultModel)
+	_ = config.Set().Wake(1).Choice("addon_w_alexa", "w")
+	v.SetActiveWakeWords([]string{wake.DefaultModel})
+	v.ChooseWakeWord("hey_jarvis")
+	if got := config.Get().Wake.Slot(0); got.ID != "hey_jarvis" || got.Addon != "" {
+		t.Fatalf("screen change slot 0 = %+v, want hey_jarvis", got)
+	}
+	if got := config.Get().Wake.Slot(1); got.ID != "addon_w_alexa" || got.Addon != "w" {
+		t.Fatalf("screen change wiped offline add-on in slot 1: %+v", got)
 	}
 }

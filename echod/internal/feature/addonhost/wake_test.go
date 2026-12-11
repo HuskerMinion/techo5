@@ -10,13 +10,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/HuskerMinion/techo5/echod/internal/config"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/wakeword"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/wake"
 	"github.com/HuskerMinion/techo5/echod/pkg/addonapi"
 	"github.com/HuskerMinion/techo5/echod/pkg/addonapi/serve"
 )
 
-func newTestHostWake(t *testing.T, names map[string]string) (*Host, *wake.Library, *[wakeword.Slots]*wake.Model, *sync.Mutex, *atomic.Int32, *[]string) {
+func newTestHostWake(t *testing.T, names map[string]string) (*Host, *wake.Library, *[wakeword.Slots]*wake.Model, *sync.Mutex, *atomic.Int32, *[]config.WakeWord) {
 	t.Helper()
 	dir := t.TempDir()
 	// Put one built-in word on disk so we can verify disk-phrase conflict and library integration.
@@ -31,7 +32,7 @@ func newTestHostWake(t *testing.T, names map[string]string) (*Host, *wake.Librar
 	var slotsMu sync.Mutex
 	var activeSlots [wakeword.Slots]*wake.Model
 	var reconnects atomic.Int32
-	saved := []string{"", ""}
+	saved := []config.WakeWord{{}, {}}
 
 	dev := wakeDevice{
 		lib: lib,
@@ -41,8 +42,8 @@ func newTestHostWake(t *testing.T, names map[string]string) (*Host, *wake.Librar
 			avail := lib.AssistantModels()
 			for i := range wakeword.Slots {
 				activeSlots[i] = nil
-				if i < len(saved) && saved[i] != "" {
-					if m, ok := wake.Find(avail, saved[i]); ok && m.Kind == wake.KindAddon {
+				if i < len(saved) && saved[i].ID != "" {
+					if m, ok := wake.Find(avail, saved[i].ID); ok && m.Kind == wake.KindAddon && saved[i].Addon == m.Addon {
 						mc := m
 						activeSlots[i] = &mc
 					}
@@ -54,11 +55,11 @@ func newTestHostWake(t *testing.T, names map[string]string) (*Host, *wake.Librar
 			defer slotsMu.Unlock()
 			return activeSlots
 		},
-		slotOf: func(globalID string) (int, bool) {
+		slotOf: func(addonID, globalID string) (int, bool) {
 			slotsMu.Lock()
 			defer slotsMu.Unlock()
 			for i, m := range activeSlots {
-				if m != nil && m.ID == globalID {
+				if m != nil && m.ID == globalID && m.Addon == addonID {
 					return i + 1, true
 				}
 			}
@@ -68,15 +69,19 @@ func newTestHostWake(t *testing.T, names map[string]string) (*Host, *wake.Librar
 			slotsMu.Lock()
 			defer slotsMu.Unlock()
 			for i, m := range activeSlots {
-				if m != nil && m.ID == globalID {
+				if m != nil && m.ID == globalID && m.Addon == addonID {
 					return i + 1, ""
 				}
 			}
 			return 0, "wake word is not selected in any slot"
 		},
-		reconnect:     func() { reconnects.Add(1) },
-		savedSlotIDs:  func() []string { return slices.Clone(saved) },
-		clearSlotID:   func(slot int) error { saved[slot] = ""; return nil },
+		reconnect:  func() { reconnects.Add(1) },
+		savedSlots: func() []config.WakeWord { return slices.Clone(saved) },
+		clearSlotID: func(slot int) error {
+			saved[slot].ID = ""
+			saved[slot].Addon = ""
+			return nil
+		},
 		reconnectWait: 20 * time.Millisecond,
 	}
 	h.startWakeWith(dev)
@@ -155,7 +160,7 @@ func TestWakeLifecycleDropAndClearSaved(t *testing.T) {
 	w := h.wake
 
 	// Pre-select the add-on's wake word in slot 1 (simulating boot with saved state.json).
-	(*saved)[0] = "addon_custom_wake_alexa"
+	(*saved)[0] = config.WakeWord{ID: "addon_custom_wake_alexa", Addon: "custom-wake"}
 
 	res, err := w.Register("custom-wake", addonapi.WakeRegister{ID: "alexa", Phrase: "Alexa"})
 	if err != nil {
@@ -179,8 +184,8 @@ func TestWakeLifecycleDropAndClearSaved(t *testing.T) {
 	if len(lib.AddonModels()) != 0 {
 		t.Fatal("AddonModels not empty after Drop")
 	}
-	if (*saved)[0] != "addon_custom_wake_alexa" {
-		t.Fatalf("Drop modified saved slot: %q", (*saved)[0])
+	if (*saved)[0].ID != "addon_custom_wake_alexa" || (*saved)[0].Addon != "custom-wake" {
+		t.Fatalf("Drop modified saved slot: %+v", (*saved)[0])
 	}
 
 	// Re-registering restores slot 1 automatically.
@@ -198,9 +203,57 @@ func TestWakeLifecycleDropAndClearSaved(t *testing.T) {
 	}
 
 	// wakeClearSaved clears state.json for custom-wake, and ignores unrelated slots.
-	(*saved)[1] = "okay_nabu"
+	(*saved)[1] = config.WakeWord{ID: "okay_nabu"}
 	h.wakeClearSaved("custom-wake")
-	if (*saved)[0] != "" || (*saved)[1] != "okay_nabu" {
-		t.Fatalf("after wakeClearSaved: saved = %v, want [\"\" okay_nabu]", *saved)
+	if (*saved)[0].ID != "" || (*saved)[0].Addon != "" || (*saved)[1].ID != "okay_nabu" {
+		t.Fatalf("after wakeClearSaved: saved = %+v, want [{} {ID:okay_nabu}]", *saved)
+	}
+}
+
+// wakeClearSaved matches by recorded owner, never by ID prefix, so starting or removing add-on
+// "custom" never wipes "custom-wake"'s saved choice in state.json.
+func TestWakeClearSavedDoesNotCollideByPrefix(t *testing.T) {
+	h, _, _, _, _, saved := newTestHostWake(t, map[string]string{
+		"custom":      "Custom",
+		"custom-wake": "Custom Wake",
+	})
+	(*saved)[0] = config.WakeWord{ID: "addon_custom_wake_alexa", Addon: "custom-wake"}
+	(*saved)[1] = config.WakeWord{ID: "addon_custom_hey", Addon: "custom"}
+
+	h.wakeClearSaved("custom")
+	if (*saved)[0].ID != "addon_custom_wake_alexa" || (*saved)[0].Addon != "custom-wake" {
+		t.Fatalf("clearing \"custom\" wiped \"custom-wake\" slot: %+v", (*saved)[0])
+	}
+	if (*saved)[1].ID != "" || (*saved)[1].Addon != "" {
+		t.Fatalf("clearing \"custom\" did not clear its own slot: %+v", (*saved)[1])
+	}
+
+	h.wakeClearSaved("custom-wake")
+	if (*saved)[0].ID != "" || (*saved)[0].Addon != "" {
+		t.Fatalf("clearing \"custom-wake\" did not clear its slot: %+v", (*saved)[0])
+	}
+}
+
+// After add-on "a-b" stops while its word "c" (addon_a_b_c) is saved in state.json, another add-on
+// "a" cannot register "b_c" (which also maps to addon_a_b_c) to hijack the owner's saved slot.
+func TestWakeIDCollisionAfterOwnerStops(t *testing.T) {
+	h, _, _, _, _, saved := newTestHostWake(t, map[string]string{
+		"a-b": "Add-on AB",
+		"a":   "Add-on A",
+	})
+	w := h.wake
+	(*saved)[0] = config.WakeWord{ID: "addon_a_b_c", Addon: "a-b"}
+
+	res, err := w.Register("a-b", addonapi.WakeRegister{ID: "c", Phrase: "Alpha"})
+	if err != nil || !res.Active || res.Slot != 1 {
+		t.Fatalf("owner register: res=%+v err=%v", res, err)
+	}
+
+	// Owner stops; saved slot remains owned by "a-b".
+	w.Drop("a-b")
+
+	// Colliding add-on "a" registering "b_c" (same global ID addon_a_b_c) must be refused.
+	if _, err := w.Register("a", addonapi.WakeRegister{ID: "b_c", Phrase: "Hijack"}); addonapi.CodeOf(err) != addonapi.CodeBadRequest {
+		t.Fatalf("colliding register after owner stop: got %v, want bad_request", err)
 	}
 }

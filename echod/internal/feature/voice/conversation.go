@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"math"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -176,6 +177,9 @@ type event struct {
 	// any trailing silence tail), zero if nothing played on this speaker (#960).
 	replyEnd time.Time
 
+	// wakeToken pairs an add-on wake turn with the exact wakeCrossing recorded by WakeCrossedAddon.
+	wakeToken uint64
+
 	// then is what an evFaint does instead when Home Assistant can't be asked: open the turn as any
 	// wake would. It runs off the conversation's goroutine.
 	then func()
@@ -228,8 +232,9 @@ type conversation struct {
 	wakeWordAudio atomic.Bool
 
 	// crossingMu guards crossings, the latest detection score and cutoff per slot (wakeaudio.go).
-	crossingMu sync.Mutex
-	crossings  map[int]wakeCrossing
+	crossingMu   sync.Mutex
+	crossings    map[int]wakeCrossing
+	nextCrossing atomic.Uint64
 
 	// leveled is what the last turn's leveling for speech-to-text learned (assist.go), for the next
 	// turn to start from. Nil before the first.
@@ -499,6 +504,9 @@ type nextTurn struct {
 	// replyEnd is when the reply or announcement that preceded this turn handed its last speech to
 	// the speaker's playback buffer (excluding any trailing silence tail), zero otherwise (#960).
 	replyEnd time.Time
+
+	// wakeToken pairs an add-on wake turn with the exact wakeCrossing recorded by WakeCrossedAddon.
+	wakeToken uint64
 }
 
 // reply is which answer is being spoken, and how. Only one of them is set: a url means it is being
@@ -783,7 +791,7 @@ func (c *conversation) turnEvent(e event) {
 		// A turn that could not open (no pipeline, the microphones on a camera call) leaves no answer
 		// to follow an announced question, so the question goes as a cut-off one does. One only put off
 		// (a wake word run or a mistaken turn still closing) opens in a moment: the question stays.
-		if !c.start(nextTurn{slot: e.slot, woke: e.woke, asked: e.asked, at: e.at, waited: e.waited, clarity: e.clarity, chimed: e.chimed, overTurn: e.overTurn, replyEnd: e.replyEnd}) && c.pending == nil {
+		if !c.start(nextTurn{slot: e.slot, woke: e.woke, asked: e.asked, at: e.at, waited: e.waited, clarity: e.clarity, chimed: e.chimed, overTurn: e.overTurn, replyEnd: e.replyEnd, wakeToken: e.wakeToken}) && c.pending == nil {
 			c.dropQuestion()
 		}
 
@@ -1366,7 +1374,7 @@ func (c *conversation) start(n nextTurn) (started bool) {
 		c.pending = &nextTurn{
 			slot: slot, woke: n.woke, asked: n.asked, at: n.at, waited: n.waited,
 			afterWatch: n.afterWatch, confirmed: n.confirmed, candidate: n.candidate, peak: n.peak,
-			clarity: n.clarity, chimed: chimed, overTurn: n.overTurn || n.woke,
+			clarity: n.clarity, chimed: chimed, overTurn: n.overTurn || n.woke, wakeToken: n.wakeToken,
 		}
 		c.turn.Cancels(activity.Interrupted)
 		c.idle("interrupted", activity.Canceled)
@@ -1491,7 +1499,7 @@ func (c *conversation) start(n nextTurn) (started bool) {
 	var wakeSamples int
 	var cr wakeCrossing
 	if n.woke && !n.followUp {
-		cr, _ = c.crossingEntryFor(slot, c.opened)
+		cr, _ = c.crossingEntryFor(slot, c.opened, n.wakeToken)
 		if cr.addon && cr.probability > 0 {
 			c.turn.Scored(float64(cr.probability))
 		}
@@ -2287,8 +2295,13 @@ func (c *conversation) wokeAt(slot int, at time.Time, heard wakeClarity, chimed 
 // postWoke posts a wake word start event with its measured clarity, any early chime time, and whether
 // the wake was won while a device in the contest had a turn running (#102).
 func (c *conversation) postWoke(slot int, at time.Time, heard wakeClarity, chimed time.Time, overTurn bool) {
+	c.postWokeToken(slot, at, heard, chimed, overTurn, 0)
+}
+
+// postWokeToken is postWoke with an add-on wake crossing token (zero for non-add-on wakes).
+func (c *conversation) postWokeToken(slot int, at time.Time, heard wakeClarity, chimed time.Time, overTurn bool, wakeToken uint64) {
 	c.post(event{kind: evStart, slot: slot, woke: true, at: at, waited: max(time.Since(at), 0), clarity: heard,
-		chimed: chimed, overTurn: overTurn})
+		chimed: chimed, overTurn: overTurn, wakeToken: wakeToken})
 }
 
 // wakeChime plays a turn's wake sound; a test stands in to count them.
@@ -2962,25 +2975,49 @@ func (c *conversation) reported(dry time.Time) {
 // device should be listening for.
 func SavedWakeWords(models []wake.Model) []string { return activeWakeWords(models, wakeword.Slots) }
 
+func savedSlotIsAddon(s config.WakeWord) bool {
+	return s.Addon != "" || strings.HasPrefix(s.ID, wake.AddonPrefix)
+}
+
 // activeWakeWords is the per-slot selection the user last made, filtered to what the device can
 // actually load. Home Assistant takes it as authoritative, so claiming a model that is not here would
 // leave a slot looking armed and deaf.
 //
-// When slot 0's saved word is currently unavailable (for example an add-on wake word while the add-on
-// is starting, stopped, or crashed), slot 0 falls back to a built-in model so the device keeps hearing
-// wakes while slot 1 stays in slot 1. Slot 1 being unavailable leaves slot 1 off.
+// When slot 0's saved add-on word is currently offline, slot 0 falls back to a built-in model so the
+// device keeps hearing wakes while slot 1 stays in slot 1. Slot 1 being offline leaves slot 1 off.
+// When no add-on word is saved in slot 0, the fallback only runs if no saved slot matched at all.
 func activeWakeWords(models []wake.Model, slots int) []string {
 	saved := config.Get().Wake
 	slotIDs := make([]string, slots)
+	activeCount := 0
 	for i := range slots {
-		if id := saved.Slot(i).ID; id != "" {
-			if _, ok := wake.Find(models, id); ok {
-				slotIDs[i] = id
+		sw := saved.Slot(i)
+		if sw.ID == "" {
+			continue
+		}
+		m, ok := wake.Find(models, sw.ID)
+		if !ok {
+			continue
+		}
+		if m.Kind == wake.KindAddon {
+			if sw.Addon == "" || m.Addon != sw.Addon {
+				continue
 			}
+		} else if sw.Addon != "" {
+			continue
+		}
+		slotIDs[i] = m.ID
+		activeCount++
+	}
+
+	fallbackNeeded := false
+	if slots > 0 && slotIDs[0] == "" && !saved.NoneChosen {
+		if savedSlotIsAddon(saved.Slot(0)) || activeCount == 0 {
+			fallbackNeeded = true
 		}
 	}
 
-	if slots > 0 && slotIDs[0] == "" && !saved.NoneChosen {
+	if fallbackNeeded {
 		used := func(id string) bool {
 			for i := 1; i < slots; i++ {
 				if slotIDs[i] == id {
@@ -2989,7 +3026,7 @@ func activeWakeWords(models []wake.Model, slots int) []string {
 			}
 			return false
 		}
-		if m, ok := wake.Find(models, wake.DefaultModel); ok && !used(m.ID) {
+		if m, ok := wake.Find(models, wake.DefaultModel); ok && m.Kind != wake.KindAddon && !used(m.ID) {
 			slotIDs[0] = m.ID
 		} else {
 			for _, m := range models {
@@ -3000,10 +3037,15 @@ func activeWakeWords(models []wake.Model, slots int) []string {
 			}
 		}
 		if slotIDs[0] == "" {
-			if m, ok := wake.Find(models, wake.DefaultModel); ok {
+			if m, ok := wake.Find(models, wake.DefaultModel); ok && m.Kind != wake.KindAddon {
 				slotIDs[0] = m.ID
-			} else if len(models) > 0 {
-				slotIDs[0] = models[0].ID
+			} else {
+				for _, m := range models {
+					if m.Kind != wake.KindAddon {
+						slotIDs[0] = m.ID
+						break
+					}
+				}
 			}
 		}
 	}

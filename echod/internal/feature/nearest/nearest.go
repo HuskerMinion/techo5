@@ -238,16 +238,19 @@ type Nearest struct {
 	wokeClear func(slot int, at time.Time, clarity float64, chimed time.Time, overTurn bool)
 	// chime plays the wake sound for a wake word as it is heard, ahead of the decision, and says when,
 	// zero when it did not (voice's ChimeNow, #727).
-	chime     func(slot int) time.Time
-	wokeNow   func(slot int)
-	faint     func(slot int, at time.Time, clarity float64, overTurn bool) // a faint win (won): asked about first, else wokeClear's (#503)
-	busy      func() bool
-	cancel    func() // ends the turn running here (cutOff)
-	canAnswer func(slot int) bool
-	wakeWord  func(slot int) string
-	score     func() float64
-	mean      func() float64
-	hears     func() bool
+	chime          func(slot int) time.Time
+	wokeNow        func(slot int)
+	wokeAddon      func(slot int, at time.Time, token uint64)
+	wokeAddonClear func(slot int, at time.Time, clarity float64, chimed time.Time, overTurn bool, token uint64)
+	dropCrossing   func(slot int, token uint64)
+	faint          func(slot int, at time.Time, clarity float64, overTurn bool) // a faint win (won): asked about first, else wokeClear's (#503)
+	busy           func() bool
+	cancel         func() // ends the turn running here (cutOff)
+	canAnswer      func(slot int) bool
+	wakeWord       func(slot int) string
+	score          func() float64
+	mean           func() float64
+	hears          func() bool
 	// onCall is whether a call is up here and lets the wake word through (phone.WakeAllowed): a wake word
 	// heard during one is most likely for this device, the one somebody wants to hang up, so its claim
 	// leads by onCallLead. Only then: a device on a call that does not take wake words claims as any other.
@@ -335,6 +338,15 @@ func build() *Nearest {
 				return
 			}
 			voice.Get().WokeChimed(slot, at, clarity, chimed)
+		},
+		wokeAddon: func(slot int, at time.Time, token uint64) {
+			voice.Get().WokeAddon(slot, at, token)
+		},
+		wokeAddonClear: func(slot int, at time.Time, clarity float64, chimed time.Time, overTurn bool, token uint64) {
+			voice.Get().WokeAddonClear(slot, at, clarity, chimed, overTurn, token)
+		},
+		dropCrossing: func(slot int, token uint64) {
+			voice.Get().DropWakeCrossing(slot, token)
 		},
 		chime: func(slot int) time.Time { return voice.Get().ChimeNow(slot) },
 		faint: func(slot int, at time.Time, clarity float64, overTurn bool) {
@@ -559,6 +571,79 @@ func (n *Nearest) WokeGated(slot int, at time.Time, gate func(open func())) {
 			gate(func() { n.wonOver(over, overTurn, slot, at, score, time.Time{}) })
 		},
 		func() { gate(func() { n.woke(slot, at) }) }, lost, nil)
+}
+
+// WokeAddon is Woke / WokeGated for a wake1 add-on detection carrying its crossing token. When
+// another device wins the claim, dropCrossing clears the unconsumed crossing immediately.
+func (n *Nearest) WokeAddon(slot int, at time.Time, token uint64, hold bool, gate func(open func())) {
+	over := n.busy()
+	lost := func() {
+		if n.dropCrossing != nil {
+			n.dropCrossing(slot, token)
+		}
+		if over {
+			if hold && gate != nil {
+				gate(n.cutOff)
+				return
+			}
+			n.cutOff()
+		}
+	}
+	openNow := func() {
+		if n.wokeAddon != nil {
+			n.wokeAddon(slot, at, token)
+			return
+		}
+		n.woke(slot, at)
+	}
+	openWon := func(heardAt time.Time, score float64, chimed time.Time, overTurn bool) {
+		n.wonAddon(over, overTurn, slot, heardAt, score, chimed, token)
+	}
+	if hold && gate != nil {
+		n.contend(slot, n.wakeWord(slot), at, true, over,
+			func() bool { return n.canAnswer(slot) },
+			func(heardAt time.Time, score float64, _ time.Time, overTurn bool) {
+				gate(func() { openWon(heardAt, score, time.Time{}, overTurn) })
+			},
+			func() { gate(openNow) }, lost, nil)
+		return
+	}
+	var early func(clarity float64) time.Time
+	if !over {
+		early = func(clarity float64) time.Time { return n.chimeAtOnce(slot, clarity) }
+	}
+	n.contend(slot, n.wakeWord(slot), n.now(), true, over,
+		func() bool { return n.canAnswer(slot) },
+		openWon, openNow, lost, early)
+}
+
+func (n *Nearest) wonAddon(over, overTurn bool, slot int, at time.Time, score float64, chimed time.Time, token uint64) {
+	if over {
+		if n.wokeAddonClear != nil {
+			n.wokeAddonClear(slot, at, score, time.Time{}, true, token)
+			return
+		}
+		n.wokeClear(slot, at, score, time.Time{}, true)
+		return
+	}
+	if isFaint(slot, score) {
+		slog.Info("nearest device: heard it faintly, asking home assistant", "score", round(score),
+			"below", config.Get().Wake.OnHA.FaintBelow())
+		n.faint(slot, at, score, overTurn)
+		return
+	}
+	if by, theirs, beaten := n.FaintAnswered(at); beaten {
+		slog.Info("nearest device: another heard it better before the wake opened", "by", by, "score", round(theirs))
+		if n.dropCrossing != nil {
+			n.dropCrossing(slot, token)
+		}
+		return
+	}
+	if n.wokeAddonClear != nil {
+		n.wokeAddonClear(slot, at, score, chimed, overTurn, token)
+		return
+	}
+	n.wokeClear(slot, at, score, chimed, overTurn)
 }
 
 // won is a wake word this device won, having heard it with score (pending.clarity). One under Confirm below

@@ -2349,10 +2349,11 @@ Its consent line is drawn in bold in every screen language, separate from `mic.l
   `(0, 1]`, `cutoff` in `[0, 1]`, `offset` in `0..320`, and optional `start_seq` strictly before
   `seq` within 2 s.
 - **Refusals (`busy`)**: An add-on can never open a turn for an unselected word, while microphones
-  are muted or under `SoftwareCut` or post-unmute settle, during a call/camera talk-back/recording
-  when TECHO5's own detector would not wake, while a voice turn is already `listening` (interrupting
-  `thinking` or `replying` is allowed), during a slot's 800 ms refractory window, or if a command
-  word won the contest.
+  are muted or under `SoftwareCut` or post-unmute settle, during a phone call, Drop In, intercom,
+  camera talk-back, or wake-word take recording (`mic1` holds frames back and drains its ring during
+  calls and talk-back, so add-on wake words never wake during a call even when *Wake word during
+  calls* is on), while a voice turn is already `listening` (interrupting `thinking` or `replying` is
+  allowed), during a slot's 800 ms refractory window, or if a command word won the contest.
 - **Rate limits**: `wake.register` and `wake.unregister` share a bucket of burst 8 then 1 per 5 s;
   `wake.report` allows burst 2 then 1 per 2 s (`rate_limited`, counting as a strike toward the
   1-minute disconnect/ban).
@@ -2365,13 +2366,15 @@ the add-on word once the add-on registers it. If the add-on stops, crashes, clos
 connection, or is disabled, TECHO5 unregisters its words at once and falls back any active slot to
 the built-in detector so the device is never left deaf, while keeping the saved choice in
 `state.json`. Removing the add-on or updating it to a version without `wake.detect` clears any
-`addon_<id>_*` entries from `state.json` and refreshes Home Assistant when idle.
+saved wake word slots owned by that add-on from `state.json` and refreshes Home Assistant when idle.
 
 ### Catalog review rule for `wake.detect`
 
 Mirrors `mic.listen`: a catalog-listed `wake.detect` add-on must perform wake detection on the
 device, never stream room audio off-device, ship no proprietary vendor binaries, and document its
-wake words and engine in its README.
+wake words and engine in its README. An add-on that relies on a helper outside TECHO5's add-on API
+(such as an engine that needs root) names that helper and what it runs as in its README and listing;
+the catalog lists only the unprivileged add-on.
 
 ## From Home Assistant
 

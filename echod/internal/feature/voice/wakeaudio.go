@@ -82,6 +82,7 @@ type wakeCrossing struct {
 	addon       bool
 	endSample   uint64
 	tail        bool
+	token       uint64
 }
 
 // preOpenedAudio is a turn's history and live-frame subscription taken in start before queueing the
@@ -107,10 +108,16 @@ func (v *Voice) WakeCrossed(slot int, probability, cutoff float64, at time.Time)
 }
 
 // WakeCrossedAddon records a wake1 add-on detection for slot with its exact monotonic history
-// sample boundary (endSample) and tail flag so the turn slices wake word and command audio at the
-// exact reported PCM offset.
-func (v *Voice) WakeCrossedAddon(slot int, probability, cutoff float64, endAt time.Time, endSample uint64, tail bool) {
-	v.turn.wakeCrossedAddon(slot, probability, cutoff, endAt, endSample, tail)
+// sample boundary (endSample) and tail flag, returning a unique token that the turn opened for this
+// detection must carry so a stale detection can never be consumed by another woke start.
+func (v *Voice) WakeCrossedAddon(slot int, probability, cutoff float64, endAt time.Time, endSample uint64, tail bool) uint64 {
+	return v.turn.wakeCrossedAddon(slot, probability, cutoff, endAt, endSample, tail)
+}
+
+// DropWakeCrossing removes an unconsumed add-on crossing matching token (for example when a
+// nearest-device claim is lost).
+func (v *Voice) DropWakeCrossing(slot int, token uint64) {
+	v.turn.dropWakeCrossing(slot, token)
 }
 
 func (c *conversation) wakeCrossed(slot int, probability, cutoff float64, at time.Time) {
@@ -126,7 +133,8 @@ func (c *conversation) wakeCrossed(slot int, probability, cutoff float64, at tim
 	}
 }
 
-func (c *conversation) wakeCrossedAddon(slot int, probability, cutoff float64, endAt time.Time, endSample uint64, tail bool) {
+func (c *conversation) wakeCrossedAddon(slot int, probability, cutoff float64, endAt time.Time, endSample uint64, tail bool) uint64 {
+	tok := c.nextCrossing.Add(1)
 	c.crossingMu.Lock()
 	defer c.crossingMu.Unlock()
 	if c.crossings == nil {
@@ -139,28 +147,44 @@ func (c *conversation) wakeCrossedAddon(slot int, probability, cutoff float64, e
 		addon:       true,
 		endSample:   endSample,
 		tail:        tail,
+		token:       tok,
+	}
+	return tok
+}
+
+func (c *conversation) dropWakeCrossing(slot int, token uint64) {
+	if token == 0 {
+		return
+	}
+	c.crossingMu.Lock()
+	defer c.crossingMu.Unlock()
+	if cr, ok := c.crossings[slot]; ok && cr.token == token {
+		delete(c.crossings, slot)
 	}
 }
 
-// crossingEntryFor consumes and returns the wakeCrossing recorded for slot near at.
-func (c *conversation) crossingEntryFor(slot int, at time.Time) (wakeCrossing, bool) {
+// crossingEntryFor consumes and returns the wakeCrossing recorded for slot. Local crossings match
+// within crossingWindow of at; add-on crossings match only the exact turn token returned by
+// WakeCrossedAddon so a stale add-on detection can never be consumed by another woke start.
+func (c *conversation) crossingEntryFor(slot int, at time.Time, token uint64) (wakeCrossing, bool) {
 	c.crossingMu.Lock()
 	defer c.crossingMu.Unlock()
 	cr, ok := c.crossings[slot]
 	if !ok || cr.at.IsZero() {
 		return wakeCrossing{}, false
 	}
+	if cr.addon {
+		if token == 0 || cr.token != token {
+			return wakeCrossing{}, false
+		}
+		delete(c.crossings, slot)
+		return cr, true
+	}
 	d := at.Sub(cr.at)
 	if d < 0 {
 		d = -d
 	}
-	window := crossingWindow
-	if cr.addon {
-		// An add-on report may anchor up to 4 s behind now, plus up to ~2.2 s of nearest-device
-		// arbitration; keep the crossing alive through both inside mic.Held (10 s).
-		window = 8 * time.Second
-	}
-	if d > window {
+	if d > crossingWindow {
 		return wakeCrossing{}, false
 	}
 	delete(c.crossings, slot)
@@ -170,7 +194,7 @@ func (c *conversation) crossingEntryFor(slot int, at time.Time) (wakeCrossing, b
 // crossingFor returns the crossing score and cutoff recorded for slot near at, or zeros when none
 // matches.
 func (c *conversation) crossingFor(slot int, at time.Time) (probability, cutoff float32) {
-	cr, ok := c.crossingEntryFor(slot, at)
+	cr, ok := c.crossingEntryFor(slot, at, 0)
 	if !ok {
 		return 0, 0
 	}

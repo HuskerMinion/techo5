@@ -229,6 +229,11 @@ type WakeWord struct {
 
 	ID string `json:"id"`
 
+	// Addon is the add-on ID that owns ID when this slot holds an add-on wake word (wake1), saved
+	// alongside ID when the owner selects it so removal cleanup and boot restore match by exact
+	// owner rather than by ID prefix. Empty for built-in, uploaded, and Home Assistant wake words.
+	Addon string `json:"addon,omitempty"`
+
 	// Threshold is the score a detection has to reach. Per word, because models disagree on scale.
 	Threshold float64 `json:"threshold"`
 
@@ -466,7 +471,16 @@ func (w WakeWriter) CallContact(v string) error {
 }
 
 func (w WakeWriter) ID(v string) error {
-	return w.word(func(word *WakeWord) { word.ID = v })
+	return w.Choice(v, "")
+}
+
+// Choice sets the slot's wake word ID and owning add-on ID (empty for non-add-on words) in one
+// write to state.json.
+func (w WakeWriter) Choice(id, addon string) error {
+	return w.word(func(word *WakeWord) {
+		word.ID = id
+		word.Addon = addon
+	})
 }
 
 func (w WakeWriter) Threshold(v float64) error {

@@ -19,6 +19,12 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/lib/wake"
 )
 
+// addonContestMargin is the fixed contest margin used for add-on wake word detections when
+// competing against a local command word. An add-on's own score and cutoff are untrusted and on an
+// arbitrary scale, so a fixed margin prevents an add-on from reporting score=1, cutoff=0 to beat
+// every command word.
+const addonContestMargin = 0.05
+
 // addonWakeGates holds the device checks and side effects for ReportAddonWake so unit tests can
 // drive every gate without touching global singletons. Nil fields fall back to the real features.
 type addonWakeGates struct {
@@ -37,8 +43,8 @@ type addonWakeGates struct {
 	callWake     func() bool
 	stopHang     func() bool
 	commands     func() int
-	wakeCrossed  func(slot int, score, cutoff float64, endAt time.Time, endSample uint64, tail bool)
-	trigger      func(slot int, at time.Time, hold bool, gate func(open func()))
+	wakeCrossed  func(slot int, score, cutoff float64, endAt time.Time, endSample uint64, tail bool) uint64
+	trigger      func(slot int, at time.Time, token uint64, hold bool, gate func(open func()))
 }
 
 func (d *Detect) gates() addonWakeGates {
@@ -95,17 +101,13 @@ func (d *Detect) gates() addonWakeGates {
 		g.commands = d.commandsListening
 	}
 	if g.wakeCrossed == nil {
-		g.wakeCrossed = func(slot int, score, cutoff float64, endAt time.Time, endSample uint64, tail bool) {
-			voice.Get().WakeCrossedAddon(slot, score, cutoff, endAt, endSample, tail)
+		g.wakeCrossed = func(slot int, score, cutoff float64, endAt time.Time, endSample uint64, tail bool) uint64 {
+			return voice.Get().WakeCrossedAddon(slot, score, cutoff, endAt, endSample, tail)
 		}
 	}
 	if g.trigger == nil {
-		g.trigger = func(slot int, at time.Time, hold bool, gate func(open func())) {
-			if !hold {
-				nearest.Get().Woke(slot)
-				return
-			}
-			nearest.Get().WokeGated(slot, at, gate)
+		g.trigger = func(slot int, at time.Time, token uint64, hold bool, gate func(open func())) {
+			nearest.Get().WokeAddon(slot, at, token, hold, gate)
 		}
 	}
 	return g
@@ -145,12 +147,13 @@ func (d *Detect) AddonActiveSlots() [wakeword.Slots]*wake.Model {
 	return out
 }
 
-// AddonSlotOf returns the 1-based slot (1 or 2) running globalID, or (0, false) if not selected.
-func (d *Detect) AddonSlotOf(globalID string) (int, bool) {
+// AddonSlotOf returns the 1-based slot (1 or 2) running globalID owned by addonID, or (0, false)
+// if not selected.
+func (d *Detect) AddonSlotOf(addonID, globalID string) (int, bool) {
 	d.addonMu.Lock()
 	defer d.addonMu.Unlock()
 	for i, m := range d.addonSlots {
-		if m != nil && m.ID == globalID {
+		if m != nil && m.ID == globalID && m.Addon == addonID {
 			return i + 1, true
 		}
 	}
@@ -200,7 +203,7 @@ func (d *Detect) addonSlotMetadataChanged(want []string) bool {
 			return true
 		}
 		next, ok := wake.Find(models, cur.ID)
-		if !ok || next.Tail != cur.Tail || next.Phrase != cur.Phrase {
+		if !ok || next.Addon != cur.Addon || next.Tail != cur.Tail || next.Phrase != cur.Phrase {
 			return true
 		}
 	}
@@ -218,7 +221,7 @@ func (d *Detect) ReportAddonWake(addonID, globalID string, score, cutoff float64
 	slotIdx := -1
 	var model wake.Model
 	for i, m := range d.addonSlots {
-		if m != nil && m.ID == globalID {
+		if m != nil && m.ID == globalID && m.Addon == addonID {
 			slotIdx = i
 			model = *m
 			break
@@ -237,7 +240,7 @@ func (d *Detect) ReportAddonWake(addonID, globalID string, score, cutoff float64
 	if g.muted() || g.softwareCut() {
 		return 0, "microphones are muted"
 	}
-	if now.Before(settleUntil) {
+	if !settleUntil.IsZero() && (now.Before(settleUntil) || (!endAt.IsZero() && endAt.Before(settleUntil))) {
 		return 0, "wake words are settling after unmute"
 	}
 	if !lastHit.IsZero() && now.Sub(lastHit) < Refractory {
@@ -271,21 +274,13 @@ func (d *Detect) ReportAddonWake(addonID, globalID string, score, cutoff float64
 		return 0, "device cannot answer a voice turn right now"
 	}
 
-	margin := score - cutoff
-	if cutoff == 0 {
-		margin = score
-	}
-	hold := g.commands() > 0
-	gate, ok := d.contest.wakeHeard(margin, hold)
-	if !ok {
-		return 0, "a command word was heard more surely"
-	}
-
-	// Atomically verify the slot still holds globalID and stamp refractory so concurrent reports
-	// cannot both slip through inside the 800 ms refractory window.
+	// Atomically verify the slot still holds (addonID, globalID) and stamp refractory before
+	// entering the command-word contest so a losing concurrent report cannot leave a held wake in
+	// contest that suppresses a real command word.
 	d.addonMu.Lock()
-	still := d.addonSlots[slotIdx] != nil && d.addonSlots[slotIdx].ID == globalID
-	if still && !d.addonRefractory[slotIdx].IsZero() && now.Sub(d.addonRefractory[slotIdx]) < Refractory {
+	still := d.addonSlots[slotIdx] != nil && d.addonSlots[slotIdx].ID == globalID && d.addonSlots[slotIdx].Addon == addonID
+	prevHit := d.addonRefractory[slotIdx]
+	if still && !prevHit.IsZero() && now.Sub(prevHit) < Refractory {
 		d.addonMu.Unlock()
 		return 0, "wake word slot is in refractory period"
 	}
@@ -297,6 +292,17 @@ func (d *Detect) ReportAddonWake(addonID, globalID string, score, cutoff float64
 		return 0, "wake word is not selected in any slot"
 	}
 
+	hold := g.commands() > 0
+	gate, ok := d.contest.wakeHeard(addonContestMargin, hold)
+	if !ok {
+		d.addonMu.Lock()
+		if d.addonRefractory[slotIdx].Equal(now) {
+			d.addonRefractory[slotIdx] = prevHit
+		}
+		d.addonMu.Unlock()
+		return 0, "a command word was heard more surely"
+	}
+
 	slog.Info("wake detected", "addon", addonID, "slot", slotIdx+1, "id", globalID,
 		"score", score, "cutoff", cutoff, "tail", model.Tail)
 	if d.direction != nil {
@@ -305,7 +311,7 @@ func (d *Detect) ReportAddonWake(addonID, globalID string, score, cutoff float64
 	if d.score != nil {
 		d.score.Set(float32(score))
 	}
-	g.wakeCrossed(slotIdx, score, cutoff, endAt, endSample, model.Tail)
-	g.trigger(slotIdx, endAt, hold, gate)
+	token := g.wakeCrossed(slotIdx, score, cutoff, endAt, endSample, model.Tail)
+	g.trigger(slotIdx, endAt, token, hold, gate)
 	return slotIdx + 1, ""
 }

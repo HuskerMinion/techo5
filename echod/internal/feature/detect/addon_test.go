@@ -7,7 +7,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/HuskerMinion/techo5/echod/internal/config"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/phone"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/voice"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/wake"
 )
 
@@ -33,8 +35,24 @@ func newAddonDetectRig(t *testing.T) (*Detect, *int) {
 
 // Loading an add-on wake word clears the local engine slot (zero local inference, sliders ignored),
 // marks the slot active for HA and addonhost, and ReconcileAddonWords falls back on drop and
-// restores on re-register without writing state.json.
+// restores on re-register using the real voice.SavedWakeWords without writing state.json.
 func TestAddonSlotLoadFallbackAndRestore(t *testing.T) {
+	statePath := filepath.Join(t.TempDir(), "state.json")
+	config.Use(statePath)
+	if err := config.Set().Wake(0).Choice("addon_w_alexa", "w"); err != nil {
+		t.Fatal(err)
+	}
+	if err := config.Set().Wake(1).ID("hey_jarvis"); err != nil {
+		t.Fatal(err)
+	}
+	if err := config.Set().NoneChosen(false); err != nil {
+		t.Fatal(err)
+	}
+	beforeBytes, err := os.ReadFile(statePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+
 	d, handed := newAddonDetectRig(t)
 	d.lib.SetAddonWords([]wake.Model{{
 		ID:        "addon_w_alexa",
@@ -49,42 +67,33 @@ func TestAddonSlotLoadFallbackAndRestore(t *testing.T) {
 	d.SetSlotsChanged(func() { notified++ })
 
 	// Load add-on word in slot 0 and built-in word in slot 1.
-	accepted := d.load([]string{"addon_w_alexa", "hey_jarvis"})
+	accepted := d.load(voice.SavedWakeWords(d.lib.AssistantModels()))
 	if !slices.Equal(accepted, []string{"addon_w_alexa", "hey_jarvis"}) {
 		t.Fatalf("accepted = %v, want [addon_w_alexa hey_jarvis]", accepted)
 	}
 	if *handed != 1 {
 		t.Fatalf("local engine handed %d models, want 1 (add-on slot must not load into TFLite)", *handed)
 	}
-	if slot, ok := d.AddonSlotOf("addon_w_alexa"); !ok || slot != 1 {
+	if slot, ok := d.AddonSlotOf("w", "addon_w_alexa"); !ok || slot != 1 {
 		t.Fatalf("AddonSlotOf = (%d, %v), want (1, true)", slot, ok)
+	}
+	if slot, ok := d.AddonSlotOf("other", "addon_w_alexa"); ok || slot != 0 {
+		t.Fatalf("AddonSlotOf(wrong owner) = (%d, %v), want (0, false)", slot, ok)
 	}
 	if notified != 1 {
 		t.Fatalf("onSlotsChanged fired %d times, want 1", notified)
 	}
 
 	// Simulate the add-on stopping: its words leave wake.Library, and ReconcileAddonWords falls
-	// back slot 0 to okay_nabu while preserving slot 1.
+	// back slot 0 to okay_nabu while preserving slot 1 via the real voice.SavedWakeWords.
 	d.lib.SetAddonWords(nil)
 	active := slices.Clone(accepted)
-	savedChoice := func() []string {
-		// Mirror voice.SavedWakeWords: slot 0 saved as addon_w_alexa falls back to okay_nabu when
-		// absent from AssistantModels, while slot 1 stays hey_jarvis.
-		avail := d.lib.AssistantModels()
-		out := []string{}
-		if _, ok := wake.Find(avail, "addon_w_alexa"); ok {
-			out = append(out, "addon_w_alexa")
-		} else {
-			out = append(out, "okay_nabu")
-		}
-		out = append(out, "hey_jarvis")
-		return out
-	}
+	savedChoice := func() []string { return voice.SavedWakeWords(d.lib.AssistantModels()) }
 	d.reconcileAddonWords(savedChoice, func() []string { return active }, func(ids []string) { active = ids })
 	if !slices.Equal(active, []string{"okay_nabu", "hey_jarvis"}) {
 		t.Fatalf("after drop active = %v, want [okay_nabu hey_jarvis]", active)
 	}
-	if _, ok := d.AddonSlotOf("addon_w_alexa"); ok {
+	if _, ok := d.AddonSlotOf("w", "addon_w_alexa"); ok {
 		t.Fatal("addon_w_alexa still reported active after fallback")
 	}
 
@@ -100,8 +109,17 @@ func TestAddonSlotLoadFallbackAndRestore(t *testing.T) {
 	if !slices.Equal(active, []string{"addon_w_alexa", "hey_jarvis"}) {
 		t.Fatalf("after restore active = %v, want [addon_w_alexa hey_jarvis]", active)
 	}
-	if slot, ok := d.AddonSlotOf("addon_w_alexa"); !ok || slot != 1 {
+	if slot, ok := d.AddonSlotOf("w", "addon_w_alexa"); !ok || slot != 1 {
 		t.Fatalf("after restore AddonSlotOf = (%d, %v), want (1, true)", slot, ok)
+	}
+
+	// state.json must remain untouched across drop and restore.
+	afterBytes, err := os.ReadFile(statePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(beforeBytes, afterBytes) {
+		t.Fatal("reconcileAddonWords modified state.json")
 	}
 }
 
@@ -144,19 +162,23 @@ func TestReportAddonWakeGatesAndPath(t *testing.T) {
 		callWake:     func() bool { return callWake },
 		stopHang:     func() bool { return false },
 		commands:     func() int { return 0 },
-		wakeCrossed: func(slot int, score, cutoff float64, endAt time.Time, endSample uint64, tail bool) {
+		wakeCrossed: func(slot int, score, cutoff float64, endAt time.Time, endSample uint64, tail bool) uint64 {
 			crossedCount++
 			lastCrossedSample = endSample
 			lastCrossedTail = tail
+			return uint64(crossedCount)
 		},
-		trigger: func(slot int, at time.Time, hold bool, gate func(open func())) {
+		trigger: func(slot int, at time.Time, token uint64, hold bool, gate func(open func())) {
 			triggerCount++
 		},
 	}
 
-	// Unselected word is refused.
+	// Unselected word and wrong add-on owner are refused.
 	if slot, reason := d.ReportAddonWake("w", "addon_w_other", 0.9, 0.5, now, 1000); slot != 0 || reason == "" {
 		t.Fatalf("unselected: got (%d, %q), want refusal", slot, reason)
+	}
+	if slot, reason := d.ReportAddonWake("impostor", "addon_w_alexa", 0.9, 0.5, now, 1000); slot != 0 || reason == "" {
+		t.Fatalf("wrong owner: got (%d, %q), want refusal", slot, reason)
 	}
 
 	// Muted and SoftwareCut are refused.
@@ -171,12 +193,17 @@ func TestReportAddonWakeGatesAndPath(t *testing.T) {
 	}
 	softCut = false
 
-	// Post-unmute settle window is refused until it passes.
+	// Post-unmute settle window is refused both during the window and for delayed reports whose
+	// endAt fell inside the settle window.
 	d.setAddonSettle(2 * time.Second)
+	inSettleAt := now.Add(time.Second)
 	if slot, _ := d.ReportAddonWake("w", "addon_w_alexa", 0.9, 0.5, now, 1000); slot != 0 {
 		t.Fatal("accepted during unmute settle")
 	}
 	now = now.Add(3 * time.Second)
+	if slot, _ := d.ReportAddonWake("w", "addon_w_alexa", 0.9, 0.5, inSettleAt, 1000); slot != 0 {
+		t.Fatal("accepted delayed report whose endAt was before settleUntil")
+	}
 
 	// Listening phase is refused; thinking/replying (turnOpen=true, listening=false) is allowed.
 	listening = true
@@ -220,5 +247,182 @@ func TestReportAddonWakeGatesAndPath(t *testing.T) {
 	now = now.Add(Refractory)
 	if slot, reason := d.ReportAddonWake("w", "addon_w_alexa", 0.95, 0.80, now, 67200); slot != 1 || reason != "" {
 		t.Fatalf("after refractory: got (%d, %q), want (1, \"\")", slot, reason)
+	}
+}
+
+// Reloading saved wake words after a local model is dropped (#692) uses AssistantModels() so an
+// active add-on wake word in the other slot stays loaded and continues accepting reports.
+func TestDroppedModelReloadPreservesAddonSlot(t *testing.T) {
+	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	if err := config.Set().Wake(0).Choice("addon_w_alexa", "w"); err != nil {
+		t.Fatal(err)
+	}
+	if err := config.Set().Wake(1).ID("hey_jarvis"); err != nil {
+		t.Fatal(err)
+	}
+	if err := config.Set().NoneChosen(false); err != nil {
+		t.Fatal(err)
+	}
+
+	d, _ := newAddonDetectRig(t)
+	d.lib.SetAddonWords([]wake.Model{{
+		ID:        "addon_w_alexa",
+		Phrase:    "Alexa (Wake)",
+		Kind:      wake.KindAddon,
+		Addon:     "w",
+		Languages: []string{"en"},
+	}})
+	d.load(voice.SavedWakeWords(d.lib.AssistantModels()))
+
+	// Simulate local slot 1 failing on live audio and being dropped, then reloaded.
+	d.engine.Clear(1)
+	var reloaded []string
+	d.reloadSavedWith(func(ids []string) { reloaded = ids })
+
+	if !slices.Equal(reloaded, []string{"addon_w_alexa", "hey_jarvis"}) {
+		t.Fatalf("reloaded = %v, want [addon_w_alexa hey_jarvis]", reloaded)
+	}
+	if slot, ok := d.AddonSlotOf("w", "addon_w_alexa"); !ok || slot != 1 {
+		t.Fatalf("AddonSlotOf after dropped-model reload = (%d, %v), want (1, true)", slot, ok)
+	}
+
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	d.addonGates = &addonWakeGates{
+		now:          func() time.Time { return now },
+		muted:        func() bool { return false },
+		softwareCut:  func() bool { return false },
+		listening:    func() bool { return false },
+		turnOpen:     func() bool { return false },
+		canAnswer:    func(int) bool { return true },
+		phoneState:   func() phone.State { return phone.State{Phase: phone.Idle} },
+		farEnd:       func() bool { return false },
+		nearOverEcho: func() bool { return false },
+		talkBack:     func() bool { return false },
+		ringing:      func() bool { return false },
+		takes:        func() bool { return false },
+		callWake:     func() bool { return false },
+		stopHang:     func() bool { return false },
+		commands:     func() int { return 0 },
+		wakeCrossed:  func(int, float64, float64, time.Time, uint64, bool) uint64 { return 1 },
+		trigger:      func(int, time.Time, uint64, bool, func(func())) {},
+	}
+	if slot, reason := d.ReportAddonWake("w", "addon_w_alexa", 0.9, 0.5, now, 3200); slot != 1 || reason != "" {
+		t.Fatalf("ReportAddonWake after reload = (%d, %q), want (1, \"\")", slot, reason)
+	}
+}
+
+type closingBackend struct {
+	fake
+	closed *int
+}
+
+func (b *closingBackend) close() {
+	*b.closed++
+}
+
+// Switching slots from local models to add-on wake words closes unused local backends so TECHO5
+// runs zero local inference when no local slot needs that backend.
+func TestAddonSlotClosesUnusedLocalBackend(t *testing.T) {
+	dir := t.TempDir()
+	for _, id := range []string{"okay_nabu", "hey_jarvis"} {
+		if err := os.WriteFile(filepath.Join(dir, id+".tflite"), []byte("model"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	built, closed := 0, 0
+	was := build
+	build = func(wake.Kind) (backend, error) {
+		built++
+		return &closingBackend{fake: fake{loaded: map[string]float64{}}, closed: &closed}, nil
+	}
+	t.Cleanup(func() { build = was })
+
+	busy, _ := fixture(t, warm{0: true, 1: true})
+	d := &Detect{engine: New(2, nil), busy: busy, lib: wake.NewLibrary(dir)}
+	d.lib.SetAddonWords([]wake.Model{{
+		ID: "addon_w_alexa", Phrase: "Alexa (Wake)", Kind: wake.KindAddon, Addon: "w",
+	}})
+
+	// Load one local word -> local backend built.
+	d.load([]string{"okay_nabu"})
+	if built != 1 || closed != 0 || len(d.engine.backends) != 1 {
+		t.Fatalf("after local load: built=%d closed=%d backends=%d", built, closed, len(d.engine.backends))
+	}
+
+	// Replace with add-on word -> local backend closed and removed.
+	d.load([]string{"addon_w_alexa"})
+	if closed != 1 || len(d.engine.backends) != 0 {
+		t.Fatalf("after switching to add-on word: closed=%d backends=%d, want 1 and 0", closed, len(d.engine.backends))
+	}
+
+	// With local word in slot 1 alongside add-on word in slot 0, backend stays open until slot 1 clears.
+	d.load([]string{"okay_nabu", "hey_jarvis"})
+	d.load([]string{"addon_w_alexa", "hey_jarvis"})
+	if closed != 1 || len(d.engine.backends) != 1 {
+		t.Fatalf("with local slot 1 active: closed=%d backends=%d, want 1 and 1", closed, len(d.engine.backends))
+	}
+	d.load([]string{"addon_w_alexa"})
+	if closed != 2 || len(d.engine.backends) != 0 {
+		t.Fatalf("after clearing local slot 1: closed=%d backends=%d, want 2 and 0", closed, len(d.engine.backends))
+	}
+}
+
+// ReportAddonWake uses a fixed contest margin (so an add-on cannot report score=1, cutoff=0 to beat
+// every command word) and stamps refractory before entering contest (so a losing refractory report
+// cannot leave a held wake in contest that suppresses a real command word).
+func TestReportAddonWakeContestFixedMarginAndRefractoryOrder(t *testing.T) {
+	d, _ := newAddonDetectRig(t)
+	d.lib.SetAddonWords([]wake.Model{{
+		ID: "addon_w_alexa", Phrase: "Alexa (Wake)", Kind: wake.KindAddon, Addon: "w",
+	}})
+	d.load([]string{"addon_w_alexa"})
+
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	d.contest.now = func() time.Time { return now }
+	d.contest.after = func(time.Duration, func()) {}
+	d.addonGates = &addonWakeGates{
+		now:          func() time.Time { return now },
+		muted:        func() bool { return false },
+		softwareCut:  func() bool { return false },
+		listening:    func() bool { return false },
+		turnOpen:     func() bool { return false },
+		canAnswer:    func(int) bool { return true },
+		phoneState:   func() phone.State { return phone.State{Phase: phone.Idle} },
+		farEnd:       func() bool { return false },
+		nearOverEcho: func() bool { return false },
+		talkBack:     func() bool { return false },
+		ringing:      func() bool { return false },
+		takes:        func() bool { return false },
+		callWake:     func() bool { return false },
+		stopHang:     func() bool { return false },
+		commands:     func() int { return 1 },
+		wakeCrossed:  func(int, float64, float64, time.Time, uint64, bool) uint64 { return 1 },
+		trigger:      func(int, time.Time, uint64, bool, func(func())) {},
+	}
+
+	// Fixed margin: even with score=1.0 and cutoff=0, a real command word (margin 0.15) beats it.
+	if slot, reason := d.ReportAddonWake("w", "addon_w_alexa", 1.0, 0, now, 1000); slot != 1 || reason != "" {
+		t.Fatalf("first report: got (%d, %q), want accepted", slot, reason)
+	}
+	if !d.contest.commandCrossed(0.15) {
+		t.Fatal("command word with 0.15 margin lost to add-on reporting score=1.0, cutoff=0")
+	}
+
+	// Refractory before contest: simulate a simultaneous winning report stamping refractory right
+	// before the atomic check (inside canAnswer, after the initial unlocked refractory check). The
+	// losing report must fail refractory without planting a held wake in contest, so a weak command
+	// word (0.01) immediately after still wins.
+	now = now.Add(Refractory + time.Second)
+	d.addonGates.canAnswer = func(int) bool {
+		d.addonMu.Lock()
+		d.addonRefractory[0] = now
+		d.addonMu.Unlock()
+		return true
+	}
+	if slot, _ := d.ReportAddonWake("w", "addon_w_alexa", 1.0, 0, now, 2000); slot != 0 {
+		t.Fatal("losing simultaneous report inside refractory was accepted")
+	}
+	if !d.contest.commandCrossed(0.01) {
+		t.Fatal("losing refractory report left a held wake in contest that suppressed a command word")
 	}
 }

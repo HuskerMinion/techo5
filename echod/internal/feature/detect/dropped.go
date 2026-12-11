@@ -76,9 +76,13 @@ func (d *Detect) addWakeProblem(s string) {
 // the load lock, so a choice made in Home Assistant at the same moment is not overwritten with the one it
 // replaced.
 func (d *Detect) reloadSaved() {
+	d.reloadSavedWith(voice.Get().SetActiveWakeWords)
+}
+
+func (d *Detect) reloadSavedWith(setActive func([]string)) {
 	d.loading.Lock()
 	defer d.loading.Unlock()
 	d.refused = nil
-	ids := voice.SavedWakeWords(d.library().Ours())
-	voice.Get().SetActiveWakeWords(d.loadLocked(ids))
+	ids := voice.SavedWakeWords(d.library().AssistantModels())
+	setActive(d.loadLocked(ids))
 }

@@ -34,11 +34,11 @@ type wakeDevice struct {
 	lib           *wake.Library
 	reconcile     func()
 	activeSlots   func() [wakeword.Slots]*wake.Model
-	slotOf        func(globalID string) (int, bool)
+	slotOf        func(addonID, globalID string) (int, bool)
 	report        func(addonID, globalID string, score, cutoff float64, endAt time.Time, endSample uint64) (int, string)
 	setOnChanged  func(func())
 	reconnect     func()
-	savedSlotIDs  func() []string
+	savedSlots    func() []config.WakeWord
 	clearSlotID   func(slot int) error
 	reconnectWait time.Duration
 }
@@ -73,21 +73,16 @@ func (h *Host) startWake() {
 		activeSlots: func() [wakeword.Slots]*wake.Model {
 			return detect.Get().AddonActiveSlots()
 		},
-		slotOf: func(globalID string) (int, bool) {
-			return detect.Get().AddonSlotOf(globalID)
+		slotOf: func(addonID, globalID string) (int, bool) {
+			return detect.Get().AddonSlotOf(addonID, globalID)
 		},
 		report: func(addonID, globalID string, score, cutoff float64, endAt time.Time, endSample uint64) (int, string) {
 			return detect.Get().ReportAddonWake(addonID, globalID, score, cutoff, endAt, endSample)
 		},
 		setOnChanged: func(fn func()) { detect.Get().SetSlotsChanged(fn) },
 		reconnect:    func() { wakeword.ReconnectWhenIdle() },
-		savedSlotIDs: func() []string {
-			words := config.Get().Wake.Words
-			out := make([]string, len(words))
-			for i, w := range words {
-				out[i] = w.ID
-			}
-			return out
+		savedSlots: func() []config.WakeWord {
+			return config.Get().Wake.Words
 		},
 		clearSlotID: func(slot int) error {
 			return config.Set().Wake(slot).ID("")
@@ -128,12 +123,20 @@ func (w *hostWake) Register(addonID string, req addonapi.WakeRegister) (addonapi
 	globalID := addonapi.WakeWordID(addonID, req.ID)
 	phrase := fmt.Sprintf("%s (%s)", req.Phrase, w.addonDisplayName(addonID))
 
-	// Check case-folded collision against disk models outside w.mu.
+	// Check case-folded collision against disk models and saved-slot ownership outside w.mu.
 	if w.dev.lib != nil {
 		for _, m := range w.dev.lib.Ours() {
 			if strings.EqualFold(m.Phrase, phrase) {
 				return addonapi.WakeRegisterResult{}, addonapi.Errorf(addonapi.CodeBadRequest,
 					"wake word phrase %q is already in use", phrase)
+			}
+		}
+	}
+	if w.dev.savedSlots != nil {
+		for _, sw := range w.dev.savedSlots() {
+			if sw.ID == globalID && sw.Addon != "" && sw.Addon != addonID {
+				return addonapi.WakeRegisterResult{}, addonapi.Errorf(addonapi.CodeBadRequest,
+					"that wake word id is taken by another add-on")
 			}
 		}
 	}
@@ -168,7 +171,7 @@ func (w *hostWake) Register(addonID string, req addonapi.WakeRegister) (addonapi
 			if e.globalID == globalID {
 				w.mu.Unlock()
 				return addonapi.WakeRegisterResult{}, addonapi.Errorf(addonapi.CodeBadRequest,
-					"wake word id %q is already registered by another add-on", globalID)
+					"that wake word id is taken by another add-on")
 			}
 			if strings.EqualFold(e.phrase, phrase) {
 				w.mu.Unlock()
@@ -198,7 +201,7 @@ func (w *hostWake) Register(addonID string, req addonapi.WakeRegister) (addonapi
 	var slot int
 	var active bool
 	if w.dev.slotOf != nil {
-		slot, active = w.dev.slotOf(globalID)
+		slot, active = w.dev.slotOf(addonID, globalID)
 	}
 	return addonapi.WakeRegisterResult{
 		ID:         req.ID,
@@ -245,7 +248,7 @@ func (w *hostWake) Status(addonID string) addonapi.WakeStatus {
 		var slot int
 		var active bool
 		if w.dev.slotOf != nil {
-			slot, active = w.dev.slotOf(e.globalID)
+			slot, active = w.dev.slotOf(addonID, e.globalID)
 		}
 		out.Words = append(out.Words, addonapi.WakeWordStatus{
 			ID:         e.localID,
@@ -432,18 +435,19 @@ func (w *hostWake) scheduleReconnect() {
 	w.mu.Unlock()
 }
 
-// wakeClearSaved removes any saved state.json wake word slots belonging to addonID (used only when
-// the add-on is removed or updated without wake.detect). Writes nothing if no slot matches.
+// wakeClearSaved removes any saved state.json wake word slots owned by addonID (used only when
+// the add-on is removed or updated without wake.detect). Matches by the recorded Addon owner
+// rather than by ID prefix so an add-on like "custom" can never clear "custom-wake"'s slot. Writes
+// nothing if no slot matches.
 func (h *Host) wakeClearSaved(addonID string) {
 	w := h.wake
-	if w == nil || w.dev.savedSlotIDs == nil || w.dev.clearSlotID == nil {
+	if w == nil || w.dev.savedSlots == nil || w.dev.clearSlotID == nil {
 		return
 	}
-	prefix := addonapi.WakePrefix + strings.ReplaceAll(addonID, "-", "_") + "_"
-	saved := w.dev.savedSlotIDs()
+	saved := w.dev.savedSlots()
 	cleared := false
-	for slot, id := range saved {
-		if strings.HasPrefix(id, prefix) {
+	for slot, sw := range saved {
+		if sw.Addon != "" && sw.Addon == addonID {
 			if err := w.dev.clearSlotID(slot); err != nil {
 				slog.Warn("addonhost: clearing removed add-on wake word failed", "addon", addonID, "slot", slot+1, "err", err)
 				continue

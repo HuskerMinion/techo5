@@ -888,3 +888,33 @@ func TestClaimsRefuseTailnetAndCGNATPeers(t *testing.T) {
 		t.Error("claimControl allowed a tailnet address outside the 100.64.1.0/24 home LAN")
 	}
 }
+
+// WokeAddon passes its exact crossing token when this device wins and drops the crossing at once
+// when another device wins the claim.
+func TestWokeAddonTokenAndDropOnLoss(t *testing.T) {
+	h := newHouse(t)
+	var wonTokens []uint64
+	var dropped []uint64
+	h.n.wokeAddonClear = func(_ int, _ time.Time, _ float64, _ time.Time, _ bool, token uint64) {
+		wonTokens = append(wonTokens, token)
+	}
+	h.n.dropCrossing = func(_ int, token uint64) {
+		dropped = append(dropped, token)
+	}
+
+	// Lost to a stronger peer claim -> crossing dropped, turn not opened.
+	h.n.WokeAddon(0, h.now, 42, false, nil)
+	h.claimFrom("Kitchen", 30)
+	h.wait(300 * time.Millisecond)
+	if len(dropped) != 1 || dropped[0] != 42 || len(wonTokens) != 0 {
+		t.Fatalf("on loss: dropped=%v won=%v, want dropped=[42] won=[]", dropped, wonTokens)
+	}
+
+	// Won -> exact token passed to wokeAddonClear, nothing dropped.
+	h.wait(kept + time.Second)
+	h.n.WokeAddon(0, h.now, 43, false, nil)
+	h.wait(300 * time.Millisecond)
+	if len(wonTokens) != 1 || wonTokens[0] != 43 || len(dropped) != 1 {
+		t.Fatalf("on win: dropped=%v won=%v, want dropped=[42] won=[43]", dropped, wonTokens)
+	}
+}

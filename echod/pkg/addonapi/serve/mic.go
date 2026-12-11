@@ -41,12 +41,23 @@ var micWriteWithin = 5 * time.Second
 // generation fence check and socket write.
 var micBeforeWrite atomic.Pointer[func()]
 
+// micMeta carries the sequence number and capture metadata for one queued micRing frame so
+// serveMicConn records the frame in seqRing only when it is actually written to mic.sock, and only
+// when PushMicFrameAt supplied a real sample position (hasPos == true).
+type micMeta struct {
+	seq       uint64
+	samplePos uint64
+	at        time.Time
+	hasPos    bool
+}
+
 // micRing is a bounded, non-blocking ring buffer of addonapi.MicRingFrames (16) encoded room audio
 // packets (~10 KB, zero per-frame heap allocations). Push never blocks: when full, the incoming
 // frame is dropped and the add-on sees a gap in MicFrame.Seq.
 type micRing struct {
 	mu      sync.Mutex
 	buf     [addonapi.MicRingFrames][addonapi.MicPacketSize]byte
+	meta    [addonapi.MicRingFrames]micMeta
 	head    int
 	count   int
 	gen     uint64
@@ -62,6 +73,11 @@ func newMicRing() *micRing {
 // push encodes one 20 ms frame into the ring without blocking. Returns false when the ring is full
 // or closed.
 func (r *micRing) push(seq uint64, flags uint16, samples []int16) bool {
+	return r.pushAt(seq, flags, samples, 0, time.Time{}, false)
+}
+
+// pushAt encodes one 20 ms frame with optional sample-position metadata into the ring without blocking.
+func (r *micRing) pushAt(seq uint64, flags uint16, samples []int16, samplePos uint64, at time.Time, hasPos bool) bool {
 	r.mu.Lock()
 	if r.closed {
 		r.mu.Unlock()
@@ -80,6 +96,7 @@ func (r *micRing) push(seq uint64, flags uint16, samples []int16) bool {
 	for i, s := range samples {
 		binary.LittleEndian.PutUint16(dst[addonapi.MicHeaderSize+2*i:], uint16(s))
 	}
+	r.meta[tail] = micMeta{seq: seq, samplePos: samplePos, at: at, hasPos: hasPos}
 	r.count++
 	r.mu.Unlock()
 	select {
@@ -93,18 +110,24 @@ func (r *micRing) push(seq uint64, flags uint16, samples []int16) bool {
 // time. The writer re-checks current(gen) right before writing to mic.sock so a packet popped just
 // before drain() or close() is dropped rather than written after a mute or mic.stop.
 func (r *micRing) pop(dst *[addonapi.MicPacketSize]byte) (gen uint64, ok, closed bool) {
+	_, gen, ok, closed = r.popMeta(dst)
+	return gen, ok, closed
+}
+
+func (r *micRing) popMeta(dst *[addonapi.MicPacketSize]byte) (meta micMeta, gen uint64, ok, closed bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.closed {
-		return 0, false, true
+		return micMeta{}, 0, false, true
 	}
 	if r.count == 0 {
-		return r.gen, false, false
+		return micMeta{}, r.gen, false, false
 	}
 	*dst = r.buf[r.head]
+	meta = r.meta[r.head]
 	r.head = (r.head + 1) % addonapi.MicRingFrames
 	r.count--
-	return r.gen, true, false
+	return meta, r.gen, true, false
 }
 
 // current reports whether the ring is still open and has not been drained since gen was popped.
@@ -312,19 +335,25 @@ func (s *Server) MicDrain() {
 
 // PushMicFrame enqueues one 20 ms frame (320 samples at 16 kHz mono) to every add-on currently
 // receiving room audio. It never blocks on socket I/O and drops frames for any add-on whose
-// 16-frame ring is full. While muted, it does nothing.
+// 16-frame ring is full. While muted, it does nothing. Because no history sample position is
+// supplied, frames pushed via PushMicFrame are not recorded in seqRing for wake.report.
 func (s *Server) PushMicFrame(samples []int16, flags uint16) {
-	s.PushMicFrameAt(samples, flags, 0, s.Now())
+	s.pushMicFrame(samples, flags, 0, time.Time{}, false)
 }
 
 // PushMicFrameAt enqueues one 20 ms frame tagged with its monotonic history sample position and
-// capture time so wake.report can map mic.sock sequence numbers back to exact PCM boundaries.
+// capture time so wake.report can map mic.sock sequence numbers back to exact PCM boundaries once
+// the frame is written to mic.sock.
 func (s *Server) PushMicFrameAt(samples []int16, flags uint16, samplePos uint64, capturedAt time.Time) {
-	if len(samples) != addonapi.MicFrameSamples {
-		return
-	}
 	if capturedAt.IsZero() {
 		capturedAt = s.Now()
+	}
+	s.pushMicFrame(samples, flags, samplePos, capturedAt, true)
+}
+
+func (s *Server) pushMicFrame(samples []int16, flags uint16, samplePos uint64, capturedAt time.Time, hasPos bool) {
+	if len(samples) != addonapi.MicFrameSamples {
+		return
 	}
 	s.mu.Lock()
 	if s.micMuted {
@@ -336,8 +365,8 @@ func (s *Server) PushMicFrameAt(samples []int16, flags uint16, samplePos uint64,
 			continue
 		}
 		a.mic.seq++
-		if a.mic.ring != nil && a.mic.ring.push(a.mic.seq, flags, samples) {
-			a.mic.seqRing.record(a.mic.seq, samplePos, capturedAt)
+		if a.mic.ring != nil {
+			a.mic.ring.pushAt(a.mic.seq, flags, samples, samplePos, capturedAt, hasPos)
 		}
 	}
 	s.mu.Unlock()
@@ -534,7 +563,7 @@ func (s *Server) serveMicConn(a *addon, nc net.Conn) {
 	var pkt [addonapi.MicPacketSize]byte
 	for {
 		for {
-			gen, ok, closed := ring.pop(&pkt)
+			meta, rgen, ok, closed := ring.popMeta(&pkt)
 			if closed {
 				return
 			}
@@ -545,7 +574,17 @@ func (s *Server) serveMicConn(a *addon, nc net.Conn) {
 				(*hook)()
 			}
 			_ = nc.SetWriteDeadline(time.Now().Add(micWriteWithin))
-			if !ring.current(gen) {
+			if meta.hasPos {
+				s.mu.Lock()
+				still := a.mic.connGen == gen && ring.current(rgen) && a.mic.flowing && !s.micMuted
+				if still {
+					a.mic.seqRing.record(meta.seq, meta.samplePos, meta.at)
+				}
+				s.mu.Unlock()
+				if !still {
+					continue
+				}
+			} else if !ring.current(rgen) {
 				continue
 			}
 			if _, err := nc.Write(pkt[:]); err != nil {

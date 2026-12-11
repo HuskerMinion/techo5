@@ -1,6 +1,8 @@
 package serve
 
 import (
+	"context"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -445,7 +447,16 @@ func TestWakeRateLimitsActiveAndDrop(t *testing.T) {
 	// Reconnect before closing the first connection does not drop the add-on's words.
 	c2 := r.dial()
 	c.Close()
-	time.Sleep(50 * time.Millisecond)
+	waitConn := time.Now().Add(3 * time.Second)
+	for time.Now().Before(waitConn) && r.s.Connected("detector") != 1 {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if got := r.s.Connected("detector"); got != 1 {
+		t.Fatalf("Connected = %d, want 1 after closing first connection", got)
+	}
+	if _, err := c2.WakeStatus(cctx); err != nil {
+		t.Fatalf("c2 WakeStatus after closing first connection: %v", err)
+	}
 	if wk.dropCount() != 0 {
 		t.Fatalf("closing first of two connections dropped wake words (%d drops)", wk.dropCount())
 	}
@@ -460,4 +471,405 @@ func TestWakeRateLimitsActiveAndDrop(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	t.Fatalf("dropCount = %d, want 1 after last connection closed", wk.dropCount())
+}
+
+// PushMicFrame (unknown sample position) never records sequence entries for wake.report, and
+// PushMicFrameAt records entries only when written to mic.sock so queued/unwritten frames are
+// refused as future sequence numbers.
+func TestWakeReportRejectsUnknownPosAndQueuedFrames(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("the API refuses root")
+	}
+	r := newRig(t, micGrant("detector", addonapi.CapMicListen, addonapi.CapWakeDetect))
+	t.Cleanup(func() { r.s.Close("detector") })
+	r.freeze()
+	r.s.SetMic(&stubMic{})
+	wk := newStubWake()
+	r.s.SetWake(wk)
+
+	c := r.dial()
+	cctx := ctx(t)
+	if _, err := c.WakeRegister(cctx, addonapi.WakeRegister{ID: "jarvis", Phrase: "Hey Jarvis"}); err != nil {
+		t.Fatal(err)
+	}
+
+	micPath := filepath.Join(filepath.Dir(r.path), addonapi.MicSocketName)
+	mc, err := addonapi.DialMic(cctx, micPath)
+	if err != nil {
+		t.Fatalf("DialMic: %v", err)
+	}
+	t.Cleanup(func() { mc.Close() })
+	waitMicRing(t, r.s, "detector")
+	if _, err := c.MicStart(cctx); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. PushMicFrame does not supply a sample position, so wake.report must refuse its seq.
+	r.s.PushMicFrame(makeFrame(1), 0)
+	f1, err := mc.ReadFrame()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.WakeReport(cctx, addonapi.WakeReport{ID: "jarvis", Seq: f1.Seq, Score: 0.9}); addonapi.CodeOf(err) != addonapi.CodeBadRequest {
+		t.Fatalf("PushMicFrame seq %d: got %v, want bad_request", f1.Seq, err)
+	}
+
+	// 2. PushMicFrameAt records only on write: pause serveMicConn before write, push two frames
+	// (seq 2 popped-but-unwritten, seq 3 still queued in micRing), and verify both are refused.
+	popped := make(chan struct{})
+	release := make(chan struct{})
+	var popOnce, relOnce sync.Once
+	relFn := func() { relOnce.Do(func() { close(release) }) }
+	t.Cleanup(relFn)
+	hook := func() {
+		popOnce.Do(func() {
+			micBeforeWrite.Store(nil)
+			close(popped)
+			<-release
+		})
+	}
+	micBeforeWrite.Store(&hook)
+	t.Cleanup(func() { micBeforeWrite.Store(nil) })
+
+	r.advance(5 * time.Second)
+	ts2 := r.now()
+	r.s.PushMicFrameAt(makeFrame(2), 0, 320, ts2)
+	select {
+	case <-popped:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for serveMicConn to pop frame 2")
+	}
+	ts3 := ts2.Add(20 * time.Millisecond)
+	r.s.PushMicFrameAt(makeFrame(3), 0, 640, ts3)
+
+	if _, err := c.WakeReport(cctx, addonapi.WakeReport{ID: "jarvis", Seq: 2, Score: 0.9}); addonapi.CodeOf(err) != addonapi.CodeBadRequest {
+		t.Fatalf("unwritten popped seq 2: got %v, want bad_request", err)
+	}
+	if _, err := c.WakeReport(cctx, addonapi.WakeReport{ID: "jarvis", Seq: 3, Score: 0.9}); addonapi.CodeOf(err) != addonapi.CodeBadRequest {
+		t.Fatalf("queued seq 3: got %v, want bad_request", err)
+	}
+
+	// Release the writer, read both written frames, and verify seq 3 is now accepted.
+	relFn()
+	if _, err := mc.ReadFrame(); err != nil {
+		t.Fatal(err)
+	}
+	f3, err := mc.ReadFrame()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f3.Seq != 3 {
+		t.Fatalf("got seq %d, want 3", f3.Seq)
+	}
+	r.advance(2 * time.Second) // refill one wake.report token while staying within 4 s freshness of ts3
+	if res, err := c.WakeReport(cctx, addonapi.WakeReport{ID: "jarvis", Seq: f3.Seq, Score: 0.9}); err != nil || !res.Accepted {
+		t.Fatalf("written seq %d: res=%+v err=%v", f3.Seq, res, err)
+	}
+}
+
+// Frame-count staleness: a frame more than WakeFreshnessFrames (200) behind latestSeq is refused
+// even when its wall-clock age is still well under WakeFreshness (4 s).
+func TestWakeReportFrameCountStaleness(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("the API refuses root")
+	}
+	r := newRig(t, micGrant("detector", addonapi.CapMicListen, addonapi.CapWakeDetect))
+	t.Cleanup(func() { r.s.Close("detector") })
+	r.freeze()
+	r.s.SetMic(&stubMic{})
+	r.s.SetWake(newStubWake())
+
+	c := r.dial()
+	cctx := ctx(t)
+	if _, err := c.WakeRegister(cctx, addonapi.WakeRegister{ID: "jarvis", Phrase: "Hey Jarvis"}); err != nil {
+		t.Fatal(err)
+	}
+	micPath := filepath.Join(filepath.Dir(r.path), addonapi.MicSocketName)
+	mc, err := addonapi.DialMic(cctx, micPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { mc.Close() })
+	waitMicRing(t, r.s, "detector")
+	if _, err := c.MicStart(cctx); err != nil {
+		t.Fatal(err)
+	}
+
+	total := addonapi.WakeFreshnessFrames + 5 // 205 frames, ~205 ms wall-clock span (< 4 s)
+	var latest uint64
+	for i := range total {
+		r.advance(time.Millisecond)
+		r.s.PushMicFrameAt(makeFrame(int16(i)), 0, uint64(i)*addonapi.MicFrameSamples, r.now())
+		f, err := mc.ReadFrame()
+		if err != nil {
+			t.Fatalf("ReadFrame %d: %v", i, err)
+		}
+		latest = f.Seq
+	}
+
+	// Seq 1 is 204 frames behind latest (> 200) -> refused on the frame-count branch.
+	if _, err := c.WakeReport(cctx, addonapi.WakeReport{ID: "jarvis", Seq: 1, Score: 0.9}); addonapi.CodeOf(err) != addonapi.CodeBadRequest || !strings.Contains(err.Error(), "frames") {
+		t.Fatalf("stale frame-count seq 1: got %v, want bad_request naming frames", err)
+	}
+
+	// Exactly WakeFreshnessFrames behind latest -> accepted.
+	boundary := latest - uint64(addonapi.WakeFreshnessFrames)
+	if res, err := c.WakeReport(cctx, addonapi.WakeReport{ID: "jarvis", Seq: boundary, Score: 0.9}); err != nil || !res.Accepted {
+		t.Fatalf("boundary seq %d: res=%+v err=%v", boundary, res, err)
+	}
+}
+
+// When mic.sock drops frames because an add-on falls behind, dropped sequence numbers are refused
+// and subsequent frames still map to their exact true sample position in the device's PCM stream.
+func TestWakeReportSlicingAcrossDroppedMicFrames(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("the API refuses root")
+	}
+	r := newRig(t, micGrant("detector", addonapi.CapMicListen, addonapi.CapWakeDetect))
+	t.Cleanup(func() { r.s.Close("detector") })
+	r.freeze()
+	r.s.SetMic(&stubMic{})
+	wk := newStubWake()
+	r.s.SetWake(wk)
+
+	c := r.dial()
+	cctx := ctx(t)
+	if _, err := c.WakeRegister(cctx, addonapi.WakeRegister{ID: "jarvis", Phrase: "Hey Jarvis"}); err != nil {
+		t.Fatal(err)
+	}
+	micPath := filepath.Join(filepath.Dir(r.path), addonapi.MicSocketName)
+	mc, err := addonapi.DialMic(cctx, micPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { mc.Close() })
+	connRing := waitMicRing(t, r.s, "detector")
+	if _, err := c.MicStart(cctx); err != nil {
+		t.Fatal(err)
+	}
+
+	// Build a continuous 24-frame PCM stream where frame i is filled with int16(1000+i).
+	const totalFrames = 24
+	pcm := make([]int16, totalFrames*addonapi.MicFrameSamples)
+	frameOf := func(i int) []int16 {
+		s := pcm[i*addonapi.MicFrameSamples : (i+1)*addonapi.MicFrameSamples]
+		for j := range s {
+			s[j] = int16(1000 + i)
+		}
+		return s
+	}
+
+	// Pause the writer on frame 0 (seq 1) so frames 1..20 overflow the 16-frame micRing and drop 4.
+	popped := make(chan struct{})
+	release := make(chan struct{})
+	var popOnce, relOnce sync.Once
+	relFn := func() { relOnce.Do(func() { close(release) }) }
+	t.Cleanup(relFn)
+	hook := func() {
+		popOnce.Do(func() {
+			micBeforeWrite.Store(nil)
+			close(popped)
+			<-release
+		})
+	}
+	micBeforeWrite.Store(&hook)
+	t.Cleanup(func() { micBeforeWrite.Store(nil) })
+
+	r.s.PushMicFrameAt(frameOf(0), 0, 0, r.now())
+	select {
+	case <-popped:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for writer to pop frame 0")
+	}
+	for i := 1; i <= 20; i++ {
+		r.advance(20 * time.Millisecond)
+		r.s.PushMicFrameAt(frameOf(i), 0, uint64(i)*addonapi.MicFrameSamples, r.now())
+	}
+	if dropped := connRing.droppedCount(); dropped != 4 {
+		t.Fatalf("dropped = %d, want 4", dropped)
+	}
+	relFn()
+
+	// Drain the 17 delivered frames (seq 1..17).
+	for i := range 17 {
+		f, err := mc.ReadFrame()
+		if err != nil {
+			t.Fatalf("ReadFrame %d: %v", i, err)
+		}
+		if f.Seq != uint64(i+1) {
+			t.Fatalf("frame %d seq = %d, want %d", i, f.Seq, i+1)
+		}
+	}
+
+	// Push frames 21..23 (seq 22..24) after the 4 dropped frames (seq 18..21).
+	var postDrop addonapi.MicFrame
+	for i := 21; i < totalFrames; i++ {
+		r.advance(20 * time.Millisecond)
+		r.s.PushMicFrameAt(frameOf(i), 0, uint64(i)*addonapi.MicFrameSamples, r.now())
+		f, err := mc.ReadFrame()
+		if err != nil {
+			t.Fatalf("ReadFrame post-drop %d: %v", i, err)
+		}
+		if i == 21 {
+			postDrop = f
+		}
+	}
+	if postDrop.Seq != 22 {
+		t.Fatalf("first post-drop seq = %d, want 22", postDrop.Seq)
+	}
+
+	// Dropped seq 18 is refused.
+	if _, err := c.WakeReport(cctx, addonapi.WakeReport{ID: "jarvis", Seq: 18, Score: 0.9}); addonapi.CodeOf(err) != addonapi.CodeBadRequest {
+		t.Fatalf("dropped seq 18: got %v, want bad_request", err)
+	}
+
+	// Post-drop seq 22 at offset 160 resolves to true sample 21*320 + 160 with zero drift.
+	res, err := c.WakeReport(cctx, addonapi.WakeReport{ID: "jarvis", Seq: postDrop.Seq, Offset: addonapi.WakeOffset(160), Score: 0.9})
+	if err != nil || !res.Accepted {
+		t.Fatalf("post-drop report: res=%+v err=%v", res, err)
+	}
+	rep, _ := wk.lastReport()
+	wantSample := uint64(21*addonapi.MicFrameSamples + 160)
+	if rep.EndSample != wantSample {
+		t.Fatalf("EndSample = %d, want %d", rep.EndSample, wantSample)
+	}
+	sliced := pcm[rep.EndSample:]
+	if sliced[0] != 1021 || sliced[159] != 1021 || sliced[160] != 1022 {
+		t.Fatalf("sliced PCM boundary = [%d, ..., %d, %d], want [1021, ..., 1021, 1022]", sliced[0], sliced[159], sliced[160])
+	}
+}
+
+// 20 wake rate-limit strikes within strikeWindow disconnect and ban the add-on for banFor.
+func TestWakeRateLimitBan(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("the API refuses root")
+	}
+	r := newRig(t, micGrant("detector", addonapi.CapMicListen, addonapi.CapWakeDetect))
+	t.Cleanup(func() { r.s.Close("detector") })
+	r.freeze()
+	r.s.SetMic(&stubMic{})
+	r.s.SetWake(newStubWake())
+
+	c := r.dial()
+	cctx := ctx(t)
+
+	// Drain WakeRegisterBurst (8).
+	for i := range addonapi.WakeRegisterBurst {
+		ch := rune('a' + i)
+		id := string(ch) + "_word"
+		if _, err := c.WakeRegister(cctx, addonapi.WakeRegister{ID: id, Phrase: "Word " + id}); err != nil {
+			t.Fatalf("burst register %d: %v", i, err)
+		}
+	}
+
+	// Send strikeLimit (20) more wake.register calls spaced 100 ms apart so the 20 req/s connection
+	// bucket never trips while the 1-per-5s wake.register bucket stays empty and issues 20 strikes.
+	for i := range int(strikeLimit.Load()) {
+		r.advance(100 * time.Millisecond)
+		_, err := c.WakeRegister(cctx, addonapi.WakeRegister{ID: "over", Phrase: "Over"})
+		if i < int(strikeLimit.Load())-1 && addonapi.CodeOf(err) != addonapi.CodeRateLimited {
+			t.Fatalf("strike %d: got %v, want rate_limited", i+1, err)
+		}
+	}
+
+	select {
+	case <-c.Done():
+	case <-time.After(3 * time.Second):
+		t.Fatal("add-on was not disconnected after 20 wake rate-limit strikes")
+	}
+	if _, banned := r.s.Banned("detector"); !banned {
+		t.Fatal("add-on is not marked banned after 20 wake strikes")
+	}
+	if _, err := addonapi.Dial(cctx, r.path); err == nil {
+		t.Fatal("banned add-on was allowed to reconnect")
+	}
+	r.advance(banFor + time.Second)
+	if _, banned := r.s.Banned("detector"); banned {
+		t.Fatal("add-on stayed banned past banFor")
+	}
+}
+
+type wakeLogEntry struct {
+	msg   string
+	attrs map[string]any
+}
+
+type wakeLogHandler struct {
+	mu      sync.Mutex
+	entries []wakeLogEntry
+}
+
+func (h *wakeLogHandler) Enabled(context.Context, slog.Level) bool { return true }
+
+func (h *wakeLogHandler) Handle(_ context.Context, rec slog.Record) error {
+	attrs := map[string]any{}
+	rec.Attrs(func(a slog.Attr) bool {
+		attrs[a.Key] = a.Value.Any()
+		return true
+	})
+	h.mu.Lock()
+	h.entries = append(h.entries, wakeLogEntry{msg: rec.Message, attrs: attrs})
+	h.mu.Unlock()
+	return nil
+}
+
+func (h *wakeLogHandler) WithAttrs([]slog.Attr) slog.Handler { return h }
+func (h *wakeLogHandler) WithGroup(string) slog.Handler      { return h }
+
+func (h *wakeLogHandler) matching(msg string) []wakeLogEntry {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	var out []wakeLogEntry
+	for _, e := range h.entries {
+		if e.msg == msg {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
+// Repeated wake.report refusals are throttled to at most one warning log line per logEvery (1 m)
+// per add-on and reason, reporting left_out_since_last on the next logged line.
+func TestWakeRefusalLoggingThrottled(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("the API refuses root")
+	}
+	handler := &wakeLogHandler{}
+	prev := slog.Default()
+	slog.SetDefault(slog.New(handler))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+
+	r := newRig(t, micGrant("detector", addonapi.CapMicListen, addonapi.CapWakeDetect))
+	t.Cleanup(func() { r.s.Close("detector") })
+	r.freeze()
+	r.s.SetMic(&stubMic{})
+	r.s.SetWake(newStubWake())
+
+	c := r.dial()
+	cctx := ctx(t)
+
+	const msg = "addonapi: invalid wake.report refused"
+	for i := range 5 {
+		if i > 0 {
+			r.advance(3 * time.Second)
+		}
+		if _, err := c.WakeReport(cctx, addonapi.WakeReport{ID: "jarvis", Seq: 999, Score: 0.9}); addonapi.CodeOf(err) != addonapi.CodeBadRequest {
+			t.Fatalf("refused report %d: got %v, want bad_request", i, err)
+		}
+	}
+	if got := handler.matching(msg); len(got) != 1 {
+		t.Fatalf("logged %d refusal lines within logEvery, want 1", len(got))
+	}
+
+	r.advance(logEvery + time.Second)
+	if _, err := c.WakeReport(cctx, addonapi.WakeReport{ID: "jarvis", Seq: 999, Score: 0.9}); addonapi.CodeOf(err) != addonapi.CodeBadRequest {
+		t.Fatalf("refused report after logEvery: got %v, want bad_request", err)
+	}
+	got := handler.matching(msg)
+	if len(got) != 2 {
+		t.Fatalf("logged %d refusal lines after logEvery, want 2", len(got))
+	}
+	if suppressed, ok := got[1].attrs["left_out_since_last"].(int64); !ok || suppressed != 4 {
+		t.Fatalf("left_out_since_last = %v (%T), want int64(4)", got[1].attrs["left_out_since_last"], got[1].attrs["left_out_since_last"])
+	}
 }
