@@ -3667,7 +3667,7 @@ button, and the Echo Input has only its action and mute buttons. The device acts
 Add-ons are programs others have made for TECHO5, such as
 [techo5-plex](https://github.com/HuskerMinion/techo5-plex), which makes a Show a player in Plex apps.
 They run on the device from userdata, so they outlast updates, and are installed, updated and removed
-on the setup page's **Add-ons** card (**System** tab). The card has three parts:
+on the setup page's **Add-ons** card (**System** tab). The card has four parts:
 
 - **Available:** the add-ons in TECHO5's catalog, each with its author, what it does, its version and
   the TECHO5 version it needs, a link to its own page, and what it asks for: the network ports it needs
@@ -3679,6 +3679,8 @@ on the setup page's **Add-ons** card (**System** tab). The card has three parts:
 - **Installed:** whether each one is running, how much it writes to the device's storage a day,
   **Start** and **Stop**, the last lines of its log, **Update** when the catalog has a newer version,
   **Remove**, and a link to its own page if it has one.
+- **Install your own add-on:** for an add-on that isn't in the catalog, from the address of its entry
+  ([Your own add-ons](#your-own-add-ons), below).
 - **Found on this device, not from the catalog:** programs started by hand from `rc.local` (below).
 
 Some companions run beside Home Assistant rather than on the device, and aren't on this card.
@@ -3713,7 +3715,8 @@ install is refused and the summary is asked for again.
 
 How the device runs them:
 
-- **Only from the catalog.** The catalog (`catalog.json` in
+- **Only from the catalog**, or an entry you give yourself ([Your own add-ons](#your-own-add-ons)).
+  The catalog (`catalog.json` in
   [techo5-addons](https://github.com/HuskerMinion/techo5-addons), published as `catalog-v2.json` and
   `catalog.json`, below) is signed with the
   same key as TECHO5's own releases, over text of its own so it can never pass for a firmware manifest,
@@ -3777,6 +3780,81 @@ The Echo Show builds (Show 8 2nd gen and Skylight included), the Echo Spot and t
 add-ons; a Dot only while it runs TECHO5's Linux, not Fire OS. TECHO5 Panel doesn't: Android 10 and
 later don't let an app run programs it downloads, and its setup page says so in a line instead of the
 card.
+
+#### Your own add-ons
+
+**Install your own add-on**, on the same card, installs an add-on that isn't in the catalog: one you
+are writing, or one you want to try before asking for a listing
+([#966](https://github.com/HuskerMinion/techo5/issues/966)). You give it the address of the add-on's
+**entry**: one add-on written exactly as the catalog lists one (the same fields as an entry of
+`catalog.json` in [techo5-addons](https://github.com/HuskerMinion/techo5-addons)), hosted anywhere,
+your GitHub releases for example:
+
+```json
+{
+  "id": "my-addon",
+  "name": "My add-on",
+  "author": "you",
+  "summary": "What it does, in a line.",
+  "repo": "https://github.com/you/my-addon",
+  "versions": [{
+    "version": "0.1.0",
+    "min_techo5": {"show": "v1.6.73", "spot": "v1.6.73", "dot": "v1.6.73"},
+    "binaries": {
+      "arm": {"url": "https://github.com/you/my-addon/releases/download/v0.1.0/my-addon-arm", "sha256": "…", "size": 1234567}
+    },
+    "manifest": {"url": "https://github.com/you/my-addon/releases/download/v0.1.0/addon.json", "sha256": "…", "size": 321},
+    "ports": [{"proto": "tcp", "port": 32600, "why": "its page"}],
+    "root": false,
+    "memory_mb": 20,
+    "disk_mb": 5
+  }]
+}
+```
+
+**Look at it** fetches the entry and shows it the way the card shows a catalog add-on: its name, author
+and version, where it came from, the ports it asks for, every capability of the add-on API it uses,
+the extra files it downloads, and its memory and storage. Nothing is installed until you tick the box
+and press Install. It then installs like a catalog add-on: its program, its `addon.json` and its extra
+files are checked against the SHA-256 in the entry, it runs as a user of its own, only the ports it
+declares are opened, and every limit above applies (memory, storage, its log, its writes measured, an
+update tried for a minute first).
+
+What is different, because nobody has looked it over:
+
+- **It never runs as root.** An entry or an `addon.json` that asks for root is refused, and so is a port
+  below 1024, which only root can listen on. A device that could not run it as a user of its own
+  installs none.
+- **The warning says so.** Above the warning every install shows, the consent screen says: *This add-on
+  is not from TECHO5's catalog and has not been looked over. It comes from the address you gave, and
+  nobody but you vouches for it.*
+- **It is marked "Your own"** wherever it shows: on its row on the card, in the row's details with the
+  address of its entry, in Home Assistant (its update entity is named *Add-on name (your own)* and says
+  it is not from the catalog), and in the logs.
+- **Only from the setup page.** It is installed, checked for an update and updated only there. Home
+  Assistant can't install an update of it, even one that asks for nothing new, and no add-on can ask
+  for one. Nothing checks its address by itself: **Check its entry for an update** on its row fetches
+  the same address again, and a newer version in it is offered there. One that asks for more than you
+  agreed to (a port, a capability, a new or changed extra file) shows the consent screen again.
+- **Not an ID from the catalog.** An entry whose `id` the catalog already has is refused. If the catalog
+  lists the same ID later, yours keeps running, stays "Your own", and is never updated or replaced from
+  the catalog; its row says the catalog has it now. To move to the catalog's, remove yours without
+  ticking the box that deletes what it keeps, then install it from **Available**: its settings and what
+  it keeps carry over, as they are kept by ID. That is also how an add-on moves over once it is listed.
+  A device that has never fetched a catalog has nothing to compare with, and takes any ID.
+- **The address needs https**, checked against the certificate authorities TECHO5 comes with and a
+  [certificate authority of your own](#a-certificate-authority-of-your-own) if you saved one. Plain
+  `http://` works only for an address on your own network (a private, link-local or Tailscale address,
+  or a `.local` name that resolves to one), so you can serve the entry and the files from a laptop
+  while you work on it: `python3 -m http.server` in the folder is enough. That is decided by the address
+  the device actually connects to, after every redirect, not by how the address is written, and an
+  https address is never redirected to plain http. An entry fetched over https has to name https
+  downloads; one fetched over plain http from your network may name plain http ones there too.
+- **Its mark on the screen is its initials.** The catalog's reviewer chooses an add-on's icon; an
+  `icon` in your entry is read and not used.
+
+The device remembers only that the add-on is your own and the address of its entry, in the add-on's own
+folder; nothing is added to the device's settings or a settings file.
 
 #### Getting an add-on listed
 

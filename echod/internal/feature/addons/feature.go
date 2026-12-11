@@ -1,7 +1,9 @@
 // Package addons installs, runs, updates and removes add-ons: programs others make for TECHO5, which
 // run on the device from userdata (docs/setup.md, Add-ons). It installs only what the signed catalog
 // names (feature/addons/catalog), only from the setup page, where the warning is read and the box is
-// ticked, and runs each add-on as a user of its own with only the ports it declared opened.
+// ticked, and runs each add-on as a user of its own with only the ports it declared opened. The one
+// thing it installs that the catalog does not name is an add-on of the owner's own, from an entry they
+// give the setup page the address of, held to the catalog's checks and to more (own.go).
 //
 // It is the managed way to do what rc.local does by hand, which keeps working as it did: the card lists
 // what it can see of hand-installed programs, and changes nothing about them.
@@ -102,6 +104,9 @@ func (f *Feature) Run(ctx context.Context) error {
 // Family is the catalog's name for this build's devices: "show", "spot" or "dot".
 func Family() string { return family }
 
+// ownMark is what follows the name of an add-on of the owner's own in Home Assistant.
+const ownMark = " (your own)"
+
 // objectID is an add-on's update entity: addon_<id>, the id's dashes as underscores.
 func objectID(id string) string { return "addon_" + strings.ReplaceAll(id, "-", "_") }
 
@@ -181,11 +186,17 @@ func (f *Feature) Entities() []esphome.Entity {
 	out := make([]esphome.Entity, 0, len(installed))
 	for _, s := range installed {
 		keep[s.ID] = true
+		name := "Add-on " + s.Name
+		if s.Own {
+			name += ownMark
+		}
 		e, ok := f.entities[s.ID]
-		if !ok {
+		// Made again when its name is not the one it would have now: an add-on of the owner's own removed
+		// and the catalog's of the same id installed, or the other way, is not the entity it was.
+		if !ok || e.Base.Name != name {
 			id := s.ID
 			e = &esphome.Update{
-				Base:      esphome.Base{ObjectID: objectID(id), Name: "Add-on " + s.Name, Icon: "mdi:puzzle"},
+				Base:      esphome.Base{ObjectID: objectID(id), Name: name, Icon: "mdi:puzzle"},
 				OnCommand: func(cmd esphome.UpdateCommand) { f.command(id, cmd) },
 			}
 			f.entities[id] = e
@@ -284,7 +295,20 @@ func entityState(s Status) esphome.UpdateState {
 	st := esphome.UpdateState{CurrentVersion: s.Version, LatestVersion: s.Version, Title: s.Name,
 		ReleaseURL: s.Repo}
 	inProgress := s.Working != "" && s.Working != "removing"
+	if s.Own {
+		st.Title = s.Name + ownMark
+	}
 	switch {
+	case s.Own:
+		// Said in Home Assistant as on the setup page, and never installed from here (ErrOwnSetup).
+		st.ReleaseSummary = "Your own add-on: it is not from TECHO5's add-on catalog and has not been looked over. " +
+			"It is checked for updates and updated only from the device's setup page."
+		if s.Update != nil {
+			st.LatestVersion = s.Update.Version
+			if !inProgress {
+				st.Title = s.Name + ownMark + ": install from setup page"
+			}
+		}
 	case s.Withdrawn != "":
 		st.ReleaseSummary = "No longer listed in TECHO5's add-on catalog: " + s.Withdrawn +
 			". Removing it from the device's setup page is suggested."
@@ -330,6 +354,11 @@ func updateNote(s Status, err error) (ScreenNote, bool) {
 		return ScreenNote{}, false
 	}
 	switch {
+	case errors.Is(err, ErrOwnSetup):
+		return ScreenNote{
+			Title:   s.Name,
+			Message: s.Name + " is your own add-on: update it on the setup page.",
+		}, true
 	case errors.Is(err, ErrAsksMore) && s.Update != nil:
 		return ScreenNote{
 			Title:   s.Name,

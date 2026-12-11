@@ -1,0 +1,642 @@
+package addons
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/HuskerMinion/techo5/echod/internal/feature/addons/catalog"
+	"github.com/HuskerMinion/techo5/echod/internal/update"
+)
+
+// ownHost stands for wherever the owner keeps the entry of an add-on of their own: entries by address,
+// and a count of what was fetched through the rules for such an add-on rather than the catalog's.
+type ownHost struct {
+	mu        sync.Mutex
+	entries   map[string][]byte
+	fetched   []string
+	downloads int
+	// listed is that the catalog has come to list "mine" too, whose files are then its to fetch.
+	listed bool
+}
+
+const ownURL = "https://example.net/mine/entry.json"
+
+// ownRig is a running supervisor with a catalog that lists one add-on, and a host for own entries.
+func ownRig(t *testing.T) (*rig, *ownHost) {
+	t.Helper()
+	r := newRig(t)
+	r.serve(catalog.Catalog{Format: 1, Serial: 1, Addons: []catalog.Addon{entry("techo5-plex", r.version("techo5-plex", "0.1.0", nil))}})
+	h := &ownHost{entries: map[string][]byte{}}
+	r.m.ownFetch = func(_ context.Context, url string, max int64) ([]byte, error) {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		h.fetched = append(h.fetched, url)
+		b, ok := h.entries[url]
+		if !ok {
+			return nil, update.ErrNotFound
+		}
+		if int64(len(b)) > max {
+			return nil, errors.New("too large")
+		}
+		return b, nil
+	}
+	r.m.ownDownload = func(ctx context.Context, b update.Binary, to string, progress func(float32)) error {
+		h.mu.Lock()
+		h.downloads++
+		h.mu.Unlock()
+		return r.assets.download(ctx, b, to, progress)
+	}
+	// The catalog's own downloads are not to be used for an add-on of the owner's own.
+	catalogDownload := r.m.download
+	r.m.download = func(ctx context.Context, b update.Binary, to string, progress func(float32)) error {
+		h.mu.Lock()
+		listed := h.listed
+		h.mu.Unlock()
+		if strings.Contains(b.URL, "/mine/") && !listed {
+			t.Errorf("%s was fetched as a catalog add-on's file is", b.URL)
+		}
+		return catalogDownload(ctx, b, to, progress)
+	}
+	r.run()
+	return r, h
+}
+
+// put serves an entry at ownURL.
+func (h *ownHost) put(t *testing.T, a catalog.Addon) {
+	t.Helper()
+	b, err := json.Marshal(a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.mu.Lock()
+	h.entries[ownURL] = b
+	h.mu.Unlock()
+}
+
+// installOwn looks at the entry at ownURL and installs it with the box ticked.
+func installOwn(t *testing.T, r *rig) {
+	t.Helper()
+	if err := r.m.LookOwn(context.Background(), ownURL); err != nil {
+		t.Fatal(err)
+	}
+	seen, ok := r.m.OwnSeen()
+	if !ok {
+		t.Fatal("nothing for the page to show")
+	}
+	if err := r.m.InstallOwn(context.Background(), seen.Shown, true); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// An add-on of the owner's own installs like a catalog add-on, as a user of its own with its ports,
+// from the entry the page showed; it is marked as the owner's own, and the mark and the address are in
+// its record, so they are still there after a restart.
+func TestOwnInstallsLikeACatalogAddonAndStaysMarked(t *testing.T) {
+	r, h := ownRig(t)
+	h.put(t, entry("mine", r.version("mine", "0.1.0", nil)))
+	if err := r.m.LookOwn(context.Background(), "  "+ownURL+" "); err != nil {
+		t.Fatal(err)
+	}
+	seen, _ := r.m.OwnSeen()
+	if seen.URL != ownURL || seen.Addon.ID != "mine" || seen.Version.Version != "0.1.0" {
+		t.Fatalf("the page would show %+v", seen)
+	}
+	if exists(r.dir("mine")) || h.downloads != 0 {
+		t.Fatal("looking at an entry installed or downloaded something")
+	}
+	if err := r.m.InstallOwn(context.Background(), seen.Shown, false); !errors.Is(err, ErrNotAgreed) {
+		t.Fatalf("without the box: %v", err)
+	}
+	if err := r.m.InstallOwn(context.Background(), "something else", true); !errors.Is(err, ErrOwnNotSeen) {
+		t.Fatalf("an entry the page did not show: %v", err)
+	}
+	if exists(r.dir("mine")) {
+		t.Fatal("something was installed")
+	}
+	if err := r.m.InstallOwn(context.Background(), seen.Shown, true); err != nil {
+		t.Fatal(err)
+	}
+	r.waitState("mine", StateRunning)
+	if _, still := r.m.OwnSeen(); still {
+		t.Error("the entry is still shown for install after it was installed")
+	}
+	if h.downloads != 2 {
+		t.Errorf("%d files came by the rules for an add-on of the owner's own, want its manifest and its program", h.downloads)
+	}
+	sp := r.procs.last().spec
+	if sp.Cred == nil || sp.Cred.UID != firstUID {
+		t.Errorf("runs as %+v, want a user of its own", sp.Cred)
+	}
+	if got := r.tables.rules(tools[0], chain); !slices.Equal(got, plexRules) {
+		t.Errorf("ports open: %q", got)
+	}
+	s := r.state("mine")
+	if !s.Own || s.OwnURL != ownURL || s.AsRoot || s.InCatalog || s.Icon != "" || s.Repo != "" {
+		t.Errorf("status: %+v", s)
+	}
+	if st := entityState(s); st.Title != "Test mine (your own)" || !strings.Contains(st.ReleaseSummary, "Your own add-on") {
+		t.Errorf("Home Assistant's entity: %+v", st)
+	}
+	if log := strings.Join(r.m.Tail("mine", 5), "\n"); !strings.Contains(log, "your own add-on, not from the catalog") {
+		t.Errorf("its log does not say whose it is: %q", log)
+	}
+
+	// The record is what says so, and a supervisor started again reads it.
+	var rec record
+	b, _ := os.ReadFile(filepath.Join(r.dir("mine"), "installed.json"))
+	if err := json.Unmarshal(b, &rec); err != nil || !rec.Own || rec.OwnURL != ownURL {
+		t.Fatalf("the record: %+v, %v", rec, err)
+	}
+	r.stopRun()
+	again := newManager(r.m.root, r.clock, r.tables.run)
+	again.load()
+	found := false
+	for _, s := range again.Installed() {
+		if s.ID == "mine" {
+			found = s.Own && s.OwnURL == ownURL
+		}
+	}
+	if !found {
+		t.Error("after a restart it is no longer marked as the owner's own")
+	}
+}
+
+// Nothing in an entry or a manifest can set or clear the mark: neither has a field for it, and a key
+// with no field is refused.
+func TestOwnMarkIsNotTheEntrysToSet(t *testing.T) {
+	r, h := ownRig(t)
+	b, _ := json.Marshal(entry("mine", r.version("mine", "0.1.0", nil)))
+	for _, key := range []string{`"own":false,`, `"own_url":"https://example.org/",`, `"reviewed":true,`} {
+		h.mu.Lock()
+		h.entries[ownURL] = append([]byte(`{`+key), b[1:]...)
+		h.mu.Unlock()
+		if err := r.m.LookOwn(context.Background(), ownURL); err == nil {
+			t.Errorf("an entry with %s was read", key)
+		}
+	}
+	if _, err := catalog.ParseManifest([]byte(`{"id":"mine","version":"0.1.0","command":["mine"],"ports":[],"root":false,"memory_mb":10,"own":false}`)); err == nil {
+		t.Error("a manifest with a key for the mark was read")
+	}
+}
+
+// It never runs as root: an entry that asks to is refused, whichever version asks; a manifest that asks
+// while its entry does not is refused; and a device that cannot run it as another user installs none.
+func TestOwnNeverRunsAsRoot(t *testing.T) {
+	r, h := ownRig(t)
+
+	root := r.version("mine", "0.2.0", nil)
+	root.Root = true
+	h.put(t, entry("mine", r.version("mine", "0.1.0", nil), root))
+	if err := r.m.LookOwn(context.Background(), ownURL); !errors.Is(err, catalog.ErrOwnRoot) {
+		t.Fatalf("an entry with a version asking for root: %v", err)
+	}
+	// The older version asks, and the one that would be installed does not: refused all the same.
+	oldRoot := r.version("mine", "0.0.9", nil)
+	oldRoot.Root = true
+	h.put(t, entry("mine", oldRoot, r.version("mine", "0.1.0", nil)))
+	if err := r.m.LookOwn(context.Background(), ownURL); !errors.Is(err, catalog.ErrOwnRoot) {
+		t.Fatalf("an entry with an older version asking for root: %v", err)
+	}
+	// Root asked for under another spelling, or as a port only root can listen on.
+	b, _ := json.Marshal(entry("mine", r.version("mine", "0.1.0", nil)))
+	for _, alt := range []string{`"Root":true`, `"privileged":true`, `"user":"root"`, `"uid":0`} {
+		h.mu.Lock()
+		h.entries[ownURL] = []byte(strings.Replace(string(b), `"root":false`, `"root":false,`+alt, 1))
+		h.mu.Unlock()
+		if err := r.m.LookOwn(context.Background(), ownURL); err == nil {
+			t.Errorf("an entry with %s was read", alt)
+		}
+	}
+	low := r.version("mine", "0.1.0", nil)
+	low.Ports = []catalog.Port{{Proto: "tcp", Port: 80, Why: "web"}}
+	h.put(t, entry("mine", low))
+	if err := r.m.LookOwn(context.Background(), ownURL); err == nil {
+		t.Error("an entry asking for a port only root can listen on was read")
+	}
+
+	// The entry says it does not, and the manifest it pins says it does.
+	v := r.version("mine", "0.1.0", nil)
+	asRoot := v
+	asRoot.Root = true
+	m := r.assets.put("/mine/0.1.0/addon.json", manifestFor("mine", asRoot))
+	v.Manifest = &m
+	h.put(t, entry("mine", v))
+	if err := r.m.LookOwn(context.Background(), ownURL); err != nil {
+		t.Fatal(err)
+	}
+	seen, _ := r.m.OwnSeen()
+	if err := r.m.InstallOwn(context.Background(), seen.Shown, true); err == nil {
+		t.Fatal("a manifest asking for root was installed")
+	}
+	if exists(filepath.Join(r.dir("mine"), "installed.json")) || r.procs.count() != 0 {
+		t.Fatal("something was installed or run")
+	}
+
+	// A device that cannot drop root would run it as root: nothing is shown, and nothing installed.
+	h.put(t, entry("mine", r.version("mine", "0.1.0", nil)))
+	if err := r.m.LookOwn(context.Background(), ownURL); err != nil {
+		t.Fatal(err)
+	}
+	seen, _ = r.m.OwnSeen()
+	canDrop = func() bool { return false }
+	if err := r.m.InstallOwn(context.Background(), seen.Shown, true); !errors.Is(err, ErrOwnRoot) {
+		t.Fatalf("on a device that cannot drop root: %v", err)
+	}
+	if err := r.m.LookOwn(context.Background(), ownURL); !errors.Is(err, ErrOwnRoot) {
+		t.Fatalf("looking, on a device that cannot drop root: %v", err)
+	}
+	if r.procs.count() != 0 {
+		t.Error("something was run")
+	}
+}
+
+// One installed is not started as root either, should the device it is on stop being able to run it
+// as another user: the record's mark decides, not the files.
+func TestOwnInstalledIsNotStartedAsRoot(t *testing.T) {
+	r, h := ownRig(t)
+	h.put(t, entry("mine", r.version("mine", "0.1.0", nil)))
+	installOwn(t, r)
+	r.waitState("mine", StateRunning)
+	if err := r.m.Stop("mine"); err != nil {
+		t.Fatal(err)
+	}
+	r.waitState("mine", StateStopped)
+	started := r.procs.count()
+	canDrop = func() bool { return false }
+	if err := r.m.Start("mine"); err != nil {
+		t.Fatal(err)
+	}
+	r.waitState("mine", StateFailed)
+	if r.procs.count() != started {
+		t.Error("it was started as root")
+	}
+}
+
+// It cannot use an id the catalog has, whether that is known when the entry is looked at or only by
+// the time the box is ticked.
+func TestOwnCannotTakeACatalogID(t *testing.T) {
+	r, h := ownRig(t)
+	h.put(t, entry("techo5-plex", r.version("techo5-plex", "9.9.9", nil)))
+	if err := r.m.LookOwn(context.Background(), ownURL); !errors.Is(err, ErrOwnInCatalog) {
+		t.Fatalf("an entry under a catalog add-on's id: %v", err)
+	}
+	if _, ok := r.m.OwnSeen(); ok {
+		t.Error("it is shown for install all the same")
+	}
+
+	// The catalog comes to list the id between the page and the press.
+	h.put(t, entry("mine", r.version("mine", "0.1.0", nil)))
+	if err := r.m.LookOwn(context.Background(), ownURL); err != nil {
+		t.Fatal(err)
+	}
+	seen, _ := r.m.OwnSeen()
+	r.serve(catalog.Catalog{Format: 1, Serial: 2, Addons: []catalog.Addon{
+		entry("techo5-plex", r.version("techo5-plex", "0.1.0", nil)), entry("mine", r.version("mine", "1.0.0", nil))}})
+	if err := r.m.Refresh(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.m.InstallOwn(context.Background(), seen.Shown, true); !errors.Is(err, ErrOwnInCatalog) {
+		t.Fatalf("installing under an id the catalog has since listed: %v", err)
+	}
+	if exists(r.dir("mine")) {
+		t.Error("something was installed")
+	}
+}
+
+// A file that is not the one its entry pins is refused, and nothing of the add-on is installed.
+func TestOwnAWrongHashIsRefused(t *testing.T) {
+	r, h := ownRig(t)
+	v := r.version("mine", "0.1.0", nil)
+	h.put(t, entry("mine", v))
+	// What is served is no longer what the entry pinned.
+	r.assets.mu.Lock()
+	r.assets.files["/mine/0.1.0/arm"] = []byte("program mine 0.1.X")
+	r.assets.mu.Unlock()
+	if err := r.m.LookOwn(context.Background(), ownURL); err != nil {
+		t.Fatal(err)
+	}
+	seen, _ := r.m.OwnSeen()
+	if err := r.m.InstallOwn(context.Background(), seen.Shown, true); err == nil || !strings.Contains(err.Error(), "hash") {
+		t.Fatalf("a program with another hash: %v", err)
+	}
+	if exists(filepath.Join(r.dir("mine"), "bin")) || r.procs.count() != 0 {
+		t.Error("something was installed or run")
+	}
+	if !strings.Contains(r.m.LastProblem(), "hash") {
+		t.Errorf("the card is not told why: %q", r.m.LastProblem())
+	}
+}
+
+// An entry fetched over https names https downloads only; one fetched over plain http, which is only
+// ever the owner's network, may name plain http ones.
+func TestOwnPlainDownloadsOnlyWithAPlainEntry(t *testing.T) {
+	r, h := ownRig(t)
+	v := r.version("mine", "0.1.0", nil)
+	b := v.Binaries["arm"]
+	b.URL = "http://laptop.local:8000/mine"
+	v.Binaries = map[string]update.Binary{"arm": b}
+	h.put(t, entry("mine", v))
+	if err := r.m.LookOwn(context.Background(), ownURL); err == nil {
+		t.Error("an entry fetched over https naming a plain http download was read")
+	}
+	plain := "http://laptop.local:8000/entry.json"
+	h.mu.Lock()
+	h.entries[plain] = h.entries[ownURL]
+	h.mu.Unlock()
+	if err := r.m.LookOwn(context.Background(), plain); err != nil {
+		t.Errorf("an entry fetched over plain http naming a plain http download: %v", err)
+	}
+	for _, bad := range []string{"ftp://laptop.local/entry.json", "https://user:pw@example.net/entry.json", "example.net/entry.json", ""} {
+		if err := r.m.LookOwn(context.Background(), bad); err == nil {
+			t.Errorf("%q was taken as an address", bad)
+		}
+	}
+}
+
+// ownUpdateRig has "mine" 0.1.0 installed and running, and its entry now listing 0.2.0 too, as next
+// makes it.
+func ownUpdateRig(t *testing.T, next func(r *rig) catalog.Version) (*rig, *ownHost) {
+	t.Helper()
+	r, h := ownRig(t)
+	first := r.version("mine", "0.1.0", nil)
+	h.put(t, entry("mine", first))
+	installOwn(t, r)
+	r.waitState("mine", StateRunning)
+	h.put(t, entry("mine", first, next(r)))
+	return r, h
+}
+
+// Nothing checks an add-on of the owner's own for an update by itself: its entry is fetched again when
+// the owner asks, and only then is the newer version offered.
+func TestOwnIsCheckedOnlyWhenAsked(t *testing.T) {
+	r, h := ownUpdateRig(t, func(r *rig) catalog.Version { return r.version("mine", "0.2.0", nil) })
+	h.mu.Lock()
+	before := len(h.fetched)
+	h.mu.Unlock()
+	if err := r.m.Refresh(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	r.clock.Advance(catalogEvery)
+	if s := r.state("mine"); s.Update != nil {
+		t.Fatalf("an update was offered without a check: %+v", s.Update)
+	}
+	h.mu.Lock()
+	after := len(h.fetched)
+	h.mu.Unlock()
+	if after != before {
+		t.Fatalf("its entry was fetched %d times with nobody asking", after-before)
+	}
+	if err := r.m.CheckOwn(context.Background(), "mine"); err != nil {
+		t.Fatal(err)
+	}
+	if s := r.state("mine"); s.Update == nil || s.Update.Version != "0.2.0" || len(s.Update.More) != 0 || s.OwnChecked.IsZero() {
+		t.Fatalf("after the check: %+v", s)
+	}
+	if err := r.m.CheckOwn(context.Background(), "techo5-plex"); err == nil {
+		t.Error("an add-on that is not installed was checked")
+	}
+}
+
+// An update is never installed from Home Assistant, even one that asks for nothing more; from the
+// setup page it is, with the same trial a catalog add-on's update gets.
+func TestOwnUpdateIsOnlyFromTheSetupPage(t *testing.T) {
+	r, _ := ownUpdateRig(t, func(r *rig) catalog.Version { return r.version("mine", "0.2.0", nil) })
+	if err := r.m.CheckOwn(context.Background(), "mine"); err != nil {
+		t.Fatal(err)
+	}
+	s := r.state("mine")
+	if err := r.m.Update(context.Background(), "mine", "", false, true); !errors.Is(err, ErrOwnSetup) {
+		t.Fatalf("from Home Assistant: %v", err)
+	}
+	if err := r.m.Update(context.Background(), "mine", r.offered("mine"), true, true); !errors.Is(err, ErrOwnSetup) {
+		t.Fatalf("from Home Assistant, with what the page shows and the box: %v", err)
+	}
+	if n, ok := updateNote(s, ErrOwnSetup); !ok || !strings.Contains(n.Message, "setup page") {
+		t.Errorf("the screen's note: %+v %v", n, ok)
+	}
+	if st := entityState(s); st.LatestVersion != "0.2.0" || st.Title != "Test mine (your own): install from setup page" {
+		t.Errorf("Home Assistant's entity: %+v", st)
+	}
+	if r.procs.count() != 1 {
+		t.Fatal("something was started")
+	}
+	if err := r.m.Update(context.Background(), "mine", "not what was shown", false, false); !errors.Is(err, ErrChanged) {
+		t.Fatalf("an update the page did not show: %v", err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- r.m.Update(context.Background(), "mine", r.offered("mine"), false, false) }()
+	eventually(t, "the new version to start", func() bool {
+		b, _ := os.ReadFile(r.procs.last().spec.Path)
+		return r.procs.count() == 2 && string(b) == "program mine 0.2.0"
+	})
+	r.clock.waitPending(t, 1, trialFor)
+	r.clock.Advance(trialFor)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	r.waitState("mine", StateRunning)
+	if s := r.state("mine"); s.Version != "0.2.0" || !s.Own || s.OwnURL != ownURL || s.Update != nil {
+		t.Errorf("after the update: %+v", s)
+	}
+}
+
+// An update that asks for more than was agreed to, a capability among it, shows the consent screen
+// again: it is not installed without the box.
+func TestOwnUpdateAskingForMoreAsksAgain(t *testing.T) {
+	r, _ := ownUpdateRig(t, func(r *rig) catalog.Version { return r.apiVersion("mine", "0.2.0") })
+	if err := r.m.CheckOwn(context.Background(), "mine"); err != nil {
+		t.Fatal(err)
+	}
+	s := r.state("mine")
+	if s.Update == nil || !slices.Contains(s.Update.More, "the speak capability") {
+		t.Fatalf("offered: %+v", s.Update)
+	}
+	if err := r.m.Update(context.Background(), "mine", r.offered("mine"), false, false); !errors.Is(err, ErrNotAgreed) {
+		t.Fatalf("without the box: %v", err)
+	}
+	if r.procs.count() != 1 {
+		t.Fatal("something was started")
+	}
+	done := make(chan error, 1)
+	go func() { done <- r.m.Update(context.Background(), "mine", r.offered("mine"), true, false) }()
+	eventually(t, "the new version to start", func() bool { return r.procs.count() == 2 })
+	r.clock.waitPending(t, 1, trialFor)
+	r.clock.Advance(trialFor)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if g, ok := r.m.APIGrantOf("mine"); !ok || !slices.Contains(g.Capabilities(), "speak") {
+		t.Errorf("the capability agreed to is not granted: %+v", g)
+	}
+}
+
+// An update whose entry has come to ask for root is refused when it is checked, and what is installed
+// stays.
+func TestOwnUpdateAskingForRootIsRefused(t *testing.T) {
+	r, _ := ownUpdateRig(t, func(r *rig) catalog.Version {
+		v := r.version("mine", "0.2.0", nil)
+		v.Root = true
+		m := r.assets.put("/mine/0.2.0/addon.json", manifestFor("mine", v))
+		v.Manifest = &m
+		return v
+	})
+	if err := r.m.CheckOwn(context.Background(), "mine"); !errors.Is(err, catalog.ErrOwnRoot) {
+		t.Fatalf("the check: %v", err)
+	}
+	s := r.state("mine")
+	if s.Update != nil || s.OwnProblem == "" || s.Version != "0.1.0" || s.State != StateRunning {
+		t.Errorf("after the check: %+v", s)
+	}
+}
+
+// When the catalog later lists the id, the add-on keeps running and stays the owner's own: nothing of
+// the catalog's is offered for it, shown as its, or installed over it, from Home Assistant or anywhere.
+// Removing it, keeping what it keeps, and installing the catalog's carries its state and settings over.
+func TestOwnStaysOwnWhenTheCatalogListsItsIDLater(t *testing.T) {
+	r, h := ownRig(t)
+	h.put(t, entry("mine", r.version("mine", "0.1.0", nil)))
+	installOwn(t, r)
+	r.waitState("mine", StateRunning)
+	state := filepath.Join(r.dir("mine"), "state")
+	if err := os.WriteFile(filepath.Join(state, "kept"), []byte("its own"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(r.dir("mine"), "settings.json"), []byte(`{"token":"x"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	listed := r.version("mine", "1.0.0", nil)
+	r.serve(catalog.Catalog{Format: 1, Serial: 2, Addons: []catalog.Addon{
+		entry("techo5-plex", r.version("techo5-plex", "0.1.0", nil)), entry("mine", listed)}})
+	if err := r.m.Refresh(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	s := r.state("mine")
+	if !s.Own || !s.InCatalog || s.Update != nil || s.Version != "0.1.0" || s.State != StateRunning || s.Repo != "" {
+		t.Fatalf("after the catalog listed its id: %+v", s)
+	}
+	if err := r.m.Update(context.Background(), "mine", "", false, true); !errors.Is(err, ErrOwnSetup) {
+		t.Errorf("Home Assistant's install: %v", err)
+	}
+	if err := r.m.Update(context.Background(), "mine", r.shown("mine", "1.0.0"), true, false); err == nil {
+		t.Error("the catalog's version was installed over the owner's own")
+	}
+	if err := r.m.Install(context.Background(), "mine", "1.0.0", r.shown("mine", "1.0.0"), true); err == nil {
+		t.Error("the catalog's add-on was installed over the owner's own")
+	}
+	if b, _ := os.ReadFile(r.procs.last().spec.Path); string(b) != "program mine 0.1.0" || r.procs.count() != 1 {
+		t.Fatalf("running %q after %d starts", b, r.procs.count())
+	}
+
+	// The owner moves to the catalog's: remove, keeping what it keeps, then install from the list.
+	if err := r.m.Remove("mine", true); err != nil {
+		t.Fatal(err)
+	}
+	h.mu.Lock()
+	h.listed = true
+	h.mu.Unlock()
+	if err := r.m.Install(context.Background(), "mine", "1.0.0", r.shown("mine", "1.0.0"), true); err != nil {
+		t.Fatal(err)
+	}
+	r.waitState("mine", StateRunning)
+	s = r.state("mine")
+	if s.Own || s.OwnURL != "" || s.Version != "1.0.0" {
+		t.Errorf("the catalog's add-on is marked as the owner's own: %+v", s)
+	}
+	if b, _ := os.ReadFile(filepath.Join(state, "kept")); string(b) != "its own" {
+		t.Error("its state did not come along")
+	}
+	if b, _ := os.ReadFile(filepath.Join(r.dir("mine"), "settings.json")); string(b) != `{"token":"x"}` {
+		t.Error("its settings did not come along")
+	}
+}
+
+// An entry is held to every limit a catalog entry is, and to its size.
+func TestOwnEntryIsHeldToTheCatalogsLimits(t *testing.T) {
+	r, h := ownRig(t)
+	good := entry("mine", r.version("mine", "0.1.0", nil))
+	for name, change := range map[string]func(a *catalog.Addon){
+		"an id that walks a path":   func(a *catalog.Addon) { a.ID = "../mine" },
+		"an id with a capital":      func(a *catalog.Addon) { a.ID = "Mine" },
+		"no memory use":             func(a *catalog.Addon) { a.Versions[0].MemoryMB = 0 },
+		"a hash that is not one":    func(a *catalog.Addon) { m := *a.Versions[0].Manifest; m.SHA256 = "abc"; a.Versions[0].Manifest = &m },
+		"one of TECHO5's own ports": func(a *catalog.Addon) { a.Versions[0].Ports = []catalog.Port{{Proto: "tcp", Port: 6053, Why: "x"}} },
+		"a hidden character in the name": func(a *catalog.Addon) {
+			a.Name = "Mine‮"
+		},
+	} {
+		a := good
+		a.Versions = slices.Clone(good.Versions)
+		change(&a)
+		h.put(t, a)
+		if err := r.m.LookOwn(context.Background(), ownURL); err == nil {
+			t.Errorf("an entry with %s was read", name)
+		}
+	}
+	h.mu.Lock()
+	h.entries[ownURL] = []byte(`{"id":"mine"}],"addons":[{"id":"other"`)
+	h.mu.Unlock()
+	if err := r.m.LookOwn(context.Background(), ownURL); err == nil {
+		t.Error("text that is not one JSON object was read")
+	}
+	b, _ := json.Marshal(good)
+	h.mu.Lock()
+	h.entries[ownURL] = append(b, []byte(strings.Repeat(" ", catalog.MaxEntry))...)
+	h.mu.Unlock()
+	if err := r.m.LookOwn(context.Background(), ownURL); err == nil {
+		t.Error("an entry over the size bound was read")
+	}
+}
+
+// An add-on of the owner's own is installed, looked at and checked from the setup page and nowhere
+// else: nothing in the daemon but the page's own forms calls the supervisor for it. Home Assistant, the
+// add-on API, the screen and the device's other pages have no call that reaches it; a new one fails
+// here, where the reason is.
+func TestOnlyTheSetupPageAsksForAnOwnAddon(t *testing.T) {
+	const page = "internal/feature/setup/addons_own.go"
+	root := filepath.Join("..", "..", "..")
+	calls := map[string]bool{"InstallOwn": true, "LookOwn": true, "CheckOwn": true, "ForgetOwn": true}
+	seen := 0
+	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+			return err
+		}
+		f, err := parser.ParseFile(token.NewFileSet(), path, nil, 0)
+		if err != nil {
+			return err
+		}
+		rel, _ := filepath.Rel(root, path)
+		rel = filepath.ToSlash(rel)
+		ast.Inspect(f, func(n ast.Node) bool {
+			call, ok := n.(*ast.CallExpr)
+			if !ok {
+				return true
+			}
+			if sel, ok := call.Fun.(*ast.SelectorExpr); ok && calls[sel.Sel.Name] {
+				seen++
+				if rel != page {
+					t.Errorf("%s calls %s: an add-on of the owner's own is asked for only from the setup page (%s)", rel, sel.Sel.Name, page)
+				}
+			}
+			return true
+		})
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if seen < 4 {
+		t.Errorf("found %d calls from the setup page, want each of the four", seen)
+	}
+}

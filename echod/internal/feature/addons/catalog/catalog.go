@@ -277,7 +277,7 @@ func FilesMB(files []File) int64 {
 
 // validFiles checks a version's extra files: for an architecture it has a binary for, each a plain
 // name given once, pinned, a few of them and not too large; and the same names for every build.
-func (v Version) validFiles(what string) error {
+func (v Version) validFiles(what string, link linkRule) error {
 	var first []string
 	firstArch := ""
 	for _, arch := range Arches {
@@ -306,7 +306,7 @@ func (v Version) validFiles(what string) error {
 				}
 			}
 			seen[f.Name] = true
-			if err := pinned(f.Binary); err != nil {
+			if err := pinned(f.Binary, link); err != nil {
 				return fmt.Errorf("catalog: %s's extra file %s for %s: %w", what, f.Name, arch, err)
 			}
 			// Each one is held to the cap on its own before it is added: a few sizes near 2^63 would
@@ -564,7 +564,11 @@ func (c Catalog) Valid() error {
 }
 
 // valid checks one add-on and every version of it, in a catalog of the format given.
-func (a Addon) valid(format int) error {
+func (a Addon) valid(format int) error { return a.validWith(format, webLink) }
+
+// validWith is valid with the rule its downloads' links are held to: webLink for the catalog, and for an
+// entry of the owner's own fetched from their network, plainLink (ParseEntry).
+func (a Addon) validWith(format int, link linkRule) error {
 	switch {
 	case !ValidID(a.ID):
 		return fmt.Errorf("catalog: %q is not an add-on id (lowercase letters, digits and dashes)", a.ID)
@@ -587,14 +591,16 @@ func (a Addon) valid(format int) error {
 			return fmt.Errorf("catalog: %s %s is listed twice", a.ID, v.Version)
 		}
 		seen[v.Version] = true
-		if err := v.valid(a.ID, format); err != nil {
+		if err := v.validWith(a.ID, format, link); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (v Version) valid(id string, format int) error {
+func (v Version) valid(id string, format int) error { return v.validWith(id, format, webLink) }
+
+func (v Version) validWith(id string, format int, link linkRule) error {
 	what := id + " " + v.Version
 	if err := update.ValidVersion(v.Version); err != nil {
 		return fmt.Errorf("catalog: %s: %w", what, err)
@@ -625,15 +631,15 @@ func (v Version) valid(id string, format int) error {
 		if !slices.Contains(Arches, arch) {
 			return fmt.Errorf("catalog: %s has a binary for %q, which is not an architecture (%s)", what, arch, strings.Join(Arches, ", "))
 		}
-		if err := pinned(b); err != nil {
+		if err := pinned(b, link); err != nil {
 			return fmt.Errorf("catalog: %s's %s binary: %w", what, arch, err)
 		}
 	}
-	if err := v.validFiles(what); err != nil {
+	if err := v.validFiles(what, link); err != nil {
 		return err
 	}
 	if v.Manifest != nil {
-		if err := pinned(*v.Manifest); err != nil {
+		if err := pinned(*v.Manifest, link); err != nil {
 			return fmt.Errorf("catalog: %s's manifest: %w", what, err)
 		}
 	}
@@ -982,10 +988,14 @@ func (v Version) namesBoard(board string) bool {
 	return false
 }
 
-// pinned is a download described well enough to be checked: an https link, a hash and a size.
-func pinned(b update.Binary) error {
+// linkRule is what a download's link is held to.
+type linkRule func(string) bool
+
+// pinned is a download described well enough to be checked: a link (https, by the catalog's rule), a
+// hash and a size.
+func pinned(b update.Binary, link linkRule) error {
 	switch {
-	case !webLink(b.URL):
+	case !link(b.URL):
 		return errors.New("its url is not an https link")
 	case len(b.SHA256) != 64 || strings.Trim(b.SHA256, "0123456789abcdef") != "":
 		return errors.New("its sha256 is not 64 lowercase hex characters")

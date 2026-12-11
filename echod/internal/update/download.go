@@ -281,8 +281,13 @@ func receive(ctx context.Context, b Binary, f *os.File, sum hash.Hash, have int6
 	if have > 0 {
 		req.Header.Set("Range", fmt.Sprintf("bytes=%d-", have))
 	}
-	resp, err := client.Do(req)
+	resp, err := clientOf(ctx).Do(req)
 	if err != nil {
+		if errors.Is(err, ErrOwnRefused) {
+			// An address the rules for an add-on of the owner's own turn away is turned away the same
+			// on every try.
+			return have, have, final(fmt.Errorf("update: fetching %s: %w", b.URL, err))
+		}
 		return have, have, stalled(ctx, fmt.Errorf("update: fetching %s: %w", b.URL, err))
 	}
 	defer resp.Body.Close()
