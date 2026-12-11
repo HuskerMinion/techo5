@@ -126,7 +126,8 @@ cores are on), how hot it and the Wi-Fi chip are, how much memory and storage is
 is, and the five programs using the processor most and the five holding the most memory, so a device
 that has become slow or warm says what is doing it. A program's share is of the whole processor, all
 its cores together. It is brought up to date every few seconds while the tab is open, and the readings
-it doesn't have on a device are left out.
+it doesn't have on a device are left out. A TECHO5 Panel lists no programs, as Android shows an app
+only its own.
 
 The page is written in the screen's language (**Screen language**, Settings → General), with the same
 translations as the screen, and in English where a language has no words of its own yet or the screen is

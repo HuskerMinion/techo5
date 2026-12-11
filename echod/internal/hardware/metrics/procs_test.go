@@ -21,9 +21,9 @@ func fakeProcess(t *testing.T, root, pid, stat, cmdline string) {
 	}
 }
 
-// A process's time and memory come from its stat line, counted from the name's closing parenthesis
-// (a name may hold spaces and parentheses), and its name from the program it was started as; a kernel
-// thread keeps the kernel's name, and what is not a process is passed over.
+// A process's name, time and memory come from its stat line, the fields counted from the name's closing
+// parenthesis (a name may hold spaces and parentheses); its command line is not read, whatever it
+// says; a negative resident count is none; and what is not a process is passed over.
 func TestProcessesReadTimeMemoryAndName(t *testing.T) {
 	root := t.TempDir()
 	page := uint64(os.Getpagesize())
@@ -32,7 +32,7 @@ func TestProcessesReadTimeMemoryAndName(t *testing.T) {
 	fakeProcess(t, root, "100", "100 (a (b) c) S 1 100 100 0 -1 4194560 10 0 0 0 250 50 0 0 20 0 12 0 900 1000000 300 18446744073709551615\n",
 		"/usr/local/bin/techo5-with-a-long-name\x00--flag\x00")
 	fakeProcess(t, root, "7", "7 (kworker/0:1) I 2 0 0 0 -1 69238880 0 0 0 0 0 40 0 0 20 0 1 0 5 0 0 18446744073709551615\n", "")
-	fakeProcess(t, root, "200", "200 (nginx) S 1 200 200 0 -1 4194560 0 0 0 0 3 4 0 0 20 0 1 0 5 0 10 0\n",
+	fakeProcess(t, root, "200", "200 (nginx) S 1 200 200 0 -1 4194560 0 0 0 0 3 4 0 0 20 0 1 0 5 0 -10 0\n",
 		"nginx: worker process\x00")
 	fakeProcess(t, root, "300", "300 (cut) S 1\n", "")
 	if err := os.MkdirAll(filepath.Join(root, "proc", "self"), 0o755); err != nil {
@@ -43,8 +43,8 @@ func TestProcessesReadTimeMemoryAndName(t *testing.T) {
 	slices.SortFunc(got, func(a, b Process) int { return a.PID - b.PID })
 	want := []Process{
 		{PID: 7, Name: "kworker/0:1", Kernel: true, Ticks: 40},
-		{PID: 100, Name: "techo5-with-a-long-name", Ticks: 300, RSS: 300 * page},
-		{PID: 200, Name: "nginx", Ticks: 7, RSS: 10 * page},
+		{PID: 100, Name: "a (b) c", Ticks: 300, RSS: 300 * page},
+		{PID: 200, Name: "nginx", Ticks: 7},
 	}
 	if !slices.Equal(got, want) {
 		t.Fatalf("Processes() = %+v, want %+v", got, want)
@@ -83,14 +83,5 @@ func TestCoreTimes(t *testing.T) {
 	want := map[int][2]uint64{0: {75, 500}, 2: {75, 500}}
 	if len(got) != len(want) || got[0] != want[0] || got[2] != want[2] {
 		t.Fatalf("CoreTimes() = %v, want %v", got, want)
-	}
-}
-
-// A login shell is started as -sh, and is counted as sh.
-func TestLoginShellIsNamedAsItsProgram(t *testing.T) {
-	root := t.TempDir()
-	fakeProcess(t, root, "5", "5 (sh) S 1 5 5 0 -1 4194560 0 0 0 0 1 0 0 0 20 0 1 0 5 0 10 0\n", "-sh\x00")
-	if got := (Reader{Root: root}).Processes(); len(got) != 1 || got[0].Name != "sh" {
-		t.Fatalf("Processes() = %+v", got)
 	}
 }

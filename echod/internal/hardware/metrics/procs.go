@@ -2,7 +2,6 @@ package metrics
 
 import (
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 )
@@ -63,38 +62,24 @@ func (r Reader) process(pid int, page uint64) (Process, bool) {
 		return Process{}, false
 	}
 	// From the state on: flags is the 9th field of the line, utime and stime the 14th and 15th, rss
-	// (in pages) the 24th.
-	var v [4]uint64
-	for i, at := range []int{6, 11, 12, 21} {
+	// (in pages, a signed count) the 24th.
+	var v [3]uint64
+	for i, at := range []int{6, 11, 12} {
 		n, err := strconv.ParseUint(f[at], 10, 64)
 		if err != nil {
 			return Process{}, false
 		}
 		v[i] = n
 	}
-	p := Process{PID: pid, Name: s[open+1 : end], Kernel: v[0]&pfKthread != 0, Ticks: v[1] + v[2], RSS: v[3] * page}
-	if !p.Kernel {
-		if name := commandName(dir); name != "" {
-			p.Name = name
-		}
-	}
-	return p, true
-}
-
-// commandName is the program a process was started as, from the first word of its command line: the
-// kernel cuts the name in stat to 15 characters. A command line rewritten into a sentence (a process
-// that names what it is doing) keeps the name in stat.
-func commandName(dir string) string {
-	body, err := os.ReadFile(dir + "/cmdline")
+	rss, err := strconv.ParseInt(f[21], 10, 64)
 	if err != nil {
-		return ""
+		return Process{}, false
 	}
-	argv0, _, _ := strings.Cut(string(body), "\x00")
-	argv0 = strings.TrimPrefix(argv0, "-") // a login shell, -sh, is sh
-	if argv0 == "" || strings.ContainsRune(argv0, ' ') {
-		return ""
-	}
-	return filepath.Base(argv0)
+	// The name is the kernel's, cut to 15 characters: the command line is not read, as it can hold
+	// the reader up on a process stuck in the kernel, doubles the files read, and a program may write
+	// anything there.
+	return Process{PID: pid, Name: s[open+1 : end], Kernel: v[0]&pfKthread != 0, Ticks: v[1] + v[2],
+		RSS: uint64(max(rss, 0)) * page}, true
 }
 
 // CoreTimes is each core's busy and total time since boot, in clock ticks, from /proc/stat's cpuN

@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/metrics"
+	"github.com/HuskerMinion/techo5/echod/internal/layout"
 )
 
 // The Resources card, on Status: how busy the processor is and how hot, how much memory and storage
@@ -45,9 +47,23 @@ var (
 		}
 		return uint64(st.Dev), true
 	}
-	resNow     = time.Now
-	resSettle  = 500 * time.Millisecond
-	resFolders = []resFolder{{"/data", "web_resources_disk_data"}, {"/", "web_resources_disk_system"}}
+	resNow    = time.Now
+	resSettle = 500 * time.Millisecond
+	// resFolders are the filesystems said: the one the device keeps its state on (the data
+	// partition on an Echo, the app's own folder on a Panel, where /data cannot be read), and the
+	// system's.
+	resFolders = []resFolder{{layout.StateDir, "web_resources_disk_data"}, {"/", "web_resources_disk_system"}}
+	// resListsHere is whether the programs are listed: an app on Android sees only its own processes,
+	// so a Panel's lists would name TECHO5 alone; it says it does not list them instead.
+	resListsHere = runtime.GOOS != "android"
+	// resFlashLife is the flash's wear, read once: the kernel reads it from the chip when it finds the
+	// card and it does not move while the device runs.
+	resFlashLife = sync.OnceValue(func() metrics.Reading {
+		if dev := resReader.Flash(); dev != "" {
+			return resReader.FlashLifeUsed(dev)
+		}
+		return metrics.Reading{}
+	})
 )
 
 // resFolder is a filesystem the card says how full it is, by a folder on it and the name it is said by.
@@ -68,7 +84,15 @@ type resSample struct {
 }
 
 func takeSample() resSample {
-	return resSample{at: resNow(), cores: resReader.CoreTimes(), procs: resReader.Processes()}
+	return resSample{at: resNow(), cores: resReader.CoreTimes(), procs: processes()}
+}
+
+// processes is every process, where the programs are listed (resListsHere).
+func processes() []metrics.Process {
+	if !resListsHere {
+		return nil
+	}
+	return resReader.Processes()
 }
 
 // coreTime is the busy and total time the cores had between two readings, over the cores online in
@@ -109,6 +133,7 @@ type resView struct {
 	disks           []resDiskUse
 	flashLife       metrics.Reading
 	topCPU, topMem  []resUse
+	lists           bool // the programs are listed (resListsHere)
 }
 
 type resDiskUse struct {
@@ -136,7 +161,7 @@ const resFresh = time.Second
 func measure(wait bool) resView {
 	if !wait {
 		if !resLast.TryLock() {
-			return measureRest(resView{}, resReader.Processes())
+			return measureRest(resView{}, processes())
 		}
 	} else {
 		resLast.Lock()
@@ -149,7 +174,9 @@ func measure(wait bool) resView {
 	cur := takeSample()
 	if !ok || cur.at.Sub(prev.at) > resStale {
 		ok = false
-		if wait {
+		// No core's time to read (an app on Android may not read /proc/stat): a second reading would
+		// only hold the page up for nothing.
+		if wait && len(cur.cores) > 0 {
 			prev = cur
 			time.Sleep(resSettle)
 			cur, ok = takeSample(), true
@@ -163,13 +190,15 @@ func measure(wait bool) resView {
 	}
 	v = measureRest(v, cur.procs)
 	resLast.sample, resLast.ok = cur, true
-	resLast.view, resLast.viewOK = v, v.cpuKnown // one without the processor's figures is not shown again
+	// One without the processor's figures is not shown again, as the next asking can measure them;
+	// where they cannot be read at all it is, as the next asking would only read the same.
+	resLast.view, resLast.viewOK = v, v.cpuKnown || len(cur.cores) == 0
 	return v
 }
 
 // measureRest is what the card shows besides the processor's use: none of it needs two readings.
 func measureRest(v resView, procs []metrics.Process) resView {
-	v.topMem = largest(procs)
+	v.topMem, v.lists = largest(procs), resListsHere
 	v.present, v.online = resReader.Cores()
 	v.load, _ = resReader.Load()
 	temps := resReader.Temperatures()
@@ -179,9 +208,7 @@ func measureRest(v resView, procs []metrics.Process) resView {
 	}
 	v.memAvail, v.memTotal = resReader.Memory()
 	v.disks = disks()
-	if dev := resReader.Flash(); dev != "" {
-		v.flashLife = resReader.FlashLifeUsed(dev)
-	}
+	v.flashLife = resFlashLife()
 	return v
 }
 
@@ -208,14 +235,13 @@ func largest(cur []metrics.Process) []resUse {
 }
 
 // top adds each process to its program's line, then keeps the resTop lines by most, leaving out the
-// ones below least. A kernel thread's name is counted by what it is (kworker/0:1 and kworker/1:2 are
-// both kworker).
+// ones below least. A kernel thread's name is counted by what it is (kerneltask).
 func top(procs []metrics.Process, add func(metrics.Process, *resUse), most func(resUse) float64, least float64) []resUse {
 	by := map[string]*resUse{}
 	for _, p := range procs {
 		name := p.Name
 		if p.Kernel {
-			name, _, _ = strings.Cut(name, "/")
+			name = kerneltask(name)
 		}
 		key := name
 		if p.Kernel {
@@ -244,6 +270,20 @@ func top(procs []metrics.Process, add func(metrics.Process, *resUse), most func(
 	return out[:min(len(out), resTop)]
 }
 
+// kerneltask is what a kernel thread is, from its name: kworker/0:1 and kworker/1:2 are both kworker,
+// and an interrupt's thread keeps its driver, irq/123-mtk-msdc being irq/mtk-msdc, since which driver
+// is busy is the point of listing it.
+func kerneltask(name string) string {
+	if rest, ok := strings.CutPrefix(name, "irq/"); ok {
+		if _, driver, ok := strings.Cut(rest, "-"); ok && driver != "" {
+			return "irq/" + driver
+		}
+		return "irq"
+	}
+	name, _, _ = strings.Cut(name, "/")
+	return name
+}
+
 // disks is how full each filesystem is, once each where two folders are on one, and leaving out one
 // mounted read-only: a system image is full by design.
 func disks() []resDiskUse {
@@ -259,7 +299,7 @@ func disks() []resDiskUse {
 		if err != nil || readOnly || total <= 0 {
 			continue
 		}
-		out = append(out, resDiskUse{key: f.key, used: total - free, total: total})
+		out = append(out, resDiskUse{key: f.key, used: max(total-free, 0), total: total})
 	}
 	return out
 }
@@ -280,9 +320,13 @@ func resourcesSection(w http.ResponseWriter) {
 	}
 	resourcesBody(w, measure(!finding))
 	fmt.Fprint(w, `</div>
-	 <script>(function(){var b=document.getElementById('resources');if(!b)return;var t=setInterval(async function(){
-	 if(document.hidden)return;try{var r=await fetch('/setup/resources',{cache:'no-store'});if(!r.ok){clearInterval(t);return}
-	 b.innerHTML=await r.text()}catch(e){}},3000)})()</script>`)
+	 <script>(function(){var b=document.getElementById('resources');if(!b)return;var failed=0;
+	 function again(){setTimeout(tick,3000)}
+	 async function tick(){if(document.hidden){again();return}
+	  try{var r=await fetch('/setup/resources',{cache:'no-store'});if(!r.ok)return;b.innerHTML=await r.text();failed=0}
+	  catch(e){if(++failed>=3)return}
+	  again()}
+	 again()})()</script>`)
 	fmt.Fprintf(w, `<p class="note" style="margin-bottom:0">%s</p>`, tr("web_resources_note"))
 	sectionClose(w)
 }
@@ -342,7 +386,7 @@ func resourcesBody(w io.Writer, v resView) {
 
 	if v.memTotal.Known && v.memAvail.Known && v.memTotal.Value > 0 {
 		total := int64(v.memTotal.Value) << 10
-		used := total - int64(v.memAvail.Value)<<10
+		used := max(total-int64(v.memAvail.Value)<<10, 0)
 		row(tr("web_resources_memory"), trf("web_resources_used_s_s", "<strong>"+sizeText(used)+"</strong>", sizeText(total)),
 			100*float64(used)/float64(total))
 	}
@@ -374,6 +418,10 @@ func resourcesBody(w io.Writer, v resView) {
 			fmt.Fprintf(w, `<tr><td>%s</td><td class="n">%s</td></tr>`, name, value(u))
 		}
 		fmt.Fprint(w, `</table></div>`)
+	}
+	if !v.lists {
+		fmt.Fprintf(w, `<p class="note">%s</p>`, tr("web_resources_nothing_listed"))
+		return
 	}
 	if v.cpuKnown {
 		list(tr("web_resources_top_processor"), v.topCPU, func(u resUse) string { return percentText(u.share) },
