@@ -318,6 +318,21 @@ func (s *Server) wakeReportOp(c *conn, req addonapi.Request, sink Wake) (any, er
 	return res, nil
 }
 
+// wakeDropID drops every wake word registered under id. Open calls it after closing the old grant and
+// before the new one is installed, so nothing of the new grant can have registered yet: an earlier
+// grant's words never outlive it, whether the add-on's new version registers other words or none, and
+// an update without wake.detect cannot leave a word loaded that nothing can report or unregister.
+func (s *Server) wakeDropID(id string) {
+	s.wakeMu.Lock()
+	defer s.wakeMu.Unlock()
+	s.mu.Lock()
+	sink := s.wake
+	s.mu.Unlock()
+	if sink != nil {
+		sink.Drop(id)
+	}
+}
+
 // wakeDrop drops every wake word registered by an add-on when its last API connection closes or
 // when its grant is closed. Under s.wakeMu and s.mu it ignores stale grants so a delayed disconnect
 // or Close from an older grant can never wipe words registered by a replacement grant.

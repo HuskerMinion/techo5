@@ -272,6 +272,7 @@ func (s *Server) Open(g Grant) (string, error) {
 		return "", ErrRoot
 	}
 	s.Close(g.ID)
+	s.wakeDropID(g.ID)
 	if err := os.MkdirAll(s.Dir, 0o755); err != nil {
 		return "", err
 	}

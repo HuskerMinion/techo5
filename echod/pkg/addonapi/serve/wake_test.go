@@ -1024,3 +1024,30 @@ func TestWakeStaleGrantCannotDropOrUnregister(t *testing.T) {
 		t.Fatalf("a2 WakeStatus = %+v, want jarvis still registered", st.Words)
 	}
 }
+
+// An add-on reopened under the same id starts with none of an earlier grant's words, even when that
+// grant's own drop never ran (a restart that installed the new grant first, or an update that no
+// longer asks for wake.detect): Open drops them before the new grant can register, so a word nothing
+// can report or unregister is never left loaded in the owner's slot ([ring]'s review).
+func TestOpenDropsTheEarlierGrantsWords(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("the API refuses root")
+	}
+	r := newRig(t, micGrant("detector", addonapi.CapMicListen, addonapi.CapWakeDetect))
+	t.Cleanup(func() { r.s.Close("leftover") })
+	wk := newStubWake()
+	r.s.SetWake(wk)
+	// Words left under "leftover" with no grant of it open: what a lost race leaves behind.
+	if _, err := wk.Register("leftover", addonapi.WakeRegister{ID: "jarvis", Phrase: "Hey Jarvis"}); err != nil {
+		t.Fatal(err)
+	}
+	// The update no longer asks for wake.detect.
+	if _, err := r.s.Open(Grant{ID: "leftover", UID: uint32(os.Getuid()), Caps: []string{addonapi.CapMicListen}}); err != nil {
+		t.Fatal(err)
+	}
+	wk.mu.Lock()
+	defer wk.mu.Unlock()
+	if len(wk.regs) != 0 {
+		t.Fatalf("the earlier grant's words outlived it: %v", wk.regs)
+	}
+}
