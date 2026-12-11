@@ -413,6 +413,8 @@ It sends where the screen was touched back, and replays it on the page. The conn
 with the key you give both ends, and dashcast only ever shows dashboards: Settings and the other
 admin pages are refused. See
 [`dashcast/README.md`](../dashcast/README.md) to run it with Docker.
+For devices that must be shown as different Home Assistant users, see
+[More than one Home Assistant user](../dashcast/README.md#more-than-one-home-assistant-user).
 
 Then tell the device where it is, either:
 

@@ -60,6 +60,44 @@ for about fifteen seconds takes the connection for lost, says so over the last p
 connects again, rather than leaving a picture up that no longer answers a touch. A device or a dashcast
 from before this is unchanged: neither waits on the other.
 
+## More than one Home Assistant user
+
+One dashcast is enough for most homes. Each device picks its own dashboard under **Dashboard to
+show** (**Screen** tab), so many devices can share one container. Run a second container only when
+devices must be shown as different Home Assistant users.
+
+dashcast listens on port 9555 inside its container (`LISTEN`, and `EXPOSE 9555` in the Dockerfile).
+In the compose file, `ports: - "9560:9555"` maps a port on this machine (left) to the port in the
+container (right). A second container is the same image with its own `HA_TOKEN` and a different left
+port. It can use the same `DASHCAST_KEY`.
+
+```yaml
+services:
+  dashcast:
+    # ... as above, with "9555:9555" ...
+  dashcast-second:
+    image: ghcr.io/huskerminion/techo5-dashcast:latest
+    restart: unless-stopped
+    ports:
+      - "9560:9555"
+    environment:
+      HA_URL: http://homeassistant.local:8123
+      HA_TOKEN: ${HA_TOKEN_SECOND}
+      DASHCAST_KEY: ${DASHCAST_KEY}
+    shm_size: 256m
+```
+
+Put `HA_TOKEN_SECOND` in `.env`, made as the second user. Like the first, that user should not be an
+administrator (see [Security](#security)). Then recreate the containers:
+
+```sh
+docker compose up -d --force-recreate
+docker ps --format "{{.Names}}  {{.Ports}}"
+```
+
+The second container should show `0.0.0.0:9560->9555/tcp`. Point its devices at `host:9560`, for
+example `192.168.1.20:9560`.
+
 ## Security
 
 The browser dashcast runs is signed in to Home Assistant with the token, and a device drives it by
