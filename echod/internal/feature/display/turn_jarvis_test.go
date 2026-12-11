@@ -216,3 +216,136 @@ func TestJarvisOnALightGround(t *testing.T) {
 		t.Error("no dark ink on the light ground")
 	}
 }
+
+// jarvisHeardTurn draws a turn heard to its end on r: listening at at, then thinking since after,
+// as the device draws them, ten frames a second; it returns the last frame's scene.
+func jarvisHeardTurn(r *renderer, at time.Time, after time.Duration) scene {
+	l, p := eqVoice(0.6, 2)
+	jarvisState.set = false
+	r.draw(scene{now: at, phase: "listening", eq: &eqView{level: l, peak: p, style: "jarvis", phase: "listening"}})
+	var s scene
+	for d := 100 * time.Millisecond; d <= 100*time.Millisecond+after; d += 100 * time.Millisecond {
+		now := at.Add(d)
+		v := eqFor("thinking", false, now)
+		v.style, v.phase = "jarvis", "thinking"
+		s = scene{now: now, phase: "thinking", heard: "Turn on the porch light", eq: v}
+		r.draw(s)
+	}
+	return s
+}
+
+// The moment it has heard enough is marked: the header says it understood, and the ring flares, for a
+// moment after listening, and then says it is working on it. A turn that was never heard (a question
+// typed in Home Assistant) starts at processing with no beat.
+func TestJarvisMarksTheMomentItUnderstood(t *testing.T) {
+	at := time.Date(2026, 12, 10, 20, 0, 0, 0, time.Local)
+	img := image.NewRGBA(image.Rect(0, 0, show8Wide, show8High))
+	r := newRenderer(img)
+	s := jarvisHeardTurn(r, at, 0)
+	if jarvisState.beat < 0.5 {
+		t.Errorf("just after listening the beat is %.2f", jarvisState.beat)
+	}
+	if w := jarvisWord("thinking", false, s.now); w != "UNDERSTOOD" {
+		t.Errorf("just after listening the header says %q", w)
+	}
+	flared := brightest(img, img.Rect, 0)
+	s = jarvisHeardTurn(r, at, jarvisBeat+jarvisHeard)
+	if jarvisState.beat > 0 {
+		t.Errorf("the beat is still %.2f after it has run", jarvisState.beat)
+	}
+	if w := jarvisWord("thinking", false, s.now); w != "PROCESSING" {
+		t.Errorf("thinking on, the header says %q", w)
+	}
+	// Red is in the white-hot core only: the core flares with the beat.
+	if calm := brightest(img, img.Rect, 0); calm >= flared {
+		t.Errorf("the core is as bright after the beat (%d) as in it (%d)", calm, flared)
+	}
+	jarvisState.set = false
+	v := eqFor("thinking", false, at)
+	v.style, v.phase = "jarvis", "thinking"
+	r.draw(scene{now: at, phase: "thinking", eq: v})
+	r.draw(scene{now: at.Add(100 * time.Millisecond), phase: "thinking", eq: v})
+	if jarvisState.beat != 0 || jarvisWord("thinking", false, at.Add(100*time.Millisecond)) != "PROCESSING" {
+		t.Error("a turn that was never heard is marked as understood")
+	}
+}
+
+// The header says what the ring is doing in each phase, in the screen's language and in capitals.
+func TestJarvisHeaderWords(t *testing.T) {
+	defer storeScreenLang("")
+	at := time.Date(2026, 12, 10, 20, 0, 0, 0, time.Local)
+	jarvisState.set, jarvisState.heardAt = false, time.Time{}
+	for lang, want := range map[string][6]string{
+		"":   {"LISTENING", "UNDERSTOOD", "PROCESSING", "RESPONDING", "DONE", "ERROR"},
+		"de": {"HÖRT ZU", "VERSTANDEN", "VERARBEITE", "ANTWORTET", "FERTIG", "FEHLER"},
+		"tr": {"DİNLİYOR", "ANLAŞILDI", "İŞLENİYOR", "YANITLIYOR", "BİTTİ", "HATA"},
+	} {
+		storeScreenLang(lang)
+		jarvisState.heardAt = at
+		got := [6]string{jarvisWord("listening", false, at), jarvisWord("thinking", false, at)}
+		jarvisState.heardAt = time.Time{}
+		got[2], got[3] = jarvisWord("thinking", false, at), jarvisWord("replying", false, at)
+		got[4], got[5] = jarvisWord("lingering", false, at), jarvisWord("lingering", true, at)
+		if got != want {
+			t.Errorf("%q: the header says %q, want %q", lang, got, want)
+		}
+	}
+}
+
+// The header is on the page in every phase, on every panel, a failed request's too: its name on the
+// left, the word on the right, both above the ring; and it says no more than that, nothing of what was
+// heard or answered (TestJarvisShowsNoWords).
+func TestJarvisHeaderOnEveryPage(t *testing.T) {
+	at := time.Date(2026, 12, 10, 20, 0, 0, 0, time.Local)
+	l, p := eqVoice(0.6, 2)
+	for _, panel := range showPanels() {
+		img := image.NewRGBA(image.Rect(0, 0, panel.wide, panel.high))
+		r := newRenderer(img)
+		strip := image.Rect(0, 0, panel.wide, r.s(46))
+		words := map[string]string{}
+		for _, c := range []struct {
+			phase  string
+			failed string
+		}{{"listening", ""}, {"thinking", ""}, {"replying", ""}, {"lingering", ""}, {"lingering", voice.FailedTimeout}} {
+			jarvisState.set = false
+			r.draw(scene{now: at, phase: c.phase, failed: c.failed, eq: &eqView{level: l, peak: p, style: "jarvis", phase: c.phase}})
+			for _, side := range []image.Rectangle{
+				image.Rect(r.margin, 0, panel.wide/3, strip.Max.Y), image.Rect(panel.wide*2/3, 0, panel.wide-r.margin, strip.Max.Y),
+			} {
+				// Cyan, or amber for a request that failed.
+				if b := max(brightest(img, side, 0), brightest(img, side, 2)); b < 120 {
+					t.Errorf("%s %s %s: nothing lit in the header at %v (%d at most)", panel.name, c.phase, c.failed, side, b)
+				}
+			}
+			words[c.phase+c.failed] = string(img.Pix[:img.PixOffset(0, strip.Max.Y)])
+		}
+		if words["listening"] == words["thinking"] || words["thinking"] == words["replying"] || words["lingering"] == words["lingering"+voice.FailedTimeout] {
+			t.Errorf("%s: the header says the same in different phases", panel.name)
+		}
+		// Clear of the ring: nothing of the ring reaches up into the header.
+		jarvisState.set = false
+		r.draw(scene{now: at, phase: "replying", eq: &eqView{level: l, peak: p, style: "jarvis", phase: "replying"}})
+		mid := image.Rect(panel.wide/3, 0, panel.wide*2/3, strip.Max.Y-r.s(10))
+		if b := brightest(img, mid, 2); b > 120 {
+			t.Errorf("%s: the ring reaches the header (blue %d over its middle)", panel.name, b)
+		}
+	}
+}
+
+// At night the header is dim red as the ring is, and no brighter than the ring's own lines.
+func TestJarvisHeaderAtNight(t *testing.T) {
+	at := time.Date(2026, 12, 10, 2, 0, 0, 0, time.Local)
+	l, p := eqVoice(0.6, 2)
+	img := image.NewRGBA(image.Rect(0, 0, show8Wide, show8High))
+	r := newRenderer(img)
+	jarvisState.set = false
+	r.draw(scene{now: at, phase: "listening", eq: &eqView{level: l, peak: p, style: "jarvis", phase: "listening", night: true}})
+	strip := image.Rect(0, 0, show8Wide, r.s(46))
+	red, blue := brightest(img, strip, 0), brightest(img, strip, 2)
+	if red < 80 || blue > red/2 {
+		t.Errorf("at night the header has red %d and blue %d, want dim red", red, blue)
+	}
+	if red > 220 {
+		t.Errorf("at night the header's red is %d, as bright as by day", red)
+	}
+}

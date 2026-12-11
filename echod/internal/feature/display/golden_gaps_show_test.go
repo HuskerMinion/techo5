@@ -66,7 +66,7 @@ func goldenDraw(t *testing.T, name string, wide, high int, s scene) *renderer {
 
 // A turn on the Show 8, as the Spot's previews have it: the plain pages (listening, the words heard,
 // the answer), the Bars and Orb pictures for the styles that draw one, and the Jarvis ring in each
-// phase, a failed request's too.
+// phase, the moment it understood and a failed request's too.
 func TestShowTurnPreviews(t *testing.T) {
 	config.Use(filepath.Join(t.TempDir(), "state.json"))
 	at := time.Date(2026, 9, 16, 14, 7, 0, 0, time.Local)
@@ -103,6 +103,13 @@ func TestShowTurnPreviews(t *testing.T) {
 		jarvisState.set = false
 		goldenDraw(t, name+"-show8", show8Wide, show8High, s)
 	}
+	// The Jarvis ring the moment it has heard enough: listening a fifth of a second before, thinking
+	// now, in the beat that marks it (jarvisBeat).
+	jarvisState.set = false
+	newRenderer(image.NewRGBA(image.Rect(0, 0, show8Wide, show8High))).draw(scene{now: at.Add(-200 * time.Millisecond),
+		since: since, phase: "listening", eq: jarvis("listening", listen, listenPk)})
+	goldenDraw(t, "turn-jarvis-understood-show8", show8Wide, show8High,
+		scene{now: at, since: since, phase: "thinking", heard: heard, eq: jarvis("thinking", nil, nil)})
 }
 
 // goldenTessLayout is a Tessera page of a handful of tiles: lights on and off, a reading, a switch and

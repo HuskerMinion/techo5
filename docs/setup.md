@@ -1264,12 +1264,15 @@ other Shows don't have the switches.
   answers) and **HAL 9000** is the computer's red eye, all moving with the voice. **Face** is a little
   face of glowing strokes with the words beside it (under it on the Spot): wide eyes while it listens,
   a squint and a sideways mouth while it thinks, a mouth moving with the answer, and smiling eyes after
-  ([see it move](screenshots/turn-face.gif)). **Jarvis** is a heads-up display's ring in cyan, alone
-  on the screen with no words: it breathes and swells with your voice while it listens, its segments
-  turn and a sweep scans around while it thinks, and it pulses with the answer. When the answer is done
-  the ring comes to rest and the screen goes back to what was up before, without waiting out
-  **Answer time**. A request that failed turns the ring amber over the line that says why, which
-  stays up as an answer would ([see it move](screenshots/turn-jarvis.gif)).
+  ([see it move](screenshots/turn-face.gif)). **Jarvis** is a heads-up display's ring in cyan, with
+  none of what was heard or answered on the screen: a thin header at the top says J.A.R.V.I.S. and
+  what it is doing (listening, understood, processing, responding, done). The ring breathes and swells
+  with your voice while it listens; the moment it has heard you the inner ring flashes and a ripple runs
+  out; while it thinks its segments turn, arcs race round and a sweep scans around; and the main ring
+  pulses with the answer. When the answer is done the ring comes to rest and the screen goes back to
+  what was up before, without waiting out **Answer time**. A request that failed turns the ring amber
+  over the line that says why, which stays up as an answer would
+  ([see it move](screenshots/turn-jarvis.gif)).
   **Cue light** leaves
   the screen as it is (the clock, the dashboard, the music, the photos, the night clock) and shows the
   request as a light along the top edge instead, with a microphone on it while the device listens: it

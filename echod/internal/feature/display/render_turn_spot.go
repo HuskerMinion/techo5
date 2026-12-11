@@ -31,16 +31,56 @@ const (
 // turnJarvisBand is where the Jarvis ring goes on its own: in the middle of the face, clear of the rim.
 var turnJarvisBand = image.Rect(64, center-140, side-64, center+140)
 
+// jarvisBar is the Jarvis ring's header on the round face: the name small at the top, inside the rim,
+// and what the ring is doing under it between brackets (jarvisWord), with a thin rule between the two
+// that stops short of the rim. Straight rather than along the rim, which says listening or thinking in
+// its own way around it.
+func (r *roundRenderer) jarvisBar(s roundScene) {
+	name, word, rule, glows := jarvisInks(s.eq.night, colBackground)
+	small, big, sp := jarvisFace(14), jarvisFace(17), 2
+	r.textSpaced(small, jarvisName, center-r.widthSpaced(small, jarvisName, sp)/2, 60, name, sp)
+	said := jarvisWord(s.eq.phase, s.failed != "", s.now)
+	w := r.widthSpaced(big, said, sp)
+	r.textSpaced(big, said, center-w/2, 92, word, sp)
+	half := 80
+	for x := center - half; x <= center+half; x++ {
+		a := 0.3
+		if x < center-half+12 || x > center+half-12 {
+			a = 0.75
+		}
+		jarvisPutLine(r.dst, x, 69, a, rule, glows)
+	}
+	// Brackets either side of the word.
+	bx := w/2 + 10
+	for _, x := range []int{center - bx, center + bx} {
+		for y := 78; y <= 96; y++ {
+			jarvisPutLine(r.dst, x, y, 0.75, rule, glows)
+		}
+		in := 1 // the bracket's ends point in, toward the word
+		if x > center {
+			in = -1
+		}
+		for _, y := range []int{78, 96} {
+			for d := 1; d < 5; d++ {
+				jarvisPutLine(r.dst, x+in*d, y, 0.75, rule, glows)
+			}
+		}
+	}
+}
+
 // turnFace draws a turn with its picture.
 func (r *roundRenderer) turnFace(s roundScene) {
 	v := s.eq
 	if v.style == "jarvis" {
-		// The ring alone, with no words (turn_jarvis.go); over the reason a request failed, when it did.
+		// The ring with no words of the turn's (turn_jarvis.go), under the header that says what it is
+		// doing; over the reason a request failed, when it did.
 		if s.failed == "" {
 			drawJarvis(r.dst, turnJarvisBand, v, false, s.now, colBackground)
+			r.jarvisBar(s)
 			return
 		}
 		drawJarvis(r.dst, turnWaveBand, v, true, s.now, colBackground)
+		r.jarvisBar(s)
 		r.failedWords(s, turnWordsTop)
 		return
 	}

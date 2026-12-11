@@ -213,6 +213,7 @@ show/turn-jarvis-thinking-show8.png
 show/turn-jarvis-replying-show8.png
 show/turn-jarvis-done-show8.png
 show/turn-jarvis-failed-show8.png
+show/turn-jarvis-understood-show8.png
 show/turn-addon-beside-listening-show5.png
 show/turn-addon-beside-listening-show8.png
 show/turn-addon-above-replying-show5.png
