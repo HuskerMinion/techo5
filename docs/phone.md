@@ -418,7 +418,7 @@ alias: Missed call
 triggers:
   - trigger: event
     event_type: esphome.techo5_phone
-    event_data: { event: missed }
+    event_data: { event: missed, kind: phone }
 actions:
   # Every device in a ring group reports the call; one of them may have answered it.
   - delay: 3
