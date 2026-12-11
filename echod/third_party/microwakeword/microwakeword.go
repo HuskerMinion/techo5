@@ -174,6 +174,9 @@ func (d *Detector) ProcessAudio(samples []int16) bool {
 			detected := d.runInference()
 			d.featBuf = d.featBuf[d.stride:]
 			if detected {
+				// techo5: the window is used up before returning, so the next call does not
+				// read it a second time.
+				d.sampleBuf = d.sampleBuf[d.stepSize:]
 				return true
 			}
 		}
