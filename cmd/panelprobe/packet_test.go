@@ -27,9 +27,11 @@ func TestPacketMatchesTheVendorDrivers(t *testing.T) {
 	}
 }
 
-// Every preset parses, and each ends back on page 0 so later commands reach the normal registers.
+// Every preset parses, starts on its own page and ends back on page 0 so later commands reach the
+// normal registers; the batches are the ones v1.6.73 sent.
 func TestPresetsParseAndEndOnPageZero(t *testing.T) {
-	for name, cmds := range presets {
+	for name, p := range presets {
+		cmds := p.cmds()
 		for _, c := range cmds {
 			if _, _, err := parseCmd(c); err != nil {
 				t.Errorf("%s: %v", name, err)
@@ -37,6 +39,14 @@ func TestPresetsParseAndEndOnPageZero(t *testing.T) {
 		}
 		if cmds[len(cmds)-1] != "FF:77,01,00,00,00" {
 			t.Errorf("%s does not end on page 0", name)
+		}
+	}
+	for name, want := range map[string][]string{
+		"hsd-c6":    {"FF:77,01,00,00,10", "C6:21", "FF:77,01,00,00,00"},
+		"hsd-bb-c0": {"FF:77,01,00,00,11", "BB:00", "C0:09", "FF:77,01,00,00,00"},
+	} {
+		if got := presets[name].cmds(); !reflect.DeepEqual(got, want) {
+			t.Errorf("%s = %q, want %q", name, got, want)
 		}
 	}
 }

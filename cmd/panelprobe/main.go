@@ -7,14 +7,27 @@
 // tear stops. Nothing it changes is saved: the bootloader sets the panel up again at the next boot.
 //
 //	panelprobe show            # read-only: the DSI settings in force now
+//	panelprobe show diff-hsd   # read-only: the same, beside the HannStar (st_kd_hsd) panel's values,
+//	                           # marking the ones that differ and naming the command that tries each
 //	panelprobe clock continuous|lp
 //	                           # the clock lane stays in high speed (continuous) or drops to low
 //	                           # power between transfers (lp), live, until the next boot
+//	panelprobe porch VFP VBP   # the vertical front and back porch in lines, live, until the next
+//	                           # boot: porch 16 20 is what the HannStar panels run
+//	panelprobe hporch HFP HBP  # the horizontal front and back porch in pixels, the same way:
+//	                           # hporch 20 30 is what the HannStar panels run
 //	panelprobe preset hsd-c6|hsd-bb-c0
 //	                           # writes the registers the HannStar panels set and the Innolux ones
-//	                           # do not, in their ST7701S page, until the next boot
+//	                           # do not, in their ST7701S page, until the next boot, reading them
+//	                           # before and after to say whether each write took
 //	panelprobe dcs CC:P1,P2 ...
 //	                           # sends DCS writes as given (hex), in order, until the next boot
+//
+// The porch commands move the picture inside a frame of the same size: the two values must add up to
+// what they add up to now, so the refresh rate stays as it is, and each must lie in the range the
+// vendor's panel tables for this controller use. Panel Master has no way to set the sync widths (its
+// VPW is the number of active lines, and its HPW write does not match its read in burst mode), so
+// those are left alone.
 //
 // Panel Master answers only a 64-bit caller (the interface has no 32-bit ioctl entry), so this is
 // built for arm64: GOARCH=arm64 go build ./cmd/panelprobe.
@@ -24,6 +37,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -92,6 +106,7 @@ const (
 
 var (
 	setCC     = ioc(iocWrite, 55) // MIPI_SET_CC: the clock lane's low-power-between-transfers bit
+	setTime   = ioc(iocWrite, 53) // MIPI_SET_TIMING: one timing value, by type, written to the controller at once
 	getCC     = ioc(iocRead, 71)  // LCM_GET_DSI_CONTINU: that bit as it is now
 	getClk    = ioc(iocRead, 72)  // LCM_GET_DSI_CLK: the DSI PLL clock in MHz
 	getTiming = ioc(iocRead, 73)  // LCM_GET_DSI_TIMING: one timing value, by type
@@ -103,7 +118,21 @@ var (
 	// (_IO('X', 0)) sends the queued records in order (Panel_Master_DDIC_config, dsi_set_cmdq).
 	ddicConfig = ioc(iocRead, 47)
 	ddicDone   = uintptr('X'<<8 | 0)
+
+	// LCM_GET_ESD (_IOWR('X', 46, unsigned int)) reads a register of the panel's driver chip: the kernel
+	// stops the video stream, sends the read in command mode and starts the stream again
+	// (fbconfig_get_esd_check_test). It fails with EFAULT when the panel sends nothing back.
+	getESD = ioc(iocRead|iocWrite, 46)
 )
+
+// esdPara is the vendor kernel's struct ESD_PARA as a 64-bit caller lays it out: the register, a type
+// the kernel ignores, how many bytes to copy back, and where to (24 bytes, the pointer at offset 16).
+type esdPara struct {
+	addr int32
+	typ  int32
+	n    int32
+	buf  *byte
+}
 
 // record is the vendor kernel's struct CONFIG_RECORD: a type (0 = a DSI command), how many words of
 // ins follow, and the command as the words dsi_set_cmdq sends.
@@ -138,13 +167,39 @@ func packet(cmd byte, params []byte) ([]uint32, error) {
 	return w, nil
 }
 
+// regWrite is one one-byte register write.
+type regWrite struct{ reg, val byte }
+
+// preset is a set of one-byte register writes in one ST7701S Command2 page (0x10 is BK0, 0x11 BK1).
+type preset struct {
+	page   byte
+	writes []regWrite
+}
+
 // presets are the experiments for #494: the registers the HannStar (st_kd_hsd) panels set and the
-// Innolux ones do not, each wrapped in the ST7701S page select it belongs to and ending back on page 0.
-var presets = map[string][]string{
+// Innolux ones do not, each sent in the ST7701S page it belongs to and ending back on page 0.
+var presets = map[string]preset{
 	// Command2 BK0: the HSD table's 0xC6 = 0x21, absent from both Innolux tables.
-	"hsd-c6": {"FF:77,01,00,00,10", "C6:21", "FF:77,01,00,00,00"},
+	"hsd-c6": {0x10, []regWrite{{0xC6, 0x21}}},
 	// Command2 BK1: the HSD table's 0xBB = 0x00 and 0xC0 = 0x09 (the Innolux tables set 0xC0 = 0x80).
-	"hsd-bb-c0": {"FF:77,01,00,00,11", "BB:00", "C0:09", "FF:77,01,00,00,00"},
+	"hsd-bb-c0": {0x11, []regWrite{{0xBB, 0x00}, {0xC0, 0x09}}},
+}
+
+// pageCmd selects an ST7701S command page; 0 is the normal one.
+func pageCmd(page byte) string { return fmt.Sprintf("FF:77,01,00,00,%02X", page) }
+
+// writeCmds are the preset's register writes alone, for a panel already on its page.
+func (p preset) writeCmds() []string {
+	var c []string
+	for _, w := range p.writes {
+		c = append(c, fmt.Sprintf("%02X:%02X", w.reg, w.val))
+	}
+	return c
+}
+
+// cmds is the whole preset as one batch: its page, the writes, and back to page 0.
+func (p preset) cmds() []string {
+	return append(append([]string{pageCmd(p.page)}, p.writeCmds()...), pageCmd(0))
 }
 
 // parseCmd reads "CC:P1,P2,..." (hex bytes, each with or without 0x) into a command and its parameters.
@@ -184,11 +239,12 @@ func hexByte(t string) (byte, error) {
 // pageZero returns the ST7701S to its normal command page.
 var pageZero = []uint32{0x00063902, 0x000177FF, 0x00000000}
 
-// dcs sends the commands in order through Panel Master, as one batch. Everything is parsed and packed
-// before anything is queued: the kernel keeps its queue between runs and empties it only when the batch
-// is sent, so a half-queued batch would go out first the next time. If queueing fails partway, a return
-// to page 0 is queued and the batch is sent, so nothing is left behind.
-func dcs(fd uintptr, cmds []string) error {
+// sendBatch sends the commands in order through Panel Master, as one batch. Everything is parsed and
+// packed before anything is queued: the kernel keeps its queue between runs and empties it only when
+// the batch is sent, so a half-queued batch would go out first the next time. If queueing fails partway,
+// a return to page 0 is queued and the batch is sent, so nothing is left behind. Sending takes about
+// three seconds: the kernel waits 2.5 s, stops the video stream, sends, and starts it again.
+func sendBatch(fd uintptr, cmds []string, say bool) error {
 	var batch []record
 	for _, c := range cmds {
 		cmd, params, err := parseCmd(c)
@@ -214,29 +270,146 @@ func dcs(fd uintptr, cmds []string) error {
 			_ = ioctl(fd, ddicConfig, unsafe.Pointer(&z))
 			break
 		}
-		fmt.Printf("queued %s\n", cmds[i])
+		if say {
+			fmt.Printf("queued %s\n", cmds[i])
+		}
 	}
 	if err := ioctl(fd, ddicDone, nil); err != nil && qerr == nil {
 		qerr = fmt.Errorf("sending: %w", err)
 	}
-	if qerr != nil {
-		return qerr
+	return qerr
+}
+
+// dcs sends the commands as one batch and says so.
+func dcs(fd uintptr, cmds []string) error {
+	if err := sendBatch(fd, cmds, true); err != nil {
+		return err
 	}
 	fmt.Println("sent; the panel keeps it until the next boot")
 	return nil
 }
 
-// timings are the MIPI_SETTING_TYPE values worth showing, in the vendor kernel's numbering.
+// readReg reads the first byte of a register of the panel's driver chip, in the page the chip is on.
+func readReg(fd uintptr, reg byte) (byte, error) {
+	var b [4]byte
+	p := esdPara{addr: int32(reg), n: 1, buf: &b[0]}
+	err := ioctl(fd, getESD, unsafe.Pointer(&p))
+	runtime.KeepAlive(&b)
+	if err != nil {
+		return 0, err
+	}
+	return b[0], nil
+}
+
+// powerMode is the standard DCS "get power mode" register, which every panel answers: the test read
+// that tells whether this unit's panel can be read at all.
+const powerMode = 0x0A
+
+// verdict says, for one register write, whether it took, from the readings before and after it. Only
+// a reading that changed to the written value proves a write; one that stayed elsewhere may also be a
+// register the chip does not give back, which a unit cannot tell apart.
+func verdict(w regWrite, before byte, berr error, after byte, aerr error) string {
+	switch {
+	case aerr != nil:
+		return fmt.Sprintf("0x%02X: sent, NOT verified: the panel did not answer a read of it (%v)", w.reg, aerr)
+	case after != w.val:
+		return fmt.Sprintf("0x%02X: did NOT read back: wrote 0x%02X, reads 0x%02X (the write did not take, or this register does not give back what it holds)", w.reg, w.val, after)
+	case berr != nil:
+		return fmt.Sprintf("0x%02X: reads 0x%02X after the write (it could not be read before it)", w.reg, after)
+	case before == w.val:
+		return fmt.Sprintf("0x%02X: already read 0x%02X before the write, so the write changed nothing", w.reg, after)
+	}
+	return fmt.Sprintf("0x%02X: took: read 0x%02X before, 0x%02X now", w.reg, before, after)
+}
+
+// runPreset sends a preset and reads its registers back. With the panel answering reads, it goes to
+// the preset's page, reads the registers, writes them, reads them again and returns to page 0, which
+// it does whatever fails on the way. When the panel answers no read at all, it says read-back is not
+// possible and sends the preset as one unverified batch.
+func runPreset(fd uintptr, p preset) error {
+	pm, err := readReg(fd, powerMode)
+	if err != nil {
+		fmt.Printf("read-back is not possible on this unit: the panel did not answer a test read of its power mode (%v), even with the video stream stopped for it; sending the writes unverified\n", err)
+		return dcs(fd, p.cmds())
+	}
+	fmt.Printf("the panel answers reads (power mode 0x%02X); reading each register before and after its write\n", pm)
+	if err := sendBatch(fd, []string{pageCmd(p.page)}, false); err != nil {
+		return err
+	}
+	type got struct {
+		v   byte
+		err error
+	}
+	read := func() []got {
+		g := make([]got, len(p.writes))
+		for i, w := range p.writes {
+			g[i].v, g[i].err = readReg(fd, w.reg)
+		}
+		return g
+	}
+	before := read()
+	werr := sendBatch(fd, p.writeCmds(), true)
+	var after []got
+	if werr == nil {
+		after = read()
+	}
+	// Back to page 0 in every case; a failed write batch has already queued and sent that itself.
+	zerr := sendBatch(fd, []string{pageCmd(0)}, false)
+	if werr != nil {
+		return werr
+	}
+	for i, w := range p.writes {
+		fmt.Println(verdict(w, before[i].v, before[i].err, after[i].v, after[i].err))
+	}
+	if zerr != nil {
+		return fmt.Errorf("returning to page 0: %w", zerr)
+	}
+	fmt.Println("sent; the panel keeps it until the next boot")
+	return nil
+}
+
+// The MIPI_SETTING_TYPE values of the video timing, in the vendor kernel's numbering. Its "VPW" (16)
+// is not a sync width: both the read and the write go to DSI_VACT_NL, the number of active lines, so
+// it is shown under that name and never written.
+const (
+	tHPW  = 13
+	tHFP  = 14
+	tHBP  = 15
+	tVACT = 16
+	tVFP  = 17
+	tVBP  = 18
+)
+
+// timings are the MIPI_SETTING_TYPE values worth showing. HPW reads 3 in burst and sync-event mode,
+// where the controller's sync width register is 0 and the sync is counted into HBP.
 var timings = []struct {
 	name string
 	typ  uint32
 }{
 	{"HS_PRPR", 0}, {"HS_ZERO", 1}, {"HS_TRAIL", 2}, {"CLK_ZERO", 7}, {"CLK_TRAIL", 8},
 	{"CLK_HS_PRPR", 10}, {"CLK_HS_POST", 11}, {"CLK_HS_EXIT", 12}, {"LPX", 19},
-	{"HPW", 13}, {"HFP", 14}, {"HBP", 15}, {"VPW", 16}, {"VFP", 17}, {"VBP", 18},
+	{"HPW", tHPW}, {"HFP", tHFP}, {"HBP", tHBP}, {"active lines", tVACT}, {"VFP", tVFP}, {"VBP", tVBP},
 }
 
-func ioctl(fd uintptr, req uintptr, arg unsafe.Pointer) error {
+// hsd is what the HannStar (st_kd_hsd) panel runs, from the vendor kernel's table for it
+// (lcm_get_st_kd_hsd_params in st7701s_wsvga_dsi_vdo_checkers.c): the clock lane as a HannStar unit
+// reads (0, continuous; the table's cont_clock = 1), PLL_CLOCK 212, two lanes, spread spectrum off,
+// horizontal porches 20 and 30, 960 lines, vertical porches 16 and 20. The table sets none of the
+// lane timings (the kernel works those out from the clock), so they have no entry.
+var hsd = map[string]uint64{
+	"clock lane": 0, "DSI clock MHz": 212, "lanes": 2, "spread spectrum": 0,
+	"HFP": 20, "HBP": 30, "active lines": 960, "VFP": 16, "VBP": 20,
+}
+
+// hsdTry names, for a value that differs from the HannStar panel's, the command that tries its value.
+var hsdTry = map[string]string{
+	"clock lane": "panelprobe clock continuous",
+	"VFP":        "panelprobe porch 16 20", "VBP": "panelprobe porch 16 20",
+	"HFP": "panelprobe hporch 20 30", "HBP": "panelprobe hporch 20 30",
+}
+
+// ioctl is the system call; a variable so tests can stand in for the kernel.
+var ioctl = func(fd uintptr, req uintptr, arg unsafe.Pointer) error {
 	if _, _, e := syscall.Syscall(syscall.SYS_IOCTL, fd, req, uintptr(arg)); e != 0 {
 		return e
 	}
@@ -262,36 +435,212 @@ func timing(fd uintptr, typ uint32) (uint32, error) {
 	return t[1], nil
 }
 
-func show(fd uintptr) error {
+// setTiming writes one MIPI timing value to the controller. The kernel refuses with EFAULT while the
+// screen is off.
+func setTiming(fd uintptr, typ, v uint32) error {
+	t := [2]uint32{typ, v}
+	return ioctl(fd, setTime, unsafe.Pointer(&t[0]))
+}
+
+// reading is one value Panel Master gave, or why it did not.
+type reading struct {
+	name string
+	val  uint64
+	err  error
+}
+
+// text is the value as shown: the clock lane in words (short for the comparison), the rest as numbers.
+func (r reading) text(short bool) string {
+	if r.err != nil {
+		return r.err.Error()
+	}
+	if r.name != "clock lane" {
+		return strconv.FormatUint(r.val, 10)
+	}
+	switch {
+	case r.val != 0 && short:
+		return "low power"
+	case r.val != 0:
+		return "low power between transfers (not continuous)"
+	case short:
+		return "continuous"
+	}
+	return "continuous (stays in high speed)"
+}
+
+// readAll reads everything Panel Master tells, in the order shown.
+func readAll(fd uintptr) ([]reading, error) {
 	cklp, err := word(fd, getCC)
 	if err != nil {
-		return fmt.Errorf("reading the clock mode: %w", err)
+		return nil, fmt.Errorf("reading the clock mode: %w", err)
 	}
-	mode := "continuous (stays in high speed)"
-	if cklp != 0 {
-		mode = "low power between transfers (not continuous)"
-	}
-	fmt.Printf("clock lane: %s\n", mode)
+	rs := []reading{{name: "clock lane", val: cklp}}
 	for _, q := range []struct {
 		name string
 		req  uintptr
 	}{{"DSI clock MHz", getClk}, {"lanes", getLanes}, {"TE", getTE}, {"spread spectrum", getSSC}} {
 		v, err := word(fd, q.req)
-		if err != nil {
-			fmt.Printf("%s: %v\n", q.name, err)
-			continue
-		}
-		fmt.Printf("%s: %d\n", q.name, v)
+		rs = append(rs, reading{q.name, v, err})
 	}
 	for _, t := range timings {
 		v, err := timing(fd, t.typ)
-		if err != nil {
-			fmt.Printf("%s: %v\n", t.name, err)
-			continue
-		}
-		fmt.Printf("%s: %d\n", t.name, v)
+		rs = append(rs, reading{t.name, uint64(v), err})
+	}
+	return rs, nil
+}
+
+func show(fd uintptr) error {
+	rs, err := readAll(fd)
+	if err != nil {
+		return err
+	}
+	for _, r := range rs {
+		fmt.Printf("%s: %s\n", r.name, r.text(false))
 	}
 	return nil
+}
+
+// showDiff prints every value beside the HannStar panel's, marks the ones that differ, and names the
+// commands that try the HannStar value of each, one at a time.
+func showDiff(fd uintptr) error {
+	rs, err := readAll(fd)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("%-16s %-12s %s\n", "value", "this unit", "HannStar (st_kd_hsd)")
+	var differ, try, fixed []string
+	for _, r := range rs {
+		ref, mark := "-", ""
+		if want, ok := hsd[r.name]; ok {
+			ref = reading{name: r.name, val: want}.text(true)
+			if r.err == nil && r.val != want {
+				mark = "   differs"
+				differ = append(differ, r.name)
+				if c, ok := hsdTry[r.name]; !ok {
+					fixed = append(fixed, r.name)
+				} else if len(try) == 0 || try[len(try)-1] != c {
+					try = append(try, c)
+				}
+			}
+		}
+		fmt.Printf("%-16s %-12s %s%s\n", r.name, r.text(true), ref, mark)
+	}
+	fmt.Println("HannStar values are the vendor kernel's table for that panel; - marks what the table does not set")
+	if len(differ) == 0 {
+		fmt.Println("nothing differs from the HannStar panel's values")
+		return nil
+	}
+	fmt.Printf("differs from the HannStar panel's: %s\n", strings.Join(differ, ", "))
+	for _, c := range try {
+		fmt.Printf("to try the HannStar value: %s\n", c)
+	}
+	if len(fixed) > 0 {
+		fmt.Printf("no command changes: %s\n", strings.Join(fixed, ", "))
+	}
+	return nil
+}
+
+// porchKind is a pair of porches that share a frame dimension: the vertical ones in lines or the
+// horizontal ones in pixels. min and max are the smallest and largest value the vendor kernel's panel
+// tables for this controller use for the pair (st7701s_wsvga_dsi_vdo_checkers.c: vertical 6 to 20,
+// widened to what a sum of 36 allows, horizontal 12 to 50).
+type porchKind struct {
+	cmd, front, back string
+	tFront, tBack    uint32
+	min, max         int
+	// even: the controller counts the horizontal porches in 4-byte steps, and an odd back porch can
+	// read back one pixel larger than written.
+	even bool
+}
+
+var (
+	vertical   = porchKind{"porch", "VFP", "VBP", tVFP, tVBP, 6, 30, false}
+	horizontal = porchKind{"hporch", "HFP", "HBP", tHFP, tHBP, 12, 50, true}
+)
+
+// parsePorch reads the two porch values: plain decimal numbers, nothing else.
+func parsePorch(k porchKind, args []string) (front, back int, err error) {
+	if len(args) != 2 {
+		return 0, 0, fmt.Errorf("%s takes two numbers: %s %s", k.cmd, k.front, k.back)
+	}
+	var v [2]int
+	for i, a := range args {
+		if a == "" || len(a) > 4 || strings.Trim(a, "0123456789") != "" {
+			return 0, 0, fmt.Errorf("%q is not a plain number", a)
+		}
+		v[i], _ = strconv.Atoi(a)
+	}
+	return v[0], v[1], nil
+}
+
+// checkPorch refuses values outside the pair's range, and any pair that would change the size of the
+// frame: the two must add up to what they add up to now, so only the picture's place in the frame
+// moves and the refresh rate stays.
+func checkPorch(k porchKind, front, back, curFront, curBack int) error {
+	for _, v := range []int{front, back} {
+		if v < k.min || v > k.max {
+			return fmt.Errorf("%d is outside %d to %d, the range allowed for %s and %s", v, k.min, k.max, k.front, k.back)
+		}
+		if k.even && v%2 != 0 {
+			return fmt.Errorf("%d is odd: %s and %s take even numbers", v, k.front, k.back)
+		}
+	}
+	if front+back != curFront+curBack {
+		return fmt.Errorf("%s + %s must stay %d as it is now (%d + %d), so the refresh rate does not change; %d + %d is %d",
+			k.front, k.back, curFront+curBack, curFront, curBack, front, back, front+back)
+	}
+	return nil
+}
+
+// setPorch sets a pair of porches live and reads them back. If either write fails or does not read
+// back as written, the values from before are written again.
+func setPorch(fd uintptr, k porchKind, args []string) error {
+	front, back, err := parsePorch(k, args)
+	if err != nil {
+		return err
+	}
+	curF, err := timing(fd, k.tFront)
+	if err != nil {
+		return fmt.Errorf("reading %s: %w", k.front, err)
+	}
+	curB, err := timing(fd, k.tBack)
+	if err != nil {
+		return fmt.Errorf("reading %s: %w", k.back, err)
+	}
+	if err := checkPorch(k, front, back, int(curF), int(curB)); err != nil {
+		return err
+	}
+	if uint32(front) == curF && uint32(back) == curB {
+		fmt.Printf("%s %d and %s %d are what the panel runs already; nothing changed\n", k.front, front, k.back, back)
+		return show(fd)
+	}
+	restore := func() {
+		_ = setTiming(fd, k.tFront, curF)
+		_ = setTiming(fd, k.tBack, curB)
+	}
+	for _, w := range []struct {
+		name string
+		typ  uint32
+		v    int
+	}{{k.front, k.tFront, front}, {k.back, k.tBack, back}} {
+		if err := setTiming(fd, w.typ, uint32(w.v)); err != nil {
+			restore()
+			if errors.Is(err, syscall.EFAULT) {
+				return fmt.Errorf("setting %s: the kernel refused it, as it does while the screen is off; nothing changed", w.name)
+			}
+			return fmt.Errorf("setting %s: %w; nothing changed", w.name, err)
+		}
+	}
+	gotF, errF := timing(fd, k.tFront)
+	gotB, errB := timing(fd, k.tBack)
+	if errF != nil || errB != nil || gotF != uint32(front) || gotB != uint32(back) {
+		restore()
+		return fmt.Errorf("did not take: %s reads %d and %s reads %d after writing %d and %d; the values from before were written back",
+			k.front, gotF, k.back, gotB, front, back)
+	}
+	fmt.Printf("%s %d -> %d and %s %d -> %d, read back from the controller; kept until the next boot\n",
+		k.front, curF, front, k.back, curB, back)
+	return show(fd)
 }
 
 func setClock(fd uintptr, how string) error {
@@ -318,22 +667,28 @@ func main() {
 
 func run(args []string) int {
 	if len(args) < 1 {
-		fmt.Fprintln(os.Stderr, "usage: panelprobe show | clock continuous|lp | preset hsd-c6|hsd-bb-c0 | dcs CC:P1,P2 ...")
+		fmt.Fprintln(os.Stderr, "usage: panelprobe show [diff-hsd] | clock continuous|lp | porch VFP VBP | hporch HFP HBP | preset hsd-c6|hsd-bb-c0 | dcs CC:P1,P2 ...")
 		return 2
 	}
 	switch args[0] {
-	case "show", "clock", "preset", "dcs":
+	case "show", "clock", "porch", "hporch", "preset", "dcs":
 		// Panel Master ioctl numbers are specific to the vendor MT8163 kernel.
 		if !mt8163() {
 			fmt.Fprintln(os.Stderr, "panelprobe: this device is not an MT8163 board (/proc/device-tree/compatible names none); refusing to issue ioctls")
 			return 1
 		}
-		if args[0] == "preset" || args[0] == "dcs" {
-			// The presets and raw writes are ST7701S registers: refuse them on any other panel.
+		if args[0] != "show" && args[0] != "clock" {
+			// The presets and raw writes are ST7701S registers, and the porch ranges come from its
+			// panel tables: refuse them on any other panel.
 			if !st7701s() {
-				fmt.Fprintln(os.Stderr, "panelprobe: this unit's panel is not an ST7701S (lcm= in /proc/cmdline); preset and dcs are only for it")
+				fmt.Fprintln(os.Stderr, "panelprobe: this unit's panel is not an ST7701S (lcm= in /proc/cmdline); porch, hporch, preset and dcs are only for it")
 				return 1
 			}
+		}
+		// Refuse what can be refused before the kernel is asked anything.
+		if args[0] == "show" && (len(args) > 2 || len(args) == 2 && args[1] != "diff-hsd") {
+			fmt.Fprintln(os.Stderr, "panelprobe: show takes nothing or diff-hsd")
+			return 2
 		}
 	default:
 		fmt.Fprintf(os.Stderr, "panelprobe: unknown command %q\n", args[0])
@@ -355,7 +710,15 @@ func run(args []string) int {
 	fd := f.Fd()
 	switch args[0] {
 	case "show":
-		err = show(fd)
+		if len(args) == 2 {
+			err = showDiff(fd)
+		} else {
+			err = show(fd)
+		}
+	case "porch":
+		err = setPorch(fd, vertical, args[1:])
+	case "hporch":
+		err = setPorch(fd, horizontal, args[1:])
 	case "clock":
 		if len(args) != 2 {
 			err = errors.New("clock takes continuous or lp")
@@ -363,11 +726,11 @@ func run(args []string) int {
 			err = setClock(fd, args[1])
 		}
 	case "preset":
-		cmds, ok := presets[strings.Join(args[1:], "")]
+		p, ok := presets[strings.Join(args[1:], "")]
 		if len(args) != 2 || !ok {
 			err = errors.New("preset takes hsd-c6 or hsd-bb-c0")
 		} else {
-			err = dcs(fd, cmds)
+			err = runPreset(fd, p)
 		}
 	case "dcs":
 		if len(args) < 2 {

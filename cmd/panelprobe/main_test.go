@@ -55,6 +55,9 @@ func TestMT8163Gate(t *testing.T) {
 		for _, args := range [][]string{
 			{"show"},
 			{"clock", "lp"},
+			{"porch", "16", "20"},
+			{"hporch", "20", "30"},
+			{"show", "diff-hsd"},
 			{"preset", "hsd-c6"},
 			{"dcs", "C6:21"},
 		} {
