@@ -31,9 +31,9 @@
 
 ---
 
-> **New: the Echo Dot 4th gen (2020, `brownie`) runs TECHO5,** installed from stock Fire OS in one
-> run, with Fire OS kept as the way back or, if you choose, TECHO5 in both slots:
-> [TECHO5 Dot](https://github.com/HuskerMinion/techo5-dot#echo-dot-4th-gen).
+> **New in v1.6.73: wake words from add-ons.** An add-on can bring wake words of its own, chosen like
+> TECHO5's in Home Assistant ([docs/addon-wake-plan.md](docs/addon-wake-plan.md)), and the setup page
+> takes a certificate authority of your own for servers on your network. [What's new](#whats-new).
 
 **TECHO5** (Tech Echo 5) is open firmware that turns smart displays and speakers into fast, private Home
 Assistant devices, voice satellites where they have microphones: **Amazon's Echo Show 5 and Show 8**
@@ -97,6 +97,21 @@ How it compares with EchoLocal, EchoMuse, echo-dot-assist, Kiosk Satellite and V
 
 The bigger changes of September to December 2026. Every release lists the rest.
 
+- 🗣️ **Wake words from add-ons, and a certificate authority of your own** (v1.6.73, spot-v1.4.73,
+  dot-v1.0.100). An add-on granted `wake.detect` can bring up to 8 wake words of its own, listed as
+  "<word> (<add-on>)" in the wake word lists, and a wake it reports takes the same path as TECHO5's own
+  ([#866](https://github.com/HuskerMinion/techo5/issues/866), [docs](docs/addon-wake-plan.md)). The setup
+  page's Network tab takes a certificate authority of your own, for servers on your network with
+  certificates from it ([#949](https://github.com/HuskerMinion/techo5/pull/949), thanks zstinnett). Add-ons
+  hear when a reply's audio starts ([#962](https://github.com/HuskerMinion/techo5/issues/962), thanks
+  Noursme); a follow-up turn opens as the question finishes, so a quick answer keeps its first word
+  ([#960](https://github.com/HuskerMinion/techo5/issues/960), thanks gitze); saved Wi-Fi networks keep
+  the one you chose last first ([#894](https://github.com/HuskerMinion/techo5/issues/894), thanks
+  jukoe55); Now playing's "Strip at once" goes straight to the strip
+  ([#964](https://github.com/HuskerMinion/techo5/issues/964), thanks FelixxMo); the clock's weather corner
+  drifts a little against burn-in ([#892](https://github.com/HuskerMinion/techo5/issues/892), thanks
+  nolraM-g); and the Echo 2nd gen no longer shuts off at full volume
+  ([#951](https://github.com/HuskerMinion/techo5/issues/951), thanks thegreentoolboxguy).
 - 📞 **Your voice gets through while the far end talks** (v1.6.72, spot-v1.4.72, dot-v1.0.99). During
   a call or Drop In the device tells someone speaking in the room from the far end's own sound: with
   Wake word during calls on, the wake word and the hang-up word work while the far end talks, and the
