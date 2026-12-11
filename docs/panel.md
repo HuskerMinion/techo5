@@ -106,7 +106,7 @@ steps. It builds the daemon from a checkout of this repo. What that build is:
 - **Inside the APK** as `lib/arm64-v8a/libechod.so` and `lib/armeabi-v7a/libechod.so`, with the
   version stamped through `layout.Version`.
 - **The app's sockets.** The daemon dials abstract sockets the app serves: `@techo5.mic`,
-  `@techo5.spk`, `@techo5.screen`, `@techo5.ctl`, `@techo5.cam`, `@techo5.ble` and `@techo5.gatt`. Both sides check the other runs as the app's own
+  `@techo5.spk`, `@techo5.screen`, `@techo5.ctl`, `@techo5.cam`, `@techo5.still`, `@techo5.ble` and `@techo5.gatt`. Both sides check the other runs as the app's own
   user id, so a socket another app took first is refused.
 - **Files from the app.** Android hides the network interfaces from apps, so the app writes them to
   `files/net`; the wake word models come in the APK and go to `files/models`.

@@ -94,7 +94,7 @@ and under [the action itself](actions.md#connect-the-device-to-home-assistant).
 
 Everything is on the device's page in Home Assistant: **Settings → Devices & services → Devices →**
 your device. In the **Configuration** card (expand it if it ends in "+ N entities not shown"). The
-setup page's **Screen** tab has the same settings, except which dashboard to show:
+setup page's **Screen** tab has the same settings, except which dashboard to show and **Dashboard without its header**:
 
 - **Dashboard**: *Off*, *Drawn on the device* or *Streamed*, and on the Show, the Skylight and the Panel app *Tessera*
   ([Tessera screens](#tessera-screens-preview)).
@@ -205,7 +205,7 @@ Skylight and Panel builds), tapping a text field on the page (a search box, a te
 device's keyboard, starting from what's already in the field. Each key goes to the page as you type,
 so a card's search follows along. **Done** presses Enter and puts the keyboard away; **Cancel** puts
 it away. A password shows as stars, and in a text area Done doesn't add a new line. This needs a dashcast
-server from this release or newer; an older one shows no keyboard. The keyboard has English letters
+server from TECHO5 v1.6.37 or newer; an older one shows no keyboard. The keyboard has English letters
 and symbols only, and a field in a frame from another site on the page doesn't bring it up.
 
 ## Alarms

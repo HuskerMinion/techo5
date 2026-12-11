@@ -36,9 +36,11 @@ A voice is only safe here when the dataset is permissive **and** it was trained 
 | Italian | `it_IT-serena` | CC BY 4.0 | from scratch |
 | Dutch | `nl_NL-mls` | CC BY 4.0 | from scratch |
 
-Those were the six languages the screen listened in (`lib/triggers`) when this was written; Russian
-and Portuguese, added since, have no voice chosen yet. The CC BY ones want attribution wherever the
-clips ship, and no clips ship yet. When they do, the attribution goes in [NOTICE](../NOTICE), which
+Those were the six languages the screen listened in (`echod/internal/lib/triggers`) when this was
+written; the ones added since (Catalan, Valencian, Galician, Japanese, Polish, Portuguese, Romanian,
+Russian and Turkish) have no voice chosen yet. The CC BY ones want attribution wherever the
+clips ship, and none of them ship yet: only English ones do, the spoken prompts of the devices with no
+screen, made by `tools/make-dot-prompts.py`. When they do, the attribution goes in [NOTICE](../NOTICE), which
 is where everything else this project redistributes is credited: the voice, its dataset, its license
 and where the model card says so, one entry per language.
 

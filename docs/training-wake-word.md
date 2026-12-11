@@ -293,7 +293,7 @@ For your own takes we used:
 
 ### 6. Train
 
-A YAML file lists the feature sets, each with its weight:
+A YAML file, `training_parameters.yaml` (the name the train command below reads), lists the feature sets, each with its weight:
 
 - `truth: true` for wake word sets, `false` for negatives;
 - `sampling_weight` for how often a set is drawn;
@@ -401,9 +401,10 @@ it out as `my_word.tflite` and write `my_word.json` beside it:
 
 Then load it as [A wake word of your own](setup.md#a-wake-word-of-your-own) describes:
 
-1. Put both files in Home Assistant's `custom_wake_words` folder.
-2. Restart Home Assistant.
-3. Pick the word in the device's **Wake word** list.
+1. On the device's setup page, **Voice**, **Wake words of your own**, choose both files and
+   **Add wake word**. (Or put both in the `custom_wake_words` folder in Home Assistant's config
+   folder, and restart Home Assistant.)
+2. Pick the word in the device's **Wake word** list.
 
 ## Thanks
 

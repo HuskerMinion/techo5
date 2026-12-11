@@ -190,6 +190,5 @@ Save it, then **Refresh** on the setup page (the Show also asks again every minu
 - OBS's WebSocket isn't encrypted. The password itself is never sent (OBS uses a challenge), but
   scene names and commands are readable on your network. That's fine at home; don't point the deck
   at an OBS across the internet.
-- The password is kept on the device. The setup page only says whether one is saved.
 - The agent's key and the OBS password are kept on the Show; the setup page only says whether
   they're set.

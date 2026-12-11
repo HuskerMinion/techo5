@@ -109,7 +109,7 @@ builds have none, and neither does a device that has not had a release that incl
 
 ## Trying a build that isn't released yet
 
-A Show only has the receiver once a TECHO5 release that includes it is installed. To try it from source, build
+Released TECHO5 builds already include the receiver. To try a newer daemon from source, build
 the daemon and bind it in place until the next reboot ([building.md](building.md), section 3). The Show has no
 sftp server, so where `scp` fails, stream the file:
 
