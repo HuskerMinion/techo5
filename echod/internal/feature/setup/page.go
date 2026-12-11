@@ -669,6 +669,7 @@ func (f *Feature) drawTab(ctx context.Context, w http.ResponseWriter, token, tab
 	switch tab {
 	case "status":
 		statusSection(w)
+		resourcesSection(w)
 		switchedOnSection(w)
 		diagnosticsSection(w) // somebody who came here to ask for help finds it where the page opens
 	case "alarms":

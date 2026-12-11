@@ -40,7 +40,7 @@ func summaries(t *testing.T) map[string]string {
 // noSummary are the cards with nothing worth saying while shut: Status's and the alarms' lists, which
 // are always open and show what they hold, and the cards that are only a note, a download or a button.
 var noSummary = map[string]bool{
-	"now": true, "switchedon": true, "diagnostics": true, "alarm_edit": true, "haalarms": true,
+	"now": true, "resources": true, "switchedon": true, "diagnostics": true, "alarm_edit": true, "haalarms": true,
 	"thispage": true, "settingsfile": true, "giftreset": true, "calendar-look": true,
 }
 

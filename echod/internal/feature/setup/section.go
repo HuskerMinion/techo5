@@ -103,7 +103,7 @@ type card struct {
 // tab is for, not settings. Alarms & Timers is opened to see what goes off next, and a shut card there
 // would hide the one thing the tab is opened for.
 var alwaysOpen = map[string]bool{"alarm_edit": true, "haalarms": true,
-	"now": true, "switchedon": true, "diagnostics": true}
+	"now": true, "resources": true, "switchedon": true, "diagnostics": true}
 
 // anyClosable is whether a tab has a card that can be shut, and so wants the links that open or shut
 // them all and the script that remembers which were opened.

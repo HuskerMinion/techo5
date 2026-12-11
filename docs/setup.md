@@ -122,6 +122,14 @@ it's on (or a short list with it, if another of the device's pages is on too), s
 **Visit**, choose **Ask to be let in**, then press **Let in from Home Assistant**.
 **Done**, at the top of the page, lets go of that browser at once, without waiting for the page to close.
 
+The page opens on **Status**. Its **Resources** card shows how busy the processor is (and how many of its
+cores are on), how hot it and the Wi-Fi chip are, how much memory and storage is used, how worn the flash
+is, and the five programs using the processor most and the five holding the most memory, so a device
+that has become slow or warm says what is doing it. A program's share is of the whole processor, all
+its cores together. It is brought up to date every few seconds while the tab is open, and the readings
+it doesn't have on a device are left out. A TECHO5 Panel lists no programs, as Android shows an app
+only its own.
+
 The page is written in the screen's language (**Screen language**, Settings → General), with the same
 translations as the screen, and in English where a language has no words of its own yet or the screen is
 set to *Match all* or *English*. There is no separate language choice on the page, and the browser's
