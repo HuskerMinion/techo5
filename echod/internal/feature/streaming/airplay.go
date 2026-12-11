@@ -457,6 +457,9 @@ func (s *airplaySession) said(caps byte) {
 		s.starts.start()
 	}
 	s.caps = caps
+	if caps == 2 {
+		s.remote.senderPaused()
+	}
 	s.paused(caps == 2)
 }
 

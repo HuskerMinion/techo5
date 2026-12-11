@@ -205,6 +205,12 @@ say "overlay"
 find "$R/etc/techo5" "$R/etc/dbus-1/system.d/techo5-addons.conf" "$R/etc/dbus-1/system.d/techo5-shairport-sync.conf" "$R/usr/local/sbin" "$R/lib/techo5-lib.sh" "$R/etc/inittab" "$R/etc/mdev.conf" "$R/etc/profile.d/techo5.sh" "$R/etc/profile.d/techo5-banner.sh" "$R/etc/hostname" "$R/etc/motd" \
 	-type f -exec sed -i 's/\r$//' {} +
 chmod 755 "$R"/etc/techo5/*.sh "$R"/usr/local/sbin/*
+# shairport-sync's remote control is root's alone only while no other policy names it: dbus-daemon reads
+# system.d in no set order, so a package's file the rm above missed (renamed, say) would open it to any user.
+if others=$(grep -l 'org\.gnome\.ShairportSync' "$R"/etc/dbus-1/system.d/*.conf 2>/dev/null | grep -v '/techo5-shairport-sync\.conf$'); then
+	echo "mkrootfs: another D-Bus policy names org.gnome.ShairportSync: $others" >&2
+	exit 1
+fi
 # License texts are read, never run: a checkout on Windows hands every file over as executable.
 [ -d "$R/usr/share/licenses" ] && find "$R/usr/share/licenses" -type f -exec chmod 644 {} +
 

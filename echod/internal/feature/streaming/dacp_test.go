@@ -775,17 +775,21 @@ func TestAnAirPlay2SenderIsAskedThroughShairportSync(t *testing.T) {
 	keptTimers(t)
 	var called []string
 	fail := error(nil)
+	var f *followed
 	shairportTo(t, func(_ context.Context, method string) error {
 		called = append(called, method)
+		if method == "Pause" && fail == nil {
+			f.s.remote.senderPaused() // the phone pausing, as it says with paus
+		}
 		return fail
 	})
 	ap2 := func() *followed {
-		f := newFollowed()
+		f = newFollowed()
 		f.s.remote.airplay2Runs(true)
 		return f
 	}
 
-	f := ap2()
+	ap2()
 	if f.s.remote.control(media.TransportPause)() || len(called) != 0 {
 		t.Errorf("told %q before a session was open", called)
 	}
@@ -878,6 +882,69 @@ func TestAnAirPlay2SenderIsAskedThroughShairportSync(t *testing.T) {
 	defer mu.Unlock()
 	if !slices.Equal(asked, []string{"/ctrl-int/1/pause"}) {
 		t.Errorf("asked %q over DACP", asked)
+	}
+}
+
+// shairport-sync's remote control answers a pause at once whether or not the sender acts on it, so a
+// pause through it is taken only once the sender says it has paused (paus) within shairportPauseWait;
+// one that ignores it (a Mac's system audio, some apps) is the pause not taken, and media stops the
+// track here instead, as for a sender nothing reaches. The session ending meanwhile is enough too. Only
+// a pause is waited on.
+func TestAnAirPlay2PauseIsTakenOnlyWhenTheSenderPauses(t *testing.T) {
+	keptTimers(t)
+	was := shairportPauseWait
+	shairportPauseWait = 50 * time.Millisecond
+	t.Cleanup(func() { shairportPauseWait = was })
+	var answer func(*followed)
+	var f *followed
+	shairportTo(t, func(_ context.Context, method string) error {
+		if method == "Pause" && answer != nil {
+			answer(f)
+		}
+		return nil
+	})
+	open := func(a func(*followed)) {
+		f, answer = newFollowed(), a
+		f.s.remote.airplay2Runs(true)
+		f.follow(airplay2Session("192.0.2.10") + item("core", "minm", "Tush"))
+	}
+
+	open(nil)
+	start := time.Now()
+	if f.s.remote.control(media.TransportPause)() {
+		t.Error("a pause the sender ignored was taken")
+	}
+	if took := time.Since(start); took < shairportPauseWait {
+		t.Errorf("gave up after %v, before shairportPauseWait", took)
+	}
+
+	open(func(f *followed) { f.follow(item("ssnc", "paus", "")) })
+	if !f.s.remote.control(media.TransportPause)() {
+		t.Error("a pause the sender took at once was not taken")
+	}
+
+	done := make(chan struct{})
+	open(func(f *followed) {
+		go func() {
+			defer close(done)
+			time.Sleep(shairportPauseWait / 5)
+			f.follow(item("ssnc", "paus", ""))
+		}()
+	})
+	if !f.s.remote.control(media.TransportPause)() {
+		t.Error("a pause the sender took a moment later was not taken")
+	}
+	<-done
+
+	open(func(f *followed) { f.follow(item("ssnc", "pend", "")) })
+	if !f.s.remote.control(media.TransportPause)() {
+		t.Error("a pause whose session ended meanwhile was not taken")
+	}
+
+	open(nil)
+	start = time.Now()
+	if !f.s.remote.control(media.TransportNext)() || time.Since(start) >= shairportPauseWait {
+		t.Error("a skip was waited on")
 	}
 }
 

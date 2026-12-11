@@ -115,11 +115,9 @@ fetch ffmpeg-$FF_VERSION.tar.xz https://ffmpeg.org/releases/ffmpeg-$FF_VERSION.t
 
 # zig as the compilers configure is given: armv7 musl for the Echos' Cortex-A53s (build-ffmpeg.sh builds for
 # them too), with the Alpine root's headers and libraries. LDFLAGS=-s strips the binaries as they link.
-# PKG_CONFIG_SYSROOT_DIR is left empty (below, for the FFmpeg that is not in the root), so pkg-config hands
-# glib's include directories back as the build machine's: they are named here as well.
 cat > "$WORK/bin/armcc" <<EOF
 #!/bin/sh
-exec zig cc -target arm-linux-musleabihf -mcpu=cortex_a53 -isystem "$SYS/usr/include" -isystem "$SYS/usr/include/glib-2.0" -isystem "$SYS/usr/lib/glib-2.0/include" -L"$SYS/usr/lib" "\$@"
+exec zig cc -target arm-linux-musleabihf -mcpu=cortex_a53 -isystem "$SYS/usr/include" -L"$SYS/usr/lib" "\$@"
 EOF
 sed 's/zig cc/zig c++/' "$WORK/bin/armcc" > "$WORK/bin/armcxx"
 chmod +x "$WORK/bin/armcc" "$WORK/bin/armcxx"
@@ -157,6 +155,15 @@ unpack shairport-sync-$SPS_VERSION.tar.gz shairport-sync
 for p in shairport-sync-stdout-delay shairport-sync-ssrc0-fallback shairport-sync-ma-format; do
 	(cd "$WORK/shairport-sync" && patch -p1 --forward --no-backup-if-mismatch < "$ROOT/tools/linux/$p.patch")
 done
+# glib (gio-unix-2.0, for --with-dbus-interface) is handed to configure from the Alpine root's own .pc
+# files, with the root as pkg-config's sysroot. configure puts glib_CFLAGS ahead of CFLAGS and the
+# -isystem above, so asked as below they would be the build machine's /usr/include/glib-2.0 and
+# /usr/lib/glib-2.0/include: its glib.h mixed with Alpine's glibconfig.h, or an x86_64 glibconfig.h in an
+# armv7 build.
+glib_CFLAGS=$(PKG_CONFIG_SYSROOT_DIR=$SYS PKG_CONFIG_LIBDIR="$SYS/usr/lib/pkgconfig:$SYS/usr/share/pkgconfig" pkg-config --cflags gio-unix-2.0)
+glib_LIBS=$(PKG_CONFIG_SYSROOT_DIR=$SYS PKG_CONFIG_LIBDIR="$SYS/usr/lib/pkgconfig:$SYS/usr/share/pkgconfig" pkg-config --libs gio-unix-2.0)
+case " $glib_CFLAGS " in *" -I$SYS/usr/include/glib-2.0 "*) ;; *) echo "glib's flags are not the Alpine root's: $glib_CFLAGS" >&2; exit 1;; esac
+export glib_CFLAGS glib_LIBS
 # The small FFmpeg is found before anything in the Alpine root, which has none.
 export PKG_CONFIG_SYSROOT_DIR= PKG_CONFIG_LIBDIR="$FF/lib/pkgconfig:$SYS/usr/lib/pkgconfig:$SYS/usr/share/pkgconfig"
 (cd "$WORK/shairport-sync" && autoreconf -fi >/dev/null 2>&1 && ./configure $HOSTS --prefix=/usr --sysconfdir=/etc \
@@ -164,10 +171,12 @@ export PKG_CONFIG_SYSROOT_DIR= PKG_CONFIG_LIBDIR="$FF/lib/pkgconfig:$SYS/usr/lib
 	make -j"$J" >/dev/null)
 
 # Checked before anything is copied, so a build that fails a check never lands in bin/.
-# The two must speak the same shared memory, and shairport-sync must be the AirPlay 2 build.
+# The two must speak the same shared memory, and shairport-sync must be the AirPlay 2 build with its D-Bus
+# remote control, which the daemon reaches an AirPlay 2 sender through.
 smi() { grep -o 'NQPTP_SHM_STRUCTURES_VERSION [0-9]*' "$1/nqptp-shm-structures.h" | cut -d' ' -f2; }
 sv=$(smi "$WORK/shairport-sync") nv=$(smi "$WORK/nqptp")
 grep -q '^#define CONFIG_AIRPLAY_2 1' "$WORK/shairport-sync/config.h" || { echo "shairport-sync was built without AirPlay 2" >&2; exit 1; }
+grep -q '^#define CONFIG_DBUS_INTERFACE 1' "$WORK/shairport-sync/config.h" || { echo "shairport-sync was built without its D-Bus interface" >&2; exit 1; }
 [ -n "$sv" ] && [ "$sv" = "$nv" ] || { echo "shairport-sync wants nqptp's smi$sv, nqptp is smi$nv" >&2; exit 1; }
 for b in shairport-sync nqptp; do
 	# Debug paths would name whoever built it; the binaries ship as built, so they must not.
@@ -180,5 +189,5 @@ mkdir -p "$OUT"
 for b in shairport-sync nqptp; do cp "$WORK/$b/$b" "$OUT/techo5-$b-arm"; done
 file "$OUT/techo5-shairport-sync-arm" "$OUT/techo5-nqptp-arm" 2>/dev/null || true
 ls -la "$OUT/techo5-shairport-sync-arm" "$OUT/techo5-nqptp-arm"
-echo "built: shairport-sync $SPS_VERSION with AirPlay 2, nqptp $NQPTP_VERSION (smi$nv)"
+echo "built: shairport-sync $SPS_VERSION with AirPlay 2 and D-Bus, nqptp $NQPTP_VERSION (smi$nv)"
 sha256sum "$OUT/techo5-shairport-sync-arm" "$OUT/techo5-nqptp-arm"

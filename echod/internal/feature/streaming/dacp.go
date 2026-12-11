@@ -37,14 +37,15 @@ import (
 // across a pause, for airplayKeptFor at most (airplaySession), and dropped when it has gone.
 type dacpRemote struct {
 	mu     sync.Mutex
-	id     string     // DACP-ID
-	token  string     // Active-Remote
-	client netip.Addr // the sender's address as the session gave it (clip)
-	port   uint16     // its DACP port, as shairport-sync found it (dapo)
-	portOf string     // the DACP-ID port was found for, kept with it when the sender goes (take)
-	took   uint64     // counts the sessions taken (take), for forgetIf
-	ap2    bool       // the receiver running is the AirPlay 2 one (airplay2Runs)
-	live   bool       // a session is open: taken, and not ended (end) or let go of (forget) since
+	id     string        // DACP-ID
+	token  string        // Active-Remote
+	client netip.Addr    // the sender's address as the session gave it (clip)
+	port   uint16        // its DACP port, as shairport-sync found it (dapo)
+	portOf string        // the DACP-ID port was found for, kept with it when the sender goes (take)
+	took   uint64        // counts the sessions taken (take), for forgetIf
+	ap2    bool          // the receiver running is the AirPlay 2 one (airplay2Runs)
+	live   bool          // a session is open: taken, and not ended (end) or let go of (forget) since
+	paus   chan struct{} // closed as the sender next says it has paused, or its session ends (pauseHeard)
 }
 
 // airplayRemote is the AirPlay receiver's way back to its sender; there is one receiver.
@@ -92,6 +93,32 @@ func (d *dacpRemote) end() {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.live = false
+	d.heardLocked()
+}
+
+// pauseHeard is closed as the sender next says it has paused (senderPaused), or its session ends: what a
+// pause asked through shairport-sync waits on (askShairportPause).
+func (d *dacpRemote) pauseHeard() <-chan struct{} {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.paus == nil {
+		d.paus = make(chan struct{})
+	}
+	return d.paus
+}
+
+// senderPaused is the sender saying it has paused (caps 2, or AirPlay 2's paus).
+func (d *dacpRemote) senderPaused() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.heardLocked()
+}
+
+func (d *dacpRemote) heardLocked() {
+	if d.paus != nil {
+		close(d.paus)
+		d.paus = nil
+	}
 }
 
 // sessions counts the sessions taken so far, for forgetIf.
@@ -127,6 +154,7 @@ func (d *dacpRemote) forget() {
 	defer d.mu.Unlock()
 	d.id, d.token, d.client = "", "", netip.Addr{}
 	d.live = false
+	d.heardLocked()
 }
 
 // forgetIf drops the sender unless a session has been taken since sessions said n, and says whether it
@@ -181,6 +209,9 @@ func (d *dacpRemote) ask(t media.Transport, of string, session uint64) bool {
 		return true
 	}
 	if id == "" || token == "" {
+		if viaShairport && t == media.TransportPause {
+			return d.askShairportPause()
+		}
 		if viaShairport {
 			return askShairport(t)
 		}
@@ -248,6 +279,30 @@ func askShairport(t media.Transport) bool {
 	}
 	slog.Info("streaming: told the AirPlay 2 sender over D-Bus", "command", method, "took", time.Since(start).Round(time.Millisecond))
 	return true
+}
+
+// shairportPauseWait is how long a pause asked through shairport-sync waits for the sender to say it
+// has paused (paus): an iPhone does within moments. A variable, for the tests.
+var shairportPauseWait = 2500 * time.Millisecond
+
+// askShairportPause asks the AirPlay 2 sender to pause through shairport-sync, and says whether it did.
+// shairport-sync answers every command at once and never hears whether the sender acted on it, and some
+// senders do not (a Mac's system audio, some apps), so the pause is taken only once the sender says it
+// has paused, or its session ends, within shairportPauseWait. Otherwise it is not taken, and media stops
+// the track here, as for a sender nothing reaches: held paused, it would drop what a sender playing on
+// still sends.
+func (d *dacpRemote) askShairportPause() bool {
+	heard := d.pauseHeard() // before the ask, so a paus that comes back at once is not missed
+	if !askShairport(media.TransportPause) {
+		return false
+	}
+	select {
+	case <-heard:
+		return true
+	case <-time.After(shairportPauseWait):
+		slog.Info("streaming: the AirPlay 2 sender did not pause", "waited", shairportPauseWait)
+		return false
+	}
 }
 
 // shairportCall calls method on shairport-sync's remote control; a variable, for the tests.
