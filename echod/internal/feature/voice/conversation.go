@@ -91,6 +91,7 @@ const (
 	evTimeout                         // Home Assistant never closed the run
 	evPending                         // a turn held back for the last one to close has waited long enough
 	evPlaying                         // the reply (event.reply) has audio, so the pipeline owes nothing more
+	evReplyAudio                      // the reply (event.reply) has reached the speaker for the first time
 	evContinue                        // Home Assistant wants the answer to a question it just asked
 	evSpeaking                        // VAD detected speech has started
 	evSpokeEnd                        // the device heard the speaker finish; text is the turn's id
@@ -107,8 +108,9 @@ const (
 	evWatch                           // something a stream to Home Assistant depends on may have changed
 	evRunStart                        // Home Assistant opened a run (event.url: where its reply will be)
 	evEarlyReply                      // the reply can be fetched while the agent is still writing it
-	evAnnouncing                      // an announcement that asks for an answer is being said (event.text)
-	evAnnounced                       // and was cut off, so no answer follows
+	evAnnouncing                      // an announcement that asks for an answer is being said (event.text, event.reply)
+	evAnnounceAudio                   // that announcement's speech (event.reply) has reached the speaker
+	evAnnounced                       // and was cut off, so no answer follows (event.reply)
 	evScored                          // the peak a wake word reached (event.slot, event.peak)
 	evContested                       // the devices decided on a wake Home Assistant confirmed (event.gen, event.answer)
 	evPeerConfirmed                   // another device's wake was confirmed by Home Assistant (event.text)
@@ -348,8 +350,10 @@ type conversation struct {
 	replies uint64
 
 	// shown is what a screen is told: the phase and the words so far. Reset when a turn opens, so a
-	// new turn never shows the last one's answer.
-	shown State
+	// new turn never shows the last one's answer. questionID identifies the announced question
+	// currently on the screen, so its audio and cut-off events only apply to it.
+	shown      State
+	questionID uint64
 
 	// watch is a run open at Home Assistant's wake word stage, nil when there is none (hawake.go).
 	// While one is, the conversation is idle.
@@ -413,10 +417,12 @@ type conversation struct {
 	soundEnded atomic.Int64
 
 	// announcing counts Home Assistant announcements currently holding or awaiting AnnounceFinished,
-	// replyingID is the reply currently claiming the speaker, and preemptedReply is a reply cut off by
-	// a Home Assistant announcement (#830), so leaving phaseReplying never steals that announcement's
-	// AnnounceFinished response.
+	// questions numbers announced questions shown as replying so their audio and cut-off events stay
+	// paired with the one on screen, replyingID is the reply currently claiming the speaker, and
+	// preemptedReply is a reply cut off by a Home Assistant announcement (#830), so leaving
+	// phaseReplying never steals that announcement's AnnounceFinished response.
 	announcing     atomic.Int32
+	questions      atomic.Uint64
 	replyingID     atomic.Uint64
 	preemptedReply atomic.Uint64
 
@@ -753,8 +759,10 @@ func ofRun(k eventKind) bool {
 
 // dropQuestion takes an announced question off the screen when no turn is there to answer it.
 func (c *conversation) dropQuestion() {
+	c.questionID = 0
 	if c.phase == phaseIdle && c.shown.Phase == phaseReplying.String() {
 		c.shown.Phase = phaseIdle.String()
+		c.shown.Audio = false
 		Changed.Emit(c.shown)
 	}
 }
@@ -800,12 +808,22 @@ func (c *conversation) turnEvent(e event) {
 		// A question from Home Assistant (start_conversation) is on the screen as a reply would be,
 		// while it is said; the turn that answers it opens after it. Not over a turn of its own.
 		if c.phase == phaseIdle {
+			c.questionID = e.reply
 			c.shown = State{Phase: phaseReplying.String(), Reply: e.text}
 			Changed.Emit(c.shown)
 		}
 
+	case evAnnounceAudio:
+		if c.phase == phaseIdle && e.reply != 0 && e.reply == c.questionID &&
+			c.shown.Phase == phaseReplying.String() && !c.shown.Audio {
+			c.shown.Audio = true
+			Changed.Emit(c.shown)
+		}
+
 	case evAnnounced:
-		c.dropQuestion()
+		if e.reply == 0 || e.reply == c.questionID {
+			c.dropQuestion()
+		}
 
 	case evEffect:
 		c.effectPosted.Store(false)
@@ -1085,6 +1103,15 @@ func (c *conversation) turnEvent(e event) {
 			c.reply.began = c.now()
 			Replying.Emit(Reply{Began: c.reply.began})
 		}
+
+	case evReplyAudio:
+		// Told once a turn when the first reply audio reaches the speaker; a late event from a
+		// canceled reply or a URL taking over a streamed reply that already played does not fire again.
+		if c.phase != phaseReplying || e.reply == 0 || e.reply != c.reply.id || c.shown.Audio {
+			return
+		}
+		c.shown.Audio = true
+		Changed.Emit(c.shown)
 
 	case evCutOff:
 		// An announcement, or an alarm, took the speaker from the reply. Nothing else would end the
@@ -1732,6 +1759,11 @@ func (c *conversation) speakReply(url string, early, offered bool) {
 	// the turn has had audio, and is told as ended whether or not the url's own audio came (Replying).
 	c.reply = reply{url: url, id: id, early: early, began: c.reply.began}
 	playing := func() { c.post(event{kind: evPlaying, reply: id}) }
+	audible := func() { c.post(event{kind: evReplyAudio, reply: id}) }
+	playingAndAudible := func() {
+		playing()
+		audible()
+	}
 
 	c.showPhase(wakeword.ReplyingEffect(c.slot))
 	c.player.Sounding(true)
@@ -1742,11 +1774,11 @@ func (c *conversation) speakReply(url string, early, offered bool) {
 	var playedHere bool
 	var tail time.Duration
 	errand := func(ctx context.Context, p *speaker.Player) error {
-		if c.playElsewhere(ctx, id, url, playing, false) {
+		if c.playElsewhere(ctx, id, url, playingAndAudible, false) {
 			return nil
 		}
 		playedHere = true
-		err := c.play(ctx, url, playing, phone.RepliesIntoCall())
+		err := c.play(ctx, url, playingAndAudible, phone.RepliesIntoCall())
 		if err == nil {
 			queued := time.Duration(p.Queued()) * time.Second / speaker.Rate
 			tail = min(queued, time.Duration(media.Tail)*time.Millisecond)
@@ -1759,9 +1791,10 @@ func (c *conversation) speakReply(url string, early, offered bool) {
 	switch {
 	case early:
 		s := newStream(c.speaker.Splices(), c.speaker.Underruns(), wakeword.Buffer(c.slot))
+		s.speech.Started = audible
 		c.reply.stream = s
 		errand = func(ctx context.Context, p *speaker.Player) error {
-			if c.playElsewhere(ctx, id, url, playing, true) {
+			if c.playElsewhere(ctx, id, url, playingAndAudible, true) {
 				return nil
 			}
 			playedHere = true
@@ -1769,6 +1802,7 @@ func (c *conversation) speakReply(url string, early, offered bool) {
 		}
 	case url == "":
 		s := newStream(c.speaker.Splices(), c.speaker.Underruns(), wakeword.Buffer(c.slot))
+		s.speech.Started = audible
 		c.reply.stream = s
 		errand = func(ctx context.Context, p *speaker.Player) error {
 			playedHere = true
@@ -1950,6 +1984,12 @@ func (c *conversation) enter(p phase) {
 	c.phase = p
 	c.adapt()
 	c.visible.Store(int32(p))
+	if p != phaseIdle {
+		c.questionID = 0
+	}
+	if p != phaseReplying {
+		c.shown.Audio = false
+	}
 	c.shown.Phase = p.String()
 	Changed.Emit(c.shown)
 	// Said once, with the idle that ends the request: the state is told again for other reasons (a
@@ -1971,6 +2011,7 @@ func (c *conversation) refuses(n nextTurn, why string) {
 	if n.followUp {
 		return
 	}
+	c.questionID = 0
 	c.shown = State{Phase: phaseIdle.String(), Failed: why}
 	Changed.Emit(c.shown)
 	c.shown.Failed = ""

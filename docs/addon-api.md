@@ -1844,7 +1844,8 @@ voice is on every device, the Dot too.
 ### voice.status
 
 Answers the phase the device's voice is in now, `{"state": "idle"}` between turns, for an add-on that
-connects in the middle of one. It never carries words, with or without transcripts.
+connects in the middle of one. In `replying`, `"audio": true` is included once the reply's audio has
+reached the speaker. It never carries words, with or without transcripts.
 
 ### voice
 
@@ -1852,22 +1853,28 @@ connects in the middle of one. It never carries words, with or without transcrip
 {"state": "listening"}
 {"state": "thinking", "heard": "turn on the kitchen light"}
 {"state": "replying", "heard": "turn on the kitchen light", "reply": "Turned on the light"}
+{"state": "replying", "heard": "turn on the kitchen light", "reply": "Turned on the light", "audio": true}
 {"state": "idle"}
 ```
 
 | Field | Means |
 | --- | --- |
-| `state` | `listening` (a turn opened: the wake word, the button, a follow-up, or a question from Home Assistant), `thinking` (Home Assistant has the words and is working on an answer), `replying` (the answer is being said, or a question Home Assistant asks is), `idle` (the turn is over, however it ended) |
+| `state` | `listening` (a turn opened: the wake word, the button, a follow-up, or a question from Home Assistant), `thinking` (Home Assistant has the words and is working on an answer), `replying` (Home Assistant has handed over the answer, or a question it is asking, and the device is fetching or receiving its speech), `idle` (the turn is over, however it ended) |
+| `audio` | `true` once the first audio of the reply (or of a question Home Assistant asks) has reached the speaker; absent on the first `replying` event and in every other phase. Never sent if no audio arrives (an empty reply, a failed fetch, or a turn canceled before audio starts) |
 | `heard` | with `voice.transcripts`: the words heard in this turn, once they are known |
 | `reply` | with `voice.transcripts`: the answer, once it has come |
 
 The phases are the ones the screen's cue shows, in the order the device goes through them; a turn may
-skip one (a turn woken by mistake goes from `listening` to `idle`). An add-on with `voice.events` alone
-is told a phase when it changes, and nothing else. One with transcripts is told the turn's words so far
-with each phase, and again when new words come within a phase (realtime voice can hear more than once);
-`idle` carries none, as the turn is over. The words are those the screen shows, at most 1000 characters
-each. While the device's **Send voice text** switch is off, Home Assistant gets no words of a turn, and
-neither does any add-on: the phases still go.
+skip one (a turn woken by mistake goes from `listening` to `idle`). `replying` arrives as soon as Home
+Assistant hands over the answer, before a slow TTS engine finishes producing sound; once the first
+reply audio reaches the speaker, the device sends `replying` a second time with `"audio": true`, once
+per reply. An add-on with `voice.events` alone is told a phase when it changes, plus that single
+`replying` update with `"audio": true` when the reply is heard (an add-on that ignores unknown fields
+sees only a repeated `replying`). One with transcripts is told the turn's words so far with each phase
+and with `"audio": true`, and again when new words come within a phase (realtime voice can hear more
+than once); `idle` carries none, as the turn is over. The words are those the screen shows, at most
+1000 characters each. While the device's **Send voice text** switch is off, Home Assistant gets no
+words of a turn, and neither does any add-on: the phases (and `"audio": true`) still go.
 
 While an add-on granted transcripts is connected, its card on the setup page says so in bold:
 "Connected, and getting the words said to this device." (or, with Send voice text off, that it gets
@@ -1876,8 +1883,8 @@ none now).
 The events go to every connection that has said hello, in order. The device's voice never waits for an
 add-on: it hands each state over and goes on, and the add-on's events are sent from a queue of their
 own; states that pile up there past 32 (only if the device is starved) let the oldest go, as each says
-the turn so far, and two in a row of the same phase are one, the latest words. Nothing of the voice is
-kept for an add-on, logged or written, so nothing is left behind when it goes.
+the turn so far, and two in a row of the same phase and `audio` state are one, the latest words.
+Nothing of the voice is kept for an add-on, logged or written, so nothing is left behind when it goes.
 ## Stage 3: Home Assistant
 
 With `ha.read` an add-on reads the entities and attributes its `ha_read` lists. The device follows them
@@ -2343,9 +2350,11 @@ the `-png` path: `NAME-skin-clock.png`, `NAME-skin-dashboard.png`, `NAME-skin-se
 `NAME-skin-drawer.png`.
 
 Somebody talking to the device: `voice listening`, `thinking`, `replying` or `idle` moves the device's
-voice to that phase, `voice heard WORDS` and `voice reply WORDS` give the open turn its words, and
-`voice turn WORDS` runs a whole turn. Each is told to the add-on as a device tells it, the words only to
-one granted `voice.transcripts`.
+voice to that phase, `voice audio` reports that the reply's audio has reached the speaker while in
+`replying` (sending `replying` with `"audio": true`), `voice heard WORDS` and `voice reply WORDS` give
+the open turn its words, and `voice turn WORDS` runs a whole turn (including `replying` with `"audio":
+true`). Each is told to the add-on as a device tells it, the words only to one granted
+`voice.transcripts`.
 
 `-png page.png` draws the page to `page.png` and the card to `page-card.png` (a line card as a line,
 along the foot of the card's place) each time they change,

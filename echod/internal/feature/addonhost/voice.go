@@ -8,12 +8,13 @@ import (
 
 // voiceChanged passes the device's voice on to the add-ons granted voice.events: the state the screen's
 // cue is drawn from (voice.Changed), so an add-on hears listening, thinking, replying and idle exactly
-// as the screen shows them. It runs on the conversation's goroutine and only queues (serve.Voice).
+// as the screen shows them, plus replying again with Audio set once the reply's sound reaches the
+// speaker. It runs on the conversation's goroutine and only queues (serve.Voice).
 //
 // The words go with it, for the add-ons granted voice.transcripts, only while the device sends Home
 // Assistant the words of a turn too: with Send voice text off, they reach no add-on either. Never audio.
 func (h *Host) voiceChanged(st voice.State) {
-	ev := addonapi.VoiceEvent{State: st.Phase}
+	ev := addonapi.VoiceEvent{State: st.Phase, Audio: st.Audio}
 	if wordsSent() {
 		ev.Heard, ev.Reply = st.Heard, st.Reply
 	}

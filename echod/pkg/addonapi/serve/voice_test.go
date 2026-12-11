@@ -227,3 +227,153 @@ func TestVoiceBurst(t *testing.T) {
 		t.Fatal("idle never came")
 	}
 }
+
+// Replying arrives first with Audio false (omitted on the wire) and a second time with Audio true once
+// reply audio reaches the speaker; duplicate Audio:true is suppressed, voice.status reflects Audio
+// without words, Audio is cleared outside replying, and the queue does not coalesce replying (no audio)
+// into replying (audio).
+func TestVoiceReplyingAudio(t *testing.T) {
+	t.Run("events_only", func(t *testing.T) {
+		r := newRig(t, voiceGrant(addonapi.CapVoiceEvents))
+		c := r.dial()
+		voice := c.WatchVoice()
+
+		r.s.Voice(addonapi.VoiceEvent{State: addonapi.VoiceListening})
+		r.s.Voice(addonapi.VoiceEvent{State: addonapi.VoiceThinking, Heard: "what time is it"})
+		r.s.Voice(addonapi.VoiceEvent{State: addonapi.VoiceReplying, Heard: "what time is it", Reply: "It's noon."})
+		for _, want := range []addonapi.VoiceEvent{
+			{State: addonapi.VoiceListening},
+			{State: addonapi.VoiceThinking},
+			{State: addonapi.VoiceReplying},
+		} {
+			if v := nextVoice(t, voice); v != want {
+				t.Fatalf("got %+v, want %+v", v, want)
+			}
+		}
+		if st, err := c.VoiceStatus(ctx(t)); err != nil || st != (addonapi.VoiceEvent{State: addonapi.VoiceReplying}) {
+			t.Fatalf("status before audio: %+v %v", st, err)
+		}
+
+		r.s.Voice(addonapi.VoiceEvent{State: addonapi.VoiceReplying, Heard: "what time is it", Reply: "It's noon.", Audio: true})
+		r.s.Voice(addonapi.VoiceEvent{State: addonapi.VoiceReplying, Heard: "what time is it", Reply: "It's noon.", Audio: true})
+		if v := nextVoice(t, voice); v != (addonapi.VoiceEvent{State: addonapi.VoiceReplying, Audio: true}) {
+			t.Fatalf("got %+v, want replying with Audio:true", v)
+		}
+		noVoice(t, voice, 100*time.Millisecond)
+		if st, err := c.VoiceStatus(ctx(t)); err != nil || st != (addonapi.VoiceEvent{State: addonapi.VoiceReplying, Audio: true}) {
+			t.Fatalf("status with audio: %+v %v", st, err)
+		}
+
+		r.s.Voice(addonapi.VoiceEvent{State: addonapi.VoiceIdle})
+		if v := nextVoice(t, voice); v != (addonapi.VoiceEvent{State: addonapi.VoiceIdle}) {
+			t.Fatalf("got %+v, want idle", v)
+		}
+		if st, err := c.VoiceStatus(ctx(t)); err != nil || st != (addonapi.VoiceEvent{State: addonapi.VoiceIdle}) {
+			t.Fatalf("status after idle: %+v %v", st, err)
+		}
+	})
+
+	t.Run("with_transcripts", func(t *testing.T) {
+		r := newRig(t, voiceGrant(addonapi.CapVoiceEvents, addonapi.CapVoiceTranscripts))
+		c := r.dial()
+		voice := c.WatchVoice()
+
+		heard, reply := "what time is it", "It's noon."
+		r.s.Voice(addonapi.VoiceEvent{State: addonapi.VoiceReplying, Heard: heard, Reply: reply})
+		r.s.Voice(addonapi.VoiceEvent{State: addonapi.VoiceReplying, Heard: heard, Reply: reply, Audio: true})
+		for _, want := range []addonapi.VoiceEvent{
+			{State: addonapi.VoiceReplying, Heard: heard, Reply: reply},
+			{State: addonapi.VoiceReplying, Heard: heard, Reply: reply, Audio: true},
+		} {
+			if v := nextVoice(t, voice); v != want {
+				t.Fatalf("got %+v, want %+v", v, want)
+			}
+		}
+		// Status reports audio:true while replying, still without words.
+		if st, err := c.VoiceStatus(ctx(t)); err != nil || st != (addonapi.VoiceEvent{State: addonapi.VoiceReplying, Audio: true}) {
+			t.Fatalf("status with audio: %+v %v", st, err)
+		}
+		// Duplicate Audio:true with unchanged words sends nothing.
+		r.s.Voice(addonapi.VoiceEvent{State: addonapi.VoiceReplying, Heard: heard, Reply: reply, Audio: true})
+		noVoice(t, voice, 100*time.Millisecond)
+
+		// Updated reply words within replying still carry Audio:true; idle carries neither words nor Audio.
+		r.s.Voice(addonapi.VoiceEvent{State: addonapi.VoiceReplying, Heard: heard, Reply: "It's noon sharp.", Audio: true})
+		r.s.Voice(addonapi.VoiceEvent{State: addonapi.VoiceIdle, Heard: heard, Reply: "It's noon sharp.", Audio: true})
+		for _, want := range []addonapi.VoiceEvent{
+			{State: addonapi.VoiceReplying, Heard: heard, Reply: "It's noon sharp.", Audio: true},
+			{State: addonapi.VoiceIdle},
+		} {
+			if v := nextVoice(t, voice); v != want {
+				t.Fatalf("got %+v, want %+v", v, want)
+			}
+		}
+		noVoice(t, voice, 100*time.Millisecond)
+	})
+
+	t.Run("wire_json_omits_false", func(t *testing.T) {
+		r := newRig(t, voiceGrant(addonapi.CapVoiceEvents))
+		w := r.raw()
+		w.send(`{"id":1,"op":"hello","args":{"api":1}}`)
+		if got := w.read(); !strings.Contains(got, `"ok":true`) {
+			t.Fatalf("hello: %s", got)
+		}
+
+		r.s.Voice(addonapi.VoiceEvent{State: addonapi.VoiceReplying})
+		if line := w.read(); !strings.Contains(line, `"state":"replying"`) || strings.Contains(line, `"audio"`) {
+			t.Fatalf("first replying wire frame = %s, want no audio field", line)
+		}
+		r.s.Voice(addonapi.VoiceEvent{State: addonapi.VoiceReplying, Audio: true})
+		if line := w.read(); !strings.Contains(line, `"state":"replying"`) || !strings.Contains(line, `"audio":true`) {
+			t.Fatalf("second replying wire frame = %s, want audio:true", line)
+		}
+		r.s.Voice(addonapi.VoiceEvent{State: addonapi.VoiceIdle})
+		if line := w.read(); !strings.Contains(line, `"state":"idle"`) || strings.Contains(line, `"audio"`) {
+			t.Fatalf("idle wire frame = %s, want no audio field", line)
+		}
+	})
+
+	t.Run("stripped_outside_replying", func(t *testing.T) {
+		r := newRig(t, voiceGrant(addonapi.CapVoiceEvents))
+		c := r.dial()
+		voice := c.WatchVoice()
+
+		for _, state := range []string{addonapi.VoiceListening, addonapi.VoiceThinking, addonapi.VoiceIdle} {
+			r.s.Voice(addonapi.VoiceEvent{State: state, Audio: true})
+			if v := nextVoice(t, voice); v != (addonapi.VoiceEvent{State: state}) {
+				t.Fatalf("state %s got %+v, want Audio:false", state, v)
+			}
+			if st, err := c.VoiceStatus(ctx(t)); err != nil || st != (addonapi.VoiceEvent{State: state}) {
+				t.Fatalf("status in %s = %+v %v, want Audio:false", state, st, err)
+			}
+		}
+	})
+
+	t.Run("queue_preserves_audio_transition", func(t *testing.T) {
+		r := newRig(t, voiceGrant(addonapi.CapVoiceEvents))
+		voice := r.dial().WatchVoice()
+
+		// Hold the drainer off while queueing both states so they sit in the queue together.
+		r.s.voice.mu.Lock()
+		r.s.voice.running = true
+		r.s.voice.mu.Unlock()
+
+		r.s.Voice(addonapi.VoiceEvent{State: addonapi.VoiceReplying})
+		r.s.Voice(addonapi.VoiceEvent{State: addonapi.VoiceReplying, Audio: true})
+
+		r.s.voice.mu.Lock()
+		queued := append([]addonapi.VoiceEvent(nil), r.s.voice.queue...)
+		r.s.voice.mu.Unlock()
+		if len(queued) != 2 || queued[0].Audio || !queued[1].Audio {
+			t.Fatalf("queued = %+v, want [replying(false), replying(true)]", queued)
+		}
+
+		go r.s.voiceRun()
+		if v := nextVoice(t, voice); v != (addonapi.VoiceEvent{State: addonapi.VoiceReplying}) {
+			t.Fatalf("first event = %+v, want replying without audio", v)
+		}
+		if v := nextVoice(t, voice); v != (addonapi.VoiceEvent{State: addonapi.VoiceReplying, Audio: true}) {
+			t.Fatalf("second event = %+v, want replying with audio", v)
+		}
+	})
+}

@@ -389,10 +389,15 @@ const MaxVoiceText = 1000
 // Heard and Reply are only ever given to an add-on granted voice.transcripts, and only while the device
 // sends Home Assistant the words too (its Send voice text switch); voice.status never has them. They are
 // the turn's words so far: Heard once the words are known, Reply once the answer has come.
+//
+// In VoiceReplying, Audio is false (omitted on the wire) when Home Assistant hands over the answer and
+// becomes true on a second VoiceReplying event the moment the first reply audio reaches the speaker,
+// once per reply; if no audio ever arrives, the turn ends without Audio ever becoming true.
 type VoiceEvent struct {
 	State string `json:"state"`
 	Heard string `json:"heard,omitempty"`
 	Reply string `json:"reply,omitempty"`
+	Audio bool   `json:"audio,omitempty"`
 }
 
 // Panel kinds, reasons, touch phases, and key names for direct panel handoff (panel.take).
