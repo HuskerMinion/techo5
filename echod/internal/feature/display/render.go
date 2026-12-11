@@ -738,6 +738,10 @@ func (r *renderer) useFont() {
 
 // draw composes a whole frame. Everything is repainted: the canvas is small and a full paint is
 // simpler than tracking what changed.
+//
+// On a TECHO5 Panel stood on end, the streamed dashboard is the one page drawn on the whole tall
+// canvas, and only with what tallClear (portrait_panel.go) lists over it: a page or an overlay added
+// here that can be up with the dashboard is added there too, or the frame falls to the band.
 func (r *renderer) draw(s scene) {
 	if !s.showDrawer {
 		// What the drawer keeps (under_drawer.go, its copy of the frame) is let go with it, whichever
