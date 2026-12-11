@@ -1,6 +1,7 @@
 package hass
 
 import (
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -222,5 +223,104 @@ func TestForecastDaysCountFromTodayWhenUnreadable(t *testing.T) {
 	}
 	if days[0].When.Weekday() == days[1].When.Weekday() {
 		t.Errorf("the first two days are both %s", days[0].When.Weekday())
+	}
+}
+
+// A source with no daily forecast, as the National Weather Service's has only twice_daily and hourly,
+// still gives the device days: its day and night forecasts are folded together, the high from the day
+// and the low from the night (whose temperature is the low, with no templow), the day's condition, and
+// the larger chance of rain. Asked for daily alone, such a source left the forecast empty.
+func TestForecastFoldsTwiceDailyWhenThereIsNoDaily(t *testing.T) {
+	for _, daily := range []string{"refused", "empty"} {
+		var asked []string
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			var body struct {
+				Type string `json:"type"`
+			}
+			json.NewDecoder(r.Body).Decode(&body)
+			asked = append(asked, body.Type)
+			switch {
+			case body.Type == "daily" && daily == "refused":
+				http.Error(w, "Weather entity does not support 'daily' forecast", http.StatusBadRequest)
+			case body.Type == "daily":
+				w.Write([]byte(`{"service_response":{"weather.nws":{"forecast":[]}}}`))
+			case body.Type == "twice_daily":
+				w.Write([]byte(`{"service_response":{"weather.nws":{"forecast":[
+					{"datetime":"2026-12-11T18:00:00-07:00","is_daytime":false,"condition":"clear-night","temperature":21,"precipitation_probability":0},
+					{"datetime":"2026-12-12T06:00:00-07:00","is_daytime":true,"condition":"sunny","temperature":44,"precipitation_probability":10},
+					{"datetime":"2026-12-12T18:00:00-07:00","is_daytime":false,"condition":"cloudy","temperature":25,"precipitation_probability":30},
+					{"datetime":"2026-12-13T06:00:00-07:00","is_daytime":true,"condition":"snowy","temperature":30,"precipitation_probability":70}]}}}`))
+			default:
+				http.Error(w, "unexpected", http.StatusBadRequest)
+			}
+		}))
+		c := &Client{acc: access{URL: srv.URL, Token: "secret"}, http: &http.Client{}}
+		days, err := c.Forecast("weather.nws")
+		srv.Close()
+		if err != nil {
+			t.Fatalf("daily %s: %v", daily, err)
+		}
+		if len(asked) != 2 || asked[0] != "daily" || asked[1] != "twice_daily" {
+			t.Errorf("daily %s: asked %v, want daily then twice_daily", daily, asked)
+		}
+		if len(days) != 3 {
+			t.Fatalf("daily %s: %d days, want 3 (tonight, tomorrow, the day after): %+v", daily, len(days), days)
+		}
+		loc := time.FixedZone("", -7*3600)
+		for i, want := range []string{"2026-12-11", "2026-12-12", "2026-12-13"} {
+			if got := days[i].When.In(loc).Format("2006-01-02"); got != want {
+				t.Errorf("daily %s: day %d is %s, want %s", daily, i, got, want)
+			}
+			if days[i].Night {
+				t.Errorf("daily %s: day %d is marked a night", daily, i)
+			}
+		}
+		// Tonight only: the night's low and condition, no high.
+		if d := days[0]; d.HasHigh || !d.HasLow || d.Low != 21 || d.Condition != "clear-night" || d.Rain != 0 {
+			t.Errorf("daily %s: tonight = %+v", daily, d)
+		}
+		// A whole day: the day's high and condition, the night's low, the larger chance of rain.
+		if d := days[1]; !d.HasHigh || d.High != 44 || !d.HasLow || d.Low != 25 || d.Condition != "sunny" || d.Rain != 30 {
+			t.Errorf("daily %s: tomorrow = %+v", daily, d)
+		}
+		// The day only, with the night not in the forecast yet: no low.
+		if d := days[2]; !d.HasHigh || d.High != 30 || d.HasLow || d.Condition != "snowy" || d.Rain != 70 {
+			t.Errorf("daily %s: the day after = %+v", daily, d)
+		}
+	}
+}
+
+// A source with a daily forecast is asked for nothing else.
+func TestForecastDailyIsNotFolded(t *testing.T) {
+	var asked []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Type string `json:"type"`
+		}
+		json.NewDecoder(r.Body).Decode(&body)
+		asked = append(asked, body.Type)
+		w.Write([]byte(`{"service_response":{"weather.home":{"forecast":[
+			{"datetime":"2026-12-12T00:00:00","condition":"sunny","temperature":44,"templow":25}]}}}`))
+	}))
+	defer srv.Close()
+	c := &Client{acc: access{URL: srv.URL, Token: "secret"}, http: &http.Client{}}
+	days, err := c.Forecast("weather.home")
+	if err != nil || len(days) != 1 || days[0].High != 44 || days[0].Low != 25 {
+		t.Fatalf("Forecast = %+v, %v", days, err)
+	}
+	if len(asked) != 1 || asked[0] != "daily" {
+		t.Errorf("asked %v, want daily alone", asked)
+	}
+}
+
+// When neither daily nor twice_daily is there, the error is daily's, as before.
+func TestForecastNeitherKind(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "not supported", http.StatusBadRequest)
+	}))
+	defer srv.Close()
+	c := &Client{acc: access{URL: srv.URL, Token: "secret"}, http: &http.Client{}}
+	if days, err := c.Forecast("weather.none"); err == nil || len(days) != 0 {
+		t.Errorf("Forecast = %+v, %v; want an error", days, err)
 	}
 }

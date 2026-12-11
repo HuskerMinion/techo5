@@ -414,9 +414,64 @@ type forecastEntry struct {
 	IsDaytime     *bool    `json:"is_daytime"`
 }
 
-// Forecast is the daily forecast for a weather entity, as many days as it gives.
+// Forecast is the daily forecast for a weather entity, as many days as it gives. A source with no daily
+// forecast, the National Weather Service's among them, which gives only twice_daily and hourly, has its
+// day and night forecasts folded into days (foldTwiceDaily): asked for daily alone, such a source left
+// the device with no forecast at all.
 func (c *Client) Forecast(entity string) ([]Day, error) {
-	return c.forecastOf(entity, "daily")
+	days, err := c.forecastOf(entity, "daily")
+	if err == nil && len(days) > 0 {
+		return days, nil
+	}
+	twice, err2 := c.forecastOf(entity, "twice_daily")
+	if err2 != nil || len(twice) == 0 {
+		if err != nil {
+			return nil, err
+		}
+		return days, err2
+	}
+	return foldTwiceDaily(twice), nil
+}
+
+// foldTwiceDaily is a twice-daily forecast as days, one for each date in it, in order: the high from
+// the day's forecast and the low from the night's (its temperature, as a night gives no templow, or its
+// templow where one is given), the condition from the day's, or the night's for a date the forecast
+// gives only the night of (this evening, asked after the day's has gone), and the larger chance of rain
+// of the two. A night belongs to the date it starts on.
+func foldTwiceDaily(list []Day) []Day {
+	var out []Day
+	index := map[time.Time]int{}
+	for _, e := range list {
+		y, m, dd := e.When.Date()
+		date := time.Date(y, m, dd, 0, 0, 0, 0, e.When.Location())
+		i, ok := index[date]
+		if !ok {
+			i = len(out)
+			index[date] = i
+			out = append(out, Day{When: date, Rain: -1})
+		}
+		d := &out[i]
+		if e.Night {
+			switch {
+			case e.HasLow:
+				d.Low, d.HasLow = e.Low, true
+			case e.HasHigh:
+				d.Low, d.HasLow = e.High, true
+			}
+			if d.Condition == "" {
+				d.Condition = e.Condition
+			}
+		} else {
+			if e.HasHigh {
+				d.High, d.HasHigh = e.High, true
+			}
+			if e.Condition != "" {
+				d.Condition = e.Condition
+			}
+		}
+		d.Rain = max(d.Rain, e.Rain)
+	}
+	return out
 }
 
 // HourlyForecast is the hourly forecast for a weather entity, used for rolling 24-hour High/Low ranges.
