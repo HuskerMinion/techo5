@@ -30,12 +30,12 @@ daemon can run on a device that already has TECHO5:
    cd echod
    GOOS=linux GOARCH=arm GOARM=7 CGO_ENABLED=0 go build -o ../bin/echod-arm ./cmd/echod
    cd ..
-   scp -O bin/echod-arm root@$DEVICE:/tmp/echod-test
-   ssh root@$DEVICE 'mount --bind /tmp/echod-test /usr/local/bin/techo5 && killall techo5'
+   scp -O bin/echod-arm root@$DEVICE:/run/echod-test
+   ssh root@$DEVICE 'mount --bind /run/echod-test /usr/local/bin/techo5 && killall techo5'
    ```
 
    For a Spot add `-tags spot`. For a Dot add `-tags dot`, and the daemon there is `echod`:
-   `mount --bind /tmp/echod-test /usr/local/bin/echod && killall echod`.
+   `mount --bind /run/echod-test /usr/local/bin/echod && killall echod`.
 
 The test daemon runs until the next reboot, and the device then comes back on the release it had. A
 build from your machine reports version `v0.0.0-dev`, so Home Assistant offers the release as an

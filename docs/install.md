@@ -132,8 +132,9 @@ It asks for the passphrase, saves the network on the unit, restarts it, and says
 If an install stops partway, after the boot image was flashed, the unit is left in the rescue
 environment (its screen shows color bars, TECHO5 and a ticking clock, or RESCUE on a boot image built
 from newer sources) and a re-run can't see it over adb; the installer says so. The
-unit isn't lost: the steps from [step 4](#4-create-the-slot-store-and-install) on can be done by hand
-on its USB serial console, and `STORE=/store slotctl status` there says how far it got.
+unit isn't lost: finish the install by hand on its USB serial console, as
+[If the install stops at the slot store](#if-the-install-stops-at-the-slot-store) says.
+`STORE=/store slotctl status` there says how far it got.
 
 ## By hand
 
@@ -226,7 +227,15 @@ In the rescue shell. `mkstore` is the step that erases LineageOS.
 
 ```
 cat /proc/idme/serial                             # the unit you mean
+mkdir -p /data/techo5-linux
 tar -cf /data/techo5-linux/vendor.tar -C /android/system vendor   # this unit's drivers and firmware
+tar -tf /data/techo5-linux/vendor.tar | grep mt76x8_wlan.ko       # must list the Wi-Fi driver
+```
+
+Go on only if the last line listed the Wi-Fi driver: the next block erases the only other copy of
+this unit's drivers. If it listed nothing, stop here and open an issue.
+
+```
 umount /android                                   # LineageOS's system, mounted read-only
 PATH=/usr/local/sbin:$PATH
 slotctl mkstore /dev/mmcblk0p12 --i-know-this-erases-it
@@ -236,8 +245,6 @@ STORE=/store slotctl install /data/media/0/Download/techo5-rootfs-<version>.tar.
 rm /data/techo5-linux/vendor.tar
 STORE=/store slotctl status                       # slot a: trial 3
 ```
-
-Run `mkdir -p /data/techo5-linux` first if the `tar -cf` line says the directory is missing.
 
 If `mkfs failed` mentions `libgcc_s.so.1`, the boot image predates the fix (one older than v0.2.8):
 take the library from the root filesystem and run `mkstore` again.

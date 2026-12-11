@@ -513,7 +513,9 @@ it is fixed once published; a new icon comes with a new version.
 ```json
 {"version": "0.2.0", "requires": ["api1", "screen1"], "api": 1,
  "capabilities": ["commands", "screen", "timers"], "icon": "mdi:chef-hat", "...": "the rest as for any version"}
-``` A device without the screen's ops skips the version. On
+```
+
+A device without the screen's ops skips the version. On
 a device with no screen for add-ons, every screen op is answered `unavailable`.
 
 **What a page can never do.** The name bar over the page, with the add-on's name and its mark, is the
@@ -1692,9 +1694,9 @@ Result:
 
 ```json
 {"entries": [
-  {"name": "zelda.sfc", "size": 1048576, "mtime": 1700000000},
-  {"name": "hacks", "dir": true, "size": 0, "mtime": 1700000000}
-], "cursor": "zelda.sfc"}
+  {"name": "hacks", "dir": true, "size": 0, "mtime": 1700000000},
+  {"name": "zelda.sfc", "size": 1048576, "mtime": 1700000000}
+], "cursor": "500"}
 ```
 
 `mtime` is Unix seconds. `cursor` is omitted on the last page.

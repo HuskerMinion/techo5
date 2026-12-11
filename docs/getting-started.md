@@ -36,8 +36,11 @@ is `crown`. On boot images before v1.0.1, a quick tap of the mute button to unmu
 off until the unit is rebooted; the v1.0.1 boot image fixes that, and a unit installed earlier gets it
 by [updating its boot image](install.md#updating-the-boot-image). The Echo Dot 3rd gen from 2018
 (`donut`, model D9N29T) runs TECHO5 Dot, see [below](#the-echo-dot-3rd-gen-donut), and so
-does the Echo Input (`cupcake`, model C1125P), see [below](#the-echo-input-cupcake). Other Echos (the
-2019 Dot 3rd gen, the Dot with a clock, later Dots, and so on) are **not** supported.
+does the Echo Input (`cupcake`, model C1125P), see [below](#the-echo-input-cupcake). The Echo Dot
+4th gen (`brownie`) and 5th gen (`cannoli`) run TECHO5 Dot as well, each with its own install, see the
+TECHO5 Dot README ([4th gen](https://github.com/HuskerMinion/techo5-dot#echo-dot-4th-gen),
+[5th gen](https://github.com/HuskerMinion/techo5-dot#echo-dot-5th-gen)). Other Echos (the
+2019 Dot 3rd gen, the Dot with a clock, and so on) are **not** supported.
 
 **Not an Echo: the Skylight Calendar 15 (150-CAL).** TECHO5 runs on this wall calendar too, with no
 unlock: an installer works over adb from its stock firmware, after a full backup of the unit. It has

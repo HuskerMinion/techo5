@@ -787,8 +787,11 @@ To make the alarm repeat, say the days too: "set an alarm for 7:30 am on weekday
 "on weekends", "every day", "Mondays and Thursdays". Days can also be left out ("every day except
 Sunday"). A named day repeats every week, because a device alarm has no way to hold a one-off date.
 The importable [set an alarm by voice](../blueprints/automation/techo5/set_alarm_by_voice.yaml)
-blueprint is the maintained version of the first automation and reads all of these; the shorter copy
-below sets a one-time alarm.
+blueprint is the maintained version of the first automation and reads all of these, and a time said
+as "half past six" or "quarter to seven"; the shorter copy below sets a one-time alarm and reads a
+time said as digits or as plain numbers ("six thirty"). The second automation is the same as the
+[cancel or list alarms by voice](../blueprints/automation/techo5/cancel_or_list_alarms_by_voice.yaml)
+blueprint.
 
 ```yaml
 alias: TECHO5 - set an alarm by voice
@@ -866,26 +869,40 @@ actions:
         {{ trigger.device_id is not none and
            device_entities(trigger.device_id) | select('search', 'stop_alarm') | list | count > 0 }}
       node: "{{ device_attr(trigger.device_id, 'name') | slugify if techo5 else '' }}"
-      spoken: "{{ (trigger.slots.when | default('')) | lower | replace('.', '') | trim }}"
+      spoken: "{{ (trigger.slots.when | default('')) | lower | trim }}"
       everything: "{{ 'all' in trigger.sentence | lower or 'alarms' in trigger.sentence | lower }}"
-      pm: "{{ 'pm' in spoken or 'p m' in spoken }}"
-      am: "{{ 'am' in spoken or 'a m' in spoken }}"
-      nums: >-
-        {%- set w = {'one':1,'two':2,'three':3,'four':4,'five':5,'six':6,'seven':7,'eight':8,'nine':9,'ten':10,'eleven':11,'twelve':12,'thirteen':13,'fourteen':14,'fifteen':15,'sixteen':16,'seventeen':17,'eighteen':18,'nineteen':19,'twenty':20,'thirty':30,'forty':40,'fifty':50,'oh':0,'o':0} -%}
-        {%- set ns = namespace(n=[], tens=false) -%}
-        {%- for t in spoken | regex_findall('[a-z]+|[0-9]+') -%}
-          {%- if t.isdigit() -%}{%- set ns.n = ns.n + [t | int] -%}{%- set ns.tens = false -%}
-          {%- elif t in w -%}
-            {%- set v = w[t] -%}
-            {%- if ns.tens and v > 0 and v < 10 -%}{%- set ns.n = ns.n[:-1] + [ns.n[-1] + v] -%}{%- set ns.tens = false -%}
-            {%- else -%}{%- set ns.n = ns.n + [v] -%}{%- set ns.tens = v in [0, 20, 30, 40, 50] -%}{%- endif -%}
+      c: |-
+        {%- set s = ' ' ~ spoken ~ ' ' -%}
+        {%- set s = s | replace('.', '') | replace(',', ' ') | replace(':', ' ') | replace('-', ' ') | replace("o'clock", ' ') | replace('oclock', ' ') | replace(' a m ', ' am ') | replace(' p m ', ' pm ') -%}
+        {%- set W = {'zero':0,'one':1,'two':2,'three':3,'four':4,'five':5,'six':6,'seven':7,'eight':8,'nine':9,'ten':10,'eleven':11,'twelve':12,'thirteen':13,'fourteen':14,'fifteen':15,'sixteen':16,'seventeen':17,'eighteen':18,'nineteen':19,'twenty':20,'thirty':30,'forty':40,'fifty':50} -%}
+        {%- set ns = namespace(n=[], tens=false, ap='', rel=0, to=false) -%}
+        {%- for t0 in s.split() -%}
+          {%- set t = t0 -%}
+          {%- if t | length > 2 and t[-2:] in ['am','pm'] and t[:-2] | regex_match('^[0-9]+$') -%}{%- set ns.ap = t[-2:] -%}{%- set t = t[:-2] -%}{%- endif -%}
+          {%- if t | regex_match('^[0-9]+$') -%}{%- set ns.n = ns.n + [t | int] -%}{%- set ns.tens = false -%}
+          {%- elif t in W -%}{%- set v = W[t] -%}
+            {%- if ns.tens and 1 <= v <= 9 and ns.n -%}{%- set ns.n = ns.n[:-1] + [ns.n[-1] + v] -%}{%- set ns.tens = false -%}
+            {%- else -%}{%- set ns.n = ns.n + [v] -%}{%- set ns.tens = v in [20,30,40,50] -%}{%- endif -%}
+          {%- elif t in ['am','pm'] -%}{%- set ns.ap = t -%}
+          {%- elif t == 'noon' -%}{%- set ns.n = ns.n if ns.n else [12] -%}{%- set ns.ap = 'pm' -%}
+          {%- elif t == 'midnight' -%}{%- set ns.n = ns.n if ns.n else [12] -%}{%- set ns.ap = 'am' -%}
+          {%- elif t == 'half' -%}{%- set ns.rel = 30 -%}
+          {%- elif t == 'quarter' -%}{%- set ns.rel = 15 -%}
+          {%- elif t in ['to','till','til','before'] -%}{%- set ns.to = true -%}
+          {%- elif t == 'morning' and not ns.ap -%}{%- set ns.ap = 'am' -%}
+          {%- elif t in ['afternoon','evening','tonight','night'] and not ns.ap -%}{%- set ns.ap = 'pm' -%}
           {%- endif -%}
         {%- endfor -%}
-        {{- ns.n -}}
-      # Speech-to-text can write 6:45 as "645": one number past 99 is the hour and the minutes.
-      n: "{{ [nums[0] // 100, nums[0] % 100] + nums[1:] if nums and nums[0] >= 100 else nums }}"
-      h: "{{ n[0] | int(-1) if n else -1 }}"
-      m: "{{ n[1] | int(0) if n | count > 1 else 0 }}"
+        {%- set n = ns.n -%}
+        {%- if n and n[0] >= 100 -%}{%- set n = [n[0] // 100, n[0] % 100] + n[1:] -%}{%- endif -%}
+        {%- set h = n[0] if n else -1 -%}
+        {%- set mm = n[1] if n | count > 1 else 0 -%}
+        {%- if ns.rel and n -%}{%- if ns.to -%}{%- set mm = 60 - ns.rel -%}{%- set h = h - 1 if h > 1 else 12 -%}{%- else -%}{%- set mm = ns.rel -%}{%- endif -%}{%- endif -%}
+        {{ {'h': h if 0 <= h <= 23 and 0 <= mm <= 59 else -1, 'm': mm, 'ap': ns.ap} }}
+      pm: "{{ c.ap == 'pm' }}"
+      am: "{{ c.ap == 'am' }}"
+      h: "{{ c.h }}"
+      m: "{{ c.m }}"
       hh: "{{ h + 12 if pm and h < 12 else (0 if am and h == 12 else h) }}"
       # With no AM or PM, "the 6 alarm" matches 6:00 AM and 6:00 PM.
       times: >-
@@ -3048,10 +3065,12 @@ The station's name.
 
 ## Play rain sounds by voice
 
-The device has no sounds of its own to fall asleep to. What it does is leave "play the sounds of
-rain" alone, so the sentence isn't taken as a weather question, and name a sound file on the
-now-playing page. The sound itself comes from Home Assistant. This automation plays a free online
-rain stream on the TECHO5 device that heard the sentence, so there is no file to host. Add it in
+The device makes sounds of its own to fall asleep to, rain among them: the **White noise layer 1**
+and **White noise layer 2** selects ([Sleep sounds](setup.md#5-music)), with nothing to stream or host.
+It also leaves "play the sounds of rain" alone, so the sentence isn't taken as a weather question,
+and names a sound file on the now-playing page. For a recording or a stream instead, the sound comes
+from Home Assistant: this automation plays a free online rain stream on the TECHO5 device that heard
+the sentence, so there is no file to host. Add it in
 Settings > Automations & scenes > Create automation > Edit in YAML.
 
 ```yaml

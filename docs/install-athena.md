@@ -372,7 +372,7 @@ the rescue environment (USB serial and RNDIS at 172.16.42.1).
 - **By hand over SSH**: copy a rootfs to the unit and install it into the other slot:
 
   ```
-  scp techo5-rootfs-athena-<version>.tar.gz root@<address>:/data/techo5-linux/
+  scp -O techo5-rootfs-athena-<version>.tar.gz root@<address>:/data/techo5-linux/
   ssh root@<address> /usr/local/sbin/slotctl install /data/techo5-linux/techo5-rootfs-athena-<version>.tar.gz
   ssh root@<address> reboot
   ```

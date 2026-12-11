@@ -5730,8 +5730,8 @@
    ],
    "sendspin-pairing": [
     "No",
-    "docs: no key, no pairing, by design",
-    "https://github.com/HuskerMinion/techo5/blob/v1.6.73/docs/getting-started.md#after-installing-every-device"
+    "encrypted and paired through Home Assistant on its own (v1.6.49); a server it has not paired with can still play once the device is approved there, with no switch for that",
+    "https://github.com/HuskerMinion/techo5/blob/v1.6.73/docs/setup.md#5-music"
    ],
    "tls-options": [
     "Yes",

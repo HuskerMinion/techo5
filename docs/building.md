@@ -27,7 +27,8 @@ install WSL with Ubuntu (`wsl --install -d Ubuntu`) and, inside Ubuntu, the Linu
 root filesystem build runs in WSL on its own when you start it from Git Bash; the kernel build is run
 inside Ubuntu. On Windows, type `python` where this page says `python3`.
 
-**macOS:** `xcode-select --install` (git, bash, Python 3), then `brew install go`. The daemon and the
+**macOS:** `xcode-select --install` (git, Python 3), then `brew install go bash`: the scripts need a newer
+bash than the 3.2 that comes with macOS. The daemon and the
 boot image build on macOS. The root filesystem is built on a running Show instead (step 4 does that
 over SSH), and the kernel needs a Linux machine or virtual machine.
 
@@ -115,7 +116,9 @@ time, which is how its order is mapped.
 
 [tools/linux/deploy-rootfs.sh](../tools/linux/deploy-rootfs.sh) builds the daemon and tools and then the
 root filesystem ([mkrootfs.sh](../tools/linux/mkrootfs.sh), with the packages in
-[packages-rootfs.txt](../tools/linux/packages-rootfs.txt)):
+[packages-rootfs.txt](../tools/linux/packages-rootfs.txt)). It stops unless `bin/` already holds the
+helpers every image carries, so build those first: [AirPlay 2](#airplay-2),
+[The video decoder](#the-video-decoder) and [Tailscale](#tailscale), below. Then:
 
 ```
 bash tools/linux/deploy-rootfs.sh --out build/rootfs.tar.gz --version v0.0.0-test                  # Linux, or Git Bash on Windows

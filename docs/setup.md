@@ -908,7 +908,7 @@ HTTP.
   meanwhile. The full Now Playing page puts itself away 30 seconds after the pause (see **Now playing**
   under the screen settings). Something else played to the device in that time is named while it
   plays, and the paused track comes back once it ends. A video, and a followed player's song (below),
-  are not named here. The Spot has no AirPlay or Spotify Connect, so those never show there. Anyone
+  are not named here. The Panel app has no AirPlay or Spotify Connect, so those never show there. Anyone
   who can play to the device can put a title there, and the titles go into Home Assistant's history
   and logbook like any sensor's.
 - **Now playing follows** (also the **Now Playing follows** select in Home Assistant): other Home
@@ -1522,7 +1522,7 @@ device's fonts folder over SSH ([Set the SSH authorized keys](actions.md#set-the
   while somebody uses the screen. It comes on as a finger lands, anywhere and for anything, a tap
   that only lights a dark screen too, stays on while a finger is down, and goes off 30 seconds after
   the last one lifted, so tapping on keeps it on. An automation that puts the screen out after a
-  while can wait for it: `binary_sensor.<device>_screen_touched` off `for:` 5 minutes. It says only
+  while can wait for it: `binary_sensor.<node>_touched` off `for:` 5 minutes. It says only
   that the screen was touched, not where. To dim rather than put it out, the automation presses
   **Dim screen** instead: the device brings the screen back up at the next touch or turn by itself,
   so nothing has to undo it.
@@ -1947,8 +1947,8 @@ treat as outside words. Do not expose such entities to Assist.
 
 ### Replies on another speaker
 
-By default the assistant's replies come out of this device. Under **Replies play on** (Settings, Sound,
-Voice) you can type a Home Assistant media player instead, like `media_player.kitchen_dot`, for a room
+By default the assistant's replies come out of this device. Under **Replies play on** (the setup page,
+**Voice**) you can type a Home Assistant media player instead, like `media_player.kitchen_dot`, for a room
 with a better speaker. Each reply is then sent to that player as an announcement, so music there is
 turned down while it speaks and carries on afterwards. The device uses its own Home Assistant access
 for this. Leave the box empty to go back to this device. Anything that is not a `media_player.` id is
