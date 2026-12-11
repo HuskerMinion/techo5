@@ -64,6 +64,48 @@ func OwnAddress(s string) (string, error) {
 	return u.String(), nil
 }
 
+// MaskAddress is an address as it is shown and logged: without its query, which may hold a token (a
+// signed link, a private repository's download), and without a login, with "?…" where a query was so
+// two addresses that differ only there are not shown as the same without a sign of it. The whole
+// address is kept only where it is fetched from (the add-on's record).
+func MaskAddress(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		// Not one this package would fetch; nothing after the first '?' is shown all the same.
+		if i := strings.IndexAny(raw, "?#"); i >= 0 {
+			return raw[:i] + "?…"
+		}
+		return raw
+	}
+	had := u.RawQuery != "" || u.ForceQuery
+	u.User, u.RawQuery, u.ForceQuery, u.Fragment, u.RawFragment = nil, "", false, "", ""
+	if had {
+		return u.String() + "?…"
+	}
+	return u.String()
+}
+
+// said is an address as an error or a log line says it under ctx: masked (MaskAddress) for a fetch of
+// an add-on of the owner's own, whose address is the owner's to keep, and as it is for the updater's
+// own files, whose addresses are public and are how a failed update is told from another.
+func said(ctx context.Context, raw string) string {
+	if hasClient(ctx) {
+		return MaskAddress(raw)
+	}
+	return raw
+}
+
+// saidErr is the http client's error under ctx, with the address in it masked as said masks one. The
+// client names the address it was fetching in its error, and after a redirect that is the address
+// redirected to, which is where a signed link's token is.
+func saidErr(ctx context.Context, err error) error {
+	var ue *url.Error
+	if hasClient(ctx) && errors.As(err, &ue) {
+		ue.URL = MaskAddress(ue.URL)
+	}
+	return err
+}
+
 // PlainOwn is whether an address is plain http: one only the owner's own network may serve.
 func PlainOwn(rawURL string) bool {
 	u, err := url.Parse(rawURL)
@@ -74,6 +116,13 @@ func PlainOwn(rawURL string) bool {
 // private one, or one of a tailnet (addonapi.LANAddr, the rule an add-on's pictures are fetched by),
 // or a link-local one, where a laptop plugged straight in or a .local name answers. A variable for the
 // tests, whose servers are on loopback.
+//
+// 100.64.0.0/10 is in on purpose: it is where Tailscale puts a tailnet's devices, a laptop reached
+// that way is the owner's as much as one on the Wi-Fi, and the rule is addonapi.LANAddr's, so the
+// device has one answer to what the owner's network is. The same range is the shared address space an
+// internet provider may number its customers from (RFC 6598), so on such a line plain http could
+// reach the provider's side of the router; that is the price of the tailnet, and the entry and every
+// file are still what the owner typed the address of and what its hashes pin.
 var ownLAN = func(ip netip.Addr) bool {
 	ip = ip.Unmap()
 	return addonapi.LANAddr(ip) || ip.IsLinkLocalUnicast()

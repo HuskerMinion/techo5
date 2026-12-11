@@ -32,7 +32,7 @@ func TestTheOwnAddonWarningSaysItPlainly(t *testing.T) {
 
 func ownSeen() addons.OwnListing {
 	return addons.OwnListing{
-		URL: "https://example.net/mine/entry.json?a=<b>",
+		URL: "https://example.net/mine/entry.json?token=s3cret", From: "https://example.net/mine/<b>/entry.json?…",
 		Addon: catalog.Addon{ID: "mine", Name: "Mine <b>", Author: "Me & <i>", Summary: "Does <script>.",
 			Repo: "https://github.com/example/mine"},
 		Version: catalog.Version{Version: "0.1.0", MinTECHO5: map[string]string{"show": "v1.6.73"},
@@ -51,7 +51,7 @@ func TestAnOwnEntryShowsTheConsentScreen(t *testing.T) {
 	body := strings.Join(strings.Fields(w.Body.String()), " ")
 	for _, want := range []string{
 		`name="what" value="addon-own-install"`, `name="shown" value="abc123"`, `name="token" value="tok"`,
-		"Your own", "From <code>https://example.net/mine/entry.json?a=&lt;b&gt;</code>",
+		"Your own", "From <code>https://example.net/mine/&lt;b&gt;/entry.json?…</code>",
 		"This add-on is not from TECHO5's catalog", "Add-ons run on this device",
 		"I understand the risk and want to install <strong>Mine &lt;b&gt;</strong> by <strong>Me &amp; &lt;i&gt;</strong>.",
 		`name="understood" value="yes" required`,
@@ -62,7 +62,7 @@ func TestAnOwnEntryShowsTheConsentScreen(t *testing.T) {
 			t.Errorf("lacks %q:\n%s", want, body)
 		}
 	}
-	for _, not := range []string{"<script>", "Mine <b>", "<i>", "control <x>", "Runs as root"} {
+	for _, not := range []string{"<script>", "Mine <b>", "<i>", "control <x>", "Runs as root", "s3cret", "token="} {
 		if strings.Contains(body, not) {
 			t.Errorf("holds %q:\n%s", not, body)
 		}
@@ -77,14 +77,14 @@ func TestAnOwnEntryShowsTheConsentScreen(t *testing.T) {
 // and the button that checks it; a catalog add-on's row has none of it.
 func TestAnInstalledOwnAddonIsMarked(t *testing.T) {
 	own := addons.Status{ID: "mine", Name: "Mine", Author: "Me", Version: "0.1.0", Enabled: true, State: addons.StateRunning,
-		Own: true, OwnURL: "http://laptop.local:8000/entry.json?x=<y>"}
+		Own: true, OwnURL: "http://laptop.local:8000/<y>/entry.json?…"}
 	w := httptest.NewRecorder()
 	addonsInstalled(w, "tok", addons.Get(), []addons.Status{own})
 	body := strings.Join(strings.Fields(w.Body.String()), " ")
 	for _, want := range []string{
 		`<span class="tags"><span class="tag">Your own</span></span>`,
 		"Not from the catalog, and not looked over.",
-		"<code>http://laptop.local:8000/entry.json?x=&lt;y&gt;</code>",
+		"<code>http://laptop.local:8000/&lt;y&gt;/entry.json?…</code>",
 		`name="what" value="addon-own-check"`, `name="id" value="mine"`, "Check its entry for an update",
 	} {
 		if !strings.Contains(body, want) {
@@ -116,18 +116,33 @@ func TestAnInstalledOwnAddonIsMarked(t *testing.T) {
 	}
 
 	// An update that asks for more shows the consent screen again, not from the catalog first.
-	own.Update = &addons.Offer{Version: "0.2.0", More: []string{"port 32600/tcp"}, Shown: "def456"}
+	// It says where the entry is and the start of the new program's hash, above the button.
+	own.Update = &addons.Offer{Version: "0.2.0", More: []string{"port 32600/tcp"}, Shown: "def456",
+		SHA256: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}
+	const says = "From its entry at <code>http://laptop.local:8000/&lt;y&gt;/entry.json?…</code>. The new program's SHA-256 starts <code>0123456789ab</code>."
 	w = httptest.NewRecorder()
 	addonsInstalled(w, "tok", addons.Get(), []addons.Status{own})
 	body = w.Body.String()
 	if !strings.Contains(body, "not from TECHO5's catalog") || !strings.Contains(body, `name="understood"`) || !strings.Contains(body, `value="addon-update"`) {
 		t.Errorf("an update asking for more:\n%s", body)
 	}
+	if i, j := strings.Index(body, says), strings.LastIndex(body, ">Update<"); i < 0 || j < i || strings.Contains(body, "0123456789abc") {
+		t.Errorf("an update asking for more does not say what it installs, above its button:\n%s", body)
+	}
+	// One that asks for nothing more is one press, and says the same above it.
+	own.Update.More = nil
+	w = httptest.NewRecorder()
+	addonsInstalled(w, "tok", addons.Get(), []addons.Status{own})
+	body = w.Body.String()
+	if i, j := strings.Index(body, says), strings.LastIndex(body, ">Update<"); i < 0 || j < i {
+		t.Errorf("an update asking for nothing more does not say what it installs, above its button:\n%s", body)
+	}
 
-	catalogs := addons.Status{ID: "techo5-plex", Name: "Plex player", Author: "HuskerMinion", Version: "0.1.0", Enabled: true, State: addons.StateRunning}
+	catalogs := addons.Status{ID: "techo5-plex", Name: "Plex player", Author: "HuskerMinion", Version: "0.1.0", Enabled: true, State: addons.StateRunning,
+		Update: &addons.Offer{Version: "0.2.0", Shown: "def456"}}
 	w = httptest.NewRecorder()
 	addonsInstalled(w, "tok", addons.Get(), []addons.Status{catalogs})
-	if body := w.Body.String(); strings.Contains(body, "Your own") || strings.Contains(body, "addon-own-check") {
+	if body := w.Body.String(); strings.Contains(body, "Your own") || strings.Contains(body, "addon-own-check") || strings.Contains(body, "SHA-256") {
 		t.Errorf("a catalog add-on's row is marked as the owner's own:\n%s", body)
 	}
 }
@@ -172,6 +187,18 @@ func TestTheOwnAddonFormsAreThePagesOwn(t *testing.T) {
 		}
 		if _, travels := alsoOnCards[what]; travels {
 			t.Errorf("%s is sent on to other devices", what)
+		}
+	}
+}
+
+// The address typed is not kept with a refused form to be written back into the page: it may hold a
+// token, and the page never shows one.
+func TestTheOwnEntryAddressIsNotStashed(t *testing.T) {
+	var s rejectedForms
+	s.keep("tok", "addon-own-look", url.Values{"url": {"https://example.net/entry.json?token=s3cret"}, "what": {"addon-own-look"}})
+	if form, ok := s.take("tok", tabFor["addon-own-look"]); ok {
+		if _, kept := form.fields["url"]; kept {
+			t.Errorf("the address was kept: %v", form.fields)
 		}
 	}
 }

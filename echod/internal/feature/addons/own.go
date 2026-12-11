@@ -62,8 +62,12 @@ var (
 // OwnListing is an entry of the owner's own as the setup page shows it before the box: the address it
 // came from, the add-on, and the version of it this device would install, with the extra files its
 // build brings. Shown is the digest of all of it the install form carries back (ownShown).
+//
+// URL is the whole address, which the install keeps in the record to fetch from again; From is the
+// address as it is shown (update.MaskAddress), without a query that may hold a token.
 type OwnListing struct {
 	URL     string
+	From    string
 	Addon   catalog.Addon
 	Version catalog.Version
 	Files   []catalog.File
@@ -156,7 +160,7 @@ func (m *Manager) LookOwn(ctx context.Context, rawURL string) error {
 	if why := m.capProblem(v.Capabilities); why != "" {
 		return errors.New("addons: it " + why)
 	}
-	seen := &OwnListing{URL: addr, Addon: a, Version: v, Files: v.FilesFor(m.device().Arch), Shown: ownShown(addr, a, v)}
+	seen := &OwnListing{URL: addr, From: update.MaskAddress(addr), Addon: a, Version: v, Files: v.FilesFor(m.device().Arch), Shown: ownShown(addr, a, v)}
 	m.mu.Lock()
 	m.ownSeen = seen
 	m.mu.Unlock()

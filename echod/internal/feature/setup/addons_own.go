@@ -68,7 +68,7 @@ func addonsOwnSeen(w http.ResponseWriter, token string, seen addons.OwnListing) 
 		html.EscapeString(a.Name), html.EscapeString(a.Summary), html.EscapeString(tr("web_addons_own_tag")),
 		trf("web_addons_version_by_s_s", html.EscapeString(v.Version), html.EscapeString(a.Author)))
 	fmt.Fprintf(w, `<p style="margin:.2rem 0">%s</p>`, html.EscapeString(a.Summary))
-	fmt.Fprintf(w, `<p class="note" style="margin:.2rem 0">%s</p>`, trf("web_addons_own_from_s", `<code>`+html.EscapeString(seen.URL)+`</code>`))
+	fmt.Fprintf(w, `<p class="note" style="margin:.2rem 0">%s</p>`, trf("web_addons_own_from_s", `<code>`+html.EscapeString(seen.From)+`</code>`))
 	var needs []string
 	for _, fam := range catalog.Families {
 		if min, ok := v.MinTECHO5[fam]; ok {
@@ -88,6 +88,22 @@ func addonsOwnSeen(w http.ResponseWriter, token string, seen addons.OwnListing) 
 	fmt.Fprint(w, `<form method="post" action="/setup/save">`)
 	hidden(w, token, "addon-own-forget")
 	fmt.Fprintf(w, `<p><button type="submit" class="quiet">%s</button></p></form></div></details></div>`, tr("web_addons_own_forget"))
+}
+
+// addonOwnUpdate is the line under an update offered for an add-on of the owner's own: the address its
+// entry came from, without its query, and the start of the hash that entry pins the new program by, so
+// the owner sees what the one press would put on the device and from where. Nothing for a catalog
+// add-on, whose versions the catalog pins and somebody looked over.
+func addonOwnUpdate(w http.ResponseWriter, s addons.Status) {
+	if !s.Own || s.Update == nil {
+		return
+	}
+	sum := s.Update.SHA256
+	if len(sum) > 12 {
+		sum = sum[:12]
+	}
+	fmt.Fprintf(w, `<p class="note" style="margin:.2rem 0">%s</p>`, trf("web_addons_own_update_s_s",
+		`<code>`+html.EscapeString(s.OwnURL)+`</code>`, `<code>`+html.EscapeString(sum)+`</code>`))
 }
 
 // addonOwnRow is what an installed add-on's opened row says when it is the owner's own: that it is,

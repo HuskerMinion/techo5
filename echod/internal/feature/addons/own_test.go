@@ -640,3 +640,116 @@ func TestOnlyTheSetupPageAsksForAnOwnAddon(t *testing.T) {
 		t.Errorf("found %d calls from the setup page, want each of the four", seen)
 	}
 }
+
+// A token in the query of the entry's address is kept only where it is fetched from, in the record,
+// which only the daemon can read: what the page is given, the card's last problem and the add-on's own
+// log never have it.
+func TestOwnAddressWithATokenIsKeptButNeverShown(t *testing.T) {
+	r, h := ownRig(t)
+	const secret = "s3cret-token"
+	typed := ownURL + "?token=" + secret
+	b, _ := json.Marshal(entry("mine", r.version("mine", "0.1.0", nil)))
+	h.mu.Lock()
+	h.entries[typed] = b
+	h.mu.Unlock()
+	if err := r.m.LookOwn(context.Background(), typed); err != nil {
+		t.Fatal(err)
+	}
+	seen, _ := r.m.OwnSeen()
+	if seen.From != ownURL+"?…" || strings.Contains(seen.From, secret) {
+		t.Errorf("the page would show %q", seen.From)
+	}
+	if err := r.m.InstallOwn(context.Background(), seen.Shown, true); err != nil {
+		t.Fatal(err)
+	}
+	r.waitState("mine", StateRunning)
+	if s := r.state("mine"); s.OwnURL != ownURL+"?…" {
+		t.Errorf("the row would show %q", s.OwnURL)
+	}
+	path := filepath.Join(r.dir("mine"), "installed.json")
+	var rec record
+	raw, _ := os.ReadFile(path)
+	if err := json.Unmarshal(raw, &rec); err != nil || rec.OwnURL != typed {
+		t.Fatalf("the record keeps %q, %v", rec.OwnURL, err)
+	}
+	if st, err := os.Stat(path); err != nil || st.Mode().Perm() != 0o600 {
+		t.Errorf("the record's mode is %v, want 0600: %v", st.Mode().Perm(), err)
+	}
+	// The check asks the whole address, and a failure of it is said without the token.
+	h.mu.Lock()
+	delete(h.entries, typed)
+	asked := len(h.fetched)
+	h.mu.Unlock()
+	err := r.m.CheckOwn(context.Background(), "mine")
+	h.mu.Lock()
+	last := h.fetched[len(h.fetched)-1]
+	h.mu.Unlock()
+	if err == nil || len(h.fetched) != asked+1 || last != typed {
+		t.Fatalf("the check asked %q: %v", last, err)
+	}
+	for what, text := range map[string]string{"the check's error": err.Error(), "the row's problem": r.state("mine").OwnProblem,
+		"the add-on's log": strings.Join(r.m.Tail("mine", 20), "\n"), "the card's last problem": r.m.LastProblem()} {
+		if strings.Contains(text, secret) {
+			t.Errorf("%s says the token: %q", what, text)
+		}
+	}
+	if s := r.state("techo5-plex"); s.OwnURL != "" {
+		t.Errorf("an add-on that is not installed has an address: %q", s.OwnURL)
+	}
+}
+
+// The record is the daemon's alone, whichever add-on it is: one an older build left readable by every
+// add-on's user is put right when the add-on is next loaded or started, and every write keeps it so.
+func TestTheRecordIsTheDaemonsAlone(t *testing.T) {
+	r, _ := plexRig(t)
+	if err := r.m.Install(context.Background(), "techo5-plex", "0.1.0", r.shown("techo5-plex", "0.1.0"), true); err != nil {
+		t.Fatal(err)
+	}
+	r.waitState("techo5-plex", StateRunning)
+	path := filepath.Join(r.dir("techo5-plex"), "installed.json")
+	mode := func() os.FileMode {
+		st, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return st.Mode().Perm()
+	}
+	if mode() != 0o600 {
+		t.Fatalf("after an install the record is %v", mode())
+	}
+	// As an older build wrote it.
+	if err := os.Chmod(path, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.m.Stop("techo5-plex"); err != nil {
+		t.Fatal(err)
+	}
+	if mode() != 0o600 {
+		t.Errorf("after a write over an older build's record it is %v", mode())
+	}
+	if err := os.Chmod(path, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r.stopRun()
+	again := newManager(r.m.root, r.clock, r.tables.run)
+	again.load()
+	if mode() != 0o600 {
+		t.Errorf("after a restart over an older build's record it is %v", mode())
+	}
+	if len(again.Installed()) != 1 {
+		t.Error("the daemon no longer reads the record")
+	}
+}
+
+// An update offered for an add-on of the owner's own carries the hash its entry pins the new program
+// by, for the card to show before the press; a catalog add-on's does not.
+func TestOwnUpdateOfferCarriesTheProgramsHash(t *testing.T) {
+	var next catalog.Version
+	r, _ := ownUpdateRig(t, func(r *rig) catalog.Version { next = r.version("mine", "0.2.0", nil); return next })
+	if err := r.m.CheckOwn(context.Background(), "mine"); err != nil {
+		t.Fatal(err)
+	}
+	if u := r.state("mine").Update; u == nil || u.SHA256 != next.Binaries["arm"].SHA256 || len(u.SHA256) != 64 {
+		t.Errorf("offered: %+v", u)
+	}
+}

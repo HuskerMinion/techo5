@@ -3834,7 +3834,8 @@ What is different, because nobody has looked it over:
 - **Only from the setup page.** It is installed, checked for an update and updated only there. Home
   Assistant can't install an update of it, even one that asks for nothing new, and no add-on can ask
   for one. Nothing checks its address by itself: **Check its entry for an update** on its row fetches
-  the same address again, and a newer version in it is offered there. One that asks for more than you
+  the same address again, and a newer version in it is offered there, with the address it came from
+  and the start of the new program's SHA-256, so you see what Update would install. One that asks for more than you
   agreed to (a port, a capability, a new or changed extra file) shows the consent screen again.
 - **Not an ID from the catalog.** An entry whose `id` the catalog already has is refused. If the catalog
   lists the same ID later, yours keeps running, stays "Your own", and is never updated or replaced from
@@ -3849,12 +3850,16 @@ What is different, because nobody has looked it over:
   while you work on it: `python3 -m http.server` in the folder is enough. That is decided by the address
   the device actually connects to, after every redirect, not by how the address is written, and an
   https address is never redirected to plain http. An entry fetched over https has to name https
-  downloads; one fetched over plain http from your network may name plain http ones there too.
+  downloads, which may be anywhere, a server on your own network included; one fetched over plain
+  http from your network may name plain http ones there too.
 - **Its mark on the screen is its initials.** The catalog's reviewer chooses an add-on's icon; an
   `icon` in your entry is read and not used.
 
 The device remembers only that the add-on is your own and the address of its entry, in the add-on's own
-folder; nothing is added to the device's settings or a settings file.
+folder, in a file only TECHO5 itself can read; nothing is added to the device's settings or a settings
+file. Don't put a secret (a token, a signed link) in the entry's address if you can avoid it: the page,
+the logs and error messages show the address without its query (`?…`), but it is kept whole on the
+device to fetch from again.
 
 #### Getting an add-on listed
 

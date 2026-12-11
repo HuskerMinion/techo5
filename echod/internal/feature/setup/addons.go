@@ -503,10 +503,13 @@ func addonsInstalled(w http.ResponseWriter, token string, f *addons.Feature, ins
 				fmt.Fprintf(w, ` %s</p></form>`, trf("web_addons_update_cannot_install_s", html.EscapeString(u.Problem)))
 			case len(u.More) > 0:
 				fmt.Fprintf(w, ` %s</p>`, trf("web_addons_update_asks_more_s", html.EscapeString(strings.Join(moreWords(u.More), "; "))))
+				addonOwnUpdate(w, s)
 				fmt.Fprint(w, `<div class="banner bad">`+addonWarningFor(s.Own)+addonsBox(s.Name, s.Author)+`</div>`)
 				fmt.Fprintf(w, `<p><button type="submit">%s</button></p></form>`, tr("web_addons_update"))
 			default:
-				fmt.Fprintf(w, ` %s</p><p><button type="submit">%s</button></p></form>`, tr("web_addons_update_asks_nothing_more"), tr("web_addons_update"))
+				fmt.Fprintf(w, ` %s</p>`, tr("web_addons_update_asks_nothing_more"))
+				addonOwnUpdate(w, s)
+				fmt.Fprintf(w, `<p><button type="submit">%s</button></p></form>`, tr("web_addons_update"))
 			}
 		}
 

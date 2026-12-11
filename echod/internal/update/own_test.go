@@ -250,3 +250,72 @@ func TestOwnDownloadChecksTheHashAndTheAddress(t *testing.T) {
 		t.Errorf("plain http off the owner's network: err = %v, want ErrOwnRefused", err)
 	}
 }
+
+// An address is shown and logged without its query, where a token would be, and without a login; one
+// with neither is shown as it is.
+func TestMaskAddress(t *testing.T) {
+	for in, want := range map[string]string{
+		"https://example.net/mine/entry.json":                  "https://example.net/mine/entry.json",
+		"https://example.net/mine/entry.json?token=s3cret&x=1": "https://example.net/mine/entry.json?…",
+		"https://example.net/mine/entry.json?":                 "https://example.net/mine/entry.json?…",
+		"https://user:s3cret@example.net/entry.json?token=abc": "https://example.net/entry.json?…",
+		"http://laptop.local:8000/entry.json#s3cret":           "http://laptop.local:8000/entry.json",
+		"https://exa mple.net/entry.json?token=s3cret":         "https://exa mple.net/entry.json?…",
+	} {
+		got := MaskAddress(in)
+		if got != want {
+			t.Errorf("MaskAddress(%q) = %q, want %q", in, got, want)
+		}
+		if strings.Contains(got, "s3cret") {
+			t.Errorf("MaskAddress(%q) shows the secret: %q", in, got)
+		}
+	}
+}
+
+// No error of a fetch for an add-on of the owner's own says the query of the address, the one typed or
+// the one a redirect led to: not a refusal, a status, a size, a hash nor a connection that failed.
+func TestOwnErrorsNeverSayTheQuery(t *testing.T) {
+	ownRules(t, onlyAt(home))
+	const secret = "s3cret-token"
+	gone := serveOn(t, "127.0.0.1", http.NotFoundHandler())
+	away := serveOn(t, "127.0.0.2", says("x"))
+	redirects := serveOn(t, "127.0.0.1", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, away.URL+"/entry.json?sig="+secret, http.StatusFound)
+	}))
+	big := serveOn(t, "127.0.0.1", says(strings.Repeat("x", 2000)))
+	closed := serveOn(t, "127.0.0.1", says("x"))
+	closedURL := closed.URL
+	closed.Close()
+
+	var errs []error
+	for _, base := range []string{gone.URL, away.URL, redirects.URL, big.URL, closedURL} {
+		_, err := FetchOwn(context.Background(), base+"/entry.json?token="+secret, 1000)
+		if err == nil {
+			t.Fatalf("%s was fetched", base)
+		}
+		errs = append(errs, err)
+		b := Binary{URL: base + "/prog?token=" + secret, SHA256: strings.Repeat("0", 64), Size: 1}
+		if base == closedURL {
+			continue // a download tries a dead server again for minutes; the fetch above covers it
+		}
+		err = DownloadOwn(context.Background(), b, filepath.Join(t.TempDir(), "prog"), nil)
+		if err == nil {
+			t.Fatalf("%s was downloaded", b.URL)
+		}
+		errs = append(errs, err)
+	}
+	for _, err := range errs {
+		if strings.Contains(err.Error(), secret) || strings.Contains(err.Error(), "token=") || strings.Contains(err.Error(), "sig=") {
+			t.Errorf("an error says the query: %v", err)
+		}
+		// One that names an address says there was a query, by its mark.
+		if strings.Contains(err.Error(), "http://") && !strings.Contains(err.Error(), "?…") {
+			t.Errorf("an error does not say there was a query: %v", err)
+		}
+	}
+	// The updater's own files are public, and their addresses are said whole, as they were.
+	_, err := get(context.Background(), gone.URL+"/manifest.json?channel=beta", 1000)
+	if err == nil || !strings.Contains(err.Error(), "channel=beta") {
+		t.Errorf("the updater's own error: %v", err)
+	}
+}

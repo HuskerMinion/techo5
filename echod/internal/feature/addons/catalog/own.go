@@ -28,8 +28,12 @@ const MaxEntry = 64 << 10
 // plain is whether the entry itself came over plain http, which is only ever from the owner's own
 // network (update.FetchOwn). Its downloads may then be plain http links too, for an add-on tried from a
 // laptop; whether each is on that network is checked as it is fetched. An entry that came over https
-// names https downloads only, as the catalog's do: it could be served from anywhere, and what it names
-// is not to have the device asking around the owner's network.
+// names https downloads only, as the catalog's do: it could be served from anywhere, and it is not to
+// have the device speaking plain http around the owner's network.
+//
+// Only plain http is held to the owner's network. An https download may be anywhere, a host on that
+// network included (a private or a unique local address): a server there with a certificate from the
+// owner's own certificate authority is a real way to keep an add-on, and https says who answered.
 func ParseEntry(b []byte, plain bool) (Addon, error) {
 	if len(b) > MaxEntry {
 		return Addon{}, errors.New("entry: larger than any entry should be")

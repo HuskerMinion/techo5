@@ -128,23 +128,25 @@ func get(ctx context.Context, url string, max int64) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	// at is the address as errors say it: without its query for an add-on of the owner's own (said).
+	at := said(ctx, url)
 	resp, err := clientOf(ctx).Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("update: fetching %s: %w", url, err)
+		return nil, fmt.Errorf("update: fetching %s: %w", at, saidErr(ctx, err))
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusNotFound {
-		return nil, fmt.Errorf("update: fetching %s: %w", url, ErrNotFound)
+		return nil, fmt.Errorf("update: fetching %s: %w", at, ErrNotFound)
 	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("update: fetching %s: %s", url, resp.Status)
+		return nil, fmt.Errorf("update: fetching %s: %s", at, resp.Status)
 	}
 	b, err := io.ReadAll(io.LimitReader(resp.Body, max+1))
 	if err != nil {
-		return nil, fmt.Errorf("update: reading %s: %w", url, err)
+		return nil, fmt.Errorf("update: reading %s: %w", at, err)
 	}
 	if int64(len(b)) > max {
-		return nil, fmt.Errorf("update: %s is larger than %d bytes", url, max)
+		return nil, fmt.Errorf("update: %s is larger than %d bytes", at, max)
 	}
 	return b, nil
 }

@@ -31,7 +31,7 @@ import (
 //	<id>/bin/<program>   the release's binary, 0755 root, not writable by the add-on
 //	<id>/bin/<file>      each extra file its entry pins, 0644 root, under the name addon.json gives it
 //	<id>/addon.json      its manifest, as the catalog pinned it
-//	<id>/installed.json  what was installed and what the owner agreed to
+//	<id>/installed.json  what was installed and what the owner agreed to, 0600 root: the daemon's alone
 //	<id>/uid             the user id it runs as, kept with a state folder that outlives a removal
 //	<id>/state/          0700, the add-on's own user's: kept across updates, its home, {state} in its arguments
 //	<id>/log, log.1      what it writes, capped and rotated, root's and 0640
@@ -379,6 +379,11 @@ func (m *Manager) modes(rec record, man catalog.Manifest) {
 			slog.Warn("addons: setting a folder's mode", "path", d, "err", err)
 		}
 	}
+	// The record is the daemon's alone (writeRecord); one an older build wrote for anyone to read is
+	// put right here, at every start.
+	if err := os.Chmod(filepath.Join(dir, "installed.json"), recordMode); err != nil && !errors.Is(err, os.ErrNotExist) {
+		slog.Warn("addons: setting the record's mode", "id", rec.ID, "err", err)
+	}
 	for _, f := range man.Files {
 		// The names were checked when the manifest was read (catalog.ValidFileName), so each is a
 		// file in bin/ and nothing else.
@@ -490,8 +495,18 @@ func (m *Manager) writeRecord(dir string, rec record) error {
 	if err != nil {
 		return err
 	}
-	return writeWhole(filepath.Join(dir, "installed.json"), b, 0o644)
+	// The daemon's alone: it holds, for an add-on of the owner's own, the whole address its entry came
+	// from, which may carry a token, and no add-on's user has a use for another's record or its own.
+	// The mode is set again after the write, as a file left from an older build keeps the one it had.
+	path := filepath.Join(dir, "installed.json")
+	if err := writeWhole(path, b, recordMode); err != nil {
+		return err
+	}
+	return os.Chmod(path, recordMode)
 }
+
+// recordMode is installed.json's mode.
+const recordMode = 0o600
 
 // Run is the supervisor: it starts every installed add-on that is switched on, keeps the firewall's
 // rules for them in place, holds their storage to what they said, fetches the catalog now and then,
@@ -1434,6 +1449,10 @@ type Offer struct {
 	OnlyReads bool
 	Problem   string
 	Shown     string
+	// SHA256 is the hash the entry pins this device's program by, for an add-on of the owner's own: the
+	// card shows the start of it beside the update, as nothing but that entry says what the new
+	// version is.
+	SHA256 string
 }
 
 // offer is the update for an installed add-on, if the catalog has one and is not out of date.
@@ -1467,7 +1486,7 @@ func (m *Manager) offer(rec record) (catalog.Addon, catalog.Version, *Offer) {
 	o.OnlyReads = asks.OnlyHARead(rec.Agreed)
 	_, o.HAReadOnly = updateSummary(o.More, o.OnlyReads)
 	if rec.Own {
-		o.Shown = ownShown(rec.OwnURL, entry, v)
+		o.Shown, o.SHA256 = ownShown(rec.OwnURL, entry, v), v.Binaries[m.device().Arch].SHA256
 	}
 	m.mu.Lock()
 	heldMB := 0
@@ -1838,7 +1857,8 @@ type Status struct {
 	Log                       string // its log file
 
 	// Own is an add-on of the owner's own (own.go), not from the catalog and not looked over, which
-	// everything that shows it says; OwnURL is the address its entry came from. OwnChecked is when the
+	// everything that shows it says; OwnURL is the address its entry came from, as it is shown: without
+	// its query (update.MaskAddress), the whole of it staying in the record. OwnChecked is when the
 	// owner last had that entry checked for an update, since the daemon started, and OwnProblem why
 	// that did not work. InCatalog is that the catalog has come to list its id: it stays the owner's
 	// own all the same, and the card says how to move to the catalog's.
@@ -1881,7 +1901,10 @@ func (m *Manager) Installed() []Status {
 			s.Working, s.At = m.busy.What, m.busy.At
 		}
 		rec := a.rec
-		s.Own, s.OwnURL, s.OwnChecked, s.OwnProblem = rec.Own, rec.OwnURL, a.ownChecked, a.ownProblem
+		s.Own, s.OwnURL, s.OwnChecked, s.OwnProblem = rec.Own, update.MaskAddress(rec.OwnURL), a.ownChecked, a.ownProblem
+		if !rec.Own {
+			s.OwnURL = ""
+		}
 		m.mu.Unlock()
 		entry, _, o := m.offer(rec)
 		s.Update = o
