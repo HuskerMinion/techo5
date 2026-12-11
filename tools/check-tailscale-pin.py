@@ -22,10 +22,13 @@ and decides:
     even minors (1.104, 1.106; the odd ones are its unstable track), so 1.104 against 1.106 is one
     behind and 1.102 against 1.106 is two;
   - two or more behind: stop;
-  - a security bulletin dated after the day the pinned release was published: stop. The feed does not
-    say which versions or products a bulletin is about in a form a program can trust, so every
-    bulletin counts, also one about a part the images leave out: read it, then bump the pin or pass
-    --allow-stale;
+  - a security bulletin dated after the day the pinned release was published, while a release newer
+    than the pinned one is out (a newer patch or series): stop. The feed does not say which versions
+    or products a bulletin is about in a form a program can trust, so every bulletin counts, also one
+    about a part the images leave out: read it, then bump the pin or pass --allow-stale;
+  - such a bulletin while the pin is Tailscale's latest release: a warning that names it, and the
+    release goes on. Tailscale usually publishes a bulletin some days after the release that carries
+    the fix, so there is nothing newer to move to; the warning is there so that it gets read;
   - GitHub or the feed cannot be reached or read, or the feed holds no dated bulletin: stop, since
     nothing was checked.
 
@@ -37,6 +40,10 @@ all that is checked, and nothing is fetched.
 --allow-stale (release.ps1 -AllowStaleTailscale) ships anyway: every reason to stop is printed as
 overridden, and the exit status is 0.
 
+GitHub allows few questions an hour from one address without a token: with GH_TOKEN (or GITHUB_TOKEN)
+set, it is sent to api.github.com, and to nothing else, as the Authorization header. It is never
+printed.
+
 Prints what it found. Exits 0 to go on, 1 on a stale pin or binary, 2 when it could not check.
 """
 import argparse
@@ -46,6 +53,7 @@ import json
 import os
 import re
 import sys
+import urllib.error
 import urllib.request
 import xml.etree.ElementTree as ET
 
@@ -104,19 +112,25 @@ def compare_versions(pinned, latest):
                   'bump tools/linux/build-tailscaled.sh' % (pinned, latest))
 
 
-def check_bulletins(pinned, pinned_day, bulletins):
-    """(level, message): STOP when a bulletin is dated after the day the pinned release came out.
+def check_bulletins(pinned, pinned_day, bulletins, latest):
+    """(level, message) for the bulletins dated after the day the pinned release came out: STOP when
+    a release newer than the pinned one is out, WARN when the pin is the latest there is.
 
-    bulletins is a list of (date, title)."""
+    bulletins is a list of (date, title); a bulletin's title in the feed is its number."""
     if not bulletins:
         raise CheckError('the security bulletin feed holds no dated bulletin')
     newer = sorted((d, t) for d, t in bulletins if d > pinned_day)
     newest = max(bulletins)
     if newer:
-        return STOP, ('Tailscale %s was published %s, and %d security bulletin%s newer: %s. '
-                      'Read %s, then bump tools/linux/build-tailscaled.sh'
-                      % (pinned, pinned_day, len(newer), ' is' if len(newer) == 1 else 's are',
-                         ', '.join('%s (%s)' % (t, d) for d, t in newer), FEED.rsplit('/', 1)[0]))
+        what = ('Tailscale %s was published %s, and %d security bulletin%s newer: %s'
+                % (pinned, pinned_day, len(newer), ' is' if len(newer) == 1 else 's are',
+                   ', '.join('%s (%s)' % (t, d) for d, t in newer)))
+        page = FEED.rsplit('/', 1)[0]
+        if parse_version(pinned) < parse_version(latest):
+            return STOP, ('%s, and %s is out. Read %s, then bump tools/linux/build-tailscaled.sh'
+                          % (what, latest, page))
+        return WARN, ('%s. %s is Tailscale\'s latest release, so there is none to move to: read %s'
+                      % (what, pinned, page))
     return OK, ('the newest Tailscale security bulletin, %s (%s), is not newer than %s (%s)'
                 % (newest[1], newest[0], pinned, pinned_day))
 
@@ -144,15 +158,25 @@ def parse_feed(data):
     return out
 
 
-def fetch(url):
+def fetch(url, urlopen=urllib.request.urlopen):
     headers = {'User-Agent': 'release-check', 'Accept': 'application/vnd.github+json'}
     token = os.environ.get('GH_TOKEN') or os.environ.get('GITHUB_TOKEN')
     if token and url.startswith(API):
         headers['Authorization'] = 'Bearer ' + token
     try:
-        with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=TIMEOUT) as r:
+        with urlopen(urllib.request.Request(url, headers=headers), timeout=TIMEOUT) as r:
             return r.read(LIMIT)
-    except (OSError, ValueError) as e:  # URLError and HTTPError are OSErrors
+    except urllib.error.HTTPError as e:
+        if url.startswith(API) and e.code in (401, 403, 429):
+            # GitHub answers 403 or 429 past its hourly limit, and 401 or 403 to a token it does not take.
+            raise CheckError('cannot fetch %s: GitHub answered %d (%s). %s'
+                             % (url, e.code, e.reason,
+                                'GH_TOKEN (or GITHUB_TOKEN) was sent and not accepted: set one that is valid, '
+                                'or unset it' if token else
+                                'Without a token GitHub allows few questions an hour from one address: set '
+                                'GH_TOKEN to a GitHub token (`gh auth token` prints one) and run it again'))
+        raise CheckError('cannot fetch %s: %s' % (url, e))
+    except (OSError, ValueError) as e:  # URLError is an OSError
         raise CheckError('cannot fetch %s: %s' % (url, e))
 
 
@@ -197,7 +221,7 @@ def run(binaries=(), fetch=fetch, build_sh=BUILD_SH, stamp_only=False):
     got, pinned_day = release(fetch(API + 'tags/v' + pinned))
     if got != pinned:
         raise CheckError('GitHub answered for %s when asked about %s' % (got, pinned))
-    found.append(check_bulletins(pinned, pinned_day, parse_feed(fetch(FEED))))
+    found.append(check_bulletins(pinned, pinned_day, parse_feed(fetch(FEED)), latest))
     return found
 
 
@@ -218,7 +242,8 @@ def main(argv, fetch=fetch, build_sh=BUILD_SH):
             print(override + 'the Tailscale check could not be made: %s' % e)
             return 0
         print('STOP: the Tailscale check could not be made: %s' % e)
-        print('Try again when GitHub and tailscale.com answer, or pass -AllowStaleTailscale to ship without the check.')
+        print('Try again when GitHub and tailscale.com answer (with GH_TOKEN set if GitHub refused), '
+              'or pass -AllowStaleTailscale to ship without the check.')
         return 2
     stop = False
     for level, msg in found:

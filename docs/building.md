@@ -312,8 +312,11 @@ publishes a root filesystem ([tools/check-tailscale-pin.py](../tools/check-tails
 on with a warning when the pinned version is one stable series behind Tailscale's latest release, and
 stops when it is two or more behind, when a
 [Tailscale security bulletin](https://tailscale.com/security-bulletins) is newer than the pinned
-release, when GitHub or tailscale.com can't be asked, or when an image's `tailscaled` isn't a build of
-the pinned version. `-AllowStaleTailscale` ships anyway and prints what it overrode. The Spot's release
+release and a newer release is out, when GitHub or tailscale.com can't be asked, or when an image's
+`tailscaled` isn't a build of the pinned version. A bulletin newer than a pin that is already
+Tailscale's latest release is only a warning that names it, to be read: Tailscale usually publishes
+a bulletin some days after the release with the fix. If GitHub refuses for asking too often, set
+`GH_TOKEN`. `-AllowStaleTailscale` ships anyway and prints what it overrode. The Spot's release
 (techo5-spot's `tools/release-spot.ps1`) runs the same check, with the same switch. To move the pin,
 set `TS_VERSION` and `TS_SHA256` (the SHA-256 of the release's source archive from GitHub) in the
 script, check its `ts_omit` tags against the new source's `feature/featuretags/featuretags.go` as the

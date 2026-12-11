@@ -14,6 +14,7 @@ import os
 import re
 import tempfile
 import unittest
+import urllib.error
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 BUILD_SH = os.path.join(HERE, 'linux', 'build-tailscaled.sh')
@@ -114,23 +115,43 @@ class Main(unittest.TestCase):
         self.assertIn('OVERRIDDEN (-AllowStaleTailscale): Tailscale 1.102.4 is pinned, two or more', out)
         self.assertNotIn('STOP', out)
 
-    def test_newer_bulletin_stops(self):
-        # The pin as it stood before the bump: 1.102.4 of 2026-10-25 and the bulletins after it.
-        net = Net(latest='1.102.4', pinned_day='2026-10-25',
+    def test_newer_bulletin_and_newer_release_stops(self):
+        # A newer patch in the same series is out: the version check alone is OK, the bulletin stops.
+        net = Net(latest='1.104.3', pinned_day='2026-10-25',
                   bulletins=(OLD_BULLETIN, ('TS-2026-018', 'Thu, 12 Nov 2026 00:00:00 GMT'),
                              ('TS-2026-012', 'Tue, 13 Oct 2026 00:00:00 GMT')))
-        rc, out = self.run_main('1.102.4', net)
+        rc, out = self.run_main('1.104.1', net)
         self.assertEqual(rc, 1)
-        self.assertIn('STOP: Tailscale 1.102.4 was published 2026-10-25, and 2 security bulletins are newer: '
-                      'TS-2026-018 (2026-11-12), TS-2026-019 (2026-12-02)', out)
+        self.assertIn('OK: Tailscale 1.104.1 is pinned; 1.104.3 is out in the same series', out)
+        self.assertIn('STOP: Tailscale 1.104.1 was published 2026-10-25, and 2 security bulletins are newer: '
+                      'TS-2026-018 (2026-11-12), TS-2026-019 (2026-12-02), and 1.104.3 is out. '
+                      'Read https://tailscale.com/security-bulletins, then bump', out)
         self.assertNotIn('TS-2026-012', out)
+        # And a newer series: both the warning about the series and the stop.
+        rc, out = self.run_main('1.104.1', Net(pinned_day='2026-11-30'))
+        self.assertEqual(rc, 1)
+        self.assertIn('WARN: Tailscale 1.104.1 is pinned, one stable series behind', out)
+        self.assertIn('STOP: Tailscale 1.104.1 was published 2026-11-30, and 1 security bulletin is newer: '
+                      'TS-2026-019 (2026-12-02), and 1.106.4 is out.', out)
 
-    def test_newer_bulletin_overridden(self):
+    def test_newer_bulletin_and_newer_release_overridden(self):
         net = Net(pinned_day='2026-11-30')
-        rc, out = self.run_main('1.106.4', net, '--allow-stale')
+        rc, out = self.run_main('1.106.1', net, '--allow-stale')
         self.assertEqual(rc, 0)
-        self.assertIn('OVERRIDDEN (-AllowStaleTailscale): Tailscale 1.106.4 was published 2026-11-30, '
-                      'and 1 security bulletin is newer: TS-2026-019 (2026-12-02)', out)
+        self.assertIn('OVERRIDDEN (-AllowStaleTailscale): Tailscale 1.106.1 was published 2026-11-30, '
+                      'and 1 security bulletin is newer: TS-2026-019 (2026-12-02), and 1.106.4 is out.', out)
+        self.assertNotIn('STOP', out)
+
+    def test_newer_bulletin_on_the_latest_release_warns_and_goes_on(self):
+        # The bulletin about a fix comes out some days after the release that carries it.
+        for args in ((), ('--allow-stale',)):
+            rc, out = self.run_main('1.106.4', Net(pinned_day='2026-11-30'), *args)
+            self.assertEqual(rc, 0)
+            self.assertIn('WARN: Tailscale 1.106.4 was published 2026-11-30, and 1 security bulletin is newer: '
+                          'TS-2026-019 (2026-12-02). 1.106.4 is Tailscale\'s latest release, so there is none to '
+                          'move to: read https://tailscale.com/security-bulletins', out)
+            self.assertNotIn('STOP', out)
+            self.assertNotIn('OVERRIDDEN', out)
 
     def test_bulletin_of_the_release_day_is_not_newer(self):
         rc, out = self.run_main('1.106.4', Net(pinned_day='2026-12-02'))
@@ -164,6 +185,63 @@ class Main(unittest.TestCase):
         rc, out = self.run_main('1.106.4', junk)
         self.assertEqual(rc, 2)
         self.assertIn('could not be read', out)
+
+    def test_github_refusal_names_the_token(self):
+        secret = 'ghp_' + 'x' * 36
+        seen = []
+
+        def refuse(code, reason):
+            def urlopen(req, timeout=None):
+                seen.append((req.full_url, req.get_header('Authorization')))
+                raise urllib.error.HTTPError(req.full_url, code, reason, {}, None)
+            return urlopen
+
+        def answer(req, timeout=None):
+            seen.append((req.full_url, req.get_header('Authorization')))
+            return io.BytesIO(b'ok')
+
+        old = {k: os.environ.pop(k, None) for k in ('GH_TOKEN', 'GITHUB_TOKEN')}
+        try:
+            for code, reason in ((403, 'rate limit exceeded'), (429, 'Too Many Requests')):
+                net = lambda url: pin.fetch(url, urlopen=refuse(code, reason))
+                rc, out = self.run_main('1.106.4', net)
+                self.assertEqual(rc, 2)
+                self.assertIn('STOP: the Tailscale check could not be made: cannot fetch '
+                              'https://api.github.com/repos/tailscale/tailscale/releases/latest: '
+                              'GitHub answered %d (%s). Without a token' % (code, reason), out)
+                self.assertIn('set GH_TOKEN to a GitHub token', out)
+                rc, out = self.run_main('1.106.4', net, '--allow-stale')
+                self.assertEqual(rc, 0)
+                self.assertIn('OVERRIDDEN (-AllowStaleTailscale): the Tailscale check could not be made', out)
+                self.assertIn('set GH_TOKEN', out)
+            self.assertEqual(set(a for _, a in seen), {None})
+
+            # With a token: sent to GitHub's API only, as the Authorization header, and never printed.
+            os.environ['GH_TOKEN'] = secret
+            del seen[:]
+            self.assertEqual(pin.fetch(pin.API + 'latest', urlopen=answer), b'ok')
+            self.assertEqual(pin.fetch(pin.FEED, urlopen=answer), b'ok')
+            self.assertEqual(seen, [(pin.API + 'latest', 'Bearer ' + secret), (pin.FEED, None)])
+            rc, out = self.run_main('1.106.4', lambda url: pin.fetch(url, urlopen=refuse(403, 'Forbidden')))
+            self.assertEqual(rc, 2)
+            self.assertIn('GitHub answered 403 (Forbidden). GH_TOKEN (or GITHUB_TOKEN) was sent and not accepted', out)
+            self.assertNotIn(secret, out)
+            del os.environ['GH_TOKEN']
+            os.environ['GITHUB_TOKEN'] = secret
+            del seen[:]
+            pin.fetch(pin.API + 'latest', urlopen=answer)
+            self.assertEqual(seen, [(pin.API + 'latest', 'Bearer ' + secret)])
+
+            # tailscale.com refusing is not GitHub's limit: no word about a token.
+            with self.assertRaises(pin.CheckError) as e:
+                pin.fetch(pin.FEED, urlopen=refuse(403, 'Forbidden'))
+            self.assertNotIn('GH_TOKEN', str(e.exception))
+            self.assertNotIn(secret, str(e.exception))
+        finally:
+            for k, v in old.items():
+                os.environ.pop(k, None)
+                if v is not None:
+                    os.environ[k] = v
 
     def test_pin_unreadable(self):
         out = io.StringIO()
