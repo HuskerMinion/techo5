@@ -160,7 +160,7 @@ func New() *Source {
 		mixing:    mixing,
 		leveler:   newLeveler(),
 		finder:    NewBeamformer(),
-		cancel:    newCanceller(),
+		cancel:    newBoardCanceller(),
 		canceling: config.Get().Microphone.Cancel,
 		denoiser:  denoise.NewStream(Rate),
 	}

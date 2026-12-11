@@ -134,5 +134,7 @@ func SetGain(db int) error {
 
 	// The converter's own noise moves with this, and that is what the room is measured against.
 	Get().leveler.atGain(db)
+	// So do the levels a voice in the room is measured against while something plays.
+	Get().cancel.atGain(db)
 	return nil
 }

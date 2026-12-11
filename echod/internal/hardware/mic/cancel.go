@@ -8,6 +8,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/HuskerMinion/techo5/echod/internal/config"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/aec"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/audio"
 )
@@ -71,7 +72,8 @@ const refHold = Rate
 const (
 	// nearMinMS is the absolute minimum output mean square per sample (at int16 scale, about
 	// -58 dBFS) to count as near-end speech, preventing faint rustles in a dead-quiet room from
-	// triggering.
+	// triggering. It, nearMinFloorMS and nearOverRef are the levels of every board that has none of
+	// its own (nearLevels, boardNear).
 	nearMinMS = 1.6e-6 * 32768 * 32768
 
 	// nearMinFloorMS is the lowest value the adaptive room noise floor may drop to (about -64 dBFS),
@@ -235,6 +237,10 @@ type canceller struct {
 	leak       float64
 	leakSet    bool
 	now        func() time.Time
+
+	// lv is the board's near-voice levels at the analog gain the microphones run at (atGain, off the
+	// audio path); unset, they are genericNear's.
+	lv atomic.Pointer[nearLevels]
 
 	// diagMu guards diag, the latest NearOverEcho diagnostic snapshot published once per 20 ms
 	// frame without heap allocation.
@@ -408,6 +414,71 @@ func newCanceller() *canceller {
 	return c
 }
 
+// newBoardCanceller is newCanceller with the board's near-voice levels (boardNear) at the analog gain
+// the microphones are set to, which is what a device runs. newCanceller alone keeps the generic ones.
+func newBoardCanceller() *canceller {
+	c := newCanceller()
+	c.atGain(config.Get().Microphone.Gain)
+	return c
+}
+
+// atGain takes the board's near-voice levels for the microphones' analog gain, in dB (SetGain): where
+// a board has levels of its own they were measured at one gain, and a voice, the room and the
+// speaker's echo all read a dB higher for every dB added.
+func (c *canceller) atGain(db int) {
+	if c == nil {
+		return
+	}
+	lv := boardNear(db)
+	c.lv.Store(&lv)
+}
+
+// nearLevels are the levels the near-voice check (NearOverEcho) measures a voice in the room against.
+// They are in the canceller's own units, mean square per sample at int16 scale of the one microphone
+// path it runs on, so they belong to a board's microphones and gain: a voice that reads -46 dBFS on a
+// Show reads -52 to -57 on an Echo Dot 2 (#948).
+type nearLevels struct {
+	// minMS is the least output that counts as a voice at all (nearMinMS), and the least the
+	// microphone must carry for a frame to count toward the convergence latch or the leak.
+	minMS float64
+	// minFloorMS is the lowest the learned room floor may go (nearMinFloorMS). A voice has to stand
+	// nearOverFloor over the floor.
+	minFloorMS float64
+	// overRef is how far over the reference the output must be to count as a voice while the filter
+	// has not converged (nearOverRef): the board's speaker-to-microphone coupling plus a margin.
+	overRef float64
+	// echoOverRef is how far over the reference the output must be on a converged filter as well,
+	// beside the learned leak: about the level of the speaker's echo with nothing taken off. Zero is
+	// no such bar, which is the generic case, where no coupling is known to take one from. A board
+	// that lowers the absolute levels above needs it: they are all that is left to hold out a
+	// residual the leak let by (near_levels_dot.go).
+	echoOverRef float64
+	// ownSpeaker says the levels were measured on the board's own speaker with the card's own
+	// reference, and hold only there: with the software reference, or the playback leaving by the
+	// headphone jack to a speaker of any loudness, the generic levels apply (canceller.levels).
+	ownSpeaker bool
+}
+
+// genericNear is the levels every board had before any had its own, and still has unless boardNear
+// says otherwise.
+var genericNear = nearLevels{minMS: nearMinMS, minFloorMS: nearMinFloorMS, overRef: nearOverRef}
+
+// levels is the near-voice levels in force right now: the board's (atGain), or the generic ones when
+// none were set, or when the board's hold on its own speaker only and the sound is going elsewhere. A
+// coupling measured on the board's speaker says nothing of a speaker on the headphone jack, which may
+// sit against the microphones at any volume, nor of the software reference, whose level is not the
+// card's loopback's.
+func (c *canceller) levels() nearLevels {
+	lv := c.lv.Load()
+	if lv == nil {
+		return genericNear
+	}
+	if lv.ownSpeaker && (!boardReferenceFollows() || (LongEchoPath != nil && LongEchoPath())) {
+		return genericNear
+	}
+	return *lv
+}
+
 // fitTaps rebuilds the filter at taps long when it is another length, keeping whether it learns. What
 // it had learned goes: a new length comes with a new output, and the path it knew is not this one.
 // Called only as a run starts, so no block is ever canceled by half a filter.
@@ -448,7 +519,7 @@ func (c *canceller) resetStats() {
 	c.winCount = 0
 	c.leak = 0
 	c.leakSet = false
-	floor := max(c.roomFloor, nearMinFloorMS)
+	floor := max(c.roomFloor, c.levels().minFloorMS)
 	c.diagMu.Lock()
 	c.diag = nearDiag{roomFloor: floor, failed: "idle"}
 	c.diagMu.Unlock()
@@ -688,13 +759,14 @@ func (s *Source) NearOverEchoInfo() NearOverEchoInfo {
 		}
 	}
 	c := s.cancel
+	lv := c.levels()
 	active := c.active.Load()
 	near := active && c.nearOverEcho(c.clock())
 	c.diagMu.Lock()
 	d := c.diag
 	c.diagMu.Unlock()
 	if !active {
-		floor := max(d.roomFloor, nearMinFloorMS)
+		floor := max(d.roomFloor, lv.minFloorMS)
 		return NearOverEchoInfo{
 			OutDBFS: -120, EstDBFS: -120, OutWinDBFS: -120, EstWinDBFS: -120,
 			TailDBFS: -120, RefDBFS: -120, TailRefDBFS: -120,
@@ -718,7 +790,7 @@ func (s *Source) NearOverEchoInfo() NearOverEchoInfo {
 		TailDBFS:        msDBFS(d.tailMS),
 		RefDBFS:         msDBFS(d.refMS),
 		TailRefDBFS:     msDBFS(d.tailRefMS),
-		RoomFloorDBFS:   msDBFS(max(d.roomFloor, nearMinFloorMS)),
+		RoomFloorDBFS:   msDBFS(max(d.roomFloor, lv.minFloorMS)),
 		SustainedERLEDB: math.Round(d.sustained*10) / 10,
 		Failed:          failed,
 	}
@@ -735,11 +807,12 @@ func (c *canceller) updateFloor(ms float64) {
 	if ms <= 0 {
 		return
 	}
-	ms = max(ms, nearMinFloorMS)
+	minFloor := c.levels().minFloorMS
+	ms = max(ms, minFloor)
 	if !c.floorSet {
 		c.roomFloor, c.floorSet = ms, true
 	} else if ms < c.roomFloor {
-		c.roomFloor = max(c.roomFloor+(ms-c.roomFloor)*nearFloorFall, nearMinFloorMS)
+		c.roomFloor = max(c.roomFloor+(ms-c.roomFloor)*nearFloorFall, minFloor)
 	} else {
 		c.roomFloor = min(ms, c.roomFloor*nearFloorRise+1)
 	}
@@ -757,6 +830,7 @@ func (c *canceller) noteNear(mic, out, ref []int16, erleDB float64) {
 
 	now := monoNS(c.clock())
 	external := c.ext != nil
+	lv := c.levels()
 
 	// Push this frame into the 400 ms sliding window (drift-free sum over <= 20 frames).
 	c.winOut[c.winIdx] = outMS
@@ -801,7 +875,7 @@ func (c *canceller) noteNear(mic, out, ref []int16, erleDB float64) {
 	// so steady residual echo during a loud call cannot lift the room floor and mask near speech.
 	// On the built-in canceller, pulling an existing floor downward while active is always safe
 	// since total output power is at least the local room noise floor.
-	if refMS <= refQuiet && c.tailMS <= nearMinMS {
+	if refMS <= refQuiet && c.tailMS <= lv.minMS {
 		c.updateFloor(outMS)
 	} else if !external && c.floorSet && outMS > 0 && outMS < c.roomFloor {
 		c.updateFloor(outMS)
@@ -815,12 +889,14 @@ func (c *canceller) noteNear(mic, out, ref []int16, erleDB float64) {
 	// Only on broadband playback (speech, music): a filter cancels a chime's two tones within
 	// milliseconds without having learned the room, and the far-end voice after it would then pass
 	// for someone in the room. Only while the mic hears something: through a mute (all zeros) the
-	// ERLE figure freezes and says nothing. And a filter that makes the playback louder for a few
+	// ERLE figure freezes and says nothing; "something" is the board's least voice (lv.minMS), since
+	// an Echo Dot 2's echo is under the generic one at every volume but its loudest
+	// (near_levels_dot.go). And a filter that makes the playback louder for a few
 	// frames (the echo path changed) has stopped cancelling: its convergence is forgotten at once.
 	broadband := c.band.Frame(ref)
 	if refMS > refQuiet {
 		switch {
-		case erleDB >= minERLE && broadband && inMS > nearMinMS:
+		case erleDB >= minERLE && broadband && inMS > lv.minMS:
 			c.convFail = 0
 			if c.convStreak < nearConvFrames {
 				c.convStreak++
@@ -828,7 +904,7 @@ func (c *canceller) noteNear(mic, out, ref []int16, erleDB float64) {
 			if c.convStreak >= nearConvFrames {
 				c.convAt = now
 			}
-		case erleDB < nearConvFailDB && inMS > nearMinMS:
+		case erleDB < nearConvFailDB && inMS > lv.minMS:
 			c.convStreak = 0
 			if c.convFail++; c.convFail >= nearConvFailFrames {
 				c.convAt = 0
@@ -853,7 +929,7 @@ func (c *canceller) noteNear(mic, out, ref []int16, erleDB float64) {
 	if c.leakSet {
 		evalLeak = c.leak
 	}
-	ok, failed := nearEval(outMS, outWin, denomWin, refMS, refWin, external, converged, c.roomFloor, c.tailRefMS, evalLeak)
+	ok, failed := nearEval(lv, outMS, outWin, denomWin, refMS, refWin, external, converged, c.roomFloor, c.tailRefMS, evalLeak)
 	// A muted mic (all zeros) heard nobody: whatever an engine hands on there is at most its echo
 	// estimate, which must not count as a voice in the room.
 	if inMS == 0 && ok {
@@ -874,7 +950,7 @@ func (c *canceller) noteNear(mic, out, ref []int16, erleDB float64) {
 	// rise on gradual echo drift below the near-speech bar (outside nearHold), and slow rise
 	// while near-end speech is active or held so a word does not chase its own threshold.
 	// Broadband playback only, as for the convergence latch: a chime's residual is far below a voice's.
-	if refMS > refQuiet && erleDB >= minERLE && broadband && denomWin > nearMinMS {
+	if refMS > refQuiet && erleDB >= minERLE && broadband && denomWin > lv.minMS {
 		r := min(max(outWin/denomWin, nearMinLeak), nearMaxLeak)
 		recentNear := c.nearAt.Load() != 0 && time.Duration(now-c.nearAt.Load()) >= 0 && time.Duration(now-c.nearAt.Load()) < nearHold
 		if !c.leakSet {
@@ -901,7 +977,7 @@ func (c *canceller) noteNear(mic, out, ref []int16, erleDB float64) {
 		tailMS:    c.tailMS,
 		refMS:     refMS,
 		tailRefMS: c.tailRefMS,
-		roomFloor: max(c.roomFloor, nearMinFloorMS),
+		roomFloor: max(c.roomFloor, lv.minFloorMS),
 		sustained: sustained,
 		converged: converged,
 		failed:    failed,
@@ -950,18 +1026,19 @@ func nearOverEchoFrame(mic, out, ref []int16, external, converged bool, roomFloo
 	if external {
 		denom = max(inMS, tailMS)
 	}
-	ok, _ := nearEval(outMS, outMS, denom, refMS, refMS, external, converged, roomFloor, tailRefMS, nearDefaultLeak)
+	ok, _ := nearEval(genericNear, outMS, outMS, denom, refMS, refMS, external, converged, roomFloor, tailRefMS, nearDefaultLeak)
 	return ok
 }
 
-func nearEval(outMS, outWin, denomWin, refMS, refWin float64, external, converged bool, roomFloor, tailRefMS, leak float64) (bool, string) {
+// nearEval is the near-voice decision for one frame, against the levels lv (canceller.levels).
+func nearEval(lv nearLevels, outMS, outWin, denomWin, refMS, refWin float64, external, converged bool, roomFloor, tailRefMS, leak float64) (bool, string) {
 	// Require active far-end playback in this frame or the 400 ms window so silent idle holds
 	// cannot trigger.
 	if refMS <= refQuiet && refWin <= refQuiet {
 		return false, "ref_quiet"
 	}
-	floor := max(roomFloor, nearMinFloorMS)
-	if outWin <= nearMinMS {
+	floor := max(roomFloor, lv.minFloorMS)
+	if outWin <= lv.minMS {
 		return false, "min_out"
 	}
 	if outWin <= nearOverFloor*floor {
@@ -976,7 +1053,7 @@ func nearEval(outMS, outWin, denomWin, refMS, refWin float64, external, converge
 		if outWin <= bar {
 			return false, "echo_bar"
 		}
-		if outMS <= nearMinMS {
+		if outMS <= lv.minMS {
 			return false, "min_out"
 		}
 		if outMS <= nearOverFloor*floor {
@@ -985,13 +1062,19 @@ func nearEval(outMS, outWin, denomWin, refMS, refWin float64, external, converge
 		if outMS <= bar {
 			return false, "echo_bar"
 		}
+		// Where the board says how loud its echo is with nothing taken off, a residual under that
+		// is no voice either, whatever the leak says: the filter takes nothing off a sound it has
+		// not learned (a louder word, the talk after a chime).
+		if echoBar := lv.echoOverRef * max(refWin, tailRefMS); lv.echoOverRef > 0 && (outWin <= echoBar || outMS <= echoBar) {
+			return false, "ref_bar"
+		}
 		return true, "none"
 	}
-	refBar := nearOverRef * max(refWin, tailRefMS)
+	refBar := lv.overRef * max(refWin, tailRefMS)
 	if outWin <= refBar {
 		return false, "ref_bar"
 	}
-	if outMS <= nearMinMS {
+	if outMS <= lv.minMS {
 		return false, "min_out"
 	}
 	if outMS <= nearOverFloor*floor {

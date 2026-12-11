@@ -136,6 +136,7 @@ Key: `✓` supported, `✗` not supported / not compiled, `?` not present or not
 - **Wi-Fi 6 phone joining `p2p0` AP panics kernel:** Unpatched 3.18 kernels crash on a NULL IE check when a Wi-Fi 6 client joins `p2p0`. Hotspot is gated on `techo5_ap_ie_checked == Y` (patch 0050).
 - **Group key rekey drops:** GTK rekeys can drop multicast/group frames without patch 0049.
 - **Privacy sysfs crash:** Reading `amz_privacy/power_button_state` crashes the kernel (no GPIO backs it).
+- **Echo Dot 2 (`biscuit`) microphone levels are 12 dB under the Shows':** At the echo canceller (average of seven, 20 dB gain) a quiet room reads -72 to -74 dBFS, a voice 1-2 m off -52 to -57 dBFS, and the speaker's echo sits 34 dB under the loopback reference at every volume step (measured 2026-09-15 and 2026-12-11, #948). The near-voice check on a call uses levels of its own there (`mic/near_levels_dot.go`), on the unit's own speaker only; `radar` and the headphone jack keep the generic ones until measured. A voice at a normal level is heard over a call up to a reference of about -27 dBFS (near volume step 20, going by the two steps logged: -45 dBFS at 5, -14 at 30); over a louder one the echo is above the voice.
 - **Echo 2 (`radar`) loopback bleed & amp hiss:** Hardware playback loopback leaks room microphones ~20 dB down (#901), so `radar` uses software echo reference (`softref_radar.go`). `MFP Gpio Mute` boots On (silent until cleared), and the amp hisses after playback so `echod` mutes it after 3 s idle.
 
 ### MediaTek MT8183 & MT7663 — Echo Show 8 2nd gen (`athena`)
