@@ -50,7 +50,7 @@ Known limits:
   before it writes, and one thing more: the TECHO5 boot logo into `lk`'s 6 KB logo slot (step 7
   below), only over the exact `lk` it was made for. Don't write `lk` yourself.
 - The unit is in TWRP (hold Volume Up while it powers on) and `adb devices` lists it as `recovery`.
-- Python 3 and adb on the computer.
+- Python 3 and adb on the computer, and this repository: `git clone https://github.com/HuskerMinion/techo5`, then `cd techo5`; the commands below run from there.
 - About 4 GB free for the backup: the installer saves every partition except `cache` and `userdata`
   (the `system` partition alone is 3 GB) before it writes anything. **Keep that backup.** It is your
   way back to Fire OS, and the speaker tuning comes from it.
@@ -91,7 +91,7 @@ What it does, each step checked before the next:
    read back that doesn't match is written again once; a second mismatch stops with the unit still
    in TWRP. `system` goes first because TECHO5's store also starts under Amazon's kernel, so a unit
    stopped between the two still runs.
-6. **Settings** in `userdata/techo5`: the name (a unit that has one keeps it), the Home Assistant key
+6. **Settings** in `userdata/techo5`: the name (`--name`; without it, a unit that has one keeps it), the Home Assistant key
    (a unit that has one keeps it, so Home Assistant keeps the device; a copy goes to
    `backups/<serial>/home-assistant.key`), an SSH key (`--ssh-key`, which also turns SSH on) and a
    Wi-Fi network (`--wifi`; only the WPA key reaches the unit, never the passphrase). The network is
@@ -488,15 +488,15 @@ in normal running and in rescue. Anyone who can plug into the unit can get root 
 
 ## The way back to Fire OS
 
-`vendor`, `recovery` and the unlock are as they were. Only `boot` and `system` changed, and their
-backups are `backups/<serial>/partitions/p20-boot.img` and `p21-system.img`.
+`vendor` and `recovery` are as they were, and so is the unlock but for the boot logo in `lk` (see
+below). Besides that, only `boot` and `system` changed, and their backups are `backups/<serial>/partitions/p20-boot.img` and `p21-system.img`.
 
 From TWRP, stream each backup straight to its partition from a Git Bash, Linux or macOS shell
 (PowerShell has no `<`; run each line through `cmd /c "..."`):
 
 ```
-adb exec-in "dd of=/dev/block/mmcblk1p20 bs=1048576" < p20-boot.img
-adb exec-in "dd of=/dev/block/mmcblk1p21 bs=1048576" < p21-system.img
+adb exec-in "dd of=/dev/block/mmcblk1p20 bs=1048576" < backups/<serial>/partitions/p20-boot.img
+adb exec-in "dd of=/dev/block/mmcblk1p21 bs=1048576" < backups/<serial>/partitions/p21-system.img
 ```
 
 Restore both. Fire OS's `system` doesn't start on TECHO5's kernel. **Never write `tee1`, `lk` or

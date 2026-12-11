@@ -132,7 +132,9 @@ is MT7663 only; `btmtksdio` does list MT7668). Not usable for this project.
   (leading type byte `0x01` command, `0x02` ACL, `0x04` event), which Android's
   vendor libbt talks to. For BlueZ the kernel needs `CONFIG_BT` and a bridge:
   `hci_vhci` (a userspace process copying stpbt ↔ `/dev/vhci`) or `hci_uart`
-  H4 over a pty. Neither kernel has `CONFIG_BT`, so this needs a rebuild.
+  H4 over a pty. Neither kernel as shipped has `CONFIG_BT`; TECHO5's boot image carries the LineageOS
+  kernel rebuilt with it and `hci_vhci` (`dumps/cronos-techo5-kernel-4.9.337-bt.config`), and `btbridge`
+  is the bridge.
 
 ## Audio
 
@@ -286,7 +288,7 @@ first and the mute let go after a short settle, before the next sound goes out
 (`echod/internal/hardware/speaker/idle.go`). The Show 8 1st gen (crown) has the same switch but has
 not been tried, so its amplifier stays on.
 
-### The 1st gen Show 5's loopback is aliased
+### The FPGA loopback is aliased
 
 On checkers the two loopback channels the FPGA packs beside the microphones are brought down to
 16 kHz without being filtered first: what the speaker is sent between 8 and 24 kHz folds back under
@@ -298,7 +300,7 @@ also identical, left and right.
 
 So on checkers the daemon replaces them with the reference made in software from what the speaker
 sends (`echod/internal/lib/echoref`, `echod/internal/hardware/mic/softref_cronos.go`), as athena does
-on the mainline kernel. On the same music the canceller then took 17 dB off 0.6-1.2 kHz and 5 to
+when its kernel has no hardware reference. On the same music the canceller then took 17 dB off 0.6-1.2 kHz and 5 to
 7 dB off 1.2-8 kHz, and the wake word over music was heard 8 times in two minutes where it had been
 heard twice.
 
@@ -442,8 +444,8 @@ GPIO block: `gpiochip0`, GPIOs 357–511 on `1000b000.pinctrl`.
   `OVL0 src_con` stays 0 and layer 0's address stays at the boot framebuffer, so
   nothing new reaches the panel. The missing piece is the CMDQ trigger-loop /
   display-mutex commit that the hardware composer builds at its own init and a
-  session join does not reproduce. Conclusion: paint the panel from the mainline
-  `mediatek-drm` KMS driver in the Linux image, not from this vendor stack. See
+  session join does not reproduce. So on the LineageOS kernel TECHO5 paints the panel through the framebuffer above
+  (`/dev/graphics/fb0`); `mediatek-drm` is what the mainline kernel in development uses. See
   `docs/porting-plan.md` (M2/M4).
 - TWRP paints this panel with a tiny userspace through exactly this fbdev path.
 
@@ -478,8 +480,9 @@ flash — and only *in place*: kaeru's stage-2 code sits right after the LK
 payload, so the header size must stay and the new bundle must fit the old
 6105-byte slot (`--in-place --colors 16`: 16 flat colors compress the full
 315×170 mark to 5.5 KB). Done 2026-09-15; `fastboot flash expdb` accepted it. That patched slot is
-`tools/boot-logo/cronos-wordmark.bin`, and `install-show.py` writes it from TWRP on a Show 5 2nd gen
-whose kaeru is amonet-cronos v2.0.1's (checked by hash), then reads expdb back (`put_logo`). The Show 8
+`tools/boot-logo/cronos-wordmark.bin`, and `install-show.py` writes it (from TWRP, or from LineageOS over adb root or
+the rescue console) on a Show 5 2nd gen whose kaeru is amonet-cronos v2.0.1's (checked by hash), then
+reads expdb back (`put_logo`, `put_logo_console`). The Show 8
 (crown) carries the same Amazon wordmark slot, byte for byte, at file offset 288716 of amonet-crown's
 kaeru, and runs the same file there; its `lk` must stay stock too (patched, it relocked the unit). A cold
 boot is the real test: `fastboot continue` resumes the kaeru already in RAM and proves nothing. `swdl` (p11) holds an Android boot image (Amazon's recovery/download
@@ -487,8 +490,9 @@ image).
 
 ### The TECHO5 boot logo on each model
 
-Every screen model shows TECHO5's logo from its bootloader at power-on, before the daemon's own splash.
-All of it is our work, with our own tools:
+Every screen model in the table shows TECHO5's logo at power-on, before the daemon's own splash: from
+its bootloader, or on the Skylight from the kernel. The ThinkSmart View is not in the table: its
+installer writes no logo. All of it is our work, with our own tools:
 
 | Model | Where the logo lives | Done on our units | Written by |
 | --- | --- | --- | --- |
@@ -564,8 +568,6 @@ and `productid2` read `0` on the unit seen.
 
 ## Open questions
 
-- Whether the AIC3101 needs any mixer setup beyond what the vendor HAL leaves
-  behind at boot when the HAL is not running.
 - Whether the DL1 SRAM-ring panic and the amplifier safe-mode cap also apply
   on the 4.9.77 kernel (`audioprobe` with the default hold worked there;
   nothing else measured).

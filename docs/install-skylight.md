@@ -36,7 +36,8 @@ The hardware notes are in [tools/linux/skylight/README.md](../tools/linux/skylig
 - Its power adapter. The unit has no battery.
 - A micro-USB **data** cable. A charge-only cable won't work.
 - A computer with Python 3 and adb (Windows, Linux or macOS; see
-  [Set up your computer](getting-started.md#set-up-your-computer-once)).
+  [Set up your computer](getting-started.md#set-up-your-computer-once)), and this repository:
+  `git clone https://github.com/HuskerMinion/techo5`, then `cd techo5`; the commands below run from there.
 - About 17 GB free on the computer for the backup.
 - Home Assistant with the ESPHome integration.
 

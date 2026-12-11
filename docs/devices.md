@@ -1,4 +1,4 @@
-# Supported Devices
+# Supported devices
 
 This page is the master reference for every device TECHO5 supports: its hardware, kernel, daemon build, capabilities, and known failure modes. Check it before making any change that can touch more than one device, and update it in the same commit as any new hardware finding. Cells marked `?` are not stated in the current sources and are listed under [Gaps to fill](#gaps-to-fill).
 
@@ -102,7 +102,7 @@ Key: `✓` supported, `✗` not supported / not compiled, `?` not present or not
 
 ## Known hazards
 
-### MediaTek MT7668 (`mt76x8_wlan.ko`) — Show 5 1st/2nd, Show 8 1st
+### MediaTek MT7668 — Show 5 1st/2nd, Show 8 1st (`mt76x8_wlan.ko`), Dot 3 and Echo Input (`wlan_mt76x8_sdio.ko`)
 
 - **Apple AirDrop (AWDL) action frames (tested 2026-12-08 on one Show 5 1st gen):** with an iPhone's AirDrop open nearby, `mt76x8_wlan` logs 50-115 `p2pFuncValidateRxActionFrame` warnings every 10 s (0 without). A #917 crash on v1.6.66 is in the driver's management-frame receive path (`nicRxReturnRFB` from `nicRxProcessMgmtPacket`) 1.3 ms after one of these warnings; a crash has not been reproduced on purpose. `RegP2pIfAtProbe 0` is now the boot default on `mt76x8_wlan` Shows (bind-mounted from `/run/techo5/wifi.cfg` over `/vendor/firmware/wifi.cfg`), which stops the warnings by having the driver create `wlan0` alone without `p2p0` or `ap0`. Starting the sign-in hotspot unmounts the override and reloads the driver (about 15-30 s offline), leaving Wi-Fi Direct on until the next reboot (`/run/techo5/wifi-p2p-on`). Never add `ap0` with `iw` afterwards (`iw phy ... interface add ap0` panics in `mtk_p2p_cfg80211_add_iface`), and never delete `p2p0` (`iw dev p2p0 del` does not stop the frames, and a later `rmmod` panics in `p2pNetUnregister`). Unloading and reloading the driver from the normal state works.
 - **Dot 3 / Echo Input (`wlan_mt76x8_sdio.ko`):** Dot 3 and Echo Input run a different build of the driver (`wlan_mt76x8_sdio.ko`), untested for this, and it must never be unloaded (reloading cannot reclaim the IRQ and a leftover reset job panics the kernel).

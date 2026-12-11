@@ -39,9 +39,10 @@ The hardware notes, and how the unit boots, are in
 - A ThinkSmart View CD-18781Y with its power supply.
 - A **USB-A to USB-C** cable. The unit's USB-C port has no CC resistors, so a plain C-to-C cable is
   often not seen.
+- This repository: `git clone https://github.com/HuskerMinion/techo5`, then `cd techo5`; the commands below run from there.
 - A Linux computer (or macOS, for the install alone) with Python 3 and about 10 GB free for the
   backup, with the unit on its own USB port. Not WSL through usbipd: there edl reads the whole eMMC
-  but every write fails (12-09: each write's acknowledgment reached edl only when the next command
+  but every write fails (2026-12-09: each write's acknowledgment reached edl only when the next command
   was sent), so the install stops at its first write, the one into `boot`.
 - [bkerler/edl](https://github.com/bkerler/edl) (GPL-3.0), at the commit this was done with, in a
   venv: `pip install git+https://github.com/bkerler/edl@1cda1a616748d608667b2d13b73a28d3197ceb45`. On Linux, stop ModemManager while you use it (`sudo systemctl stop ModemManager`): it
