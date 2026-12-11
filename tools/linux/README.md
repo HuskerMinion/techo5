@@ -3,8 +3,8 @@
 The Echo Show 5 boots Linux with no Android userspace: the LineageOS 4.9.337
 kernel with a small Alpine initramfs in the `boot` partition, and a persistent
 Alpine (armv7) root filesystem on the eMMC `system` partition. TWRP stays in
-`recovery`; the LineageOS `boot` image plus its zip restore Android if ever
-needed.
+`swdl`, which recovery mode boots; the LineageOS `boot` image plus its zip
+restore Android if ever needed.
 
 State on 2026-09-15: boots to the daemon from a rootfs slot, Wi-Fi with the
 credentials Android had saved, dropbear, NTP; the initramfs doubles as the
@@ -24,7 +24,8 @@ system    (p12, 3 GB)   the "store", ext4, label techo5-store — mounted at /st
   vendor/                the unit's own LineageOS vendor tree, copied into a slot installed without one
 userdata  (p16, 3.9 GB) /data — daemon state (/data/misc/techo5), logs, Wi-Fi
                          config and dropbear host keys (/data/techo5-linux)
-recovery  (p10)         TWRP, untouched
+recovery  (p10)         an unused copy of TWRP, untouched, never booted
+swdl      (p11)         TWRP, untouched — what recovery mode boots
 ```
 
 The booted slot is a bind mount of `/store/slots/<x>`; the store, and with it
