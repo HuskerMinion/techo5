@@ -446,6 +446,10 @@ type conversation struct {
 	quietAt    time.Time
 	soundEnded atomic.Int64
 
+	// quietMark is quietAt in Unix nanoseconds, for a reader off the loop (QuietSince): quietAt itself
+	// is the loop's own and is not read from anywhere else.
+	quietMark atomic.Int64
+
 	// announcing counts Home Assistant announcements currently holding or awaiting AnnounceFinished,
 	// questions numbers announced questions shown as replying so their audio and cut-off events stay
 	// paired with the one on screen, replyingID is the reply currently claiming the speaker, and
@@ -1285,7 +1289,7 @@ func (c *conversation) turnEvent(e event) {
 		sounding := c.sound.Busy()
 		c.sound.Silence()
 		if sounding {
-			c.quietAt = c.now()
+			c.markQuiet()
 		}
 
 		// The track is left alone. Canceling means the turn is over, and a turn ending is what puts
@@ -2041,7 +2045,7 @@ func (c *conversation) idle(why string, how activity.Ending) {
 		}
 		c.stoppedAt = c.now()
 		if was == phaseReplying {
-			c.quietAt = c.now()
+			c.markQuiet()
 		}
 	}
 
@@ -2287,8 +2291,14 @@ func (c *conversation) clearHeldChime() {
 // trouble says a request could not be served. It takes its own claim at a priority above the turn,
 // so ending the turn that failed cannot take the indication away with it.
 func (c *conversation) trouble() {
-	c.quietAt = c.now()
+	c.markQuiet()
 	feedback.Failure()
+}
+
+// markQuiet notes that this device has just finished speaking a reply or a chime on the loop.
+func (c *conversation) markQuiet() {
+	c.quietAt = c.now()
+	c.quietMark.Store(c.quietAt.UnixNano())
 }
 
 // quietSince is the latest time this device finished (or was still playing) a reply, an announcement,
@@ -2298,6 +2308,22 @@ func (c *conversation) quietSince() time.Time {
 		return c.now()
 	}
 	t := c.quietAt
+	if ns := c.soundEnded.Load(); ns != 0 {
+		t = later(t, time.Unix(0, ns))
+	}
+	return t
+}
+
+// quietSinceOffLoop is quietSince for a caller that is not the loop: the same answer, read from what
+// is safe to read from another goroutine (quietMark in place of quietAt).
+func (c *conversation) quietSinceOffLoop() time.Time {
+	if c.announcing.Load() > 0 || c.sound != nil && c.sound.Busy() {
+		return c.now()
+	}
+	var t time.Time
+	if ns := c.quietMark.Load(); ns != 0 {
+		t = time.Unix(0, ns)
+	}
 	if ns := c.soundEnded.Load(); ns != 0 {
 		t = later(t, time.Unix(0, ns))
 	}

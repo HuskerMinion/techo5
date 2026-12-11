@@ -156,7 +156,7 @@ func Get() *Feature {
 					safe.Go("announce", func() { shared.Say(text) })
 					return nil, nil
 				}
-				safe.Go("announce", func() { shared.Speak(context.Background()) })
+				safe.Go("announce", func() { shared.Speak(context.Background(), FromAction) })
 				return nil, nil
 			},
 		}
@@ -337,10 +337,23 @@ func seconds(voice []int16) float64 {
 // device chimes and asks Home Assistant to say the words aloud on its speaker.
 func (f *Feature) Say(text string) { f.send(Message{Text: clip(strings.TrimSpace(text), maxText)}) }
 
+// Start is where a recording was asked for from.
+type Start int
+
+const (
+	// FromScreen is the announce button: nothing was said first, so the prompt tone says when to
+	// start.
+	FromScreen Start = iota
+	// FromAction is announce_house with no text. When this device is speaking or has just spoken,
+	// that was the question and the recording starts as it ends, with no tone (#970); called cold, it
+	// starts as the button does.
+	FromAction
+)
+
 // Speak records whoever is standing at this device and sends that, which is the announcement people
 // mean: a voice in every room, with nothing typed and nothing understood by anybody in between. A
 // recording nobody spoke into is dropped rather than sent as a chime and silence.
-func (f *Feature) Speak(ctx context.Context) {
+func (f *Feature) Speak(ctx context.Context, from Start) {
 	if config.Get().Home.HouseWord == "" {
 		slog.Warn("nothing announced: this house has no word set, so nobody would take it")
 		return
@@ -350,10 +363,11 @@ func (f *Feature) Speak(ctx context.Context) {
 	defer cancel()
 	finish := make(chan struct{})
 
+	// The recording is this call's from here, though the microphone may not open yet: one that waits
+	// for the device to finish speaking is not recording, and does not look it.
 	f.mu.Lock()
-	busy := f.recording
+	busy := f.recording || f.cancel != nil
 	if !busy {
-		f.recording = true
 		f.cancel, f.finish = cancel, finish
 	}
 	f.mu.Unlock()
@@ -363,15 +377,30 @@ func (f *Feature) Speak(ctx context.Context) {
 	}
 	defer func() {
 		f.mu.Lock()
+		was := f.recording
 		f.recording = false
 		f.cancel, f.finish = nil, nil
 		f.mu.Unlock()
-		f.Changed.Emit(struct{}{})
+		if was {
+			f.Changed.Emit(struct{}{})
+		}
 	}()
+
+	var how opening
+	if from == FromAction {
+		var ok bool
+		if how, ok = afterQuestion(ctx); !ok {
+			return
+		}
+	}
+
+	f.mu.Lock()
+	f.recording = true
+	f.mu.Unlock()
 	f.Changed.Emit(struct{}{})
 
-	voice := level(record(ctx, finish))
-	speaker.Sound().Interject(func(p *speaker.Player) { p.Chime(promptLevel, confirm...) })
+	voice := level(record(ctx, finish, how))
+	chimeConfirm()
 	if len(voice) == 0 {
 		slog.Info("nothing was said, so nothing was announced")
 		return

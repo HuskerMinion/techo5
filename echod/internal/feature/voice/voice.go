@@ -23,6 +23,7 @@ import (
 
 	"github.com/HuskerMinion/techo5/echod/internal/component"
 	"github.com/HuskerMinion/techo5/echod/internal/config"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/announce"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/media"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/mute"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/phone"
@@ -220,6 +221,10 @@ func build() *Voice {
 	// after it starts from its end (busyAt).
 	phone.Get().Changed.Listen(func(phone.State) { v.turn.post(event{kind: evWatch}) })
 
+	// A recorded announcement asked for right after this device spoke starts where the speech ended,
+	// with no tone of its own (#970). announce cannot import this package, so it is handed the answer.
+	announce.SetQuietSince(v.QuietSince)
+
 	wakeword.Requested.Listen(v.Start)
 	wakeword.CancelRequested.Listen(func(struct{}) { v.CancelRequest() })
 
@@ -254,6 +259,11 @@ func build() *Voice {
 }
 
 func (v *Voice) Name() string { return "conversation" }
+
+// QuietSince is when this device last finished speaking a reply, an announcement or a failure tone:
+// now while one is still playing, zero if none has sounded since the daemon started. It is safe to
+// call from any goroutine.
+func (v *Voice) QuietSince() time.Time { return v.turn.quietSinceOffLoop() }
 
 // Actions is voice_effect (ShowEffect).
 func (v *Voice) Actions() []*esphome.Action {
