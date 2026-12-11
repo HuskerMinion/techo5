@@ -92,6 +92,36 @@ Android does for the app instead:
   on port `6053`. Expand Android's restriction notification for TECHO5 Panel, tap **Remove restriction**,
   then force-stop and reopen the app.
 
+## Portrait
+
+A tablet can stand upright, in app releases after 0.1.495965. There's no setting: the way the tablet
+stands decides.
+
+- **Turning it.** Stand the tablet upright the other way and leave it for about 3 seconds. The screen
+  turns with it, and the panel remembers the choice through restarts. A tablet lying flat, one held
+  halfway between the two ways, one picked up and put down again within the 3 seconds and one with no
+  tilt sensor stay as they were. The tilt is watched only while the panel is on the screen. A new
+  install, and every install from before, is in landscape until the tablet is turned.
+- **The dashboard fills the screen.** A *Streamed* dashboard
+  ([dashboards.md](dashboards.md)) is drawn on the whole tall screen, and Home Assistant lays it out
+  for that width, with fewer columns. Its handle, the volume bar, the "microphone off" pill, the
+  drawer and the texts for a dashboard that is connecting or lost show over it. After a turn dashcast
+  loads the dashboard anew for the new shape, so a heavy one takes a while to appear the first time.
+  Dashboards drawn on the device and Tessera ones stay in the band.
+- **Every other screen is in a band.** The clock, a voice turn, a ringing alarm, a call, music and the
+  settings are drawn as they are in landscape, on a band across the middle that is as wide as the
+  screen, with the skin's background color above and below. A screen that is dark on purpose keeps
+  black around it: the startup picture, the red night clock and a screen that is off. Text in the
+  band is smaller than it is in landscape.
+- **Something over the dashboard.** A voice turn, a ring, a card, a call's bar, an announcement, the
+  update's dialog or the apps list puts the dashboard aside and shows in the band, and the tall
+  dashboard comes back when it has gone. The keyboard for a field tapped in the dashboard is in the
+  band too.
+- **Touch.** The two bands work like the bezel around an Echo's screen. A finger that comes down in a
+  band and moves onto the page is a swipe from the page's edge, so the swipes in from the top and the
+  bottom still work. A tap that stays in a band does nothing, except wake a dark screen. During a turn
+  the screen is black for a moment, and touch comes back about a second after it.
+
 ## The panel build
 
 For building the APK yourself, the app repo's

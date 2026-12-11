@@ -76,8 +76,9 @@ text below, this is what was built and why.
 - **Goldens.** 47 `panel/` screens (`TestPanelPortraitPreviews`): six pages on their band at
   800x1280 and 768x1280 and on the same tablets lying on their side, the bands in a light theme,
   around the night clock and under E-ink, and the tall dashboard with each thing over it.
-- **Still to do before a release:** a tablet in the hand (the list under Tests), the note in
-  `docs/devices.md` and `docs/panel.md`, and the reviews.
+- **Docs.** `docs/panel.md` has a Portrait section for users, and `docs/devices.md` says it in the
+  Panel's row and in the feature table.
+- **Still to do before a release:** a tablet in the hand (the list under Tests) and the reviews.
 
 ## What is there today
 
