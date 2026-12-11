@@ -169,11 +169,11 @@ actions:
             {%- if ns.tens and 1 <= v <= 9 and ns.n -%}{%- set ns.n = ns.n[:-1] + [ns.n[-1] + v] -%}{%- set ns.tens = false -%}
             {%- else -%}{%- set ns.n = ns.n + [v] -%}{%- set ns.tens = v in [20,30,40,50] -%}{%- endif -%}
           {%- elif t in ['am','pm'] -%}{%- set ns.ap = t -%}
-          {%- elif t == 'noon' -%}{%- set ns.n = ns.n if ns.n else [12] -%}{%- set ns.ap = 'pm' -%}
-          {%- elif t == 'midnight' -%}{%- set ns.n = ns.n if ns.n else [12] -%}{%- set ns.ap = 'am' -%}
+          {%- elif t == 'noon' -%}{%- if ns.to -%}{%- set ns.n = ns.n + [12] -%}{%- set ns.ap = 'am' -%}{%- else -%}{%- set ns.n = ns.n if ns.n else [12] -%}{%- set ns.ap = 'pm' -%}{%- endif -%}
+          {%- elif t == 'midnight' -%}{%- if ns.to -%}{%- set ns.n = ns.n + [12] -%}{%- set ns.ap = 'pm' -%}{%- else -%}{%- set ns.n = ns.n if ns.n else [12] -%}{%- set ns.ap = 'am' -%}{%- endif -%}
           {%- elif t == 'half' -%}{%- set ns.rel = 30 -%}
           {%- elif t == 'quarter' -%}{%- set ns.rel = 15 -%}
-          {%- elif t in ['to','till','til','before'] -%}{%- set ns.to = true -%}{%- set ns.tens = false -%}{%- if ns.toat < 0 -%}{%- set ns.toat = ns.n | count -%}{%- endif -%}
+          {%- elif t in ['to','till','til','before'] -%}{%- set ns.tens = false -%}{%- if ns.n or ns.rel -%}{%- set ns.to = true -%}{%- if ns.toat < 0 -%}{%- set ns.toat = ns.n | count -%}{%- endif -%}{%- endif -%}
           {%- elif t == 'morning' and not ns.ap -%}{%- set ns.ap = 'am' -%}
           {%- elif t in ['afternoon','evening','tonight','night'] and not ns.ap -%}{%- set ns.ap = 'pm' -%}
           {%- elif t[:4] == 'hour' or t in ['hr','hrs'] -%}{%- set ns.rmode = true -%}{%- set ns.rh = ns.rh + (ns.n[-1] if ns.n else 1) -%}{%- set ns.n = ns.n[:-1] -%}
