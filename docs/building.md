@@ -307,6 +307,17 @@ one (an athena on Amazon's kernel) the daemon doesn't offer Tailscale. The build
 reproducible: the same script gives the same bytes on any machine. A release built from a worktree needs
 it copied into its `bin/` as well, with `tailscaled-arm64.LICENSE`.
 
+A device gets a newer Tailscale only with a release, so `release.ps1` checks the pin before it
+publishes a root filesystem ([tools/check-tailscale-pin.py](../tools/check-tailscale-pin.py)): it goes
+on with a warning when the pinned version is one stable series behind Tailscale's latest release, and
+stops when it is two or more behind, when a
+[Tailscale security bulletin](https://tailscale.com/security-bulletins) is newer than the pinned
+release, when GitHub or tailscale.com can't be asked, or when an image's `tailscaled` isn't a build of
+the pinned version. `-AllowStaleTailscale` ships anyway and prints what it overrode. To move the pin,
+set `TS_VERSION` and `TS_SHA256` (the SHA-256 of the release's source archive from GitHub) in the
+script, check its `ts_omit` tags against the new source's `feature/featuretags/featuretags.go` as the
+script's header says, build, and test a join on a device.
+
 ## The Japanese font
 
 No image carries a Japanese font either: a Show or a Spot whose screen language is Japanese downloads

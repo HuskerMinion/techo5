@@ -53,3 +53,6 @@ jobs:
           python3 tools/test_thinksmart_firmware.py
           python3 tools/test_install_thinksmart.py
           python3 tools/test_thinksmart_release.py
+
+      - name: Tailscale pin check tests (what release.ps1 stops a stale Tailscale with)
+        run: python3 tools/test_tailscale_pin.py
