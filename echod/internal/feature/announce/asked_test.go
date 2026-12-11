@@ -23,6 +23,7 @@ func TestWhetherTheDeviceJustSpoke(t *testing.T) {
 		{"never spoke", time.Time{}, false, false},
 		{"still playing", at, true, true},
 		{"still playing, asked a moment later", at.Add(time.Millisecond), true, true},
+		{"ended, the room not yet clear of it", at.Add(200 * time.Millisecond), true, true},
 		{"ended half a second ago", at.Add(-500 * time.Millisecond), false, true},
 		{"ended three seconds ago", at.Add(-justSpoke), false, true},
 		{"ended five seconds ago", at.Add(-5 * time.Second), false, false},
@@ -34,7 +35,7 @@ func TestWhetherTheDeviceJustSpoke(t *testing.T) {
 	}
 }
 
-// The recording starts a little after the device's own speech ended: never in the speech, never
+// The recording starts where the room was clear of the device's own speech: never before it, never
 // further back than mostBefore, and never before what the microphone still holds.
 func TestWhereARecordingAfterAQuestionStarts(t *testing.T) {
 	now := time.Unix(1000, 0)
@@ -43,16 +44,16 @@ func TestWhereARecordingAfterAQuestionStarts(t *testing.T) {
 
 	for _, c := range []struct {
 		name  string
-		ago   time.Duration // how long ago the speech ended
+		ago   time.Duration // how long ago the room was clear of the speech
 		total uint64
 		held  uint64
 		back  time.Duration // how far before now the recording starts
 	}{
-		{"the speech has only just ended", 0, total, full, 0},
-		{"ended inside the echo gap", 100 * time.Millisecond, total, full, 0},
-		{"ended half a second ago", 500 * time.Millisecond, total, full, 350 * time.Millisecond},
-		{"ended two seconds ago", 2 * time.Second, total, full, 1850 * time.Millisecond},
-		{"ended three seconds ago", 3 * time.Second, total, full, mostBefore},
+		{"the room has only just cleared", 0, total, full, 0},
+		{"cleared half a second ago", 500 * time.Millisecond, total, full, 500 * time.Millisecond},
+		{"cleared two seconds ago", 2 * time.Second, total, full, mostBefore},
+		{"cleared three seconds ago", 3 * time.Second, total, full, mostBefore},
+		{"not clear yet", -100 * time.Millisecond, total, full, 0},
 		{"the history holds less than that", time.Second, total, uint64(samplesIn(300 * time.Millisecond)), 300 * time.Millisecond},
 		{"the daemon has only just started", time.Second, uint64(samplesIn(200 * time.Millisecond)), uint64(samplesIn(200 * time.Millisecond)), 200 * time.Millisecond},
 		{"nothing captured yet", time.Second, 0, 0, 0},
@@ -61,7 +62,7 @@ func TestWhereARecordingAfterAQuestionStarts(t *testing.T) {
 		if want := c.total - uint64(samplesIn(c.back)); got != want {
 			t.Errorf("%s: starts at %d, want %d (%v back)", c.name, got, want, c.back)
 		}
-		if reach := time.Duration(c.total-got) * time.Second / mic.Rate; reach > c.ago {
+		if reach := time.Duration(c.total-got) * time.Second / mic.Rate; reach > max(c.ago, 0) {
 			t.Errorf("%s: reaches %v back, into speech that ended %v ago", c.name, reach, c.ago)
 		}
 	}
@@ -188,10 +189,10 @@ func TestTheActionAfterAQuestionPlaysNoPrompt(t *testing.T) {
 		t.Fatalf("prompts %d, live %d, from history %d; want no prompt and the microphone's history",
 			h.prompts.Load(), h.live.Load(), h.history.Load())
 	}
-	// About 350 ms back: the half second, less the echo gap, and however long the test took to get here.
+	// Half a second back, and however long the test took to get here.
 	back := time.Duration(total-h.from.Load()) * time.Second / mic.Rate
-	if back < 300*time.Millisecond || back > time.Second {
-		t.Errorf("started %v back, want about 350 ms", back)
+	if back < 500*time.Millisecond || back > time.Second {
+		t.Errorf("started %v back, want about 500 ms", back)
 	}
 	if h.confirms.Load() != 1 {
 		t.Errorf("confirm notes = %d, want 1", h.confirms.Load())
@@ -226,7 +227,7 @@ func TestTheActionWaitsForTheQuestionToFinish(t *testing.T) {
 		t.Fatalf("prompts %d, from history %d; want no prompt and the microphone's history",
 			h.prompts.Load(), h.history.Load())
 	}
-	// The question ended within a look of the microphone opening, which is inside the echo gap.
+	// The question ended within a look of the microphone opening.
 	if back := time.Duration(total-h.from.Load()) * time.Second / mic.Rate; back > 500*time.Millisecond {
 		t.Errorf("started %v back, into the question", back)
 	}

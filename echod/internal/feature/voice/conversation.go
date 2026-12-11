@@ -450,6 +450,12 @@ type conversation struct {
 	// is the loop's own and is not read from anywhere else.
 	quietMark atomic.Int64
 
+	// busySeen is when a reader off the loop last saw the device speaking, and quietSeen when one
+	// first saw it silent again before the loop had noted the end (quietSinceOffLoop), both in Unix
+	// nanoseconds and zero for never.
+	busySeen  atomic.Int64
+	quietSeen atomic.Int64
+
 	// announcing counts Home Assistant announcements currently holding or awaiting AnnounceFinished,
 	// questions numbers announced questions shown as replying so their audio and cut-off events stay
 	// paired with the one on screen, replyingID is the reply currently claiming the speaker, and
@@ -2314,20 +2320,44 @@ func (c *conversation) quietSince() time.Time {
 	return t
 }
 
-// quietSinceOffLoop is quietSince for a caller that is not the loop: the same answer, read from what
-// is safe to read from another goroutine (quietMark in place of quietAt).
+// quietSinceOffLoop is quietSince for a caller that is not the loop, and for one that wants to take
+// the microphones' history from there (a recorded announcement after a question, #970): now while
+// something plays, and afterwards when the room was clear of it (roomClearAt), which is a little
+// after the speech ended and can still be ahead of now. It reads only what is safe to read from
+// another goroutine: quietMark in place of quietAt, and the speaker's own atomics.
+//
+// The loop notes the end of a reply a moment after the speaker falls silent. A caller that watched
+// the speech play and looks between the two would be told of an older end, so the first such look
+// is kept as the end (quietSeen) until the loop's own, which is later, replaces it.
 func (c *conversation) quietSinceOffLoop() time.Time {
+	now := c.now()
 	if c.announcing.Load() > 0 || c.sound != nil && c.sound.Busy() {
-		return c.now()
+		c.busySeen.Store(now.UnixNano())
+		return now
 	}
-	var t time.Time
-	if ns := c.quietMark.Load(); ns != 0 {
-		t = time.Unix(0, ns)
+	var ended int64
+	for _, ns := range [...]int64{c.quietMark.Load(), c.soundEnded.Load(), c.quietSeen.Load()} {
+		ended = max(ended, ns)
 	}
-	if ns := c.soundEnded.Load(); ns != 0 {
-		t = later(t, time.Unix(0, ns))
+	if seen := c.busySeen.Swap(0); seen > ended {
+		ended = now.UnixNano()
+		c.quietSeen.Store(ended)
 	}
-	return t
+	if ended == 0 {
+		return time.Time{}
+	}
+	return roomClearAt(time.Unix(0, ended), c.speakerLatency(), c.speakerSinking())
+}
+
+// roomClearAt is the place in the microphones' history from which the room no longer carries speech
+// this device finished at ended, as the time whose newest history sample it is. It is the follow-up
+// turn's rule (#960, followUpClearLag): the speaker's playback latency, output, with echo
+// cancellation on; no less than HardwareTail without it; and followUpSinkLag on top when the sound
+// goes to a sink (Bluetooth). The history's newest sample is captureLag behind the room, so that
+// comes on top too, and whoever counts back from the history's end to this time lands after the
+// speech and not in it.
+func roomClearAt(ended time.Time, output time.Duration, sinking bool) time.Time {
+	return ended.Add(followUpClearLag(output, sinking) + captureLag)
 }
 
 // wordID is the advertised wake word ID in slot, "" when none is set.

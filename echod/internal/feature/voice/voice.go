@@ -260,9 +260,11 @@ func build() *Voice {
 
 func (v *Voice) Name() string { return "conversation" }
 
-// QuietSince is when this device last finished speaking a reply, an announcement or a failure tone:
-// now while one is still playing, zero if none has sounded since the daemon started. It is safe to
-// call from any goroutine.
+// QuietSince is when the room was last clear of this device's own speech (a reply, an announcement
+// or a failure tone): now while one is still playing, the end of it plus what the speaker and the
+// room still carry afterwards (#960's rule, which can be a moment ahead of now), and zero if none
+// has sounded since the daemon started. The microphones' history from that time on has none of the
+// speech in it. It is safe to call from any goroutine.
 func (v *Voice) QuietSince() time.Time { return v.turn.quietSinceOffLoop() }
 
 // Actions is voice_effect (ShowEffect).

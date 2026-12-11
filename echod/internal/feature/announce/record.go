@@ -62,10 +62,6 @@ const (
 	// that comes later than this is an automation or a dashboard button, and gets the tone.
 	justSpoke = 3 * time.Second
 
-	// echoGap is left between the end of the device's own speech and the start of the recording: the
-	// last word is still in the room, and it is not part of the announcement.
-	echoGap = 150 * time.Millisecond
-
 	// mostBefore bounds how far back the recording reaches, however long ago the speech ended:
 	// nobody starts answering later than this and is still in the middle of a word when the
 	// microphone opens.
@@ -97,9 +93,10 @@ var (
 	clock = time.Now
 )
 
-// quietSince is when this device last finished speaking, now while it still is, and zero when it has
-// not spoken (wired by feature/voice). Zero is also the answer on a device with no voice at all,
-// where there is never a question and the tone always plays.
+// quietSince is when the room was last clear of this device's own speech: now while it is still
+// speaking, a moment after the speech ended otherwise (which can still be ahead of now), and zero
+// when it has not spoken (wired by feature/voice). Zero is also the answer on a device with no voice
+// at all, where there is never a question and the tone always plays.
 var quietSince = func() time.Time { return time.Time{} }
 
 // SetQuietSince wires how this package learns when the device last finished speaking.
@@ -111,7 +108,8 @@ func SetQuietSince(fn func() time.Time) {
 
 // spoke is what quiet, the answer quietSince gave when asked at at, says about the device: whether it
 // is speaking still, and whether it is or was within justSpoke. While something plays quietSince
-// answers with the time it was asked, which is never before at.
+// answers with the time it was asked, which is never before at, and just after it a time still ahead,
+// until the room has cleared: both are speaking still.
 func spoke(quiet, at time.Time) (speaking, lately bool) {
 	if quiet.IsZero() {
 		return false, false
@@ -123,7 +121,7 @@ func spoke(quiet, at time.Time) (speaking, lately bool) {
 }
 
 // opening is how a recording starts: after the prompt, or, when asked is set, without one and from
-// just after quiet, when the device stopped speaking. waited is how long it waited for that.
+// quiet, when the room was clear of the device's own speech. waited is how long it waited for that.
 type opening struct {
 	asked  bool
 	quiet  time.Time
@@ -166,12 +164,18 @@ func afterQuestion(ctx context.Context) (o opening, ok bool) {
 }
 
 // startPoint is where in the microphone's history a recording that follows the device's own speech
-// starts, as a sample position: echoGap after quiet, when the speech ended, and never more than
+// starts, as a sample position: at quiet, when the room was clear of the speech, and never more than
 // mostBefore before now. total is the position of now, and held how many samples before it the
-// history still has. It never reaches back to quiet itself, so the question is not in the clip, and
-// it is total, which is no history at all, when the speech ended less than echoGap ago.
+// history still has. It never reaches back past quiet, so the question is not in the clip, and it is
+// total, which is no history at all, when the room has only now cleared.
+//
+// No gap of this package's own is added after quiet. What the speaker and the room still carry
+// after the last word depends on the output's latency, on whether echo cancellation is on and on
+// whether the sound goes to a Bluetooth speaker, and feature/voice, which knows all three, has
+// already counted them into quiet (its QuietSince), along with how far the history runs behind the
+// room. A fixed gap here was too short for a Bluetooth speaker and is not needed for the rest.
 func startPoint(quiet, now time.Time, total, held uint64) uint64 {
-	back := min(now.Sub(quiet)-echoGap, mostBefore)
+	back := min(now.Sub(quiet), mostBefore)
 	if back <= 0 {
 		return total
 	}
