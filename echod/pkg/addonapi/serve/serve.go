@@ -181,6 +181,7 @@ type Server struct {
 	radioWatch        radioWatch
 	mic               Mic  // room audio; nil without microphones (SetMic)
 	micMuted          bool // true while the device's microphones are muted
+	wake              Wake // add-on wake words; nil without wake1 support (SetWake)
 	voice             voiceFeed
 	device            deviceFeed
 
@@ -190,6 +191,7 @@ type Server struct {
 	faceMu    sync.Mutex // serializes SetFaceState compute, flush and face.state emits
 	micMu     sync.Mutex // serializes mic state transitions and Mic.ActiveChanged calls
 	micActive []string   // last active listener IDs sent to Mic.ActiveChanged
+	wakeMu    sync.Mutex // serializes wake.register, wake.unregister, and disconnect Drop calls
 
 	logs logLimit
 }
@@ -229,6 +231,8 @@ type addon struct {
 	plays      bucket             // media.play
 	radioPlays bucket             // radio.play
 	toneSets   bucket             // tone.set
+	wakeReg    bucket             // wake.register and wake.unregister together
+	wakeRep    bucket             // wake.report
 	timerMu    sync.Mutex         // held across the count and the start, so connections cannot pass MaxTimers together
 
 	holds    map[string]*hold
@@ -268,6 +272,7 @@ func (s *Server) Open(g Grant) (string, error) {
 		return "", ErrRoot
 	}
 	s.Close(g.ID)
+	s.wakeDropID(g.ID)
 	if err := os.MkdirAll(s.Dir, 0o755); err != nil {
 		return "", err
 	}
@@ -333,6 +338,8 @@ func (s *Server) Open(g Grant) (string, error) {
 		plays:      bucket{rate: 1 / addonapi.MediaPlayEvery.Seconds(), burst: addonapi.MediaPlayBurst},
 		radioPlays: bucket{rate: 1 / addonapi.RadioPlayEvery.Seconds(), burst: addonapi.RadioPlayBurst},
 		toneSets:   bucket{rate: addonapi.ToneSetsPerSecond, burst: addonapi.ToneSetBurst},
+		wakeReg:    bucket{rate: 1 / addonapi.WakeRegisterEvery.Seconds(), burst: addonapi.WakeRegisterBurst},
+		wakeRep:    bucket{rate: 1 / addonapi.WakeReportEvery.Seconds(), burst: addonapi.WakeReportBurst},
 		screen:     screenState{opens: bucket{rate: 1 / addonapi.ScreenOpenEvery.Seconds(), burst: addonapi.ScreenOpenBurst}},
 		ha:         haWatch{calls: bucket{rate: 1 / addonapi.HACallEvery.Seconds(), burst: addonapi.HACallBurst}},
 		lib:        libraryState{ln: libLn},
@@ -390,6 +397,7 @@ func (s *Server) Close(id string) {
 	s.haClose(a)
 	s.libraryClose(a)
 	s.radioClose()
+	s.wakeDrop(a, true)
 	s.micClose(a)
 	_ = os.Remove(filepath.Join(a.dir, SocketName))
 	_ = os.Remove(filepath.Join(a.dir, AudioSocketName))
@@ -533,10 +541,11 @@ type conn struct {
 	nc net.Conn
 	id uint64
 
-	out  chan []byte
-	work chan job
-	gone chan struct{}
-	once sync.Once
+	out      chan []byte
+	work     chan job
+	gone     chan struct{}
+	once     sync.Once
+	dropping atomic.Bool
 	// big is held while an image.put, the one message longer than addonapi.MaxMessage, is read and
 	// answered: the reader takes the next only once it is done, so a connection holds one at a time
 	// rather than MaxOutstanding of them.
@@ -583,6 +592,7 @@ func (c *conn) close() {
 			c.s.skinDrop(c.a)
 			c.s.toneDrop(c.a)
 			c.s.libraryDrop(c.a)
+			c.s.wakeDrop(c.a, false)
 			c.s.micDrop(c.a)
 		}
 	})
@@ -599,8 +609,12 @@ func (c *conn) send(v any) {
 	case <-c.gone:
 	case c.out <- b:
 	default:
-		c.s.warn(c.a.grant.ID, "unread", "addonapi: an add-on is not reading what is sent to it; disconnected")
-		c.close()
+		// Close asynchronously so a slow reader can never re-enter close/drop hooks (such as
+		// wakeDrop taking s.wakeMu) synchronously on the caller's goroutine.
+		if c.dropping.CompareAndSwap(false, true) {
+			c.s.warn(c.a.grant.ID, "unread", "addonapi: an add-on is not reading what is sent to it; disconnected")
+			go c.close()
+		}
 	}
 }
 

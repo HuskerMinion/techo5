@@ -72,10 +72,17 @@ type wakeStart struct {
 }
 
 // wakeCrossing is the score and cutoff a wake word slot crossed at, kept briefly until its turn opens.
+// For an add-on wake word (wake1), addon is true, endSample is the exact monotonic history sample
+// boundary reported via mic.sock seq+offset, and tail says whether Home Assistant wake word audio
+// should wait for wakeAudioTail past endSample.
 type wakeCrossing struct {
 	probability float32
 	cutoff      float32
 	at          time.Time
+	addon       bool
+	endSample   uint64
+	tail        bool
+	token       uint64
 }
 
 // preOpenedAudio is a turn's history and live-frame subscription taken in start before queueing the
@@ -100,6 +107,19 @@ func (v *Voice) WakeCrossed(slot int, probability, cutoff float64, at time.Time)
 	v.turn.wakeCrossed(slot, probability, cutoff, at)
 }
 
+// WakeCrossedAddon records a wake1 add-on detection for slot with its exact monotonic history
+// sample boundary (endSample) and tail flag, returning a unique token that the turn opened for this
+// detection must carry so a stale detection can never be consumed by another woke start.
+func (v *Voice) WakeCrossedAddon(slot int, probability, cutoff float64, endAt time.Time, endSample uint64, tail bool) uint64 {
+	return v.turn.wakeCrossedAddon(slot, probability, cutoff, endAt, endSample, tail)
+}
+
+// DropWakeCrossing removes an unconsumed add-on crossing matching token (for example when a
+// nearest-device claim is lost).
+func (v *Voice) DropWakeCrossing(slot int, token uint64) {
+	v.turn.dropWakeCrossing(slot, token)
+}
+
 func (c *conversation) wakeCrossed(slot int, probability, cutoff float64, at time.Time) {
 	c.crossingMu.Lock()
 	defer c.crossingMu.Unlock()
@@ -113,24 +133,66 @@ func (c *conversation) wakeCrossed(slot int, probability, cutoff float64, at tim
 	}
 }
 
-// crossingFor returns the crossing score and cutoff recorded for slot near at, or zeros when none
-// matches.
-func (c *conversation) crossingFor(slot int, at time.Time) (probability, cutoff float32) {
+func (c *conversation) wakeCrossedAddon(slot int, probability, cutoff float64, endAt time.Time, endSample uint64, tail bool) uint64 {
+	tok := c.nextCrossing.Add(1)
+	c.crossingMu.Lock()
+	defer c.crossingMu.Unlock()
+	if c.crossings == nil {
+		c.crossings = map[int]wakeCrossing{}
+	}
+	c.crossings[slot] = wakeCrossing{
+		probability: float32(probability),
+		cutoff:      float32(cutoff),
+		at:          endAt,
+		addon:       true,
+		endSample:   endSample,
+		tail:        tail,
+		token:       tok,
+	}
+	return tok
+}
+
+func (c *conversation) dropWakeCrossing(slot int, token uint64) {
+	if token == 0 {
+		return
+	}
+	c.crossingMu.Lock()
+	defer c.crossingMu.Unlock()
+	if cr, ok := c.crossings[slot]; ok && cr.token == token {
+		delete(c.crossings, slot)
+	}
+}
+
+// crossingEntryFor consumes and returns the wakeCrossing recorded for slot. Local crossings match
+// within crossingWindow of at when token is 0; add-on crossings match only the exact turn token
+// returned by WakeCrossedAddon so a stale add-on detection can never be consumed by another woke
+// start, and an add-on token never consumes a local crossing.
+func (c *conversation) crossingEntryFor(slot int, at time.Time, token uint64) (wakeCrossing, bool) {
 	c.crossingMu.Lock()
 	defer c.crossingMu.Unlock()
 	cr, ok := c.crossings[slot]
 	if !ok || cr.at.IsZero() {
-		return 0, 0
+		return wakeCrossing{}, false
+	}
+	if cr.addon {
+		if token == 0 || cr.token != token {
+			return wakeCrossing{}, false
+		}
+		delete(c.crossings, slot)
+		return cr, true
+	}
+	if token != 0 {
+		return wakeCrossing{}, false
 	}
 	d := at.Sub(cr.at)
 	if d < 0 {
 		d = -d
 	}
 	if d > crossingWindow {
-		return 0, 0
+		return wakeCrossing{}, false
 	}
 	delete(c.crossings, slot)
-	return cr.probability, cr.cutoff
+	return cr, true
 }
 
 // subscribe updates the active Home Assistant connection and whether it asked for wake word audio.

@@ -27,6 +27,10 @@ const (
 	CancelOnMix = false
 )
 
+// boardReferenceFollows is false (Source.ReferenceFollowsSpeaker): a panel's reference is silence until
+// the app feeds it, so the canceller sits idle while the tablet's speaker plays the far end.
+func boardReferenceFollows() bool { return false }
+
 // adcs is empty: there is no codec to route or set the gain of, Android owns it.
 var adcs []string
 

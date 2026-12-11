@@ -53,12 +53,15 @@ type history struct {
 	buf    [historySamples]int16
 	at     int
 	filled bool
+	// total is the monotonic count of mono samples written to the ring since startup.
+	total uint64
 }
 
-func (h *history) add(frame []int16) {
+func (h *history) add(frame []int16) uint64 {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 
+	pos := h.total
 	for _, s := range frame {
 		h.buf[h.at] = s
 		h.at++
@@ -66,6 +69,43 @@ func (h *history) add(frame []int16) {
 			h.at, h.filled = 0, true
 		}
 	}
+	h.total += uint64(len(frame))
+	return pos
+}
+
+func (h *history) totalSamples() uint64 {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.total
+}
+
+// fromSample returns the samples currently held in the ring starting at max(fromSample, oldest)
+// through the latest written sample. It returns the copied samples along with the actual start and
+// end monotonic sample positions.
+func (h *history) fromSample(fromSample uint64) ([]int16, uint64, uint64) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+
+	end := h.total
+	have := uint64(len(h.buf))
+	if !h.filled {
+		have = uint64(h.at)
+	}
+	oldest := end - have
+	if fromSample >= end {
+		return nil, end, end
+	}
+	start := max(fromSample, oldest)
+	want := int(end - start)
+	out := make([]int16, 0, want)
+	idx := h.at - want
+	if idx < 0 {
+		idx += len(h.buf)
+	}
+	for i := range want {
+		out = append(out, h.buf[(idx+i)%len(h.buf)])
+	}
+	return out, start, end
 }
 
 // recent returns up to d of the most recent audio, oldest first.
@@ -93,7 +133,19 @@ func (h *history) recent(d time.Duration) []int16 {
 	return out
 }
 
-func (s *Source) remember(frame []int16) { s.history.add(frame) }
+// StampedFrame is one captured mono frame paired with the monotonic sample position of its first
+// sample in the history ring and the wall-clock time it was published. Add-on wake word detection
+// maps mic.sock sequence numbers onto these positions so a reported wake slices the exact PCM boundary.
+type StampedFrame struct {
+	Samples   []int16
+	SamplePos uint64
+	At        time.Time
+}
+
+func (s *Source) remember(frame []int16) uint64 { return s.history.add(frame) }
+
+// TotalSamples returns the monotonic count of mono samples published into the history ring so far.
+func (s *Source) TotalSamples() uint64 { return s.history.totalSamples() }
 
 // Recent returns up to d of the audio captured before now, oldest first. A turn sends this ahead of
 // its live frames so the speech that ran on from the wake word is not lost.
@@ -111,4 +163,17 @@ func (s *Source) ListenHistory(name string, d time.Duration) (<-chan []int16, []
 		pre = s.Recent(d)
 	}
 	return frames, pre, unlisten
+}
+
+// ListenFromSample subscribes and copies the history held in the ring from fromSample up to the
+// current capture boundary, atomically with the live subscription so the first live frame follows
+// endSample without a gap or overlap. If fromSample has already been evicted, startSample is clamped
+// to the oldest sample still held; if fromSample is at or past the boundary, pre is nil and
+// startSample equals endSample.
+func (s *Source) ListenFromSample(name string, fromSample uint64) (<-chan []int16, []int16, uint64, uint64, func()) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	frames, unlisten := s.listenLocked(name)
+	pre, start, end := s.history.fromSample(fromSample)
+	return frames, pre, start, end, unlisten
 }

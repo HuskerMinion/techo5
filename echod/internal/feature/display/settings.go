@@ -40,7 +40,7 @@ func (d *Display) gather(s scene, restartArm time.Time) settings {
 		st.name = "TECHO5"
 	}
 	st.wakeWord = strings.ReplaceAll(c.Wake.Slot(0).ID, "_", " ")
-	if m, ok := wake.Find(wake.Lib().Ours(), c.Wake.Slot(0).ID); ok && m.Phrase != "" {
+	if m, ok := wake.Find(wake.Lib().AssistantModels(), c.Wake.Slot(0).ID); ok && m.Phrase != "" {
 		st.wakeWord = m.Phrase
 	}
 	if st.wakeWord == "" {

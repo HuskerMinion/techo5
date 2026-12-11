@@ -1,6 +1,6 @@
 # Plan: signing in to a hotel or guest Wi-Fi page (captive portal)
 
-Status: plan, for approval. Branch `feat-portal-signin`, not pushed.
+Status: shipped in v1.6.57; the user guide is [Hotel and guest Wi-Fi with a sign-in page](setup.md#hotel-and-guest-wi-fi-with-a-sign-in-page). The follow-up at the end, setting a Show up from a phone, is not built. The plan is kept for history.
 
 ## Why
 

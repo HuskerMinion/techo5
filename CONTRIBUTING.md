@@ -6,9 +6,11 @@ Thanks for wanting to help. Bug reports, testing on your own devices and pull re
 
 Open an issue with:
 
-- the device (Echo Show 5 1st or 2nd gen, Show 8 1st gen, Spot, Dot) and the TECHO5 version
+- the device and its generation (for example Echo Show 8 2nd gen, Echo Dot 3rd gen, Skylight Calendar 15
+  or ThinkSmart View) and the TECHO5 version
 - what you did, what you expected, and what happened
-- the device's log around the time, if you can get it: with SSH on it is `/data/techo5-linux/techo5.log`
+- the device's diagnostics, if you can get them: on its setup page, **Status** → **Download diagnostics**
+  ([docs/setup.md](docs/setup.md#questions-and-problems)); with SSH on, the whole log is `/data/techo5-linux/techo5.log`
   (`echod.log` on a Dot)
 
 Please remove anything personal first: serial numbers, MAC addresses, IP addresses, Wi-Fi names,
@@ -30,12 +32,13 @@ daemon can run on a device that already has TECHO5:
    cd echod
    GOOS=linux GOARCH=arm GOARM=7 CGO_ENABLED=0 go build -o ../bin/echod-arm ./cmd/echod
    cd ..
-   scp -O bin/echod-arm root@$DEVICE:/tmp/echod-test
-   ssh root@$DEVICE 'mount --bind /tmp/echod-test /usr/local/bin/techo5 && killall techo5'
+   scp -O bin/echod-arm root@$DEVICE:/run/echod-test
+   ssh root@$DEVICE 'mount --bind /run/echod-test /usr/local/bin/techo5 && killall techo5'
    ```
 
-   For a Spot add `-tags spot`. For a Dot add `-tags dot`, and the daemon there is `echod`:
-   `mount --bind /tmp/echod-test /usr/local/bin/echod && killall echod`.
+   For a Spot add `-tags spot`. For a Dot add `-tags dot` (`-tags dot,donut` on an Echo Dot 3rd gen or Echo Input, `-tags dot,cannoli` on an
+   Echo Dot 5th gen, `-tags dot,cannoli,brownie` on an Echo Dot 4th gen), and the daemon there is `echod`:
+   `mount --bind /run/echod-test /usr/local/bin/echod && killall echod`.
 
 The test daemon runs until the next reboot, and the device then comes back on the release it had. A
 build from your machine reports version `v0.0.0-dev`, so Home Assistant offers the release as an
@@ -49,13 +52,17 @@ Turn SSH off again when you're done.
 
 ## Before you open a pull request
 
-Run the tests for all three builds, since some packages differ per device:
+Run the tests for every device build, since some packages differ per device:
 
 ```
 cd echod
 go test ./...
 go test -tags dot ./...
+go test -tags dot,donut ./...
+go test -tags dot,cannoli ./...
+go test -tags dot,cannoli,brownie ./...
 go test -tags spot ./...
+go test -tags panel ./...
 go vet ./...
 gofmt -l .
 ```

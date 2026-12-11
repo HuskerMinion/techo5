@@ -26,7 +26,7 @@ The sunrise before an alarm is animated: [on a Show](sunrise-show.gif) and [on t
 | ![Choosing night hours](night-hours.png) | ![Choosing what the screen does at night: off, or a night light](night-light.png) |
 | **Night hours**, from a list | **At night**: the screen off, or a faint night light that the first touch brings up |
 | ![Settings: Sound and Voice](settings-sound.png) | ![Settings: Connections](settings-connections.png) |
-| **Sound & Voice**: volume, microphone, wake word and its sound | **Connections**: Wi-Fi, Bluetooth and the Home Assistant proxy |
+| **Sound & Voice**: volume, microphone, wake word and its sound | **Connections**: Wi-Fi, Bluetooth and the Bluetooth proxy |
 | ![The theme list](settings-theme.png) | ![Settings: Privacy and Security](settings-privacy.png) |
 | **Themes**: presets or your own colors | **Privacy**: every open door has a switch |
 | ![The radio drawer](drawer-radio.png) | ![The cameras drawer](drawer-cameras.png) |

@@ -3,8 +3,8 @@
 The Echo Show 5 boots Linux with no Android userspace: the LineageOS 4.9.337
 kernel with a small Alpine initramfs in the `boot` partition, and a persistent
 Alpine (armv7) root filesystem on the eMMC `system` partition. TWRP stays in
-`recovery`; the LineageOS `boot` image plus its zip restore Android if ever
-needed.
+`swdl`, which recovery mode boots; the LineageOS `boot` image plus its zip
+restore Android if ever needed.
 
 State on 2026-09-15: boots to the daemon from a rootfs slot, Wi-Fi with the
 credentials Android had saved, dropbear, NTP; the initramfs doubles as the
@@ -21,9 +21,11 @@ system    (p12, 3 GB)   the "store", ext4, label techo5-store — mounted at /st
   slots/a, slots/b       two complete root filesystems (plain directories)
   slots/<x>.state        good | trial <tries left> | bad
   rescue                 present → the next boot stays in the initramfs (one boot)
+  vendor/                the unit's own LineageOS vendor tree, copied into a slot installed without one
 userdata  (p16, 3.9 GB) /data — daemon state (/data/misc/techo5), logs, Wi-Fi
                          config and dropbear host keys (/data/techo5-linux)
-recovery  (p10)         TWRP, untouched
+recovery  (p10)         an unused copy of TWRP, untouched, never booted
+swdl      (p11)         TWRP, untouched — what recovery mode boots
 ```
 
 The booted slot is a bind mount of `/store/slots/<x>`; the store, and with it
@@ -131,11 +133,11 @@ install the result into the inactive slot:
 HOST=<device address> bash tools/linux/deploy-rootfs.sh --version v0.1.5 [--install [--reboot]] [--on-device]
 ```
 
-It builds **in WSL** when it can: apk needs to run the packages' triggers
+It builds **on Linux, or in WSL when started from Git Bash,** when it can: apk needs to run the packages' triggers
 inside an armv7 root, which QEMU user emulation provides (`apt install
 qemu-user-static binfmt-support`), Alpine's static `apk` sits at
-`~/apk/apk.static` (from gitlab.alpinelinux.org, "apk-tools" package
-registry), and `unshare -Ur --map-auto` gives the build root-owned files
+`~/apk/apk.static` (`tools/fetch-inputs.py` fetches it into `inputs/`;
+step 2 of docs/building.md copies it there), and `unshare -Ur --map-auto` gives the build root-owned files
 without sudo. That takes a minute and only the tarball crosses the Wi-Fi.
 Without those it builds on the device (`--on-device` forces that), which takes
 about ten minutes.
@@ -154,9 +156,11 @@ Windows paths to python and normalize line endings on the way to the device.
 
 ## Why these choices
 
-- **Boot slot, not recovery.** amonet's LK boots 64-bit kernels only from
-  `boot`; from `recovery` even the stock LineageOS image fails silently and the
-  watchdog falls back to `boot`. TWRP's 32-bit kernel is what makes `recovery` work.
+- **Boot slot, not recovery.** 64-bit kernels go in `boot`. On kaeru, recovery
+  mode boots the `swdl` partition (TWRP) and always enters the kernel in 32-bit
+  mode, because kaeru's 64-bit switch only covers the normal boot path. So a
+  64-bit kernel there, even the stock LineageOS image, fails silently and the
+  watchdog falls back to `boot`. TWRP works there because it is 32-bit.
 - **Directories as slots, not partitions.** The kernel has ext4 and loop but
   no overlayfs or squashfs, and repartitioning the eMMC under amonet's LK is
   not something a single fastboot command undoes. Two directories on one ext4
@@ -242,7 +246,8 @@ browser the setup page has let in. With both off the port is closed.
 ## Updates on the slots
 
 A release may carry a rootfs tarball (`release.ps1 -Rootfs <techo5-rootfs-*.tar.gz>`, built by
-`deploy-rootfs.sh` and copied back from `/data/techo5-linux/`). A device that boots from a slot
+`deploy-rootfs.sh --out` from the release's tag with the daemon CI built; docs/building.md, "Releases
+(maintainer)"). A device that boots from a slot
 installs that through `slotctl install` into the other slot and reboots; the boot scripts run the
 trial and commit or fall back. The daemon-only binary in the manifest is for the Android install.
 
@@ -304,10 +309,3 @@ installer packs it into that release's boot image with `pack-uboot.py` and fills
 `python3 tools/test_boot_layer.py` runs bootctl, slotctl and the command line checks under
 busybox, in Docker, both with and without a record.
 
-## Next
-
-The camera: the kernel at this commit already carries the OV02B10 sensor
-driver and the imgsensor fixes (jxlarrea's work, upstreamed into amazon-oss),
-and `/dev/kd_camera_hw` and `/dev/camera-isp` exist on the running image;
-pictures need the ISP driven from its ioctls — `docs/porting-plan.md` item 9.
-Then the Echo Dot on the same image.

@@ -770,12 +770,19 @@ func pickerForRaw(id string, sv sheetView) (pickerView, bool) {
 	case "wakeword":
 		p := pickerView{title: tr("wake_word"), cur: -1}
 		cur := config.Get().Wake.Slot(0).ID
-		for i, m := range wake.Lib().Ours() {
-			p.opts = append(p.opts, cmpOr(m.Phrase, strings.ReplaceAll(m.ID, "_", " ")))
+		models := wake.Lib().AssistantModels()
+		ids := make([]string, len(models))
+		for i, m := range models {
+			ids[i] = m.ID
+			p.opts = append(p.opts, wakeWordLabel(m))
 			if m.ID == cur {
 				p.cur = i
 			}
 		}
+		wakeWordShown.Lock()
+		wakeWordShown.ids = ids
+		wakeWordShown.opts = slices.Clone(p.opts)
+		wakeWordShown.Unlock()
 		return p, len(p.opts) > 0
 	case "ttsvoice":
 		return voicePicker()
@@ -1036,8 +1043,7 @@ func (d *Display) choose(id string, i int) {
 			d.openPicker("calpopcals")
 		}
 	case "wakeword":
-		if models := wake.Lib().Ours(); i < len(models) {
-			id := models[i].ID
+		if id := resolveWakeWordChoice(i, "", wake.Lib().AssistantModels()); id != "" {
 			safe.Go("wake word from the screen", func() { voice.Get().ChooseWakeWord(id) })
 		}
 	case "ttsvoice":
@@ -1211,6 +1217,12 @@ func (d *Display) tapOption(id, what string, opt int, drawn string) {
 		}
 		if id == "clockstyle" {
 			d.setClockStyleDrawn(drawn)
+			return
+		}
+		if id == "wakeword" {
+			if chosen := resolveWakeWordChoice(opt, drawn, wake.Lib().AssistantModels()); chosen != "" {
+				safe.Go("wake word from the screen", func() { voice.Get().ChooseWakeWord(chosen) })
+			}
 			return
 		}
 		d.choose(id, opt)
@@ -1654,6 +1666,40 @@ func (d *Display) stepBrightness(by int) {
 func repeatedWordNote() string {
 	if config.Get().Wake.RepeatedWord() != "" {
 		return tr("ui_same_wake_word_twice")
+	}
+	return ""
+}
+
+// wakeWordShown remembers the model IDs and labels last drawn by the "wakeword" picker so a tap
+// selects the word that was drawn rather than indexing a shifted AssistantModels() slice.
+var wakeWordShown struct {
+	sync.Mutex
+	ids  []string
+	opts []string
+}
+
+func wakeWordLabel(m wake.Model) string {
+	return cmpOr(m.Phrase, strings.ReplaceAll(m.ID, "_", " "))
+}
+
+func resolveWakeWordChoice(opt int, drawn string, models []wake.Model) string {
+	wakeWordShown.Lock()
+	ids := slices.Clone(wakeWordShown.ids)
+	opts := slices.Clone(wakeWordShown.opts)
+	wakeWordShown.Unlock()
+
+	if opt >= 0 && opt < len(ids) && (drawn == "" || (opt < len(opts) && opts[opt] == drawn)) {
+		if m, ok := wake.Find(models, ids[opt]); ok {
+			return m.ID
+		}
+		return ""
+	}
+	if drawn != "" {
+		for _, m := range models {
+			if wakeWordLabel(m) == drawn {
+				return m.ID
+			}
+		}
 	}
 	return ""
 }

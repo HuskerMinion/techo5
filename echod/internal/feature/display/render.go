@@ -547,10 +547,11 @@ type renderer struct {
 	// the badge and the timer did. weatherDrawn is this frame having drawn the weather at all, in either
 	// corner, so the Corner timer can level with it where it is at the top left. The drawing
 	// goroutine's alone.
-	weatherRight bool
-	weatherDrawn bool
-	weatherLeft  int
-	weatherFoot  int
+	weatherRight    bool
+	weatherDrawn    bool
+	weatherLeft     int
+	weatherBaseLeft int
+	weatherFoot     int
 
 	// cameraSoundAt is where the camera page's sound control was drawn in the frame last drawn, for a
 	// tap there to silence the sound rather than take the view down; empty when there was no control to
@@ -737,6 +738,10 @@ func (r *renderer) useFont() {
 
 // draw composes a whole frame. Everything is repainted: the canvas is small and a full paint is
 // simpler than tracking what changed.
+//
+// On a TECHO5 Panel stood on end, the streamed dashboard is the one page drawn on the whole tall
+// canvas, and only with what tallClear (portrait_panel.go) lists over it: a page or an overlay added
+// here that can be up with the dashboard is added there too, or the frame falls to the band.
 func (r *renderer) draw(s scene) {
 	if !s.showDrawer {
 		// What the drawer keeps (under_drawer.go, its copy of the frame) is let go with it, whichever
@@ -1473,11 +1478,13 @@ func (r *renderer) weatherCornerAt(s scene, right bool) {
 	// At the top right with an alert, the temperature alone, so the alert's badge fits beside it: the
 	// icon still says what the sky is doing.
 	short := right && len(s.alerts.Here) > 0 && w.Temp != ""
+	drift := r.clockDrift(s.now) // a few pixels, as the clock does, against image retention (clock_drift.go, #892)
 	mark, mid := r.s(weatherMark), r.weatherMid()
 	if right {
 		// On the badges' row, so the Corner timer's row under it stays clear of the icon.
 		mid = min(mid, r.badgeTop()+r.s(20))
 	}
+	mid += drift.Y
 	icon := w.Condition != "" && conditionWords(w.Condition) != ""
 	var line string
 	var lw, width, left int
@@ -1503,13 +1510,16 @@ func (r *renderer) weatherCornerAt(s scene, right bool) {
 			left = edge - width
 		}
 		// Muted or listening, the header's pill is on this row too: the temperature alone when the
-		// whole line would run under it.
-		if right && s.headerShown() && !short && w.Temp != "" && left < r.micPillRight(s)+r.s(12) {
+		// whole line would run under it at any drift offset, so the condition words neither overlap
+		// the pill nor come and go as the drift passes.
+		if right && s.headerShown() && !short && w.Temp != "" && left-r.s(driftAcross) < r.micPillRight(s)+r.s(12) {
 			short = true
 			continue
 		}
 		break
 	}
+	baseLeft := left
+	left += drift.X
 	x, ix := left, left // where the words start, and the icon
 	if icon {
 		if right {
@@ -1525,7 +1535,7 @@ func (r *renderer) weatherCornerAt(s scene, right bool) {
 	r.setWeatherAt(image.Rect(left, mid-mark/2, left+width, mid+mark/2).Inset(-r.s(14)))
 	r.weatherRight = right
 	r.weatherDrawn = true
-	r.weatherLeft, r.weatherFoot = left, mid+mark/2+r.s(10)
+	r.weatherLeft, r.weatherBaseLeft, r.weatherFoot = left, baseLeft, mid+mark/2+r.s(10)
 }
 
 func (r *renderer) setDateAt(b image.Rectangle) {

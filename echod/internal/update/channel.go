@@ -44,5 +44,15 @@ func (c Channel) URL() string {
 // app, which updates itself.
 func Published() bool { return releases != "" }
 
+// ReleasesPage is where this build's releases can be read by a person, and nowhere on a build that
+// publishes none: the link on Home Assistant's update card while no manifest has named a release of
+// its own (before the first check, or while the channel is out of reach).
+func ReleasesPage() string {
+	if !Published() {
+		return ""
+	}
+	return releases + "/latest"
+}
+
 // Channels is every channel, in the order Home Assistant should offer them.
 func Channels() []Channel { return []Channel{Stable, Dev} }

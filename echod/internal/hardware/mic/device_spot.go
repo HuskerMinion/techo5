@@ -33,6 +33,12 @@ const (
 	CancelOnMix = false
 )
 
+// boardReferenceFollows is true (Source.ReferenceFollowsSpeaker): ch4 and ch5 are the card's digital
+// loopback of what it plays, ahead of the codec (speaker/paths_spot.go, softRef off), in the same frame
+// as the microphones. Nothing reaches the speaker that is not in them, so a silent loopback is a silent
+// speaker.
+func boardReferenceFollows() bool { return true }
+
 // adcs are the converters the microphones arrive on.
 var adcs = []string{"A", "B"}
 

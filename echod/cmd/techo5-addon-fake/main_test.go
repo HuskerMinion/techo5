@@ -476,6 +476,7 @@ func TestTheFakeTalks(t *testing.T) {
 			{State: addonapi.VoiceListening},
 			{State: addonapi.VoiceThinking, Heard: words("what's the weather")},
 			{State: addonapi.VoiceReplying, Heard: words("what's the weather"), Reply: words("Done.")},
+			{State: addonapi.VoiceReplying, Heard: words("what's the weather"), Reply: words("Done."), Audio: true},
 			{State: addonapi.VoiceIdle},
 		} {
 			select {
@@ -489,6 +490,28 @@ func TestTheFakeTalks(t *testing.T) {
 		}
 		_, _ = io.WriteString(keys, "voice heard nothing\n")
 		waitFor(t, out, "no turn is open")
+		_, _ = io.WriteString(keys, "voice audio\n")
+		waitFor(t, out, "voice audio is for replying")
+
+		// Drive replying and audio step by step, then a replying turn with no audio.
+		_, _ = io.WriteString(keys, "voice listening\nvoice replying\nvoice audio\nvoice idle\nvoice replying\nvoice idle\n")
+		for _, want := range []addonapi.VoiceEvent{
+			{State: addonapi.VoiceListening},
+			{State: addonapi.VoiceReplying},
+			{State: addonapi.VoiceReplying, Audio: true},
+			{State: addonapi.VoiceIdle},
+			{State: addonapi.VoiceReplying},
+			{State: addonapi.VoiceIdle},
+		} {
+			select {
+			case v := <-voice:
+				if v != want {
+					t.Errorf("transcripts %v step: %+v, want %+v", transcripts, v, want)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatalf("transcripts %v step: no voice event; want %+v", transcripts, want)
+			}
+		}
 		c.Close()
 		_, _ = io.WriteString(keys, "quit\n")
 		if err := <-done; err != nil {

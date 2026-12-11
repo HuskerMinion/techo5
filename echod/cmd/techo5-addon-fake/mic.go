@@ -23,9 +23,10 @@ type fakeMic struct {
 	d       *fake
 	samples []int16
 
-	mu   sync.Mutex
-	stop chan struct{}
-	pos  int
+	mu        sync.Mutex
+	stop      chan struct{}
+	pos       int
+	samplePos uint64
 }
 
 func newFakeMic(d *fake, samples []int16) *fakeMic {
@@ -111,7 +112,11 @@ func (m *fakeMic) loop(stop <-chan struct{}) {
 				continue
 			}
 			m.nextFrame(frame)
-			m.d.srv.PushMicFrame(frame, m.flags())
+			m.mu.Lock()
+			samplePos := m.samplePos
+			m.samplePos += addonapi.MicFrameSamples
+			m.mu.Unlock()
+			m.d.srv.PushMicFrameAt(frame, m.flags(), samplePos, time.Now())
 		}
 	}
 }

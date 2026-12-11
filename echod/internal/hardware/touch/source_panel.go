@@ -14,7 +14,9 @@ import (
 // conn is the app's screen connection while the touchscreen is started.
 var conn *panelscreen.Conn
 
-// Start takes the app's connection, which says how big the canvas is.
+// Start takes the app's connection, which says how big the canvas is. A tablet turned ends the
+// connection: Run's read fails, the supervisor closes and starts the touchscreen again (a second
+// later), and this takes the new connection's canvas.
 func (s *Screen) Start(context.Context) error {
 	c, err := panelscreen.Get()
 	if err != nil {
@@ -45,11 +47,16 @@ func (s *Screen) Run(ctx context.Context) error {
 	stop := context.AfterFunc(ctx, func() { _ = c.Close() })
 	defer stop()
 
+	// The canvas of the connection being read, which Start made Width and Height (scaleTo): a touch
+	// is held inside the canvas its own connection said.
+	cw, ch := c.W, c.H
 	var pending []input.Event
 	ids := int32(0)
+	// The page's place in the canvas, and the bands of a tablet stood on end as its bezel (bezel_panel.go).
+	var bz bezel
 	read := func() (input.Event, error) {
 		for len(pending) == 0 {
-			t, err := c.ReadTouch()
+			raw, err := c.ReadTouch()
 			if err != nil {
 				panelscreen.Drop(c)
 				return input.Event{}, err
@@ -57,19 +64,25 @@ func (s *Screen) Run(ctx context.Context) error {
 			abs := func(code uint16, v int) input.Event {
 				return input.Event{Type: input.EvAbs, Code: code, Value: int32(v)}
 			}
-			x, y := min(max(t.X, 0), Width-1), min(max(t.Y, 0), Height-1)
-			pending = append(pending, abs(absMTSlot, t.Pointer))
-			switch t.Action {
-			case panelscreen.Down:
-				ids++
-				pending = append(pending, abs(absMTPositionX, x), abs(absMTPositionY, y),
-					input.Event{Type: input.EvAbs, Code: absMTTrackingID, Value: ids})
-			case panelscreen.Move:
-				pending = append(pending, abs(absMTPositionX, x), abs(absMTPositionY, y))
-			case panelscreen.Up:
-				pending = append(pending, abs(absMTTrackingID, -1))
+			touches, bandTap := bz.take(raw, frameNow())
+			if bandTap {
+				BandTap.Emit(struct{}{})
 			}
-			pending = append(pending, input.Event{Type: input.EvSyn, Code: synReport})
+			for _, t := range touches {
+				x, y := min(max(t.X, 0), cw-1), min(max(t.Y, 0), ch-1)
+				pending = append(pending, abs(absMTSlot, t.Pointer))
+				switch t.Action {
+				case panelscreen.Down:
+					ids++
+					pending = append(pending, abs(absMTPositionX, x), abs(absMTPositionY, y),
+						input.Event{Type: input.EvAbs, Code: absMTTrackingID, Value: ids})
+				case panelscreen.Move:
+					pending = append(pending, abs(absMTPositionX, x), abs(absMTPositionY, y))
+				case panelscreen.Up:
+					pending = append(pending, abs(absMTTrackingID, -1))
+				}
+				pending = append(pending, input.Event{Type: input.EvSyn, Code: synReport})
+			}
 		}
 		e := pending[0]
 		pending = pending[1:]

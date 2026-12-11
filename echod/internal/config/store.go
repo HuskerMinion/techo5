@@ -104,6 +104,23 @@ func Use(path string) {
 	tellLanguage()
 }
 
+// UseWithRestore points the process-wide store at path, as Use does, and returns a function that
+// restores the previous store and notifies screen-language listeners again. Calling restore more
+// than once is harmless. For tests that must not leave the settings store changed for later tests.
+func UseWithRestore(path string) (restore func()) {
+	_ = current()
+	s, err := Load(path)
+	prev := shared.Swap(&loaded{s, err})
+	tellLanguage()
+	var restored sync.Once
+	return func() {
+		restored.Do(func() {
+			shared.Store(prev)
+			tellLanguage()
+		})
+	}
+}
+
 // Store reads and writes one file.
 type Store struct {
 	path string

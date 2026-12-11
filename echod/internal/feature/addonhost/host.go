@@ -66,6 +66,7 @@ type Host struct {
 
 	watch deviceWatch // stage 4's looks at the device (device1.go)
 	mic   hostMic     // room audio tap and Home Assistant sensor (mic.go)
+	wake  *hostWake   // add-on wake words (wake.go)
 }
 
 var (
@@ -112,6 +113,8 @@ func Get() *Host {
 		shared.startTone()
 		// Add-ons' room audio (mic1), available on every device with microphones (Shows, Spot and Dots).
 		shared.startMic()
+		// Add-ons' wake words (wake1), available on every device with microphones (Shows, Spot and Dots).
+		shared.startWake()
 		// Libraries (library1), on the Shows and the Spot: the owner's folders, by add-on and use.
 		if hasScreen() {
 			lib := libraries.Get()
@@ -180,11 +183,20 @@ func (h *Host) Open(g addons.APIGrant) (string, error) {
 // Close takes an add-on's socket away as it stops: its connections and keep-awake holds go with it.
 func (h *Host) Close(id string) { h.srv.Close(id) }
 
+// Updated is an add-on update that has committed (after its trial passed, or while stopped). If
+// the new version no longer holds wake.detect, any saved wake word slots owned by it are cleared.
+func (h *Host) Updated(g addons.APIGrant) {
+	if !has(g.Capabilities(), addonapi.CapWakeDetect) {
+		h.wakeClearSaved(g.ID)
+	}
+}
+
 // Removed is an add-on gone from the device: its timers are canceled, and what it played stopped, and
 // its entities are not made again (Home Assistant reads the list again on the reconnect the removal
 // asks for).
 func (h *Host) Removed(id string) {
 	h.srv.Close(id)
+	h.wakeClearSaved(id)
 	if n := timer.Get().CancelAllOwned(id); n > 0 {
 		slog.Info("addonhost: a removed add-on's timers were canceled", "addon", id, "count", n)
 	}

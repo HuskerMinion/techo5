@@ -7,12 +7,13 @@ import (
 	"time"
 )
 
-// The classic clock's digits and date stay where they are for an hour at a time, and some LCD panels
-// keep a shadow of a picture left that long: the Echo Show 5 2nd gen's showed the last hour's digits
-// behind the clock within about an hour (#560). So the time and the date wander a few pixels, a pixel
-// a minute, along a path that comes back on itself every two hours: never a jump anyone sees, and no
-// pixel at a stroke's edge stays lit or dark for long. The path is the time of day on the clock, so a
-// frame is the same for the same time, previews and all.
+// The classic clock's digits, date and weather corner stay where they are for an hour at a time, and
+// some LCD panels keep a shadow of a picture left that long: the Echo Show 5 2nd gen's showed the last
+// hour's digits behind the clock within about an hour (#560), and the 1st gen's held a shadow of the
+// clock and weather after hours on the clock screen (#892). So the time, the date and the weather
+// corner wander a few pixels, a pixel a minute, along a path that comes back on itself every two hours:
+// never a jump anyone sees, and no pixel at a stroke's edge stays lit or dark for long. The path is the
+// time of day on the clock, so a frame is the same for the same time, previews and all.
 
 // driftAcross is how far the clock wanders either way across from its place, and driftDown how far
 // down, in the Show 5's pixels: across well inside the margins; down only, and only a little, so the

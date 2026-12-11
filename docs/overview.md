@@ -5,10 +5,12 @@ is the state.
 
 ## What a TECHO5 is
 
-An Amazon Echo (the Show 5 and Show 8, both generations, the Spot, the Dot and the Echo 2nd gen), a
-Skylight Calendar 15 or an Android tablet (the Panel app) running our own Linux image instead of
-the vendor's system. One Go daemon, `echod`, does everything the device does; only the boot image and
-kernel differ per device. This page describes the Show 5 (MediaTek MT8163, "cronos"), the one the
+An Amazon Echo (the Show 5 and Show 8, both generations, the Spot, the Dot 2nd to 5th gen, the Echo 2nd
+gen and the Echo Input), a Lenovo ThinkSmart View or a Skylight Calendar 15 running our own Linux image
+instead of the vendor's system, or an Android tablet or Meta Portal running the same daemon inside an
+app (TECHO5 Panel). One Go daemon, `echod`, does everything the device does; it is built per device
+family (the Spot, the Dots and the Panel have build tags of their own, see [devices.md](devices.md)), and
+the boot image, kernel and root filesystem differ per device. This page describes the Show 5 (MediaTek MT8163, "cronos"), the one the
 project started on:
 
 - **Voice satellite for Home Assistant** over the ESPHome API: local wake word (microWakeWord on
@@ -26,8 +28,9 @@ project started on:
   a swipe-down settings screen with its categories down the left (Display, Sound, Alarms,
   Connections, Privacy, General) and each one's settings on a card beside them, a drawer in from the
   right edge with Cameras and Radio (and, once lists are chosen, a To-do tab with Home Assistant's to-do and
-  shopping lists, on the Show, the Skylight and the Panel), and Wi-Fi setup with an on-screen keyboard. A first-run card
-  shows once.
+  shopping lists, on the Show, the Skylight and the Panel), and Wi-Fi setup with an on-screen keyboard. A new device walks
+  through first run once: language and clock, Wi-Fi, time zone, name and room, Home Assistant, updates and a
+  sound check.
 
   What each touch and swipe on a Show's clock does:
 
@@ -49,8 +52,9 @@ project started on:
   soonest as a filled run from twelve and every other one as a bright segment at its minute; a
   timer that ends pulses the ring. Off until paired from the setup page's Network tab or Home
   Assistant. The timers come from the device itself, not Home Assistant, so they keep counting
-  while it is away. Tested on the Show 8 (1st gen, crown); it should work on checkers, cronos,
-  crown, athena and the Dot, and not on the Panel, whose Bluetooth is Android's.
+  while it is away. Tested on the Show 8 (1st gen, crown) and the Echo Dot 2nd gen; it should work on the other boards
+  whose Bluetooth is the daemon's (checkers, cronos, athena, the Spot, the Echo 2nd gen, the Dot 3rd gen and the
+  Echo Input), and not on the Panel, whose Bluetooth is Android's.
 - **Weather**: a new device shows Home Assistant's own forecast (`weather.forecast_home`), or, when
   Home Assistant has none, the first weather entity it lists; any other
   weather entity is chosen on the settings screen (General, Weather), with the "Weather source"
@@ -73,9 +77,9 @@ project started on:
   again only when MeteoAlarm publishes a new one (asked once a month); only the regions near home
   are kept on the device. The U.K., Switzerland, Sweden, Norway, Estonia, Ukraine and Israel send
   each warning with its own outline instead, which is matched against home's location. Every 10
-  minutes while the screen is drawing, the longest MeteoAlarm's
+  minutes while the screen is drawing (the longest MeteoAlarm's
   [terms](https://meteoalarm.org/en/live/page/terms-and-conditions) let what is shown lag behind
-  meteoalarm.org, the feed is asked whether it changed, and read again (a few megabytes for a big
+  meteoalarm.org), the feed is asked whether it changed, and read again (a few megabytes for a big
   country) only when it did, or after an hour. With no country set in Home Assistant, MeteoAlarm is
   still used for a home in one of its regions, but **a home in a country whose warnings come as
   outlines (the U.K., Switzerland, Sweden, Norway, Estonia, Luxembourg, Ukraine, Andorra, Israel)
@@ -112,7 +116,7 @@ project started on:
 - **Security**: nothing is open to the network by default except Home Assistant's encrypted link
   and the Sendspin player. SSH (keys only), the camera page and the screen page each have a switch
   on the settings screen (Privacy) and in Home Assistant, all off on a new device. SSH keys come only from Home
-  Assistant (`ssh_keys` action) and live on userdata; the image carries none.
+  Assistant (`ssh_keys` action) or an installer's `--ssh-key`, and live on userdata; the image carries none.
 - **Time zone**: taken from Home Assistant on each connection (the POSIX rule it sends ESPHome devices)
   and kept on userdata, so the images carry none and a unit keeps its zone while Home Assistant is
   away; a new unit is on UTC until its first connection. A zone chosen on the device (Settings,
@@ -130,10 +134,10 @@ project started on:
 
 | Layer | What | Where |
 |---|---|---|
-| Bootloader | Amazon's LK, patched for our logo and unlocked with the amonet/kaeru chain | `tools/linux/patch-lk-logo.py`, `docs/hardware.md` |
+| Bootloader | Amazon's LK, unlocked with the amonet/kaeru chain; our logo goes into kaeru's copy of LK in `expdb`, never the stock `lk` | `tools/linux/patch-lk-logo.py`, `docs/hardware.md` |
 | Kernel | LineageOS cronos 4.9 rebuilt with Bluetooth and MODVERSIONS, vendor Wi-Fi/BT modules | `tools/linux/build-kernel.sh`, `patch-dtb.py`, `build-image.sh` |
 | Mainline kernel | The Show 8 2nd gen (athena) and the Skylight run TECHO5's own 64-bit mainline kernel instead of a vendor one | `tools/linux/athena/kernel`, `tools/linux/skylight/kernel` |
-| Root filesystem | Alpine armv7 plus our overlay, built in WSL, two slots on the userdata partition | `tools/linux/mkrootfs.sh`, `wsl-build.sh`, `deploy-rootfs.sh`, `rootfs/` overlay, `slotctl` |
+| Root filesystem | Alpine armv7 plus our overlay, built on Linux (in WSL on Windows), two slots in the store on the `system` partition | `tools/linux/mkrootfs.sh`, `wsl-build.sh`, `deploy-rootfs.sh`, `rootfs/` overlay, `slotctl` |
 | Daemon | Go, one binary, features as components registered at init | `echod/` |
 | Audio | ALSA directly on the vendor PCM devices; MAX98396 amplifier controls; echo canceller in `hardware/mic` | `echod/internal/hardware/{speaker,mic}` |
 | Screen | Framebuffer, our own renderer, touch from the input device | `echod/internal/hardware/{screen,touch}`, `feature/display` |
@@ -150,12 +154,14 @@ needs no external helper.
 ## Working on it
 
 - **Build the daemon**: `GOOS=linux GOARCH=arm GOARM=7 CGO_ENABLED=0 go build ./cmd/echod` in
-  `echod/`. `-tags dot` builds the Echo Dot variant.
+  `echod/`. `-tags spot` builds the Echo Spot's, and `-tags dot` the Echo Dot 2nd gen's and the Echo 2nd gen's; the other
+  Dots add tags of their own ([devices.md](devices.md)).
 - **Get in**: send your public key with the `esphome.<device>_ssh_keys` action and turn on the
   SSH switch (Home Assistant, or Privacy on the settings screen). Switching it off stops the listener; open
   sessions stay.
-- **Try a build on the bench**: copy the binary over SSH to `/usr/local/bin/techo5` (remount `/`
-  read-write first) and kill the running daemon; the supervisor restarts it. `deploy-rootfs.sh`
+- **Try a build on the bench**: copy the binary over SSH to `/run/echod-test`, bind it over `/usr/local/bin/techo5`
+  (`mount --bind /run/echod-test /usr/local/bin/techo5`) and kill the running daemon; the supervisor
+  restarts it, and the next reboot brings the release back. `deploy-rootfs.sh`
   is the real path: it builds a rootfs and installs it into the spare slot, on trial.
 - **See the screen from the PC**: turn on Screen web access, then `http://<device>:8181/screen.png` with `?sheet=<category>`
   (or `cameras`/`radio` for the drawer), `?list=<row>` for a row's list of choices, `?theme=<name>`, `?radio=<station>`, `?wifi=list|keyboard` to put pages up first.
@@ -166,18 +172,20 @@ needs no external helper.
   kernel.
 - **Slots**: `slotctl status`, `slotctl install <tar.gz>`, `slotctl switch <a|b>`; a trial slot
   commits after five minutes of a healthy daemon.
-- **Release**: `tools/release.ps1` builds the daemon, writes the manifest and publishes the release
-  Home Assistant will offer. The switches it needs, and the order of the steps, are in the Releases
+- **Release**: GitHub Actions builds the daemon from the release tag, and `tools/release.ps1` signs the manifest for
+  those binaries and publishes the release Home Assistant will offer. The switches it needs, and the order of the steps, are in the Releases
   section of [building.md](building.md#releases-maintainer).
 
 ## Known gaps
 
 - The Bluetooth proxy on the Show and the Spot has no beacon: BlueZ owns the controller. Its active
-  connections have no pairing or cache clearing, and the Dot's proxy only scans. It stays off by
+  connections have no cache clearing, and on the Dot 2nd and 3rd gen, the Echo 2nd gen and the Echo Input the
+  proxy only scans. It stays off by
   default until it has run a while.
 - The screen page has no login, and the camera pages take the stream's Digest login (or a browser
-  the setup page has let in). Both are for a trusted network, and off until switched on. The rescue environment (boot image) still trusts the key built into that image.
-- Song metadata rests on two undocumented service endpoints; when one changes shape the page
+  the setup page has let in). Both are for a trusted network, and off until switched on. The rescue environment (boot image) of a release accepts only SSH keys already on userdata; one built without
+  `--no-key` still trusts the key built into it.
+- Song metadata rests on three services' undocumented endpoints (iHeartRadio, TuneIn and the BBC); when one changes shape the page
   falls back to the station logo.
 - Exposure knows the middle of the frame, not faces: somebody off to one side of a window is still
   metered as the edge.

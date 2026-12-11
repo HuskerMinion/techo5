@@ -3,7 +3,7 @@
 What happens when an alarm or a timer goes off, and why people say it is hard to stop.
 
 Written 2026-09-22 from a read-only survey of the code. Every claim below carries a file reference;
-where something is inferred rather than read, it says so. Nothing here has been built yet.
+where something is inferred rather than read, it says so. All of it has been built since, except R3, which was dropped; "What is true today" describes the code before that work.
 
 ## The complaint
 
@@ -319,8 +319,8 @@ Settled 2026-09-23, except the fourth.
    while reading this plan: **"quiet" means four unrelated things in this tree** - quiet hours, the
    microphone cut, the media volume at zero, and `Engine.Quiet` tearing the wake backends down
    because the microphone was cut.
-4. **Are "reminders" wanted as a concept?** Still open, and being looked at elsewhere. There is none
-   in the code today. An alarm with a label already is one, and a third ring engine would be a third
+4. **Are "reminders" wanted as a concept?** Settled since: reminders shipped
+   (`feature/remind`), as a chime and words said once, not as a third ring. An alarm with a label already is one, and a third ring engine would be a third
    thing to stop - so if they are wanted they should land on one unified engine (R7), not beside two.
 
 ## What this plan is not

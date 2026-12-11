@@ -12,6 +12,19 @@ import (
 // press is one, so they are told apart without looking.
 const toneLevel = 0.3
 
+// radarTonePeak is the highest peak any system tone, clip or ring may reach on the Echo 2nd gen
+// (radar) speaker at steps 29 and 30, as a share of full scale: half of toneLevel (-16.5 dBFS, 6 dB under the feedback tones and 6 dB
+// over previewLevel). At steps 29 and 30 with Speaker EQ on, radar follows VolumeCurves.xml up to
+// 0 dB in front of its tuning and adds +3 dB output trim after the limiter; a steady 0.3 FS tone at
+// step 29 can brown out the amplifier's supply (#951). Holding tones and clips to 0.15 FS keeps even
+// step 30 well below that failure point while staying clearly audible, without changing music or speech.
+const radarTonePeak = toneLevel / 2
+
+// tonePeakCap is the peak ceiling for system tones and rings on this board, as a share of full scale,
+// or 0 for no board cap. Set by the Echo 2nd gen's paths (paths_dot.go); it applies only on the
+// internal speaker at the top-limit steps (Player.toneCapAt), and tests can select the board directly.
+var tonePeakCap = func() float64 { return 0 }
+
 var (
 	ToneVolume = []Note{{Freq: 880, Ms: 80}}
 

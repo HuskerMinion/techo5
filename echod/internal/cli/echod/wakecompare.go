@@ -21,13 +21,13 @@ type variant struct {
 
 	det  *detect.Detector
 	best float64
-	hits int
+	hits crossings
 }
 
 // compareMixes scores several channel mixes on the same audio, which is the only fair way to
 // compare them: detection varies enough between utterances that testing one mix at a time proves
 // nothing.
-func compareMixes(ctx context.Context, out io.Writer, source *mic.Source, m wake.Model, frames int) error {
+func compareMixes(ctx context.Context, out io.Writer, source *mic.Source, m wake.Model, cutoff float64, frames int) error {
 	variants := []*variant{
 		{name: "center", gain: 1},
 		{name: "center x4", gain: 4},
@@ -35,18 +35,18 @@ func compareMixes(ctx context.Context, out io.Writer, source *mic.Source, m wake
 		{name: "mean of 7 x4", gain: 4, sum: true},
 	}
 	for _, v := range variants {
-		det, err := detect.NewDetector(m)
+		det, err := detect.NewDetector(m, cutoff)
 		if err != nil {
 			return err
 		}
-		v.det = det
+		v.det, v.hits.cutoff = det, cutoff
 	}
 
 	raw, unlisten := source.ListenRaw()
 	defer unlisten()
 
-	fmt.Fprintf(out, "scoring %d mixes on the same audio, cutoff %.2f, front end %s — say the wake word a few times\n\n",
-		len(variants), m.Config.ProbabilityCutoff, detect.FrontEnd(m))
+	fmt.Fprintf(out, "scoring %d mixes on the same audio, cutoff %.2f — say the wake word a few times\n\n",
+		len(variants), cutoff)
 
 	for range frames {
 		select {
@@ -67,10 +67,10 @@ func compareMixes(ctx context.Context, out io.Writer, source *mic.Source, m wake
 					samples = amplify(samples, v.gain)
 				}
 
-				if v.det.ProcessAudio(samples) {
-					v.hits++
-				}
-				if s := v.det.SlidingAverage(); s > v.best {
+				hit := v.det.ProcessAudio(samples)
+				s := v.det.SlidingAverage()
+				v.hits.add(hit, s)
+				if s > v.best {
 					v.best = s
 				}
 			}
@@ -79,7 +79,7 @@ func compareMixes(ctx context.Context, out io.Writer, source *mic.Source, m wake
 
 	fmt.Fprintf(out, "%-14s %8s %6s\n", "mix", "best", "hits")
 	for _, v := range variants {
-		fmt.Fprintf(out, "%-14s %8.3f %6d\n", v.name, v.best, v.hits)
+		fmt.Fprintf(out, "%-14s %8.3f %6d\n", v.name, v.best, v.hits.n)
 	}
 	return nil
 }

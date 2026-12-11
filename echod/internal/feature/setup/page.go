@@ -3,6 +3,7 @@ package setup
 import (
 	"context"
 	"crypto/subtle"
+	"errors"
 	"fmt"
 	"html"
 	"io"
@@ -669,6 +670,7 @@ func (f *Feature) drawTab(ctx context.Context, w http.ResponseWriter, token, tab
 	switch tab {
 	case "status":
 		statusSection(w)
+		resourcesSection(w)
 		switchedOnSection(w)
 		diagnosticsSection(w) // somebody who came here to ask for help finds it where the page opens
 	case "alarms":
@@ -1379,10 +1381,35 @@ func joinWifiWith(ctx context.Context, ssid, passphrase string, login *wifi.Logi
 		err = wifi.Join(ctx, ssid, passphrase)
 	}
 	if err != nil {
-		return err.Error()
+		// In the log as well as on the page: a join that failed used to be told to the browser only,
+		// and was gone with the tab (#894). The library adds how far it came and the link's evidence.
+		slog.Warn("setup page: a network could not be joined", "ssid", ssid, "login", login != nil, "err", err)
+		return joinProblem(err)
 	}
 	slog.Info("setup page: a network was added", "ssid", ssid, "login", login != nil)
 	return ""
+}
+
+// joinProblem is a failed join in words for the page: how far the join came, where the library can
+// say, rather than the supplicant's name for the state it stopped in (#894). Anything the library put
+// after its own text (the hint a school or work login gets) stays after it.
+func joinProblem(err error) string {
+	var je *wifi.JoinError
+	if !errors.As(err, &je) {
+		return err.Error()
+	}
+	var key string
+	switch je.Stage() {
+	case wifi.JoinNoAnswer:
+		key = "web_page_join_no_answer_s"
+	case wifi.JoinDropped:
+		key = "web_page_join_dropped_s"
+	case wifi.JoinKeys:
+		key = "web_page_join_keys_s"
+	default:
+		return err.Error()
+	}
+	return trf(key, je.SSID) + strings.TrimPrefix(err.Error(), je.Error())
 }
 
 // loginFields are the extra fields for a network that signs each person in (a school's, a college's,

@@ -73,6 +73,14 @@ const (
 // build, whose capture then goes the same way as athena's (openDevice).
 var boardKernel *athenaKernel
 
+// boardReferenceFollows reports whether a silent reference means a silent speaker here
+// (Source.ReferenceFollowsSpeaker). Only on a paired capture reading the card's own DL1_AWB_Record
+// (pairedHardRef): athena, where that device opened. Both Show 5s and the 1st gen Show 8 take the
+// software reference (softref_cronos.go), as do the ThinkSmart and athena without the device: it carries
+// silence whenever a read cannot be placed in time (softRefCapture.Read, pairedCapture.softFill) or the
+// speaker's stamps have gone stale, playing or not, so an idle canceller there is not a silent speaker.
+func boardReferenceFollows() bool { return paired() && pairedHardRef.Load() }
+
 // onShow8 picks the Show 8's value over the Show 5's, which covers both Show 5 generations and both
 // Show 8 generations.
 func onShow8[T any](show5, show8 T) T {

@@ -223,6 +223,16 @@ func (p *Player) Sinking() string {
 	return ""
 }
 
+// OwnSpeakerOnly reports whether what plays leaves by the device's own speaker and nowhere else: no
+// sink attached (Bluetooth: the codec is sent silence then while the sink plays, so the echo reference
+// is silent with the far end of a call out loud), and the output the speaker alone, not the headphone
+// jack or both (a speaker across the room with a volume of its own). A call's far-end gate takes an
+// idle echo canceller for a silent speaker only where this holds (mic.Source.ReferenceFollowsSpeaker,
+// #948). Before the output is known it is false.
+func (p *Player) OwnSpeakerOnly() bool {
+	return p.sink.Load() == nil && p.Output() == OutputSpeaker
+}
+
 // sinkGain is a plain curve for a sink: it has its own amplifier, so nothing here is calibrated to
 // a driver. Linear in dB from -40 dB at the first step to full scale at the top; the bottom is off.
 func sinkGain(step int) float32 {

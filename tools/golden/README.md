@@ -6,8 +6,8 @@ catalog (the `Test*Previews` in `echod/internal/feature/display`, the same scene
 committed PNGs in `images/`. The renderer is deterministic, so a byte difference
 means a screen's look changed.
 
-The screens checked are listed in `screens.txt` (one `show/...` or `spot/...`
-path per line) — about 140 of them, picked for breadth across the clock faces,
+The screens checked are listed in `screens.txt` (one `show/...`, `spot/...` or
+`panel/...` path per line) — about 500 of them, picked for breadth across the clock faces,
 calendar, music library, now playing, calls, cameras, announcements, dashboards,
 weather, settings, first run and the Spot. It is a curated subset, not every
 render: the full catalog is ~2,000 images, far too large to keep as baselines.
@@ -33,5 +33,10 @@ moved.
 - Adding a screen: add its rendered filename to `screens.txt` and bless. Find the
   filename by running the preview test with `SHOW_PREVIEW` / `SPOT_PREVIEW` set to
   a directory and listing it.
+- The `panel/` screens are a TECHO5 Panel stood on end (`docs/panel-portrait-plan.md`):
+  the app's whole canvas as it is sent, so a page on its band has the bands above
+  and below it. They are rendered with `PANEL_PREVIEW=<dir> go test -tags panel
+  ./internal/feature/display` (`TestPanelPortraitPreviews`), at 800x1280 and
+  768x1280, beside the same pages on those tablets lying on their side.
 - The `c64-techo5basic` easter-egg screen is deliberately left out: it is the one
   preview that is not deterministic.

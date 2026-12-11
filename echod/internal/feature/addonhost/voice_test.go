@@ -98,3 +98,39 @@ func TestTranscriptsNotAgreedAreNotGiven(t *testing.T) {
 		t.Errorf("got %+v", v)
 	}
 }
+
+// voiceChanged forwards Audio:true on replying to add-ons with voice.events, with or without
+// voice.transcripts, and clears it on idle.
+func TestVoiceReplyingAudioReachesAddon(t *testing.T) {
+	sending(t, true)
+	for _, transcripts := range []bool{false, true} {
+		caps := []string{addonapi.CapVoiceEvents}
+		if transcripts {
+			caps = append(caps, addonapi.CapVoiceTranscripts)
+		}
+		r, ch := voiceRig(t, caps, caps)
+		r.h.voiceChanged(voice.State{Phase: "listening"})
+		r.h.voiceChanged(voice.State{Phase: "thinking", Heard: "what time is it"})
+		r.h.voiceChanged(voice.State{Phase: "replying", Heard: "what time is it", Reply: "It is noon."})
+		r.h.voiceChanged(voice.State{Phase: "replying", Heard: "what time is it", Reply: "It is noon.", Audio: true})
+		r.h.voiceChanged(voice.State{Phase: "idle", Heard: "what time is it", Reply: "It is noon."})
+
+		words := func(s string) string {
+			if transcripts {
+				return s
+			}
+			return ""
+		}
+		for _, want := range []addonapi.VoiceEvent{
+			{State: "listening"},
+			{State: "thinking", Heard: words("what time is it")},
+			{State: "replying", Heard: words("what time is it"), Reply: words("It is noon.")},
+			{State: "replying", Heard: words("what time is it"), Reply: words("It is noon."), Audio: true},
+			{State: "idle"},
+		} {
+			if v := heardVoice(t, ch); v != want {
+				t.Errorf("transcripts %v: got %+v, want %+v", transcripts, v, want)
+			}
+		}
+	}
+}

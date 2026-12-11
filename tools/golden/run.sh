@@ -7,6 +7,9 @@
 # images/. The render is deterministic, so an unexpected pixel change means a
 # screen's look changed; the gate fails and names the screens.
 #
+# A third render, with the panel tag and PANEL_PREVIEW, is a TECHO5 Panel stood
+# on end (the panel/ lines): pages on their band, the streamed dashboard tall.
+#
 # Usage, from the repo root, with the Go toolchain on PATH:
 #   bash tools/golden/run.sh            # check; non-zero if any screen changed
 #   BLESS_GOLDEN=1 bash tools/golden/run.sh   # accept the current look as the baseline
@@ -20,7 +23,7 @@ list="$here/screens.txt"
 gold="$here/images"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
-mkdir -p "$tmp/show" "$tmp/spot"
+mkdir -p "$tmp/show" "$tmp/spot" "$tmp/panel"
 
 echo "golden: rendering the preview catalog..."
 if ! ( cd echod && SHOW_PREVIEW="$tmp/show" go test ./internal/feature/display >/dev/null 2>&1 ); then
@@ -28,6 +31,9 @@ if ! ( cd echod && SHOW_PREVIEW="$tmp/show" go test ./internal/feature/display >
 fi
 if ! ( cd echod && SPOT_PREVIEW="$tmp/spot" go test -tags spot ./internal/feature/display >/dev/null 2>&1 ); then
 	echo "golden: the Spot render failed (run the display tests with -tags spot to see why)"; exit 2
+fi
+if ! ( cd echod && PANEL_PREVIEW="$tmp/panel" go test -tags panel ./internal/feature/display >/dev/null 2>&1 ); then
+	echo "golden: the Panel render failed (run the display tests with -tags panel to see why)"; exit 2
 fi
 
 if [ "${BLESS_GOLDEN:-}" = "1" ]; then

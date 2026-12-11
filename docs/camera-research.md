@@ -1,5 +1,7 @@
 # Camera on the Show without Android — research notes
 
+Status: done; the camera works, and how to use it is in [Cameras](setup.md#4-cameras). These notes are from September 2026 and are not kept up to date: `/camera.jpg` and `/camera.mjpeg`, for one, now ask for the camera password.
+
 Started 2026-09-15 late. Goal: one raw frame from the Echo Show 5's own OV02B10 into the
 daemon, with no Android camera stack. What is known so far, what the probe showed, what is next.
 

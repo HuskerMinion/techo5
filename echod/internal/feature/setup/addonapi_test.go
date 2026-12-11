@@ -38,6 +38,7 @@ func TestEveryCapabilityHasItsConsentLine(t *testing.T) {
 		"voice.events":      "Knows when somebody talks to this device (listening, thinking, answering), never what is said.",
 		"voice.transcripts": "Gets the words of everything said to this device, and its answers, as text: what anyone near it says to it reaches this add-on's code.",
 		"mic.listen":        "Hears the room through this device's microphones, all the time, as audio: anything said or played near it reaches this add-on's code.",
+		"wake.detect":       "Adds wake words to this device and starts a voice turn whenever it reports hearing a wake word you chose from it.",
 		"ha.read":           "Reads these from Home Assistant, as they change: light.example, weather.example (its temperature).",
 		"ha.call":           "Asks Home Assistant to run these actions, on the entities it reads and no others: light.turn_on, light.turn_off.",
 		"buttons":           "Is told when this device's buttons are pressed; the device still does what it always does.",
@@ -70,13 +71,13 @@ func TestEveryCapabilityHasItsConsentLine(t *testing.T) {
 	}
 	// Holding the screen, the transcripts' line and what reaches into the rest of the home are in bold,
 	// as root is, and no other capability's line is.
-	for _, c := range []string{addonapi.CapScreenHold, addonapi.CapPanel, addonapi.CapVoiceTranscripts, addonapi.CapMicListen, addonapi.CapHARead, addonapi.CapHACall,
+	for _, c := range []string{addonapi.CapScreenHold, addonapi.CapPanel, addonapi.CapVoiceTranscripts, addonapi.CapMicListen, addonapi.CapWakeDetect, addonapi.CapHARead, addonapi.CapHACall,
 		addonapi.CapLibraryRead} {
 		if !strings.Contains(body, "<li><strong>"+escaped(want[c])+"</strong></li>") {
 			t.Errorf("the %s line is not in bold:\n%s", c, body)
 		}
 	}
-	if n := strings.Count(body, "<li><strong>"); n != 7 {
+	if n := strings.Count(body, "<li><strong>"); n != 8 {
 		t.Errorf("%d lines in bold", n)
 	}
 	// A listing without the API says nothing of it.

@@ -65,8 +65,8 @@ Home Assistant's base URL, reachable from the device.
 
 *string*
 
-A long-lived access token, created from your Home Assistant user profile (**Settings → your
-profile → Security → Long-lived access tokens**).
+A long-lived access token, created from your Home Assistant user profile (open your profile, bottom
+left, then **Security**, and create one under **Long-lived access tokens**).
 
 ```yaml
 action: esphome.office_home_assistant
@@ -216,7 +216,8 @@ A time of day: `7:30`, `07:30`, `19:30:00`, `7:30 pm`, `7:30pm`, `3 pm`, or `3pm
 Which days it repeats on. One of `once` (the default — rings once and turns itself off), `daily`
 (or `every day`, `everyday`), `weekdays`, `weekends`, or a comma- or space-separated list of days,
 matched by prefix: `mon,wed,fri`, `tue thu`. The English two-letter names work too: `Mo,We,Fr`.
-Numbers and ranges (`mon-fri`) are not days.
+Numbers and ranges (`mon-fri`) are not days. For a one-off on a particular day, give the day instead:
+`today`, `tomorrow`, or a date written `2026-09-29`. A day whose time has already gone by is refused.
 
 ### label (Can be empty)
 
@@ -284,13 +285,13 @@ in [docs/setup.md](setup.md). The same choice is **Wake with** in an alarm's edi
 on the setup page. Fails if no alarm has that id, if the station or favorite isn't found, or if the
 alarm is light only or silent.
 
-### id
+### id (Required)
 
 *string*
 
 An alarm's `id` from `alarms_list`.
 
-### wake_with
+### wake_with (Required)
 
 *string*
 
@@ -550,8 +551,13 @@ response_variable: set
 
 Home Assistant keeps no alarms or reminders of its own, so "stop the alarm" or "remind me to..." said
 to a TECHO5 device reaches Home Assistant with nothing there to act on, and it answers "OK" having
-done nothing. Three automations hand those sentences back to the device that heard them. Add each one
-in Settings > Automations & scenes > Create automation > Edit in YAML.
+done nothing. Three automations hand those sentences back to the device that heard them. Each is also an importable
+blueprint: [Stop alarm or timer](../blueprints/automation/techo5/stop_alarm_by_voice.yaml),
+[Snooze an alarm](../blueprints/automation/techo5/snooze_alarm_by_voice.yaml) and
+[Set a reminder](../blueprints/automation/techo5/set_reminder_by_voice.yaml) (all of them are in
+[blueprints](../blueprints/README.md)). [Timers by voice](../blueprints/automation/techo5/timers_by_voice.yaml)
+answers everything the first one does and replaces it. Use a blueprint or a copy from here, not both, or
+both will answer. To paste one, add it in Settings > Automations & scenes > Create automation > Edit in YAML.
 
 The device stops a ring by itself as well, without these: while an alarm or timer rings, the wake
 word silences it, and a sentence that only asks to stop ("stop", "stop the alarm", "turn it off")
@@ -568,8 +574,9 @@ catches a sentence takes it from Home Assistant. So with nothing ringing, the fi
 the soonest timer itself: one of the device's own with `timer_cancel`, leaving out silent ones, or one
 of Home Assistant's by handing "cancel the timer" to Home Assistant. A ring that ended in the last 15
 seconds, to the wake word or to the device hearing "stop", still answers "Stopped." An automation made
-from an earlier copy of this one, or of the blueprint, answered "Stopped." with nothing ringing and
-left the timer running: replace it with this, or re-import the blueprint.
+from an earlier copy of this one, or of the [Stop alarm or timer](../blueprints/automation/techo5/stop_alarm_by_voice.yaml)
+blueprint, answered "Stopped." with nothing ringing and left the timer running: replace it with this,
+or re-import the blueprint.
 
 ```yaml
 alias: TECHO5 - stop alarm or timer by voice
@@ -699,6 +706,7 @@ actions:
     p: |2-
 
       {%- set raw = (trigger.slots.rest | default('')) | replace('A.M.','am') | replace('a.m.','am') | replace('P.M.','pm') | replace('p.m.','pm') | replace('A.M','am') | replace('a.m','am') | replace('P.M','pm') | replace('p.m','pm') | replace('AM','am') | replace('PM','pm') -%}
+      {%- set raw = raw | regex_replace('(?i)([0-9]) ?([ap]) m(?=[^a-z]|$)', '\\1 \\2m') | regex_replace('(?i)(^|[^0-9:.])([0-9]{1,2})([0-9]{2}) ?(am|pm)(?=[^a-z]|$)', '\\1\\2:\\3 \\4') | regex_replace('(?i)(^|[ ])(at|for|by) ([0-9]{1,2})([0-9]{2})(?=[^0-9a-z:]|$)', '\\1\\2 \\3:\\4') -%}
       {%- set whole = (trigger.sentence ~ ' ' ~ raw) | lower -%}
       {%- set clock = (raw | regex_findall('(?i)(?:^|[^0-9])([0-9]{1,2}(?:[.:-][0-9]{2})? ?(?:am|pm)|[0-9]{1,2}[.:-][0-9]{2}|noon|midnight)(?=[^0-9a-z]|$)') | first) if raw | regex_search('(?i)(?:^|[^0-9])([0-9]{1,2}(?:[.:-][0-9]{2})? ?(?:am|pm)|[0-9]{1,2}[.:-][0-9]{2}|noon|midnight)(?=[^0-9a-z]|$)') else '' -%}
       {%- set span = (raw | regex_findall('(?i)(?:^|[^a-z0-9])((?:[0-9]+|an?|one|two|three|four|five|ten|fifteen|twenty|thirty|half an?) ?(?:seconds?|secs?|minutes?|mins?|hours?|hrs?))(?=[^a-z]|$)') | first) if raw | regex_search('(?i)(?:^|[^a-z0-9])((?:[0-9]+|an?|one|two|three|four|five|ten|fifteen|twenty|thirty|half an?) ?(?:seconds?|secs?|minutes?|mins?|hours?|hrs?))(?=[^a-z]|$)') else '' -%}
@@ -768,10 +776,10 @@ consistent about how it writes a time: "8.14am", "8.14 a.m." and "8-18 AM" all t
 time of day or a length of time ("for 3 minutes", "in 20 minutes"), days with "weekly", "every" or
 "daily" ("every weekday", "weekly ... on Wednesday"), and the words to say, and it answers with what
 it set. It also catches "set a reminder...", which Home Assistant would otherwise take as a timer. A
-one-time reminder on a particular day ("for Tuesday at 6 PM") is not something the device can hold
-yet, and it says so. The reminder's action name comes from the
-device's name in Home Assistant (`esphome.<name>_reminder_set`); if you renamed the device there,
-put its action name in by hand.
+one-time reminder on a particular day ("for Tuesday at 6 PM") is one the device can hold, with `reminder_set`'s
+`days` as a date, but this automation doesn't set one yet, and it says so. The reminder's action name comes from the
+device's own name (`esphome.<name>_reminder_set`), so renaming the device in Home Assistant is fine,
+but a device whose name has letters outside a to z (Café) needs its action name put in by hand.
 
 ## Set, cancel and list alarms, and change the volume, by voice
 
@@ -785,10 +793,14 @@ digits or as words ("6:30" or "six thirty"); both work.
 
 To make the alarm repeat, say the days too: "set an alarm for 7:30 am on weekdays", "Monday to Friday",
 "on weekends", "every day", "Mondays and Thursdays". Days can also be left out ("every day except
-Sunday"). A named day repeats every week, because a device alarm has no way to hold a one-off date.
+Sunday"). A named day repeats every week: these don't set a one-off on a particular day yet, though
+`alarm_set` takes one, with `days` as a date.
 The importable [set an alarm by voice](../blueprints/automation/techo5/set_alarm_by_voice.yaml)
-blueprint is the maintained version of the first automation and reads all of these; the shorter copy
-below sets a one-time alarm.
+blueprint is the maintained version of the first automation and reads all of these, and a time said
+as "half past six" or "quarter to seven"; the shorter copy below sets a one-time alarm and reads a
+time said as digits or as plain numbers ("six thirty"). The second automation is the same as the
+[cancel or list alarms by voice](../blueprints/automation/techo5/cancel_or_list_alarms_by_voice.yaml)
+blueprint.
 
 ```yaml
 alias: TECHO5 - set an alarm by voice
@@ -866,26 +878,41 @@ actions:
         {{ trigger.device_id is not none and
            device_entities(trigger.device_id) | select('search', 'stop_alarm') | list | count > 0 }}
       node: "{{ device_attr(trigger.device_id, 'name') | slugify if techo5 else '' }}"
-      spoken: "{{ (trigger.slots.when | default('')) | lower | replace('.', '') | trim }}"
+      spoken: "{{ (trigger.slots.when | default('')) | lower | trim }}"
       everything: "{{ 'all' in trigger.sentence | lower or 'alarms' in trigger.sentence | lower }}"
-      pm: "{{ 'pm' in spoken or 'p m' in spoken }}"
-      am: "{{ 'am' in spoken or 'a m' in spoken }}"
-      nums: >-
-        {%- set w = {'one':1,'two':2,'three':3,'four':4,'five':5,'six':6,'seven':7,'eight':8,'nine':9,'ten':10,'eleven':11,'twelve':12,'thirteen':13,'fourteen':14,'fifteen':15,'sixteen':16,'seventeen':17,'eighteen':18,'nineteen':19,'twenty':20,'thirty':30,'forty':40,'fifty':50,'oh':0,'o':0} -%}
-        {%- set ns = namespace(n=[], tens=false) -%}
-        {%- for t in spoken | regex_findall('[a-z]+|[0-9]+') -%}
-          {%- if t.isdigit() -%}{%- set ns.n = ns.n + [t | int] -%}{%- set ns.tens = false -%}
-          {%- elif t in w -%}
-            {%- set v = w[t] -%}
-            {%- if ns.tens and v > 0 and v < 10 -%}{%- set ns.n = ns.n[:-1] + [ns.n[-1] + v] -%}{%- set ns.tens = false -%}
-            {%- else -%}{%- set ns.n = ns.n + [v] -%}{%- set ns.tens = v in [0, 20, 30, 40, 50] -%}{%- endif -%}
+      c: |-
+        {%- set s = ' ' ~ spoken ~ ' ' -%}
+        {%- set s = s | replace('.', '') | replace(',', ' ') | replace(':', ' ') | replace('-', ' ') | replace("o'clock", ' ') | replace('oclock', ' ') | replace(' a m ', ' am ') | replace(' p m ', ' pm ') -%}
+        {%- set W = {'zero':0,'one':1,'two':2,'three':3,'four':4,'five':5,'six':6,'seven':7,'eight':8,'nine':9,'ten':10,'eleven':11,'twelve':12,'thirteen':13,'fourteen':14,'fifteen':15,'sixteen':16,'seventeen':17,'eighteen':18,'nineteen':19,'twenty':20,'thirty':30,'forty':40,'fifty':50} -%}
+        {%- set ns = namespace(n=[], tens=false, ap='', rel=0, to=false, toat=-1) -%}
+        {%- for t0 in s.split() -%}
+          {%- set t = t0 -%}
+          {%- if t | length > 2 and t[-2:] in ['am','pm'] and t[:-2] | regex_match('^[0-9]+$') -%}{%- set ns.ap = t[-2:] -%}{%- set t = t[:-2] -%}{%- endif -%}
+          {%- if t | regex_match('^[0-9]+$') -%}{%- set ns.n = ns.n + [t | int] -%}{%- set ns.tens = false -%}
+          {%- elif t in W -%}{%- set v = W[t] -%}
+            {%- if ns.tens and 1 <= v <= 9 and ns.n -%}{%- set ns.n = ns.n[:-1] + [ns.n[-1] + v] -%}{%- set ns.tens = false -%}
+            {%- else -%}{%- set ns.n = ns.n + [v] -%}{%- set ns.tens = v in [20,30,40,50] -%}{%- endif -%}
+          {%- elif t in ['am','pm'] -%}{%- set ns.ap = t -%}
+          {%- elif t == 'noon' -%}{%- if ns.to -%}{%- set ns.n = ns.n + [12] -%}{%- set ns.ap = 'am' -%}{%- else -%}{%- set ns.n = ns.n if ns.n else [12] -%}{%- set ns.ap = 'pm' -%}{%- endif -%}
+          {%- elif t == 'midnight' -%}{%- if ns.to -%}{%- set ns.n = ns.n + [12] -%}{%- set ns.ap = 'pm' -%}{%- else -%}{%- set ns.n = ns.n if ns.n else [12] -%}{%- set ns.ap = 'am' -%}{%- endif -%}
+          {%- elif t == 'half' -%}{%- set ns.rel = 30 -%}
+          {%- elif t == 'quarter' -%}{%- set ns.rel = 15 -%}
+          {%- elif t in ['to','till','til','before'] -%}{%- set ns.tens = false -%}{%- if ns.n or ns.rel -%}{%- set ns.to = true -%}{%- if ns.toat < 0 -%}{%- set ns.toat = ns.n | count -%}{%- endif -%}{%- endif -%}
+          {%- elif t == 'morning' and not ns.ap -%}{%- set ns.ap = 'am' -%}
+          {%- elif t in ['afternoon','evening','tonight','night'] and not ns.ap -%}{%- set ns.ap = 'pm' -%}
           {%- endif -%}
         {%- endfor -%}
-        {{- ns.n -}}
-      # Speech-to-text can write 6:45 as "645": one number past 99 is the hour and the minutes.
-      n: "{{ [nums[0] // 100, nums[0] % 100] + nums[1:] if nums and nums[0] >= 100 else nums }}"
-      h: "{{ n[0] | int(-1) if n else -1 }}"
-      m: "{{ n[1] | int(0) if n | count > 1 else 0 }}"
+        {%- set n = ns.n -%}
+        {%- if n and n[0] >= 100 -%}{%- set n = [n[0] // 100, n[0] % 100] + n[1:] -%}{%- endif -%}
+        {%- set h = n[0] if n else -1 -%}
+        {%- set mm = n[1] if n | count > 1 else 0 -%}
+        {%- if ns.rel and n -%}{%- if ns.to -%}{%- set mm = 60 - ns.rel -%}{%- set h = h - 1 if h > 1 else 12 -%}{%- else -%}{%- set mm = ns.rel -%}{%- endif -%}
+        {%- elif ns.to and ns.toat == 1 and n | count == 2 and 1 <= n[0] <= 59 and 1 <= n[1] <= 23 -%}{%- set mm = 60 - n[0] -%}{%- set h = n[1] - 1 if n[1] > 1 else 12 -%}{%- endif -%}
+        {{ {'h': h if 0 <= h <= 23 and 0 <= mm <= 59 else -1, 'm': mm, 'ap': ns.ap} }}
+      pm: "{{ c.ap == 'pm' }}"
+      am: "{{ c.ap == 'am' }}"
+      h: "{{ c.h }}"
+      m: "{{ c.m }}"
       hh: "{{ h + 12 if pm and h < 12 else (0 if am and h == 12 else h) }}"
       # With no AM or PM, "the 6 alarm" matches 6:00 AM and 6:00 PM.
       times: >-
@@ -989,22 +1016,24 @@ actions:
 mode: queued
 ```
 
-Like the two above, each one finds the device that heard the sentence, so one of each covers every
-TECHO5 device in the house. The volume one works for any voice satellite that has its own media
+Like the stop, snooze and reminder automations above, each of these three finds the device that heard
+the sentence, so one of each covers every TECHO5 device in the house. The volume one works for any voice satellite that has its own media
 player. "Cancel the alarm" cancels
 the only alarm there is, or lists them and asks which when there are several; "cancel all alarms"
 cancels every one; "cancel the 6 AM alarm" cancels the ones at that time. Reminders are never
 canceled by these. These sentences now belong to the automations wherever they are said, so from the
 Home Assistant app, which has no alarms or speaker of its own, they answer by saying which device
-to ask. The alarm actions' names come from the device's name in
-Home Assistant (`esphome.<name>_alarm_set`); if you renamed the device there, put its action name in
-by hand.
+to ask. The alarm actions' names come from the device's own
+name (`esphome.<name>_alarm_set`), so renaming the device in Home Assistant is fine, but a device whose
+name has letters outside a to z (Café) needs its action names put in by hand.
 
 ## Delete an alarm
 
 In YAML, refer to this action as `esphome.<node>_alarm_delete`.
 
-Deletes every device alarm at the given time. Fails if none is found.
+Deletes every device alarm at the given time. Reminders at that time are left alone, as
+`alarm_turn_off` leaves them; [`alarm_delete_id`](#delete-one-alarm-by-its-id) deletes a reminder.
+Fails if no alarm is found.
 
 ### time (Required)
 
@@ -1055,7 +1084,7 @@ alarm on the screen. An alarm that is off keeps its time, days and label and doe
 turning it off drops its snooze. Fails if no alarm matches. To switch one alarm by its `id`, use
 [`alarm_turn_off_id` and `alarm_turn_on_id`](#turn-an-alarm-off-or-on-by-its-id).
 
-### time
+### time (Required)
 
 *string*
 
@@ -1090,7 +1119,7 @@ In YAML, refer to these actions as `esphome.<node>_alarm_turn_off_id` and
 The same as [`alarm_turn_off` and `alarm_turn_on`](#turn-an-alarm-off-or-on), for the one alarm an
 `id` names. Fails if no alarm has that id.
 
-### id
+### id (Required)
 
 *string*
 
@@ -1227,7 +1256,8 @@ response_variable: listing
 ```
 
 The answer looks like this. Times are in the device's time zone; `next` is empty for an alarm that
-is off or will not ring again.
+is off or will not ring again. An alarm or reminder for a particular day also has `date` (`2026-09-29`),
+and its `days` reads that day (`Mon, Sep 29`). A timer an add-on set also has `owner`.
 
 ```yaml
 ringing: null            # or {label: "Wake up", since: "2026-09-24T06:45:00-05:00", kind: alarm}
@@ -1482,8 +1512,8 @@ stand-in there, and dashboards, automations and voice see it beside Home Assista
   add-on's timers: they belong to the add-on and are not kept over a restart.
 
 The device adds the stand-ins through actions, which needs **Allow the device to perform Home Assistant
-actions** on in the device's ESPHome options (Settings > Devices & services > ESPHome > the device >
-Configure). There is no setting on the device for it: the device cannot tell whether that is on, so it
+actions** on in the device's ESPHome options (**Settings → Devices & services → ESPHome → the device →
+Configure**). There is no setting on the device for it: the device cannot tell whether that is on, so it
 asks once per connection, when it first has a timer of its own. With actions off, Home Assistant does
 not answer and raises one repair saying how to turn them on; the device then leaves its timers out of
 the list until Home Assistant connects again. Nothing is asked while the device has no timers of its
@@ -1656,7 +1686,7 @@ recorder's, and go2rtc's streams (`go2rtc:name`).
 
 ### seconds (Required)
 
-*int*
+*integer*
 
 How long the grid stays up, an hour at most from this action; 0 for 30 seconds. A grid opened on the device stays for its Camera time on screen, "Until tapped" too.
 
@@ -1703,9 +1733,9 @@ How long to show it for. `0` means the default, 30 seconds.
 
 *string*
 
-Whether to play the camera's audio with the view: `on` or `off`, or `muted` to have it come up
-silent with **Unmute** on the view. Anything else — an empty string included — leaves it to the
-device's own **Camera sound** setting, off on a new device.
+Whether to play the camera's audio with the view: `on` (or `true`, `yes`, `1`) or `off` (or `false`,
+`no`, `0`), or `muted` to have it come up silent with **Unmute** on the view. Anything else — an empty
+string included — leaves it to the device's own **Camera sound** setting, off on a new device.
 
 `muted` is for a doorbell put up on every screen: no room hears the street unasked, and whoever walks
 up to one device can listen in on that one alone. The stream is asked for and kept coming, silenced,
@@ -1815,7 +1845,7 @@ runs out or **Cancel** is tapped; then the action fails with `no code was read`.
 
 ### seconds (Required)
 
-*int*
+*integer*
 
 How long the page waits for a code, at most 25 seconds (Home Assistant gives up on an answer after
 30). `0` is 20 seconds.
@@ -1945,7 +1975,7 @@ comes up, and once more as it goes.
 | `action` | The `id` of the button that was tapped, with `event: action`; `""` on every other event |
 | `id` | The notification's own, unique on its device: the numbers count up from a random start each time the device starts, so one from before a restart is very unlikely to come again. Pair it with `device` |
 | `tag` | The `tag` the call passed, `""` for none |
-| `kind` | `text` for `notify`, `notify_buttons` and `notify_critical`, `picture` for `notify_picture` |
+| `kind` | `text` for `notify`, `notify_sized`, `notify_buttons` and `notify_critical`, `picture` for `notify_picture` and `notify_picture_sized` |
 | `title` | The title as shown (clipped), `""` for none |
 | `message` | The message as shown (clipped), `""` for none |
 | `device` | The device's own name, as set on the device (`Kitchen`), not the node in the action's name (`kitchen`). A name given to the device in Home Assistant's own settings is not seen by the device, so the event still carries the device's own |
@@ -1995,8 +2025,8 @@ data:
 
 There is no "all devices" action. Each device shows what it is sent, so a script that calls every
 device's action does it, and an automation calls the script once. (To say words on every other
-device at once, see [Announce to the house](#announce-to-the-house); a Dot chimes there rather than
-speaking the text.)
+device at once, see [Announce to the house](#announce-to-the-house); every device, a Dot included,
+chimes and has Home Assistant say the text.)
 
 ```yaml
 script:
@@ -2054,9 +2084,9 @@ its time runs out. It chimes, speaks, replaces and reports exactly as `notify` d
 > by the device itself, from Home Assistant's REST API, with the URL and long-lived access token that
 > [Connect the device to Home Assistant](#connect-the-device-to-home-assistant)
 > (`esphome.<node>_home_assistant`) stores. The ESPHome connection Home Assistant uses to reach the
-> device carries no token the other way. Until that action has been called on the device, the
-> notification still comes up, with its words, but with `hass: no access configured` in place of the
-> picture. Only an `http(s)://` address on another server works without it.
+> device carries no token the other way. Until the device has that access, from **Connect to Home Assistant** on its setup page or from
+> that action, the notification still comes up, with its words, but with `hass: no access configured`
+> in place of the picture. Only an `http(s)://` address on another server works without it.
 >
 > Home Assistant requires every argument on every call. To leave one out, pass `""` (or `0` for
 > `seconds`).
@@ -2335,10 +2365,12 @@ alarm does: a repeating three-note tone, the light ring pulsing and music ducked
 - **Quieting leaves the card up.** Only a button answers it: the tap fires the event with
   `event: action`, and the notification ends. An automation can also take it down with
   [`notify_clear`](#take-a-notification-down), or let `seconds` run out.
-- **Nothing takes its place but another critical one.** A notification that comes while it is up
-  waits, the latest one only, and shows without its chime once the critical one goes. One that is
-  replaced while waiting reports `replaced`. A picture notification is refused while one is up: it is
-  not shown, and the device's log says *a critical notification is up*. (Home Assistant reports the
+- **While it rings, nothing takes its place but another critical one.** A notification that comes
+  while it rings waits, the latest one only, and shows without its chime as soon as the ring stops
+  (quieted, rung out or answered); one sent after that replaces the card as any notification does.
+  One that is replaced while waiting reports `replaced`. A picture notification is refused while it
+  rings: it is not shown, and the device's log says *a critical notification is ringing; the picture
+  is not shown over it*. (Home Assistant reports the
   call as done either way, since an ESPHome action does not carry an error back.)
 - **Sound.** There is no `chime` and no `speak`: the ring is the sound.
 - **A Dot** has no screen and no buttons. It rings. The stop word or the action button ends the
@@ -2649,9 +2681,13 @@ on the device's setup page, which is easier for a long key. See [Dashboards](das
 
 ### address (Required)
 
+*string*
+
 The server's address and port, like `192.168.1.20:9555`.
 
 ### key (Required)
+
+*string*
 
 The key the server was started with (`DASHCAST_KEY`).
 
@@ -2663,6 +2699,8 @@ Which dashboard the screen shows, as its path in Home Assistant's address bar. T
 **Dashboard to show** list sets the same thing, and is usually easier. See [Dashboards](dashboards.md).
 
 ### path (Can be empty)
+
+*string*
 
 `lovelace/0`, `dashboard-kitchen/lights`, `energy`, … Empty is the Rooms dashboard when drawn, and
 the default dashboard when streamed.
@@ -2769,9 +2807,13 @@ an OBS scene or start the stream with it. Show only. See [TECHO5 Deck](deck.md).
 
 ### page (Required)
 
+*integer*
+
 The page, counting from 1.
 
 ### button (Required)
+
+*integer*
 
 The button on that page, counting from 1, row by row: on a 4-across deck the second row starts at 5.
 
@@ -2779,7 +2821,7 @@ The button on that page, counting from 1, row by row: on a 4-across deck the sec
 
 In YAML, refer to this action as `esphome.<node>_play_video`.
 
-Plays a video full screen, with its sound, in place of any video already playing. Show and Spot,
+Plays a video full screen, with its sound, in place of any video already playing. On the Show, Spot, Skylight Calendar and Panel app,
 and only while the **Video** switch is on. See [Video](video.md).
 
 ### url (Required)
@@ -3048,10 +3090,12 @@ The station's name.
 
 ## Play rain sounds by voice
 
-The device has no sounds of its own to fall asleep to. What it does is leave "play the sounds of
-rain" alone, so the sentence isn't taken as a weather question, and name a sound file on the
-now-playing page. The sound itself comes from Home Assistant. This automation plays a free online
-rain stream on the TECHO5 device that heard the sentence, so there is no file to host. Add it in
+The device makes sounds of its own to fall asleep to, rain among them: the **White noise layer 1**
+and **White noise layer 2** selects ([Sleep sounds](setup.md#5-music)), with nothing to stream or host.
+It also leaves "play the sounds of rain" alone, so the sentence isn't taken as a weather question,
+and names a sound file on the now-playing page. For a recording or a stream instead, the sound comes
+from Home Assistant: this automation plays a free online rain stream on the TECHO5 device that heard
+the sentence, so there is no file to host. Add it in
 Settings > Automations & scenes > Create automation > Edit in YAML.
 
 ```yaml
@@ -3116,7 +3160,7 @@ Sets the Home Assistant media source the idle-screen slideshow shows photos from
 as the screen's own folder picker. Screen devices only. Whether the photos show behind the ordinary
 clock (Background mode) or take over the whole screen after a wait (Screensaver mode), and options
 like shuffle, subfolders and time per photo, are set separately as entities
-(`select.<node>_slideshow`, `switch.<node>_slideshow_shuffle`, `number.<node>_slideshow_interval`,
+(`select.<node>_slideshow`, `switch.<node>_slideshow_shuffle`, `number.<node>_slideshow_time_per_photo`,
 and so on), not by this action. Needs `home_assistant` set up first, or no photos will show. The
 screensaver is put up and taken down by two buttons, `button.<node>_show_screensaver` and
 `button.<node>_hide_screensaver`; [the slideshow setup](setup.md#2-photos) has an automation
@@ -3166,9 +3210,9 @@ actions:
 Screen devices also expose these entities alongside `sensor.<node>_slideshow_folder`:
 
 - `text.<node>_slideshow_source` (**Slideshow source**, configuration): the primary source ID directly. Setting it has the same effect as calling `home_slideshow` (and sending the current source again rescans it).
-- `text.<node>_slideshow_sources` (**Slideshow extra sources**, configuration): comma-separated additional source IDs gathered alongside the primary source into one shared slideshow. Longer lists are kept from the setup page under **Screen → Photo source** (**Add this folder too**): when the stored list exceeds Home Assistant's 255-character text limit, the entity shows as much as fits ending with `…` and ignores Home Assistant echoing that shortened value back.
+- `text.<node>_slideshow_extra_sources` (**Slideshow extra sources**, configuration): comma-separated additional source IDs gathered alongside the primary source into one shared slideshow. Longer lists are kept from the setup page under **Screen → Photo source** (**Add this folder too**): when the stored list exceeds Home Assistant's 255-character text limit, the entity shows as much as fits ending with `…` and ignores Home Assistant echoing that shortened value back.
 - `text.<node>_slideshow_exclude` (**Slideshow exclude**, configuration): comma-separated folder paths to leave out of each source's walk. Changing it saves and rescans right away. Home Assistant limits `text` entities to 255 characters; longer lists are kept from the setup page under **Screen → Photo source** — when truncated with `…`, an echoed shortened value from Home Assistant is ignored so the full list is never cut down.
-- `switch.<node>_slideshow_memories` (**Slideshow on this day**, configuration): enables "On this day" memories with collages (first run after 05:00 local time and about once an hour, using dates from filenames, folder paths, or Immich listings without opening image files).
+- `switch.<node>_slideshow_on_this_day` (**Slideshow on this day**, configuration): enables "On this day" memories with collages (first run after 05:00 local time and about once an hour, using dates from filenames, folder paths, or Immich listings without opening image files).
 - `sensor.<node>_slideshow_scan` (**Slideshow scan**, diagnostic): what the last completed scan found across all configured sources — total photos seen, folders walked, folders left out (excluded, hidden, and NAS system folders), and when it finished (for example, `8,412 photos in 212 folders, 3 folders left out, scanned 14:05`).
 
 Long-pressing a slideshow photo on the screen opens a sheet to **Hide this photo** or **Hide this folder** (moving on at once and skipping it in future scans); hidden items are listed and can be unhidden on the setup page under **Screen → Photo source**.
@@ -3213,7 +3257,7 @@ In YAML, refer to this action as `esphome.<node>_recordings`.
 
 Returns the IDs of the voice-turn recordings currently kept on the device, most recent first, so
 Home Assistant can offer them for playback. The device keeps 0–10 of them per assistant (set with
-the "keep recordings" number entity; off by default). This action answers with data — call it with
+the **Recordings kept** number of each assistant; off by default). This action answers with data — call it with
 a `response_variable` rather than as a plain fire-and-forget action.
 
 Takes no parameters.
@@ -3405,7 +3449,7 @@ throw the old one away. Either way every paired phone has to scan the pairing co
 > encrypted the key crosses the network in the clear. Give the device's ESPHome link an encryption key
 > first. The key is an action argument, not an entity state, so Home Assistant does not keep it.
 
-### key
+### key (Can be empty)
 
 *string*
 
@@ -3627,7 +3671,8 @@ fires the same `esphome.techo5_phone` events, with `kind: intercom`.
 
 *string*
 
-The name of the device to call, as it shows in Home Assistant ("Kitchen"). Capitals do not matter.
+The name of the device to call, as it has in TECHO5 ("Kitchen"), not a name given to it in Home Assistant.
+Capitals do not matter.
 The device has to be on and on the same network; the call fails at once if it is not found.
 
 ```yaml
@@ -3698,8 +3743,9 @@ In YAML, refer to this action as `esphome.<node>_announce_house`.
 Says something on every other TECHO5 device in the house. What it does depends on whether you
 give it words:
 
-- **With `text`**, it speaks those words. Devices with a screen show them; a Dot chimes and stays
-  quiet, since it has no way to read them aloud.
+- **With `text`**, it speaks those words. Devices with a screen show them, and every device, a Dot
+  included, chimes and then has Home Assistant say them on its speaker (this needs **Allow the device
+  to perform Home Assistant actions** on each device; without it there is only the chime and the screen).
 - **With no `text`**, it opens the device's microphone, plays a tone, and sends what is said as
   audio. That is the announcement people mean: your own voice in every room, recorded on one
   device and played on the others.

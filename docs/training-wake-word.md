@@ -54,7 +54,11 @@ This is optional, and the biggest gain:
 - **Your device's clips.** Turn on **Keep wake clips** on the device
   ([Wake word clips](setup.md#wake-word-clips)), use it for a while, then copy the clips off (the
   `wake_clips` and `wake_clip_audio` actions, or SSH) into a folder and import it under **Real
-  voices**, **Device clips**. wakesmith reads the score and time from the `.json` beside each clip,
+  voices**, **Device clips**. Or have the device send each new clip to wakesmith itself: create a token
+  under **Device upload** in wakesmith and set **Send wake clips to** to **wakesmith**
+  ([Sending clips to a trainer](setup.md#sending-clips-to-a-trainer)). With that set, **Record wake word**
+  on the device also sends wakesmith a counted run of takes of the word
+  ([Record wake word](setup.md#record-wake-word)). wakesmith reads the score and time from the `.json` beside each clip,
   transcribes them, and asks you about the ones only a person can judge. The clips your current
   model got wrong are the best training a new one can have.
 
@@ -252,7 +256,9 @@ These recordings are your own voices. Keep them on your own machine.
 
 microWakeWord trains on spectrogram features, not on the audio itself. This step mixes room echo,
 background sound and level changes into each sample and saves the result. Here it is for the
-synthetic samples; the same script with `input_directory` pointing at your takes makes theirs.
+synthetic samples; the same script with `input_directory` pointing at your takes, and `out` set to a folder of their
+own (`takes_augmented_features`, say), makes theirs. Add that folder to the YAML in step 6 as a
+feature set of its own, with `truth: true`.
 
 ```python
 import os
@@ -287,7 +293,7 @@ For your own takes we used:
 
 ### 6. Train
 
-A YAML file lists the feature sets, each with its weight:
+A YAML file, `training_parameters.yaml` (the name the train command below reads), lists the feature sets, each with its weight:
 
 - `truth: true` for wake word sets, `false` for negatives;
 - `sampling_weight` for how often a set is drawn;
@@ -395,9 +401,10 @@ it out as `my_word.tflite` and write `my_word.json` beside it:
 
 Then load it as [A wake word of your own](setup.md#a-wake-word-of-your-own) describes:
 
-1. Put both files in Home Assistant's `custom_wake_words` folder.
-2. Restart Home Assistant.
-3. Pick the word in the device's **Wake word** list.
+1. On the device's setup page, **Voice**, **Wake words of your own**, choose both files and
+   **Add wake word**. (Or put both in the `custom_wake_words` folder in Home Assistant's config
+   folder, and restart Home Assistant.)
+2. Pick the word in the device's **Wake word** list.
 
 ## Thanks
 

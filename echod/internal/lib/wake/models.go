@@ -29,12 +29,19 @@ const (
 	FeatureStep = 10
 )
 
+// AddonPrefix is the wake word id prefix reserved for words registered by add-ons (wake1,
+// pkg/addonapi.WakePrefix). Built-in, uploaded, and Home Assistant custom wake words never use it.
+const AddonPrefix = "addon_"
+
 // Kind is which engine runs a wake word.
 type Kind string
 
 const (
 	KindOpenWakeWord  Kind = "openwakeword"
 	KindMicroWakeWord Kind = "microwakeword"
+	// KindAddon is a wake word detected by a running add-on over the mic1 stream rather than by
+	// TECHO5's own local TFLite engine.
+	KindAddon Kind = "addon"
 )
 
 type Model struct {
@@ -72,6 +79,13 @@ type Model struct {
 	// Retired is whether this file is an earlier image's word that is no longer offered for new choices
 	// (image.go): kept only while the device already has it chosen.
 	Retired bool
+
+	// Addon is the add-on id that registered this wake word when Kind is KindAddon.
+	Addon string
+
+	// Tail reports whether Home Assistant wake word audio for this add-on word waits for a short
+	// trailing window after the reported wake end instead of slicing strictly at the end sample.
+	Tail bool
 }
 
 // manifest is the JSON that ships beside a model, as Home Assistant serves it from

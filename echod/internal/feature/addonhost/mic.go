@@ -11,6 +11,7 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/feature/mute"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/phone"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/ring"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/takes"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/talkback"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/voice"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/mic"
@@ -42,12 +43,14 @@ var MicListeningChanged hook.Hook[struct{}]
 
 // micDevice is the hardware and feature boundary for room audio, swapped by tests.
 type micDevice struct {
-	listen      func(name string) (<-chan []int16, func())
-	muted       func() bool
-	watchMuted  func(func(bool))
-	softwareCut func() bool
-	// callBusy is whether a phone call, Drop In or intercom (phone), or a talk through a camera
-	// (talkback) has the microphones: a conversation is not the room an add-on was allowed to hear.
+	listen        func(name string) (<-chan []int16, func())
+	listenStamped func(name string) (<-chan mic.StampedFrame, func())
+	muted         func() bool
+	watchMuted    func(func(bool))
+	softwareCut   func() bool
+	// callBusy is whether a phone call, Drop In or intercom (phone), a talk through a camera
+	// (talkback), or wake word take recording (takes) has the microphones: private recordings and
+	// conversations are not the room an add-on was allowed to hear.
 	callBusy       func() bool
 	speakerPlaying func() bool
 	voiceTurn      func() bool
@@ -89,6 +92,9 @@ func (h *Host) startMic() {
 		listen: func(name string) (<-chan []int16, func()) {
 			return mic.Get().Listen(name)
 		},
+		listenStamped: func(name string) (<-chan mic.StampedFrame, func()) {
+			return mic.Get().ListenStamped(name)
+		},
 		muted: func() bool {
 			// Fail closed: if the mute state cannot be read, treat the microphones as muted.
 			on, err := mute.Get().Muted()
@@ -98,9 +104,7 @@ func (h *Host) startMic() {
 			mute.Get().Changed.Listen(fn)
 		},
 		softwareCut: privacy.SoftwareCut,
-		callBusy: func() bool {
-			return phone.Get().Busy() || talkback.Get().Busy()
-		},
+		callBusy:    micCallBusy,
 		speakerPlaying: func() bool {
 			return speaker.Get().Sounding() || speaker.Sound().Busy() || ring.IsSounding()
 		},
@@ -160,9 +164,7 @@ func (h *Host) micActiveChanged(ids []string) {
 	slices.Sort(displayNames)
 
 	var oldStop func()
-	var listen func(string) (<-chan []int16, func())
 	var dev micDevice
-	var startTap bool
 	var sensor *esphome.BinarySensor
 	var namesSensor *esphome.TextSensor
 
@@ -172,11 +174,20 @@ func (h *Host) micActiveChanged(ids []string) {
 	namesSensor = h.mic.namesSensor
 	if len(ids) > 0 && h.mic.stopTap == nil {
 		dev = h.mic.dev
-		listen = dev.listen
-		startTap = listen != nil
-		if startTap {
+		if dev.listenStamped != nil {
 			done := make(chan struct{})
-			frames, unlisten := listen("add-on mic")
+			frames, unlisten := dev.listenStamped("add-on mic")
+			var once sync.Once
+			h.mic.stopTap = func() {
+				once.Do(func() {
+					close(done)
+					unlisten()
+				})
+			}
+			safe.Go("add-on mic tap", func() { h.runStampedMicTap(frames, done, dev) })
+		} else if dev.listen != nil {
+			done := make(chan struct{})
+			frames, unlisten := dev.listen("add-on mic")
 			var once sync.Once
 			h.mic.stopTap = func() {
 				once.Do(func() {
@@ -206,12 +217,23 @@ func (h *Host) micActiveChanged(ids []string) {
 	MicListeningChanged.Emit(struct{}{})
 }
 
-// micCallTail is how long after a call or a talk through a camera ends that frames are still held
-// back: those captured in its last moments may still be waiting in the tap's buffer.
+// micCallTail is how long after a call, camera talk-back, or takes recording ends that frames are
+// still held back: those captured in its last moments may still be waiting in the tap's buffer.
 var micCallTail = time.Second
+
+var (
+	micPhoneBusy    = func() bool { return phone.Get().Busy() }
+	micTalkbackBusy = func() bool { return talkback.Get().Busy() }
+	micTakesHolding = func() bool { return takes.Get().Holding() }
+)
+
+func micCallBusy() bool {
+	return micPhoneBusy() || micTalkbackBusy() || micTakesHolding()
+}
 
 func (h *Host) runMicTap(frames <-chan []int16, done <-chan struct{}, d micDevice) {
 	var callQuietUntil time.Time
+	var draining bool
 	for {
 		select {
 		case <-done:
@@ -223,31 +245,74 @@ func (h *Host) runMicTap(frames <-chan []int16, done <-chan struct{}, d micDevic
 			if len(frame) != addonapi.MicFrameSamples {
 				continue
 			}
-			// No frame while a call, Drop In, intercom or a talk through a camera is up, from its first
-			// ring to its end: an add-on hears the room, never a conversation. Checked first, so the
-			// tail after it is kept even when the call ended under mute or a software cut.
-			if d.callBusy != nil && d.callBusy() {
-				callQuietUntil = time.Now().Add(micCallTail)
+			if flags, send := micFrameFlags(d, &callQuietUntil); !send {
+				if !draining {
+					h.srv.MicDrain()
+					draining = true
+				}
 				continue
+			} else {
+				draining = false
+				h.srv.PushMicFrame(frame, flags)
 			}
-			// Enforce both SoftwareCut (including transient privacy.Hush) and mute state before
-			// forwarding any frame, so zero frames — not even zeroed frames — ever leave while cut.
-			if (d.softwareCut != nil && d.softwareCut()) || (d.muted != nil && d.muted()) {
-				continue
-			}
-			if time.Now().Before(callQuietUntil) {
-				continue
-			}
-			var flags uint16
-			if d.speakerPlaying != nil && d.speakerPlaying() {
-				flags |= addonapi.MicFlagSpeakerPlaying
-			}
-			if d.voiceTurn != nil && d.voiceTurn() {
-				flags |= addonapi.MicFlagVoiceTurn
-			}
-			h.srv.PushMicFrame(frame, flags)
 		}
 	}
+}
+
+func (h *Host) runStampedMicTap(frames <-chan mic.StampedFrame, done <-chan struct{}, d micDevice) {
+	var callQuietUntil time.Time
+	var draining bool
+	for {
+		select {
+		case <-done:
+			return
+		case sf, ok := <-frames:
+			if !ok {
+				return
+			}
+			if len(sf.Samples) != addonapi.MicFrameSamples {
+				continue
+			}
+			if flags, send := micFrameFlags(d, &callQuietUntil); !send {
+				if !draining {
+					h.srv.MicDrain()
+					draining = true
+				}
+				continue
+			} else {
+				draining = false
+				h.srv.PushMicFrameAt(sf.Samples, flags, sf.SamplePos, sf.At)
+			}
+		}
+	}
+}
+
+// micFrameFlags checks all privacy and call gates before a frame may leave for add-ons, updating
+// callQuietUntil so frames captured at the tail of a call or talk-back are held back too.
+func micFrameFlags(d micDevice, callQuietUntil *time.Time) (uint16, bool) {
+	// No frame while a call, Drop In, intercom or a talk through a camera is up, from its first
+	// ring to its end: an add-on hears the room, never a conversation. Checked first, so the
+	// tail after it is kept even when the call ended under mute or a software cut.
+	if d.callBusy != nil && d.callBusy() {
+		*callQuietUntil = time.Now().Add(micCallTail)
+		return 0, false
+	}
+	// Enforce both SoftwareCut (including transient privacy.Hush) and mute state before
+	// forwarding any frame, so zero frames — not even zeroed frames — ever leave while cut.
+	if (d.softwareCut != nil && d.softwareCut()) || (d.muted != nil && d.muted()) {
+		return 0, false
+	}
+	if time.Now().Before(*callQuietUntil) {
+		return 0, false
+	}
+	var flags uint16
+	if d.speakerPlaying != nil && d.speakerPlaying() {
+		flags |= addonapi.MicFlagSpeakerPlaying
+	}
+	if d.voiceTurn != nil && d.voiceTurn() {
+		flags |= addonapi.MicFlagVoiceTurn
+	}
+	return flags, true
 }
 
 // MicListening reports whether any add-on is actively receiving room audio right now (for the

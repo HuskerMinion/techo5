@@ -207,6 +207,10 @@ type Player struct {
 	// ramp is the levels the last period ended at, the write loop's alone.
 	ramp rampLevels
 
+	// topLim holds loud, steady speaker output under topLimitCeiling at steps 29 and 30 on radar
+	// (top_limit.go), the write loop's alone.
+	topLim topLimiter
+
 	// tuneDelay is how late the tuning lets its input out; tuneLate is that while the tuning plays and
 	// upLate the upsampler's, both in nanoseconds (lateBy).
 	tuneDelay time.Duration
@@ -1353,6 +1357,12 @@ func (p *Player) fill(buf []byte) {
 		}
 	}
 
+	minStep := topLimitStep()
+	topLimit := speaker && minStep > 0 && step >= minStep
+	if !speaker {
+		p.topLim.reset()
+	}
+
 	for i, j := 0, 0; i < period*Channels; i, j = i+Channels, j+1 {
 		var l, r int32
 		if i < len(chunk) {
@@ -1421,6 +1431,9 @@ func (p *Player) fill(buf []byte) {
 		binary.LittleEndian.PutUint16(buf[(i+1)*2:], uint16(limit(float32(r)*OutputBoost*k)))
 	}
 	if !tuned {
+		if (topLimit && drain) || !p.topLim.idle() {
+			p.topLim.processS16Stereo(buf, topLimit)
+		}
 		return
 	}
 
@@ -1450,6 +1463,25 @@ func (p *Player) fill(buf []byte) {
 				chain.Process(p.lanes[i])
 			}
 		}
+	}
+	// On radar at steps 29 and 30, hold loud sustained output under topLimitCeiling after the EQ,
+	// the vendor MBCL limiter, and the +3 dB output trim, and before the samples go out to the DAC
+	// and the software echo reference (top_limit.go).
+	if topLimit || !p.topLim.idle() {
+		// The post gain is folded into every lane that goes out, so a stereo output's right lane
+		// never loses it. The limiter itself holds lane 0 only: it runs on radar, which is mono.
+		if from.post != 1 || post != 1 {
+			for i := range p.lanes {
+				if i > 0 && !stereo {
+					break
+				}
+				for j := range p.lanes[i] {
+					p.lanes[i][j] *= ramped(from.post, post, j)
+				}
+			}
+			from.post, post = 1, 1
+		}
+		p.topLim.processFloat(p.lanes[0], topLimit)
 	}
 	right := p.lanes[0]
 	if stereo {
@@ -1761,8 +1793,9 @@ func (p *Player) Beep(freq float64, ms int, level float64) {
 // that arrives after the answer.
 func (p *Player) Chime(level float64, notes ...Note) {
 	var out []int16
+	peakCap := p.toneCapAt(0)
 	for _, n := range notes {
-		out = append(out, tone(n, level)...)
+		out = append(out, toneCapped(n, level, peakCap)...)
 	}
 	p.Overlay(out)
 }
@@ -1837,9 +1870,63 @@ func clamp(v int32) int16 {
 	return int16(v)
 }
 
-func tone(n Note, level float64) []int16 {
+// toneCapAt is the peak cap a tone or ring sounding now takes: the board's (tonePeakCap) only while
+// the output is the internal speaker (not a line-out or Bluetooth) and the media, reply, call or
+// ringing bell step it can go out at (step included) is at the board's top-limit step or above (#951: the
+// Echo 2nd gen's supply browns out only at steps 29 and 30). 0 means uncapped.
+func (p *Player) toneCapAt(step int) float64 {
+	peak, least := tonePeakCap(), topLimitStep()
+	if peak <= 0 || least <= 0 || p.sink.Load() != nil {
+		return 0
+	}
+	if out := p.Output(); out != OutputSpeaker && out != OutputBoth {
+		return 0
+	}
+	media := int(p.step.Load())
+	queue, under := p.laneSteps(media)
+	// The bell's step counts only while it rings: it is kept after a ring ends, and a chime long after
+	// an alarm at step 30 must not stay capped. Bell passes its own step in.
+	bell := 0
+	if p.ringing.Load() {
+		bell = int(p.bellStep.Load())
+	}
+	if max(step, media, queue, under, bell) < least {
+		return 0
+	}
+	return peak
+}
+
+// CapRing returns pcm held to the tone cap when one applies now (toneCapAt), scaled as a whole so the
+// ring keeps its shape, or pcm itself when none does or it is already under the cap. Rings go out by
+// PlayVoice or Play, outside the tones' path, and are looked at again each cycle.
+func (p *Player) CapRing(pcm []int16) []int16 {
+	peak := p.toneCapAt(0)
+	if peak <= 0 {
+		return pcm
+	}
+	most := 0
+	for _, v := range pcm {
+		most = max(most, abs(int(v)))
+	}
+	limit := peak * math.MaxInt16
+	if float64(most) <= limit {
+		return pcm
+	}
+	k := limit / float64(most)
+	out := make([]int16, len(pcm))
+	for i, v := range pcm {
+		out[i] = int16(float64(v) * k)
+	}
+	return out
+}
+
+// toneCapped renders a note at level, held to peakCap of full scale when peakCap is positive.
+func toneCapped(n Note, level, peakCap float64) []int16 {
 	if n.Clip != nil {
-		return n.Clip.render(level)
+		return n.Clip.renderCapped(level, peakCap)
+	}
+	if peakCap > 0 && level > peakCap {
+		level = peakCap
 	}
 	frames := Rate * n.Ms / 1000
 	out := make([]int16, frames*Channels)
@@ -2040,8 +2127,9 @@ func (p *Player) Bell(step int, level float64, notes ...Note) {
 		return
 	}
 	var out []int16
+	peakCap := p.toneCapAt(step)
 	for _, n := range notes {
-		out = append(out, tone(n, level)...)
+		out = append(out, toneCapped(n, level, peakCap)...)
 	}
 	p.bellStep.Store(int32(max(0, min(step, VolumeSteps))))
 	p.mu.Lock()

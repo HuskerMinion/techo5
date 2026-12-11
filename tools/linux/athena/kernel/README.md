@@ -35,9 +35,6 @@ The volume caches downloads; each invocation unpacks a clean kernel tree and rec
 The fixed container name prevents concurrent builds from writing the same volume. The wrapper
 does not connect to a device.
 
-The image is linux/arm64. On an x86_64 Linux host Docker would emulate it and run very slowly, so
-run `build.sh` directly there.
-
 The native build downloads the kernel tarball and Wi-Fi firmware (checked against the sha256 sums
 in the script), unpacks a fresh tree under `$WORK` (default `~/techo5-athena-kbuild`), applies the patches
 below in order, builds `Image.gz` and the DTB, packs the boot image and checks it with
@@ -76,7 +73,7 @@ reasoning; each one checks its anchors and is a no-op on a tree it has already p
 | `patch-btmtksdio-p192.py` | btmtksdio, MT7663 only: report P-256 link keys as P-192. The chip encrypts with E0 anyway, and the core dropped the link right after pairing ("Missing AES-CCM usage"). |
 | `patch-btmtksdio-late-register.py` | btmtksdio: register the driver 8 s after boot, so that Wi-Fi starts the shared MT7663 alone (they raced on about one boot in three and both failed). |
 | `patch-mt7663s-firmware-hold.py` | mt7663s: load the four MT7663 firmware files at init, while the initramfs is still the root, and keep them, so that later requests (Wi-Fi's init work, Bluetooth at 8 s) are served from memory after the real root has replaced the initramfs. See [Firmware](#firmware). |
-| `patch-display.py` + `panel/0001`-`0004` + `src/panel/` | Panel tables for athena's ILI9881C and JD9365 panels (bindings and drivers); `panel-athena-select.c` picks the unit's own panel at boot from the name LK passes, so one image drives every screen; and mediatek-drm removes the bootloader's simple-framebuffer when it binds, so its fbdev emulation becomes `/dev/fb0`. |
+| `patch-display.py` + `panel/0001`-`0005` + `src/panel/` | Panel tables for athena's ILI9881C and JD9365 panels (bindings and drivers); `panel-athena-select.c` picks the unit's own panel at boot from the name LK passes, so one image drives every screen; and mediatek-drm removes the bootloader's simple-framebuffer when it binds, so its fbdev emulation becomes `/dev/fb0`. |
 | `patch-tas5805m-dsp-slot.py` | tas5805m: take the DSP configuration from the device-tree slot, and keep the sound card up without one (below). `tas5805m-dsp-slot.diff` shows the change it makes, for reading. |
 | `patch-cci-sram.py` | mtk-cci-devfreq: SRAM voltage limits for MT8183, the same as mediatek-cpufreq has. athena gives the CCI an SRAM supply (Fire OS sets the CPU SRAM rails in software), and without limits the driver asked for a range with a maximum of 0 V and the kernel stopped at boot. |
 | `patch-thermal-devinfo.py` | auxadc_thermal: when the efuse reads as zeros (Amazon's secure firmware hides it from Linux), take the thermal calibration from the copy LK puts in `/chosen` as `atag,devinfo`. Without it the driver used default values and read several degrees off. |
@@ -87,7 +84,7 @@ New files, copied into the tree:
 
 - `dts/mt8183-amazon-athena.dts`: the board device tree. GPIO, regulator and bus details carry
   comments on where each value came from (stock device tree, read-only probe of a stock unit, or a
-  guess marked TODO). I2C2 and I2C4 run bit-banged on their pads: the hardware controllers are
+  guess marked `TODO` in the file). I2C2 and I2C4 run bit-banged on their pads: the hardware controllers are
   shared with the SCP and time out under mainline.
 - `src/mt8183-athena.c`: the ALSA SoC machine driver (MT8183 AFE + TAS5805M amp on I2S1 +
   TLV320ADC5140 4-channel mic ADC on I2S2, and the AFE's DL1 write-back as the echo reference),
@@ -123,8 +120,9 @@ Amazon's kernel sets the converter's slots itself (`athenaControls` in
 
 ## Display panels
 
-athena units ship with several panels. Only the ILI9881C on BOE glass
-(`amazon,athena-ili9881c-boe`, the compatible in the DTS) has been tested on a unit. The tables for
+athena units ship with several panels. Three have been tested on units: the ILI9881C on BOE glass
+(`amazon,athena-ili9881c-boe`, the compatible in the DTS), the JD9365 on KD/HSD glass and the JD9365 on
+BOE glass (new). The tables for
 the other variants (four more `amazon,athena-ili9881c-*`, five `amazon,athena-jd9365-*`) are in the
 panel patches, taken from Amazon's GPL-2.0 kernel for the device (its LCM drivers). At boot
 `src/panel/panel-athena-select.c` sets the panel node's compatible to the unit's own panel, by the

@@ -41,6 +41,12 @@ type Library struct {
 	muOffers sync.Mutex
 	offers   map[string]esphome.ExternalWakeWord
 
+	// muAddons guards live wake words registered in memory by running wake1 add-ons. They are never
+	// written to disk and are kept separate from ours so stop/hangup/command selectors, cache purge,
+	// and the uploaded-model card only see disk models.
+	muAddons sync.Mutex
+	addons   []Model
+
 	// muOwn keeps two models sent from the setup page at once from both counting the same room, and a
 	// removal from deleting a model a selection is about to load (own.go).
 	muOwn sync.Mutex
@@ -152,10 +158,78 @@ func (l *Library) Reread() {
 	}
 }
 
-// Offered records what Home Assistant is hosting, replacing what it offered before.
+// SetAddonWords replaces the live list of add-on wake words held in memory. The list is stored in
+// global id order; when it changes, Version advances and Changed fires.
+func (l *Library) SetAddonWords(words []Model) {
+	next := make([]Model, 0, len(words))
+	for _, w := range words {
+		w.Kind = KindAddon
+		w.Languages = slices.Clone(w.Languages)
+		next = append(next, w)
+	}
+	slices.SortFunc(next, func(a, b Model) int { return strings.Compare(a.ID, b.ID) })
+
+	l.muAddons.Lock()
+	same := slices.EqualFunc(next, l.addons, func(a, b Model) bool {
+		return a.ID == b.ID && a.Phrase == b.Phrase && a.Addon == b.Addon && a.Tail == b.Tail &&
+			slices.Equal(a.Languages, b.Languages)
+	})
+	l.addons = next
+	l.muAddons.Unlock()
+
+	if !same {
+		l.version.Add(1)
+		l.Changed.Emit(struct{}{})
+	}
+}
+
+// AddonModels returns a copy of the wake words currently registered by running add-ons.
+func (l *Library) AddonModels() []Model {
+	l.muAddons.Lock()
+	defer l.muAddons.Unlock()
+	if len(l.addons) == 0 {
+		return nil
+	}
+	out := make([]Model, len(l.addons))
+	for i, w := range l.addons {
+		w.Languages = slices.Clone(w.Languages)
+		out[i] = w
+	}
+	return out
+}
+
+// AssistantModels returns every wake word available for the assistant slots (Wake word 1 and 2):
+// disk models from Ours followed by live add-on wake words whose ids do not collide with disk ones.
+func (l *Library) AssistantModels() []Model {
+	ours := l.Ours()
+	addons := l.AddonModels()
+	if len(addons) == 0 {
+		return ours
+	}
+	seen := make(map[string]bool, len(ours))
+	for _, m := range ours {
+		seen[m.ID] = true
+	}
+	out := make([]Model, 0, len(ours)+len(addons))
+	out = append(out, ours...)
+	for _, m := range addons {
+		if seen[m.ID] {
+			continue
+		}
+		seen[m.ID] = true
+		out = append(out, m)
+	}
+	return out
+}
+
+// Offered records what Home Assistant is hosting, replacing what it offered before. Offers using
+// the addon_ prefix are ignored so custom_wake_words can never collide with add-on wake words.
 func (l *Library) Offered(offers []esphome.ExternalWakeWord) {
 	next := make(map[string]esphome.ExternalWakeWord, len(offers))
 	for _, o := range offers {
+		if strings.HasPrefix(o.ID, AddonPrefix) {
+			continue
+		}
 		next[o.ID] = o
 	}
 
@@ -164,29 +238,42 @@ func (l *Library) Offered(offers []esphome.ExternalWakeWord) {
 	l.offers = next
 }
 
-// Advertise is everything the device can offer: what it has, plus what Home Assistant is hosting. It
-// also reports how many offers were left out.
+// Advertise is everything the device can offer: what it has, live add-on wake words, plus what Home
+// Assistant is hosting. It also reports how many offers were left out.
 //
 // A phrase appears once. Home Assistant keys its wake word selects by phrase rather than by id, so two
 // entries saying "Glados" collapse to whichever came last, and if the survivor is not the one that is
-// active the select shows nothing. Ours are laid down first, so a model already on disk keeps the phrase
-// and the offer that repeats it is the one dropped — the device prefers what it can load without a
-// download, whichever engine that turns out to be.
+// active the select shows nothing. Ours are laid down first, then add-on words (which never shadow a
+// disk word), and then offers from Home Assistant.
 //
 // Being left out only affects what Home Assistant displays. Every offer keeps its URL in the map above,
 // because Home Assistant selects by id and can ask for one it was never shown.
 func (l *Library) Advertise() ([]esphome.WakeWord, int) {
 	ours := l.Ours()
+	addons := l.AddonModels()
 
-	words := make([]esphome.WakeWord, 0, len(ours))
-	taken := make(map[string]bool, len(ours))
+	words := make([]esphome.WakeWord, 0, len(ours)+len(addons))
+	taken := make(map[string]bool, len(ours)+len(addons))
+	seenID := make(map[string]bool, len(ours)+len(addons))
 	for _, m := range ours {
 		words = append(words, esphome.WakeWord{ID: m.ID, Phrase: m.Phrase, TrainedLanguages: m.Languages})
 		taken[m.Phrase] = true
+		seenID[m.ID] = true
+	}
+	for _, m := range addons {
+		if seenID[m.ID] || taken[m.Phrase] {
+			continue
+		}
+		seenID[m.ID] = true
+		taken[m.Phrase] = true
+		words = append(words, esphome.WakeWord{ID: m.ID, Phrase: m.Phrase, TrainedLanguages: m.Languages})
 	}
 
 	var shadowed int
 	for _, o := range l.sorted() {
+		if strings.HasPrefix(o.ID, AddonPrefix) {
+			continue
+		}
 		if taken[o.Phrase] {
 			shadowed++
 			continue
@@ -221,13 +308,13 @@ func (l *Library) Purge(inUse []string) (int, int64) {
 }
 
 // Ensure downloads any of these that are offered and not already here, and reports everything the
-// device has afterwards, which is what a selection is resolved against.
+// device has afterwards (including live add-on wake words), which is what a selection is resolved against.
 func (l *Library) Ensure(ids []string) []Model {
 	l.asking(ids)
 
 	var fetched bool
 	for _, id := range ids {
-		if id == "" {
+		if id == "" || strings.HasPrefix(id, AddonPrefix) {
 			continue
 		}
 		o := l.offer(id)
@@ -244,16 +331,17 @@ func (l *Library) Ensure(ids []string) []Model {
 	if fetched {
 		l.Reload()
 	}
-	return l.Ours()
+	return l.AssistantModels()
 }
 
-// OnDisk is Ensure without the downloads: what the device has now, for a load that cannot wait for
-// one. Home Assistant waits on the answer that restoring the saved selection comes before, and gives
-// up after five seconds, while a download is allowed twenty. A word offered with a new model loads as
-// it is on disk, and Stale finds it for a refresh to fetch afterwards.
+// OnDisk is Ensure without the downloads: what the device has now (including live add-on wake
+// words), for a load that cannot wait for one. Home Assistant waits on the answer that restoring the
+// saved selection comes before, and gives up after five seconds, while a download is allowed twenty.
+// A word offered with a new model loads as it is on disk, and Stale finds it for a refresh to fetch
+// afterwards.
 func (l *Library) OnDisk(ids []string) []Model {
 	l.asking(ids)
-	return l.Ours()
+	return l.AssistantModels()
 }
 
 // asking says what a selection asks for, before anything is resolved: a removal from the setup page

@@ -27,18 +27,21 @@ const hangupNone = "None"
 // says so, and reports whether it did. what names which, for the log.
 func hangUp(what string) bool {
 	phase, talking, replying := phone.Get().State().Phase, phone.Get().FarEndTalking(), phone.Get().Replying()
+	// The far end only counts while what it says is audible here: at volume 0 it is talking on the
+	// network and nothing of it is in the room (phone.FarEndAudible, #948).
+	audible := phone.Get().FarEndAudible()
 	info := mic.Get().NearOverEchoInfo()
 	canceling, erle, near := info.Active, mic.Get().ERLE(), info.Near
-	farEnd := farEndBlocks(talking, canceling, erle, near)
+	farEnd := farEndBlocks(talking && audible, canceling, erle, near)
 	own := ownSound(speaker.Sound().Holder(), speaker.Get().Overlaying())
 	if !hangupHeard(phase, talkback.Get().Busy(), farEnd, replying, own) {
-		attrs := []any{"phase", phase, "far_end_talking", talking, "erle_db", erle,
+		attrs := []any{"phase", phase, "far_end_talking", talking, "far_end_audible", audible, "erle_db", erle,
 			"near_over_echo", near, "reply_playing", replying, "own_sound", own}
 		attrs = append(attrs, info.LogAttrs()...)
 		slog.Info(what+" ignored", attrs...)
 		return false
 	}
-	if talking {
+	if talking && audible {
 		attrs := []any{"erle_db", erle, "near_over_echo", near}
 		attrs = append(attrs, info.LogAttrs()...)
 		slog.Info(what+" heard over the far end", attrs...)

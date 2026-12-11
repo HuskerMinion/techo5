@@ -156,10 +156,13 @@ func runFake(manifest, values, socket, family string, program []string, in io.Re
 	fm := newFakeMic(d, micSamples)
 	s.SetMic(fm)
 	defer fm.close()
+	fw := newFakeWake(d)
+	d.wake = fw
+	s.SetWake(fw)
 	path, err := s.Open(serve.Grant{ID: m.ID, UID: uid, Caps: m.Capabilities, Commands: m.Commands, Entities: m.Entities,
 		Settings: m.Settings, Files: m.Files, BinDir: filepath.Dir(manifest), HARead: m.HARead, HACall: m.HACall,
 		Libraries: libUses, FaceTime: m.Face != nil && m.Face.Time, Looks: m.Looks,
-		Levels: []string{addonapi.LevelDevice1, addonapi.LevelSound1, addonapi.LevelFace1, addonapi.LevelRadio1, addonapi.LevelLook1, addonapi.LevelMic1}}) // as a listing that requires device1, sound1, face1, radio1, look1 and mic1 would be
+		Levels: []string{addonapi.LevelDevice1, addonapi.LevelSound1, addonapi.LevelFace1, addonapi.LevelRadio1, addonapi.LevelLook1, addonapi.LevelMic1, addonapi.LevelWake1}}) // as a listing that requires device1, sound1, face1, radio1, look1, mic1 and wake1 would be
 	if err != nil {
 		return err
 	}
@@ -229,6 +232,9 @@ type fake struct {
 	// The built-in radio (radio1, radio.go), as the add-on or the keyboard drives it.
 	radioStations []addonapi.RadioStation
 	radio         addonapi.RadioState
+
+	// Add-on wake words (wake1, wake.go), as registered by the add-on and selected from the keyboard.
+	wake *fakeWake
 }
 
 type fakeTimer struct {
@@ -521,8 +527,23 @@ func (d *fake) voiceKeys(rest string) {
 	case addonapi.VoiceListening:
 		d.voice = addonapi.VoiceEvent{State: verb}
 		steps = append(steps, d.voice)
-	case addonapi.VoiceThinking, addonapi.VoiceReplying, addonapi.VoiceIdle:
+	case addonapi.VoiceThinking, addonapi.VoiceIdle:
 		d.voice.State = verb
+		d.voice.Audio = false
+		steps = append(steps, d.voice)
+	case addonapi.VoiceReplying:
+		if d.voice.State != addonapi.VoiceReplying {
+			d.voice.Audio = false
+		}
+		d.voice.State = verb
+		steps = append(steps, d.voice)
+	case "audio":
+		if d.voice.State != addonapi.VoiceReplying {
+			d.mu.Unlock()
+			d.say("voice audio is for replying; voice replying enters it first")
+			return
+		}
+		d.voice.Audio = true
 		steps = append(steps, d.voice)
 	case "heard", "reply":
 		if d.voice.State == "" || d.voice.State == addonapi.VoiceIdle {
@@ -538,11 +559,16 @@ func (d *fake) voiceKeys(rest string) {
 		steps = append(steps, d.voice)
 	case "turn":
 		d.voice = addonapi.VoiceEvent{State: addonapi.VoiceIdle, Heard: words, Reply: "Done."}
-		steps = []addonapi.VoiceEvent{{State: addonapi.VoiceListening}, {State: addonapi.VoiceThinking, Heard: words},
-			{State: addonapi.VoiceReplying, Heard: words, Reply: "Done."}, {State: addonapi.VoiceIdle}}
+		steps = []addonapi.VoiceEvent{
+			{State: addonapi.VoiceListening},
+			{State: addonapi.VoiceThinking, Heard: words},
+			{State: addonapi.VoiceReplying, Heard: words, Reply: "Done."},
+			{State: addonapi.VoiceReplying, Heard: words, Reply: "Done.", Audio: true},
+			{State: addonapi.VoiceIdle},
+		}
 	default:
 		d.mu.Unlock()
-		d.say("voice takes listening, thinking, replying or idle, heard WORDS, reply WORDS, or turn WORDS")
+		d.say("voice takes listening, thinking, replying, audio or idle, heard WORDS, reply WORDS, or turn WORDS")
 		return
 	}
 	d.mu.Unlock()
@@ -551,6 +577,10 @@ func (d *fake) voiceKeys(rest string) {
 	}
 	if verb == "turn" {
 		d.turnReport(words != "")
+	}
+	if verb == "audio" {
+		d.say("the voice is replying (audio)")
+		return
 	}
 	d.say("the voice is %s", steps[len(steps)-1].State)
 }
@@ -569,9 +599,12 @@ const help = `the keyboard's commands:
   radio list|play NAME|stop|pause|resume|title TEXT|artist TEXT
                         drive the fake built-in radio and send radio.state (radio.control)
   voice STATE           the device's voice is listening, thinking, replying or idle (listening starts a turn)
+  voice audio           the reply's audio has reached the speaker (while replying; sends replying with audio: true)
   voice heard WORDS     the words heard in this turn, for an add-on granted voice.transcripts
   voice reply WORDS     the reply in this turn, likewise
-  voice turn WORDS      a whole turn: listening, thinking with WORDS heard, replying "Done.", then idle, and its turn event
+  voice turn WORDS      a whole turn: listening, thinking with WORDS heard, replying "Done." (then with audio), then idle, and its turn event
+  select ID [1|2]       select a registered add-on wake word in slot 1 (default) or 2 and send wake.active
+  unselect [ID|1|2]     clear one wake word slot (or all slots) and send wake.active
   nearmiss WORD PEAK [CUTOFF] a wake word came close (near_miss, to an add-on granted voice.events)
   button NAME [PRESS]   a button is pressed: action, mute, volume_down or volume_up; press, hold, long_hold,
                         double_press or triple_press (to an add-on granted buttons)
@@ -678,6 +711,8 @@ func (d *fake) keyboard(in io.Reader, m catalog.Manifest) error {
 			d.radioKeys(rest)
 		case "voice":
 			d.voiceKeys(rest)
+		case "select", "unselect":
+			d.wake.keys(verb, rest)
 		case "button", "nearmiss", "state", "alarm", "locale", "shutdown":
 			d.deviceKeys(verb, rest)
 		case "ha", "actions", "calls":

@@ -15,6 +15,7 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/feature/home"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/touch"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/skinpack"
+	"github.com/HuskerMinion/techo5/echod/internal/lib/wake"
 )
 
 func testRenderer() *renderer { return newRenderer(image.NewRGBA(image.Rect(0, 0, 960, 480))) }
@@ -461,5 +462,44 @@ func TestSettingsBaseRedrawsWhenAddonSkinPackChanges(t *testing.T) {
 	}
 	if bytes.Equal(r.base.Pix, firstBasePix) {
 		t.Error("settingsBase pixels did not change after the add-on card look changed")
+	}
+}
+
+// Wake word picker selection resolves by recorded ID/drawn label rather than indexing the current
+// AssistantModels() slice, so an add-on registering or unregistering words while the picker is
+// open cannot choose a shifted neighbor.
+func TestWakeWordPickerResolvesByIDWhenListShifts(t *testing.T) {
+	initial := []wake.Model{
+		{ID: "addon_a:alexa", Phrase: "Alexa (A)", Kind: wake.KindAddon, Addon: "a"},
+		{ID: "hey_jarvis", Phrase: "Hey Jarvis", Kind: wake.KindMicroWakeWord},
+		{ID: "okay_nabu", Phrase: "Okay Nabu", Kind: wake.KindMicroWakeWord},
+	}
+	wakeWordShown.Lock()
+	wakeWordShown.ids = []string{"addon_a:alexa", "hey_jarvis", "okay_nabu"}
+	wakeWordShown.opts = []string{"Alexa (A)", "Hey Jarvis", "Okay Nabu"}
+	wakeWordShown.Unlock()
+	t.Cleanup(func() {
+		wakeWordShown.Lock()
+		wakeWordShown.ids = nil
+		wakeWordShown.opts = nil
+		wakeWordShown.Unlock()
+	})
+
+	// Add-on unregisters before the tap lands, shifting index 1 from hey_jarvis to okay_nabu.
+	afterDrop := initial[1:]
+	if got := resolveWakeWordChoice(1, "Hey Jarvis", afterDrop); got != "hey_jarvis" {
+		t.Fatalf("resolveWakeWordChoice after list shift = %q, want hey_jarvis", got)
+	}
+	// Tapping the vanished add-on word at index 0 must return "" rather than picking hey_jarvis.
+	if got := resolveWakeWordChoice(0, "Alexa (A)", afterDrop); got != "" {
+		t.Fatalf("resolveWakeWordChoice on vanished add-on word = %q, want empty", got)
+	}
+	// Even if a redraw already updated wakeWordShown before the tap ran, drawn matches hey_jarvis.
+	wakeWordShown.Lock()
+	wakeWordShown.ids = []string{"hey_jarvis", "okay_nabu"}
+	wakeWordShown.opts = []string{"Hey Jarvis", "Okay Nabu"}
+	wakeWordShown.Unlock()
+	if got := resolveWakeWordChoice(1, "Hey Jarvis", afterDrop); got != "hey_jarvis" {
+		t.Fatalf("resolveWakeWordChoice after redraw = %q, want hey_jarvis", got)
 	}
 }

@@ -39,6 +39,12 @@ func TestWakeAllowed(t *testing.T) {
 	defer farEndAt.Store(0)
 	prevNear := nearOverEcho
 	defer func() { nearOverEcho = prevNear }()
+	// What the far end says plays here: the real check reads the microphones and the speaker, and on a
+	// board whose reference follows the speaker an idle canceller would let the word through
+	// (farend_audible_test.go).
+	prevAudible := farEndAudible
+	defer func() { farEndAudible = prevAudible }()
+	farEndAudible = func() bool { return true }
 
 	for _, c := range []struct {
 		name                string

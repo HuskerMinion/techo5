@@ -132,7 +132,9 @@ is MT7663 only; `btmtksdio` does list MT7668). Not usable for this project.
   (leading type byte `0x01` command, `0x02` ACL, `0x04` event), which Android's
   vendor libbt talks to. For BlueZ the kernel needs `CONFIG_BT` and a bridge:
   `hci_vhci` (a userspace process copying stpbt ↔ `/dev/vhci`) or `hci_uart`
-  H4 over a pty. Neither kernel has `CONFIG_BT`, so this needs a rebuild.
+  H4 over a pty. Neither kernel as shipped has `CONFIG_BT`; TECHO5's boot image carries the LineageOS
+  kernel rebuilt with it and `hci_vhci` (`dumps/cronos-techo5-kernel-4.9.337-bt.config`), and `btbridge`
+  is the bridge.
 
 ## Audio
 
@@ -265,7 +267,8 @@ Volume Ctrl` 0, no `ADC_A * Ip Select` input chosen. Playback is audible as is
 below). Capture reads −95 dBFS until the inputs are routed: set `ADC_A Left Ip
 Select ADC_A DIF1_L switch` and `… Right … DIF1_R switch` to 1 and `ADC_A MICPGA
 Volume Ctrl` to 40, after which the floor is −70 dBFS, the same as under
-LineageOS. `tools/linux/init` does this; the daemon should take it over.
+LineageOS. The daemon does this each time it opens the microphones
+(`echod/internal/hardware/mic/gain.go`).
 
 ### Do not toggle `Ext_Speaker_Amp_Switch`
 
@@ -285,7 +288,7 @@ first and the mute let go after a short settle, before the next sound goes out
 (`echod/internal/hardware/speaker/idle.go`). The Show 8 1st gen (crown) has the same switch but has
 not been tried, so its amplifier stays on.
 
-### The 1st gen Show 5's loopback is aliased
+### The FPGA loopback is aliased
 
 On checkers the two loopback channels the FPGA packs beside the microphones are brought down to
 16 kHz without being filtered first: what the speaker is sent between 8 and 24 kHz folds back under
@@ -297,7 +300,7 @@ also identical, left and right.
 
 So on checkers the daemon replaces them with the reference made in software from what the speaker
 sends (`echod/internal/lib/echoref`, `echod/internal/hardware/mic/softref_cronos.go`), as athena does
-on the mainline kernel. On the same music the canceller then took 17 dB off 0.6-1.2 kHz and 5 to
+when its kernel has no hardware reference. On the same music the canceller then took 17 dB off 0.6-1.2 kHz and 5 to
 7 dB off 1.2-8 kHz, and the wake word over music was heard 8 times in two minutes where it had been
 heard twice.
 
@@ -441,8 +444,8 @@ GPIO block: `gpiochip0`, GPIOs 357–511 on `1000b000.pinctrl`.
   `OVL0 src_con` stays 0 and layer 0's address stays at the boot framebuffer, so
   nothing new reaches the panel. The missing piece is the CMDQ trigger-loop /
   display-mutex commit that the hardware composer builds at its own init and a
-  session join does not reproduce. Conclusion: paint the panel from the mainline
-  `mediatek-drm` KMS driver in the Linux image, not from this vendor stack. See
+  session join does not reproduce. So on the LineageOS kernel TECHO5 paints the panel through the framebuffer above
+  (`/dev/graphics/fb0`); `mediatek-drm` is what the mainline kernel in development uses. See
   `docs/porting-plan.md` (M2/M4).
 - TWRP paints this panel with a tiny userspace through exactly this fbdev path.
 
@@ -477,8 +480,9 @@ flash — and only *in place*: kaeru's stage-2 code sits right after the LK
 payload, so the header size must stay and the new bundle must fit the old
 6105-byte slot (`--in-place --colors 16`: 16 flat colors compress the full
 315×170 mark to 5.5 KB). Done 2026-09-15; `fastboot flash expdb` accepted it. That patched slot is
-`tools/boot-logo/cronos-wordmark.bin`, and `install-show.py` writes it from TWRP on a Show 5 2nd gen
-whose kaeru is amonet-cronos v2.0.1's (checked by hash), then reads expdb back (`put_logo`). The Show 8
+`tools/boot-logo/cronos-wordmark.bin`, and `install-show.py` writes it (from TWRP, or from LineageOS over adb root or
+the rescue console) on a Show 5 2nd gen whose kaeru is amonet-cronos v2.0.1's (checked by hash), then
+reads expdb back (`put_logo`, `put_logo_console`). The Show 8
 (crown) carries the same Amazon wordmark slot, byte for byte, at file offset 288716 of amonet-crown's
 kaeru, and runs the same file there; its `lk` must stay stock too (patched, it relocked the unit). A cold
 boot is the real test: `fastboot continue` resumes the kaeru already in RAM and proves nothing. `swdl` (p11) holds an Android boot image (Amazon's recovery/download
@@ -486,8 +490,9 @@ image).
 
 ### The TECHO5 boot logo on each model
 
-Every screen model shows TECHO5's logo from its bootloader at power-on, before the daemon's own splash.
-All of it is our work, with our own tools:
+Every screen model in the table shows TECHO5's logo at power-on, before the daemon's own splash: from
+its bootloader, or on the Skylight from the kernel. The ThinkSmart View is not in the table: its
+installer writes no logo. All of it is our work, with our own tools:
 
 | Model | Where the logo lives | Done on our units | Written by |
 | --- | --- | --- | --- |
@@ -525,11 +530,16 @@ and `productid2` read `0` on the unit seen.
   images must be flashed. After `adb reboot bootloader`, `fastboot reboot` lands
   back in fastboot; use `fastboot continue` to boot normally. Volume-down while
   plugging in enters fastboot (`TW_HACKED_BL_BUTTON`).
-- **The `recovery` slot boots 32-bit kernels only.** The 64-bit LineageOS
-  kernel flashed to `recovery` (even the untouched stock image) produces no
-  kernel output at all; the watchdog resets the unit (`bootreason
-  wdt_by_pass_pwk`) and LK boots `boot` instead. Verified with a command-line
-  marker. 64-bit images go in `boot`.
+- **Recovery mode boots `swdl`, in 32-bit mode only.** kaeru sends recovery
+  mode to the `swdl` partition (p11), which holds TWRP. The partition named
+  `recovery` (p10) is an unused copy and is never booted. kaeru's 64-bit
+  switch (the `bootopt` 64N2 field) is only hooked into the normal boot path,
+  so recovery mode always enters the kernel in 32-bit mode. A 64-bit kernel
+  there (even the untouched stock LineageOS image) produces no kernel output
+  at all; the watchdog resets the unit (`bootreason wdt_by_pass_pwk`) and LK
+  boots `boot` instead. Verified with a command-line marker. 64-bit images go
+  in `boot`.
+- On kaeru, `fastboot flash recovery` writes `swdl`.
 - `reboot recovery` is signaled through the RTC spare register
   (`rtc_mark_recovery` in the kernel log), not the MISC bootloader message;
   MISC stays zero. LK keeps a boot counter in idme (`/proc/idme/bootcount`) and
@@ -563,8 +573,6 @@ and `productid2` read `0` on the unit seen.
 
 ## Open questions
 
-- Whether the AIC3101 needs any mixer setup beyond what the vendor HAL leaves
-  behind at boot when the HAL is not running.
 - Whether the DL1 SRAM-ring panic and the amplifier safe-mode cap also apply
   on the 4.9.77 kernel (`audioprobe` with the default hold worked there;
   nothing else measured).
@@ -578,5 +586,7 @@ This page is about the Show 5 (cronos). The other devices have their own notes:
 - Skylight Calendar 15: [install-skylight.md](install-skylight.md),
   [tools/linux/skylight/README.md](../tools/linux/skylight/README.md) and
   [tools/linux/skylight/kernel/README.md](../tools/linux/skylight/kernel/README.md).
-- Echo Show 5 1st gen, Echo Spot and Echo Dot: [getting-started.md](getting-started.md) links each
-  one's repository.
+- Echo Show 5 1st gen and Echo Show 8 1st gen: they install from this repository, as
+  [install.md](install.md) describes; the Show 5 1st gen's hardware notes are in
+  [techo5-checkers](https://github.com/HuskerMinion/techo5-checkers).
+- Echo Spot and Echo Dot: [getting-started.md](getting-started.md) links each one's repository.

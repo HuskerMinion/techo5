@@ -9,7 +9,8 @@ no LineageOS for it. TECHO5 brings its own 64-bit mainline Linux kernel and writ
 
 The kernel mounts `system` read-only as `/` and runs `/init` there. TECHO5 keeps its state in one
 folder on `userdata` (`userdata/techo5`, which is `/data` on the unit) and touches nothing else there.
-`vendor`, `recovery` (TWRP) and the unlock's own partitions are never written. The
+`vendor`, `recovery` (TWRP) and the unlock's own partitions are never written, but for the boot
+logo's slot in `lk` (step 7 below; `--amazon-logo` skips it). The
 [boot layer](#the-boot-layer-opt-in), opt-in, puts a boot menu in `boot` instead of the kernel.
 
 There is also an older way that keeps Amazon's 32-bit kernel: see
@@ -49,7 +50,7 @@ Known limits:
   before it writes, and one thing more: the TECHO5 boot logo into `lk`'s 6 KB logo slot (step 7
   below), only over the exact `lk` it was made for. Don't write `lk` yourself.
 - The unit is in TWRP (hold Volume Up while it powers on) and `adb devices` lists it as `recovery`.
-- Python 3 and adb on the computer.
+- Python 3 and adb on the computer, and this repository: `git clone https://github.com/HuskerMinion/techo5`, then `cd techo5`; the commands below run from there.
 - About 4 GB free for the backup: the installer saves every partition except `cache` and `userdata`
   (the `system` partition alone is 3 GB) before it writes anything. **Keep that backup.** It is your
   way back to Fire OS, and the speaker tuning comes from it.
@@ -90,7 +91,7 @@ What it does, each step checked before the next:
    read back that doesn't match is written again once; a second mismatch stops with the unit still
    in TWRP. `system` goes first because TECHO5's store also starts under Amazon's kernel, so a unit
    stopped between the two still runs.
-6. **Settings** in `userdata/techo5`: the name (a unit that has one keeps it), the Home Assistant key
+6. **Settings** in `userdata/techo5`: the name (`--name`; without it, a unit that has one keeps it), the Home Assistant key
    (a unit that has one keeps it, so Home Assistant keeps the device; a copy goes to
    `backups/<serial>/home-assistant.key`), an SSH key (`--ssh-key`, which also turns SSH on) and a
    Wi-Fi network (`--wifi`; only the WPA key reaches the unit, never the passphrase). The network is
@@ -101,8 +102,9 @@ What it does, each step checked before the next:
    matches the backup; it is then read back from the flash whole, and a wrong read back puts the
    saved `lk` back at once, before anything restarts the unit. Any other `lk` keeps Amazon's logo.
    `--amazon-logo` keeps it too.
-8. **First boot.** TWRP restarts the unit. The first boot grows the store to fill the partition (see
-   below), then starts slot `a`. The installer watches the USB serial console for the daemon (up to
+8. **First boot.** TWRP restarts the unit, and slot `a` starts. The store already fills the partition: the installer
+   grew it right after writing `system`, and the first boot does it only if that didn't work (see
+   below). The installer watches the USB serial console for the daemon (up to
    five minutes; `--no-watch` skips this).
 
 `--dry-run` does all the checks, reads the speaker tuning and fills the boot image on the computer,
@@ -116,7 +118,7 @@ Add `--for-someone-else` to install a Show that is going to another person:
 python3 tools/install-athena.py --for-someone-else
 ```
 
-It asks for no Wi-Fi network, name or key, and writes none. It also clears any name, key and saved network an earlier install left, so the new owner starts fresh. The Show's screen then shows its own setup, so it can be unplugged and given away as it is, and the new owner's Home Assistant can add it with nothing typed. Everything else (backups, image, first boot) is the same. It cannot be used with `--name`, `--wifi` or `--key-file`.
+It asks for no Wi-Fi network, name or key, and writes none. It also clears any name, key and saved network an earlier install left, so the new owner starts fresh. The Show's screen then shows its own setup, so it can be unplugged and given away as it is, and the new owner's Home Assistant can add it with nothing typed. Everything else (backups, image, first boot) is the same. It cannot be used with `--name`, `--wifi`, `--wifi-passphrase-file`, `--key-file` or `--ssh-key`.
 
 ### Letting Home Assistant add it
 
@@ -333,7 +335,7 @@ A unit installed before v1.2.24 on **Amazon's kernel** (`--kernel amazon`) may n
 kernel marks the store as having errors each time it mounts it, so the online grow is refused at every
 boot, and `e2fsck` from TWRP doesn't help for long ([#192](https://github.com/HuskerMinion/techo5/issues/192)).
 The store stays at about 200 MB, and an update fails with "the store has no room for the new slot"
-(`tar: write error: No space left on device` in the log). `STORE=/store slotctl status` shows the size,
+(`tar: write error: No space left on device` in the log). `df -h /store` shows the size,
 and `/data/techo5-linux/grow.log` says why it wasn't grown.
 
 Grow it once from TWRP, with nothing mounted (thanks to the reporter of #192 for working this out):
@@ -372,7 +374,7 @@ the rescue environment (USB serial and RNDIS at 172.16.42.1).
 - **By hand over SSH**: copy a rootfs to the unit and install it into the other slot:
 
   ```
-  scp techo5-rootfs-athena-<version>.tar.gz root@<address>:/data/techo5-linux/
+  scp -O techo5-rootfs-athena-<version>.tar.gz root@<address>:/data/techo5-linux/
   ssh root@<address> /usr/local/sbin/slotctl install /data/techo5-linux/techo5-rootfs-athena-<version>.tar.gz
   ssh root@<address> reboot
   ```
@@ -486,15 +488,15 @@ in normal running and in rescue. Anyone who can plug into the unit can get root 
 
 ## The way back to Fire OS
 
-`vendor`, `recovery` and the unlock are as they were. Only `boot` and `system` changed, and their
-backups are `backups/<serial>/partitions/p20-boot.img` and `p21-system.img`.
+`vendor` and `recovery` are as they were, and so is the unlock but for the boot logo in `lk` (see
+below). Besides that, only `boot` and `system` changed, and their backups are `backups/<serial>/partitions/p20-boot.img` and `p21-system.img`.
 
 From TWRP, stream each backup straight to its partition from a Git Bash, Linux or macOS shell
 (PowerShell has no `<`; run each line through `cmd /c "..."`):
 
 ```
-adb exec-in "dd of=/dev/block/mmcblk1p20 bs=1048576" < p20-boot.img
-adb exec-in "dd of=/dev/block/mmcblk1p21 bs=1048576" < p21-system.img
+adb exec-in "dd of=/dev/block/mmcblk1p20 bs=1048576" < backups/<serial>/partitions/p20-boot.img
+adb exec-in "dd of=/dev/block/mmcblk1p21 bs=1048576" < backups/<serial>/partitions/p21-system.img
 ```
 
 Restore both. Fire OS's `system` doesn't start on TECHO5's kernel. **Never write `tee1`, `lk` or

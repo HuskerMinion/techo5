@@ -13,5 +13,6 @@ The texts are as in their projects: `LICENSE.qcom` and `NOTICE.qcom` from linux-
 `LICENSE.wireless-regdb` from wireless-regdb's `LICENSE`
 (git.kernel.org/pub/scm/linux/kernel/git/wens/wireless-regdb.git, commit 412d41068c46).
 
-Everything else the unit runs on (the modem, Wi-Fi, Bluetooth and the GPU's zap shader) is the unit's
-own, made at every boot from its partitions by `thinksmart-firmware`, and is not in the image.
+Everything else the unit runs on (the audio DSP's and the video decoder's firmware, Wi-Fi's, Bluetooth's,
+the GPU's zap shader and the speaker's tuning) is the unit's own, linked or made at every boot from its
+partitions by `init` and `thinksmart-firmware`, and is not in the image.

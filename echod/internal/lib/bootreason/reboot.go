@@ -50,8 +50,8 @@ func runHooks() {
 	}
 }
 
-// hookTime is how long the hooks before a reboot may take, together.
-const hookTime = 5 * time.Second
+// hookTime is how long the hooks before a reboot may take, together; a variable, for tests.
+var hookTime = 5 * time.Second
 
 // Resetting says the restart coming is a reset for someone else (feature/firstrun), which deletes what
 // the device keeps: nothing is to be saved for it, as it would only be written and then deleted.

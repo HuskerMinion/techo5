@@ -5,6 +5,10 @@ package touch
 // TECHO5 Panel: the app sends touches already in the canvas's own frame (lib/panelscreen), so the
 // raw frame is the canvas and there is nothing to turn. The sizes are the app's, known once it has
 // said hello, so they are variables set at Start; until then they are a Show 8's.
+//
+// On a tablet stood on end the page is a band across the canvas (bezel_panel.go): touches are moved into the
+// page's own frame as they are read, before anything here sees them, and Height stays the canvas's, the
+// most a page can be.
 var (
 	// Width and Height are the frame coordinates are reported in.
 	Width  = 1280

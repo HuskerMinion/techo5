@@ -505,7 +505,7 @@ func (d *Display) sheetView(now time.Time) sheetView {
 	c := config.Get()
 	st.name = cmpOr(c.Device.Name, layout.DefaultName)
 	st.wakeWord = strings.ReplaceAll(c.Wake.Slot(0).ID, "_", " ")
-	if m, ok := wake.Find(wake.Lib().Ours(), c.Wake.Slot(0).ID); ok && m.Phrase != "" {
+	if m, ok := wake.Find(wake.Lib().AssistantModels(), c.Wake.Slot(0).ID); ok && m.Phrase != "" {
 		st.wakeWord = m.Phrase
 	}
 	st.wakeWord = cmpOr(st.wakeWord, "off")

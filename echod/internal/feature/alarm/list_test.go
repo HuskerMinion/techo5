@@ -178,6 +178,101 @@ func TestSwitchByTimeLeavesReminders(t *testing.T) {
 	}
 }
 
+// alarm_delete deletes the alarms at a time and leaves a reminder at that time alone, as switching by
+// time does: with a label that is the reminder's, or with only a reminder there, it fails as it does
+// with nothing at that time. alarm_delete_id deletes the reminder it names.
+func TestDeleteByTimeLeavesReminders(t *testing.T) {
+	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	a := build()
+	wake, err := a.Set(7, 0, config.DaysWeekdays, "Wake up")
+	if err != nil {
+		t.Fatal(err)
+	}
+	gym, err := a.Set(7, 0, config.DaysWeekends, "Gym")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pills, err := a.SetReminder(7, 0, config.DaysWeekdays, "Pills", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	later, err := a.Set(8, 15, config.DaysWeekdays, "Bus")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids := func() string {
+		var out []string
+		for _, al := range config.Get().Alarms.List {
+			out = append(out, al.ID)
+		}
+		return strings.Join(out, " ")
+	}
+	all := ids()
+
+	// The reminder's own label, at its time: nothing to delete, said as for an empty time.
+	for _, c := range []struct{ clock, label, want string }{
+		{"7:00", "pills", "none at 7:00"},
+		{"7:00", "nobody", "none at 7:00"},
+		{"9:00", "", "none at 9:00"},
+		{"soon", "", "not a time"},
+	} {
+		if err := a.deleteAtFromHA(c.clock, c.label); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%q %q: %v, want it to say %q", c.clock, c.label, err, c.want)
+		}
+	}
+	if got := ids(); got != all {
+		t.Fatalf("a refused delete changed the list: %s, was %s", got, all)
+	}
+
+	// By label, the one alarm; then with no label every alarm at 7:00, and the reminder stays.
+	if err := a.deleteAtFromHA("7:00 am", " GYM "); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := ids(), strings.Join([]string{wake.ID, pills.ID, later.ID}, " "); got != want {
+		t.Fatalf("after deleting Gym: %s, want %s (was %s, Gym %s)", got, want, all, gym.ID)
+	}
+	if err := a.deleteAtFromHA("7:00", ""); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := ids(), pills.ID+" "+later.ID; got != want {
+		t.Fatalf("after deleting 7:00: %s, want the reminder and the 8:15 alarm (%s)", got, want)
+	}
+	left := config.Get().Alarms.List[0]
+	if !left.Remind || !left.On || left.Label != "Pills" {
+		t.Errorf("the reminder was changed: %+v", left)
+	}
+
+	// Only the reminder is at 7:00 now: the same answer as an empty time.
+	if err := a.deleteAtFromHA("7:00", ""); err == nil || err.Error() != "alarms: none at 7:00" {
+		t.Errorf("with only a reminder at 7:00: %v", err)
+	}
+	if got, want := ids(), pills.ID+" "+later.ID; got != want {
+		t.Fatalf("the list changed: %s, want %s", got, want)
+	}
+
+	// The action itself runs the same path, and asks for a time and a label.
+	for _, act := range a.Actions() {
+		if act.Name != "alarm_delete" {
+			continue
+		}
+		var names []string
+		for _, arg := range act.Args {
+			names = append(names, arg.Name)
+		}
+		if got := strings.Join(names, " "); got != "time label" {
+			t.Errorf("alarm_delete asks for %q", got)
+		}
+	}
+
+	// By id the reminder goes, as it switches by id.
+	if err := a.deleteFromHA(pills.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := ids(); got != later.ID {
+		t.Errorf("after alarm_delete_id of the reminder: %s, want %s", got, later.ID)
+	}
+}
+
 // Home Assistant asks for every field an action has, so switching by id has actions of its own and the
 // time-and-label ones ask for no id (#317).
 func TestSwitchActionsAskOnlyForWhatTheyUse(t *testing.T) {

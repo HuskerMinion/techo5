@@ -27,9 +27,11 @@ install WSL with Ubuntu (`wsl --install -d Ubuntu`) and, inside Ubuntu, the Linu
 root filesystem build runs in WSL on its own when you start it from Git Bash; the kernel build is run
 inside Ubuntu. On Windows, type `python` where this page says `python3`.
 
-**macOS:** `xcode-select --install` (git, bash, Python 3), then `brew install go`. The daemon and the
+**macOS:** `xcode-select --install` (git, Python 3), then `brew install go bash`: the scripts need a newer
+bash than the 3.2 that comes with macOS. The daemon and the
 boot image build on macOS. The root filesystem is built on a running Show instead (step 4 does that
-over SSH), and the kernel needs a Linux machine or virtual machine.
+over SSH), but the helpers it carries (AirPlay 2, the video decoder and Tailscale, in `bin/`)
+and the kernel need a Linux machine or virtual machine.
 
 Get the code (the three repositories side by side, if you build for more than one device):
 
@@ -76,7 +78,7 @@ GOOS=linux GOARCH=arm GOARM=7 CGO_ENABLED=0 go build -o ../bin/echod-arm ./cmd/e
 cd ..
 ```
 
-(Run `go test` on Linux, or in WSL on Windows: the daemon is Linux-only, and a few hardware packages only build there. The Dot and the Spot have their own builds, so also run it with `-tags dot` and `-tags spot`.) To try a daemon on a Show
+(Run `go test` on Linux, or in WSL on Windows: the daemon is Linux-only, and a few hardware packages only build there. The Dots, the Spot and the TECHO5 Panel have their own builds, so also run it with `-tags dot`, `-tags dot,donut`, `-tags spot` and `-tags panel`, as CI does; the Dot 5th and 4th gen's tags are below.) To try a daemon on a Show
 already running TECHO5: turn on its SSH switch in Home Assistant with a key sent through the
 `ssh_keys` action, copy the binary over, and bind it in place until the next reboot. The devices
 have no SFTP server, which `scp` uses by default since OpenSSH 9, so `-O` asks for the old way:
@@ -108,14 +110,16 @@ amplifier and the LP5036 ring). techo5-dot's installer builds its image; no rele
 What is read off the hardware and what is still open (which of the converter's channels is which
 microphone on the top, which of eTDM2's two slots the mono amplifier plays) is said at the top of
 `internal/hardware/mic/device_cannoli.go`, `internal/hardware/speaker/paths_cannoli.go` and
-`internal/hardware/led/led.go` (`ClassRingPrefix`). `echod tools led walk` lights the ring one channel at a
+`internal/hardware/led/led.go` (`ClassRingDir`). `echod tools led walk` lights the ring one channel at a
 time, which is how its order is mapped.
 
 ## 4. The root filesystem
 
 [tools/linux/deploy-rootfs.sh](../tools/linux/deploy-rootfs.sh) builds the daemon and tools and then the
 root filesystem ([mkrootfs.sh](../tools/linux/mkrootfs.sh), with the packages in
-[packages-rootfs.txt](../tools/linux/packages-rootfs.txt)):
+[packages-rootfs.txt](../tools/linux/packages-rootfs.txt)). It stops unless `bin/` already holds the
+helpers every image carries, so build those first: [AirPlay 2](#airplay-2),
+[The video decoder](#the-video-decoder) and [Tailscale](#tailscale), below. Then:
 
 ```
 bash tools/linux/deploy-rootfs.sh --out build/rootfs.tar.gz --version v0.0.0-test                  # Linux, or Git Bash on Windows
@@ -123,7 +127,7 @@ HOST=<address> bash tools/linux/deploy-rootfs.sh --version v0.0.0-test --install
 ```
 
 The first keeps the tarball. The second sends it to a Show (SSH on, as above) and installs it into the
-spare slot, where it boots on trial and falls back if it doesn't settle. On macOS only the second
+spare slot, where it boots on trial at the next restart (add `--reboot` to restart at once) and falls back if it doesn't settle. On macOS only the second
 works: the build then runs on the Show itself, which takes a few minutes longer.
 
 ## 5. The kernel (Bluetooth)
@@ -137,11 +141,13 @@ bash tools/linux/build-kernel.sh -o inputs/Image.gz-dtb-bt
 ```
 
 Its header lists the source checkout and the toolchain (Arm's GCC 8.3, downloaded without root).
-[tools/linux/README.md](../tools/linux/README.md) has the device tree edit that gives the daemon both
-microphones instead of their average (`patch-dtb.py`, which needs `python3 -m pip install fdt`).
+On a Show 5, releases also take `amzn,mic-downmix` out of the kernel's device trees, so the daemon gets
+both microphones instead of their average: run `patch-dtb.py` on the kernel as
+[tools/linux/README.md](../tools/linux/README.md) shows (it needs `python3 -m pip install fdt`) and give
+its output to step 6 as `KERNEL`.
 
-**Which configuration.** All three Shows build from the same kernel commit and differ only in
-`DEFCONFIG`, and each wants a `KOUT` of its own so one board's objects are not read as another's:
+**Which configuration.** All three Shows build from the same kernel commit and differ in
+`DEFCONFIG` (and, on the two 1st gen boards, `PATCHES`), and each wants a `KOUT` of its own so one board's objects are not read as another's:
 
 | Board | `DEFCONFIG` | |
 |---|---|---|
@@ -227,13 +233,14 @@ image goes on with `fastboot flash boot` (with the Show in fastboot, docs/instal
 ## Optional: the echo canceller
 
 [tools/linux/build-aec.sh](../tools/linux/build-aec.sh) compiles the WebRTC echo canceller helper for
-armv7 (Linux or WSL). `deploy-rootfs.sh` includes `bin/techo5-aec-arm` when it exists.
+armv7 (Linux or WSL). `deploy-rootfs.sh` includes `bin/techo5-aec-arm` when it exists. A release needs it: `release.ps1` refuses
+a Show, athena, Skylight or ThinkSmart View rootfs without it.
 
 The `techo5-aec` WebRTC echo canceller is separate from the optional
 [External microphone ASP interface](external-asp.md). Building or installing one does not install or
 enable the other.
 
-## The GPU helper (every screen model)
+## The GPU helper (every screen model but the ThinkSmart View)
 
 [tools/gpu/build.sh](../tools/gpu/build.sh) builds `bin/techo5-gpu-arm`, the helper that draws the
 screen on the GPU, and [tools/linux/build-mesa.sh](../tools/linux/build-mesa.sh) the cut-down Mesa it
@@ -257,7 +264,9 @@ kbase, so panfrost runs on the vendor kernel's own Mali driver with nothing of A
 space, and the helper draws on `/dev/fb0` through EGL surfaceless. Those three patches, the helper's
 framebuffer path, the kbase check tools and the `--kbase` and `--cross` builds are bjakra's, from the
 [sauerkraut5](https://github.com/bjakra/sauerkraut5) fork (MIT), first run on a 1st gen Show 5 there;
-a fourth patch ends the helper when kbase ends its context, so the daemon falls back to the cores.
+a fourth patch ends the helper when kbase ends its context, so the daemon falls back to the cores, and a
+fifth makes a wait whose time is up read the finished jobs first, so a job that is done is not reported
+as timed out.
 [tools/gpu/kbase](../tools/gpu/kbase) has the tools that check the path on a unit (a kbase probe, a GL
 smoke test, a job the GPU cannot finish).
 
@@ -268,13 +277,22 @@ decodes photos and camera pictures with libjpeg-turbo's NEON code, at a half, a 
 their size where that still covers the screen. It builds libjpeg-turbo itself from the release it names,
 in an armv7 Alpine container with Docker (a few minutes under QEMU); `arm64` as an argument builds it for
 a 64-bit root filesystem. An athena image carries it when it is there, and the daemon decodes in Go
-without it.
+without it. A release needs it: `release.ps1` refuses an athena rootfs without it and without
+libjpeg-turbo's licenses.
+
+## Spotify Connect
+
+[tools/linux/build-librespot.sh](../tools/linux/build-librespot.sh) builds `bin/techo5-librespot-arm`,
+librespot for Spotify Connect (Linux or WSL, with Rust's armv7 musl target and cargo-zigbuild; its header
+has the setup). `deploy-rootfs.sh` includes it when it exists, and `release.ps1` refuses a rootfs without
+it.
 
 ## AirPlay 2
 
 [tools/linux/build-shairport-sync.sh](../tools/linux/build-shairport-sync.sh) builds
 `bin/techo5-shairport-sync-arm`, shairport-sync with AirPlay 2, and `bin/techo5-nqptp-arm`, the clock it
-needs (Linux or WSL, with zig). Every image `deploy-rootfs.sh` builds carries both, and it stops when they
+needs (Linux or WSL, with zig and, from apt,
+`autoconf automake libtool pkg-config xxd libplist-utils`). Every image `deploy-rootfs.sh` builds carries both, and it stops when they
 are missing; a release built from a worktree needs them copied into its `bin/`. On the device they let an
 iPhone group it with other AirPlay 2 speakers; where they can't run, the daemon keeps the classic receiver
 from Alpine. Its sources are checked against the SHA-256s in the script, and it prints the binaries' own.
@@ -289,8 +307,8 @@ Every image carries a small ffmpeg for the video player and live cameras. It is 
 - [tools/linux/build-ffmpeg-arm64.sh](../tools/linux/build-ffmpeg-arm64.sh) builds
   `bin/techo5-ffmpeg-arm64`: the same ffmpeg for aarch64, fully static, with H.265, VP8 and VP9 added. It
   is a cross build in WSL or on x86_64 Linux (under a minute once its build root is made). Only the
-  Show 8 2nd gen (athena) and Skylight images carry it, beside the 32-bit one, and the daemon runs it
-  on their 64-bit kernels. `deploy-rootfs.sh` stops when it is missing from either image.
+  Show 8 2nd gen (athena), Skylight and ThinkSmart View images carry it, beside the 32-bit one, and the daemon runs it
+  on their 64-bit kernels. `deploy-rootfs.sh` stops when it is missing from any of them.
   OpenSSL is linked into it, so an OpenSSL fix needs a rebuild: `ROOTS=fresh` makes the build root again
   with Alpine's current packages.
 
@@ -309,7 +327,7 @@ it copied into its `bin/` as well, with `tailscaled-arm64.LICENSE`.
 
 ## The Japanese font
 
-No image carries a Japanese font either: a Show or a Spot whose screen language is Japanese downloads
+No image carries a Japanese font: a Show or a Spot whose screen language is Japanese downloads
 one into its fonts folder (`echod/internal/feature/cjkfont`), from the release that first published it,
 checked against the size and SHA-256 pinned there. [tools/fonts/make_cjk_font.py](../tools/fonts/make_cjk_font.py)
 builds `bin/techo5-noto-sans-jp.tar.gz`, Noto Sans JP (SIL Open Font License) cut down to kana and the
@@ -361,7 +379,7 @@ file, which only root on the device can create.
 
 ## Package versions
 
-`tools/linux/packages.txt` and `packages-rootfs.txt` name exact Alpine package versions. Alpine keeps
+`tools/linux/packages.txt` names exact Alpine package versions; `packages-rootfs.txt` names packages only. Alpine keeps
 only the newest build of each package, so an old version eventually disappears from its mirror:
 `fetch-inputs.py` then takes the newest and says so, and a root filesystem build installs whatever
 Alpine 3.24 serves that day. Releases don't depend on this: everything a unit or the installer needs
@@ -369,8 +387,8 @@ is published with the release, and the lists are brought up to date (and tested)
 
 What version arrives floats; what arrives unchecked does not. Every package `fetch-inputs.py` keeps has
 to match the checksum Alpine's index gives for it and the datahash inside the package itself, and the
-wake word models come from a commit pinned in the script, each file pinned to a sha256. Moving a model
-pin is a two-line edit at the top of `tools/fetch-inputs.py`; the script prints what a file now hashes
+wake word models come from two commits pinned in the script, each file pinned to a sha256. Moving a model
+pin is an edit at the top of `tools/fetch-inputs.py`, the commit and the sum of each file that changed; the script prints what a file now hashes
 to when it does not match, and techo5-dot's `tools/install-dot.py` carries the same pins for the models
 it puts on a Dot.
 
@@ -400,7 +418,8 @@ publishing its own releases needs its own key, a daemon built with its public ke
 `TECHO5_SIGN_KEY` never leaves the maintainer's machine — it is not a GitHub Actions secret, and the
 build itself does not need to happen locally to keep that true. Pushing a release tag runs
 [.github/workflows/build.yml](../.github/workflows/build.yml), which tests every device's build and
-builds `echod-arm`, `echod-arm-dot`, `echod-arm-donut`, `echod-arm-cannoli` and `echod-arm-spot`, and the TECHO5 Deck agents, on GitHub's own runners, attesting (via
+builds `echod-arm`, `echod-arm-dot`, `echod-arm-donut`, `echod-arm-cannoli` and `echod-arm-spot`, the TECHO5 Deck agents and, on a Show tag, the Show 8 2nd gen's U-Boot (the boot
+layer), on GitHub's own runners, attesting (via
 Sigstore, keyless) that they came from that exact commit and tag — so anyone, not just the maintainer,
 can check a release actually matches this repo's source instead of trusting that it does.
 
@@ -416,22 +435,24 @@ bash tools/linux/third-party-sources.sh v0.6.0                 # build/techo5-th
 .\tools\release.ps1 -Version v0.6.0 -Notes "..." -PrebuiltArm bin\echod-arm -PrebuiltArmDot bin\echod-arm-dot -Agents bin -ThirdPartySources build\techo5-third-party-sources-v0.6.0.tar.gz
 ```
 
-The images carry programs built from others' sources (FFmpeg, Shairport Sync, nqptp, librespot; see
+The images carry programs built from others' sources (FFmpeg, Shairport Sync, nqptp, librespot, Mesa, libjpeg-turbo; see
 NOTICE), with their licenses in `/usr/share/licenses`. Their licenses want the source beside the
 binaries, so every release attaches it: `third-party-sources.sh` downloads each source the build scripts
-name, checks its SHA-256, and packs it with the patches, licenses and build scripts. The three release
+name, checks its SHA-256 (SHA-512 for Mesa's and libjpeg-turbo's), and packs it with the patches, licenses and build scripts. The three release
 scripts refuse to publish without `-ThirdPartySources`; the Dot and the Spot take the same archive.
 
 The Show release also carries the Show 8 2nd gen (athena) and Skylight files: `-AthenaRootfs`,
 `-AthenaImage`, `-AthenaBoot` and `-AthenaKernelSource` for the first, `-SkylightRootfs`,
 `-SkylightStore`, `-SkylightBoot`, `-SkylightInstaller` and `-SkylightKernelSource` for the second
-(`-NoSkylight` to leave them out). The param block in `tools/release.ps1` says what each one is.
+(`-NoSkylight` to leave them out). The ThinkSmart View's six files go in the same way (`-ThinkSmartRootfs` and the five
+`tools/linux/thinksmart/release-images.sh` prints with it), and athena's U-Boot from CI as `-AthenaUBoot`
+and `-AthenaUBootSource`. The param block in `tools/release.ps1` says what each one is.
 
 All three Shows share the tag `vX.Y.Z` and the one `echod-arm`: which board a unit is settles itself at
 run time from the panel name in its kernel command line. What is per-board is the boot image, and each
 goes on the same release under its own name, `-Boot` for the 2nd gen Show 5, `-CheckersBoot` for the
-1st gen and `-CrownBoot` for the Show 8. Pass whichever changed; the installer takes the rest from the
-newest earlier release that carries them. A boot image is signed into the manifest and checksummed like
+1st gen and `-CrownBoot` for the Show 8. Pass whichever changed; `release.ps1` copies the rest forward from the
+newest earlier release whose signed manifest names them, after checking each against it. A boot image is signed into the manifest and checksummed like
 everything else, and the script refuses one with an SSH key inside.
 
 Do not give the Show 8 a tag of its own. A `crown-v*` tag would not trigger the workflow, and
@@ -451,7 +472,10 @@ exactly as before, for a quick local test release without pushing a tag first.
 
 ## Where things default
 
-Everything goes into git-ignored folders in the checkout, and each can be moved with an environment
-variable: `inputs/` (`TECHO5_INPUTS`), `build/` (`TECHO5_WORK`), `backups/` (`TECHO5_BACKUPS`).
+The inputs, the installers' work and their backups go into git-ignored folders in the checkout, and each
+can be moved with an environment variable: `inputs/` (`TECHO5_INPUTS`), `build/` (`TECHO5_WORK`),
+`backups/` (`TECHO5_BACKUPS`). The Linux builds work in folders of their own in your home directory, which
+each script's header names (the root filesystem in `~/techo5-build`, `TECHO5_BUILD_DIR`; the Show kernel
+in `~/kout`, `KOUT`).
 `KERNEL_IMAGE` and `KERNEL` pick the boot image's kernel; `KEY` or `TECHO5_SSH_KEY` the SSH key
 `deploy-rootfs.sh` uses (default `~/.ssh/id_ed25519`); `GO` and `PYTHON` the tools.

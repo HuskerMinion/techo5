@@ -24,33 +24,41 @@ const voiceQueue = 32
 
 // voiceFeed is the server's voice states, under its own mu.
 type voiceFeed struct {
-	mu      sync.Mutex
-	queue   []addonapi.VoiceEvent
-	running bool
-	now     string              // the state as last said by the device, for voice.status
-	last    addonapi.VoiceEvent // the last state sent on, to tell what is news
+	mu       sync.Mutex
+	queue    []addonapi.VoiceEvent
+	running  bool
+	now      string              // the state as last said by the device, for voice.status
+	nowAudio bool                // whether reply audio has started in the current replying phase
+	last     addonapi.VoiceEvent // the last state sent on, to tell what is news
 }
 
-// Voice is the device saying what its voice is doing: st.State one of the four, and st.Heard and
-// st.Reply the turn's words so far, or nothing where the device gives add-ons none. It returns at once;
-// a state that is not one of the four is ignored.
+// Voice is the device saying what its voice is doing: st.State one of the four, st.Audio whether the
+// reply's audio has reached the speaker (meaningful only in VoiceReplying), and st.Heard and st.Reply
+// the turn's words so far, or nothing where the device gives add-ons none. It returns at once; a state
+// that is not one of the four is ignored.
 //
-// Two states in a row with the same phase are one: the latest words take the place of the ones still
-// waiting, so a turn whose words come in pieces costs an add-on no more events than the device can send.
+// Two waiting states in a row with the same phase and Audio state are one: the latest words take the
+// place of the ones still waiting, so a turn whose words come in pieces costs an add-on no more events
+// than the device can send, while replying (before audio) and replying with audio stay distinct.
 func (s *Server) Voice(st addonapi.VoiceEvent) {
 	switch st.State {
-	case addonapi.VoiceListening, addonapi.VoiceThinking, addonapi.VoiceReplying:
+	case addonapi.VoiceListening, addonapi.VoiceThinking:
+		st.Heard, st.Reply = cutText(st.Heard), cutText(st.Reply)
+		st.Audio = false
+	case addonapi.VoiceReplying:
 		st.Heard, st.Reply = cutText(st.Heard), cutText(st.Reply)
 	case addonapi.VoiceIdle:
 		// The turn is over: idle says only that. Its words were said while it ran.
 		st.Heard, st.Reply = "", ""
+		st.Audio = false
 	default:
 		return
 	}
 	f := &s.voice
 	f.mu.Lock()
 	f.now = st.State
-	if n := len(f.queue); n > 0 && f.queue[n-1].State == st.State {
+	f.nowAudio = st.Audio
+	if n := len(f.queue); n > 0 && f.queue[n-1].State == st.State && f.queue[n-1].Audio == st.Audio {
 		f.queue[n-1] = st
 	} else {
 		f.queue = append(f.queue, st)
@@ -95,12 +103,18 @@ func (s *Server) voiceRun() {
 	}
 }
 
-// voiceSend tells each add-on granted voice.events what is news to it in st after last: a new phase to
-// every one of them, and new words to those granted voice.transcripts as well.
+// voiceSend tells each add-on granted voice.events what is news to it in st after last: a new phase or
+// the start of reply audio to every one of them, and new words to those granted voice.transcripts as
+// well.
 func (s *Server) voiceSend(last, st addonapi.VoiceEvent) {
 	phase := st.State != last.State
+	// Any change of Audio within replying is news, the fall too: a second question Home Assistant asks
+	// while the first is still sounding drops it to false before its own sound starts, and an add-on
+	// without voice.transcripts must see that fall to read the next rise as the new question's sound.
+	audio := st.State == addonapi.VoiceReplying && last.State == addonapi.VoiceReplying && st.Audio != last.Audio ||
+		st.State == addonapi.VoiceReplying && st.Audio && !last.Audio
 	words := st.Heard != last.Heard || st.Reply != last.Reply
-	if !phase && !words {
+	if !phase && !audio && !words {
 		return
 	}
 	type told struct {
@@ -114,10 +128,10 @@ func (s *Server) voiceSend(last, st addonapi.VoiceEvent) {
 			continue
 		}
 		heard := a.grant.Has(addonapi.CapVoiceTranscripts)
-		if !phase && !heard {
+		if !phase && !audio && !heard {
 			continue
 		}
-		ev := addonapi.VoiceEvent{State: st.State}
+		ev := addonapi.VoiceEvent{State: st.State, Audio: st.Audio}
 		if heard {
 			ev.Heard, ev.Reply = st.Heard, st.Reply
 		}
@@ -129,7 +143,8 @@ func (s *Server) voiceSend(last, st addonapi.VoiceEvent) {
 	}
 }
 
-// voiceStatus is voice.status's answer: the phase the device is in now, never its words.
+// voiceStatus is voice.status's answer: the phase the device is in now (and whether reply audio has
+// started in VoiceReplying), never its words.
 func (s *Server) voiceStatus() addonapi.VoiceEvent {
 	f := &s.voice
 	f.mu.Lock()
@@ -137,7 +152,7 @@ func (s *Server) voiceStatus() addonapi.VoiceEvent {
 	if f.now == "" {
 		return addonapi.VoiceEvent{State: addonapi.VoiceIdle}
 	}
-	return addonapi.VoiceEvent{State: f.now}
+	return addonapi.VoiceEvent{State: f.now, Audio: f.nowAudio}
 }
 
 // Transcribing is whether the add-on gets the words said to the device now: it was granted

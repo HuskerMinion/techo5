@@ -7,7 +7,7 @@ anybody's router.
 
 Every Echo Show, Echo Spot and Skylight image carries Tailscale, off until you give it a key. If you run
 your own [Headscale](https://headscale.net) server, the device can join that instead: see
-[Your own Headscale](#your-own-headscale). If you use NetBird, see [NetBird](netbird.md): it is an add-on now. It needs
+[Your own Headscale](#your-own-headscale). If you use NetBird, see [NetBird](netbird.md): it is an add-on now. Tailscale needs
 the device's 64-bit kernel: an Echo Show 8 2nd gen still on Amazon's kernel doesn't offer it. The Echo
 Dots don't carry it: they stay in the house.
 
@@ -62,7 +62,7 @@ Do this while the device is still at home, where you can stand at it.
    URL is still a home LAN address (`http://192.168.x.y:8123` or `http://homeassistant.local:8123`),
    it won't resolve once the device is away. Set it to Home Assistant's tailnet address or MagicDNS
    name (`http://100.x.y.z:8123` or `http://homeassistant.your-tailnet.ts.net:8123`) using
-   **Connect to Home Assistant** on the setup page or the [`home_assistant` action](actions.md), and
+   **Connect to Home Assistant** on the setup page or the [`home_assistant` action](actions.md#connect-the-device-to-home-assistant), and
    allow `tag:techo5` to reach `tag:homeassistant` on `tcp:8123` in your [access rules](#access-rules).
 6. **Take it where it goes,** and set up the Wi-Fi there on the device's own Wi-Fi page. That's all
    anyone there has to do: it rejoins the tailnet by itself.

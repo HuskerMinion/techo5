@@ -1,6 +1,6 @@
 # Home Assistant blueprints
 
-Ready-made automations and a script for TECHO5 devices. Each import button opens your Home Assistant
+Ready-made automations and scripts for TECHO5 devices. Each import button opens your Home Assistant
 and adds the blueprint; then create an automation from it in **Settings > Automations & scenes >
 Blueprints**. To import by hand, paste the file's GitHub address into **Import blueprint** there.
 
@@ -34,7 +34,7 @@ If you already added the same automations from [actions.md](../docs/actions.md) 
 
 | | | |
 |---|---|---|
-| [When an alarm goes off](automation/techo5/alarm_event.yaml) | Run actions when an alarm rings, goes off silently, is snoozed or stopped | [![Import](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2FHuskerMinion%2Ftecho5%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Ftecho5%2Falarm_event.yaml) |
+| [When an alarm goes off](automation/techo5/alarm_event.yaml) | Run actions when an alarm rings, goes off silently, reaches its time as a wake light alone, is snoozed or stopped | [![Import](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2FHuskerMinion%2Ftecho5%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Ftecho5%2Falarm_event.yaml) |
 | [Follow the wake light](automation/techo5/follow_wake_light.yaml) | Bring a room light up with the wake light | [![Import](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2FHuskerMinion%2Ftecho5%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Ftecho5%2Ffollow_wake_light.yaml) |
 | [Show a camera when something happens](automation/techo5/show_camera.yaml) | A camera on TECHO5 screens when a door or gate opens, or any trigger | [![Import](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2FHuskerMinion%2Ftecho5%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Ftecho5%2Fshow_camera.yaml) |
 | [Announce when something happens](automation/techo5/announce.yaml) | Words said on every device in the house, from any trigger | [![Import](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2FHuskerMinion%2Ftecho5%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Ftecho5%2Fannounce.yaml) |

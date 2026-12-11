@@ -327,6 +327,11 @@ func ValidCapabilities(caps []string) error {
 	if slices.Contains(caps, addonapi.CapVoiceTranscripts) && !slices.Contains(caps, addonapi.CapVoiceEvents) {
 		return fmt.Errorf("the capability %s needs %s", addonapi.CapVoiceTranscripts, addonapi.CapVoiceEvents)
 	}
+	// Add-on wake word detection runs over the mic1 audio stream, so wake.detect requires mic.listen
+	// and never stands on its own.
+	if slices.Contains(caps, addonapi.CapWakeDetect) && !slices.Contains(caps, addonapi.CapMicListen) {
+		return fmt.Errorf("the capability %s needs %s", addonapi.CapWakeDetect, addonapi.CapMicListen)
+	}
 	// Holding the screen holds the add-on's page, in answer to Home Assistant.
 	if slices.Contains(caps, addonapi.CapScreenHold) {
 		if !slices.Contains(caps, addonapi.CapScreen) {

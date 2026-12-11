@@ -97,6 +97,10 @@ for c in fbprobe audioprobe rebootto btbridge; do
 	m=$ROOT; [ -d "$ROOT/echod/cmd/$c" ] && m=$ROOT/echod
 	(cd "$m" && "$GO" build -trimpath -ldflags "-s -w" -o "$ROOT/bin/$c-arm" "./cmd/$c")
 done
+# panelprobe talks to the MT8163 vendor kernel's Panel Master, which answers only a 64-bit caller, so it
+# is the one tool built for arm64 (64-bit on every board but an athena still on Amazon's 32-bit kernel, where it
+# does not run; only the MT8163 boards have Panel Master at all). It is for #494.
+(cd "$ROOT" && GOARCH=arm64 GOARM= "$GO" build -trimpath -ldflags "-s -w" -o "$ROOT/bin/panelprobe-arm64" ./cmd/panelprobe)
 unset GOOS GOARCH GOARM CGO_ENABLED
 
 echo "== staging"
@@ -104,6 +108,7 @@ rm -rf "$STAGE"
 mkdir -p "$STAGE/bin" "$STAGE/tools" "$STAGE/overlay" "$STAGE/inputs/apks312"
 cp "$ROOT/bin/echod-arm" "$STAGE/bin/techo5"
 for c in fbprobe audioprobe rebootto btbridge; do cp "$ROOT/bin/$c-arm" "$STAGE/bin/$c"; done
+cp "$ROOT/bin/panelprobe-arm64" "$STAGE/bin/panelprobe"
 # The WebRTC echo canceller helper is C++ built separately (tools/linux/build-aec.sh in WSL); ship it when it is there.
 [ -e "$ROOT/bin/techo5-aec-arm" ] && cp "$ROOT/bin/techo5-aec-arm" "$STAGE/bin/techo5-aec"
 # The Spotify Connect receiver (librespot, Rust) is built separately too (tools/linux/build-librespot.sh in WSL).

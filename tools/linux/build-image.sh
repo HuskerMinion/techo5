@@ -71,11 +71,13 @@ echo "== mkimage"
 export MSYS_NO_PATHCONV=1
 R=$(W "$ROOT"); I=$(W "$INPUTS")
 mini=$(ls "$INPUTS"/alpine-minirootfs-*-armv7.tar.gz | head -1)
+# ${a[@]+"${a[@]}"} and not "${a[@]}" below: under set -u, bash before 4.4 (macOS ships 3.2) takes an
+# empty array for an unset variable and stops, and kern and key are empty in the usual build.
 kern=(); [ -n "$KERNEL" ] && kern=(--kernel "$(W "$KERNEL")")
 key=(--copy "$I/techo5_ed25519.pub=/root/.ssh/authorized_keys"); [ -n "$NOKEY" ] && key=()
-"$PY" "$R/tools/linux/mkimage.py" --kernel-image "$(W "$KERNEL_IMAGE")" "${kern[@]}" \
+"$PY" "$R/tools/linux/mkimage.py" --kernel-image "$(W "$KERNEL_IMAGE")" ${kern[@]+"${kern[@]}"} \
 	--rootfs "$(W "$mini")" \
-	"${apks[@]}" \
+	${apks[@]+"${apks[@]}"} \
 	--init "$R/tools/linux/init" \
 	--copy "$R/tools/linux/rootfs/etc/mdev.conf=/etc/mdev.conf" \
 	--add "$I/busybox.static=/bin/busybox.static" \
@@ -87,7 +89,7 @@ key=(--copy "$I/techo5_ed25519.pub=/root/.ssh/authorized_keys"); [ -n "$NOKEY" ]
 	--script "$R/tools/linux/bootctl=/usr/local/sbin/bootctl" \
 	--script "$R/tools/linux/techo5-lib.sh=/lib/techo5-lib.sh" \
 	--script "$R/tools/linux/rescue-profile.sh=/etc/profile.d/rescue.sh" \
-	"${key[@]}" \
+	${key[@]+"${key[@]}"} \
 	--compress xz --cmdline-append techo5=linux -o "$(W "$OUT")"
 echo "built: $OUT"
 echo "flash: fastboot flash boot $OUT && fastboot continue"

@@ -12,6 +12,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/HuskerMinion/techo5/echod/internal/asp"
@@ -474,6 +475,13 @@ type pairedCapture struct {
 	softOK       bool
 }
 
+// pairedHardRef is whether the paired capture last opened reads the card's own copy of what it plays: a
+// reference device (DL1_AWB_Record) or the playback routed into the microphones' stream (streamRef). Not
+// the software reference, and not a capture left with no reference at all. Where it holds, the
+// reference carries whatever the card is sent, so a silent one is a silent speaker
+// (boardReferenceFollows).
+var pairedHardRef atomic.Bool
+
 func openAthena() (capture, error) {
 	k := athenaRunning()
 	athenaInit(k)
@@ -487,6 +495,7 @@ func openAthena() (capture, error) {
 	}
 	rates := k.micRates
 	soft := ref == nil && !inStream && k.softRef
+	pairedHardRef.Store(ref != nil || inStream)
 	echoref.Use(soft)
 	echoref.Rejoin()
 

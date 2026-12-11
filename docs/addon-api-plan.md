@@ -1,5 +1,8 @@
 # TECHO5 add-on API plan
 
+Status: stages 1 to 3, `hold1` and `turn1` have shipped. The reference for every level, the later ones
+too, is [addon-api.md](addon-api.md); the dated status below is kept for history.
+
 A local interface that installed add-ons use to extend the device: commands Home Assistant and voice
 can call, words said on the device, its own timers, settings on the setup page, entities, and later a
 screen drawn by the daemon. Meals, the Mealie add-on from #720, is the first user.
@@ -965,9 +968,11 @@ from Home Assistant without adding a device setting:
   **Release the screen** on the setup page clears the hold and closes the page.
 - **Storage, per day: nothing.** Hold state lives in RAM only and clears on disconnect, stop or removal.
 
-## Turn styles from add-ons (`turn1`), planned
+## Turn styles from add-ons (`turn1`)
 
-**Status (2026-12-03):** plan only, awaiting the owner's approval. Chosen over live frames: an add-on
+**Status:** built and shipped in v1.6.63; where the build differs from this plan is in the two "as built"
+sections below, and the reference is [addon-api.md](addon-api.md#turn-styles-turn1). The plan was
+written on 2026-12-03. Chosen over live frames: an add-on
 hands the daemon pictures once, and the daemon plays them, so no add-on code runs during a voice turn.
 
 **Why.** New turn screen looks are asked for again and again (#52 orb, #251 "Siri", #264 face, #756 ring,

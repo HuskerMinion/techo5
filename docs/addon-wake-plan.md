@@ -1,5 +1,8 @@
 # Plan: wake words from add-ons (`wake1`)
 
+Status: built (#866, v1.6.73). The reference is [Wake words](addon-api.md#wake-words-wake1) in
+addon-api.md; this page keeps the plan and, in section 8, the decisions behind it.
+
 A general interface in the add-on API that lets an unprivileged add-on supply wake words to TECHO5
 (GitHub issue #866). An add-on reads room audio through `mic1`, runs whatever detector it brings in
 its own process, registers its wake words so they appear in the device's wake word selects, and
@@ -22,7 +25,7 @@ TECHO5's own detector.
   every screen language (as `mic.listen` and `voice.transcripts` are), and pinned in
   `catalog.Shown`. An update that adds `wake.detect` asks for consent again:
 
-  > **Adds wake words to this device and starts a voice turn when a wake word you chose from it is heard.**
+  > **Adds wake words to this device and starts a voice turn whenever it reports hearing a wake word you chose from it.**
 
 - **Devices:** Every device family with microphones (`show`, `spot`, `dot`). On a device without
   microphones (such as the Skylight Calendar, `!layout.HasMicrophone()`), every `wake.*` op answers

@@ -54,8 +54,8 @@ anyway.
 
 ## What you need
 
-- An Echo Show, **unlocked as above**, running LineageOS 18.1 — the `cronos`, `checkers` or `crown`
-  build — connected to your Wi-Fi in Android, with USB debugging on.
+- An Echo Show, **unlocked as above**, running LineageOS 18.1 — the 2026-09-04 `cronos` (v0.4),
+  `checkers` (v0.7) or `crown` (v0.5) build, not a newer one — connected to your Wi-Fi in Android, with USB debugging on.
 - Its power adapter and a USB **data** cable to the PC. Keep it on mains power while flashing.
 - A Windows, Linux or macOS computer with `adb` and `fastboot` (Android platform tools).
 - Home Assistant with the ESPHome integration.
@@ -79,9 +79,11 @@ Run like that, it finds the Show (asking which, if several are plugged in), asks
 Home Assistant, and shows a summary and asks once before the first step that can't be undone. From a
 script, give everything as switches instead: `--serial <serial> --name "Kitchen" --force`, and it asks
 nothing (it also asks nothing, and stops rather than guess, when its input or output isn't a terminal).
+A Show you are giving away takes `--for-someone-else` instead (no name, network or key is written); see
+[Giving a device to someone else](getting-started.md#giving-a-device-to-someone-else).
 
 It does steps 1 to 6 below: downloads the latest release and checks the boot image and root filesystem
-against their checksums (a download that fails its checksum is tried once more, and the error says how many bytes arrived), keeps LineageOS's boot image in `backups/<serial>/` when adb is root, flashes,
+against their checksums (a download that fails its checksum is tried once more, and the error says how many bytes arrived), keeps LineageOS's boot image in `backups/<serial>/` when adb is root (**Rooted debugging** on in Developer options), flashes,
 creates the slot store over the USB serial console, provisions the name and
 the Home Assistant key (kept in `backups/<serial>/home-assistant.key`), and waits for the first boot.
 `--ssh-key ~/.ssh/id_ed25519.pub` also turns SSH on with your key. Then go to
@@ -127,13 +129,14 @@ given one over its USB cable while it runs TECHO5:
 python3 tools/show-wifi.py "<wifi-name>"
 ```
 
-It asks for the passphrase, saves the network on the unit, restarts it, and says whether it joined.
+It asks for the passphrase, saves the network on the unit in place of the ones it had, restarts it, and says whether it joined.
 
 If an install stops partway, after the boot image was flashed, the unit is left in the rescue
 environment (its screen shows color bars, TECHO5 and a ticking clock, or RESCUE on a boot image built
 from newer sources) and a re-run can't see it over adb; the installer says so. The
-unit isn't lost: the steps from [step 4](#4-create-the-slot-store-and-install) on can be done by hand
-on its USB serial console, and `STORE=/store slotctl status` there says how far it got.
+unit isn't lost: finish the install by hand on its USB serial console, as
+[If the install stops at the slot store](#if-the-install-stops-at-the-slot-store) says.
+`STORE=/store slotctl status` there says how far it got.
 
 ## By hand
 
@@ -191,7 +194,7 @@ adb -s <serial> shell md5sum /sdcard/Download/techo5-rootfs-<version>.tar.gz   #
 ```
 adb -s <serial> reboot bootloader
 fastboot devices                                  # exactly the unit you mean
-fastboot -s <serial> flash boot techo5-boot-<version>.img    # or your own techo5-linux-boot.img
+fastboot -s <serial> flash boot techo5-boot-<version>.img    # or your own build/techo5-boot.img
 fastboot -s <serial> continue
 ```
 
@@ -225,8 +228,17 @@ slot store yet - normal at install".) Open a root shell on it:
 In the rescue shell. `mkstore` is the step that erases LineageOS.
 
 ```
+touch /tmp/stay                                   # keep the rescue environment up
 cat /proc/idme/serial                             # the unit you mean
+mkdir -p /data/techo5-linux
 tar -cf /data/techo5-linux/vendor.tar -C /android/system vendor   # this unit's drivers and firmware
+tar -tf /data/techo5-linux/vendor.tar | grep mt76x8_wlan.ko       # must list the Wi-Fi driver
+```
+
+Go on only if the last line listed the Wi-Fi driver: the next block erases the only other copy of
+this unit's drivers. If it listed nothing, stop here and open an issue.
+
+```
 umount /android                                   # LineageOS's system, mounted read-only
 PATH=/usr/local/sbin:$PATH
 slotctl mkstore /dev/mmcblk0p12 --i-know-this-erases-it
@@ -236,8 +248,6 @@ STORE=/store slotctl install /data/media/0/Download/techo5-rootfs-<version>.tar.
 rm /data/techo5-linux/vendor.tar
 STORE=/store slotctl status                       # slot a: trial 3
 ```
-
-Run `mkdir -p /data/techo5-linux` first if the `tar -cf` line says the directory is missing.
 
 If `mkfs failed` mentions `libgcc_s.so.1`, the boot image predates the fix (one older than v0.2.8):
 take the library from the root filesystem and run `mkstore` again.
@@ -337,11 +347,11 @@ not bring it; flash the new boot image as below.
 Turn **SSH** on, then from the folder you downloaded the image to:
 
 ```
-scp -O techo5-boot-<board>-<version>.img root@<address>:/tmp/boot.img
+scp -O techo5-boot-<board>-<version>.img root@<address>:/tmp/boot.img   # techo5-boot-<version>.img on a 2nd gen Show 5
 ssh root@<address>
 ```
 
-On the unit, check that the board is the one the image is for (`checkers` or `crown`), that the
+On the unit, check that the board is the one the image is for (`cronos`, `checkers` or `crown`), that the
 checksum matches the release's `SHA256SUMS`, then write it to the boot partition and restart:
 
 ```
@@ -404,7 +414,7 @@ with `required key not provided`.
 | `speaker` | this device's media player entity, or `""` for the device to work it out itself |
 
 The device calls that script with the station name and its own media player entity, and the script
-decides what to play. A script of two lines is enough:
+decides what to play. A short script is enough:
 
 ```yaml
 radio_play_on_speaker:
@@ -584,7 +594,7 @@ isn't lost. The installer's message says whether anything was erased:
 - **The system partition may be, or is, erased**: finish by hand as below.
 
 Finish on the unit's USB console: a terminal on the port the installer named, at 115200 (`screen
-/dev/ttyACM0 115200` on Linux or macOS, PuTTY on Windows). The port can come back under another name
+/dev/ttyACM0 115200` on Linux, `screen /dev/cu.usbmodem* 115200` on macOS, PuTTY on Windows). The port can come back under another name
 after a restart.
 
 If the unit restarted by itself, also run these once it is back on the console, and attach what they
@@ -640,8 +650,8 @@ tail -100 /data/techo5-linux/rescue.log
    ls /store/vendor/lib/modules/mt76x8_wlan.ko
    ```
 4. Install the release into slot a (it takes a few minutes; use the file name `ls` showed), and give slot
-   a the vendor tree. If `slotctl status` in step 1 already showed slot a, skip the `slotctl install`
-   line.
+   a the vendor tree. If `slotctl status` in step 1 already showed slot a with a state (`slot a: trial 3`, not
+   `none`), skip the `slotctl install` line; `slot a: none` is an install that was cut off, so run it.
    ```
    STORE=/store slotctl install /data/media/0/Download/techo5-rootfs-<version>.tar.gz
    [ -e /store/slots/a/vendor/lib/modules/mt76x8_wlan.ko ] || { mkdir -p /store/slots/a/vendor && cp -a /store/vendor/. /store/slots/a/vendor/; }
@@ -677,7 +687,8 @@ tail -100 /data/techo5-linux/rescue.log
 | The device jumps to full volume when a computer plays to it over Bluetooth | The computer reports full volume once and turns its own sound down itself, often on Linux (#245). Turn off **Bluetooth sets the volume** (the setup page's Sound tab, or Home Assistant): the device then keeps its own volume. See [Music](setup.md#5-music). |
 | The radio says playing and stays quiet | The stream never arrived. See "If it says playing and nothing comes out" at the end of [Radio](#radio). |
 | Picking a favorite station shows "Home Assistant didn't start the stream" | Home Assistant refused the device's call to the radio script. Turn on **Allow the device to perform Home Assistant actions** in the device's ESPHome entry (Configure), then pick the station again. See [Radio](#radio). |
-| The unit sits in rescue | The screen says so: **RESCUE**, with the reason on the last line. No bootable slot. `slotctl status` shows why; the daemon still runs from a slot in rescue, so Home Assistant keeps working while you look. |
+| The unit sits in rescue | No bootable slot. The screen says **RESCUE** with the reason on the last line (color bars with TECHO5 and a clock on an older boot image) until the rescue environment has a network and starts the daemon from a slot, which then takes the screen and keeps Home Assistant working while you look. `slotctl status` shows why. |
 
-To go back to LineageOS: boot TWRP from `recovery`, flash the LineageOS zip (which rewrites `system`)
-and the LineageOS boot image.
+To go back to LineageOS: boot TWRP from `recovery` (run `/usr/local/bin/rebootto recovery` on the USB
+serial console or over SSH), flash the LineageOS zip (which rewrites `system`) and the LineageOS boot
+image.

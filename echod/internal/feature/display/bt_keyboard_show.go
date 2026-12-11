@@ -15,6 +15,10 @@ import (
 // field is currently topmost on the Show screen. PIN prompts, let-in prompts, settings buttons and
 // idle screens ignore keyboard input completely.
 func (d *Display) handleBTKey(k btKey) {
+	// PANEL PORTRAIT SEAM: as touchHeld (display.go), for a key, which comes on the keyboard's own
+	// goroutine. Both do nothing on every other device.
+	rendererHold()
+	defer rendererLet()
 	now := time.Now()
 	d.mu.Lock()
 	r := d.r

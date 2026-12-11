@@ -165,3 +165,30 @@ func waitJack(t *testing.T, p *Player, s ampState) {
 		time.Sleep(time.Millisecond)
 	}
 }
+
+// What plays leaves by the device's own speaker alone only on the speaker output with no sink attached:
+// the jack, both outputs at once, an output not known yet and a Bluetooth sink all leave a call's far
+// end counted as audible whatever the echo reference says (#948).
+func TestOwnSpeakerOnly(t *testing.T) {
+	for _, c := range []struct {
+		out  Output
+		want bool
+	}{
+		{OutputSpeaker, true}, {OutputHeadphone, false}, {OutputBoth, false}, {"", false},
+	} {
+		p := &Player{out: c.out}
+		if c.out != "" {
+			p.outNow.Store(c.out)
+		}
+		if got := p.OwnSpeakerOnly(); got != c.want {
+			t.Errorf("output %q: got %v, want %v", c.out, got, c.want)
+		}
+	}
+
+	p := &Player{out: OutputSpeaker}
+	p.outNow.Store(OutputSpeaker)
+	p.sink.Store(&sinkState{name: "earbuds"})
+	if p.OwnSpeakerOnly() {
+		t.Error("a sink attached, and the playback counts as the speaker's alone")
+	}
+}

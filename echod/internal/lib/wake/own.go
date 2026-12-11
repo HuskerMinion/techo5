@@ -130,12 +130,17 @@ func CheckOwn(manifestJSON, model []byte) (Model, error) {
 		return Model{}, fmt.Errorf("sliding_window_size %d is out of range: 1 to 100", window)
 	}
 
+	id := OwnID(phrase)
+	if strings.HasPrefix(id, AddonPrefix) {
+		return Model{}, fmt.Errorf("the wake word id %q starts with %q, which is reserved for add-ons", id, AddonPrefix)
+	}
+
 	if _, err := microInput(model); err != nil {
 		return Model{}, err
 	}
 
 	return Model{
-		ID:        OwnID(phrase),
+		ID:        id,
 		Phrase:    phrase,
 		Languages: slices.Clone(langs),
 		Kind:      KindMicroWakeWord,

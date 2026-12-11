@@ -74,7 +74,11 @@ func lookFor(c config.Calendar, wide bool) calLook {
 func wideScreen(w, h int) bool { return w > drawnFor || h > drawnFor/2 }
 
 // look is the switches for this renderer's panel.
-func (r *renderer) look() calLook { return lookFor(config.Get().Calendar, wideScreen(r.w, r.h)) }
+// PANEL PORTRAIT SEAM: on the band of a Panel stood on end the look goes by the tablet's landscape size
+// (lookSize, portrait_panel.go), so the switches do not change when it is turned; r.w and r.h elsewhere.
+func (r *renderer) look() calLook {
+	return lookFor(config.Get().Calendar, wideScreen(lookSize(r.w, r.h)))
+}
 
 // panelWide is wideScreen for the panel this device has, once the screen is open (Start): what the
 // settings screen, the setup page and Home Assistant show for the two switches whose default goes by

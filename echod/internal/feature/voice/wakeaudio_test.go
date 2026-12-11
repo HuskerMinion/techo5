@@ -1862,3 +1862,19 @@ func TestWakeAudioSkippedOverATurn(t *testing.T) {
 		}
 	})
 }
+
+// An add-on turn token (token != 0) must never match or consume a local wake crossing recorded for
+// the same slot, leaving the local crossing intact for a local start.
+func TestCrossingEntryForAddonTokenNeverConsumesLocal(t *testing.T) {
+	c := &conversation{}
+	t0 := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	c.wakeCrossed(0, 0.91, 0.85, t0)
+
+	if cr, ok := c.crossingEntryFor(0, t0, 42); ok || cr.probability != 0 {
+		t.Fatalf("add-on token matched local crossing: cr=%+v ok=%v, want no match", cr, ok)
+	}
+	cr, ok := c.crossingEntryFor(0, t0, 0)
+	if !ok || cr.addon || cr.probability != float32(0.91) || cr.cutoff != float32(0.85) {
+		t.Fatalf("local crossing after add-on lookup: cr=%+v ok=%v, want intact local crossing", cr, ok)
+	}
+}

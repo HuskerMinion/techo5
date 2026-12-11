@@ -7,7 +7,7 @@ camera's own speaker. Answering the doorbell without a phone in hand.
 **Status: built another way.** Talk went in going straight to the camera over its RTSP backchannel
 (`lib/onvifback`, `feature/talkback`), not through go2rtc, so it works without one; see
 [Talking through a camera](setup.md#talking-through-a-camera). The go2rtc design below is kept for
-cameras whose two-way audio only go2rtc speaks (`tapo:`, `ring:` and the like). The plan as written:
+cameras whose two-way audio only go2rtc speaks (`tapo:`, `ring:` and the like); it is not built. go2rtc cameras themselves (picture and live video, no sound yet) are, set on the setup page's Cameras tab or with `home_go2rtc` ([setup.md](setup.md#cameras-from-go2rtc)), not on the Connections tab with no action as Configuration below has it. The plan as written:
 **a plan, revised 2026-09-30.** The first version was written before
 the camera's own sound, cameras read without Home Assistant and the device without Home Assistant were on main; this
 one is checked against main at `7ef38f6` and against go2rtc's source at v1.9.14 and master

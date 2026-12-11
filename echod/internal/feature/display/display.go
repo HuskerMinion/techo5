@@ -694,10 +694,13 @@ func build() *Display {
 	media.Get().OnVolume.Listen(d.volumeMoved)
 	home.Get().FollowVolume.Listen(d.followedVolumeHeard)
 	ambient.Get().Lux.Listen(d.lux)
-	touch.Get().Gestures.Listen(d.gesture)
-	touch.Get().Contacts.Listen(d.panelContact)
-	touch.Get().Landed.Listen(d.fingerLanded)
-	touch.Get().Down.Listen(d.fingerDown)
+	// PANEL PORTRAIT SEAM: on a Panel the renderer is changed for another when the tablet is turned and
+	// between a band's page and a tall one, and what a finger does is kept apart from that change
+	// (touchHeld, portrait_panel.go). On every other device touchHeld gives back the function it got.
+	touch.Get().Gestures.Listen(touchHeld(d.gesture))
+	touch.Get().Contacts.Listen(touchHeld(d.panelContact))
+	touch.Get().Landed.Listen(touchHeld(d.fingerLanded))
+	touch.Get().Down.Listen(touchHeld(d.fingerDown))
 	touch.Get().Down.Listen(func(down bool) {
 		if !down {
 			d.clearCameraClose()
@@ -3026,18 +3029,23 @@ func (d *Display) Start(context.Context) error {
 	d.r = newRenderer(dev.Canvas())
 	firmware.Get().SetProgressListener(d.updateChanged)
 	w, h := dev.Size()
+	// PANEL PORTRAIT SEAM (portrait.go, portrait_panel.go): a Panel stood on end draws its pages on a
+	// band of its landscape shape, and what goes by the panel's size goes by that shape; what home is
+	// told is the Panel's to say (surfaceSize). On every other device these are w and h. The sizing
+	// below is run again when a Panel is turned (resized, portrait_panel.go): keep the two in step.
+	lw, lh := landscapeSize(dev, w, h)
 	d.mu.Lock()
-	d.wide = w > 1000 || h > 1000
+	d.wide = lw > 1000 || lh > 1000
 	glowWide.Store(d.wide)
 	d.mu.Unlock()
 	// A panel's canvas is only known now: photos and the rest are made at it from here on.
-	home.SetPanelSize(w, h)
+	home.SetPanelSize(surfaceSize(dev, w, h))
 	tessera.SetPanelSize(w, h)
 	addonhost.SetScreenSize(w, h) // what hello tells an add-on
 	d.tellAddonScreen()
 	d.addonStart()
 	// The calendar's two switches that go by the panel's size are shown for this one from now on.
-	panelWide.Store(wideScreen(w, h))
+	panelWide.Store(wideScreen(lw, lh))
 	d.lookChanged()
 	if d.glowLevel != nil {
 		d.glowLevel.Set(float32(d.glowSetting()))
@@ -3182,6 +3190,8 @@ func (d *Display) clockKept(ckey string, now time.Time, dev wanter) bool {
 
 func (d *Display) frame() (next time.Duration) {
 	began := time.Now()
+	// PANEL PORTRAIT SEAM: a Panel turned since the last frame is sized again here. Nothing elsewhere.
+	d.portraitBegin()
 	// What of the add-ons is in view is settled as the frame ends, whichever way it ends.
 	d.addonFrameBegin()
 	defer d.addonSettle()
@@ -3803,6 +3813,12 @@ func (d *Display) frame() (next time.Duration) {
 		d.dropVideoFrame()
 	}
 	d.pressScene(&s, now)
+	// PANEL PORTRAIT SEAM: a Panel stood on end draws this frame on its band or, the streamed
+	// dashboard alone, on the whole of it; when that changes the frame is made again for the new size.
+	// Never true elsewhere.
+	if d.portraitAim(&s) {
+		return 0
+	}
 	key := deckFrameKey(s, ring.any(), call.Phase != phone.Idle)
 	if key == "" {
 		key = customFrameKey(s, ring.any(), call.Phase != phone.Idle)

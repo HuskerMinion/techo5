@@ -12,8 +12,11 @@ lists and ask Home Assistant to run the actions it lists, through the device (se
 [Stage 3: Home Assistant](#stage-3-home-assistant)). Stage 4 (`device1`) tells it more about the
 device, read only: how each turn went, near misses of the wake word, button presses, the device's
 state, its alarms and timers, its clock and units, and that it is about to be stopped (see
-[Stage 4: the device](#stage-4-the-device-device1)). The plan it was built from, and the stages after it, are in
-[addon-api-plan.md](addon-api-plan.md).
+[Stage 4: the device](#stage-4-the-device-device1)). The plan it was built from is in
+[addon-api-plan.md](addon-api-plan.md); later levels have plans of their own:
+[face1-plan.md](face1-plan.md) (`face1`, `radio1`), [libraries-plan.md](libraries-plan.md)
+(`library1`), [mic1-plan.md](mic1-plan.md) (`mic1`) and [addon-wake-plan.md](addon-wake-plan.md)
+(`wake1`).
 
 Everything here is checked by the daemon on every request. An add-on gets only the capabilities its
 catalog entry lists, which the owner saw on the consent screen before ticking the box.
@@ -109,30 +112,32 @@ Each is one line on the consent screen, word for word:
 | `voice.events` | Knows when somebody talks to this device (listening, thinking, answering), never what is said. | `voice.status`; the `voice` event (stage 3, requires `voice1`); the `turn` and `near_miss` events (stage 4, requires `device1`) |
 | `voice.transcripts` | **Gets the words of everything said to this device, and its answers, as text: what anyone near it says to it reaches this add-on's code.** | the words in the `voice` event (stage 3, requires `voice1`; only beside `voice.events`) |
 | `mic.listen` | **Hears the room through this device's microphones, all the time, as audio: anything said or played near it reaches this add-on's code.** | `mic.start`, `mic.stop`, `mic.status`; `mic.state` events and `mic.sock` (requires `mic1`; Shows, Spot and Dots) |
+| `wake.detect` | **Adds wake words to this device and starts a voice turn whenever it reports hearing a wake word you chose from it.** | `wake.register`, `wake.unregister`, `wake.status`, `wake.report`; `wake.active` events (requires `mic1` and `wake1`; only beside `mic.listen`; Shows, Spot and Dots) |
 | `ha.read` | **Reads these from Home Assistant, as they change: *light.example, weather.example (its temperature)*.** | `ha.get`; `ha.state` events (stage 3, requires `voice1`) |
 | `ha.call` | **Asks Home Assistant to run these actions, on the entities it reads and no others: *light.turn_on*.** | `ha.call` (stage 3, requires `voice1`) |
 | `buttons` | Is told when this device's buttons are pressed; the device still does what it always does. | the `button` event (stage 4, requires `device1`) |
 | `device.state` | Knows whether the microphones are muted, the volume, the screen, night, Do not disturb and quiet hours, and whether Home Assistant and Wi-Fi are connected, with the signal's strength. | `device.status`; the `device.state` event (stage 4, requires `device1`) |
 | `alarms.read` | Sees the alarms and timers set on this device. | `alarms.list`; the `alarms` event (stage 4, requires `device1`) |
-| `library.read` | **Reads the files in the folders of your network libraries that you choose for it.** | `library.status`, `library.list`, `library.stat`, `library.open`, `library.close`, `library.forget`; `library.state` events and `files.sock` (requires `library1`; not on the Dots) |
+| `library.read` | **Reads the files in the folders of your network libraries that you choose for it: *Your game collection (.nes, .gba, .chd); System firmware files*.** | `library.status`, `library.list`, `library.stat`, `library.open`, `library.close`, `library.forget`; `library.state` events and `files.sock` (requires `library1`; not on the Dots) |
 
 `commands`, `settings` and `entities` are declared in `addon.json` exactly when their capability is
 listed, and so are `ha_read`, `ha_call` and `libraries` (below). The `screen.hold`, `panel`,
-`voice.transcripts`, `mic.listen`, `ha.read`, `ha.call` and `library.read` lines are drawn in bold,
+`voice.transcripts`, `mic.listen`, `wake.detect`, `ha.read`, `ha.call` and `library.read` lines are drawn in bold,
 as running as root is, and every capability's consent line is in every screen language's catalog.
 
 ### Commands
 
 Each has a name (lowercase letters, digits and underscores, starting with a letter, at most 32) and
 arguments, each a `string` (with `max`, its longest length, at most 1024), a `number` or a `bool`, and
-`required` or not. At most 32 commands with 8 arguments each.
+`required` or not. At most 32 commands with 8 arguments each. A command may not have the name of one
+of the add-on's entities.
 
 ### Settings
 
 | Type | Notes |
 | --- | --- |
 | `string` | `max`: longest length |
-| `secret` | never shown again on the page, never kept in a refused form, never in a backup |
+| `secret` | `max`: longest length; never shown again on the page, never kept in a refused form, never in a backup |
 | `bool` | a box |
 | `number` | `min`, `max`, `step` |
 | `select` | `options` |
@@ -167,8 +172,9 @@ Some actions can never be listed, whatever the owner would agree to: every actio
 `modbus`, `matter`, `esphome`, `update`, `conversation`, `assist_satellite`, `assist_pipeline` and
 `intent_script`, and also `scene.apply`, `scene.create`, `scene.delete`, `group.set`, `group.remove`,
 `camera.snapshot`, `camera.record` and `media_player.join`. These are Home Assistant itself, its users
-and sign-ins, code and raw device networks, files, this device's own ESPHome actions (and every other
-device's), and actions that act on entities named in their data.
+and sign-ins, backups, logs and the recorder, code and raw device networks, files, this device's own
+ESPHome actions (and every other device's), firmware updates, the voice pipeline and its satellites
+(announcements on every speaker), and actions that act on entities named in their data.
 
 ## Connecting
 
@@ -204,7 +210,7 @@ at all is answered with id 0.
 | Code | Means |
 | --- | --- |
 | `bad_request` | the arguments are wrong, or the first request wasn't `hello` |
-| `denied` | the capability for it was not granted |
+| `denied` | the capability for it was not granted; for `ha.get` and `ha.call`, also an entity, attribute or action its `ha_read` or `ha_call` does not list |
 | `unknown_op` | no such op at this level |
 | `too_large` | a message, or a field, past its limit |
 | `rate_limited` | past a rate limit |
@@ -217,8 +223,8 @@ at all is answered with id 0.
 
 - 64 KB a message; one that says it is longer is answered `too_large` and skipped, and one claiming
   more than 1 MB is hung up on. An `image.put` (with `screen`), `turn.frame` (with `turn.style`) or
-  `skin.file` (with `screen.skin`) may be up to 352 KB (256 KB of image in base64, and the rest of the
-  request); a connection has one of those read and answered at a time, the next waiting for it.
+  `skin.file` (with `screen.skin`) may be up to 345 KB, 353,624 bytes (256 KB of image in base64, and 4 KB for
+  the rest of the request); a connection has one of those read and answered at a time, the next waiting for it.
 - 20 requests a second on a connection, with a burst of 40, counted as each message arrives, before
   it is read.
 - 4 connections per add-on, 64 requests waiting for their answers on each.
@@ -255,7 +261,8 @@ with.
 
 `{"name": "step_changed", "data": {"step": "3"}}` puts `esphome.techo5_addon` on Home Assistant's bus
 with `addon`, `name` and the data's keys beside them (which may not be `addon` or `name`). The data is
-at most 1 KB as JSON. At most 2 a second.
+at most 1 KB as JSON, and each of its values is a string. The name is lowercase letters, digits and
+underscores, starting with a letter, at most 32 characters. At most 2 a second.
 
 ### speak
 
@@ -312,8 +319,8 @@ already costs nothing and is not sent on. States are not saved: set them again a
 
 `media.play` `{"url": "https://…", "kind": "video", "title": "Step 3", "start_ms": 754000}` plays a
 video full screen (not on a Dot: `unavailable`), or with `"kind": "audio"` audio on the speaker, from
-an http or https address, never from the device itself, loopback or link-local, whatever the name
-resolves to. Optional `"start_ms"` (`0` to `86400000`, `"video"` only) begins a seekable video that
+an http or https address of at most 2048 characters, never from the device itself, loopback or link-local, whatever the name
+resolves to. Its `title` is at most 100 characters, without control characters. Optional `"start_ms"` (`0` to `86400000`, `"video"` only) begins a seekable video that
 many milliseconds in; a live stream with no length starts where it is. At most 3 at once, then one
 every 30 seconds. It answers `{"media": "7"}`, the id the `media.state` events of what it started
 carry. `media.pause`, `media.resume` and `media.stop` act on what the add-on started, while it is
@@ -334,7 +341,8 @@ nothing since the daemon started. It never says anything about media the add-on 
 `{"call": 3, "command": "step", "args": {"to": "3"}, "from": "action"}`: a command called from Home
 Assistant, its arguments checked against its declaration. With a `call`, Home Assistant waits up to 4
 seconds for a `command.reply`, and answers with its text; without one (`"from": "button"`, a press of
-the command's button) nothing waits.
+the command's button) nothing waits. A command, like a `settings.test`, goes only to the connection
+that said hello first, where the other events go to every connection.
 
 ### timer
 
@@ -386,29 +394,18 @@ connects later asks `media.status`.
 one of the add-on's entities. The add-on carries it out and sets the state itself with `entity.set`,
 so the entity never says what didn't happen.
 
-### Out of the drawer (`"drawer": false`)
-
-An add-on with the `screen` capability whose page is only ever brought up by a command or an event, never
-opened by hand (a picker that comes up in a voice flow, say), may set `"drawer": false` in both
-`addon.json` and its catalog entry (which must then include `"page1"` in `requires`). It has no tile
-under the drawer's Add-ons tab (on a Spot, no item on the add-ons dial), and with no other add-on with a
-tile the tab is not there. Nothing else changes: it runs, answers its commands and entities, its page
-opens when it brings it up (`screen.open`, in answer to somebody), and the setup page lists it as any
-other add-on, where the owner can always stop or remove it. Without the `screen` capability the field is
-refused, and `"drawer": true` is the same as leaving it out. A catalog reviewer lets it through only for a
-page that is brought up by a command or an event: a page meant to be browsed at leisure keeps its tile.
-
 ## Stage 2: the screen
 
 With the `screen` capability an add-on has a **page** of its own, a tile under the Add-ons tab that
 opens full screen under a name bar, and a **card**, a small one over the clock (at most a third of the
 screen), that may stay over the night clock, drawn in its dim colors. It draws neither: it sends a
 **scene**, a tree of blocks, and the daemon lays it out and draws it in the device's own theme, fonts
-and colors, at the Show 5's, the Show 8's or the Spot's size. No pixels come from the add-on but its
+and colors, at the screen's own size: 960 by 480 on a Show 5, 1280 by 800 on a Show 8 or a ThinkSmart View,
+1920 by 1080 on the Skylight Calendar 15, 480 by 480 on the Spot. No pixels come from the add-on but its
 images.
 
 **Where it shows.** On a Show the drawer (a swipe in from the right edge of the clock) has an
-**Add-ons** tab while an add-on with the screen runs, with a row for each; Open brings its page up. On a
+**Add-ons** tab while an add-on with the screen runs, with a tile for each, a row whose Open button brings its page up. On a
 Spot the ring menu (a long press) has an **Add-ons** item: with one such add-on it opens its page, with
 more a dial of them, each marked by its mark (below). The page fills the screen under the name bar: on a
 Show along the top, with the way out (×) at its end; on a Spot a band across the top of the circle,
@@ -490,7 +487,7 @@ than declared in `addon.json`, the catalog cannot infer `card1` itself, and list
 before line cards skip that version instead of refusing each `scene.set` with a `form` (`bad_request`, as
 for any key they do not know). A version that does not list it sends the card.
 
-A version that uses it requires `screen1` beside `api1` in the catalog, and names no Dot, which has no
+A version with the `screen` capability requires `screen1` beside `api1` in the catalog, and names no Dot, which has no
 screen; the API level in `addon.json` stays 1.
 
 **The icon.** A screen version's catalog entry may have an `icon`, chosen by whoever reviews the
@@ -512,7 +509,9 @@ it is fixed once published; a new icon comes with a new version.
 ```json
 {"version": "0.2.0", "requires": ["api1", "screen1"], "api": 1,
  "capabilities": ["commands", "screen", "timers"], "icon": "mdi:chef-hat", "...": "the rest as for any version"}
-``` A device without the screen's ops skips the version. On
+```
+
+A device without the screen's ops skips the version. On
 a device with no screen for add-ons, every screen op is answered `unavailable`.
 
 **What a page can never do.** The name bar over the page, with the add-on's name and its mark, is the
@@ -700,7 +699,7 @@ one line) or an `image`, or one `row` of them and `spacer`s, none with a `weight
 | Images kept | 8 MB an add-on, those put and those fetched together, each counted as its pixels at four bytes (or its bytes, when more); 64 put at once |
 | Drawing | the page at most 10 times a second; the card at most once a second, once in 5 seconds over the night clock |
 | Decoding | an add-on's images are decoded for the screen 8 at once, then 2 a second; the rest are drawn empty until their turn |
-| `screen.open`, `screen.hold` | one for each time a person asks (`screen.hold`: only Home Assistant calling a command or switch); 3 at once, then one every 10 seconds |
+| `screen.open`, `screen.hold`, `panel.take` | one for each time a person asks (`screen.hold`: only Home Assistant calling a command or switch); 3 at once, then one every 10 seconds, the three together |
 
 A scene past a size, a count, a depth or a length is answered `too_large`; any other fault, `bad_request`.
 Either way nothing changes. An add-on may set and patch as fast as its connection allows (20 a second):
@@ -728,7 +727,9 @@ every limit; a patch of an id the scene does not have is `bad_request`.
 `screen.open` asks for the add-on's page to be brought up, in answer to somebody: so "start cooking"
 opens the recipe. It is allowed only for 5 seconds after a person asked something of the add-on, which
 is one of its commands sent to it (from Home Assistant, by voice, or by its button), or a tap on its
-tile, its card or one of its blocks; at any other time it is answered `busy`, and nothing is brought
+tile, its card or one of its blocks (a command that comes during a voice turn keeps that window open
+until the turn ends, at most 30 seconds, and it starts again when the voice goes back to `idle`);
+at any other time it is answered `busy`, and nothing is brought
 up. Each time a person asks allows one open: an open that is answered `ok` uses it up, and so does the
 owner putting the page away (the name bar's way out, or the back gesture), so a page somebody just
 closed is not brought straight back. A command counts as somebody asking whoever runs it: a Home
@@ -864,6 +865,18 @@ reach it, and a page held with `screen.hold` has no way out drawn and the top sw
 add-on can put its own title in its scene. It is a line on the consent screen, and a catalog reviewer
 lets it through only for a page that needs the room.
 
+### Out of the drawer (`"drawer": false`)
+
+An add-on with the `screen` capability whose page is only ever brought up by a command or an event, never
+opened by hand (a picker that comes up in a voice flow, say), may set `"drawer": false` in both
+`addon.json` and its catalog entry (which must then include `"page1"` in `requires`). It has no tile
+under the drawer's Add-ons tab (on a Spot, no item on the add-ons dial), and with no other add-on with a
+tile the tab is not there. Nothing else changes: it runs, answers its commands and entities, its page
+opens when it brings it up (`screen.open`, in answer to somebody), and the setup page lists it as any
+other add-on, where the owner can always stop or remove it. Without the `screen` capability the field is
+refused, and `"drawer": true` is the same as leaving it out. A catalog reviewer lets it through only for a
+page that is brought up by a command or an event: a page meant to be browsed at leisure keeps its tile.
+
 ### What stays
 
 Scenes and images are in memory only, the add-on's own: another add-on can neither see nor patch them,
@@ -997,8 +1010,8 @@ A pack may also, or only, have a ring look, for the Dots:
 ```json
 {"ring": {
    "listening": {"frames": [["4fc3f7","1a5f80","000000","000000","000000","000000","000000","000000","000000","000000","1a5f80","4fc3f7"]], "fps": 1},
-   "thinking":  {"frames": [[...12 colors...], [...]], "fps": 12},
-   "replying":  {"frames": [[...]], "fps": 4, "once": true}}}
+   "thinking":  {"frames": [["4fc3f7","000000","000000","000000","000000","000000","000000","000000","000000","000000","000000","000000"], ["000000","4fc3f7","000000","000000","000000","000000","000000","000000","000000","000000","000000","000000"]], "fps": 12},
+   "replying":  {"frames": [["ffffff","ffffff","ffffff","ffffff","ffffff","ffffff","ffffff","ffffff","ffffff","ffffff","ffffff","ffffff"]], "fps": 4, "once": true}}}
 ```
 
 Each frame is the ring's 12 segments, clockwise from the top, as `rrggbb` (`000000` leaves a segment
@@ -1069,7 +1082,8 @@ listing `"turn2"` makes devices from before `turn2` skip that version instead of
 - `font` (optional, at most 80 characters): the name of a font the owner has installed on the setup
   page (the same custom fonts used for the screen and clock), matched case-insensitively against the
   font's name on the setup page, its family name, or its file name with or without extension. Add-ons
-  never ship font files; if the device has no matching installed font, it falls back silently to its
+  never ship font files, and the device's built-in fonts (Comic Neue among them) are never matched,
+  only the owner's; if the device has no matching installed font, it falls back silently to its
   own font.
 - `fps` (optional, `1` to `30`): a pack-wide frame rate used by any phase whose own `fps` is omitted;
   a phase's `fps` (`1` to `30`) overrides the pack's rate for that phase. Every phase with `frames`
@@ -1139,7 +1153,7 @@ larger; `addonapi.SkinFileCost`).
   files in a pack, at most 16 MB (`MaxSkinBudget`) of decoded pixel budget across all put files, and
   at most 4 MB (4 MiB) across the manifest JSON and all raw file bytes together when `skin.pack` runs.
 - Like `image.put` and `turn.frame`, a `skin.file` message may be longer than the 64 KB of other
-  messages (up to 352 KB), read and answered one at a time per connection and held to the 20 requests
+  messages (up to 345 KB, 353,624 bytes), read and answered one at a time per connection and held to the 20 requests
   a second limit. Putting a name again replaces its bytes; a pack already in force keeps the bytes it
   was checked with until the next `skin.pack` is accepted.
 
@@ -1187,7 +1201,7 @@ is) and at most once a second, taken or refused (`rate_limited`, saying how long
     `colors.card` to `card.gradient`, which is required as `#rrggbb`), or `"texture"` (tiles
     `card.texture`, required as a file name put with `skin.file`, at its own pixel size over the card
     fill).
-  - `shadow`: `0` to `1`, drop shadow strength (`0` or omitted for none); drawn today.
+  - `shadow`: `0` to `1`, drop shadow strength (`0` or omitted for none).
   - `blur`: `0` to `1`, frosted glass: a card that sits on the backdrop (the home clock's panels, the
     drawn dashboard's tiles) shows what is behind it blurred, this far, under its fill made
     see-through by as much, but never so far that the words read under 4.5:1 over what is behind
@@ -1303,6 +1317,7 @@ for ev := range c.Events() {
 		return nil
 	}
 }
+return c.Err()
 ```
 
 ### Testing with the fake daemon
@@ -1608,7 +1623,8 @@ In Go, `addonapi.ValidLook(lookJSON, files, opts)` checks a look pack offline in
 look editor, modeled on `addonapi.ValidSkinPack`. It parses `look.json` strictly, checks every image
 file's header and the 8 MB decoded budget, validates the canvas against `opts` (screen dimensions, Spot
 circle, face/full pill and close button, face small time, known font, slot block types), and checks
-every `text` slot at 4.5:1 against the decoded background under its box, returning every failure
+every `text` slot that sets a `color` at 4.5:1 against the decoded background under its box (a slot
+without one is left to the device's readability fallback), returning every failure
 together. `addonapi.ValidCanvas(root, opts, timer)` runs the runtime validation rules on a `Block`
 directly.
 
@@ -1634,7 +1650,7 @@ state is `none`, and ops on that use are answered `unavailable`.
 
 An add-on with `library.read` declares `"libraries"`, listing up to 2 uses (folders) it wants. Each
 entry has an `id` (lowercase letters, digits and underscores, starting with a letter, at most 32
-characters, unique), a `for` description shown under the consent line and on the card (non-empty, at
+characters, unique), a `for` description named in the consent line and shown on the card (non-empty, at
 most 64 characters, no control or hidden characters), and an optional `write` flag (must be `false` or
 omitted in `library1`, which is read only):
 
@@ -1655,9 +1671,12 @@ omitted in `library1`, which is read only):
 }
 ```
 
+The catalog entry repeats `libraries` exactly, in the same order and with the same words, and an
+update that adds a use asks for the box again.
+
 Every path passed to a library op is relative to the use's folder, `/`-separated, cleaned, valid
 UTF-8, at most 1024 bytes, with no leading `/`, no `..` or `.` segments, no trailing `/`, no `//`, no
-backslash and no NUL or control characters. `""` names the folder itself (for `library.list` and
+backslash, no colon and no NUL or control characters. `""` names the folder itself (for `library.list` and
 `library.stat`; `library.open` requires a file path). Paths that violate these rules, or symlinks that
 lead out of the folder, are refused (`bad_request`).
 
@@ -1691,12 +1710,13 @@ Result:
 
 ```json
 {"entries": [
-  {"name": "zelda.sfc", "size": 1048576, "mtime": 1700000000},
-  {"name": "hacks", "dir": true, "size": 0, "mtime": 1700000000}
-], "cursor": "zelda.sfc"}
+  {"name": "hacks", "dir": true, "size": 0, "mtime": 1700000000},
+  {"name": "zelda.sfc", "size": 1048576, "mtime": 1700000000}
+], "cursor": "500"}
 ```
 
-`mtime` is Unix seconds. `cursor` is omitted on the last page.
+`mtime` is Unix seconds. `cursor` is opaque: pass it back as it came, and never make one yourself.
+It is omitted on the last page.
 
 #### `library.stat`
 
@@ -1753,7 +1773,7 @@ Closes an open handle:
 {"handle": 1}
 ```
 
-Result: `{}`. Closing an unknown handle is answered `bad_request`.
+The answer has no `result`. Closing an unknown handle is answered `bad_request`.
 
 #### `library.forget`
 
@@ -1805,7 +1825,7 @@ in-flight requests closes the connection.
 | Limit | |
 | --- | --- |
 | Uses (`libraries`) | 2 per add-on; `for` at most 64 characters; `write` refused in `library1` |
-| Path | 1024 bytes, relative, `/`-separated, cleaned, no `..`, no backslash, no control characters |
+| Path | 1024 bytes, relative, `/`-separated, cleaned, no `..`, no backslash, no colon, no control characters |
 | `library.list` | 500 entries per answer; paginate with `cursor` |
 | Open handles | 16 per add-on (`busy` past that); closed when the last connection closes or the add-on stops |
 | Data socket read | 1 MB (`1048576` bytes) per request (`status = 3` past that) |
@@ -1832,7 +1852,7 @@ With `voice.events` an add-on is told when somebody talks to the device: the `vo
 the device's voice goes into another phase of a turn, as the screen's cue follows it. With
 `voice.transcripts` as well, a capability of its own whose line on the consent screen is in bold, the
 same events carry the words heard and the reply, as the device's `esphome.techo5_voice` event gives them
-to Home Assistant. Never audio, by any capability. A version that uses either requires `voice1` beside
+to Home Assistant. Neither carries audio: room audio is a capability of its own, `mic.listen` ([Room audio](#room-audio-mic1)). A version that uses either requires `voice1` beside
 `api1`, so a device before stage 3 skips it; `voice.transcripts` is refused without `voice.events`. The
 voice is on every device, the Dot too.
 
@@ -1844,7 +1864,8 @@ voice is on every device, the Dot too.
 ### voice.status
 
 Answers the phase the device's voice is in now, `{"state": "idle"}` between turns, for an add-on that
-connects in the middle of one. It never carries words, with or without transcripts.
+connects in the middle of one. In `replying`, `"audio": true` is included once the reply's audio has
+reached the speaker. It never carries words, with or without transcripts.
 
 ### voice
 
@@ -1852,22 +1873,28 @@ connects in the middle of one. It never carries words, with or without transcrip
 {"state": "listening"}
 {"state": "thinking", "heard": "turn on the kitchen light"}
 {"state": "replying", "heard": "turn on the kitchen light", "reply": "Turned on the light"}
+{"state": "replying", "heard": "turn on the kitchen light", "reply": "Turned on the light", "audio": true}
 {"state": "idle"}
 ```
 
 | Field | Means |
 | --- | --- |
-| `state` | `listening` (a turn opened: the wake word, the button, a follow-up, or a question from Home Assistant), `thinking` (Home Assistant has the words and is working on an answer), `replying` (the answer is being said, or a question Home Assistant asks is), `idle` (the turn is over, however it ended) |
+| `state` | `listening` (a turn opened: the wake word, the button, a follow-up, or a question from Home Assistant), `thinking` (Home Assistant has the words and is working on an answer), `replying` (Home Assistant has handed over the answer, or a question it is asking, and the device is fetching or receiving its speech), `idle` (the turn is over, however it ended) |
+| `audio` | `true` once the first audio of the reply (or of a question Home Assistant asks) has reached the speaker; absent on the first `replying` event and in every other phase. Never sent if no audio arrives (an empty reply, a failed fetch, or a turn canceled before audio starts) |
 | `heard` | with `voice.transcripts`: the words heard in this turn, once they are known |
 | `reply` | with `voice.transcripts`: the answer, once it has come |
 
 The phases are the ones the screen's cue shows, in the order the device goes through them; a turn may
-skip one (a turn woken by mistake goes from `listening` to `idle`). An add-on with `voice.events` alone
-is told a phase when it changes, and nothing else. One with transcripts is told the turn's words so far
-with each phase, and again when new words come within a phase (realtime voice can hear more than once);
-`idle` carries none, as the turn is over. The words are those the screen shows, at most 1000 characters
-each. While the device's **Send voice text** switch is off, Home Assistant gets no words of a turn, and
-neither does any add-on: the phases still go.
+skip one (a turn woken by mistake goes from `listening` to `idle`). `replying` arrives as soon as Home
+Assistant hands over the answer, before a slow TTS engine finishes producing sound; once the first
+reply audio reaches the speaker, the device sends `replying` a second time with `"audio": true`, once
+per reply. An add-on with `voice.events` alone is told a phase when it changes, plus that single
+`replying` update with `"audio": true` when the reply is heard (an add-on that ignores unknown fields
+sees only a repeated `replying`). One with transcripts is told the turn's words so far with each phase
+and with `"audio": true`, and again when new words come within a phase (realtime voice can hear more
+than once); `idle` carries none, as the turn is over. The words are those the screen shows, at most
+1000 characters each. While the device's **Send voice text** switch is off, Home Assistant gets no
+words of a turn, and neither does any add-on: the phases (and `"audio": true`) still go.
 
 While an add-on granted transcripts is connected, its card on the setup page says so in bold:
 "Connected, and getting the words said to this device." (or, with Send voice text off, that it gets
@@ -1876,8 +1903,8 @@ none now).
 The events go to every connection that has said hello, in order. The device's voice never waits for an
 add-on: it hands each state over and goes on, and the add-on's events are sent from a queue of their
 own; states that pile up there past 32 (only if the device is starved) let the oldest go, as each says
-the turn so far, and two in a row of the same phase are one, the latest words. Nothing of the voice is
-kept for an add-on, logged or written, so nothing is left behind when it goes.
+the turn so far, and two in a row of the same phase and `audio` state are one, the latest words.
+Nothing of the voice is kept for an add-on, logged or written, so nothing is left behind when it goes.
 ## Stage 3: Home Assistant
 
 With `ha.read` an add-on reads the entities and attributes its `ha_read` lists. The device follows them
@@ -2066,7 +2093,7 @@ Home Assistant or by any add-on; the `alarms` event sends the whole list again e
 ```
 
 `next` is when the alarm rings next, in the device's time zone; it is left out for an alarm that is
-off. `days` is empty for an alarm that rings once. A timer's `seconds` is its whole length. The labels
+off. `days` is empty for an alarm that rings once. A timer's `ends` is when it rings, left out while it is paused, and its `seconds` is its whole length. The labels
 are what somebody named them, at most 64 characters. Nothing here can set, change or cancel an alarm
 or a timer: an add-on sets its own timers with `timers`.
 
@@ -2150,7 +2177,7 @@ updated to a version without `sound.tone`.
 
 ### tone.set
 
-Sets up to 5 peaking filters:
+Sets up to 5 peaking filters, at most 4 times a second after a burst of 10 (`rate_limited` past that):
 
 ```json
 {"filters": [
@@ -2242,10 +2269,11 @@ In Go, `addonapi.DialMic(ctx, "")` connects to `mic.sock` beside `TECHO5_ADDON_A
   sent at all — not even zeroed frames — any queued frames in the add-on's ring are discarded
   immediately, and `mic.state` says `"muted"`. Frames already handed to the socket before a mute or
   `mic.stop` may still be read from `mic.sock`, but none captured after it are ever sent.
-- **Never a conversation.** From the first ring of a phone call, Drop In or intercom, or the start of a
-  talk through a camera, until it ends, no frames are sent either: an add-on hears the room, not a
-  call. `mic.state` does not change for it; the frames simply stop, and resume a second after it
-  ends (so none from its last moments, still buffered, get through).
+- **Never a conversation or take recording.** From the first ring of a phone call, Drop In or
+  intercom, the start of a talk through a camera, or while recording wake word takes, until it ends,
+  no frames are sent either: an add-on hears the room, not a call or private recording. `mic.state`
+  does not change for it; the frames simply stop, and resume a second after it ends (so none from
+  its last moments, still buffered, get through).
 - **Visible to the owner.** While any add-on receives room audio, Shows and the Spot draw a small
   amber listening mark in the device's pill (a dim red one on the red night clock), and every device with
   microphones (Dots included) turns on its diagnostic Home Assistant binary sensor *Add-on listening*
@@ -2267,6 +2295,107 @@ once the owner has turned that on in the add-on (off by default). An add-on that
 all the time or on request, is never listed. It keeps nothing on flash except what the owner
 explicitly asks it to save, and its README must state what it detects, what it sends and whether it
 keeps alert clips.
+
+## Wake words (`wake1`)
+
+With `wake.detect` (only beside `mic.listen`), an add-on can run its own wake word detector in its
+own unprivileged process over `mic.sock`, register up to 8 wake words on the device, and report
+detections that enter TECHO5's normal voice pipeline. A version that uses `wake.detect` requires
+`wake1` beside `mic1` and `api1`, so a device built before `wake1` skips the version rather than
+refusing the catalog. `wake.detect` works on every device family with microphones (Shows, Spot and
+Dots); on a device without microphones, every wake op answers `unavailable`.
+
+```json
+{"id": "custom-wake", "api": 1, "capabilities": ["mic.listen", "wake.detect"], "...": "the rest as for any add-on"}
+{"version": "0.1.0", "requires": ["api1", "mic1", "wake1"], "api": 1, "capabilities": ["mic.listen", "wake.detect"], "...": "..."}
+```
+
+Its consent line is drawn in bold in every screen language, separate from `mic.listen` so adding
+`wake.detect` in an update asks the owner for consent again:
+
+> **Adds wake words to this device and starts a voice turn whenever it reports hearing a wake word you chose from it.**
+
+### Identity, display, and slots
+
+- **Global ID**: TECHO5 namespaces every registered word as `addon_<addon-id>:<local-id>`. Because
+  neither `<addon-id>` nor `<local-id>` can contain `:`, the mapping is injective across all
+  `(addon-id, local-id)` pairs. The `addon_` prefix is reserved: uploaded wake words and Home
+  Assistant `custom_wake_words` offers using it are refused or ignored so nothing can spoof or shadow
+  an add-on word.
+- **Display phrase**: Every registered word appears in Home Assistant's **Wake word 1** and
+  **Wake word 2** selects, on the device settings sheet, and on the setup page as
+  `<phrase> (<Add-on Name>)`. Case-folded duplicate phrases across built-in and add-on words are
+  refused (`bad_request`).
+- **Limits**: At most 8 registered words per add-on and 16 across all add-ons (`busy` past either
+  limit). Local `id` matches `^[a-z][a-z0-9_]{0,31}$`; `phrase` is 1 to 40 UTF-8 characters with no
+  control or invisible/bidi characters; `languages` lists up to 20 BCP-47 tags (defaulting to
+  `["en"]`).
+- **Stop word stays ours**: Add-on words appear only in Wake word 1 and 2, never on the stop word,
+  hang-up word, or music command-word lists.
+- **Threshold sliders**: When an add-on word is selected in a slot, TECHO5 clears its own local
+  detector in that slot (zero local CPU/RAM) and ignores Home Assistant's threshold sliders for that
+  slot; the add-on owns its sensitivity in its own settings, and the sliders apply again if the slot
+  switches back to a built-in word.
+
+### Ops and `wake.active`
+
+- **`wake.register`** (`{"id": "alexa", "phrase": "Alexa", "languages": ["en"], "tail": false}`):
+  registers or updates one wake word owned by this add-on and answers
+  `{"id": "alexa", "wake_word_id": "addon_custom-wake:alexa", "phrase": "Alexa (Custom Wake)", "active": true, "slot": 1}`.
+  Set `"tail": true` when the detector fires before the word ends so TECHO5 waits up to 300 ms past
+  the reported end sample before cutting wake word audio for Home Assistant; the default `false`
+  slices ending at the reported sample with no added wait.
+- **`wake.unregister`** (`{"id": "alexa"}`): removes one registered word (`not_found` if unknown)
+  and immediately falls back any slot using it.
+- **`wake.status`** (`{}`): answers `{"words": [{"id": "...", "wake_word_id": "...", "phrase": "...", "active": bool, "slot": 1}]}`
+  sorted by local `id`.
+- **`wake.report`** (`{"id": "alexa", "seq": 14820, "offset": 192, "start_seq": 14785, "start_offset": 64, "score": 0.94, "cutoff": 0.85}`):
+  reports a detection anchored to a `mic.sock` frame sequence number (`offset`, `start_seq`,
+  `start_offset` and `cutoff` are optional; omitted `offset` defaults to `320`, the end of frame
+  `seq`). Accepted reports answer `{"accepted": true, "slot": 1}` and enter TECHO5's normal wake
+  path (chime, ducking, direction, `Last wake score`, command-word contest, nearest-device
+  arbitration by exact `wake_word_id` using TECHO5's own microphone standout clarity, and Home
+  Assistant voice pipeline slicing command audio cleanly from the reported end sample and wake audio
+  from TECHO5's own microphone history).
+- **`wake.active` event**: `{"words": [{"id": "alexa", "slot": 1}]}` sent whenever the set of this
+  add-on's own registered words selected in slots 1–2 changes (empty `[]` when none are selected, so
+  the add-on can call `mic.stop` and pause its models). An add-on is never told what other words are
+  selected.
+
+### Validation, rate limits, and privacy gates
+
+- **Sequence freshness**: `seq` must be a recent frame actually sent to this add-on over `mic.sock`
+  within the last 4 s (200 frames). Mute, `SoftwareCut`, call/talk-back drain, `mic.stop`, and
+  `mic.sock` reconnects invalidate prior sequence numbers (`bad_request`). `score` must be in
+  `(0, 1]`, `cutoff` in `[0, 1]`, `offset` in `0..320`, and optional `start_seq` strictly before
+  `seq` within 2 s.
+- **Refusals (`busy`)**: An add-on can never open a turn for an unselected word, while microphones
+  are muted or under `SoftwareCut` or post-unmute settle, during a phone call, Drop In, intercom,
+  camera talk-back, or wake-word take recording (`mic1` holds frames back and drains its ring during
+  calls and talk-back, so add-on wake words never wake during a call even when *Wake word during
+  calls* is on), while a voice turn is already `listening` (interrupting `thinking` or `replying` is
+  allowed), during a slot's 800 ms refractory window, or if a command word won the contest.
+- **Rate limits**: `wake.register` and `wake.unregister` share a bucket of burst 8 then 1 per 5 s;
+  `wake.report` allows burst 2 then 1 per 2 s (`rate_limited`, counting as a strike toward the
+  1-minute disconnect/ban).
+
+### Lifecycle and fallback
+
+Registrations live in RAM only. At boot, if `state.json` names an add-on wake word not yet
+registered, slot 1 runs the default built-in word without overwriting `state.json` and switches to
+the add-on word once the add-on registers it. If the add-on stops, crashes, closes its last API
+connection, or is disabled, TECHO5 unregisters its words at once and falls back any active slot to
+the built-in detector so the device is never left deaf, while keeping the saved choice in
+`state.json`. Removing the add-on or updating it to a version without `wake.detect` clears any
+saved wake word slots owned by that add-on from `state.json` and refreshes Home Assistant when idle.
+
+### Catalog review rule for `wake.detect`
+
+Mirrors `mic.listen`: a catalog-listed `wake.detect` add-on must perform wake detection on the
+device, never stream room audio off-device, ship no proprietary vendor binaries, and document its
+wake words and engine in its README. An add-on that relies on a helper outside TECHO5's add-on API
+(such as an engine that needs root) names that helper and what it runs as in its README and listing;
+the catalog lists only the unprivileged add-on.
 
 ## From Home Assistant
 
@@ -2302,8 +2431,10 @@ The daemon writes nothing per message, and logs nothing per message or connectio
 media is doing and the voice's events are in memory only; nothing about `media.state` is logged above
 Debug, and nothing about the voice or a scene at all. What it reads from Home Assistant, and its calls,
 are in memory only too, and logged at Debug at most. Its images, put or fetched, its skin pack
-and files, its tone filters (`sound.tone`), and its room audio ring (`mic.listen`, 16 frames / ~10 KB
-per listening add-on) are in memory only too, never written; a fetch that fails
+and files, its tone filters (`sound.tone`), its room audio ring (`mic.listen`, 16 frames / ~10 KB
+per listening add-on), and its registered wake words and sequence ring (`wake.detect`) are in memory
+only too, never written (`state.json` is written only when the owner selects a wake word, or when an
+add-on is removed or drops `wake.detect` while selected); a fetch that fails
 is said in the log at most once a minute for each add-on.
 
 ## The fake daemon
@@ -2316,7 +2447,10 @@ go run ./cmd/techo5-addon-fake -manifest ../path/to/addon.json -- ../path/to/you
 It reads `addon.json` as a device would, serves the socket with the device's own server (as yourself,
 not as root), grants every capability the manifest lists, logs every request and what it would have
 done, and takes from the keyboard what a device would send: `command NAME [JSON]`, `press NAME`,
-`entity ID JSON`, `push ID`, `settings JSON`, `test [JSON]`, `stop` and `quit`. `-settings values.json`
+`entity ID JSON`, `push ID`, `settings JSON`, `test [JSON]`, `stop` and `quit`; for stage 4, `nearmiss WORD PEAK
+[CUTOFF]`, `button NAME [PRESS]`, `state FIELD VALUE`, `alarm HH:MM [DAYS]`, `locale FIELD VALUE` and
+`shutdown [WHY]` send `near_miss`, `button`, `device.state`, `alarms`, `locale` and `shutdown`, and
+`help` lists them all. `-settings values.json`
 gives it settings to start with, and `-family spot` or `dot` changes the device hello describes (a dot
 refuses the screen, as a Dot does).
 
@@ -2343,9 +2477,11 @@ the `-png` path: `NAME-skin-clock.png`, `NAME-skin-dashboard.png`, `NAME-skin-se
 `NAME-skin-drawer.png`.
 
 Somebody talking to the device: `voice listening`, `thinking`, `replying` or `idle` moves the device's
-voice to that phase, `voice heard WORDS` and `voice reply WORDS` give the open turn its words, and
-`voice turn WORDS` runs a whole turn. Each is told to the add-on as a device tells it, the words only to
-one granted `voice.transcripts`.
+voice to that phase, `voice audio` reports that the reply's audio has reached the speaker while in
+`replying` (sending `replying` with `"audio": true`), `voice heard WORDS` and `voice reply WORDS` give
+the open turn its words, and `voice turn WORDS` runs a whole turn (including `replying` with `"audio":
+true`). Each is told to the add-on as a device tells it, the words only to one granted
+`voice.transcripts`.
 
 `-png page.png` draws the page to `page.png` and the card to `page-card.png` (a line card as a line,
 along the foot of the card's place) each time they change,
@@ -2383,6 +2519,14 @@ flow so the lifecycle can still be tested. In Go, `Client.MicStart`, `MicStop` a
 the JSON ops, `addonapi.DialMic` / `MicReader` reads `mic.sock` frames, and `addonapi.MicStateOf`
 reads `mic.state` events.
 
+Wake words (`wake1`) are served on every family (including `-family dot`) beside `mic1`. After an
+add-on registers words with `wake.register`, type `select ID [1|2]` to assign one to slot 1 or 2
+and send `wake.active`, or `unselect [ID|1|2]` to clear a slot (or all slots). `wake.report` is
+validated against the live `mic.sock` sequence ring, selection, mute, listening voice phase, and
+800 ms refractory, and logged with the resolved sample offset. In Go, `Client.WakeRegister`,
+`WakeUnregister`, `WakeStatus` and `WakeReport` call the JSON ops, and `addonapi.WakeActiveOf` reads
+`wake.active` events.
+
 In Go, `Client.StartMedia` answers the media's id, `Client.MediaStatus` asks `media.status`, and
 `Client.WatchMedia` has `media.state` events arrive decoded on a channel of their own instead of on
 `Events`. `Client.SetScene`, `SetCardForm` (the card in a form: `addonapi.FormLine`), `PatchScene`, `OpenScreen`, `HoldScreen`, `ReleaseScreen`, `CloseScreen`, `ClearCard`, `PutImage` and `DropImage` are the screen's
@@ -2395,4 +2539,9 @@ skin pack (`skin1`). `Client.FaceStatus` asks `face.status` (`face1`), and `face
 in `techo5-addon-fake` sends `face.state` and draws `NAME-face.png` with `-png`. `Client.RadioList`,
 `RadioPlay`, `RadioStop` and `RadioStatus` drive the built-in radio (`radio1`), and `radio list|play NAME|stop|pause|resume|title TEXT|artist TEXT`
 in `techo5-addon-fake` exercises `radio.state` against a small fake station list. `Client.SetTone` and `ClearTone` set and clear peaking filters (`sound1`), which
-`techo5-addon-fake` checks and logs on every family including `dot`.
+`techo5-addon-fake` checks and logs on every family including `dot`. `Client.PutTurnFrame`,
+`SetTurnPack` and `ClearTurnPack` send and clear a turn look (`turn1`); `Client.PanelTake` and
+`PanelRelease` take and give back the panel, and `Client.WatchPanel` has its events arrive decoded on
+a channel of their own (`panel1`); `Client.DeviceStatus` and `AlarmsList` ask `device.status` and
+`alarms.list` (`device1`); `Client.LibraryForget` asks `library.forget`; and `Canvas` and
+`CanvasSlot` build a `canvas` (`look1`).

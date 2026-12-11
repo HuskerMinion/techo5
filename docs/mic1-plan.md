@@ -1,5 +1,8 @@
 # Plan: room audio for add-ons (mic1)
 
+Status: shipped in v1.6.69; the reference is [addon-api.md](addon-api.md#room-audio-mic1). The plan
+below is kept for history; `mic.state` has no `released` reason, only `started`, `stopped` and `muted`.
+
 Approved by the owner on 2026-12-08, for add-ons that listen to the room on the device, such as
 calin2k's techo5-sound-ai (a room sound classifier: smoke alarm, glass breaking, a baby crying), which
 today has to replace the External ASP helper, run as root and be installed by hand. With mic1 it runs
@@ -23,7 +26,7 @@ as a catalog add-on, as its own user, and never touches the audio pipeline.
 - `mic.start` / `mic.stop` ops: audio flows only between them, so an add-on that pauses (a quiet room
   gate, a schedule) costs nothing. `mic.status` answers whether it flows and why not.
 - `mic.state` event: `{"flowing": bool, "reason": "..."}`, `reason` one of `started`, `stopped`,
-  `muted`, `released`.
+  `muted`.
 
 ## The privacy boundary
 

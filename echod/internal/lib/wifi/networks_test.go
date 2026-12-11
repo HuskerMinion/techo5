@@ -359,9 +359,9 @@ func TestSavedNetworksGetDescendingPriority(t *testing.T) {
 }
 
 // Failing a join on any path — reconfigure refusing, select_network failing, ctx canceled
-// mid-wait, or timing out — puts the previous configuration back (or removes the file when there
-// was none) and reconfigures the supplicant with a fresh context so an unverified network never
-// stays at top priority.
+// mid-wait, or timing out — puts the previous configuration back (or writes a minimal header-only
+// configuration when there was none) and reconfigures the supplicant with a fresh context so an
+// unverified network never stays at top priority.
 func TestJoinRestoresConfOnFailure(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("needs /bin/sh")
@@ -527,10 +527,11 @@ esac
 		assertConfAtRollback(t, dir, orig)
 	})
 
-	t.Run("no previous config removed on failure", func(t *testing.T) {
-		_, logPath := setup(t, "", `
+	t.Run("no previous config writes empty header on failure", func(t *testing.T) {
+		dir, logPath := setup(t, "", `
 case "$1" in
 reconfigure)
+	cp "$FAKE_WPA_CONF" "$FAKE_WPA_DIR/conf-at-reconf"
 	echo OK
 	;;
 list_networks)
@@ -547,13 +548,18 @@ esac
 		if err := Join(context.Background(), "Unverified", "wrongpass"); err == nil {
 			t.Fatal("Join succeeded when select_network failed")
 		}
-		if _, err := os.Stat(Conf); !os.IsNotExist(err) {
-			t.Errorf("Conf was not removed when no prior file existed: %v", err)
+		wantEmpty := conf(nil)
+		if got := readConf(t); got != wantEmpty {
+			t.Errorf("Conf after first-join failure:\n%s\nwant empty header-only conf:\n%s", got, wantEmpty)
+		}
+		if saved := Saved(); len(saved) != 0 {
+			t.Errorf("Saved() after first-join failure = %v, want empty", saved)
 		}
 		log := readLog(t, logPath)
 		if len(log) != 4 || log[3] != "reconfigure" {
 			t.Errorf("wpa_cli log = %q, want rollback reconfigure", log)
 		}
+		assertConfAtRollback(t, dir, wantEmpty)
 	})
 
 	t.Run("timeout restores previous config", func(t *testing.T) {

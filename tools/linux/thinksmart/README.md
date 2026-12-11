@@ -105,7 +105,7 @@ For each release, from a clean checkout of the release tag `vX.Y.Z`, with the CI
 
 ```
 PREBUILT_DAEMON=/path/to/echod-arm \
-	tools/linux/thinksmart/release-images.sh \
+	bash tools/linux/thinksmart/release-images.sh \
 	--version vX.Y.Z \
 	--kernel-dir ~/techo5-thinksmart-kbuild/out \
 	--lk2nd-dir ~/techo5-thinksmart-lk2nd/out \
@@ -156,7 +156,7 @@ over EDL.
 ## Updates
 
 A ThinkSmart View takes a rootfs keyed `arm-thinksmart` into its other slot, on trial, as the Shows
-take theirs; no release carries one yet. `slotctl install <rootfs.tar.gz>` does the same by hand,
+take theirs; every release since v1.6.72 carries one. `slotctl install <rootfs.tar.gz>` does the same by hand,
 and was tried on the unit both ways round.
 
 Each slot carries its own kernel (`usr/share/techo5/kernel/boot-thinksmart.img`, which `slotctl`
@@ -204,6 +204,8 @@ The firmware is outside the slots: it is made from the unit's partitions at ever
 ## Files
 
 - `init`: the store's `/sbin/init`.
+- `lk2nd-ab`: the boot layer, the first thing `init` runs ("Updates" above).
+- `firmware-licenses/`: the licenses of the firmware the image ships.
 - `thinksmart-firmware`: makes the firmware from the unit's own partitions at every boot.
 - `mkstore.sh`, `mkimage.sh`: the store and the image for `system`.
 - `release-images.sh`: builds and names all six release assets and `SHA256SUMS` for `tools/release.ps1`.

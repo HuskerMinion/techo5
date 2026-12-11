@@ -537,7 +537,8 @@ func ringWith(ctx context.Context, tone, custom []int16) {
 func ringCycles(ctx, cctx context.Context, p *speaker.Player, tone []int16) error {
 	cycle := time.Duration(len(tone)) * time.Second / speaker.VoiceRate
 	for {
-		p.PlayVoice(tone)
+		// Held to the Echo 2nd gen's tone cap at steps 29 and 30 on its speaker (#951), as tones are.
+		p.PlayVoice(p.CapRing(tone))
 		// With no playback device nothing is queued, and the cycle is waited out as though it had
 		// played, rather than resampling the whole tone again every look.
 		next := time.Now().Add(cycle)
@@ -572,7 +573,7 @@ func customRingCycleDuration(samples []int16) time.Duration {
 func ringCyclesCustom(ctx, cctx context.Context, p *speaker.Player, samples []int16) error {
 	cycle := customRingCycleDuration(samples)
 	for {
-		p.Play(samples)
+		p.Play(p.CapRing(samples))
 		next := time.Now().Add(cycle)
 		for {
 			select {

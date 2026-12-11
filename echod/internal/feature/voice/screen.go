@@ -7,7 +7,9 @@ import "github.com/HuskerMinion/techo5/echod/internal/lib/hook"
 // rather than a query because a screen wants to redraw the moment something changes, not poll.
 //
 // Phase is the conversation's own name for it: idle, listening, thinking, replying. Heard and Reply
-// are kept through the idle that follows a turn, so whoever shows them can let them linger.
+// are kept through the idle that follows a turn, so whoever shows them can let them linger. Audio is
+// true in replying once the first audio of the reply (or of an announced question) has reached the
+// speaker; it is false when replying first begins and in every other phase.
 //
 // Failed is why a request came to nothing, one of the Failed constants, and empty for a turn that
 // ended any other way. It comes with the idle that ends the request and with nothing after it: the
@@ -17,6 +19,7 @@ type State struct {
 	Phase  string
 	Heard  string
 	Reply  string
+	Audio  bool
 	Failed string
 }
 

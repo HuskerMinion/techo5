@@ -14,7 +14,7 @@ blueprint:
 
     <details><summary>Good to know</summary>
 
-    Times are read however they are spoken: 9:38 pm, 938pm, nine thirty five, half past six, quarter to 7, noon or midnight, 6 in the morning, 10 tonight, 18:45, in 20 minutes, in an hour and a half. With no AM or PM it picks the next time that comes around ("tomorrow" and a repeating alarm pick a morning hour from 4 to 11). A day makes the alarm repeat: "on weekdays", "Monday to Friday", "Saturday and Sunday", "every day", "Mondays and Thursdays", and days can be left out: "every day except Sunday". A device alarm cannot hold a one-off date, so "on Monday" repeats every Monday rather than ringing once. The action name comes from the device's name in Home Assistant.
+    Times are read however they are spoken: 9:38 pm, 938pm, nine thirty five, half past six, quarter to 7, noon or midnight, 6 in the morning, 10 tonight, 18:45, in 20 minutes, in an hour and a half. With no AM or PM it picks the next time that comes around ("tomorrow" and a repeating alarm pick a morning hour from 4 to 11). A day makes the alarm repeat: "on weekdays", "Monday to Friday", "Saturday and Sunday", "every day", "Mondays and Thursdays", and days can be left out: "every day except Sunday". This blueprint does not set a one-off on a particular day yet, so "on Monday" repeats every Monday rather than ringing once. The action name comes from the device's name in Home Assistant.
 
     </details>
 
@@ -158,7 +158,7 @@ actions:
         {%- set s = s | replace('.', '') | replace(',', ' ') | replace(':', ' ') | replace('-', ' ') | replace("o'clock", ' ') | replace('oclock', ' ') -%}
         {%- set s = s | replace(' a m ', ' am ') | replace(' p m ', ' pm ') | replace('half an hour', '30 minutes') -%}
         {%- set W = {'zero':0,'one':1,'two':2,'three':3,'four':4,'five':5,'six':6,'seven':7,'eight':8,'nine':9,'ten':10,'eleven':11,'twelve':12,'thirteen':13,'fourteen':14,'fifteen':15,'sixteen':16,'seventeen':17,'eighteen':18,'nineteen':19,'twenty':20,'thirty':30,'forty':40,'fifty':50} -%}
-        {%- set ns = namespace(n=[], tens=false, ap='', rel=0, to=false, rh=0, rm=0, rmode=false) -%}
+        {%- set ns = namespace(n=[], tens=false, ap='', rel=0, to=false, toat=-1, rh=0, rm=0, rmode=false) -%}
         {%- for t0 in s.split() -%}
           {%- set t = t0 -%}
           {%- if t | length > 2 and t[-2:] in ['am','pm'] and t[:-2] | regex_match('^[0-9]+$') -%}{%- set ns.ap = t[-2:] -%}{%- set t = t[:-2] -%}{%- endif -%}
@@ -169,11 +169,11 @@ actions:
             {%- if ns.tens and 1 <= v <= 9 and ns.n -%}{%- set ns.n = ns.n[:-1] + [ns.n[-1] + v] -%}{%- set ns.tens = false -%}
             {%- else -%}{%- set ns.n = ns.n + [v] -%}{%- set ns.tens = v in [20,30,40,50] -%}{%- endif -%}
           {%- elif t in ['am','pm'] -%}{%- set ns.ap = t -%}
-          {%- elif t == 'noon' -%}{%- set ns.n = ns.n if ns.n else [12] -%}{%- set ns.ap = 'pm' -%}
-          {%- elif t == 'midnight' -%}{%- set ns.n = ns.n if ns.n else [12] -%}{%- set ns.ap = 'am' -%}
+          {%- elif t == 'noon' -%}{%- if ns.to -%}{%- set ns.n = ns.n + [12] -%}{%- set ns.ap = 'am' -%}{%- else -%}{%- set ns.n = ns.n if ns.n else [12] -%}{%- set ns.ap = 'pm' -%}{%- endif -%}
+          {%- elif t == 'midnight' -%}{%- if ns.to -%}{%- set ns.n = ns.n + [12] -%}{%- set ns.ap = 'pm' -%}{%- else -%}{%- set ns.n = ns.n if ns.n else [12] -%}{%- set ns.ap = 'am' -%}{%- endif -%}
           {%- elif t == 'half' -%}{%- set ns.rel = 30 -%}
           {%- elif t == 'quarter' -%}{%- set ns.rel = 15 -%}
-          {%- elif t in ['to','till','til','before'] -%}{%- set ns.to = true -%}
+          {%- elif t in ['to','till','til','before'] -%}{%- set ns.tens = false -%}{%- if ns.n or ns.rel -%}{%- set ns.to = true -%}{%- if ns.toat < 0 -%}{%- set ns.toat = ns.n | count -%}{%- endif -%}{%- endif -%}
           {%- elif t == 'morning' and not ns.ap -%}{%- set ns.ap = 'am' -%}
           {%- elif t in ['afternoon','evening','tonight','night'] and not ns.ap -%}{%- set ns.ap = 'pm' -%}
           {%- elif t[:4] == 'hour' or t in ['hr','hrs'] -%}{%- set ns.rmode = true -%}{%- set ns.rh = ns.rh + (ns.n[-1] if ns.n else 1) -%}{%- set ns.n = ns.n[:-1] -%}
@@ -190,6 +190,7 @@ actions:
           {%- set mm = n[1] if n | count > 1 else 0 -%}
           {%- if ns.rel and n -%}
             {%- if ns.to -%}{%- set mm = 60 - ns.rel -%}{%- set h = h - 1 if h > 1 else 12 -%}{%- else -%}{%- set mm = ns.rel -%}{%- endif -%}
+          {%- elif ns.to and ns.toat == 1 and n | count == 2 and 1 <= n[0] <= 59 and 1 <= n[1] <= 23 -%}{%- set mm = 60 - n[0] -%}{%- set h = n[1] - 1 if n[1] > 1 else 12 -%}
           {%- endif -%}
           {%- if h < 0 -%}{%- set hh = -1 -%}
           {%- elif ns.ap == 'pm' -%}{%- set hh = h + 12 if h < 12 else h -%}

@@ -9,8 +9,8 @@ rather than leaving it to be guessed.
 
 ## Before you open it
 
-- [ ] All three device builds still pass: `go test ./...`, `go test -tags dot ./...`,
-      `go test -tags spot ./...` (from `echod/`).
+- [ ] Every device build still passes: `go test ./...`, then `go test -tags <tags> ./...` with `dot`,
+      `dot,donut`, `dot,cannoli`, `dot,cannoli,brownie`, `spot` and `panel` (from `echod/`).
 - [ ] Nothing personal in the diff: no serial numbers, MAC addresses, local IP addresses, Wi-Fi
       names, or people's and room names. This repository is public and the devices sit in people's
       houses, so test data is made up.
