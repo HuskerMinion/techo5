@@ -12,3 +12,5 @@ migrate`) without a new setup key. TECHO5's firewall still lets NetBird's interf
 Assistant's encrypted link, the setup page while Remote setup is on, SSH if it is on, and ping. That rule, and the device treating a NetBird connection as from away, go by the interface name
 `netbird0`, which the add-on keeps; a NetBird run under another interface name or in userspace mode
 would be treated as part of the home network.
+
+With NetBird up, the setup page can also be kept off the home network: see [Setup page over the tailnet only](tailscale.md#setup-page-over-the-tailnet-only).

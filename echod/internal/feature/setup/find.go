@@ -104,14 +104,15 @@ var findKeywords = map[string][]string{
 
 	"doorbell": {"bell", "chime"},
 
-	"wifi":       {"wifi", "network", "password", "ssid", "internet", "router"},
-	"address":    {"ip", "static", "dhcp"},
-	"haaccess":   {"key", "token", "sign", "login"},
-	"adopt":      {"ha", "adopt"},
-	"timeserver": {"ntp", "time"},
-	"tailscale":  {"vpn", "tailnet", "away"},
-	"netbird":    {"vpn", "away"},
-	"ownca":      {"certificate", "https", "tls", "ssl", "pem", "x509", "ca"},
+	"wifi":        {"wifi", "network", "password", "ssid", "internet", "router"},
+	"address":     {"ip", "static", "dhcp"},
+	"haaccess":    {"key", "token", "sign", "login"},
+	"adopt":       {"ha", "adopt"},
+	"timeserver":  {"ntp", "time"},
+	"tailscale":   {"vpn", "tailnet", "away"},
+	"tailnetonly": {"vpn", "tailnet", "away", "private", "lan"},
+	"netbird":     {"vpn", "away"},
+	"ownca":       {"certificate", "https", "tls", "ssl", "pem", "x509", "ca"},
 
 	"lock":   {"pin", "lock", "code"},
 	"baby":   {"monitor"},

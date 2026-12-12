@@ -183,10 +183,11 @@ func (f *Feature) remoteOff() {
 }
 
 // Remote is whether the page may be reached over the tailnet now: Remote setup on, and the page open
-// still in the opening it was turned on in. Any other comes to Remote setup off.
+// still in the opening it was turned on in (any other comes to Remote setup off); or the page kept to
+// the tailnet (tailnetonly.go) while it is open and the device is on one.
 func (f *Feature) Remote() bool {
 	if !f.remote.on.Load() {
-		return false
+		return web.TailnetOnlyActive() && f.On()
 	}
 	now := time.Now()
 	f.mu.Lock()
@@ -266,5 +267,9 @@ func (f *Feature) keepRemote(token string) {
 	f.remote.sessions[token] = true
 }
 
-// wireRemote hands the web port the question of whether the tailnet may reach the page.
-func (f *Feature) wireRemote() { web.RemoteSetup = f.Remote }
+// wireRemote hands the web port the question of whether the tailnet may reach the page, and whether the
+// page is kept to it.
+func (f *Feature) wireRemote() {
+	web.RemoteSetup = f.Remote
+	web.SetupTailnetOnly = func() bool { return config.Get().SetupPage.TailnetOnly }
+}

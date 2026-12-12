@@ -383,9 +383,11 @@ func securityRows(sv sheetView) []settingRow {
 		rows = append(rows, settingRow{id: "baby", label: tr("baby_monitor"), sub: tr("room_sound_in_a_browser_with_the_link"),
 			kind: ctlToggle, on: sec.Baby})
 	}
-	return append(rows,
-		setupRow(st.demo),
-		link, certs)
+	rows = append(rows, setupRow(st.demo))
+	if tailscale.Available() {
+		rows = append(rows, setupTailnetOnlyRow())
+	}
+	return append(rows, link, certs)
 }
 
 // generalRows are the General card's: the device's name, weather, updates, what it is, and Restart.
@@ -1447,6 +1449,12 @@ func (d *Display) rowTap(id string, p part, opt int) {
 		if err := config.Set().Alarms().SunriseFace(!config.Get().Alarms.SunriseFace); err != nil {
 			slog.Warn("saving the sun's face failed", "err", err)
 		}
+	case "setuptailnet":
+		safe.Go("setup page tailnet-only from the screen", func() {
+			if err := setup.Get().SetTailnetOnly(!config.Get().SetupPage.TailnetOnly); err != nil {
+				slog.Warn("saving the setup page's tailnet-only setting failed", "err", err)
+			}
+		})
 	case "setuppage":
 		if setup.Get().On() {
 			setup.Get().Close()

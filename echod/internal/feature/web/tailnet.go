@@ -182,10 +182,12 @@ func AwayRequest(r *http.Request) bool {
 }
 
 // tailnetGate lets a request from away (AwayRequest) reach nothing but the setup page, and that only
-// while Remote setup is on (RemoteSetup).
+// while Remote setup is on (RemoteSetup) or the page is kept to the tailnet (SetupTailnetOnly); and,
+// while the page is kept to the tailnet and the device is on one (TailnetOnlyActive), bars the setup
+// page's own paths to every request that did not come in over it (setupClosedToHome).
 func tailnetGate(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if AwayRequest(r) && !remoteSetupRequest(r) {
+		if setupClosedToHome(r) || (AwayRequest(r) && !remoteSetupRequest(r)) {
 			http.NotFound(w, r)
 			return
 		}

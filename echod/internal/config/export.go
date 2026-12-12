@@ -306,6 +306,8 @@ func ClearSecrets(c *Config) {
 	// Whether this device is on a tailnet is its own, and never in a file; the old NetBird switch alike.
 	c.Tailscale = Tailscale{}
 	c.Netbird = Netbird{}
+	// The same for keeping the setup page to the tailnet: it is this device's, and never in a file.
+	c.SetupPage = SetupPage{}
 	scrubUserinfo(reflect.ValueOf(c).Elem())
 }
 
@@ -477,6 +479,7 @@ func KeepOwn(c *Config, from Config) {
 	// Being on a tailnet is this device's: a restore never turns Tailscale or the old NetBird on or off.
 	c.Tailscale = from.Tailscale
 	c.Netbird = from.Netbird
+	c.SetupPage = from.SetupPage
 	// Answering for the others when this one heard best keeps measuring the room and talks to them on the
 	// network; a finger held on the clock goes to Home Assistant. Both this device's to turn on.
 	c.Nearest = from.Nearest

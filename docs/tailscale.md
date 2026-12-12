@@ -18,7 +18,7 @@ Dots don't carry it: they stay in the house.
   the entities, the actions, voice through your Assist pipeline.
 - **The setup page, only when you open it from Home Assistant.** Over the tailnet, the device's web
   port answers nothing: no camera, no screen, no announcements or calls between devices, no shared
-  settings. The one exception is **Remote setup** (below), for as long as you turn it on.
+  settings. The one exception is **Remote setup** (below), for as long as you turn it on, or **Setup page over the tailnet only** (below) when you chose it.
 - **SSH, if you turned it on.** The device's SSH server answers on the tailnet too, with the keys you
   gave it (`ssh_keys`) and nothing else. It is off unless you turn it on.
 - **Nothing else gets in.** The device's firewall lets the tailnet reach only those three ports (6053,
@@ -121,6 +121,55 @@ the device's home network ([setup.md](setup.md#the-setup-page)). For a device in
    browser was let in, so whoever is in the room knows.
 4. When you're done, turn **Remote setup** off, or just close the page. Either way every browser it
    let in is let go, and the next time the page opens it's the house's own again.
+
+## Setup page over the tailnet only
+
+The setup page is plain HTTP on the device's home network, so what you type there (the Wi-Fi and SIP
+passwords, the session cookie) crosses the Wi-Fi in clear text while it is open. On a device that is on a
+tailnet (Tailscale, or NetBird through the add-on) you can keep the page off the home network entirely.
+The switch is **Setup page over the tailnet only**: in Home Assistant, on the setup page's **Network**
+tab, and on the device's own settings screen (**Privacy**). It is off by default; off, nothing changes.
+
+While it is on, every time the setup page opens (the **Setup page** switch in Home Assistant, or from the
+device's settings screen) it opens the way Remote setup does, with no **Remote setup** switch needed:
+
+- It is reachable from the tailnet at the device's tailnet address, `http://100.x.y.z:8181/setup` (not by
+  name, as above), with the same **Let in** step: a press on the device, or **Let in from Home
+  Assistant** (which needs the API encryption key). The device's screen shows the tailnet address to
+  open.
+- The setup page's own paths (`/setup` and everything under it) answer **404** to the home network. The
+  rest of the port keeps answering the home network as before: announcements and calls between devices,
+  the camera and the screenshot page are not affected.
+- Which way a request came is decided by the connection: the address of the device it reached must be
+  one of the device's own on the tailnet (IPv4 `100.64.0.0/10` and IPv6 `fd7a:115c:a1e0::/48` alike),
+  whatever its source address or headers say. A request from the device itself (loopback) is let
+  through, unless it carries `X-Forwarded-For`, `X-Real-IP` or `Forwarded`: a local reverse proxy
+  forwarding the home network to the device's loopback would otherwise count as the device itself, so a
+  forwarded request is treated as the home network and refused. Something on the home network that reaches a home address of the device, even through a
+  tailnet subnet route, is the home network.
+
+It can never lock you out:
+
+- It counts only while the device is connected to its tailnet and has an address of its own on it. With
+  no tailnet (first setup, the tailnet is down, Tailscale is off, the NetBird add-on is removed) the
+  setting has no effect and the page opens on the home network as it always did. The same holds if
+  Tailscale runs without a network interface of its own (userspace networking): the page stays on the
+  home network.
+- If the tailnet drops while the page is open, the setting stops counting at once and the page falls back
+  to the home network (no lockout, by design).
+- On a device without a screen, the way back from the home network while the switch is on is the Home
+  Assistant switch (or the setup page over the tailnet).
+- Which addresses count as the device's own: its Tailscale starts with a kernel interface
+  (`--tun=tailscale0`), and NetBird's add-on uses `netbird0`, so both have addresses to find. In
+  Tailscale's userspace-networking mode there would be no interface and no address, so the setting would do
+  nothing there (the page stays on the home network); TECHO5 does not start it that way.
+- It can be turned off from Home Assistant, from the **Network** tab (open over the tailnet while it is
+  on) and from the device's own settings screen, which needs neither the tailnet nor the page.
+- Turning it off closes the tailnet's way to the page, unless **Remote setup** is on, and lets go of the
+  browsers it let in over the tailnet.
+
+The setting belongs to the device: it is never in an exported settings file, and restoring a file
+neither turns it on nor off. On a Dot, which has no Tailscale, there is no such switch.
 
 ## Access rules
 

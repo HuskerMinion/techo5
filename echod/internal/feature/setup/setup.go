@@ -102,6 +102,9 @@ type Feature struct {
 	// remote is Remote setup (remote.go).
 	remote remoteSetup
 
+	// tailnetOnly is "Setup page over the tailnet only" (tailnetonly.go).
+	tailnetOnly *esphome.Switch
+
 	// rejected are the forms the device refused, by session, for the page they come back to (stash.go).
 	rejected rejectedForms
 }
@@ -152,6 +155,7 @@ func build() *Feature {
 		},
 	}
 	f.buildRemote()
+	f.buildTailnetOnly()
 	return f
 }
 
@@ -163,7 +167,7 @@ func (f *Feature) Entities() []esphome.Entity {
 	if !hasTailnet() {
 		return []esphome.Entity{f.sw, f.remote.btn, f.remote.asking}
 	}
-	return []esphome.Entity{f.sw, f.remote.sw, f.remote.btn, f.remote.asking}
+	return []esphome.Entity{f.sw, f.remote.sw, f.tailnetOnly, f.remote.btn, f.remote.asking}
 }
 
 // On is whether the page is being served at all.
@@ -359,7 +363,7 @@ func (f *Feature) admit(asking, by string) bool {
 	if !f.on(now) || f.waiting == "" || now.After(f.waitingEnd) || (asking != "" && f.waiting != asking) {
 		return false
 	}
-	if by == byHA && f.remote.away && f.waiting == f.remote.token && !f.remote.on.Load() {
+	if by == byHA && f.remote.away && f.waiting == f.remote.token && !f.remote.on.Load() && !web.TailnetOnlyActive() {
 		return false // a browser from away, and Remote setup went off on the way here (remote.go)
 	}
 	if len(f.live) >= sessions {

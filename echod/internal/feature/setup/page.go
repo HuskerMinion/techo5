@@ -746,6 +746,7 @@ func (f *Feature) drawTab(ctx context.Context, w http.ResponseWriter, token, tab
 		homeAssistantSection(w, token)
 		fmt.Fprintf(w, `<h3>%s</h3>`, tr("web_page_group_away"))
 		tailscaleSection(w, token)
+		tailnetOnlySection(w, token)
 		netbirdSection(w, token)
 		fmt.Fprintf(w, `<h3>%s</h3>`, tr("web_page_group_more"))
 		if wifi.Available() {

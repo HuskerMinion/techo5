@@ -112,6 +112,15 @@ recorded and why it ended, never the word typed.
 - **Same-origin only.** The session cookie is `SameSite=Strict`, every write is a POST carrying a
   token from the page it came from, and a request without one is refused — so a page on another site
   cannot make your browser change your device.
+- **Optionally off the LAN.** For a device on a tailnet, **Setup page over the tailnet only** (off by
+  default, #975) opens the page the way Remote setup does every time and makes `/setup` and `/setup/…`
+  answer 404 to the home network, so the clear-text hop is gone: WireGuard carries it. The web port
+  decides by the local address the connection arrived on (one of the device's own on the tailnet, IPv4 or
+  IPv6), never by a header; loopback is let through; every other path on the port (`/announce`,
+  `/camera.*`, `/screen.png`) is unchanged. It counts only while the device is connected to its tailnet
+  with an address of its own on it, so with no tailnet the page opens on the home network and nobody is
+  locked out; it can be turned off from Home Assistant, the Network tab and the device's settings
+  screen. See [tailscale.md](tailscale.md#setup-page-over-the-tailnet-only).
 - **Small and bounded.** A request body has a low limit, the favorites list has a maximum, and a URL
   is checked for being an `http`/`https` URL before it is stored.
 
@@ -122,6 +131,8 @@ recorded and why it ended, never the word typed.
 - **A radio URL that does not play** is the device's problem to report, not the page's to guess:
   saving is not testing, and the page says so rather than implying a working station.
 - **Too many attempts** to authorize are refused for a while, and the refusal is logged.
+- **No lockout.** The tailnet-only switch has no effect while the device is not on a tailnet, and the
+  device's own screen can always turn it off.
 - **A restart forgets sessions.** That is a feature, not a limitation worth fixing.
 
 ## Decided

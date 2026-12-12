@@ -5,6 +5,7 @@ package display
 import (
 	"fmt"
 
+	"github.com/HuskerMinion/techo5/echod/internal/config"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/setup"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/web"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/metrics"
@@ -34,10 +35,25 @@ func setupRow(demo bool) settingRow {
 // what the device is called in Home Assistant, which is not what a browser resolves, and somebody
 // standing at the screen with a phone in their hand needs the thing they can type.
 func setupURL() string {
+	if a := web.TailnetOnlyAddr(); a != "" {
+		return fmt.Sprintf("http://%s:%d", a, web.Port) // kept to the tailnet: the home address would be refused
+	}
 	for _, ip := range metrics.Addresses() {
 		if v4 := ip.To4(); v4 != nil {
 			return fmt.Sprintf("http://%s:%d", v4, web.Port)
 		}
 	}
 	return fmt.Sprintf(tr("ui_setup_address_fallback"), web.Port)
+}
+
+// setupTailnetOnlyRow is the switch that keeps the setup page off the home network while the device is on
+// a tailnet (setup's SetTailnetOnly): also here, on the device, so it can be turned off from the screen
+// whatever the tailnet is doing.
+func setupTailnetOnlyRow() settingRow {
+	on := config.Get().SetupPage.TailnetOnly
+	row := settingRow{id: "setuptailnet", label: tr("ui_setup_tailnet_only"), sub: tr("ui_setup_tailnet_only_sub"), kind: ctlToggle, on: on}
+	if on && !web.TailnetOnlyActive() {
+		row.sub = tr("ui_setup_tailnet_only_waiting")
+	}
+	return row
 }
