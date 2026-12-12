@@ -231,6 +231,11 @@ func TestForecastDaysCountFromTodayWhenUnreadable(t *testing.T) {
 // and the low from the night (whose temperature is the low, with no templow), the day's condition, and
 // the larger chance of rain. Asked for daily alone, such a source left the forecast empty.
 func TestForecastFoldsTwiceDailyWhenThereIsNoDaily(t *testing.T) {
+	// The fold groups by the device's own day, and the forecast below is a -07:00 one: run it on a
+	// device in that zone, whatever the zone of the machine running the tests.
+	local := time.Local
+	time.Local = time.FixedZone("MST", -7*3600)
+	defer func() { time.Local = local }()
 	for _, daily := range []string{"refused", "empty"} {
 		var asked []string
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
