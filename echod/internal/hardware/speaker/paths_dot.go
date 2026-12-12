@@ -41,7 +41,7 @@ func boardPaths(radar bool, files []string) ([]kctl, map[Output][]kctl, []kctl) 
 // The Echo 2nd gen's amplifier hisses for as long as it is awake after a sound (techo5-dot#93), so it
 // sleeps sooner than the other gated boards' (ampIdleAfter). Its speaker supply can also brown out on
 // loud steady output at the top two volume steps (#951), so on the speaker system tones, clips and
-// rings are held to a fixed output ceiling, a feedback tone's level at step 28 (radarToneCeilingStep),
+// rings are held to a fixed output ceiling, a feedback tone's level at step 25 (radarToneCeilingStep),
 // and at steps 29 and 30 all output goes through the sustained-output limiter (top_limit.go). On a
 // line-out or Bluetooth nothing is held.
 func init() {

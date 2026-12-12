@@ -236,14 +236,14 @@ func TestRadarCurve(t *testing.T) {
 }
 
 // On the dot build, init wires the tone ceiling to the Echo 2nd gen alone, a feedback tone's level at
-// step 28, and leaves the Dot 2nd gen with none.
+// step 25 (#951), and leaves the Dot 2nd gen with none.
 func TestRadarToneCeilingWiredInInit(t *testing.T) {
 	was := layout.Board
 	t.Cleanup(func() { layout.Board = was })
 
 	layout.Board = "radar"
-	if got := toneCeilingStep(); got != 28 {
-		t.Fatalf("radar toneCeilingStep = %d, want 28", got)
+	if got := toneCeilingStep(); got != 25 {
+		t.Fatalf("radar toneCeilingStep = %d, want 25", got)
 	}
 	layout.Board = "biscuit"
 	if got := toneCeilingStep(); got != 0 {
