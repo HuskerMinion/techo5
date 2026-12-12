@@ -161,7 +161,7 @@ func runFake(manifest, values, socket, family string, program []string, in io.Re
 	s.SetWake(fw)
 	path, err := s.Open(serve.Grant{ID: m.ID, UID: uid, Caps: m.Capabilities, Commands: m.Commands, Entities: m.Entities,
 		Settings: m.Settings, Files: m.Files, BinDir: filepath.Dir(manifest), HARead: m.HARead, HACall: m.HACall,
-		Libraries: libUses, FaceTime: m.Face != nil && m.Face.Time, Looks: m.Looks,
+		Libraries: libUses, FaceTime: m.Face != nil && m.Face.Time, Looks: m.Looks, StandsIn: m.StandsIn,
 		Levels: []string{addonapi.LevelDevice1, addonapi.LevelSound1, addonapi.LevelFace1, addonapi.LevelRadio1, addonapi.LevelLook1, addonapi.LevelMic1, addonapi.LevelWake1, addonapi.LevelAudio1}}) // as a listing that requires device1, sound1, face1, radio1, look1, mic1, wake1 and audio1 would be
 	if err != nil {
 		return err
@@ -208,11 +208,15 @@ type fake struct {
 	drawMu   sync.Mutex
 	ha       *fakeHA
 
-	mu       sync.Mutex
-	out      io.Writer
-	timers   map[string]*fakeTimer
-	next     int
-	settings map[string]any
+	mu  sync.Mutex
+	out io.Writer
+	// standinAt is when the keyboard last sent page.show, and standinOpened whether the add-on opened its
+	// page for it (face.go).
+	standinAt     time.Time
+	standinOpened bool
+	timers        map[string]*fakeTimer
+	next          int
+	settings      map[string]any
 
 	// The add-on's latest media, as the fake plays it: its state, and its position as of posAt, which
 	// moves on while it plays, as a device's does.
@@ -621,6 +625,8 @@ const help = `the keyboard's commands:
   shown page|card on|off the page or the card comes into view, or goes (a ring covering it, say); the add-on
                         is told of its page, and of its card nothing
   face STATE            the home face's state (screen.face): shown, preempted, night, off or unchosen (face.state)
+  standin WHY [radar]   the weather page asked of the add-on (screen.standin): WHY is question or tap (page.show)
+  standin hide          the stand-in page came down (page.hide)
   dismiss               swipe the card away (the add-on is told dismissed)
   close                 the name bar's way out: the page goes (absent while the add-on holds the screen)
   unhold                end the add-on's hold on the screen, as both volume buttons or the setup page do
@@ -721,6 +727,8 @@ func (d *fake) keyboard(in io.Reader, m catalog.Manifest) error {
 			d.screenKeys(verb, rest)
 		case "face":
 			d.faceKeys(rest)
+		case "standin":
+			d.standinKeys(rest)
 		case "stop":
 			d.mu.Lock()
 			var rung []addonapi.TimerEvent

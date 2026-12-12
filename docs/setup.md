@@ -1119,6 +1119,12 @@ other Shows don't have the switches.
   appear at the end of the list as *Name (Add-on)*, falling back to *Classic* whenever the add-on is
   not running. The night clock keeps its own look. Also in Home Assistant
   and on the setup page's Screen tab.
+- **Weather page**: what comes up after a weather question and when you tap the weather on the
+  clock: *TECHO5*'s own forecast page, or an installed add-on that offers one (`screen.standin`),
+  listed as *Name (Add-on)*. Shown only while such an add-on is installed; if the add-on is not
+  running or does not open its page within 2 seconds, TECHO5's page comes up instead. The radar and
+  weather alerts stay TECHO5's. On the setup page's Screen tab, and in Home Assistant as
+  `select.<device>_weather_page`.
 - **Sunrise entity** and **Sunset entity** (setup page, Screen tab, under Clock style; empty by
   default): Home Assistant timestamp sensors with the times the sun really comes up and goes down at
   home, for a house where hills or buildings hide the horizon. The *Sun* style's arc, the night sky
