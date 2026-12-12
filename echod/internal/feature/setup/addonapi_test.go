@@ -34,6 +34,7 @@ func TestEveryCapabilityHasItsConsentLine(t *testing.T) {
 		"turn.style":        "Adds its own look for voice turns, on the screen or the light ring, shown while you talk to this device. It never sees what is said.",
 		"screen.skin":       "Adds its own skin for the whole screen: colors, cards and a picture behind them, chosen with the Skin setting. It sees nothing on the screen.",
 		"screen.face":       "Can be chosen as the home screen, shown instead of the clock when nothing else is on the screen.",
+		"screen.standin":    "Can show its page in place of TECHO5's forecast page, if you choose it.",
 		"library.read":      "Reads the files in the folders of your network libraries that you choose for it: Your game collection; Saved games.",
 		"voice.events":      "Knows when somebody talks to this device (listening, thinking, answering), never what is said.",
 		"voice.transcripts": "Gets the words of everything said to this device, and its answers, as text: what anyone near it says to it reaches this add-on's code.",

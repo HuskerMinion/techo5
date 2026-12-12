@@ -182,6 +182,7 @@ func (d *Display) openAddon(id, name string) {
 		d.addon.scrolls = [maxSceneLists]int{}
 	}
 	d.addon.page, d.addon.name, d.addon.touched = id, name, time.Now()
+	d.standinOpenedLocked(id, d.addon.touched)
 	if d.menuOpen {
 		d.closeMenu()
 	}

@@ -55,6 +55,9 @@ type addonUI struct {
 	faceDueTimer  *time.Timer
 	frameFace     addonFaceFrame
 	shownFace     addonFaceFrame
+
+	// standin is the page.show last sent for a stand-in page (addon_standin.go).
+	standin standinUI
 }
 
 // addonChangedKey is one block of an add-on's page or card.
@@ -742,6 +745,7 @@ func (d *Display) addonSettle() {
 	wasPage, wasCard := d.addon.shownPage, d.addon.shownCard
 	d.addon.shownPage, d.addon.shownCard = page, card
 	d.mu.Unlock()
+	d.standinSettle(page.id, time.Now())
 	if wasPage.id != page.id {
 		if wasPage.id != "" {
 			h.Shown(wasPage.id, addonapi.OnPage, false)
