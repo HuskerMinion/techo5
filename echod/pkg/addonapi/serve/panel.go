@@ -413,9 +413,16 @@ func (s *Server) releasePanel(id, reason string, preempted, emit bool) string {
 	return targetID
 }
 
-func (s *Server) panelDrop(a *addon, _ bool) {
+// panelDrop lets go of a's panel lease, when its last API connection closes (closing false) or the add-on
+// is closed (closing true). An audio.play add-on's audio.sock is made in Open and is not the lease's: it
+// and the stream on it stay until Close, so an add-on that reconnects its API socket can still play.
+func (s *Server) panelDrop(a *addon, closing bool) {
 	// On Close, a has already been removed from s.addons, so release it directly if still active.
 	s.mu.Lock()
+	if !closing && !a.panel.active && a.grant.Has(addonapi.CapAudioPlay) {
+		s.mu.Unlock()
+		return
+	}
 	audioLn := a.panel.audioLn
 	a.panel.audioLn = nil
 	if !a.panel.active {

@@ -134,3 +134,67 @@ func TestAudioPlaySocketFailureLeavesNothing(t *testing.T) {
 		t.Fatalf("the add-on's folder was left: %v", err)
 	}
 }
+
+// audio.sock is made in Open and stays until Close: an add-on's last API connection closing (a restart
+// of its client, say) leaves it, and a stream on it, in place.
+func TestAudioPlaySocketOutlivesTheAPIConnection(t *testing.T) {
+	dir, err := os.MkdirTemp("", "a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	s := New(dir, newFakeDevice(), nil)
+	s.Chown = func(string, int) error { return nil }
+	s.PeerUID = func(net.Conn) (uint32, error) { return 30000, nil }
+	got := make(chan string, 2)
+	s.Audio = func(_ context.Context, _ string, r io.Reader) {
+		b := make([]byte, 4)
+		io.ReadFull(r, b)
+		got <- string(b)
+		io.Copy(io.Discard, r)
+	}
+	path, err := s.Open(Grant{ID: "x", UID: 30000, Caps: []string{addonapi.CapAudioPlay}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close("x") })
+	sock := filepath.Join(dir, "x", AudioSocketName)
+
+	c, err := addonapi.Dial(ctx(t), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	conns := func() int {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return len(s.addons["x"].conns)
+	}
+	for deadline := time.Now().Add(5 * time.Second); conns() == 0 && time.Now().Before(deadline); {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if conns() == 0 {
+		t.Fatal("the API connection never arrived")
+	}
+	_ = c.Close()
+	for deadline := time.Now().Add(5 * time.Second); conns() != 0 && time.Now().Before(deadline); {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if conns() != 0 {
+		t.Fatal("the API connection never closed")
+	}
+
+	a, err := net.Dial("unix", sock)
+	if err != nil {
+		t.Fatalf("audio.sock went with the last API connection: %v", err)
+	}
+	defer a.Close()
+	a.Write([]byte("efgh"))
+	select {
+	case v := <-got:
+		if v != "efgh" {
+			t.Fatalf("heard %q", v)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("nothing heard after the API connection closed")
+	}
+}
