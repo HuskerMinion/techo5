@@ -1,6 +1,7 @@
 package web
 
 import (
+	"bytes"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -11,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"math/big"
 	"net"
 	"net/http"
@@ -748,7 +750,7 @@ func TestTailnetGuardIsNotKeptWhenARuleFails(t *testing.T) {
 	TailnetAddrs = func() []netip.Addr { return guardAddrs() }
 	defer func() { guarded.Store(nil); TailnetAddrs = oldTA }()
 	f.guardTailnet()
-	if f.guardInit {
+	if f.guard[0].built {
 		t.Error("counted as built")
 	}
 	if GuardUp() {
@@ -766,8 +768,8 @@ func TestTailnetGuardIsNotKeptWhenARuleFails(t *testing.T) {
 	// The next round builds it.
 	ft.failA = ""
 	f.guardTailnet()
-	if !f.guardInit || ft.first("iptables-legacy") != "-A INPUT -j TECHO5-TSGUARD" {
-		t.Errorf("not retried: init %v input %v", f.guardInit, ft.input["iptables-legacy"])
+	if !f.guard[0].built || ft.first("iptables-legacy") != "-A INPUT -j TECHO5-TSGUARD" {
+		t.Errorf("not retried: built %v input %v", f.guard[0].built, ft.input["iptables-legacy"])
 	}
 	if !GuardUp() {
 		t.Error("the guard is in but the tailnet is not trusted")
@@ -815,3 +817,56 @@ type brokenListener struct{}
 func (brokenListener) Accept() (net.Conn, error) { return nil, errors.New("boom") }
 func (brokenListener) Close() error              { return nil }
 func (brokenListener) Addr() net.Addr            { return &net.TCPAddr{} }
+
+// With no IPv6 firewall (no ip6tables-legacy), IPv4 is still guarded and trusted and its rules are not
+// made again each round; the IPv6 address is never trusted, and its failure is said once.
+func TestTailnetGuardWithoutIPv6(t *testing.T) {
+	oldOn, oldAddrs, oldTA, oldLog := doorOn, guardAddrs, TailnetAddrs, slog.Default()
+	var buf bytes.Buffer
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
+	defer func() {
+		doorOn, guardAddrs, TailnetAddrs = oldOn, oldAddrs, oldTA
+		guarded.Store(nil)
+		slog.SetDefault(oldLog)
+	}()
+	doorOn = func() bool { return true }
+	v4, v6 := netip.MustParseAddr("100.64.0.9"), netip.MustParseAddr("fd7a:115c:a1e0::9")
+	guardAddrs = func() []netip.Addr { return []netip.Addr{v4, v6} }
+	TailnetAddrs = guardAddrs
+	ft := newFakeTables()
+	ft.install(t)
+	run := doorRun
+	doorRun = func(tool string, args ...string) error {
+		if tool == "ip6tables-legacy" {
+			return io.ErrClosedPipe
+		}
+		return run(tool, args...)
+	}
+	f := &Feature{poke: make(chan struct{}, 1)}
+	f.guardTailnet()
+	if !Guarded(v4) || Guarded(v6) {
+		t.Fatalf("guarded v4 %v v6 %v, want only v4", Guarded(v4), Guarded(v6))
+	}
+	if GuardUp() {
+		t.Error("GuardUp with the IPv6 address unguarded")
+	}
+	for range 3 {
+		ft.calls = nil
+		f.guardTailnet()
+		for _, c := range ft.calls {
+			if strings.HasPrefix(c, "iptables-legacy ") && (strings.Contains(c, " -A ") || strings.Contains(c, " -N ") ||
+				strings.Contains(c, " -F ") || strings.Contains(c, " -X ")) {
+				t.Errorf("IPv4 redone while in place: %q", c)
+			}
+		}
+		if !Guarded(v4) || Guarded(v6) {
+			t.Errorf("a later round guarded v4 %v v6 %v, want only v4", Guarded(v4), Guarded(v6))
+		}
+	}
+	if n := strings.Count(buf.String(), "tailnet guard: not put in"); n != 1 {
+		t.Errorf("the IPv6 failure was said %d times in 4 rounds, want 1:\n%s", n, buf.String())
+	}
+	if !TailnetTrusted("100.64.0.9:443") || TailnetTrusted("[fd7a:115c:a1e0::9]:443") {
+		t.Error("trust does not follow the guard")
+	}
+}

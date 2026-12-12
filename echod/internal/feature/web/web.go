@@ -59,9 +59,8 @@ type Feature struct {
 	doorClosed, doorFailed bool
 	// tlsDead is the TLS server that stopped by itself, for the next round to replace.
 	tlsDead atomic.Pointer[http.Server]
-	// guardInit and guardKey are the tailnet guard (tailnet_guard.go): looked at once, and for which addresses.
-	guardInit bool
-	guardKey  string
+	// guard is the tailnet guard (tailnet_guard.go), for IPv4 and IPv6 in doorTools' order.
+	guard [2]guardFamily
 	// listenTLS binds the TLS port; nil is the real one. A field, for the tests.
 	listenTLS func() (net.Listener, error)
 }

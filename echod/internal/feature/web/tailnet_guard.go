@@ -1,6 +1,7 @@
 package web
 
 import (
+	"fmt"
 	"log/slog"
 	"net"
 	"net/netip"
@@ -89,94 +90,119 @@ func guardRules(a netip.Addr) [][]string {
 	return append(out, []string{"-d", d, "-j", "DROP"})
 }
 
+// guardFamily is the tailnet guard of one family as the run loop keeps it.
+type guardFamily struct {
+	built  bool   // the guard is in for key's addresses (or there are none and nothing is left)
+	key    string // the addresses it was built for
+	failed bool   // the last build failed and was said: said again only after one works
+}
+
 // guardTailnet brings the firewall to what the tailnet addresses now say. Run each round of the web
 // port's loop, after the other doors have been looked at: the first look clears whatever a daemon that
 // went down left, a change of addresses makes the rules again, and otherwise the jump is put back first
 // in INPUT where another door (the TLS port's, an add-on's, AirPlay's: each inserts at the top) has put
-// its own above it. A guard that could not be built in full is not kept and not counted as built: the
-// next round makes it again.
+// its own above it. IPv4 and IPv6 are each their own: a guard that could not be built in full for one is
+// not kept, its addresses are not counted as guarded (so a connection to them is never trusted), and the
+// next round makes it again, without touching the other's. A failure is said once until a build works,
+// so a device with no IPv6 firewall (no ip6tables-legacy) is not logged about each round.
 func (f *Feature) guardTailnet() {
 	if !doorOn() {
 		return
 	}
-	var v4, v6 []string
+	var lists [2][]string
 	for _, a := range guardAddrs() {
 		a = a.Unmap()
 		if a.Is4() {
-			v4 = append(v4, a.String())
+			lists[0] = append(lists[0], a.String())
 		} else {
-			v6 = append(v6, a.String())
+			lists[1] = append(lists[1], a.String())
 		}
 	}
-	sort.Strings(v4)
-	sort.Strings(v6)
-	key := strings.Join(v4, ",") + "|" + strings.Join(v6, ",")
-	if f.guardInit && key == f.guardKey {
-		ok := true
-		for i, list := range [][]string{v4, v6} {
-			if len(list) > 0 && !guardFirst(doorTools[i]) {
-				ok = false
-			}
-		}
-		if ok {
-			return
-		}
+	for i := range lists {
+		sort.Strings(lists[i])
 	}
-	guarded.Store(nil) // until it is built again below
-	built := true
+	in := []netip.Addr{}
+	changed := false
 	for i, t := range doorTools {
-		list := v4
-		if i == 1 {
-			list = v6
-		}
-		guardFlush(t)
-		if len(list) == 0 {
+		list, g := lists[i], &f.guard[i]
+		key := strings.Join(list, ",")
+		if g.built && key == g.key && (len(list) == 0 || guardFirst(t)) {
+			in = appendAddrs(in, list)
 			continue
 		}
-		if !guardBuild(t, list) {
-			guardFlush(t)
-			built = false
+		unguard(i == 0) // this family's addresses are not trusted until it is built again below
+		guardFlush(t)
+		var err error
+		if len(list) > 0 {
+			if err = guardBuild(t, list); err != nil {
+				guardFlush(t)
+			}
 		}
-	}
-	if !built {
-		f.guardInit = false // not kept as built: the next round tries again
-		return
-	}
-	if !f.guardInit || key != f.guardKey {
-		slog.Info("tailnet guard: packets for the tailnet address from other interfaces are dropped", "v4", len(v4), "v6", len(v6))
-	}
-	f.guardInit, f.guardKey = true, key
-	in := []netip.Addr{}
-	for _, s := range append(append([]string{}, v4...), v6...) {
-		if a, err := netip.ParseAddr(s); err == nil {
-			in = append(in, a)
+		if err != nil {
+			if !g.failed {
+				slog.Warn("tailnet guard: not put in, so a connection to the tailnet address is not trusted; tried again each round",
+					"tool", t, "err", err)
+			}
+			g.built, g.failed = false, true
+			continue
 		}
+		if len(list) > 0 && (!g.built || key != g.key || g.failed) {
+			changed = true
+		}
+		g.built, g.key, g.failed = true, key, false
+		in = appendAddrs(in, list)
+	}
+	if changed {
+		slog.Info("tailnet guard: packets for the tailnet address from other interfaces are dropped",
+			"v4", len(lists[0]), "v6", len(lists[1]))
 	}
 	guarded.Store(&in)
 }
 
-// guardBuild makes the chain for a family's addresses and puts its jump first in INPUT. It reports
-// whether every rule went in: the let-through rules first and the drop last, and the drop is not added
+// unguard takes one family's addresses out of guarded, leaving the other's as they are.
+func unguard(v4 bool) {
+	p := guarded.Load()
+	if p == nil {
+		return
+	}
+	keep := []netip.Addr{}
+	for _, a := range *p {
+		if a.Is4() != v4 {
+			keep = append(keep, a)
+		}
+	}
+	guarded.Store(&keep)
+}
+
+// appendAddrs adds the parsed addresses of list to in.
+func appendAddrs(in []netip.Addr, list []string) []netip.Addr {
+	for _, s := range list {
+		if a, err := netip.ParseAddr(s); err == nil {
+			in = append(in, a)
+		}
+	}
+	return in
+}
+
+// guardBuild makes the chain for a family's addresses and puts its jump first in INPUT. It says why
+// not every rule went in: the let-through rules go first and the drop last, and the drop is not added
 // after a let-through that failed, which would cut off the tailnet itself.
-func guardBuild(t string, list []string) bool {
+func guardBuild(t string, list []string) error {
 	if err := doorRun(t, "-N", guardChain); err != nil {
-		slog.Warn("tailnet guard: the chain could not be made", "tool", t, "err", err)
-		return false
+		return fmt.Errorf("the chain could not be made: %w", err)
 	}
 	for _, s := range list {
 		a, _ := netip.ParseAddr(s)
 		for _, r := range guardRules(a) {
 			if err := doorRun(t, append([]string{"-A", guardChain}, r...)...); err != nil {
-				slog.Warn("tailnet guard: a rule could not be added; the guard is not put in", "tool", t, "err", err)
-				return false
+				return fmt.Errorf("a rule could not be added: %w", err)
 			}
 		}
 	}
 	if err := doorRun(t, "-I", "INPUT", "1", "-j", guardChain); err != nil {
-		slog.Warn("tailnet guard: the jump could not be added", "tool", t, "err", err)
-		return false
+		return fmt.Errorf("the jump could not be added: %w", err)
 	}
-	return true
+	return nil
 }
 
 // guardFirst makes the guard's jump the first rule of INPUT, and the only copy of it, and reports whether
