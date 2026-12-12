@@ -192,10 +192,19 @@ func (f *Feature) weatherName(entity string) string {
 // starts now: the screen's picker is opening.
 func (f *Feature) RefreshWeatherSources() {
 	f.mu.Lock()
-	f.weathersAt = time.Time{}
+	recent := time.Since(f.weathersAt) < sourcesAgain
+	if !recent {
+		f.weathersAt = time.Time{}
+	}
 	f.mu.Unlock()
-	f.wake()
+	if !recent {
+		f.wake()
+	}
 }
+
+// sourcesAgain is how soon the picker opening again asks for the list again: not on every open, which on
+// a large Home Assistant would read every entity's state each time.
+const sourcesAgain = 30 * time.Second
 
 // refreshSources asks Home Assistant which weather entities it has, and offers them. A new list
 // only reaches Home Assistant at the next connection, so one is asked for only when it changed.
