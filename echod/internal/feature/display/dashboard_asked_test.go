@@ -37,3 +37,20 @@ func TestDashboardOpenedByHandIsForgotten(t *testing.T) {
 		t.Fatal("a dashboard opened by hand stayed past the return time")
 	}
 }
+
+// A dashboard asked for right after a weather answer is not covered by the forecast page the answer
+// armed or put up (#903).
+func TestDashboardShownAfterWeatherAnswerWins(t *testing.T) {
+	d := &Display{}
+	d.weatherArmed = true
+	d.dashboardAsked(true)
+	if d.weatherArmed || !d.weatherUntil.IsZero() {
+		t.Fatalf("dashboard_show left the forecast armed %v until %v", d.weatherArmed, d.weatherUntil)
+	}
+
+	d.weatherUntil = time.Now().Add(time.Minute)
+	d.dashboardAsked(true)
+	if !d.weatherUntil.IsZero() {
+		t.Fatal("dashboard_show left the forecast page up")
+	}
+}

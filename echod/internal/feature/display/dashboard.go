@@ -144,6 +144,9 @@ func (d *Display) dashboardAsked(up bool) {
 		night := secondary && d.dash && d.dashNight
 		d.dash, d.dashHeld, d.dashTouched, d.dashAwayUntil, d.dashNight = true, !secondary, time.Now(), time.Time{}, night
 		d.deckUp = false
+		// A dashboard asked for now wins over the forecast page a weather answer arms or shows, which
+		// would otherwise come first in dashScene for up to weatherShow (#903).
+		d.weatherArmed, d.weatherUntil = false, time.Time{}
 		d.dashColor, d.dashMedia, d.dashClimate, d.dashFan, d.dashLibrary = nil, nil, nil, nil, nil
 		d.mu.Unlock()
 		d.wake()

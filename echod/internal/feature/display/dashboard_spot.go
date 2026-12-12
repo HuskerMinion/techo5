@@ -90,6 +90,8 @@ func (d *Display) dashboardAsked(up bool) {
 		secondary := f.Secondary()
 		d.mu.Lock()
 		d.dash, d.dashHeld, d.dashTouched, d.dashAwayUntil = true, !secondary, time.Now(), time.Time{}
+		// As on the Show: a dashboard asked for now wins over the forecast a weather answer arms (#903).
+		d.weatherArmed, d.weatherUntil = false, time.Time{}
 		d.mu.Unlock()
 		d.wake()
 		return
