@@ -163,11 +163,12 @@ func weatherPageSelect(d *Display) *esphome.Select {
 
 // setWeatherPage saves Weather page by its label, and tells Home Assistant.
 func (d *Display) setWeatherPage(label string) {
-	i := slices.IndexFunc(weatherPageChoices(), func(c standinChoice) bool { return c.label == label })
+	choices := weatherPageChoices() // once: a refresh may replace the table meanwhile
+	i := slices.IndexFunc(choices, func(c standinChoice) bool { return c.label == label })
 	if i < 0 {
 		return
 	}
-	c := weatherPageChoices()[i]
+	c := choices[i]
 	if err := config.Set().Screen().WeatherPage(c.value); err != nil {
 		slog.Error("saving the weather page failed", "err", err)
 		return
@@ -290,11 +291,12 @@ func (d *Display) standinWeatherLocked(why string, radar bool, fallback func()) 
 			d.standinFallBack(now)
 			return
 		}
-		// Dropped while page.show was going out: take back the window it opened.
+		// Dropped while page.show was going out: take back the window it opened. Not when a newer ask of
+		// the same add-on replaced this one: its window is that ask's now.
 		d.mu.Lock()
-		dropped = !d.addon.standin.asked.Equal(now)
+		cur := d.addon.standin
 		d.mu.Unlock()
-		if dropped {
+		if !cur.asked.Equal(now) && cur.id != id {
 			h.HideStandIn(id, addonapi.StandInWeather)
 			return
 		}
