@@ -61,6 +61,12 @@ func (r Reader) Temperatures() map[string]float64 {
 		if err != nil {
 			continue
 		}
+		// MediaTek's mtktswmt asks the combo chip through the WMT stub. The Lenovo Smart Clock's MT7668
+		// is a chip of its own on SDIO that the stub does not know, so the zone is there and reads 0:
+		// no reading, not 0 degrees, as with wifi_temp below.
+		if name == "mtktswmt" && milli == 0 {
+			continue
+		}
 		out[name] = milli / 1000
 	}
 	if _, exists := out["mtktscpu"]; !exists {
