@@ -122,3 +122,27 @@ func TestTailnetOnlyOffLeavesRemoteSetup(t *testing.T) {
 		t.Error("Remote setup went off with the other switch")
 	}
 }
+
+// Remote setup turned off while the page is kept to the tailnet does not let go of the browsers let in
+// over it: the tailnet still reaches the page. Turning the setting off then does.
+func TestRemoteSetupOffKeepsTheTailnetsBrowsersWhileTailnetOnly(t *testing.T) {
+	f := tailnetOnlyTest(t, true)
+	if err := f.SetTailnetOnly(true); err != nil {
+		t.Fatal(err)
+	}
+	f.setRemote(true)
+	away := askFrom(t, f, "100.64.0.2:5000")
+	if !f.letInFromHA() || !letIn(f, away) {
+		t.Fatal("the browser from away should be in")
+	}
+	f.setRemote(false)
+	if !f.Remote() || !letIn(f, away) {
+		t.Error("Remote setup off let go of a browser the tailnet-only page still admits")
+	}
+	if err := f.SetTailnetOnly(false); err != nil {
+		t.Fatal(err)
+	}
+	if letIn(f, away) {
+		t.Error("the browser from away outlived both")
+	}
+}

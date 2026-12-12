@@ -154,18 +154,23 @@ func (f *Feature) setRemote(on bool) {
 
 // remoteOff turns Remote setup off, and lets go of the browsers it let in over the tailnet, and of the
 // one still asking over it: nobody can let that one in any more, and the screen should not go on
-// saying it asks.
+// saying it asks. Not while the page is kept to the tailnet (tailnetonly.go) and that is in force: the
+// tailnet still reaches the page then, so those browsers are kept, as its own, until it is not.
 func (f *Feature) remoteOff() {
 	was := f.remote.on.Swap(false)
+	keep := web.TailnetOnlyActive()
 	f.mu.Lock()
-	for token := range f.remote.sessions {
-		delete(f.live, token)
-		f.rejected.drop(token)
-		alsoOnSaid.drop(token)
+	gone := 0
+	if !keep {
+		for token := range f.remote.sessions {
+			delete(f.live, token)
+			f.rejected.drop(token)
+			alsoOnSaid.drop(token)
+		}
+		gone = len(f.remote.sessions)
+		f.remote.sessions = nil
 	}
-	gone := len(f.remote.sessions)
-	f.remote.sessions = nil
-	asking := f.waiting != "" && f.remote.away && f.waiting == f.remote.token
+	asking := !keep && f.waiting != "" && f.remote.away && f.waiting == f.remote.token
 	if asking {
 		f.waiting, f.waitingEnd = "", time.Time{}
 	}
