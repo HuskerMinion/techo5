@@ -30,7 +30,7 @@ func TestJoinStage(t *testing.T) {
 		{"key exchange, then thrown off", []Status{{SSID: "Home", State: "associated"}, {SSID: "Home", State: "4way_handshake"}, {State: "disconnected"}}, "disconnected", JoinKeys},
 		{"group keys", []Status{{SSID: "Home", State: "group_handshake"}, {State: "scanning"}}, "scanning", JoinKeys},
 		{"taken on, then gone", []Status{{SSID: "Home", State: "associated"}, {State: "disconnected"}}, "disconnected", JoinDropped},
-		{"taken on and waiting, a sign-in", []Status{{SSID: "Home", State: "associated"}}, "associated", JoinUnknown},
+		{"taken on and waiting, open", []Status{{SSID: "Home", State: "associated"}}, "associated", JoinDropped},
 		{"no supplicant", []Status{{State: "no supplicant"}}, "no supplicant", JoinUnknown},
 		// Still on, or back on, the network it was on: that says nothing about the one asked for.
 		{"another network's link", []Status{{SSID: "Old", State: "completed", Connected: true, Freq: 2437}}, "completed", JoinUnknown},
@@ -46,6 +46,13 @@ func TestJoinStage(t *testing.T) {
 		if c.name == "another network's link" && p.freq != 0 {
 			t.Errorf("the other network's frequency %d was taken for this one's", p.freq)
 		}
+	}
+	// Taken on and waiting on a network with a passphrase or a sign-in: the keys or the sign-in never
+	// finished, as a wrong one does.
+	p := joinProgress{ssid: "Home", secured: true}
+	p.see(Status{SSID: "Home", State: "associated"})
+	if got := (&JoinError{SSID: "Home", State: "associated", Reached: p.reached, Secured: p.secured}).Stage(); got != JoinKeys {
+		t.Errorf("a secured join stuck taken on: stage %d, want %d", got, JoinKeys)
 	}
 	// The text other callers show is what it always was.
 	if got := (&JoinError{SSID: "Home", State: "scanning"}).Error(); got != `wifi: could not join "Home" (scanning)` {

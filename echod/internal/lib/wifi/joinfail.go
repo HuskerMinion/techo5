@@ -31,6 +31,7 @@ type JoinError struct {
 	State   string // the supplicant's state when the wait ended
 	Reached string // the furthest state seen for this network, empty when none was
 	Freq    int    // MHz the link was tried on, or the network was heard on; 0 when neither is known
+	Secured bool   // the network was asked for with a passphrase or a sign-in, not open
 }
 
 // The text is what it was before the error had a type: the screen and Improv show it as it is.
@@ -44,6 +45,14 @@ func (e *JoinError) Stage() JoinStage {
 	case r >= stateRank["4way_handshake"]:
 		return JoinKeys
 	case r == stateRank["associated"] && e.State != "associated":
+		return JoinDropped
+	case r == stateRank["associated"]:
+		// Taken on and still there when the wait ended: on a network with a passphrase or a sign-in that
+		// is the key exchange or the sign-in never finishing, which is what a wrong one looks like; on an
+		// open network, which has no keys to wait for, the link never came to anything.
+		if e.Secured {
+			return JoinKeys
+		}
 		return JoinDropped
 	case r > 0 && r < stateRank["associated"]:
 		return JoinNoAnswer
@@ -71,6 +80,7 @@ type joinProgress struct {
 	ssid    string
 	reached string
 	freq    int
+	secured bool // asked for with a passphrase or a sign-in (JoinError.Secured)
 }
 
 // see takes one reading of the supplicant. A reading that names another network is the link being
@@ -93,7 +103,7 @@ func (p *joinProgress) see(st Status) {
 // none of it. ctx may be over already, so the supplicant is asked on a context of its own.
 func (p *joinProgress) failed(st Status, cause error) *JoinError {
 	ctx := context.Background()
-	e := &JoinError{SSID: p.ssid, State: st.State, Reached: p.reached, Freq: p.freq}
+	e := &JoinError{SSID: p.ssid, State: st.State, Reached: p.reached, Freq: p.freq, Secured: p.secured}
 	var heard []int
 	if out, err := cli(ctx, "scan_results"); err == nil {
 		heard = heardOn(out, p.ssid)

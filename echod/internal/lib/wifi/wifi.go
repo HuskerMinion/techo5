@@ -278,7 +278,7 @@ func join(ctx context.Context, ssid, stanza string) error {
 	// fail at the 40 seconds this was, with the right passphrase, before a third joined. The web
 	// setup page gives the whole join 70 (setup.joinWifi).
 	deadline := time.Now().Add(joinTimeout)
-	seen := joinProgress{ssid: ssid}
+	seen := joinProgress{ssid: ssid, secured: !strings.Contains(stanza, "key_mgmt=NONE")}
 	for time.Now().Before(deadline) {
 		st := Current(ctx)
 		seen.see(st)
