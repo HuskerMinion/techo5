@@ -119,3 +119,24 @@ func TestAddonWakeReadsWhetherTheFarEndIsAudible(t *testing.T) {
 		t.Error("no call: asked whether the far end is audible")
 	}
 }
+
+// The hang-up word reads the far end as a wake word does: loud in the speaker's reference counts even once
+// the far end's talking flag has let go, and nothing counts at a speaker the far end is not heard from.
+func TestHangUpWordFarEndIncludesALoudReference(t *testing.T) {
+	for _, c := range []struct {
+		talking, refLoud, audible, want bool
+	}{
+		{false, false, true, false},
+		{true, false, true, true},
+		{false, true, true, true}, // the far end's own word playing after FarEndTalking let go (#948)
+		{true, true, false, false},
+	} {
+		if got := hangupFarEnd(c.talking, c.refLoud, c.audible); got != c.want {
+			t.Errorf("talking %v ref loud %v audible %v: far end %v, want %v", c.talking, c.refLoud, c.audible, got, c.want)
+		}
+		farEnd := farEndBlocks(hangupFarEnd(c.talking, c.refLoud, c.audible), true, 20, false)
+		if got := hangupHeard(phone.Talking, false, farEnd, false, false); got == c.want {
+			t.Errorf("talking %v ref loud %v audible %v: hangs up %v, want %v", c.talking, c.refLoud, c.audible, got, !c.want)
+		}
+	}
+}

@@ -32,16 +32,20 @@ func hangUp(what string) bool {
 	audible := phone.Get().FarEndAudible()
 	info := mic.Get().NearOverEchoInfo()
 	canceling, erle, near := info.Active, mic.Get().ERLE(), info.Near
-	farEnd := farEndBlocks(talking && audible, canceling, erle, near)
+	// The speaker playing the far end loudly counts as its talking even once FarEndTalking has let go,
+	// as it does for a wake word (detect.go, #948): their own "hang up" is not this room's.
+	refLoud := phone.FarEndRefLoud(info.RefDBFS, info.TailRefDBFS)
+	heardFarEnd := hangupFarEnd(talking, refLoud, audible)
+	farEnd := farEndBlocks(heardFarEnd, canceling, erle, near)
 	own := ownSound(speaker.Sound().Holder(), speaker.Get().Overlaying())
 	if !hangupHeard(phase, talkback.Get().Busy(), farEnd, replying, own) {
-		attrs := []any{"phase", phase, "far_end_talking", talking, "far_end_audible", audible, "erle_db", erle,
-			"near_over_echo", near, "reply_playing", replying, "own_sound", own}
+		attrs := []any{"phase", phase, "far_end_talking", talking, "far_end_ref_loud", refLoud, "far_end_audible", audible,
+			"erle_db", erle, "near_over_echo", near, "reply_playing", replying, "own_sound", own}
 		attrs = append(attrs, info.LogAttrs()...)
 		slog.Info(what+" ignored", attrs...)
 		return false
 	}
-	if talking && audible {
+	if heardFarEnd {
 		attrs := []any{"erle_db", erle, "near_over_echo", near}
 		attrs = append(attrs, info.LogAttrs()...)
 		slog.Info(what+" heard over the far end", attrs...)
@@ -54,6 +58,11 @@ func hangUp(what string) bool {
 	phone.Get().Hangup()
 	return true
 }
+
+// hangupFarEnd is whether the far end is to be taken as talking in the room for the hang-up word: talking
+// on the network or loud in the speaker's reference (phone.FarEndRefLoud), and audible here at all
+// (phone.FarEndAudible). The same far end a wake word is held out by (detect.go).
+func hangupFarEnd(talking, refLoud, audible bool) bool { return (talking || refLoud) && audible }
 
 // weakCancelDB is how much echo the canceller has to be taking off for the far end's talking to keep the
 // hang-up word out. Below it, the word is someone in the room: either the canceller is not removing much
