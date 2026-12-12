@@ -68,6 +68,8 @@ const (
 	// WakeMaxWordDuration is the longest span a wake.report's optional start_seq/start_offset may
 	// sit before its end seq/offset.
 	WakeMaxWordDuration = 2 * time.Second
+	// WakeStopWindow is how long after the end of an accepted wake a wake.report with stop may end.
+	WakeStopWindow = 2 * time.Second
 	// WakeSeqRingFrames is how many recent mic.sock frames the server remembers per add-on to map
 	// sequence numbers back to microphone sample positions (~10.2 s at 20 ms/frame).
 	WakeSeqRingFrames = 512
@@ -117,6 +119,11 @@ type WakeStatus struct {
 // WakeReport is wake.report's arguments: a wake detection anchored to a mic.sock frame sequence
 // number. Offset is the sample offset within that 320-sample frame (0..320); nil defaults to 320
 // (the end of the frame).
+//
+// Stop reports instead that the add-on's engine heard "stop" right after a wake of this word ("Alexa,
+// stop"), ending at seq and offset: TECHO5 handles it as its own stop word would. It is taken only
+// within WakeStopWindow after the end of a wake of the same word that this add-on reported and TECHO5
+// accepted, once per wake, and only while something sounds; start_seq and start_offset are ignored.
 type WakeReport struct {
 	ID          string  `json:"id"`
 	Seq         uint64  `json:"seq"`
@@ -125,6 +132,7 @@ type WakeReport struct {
 	Cutoff      float64 `json:"cutoff,omitempty"`
 	StartSeq    uint64  `json:"start_seq,omitempty"`
 	StartOffset *int    `json:"start_offset,omitempty"`
+	Stop        bool    `json:"stop,omitempty"`
 }
 
 // WakeReportResult is wake.report's answer when the detection was accepted and entered TECHO5's

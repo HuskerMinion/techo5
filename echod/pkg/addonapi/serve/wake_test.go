@@ -302,6 +302,15 @@ func TestWakeReportValidationAgainstMicSock(t *testing.T) {
 		t.Fatalf("explicit offset=0 resolved = %+v, want endSample=1280 endAt=%v startSample=480", rep, wantEndAt)
 	}
 
+	// stop reaches the device's side with the frame resolved as for a wake.
+	if res, err = c.WakeReport(cctx, addonapi.WakeReport{ID: "jarvis", Seq: 5, Offset: addonapi.WakeOffset(160), Score: 1, Stop: true}); err != nil || !res.Accepted {
+		t.Fatalf("stop report: res=%+v err=%v", res, err)
+	}
+	rep, _ = wk.lastReport()
+	if !rep.Stop || rep.EndSample != 4*320+160 {
+		t.Fatalf("stop report resolved = %+v, want stop with endSample=%d", rep, 4*320+160)
+	}
+
 	// Invalid report payloads are refused with bad_request.
 	for name, badReq := range map[string]addonapi.WakeReport{
 		"zero seq":            {ID: "jarvis", Seq: 0, Score: 0.9},

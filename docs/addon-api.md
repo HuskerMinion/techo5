@@ -2336,7 +2336,9 @@ Its consent line is drawn in bold in every screen language, separate from `mic.l
   control or invisible/bidi characters; `languages` lists up to 20 BCP-47 tags (defaulting to
   `["en"]`).
 - **Stop word stays ours**: Add-on words appear only in Wake word 1 and 2, never on the stop word,
-  hang-up word, or music command-word lists.
+  hang-up word, or music command-word lists. An engine that hears "stop" as part of its own word
+  ("Alexa, stop") can report it with `wake.report`'s `stop`, which TECHO5 takes as its own stop word
+  right after that word only (below).
 - **Threshold sliders**: When an add-on word is selected in a slot, TECHO5 clears its own local
   detector in that slot (zero local CPU/RAM) and ignores Home Assistant's threshold sliders for that
   slot; the add-on owns its sensitivity in its own settings, and the sliders apply again if the slot
@@ -2362,6 +2364,15 @@ Its consent line is drawn in bold in every screen language, separate from `mic.l
   arbitration by exact `wake_word_id` using TECHO5's own microphone standout clarity, and Home
   Assistant voice pipeline slicing command audio cleanly from the reported end sample and wake audio
   from TECHO5's own microphone history).
+- **`wake.report` with `stop`** (`{"id": "alexa", "seq": 14870, "offset": 96, "score": 1, "stop": true}`):
+  reports that the add-on's engine heard "stop" right after a wake of this word ("Alexa, stop"),
+  ending at `seq` and `offset`. TECHO5 handles it as its own stop word would (`voice.Interrupt`):
+  it stops the ring, the reply, the announcement, the video or the music, canceling the turn the
+  word opened. It is accepted (`{"accepted": true, "slot": 1}`) only for the word of this add-on's
+  last wake that TECHO5 accepted, ending after that wake's end and at most 2 s after it, once per
+  wake, and only while something sounds; with nothing sounding it is refused (`busy`), so "Alexa,
+  stop the timer" stays a request. `start_seq` and `start_offset` are ignored. It takes the same
+  validation and rate budget as any `wake.report`.
 - **`wake.active` event**: `{"words": [{"id": "alexa", "slot": 1}]}` sent whenever the set of this
   add-on's own registered words selected in slots 1–2 changes (empty `[]` when none are selected, so
   the add-on can call `mic.stop` and pause its models). An add-on is never told what other words are
@@ -2374,6 +2385,10 @@ Its consent line is drawn in bold in every screen language, separate from `mic.l
   `mic.sock` reconnects invalidate prior sequence numbers (`bad_request`). `score` must be in
   `(0, 1]`, `cutoff` in `[0, 1]`, `offset` in `0..320`, and optional `start_seq` strictly before
   `seq` within 2 s.
+- **Refusals of `stop` (`busy`)**: for a word that is not selected or is not the one this add-on's
+  last accepted wake was, at or before that wake's end or more than 2 s after it, a second time for
+  one wake, with nothing sounding, while microphones are muted or under `SoftwareCut`, and during a
+  phone call (or one waiting to be dialed), camera talk-back, or wake-word take recording.
 - **Refusals (`busy`)**: An add-on can never open a turn for an unselected word, while microphones
   are muted or under `SoftwareCut` or post-unmute settle, during a phone call, Drop In, intercom,
   camera talk-back, or wake-word take recording (`mic1` holds frames back and drains its ring during
@@ -2528,7 +2543,8 @@ Wake words (`wake1`) are served on every family (including `-family dot`) beside
 add-on registers words with `wake.register`, type `select ID [1|2]` to assign one to slot 1 or 2
 and send `wake.active`, or `unselect [ID|1|2]` to clear a slot (or all slots). `wake.report` is
 validated against the live `mic.sock` sequence ring, selection, mute, listening voice phase, and
-800 ms refractory, and logged with the resolved sample offset. In Go, `Client.WakeRegister`,
+800 ms refractory, and logged with the resolved sample offset; one with `stop` is taken within 2 s
+after the last accepted wake of the same word, once, whatever is playing. In Go, `Client.WakeRegister`,
 `WakeUnregister`, `WakeStatus` and `WakeReport` call the JSON ops, and `addonapi.WakeActiveOf` reads
 `wake.active` events.
 

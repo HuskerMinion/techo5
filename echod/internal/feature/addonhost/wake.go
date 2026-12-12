@@ -40,6 +40,7 @@ type wakeDevice struct {
 	activeSlots   func() [wakeword.Slots]*wake.Model
 	slotOf        func(addonID, globalID string) (int, bool)
 	report        func(addonID, globalID string, score, cutoff float64, endAt time.Time, endSample uint64) (int, string)
+	stop          func(addonID, globalID string, endSample uint64) (int, string)
 	setOnChanged  func(func())
 	reconnect     func()
 	savedSlots    func() []config.WakeWord
@@ -86,6 +87,9 @@ func (h *Host) startWake() {
 		},
 		report: func(addonID, globalID string, score, cutoff float64, endAt time.Time, endSample uint64) (int, string) {
 			return detect.Get().ReportAddonWake(addonID, globalID, score, cutoff, endAt, endSample)
+		},
+		stop: func(addonID, globalID string, endSample uint64) (int, string) {
+			return detect.Get().ReportAddonStop(addonID, globalID, endSample)
 		},
 		setOnChanged: func(fn func()) { detect.Get().SetSlotsChanged(fn) },
 		reconnect:    func() { wakeword.ReconnectWhenIdle() },
@@ -269,7 +273,8 @@ func (w *hostWake) Status(addonID string) addonapi.WakeStatus {
 	return out
 }
 
-// Report forwards a validated wake.report to detect.ReportAddonWake.
+// Report forwards a validated wake.report to detect.ReportAddonWake, or one with stop to
+// detect.ReportAddonStop.
 func (w *hostWake) Report(addonID string, r serve.WakeReport) (addonapi.WakeReportResult, error) {
 	w.mu.Lock()
 	e, ok := w.byAddon[addonID][r.LocalID]
@@ -278,11 +283,17 @@ func (w *hostWake) Report(addonID string, r serve.WakeReport) (addonapi.WakeRepo
 		return addonapi.WakeReportResult{}, addonapi.Errorf(addonapi.CodeNotFound,
 			"wake word %q is not registered", r.LocalID)
 	}
-	if w.dev.report == nil {
+	var slot int
+	var busyReason string
+	switch {
+	case r.Stop && w.dev.stop != nil:
+		slot, busyReason = w.dev.stop(addonID, e.globalID, r.EndSample)
+	case !r.Stop && w.dev.report != nil:
+		slot, busyReason = w.dev.report(addonID, e.globalID, r.Score, r.Cutoff, r.EndAt, r.EndSample)
+	default:
 		return addonapi.WakeReportResult{}, addonapi.Errorf(addonapi.CodeUnavailable,
 			"wake word reporting is not wired")
 	}
-	slot, busyReason := w.dev.report(addonID, e.globalID, r.Score, r.Cutoff, r.EndAt, r.EndSample)
 	if slot == 0 {
 		return addonapi.WakeReportResult{}, addonapi.Errorf(addonapi.CodeBusy, "%s", busyReason)
 	}

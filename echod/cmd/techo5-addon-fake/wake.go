@@ -34,6 +34,9 @@ type fakeWake struct {
 	words      map[string]fakeWakeWord
 	slots      [2]string // local ID in slot 1 (index 0) and slot 2 (index 1)
 	refractory [2]time.Time
+	// lastWake is the last accepted wake, which one wake.report with stop may follow.
+	lastWake    string
+	lastWakeEnd uint64
 }
 
 func newFakeWake(d *fake) *fakeWake {
@@ -153,6 +156,18 @@ func (w *fakeWake) Report(_ string, r serve.WakeReport) (addonapi.WakeReportResu
 		w.mu.Unlock()
 		return addonapi.WakeReportResult{}, addonapi.Errorf(addonapi.CodeBusy, "microphones are muted")
 	}
+	if r.Stop {
+		window := uint64(addonapi.WakeStopWindow / time.Second * addonapi.MicSampleRate)
+		if w.lastWake != r.LocalID || r.EndSample <= w.lastWakeEnd || r.EndSample-w.lastWakeEnd > window {
+			w.mu.Unlock()
+			return addonapi.WakeReportResult{}, addonapi.Errorf(addonapi.CodeBusy, "stop is not within 2 s after an accepted wake of this word")
+		}
+		w.lastWake = ""
+		w.mu.Unlock()
+		w.d.say("stop reported %s (%s, slot %d, seq=%d, offset=%d, end_sample=%d)",
+			r.LocalID, e.wakeWordID, slot, r.Seq, r.Offset, r.EndSample)
+		return addonapi.WakeReportResult{Accepted: true, Slot: slot}, nil
+	}
 	if listening {
 		w.mu.Unlock()
 		return addonapi.WakeReportResult{}, addonapi.Errorf(addonapi.CodeBusy, "a voice turn is already listening")
@@ -166,6 +181,7 @@ func (w *fakeWake) Report(_ string, r serve.WakeReport) (addonapi.WakeReportResu
 		return addonapi.WakeReportResult{}, addonapi.Errorf(addonapi.CodeBusy, "wake word slot is in refractory period")
 	}
 	w.refractory[slot-1] = now
+	w.lastWake, w.lastWakeEnd = r.LocalID, r.EndSample
 	w.mu.Unlock()
 
 	w.d.say("wake reported %s (%s, slot %d, seq=%d, offset=%d, end_sample=%d, score=%.2f, cutoff=%.2f)",
