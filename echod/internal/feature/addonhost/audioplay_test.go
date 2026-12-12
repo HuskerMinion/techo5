@@ -1,6 +1,7 @@
 package addonhost
 
 import (
+	"bytes"
 	"context"
 	"io"
 	"sync/atomic"
@@ -61,5 +62,25 @@ func TestAudioPlayTakesAndGivesTheSpeaker(t *testing.T) {
 	}
 	if below.held() || arb.Playing() != speaker.Producer(below) {
 		t.Fatal("what was playing did not carry on after the disconnect")
+	}
+}
+
+// Quiet hours silence a panel's audio, but not an audio.play add-on's: that is music, which the night
+// volume holds instead.
+func TestAudioPlayIsNotSilencedInQuietHours(t *testing.T) {
+	oldAttach, oldDetach, oldQuiet := attachPanelAudio, detachPanelAudio, panelQuiet
+	t.Cleanup(func() { attachPanelAudio, detachPanelAudio, panelQuiet = oldAttach, oldDetach, oldQuiet })
+	var got *panelAudio
+	attachPanelAudio = func(pa *panelAudio) { got = pa }
+	detachPanelAudio = func(*panelAudio) {}
+	panelQuiet = func() bool { return true }
+
+	h := newHost(t.TempDir(), func() string { return t.TempDir() }, func(uint32) bool { return true }, &device{})
+	h.srv.Audio(context.Background(), "player", bytes.NewReader(make([]byte, 4*960)))
+	if got == nil {
+		t.Fatal("the audio did not take the speaker")
+	}
+	if got.quiet != nil && got.quiet() {
+		t.Fatal("silenced in quiet hours")
 	}
 }

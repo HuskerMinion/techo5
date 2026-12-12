@@ -148,7 +148,8 @@ func newHost(dir string, root func() string, allowed func(uint32) bool, d *devic
 	d.host = h
 	h.srv = serve.New(dir, d, allowed)
 	h.srv.FetchImage = fetchImage
-	h.srv.Audio = func(ctx context.Context, id string, r io.Reader) { runPanelAudio(ctx, id, r, panelQuiet) }
+	// Not silenced in quiet hours, unlike a panel's: the night volume holds it, as it does music.
+	h.srv.Audio = func(ctx context.Context, id string, r io.Reader) { runPanelAudio(ctx, id, r, nil) }
 	h.ha = newHALink()
 	h.srv.HA = h.ha
 	timer.Get().Owned.Listen(h.timerEvent)
