@@ -87,6 +87,9 @@ func newFakeAdminHA(t *testing.T, admins map[string]bool, render string) *fakeAd
 				return
 			}
 			_, _ = w.Write([]byte(render))
+		case r.Method == "GET" && r.URL.Path == "/api/states":
+			// As a Home Assistant does when one entity's state cannot be put into JSON (#985).
+			http.Error(w, "500 Internal Server Error", http.StatusInternalServerError)
 		case r.Method == "GET" && r.URL.Path == "/api/config/config_entries/entry":
 			_, _ = w.Write([]byte(`[{"entry_id":"esp1","domain":"esphome"},{"entry_id":"esp2","domain":"esphome"}]`))
 		case r.Method == "DELETE" && strings.HasPrefix(r.URL.Path, "/api/config/config_entries/entry/"):

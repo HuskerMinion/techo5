@@ -823,26 +823,77 @@ type Entity struct {
 
 // Entities lists the entities of a domain ("weather"), in Home Assistant's order.
 func (c *Client) Entities(domain string) ([]Entity, error) {
-	out, err := c.do("GET", "/api/states", nil)
+	states, err := c.domainStates(domain, "friendly_name")
 	if err != nil {
-		return nil, err
-	}
-	var states []struct {
-		EntityID   string         `json:"entity_id"`
-		Attributes map[string]any `json:"attributes"`
-	}
-	if err := json.Unmarshal(out, &states); err != nil {
 		return nil, err
 	}
 	var list []Entity
 	for _, s := range states {
-		if !strings.HasPrefix(s.EntityID, domain+".") {
-			continue
-		}
 		name, _ := s.Attributes["friendly_name"].(string)
 		list = append(list, Entity{ID: s.EntityID, Name: name})
 	}
 	return list, nil
+}
+
+// stateRow is an entity's id and the attributes of it a caller reads.
+type stateRow struct {
+	EntityID   string         `json:"entity_id"`
+	Attributes map[string]any `json:"attributes"`
+}
+
+var domainForm = regexp.MustCompile(`^[a-z0-9_]+$`)
+
+// domainStates lists the entities of a domain with their attributes. It reads /api/states, and when
+// Home Assistant fails that (a 500, which one integration's state it cannot put into JSON causes for the
+// whole list, #985), it asks the websocket to render the domain's entities with only the attributes
+// named, so one broken entity elsewhere doesn't leave the device without its weather sources or players.
+func (c *Client) domainStates(domain string, attrs ...string) ([]stateRow, error) {
+	var states []stateRow
+	out, err := c.do("GET", "/api/states", nil)
+	if err == nil {
+		if err := json.Unmarshal(out, &states); err != nil {
+			return nil, err
+		}
+		var mine []stateRow
+		for _, s := range states {
+			if strings.HasPrefix(s.EntityID, domain+".") {
+				mine = append(mine, s)
+			}
+		}
+		return mine, nil
+	}
+	if !domainForm.MatchString(domain) || errors.Is(err, ErrNotFound) {
+		return nil, err
+	}
+	rendered, rerr := c.Render(domainTemplate(domain, attrs))
+	if rerr != nil {
+		return nil, fmt.Errorf("%w (and by template: %v)", err, rerr)
+	}
+	if jerr := json.Unmarshal([]byte(rendered), &states); jerr != nil {
+		return nil, fmt.Errorf("%w (and by template: %v)", err, jerr)
+	}
+	var mine []stateRow
+	for _, s := range states {
+		if strings.HasPrefix(s.EntityID, domain+".") {
+			mine = append(mine, s)
+		}
+	}
+	return mine, nil
+}
+
+// domainTemplate renders a domain's entities as a JSON list of {entity_id, attributes}, the attributes
+// limited to attrs, each a string or null.
+func domainTemplate(domain string, attrs []string) string {
+	var b strings.Builder
+	b.WriteString("[{% for s in states." + domain + " %}{{ {\"entity_id\": s.entity_id, \"attributes\": {")
+	for i, a := range attrs {
+		if i > 0 {
+			b.WriteString(", ")
+		}
+		fmt.Fprintf(&b, "\"%s\": (s.attributes.get(\"%s\") | string) if s.attributes.get(\"%s\") is not none else none", a, a, a)
+	}
+	b.WriteString("}} | tojson }}{{ \",\" if not loop.last }}{% endfor %}]")
+	return b.String()
 }
 
 // MusicAssistantFor finds Music Assistant's own player for this device: the one it plays through the
@@ -856,15 +907,8 @@ func (c *Client) Entities(domain string) ([]Entity, error) {
 // well) - so that test alone finds nothing, on every device running it. The name is what holds, and
 // mass_player_type tells a player from a queue when both are named for the device.
 func (c *Client) MusicAssistantFor(own, name, haName string) (string, error) {
-	out, err := c.do("GET", "/api/states", nil)
+	states, err := c.domainStates("media_player", "app_id", "active_queue", "friendly_name", "mass_player_type")
 	if err != nil {
-		return "", err
-	}
-	var states []struct {
-		EntityID   string         `json:"entity_id"`
-		Attributes map[string]any `json:"attributes"`
-	}
-	if err := json.Unmarshal(out, &states); err != nil {
 		return "", err
 	}
 	// own is skipped in the search, so a device's own player named for itself is not taken for Music
