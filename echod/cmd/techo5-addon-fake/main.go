@@ -256,7 +256,7 @@ func (d *fake) Info() addonapi.Device {
 	d.mu.Lock()
 	l := d.locale
 	d.mu.Unlock()
-	return addonapi.Device{Family: d.family, Width: s[0], Height: s[1], Language: "en", Version: "fake",
+	return addonapi.Device{Family: d.family, Name: "Fake device", Width: s[0], Height: s[1], Language: "en", Version: "fake",
 		TimeZone: l.TimeZone, Clock24: l.Clock24, Units: l.Units, TextSize: l.TextSize}
 }
 
