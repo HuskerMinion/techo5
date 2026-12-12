@@ -473,7 +473,7 @@ func (r *rig) stopRun() {
 // manifestFor is the addon.json a version would ship.
 func manifestFor(id string, v catalog.Version) []byte {
 	b, _ := json.Marshal(catalog.Manifest{ID: id, Version: v.Version, Command: []string{id}, Args: []string{"-data", "{state}"},
-		Ports: v.Ports, Root: v.Root, Page: "http://{device}:32501/", MemoryMB: v.MemoryMB})
+		Ports: v.Ports, Root: v.Root, API: v.API, Capabilities: v.Capabilities, HARead: v.HARead, HACall: v.HACall, Page: "http://{device}:32501/", MemoryMB: v.MemoryMB})
 	return b
 }
 

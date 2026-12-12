@@ -14,6 +14,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"slices"
 	"strings"
@@ -59,6 +60,10 @@ type Feature struct {
 
 	mu       sync.Mutex
 	entities map[string]*esphome.Update // by add-on id
+	// summarized is, by add-on id, the listing (Offer.Shown) the update entity's summary last told
+	// Home Assistant about: an Install from Home Assistant that agrees to new Home Assistant reads is
+	// to what that summary said, and is refused (ErrChanged) when the listing is not that any more.
+	summarized map[string]string
 }
 
 var (
@@ -69,7 +74,7 @@ var (
 // Get is the device's add-ons.
 func Get() *Feature {
 	once.Do(func() {
-		f := &Feature{Manager: newManager(Root, realClock{}, runTool), entities: map[string]*esphome.Update{}}
+		f := &Feature{Manager: newManager(Root, realClock{}, runTool), entities: map[string]*esphome.Update{}, summarized: map[string]string{}}
 		f.changed = f.publish
 		// A loopback controller of the DLNA renderer stands for the owner when it is an installed
 		// add-on's: the owner agreed to it, and its warning says add-ons can drive the device.
@@ -181,12 +186,17 @@ func (f *Feature) Entities() []esphome.Entity {
 			}
 			f.entities[id] = e
 		}
-		e.Set(entityState(s))
+		e.Set(f.stateFor(s))
 		out = append(out, e)
 	}
 	for id := range f.entities {
 		if !keep[id] {
 			delete(f.entities, id)
+		}
+	}
+	for id := range f.summarized {
+		if !keep[id] {
+			delete(f.summarized, id)
 		}
 	}
 	return out
@@ -206,9 +216,57 @@ func (f *Feature) publish(entitiesChanged bool) {
 	defer f.mu.Unlock()
 	for _, s := range f.Installed() {
 		if e, ok := f.entities[s.ID]; ok {
-			e.Set(entityState(s))
+			e.Set(f.stateFor(s))
 		}
 	}
+}
+
+// stateFor is entityState, remembering which listing it told Home Assistant about. f.mu is held.
+func (f *Feature) stateFor(s Status) esphome.UpdateState {
+	if s.Update != nil && (len(s.Update.More) == 0 || s.Update.HAReadOnly) {
+		f.summarized[s.ID] = s.Update.Shown
+	} else {
+		delete(f.summarized, s.ID)
+	}
+	return entityState(s)
+}
+
+// updateSummary is the release summary of an update that asks for something new, and whether Home
+// Assistant's Install may agree to it: only when it asks for nothing but entities to read and every one
+// of them, with the sentence that Install agrees, fits in what Home Assistant keeps, so the owner has
+// seen all of what they agree to. offer calls it for that decision, so the text and the permission are
+// one.
+func updateSummary(more []string, onlyHARead bool) (text string, byHA bool) {
+	list := strings.Join(more, ", ")
+	if onlyHARead {
+		text = "New in this version: " + list + ". Install here agrees to it."
+		if len([]rune(text)) <= maxSummary {
+			return text, true
+		}
+		return fmt.Sprintf("This update reads %d new Home Assistant entities. Install it from the device's setup page, where its warning and the list are shown.", len(more)), false
+	}
+	text = "New in this version: " + list + ". It asks for more than the version installed: install it from the device's setup page, where its warning is shown."
+	if len([]rune(text)) > maxSummary {
+		text = fmt.Sprintf("This update asks for %d new things. Install it from the device's setup page, where its warning and the list are shown.", len(more))
+	}
+	return text, false
+}
+
+// maxSummary is the longest release summary Home Assistant keeps: it drops a longer one, which the
+// card then shows as empty.
+const maxSummary = 255
+
+// clipSummary shortens a summary to what Home Assistant keeps, at a word.
+func clipSummary(s string) string {
+	r := []rune(s)
+	if len(r) <= maxSummary {
+		return s
+	}
+	cut := string(r[:maxSummary-1])
+	if i := strings.LastIndex(cut, " "); i > maxSummary/2 {
+		cut = cut[:i]
+	}
+	return cut + "…"
 }
 
 // entityState is what an add-on's update entity says: the version installed and the newest the catalog
@@ -236,15 +294,16 @@ func entityState(s Status) esphome.UpdateState {
 			}
 			st.ReleaseSummary = "This update cannot be installed here: " + s.Update.Problem + "."
 		case len(s.Update.More) > 0:
-			if !inProgress {
+			text, byHA := updateSummary(s.Update.More, s.Update.OnlyReads)
+			if !byHA && !inProgress {
 				st.Title = s.Name + ": install from setup page"
 			}
-			st.ReleaseSummary = "This update asks for more than the version installed (" + strings.Join(s.Update.More, ", ") +
-				"). Install it from the device's setup page, where its warning is shown."
+			st.ReleaseSummary = text
 		}
 	case s.RolledBack != "":
 		st.ReleaseSummary = s.RolledBack + " did not stay up, so " + s.Version + " was put back."
 	}
+	st.ReleaseSummary = clipSummary(st.ReleaseSummary)
 	// An update being installed shows as one, with its download's progress, whichever page asked for
 	// it: the card in Home Assistant otherwise sits on Install for the minute of the download and the
 	// minute of the trial.
@@ -268,6 +327,11 @@ func updateNote(s Status, err error) (ScreenNote, bool) {
 			Title:   s.Name,
 			Message: s.Name + " " + s.Update.Version + " asks for more: approve it on the setup page.",
 		}, true
+	case errors.Is(err, ErrChanged) && s.Update != nil:
+		return ScreenNote{
+			Title:   s.Name,
+			Message: s.Name + " " + s.Update.Version + " changed since Home Assistant showed it: look at it again.",
+		}, true
 	case errors.Is(err, ErrCannotInstall) && s.Update != nil && s.Update.Problem != "":
 		return ScreenNote{
 			Title:   s.Name,
@@ -289,7 +353,10 @@ func (f *Feature) command(id string, cmd esphome.UpdateCommand) {
 		safe.Go("add-on catalog check", func() { _ = f.Refresh(context.Background()) })
 	case esphome.UpdateInstall:
 		safe.Go("add-on update from Home Assistant", func() {
-			err := f.Update(context.Background(), id, "", false, true)
+			f.mu.Lock()
+			shown := f.summarized[id]
+			f.mu.Unlock()
+			err := f.Update(context.Background(), id, shown, false, true)
 			if err != nil {
 				slog.Warn("addons: an update asked for from Home Assistant was not installed", "id", id, "err", err)
 				for _, s := range f.Installed() {

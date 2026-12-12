@@ -159,7 +159,7 @@ At most 16 fields. With `"test": true` the card has a Test button.
 (`light.example`) or one attribute of an entity (`weather.example:temperature`). Whole domains and
 wildcards are not allowed. `access_token`, `entity_picture` and `entity_picture_local` are never read,
 because they carry a token. `ha_call` lists the actions it may ask Home Assistant to run (`light.turn_on`), at most 16, with
-no wildcard. The catalog entry repeats both, and an update that adds to either asks for the box again.
+no wildcard. The catalog entry repeats both, and an update that adds to either asks for the box again. For `ha_read` alone, Install from Home Assistant agrees to the new entities (the update's release summary lists them first); an update that adds an `ha_call` action or anything else still needs the setup page.
 
 ```json
 "capabilities": ["ha.read", "ha.call"],

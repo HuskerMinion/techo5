@@ -839,3 +839,170 @@ func TestUpdaterCalledOnlyOnCommittedUpdate(t *testing.T) {
 		}
 	})
 }
+
+// haReadVersion is a version of the test add-on that reads Home Assistant entities, and with extra,
+// asks for something more.
+func haReadVersion(r *rig, ver string, reads []string, extra func(v *catalog.Version)) catalog.Version {
+	v := r.version("techo5-plex", ver, nil)
+	v.API, v.Capabilities, v.HARead = 1, []string{"ha.read"}, reads
+	v.Requires = []string{"api1", "voice1"}
+	if extra != nil {
+		extra(&v)
+		v.Requires = nil
+		for _, f := range []string{"api1", "voice1", "mic1"} {
+			if f != "mic1" || slices.Contains(v.Capabilities, "mic.listen") {
+				v.Requires = append(v.Requires, f)
+			}
+		}
+	}
+	m := r.assets.put("/techo5-plex/"+ver+"/addon.json", manifestFor("techo5-plex", v))
+	v.Manifest = &m
+	return v
+}
+
+// haReadRig has 0.1.0 installed, reading one entity, and 0.2.0 offered with one more (and extra),
+// in a format 2 catalog, which the add-on API's requirements need.
+func haReadRig(t *testing.T, extra func(v *catalog.Version)) *rig {
+	r := newRig(t)
+	v1 := haReadVersion(r, "0.1.0", []string{"sensor.outdoor_temp"}, nil)
+	r.serve(catalog.Catalog{Format: 2, Serial: 1, Addons: []catalog.Addon{entry("techo5-plex", v1)}})
+	r.run()
+	if err := r.m.Install(context.Background(), "techo5-plex", "0.1.0", r.shown("techo5-plex", "0.1.0"), true); err != nil {
+		t.Fatal(err)
+	}
+	r.waitState("techo5-plex", StateRunning)
+	v2 := haReadVersion(r, "0.2.0", []string{"sensor.outdoor_temp", "input_text.techo5_weather_hourly"}, extra)
+	r.serve(catalog.Catalog{Format: 2, Serial: 2, Addons: []catalog.Addon{entry("techo5-plex", v1, v2)}})
+	if err := r.m.Refresh(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+// An update whose only new ask is Home Assistant entities to read says so in its summary, and Install
+// from Home Assistant agrees to it (#983).
+func TestAnUpdateAddingOnlyHAReadsInstallsFromHomeAssistant(t *testing.T) {
+	r := haReadRig(t, nil)
+	s := r.state("techo5-plex")
+	if s.Update == nil || !s.Update.HAReadOnly || len(s.Update.More) != 1 {
+		t.Fatalf("offered: %+v", s.Update)
+	}
+	st := entityState(s)
+	if st.Title != s.Name || !strings.Contains(st.ReleaseSummary, "New in this version: reading input_text.techo5_weather_hourly from Home Assistant") ||
+		!strings.Contains(st.ReleaseSummary, "Install here agrees to it") {
+		t.Errorf("entity: title=%q summary=%q", st.Title, st.ReleaseSummary)
+	}
+	f := &Feature{summarized: map[string]string{}}
+	f.stateFor(s)
+	// The listing changed between the summary and the press: refused, as the page's form would be.
+	if err := r.m.Update(context.Background(), "techo5-plex", "stale", false, true); !errors.Is(err, ErrChanged) {
+		t.Fatalf("a listing that is not the one summarized: %v", err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		done <- r.m.Update(context.Background(), "techo5-plex", f.summarized["techo5-plex"], false, true)
+	}()
+	eventually(t, "the new version to start", func() bool { return r.procs.count() == 2 })
+	r.clock.waitPending(t, 1, trialFor)
+	r.clock.Advance(trialFor)
+	if err := <-done; err != nil {
+		t.Fatalf("from Home Assistant: %v", err)
+	}
+	r.waitState("techo5-plex", StateRunning)
+	if s := r.state("techo5-plex"); s.Version != "0.2.0" || s.Update != nil {
+		t.Errorf("after: %+v", s)
+	}
+	if got := r.m.addons["techo5-plex"].rec.Agreed.HARead; !slices.Equal(got, []string{"sensor.outdoor_temp", "input_text.techo5_weather_hourly"}) {
+		t.Errorf("agreed reads: %v", got)
+	}
+}
+
+// Anything beyond reads still goes to the setup page, even with reads in the same update.
+func TestAnUpdateAddingHAReadsAndMoreIsRefusedFromHomeAssistant(t *testing.T) {
+	for name, extra := range map[string]func(v *catalog.Version){
+		"port": func(v *catalog.Version) {
+			v.Ports = append(v.Ports, catalog.Port{Proto: "tcp", Port: 32600, Why: "more"})
+		},
+		"capability": func(v *catalog.Version) { v.Capabilities = append(v.Capabilities, "mic.listen") },
+		"ha_call": func(v *catalog.Version) {
+			v.Capabilities, v.HACall = append(v.Capabilities, "ha.call"), []string{"light.turn_on"}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := haReadRig(t, extra)
+			s := r.state("techo5-plex")
+			if s.Update == nil || s.Update.HAReadOnly || len(s.Update.More) < 2 {
+				t.Fatalf("offered: %+v", s.Update)
+			}
+			st := entityState(s)
+			if st.Title != s.Name+": install from setup page" || len([]rune(st.ReleaseSummary)) > 255 || !strings.Contains(st.ReleaseSummary, "setup page") {
+				t.Errorf("entity: title=%q summary=%q", st.Title, st.ReleaseSummary)
+			}
+			if err := r.m.Update(context.Background(), "techo5-plex", s.Update.Shown, false, true); !errors.Is(err, ErrAsksMore) {
+				t.Errorf("from Home Assistant: %v", err)
+			}
+			if r.procs.count() != 1 {
+				t.Error("the new version was started")
+			}
+		})
+	}
+}
+
+// Taking something away while adding reads is still only reads; adding anything else is not.
+func TestOnlyHARead(t *testing.T) {
+	before := catalog.Asks{Ports: []catalog.Port{{Proto: "tcp", Port: 1}}, HARead: []string{"a.b"}, Commands: []string{"x"}}
+	cases := []struct {
+		name string
+		now  catalog.Asks
+		want bool
+	}{
+		{"nothing new", before, false},
+		{"one read", catalog.Asks{Ports: before.Ports, HARead: []string{"a.b", "c.d"}, Commands: []string{"x"}}, true},
+		{"read added, command and port removed", catalog.Asks{HARead: []string{"c.d"}}, true},
+		{"read and a command", catalog.Asks{Ports: before.Ports, HARead: []string{"a.b", "c.d"}, Commands: []string{"x", "y"}}, false},
+		{"read and root", catalog.Asks{Ports: before.Ports, Root: true, HARead: []string{"c.d"}, Commands: []string{"x"}}, false},
+	}
+	for _, c := range cases {
+		if got := c.now.OnlyHARead(before); got != c.want {
+			t.Errorf("%s: %v", c.name, got)
+		}
+	}
+}
+
+// Home Assistant drops a release summary over 255 characters, and the card shows none: the summary of an
+// update with several new asks was that long (#983).
+func TestTheReleaseSummaryFitsWhatHomeAssistantKeeps(t *testing.T) {
+	var more []string
+	for i := 0; i < 8; i++ {
+		more = append(more, fmt.Sprintf("reading input_text.techo5_weather_hourly_%d from Home Assistant", i))
+	}
+	for _, only := range []bool{true, false} {
+		s := Status{Name: "Live Weather", Version: "0.1.0", Update: &Offer{Version: "0.2.0", More: more, OnlyReads: only}}
+		got := entityState(s).ReleaseSummary
+		if n := len([]rune(got)); n == 0 || n > 255 {
+			t.Errorf("summary of %d characters: %q", n, got)
+		}
+	}
+}
+
+// Home Assistant's Install agrees only to what its summary lists in full: ten new entities do not fit
+// in 255 characters, so the update goes to the setup page, and the summary says so (#983).
+func TestAnUpdateWithManyNewHAReadsIsRefusedFromHomeAssistant(t *testing.T) {
+	r := haReadRig(t, func(v *catalog.Version) {
+		for i := 0; i < 9; i++ {
+			v.HARead = append(v.HARead, fmt.Sprintf("input_text.techo5_weather_hourly_%d", i))
+		}
+	})
+	s := r.state("techo5-plex")
+	if s.Update == nil || s.Update.HAReadOnly || len(s.Update.More) != 10 {
+		t.Fatalf("offered: %+v", s.Update)
+	}
+	st := entityState(s)
+	if n := len([]rune(st.ReleaseSummary)); n == 0 || n > 255 || !strings.Contains(st.ReleaseSummary, "10 new Home Assistant entities") ||
+		!strings.Contains(st.ReleaseSummary, "setup page") || st.Title != s.Name+": install from setup page" {
+		t.Errorf("entity: title=%q summary (%d)=%q", st.Title, n, st.ReleaseSummary)
+	}
+	if err := r.m.Update(context.Background(), "techo5-plex", s.Update.Shown, false, true); !errors.Is(err, ErrAsksMore) {
+		t.Errorf("from Home Assistant: %v", err)
+	}
+}

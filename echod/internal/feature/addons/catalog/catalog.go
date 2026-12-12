@@ -1224,6 +1224,15 @@ func (a Asks) More(before Asks) []string {
 	return more
 }
 
+// OnlyHARead is whether the only thing a asks beyond what was agreed to in before is more Home
+// Assistant entities to read (ha_read): at least one new entity, and nothing else new. Anything else,
+// even one more port, makes it false; something taken away does not.
+func (a Asks) OnlyHARead(before Asks) bool {
+	rest := a
+	rest.HARead = nil
+	return len(a.More(before)) > 0 && len(rest.More(before)) == 0
+}
+
 // Same is whether two lists of ports open the same ports, in any order.
 func Same(a, b []Port) bool {
 	if len(a) != len(b) {
