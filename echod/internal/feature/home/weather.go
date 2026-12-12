@@ -223,10 +223,7 @@ func (f *Feature) refreshSources() {
 	f.mu.Lock()
 	f.weathers, f.weathersAt = list, time.Now()
 	f.mu.Unlock()
-	ids := make([]string, 0, len(list))
-	for _, e := range list {
-		ids = append(ids, e.ID)
-	}
+	ids := sourceIDs(list)
 	if !slices.Equal(ids, config.Get().Home.WeatherSources) {
 		if err := config.Set().Home().WeatherSources(ids); err != nil {
 			slog.Warn("home: saving the weather sources failed", "err", err)
@@ -238,4 +235,15 @@ func (f *Feature) refreshSources() {
 	}
 	slog.Info("home: weather sources", "options", opts)
 	f.rewire()
+}
+
+// sourceIDs is the weather entities' IDs in order, so a list Home Assistant gives in another order is
+// the same list and the settings are not written again for it.
+func sourceIDs(list []hass.Entity) []string {
+	ids := make([]string, 0, len(list))
+	for _, e := range list {
+		ids = append(ids, e.ID)
+	}
+	slices.Sort(ids)
+	return ids
 }

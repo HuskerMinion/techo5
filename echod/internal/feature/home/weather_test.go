@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/HuskerMinion/techo5/echod/internal/config"
+	"github.com/HuskerMinion/techo5/echod/internal/lib/hass"
 )
 
 func TestWeatherOptions(t *testing.T) {
@@ -33,5 +34,17 @@ func TestWeatherOptions(t *testing.T) {
 	// An entity chosen by the action is offered even before Home Assistant lists it.
 	if got := weatherOptions(config.Home{Weather: "weather.a"}); !slices.Contains(got, "weather.a") {
 		t.Errorf("the chosen entity is not offered: %v", got)
+	}
+}
+
+// Home Assistant's list in another order is the same list: the settings are not written again for it.
+func TestWeatherSourceIDsIgnoreOrder(t *testing.T) {
+	a := sourceIDs([]hass.Entity{{ID: "weather.home"}, {ID: "weather.dwd"}, {ID: "weather.backyard"}})
+	b := sourceIDs([]hass.Entity{{ID: "weather.dwd"}, {ID: "weather.backyard"}, {ID: "weather.home"}})
+	if !slices.Equal(a, b) {
+		t.Errorf("one list in two orders is %v and %v", a, b)
+	}
+	if want := []string{"weather.backyard", "weather.dwd", "weather.home"}; !slices.Equal(a, want) {
+		t.Errorf("ids %v, want %v", a, want)
 	}
 }
