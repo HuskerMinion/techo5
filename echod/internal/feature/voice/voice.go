@@ -592,6 +592,14 @@ func (v *Voice) Interrupt() {
 	v.Stop()
 }
 
+// Sounding reports whether the stop word has something to stop: a ring, the device's own speech or
+// another sound of its own, a video, or music. An add-on's "<word>, stop" (wake.report with stop,
+// docs/addon-api.md) is refused without it, so "Alexa, stop the timer" said with nothing sounding
+// stays a request to Home Assistant.
+func (v *Voice) Sounding() bool {
+	return ring.IsSounding() || speaker.Sound().Busy() || speaker.Get().VoiceSounding() || videoRunning() || musicPlaying()
+}
+
 // LookHere says the answer being given put something on the screen, so it is not followed by
 // listening again, whose screen would cover it.
 func (v *Voice) LookHere() { v.turn.LookHere() }

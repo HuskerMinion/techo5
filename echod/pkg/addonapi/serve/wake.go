@@ -30,6 +30,8 @@ type WakeReport struct {
 	Score       float64
 	Cutoff      float64
 	ReportedAt  time.Time
+	// Stop is a "stop" heard right after a wake of this word (addonapi.WakeReport.Stop).
+	Stop bool
 }
 
 // Wake is the device's side of add-on wake words (Server.SetWake). Methods are called outside the
@@ -215,14 +217,27 @@ func (s *Server) wakeReportOp(c *conn, req addonapi.Request, sink Wake) (any, er
 		return nil, err
 	}
 	now := s.Now()
-	s.mu.Lock()
-	allowed := c.a.wakeRep.take(now)
-	s.mu.Unlock()
-	if !allowed {
-		s.strike(c.a)
-		s.warn(c.a.grant.ID, "wake.report rate", "addonapi: wake.report rate-limited")
-		return nil, addonapi.Errorf(addonapi.CodeRateLimited, "wake.report %d at once, then once every %v",
-			addonapi.WakeReportBurst, addonapi.WakeReportEvery)
+	// A stop has its own small allowance: it neither uses nor is refused by the wake budget, and a
+	// refused one adds no strike, since at most one stop per accepted wake is ever taken.
+	if r.Stop {
+		s.mu.Lock()
+		allowed := c.a.wakeStop.take(now)
+		s.mu.Unlock()
+		if !allowed {
+			s.warn(c.a.grant.ID, "wake.report stop rate", "addonapi: wake.report stop rate-limited")
+			return nil, addonapi.Errorf(addonapi.CodeRateLimited, "wake.report with stop %d at once, then once every %v",
+				addonapi.WakeStopBurst, addonapi.WakeStopEvery)
+		}
+	} else {
+		s.mu.Lock()
+		allowed := c.a.wakeRep.take(now)
+		s.mu.Unlock()
+		if !allowed {
+			s.strike(c.a)
+			s.warn(c.a.grant.ID, "wake.report rate", "addonapi: wake.report rate-limited")
+			return nil, addonapi.Errorf(addonapi.CodeRateLimited, "wake.report %d at once, then once every %v",
+				addonapi.WakeReportBurst, addonapi.WakeReportEvery)
+		}
 	}
 
 	badReport := func(why string, format string, a ...any) (any, error) {
@@ -289,6 +304,7 @@ func (s *Server) wakeReportOp(c *conn, req addonapi.Request, sink Wake) (any, er
 		Score:      r.Score,
 		Cutoff:     r.Cutoff,
 		ReportedAt: now,
+		Stop:       r.Stop,
 	}
 
 	if r.StartSeq != 0 {

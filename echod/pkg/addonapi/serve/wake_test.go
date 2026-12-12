@@ -302,6 +302,15 @@ func TestWakeReportValidationAgainstMicSock(t *testing.T) {
 		t.Fatalf("explicit offset=0 resolved = %+v, want endSample=1280 endAt=%v startSample=480", rep, wantEndAt)
 	}
 
+	// stop reaches the device's side with the frame resolved as for a wake.
+	if res, err = c.WakeReport(cctx, addonapi.WakeReport{ID: "jarvis", Seq: 5, Offset: addonapi.WakeOffset(160), Score: 1, Stop: true}); err != nil || !res.Accepted {
+		t.Fatalf("stop report: res=%+v err=%v", res, err)
+	}
+	rep, _ = wk.lastReport()
+	if !rep.Stop || rep.EndSample != 4*320+160 {
+		t.Fatalf("stop report resolved = %+v, want stop with endSample=%d", rep, 4*320+160)
+	}
+
 	// Invalid report payloads are refused with bad_request.
 	for name, badReq := range map[string]addonapi.WakeReport{
 		"zero seq":            {ID: "jarvis", Seq: 0, Score: 0.9},
@@ -423,6 +432,40 @@ func TestWakeRateLimitsActiveAndDrop(t *testing.T) {
 	}
 	if _, err := c.WakeReport(cctx, addonapi.WakeReport{ID: "a_word", Seq: f.Seq, Score: 0.9}); addonapi.CodeOf(err) != addonapi.CodeRateLimited {
 		t.Fatalf("3rd report: got %v, want rate_limited", err)
+	}
+
+	// A stop has its own allowance: taken with the wake budget spent, and refused past its own burst
+	// without a strike; a stop never spends the wake budget either.
+	strikes := func() int {
+		r.s.mu.Lock()
+		defer r.s.mu.Unlock()
+		return len(r.s.addons["detector"].strikes)
+	}
+	before := strikes()
+	for i := range addonapi.WakeStopBurst {
+		if _, err := c.WakeReport(cctx, addonapi.WakeReport{ID: "a_word", Seq: f.Seq, Score: 0.9, Stop: true}); err != nil {
+			t.Fatalf("stop %d with the wake budget spent: %v", i, err)
+		}
+	}
+	if _, err := c.WakeReport(cctx, addonapi.WakeReport{ID: "a_word", Seq: f.Seq, Score: 0.9, Stop: true}); addonapi.CodeOf(err) != addonapi.CodeRateLimited {
+		t.Fatalf("stop past its burst: got %v, want rate_limited", err)
+	}
+	if got := strikes(); got != before {
+		t.Fatalf("a refused stop added a strike: %d, was %d", got, before)
+	}
+	r.s.mu.Lock()
+	r.s.addons["detector"].wakeRep = bucket{rate: 1 / addonapi.WakeReportEvery.Seconds(), burst: addonapi.WakeReportBurst}
+	r.s.addons["detector"].wakeStop = bucket{rate: 1 / addonapi.WakeStopEvery.Seconds(), burst: addonapi.WakeStopBurst}
+	r.s.mu.Unlock()
+	for i := range addonapi.WakeStopBurst {
+		if _, err := c.WakeReport(cctx, addonapi.WakeReport{ID: "a_word", Seq: f.Seq, Score: 0.9, Stop: true}); err != nil {
+			t.Fatalf("stop %d: %v", i, err)
+		}
+	}
+	for i := range addonapi.WakeReportBurst {
+		if _, err := c.WakeReport(cctx, addonapi.WakeReport{ID: "a_word", Seq: f.Seq, Score: 0.9}); err != nil {
+			t.Fatalf("report %d after stops: %v", i, err)
+		}
 	}
 
 	// wake.active event reaches the add-on.

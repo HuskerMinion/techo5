@@ -123,15 +123,21 @@ type Detect struct {
 	ducker *ducker
 
 	// addonMu guards add-on wake word slots (wake1, docs/addon-wake-plan.md), per-slot refractory
-	// timestamps, per-add-on last-accepted EndSample replay watermarks, the post-unmute settle
-	// deadline, and the active-slot notification callback.
+	// timestamps, per-add-on last-accepted EndSample replay watermarks, each add-on's last accepted
+	// wake (which its "<word>, stop" may follow), the post-unmute settle deadline, and the active-slot
+	// notification callback.
 	addonMu          sync.Mutex
 	addonSlots       [wakeword.Slots]*wake.Model
 	addonRefractory  [wakeword.Slots]time.Time
 	addonLastEnd     map[string]uint64
+	addonLastWake    map[string]addonWake
 	addonSettleUntil time.Time
-	onSlotsChanged   func()
-	addonGates       *addonWakeGates
+	// ownStopAt and addonStopAt are when TECHO5's stop word and an add-on's "<word>, stop" last
+	// interrupted, so one "stop" heard by both interrupts once (stopOverlap).
+	ownStopAt      time.Time
+	addonStopAt    time.Time
+	onSlotsChanged func()
+	addonGates     *addonWakeGates
 }
 
 var (
@@ -316,7 +322,11 @@ func newDetect() *Detect {
 		case routeCommand:
 			d.commandHeard(slot)
 		case routeInterrupt:
-			voice.Get().Interrupt()
+			if d.ownStop() {
+				voice.Get().Interrupt()
+			} else {
+				slog.Info("stop word heard just after an add-on's stop, already interrupted")
+			}
 		case routeFarEnd:
 			attrs := []any{"slot", slot + 1, "far_end_talking", talking, "far_end_ref_loud", refLoud, "far_end_audible", audible, "erle_db", mic.Get().ERLE(), "near_over_echo", near}
 			attrs = append(attrs, nearInfo.LogAttrs()...)
