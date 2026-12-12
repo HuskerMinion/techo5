@@ -116,3 +116,31 @@ func TestSpotSpokenWordHasNoShuffleOrRepeat(t *testing.T) {
 		t.Error("an audiobook face has shuffle or repeat")
 	}
 }
+
+// This device's own Music Assistant player's buttons come only from OwnModes, never from Radio: taps go
+// by the buttons the frame drew, so Shuffle and Repeat answer for the own player too.
+func TestSpotOwnPlayerShuffleAndRepeatAreTapped(t *testing.T) {
+	if m := home.Get().Radio().Modes; m.ShuffleShown() || m.RepeatShown() {
+		t.Fatalf("Radio carries modes %+v with no player followed", m)
+	}
+	own := home.PlayModes{Entity: "media_player.spot", CanShuffle: true, CanRepeat: true, Repeat: home.RepeatOff}
+	d := &Display{}
+	d.noteModes(true, own)
+	d.mu.Lock()
+	m := d.showingModes
+	d.mu.Unlock()
+	if got := musicTapAt(m, int(shuffleX), int(modeY)); got != tapShuffle {
+		t.Errorf("a tap on the own player's Shuffle is %v, want Shuffle", got)
+	}
+	if got := musicTapAt(m, int(repeatX), int(modeY)); got != tapRepeat {
+		t.Errorf("a tap on the own player's Repeat is %v, want Repeat", got)
+	}
+	// Once the face is not Now Playing the buttons are gone, and the same places play or pause.
+	d.noteModes(false, own)
+	d.mu.Lock()
+	m = d.showingModes
+	d.mu.Unlock()
+	if got := musicTapAt(m, int(shuffleX), int(modeY)); got != tapPlay {
+		t.Errorf("a tap where Shuffle was is %v with the face gone, want play", got)
+	}
+}

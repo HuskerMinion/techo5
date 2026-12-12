@@ -358,6 +358,10 @@ type Display struct {
 	// the track stays held for play to pick up again.
 	musicQuiet quietTimer
 	musicAway  bool
+	// showingModes is the Shuffle and Repeat buttons on Now Playing as last drawn: a followed player's,
+	// or this device's own Music Assistant player's (home.OwnModes), which Radio alone does not carry.
+	// Taps go by what is drawn.
+	showingModes home.PlayModes
 	// cameraSel is the camera list's middle row.
 	cameraSel int
 	// contactTop is the first contact the Call list shows.
@@ -1156,17 +1160,21 @@ func (d *Display) gesture(g touch.Gesture) {
 	if d.musicFaceUp() {
 		switch g.Kind {
 		case touch.Tap:
-			if m := home.Get().Radio().Modes; m.RepeatShown() && onRepeat(g.X, g.Y) {
+			d.mu.Lock()
+			m := d.showingModes
+			d.mu.Unlock()
+			switch musicTapAt(m, g.X, g.Y) {
+			case tapRepeat:
 				go home.Get().CycleRepeat()
-			} else if onSpeaker(g.X, g.Y) {
+			case tapSpeaker:
 				d.locked(func() { d.openMenu(modeMusicVolume, "") })
-			} else if onDone(g.X, g.Y) {
+			case tapDone:
 				go stopMusic()
-			} else if onStar(g.X, g.Y) {
+			case tapStar:
 				go d.favoriteSpot()
-			} else if m.ShuffleShown() && onShuffle(g.X, g.Y) {
+			case tapShuffle:
 				go home.Get().ToggleShuffle()
-			} else {
+			default:
 				togglePlay()
 			}
 			d.wake()
@@ -1998,6 +2006,7 @@ func (d *Display) frame() (next time.Duration) {
 	if s.nowPlaying && sunriseProgress(now) > 0 {
 		s.nowPlaying = false
 	}
+	d.noteModes(s.nowPlaying, s.radio.Modes)
 	if s.nowPlaying || (s.menuOpen && s.menuMode == modeRadio) {
 		if rows := radioRows(s.radio, s.playing || s.paused); s.radioSel >= len(rows) || s.radioSel < 0 {
 			s.radioSel = min(max(s.radioSel, 0), max(len(rows)-1, 0))
