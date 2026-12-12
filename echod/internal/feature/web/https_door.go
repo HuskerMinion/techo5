@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"runtime"
 	"strconv"
+	"sync/atomic"
 	"time"
 )
 
@@ -54,7 +55,7 @@ func httpsDoor(open bool) error {
 	if !doorOn() {
 		return nil
 	}
-	var v4 error
+	var v4, v6 error
 	for _, t := range doorTools {
 		if !open {
 			for range 4 { // every copy of the jump, should one have gone in twice
@@ -73,9 +74,12 @@ func httpsDoor(open bool) error {
 			if err == nil {
 				return
 			}
-			slog.Warn("web port over TLS: the firewall did not open it", "tool", t, "err", err)
+			// IPv4 is what the page is reached by: its failure is the caller's, said once there (doorCheck).
+			// A missing IPv6 tool is said once here and let be.
 			if t == doorTools[0] {
-				v4 = err // IPv4 is what the page is reached by; a missing IPv6 tool is said and let be
+				v4 = err
+			} else if v6 == nil {
+				v6 = err
 			}
 		}
 		if doorRun(t, append([]string{"-C"}, doorRule()...)...) != nil {
@@ -85,5 +89,14 @@ func httpsDoor(open bool) error {
 			fail(doorRun(t, "-I", "INPUT", "1", "-i", doorIface, "-j", doorChain))
 		}
 	}
+	if v6 == nil {
+		doorV6Failed.Store(false)
+	} else if !doorV6Failed.Swap(true) {
+		slog.Warn("web port over TLS: the firewall did not open it for IPv6", "tool", doorTools[1], "err", v6)
+	}
 	return v4
 }
+
+// doorV6Failed is whether the last opening of the IPv6 door failed, so the failure is said once and
+// not every round; an opening that works clears it.
+var doorV6Failed atomic.Bool
