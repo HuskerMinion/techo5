@@ -2,7 +2,7 @@
 // helpers it follows as alarms. Both ring here, from the device's own clock, so an alarm set on the
 // device still goes off while Home Assistant is down.
 //
-// A ringing alarm sounds until it is stopped or snoozed, or for ring.RingFor. Stop is the same stop as a
+// A ringing alarm sounds until it is stopped or snoozed, or for the alarm ring length (config.Alarms.RingFor, 15 minutes unless set). Stop is the same stop as a
 // timer's: the stop word, the action button, the screen, or Home Assistant's button.
 package alarm
 
@@ -156,7 +156,10 @@ type Alarms struct {
 	// sound and snoozeFor are the ring's settings in Home Assistant; the screen sets them too.
 	sound     *esphome.Select
 	snoozeFor *esphome.Number
-	ringVol   *esphome.Number
+	// ringFor is how long an alarm rings before it stops by itself (#977), in Home Assistant; the
+	// screen and the setup page set it too.
+	ringFor *esphome.Number
+	ringVol *esphome.Number
 	// lightFor is the default Wake with light, in minutes before an alarm (Alarms.SunriseMinutes).
 	lightFor *esphome.Number
 
@@ -245,6 +248,12 @@ func build() *Alarms {
 		Mode: esphome.NumberBox,
 	}
 	a.snoozeFor.OnCommand = func(v float32) { a.SetSnooze(int(v)) }
+	a.ringFor = &esphome.Number{
+		Base: esphome.Base{ObjectID: "alarm_ring_length", Name: "Alarm ring length", Icon: "mdi:alarm-bell", Category: esphome.CategoryConfig},
+		Min:  config.MinRingMinutes, Max: config.MaxRingMinutes, Step: 1, Unit: "min",
+		Mode: esphome.NumberBox,
+	}
+	a.ringFor.OnCommand = func(v float32) { a.SetRingMinutes(int(v)) }
 	a.lightFor = &esphome.Number{
 		Base: esphome.Base{ObjectID: "wake_light_minutes", Name: "Wake light minutes", Icon: "mdi:weather-sunset-up", Category: esphome.CategoryConfig},
 		Min:  0, Max: float64(SunriseChoices[len(SunriseChoices)-1]), Step: 5, Unit: "min",
@@ -268,7 +277,7 @@ func build() *Alarms {
 func (a *Alarms) Name() string { return "alarms" }
 
 func (a *Alarms) Entities() []esphome.Entity {
-	return []esphome.Entity{a.next, a.scheduled, a.allOn, a.stop, a.snooze, a.sound, a.words, a.rise, a.snoozeFor, a.ringVol, a.lightFor, a.lightLevel, a.lightColor}
+	return []esphome.Entity{a.next, a.scheduled, a.allOn, a.stop, a.snooze, a.sound, a.words, a.rise, a.snoozeFor, a.ringFor, a.ringVol, a.lightFor, a.lightLevel, a.lightColor}
 }
 
 func (a *Alarms) Restore(c config.Config) {
@@ -277,6 +286,7 @@ func (a *Alarms) Restore(c config.Config) {
 	a.words.Set(c.Alarms.Say.Label())
 	a.rise.Set(c.Alarms.Rise.Label())
 	a.snoozeFor.Set(float32(c.Alarms.Snooze()))
+	a.ringFor.Set(float32(c.Alarms.RingFor() / time.Minute))
 	a.lightFor.Set(float32(max(c.Alarms.SunriseMinutes, 0)))
 	a.followHelpers(c.Alarms.Follow)
 
@@ -373,6 +383,18 @@ func (a *Alarms) SetSnooze(minutes int) {
 	}
 	a.snoozeFor.Set(float32(minutes))
 	slog.Info("snooze length", "minutes", minutes)
+}
+
+// SetRingMinutes sets how many minutes an alarm rings before it stops by itself (#977); it applies to
+// the next alarm to ring, and one already ringing keeps the length it started with.
+func (a *Alarms) SetRingMinutes(minutes int) {
+	minutes = min(max(minutes, config.MinRingMinutes), config.MaxRingMinutes)
+	if err := config.Set().Alarms().RingMinutes(minutes); err != nil {
+		slog.Error("saving the alarm ring length failed", "err", err)
+		return
+	}
+	a.ringFor.Set(float32(minutes))
+	slog.Info("alarm ring length", "minutes", minutes)
 }
 
 // SunriseChoices are the default Wake with light's minutes, 0 for none, as the screen and the setup page
@@ -665,7 +687,7 @@ func (a *Alarms) fire(s source, now time.Time) {
 		a.silence = stop
 		goWake(func() { a.playWake(r, w, rise, s.resume, sound) })
 	} else {
-		a.silence = ring.StartRising("alarm", s.label, speaker.AlarmSound(a.Sound()), rise, a.rang)
+		a.silence = startRising("alarm", s.label, speaker.AlarmSound(a.Sound()), rise, config.Get().Alarms.RingFor(), a.rang)
 	}
 	a.mu.Unlock()
 

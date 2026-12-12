@@ -209,6 +209,8 @@ func prefsSection(w http.ResponseWriter, token string) {
 	 <div><label for="ringvol">%s</label><input id="ringvol" name="ringvol" type="number" min="0" max="%d" value="%d"></div></div>`,
 		tr("web_alarms_snooze_length"), config.MinSnoozeMinutes, config.MaxSnoozeMinutes, c.Alarms.Snooze(),
 		trf("web_alarms_ring_volume_0_to_d", config.VolumeSteps), config.VolumeSteps, ring.Level())
+	fmt.Fprintf(w, `<div class="row"><div><label for="ringfor">%s</label><input id="ringfor" name="ringfor" type="number" min="%d" max="%d" value="%d"></div></div>`,
+		tr("web_alarms_ring_length"), config.MinRingMinutes, config.MaxRingMinutes, int(c.Alarms.RingFor()/time.Minute))
 	fmt.Fprintf(w, `<div class="row"><div><label for="sound">%s</label><select id="sound" name="sound">`, tr("web_alarms_alarm_sound"))
 	for _, s := range speaker.AlarmSounds() {
 		fmt.Fprintf(w, `<option value="%s"%s>%s</option>`, html.EscapeString(s), selected(s == alarm.Get().Sound()), html.EscapeString(opt(s)))
@@ -466,6 +468,11 @@ func editFromPage(r *http.Request) string {
 // later box, and the page said the save was refused when half of it had gone through.
 func prefsFromPage(r *http.Request) string {
 	snooze, err1 := strconv.Atoi(strings.TrimSpace(r.PostFormValue("snooze")))
+	// A form without the box (one loaded before it existed) leaves the length as it is.
+	ringFor, err4 := int(config.Get().Alarms.RingFor()/time.Minute), error(nil)
+	if v := strings.TrimSpace(r.PostFormValue("ringfor")); v != "" {
+		ringFor, err4 = strconv.Atoi(v)
+	}
 	vol, err2 := strconv.Atoi(strings.TrimSpace(r.PostFormValue("ringvol")))
 	sunrise, err3 := strconv.Atoi(r.PostFormValue("sunrise"))
 	sound := r.PostFormValue("sound")
@@ -473,6 +480,8 @@ func prefsFromPage(r *http.Request) string {
 	switch {
 	case err1 != nil:
 		return tr("web_alarms_snooze_not_number")
+	case err4 != nil:
+		return tr("web_alarms_ring_length_not_number")
 	case err2 != nil:
 		return trf("web_alarms_ring_volume_range_d", config.VolumeSteps)
 	case err3 != nil, sunrise != 0 && !contains(wakeLights, sunrise):
@@ -489,6 +498,7 @@ func prefsFromPage(r *http.Request) string {
 		return err.Error()
 	}
 	alarm.Get().SetSnooze(snooze)
+	alarm.Get().SetRingMinutes(ringFor)
 	alarm.Get().SetRingVolume(vol, false)
 	if sound != alarm.Get().Sound() {
 		alarm.Get().SetSound(sound, false)

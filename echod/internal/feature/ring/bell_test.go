@@ -297,3 +297,30 @@ func TestAQuietRingChimesOnlyOnceGivenASound(t *testing.T) {
 	waitFor(t, "the ring to end", func() bool { mu.Lock(); defer mu.Unlock(); return ended == 1 })
 	waitFor(t, "the music let up", func() bool { d := rm.ducked(); return len(d) == 2 && !d[1] })
 }
+
+// A ring started with a length of its own rings out after that, not after ringFor, and one without
+// rings for ringFor (#977).
+func TestRingOwnLength(t *testing.T) {
+	rm := quietBell(t, time.Hour)
+	_ = rm
+	ended := make(chan struct{})
+	StartRisingFor("alarm", "", nil, 0, 40*time.Millisecond, func() { close(ended) })
+	select {
+	case <-ended:
+	case <-time.After(2 * time.Second):
+		t.Fatal("a ring with its own length did not ring out")
+	}
+	bell.mu.Lock()
+	n := len(bell.rings)
+	bell.mu.Unlock()
+	if n != 0 {
+		t.Errorf("%d rings left after it rang out", n)
+	}
+	// Without a length it keeps ringFor (an hour here), so it is still sounding.
+	stop := Start("timer", "", nil, func() {})
+	time.Sleep(100 * time.Millisecond)
+	if !IsSounding() {
+		t.Error("a ring with no length of its own stopped early")
+	}
+	stop()
+}

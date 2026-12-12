@@ -140,7 +140,7 @@ func everyday(id string) bool {
 	switch id {
 	case "wakeword":
 		return wakeWordSet()
-	case "snoozed", "snooze", "ringvol", "alarmsound", "alarmwords", "alarmrise", "sunrise", "sunface", "allalarms", "newtimer", // Alarms & Timers
+	case "snoozed", "snooze", "ringlen", "ringvol", "alarmsound", "alarmwords", "alarmrise", "sunrise", "sunface", "allalarms", "newtimer", // Alarms & Timers
 		"volume", "voicevol", "callvol", "bass", "treble", "output", "mic", "sleep", // Sound
 		"waketone", "ttsvoice", "hasounds", "louder", "quiet", "dnd",
 		"brightness", "auto", "dimmest", "idledim", "awayoff", // Display

@@ -19,6 +19,11 @@ type Alarms struct {
 	// SnoozeMinutes is how long Snooze puts an alarm off.
 	SnoozeMinutes int `json:"snooze_minutes,omitempty"`
 
+	// RingMinutes is how long an alarm rings before it stops by itself (#977); nothing is
+	// DefaultRingMinutes, which is what every alarm rang for before it could be set. Alarms only:
+	// timers and other rings keep their own lengths.
+	RingMinutes int `json:"ring_minutes,omitempty"`
+
 	// AllOff turns every alarm off at once and leaves each one's own switch as it is, for a trip
 	// (D#350): none of them rings, the ones followed in Home Assistant included, and turning them back
 	// on brings back the ones that were on. Reminders still go off.
@@ -243,6 +248,23 @@ const (
 	MaxSnoozeMinutes     = 30
 )
 
+// The limits of how long an alarm rings, in minutes.
+const (
+	DefaultRingMinutes = 15
+	MinRingMinutes     = 5
+	MaxRingMinutes     = 60
+)
+
+// RingFor is how long an alarm rings before it stops by itself, with the default for a device that
+// never set one and a stored value held to the limits.
+func (a Alarms) RingFor() time.Duration {
+	n := a.RingMinutes
+	if n <= 0 {
+		n = DefaultRingMinutes
+	}
+	return time.Duration(min(max(n, MinRingMinutes), MaxRingMinutes)) * time.Minute
+}
+
 // Snooze is the snooze length, with the default for a device that never set one.
 func (a Alarms) Snooze() int {
 	if a.SnoozeMinutes <= 0 {
@@ -397,6 +419,12 @@ func (w AlarmsWriter) ChangeStrict(f func(*Alarms) error) error {
 func (w AlarmsWriter) SnoozeMinutes(n int) error {
 	n = min(max(n, MinSnoozeMinutes), MaxSnoozeMinutes)
 	return w.st.Update(func(c *Config) { c.Alarms.SnoozeMinutes = n })
+}
+
+// RingMinutes sets how long an alarm rings, held between MinRingMinutes and MaxRingMinutes.
+func (w AlarmsWriter) RingMinutes(n int) error {
+	n = min(max(n, MinRingMinutes), MaxRingMinutes)
+	return w.st.Update(func(c *Config) { c.Alarms.RingMinutes = n })
 }
 
 // Snoozed replaces the list of alarms put off. It is written when one is made, fires or is dropped,

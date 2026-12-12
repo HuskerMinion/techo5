@@ -50,8 +50,12 @@ var (
 
 	// startQuiet is the bell's ring with no sound of its own, and goWake what plays the music for it;
 	// variables for the tests.
-	startQuiet = ring.StartQuiet
-	goWake     = func(f func()) { safe.Go("alarm music", f) }
+	startQuiet = func(what, label string, ended func()) (func(), func([]speaker.Note, time.Duration)) {
+		return ring.StartQuietFor(what, label, config.Get().Alarms.RingFor(), ended)
+	}
+	// startRising is the bell's rising ring, for the alarm sound; a variable for the tests.
+	startRising = ring.StartRisingFor
+	goWake      = func(f func()) { safe.Go("alarm music", f) }
 
 	// wakeReady says why music cannot be played now, or nil when it can be tried.
 	wakeReady = musicReady

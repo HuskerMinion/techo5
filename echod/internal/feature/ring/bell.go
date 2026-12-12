@@ -83,7 +83,8 @@ func init() { bell.wake = make(chan struct{}, 1) }
 type ringer struct {
 	what    string
 	notes   []speaker.Note
-	until   time.Time // when it rings out
+	until   time.Time     // when it rings out
+	length  time.Duration // how long it rings, for Again to renew
 	stopped bool
 
 	// from and rise are a ring that comes up from quiet (StartRising): it started at from, and is at
@@ -124,7 +125,13 @@ func Start(what, label string, notes []speaker.Note, ended func()) (stop func())
 // StartRising is Start for a ring that comes up from quiet to its full level over rise (#284): an
 // alarm that wakes somebody gently. Its first chime is riseFloor below full.
 func StartRising(what, label string, notes []speaker.Note, rise time.Duration, ended func()) (stop func()) {
-	r := start(what, label, notes, rise, false, loudness{}, ended)
+	return StartRisingFor(what, label, notes, rise, 0, ended)
+}
+
+// StartRisingFor is StartRising for a ring that rings out after length rather than RingFor (an alarm,
+// whose length is set on the device, #977); a length of 0 or less is RingFor.
+func StartRisingFor(what, label string, notes []speaker.Note, rise, length time.Duration, ended func()) (stop func()) {
+	r := start(what, label, notes, rise, false, loudness{length: length}, ended)
 	return r.stop
 }
 
@@ -163,7 +170,13 @@ func (r *ringer) stepFor(now time.Time) int {
 // stopped, silenced, snoozed and rung out as any other - and the music is not ducked under it. sound
 // gives it the chime notes after all, rising from now over rise, for music that did not start.
 func StartQuiet(what, label string, ended func()) (stop func(), sound func(notes []speaker.Note, rise time.Duration)) {
-	r := start(what, label, nil, 0, true, loudness{}, ended)
+	return StartQuietFor(what, label, 0, ended)
+}
+
+// StartQuietFor is StartQuiet for a ring that rings out after length rather than RingFor; a length of 0
+// or less is RingFor.
+func StartQuietFor(what, label string, length time.Duration, ended func()) (stop func(), sound func(notes []speaker.Note, rise time.Duration)) {
+	r := start(what, label, nil, 0, true, loudness{length: length}, ended)
 	return r.stop, func(notes []speaker.Note, rise time.Duration) {
 		bell.mu.Lock()
 		r.notes, r.from, r.rise, r.quiet = notes, time.Now(), rise, false
@@ -179,12 +192,18 @@ func StartQuiet(what, label string, ended func()) (stop func(), sound func(notes
 type loudness struct {
 	step, from int
 	rise       time.Duration
+	// length is how long the ring sounds if nobody stops it; 0 is ringFor.
+	length time.Duration
 }
 
 func start(what, label string, notes []speaker.Note, rise time.Duration, quiet bool, sl loudness, ended func()) *ringer {
 	sound, leave := Sounding(), begin(what, label)
 	now := time.Now()
-	r := &ringer{what: what, notes: notes, until: now.Add(ringFor), from: now, rise: rise, quiet: quiet, step: sl.step, stepFrom: sl.from, stepRise: sl.rise, ended: ended,
+	length := sl.length
+	if length <= 0 {
+		length = ringFor
+	}
+	r := &ringer{what: what, notes: notes, length: length, until: now.Add(length), from: now, rise: rise, quiet: quiet, step: sl.step, stepFrom: sl.from, stepRise: sl.rise, ended: ended,
 		done: func() { sound(); leave() }}
 
 	bell.mu.Lock()
@@ -228,7 +247,7 @@ func silenceBell() {
 }
 
 // Again is a new reason to ring arriving while a ring already sounds - a second timer finishing into
-// a silenced one, say. Every ring sounds again, for a full RingFor from now: the new reason is owed a
+// a silenced one, say. Every ring sounds again, for its full length from now: the new reason is owed a
 // chime of its own, not a place in a silence somebody asked of the last one.
 func Again() {
 	state.mu.Lock()
@@ -236,9 +255,10 @@ func Again() {
 	state.mu.Unlock()
 
 	bell.mu.Lock()
-	until := time.Now().Add(ringFor)
+	now := time.Now()
 	for _, r := range bell.rings {
 		r.silenced = false
+		until := now.Add(r.length)
 		if until.After(r.until) {
 			r.until = until
 		}
@@ -349,7 +369,11 @@ func ringBell() {
 			switch e.why {
 			case "":
 			case " rang out":
-				slog.Info(e.r.what+e.why, "for", ringFor)
+				rang := e.r.length
+				if rang <= 0 {
+					rang = ringFor
+				}
+				slog.Info(e.r.what+e.why, "for", rang)
 			default:
 				slog.Info(e.r.what + e.why)
 			}

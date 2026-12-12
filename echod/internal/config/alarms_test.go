@@ -170,3 +170,28 @@ func TestAnAlarmKeepsWhatItWakesWith(t *testing.T) {
 		}
 	}
 }
+
+// How long an alarm rings is held to its limits, is 15 minutes for a device that never set it, and
+// reads the same from a config written before the setting existed (#977).
+func TestAlarmRingMinutes(t *testing.T) {
+	st := load(t)
+	if got := st.Get().Alarms.RingFor(); got != DefaultRingMinutes*time.Minute || DefaultRingMinutes != 15 {
+		t.Fatalf("ring length before any is set = %v, want 15m", got)
+	}
+	for _, c := range []struct{ set, want int }{
+		{20, 20}, {0, MinRingMinutes}, {-3, MinRingMinutes}, {4, MinRingMinutes}, {600, MaxRingMinutes}, {MaxRingMinutes, MaxRingMinutes},
+	} {
+		if err := st.Set().Alarms().RingMinutes(c.set); err != nil {
+			t.Fatal(err)
+		}
+		if got := st.Get().Alarms.RingFor(); got != time.Duration(c.want)*time.Minute {
+			t.Errorf("ring length set to %d reads %v, want %d min", c.set, got, c.want)
+		}
+	}
+	// A stored value out of range (a hand-edited file) is held too.
+	for _, c := range []struct{ stored, want int }{{0, 15}, {-1, 15}, {2, 5}, {500, 60}} {
+		if got := (Alarms{RingMinutes: c.stored}).RingFor(); got != time.Duration(c.want)*time.Minute {
+			t.Errorf("stored %d reads %v, want %d min", c.stored, got, c.want)
+		}
+	}
+}

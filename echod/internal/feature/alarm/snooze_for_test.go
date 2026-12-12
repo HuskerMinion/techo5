@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/HuskerMinion/techo5/echod/internal/config"
+	"github.com/HuskerMinion/techo5/echod/internal/hardware/speaker"
 )
 
 // ringingFor makes a look like it is ringing an alarm, as the ring loop would, and counts the silences.
@@ -112,5 +113,32 @@ func TestSnoozeActionAnswers(t *testing.T) {
 	ringingFor(a, &silenced)
 	if got := run("snooze for fifteen minutes"); got["snoozed"] != true || got["minutes"] != 15 {
 		t.Errorf("the action snoozing it answered %v", got)
+	}
+}
+
+// An alarm rings for the length set on the device, 15 minutes when none is set, held to its limits (#977).
+func TestAlarmRingsForTheSetLength(t *testing.T) {
+	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	a := build()
+	was := startRising
+	t.Cleanup(func() { startRising = was })
+	var got time.Duration
+	startRising = func(_, _ string, _ []speaker.Note, _, length time.Duration, _ func()) func() {
+		got = length
+		return func() {}
+	}
+	for _, c := range []struct {
+		set  int
+		want time.Duration
+	}{{-1, 15 * time.Minute}, {20, 20 * time.Minute}, {1, 5 * time.Minute}, {99, 60 * time.Minute}} {
+		if c.set >= 0 {
+			a.SetRingMinutes(c.set)
+		}
+		a.ringing = nil
+		a.fire(source{key: "k", label: "x", local: true}, time.Now())
+		if got != c.want {
+			t.Errorf("set %d: rings for %v, want %v", c.set, got, c.want)
+		}
+		a.ringing = nil
 	}
 }

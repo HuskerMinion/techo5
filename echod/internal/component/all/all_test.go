@@ -25,6 +25,7 @@ var registered = []string{
 	"addon_listening_names",
 	"alarm_snooze",
 	"alarm_snooze_length",
+	"alarm_ring_length",
 	"alarm_sound",
 	"alarm_sounding",
 	"alarm_stop",
