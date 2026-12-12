@@ -756,6 +756,9 @@ func TestAPage1Version(t *testing.T) {
 	if err := ValidCapabilities([]string{addonapi.CapCommands, addonapi.CapScreen, addonapi.CapScreenFull, addonapi.CapScreenHold}); err == nil {
 		t.Error("screen.full with screen.hold, a page with no way out: taken")
 	}
+	if err := ValidCapabilities([]string{addonapi.CapScreen, addonapi.CapPanel, addonapi.CapAudioPlay}); err == nil {
+		t.Error("audio.play with panel, two audio.sock: taken")
+	}
 
 	// A device before page1 skips it rather than refusing the catalog.
 	c := valid()
@@ -1163,5 +1166,53 @@ func TestMicListenVersion(t *testing.T) {
 	mv.Capabilities = append(mv.Capabilities, addonapi.CapMicListen)
 	if err := man.Matches("meals", mv, "arm"); err != nil {
 		t.Errorf("manifest matching mic.listen entry: %v", err)
+	}
+}
+
+// audio.play (audio1) runs on every device family, requires both api1 and audio1, and is skipped by
+// devices built before audio1 rather than refusing the catalog.
+func TestAudioPlayVersion(t *testing.T) {
+	play := func(v *Version) {
+		v.Capabilities = append(v.Capabilities, addonapi.CapAudioPlay)
+		v.Requires = append(v.Requires, addonapi.LevelAudio1)
+		v.MinTECHO5["spot"] = "v1.7.0"
+		v.MinTECHO5["dot"] = "v1.7.0"
+	}
+	c := valid()
+	a := meals()
+	play(&a.Versions[0])
+	c.Addons = append(c.Addons, a)
+	b, _ := json.Marshal(c)
+	if _, err := ParseKnown(b); err != nil {
+		t.Fatalf("an audio.play version on show, spot and dot: %v", err)
+	}
+	for name, change := range map[string]func(v *Version){
+		"no audio1": func(v *Version) { v.Requires = []string{addonapi.LevelAPI1} },
+		"audio1 without audio.play": func(v *Version) {
+			v.Capabilities = slices.DeleteFunc(v.Capabilities, func(c string) bool { return c == addonapi.CapAudioPlay })
+		},
+		"audio1 without api1": func(v *Version) { v.Requires = []string{addonapi.LevelAudio1} },
+	} {
+		c := valid()
+		a := meals()
+		play(&a.Versions[0])
+		change(&a.Versions[0])
+		c.Addons = append(c.Addons, a)
+		b, _ := json.Marshal(c)
+		if _, err := ParseKnown(b); err == nil {
+			t.Errorf("%s: taken", name)
+		}
+	}
+
+	// A device before audio1 skips the version rather than refusing the catalog.
+	was := Features
+	Features = slices.DeleteFunc(slices.Clone(Features), func(f string) bool { return f == addonapi.LevelAudio1 })
+	got, err := Parse(b)
+	Features = was
+	if err != nil {
+		t.Fatalf("refused where audio1 is unknown: %v", err)
+	}
+	if a, _ := got.Find("meals"); !a.NeedsNewer() {
+		t.Errorf("read where audio1 is unknown as %+v", a)
 	}
 }

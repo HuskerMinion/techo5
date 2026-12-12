@@ -63,12 +63,13 @@ const (
 // device's built-in radio (radio.control), on the Shows and the Spot, and "look1", picture layouts
 // (canvas root blocks on screen.face or screen.full pages, "looks": true), "mic1", room audio
 // (mic.listen, docs/mic1-plan.md), on every device, "wake1", add-on wake words (wake.detect,
-// docs/addon-wake-plan.md), on every device, and "boards2", naming a board added to Boards
+// docs/addon-wake-plan.md), on every device, "boards2", naming a board added to Boards
 // after the first list (newerBoards: the ThinkSmart View, the Dot 4 and the Dot 5), which an older
-// device would refuse the whole catalog for. A version that
+// device would refuse the whole catalog for, and "audio1", an add-on's own audio (audio.play), on
+// every device. A version that
 // requires anything else is for a newer TECHO5, and is skipped. Each feature here is a field a version may use only when it requires the
 // feature: a device before stage 2 does not know the screen capability, and would refuse the catalog.
-var Features = []string{"files", addonapi.LevelAPI1, addonapi.LevelScreen1, addonapi.LevelVoice1, addonapi.LevelHold1, addonapi.LevelPanel1, addonapi.LevelTmp1, addonapi.LevelTurn1, addonapi.LevelTurn2, addonapi.LevelSkin1, addonapi.LevelFace1, addonapi.LevelLibrary1, addonapi.LevelDevice1, addonapi.LevelPage1, addonapi.LevelCard1, addonapi.LevelSound1, addonapi.LevelRadio1, addonapi.LevelLook1, addonapi.LevelMic1, addonapi.LevelWake1, featureBoards2}
+var Features = []string{"files", addonapi.LevelAPI1, addonapi.LevelScreen1, addonapi.LevelVoice1, addonapi.LevelHold1, addonapi.LevelPanel1, addonapi.LevelTmp1, addonapi.LevelTurn1, addonapi.LevelTurn2, addonapi.LevelSkin1, addonapi.LevelFace1, addonapi.LevelLibrary1, addonapi.LevelDevice1, addonapi.LevelPage1, addonapi.LevelCard1, addonapi.LevelSound1, addonapi.LevelRadio1, addonapi.LevelLook1, addonapi.LevelMic1, addonapi.LevelWake1, addonapi.LevelAudio1, featureBoards2}
 
 // Catalog is the whole file.
 type Catalog struct {
@@ -708,6 +709,9 @@ func (v Version) uses() []string {
 	}
 	if slices.Contains(v.Capabilities, addonapi.CapWakeDetect) {
 		f = append(f, addonapi.LevelWake1)
+	}
+	if slices.Contains(v.Capabilities, addonapi.CapAudioPlay) {
+		f = append(f, addonapi.LevelAudio1)
 	}
 	if slices.Contains(v.Capabilities, addonapi.CapScreenSkin) {
 		f = append(f, addonapi.LevelSkin1)

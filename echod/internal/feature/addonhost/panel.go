@@ -124,7 +124,7 @@ func (b *panelBridge) Release(id string, uid uint32, _ bool) {
 }
 
 func (b *panelBridge) AudioStream(ctx context.Context, id string, r io.Reader) {
-	runPanelAudio(ctx, id, r, panelQuiet)
+	runPanelAudio(ctx, id, r, panelQuiet, 0)
 }
 
 var panelQuiet = func() bool { return config.Quiet() }
@@ -304,15 +304,35 @@ func newPanelAudio(quiet func() bool) *panelAudio {
 	}
 }
 
-func runPanelAudio(ctx context.Context, _ string, r io.Reader, quiet func() bool) {
+// runPanelAudio plays r until it ends. With idle above 0, a stream that sends nothing for that long
+// gives the speaker back, so what it stood down carries on, and takes it again with its next audio.
+func runPanelAudio(ctx context.Context, _ string, r io.Reader, quiet func() bool, idle time.Duration) {
 	pa := newPanelAudio(quiet)
-	attached := false
+	var mu sync.Mutex // attached and reads, between this loop and the idle timer
+	attached, draining := false, false
+	reads := 0
 	done := make(chan struct{})
+	release := func(read int) {
+		mu.Lock()
+		defer mu.Unlock()
+		if !attached || read != reads {
+			return
+		}
+		attached = false
+		detachPanelAudio(pa)
+		// Off the arbiter's stack, a hold on it is never lifted; a retake during one is stood down anew.
+		pa.mu.Lock()
+		pa.held = false
+		pa.mu.Unlock()
+	}
 	defer func() {
 		close(done)
 		pa.mu.Lock()
 		pa.closed = true
 		pa.mu.Unlock()
+		mu.Lock()
+		defer mu.Unlock()
+		reads++
 		if attached {
 			detachPanelAudio(pa)
 		}
@@ -346,11 +366,25 @@ func runPanelAudio(ctx context.Context, _ string, r io.Reader, quiet func() bool
 	raw := make([]byte, panelChunkFrames*speaker.Channels*2)
 	samples := make([]int16, panelChunkFrames*speaker.Channels)
 	for {
+		var quietFor *time.Timer
+		if idle > 0 {
+			read := reads
+			quietFor = time.AfterFunc(idle, func() { release(read) })
+		}
 		n, err := readPCMChunk(r, raw)
+		if quietFor != nil {
+			quietFor.Stop()
+		}
 		if n > 0 {
+			mu.Lock()
+			reads++ // a timer that already fired is for the read before
 			if !attached {
 				attached = true
 				attachPanelAudio(pa)
+			}
+			mu.Unlock()
+			if !draining {
+				draining = true
 				startFallbackDrain()
 			}
 			ns := n / 2

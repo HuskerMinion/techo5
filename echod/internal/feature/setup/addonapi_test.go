@@ -45,6 +45,7 @@ func TestEveryCapabilityHasItsConsentLine(t *testing.T) {
 		"sound.tone":        "Changes the tone of everything this device plays, with up to 5 filters, within 6 dB.",
 		"device.state":      "Knows whether the microphones are muted, the volume, the screen, night, Do not disturb and quiet hours, and whether Home Assistant and Wi-Fi are connected, with the signal's strength.",
 		"alarms.read":       "Sees the alarms and timers set on this device.",
+		"audio.play":        "Plays its own audio on this device's speaker, whenever it runs.",
 	}
 	l := plexListing(true, "", false)
 	l.Version.API, l.Version.Capabilities = 1, addonapi.Capabilities
