@@ -229,6 +229,9 @@ func (f *Feature) doorCheck() {
 		return
 	}
 	f.doorFailed = false
+	if f.tlsSrv != nil && f.tlsDead.Load() == f.tlsSrv {
+		return // the server stopped while the door was being opened: not ready, the next round starts it
+	}
 	tlsState.set(true, "")
 }
 
