@@ -347,6 +347,25 @@ func (s *Server) Open(g Grant) (string, error) {
 		lib:        libraryState{ln: libLn},
 		mic:        micState{ln: micLn},
 		sets:       map[string]*bucket{}, shown: map[string]string{}, holds: map[string]*hold{}, calls: map[uint64]*pending{}}
+	if g.Has(addonapi.CapAudioPlay) && s.Audio != nil {
+		aln, _, err := s.openPanelSocket(a)
+		if err != nil {
+			cancel()
+			if micLn != nil {
+				micLn.Close()
+				_ = os.Remove(filepath.Join(dir, addonapi.MicSocketName))
+			}
+			if libLn != nil {
+				libLn.Close()
+				_ = os.Remove(filepath.Join(dir, addonapi.LibrarySocketName))
+			}
+			ln.Close()
+			_ = os.Remove(path)
+			_ = os.Remove(dir)
+			return "", fmt.Errorf("serve: making the audio socket: %w", err)
+		}
+		a.panel.audioLn = aln
+	}
 	s.mu.Lock()
 	if s.addons == nil {
 		s.addons = map[string]*addon{}
@@ -356,17 +375,6 @@ func (s *Server) Open(g Grant) (string, error) {
 	}
 	s.addons[g.ID] = a
 	s.mu.Unlock()
-	if g.Has(addonapi.CapAudioPlay) && s.Audio != nil {
-		aln, _, err := s.openPanelSocket(a)
-		if err != nil {
-			go s.accept(a)
-			s.Close(g.ID)
-			return "", fmt.Errorf("serve: making the audio socket: %w", err)
-		}
-		s.mu.Lock()
-		a.panel.audioLn = aln
-		s.mu.Unlock()
-	}
 	go s.accept(a)
 	if libLn != nil {
 		go s.acceptLibrary(a, libLn)

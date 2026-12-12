@@ -111,3 +111,26 @@ func TestAudioPlaySocketRefusesOthers(t *testing.T) {
 	default:
 	}
 }
+
+// An audio socket that cannot be made fails Open and leaves nothing behind.
+func TestAudioPlaySocketFailureLeavesNothing(t *testing.T) {
+	dir, err := os.MkdirTemp("", "a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	s := New(dir, nil, nil)
+	s.Chown = func(path string, _ int) error {
+		if filepath.Base(path) == AudioSocketName {
+			return io.ErrClosedPipe
+		}
+		return nil
+	}
+	s.Audio = func(context.Context, string, io.Reader) {}
+	if _, err := s.Open(Grant{ID: "x", UID: 30000, Caps: []string{addonapi.CapAudioPlay}}); err == nil {
+		t.Fatal("opened without its audio socket")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "x")); !os.IsNotExist(err) {
+		t.Fatalf("the add-on's folder was left: %v", err)
+	}
+}

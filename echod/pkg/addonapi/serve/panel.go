@@ -67,6 +67,8 @@ func (NopPanel) AudioStream(ctx context.Context, _ string, r io.Reader) {
 	}
 }
 
+// panelState also holds audio.play's socket and stream: both use audio.sock, and an add-on has at most
+// one of them.
 type panelState struct {
 	audioLn     net.Listener
 	active      bool

@@ -187,7 +187,7 @@ func TestPanelAudioScalingDuckingAndQuietHours(t *testing.T) {
 
 	// Opening audio.sock without sending PCM does not attach or interrupt active background audio.
 	var empty bytes.Buffer
-	runPanelAudio(ctx, "meals", &empty, func() bool { return false })
+	runPanelAudio(ctx, "meals", &empty, func() bool { return false }, 0)
 	if attached != 0 || detached != 0 {
 		t.Fatalf("idle audio stream attached=%d detached=%d, want 0/0", attached, detached)
 	}
@@ -197,7 +197,7 @@ func TestPanelAudioScalingDuckingAndQuietHours(t *testing.T) {
 		_ = binary.Write(&pcm, binary.LittleEndian, int16(1234))
 		_ = binary.Write(&pcm, binary.LittleEndian, int16(-1234))
 	}
-	runPanelAudio(ctx, "meals", &pcm, func() bool { return false })
+	runPanelAudio(ctx, "meals", &pcm, func() bool { return false }, 0)
 	if attached != 1 || detached != 1 {
 		t.Fatalf("attached=%d detached=%d", attached, detached)
 	}
