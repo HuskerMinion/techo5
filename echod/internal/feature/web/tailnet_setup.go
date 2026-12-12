@@ -85,7 +85,7 @@ func setupClosedToHome(r *http.Request) bool {
 	if ip, err := netip.ParseAddr(host); err == nil && ip.Unmap().IsLoopback() {
 		// A local reverse proxy forwarding the home network to the loopback would otherwise count as the
 		// device itself: a request that says it was forwarded is the home network's.
-		return forwarded(r)
+		return Forwarded(r)
 	}
 	if a, ok := r.Context().Value(http.LocalAddrContextKey).(net.Addr); ok {
 		return !ToTailnet(a.String())
@@ -93,8 +93,8 @@ func setupClosedToHome(r *http.Request) bool {
 	return !AwayRequest(r)
 }
 
-// forwarded is whether a request carries a proxy's marks of having come from somewhere else.
-func forwarded(r *http.Request) bool {
+// Forwarded is whether a request carries a proxy's marks of having come from somewhere else.
+func Forwarded(r *http.Request) bool {
 	for _, h := range []string{"X-Forwarded-For", "X-Real-Ip", "Forwarded"} {
 		if len(r.Header.Values(h)) > 0 {
 			return true

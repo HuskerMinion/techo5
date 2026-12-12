@@ -52,7 +52,7 @@ func (f *Feature) done(w http.ResponseWriter, r *http.Request) {
 	// The cookie names nothing any more; it is taken back so the browser does not go on sending it.
 	http.SetCookie(w, &http.Cookie{
 		Name: cookieName, Value: "", Path: "/",
-		HttpOnly: true, SameSite: http.SameSiteStrictMode, MaxAge: -1,
+		HttpOnly: true, Secure: r.TLS != nil, SameSite: http.SameSiteStrictMode, MaxAge: -1,
 	})
 	http.Redirect(w, r, "/setup?closed=1", http.StatusSeeOther)
 }

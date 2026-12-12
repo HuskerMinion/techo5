@@ -23,6 +23,7 @@ import (
 	"sort"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/HuskerMinion/techo5/echod/internal/component"
@@ -50,6 +51,19 @@ type Feature struct {
 	mu    sync.Mutex
 	pages []page
 	poke  chan struct{}
+
+	// The TLS port (https.go), kept by the run loop alone.
+	tlsSrv    *http.Server
+	tlsFailed bool
+	// doorClosed is whether the firewall door is known shut, doorFailed whether the last opening failed.
+	doorClosed, doorFailed bool
+	// tlsDead is the TLS server that stopped by itself, for the next round to replace.
+	tlsDead atomic.Pointer[http.Server]
+	// guardInit and guardKey are the tailnet guard (tailnet_guard.go): looked at once, and for which addresses.
+	guardInit bool
+	guardKey  string
+	// listenTLS binds the TLS port; nil is the real one. A field, for the tests.
+	listenTLS func() (net.Listener, error)
 }
 
 var (
@@ -237,6 +251,7 @@ func (f *Feature) run(ctx context.Context, listen func() (net.Listener, error)) 
 	var ln net.Listener
 	var srv *http.Server
 	var handed *handoff
+	defer f.closeTLS()
 	defer func() {
 		if srv != nil {
 			_ = srv.Close()
@@ -261,7 +276,7 @@ func (f *Feature) run(ctx context.Context, listen func() (net.Listener, error)) 
 		case want && srv == nil:
 			// No ReadTimeout: the intercom takes its connection over, and a deadline set here would
 			// stay on it and end the call. Idle keep-alive connections are let go.
-			srv = &http.Server{Handler: tailnetGate(mux), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute}
+			srv = &http.Server{Handler: tailnetGate(httpsRedirect(mux)), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute}
 			served := handed.open()
 			go func(srv *http.Server) {
 				if err := srv.Serve(served); err != nil && !errors.Is(err, http.ErrServerClosed) {
@@ -275,6 +290,8 @@ func (f *Feature) run(ctx context.Context, listen func() (net.Listener, error)) 
 			srv = nil
 			slog.Info("web port closed", "port", Port)
 		}
+		f.serveTLS(f.anyOpen(), mux, f.tlsListener)
+		f.guardTailnet()
 		select {
 		case <-ctx.Done():
 			return nil
@@ -377,3 +394,11 @@ func (s *served) Close() error {
 }
 
 func (s *served) Addr() net.Addr { return s.addr }
+
+// tlsListener binds the TLS port.
+func (f *Feature) tlsListener() (net.Listener, error) {
+	if f.listenTLS != nil {
+		return f.listenTLS()
+	}
+	return net.Listen("tcp", ":"+strconv.Itoa(TLSPort))
+}

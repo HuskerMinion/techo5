@@ -62,6 +62,7 @@ func (f *Feature) Run(ctx context.Context) error {
 	// stopped left behind. The wake word library sweeps its own as it is made.
 	sweptUploads.Do(speaker.SweepUploads)
 
+	f.refreshHTTPS()
 	t := time.NewTicker(15 * time.Second)
 	defer t.Stop()
 	for {
@@ -70,7 +71,8 @@ func (f *Feature) Run(ctx context.Context) error {
 			return nil
 		case <-t.C:
 		}
-		f.showAsking() // a browser that gave up asking is not still asking in Home Assistant
+		f.refreshHTTPSQuiet() // a certificate that expired or was renewed is in the sensor and the log
+		f.showAsking()        // a browser that gave up asking is not still asking in Home Assistant
 		if !f.On() {
 			f.mu.Lock()
 			stale := !f.openedAt.IsZero()
@@ -186,7 +188,7 @@ func (f *Feature) index(w http.ResponseWriter, r *http.Request) {
 		f.findPage(r.Context(), w, token, findShown(q.Get("find")), words)
 		return
 	}
-	f.settingsPage(r.Context(), w, token, tabOf(q.Get("tab")), q.Get("saved"), q.Get("renamed"), q.Get("problem"),
+	f.settingsPage(withKeyPaste(r), w, token, tabOf(q.Get("tab")), q.Get("saved"), q.Get("renamed"), q.Get("problem"),
 		sectionNamed(q.Get("at")), openOf(q.Get("open")), validAddonRowID(q.Get("addon")), q.Get("scan") != "", q.Get("folder"))
 }
 
@@ -215,7 +217,7 @@ func (f *Feature) wait(w http.ResponseWriter, r *http.Request) {
 	// off requests another site started.
 	http.SetCookie(w, &http.Cookie{
 		Name: cookieName, Value: token, Path: "/",
-		HttpOnly: true, SameSite: http.SameSiteStrictMode, MaxAge: int(life / time.Second),
+		HttpOnly: true, Secure: r.TLS != nil, SameSite: http.SameSiteStrictMode, MaxAge: int(life / time.Second),
 	})
 	f.showAsking()
 	f.Changed.Emit(struct{}{}) // the device says a browser is asking
@@ -259,6 +261,8 @@ func (f *Feature) save(w http.ResponseWriter, r *http.Request) {
 		limit = maxDeckBody
 	case "ownca":
 		limit = maxOwnCABody
+	case "webtls":
+		limit = maxHTTPSBody
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, limit)
 	if err := r.ParseForm(); err != nil {
@@ -451,6 +455,14 @@ func (f *Feature) save(w http.ResponseWriter, r *http.Request) {
 		problem, done = saveOwnCA(r)
 	case "ownca-remove":
 		problem, done = removeOwnCA(r)
+	case "webtls":
+		problem, done = f.saveHTTPS(r)
+	case "webtls-remove":
+		problem, done = f.removeHTTPS(r)
+	case "webtls-on":
+		problem, done = f.switchHTTPS(true)
+	case "webtls-off":
+		problem, done = f.switchHTTPS(false)
 	default:
 		if save, ok := saves[what]; ok {
 			problem = save(r)
@@ -510,6 +522,9 @@ var doneSaid = map[string]string{
 	// The same authority saved again, or Remove with none saved: nothing changed, so nothing restarts.
 	"ca-unchanged": "web_ownca_done_unchanged",
 	"ca-none":      "web_ownca_done_none",
+
+	"https-saved": "web_https_done_saved", "https-unchanged": "web_https_done_unchanged", "https-removed": "web_https_done_removed",
+	"https-none": "web_https_done_none", "https-on": "web_https_done_on", "https-off": "web_https_done_off",
 }
 
 // doneWords is what the page says for a redirect's code; anything else is a save.
@@ -754,6 +769,7 @@ func (f *Feature) drawTab(ctx context.Context, w http.ResponseWriter, token, tab
 		}
 		timeServerSection(w, token)
 		ownCASection(w, token)
+		httpsSection(ctx, w, token)
 		wallClockSection(w, token)
 	case "privacy":
 		lockSection(w, token)

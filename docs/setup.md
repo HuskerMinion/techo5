@@ -3172,6 +3172,34 @@ instead of refusing them.
   reset for someone else, from Home Assistant as from anywhere, removes it. A settings file neither
   carries it nor brings one in. It is kept on userdata and outlasts updates.
 
+### The setup page over HTTPS
+
+The setup page is plain HTTP on port 8181 unless you give the device a certificate for it. If you
+have one for the device's name (from Let's Encrypt, or your own authority), set it on the **Network**
+tab under **Setup page over HTTPS**: the certificate, then any intermediates, and its private key (PEM,
+no passphrase). It is checked first: the key must be the certificate's, the chain in order, the
+certificate for serving, naming a host (a DNS name or an address) and valid now. A pair that fails
+leaves the one in use as it is.
+
+- With one in force the same pages as on port 8181 are also served on port 8443 (announcements and the
+  camera views too, under the same switches), and a plain-HTTP request for the setup page's own
+  addresses is redirected there when the certificate covers the name you used; reached by an address
+  or a name it does not cover, the page stays plain HTTP. Nothing else on 8181 changes: announcements between
+  devices, Home Assistant's cameras, the screenshot page, ONVIF and DLNA stay plain HTTP. After the
+  redirect you are let in again (the sign-in cookie is per address).
+- If the certificate expires, is not valid yet, is removed, or can't be read, or the clock is not set,
+  the page is plain HTTP again at once, and the card and Home Assistant say so. Nothing is ever locked
+  out.
+- Home Assistant: the switch **Setup page HTTPS** turns it off (certificate kept) or on; the sensor
+  **Setup page HTTPS state** shows `on, expires 2027-02-01`, `expired ..., serving plain HTTP` and so
+  on; the actions `setup_https_certificate` (`certificate`, `key`) and `setup_https_remove` set, renew
+  and remove it. The first needs the Home Assistant link to have an encryption key (it carries a
+  private key), and a script can call it every 60-90 days.
+- The page takes the key only over HTTPS, over the tailnet, or from the device itself: over plain HTTP
+  from your home network the form is replaced by a line saying so, and the key would cross the network
+  unencrypted. Set the first certificate with the Home Assistant action, or over the tailnet. The key is stored on the device only (0600), is never shown, logged or returned,
+  and a reset removes it. Writes: one small file per renewal, a few KB.
+
 ## 10. Saving the settings
 
 On the setup page, **System**, **Download settings** saves everything the device is set to as a

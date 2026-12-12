@@ -81,7 +81,7 @@ func TestTheGiftMarkerMeansFirstRun(t *testing.T) {
 	if !Pending() || Step() != Hello || config.Get().Home.Area != "" {
 		t.Fatalf("with the marker: pending %v, step %q, room %q", Pending(), Step(), config.Get().Home.Area)
 	}
-	for _, f := range []string{"hass.json", "phone.json", "own-ca"} {
+	for _, f := range []string{"hass.json", "phone.json", "own-ca", "web-tls"} {
 		if _, err := os.Stat(filepath.Join(dir, f)); err == nil {
 			t.Errorf("a gift install kept the giver's %s", f)
 		}
@@ -184,7 +184,7 @@ func TestResetClearsForSomeoneElse(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dir, "reset")); !os.IsNotExist(err) {
 		t.Errorf("the reset marker is still there: %v", err)
 	}
-	for _, gone := range []string{"psk", "name", "phone.json", "phone-contacts.json", "hass.json", "photos", "ssh", "own-ca"} {
+	for _, gone := range []string{"psk", "name", "phone.json", "phone-contacts.json", "hass.json", "photos", "ssh", "own-ca", "web-tls"} {
 		if _, err := os.Stat(filepath.Join(dir, gone)); !os.IsNotExist(err) {
 			t.Errorf("%s is still there", gone)
 		}

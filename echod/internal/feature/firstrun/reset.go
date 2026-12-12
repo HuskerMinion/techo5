@@ -58,6 +58,7 @@ var personal = []string{
 	"tessera-layout.json",    // the Tessera dashboard's layout
 	"ntp-server",             // the home's time server
 	"own-ca",                 // the home's own certificate authority
+	"web-tls",                // the setup page's HTTPS certificate and private key (#976)
 	"timezone",               // the time zone chosen here, which follows Home Assistant again
 	"localtime",              //   and its zone file
 	"timezone-set-here",      //   and that it was chosen here

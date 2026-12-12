@@ -15,7 +15,7 @@ import (
 var privacyish = regexp.MustCompile(`(^|_)(ssh|remote|adb|tls|lock|talk|clips|recordings?|presence|gestures?|proxy|` +
 	`pairing|forget|airplay|spotify|dlna|video|sendspin|phone|update|restart|purge|reset|wipe|install|listen|` +
 	`wake_assistant|wake_threshold|confirm_threshold|noise|claps?|stream|streaming|nearest)(_|$)|` +
-	`web_access|setup_page|baby_monitor|drop_in|camera_live|camera_dot|mic_mute|on_home_assistant|with_home_assistant|hold_gesture|voice_text|wifi_quiet`)
+	`web_access|setup_page|setup_https|baby_monitor|drop_in|camera_live|camera_dot|mic_mute|on_home_assistant|with_home_assistant|hold_gesture|voice_text|wifi_quiet`)
 
 // harmless is every entity whose name says privacy or security and that is not: the API may change it.
 var harmless = []string{
@@ -50,5 +50,23 @@ func TestNothingAboutPrivacyIsWritable(t *testing.T) {
 	}
 	if !foundASP {
 		t.Fatal("microphone_asp_selected is missing from the production entity registry")
+	}
+}
+
+// The switch for the setup page's HTTPS (#976) is the web port's door and can't be changed through the
+// remote API, nor can the state beside it.
+func TestSetupHTTPSIsNotWritableThroughTheRemoteAPI(t *testing.T) {
+	found := map[string]bool{}
+	for _, e := range component.Default().Entities() {
+		switch e.Object() {
+		case "setup_https", "setup_https_state":
+			found[e.Object()] = true
+			if remote.Writable(e) {
+				t.Errorf("%s is writable through the remote API", e.Object())
+			}
+		}
+	}
+	if len(found) != 2 {
+		t.Errorf("found %v among the registered entities", found)
 	}
 }

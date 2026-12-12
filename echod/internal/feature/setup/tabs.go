@@ -287,6 +287,7 @@ var tabFor = map[string]string{
 
 	"wifi": "network", "forget": "network", "address": "network", "adopt": "network", "haaccess": "network", "timeserver": "network",
 	"tailscale": "network", "tailnetonly": "network", "netbird": "network", "wallclock": "network", "ownca": "network", "ownca-remove": "network",
+	"webtls": "network", "webtls-remove": "network", "webtls-on": "network", "webtls-off": "network",
 
 	"now": "status", "resources": "status", "switchedon": "status", "diagnostics": "status",
 

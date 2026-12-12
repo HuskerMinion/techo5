@@ -60,6 +60,8 @@ var readOnly = []string{
 	"check_for_updates", "update_automatically", "update_channel", "restart", "purge_cache",
 	// The tailnet, and setting up from afar.
 	"tailscale", "setup_remote", "setup_let_in", "setup_tailnet_only",
+	// Whether the setup page is served over HTTPS (#976): the web port's own door.
+	"setup_https",
 }
 
 // Writable is whether the API may change e. Exported for the test that walks every entity the device has.

@@ -49,7 +49,8 @@ var sectionFor = map[string]string{
 	"sound-play": "sounds", "sound-remove": "sounds",
 	"wakeword-remove": "wakewords", "wakeword-remove-stock": "wakewords", "wakeword-restore": "wakewords",
 	"wakeclips-test": "wakeclips", "wakeclips-trust": "wakeclips", "wakeclips-keep": "wakeclips",
-	"ownca-remove": "ownca",
+	"ownca-remove":  "ownca",
+	"webtls-remove": "webtls", "webtls-on": "webtls", "webtls-off": "webtls",
 }
 
 // sectionOf is the section a form's answer is shown in.

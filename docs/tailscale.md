@@ -171,6 +171,22 @@ It can never lock you out:
 The setting belongs to the device: it is never in an exported settings file, and restoring a file
 neither turns it on nor off. On a Dot, which has no Tailscale, there is no such switch.
 
+### Packets for the tailnet address from the home network
+
+Linux accepts a packet addressed to any of its own addresses on any interface. So a host on the same
+Wi-Fi could send packets for this device's tailnet address to its Wi-Fi interface, and the device would
+see a connection that reached a tailnet address. While a tailnet is up, the daemon has its firewall drop
+what is addressed to the device's own tailnet addresses and did not arrive on a tailnet interface
+(`tailscale*`, `netbird*`) or on the device itself (`lo`). It is a chain of its own,
+`TECHO5-TSGUARD`, for IPv4 and IPv6, made when the daemon starts and when the addresses change, and
+removed with the tailnet. It is kept the first rule of INPUT: the daemon looks each minute (the other
+firewall doors insert at the top too) and puts it back, and a guard that could not be built in full is
+not kept, and is tried again. Only the device's own tailnet addresses are matched, never the whole
+100.64.0.0/10 range, so a home numbered in that range is not touched; Tailscale's and NetBird's own
+traffic arrives on their interfaces and passes. A device with no tailnet interface (userspace
+networking) has no such rules. Tailscale's own firewall rule, as far as we know, matches tailnet-range *sources* that do not come in
+on its interface, which is a different packet; this has not been checked on a device.
+
 ## Access rules
 
 Without rules of your own, every device on your tailnet can reach those three ports. These rules let

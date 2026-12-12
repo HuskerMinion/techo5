@@ -258,6 +258,8 @@ var registered = []string{
 	"settings_lock",
 	"settings_sharing",
 	"setup_asking",
+	"setup_https",
+	"setup_https_state",
 	"setup_let_in",
 	"setup_page",
 	"sleep_timer",

@@ -113,6 +113,7 @@ var findKeywords = map[string][]string{
 	"tailnetonly": {"vpn", "tailnet", "away", "private", "lan"},
 	"netbird":     {"vpn", "away"},
 	"ownca":       {"certificate", "https", "tls", "ssl", "pem", "x509", "ca"},
+	"webtls":      {"https", "tls", "ssl", "certificate", "pem", "key", "encrypt", "redirect", "let's encrypt"},
 
 	"lock":   {"pin", "lock", "code"},
 	"baby":   {"monitor"},
