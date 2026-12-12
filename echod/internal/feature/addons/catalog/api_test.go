@@ -1216,3 +1216,90 @@ func TestAudioPlayVersion(t *testing.T) {
 		t.Errorf("read where audio1 is unknown as %+v", a)
 	}
 }
+
+// screen.standin (standin1) requires api1, screen1 and standin1, needs screen, is not for a Dot, and
+// goes with "stands_in", which names only pages an add-on can stand in for ("weather"); addon.json
+// says the same, and its stands_in matches the catalog's.
+func TestScreenStandInVersion(t *testing.T) {
+	if !slices.Contains(Features, addonapi.LevelStandin1) {
+		t.Fatalf("Features does not include %q", addonapi.LevelStandin1)
+	}
+	standin := func(v *Version) {
+		v.Capabilities = append(v.Capabilities, addonapi.CapScreen, addonapi.CapScreenStandIn)
+		v.Requires = append(v.Requires, addonapi.LevelScreen1, addonapi.LevelStandin1)
+		v.StandsIn = []string{addonapi.StandInWeather}
+		v.MinTECHO5["spot"] = "v1.7.0"
+	}
+	c := valid()
+	a := meals()
+	standin(&a.Versions[0])
+	c.Addons = append(c.Addons, a)
+	b, _ := json.Marshal(c)
+	if _, err := ParseKnown(b); err != nil {
+		t.Fatalf("a screen.standin version: %v", err)
+	}
+	for name, change := range map[string]func(v *Version){
+		"names dot": func(v *Version) { v.MinTECHO5["dot"] = "v1.7.0" },
+		"without screen": func(v *Version) {
+			v.Capabilities = slices.DeleteFunc(v.Capabilities, func(c string) bool { return c == addonapi.CapScreen })
+			v.Requires = []string{addonapi.LevelAPI1, addonapi.LevelStandin1}
+		},
+		"no standin1 in requires": func(v *Version) {
+			v.Requires = []string{addonapi.LevelAPI1, addonapi.LevelScreen1}
+		},
+		"no stands_in":        func(v *Version) { v.StandsIn = nil },
+		"stands in for clock": func(v *Version) { v.StandsIn = []string{"clock"} },
+		"weather twice":       func(v *Version) { v.StandsIn = []string{"weather", "weather"} },
+		"stands_in without screen.standin": func(v *Version) {
+			v.Capabilities = slices.DeleteFunc(v.Capabilities, func(c string) bool { return c == addonapi.CapScreenStandIn })
+		},
+	} {
+		c := valid()
+		a := meals()
+		standin(&a.Versions[0])
+		change(&a.Versions[0])
+		c.Addons = append(c.Addons, a)
+		b, _ := json.Marshal(c)
+		if _, err := ParseKnown(b); err == nil {
+			t.Errorf("%s: taken", name)
+		}
+	}
+
+	// A device built before standin1 skips the version rather than refusing the catalog.
+	was := Features
+	Features = slices.DeleteFunc(slices.Clone(Features), func(f string) bool { return f == addonapi.LevelStandin1 })
+	got, err := Parse(b)
+	Features = was
+	if err != nil {
+		t.Fatalf("refused where standin1 is unknown: %v", err)
+	}
+	if a, _ := got.Find("meals"); !a.NeedsNewer() {
+		t.Errorf("read where standin1 is unknown as %+v", a)
+	}
+
+	// addon.json.
+	for name, m := range map[string]string{
+		"stands_in without screen.standin": strings.Replace(mealsManifest, `"entities"]`, `"entities","screen"],"stands_in":["weather"]`, 1),
+		"screen.standin without stands_in": strings.Replace(mealsManifest, `"entities"]`, `"entities","screen","screen.standin"]`, 1),
+		"stands in for clock":              strings.Replace(mealsManifest, `"entities"]`, `"entities","screen","screen.standin"],"stands_in":["clock"]`, 1),
+		"screen.standin without screen":    strings.Replace(mealsManifest, `"entities"]`, `"entities","screen.standin"],"stands_in":["weather"]`, 1),
+	} {
+		if _, err := ParseManifest([]byte(m)); err == nil {
+			t.Errorf("manifest %s: taken", name)
+		}
+	}
+	with := strings.Replace(mealsManifest, `"entities"]`, `"entities","screen","screen.standin"],"stands_in":["weather"]`, 1)
+	man, err := ParseManifest([]byte(with))
+	if err != nil {
+		t.Fatalf("manifest with stands_in: %v", err)
+	}
+	mv := mealsVersion("0.1.0")
+	mv.Capabilities = append(mv.Capabilities, addonapi.CapScreen, addonapi.CapScreenStandIn)
+	if err := man.Matches("meals", mv, "arm"); err == nil {
+		t.Error("a manifest standing in for weather matched an entry with no stands_in")
+	}
+	mv.StandsIn = []string{addonapi.StandInWeather}
+	if err := man.Matches("meals", mv, "arm"); err != nil {
+		t.Errorf("manifest matching screen.standin entry: %v", err)
+	}
+}

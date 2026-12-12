@@ -71,6 +71,15 @@ type ScreenChoices struct {
 	// come and go with it (display/addon_skin.go).
 	SkinList func() []string
 
+	// WeatherPages are the choices for Weather page (standin1, display/addon_standin.go): "TECHO5"
+	// first, then each installed add-on that stands in for the forecast page, by name, with the one in
+	// force and how to choose one (which saves it and tells Home Assistant). The row is shown only
+	// while there is an add-on to choose; by name, as add-ons can come and go between the page being
+	// drawn and saved.
+	WeatherPages      func() []string
+	WeatherPageNow    func() string
+	ChooseWeatherPage func(string)
+
 	// Fonts are the fonts the screen's words can be drawn in, with the one in force and how to choose
 	// one (which tells Home Assistant too). Evaluated on each render and save so newly uploaded fonts of
 	// the owner's own appear right away (#839).
@@ -243,6 +252,15 @@ func screenSection(w http.ResponseWriter, token string) {
 		}
 		fmt.Fprintf(w, `</select><input type="hidden" name="was_skin" value="%s">
 	 <p class="note">%s</p>`, html.EscapeString(now), tr("web_screen_skin_note"))
+	}
+	if pages := s.weatherPages(); len(pages) > 1 {
+		fmt.Fprintf(w, `<label for="weatherpage">%s</label><select id="weatherpage" name="weatherpage">`, tr("web_screen_weather_page"))
+		now := s.WeatherPageNow()
+		for _, l := range pages {
+			fmt.Fprintf(w, `<option value="%s"%s>%s</option>`, html.EscapeString(l), selected(l == now), html.EscapeString(l))
+		}
+		fmt.Fprintf(w, `</select><input type="hidden" name="was_weatherpage" value="%s">
+	 <p class="note">%s</p>`, html.EscapeString(now), tr("web_screen_weather_page_note"))
 	}
 	places := strings.Join(config.Get().Screen.WorldClocks, ", ")
 	fmt.Fprintf(w, `<div class="worldonly"><label for="world">%s</label>
@@ -788,6 +806,17 @@ func saveScreen(r *http.Request) string {
 			sk = v
 		}
 	}
+	wp := ""
+	if vals, sent := r.PostForm["weatherpage"]; sent && s.WeatherPageNow != nil && s.ChooseWeatherPage != nil {
+		// By name, as the skin is: the page the form offered, never one that has come to its place.
+		v := vals[0]
+		if was, ok := r.PostForm["was_weatherpage"]; !ok || v != was[0] {
+			if !slices.Contains(s.weatherPages(), v) {
+				return tr("web_screen_not_a_weather_page")
+			}
+			wp = v
+		}
+	}
 	tap := -1
 	if len(s.Taps) > 0 {
 		t, err := strconv.Atoi(r.PostFormValue("clocktap"))
@@ -845,6 +874,9 @@ func saveScreen(r *http.Request) string {
 	}
 	if sk != "" && sk != s.SkinNow() {
 		s.ChooseSkin(sk)
+	}
+	if wp != "" && wp != s.WeatherPageNow() {
+		s.ChooseWeatherPage(wp)
 	}
 	if tap >= 0 && tap != s.TapNow() {
 		s.ChooseTap(tap)
@@ -937,6 +969,14 @@ func (s *ScreenChoices) styleNames() []string {
 		return s.StyleList()
 	}
 	return s.Styles
+}
+
+// weatherPages is Weather page's choices now, or none where the screen does not offer it.
+func (s *ScreenChoices) weatherPages() []string {
+	if s.WeatherPages == nil || s.WeatherPageNow == nil || s.ChooseWeatherPage == nil {
+		return nil
+	}
+	return s.WeatherPages()
 }
 
 // skinNames is the skins on offer now: SkinList's, or Skins where it is not set.

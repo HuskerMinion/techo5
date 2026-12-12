@@ -53,6 +53,11 @@ type Manifest struct {
 	// whether the device draws a small time over the face. Only with the screen.face capability.
 	Face *addonapi.FaceOptions `json:"face,omitempty"`
 
+	// StandsIn ("standin1") names the device's pages the add-on's page can stand in for, when the
+	// owner chooses it: for now only "weather" (addonapi.StandInPages). Only with the screen.standin
+	// capability, which needs it; its catalog entry says the same (Version.StandsIn).
+	StandsIn []string `json:"stands_in,omitempty"`
+
 	// Looks ("look1") declares that the add-on sends picture-layout canvas blocks on its home face
 	// (screen.face) or full-screen page (screen.full). Only with screen.face or screen.full, and its
 	// catalog entry says the same (Version.Looks), which infers "look1" in requires.
@@ -123,6 +128,13 @@ func (m Manifest) Valid() error {
 		return errors.New(`addon.json: "face" is for an add-on with the screen.face capability`)
 	case m.Looks && !slices.Contains(m.Capabilities, addonapi.CapScreenFace) && !slices.Contains(m.Capabilities, addonapi.CapScreenFull):
 		return fmt.Errorf(`addon.json: "looks" is for an add-on with %s or %s`, addonapi.CapScreenFace, addonapi.CapScreenFull)
+	case len(m.StandsIn) > 0 && !slices.Contains(m.Capabilities, addonapi.CapScreenStandIn):
+		return fmt.Errorf(`addon.json: "stands_in" is for an add-on with the %s capability`, addonapi.CapScreenStandIn)
+	case slices.Contains(m.Capabilities, addonapi.CapScreenStandIn) && len(m.StandsIn) == 0:
+		return fmt.Errorf(`addon.json: the %s capability needs "stands_in", the pages it stands in for`, addonapi.CapScreenStandIn)
+	}
+	if err := addonapi.ValidStandsIn(m.StandsIn); err != nil {
+		return fmt.Errorf("addon.json: %w", err)
 	}
 	for _, a := range append(append([]string(nil), m.Command[1:]...), m.Args...) {
 		if strings.ContainsRune(a, 0) {
@@ -183,6 +195,9 @@ func (m Manifest) Matches(id string, v Version, arch string) error {
 		return errors.New("addon.json and the catalog differ on whether its tile is in the drawer")
 	case m.Looks != v.Looks:
 		return errors.New("addon.json and the catalog differ on whether it uses picture layouts (looks)")
+	case !sameSet(m.StandsIn, v.StandsIn):
+		return fmt.Errorf("addon.json stands in for other pages (%s) than the catalog lists (%s)",
+			listOrNone(m.StandsIn), listOrNone(v.StandsIn))
 	case !Same(m.Ports, v.Ports):
 		return errors.New("addon.json asks for other ports than the catalog lists")
 	case m.API != v.API:
@@ -368,6 +383,11 @@ func ValidCapabilities(caps []string) error {
 		if slices.Contains(caps, addonapi.CapPanel) {
 			return fmt.Errorf("the capability %s cannot go with %s", addonapi.CapScreenFace, addonapi.CapPanel)
 		}
+	}
+	// A stand-in page is the add-on's page brought up where the device would put up its own, so it
+	// needs a page (screen).
+	if slices.Contains(caps, addonapi.CapScreenStandIn) && !slices.Contains(caps, addonapi.CapScreen) {
+		return fmt.Errorf("the capability %s needs %s", addonapi.CapScreenStandIn, addonapi.CapScreen)
 	}
 	return nil
 }

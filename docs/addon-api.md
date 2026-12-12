@@ -106,6 +106,7 @@ Each is one line on the consent screen, word for word:
 | `screen` | Shows a page of its own under the Add-ons tab, and a small card over the clock, which may stay over the night clock, dimmed. | `scene.set`, `scene.patch`, `screen.open`, `screen.close`, `card.clear`, `image.put`, `image.drop` (stage 2, requires `screen1`) |
 | `screen.full` | Can show its page on the whole screen, without the name bar; the × in its corner and a swipe down from the top always leave it. | none: its page is drawn on the whole screen (requires `screen1` and `page1`; only beside `screen`, never with `screen.hold`; not on the Dots) |
 | `screen.face` | Can be chosen as the home screen, shown instead of the clock when nothing else is on the screen. | `face.status`; the `face.state` event (requires `screen1` and `face1`; only beside `screen`, never with `screen.hold` or `panel`; the Shows and the Spot; refused on the Dots) |
+| `screen.standin` | Can show its page in place of TECHO5's forecast page, if you choose it. | the `page.show` and `page.hide` events; `screen.open` in answer to `page.show` (requires `screen1` and `standin1`; only beside `screen`, with `"stands_in"`; the Shows and the Spot; refused on the Dots) |
 | `screen.hold` | **Holds the screen on its page when Home Assistant asks, with touches going only to its page and swipes nowhere; hold both volume buttons for 5 seconds or use this page to end it.** | `screen.hold`, `screen.release` (requires `screen1` and `hold1`; only beside `screen` and a command or `switch` entity; not on the Dots or the Skylight Calendar 15) |
 | `panel` | **Takes the whole screen to run its own display, receiving touches and playing audio through this device; swipe down from the top edge, hold both volume buttons for 5 seconds, or use this page to leave it.** | `panel.take`, `panel.release`; `panel.state`, `panel.touch`, `panel.key`, `panel.input` events and `audio.sock` (requires `screen1` and `panel1`; only beside `screen`; not on the Dots) |
 | `turn.style` | Adds its own look for voice turns, on the screen or the light ring, shown while you talk to this device. It never sees what is said. | `turn.frame`, `turn.pack`, `turn.clear` (requires `turn1`; the screen look on the Shows and the Spot, the ring look on the Dots) |
@@ -1426,6 +1427,65 @@ When `addon.json` grants `screen.face`, `-png page.png` also writes `page-face.p
 name bar, no ×, and the small time overlay when `"face": {"time": true}` is set) each time the page
 changes. From the keyboard, `face shown`, `face preempted`, `face night`, `face off` and
 `face unchosen` move the home face between states and send `face.state`.
+
+## Stand-in pages (`standin1`)
+
+An add-on with `screen.standin` can stand in for one of TECHO5's own pages, for now only the forecast
+page, when the owner chooses it. Its `addon.json` names the pages in `"stands_in"`, and every installed
+add-on that names `"weather"` is offered on **Weather page** (the setup page's Screen section and Home
+Assistant's `select.<device>_weather_page`) as `"Name (Add-on)"` after **TECHO5**, stored as
+`weather_page` = `"addon:<id>"`. The select is there only while such an add-on is installed; removing
+the add-on, or taking `screen.standin` back, sets it back to TECHO5. An add-on never chooses itself.
+
+A version that uses it declares `"api": 1`, `"capabilities": ["screen", "screen.standin"]` and
+`"stands_in": ["weather"]` in `addon.json`, repeats all three in its catalog entry with `"screen1"` and
+`"standin1"` beside `"api1"` in `"requires"`, and names `"show"`, `"spot"`, or both in `min_techo5`, never
+`"dot"`. The catalog refuses `screen.standin` without `stands_in`, `stands_in` without the capability,
+any page other than `"weather"`, and either on the Dots.
+
+```json
+{"version": "0.3.0", "requires": ["api1", "screen1", "standin1"], "api": 1,
+ "capabilities": ["screen", "screen.standin"], "stands_in": ["weather"],
+ "min_techo5": {"show": "v1.6.73"}, "...": "the rest as for any version"}
+```
+
+### When the page comes up
+
+With an add-on chosen, the device sends it `page.show` (on `Events`) instead of putting its forecast
+page up, in three places:
+
+- a weather question, once the answer is done (`"why": "question"`);
+- the assistant asking for the weather or radar page, the same path (`"why": "question"`);
+- a tap on the clock's weather (`"why": "tap"`).
+
+Everything else that puts the forecast up (a Home Assistant action, the settings sheet, weather alerts)
+stays TECHO5's, and the radar and alerts stay with TECHO5.
+
+```json
+{"page": "weather", "why": "question", "radar": false, "entity": "weather.home", "day": null, "place": null}
+```
+
+`radar` asks for the rain map rather than the forecast: an add-on without one opens nothing, and the
+device shows its own. `entity` is the device's **Weather source**, so the page shows the forecast the
+clock does. `day` and `place` are reserved and `null` for now; ignore fields you do not know.
+
+For `addonapi.StandInOpenWindow` (5 seconds) after `page.show`, the add-on may `screen.open` its page
+once without a person's ask and without counting against its open rate. Then:
+
+- **Fallback**: if the add-on is not running or connected, or has not opened its page within
+  `addonapi.StandInFallback` (2 seconds), the device puts its own page up. The screen is never left as
+  it was after a question.
+- **Closing**: a page brought up by a question closes after `addonapi.StandInQuestionShow` (30 seconds)
+  without a touch, as the forecast page does; a touch starts the time again. A page brought up by a tap
+  stays until it is closed.
+- **`page.hide`** (`{"page": "weather"}`) goes to the add-on when the page it put up leaves the screen:
+  closed, timed out, or outranked by anything that outranks an add-on's page. It can stop drawing then.
+
+### Testing a stand-in page with the fake daemon
+
+When `addon.json` grants `screen.standin`, `standin question`, `standin question radar` and
+`standin tap` send `page.show`, and the fake says whether the add-on opened its page within the 2
+seconds or a device would have shown its own; `standin hide` sends `page.hide`.
 
 ## The device's radio (`radio1`)
 

@@ -127,12 +127,22 @@ type screenState struct {
 	homeAskedAt  time.Time
 	tappedAt     time.Time
 	askedInVoice bool
+	// standinAt is when the device sent page.show (ShowStandIn, standin1): for
+	// addonapi.StandInOpenWindow after it the add-on may screen.open its page once, without counting
+	// against the opens bucket, since the device asked for it.
+	standinAt time.Time
 }
 
 const maxVoiceAskHold = 30 * time.Second
 
 func (sc *screenState) clearAsked() {
 	sc.askedAt, sc.homeAskedAt, sc.tappedAt, sc.askedInVoice = time.Time{}, time.Time{}, time.Time{}, false
+	sc.standinAt = time.Time{}
+}
+
+// standinOpen is whether page.show was sent within addonapi.StandInOpenWindow of now.
+func (sc *screenState) standinOpen(now time.Time) bool {
+	return !sc.standinAt.IsZero() && now.Sub(sc.standinAt) >= 0 && now.Sub(sc.standinAt) <= addonapi.StandInOpenWindow
 }
 
 // stopFacePatchLocked stops any active face patch timer, bumps its generation so a timer already
@@ -403,12 +413,16 @@ func (s *Server) screenOp(c *conn, req addonapi.Request) (any, error) {
 		s.mu.Lock()
 		now := s.Now()
 		has := a.screen.page != nil
-		asked := a.screen.askedOpen(now, inVoice)
+		standin := a.screen.standinOpen(now)
+		asked := a.screen.askedOpen(now, inVoice) || standin
 		holding := s.holdingLocked()
 		owner := s.panelOwnerLocked()
 		otherHolds := (holding != "" && holding != a.grant.ID) || (owner != "" && owner != a.grant.ID) || s.panelTaking != ""
-		ok := has && asked && !otherHolds && a.screen.opens.take(now)
+		// The device asked for the page (page.show): that open is not the add-on's own, and does not
+		// count against its bucket.
+		ok := has && asked && !otherHolds && (standin || a.screen.opens.take(now))
 		if ok {
+			a.screen.standinAt = time.Time{}
 			// Used up: one person's action brings the page up once, and consumes any Home Assistant
 			// ask with it so one command cannot run screen.open and screen.hold too; tappedAt stays
 			// so a card tap that opens the page and starts media can still answer both.

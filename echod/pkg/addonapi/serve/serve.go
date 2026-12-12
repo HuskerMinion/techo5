@@ -88,6 +88,9 @@ type Grant struct {
 	// Looks is true when addon.json sets "looks": true (look1), allowing canvas root blocks on a
 	// home face (screen.face) or full-screen page (screen.full).
 	Looks bool
+	// StandsIn names the device's pages the add-on stands in for, as addon.json's "stands_in" says
+	// beside screen.standin (standin1): page.show is sent for these only.
+	StandsIn []string
 }
 
 // Has is whether the grant includes the capability.

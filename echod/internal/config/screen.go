@@ -143,6 +143,12 @@ type Screen struct {
 	// "stack" or "overlap" (display/clock_style.go). The night clock keeps its own look.
 	ClockStyle string `json:"clock_style,omitempty"`
 
+	// WeatherPage is the page put up for the weather (after a weather question, when the assistant
+	// asks for the weather or radar page, and on a tap of the clock's weather): empty for the device's
+	// own forecast page, or "addon:<id>" for an installed add-on that stands in for it (screen.standin,
+	// standin1, display/addon_standin.go). It is reset to empty when that add-on is removed.
+	WeatherPage string `json:"weather_page,omitempty"`
+
 	// IdleScreen is the custom screen that stands in for the clock while nothing else is on the
 	// screen: empty for the clock itself, or a custom screen's name (display/custom_screens.go). A name
 	// this device does not have is the clock.
@@ -489,6 +495,10 @@ func (w ScreenWriter) TextSize(v int) error {
 
 func (w ScreenWriter) ClockStyle(v string) error {
 	return w.st.Update(func(c *Config) { c.Screen.ClockStyle = v })
+}
+
+func (w ScreenWriter) WeatherPage(v string) error {
+	return w.st.Update(func(c *Config) { c.Screen.WeatherPage = v })
 }
 
 func (w ScreenWriter) IdleScreen(v string) error {

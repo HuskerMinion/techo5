@@ -55,6 +55,9 @@ type addonUI struct {
 	faceDueTimer  *time.Timer
 	frameFace     addonFaceFrame
 	shownFace     addonFaceFrame
+
+	// standin is the page.show last sent for a stand-in page (addon_standin.go).
+	standin standinUI
 }
 
 // addonChangedKey is one block of an add-on's page or card.
@@ -707,13 +710,26 @@ func (k addonSink) Close(id string) {
 // on what an earlier tap allowed.
 func (d *Display) closeAddon() {
 	d.mu.Lock()
+	id := d.closeAddonLocked()
+	d.mu.Unlock()
+	addonLeft(id)
+	d.wake()
+}
+
+// closeAddonLocked takes the add-on's page down, and returns whose it was for addonLeft once
+// Display.mu is let go. Under Display.mu.
+func (d *Display) closeAddonLocked() string {
 	id := d.addon.page
 	d.addon.page = ""
-	d.mu.Unlock()
+	return id
+}
+
+// addonLeft tells add-on id its page was put away, so it does not bring it straight back on what an
+// earlier tap or ask allowed; nothing for "".
+func addonLeft(id string) {
 	if h := addonHost(); h != nil && id != "" {
 		h.Left(id)
 	}
-	d.wake()
 }
 
 // addonFrameBegin starts a frame's account of what of the add-ons is in view; addonSettle tells each
@@ -742,6 +758,7 @@ func (d *Display) addonSettle() {
 	wasPage, wasCard := d.addon.shownPage, d.addon.shownCard
 	d.addon.shownPage, d.addon.shownCard = page, card
 	d.mu.Unlock()
+	d.standinSettle(page.id, time.Now())
 	if wasPage.id != page.id {
 		if wasPage.id != "" {
 			h.Shown(wasPage.id, addonapi.OnPage, false)

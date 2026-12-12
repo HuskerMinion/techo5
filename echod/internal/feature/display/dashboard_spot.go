@@ -92,7 +92,9 @@ func (d *Display) dashboardAsked(up bool) {
 		d.dash, d.dashHeld, d.dashTouched, d.dashAwayUntil = true, !secondary, time.Now(), time.Time{}
 		// As on the Show: a dashboard asked for now wins over the forecast a weather answer arms (#903).
 		d.weatherArmed, d.weatherUntil = false, time.Time{}
+		st, closed := d.standinDropLocked() // and over an add-on's page standing in for it
 		d.mu.Unlock()
+		d.standinDropped(st, closed)
 		d.wake()
 		return
 	}

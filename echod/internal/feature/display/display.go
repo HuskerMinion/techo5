@@ -158,6 +158,8 @@ type Display struct {
 	clockStyleSel *esphome.Select
 	// idleScreenSel is Idle screen, the clock or a custom screen in its place (custom_screens.go).
 	idleScreenSel *esphome.Select
+	// weatherPageSel is Weather page, TECHO5's forecast page or an add-on's (addon_standin.go).
+	weatherPageSel *esphome.Select
 	// fontSel is Screen font, the font of every word the screen draws (font.go).
 	fontSel    *esphome.Select
 	fontOpts   *component.Options
@@ -634,13 +636,15 @@ func build() *Display {
 	d.clockStyleSel = clockStyleSelect(d)
 	d.addonFaceStart(component.NewOptions(d.clockStyleSel))
 	d.idleScreenSel = idleScreenSelect(d)
+	d.standinStart()
 	d.fontSel, d.fontOpts = fontSelect(d)
 	fonts.Changed.Listen(func(struct{}) { d.syncFonts(); d.wake() })
 	d.textSizeSel = textSizeSelect(d)
 	setup.SetScreen(&setup.ScreenChoices{Todo: true, Styles: clockStyleOptions(), Current: clockStyleIndex, Choose: d.setClockStyle,
 		StyleList: clockStyleOptions, StyleNow: func() string { return clockStyleChosen().label },
-		ChooseStyle: func(l string) { d.setClockStyleNamed(l) },
-		Skins:       skinOptions(), SkinList: skinOptions, SkinNow: func() string { return skinChosen().label }, ChooseSkin: func(l string) {
+		ChooseStyle:  func(l string) { d.setClockStyleNamed(l) },
+		WeatherPages: weatherPageLabels, WeatherPageNow: weatherPageNow, ChooseWeatherPage: d.setWeatherPage,
+		Skins: skinOptions(), SkinList: skinOptions, SkinNow: func() string { return skinChosen().label }, ChooseSkin: func(l string) {
 			if setSkinNamed(d.skinSl, l) {
 				d.wake()
 			}
@@ -831,6 +835,9 @@ func (d *Display) Entities() []esphome.Entity {
 	}
 	if len(offeredScreens()) > 0 {
 		ents = append(ents, d.idleScreenSel)
+	}
+	if weatherPageOffered() {
+		ents = append(ents, d.weatherPageSel)
 	}
 	return ents
 }
@@ -1133,6 +1140,8 @@ func (d *Display) lux(float64) {
 // records and wakes the loop.
 func (d *Display) changed(s voice.State) {
 	goHome := false
+	var standin standinUI
+	standinClosed := ""
 	d.mu.Lock()
 	newHeard := s.Heard != "" && s.Heard != d.view.Heard
 	newTurn := s.Phase == "listening" && d.view.Phase != "listening"
@@ -1161,6 +1170,7 @@ func (d *Display) changed(s voice.State) {
 		// holding the now-playing page.
 		if aboutGoingHome(s.Heard) {
 			d.weatherArmed, d.weatherUntil = false, time.Time{}
+			standin, standinClosed = d.standinDropLocked() // an add-on's page in the forecast's place too
 			d.calUntil, d.calDetail = time.Time{}, nil
 			d.closeAlert()
 			d.sheet, d.quiet = false, true
@@ -1174,9 +1184,14 @@ func (d *Display) changed(s voice.State) {
 	}
 	if s.Phase == "idle" && d.weatherArmed {
 		d.weatherArmed = false
-		d.weatherUntil = time.Now().Add(weatherShow)
+		// An add-on chosen for the weather page (addon_standin.go) puts its page up instead, and the
+		// forecast comes up only if it does not.
+		if !d.standinWeatherLocked(standinWhyQuestion, d.radar, d.showWeatherAnswered) {
+			d.weatherUntil = time.Now().Add(weatherShow)
+		}
 	}
 	d.mu.Unlock()
+	d.standinDropped(standin, standinClosed)
 	if goHome {
 		dashboard.Get().ClearOverride()
 	}
@@ -1975,7 +1990,9 @@ func (d *Display) gesture(g touch.Gesture) {
 		// sits in the top band, so it is looked for before that band's rule below.
 		if idle && !weatherUp && !overButtons && d.r != nil && d.r.weatherTapped(image.Pt(g.X, g.Y)) {
 			slog.Info("screen: forecast by touch")
-			d.ShowWeather(false)
+			if !d.standinWeather(standinWhyTap, false, func() { d.ShowWeather(false) }) {
+				d.ShowWeather(false)
+			}
 			return
 		}
 		// The running timers on the clock open Alarms & Timers, which lists every one (D#850).
@@ -2419,6 +2436,14 @@ func (d *Display) showSheet(on bool) {
 	d.mu.Unlock()
 	slog.Info("settings sheet", "open", on)
 	d.wake()
+}
+
+// showWeatherAnswered puts the forecast or rain map up for a question answered, when the add-on chosen
+// for the weather page did not (addon_standin.go): d.radar is as the question left it.
+func (d *Display) showWeatherAnswered() {
+	d.mu.Lock()
+	d.weatherUntil = time.Now().Add(weatherShow)
+	d.mu.Unlock()
 }
 
 // ShowWeather puts the weather page up, the forecast or the rain map, as a question would.

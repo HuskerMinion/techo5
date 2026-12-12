@@ -28,6 +28,16 @@ func (f fakeScreen) CardChanged(id string) {
 }
 
 func (f fakeScreen) Open(id string) {
+	f.d.mu.Lock()
+	for_ := !f.d.standinAt.IsZero() && !f.d.standinOpened && time.Since(f.d.standinAt) <= addonapi.StandInFallback
+	if for_ {
+		f.d.standinOpened = true
+	}
+	took := time.Since(f.d.standinAt).Round(time.Millisecond)
+	f.d.mu.Unlock()
+	if for_ {
+		f.d.say("the add-on opened its page for page.show after %s, in time", took)
+	}
 	f.d.say("brings the page up")
 	f.d.srv.Shown(id, addonapi.OnPage, true)
 }

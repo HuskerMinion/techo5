@@ -154,6 +154,8 @@ type Display struct {
 	clock  *esphome.Select
 	// clockStyleSel is Clock style, how the clock looks all day (clock_style.go).
 	clockStyleSel *esphome.Select
+	// weatherPageSel is Weather page, TECHO5's weather face or an add-on's page (addon_standin.go).
+	weatherPageSel *esphome.Select
 	// clockPos is Clock position, the clock across the middle or at the foot (clock_layout_spot.go).
 	clockPos *esphome.Select
 	// fontSel is Screen font, the font of every word the screen draws (font.go).
@@ -445,14 +447,16 @@ func build() *Display {
 	firstrun.OnClock(func(on bool) { setClockFormat(d.clock, on, config.Get().Screen.NoAMPM); d.wake() })
 	d.clockStyleSel = clockStyleSelect(d)
 	d.addonFaceStart(component.NewOptions(d.clockStyleSel))
+	d.standinStart()
 	d.clockPos = clockPositionSelect(d.wake)
 	d.fontSel, d.fontOpts = fontSelect(d)
 	fonts.Changed.Listen(func(struct{}) { d.syncFonts(); d.wake() })
 	d.textSizeSel = textSizeSelect(d)
 	setup.SetScreen(&setup.ScreenChoices{Styles: clockStyleOptions(), Current: clockStyleIndex, Choose: d.setClockStyle,
 		StyleList: clockStyleOptions, StyleNow: func() string { return clockStyleChosen().label },
-		ChooseStyle: func(l string) { d.setClockStyleNamed(l) },
-		Skins:       skinOptions(), SkinList: skinOptions, SkinNow: func() string { return skinChosen().label }, ChooseSkin: func(l string) {
+		ChooseStyle:  func(l string) { d.setClockStyleNamed(l) },
+		WeatherPages: weatherPageLabels, WeatherPageNow: weatherPageNow, ChooseWeatherPage: d.setWeatherPage,
+		Skins: skinOptions(), SkinList: skinOptions, SkinNow: func() string { return skinChosen().label }, ChooseSkin: func(l string) {
 			if setSkinNamed(d.skinSl, l) {
 				d.wake()
 			}
@@ -573,8 +577,12 @@ func (d *Display) timerStyleSel() *esphome.Select { return nil }
 func (d *Display) skinSel() *esphome.Select { return d.skinSl }
 
 func (d *Display) Entities() []esphome.Entity {
-	return []esphome.Entity{d.light, d.power, d.roomSw, d.auto, d.clock, d.clockStyleSel, d.clockPos, d.camTime, d.answerTime, d.turnStyle, d.skinSl, d.callBtn, d.micOffSw, d.saverBtn, d.saverHideBtn, d.weatherFx, d.muteRing, d.camDot, d.idleRing, d.lang, d.styleSwipeSw, d.volumeSwipeSw, d.clockTap, d.fontSel, d.textSizeSel,
+	ents := []esphome.Entity{d.light, d.power, d.roomSw, d.auto, d.clock, d.clockStyleSel, d.clockPos, d.camTime, d.answerTime, d.turnStyle, d.skinSl, d.callBtn, d.micOffSw, d.saverBtn, d.saverHideBtn, d.weatherFx, d.muteRing, d.camDot, d.idleRing, d.lang, d.styleSwipeSw, d.volumeSwipeSw, d.clockTap, d.fontSel, d.textSizeSel,
 		d.nightHours, d.nightStart, d.nightEnd, d.weekendStart, d.weekendEnd, d.nightMode, d.atNight, d.nightStyle, d.glowLevel, d.nightInfoSw}
+	if weatherPageOffered() {
+		ents = append(ents, d.weatherPageSel)
+	}
+	return ents
 }
 
 // Restore lights the panel the way it was left.
@@ -770,6 +778,8 @@ func (d *Display) lux(float64) {
 
 func (d *Display) changed(s voice.State) {
 	goHome := false
+	var standin standinUI
+	standinClosed := ""
 	d.mu.Lock()
 	newHeard := s.Heard != "" && s.Heard != d.view.Heard
 	newTurn := s.Phase == "listening" && d.view.Phase != "listening"
@@ -800,6 +810,7 @@ func (d *Display) changed(s voice.State) {
 			// Back to the clock: whatever is up comes down, and music stops rather than holding the
 			// now-playing face.
 			d.weatherArmed, d.quiet, d.radar, d.radioCue = false, true, false, time.Time{}
+			standin, standinClosed = d.standinDropLocked() // an add-on's page in the weather face's place too
 			d.dash = false
 			d.closeAlert()
 			if d.menuOpen {
@@ -813,13 +824,14 @@ func (d *Display) changed(s voice.State) {
 	}
 	if s.Phase == "idle" && d.weatherArmed {
 		d.weatherArmed = false
-		if !d.menuOpen || d.menuMode == modeWeather {
-			d.openMenu(modeWeather, "")
-			d.weatherUntil = time.Now().Add(weatherShow)
-			d.closeAlert() // the forecast or the rain map asked for comes up over an alert
+		// An add-on chosen for the weather page (addon_standin.go) puts its page up instead, and the
+		// weather face comes up only if it does not.
+		if !d.standinWeatherLocked(standinWhyQuestion, d.radar, d.showWeatherAnswered) {
+			d.showWeatherAnsweredLocked()
 		}
 	}
 	d.mu.Unlock()
+	d.standinDropped(standin, standinClosed)
 	if goHome {
 		dashboard.Get().ClearOverride()
 	}
@@ -2288,6 +2300,20 @@ func (d *Display) Screenshot() *image.RGBA {
 
 // popupSettingsChanged: the Spot has no event pop-ups yet.
 func (d *Display) popupSettingsChanged() {}
+
+// showWeatherAnsweredLocked puts the weather face up for a question answered, the forecast or the rain
+// map as d.radar says, unless another face is open. Under d.mu.
+func (d *Display) showWeatherAnsweredLocked() {
+	if !d.menuOpen || d.menuMode == modeWeather {
+		d.openMenu(modeWeather, "")
+		d.weatherUntil = time.Now().Add(weatherShow)
+		d.closeAlert() // the forecast or the rain map asked for comes up over an alert
+	}
+}
+
+// showWeatherAnswered is showWeatherAnsweredLocked taking d.mu, for an add-on that did not open its
+// page (addon_standin.go).
+func (d *Display) showWeatherAnswered() { d.locked(d.showWeatherAnsweredLocked) }
 
 // showPageSpot is the voice assistant putting a face up (feature/assistant): the forecast or the rain
 // map once the answer has been said, as a question about the weather does, or the calendar.

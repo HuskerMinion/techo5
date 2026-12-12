@@ -243,6 +243,7 @@ func (d *Display) openAddon(id, name string) {
 		d.addon.scrolls = [maxSceneLists]int{}
 	}
 	d.addon.page, d.addon.name, d.addon.touched = id, name, time.Now()
+	d.standinOpenedLocked(id, d.addon.touched)
 	d.drawer, d.drawerPick, d.appsPop = false, "", false
 	d.mu.Unlock()
 	slog.Info("add-on page up", "addon", id)

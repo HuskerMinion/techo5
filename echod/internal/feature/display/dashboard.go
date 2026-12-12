@@ -147,8 +147,12 @@ func (d *Display) dashboardAsked(up bool) {
 		// A dashboard asked for now wins over the forecast page a weather answer arms or shows, which
 		// would otherwise come first in dashScene for up to weatherShow (#903).
 		d.weatherArmed, d.weatherUntil = false, time.Time{}
+		// So does it over an add-on's page standing in for the forecast (addon_standin.go), asked for
+		// or up.
+		st, closed := d.standinDropLocked()
 		d.dashColor, d.dashMedia, d.dashClimate, d.dashFan, d.dashLibrary = nil, nil, nil, nil, nil
 		d.mu.Unlock()
+		d.standinDropped(st, closed)
 		d.wake()
 		return
 	}
