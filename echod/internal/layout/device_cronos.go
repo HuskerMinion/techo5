@@ -62,6 +62,7 @@ var (
 		boardAthena:     "Echo Show 8 2nd gen (athena)",
 		boardSkylight:   "Skylight Calendar 15 (150-CAL)",
 		boardThinkSmart: "Lenovo ThinkSmart View (CD-18781Y)",
+		boardSparrow:    "Lenovo Smart Clock (sparrow)",
 	}[Board]
 
 	// DefaultName is the fallback display name when a device has none recorded.
@@ -75,6 +76,7 @@ const (
 	boardAthena     = "athena"
 	boardSkylight   = "skylight"
 	boardThinkSmart = "thinksmart"
+	boardSparrow    = "sparrow"
 
 	// gatingDir is Amazon's own mute driver, amazon-gating, which the 1st gen Show 5 and the Show 8
 	// both carry; the 2nd gen Show 5 has gpio-privacy instead.
@@ -157,6 +159,9 @@ func showBoard(cmdline, gating string, compatible []string) string {
 		}
 		if c == thinkSmartCompatible {
 			return boardThinkSmart
+		}
+		if c == sparrowCompatible {
+			return boardSparrow
 		}
 	}
 	for _, f := range strings.Fields(cmdline) {
