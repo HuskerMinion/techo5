@@ -59,14 +59,20 @@ func serverPair(t *testing.T, until time.Time, names ...string) (cert, key strin
 // overTLS makes a request look as if it came over TLS.
 func overTLS(r *http.Request) { r.TLS = &tls.ConnectionState{} }
 
+// sessionFor is the session c as the browser sends it with r: under the HTTPS cookie's name over TLS,
+// as a browser let in over HTTPS holds it (the tests let one session in and use it both ways).
+func sessionFor(r *http.Request, c *http.Cookie) *http.Cookie {
+	return &http.Cookie{Name: cookieFor(r), Value: c.Value}
+}
+
 // postVia is post with the request changed first (where it came from).
 func postVia(t *testing.T, f *Feature, c *http.Cookie, via func(*http.Request), v url.Values) *url.URL {
 	t.Helper()
 	v.Set("token", c.Value)
 	r := httptest.NewRequest(http.MethodPost, "/setup/save", strings.NewReader(v.Encode()))
 	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	r.AddCookie(c)
 	via(r)
+	r.AddCookie(sessionFor(r, c))
 	w := httptest.NewRecorder()
 	f.serve(w, r)
 	if w.Code != http.StatusSeeOther {
@@ -81,8 +87,8 @@ func postVia(t *testing.T, f *Feature, c *http.Cookie, via func(*http.Request), 
 
 func getVia(f *Feature, via func(*http.Request), path string, c *http.Cookie) *httptest.ResponseRecorder {
 	r := httptest.NewRequest(http.MethodGet, path, nil)
-	r.AddCookie(c)
 	via(r)
+	r.AddCookie(sessionFor(r, c))
 	w := httptest.NewRecorder()
 	f.serve(w, r)
 	return w
@@ -284,9 +290,10 @@ func TestHTTPSExpiredFallsBackAndSays(t *testing.T) {
 // the key being read or repeated, and the rest of the card still works.
 func TestHTTPSKeyIsNotTakenOverPlainHTTP(t *testing.T) {
 	httpsTest(t)
-	oldAddrs := web.TailnetAddrs
+	oldAddrs, oldGuard := web.TailnetAddrs, web.GuardUp
 	web.TailnetAddrs = func() []netip.Addr { return []netip.Addr{netip.MustParseAddr("100.64.0.9")} }
-	t.Cleanup(func() { web.TailnetAddrs = oldAddrs })
+	web.GuardUp = func() bool { return true }
+	t.Cleanup(func() { web.TailnetAddrs, web.GuardUp = oldAddrs, oldGuard })
 	f, c := in(t)
 	cert, key := serverPair(t, time.Now().AddDate(0, 0, 80), "kitchen.example.test")
 

@@ -65,8 +65,8 @@ func (f *Feature) enterWithCode(w http.ResponseWriter, r *http.Request) bool {
 	f.live[token] = now
 	f.mu.Unlock()
 	http.SetCookie(w, &http.Cookie{
-		Name: cookieName, Value: token, Path: "/",
-		HttpOnly: true, SameSite: http.SameSiteLaxMode, MaxAge: int(life / time.Second),
+		Name: cookieFor(r), Value: token, Path: "/",
+		HttpOnly: true, Secure: r.TLS != nil, SameSite: http.SameSiteLaxMode, MaxAge: int(life / time.Second),
 	})
 	slog.Info("setup page: a browser was let in by its one-time code")
 	return true

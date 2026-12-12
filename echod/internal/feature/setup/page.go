@@ -48,8 +48,24 @@ const maxDeckBody = 128 << 10
 // ownca.Check rather than that the form is too big.
 const maxOwnCABody = 9*ownCAPasteMost + maxBody
 
-// cookieName is the session a press hands out.
-const cookieName = "techo5_setup"
+// cookieName is the session a press hands out over plain HTTP, and cookieTLS the one it hands out over
+// HTTPS (the TLS port). Two names, not one: a cookie set over HTTPS is Secure, and a browser neither sends
+// a Secure cookie to the plain port nor lets the plain port set one of the same name, so with one name a
+// browser let in over HTTPS could not be let in over plain HTTP again, once the certificate expired or
+// HTTPS was switched off, until the cookie ran out. And the plain one is not taken over HTTPS: it has
+// crossed the network in the clear, which is what HTTPS is there to stop.
+const (
+	cookieName = "techo5_setup"
+	cookieTLS  = "__Secure-techo5_setup"
+)
+
+// cookieFor is the session cookie's name for a request: the HTTPS one over the TLS port.
+func cookieFor(r *http.Request) string {
+	if r.TLS != nil {
+		return cookieTLS
+	}
+	return cookieName
+}
 
 // sweptUploads is the sweep of what sound uploads a power cut stopped left behind, made once a process.
 // The supervisor runs Run again after it fails, and by then the page may be open with an upload half
@@ -155,7 +171,7 @@ func (f *Feature) letInRequest(r *http.Request) bool {
 
 // session is the cookie this request carries, and whether it has been let in.
 func (f *Feature) session(r *http.Request) (string, bool) {
-	c, err := r.Cookie(cookieName)
+	c, err := r.Cookie(cookieFor(r))
 	if err != nil {
 		return "", false
 	}
@@ -216,7 +232,7 @@ func (f *Feature) wait(w http.ResponseWriter, r *http.Request) {
 	// there. Nothing else is served on this port, it cannot be read by script, and Strict keeps it
 	// off requests another site started.
 	http.SetCookie(w, &http.Cookie{
-		Name: cookieName, Value: token, Path: "/",
+		Name: cookieFor(r), Value: token, Path: "/",
 		HttpOnly: true, Secure: r.TLS != nil, SameSite: http.SameSiteStrictMode, MaxAge: int(life / time.Second),
 	})
 	f.showAsking()
@@ -234,7 +250,7 @@ func (f *Feature) wait(w http.ResponseWriter, r *http.Request) {
 // between the two could look like a wait that ended with nobody let in.
 func (f *Feature) state(w http.ResponseWriter, r *http.Request) {
 	waiting := false
-	if c, err := r.Cookie(cookieName); err == nil {
+	if c, err := r.Cookie(cookieFor(r)); err == nil {
 		waiting = f.asking(c.Value)
 	}
 	_, in := f.session(r)

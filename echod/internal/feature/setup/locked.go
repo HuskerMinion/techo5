@@ -102,7 +102,7 @@ func notLetIn(w http.ResponseWriter) {
 // 404 to the byte, so a page that is off still looks to the network like a page that is not there.
 // The cookie is not checked against anything: every session ended when the page closed.
 func (f *Feature) closedPage(w http.ResponseWriter, r *http.Request) {
-	if c, err := r.Cookie(cookieName); err != nil || c.Value == "" {
+	if c, err := r.Cookie(cookieFor(r)); err != nil || c.Value == "" {
 		web.Refuse(w, "404 page not found", http.StatusNotFound)
 		return
 	}

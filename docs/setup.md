@@ -3186,7 +3186,10 @@ leaves the one in use as it is.
   addresses is redirected there when the certificate covers the name you used; reached by an address
   or a name it does not cover, the page stays plain HTTP. Nothing else on 8181 changes: announcements between
   devices, Home Assistant's cameras, the screenshot page, ONVIF and DLNA stay plain HTTP. After the
-  redirect you are let in again (the sign-in cookie is per address).
+  redirect you are let in again: the sign-in cookie is per address, and HTTPS has a cookie of its own
+  (`__Secure-techo5_setup`), so a sign-in over plain HTTP, which crossed the network in clear text,
+  doesn't carry over to HTTPS, and one over HTTPS never stands in the way of signing in over plain HTTP
+  once HTTPS is off again.
 - If the certificate expires, is not valid yet, is removed, or can't be read, or the clock is not set,
   the page is plain HTTP again at once, and the card and Home Assistant say so. Nothing is ever locked
   out.
