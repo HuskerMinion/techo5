@@ -245,9 +245,13 @@ The result:
 
 ```json
 {"api": 1, "addon": "meals", "capabilities": ["commands", "speak"],
- "device": {"family": "show", "board": "cronos", "width": 960, "height": 480, "language": "en", "version": "v1.7.0"},
+ "device": {"family": "show", "board": "cronos", "name": "Kitchen", "width": 960, "height": 480, "language": "en", "version": "v1.7.0"},
  "settings": {"address": "http://mealie.local:9000", "token": "…"}}
 ```
+
+`name` is the device's own name, the one it announces, not a name it was given later in Home
+Assistant. A rename restarts the daemon, so the new name comes with the next `hello`. A release that
+does not tell it leaves it out.
 
 `width` and `height` are 0 on a device without a screen. `settings` is there with the `settings`
 capability, secrets and all: they are the add-on's.
