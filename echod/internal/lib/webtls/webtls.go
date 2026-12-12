@@ -28,6 +28,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -395,8 +396,11 @@ func Save(chainText, keyText string, now time.Time) (info Info, changed bool, er
 		return Info{}, false, err
 	}
 	forget()
-	// A pair set is a pair wanted: switched on, whatever it was before.
-	_ = os.Remove(filepath.Join(Dir, offFile))
+	// A pair set is a pair wanted: switched on, whatever it was before. The pair is saved either way; where
+	// the switch cannot be turned on HTTPS stays off, and the log says why.
+	if err := os.Remove(filepath.Join(Dir, offFile)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		slog.Warn("setup page over HTTPS: the certificate is saved but HTTPS could not be switched on", "err", err)
+	}
 	syncDir(Dir)
 	return describe(p.Leaf), true, nil
 }
