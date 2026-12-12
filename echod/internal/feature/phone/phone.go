@@ -278,6 +278,12 @@ func callSwitch(id, name, icon string, save func(bool) error) *esphome.Switch {
 // nearOverEcho is the microphone's near-end-over-echo check; tests may swap it.
 var nearOverEcho = func() bool { return mic.Get().NearOverEcho() }
 
+// refLoud is FarEndRefLoud from the microphone's canceller now; tests may swap it.
+var refLoud = func() bool {
+	i := mic.Get().NearOverEchoInfo()
+	return FarEndRefLoud(i.RefDBFS, i.TailRefDBFS)
+}
+
 // resetNear starts the near-voice check over when a call comes up (mic.Source.ResetNear).
 var resetNear = func() { mic.Get().ResetNear() }
 
@@ -306,11 +312,25 @@ func (p *Phone) FarEndAudible() bool { return farEndAudible() }
 func FarEndAudibleIn(trusted, canceling bool) bool { return !trusted || canceling }
 
 // FarEndBlocks reports whether the far end keeps a word heard during a call out, as theirs coming out of
-// the speaker: it was talking (FarEndTalking), what it said was audible here (FarEndAudible), and the
-// echo canceller did not hear near-end energy clearly above its echo estimate (mic.Source.NearOverEcho).
+// the speaker: it was talking (FarEndTalking, or FarEndRefLoud), what it said was audible here
+// (FarEndAudible), and the echo canceller did not hear near-end energy clearly above its echo estimate
+// (mic.Source.NearOverEcho).
 func FarEndBlocks(talking, audible, nearOverEcho bool) bool {
 	return talking && audible && !nearOverEcho
 }
+
+// farEndRefLoudDBFS is the level of the canceller's reference, what the speaker is playing, over which
+// the far end counts as talking right now whatever FarEndTalking says: well over a quiet line or room
+// (-75 dBFS and under on the calls in #948) and under a voice played on a call (about -40 dBFS).
+const farEndRefLoudDBFS = -55.0
+
+// FarEndRefLoud is whether the speaker is playing the far end loudly now, by the canceller's reference
+// (ref) and its recent tail (tailRef), in dBFS. FarEndTalking goes by the call's own audio as it arrives
+// and lets go 800 ms after the last loud frame, which a word played late, or a far end whose voice its
+// noise floor has risen to meet, can outlast: on an Echo Dot 2nd gen (#948) the far end's own wake word,
+// playing at -40 dBFS with nothing of the room over the echo, opened a turn with FarEndTalking false. Where
+// there is no reference (canceller off, the Panel's software reference) both read -120 and this is false.
+func FarEndRefLoud(ref, tailRef float64) bool { return max(ref, tailRef) > farEndRefLoudDBFS }
 
 // WakeAllowed reports whether the wake word may open a turn now, as far as the phone is concerned: no
 // call, or with Wake word during calls on, one ringing here (to answer it by voice) or one that is up
@@ -319,7 +339,7 @@ func FarEndBlocks(talking, audible, nearOverEcho bool) bool {
 // near-end energy clearly above its echo estimate. Not a call being placed: what comes back while it
 // rings out is the far end's.
 func (p *Phone) WakeAllowed() bool {
-	farEnd := FarEndBlocks(p.FarEndTalking(), p.FarEndAudible(), nearOverEcho())
+	farEnd := FarEndBlocks(p.FarEndTalking() || refLoud(), p.FarEndAudible(), nearOverEcho())
 	return WakeAllowedIn(p.State().Phase, config.Get().Home.CallWake, farEnd)
 }
 

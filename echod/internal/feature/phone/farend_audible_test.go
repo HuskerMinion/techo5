@@ -79,3 +79,52 @@ func TestWakeAllowedWithASilentSpeaker(t *testing.T) {
 		}
 	}
 }
+
+// The far end's own word, playing loudly with nothing of the room over the echo, is kept out even once
+// FarEndTalking has let go (#948: ref -40 dBFS, talking false, near false, and the Dot woke); a word said
+// in the room while the far end is quiet (ref -74 to -120 dBFS in the same calls) still wakes.
+func TestWakeKeptOutWhileTheFarEndPlaysLoud(t *testing.T) {
+	for _, c := range []struct {
+		ref, tail float64
+		want      bool
+	}{
+		{-40.1, -40.1, true},  // the far end's wake word on the Dot in #948
+		{-42.1, -41, true},    // the same on another call
+		{-88.5, -88.5, false}, // a word in the room on the Show, the far end quiet
+		{-74.5, -71.9, false}, // the same, the far end's line noise
+		{-120, -120, false},   // no reference at all
+		{-120, -50, true},     // the tail still ringing with the far end
+	} {
+		if got := FarEndRefLoud(c.ref, c.tail); got != c.want {
+			t.Errorf("FarEndRefLoud(%v, %v) = %v, want %v", c.ref, c.tail, got, c.want)
+		}
+	}
+
+	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	if err := config.Set().Home().CallWake(true); err != nil {
+		t.Fatal(err)
+	}
+	p := Get()
+	defer p.set(func(s *State) { s.Phase = Idle })
+	farEndAt.Store(0) // the far end not talking by its own audio
+	prevNear, prevAudible, prevLoud := nearOverEcho, farEndAudible, refLoud
+	defer func() { nearOverEcho, farEndAudible, refLoud = prevNear, prevAudible, prevLoud }()
+	farEndAudible = func() bool { return true }
+	p.set(func(s *State) { s.Phase = Talking })
+	for _, c := range []struct {
+		name       string
+		loud, near bool
+		want       bool
+	}{
+		{"far end loud, nothing of the room", true, false, false},
+		{"far end loud, a voice over it", true, true, true},
+		{"far end quiet", false, false, true},
+	} {
+		loud, near := c.loud, c.near
+		refLoud = func() bool { return loud }
+		nearOverEcho = func() bool { return near }
+		if got := p.WakeAllowed(); got != c.want {
+			t.Errorf("%s: got %v, want %v", c.name, got, c.want)
+		}
+	}
+}
