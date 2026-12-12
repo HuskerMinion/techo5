@@ -117,6 +117,9 @@ func TestABadEntryRefusesTheCatalog(t *testing.T) {
 		"techo5's own port": func(c *Catalog) {
 			c.Addons[0].Versions[0].Ports = append(c.Addons[0].Versions[0].Ports, Port{Proto: "tcp", Port: 8181, Why: "x"})
 		},
+		"the setup page's HTTPS port": func(c *Catalog) {
+			c.Addons[0].Versions[0].Ports = append(c.Addons[0].Versions[0].Ports, Port{Proto: "tcp", Port: 8443, Why: "x"})
+		},
 		"a range over techo5's": func(c *Catalog) {
 			c.Addons[0].Versions[0].Ports = []Port{{Proto: "udp", From: 6000, To: 6005, Why: "x"}}
 		},
