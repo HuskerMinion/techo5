@@ -30,6 +30,8 @@ type WakeReport struct {
 	Score       float64
 	Cutoff      float64
 	ReportedAt  time.Time
+	// Stop is a "stop" heard right after a wake of this word (addonapi.WakeReport.Stop).
+	Stop bool
 }
 
 // Wake is the device's side of add-on wake words (Server.SetWake). Methods are called outside the
@@ -289,6 +291,7 @@ func (s *Server) wakeReportOp(c *conn, req addonapi.Request, sink Wake) (any, er
 		Score:      r.Score,
 		Cutoff:     r.Cutoff,
 		ReportedAt: now,
+		Stop:       r.Stop,
 	}
 
 	if r.StartSeq != 0 {

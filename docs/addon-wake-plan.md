@@ -138,7 +138,10 @@ Once validated, an add-on detection enters the **same path** as TECHO5's own det
 - **Stop word handling:** TECHO5's built-in Stop word (`StopSlot`) keeps running in
   `detect.Engine`. Saying `"<add-on wake word>, stop"` over music, video, or a ring works as it
   does for built-in words: the wake opens the turn and `StopSlot` catches `"stop"` through
-  `voice.Interrupt()`.
+  `voice.Interrupt()`. An engine that hears the "stop" itself, as Amazon's ALEXA model set does,
+  reports it with `wake.report`'s `stop` (`detect.ReportAddonStop`): taken as `StopSlot` would be,
+  only within 2 s after an accepted wake of the same word of the same add-on, once, and only while
+  something sounds.
 - **Nearest-device arbitration (`feature/nearest`):** Runs unchanged (`nearest.Get().Woke` /
   `WokeGated`). Standout clarity (`mic.Get().Standout(heard)`) is measured from TECHO5's own
   microphone buffer, never from the add-on's `score`. Devices arbitrate by exact wake word id: two

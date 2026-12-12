@@ -487,3 +487,45 @@ func TestWakeReconnectFloor(t *testing.T) {
 		t.Fatalf("final reconnect count = %d, want 2", got)
 	}
 }
+
+// A wake.report with stop goes to the device's stop path (detect.ReportAddonStop) with the word's
+// global id and the resolved end sample, never to the wake path, and its refusal is busy.
+func TestWakeReportStopGoesToStop(t *testing.T) {
+	var wakes, stops int
+	var stopWord string
+	var stopSample uint64
+	refuse := false
+	w := &hostWake{
+		dev: wakeDevice{
+			report: func(string, string, float64, float64, time.Time, uint64) (int, string) {
+				wakes++
+				return 1, ""
+			},
+			stop: func(addonID, globalID string, endSample uint64) (int, string) {
+				stops++
+				stopWord, stopSample = globalID, endSample
+				if refuse {
+					return 0, "nothing is sounding to stop"
+				}
+				return 2, ""
+			},
+		},
+		byAddon: map[string]map[string]wakeEntry{
+			"w": {"alexa": {localID: "alexa", globalID: addonapi.WakeWordID("w", "alexa")}},
+		},
+	}
+	res, err := w.Report("w", serve.WakeReport{LocalID: "alexa", EndSample: 1600, Score: 1, Stop: true})
+	if err != nil || !res.Accepted || res.Slot != 2 {
+		t.Fatalf("stop: res=%+v err=%v, want accepted in slot 2", res, err)
+	}
+	if wakes != 0 || stops != 1 || stopWord != "addon_w:alexa" || stopSample != 1600 {
+		t.Fatalf("wakes=%d stops=%d word=%q sample=%d, want only the stop path for addon_w:alexa at 1600", wakes, stops, stopWord, stopSample)
+	}
+	refuse = true
+	if _, err := w.Report("w", serve.WakeReport{LocalID: "alexa", EndSample: 1920, Score: 1, Stop: true}); addonapi.CodeOf(err) != addonapi.CodeBusy {
+		t.Fatalf("refused stop: err=%v, want busy", err)
+	}
+	if _, err := w.Report("w", serve.WakeReport{LocalID: "alexa", EndSample: 2240, Score: 1}); err != nil || wakes != 1 {
+		t.Fatalf("wake: err=%v wakes=%d, want the wake path", err, wakes)
+	}
+}

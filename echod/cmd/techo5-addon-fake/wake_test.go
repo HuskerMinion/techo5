@@ -196,4 +196,43 @@ func TestTheFakeWakeSelectUnselectAndReport(t *testing.T) {
 
 		h.quit(t)
 	})
+
+	// A wake.report with stop on a later frame, within 2 s of an accepted wake of the same word, is
+	// taken and logged as a stop (burst 2: the wake and the stop).
+	t.Run("stop after a wake", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		h := startFakeWake(t, ctx, wavPath)
+
+		if _, err := h.c.WakeRegister(ctx, addonapi.WakeRegister{ID: "alexa", Phrase: "Alexa", Languages: []string{"en"}}); err != nil {
+			t.Fatalf("WakeRegister: %v", err)
+		}
+		if _, err := h.c.MicStart(ctx); err != nil {
+			t.Fatalf("MicStart: %v", err)
+		}
+		if _, err := h.mr.ReadFrame(); err != nil {
+			t.Fatalf("ReadFrame: %v", err)
+		}
+		_, _ = io.WriteString(h.keys, "select alexa 1\n")
+		h.waitActive(t, 1)
+
+		f, err := h.mr.ReadFrame()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res, err := h.c.WakeReport(ctx, addonapi.WakeReport{ID: "alexa", Seq: f.Seq, Score: 1}); err != nil || !res.Accepted {
+			t.Fatalf("WakeReport: res=%+v err=%v", res, err)
+		}
+		f2, err := h.mr.ReadFrame()
+		if err != nil {
+			t.Fatal(err)
+		}
+		res, err := h.c.WakeReport(ctx, addonapi.WakeReport{ID: "alexa", Seq: f2.Seq, Score: 1, Stop: true})
+		if err != nil || !res.Accepted || res.Slot != 1 {
+			t.Fatalf("stop WakeReport: res=%+v err=%v", res, err)
+		}
+		waitFor(t, h.out, "stop reported alexa (addon_custom-wake:alexa, slot 1")
+
+		h.quit(t)
+	})
 }
