@@ -2,10 +2,13 @@ package web
 
 import (
 	"log/slog"
+	"net"
 	"net/netip"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
+	"sync/atomic"
 )
 
 // A host on the same Wi-Fi can send packets addressed to this device's tailnet address to its wlan0
@@ -23,6 +26,44 @@ import (
 // addresses here and so no rules.
 
 const guardChain = "TECHO5-TSGUARD"
+
+// guarded is the tailnet addresses the guard was last built for in full (nil while it is not in). Until
+// an address is in it, a connection to that address may have come from the Wi-Fi, so what takes the
+// tailnet's word for it (TailnetTrusted, TailnetOnlyActive) does not. The addresses, not a flag: when
+// the tailnet's address changes, the new one is not guarded until the next round builds the guard for
+// it, and is not trusted until then either.
+var guarded atomic.Pointer[[]netip.Addr]
+
+// Guarded is whether the guard is in for a tailnet address; a variable, for tests.
+var Guarded = func(a netip.Addr) bool {
+	p := guarded.Load()
+	return p != nil && slices.Contains(*p, a.Unmap())
+}
+
+// GuardUp is whether the guard is in for every tailnet address the device has now (and it has one).
+func GuardUp() bool {
+	live := TailnetAddrs()
+	for _, a := range live {
+		if !Guarded(a) {
+			return false
+		}
+	}
+	return len(live) > 0
+}
+
+// TailnetTrusted is ToTailnet where it lets something through: a connection to the device's own tailnet
+// address is taken for the tailnet's only while the guard keeps the Wi-Fi from sending to that address.
+func TailnetTrusted(local string) bool {
+	if !ToTailnet(local) {
+		return false
+	}
+	host, _, err := net.SplitHostPort(local)
+	if err != nil {
+		host = local
+	}
+	ip, err := netip.ParseAddr(host)
+	return err == nil && Guarded(ip)
+}
 
 // guardAddrs are the device's own tailnet addresses to guard, by family; a variable, for the tests.
 var guardAddrs = func() []netip.Addr {
@@ -81,6 +122,7 @@ func (f *Feature) guardTailnet() {
 			return
 		}
 	}
+	guarded.Store(nil) // until it is built again below
 	built := true
 	for i, t := range doorTools {
 		list := v4
@@ -104,6 +146,13 @@ func (f *Feature) guardTailnet() {
 		slog.Info("tailnet guard: packets for the tailnet address from other interfaces are dropped", "v4", len(v4), "v6", len(v6))
 	}
 	f.guardInit, f.guardKey = true, key
+	in := []netip.Addr{}
+	for _, s := range append(append([]string{}, v4...), v6...) {
+		if a, err := netip.ParseAddr(s); err == nil {
+			in = append(in, a)
+		}
+	}
+	guarded.Store(&in)
 }
 
 // guardBuild makes the chain for a family's addresses and puts its jump first in INPUT. It reports

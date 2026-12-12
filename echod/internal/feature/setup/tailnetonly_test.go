@@ -17,8 +17,11 @@ func tailnetOnlyTest(t *testing.T, up bool) *Feature {
 	t.Helper()
 	config.Use(filepath.Join(t.TempDir(), "state.json"))
 	f, _ := remoteTest(t)
-	wr, ws, wu, wa := web.RemoteSetup, web.SetupTailnetOnly, web.TailscaleUp, web.TailnetAddrs
-	t.Cleanup(func() { web.RemoteSetup, web.SetupTailnetOnly, web.TailscaleUp, web.TailnetAddrs = wr, ws, wu, wa })
+	wr, ws, wu, wa, wg := web.RemoteSetup, web.SetupTailnetOnly, web.TailscaleUp, web.TailnetAddrs, web.Guarded
+	t.Cleanup(func() {
+		web.RemoteSetup, web.SetupTailnetOnly, web.TailscaleUp, web.TailnetAddrs, web.Guarded = wr, ws, wu, wa, wg
+	})
+	web.Guarded = func(netip.Addr) bool { return true }
 	f.wireRemote()
 	web.TailscaleUp = func() bool { return up }
 	web.TailnetAddrs = func() []netip.Addr { return []netip.Addr{netip.MustParseAddr("100.64.0.9")} }

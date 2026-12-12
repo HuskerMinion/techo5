@@ -147,6 +147,12 @@ device's settings screen) it opens the way Remote setup does, with no **Remote s
   forwarding the home network to the device's loopback would otherwise count as the device itself, so a
   forwarded request is treated as the home network and refused. Something on the home network that reaches a home address of the device, even through a
   tailnet subnet route, is the home network.
+- The device's tailnet address counts as the tailnet only while the device's own firewall guard is in:
+  rules (chain `TECHO5-TSGUARD`, IPv4 and IPv6) that drop packets sent to that address unless they came
+  in over the tailnet, so a computer on the Wi-Fi can't pass for the tailnet by sending to it. The guard
+  goes in within a minute of the tailnet coming up; until it is in, or if the firewall can't be changed,
+  the page opens on the home network as it does with no tailnet, and the setup page's HTTPS card doesn't
+  take a key over the tailnet.
 
 It can never lock you out:
 

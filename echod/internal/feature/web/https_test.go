@@ -742,9 +742,17 @@ func TestTailnetGuardIsNotKeptWhenARuleFails(t *testing.T) {
 	ft.install(t)
 	ft.failA = "-i netbird+ -j RETURN"
 	f := &Feature{poke: make(chan struct{}, 1)}
+	was := []netip.Addr{netip.MustParseAddr("100.64.0.9")}
+	guarded.Store(&was) // as from an earlier round: a failed build takes it back
+	oldTA := TailnetAddrs
+	TailnetAddrs = func() []netip.Addr { return guardAddrs() }
+	defer func() { guarded.Store(nil); TailnetAddrs = oldTA }()
 	f.guardTailnet()
 	if f.guardInit {
 		t.Error("counted as built")
+	}
+	if GuardUp() {
+		t.Error("the tailnet is trusted with the guard half built")
 	}
 	if strings.Contains(strings.Join(ft.calls, "\n"), "-j DROP") {
 		t.Error("a drop was added after a let-through failed")
@@ -760,6 +768,15 @@ func TestTailnetGuardIsNotKeptWhenARuleFails(t *testing.T) {
 	f.guardTailnet()
 	if !f.guardInit || ft.first("iptables-legacy") != "-A INPUT -j TECHO5-TSGUARD" {
 		t.Errorf("not retried: init %v input %v", f.guardInit, ft.input["iptables-legacy"])
+	}
+	if !GuardUp() {
+		t.Error("the guard is in but the tailnet is not trusted")
+	}
+	// The tailnet goes: no addresses, nothing to guard, nothing trusted.
+	guardAddrs = func() []netip.Addr { return nil }
+	f.guardTailnet()
+	if GuardUp() {
+		t.Error("the tailnet is trusted with no tailnet addresses")
 	}
 }
 

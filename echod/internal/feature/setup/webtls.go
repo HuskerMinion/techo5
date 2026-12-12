@@ -422,7 +422,7 @@ func keyPasteOK(r *http.Request) bool {
 	if !lip.IsValid() {
 		return false
 	}
-	if web.ToTailnet(local) {
+	if web.TailnetTrusted(local) {
 		return true
 	}
 	return lip.IsLoopback() && hostAddr(r.RemoteAddr).IsLoopback() && !web.Forwarded(r)

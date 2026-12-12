@@ -290,10 +290,10 @@ func TestHTTPSExpiredFallsBackAndSays(t *testing.T) {
 // the key being read or repeated, and the rest of the card still works.
 func TestHTTPSKeyIsNotTakenOverPlainHTTP(t *testing.T) {
 	httpsTest(t)
-	oldAddrs, oldGuard := web.TailnetAddrs, web.GuardUp
+	oldAddrs, oldGuard := web.TailnetAddrs, web.Guarded
 	web.TailnetAddrs = func() []netip.Addr { return []netip.Addr{netip.MustParseAddr("100.64.0.9")} }
-	web.GuardUp = func() bool { return true }
-	t.Cleanup(func() { web.TailnetAddrs, web.GuardUp = oldAddrs, oldGuard })
+	web.Guarded = func(netip.Addr) bool { return true }
+	t.Cleanup(func() { web.TailnetAddrs, web.Guarded = oldAddrs, oldGuard })
 	f, c := in(t)
 	cert, key := serverPair(t, time.Now().AddDate(0, 0, 80), "kitchen.example.test")
 

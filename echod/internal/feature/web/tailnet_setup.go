@@ -40,9 +40,11 @@ var SetupTailnetOnly = func() bool { return false }
 // the device is connected to a tailnet it can be reached on by an address of its own. With no tailnet
 // (first setup, tailnet down, the add-on removed, Tailscale in userspace networking with no interface)
 // it is false and the page opens on the home network as it always did: the setting can never lock the
-// device out of its own page.
+// device out of its own page. Nor while the tailnet guard is not in (GuardUp): until it is, a host on the
+// Wi-Fi could reach the device's tailnet address and pass for the tailnet, so the page stays as it is
+// with no tailnet, and the guard's first round after the tailnet comes up closes it.
 func TailnetOnlyActive() bool {
-	return SetupTailnetOnly() && meshUp() && len(TailnetAddrs()) > 0
+	return SetupTailnetOnly() && meshUp() && len(TailnetAddrs()) > 0 && GuardUp()
 }
 
 // TailnetOnlyAddr is this device's own tailnet address to open the page at while it is kept to the
@@ -88,7 +90,7 @@ func setupClosedToHome(r *http.Request) bool {
 		return Forwarded(r)
 	}
 	if a, ok := r.Context().Value(http.LocalAddrContextKey).(net.Addr); ok {
-		return !ToTailnet(a.String())
+		return !TailnetTrusted(a.String())
 	}
 	return !AwayRequest(r)
 }

@@ -14,10 +14,11 @@ import (
 // the tailnet) lets the tailnet reach the page.
 func tailnetOnlyEnv(t *testing.T, setting, up bool, mine ...string) {
 	t.Helper()
-	wl, wr, ws, wu, wn, wa := LocalNets, RemoteSetup, SetupTailnetOnly, TailscaleUp, NetbirdUp, TailnetAddrs
+	wl, wr, ws, wu, wn, wa, wg := LocalNets, RemoteSetup, SetupTailnetOnly, TailscaleUp, NetbirdUp, TailnetAddrs, Guarded
 	t.Cleanup(func() {
-		LocalNets, RemoteSetup, SetupTailnetOnly, TailscaleUp, NetbirdUp, TailnetAddrs = wl, wr, ws, wu, wn, wa
+		LocalNets, RemoteSetup, SetupTailnetOnly, TailscaleUp, NetbirdUp, TailnetAddrs, Guarded = wl, wr, ws, wu, wn, wa, wg
 	})
+	Guarded = func(netip.Addr) bool { return true } // the tailnet guard is in: tests of its own say what happens until it is
 	LocalNets = func() (bool, []netip.Prefix) {
 		return true, []netip.Prefix{netip.MustParsePrefix("192.0.2.0/24"), netip.MustParsePrefix("2001:db8::/64")}
 	}
@@ -202,5 +203,31 @@ func TestTailnetOnlyPathForms(t *testing.T) {
 		if w.Code != http.StatusNotFound {
 			t.Errorf("%s %s: %d, want 404", c.method, c.target, w.Code)
 		}
+	}
+}
+
+// Until the tailnet guard is in, nothing takes a connection to the tailnet address at its word: the page
+// kept to the tailnet stays open to the home network as with no tailnet, and a connection to the
+// tailnet address is not trusted as the tailnet's (a host on the Wi-Fi could have sent it there).
+func TestNothingTrustsTheTailnetUntilTheGuardIsIn(t *testing.T) {
+	tailnetOnlyEnv(t, true, true, "100.64.0.9")
+	Guarded = func(netip.Addr) bool { return false }
+	if TailnetOnlyActive() {
+		t.Error("the page is kept to the tailnet with the guard not in")
+	}
+	if TailnetTrusted("100.64.0.9:8181") {
+		t.Error("a connection to the tailnet address is trusted with the guard not in")
+	}
+	Guarded = func(a netip.Addr) bool { return a == netip.MustParseAddr("100.64.0.9") }
+	if !TailnetOnlyActive() || !TailnetTrusted("100.64.0.9:8181") {
+		t.Error("with the guard in, the tailnet is not trusted")
+	}
+	// The tailnet's address changes: the new one is not trusted until the guard is built for it.
+	TailnetAddrs = func() []netip.Addr { return []netip.Addr{netip.MustParseAddr("100.64.0.10")} }
+	if TailnetOnlyActive() || TailnetTrusted("100.64.0.10:8181") {
+		t.Error("a new tailnet address is trusted before the guard is built for it")
+	}
+	if TailnetTrusted("192.0.2.50:8181") {
+		t.Error("a home network address is trusted as the tailnet")
 	}
 }
