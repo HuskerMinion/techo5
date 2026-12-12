@@ -290,6 +290,14 @@ func (d *Display) standinWeatherLocked(why string, radar bool, fallback func()) 
 			d.standinFallBack(now)
 			return
 		}
+		// Dropped while page.show was going out: take back the window it opened.
+		d.mu.Lock()
+		dropped = !d.addon.standin.asked.Equal(now)
+		d.mu.Unlock()
+		if dropped {
+			h.HideStandIn(id, addonapi.StandInWeather)
+			return
+		}
 		slog.Info("screen: weather page asked of an add-on", "addon", id, "why", why, "radar", radar)
 	}()
 	time.AfterFunc(addonapi.StandInFallback+50*time.Millisecond, d.wake)
@@ -313,7 +321,15 @@ func (d *Display) standinFallBack(asked time.Time) {
 		d.addon.standin = standinUI{}
 	}
 	d.mu.Unlock()
-	if waiting && st.fallback != nil {
+	if !waiting {
+		return
+	}
+	// The add-on's window for screen.open ends with the fallback: a page it opens late would
+	// otherwise come up over the device's own page, unasked by then.
+	if h := addonStandInHost(); h != nil {
+		h.HideStandIn(st.id, st.page)
+	}
+	if st.fallback != nil {
 		st.fallback()
 		d.wake()
 	}

@@ -224,6 +224,8 @@ func TestWeatherPageFallsBack(t *testing.T) {
 	if fell.Load() != 1 {
 		t.Fatal("no fallback when the add-on did not open its page")
 	}
+	// The fallback ends the add-on's window: a page it opens late would come up over TECHO5's unasked.
+	eventuallyTrue(t, "page.hide with the fallback", func() bool { _, hides := h.counts(); return hides == 1 })
 	d.standinSettle("", time.Now().Add(time.Minute))
 	if fell.Load() != 1 {
 		t.Error("fell back twice")
