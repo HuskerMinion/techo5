@@ -202,7 +202,7 @@ func (f *Feature) index(w http.ResponseWriter, r *http.Request) {
 	}
 	// A find with words in it is answered with what it found (find.go); one with none is the tab.
 	if words := findWords(q.Get("find")); len(words) > 0 {
-		f.findPage(r.Context(), w, token, findShown(q.Get("find")), words)
+		f.findPage(withKeyPaste(r), w, token, findShown(q.Get("find")), words)
 		return
 	}
 	f.settingsPage(withKeyPaste(r), w, token, tabOf(q.Get("tab")), q.Get("saved"), q.Get("renamed"), q.Get("problem"),
