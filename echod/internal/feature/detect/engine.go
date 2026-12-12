@@ -189,6 +189,14 @@ type slot struct {
 	// askedUntil keeps one utterance from being asked about twice. It is the candidates' own pause, not
 	// quiet: a clear repeat of the word straight after one that was asked about still wakes.
 	askedUntil time.Time
+
+	// echoGuard is set on a wake slot (never the stop, hang-up or command slots) when its hold ends
+	// while the speaker is still playing into the canceller: a reply almost always starts somewhere in
+	// the hold or the refractory that follows, and Refractory alone (fixed, playback-blind) can run out
+	// a beat before the acoustic tail of that reply — not the electrical loopback the canceller already
+	// accounts for, but the room's own echo of it — has settled, letting that tail cross back onto a
+	// quiet-room threshold as a second, weaker "detection" of the same utterance. See settling.
+	echoGuard bool
 }
 
 // MinCandidate is the lowest Candidate can be (the Confirm threshold's minimum). A score under it is
@@ -692,6 +700,17 @@ func (e *Engine) judge(n int, s *slot, score float64, now time.Time, source *mic
 	// keeping the peaks. To them a score in the hold after a detection is held back as well: it could
 	// not have fired either.
 	settling := now.Before(s.quiet)
+	if !settling && s.echoGuard {
+		// Refractory alone has run out, but the speaker was still going the last time this was checked:
+		// stay settled for as long as that holds, rather than guess a second fixed delay a reply's own
+		// length could still outlast. A wake word heard for real the moment this clears still wakes; one
+		// guessed from the room cooling down after the speaker stops does not.
+		if source.Canceling() {
+			settling = true
+		} else {
+			s.echoGuard = false
+		}
+	}
 	e.board.heard(n, score, now, settling)
 	for _, k := range e.keepers {
 		k.note(n, s.model.ID, score, cutoff, settling || s.holding, now)
@@ -724,6 +743,12 @@ func (e *Engine) judge(n int, s *slot, score float64, now time.Time, source *mic
 		}
 		s.holding, s.peak = false, 0
 		s.quiet = now.Add(Refractory)
+		// Armed whether or not the speaker has started yet: a reply can still be on its way to the
+		// speaker when Refractory is set, and the check above reads Canceling() fresh on every frame once
+		// Refractory elapses, so it is this reading, not this moment, that decides whether the guard ever
+		// does anything. A turn that plays nothing clears it on the first frame past Refractory, at no
+		// cost. Never armed for the stop, hang-up or command slots: they are not isWakeSlot.
+		s.echoGuard = isWakeSlot(n)
 		return
 	}
 
