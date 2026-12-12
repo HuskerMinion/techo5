@@ -961,6 +961,8 @@ func TestOnlyHARead(t *testing.T) {
 		{"read added, command and port removed", catalog.Asks{HARead: []string{"c.d"}}, true},
 		{"read and a command", catalog.Asks{Ports: before.Ports, HARead: []string{"a.b", "c.d"}, Commands: []string{"x", "y"}}, false},
 		{"read and root", catalog.Asks{Ports: before.Ports, Root: true, HARead: []string{"c.d"}, Commands: []string{"x"}}, false},
+		// A call may act on any entity read, so for an add-on with actions a new read is a new target.
+		{"read with actions agreed before", catalog.Asks{Ports: before.Ports, HARead: []string{"a.b", "lock.front"}, Commands: []string{"x"}, HACall: []string{"lock.unlock"}}, false},
 	}
 	for _, c := range cases {
 		if got := c.now.OnlyHARead(before); got != c.want {

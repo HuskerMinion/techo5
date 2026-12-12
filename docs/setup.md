@@ -3528,7 +3528,8 @@ update that asks for more than the version before (a new port, root, or an extra
 changed) shows the warning and the box again. Home Assistant gets an **update** entity for each installed add-on, like the firmware's: it can
 install an update from there when the update asks for nothing new, or only for more Home Assistant
 entities to read (`ha_read`): its release summary lists them ("New in this version: ...") before you press Install,
-and Install there agrees to them. An update that asks for anything else new (a port, root, a command,
+and Install there agrees to them. That is never so for an add-on that may call Home Assistant actions, since
+an action may act on any entity the add-on reads: its new entities need the setup page. An update that asks for anything else new (a port, root, a command,
 a capability, an action, an extra file) says in its summary what is new and to use the setup page,
 where the warning and the box are. If the listing changes between the summary and the press, the
 install is refused and the summary is asked for again.

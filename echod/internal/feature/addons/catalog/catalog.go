@@ -1226,8 +1226,13 @@ func (a Asks) More(before Asks) []string {
 
 // OnlyHARead is whether the only thing a asks beyond what was agreed to in before is more Home
 // Assistant entities to read (ha_read): at least one new entity, and nothing else new. Anything else,
-// even one more port, makes it false; something taken away does not.
+// even one more port, makes it false; something taken away does not. An add-on that may call actions
+// (ha_call) never counts: a call may act on any entity the add-on reads, so a new read is a new target
+// for its actions too (a lock it may unlock), which "reading" would not tell the owner.
 func (a Asks) OnlyHARead(before Asks) bool {
+	if len(a.HACall) > 0 {
+		return false
+	}
 	rest := a
 	rest.HARead = nil
 	return len(a.More(before)) > 0 && len(rest.More(before)) == 0
