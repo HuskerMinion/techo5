@@ -1466,6 +1466,7 @@ func (d *Display) rowTap(id string, p part, opt int) {
 			d.showForecast()
 			return
 		}
+		home.Get().RefreshWeatherSources() // a weather entity added since the last look is offered on the next one
 		d.openPicker(id)
 	case "updatecheck":
 		d.rowTap("updates", partExtra, opt)

@@ -22,8 +22,10 @@ import (
 // weatherNone is the option for no weather, as the select and the screen say it.
 const weatherNone = "None"
 
-// sourcesEvery is how often the list of weather entities is asked for again, with a token.
-const sourcesEvery = 6 * time.Hour
+// sourcesEvery is how often the list of weather entities is asked for again, with a token. Also when the
+// screen's picker opens (RefreshWeatherSources), so an integration added in Home Assistant (#985) is
+// offered on the screen and in Home Assistant's select within a minute, not hours later.
+const sourcesEvery = time.Hour
 
 func (f *Feature) buildWeatherSelect() {
 	f.weatherSel = &esphome.Select{
@@ -184,6 +186,15 @@ func (f *Feature) weatherName(entity string) string {
 		return entity
 	}
 	return name
+}
+
+// RefreshWeatherSources has the list of weather entities asked for again at the next round, which it
+// starts now: the screen's picker is opening.
+func (f *Feature) RefreshWeatherSources() {
+	f.mu.Lock()
+	f.weathersAt = time.Time{}
+	f.mu.Unlock()
+	f.wake()
 }
 
 // refreshSources asks Home Assistant which weather entities it has, and offers them. A new list
