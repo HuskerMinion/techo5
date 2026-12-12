@@ -18,8 +18,8 @@ func viaTLS(r *http.Request) *http.Request {
 
 // A browser let in over HTTPS gets a cookie of its own name, Secure, and a browser let in over plain
 // HTTP keeps the plain one: once HTTPS falls back to plain HTTP the browser's Secure cookie can't stand
-// in the way of being let in again, and a cookie that crossed the network in the clear doesn't open
-// the page over HTTPS.
+// in the way of being let in again, and over HTTPS only the HTTPS name is read (the token store behind
+// both names is one).
 func TestTheHTTPSSessionHasACookieOfItsOwn(t *testing.T) {
 	f := build()
 	f.Open()

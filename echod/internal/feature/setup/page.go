@@ -52,8 +52,9 @@ const maxOwnCABody = 9*ownCAPasteMost + maxBody
 // HTTPS (the TLS port). Two names, not one: a cookie set over HTTPS is Secure, and a browser neither sends
 // a Secure cookie to the plain port nor lets the plain port set one of the same name, so with one name a
 // browser let in over HTTPS could not be let in over plain HTTP again, once the certificate expired or
-// HTTPS was switched off, until the cookie ran out. And the plain one is not taken over HTTPS: it has
-// crossed the network in the clear, which is what HTTPS is there to stop.
+// HTTPS was switched off, until the cookie ran out. The names only keep the two apart in the browser:
+// both are tokens in one store (f.live), so a token handed out over plain HTTP, which has crossed the
+// network in the clear, is let in over HTTPS too when it is sent under the HTTPS name.
 const (
 	cookieName = "techo5_setup"
 	cookieTLS  = "__Secure-techo5_setup"
