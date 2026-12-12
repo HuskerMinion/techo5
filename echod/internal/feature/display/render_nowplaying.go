@@ -146,7 +146,7 @@ func (r *renderer) transportRow(s scene) {
 	// The three buttons: back, play or pause, and forward. What they do belongs to whoever is playing, so
 	// a stream Music Assistant is carrying is paused and skipped by the server. A rule used to run across
 	// here as well; the buttons' own rim and shadow separate the footer now, and it read as clutter.
-	back, play, next := r.transportButtons()
+	shuf, back, play, next, _, rep := r.musicRow(false, s.modes(), s.libraryWord)
 	r.footControls(play.Min.Y - r.s(10))
 	backIcon, nextIcon := skipIcons(s.spoken)
 	r.transportButton(back, backIcon, false)
@@ -156,6 +156,7 @@ func (r *renderer) transportRow(s scene) {
 		r.transportButton(play, "pause", true)
 	}
 	r.transportButton(next, nextIcon, false)
+	r.drawModes(s, shuf, rep)
 	r.volumeButtonDraw(s, false)
 	r.musicFooter(s)
 }
@@ -182,7 +183,7 @@ func (r *renderer) volumeButton(modern bool, libraryWord string) image.Rectangle
 // volumeButtonDraw draws the speaker, in the page's own look: the modern page's dark round button, or
 // the program's.
 func (r *renderer) volumeButtonDraw(s scene, modern bool) {
-	b := r.volumeButton(modern, s.libraryWord)
+	_, _, _, _, b, _ := r.musicRow(modern, s.modes(), s.libraryWord)
 	if modern {
 		surface, ink := color.RGBA{32, 42, 54, 255}, color.RGBA{242, 246, 250, 255}
 		r.roundRect(b, b.Dy()/2, r.pressFill(b, surface, ink))

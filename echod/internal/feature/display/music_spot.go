@@ -225,6 +225,7 @@ func (r *roundRenderer) nowPlayingFace(s roundScene) {
 	// The speaker beside the picture opens the ring for the volume (volume_spot.go).
 	r.discAt(speakerX, speakerY, speakerR, r.pressTinted(r.press.on && onSpeaker(at.X, at.Y), button, colText))
 	r.speakerMark(speakerX, speakerY, colText)
+	r.modeMarks(rd.Modes)
 	// Play or pause at the bottom; a tap anywhere else does the same.
 	const by = playY
 	r.discAt(center, by, 25, r.pressTinted(r.press.on && onPlay(at.X, at.Y), button, colText))

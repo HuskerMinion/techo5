@@ -82,6 +82,10 @@ type Radio struct {
 	// Followed is another of Home Assistant's players on the page (follow.go): its buttons go to it,
 	// and Done puts it away rather than stopping it.
 	Followed bool
+
+	// Modes is the shuffle and repeat of the Home Assistant player behind the page, for Now Playing's
+	// two buttons: empty unless that player takes them (playmodes.go).
+	Modes PlayModes
 }
 
 type Feature struct {

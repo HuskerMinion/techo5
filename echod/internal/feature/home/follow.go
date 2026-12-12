@@ -95,6 +95,12 @@ type player struct {
 	// level moved up from here unmutes it, as a volume press unmutes this device's own speaker.
 	muted   bool
 	canMute bool
+
+	// modes is the player's shuffle and repeat, and modesHeld until when one set from here stands over
+	// what Home Assistant says (playmodes.go).
+	modes     PlayModes
+	said      PlayModes // what Home Assistant last said
+	modesHeld time.Time
 }
 
 // followVolumeHold is how long a level set from here stands over the one Home Assistant says.
@@ -437,6 +443,12 @@ func (f *Feature) heard(entity string, e hass.LiveEntity) {
 	if !ok || !wasKnown || !time.Now().Before(p.volumeHeld) {
 		p.volume = vol
 	}
+	m := modesOf(entity, e.Attrs)
+	p.said = m
+	if time.Now().Before(p.modesHeld) {
+		m.Shuffle, m.Repeat = p.modes.Shuffle, p.modes.Repeat
+	}
+	p.modes = m
 	features, _ := e.Attrs["supported_features"].(float64)
 	p.canVolume = p.volumeKnown && int(features)&volumeSetFeature != 0
 	p.canMute = int(features)&volumeMuteFeature != 0
@@ -647,6 +659,7 @@ func withFollowed(r Radio) Radio {
 	r.Title, r.Artist, r.Album = p.title, p.artist, p.album
 	r.Art, r.Thumb = p.art, p.thumb
 	r.Logo, r.Music = false, true
+	r.Modes = p.effective()
 	return r
 }
 

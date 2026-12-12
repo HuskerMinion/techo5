@@ -496,3 +496,11 @@ panel/settings-display-1280x768.png
 panel/settings-display-1280x800.png
 panel/turn-replying-1280x768.png
 panel/turn-replying-1280x800.png
+show/nowplaying-modes-off-show8.png
+show/nowplaying-modes-on-show8.png
+show/nowplaying-modes-library-show8.png
+show/nowplaying-modern-modes-off-show8.png
+show/nowplaying-modern-modes-on-show8.png
+show/nowplaying-modern-modes-on-skylight.png
+spot/nowplaying-modes-off.png
+spot/nowplaying-modes-on.png

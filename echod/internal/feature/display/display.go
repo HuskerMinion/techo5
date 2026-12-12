@@ -549,6 +549,8 @@ type Display struct {
 	showingLibraryWord string
 	// showingQueue is the Queue button as last drawn.
 	showingQueue bool
+	// showingModes is the Shuffle and Repeat buttons as last drawn.
+	showingModes home.PlayModes
 	// showingSpoken is an audiobook or a podcast episode on the page or the strip as last drawn, with
 	// back and forward 30 seconds, and showingSpeed the speed button's word.
 	showingSpoken bool
@@ -2025,6 +2027,7 @@ func (d *Display) gesture(g touch.Gesture) {
 		d.mu.Lock()
 		showing, away, inStrip, word := d.showingPlaying, d.away, d.showingStrip, d.showingWord
 		modernMusic, libraryWord, queueOn := d.showingModernMusic, d.showingLibraryWord, d.showingQueue
+		modes := d.showingModes
 		spokenOn, speedShown, seekOn := d.showingSpoken, d.showingSpeed, d.showingSeek
 		d.mu.Unlock()
 		// Only while the word is really drawn, and only when the page is really away: this is the way back
@@ -2089,7 +2092,7 @@ func (d *Display) gesture(g touch.Gesture) {
 			// The now-playing screen: each button does what it says, and a tap anywhere else is
 			// play/pause, because that is what a hand put on a screen like this means.
 			if d.r != nil {
-				back, _, next := d.r.musicButtons(modernMusic)
+				shuf, back, _, next, vol, rep := d.r.musicRow(modernMusic, modes, libraryWord)
 				back, next = d.r.buttonReach(back), d.r.buttonReach(next)
 				fav, queue := d.r.musicSideButtons(queueOn, spokenOn)
 				seekBackBtn, seekFwdBtn := d.r.seekButtons(modernMusic)
@@ -2097,7 +2100,7 @@ func (d *Display) gesture(g touch.Gesture) {
 				switch {
 				case at.In(d.r.buttonReach(d.r.doneButton())):
 					go d.endMusic()
-				case at.In(d.r.buttonReach(d.r.volumeButton(modernMusic, libraryWord))):
+				case at.In(d.r.buttonReach(vol)):
 					d.openVolumeSlider()
 				case at.In(d.r.buttonReach(fav)):
 					go d.favorite()
@@ -2111,6 +2114,12 @@ func (d *Display) gesture(g touch.Gesture) {
 					spokenSkipBy(-spokenSkip)
 				case spokenOn && at.In(next):
 					spokenSkipBy(spokenSkip)
+				case modes.ShuffleShown() && at.In(d.r.buttonReach(shuf)):
+					go home.Get().ToggleShuffle()
+					d.wake()
+				case modes.RepeatShown() && at.In(d.r.buttonReach(rep)):
+					go home.Get().CycleRepeat()
+					d.wake()
 				case at.In(back):
 					d.skipMusic(-1)
 				case at.In(next):
@@ -3570,6 +3579,9 @@ func (d *Display) frame() (next time.Duration) {
 		s.spoken, s.speed = d.spokenWord(s.radio, s.paused, now)
 	}
 	if s.nowPlaying {
+		// The one place that asks for this device's Music Assistant player's shuffle and repeat: the page
+		// that draws them, on a screen that is on.
+		s.radio = home.Get().OwnModes(s.radio, on)
 		s.lyric, s.hasLyric = home.Get().LyricNow(s.radio, now)
 		s.modernMusic = config.Get().Screen.ModernNowPlaying && d.r.h >= d.r.s(380)
 		pos, _ := home.TrackPosition(s.radio)
@@ -3587,6 +3599,7 @@ func (d *Display) frame() (next time.Duration) {
 	d.showingPaused = s.paused
 	d.showingModernMusic = s.modernMusic
 	d.showingLibraryWord, d.showingQueue = s.libraryWord, s.queue
+	d.showingModes = s.modes()
 	d.showingSpoken, d.showingSpeed, d.showingSeek = s.spoken, speedWord(s.speed), s.seek
 	unfollow := d.volumeSliderSceneLocked(&s, now, volTarget)
 	d.mu.Unlock()

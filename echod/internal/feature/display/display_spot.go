@@ -1156,12 +1156,16 @@ func (d *Display) gesture(g touch.Gesture) {
 	if d.musicFaceUp() {
 		switch g.Kind {
 		case touch.Tap:
-			if onSpeaker(g.X, g.Y) {
+			if m := home.Get().Radio().Modes; m.RepeatShown() && onRepeat(g.X, g.Y) {
+				go home.Get().CycleRepeat()
+			} else if onSpeaker(g.X, g.Y) {
 				d.locked(func() { d.openMenu(modeMusicVolume, "") })
 			} else if onDone(g.X, g.Y) {
 				go stopMusic()
 			} else if onStar(g.X, g.Y) {
 				go d.favoriteSpot()
+			} else if m.ShuffleShown() && onShuffle(g.X, g.Y) {
+				go home.Get().ToggleShuffle()
 			} else {
 				togglePlay()
 			}
@@ -1968,6 +1972,13 @@ func (d *Display) frame() (next time.Duration) {
 	s.nowPlaying = s.phase == "idle" && music
 	if s.nowPlaying || (s.menuOpen && s.menuMode == modeRadio) {
 		s.radio = home.Get().Radio()
+		if s.nowPlaying {
+			// The one place that asks for this device's Music Assistant player's shuffle and repeat.
+			d.mu.Lock()
+			on := d.on
+			d.mu.Unlock()
+			s.radio = home.Get().OwnModes(s.radio, on)
+		}
 		if s.radio.Followed {
 			s.playing, s.paused = s.radio.Playing, s.radio.Paused
 		}
