@@ -122,6 +122,9 @@ if [ -d "$R/etc/avahi" ]; then
 		grep -Eq "^inet:.*[:,]$u(,|\$)" "$R/etc/group" || sed -i -E "/^inet:/{s/:\$/:$u/;t;s/\$/,$u/}" "$R/etc/group"
 	done
 	rm -f "$R"/etc/avahi/services/*.service
+	# shairport-sync's remote control is root's alone (etc/dbus-1/system.d/techo5-shairport-sync.conf): the
+	# package's own policy, which lets any user send to it, goes.
+	rm -f "$R/etc/dbus-1/system.d/shairport-sync-dbus.conf"
 fi
 
 # bluetoothd says the device is a loudspeaker (major 4, audio/video; minor 5) from the start, and again
@@ -199,9 +202,15 @@ install -m 644 "$IN/tools/techo5-lib.sh" "$R/lib/techo5-lib.sh"
 # Overlay from the repo (tools/linux/rootfs), CRLF-safe.
 say "overlay"
 (cd "$IN/overlay" && tar -cf - .) | tar -xf - -C "$R"
-find "$R/etc/techo5" "$R/etc/dbus-1/system.d/techo5-addons.conf" "$R/usr/local/sbin" "$R/lib/techo5-lib.sh" "$R/etc/inittab" "$R/etc/mdev.conf" "$R/etc/profile.d/techo5.sh" "$R/etc/profile.d/techo5-banner.sh" "$R/etc/hostname" "$R/etc/motd" \
+find "$R/etc/techo5" "$R/etc/dbus-1/system.d/techo5-addons.conf" "$R/etc/dbus-1/system.d/techo5-shairport-sync.conf" "$R/usr/local/sbin" "$R/lib/techo5-lib.sh" "$R/etc/inittab" "$R/etc/mdev.conf" "$R/etc/profile.d/techo5.sh" "$R/etc/profile.d/techo5-banner.sh" "$R/etc/hostname" "$R/etc/motd" \
 	-type f -exec sed -i 's/\r$//' {} +
 chmod 755 "$R"/etc/techo5/*.sh "$R"/usr/local/sbin/*
+# shairport-sync's remote control is root's alone only while no other policy names it: dbus-daemon reads
+# system.d in no set order, so a package's file the rm above missed (renamed, say) would open it to any user.
+if others=$(grep -l 'org\.gnome\.ShairportSync' "$R"/etc/dbus-1/system.d/*.conf 2>/dev/null | grep -v '/techo5-shairport-sync\.conf$'); then
+	echo "mkrootfs: another D-Bus policy names org.gnome.ShairportSync: $others" >&2
+	exit 1
+fi
 # License texts are read, never run: a checkout on Windows hands every file over as executable.
 [ -d "$R/usr/share/licenses" ] && find "$R/usr/share/licenses" -type f -exec chmod 644 {} +
 
