@@ -1,8 +1,12 @@
 package addonhost
 
 import (
+	"fmt"
+	"path/filepath"
 	"testing"
+	"time"
 
+	"github.com/HuskerMinion/techo5/echod/internal/config"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/media"
 )
 
@@ -36,6 +40,39 @@ func TestSetLevelGoesThroughCapRaise(t *testing.T) {
 		}
 		if len(f.muteCall) != 0 {
 			t.Errorf("percent %d: a level touched the mute: %v", c.percent, f.muteCall)
+		}
+	}
+}
+
+// quietCap is the real player's CapRaise, the night volume and quiet hours from the config, with Set
+// recorded instead of driving a speaker. The zero player is at step 0.
+type quietCap struct {
+	*media.Player
+	set []int
+}
+
+func (p *quietCap) Set(step int) { p.set = append(p.set, step) }
+
+func TestSetLevelIsHeldToTheNightVolume(t *testing.T) {
+	t.Cleanup(config.UseWithRestore(filepath.Join(t.TempDir(), "state.json")))
+	h := time.Now().Hour()
+	for _, c := range []struct {
+		quiet string
+		want  int
+	}{
+		{fmt.Sprintf("%d-%d", h, (h+2)%24), 9},                        // in quiet hours: held
+		{fmt.Sprintf("%d-%d", (h+2)%24, (h+4)%24), media.VolumeSteps}, // outside them: taken
+	} {
+		if err := config.Set().Speaker().NightVolume(9); err != nil {
+			t.Fatal(err)
+		}
+		if err := config.Set().Speaker().QuietHours(c.quiet); err != nil {
+			t.Fatal(err)
+		}
+		p := &quietCap{Player: &media.Player{}}
+		setLevel(p, 100)
+		if len(p.set) != 1 || p.set[0] != c.want {
+			t.Errorf("quiet hours %s: set %v; want [%d]", c.quiet, p.set, c.want)
 		}
 	}
 }
