@@ -438,7 +438,17 @@ func Entity(id string) (string, map[string]any, bool) {
 // device's call arrives as text, so what is not text - a number, a list, a yes or no - goes as a
 // template, which Home Assistant renders to the thing itself.
 func Call(entity, service string, data map[string]any) {
-	c := component.Call{Service: service, Data: map[string]string{}, Templates: map[string]string{}}
+	call(entity, service, data, false)
+}
+
+// CallSecret is Call for data that carries a code: the call is logged by entity and service alone, and
+// the data stays out of every log.
+func CallSecret(entity, service string, data map[string]any) {
+	call(entity, service, data, true)
+}
+
+func call(entity, service string, data map[string]any, secret bool) {
+	c := component.Call{Secret: secret, Service: service, Data: map[string]string{}, Templates: map[string]string{}}
 	for k, v := range data {
 		if text, ok := v.(string); ok {
 			c.Data[k] = text

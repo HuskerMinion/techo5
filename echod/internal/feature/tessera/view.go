@@ -380,7 +380,8 @@ func describe(t Tile, o options) Placed {
 		// Its card, where the screen has one; nothing where it has none.
 		p.Taps = hasSheet(d) && !p.Gone
 		p.Detail = p.Taps
-	case (o.Tap == "" || o.Tap == "auto") && d == "climate" && !p.Gone:
+	case (o.Tap == "" || o.Tap == "auto") && (d == "climate" || d == "alarm_control_panel") && !p.Gone:
+		// A thermostat's controls, an alarm panel's buttons and keypad: the card is what a tap is for.
 		p.Taps, p.Detail = true, true
 	case d == "lock" && state == "locked" && o.Guard == lockOnly:
 		p.Taps = false
@@ -690,7 +691,7 @@ func controlRows(domain, key string) []string {
 // hasSheet is whether the screen has a card for an entity of this domain, the sheet a long press opens:
 // a light's colors, a thermostat's controls, a player's music.
 func hasSheet(domain string) bool {
-	return domain == "light" || domain == "climate" || domain == "media_player"
+	return domain == "light" || domain == "climate" || domain == "media_player" || domain == "alarm_control_panel"
 }
 
 // dayWire is a day of a weather tile's forecast as the extras carry it: its short name, its condition,

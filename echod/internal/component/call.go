@@ -36,6 +36,10 @@ type Call struct {
 	// limits allow, are never logged one by one.
 	Quiet bool
 
+	// Secret keeps the call's data out of the log: it carries a code (an alarm panel's keypad), which is
+	// never written anywhere. The service is logged as for any call.
+	Secret bool
+
 	// Reply, when set, asks Home Assistant for what the action returned and is called with it, or with
 	// why there is nothing: no Home Assistant new enough is connected, the action failed, or no answer
 	// came. It is called once, on a goroutine of its own, and never before Emit returns. A call with a

@@ -203,6 +203,8 @@ func (a *API) call(c component.Call) {
 		slog.Warn("calling a home assistant action failed", "service", c.Service, "err", err)
 	} else if c.Quiet {
 		slog.Debug("home assistant action called", "service", c.Service)
+	} else if c.Secret {
+		slog.Info("home assistant action called", "service", c.Service)
 	} else {
 		slog.Info("home assistant action called", "service", c.Service, "data", c.Data, "templates", c.Templates)
 	}

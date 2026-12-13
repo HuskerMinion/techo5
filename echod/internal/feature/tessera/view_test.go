@@ -649,3 +649,35 @@ func TestPageOf(t *testing.T) {
 		}
 	}
 }
+
+// An alarm panel's tap opens its card, which has the buttons and the keypad, and calls nothing; one
+// told to do nothing does nothing.
+func TestAnAlarmPanelsTapOpensItsCard(t *testing.T) {
+	got := calls(t)
+	s := screenOf(t,
+		[5]string{"alarm_control_panel.house", "disarmed", `{"supported_features":3}`, `{}`, ""},
+		[5]string{"alarm_control_panel.shed", "disarmed", `{}`, `{"tap":"none"}`, ""},
+	)
+	now := time.Now()
+	if !s.Tap(0, "alarm_control_panel.house", now) || s.Tap(1, "alarm_control_panel.shed", now) {
+		t.Error("the house's tap did not open its card, or the shed's did")
+	}
+	if c := got(); len(c) != 0 {
+		t.Errorf("taps called %+v", c)
+	}
+	if p := s.View(now).Pages[0].Tiles[0]; !p.Taps || !p.Detail {
+		t.Errorf("taps %v detail %v", p.Taps, p.Detail)
+	}
+}
+
+// A sheet's call that carries a code is marked secret, so that the log does not have its data, and
+// carries the code as text; one without a code carries none.
+func TestACallWithACodeIsSecret(t *testing.T) {
+	got := calls(t)
+	CallSecret("alarm_control_panel.house", "alarm_control_panel.alarm_disarm", map[string]any{"code": "4321"})
+	Call("light.desk", "light.turn_on", map[string]any{"brightness_pct": 40})
+	c := got()
+	if len(c) != 2 || !c[0].Secret || c[0].Data["code"] != "4321" || c[0].Data["entity_id"] != "alarm_control_panel.house" || c[1].Secret {
+		t.Errorf("calls %+v", c)
+	}
+}
