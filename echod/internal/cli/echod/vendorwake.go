@@ -4,9 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/signal"
+	"strconv"
 	"strings"
-	"syscall"
 
 	"github.com/spf13/cobra"
 
@@ -17,6 +16,11 @@ import (
 // linker, and Alexa keyword models from the unit's own mounted Fire OS /system
 // partition into the device store. Boot scripts call it once per boot; when the
 // store already matches the mounted firmware build and locales, nothing is written.
+//
+// Note: because this subcommand lives inside echod, running it constructs
+// echod's registered components via package init() before Cobra dispatches
+// here. It runs once during boot before the daemon starts and has been verified
+// on-device, so it remains in echod.
 func newVendorWakeAdoptCmd() *cobra.Command {
 	var (
 		systemDir string
@@ -73,27 +77,18 @@ func newVendorWakeAdoptCmd() *cobra.Command {
 	return c
 }
 
-// newVendorWakeExecCmd is the hidden re-exec entry point that sets up the
-// read-only chroot, namespaces, rlimits, unprivileged UID/GID, and seccomp
-// filter before exec'ing /pryon_stream. It is invoked only by vendorwake.Spawn.
-func newVendorWakeExecCmd() *cobra.Command {
-	return &cobra.Command{
-		Use:    "vendor-wake-exec",
-		Short:  "Internal sandbox launcher for pryon_stream",
-		Hidden: true,
-		Args:   cobra.NoArgs,
-		RunE: func(_ *cobra.Command, _ []string) error {
-			return vendorwake.ExecChild()
-		},
-	}
-}
-
-// newVendorWakeTestCmd streams a 16 kHz mono 16-bit PCM WAV file through the
-// sandboxed pryon_stream helper and prints every detection and summary count.
+// newVendorWakeTestCmd is a thin wrapper that execs the standalone
+// vendorwake-exec binary's "test" subcommand.
+//
+// On-device tests should run `/usr/local/lib/techo5/vendorwake-exec test ...`
+// directly instead of `echod tools vendor-wake-test`, because starting echod
+// runs component init() functions (~200 MB RSS and hardware touches) before
+// Cobra hands off to this wrapper.
 func newVendorWakeTestCmd() *cobra.Command {
 	var (
 		storeDir   string
 		helperPath string
+		execPath   string
 		wavPath    string
 		locale     string
 		uid        int
@@ -102,13 +97,13 @@ func newVendorWakeTestCmd() *cobra.Command {
 
 	c := &cobra.Command{
 		Use:   "vendor-wake-test",
-		Short: "Stream a 16 kHz mono 16-bit WAV file through the sandboxed Pryon helper",
-		Long: "Spawns the sandboxed pryon_stream helper using adopted files from --store,\n" +
-			"streams a 16 kHz mono 16-bit PCM WAV file in 20 ms chunks faster than real time,\n" +
-			"and prints each detection with its timestamp in the file. Must be run as root.\n\n" +
-			"For syscall discovery on Linux 4.14+, set VENDORWAKE_SECCOMP_LOG=1 to log\n" +
-			"disallowed syscalls via SECCOMP_RET_LOG. On older 3.x/4.9 kernels, SECCOMP_RET_LOG\n" +
-			"is unsupported and refused; use strace for syscall discovery instead.",
+		Short: "Wrapper that execs vendorwake-exec test to test the sandboxed Pryon helper",
+		Long: "Thin wrapper that execs `vendorwake-exec test` with the provided flags.\n\n" +
+			"IMPORTANT: For on-device testing, run `/usr/local/lib/techo5/vendorwake-exec test`\n" +
+			"directly instead of `echod tools vendor-wake-test` so a second full echod\n" +
+			"process (and its component init() hooks) is never started beside the daemon.\n\n" +
+			"Must be run as root. For syscall discovery on Linux 4.14+, set\n" +
+			"VENDORWAKE_SECCOMP_LOG=1; on older 3.x/4.9 kernels, use strace instead.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if os.Geteuid() != 0 {
@@ -118,99 +113,24 @@ func newVendorWakeTestCmd() *cobra.Command {
 				return err
 			}
 
-			seccompLog := os.Getenv("VENDORWAKE_SECCOMP_LOG") == "1"
-			if seccompLog {
-				fmt.Fprintln(cmd.ErrOrStderr(), "warning: VENDORWAKE_SECCOMP_LOG=1 enabled; seccomp will log and allow unlisted syscalls")
+			args := []string{
+				"test",
+				"--store", storeDir,
+				"--helper", helperPath,
+				"--wav", wavPath,
+				"--locale", locale,
+				"--uid", strconv.Itoa(uid),
 			}
-
-			manifest, err := vendorwake.DefaultManifest(locale)
-			if err != nil {
-				return err
+			if verbose {
+				args = append(args, "--verbose")
 			}
-
-			samples, err := vendorwake.ReadWAVPCM16(wavPath)
-			if err != nil {
-				return err
-			}
-
-			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
-			defer stop()
-
-			helper, err := vendorwake.Spawn(ctx, vendorwake.Config{
-				Store:      storeDir,
-				HelperPath: helperPath,
-				Manifest:   manifest,
-				UID:        uid,
-				GID:        uid,
-				Verbose:    verbose,
-				SeccompLog: seccompLog,
-			})
-			if err != nil {
-				return err
-			}
-
-			out := cmd.OutOrStdout()
-			durationSec := float64(len(samples)) / float64(vendorwake.SampleRate)
-			fmt.Fprintf(out, "%s: %d samples (%.2fs at %d Hz), locale %s, uid %d\n",
-				wavPath, len(samples), durationSec, vendorwake.SampleRate, locale, uid)
-
-			var (
-				accepts    int
-				nearMisses int
-				other      int
-				readerDone = make(chan struct{})
-			)
-			go func() {
-				defer close(readerDone)
-				for det := range helper.Lines() {
-					kind := fmt.Sprintf("type=%d", det.Type)
-					switch det.Type {
-					case 2:
-						kind = "ACCEPT"
-						accepts++
-					case 0:
-						kind = "NEAR-MISS"
-						nearMisses++
-					default:
-						other++
-					}
-					beginSec := float64(det.Begin) / float64(vendorwake.SampleRate)
-					endSec := float64(det.End) / float64(vendorwake.SampleRate)
-					fmt.Fprintf(out, "  %-9s keyword=%q type=%d begin=%.3fs end=%.3fs (samples %d..%d)\n",
-						kind, det.Keyword, det.Type, beginSec, endSec, det.Begin, det.End)
-				}
-			}()
-
-			var writeErr error
-			for off := 0; off < len(samples); off += vendorwake.FrameSamples {
-				end := off + vendorwake.FrameSamples
-				if end > len(samples) {
-					end = len(samples)
-				}
-				if err := helper.Write(samples[off:end]); err != nil {
-					writeErr = fmt.Errorf("write audio at %.2fs: %w", float64(off)/float64(vendorwake.SampleRate), err)
-					break
-				}
-			}
-
-			closeErr := helper.Close()
-			<-readerDone
-
-			fmt.Fprintf(out, "summary: %d accept(s), %d near-miss(es)", accepts, nearMisses)
-			if other > 0 {
-				fmt.Fprintf(out, ", %d other", other)
-			}
-			fmt.Fprintf(out, " over %.2fs\n", durationSec)
-
-			if writeErr != nil {
-				return writeErr
-			}
-			return closeErr
+			return execVendorWakeTest(cmd, execPath, args)
 		},
 	}
 
 	c.Flags().StringVar(&storeDir, "store", "", "store directory containing vendor-wake/")
 	c.Flags().StringVar(&helperPath, "helper", vendorwake.DefaultHelperPath, "path to the shipped pryon_stream binary")
+	c.Flags().StringVar(&execPath, "exec", vendorwake.DefaultExecPath, "path to the standalone vendorwake-exec binary")
 	c.Flags().StringVar(&wavPath, "wav", "", "path to a 16 kHz mono 16-bit PCM WAV file")
 	c.Flags().StringVar(&locale, "locale", "en-US", "keyword model locale inside vendor-wake/")
 	c.Flags().IntVar(&uid, "uid", vendorwake.DefaultUID, fmt.Sprintf("unprivileged numeric UID/GID for the sandboxed helper (%d-%d)", vendorwake.ReservedUIDMin, vendorwake.ReservedUIDMax))

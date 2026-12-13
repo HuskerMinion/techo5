@@ -27,10 +27,12 @@ func TestVendorWakeAdoptCmdNoPryon(t *testing.T) {
 	}
 }
 
-func TestVendorWakeExecCmdIsHidden(t *testing.T) {
-	cmd := newVendorWakeExecCmd()
-	if !cmd.Hidden {
-		t.Errorf("vendor-wake-exec must be a hidden subcommand")
+func TestVendorWakeExecCmdRemoved(t *testing.T) {
+	tools := newToolsCmd()
+	for _, sub := range tools.Commands() {
+		if sub.Name() == "vendor-wake-exec" {
+			t.Fatalf("tools still registers hidden vendor-wake-exec subcommand; it must live only in cmd/vendorwake-exec")
+		}
 	}
 }
 
