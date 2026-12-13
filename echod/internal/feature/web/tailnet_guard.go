@@ -228,6 +228,12 @@ func guardDropsIn(t string, list []string) bool {
 // first without knowing where the others are (the next round that reads INPUT takes them out), and the
 // guard's chain itself is left as it is:
 // flushing and building it again for a read that failed would leave the tailnet unguarded meanwhile.
+// guardBlindMax caps the copies of the jump put on top while INPUT cannot be read; blindTops counts
+// them per tool since INPUT was last read. Only the guard loop touches it.
+const guardBlindMax = 16
+
+var blindTops = map[string]int{}
+
 func guardFirst(tool string) bool {
 	jump := "-A INPUT -j " + guardChain
 	rules := inputRules(tool)
@@ -237,13 +243,19 @@ func guardFirst(tool string) bool {
 	if rules == nil {
 		// Only put a copy on top: taking the others out first would leave a moment with no jump, and
 		// none at all if this insert then fails. A second copy further down is harmless, and the next
-		// round that can read INPUT keeps one ([ring]'s check).
+		// round that can read INPUT keeps one ([ring]'s check). While INPUT stays unreadable, at most
+		// guardBlindMax copies go in this way, so a lock that never clears does not grow INPUT for ever.
+		if blindTops[tool] >= guardBlindMax {
+			return true
+		}
 		if err := doorRun(tool, "-I", "INPUT", "1", "-j", guardChain); err != nil {
 			slog.Warn("tailnet guard: the jump could not be put first", "tool", tool, "err", err)
 			return false
 		}
+		blindTops[tool]++
 		return true
 	}
+	delete(blindTops, tool)
 	if len(rules) == 0 || rules[0] != jump {
 		if err := doorRun(tool, "-I", "INPUT", "1", "-j", guardChain); err != nil {
 			slog.Warn("tailnet guard: the jump could not be put first", "tool", tool, "err", err)
