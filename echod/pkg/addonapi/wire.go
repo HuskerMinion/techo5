@@ -205,6 +205,8 @@ const (
 	EventSettingsTest  = "settings.test"
 	EventEntityCommand = "entity.command"
 	EventMediaState    = "media.state"
+	// EventAudioState is whether the device holds an audio.play add-on's stream (AudioState).
+	EventAudioState = "audio.state"
 
 	// Stage 2, with the screen capability.
 	EventTouch       = "touch"

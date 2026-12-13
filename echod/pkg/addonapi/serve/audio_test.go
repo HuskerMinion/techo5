@@ -25,7 +25,7 @@ func TestAudioPlaySocket(t *testing.T) {
 	s.Chown = func(_ string, uid int) error { owner = append(owner, uid); return nil }
 	s.PeerUID = func(net.Conn) (uint32, error) { return 30000, nil }
 	got, ended := make(chan string, 1), make(chan struct{})
-	s.Audio = func(_ context.Context, _ string, r io.Reader) {
+	s.Audio = func(_ context.Context, _ string, r io.Reader, _ func(bool)) {
 		b := make([]byte, 4)
 		io.ReadFull(r, b)
 		got <- string(b)
@@ -87,7 +87,7 @@ func TestAudioPlaySocketRefusesOthers(t *testing.T) {
 	var peer atomic.Uint32
 	s.PeerUID = func(net.Conn) (uint32, error) { return peer.Load(), nil }
 	heard := make(chan struct{}, 1)
-	s.Audio = func(context.Context, string, io.Reader) { heard <- struct{}{} }
+	s.Audio = func(context.Context, string, io.Reader, func(bool)) { heard <- struct{}{} }
 	if _, err := s.Open(Grant{ID: "x", UID: 30000, Caps: []string{addonapi.CapAudioPlay}}); err != nil {
 		t.Fatal(err)
 	}
@@ -126,7 +126,7 @@ func TestAudioPlaySocketFailureLeavesNothing(t *testing.T) {
 		}
 		return nil
 	}
-	s.Audio = func(context.Context, string, io.Reader) {}
+	s.Audio = func(context.Context, string, io.Reader, func(bool)) {}
 	if _, err := s.Open(Grant{ID: "x", UID: 30000, Caps: []string{addonapi.CapAudioPlay}}); err == nil {
 		t.Fatal("opened without its audio socket")
 	}
@@ -147,7 +147,7 @@ func TestAudioPlaySocketOutlivesTheAPIConnection(t *testing.T) {
 	s.Chown = func(string, int) error { return nil }
 	s.PeerUID = func(net.Conn) (uint32, error) { return 30000, nil }
 	got := make(chan string, 2)
-	s.Audio = func(_ context.Context, _ string, r io.Reader) {
+	s.Audio = func(_ context.Context, _ string, r io.Reader, _ func(bool)) {
 		b := make([]byte, 4)
 		io.ReadFull(r, b)
 		got <- string(b)
@@ -196,5 +196,93 @@ func TestAudioPlaySocketOutlivesTheAPIConnection(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("nothing heard after the API connection closed")
+	}
+}
+
+// audio.state is sent after hello with the current value and on each change, and not at all without
+// audio.play.
+func TestAudioState(t *testing.T) {
+	dir, err := os.MkdirTemp("", "a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	s := New(dir, &fakeDevice{}, nil)
+	s.Chown = func(string, int) error { return nil }
+	s.PeerUID = func(net.Conn) (uint32, error) { return 30000, nil }
+	tells := make(chan func(bool), 1)
+	s.Audio = func(_ context.Context, _ string, r io.Reader, held func(bool)) {
+		tells <- held
+		io.Copy(io.Discard, r)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	hello := func(path string) *addonapi.Client {
+		c, err := addonapi.Dial(ctx, path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { c.Close() })
+		return c
+	}
+	open := func(id, capability string) string {
+		path, err := s.Open(Grant{ID: id, UID: 30000, Caps: []string{capability}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	want := func(c *addonapi.Client, data, what string) {
+		t.Helper()
+		select {
+		case ev := <-c.Events():
+			if ev.Event != addonapi.EventAudioState || string(ev.Data) != data {
+				t.Fatalf("%s: %s %s", what, ev.Event, ev.Data)
+			}
+		case <-ctx.Done():
+			t.Fatal(what + ": no event")
+		}
+	}
+
+	path := open("x", addonapi.CapAudioPlay)
+	c := hello(path)
+	want(c, `{"held":false}`, "after hello")
+	a, err := net.Dial("unix", filepath.Join(dir, "x", AudioSocketName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	held := <-tells
+	held(true)
+	want(c, `{"held":true}`, "held")
+	want(hello(path), `{"held":true}`, "a second connection")
+	held(true) // no change, no event
+	held(false)
+	want(c, `{"held":false}`, "given back")
+
+	// A new connection to audio.sock starts as not held, and the stream it replaced says nothing more.
+	held(true)
+	want(c, `{"held":true}`, "held again")
+	b, err := net.Dial("unix", filepath.Join(dir, "x", AudioSocketName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	newer := <-tells
+	want(c, `{"held":false}`, "a new stream")
+	newer(true)
+	want(c, `{"held":true}`, "the new stream held")
+	held(false)
+	select {
+	case ev := <-c.Events():
+		t.Fatalf("the replaced stream told: %s %s", ev.Event, ev.Data)
+	case <-time.After(200 * time.Millisecond):
+	}
+
+	other := hello(open("y", addonapi.CapMedia))
+	select {
+	case ev := <-other.Events():
+		t.Fatalf("without audio.play: %s", ev.Event)
+	case <-time.After(200 * time.Millisecond):
 	}
 }

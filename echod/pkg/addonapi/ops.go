@@ -206,6 +206,13 @@ const (
 	MediaStoppedByAddon = "addon"
 )
 
+// AudioState is an audio.state event's data. Held is true while the device holds the audio.play
+// add-on's stream (a call, other music, a turn with Music during a turn set to Pause): what is sent to
+// audio.sock meanwhile is thrown away.
+type AudioState struct {
+	Held bool `json:"held"`
+}
+
 // MediaState is what media an add-on started is doing: a media.state event's data, and media.status's
 // answer. It is only ever about media the add-on started itself.
 type MediaState struct {

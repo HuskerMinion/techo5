@@ -124,7 +124,7 @@ func (b *panelBridge) Release(id string, uid uint32, _ bool) {
 }
 
 func (b *panelBridge) AudioStream(ctx context.Context, id string, r io.Reader) {
-	runPanelAudio(ctx, id, r, panelQuiet, 0)
+	runPanelAudio(ctx, id, r, panelQuiet, 0, nil)
 }
 
 var panelQuiet = func() bool { return config.Quiet() }
@@ -259,12 +259,17 @@ const (
 
 type panelAudio struct {
 	quiet func() bool
+	// tell is audio.play's: it hears whether the stream is held (audio.state). nil for a panel's audio.
+	tell   func(held bool)
+	tellMu sync.Mutex // keeps what tell hears in the order it happened
+	told   bool
 
 	mu         sync.Mutex
 	ring       [panelRingSamples]int16
 	rpos       int
 	count      int
 	held       bool
+	paused     bool // held for a turn or a ring, Music during a turn set to Pause
 	duckDB     int
 	lowerDB    int
 	gainVal    float32
@@ -306,23 +311,33 @@ func newPanelAudio(quiet func() bool) *panelAudio {
 
 // runPanelAudio plays r until it ends. With idle above 0, a stream that sends nothing for that long
 // gives the speaker back, so what it stood down carries on, and takes it again with its next audio.
-func runPanelAudio(ctx context.Context, _ string, r io.Reader, quiet func() bool, idle time.Duration) {
+// With tell set, a held stream keeps its place however long it is quiet: it was asked to wait.
+func runPanelAudio(ctx context.Context, _ string, r io.Reader, quiet func() bool, idle time.Duration, tell func(bool)) {
 	pa := newPanelAudio(quiet)
+	pa.tell = tell
 	var mu sync.Mutex // attached and reads, between this loop and the idle timer
 	attached, draining := false, false
 	reads := 0
 	done := make(chan struct{})
-	release := func(read int) {
+	var release func(read int, waited bool)
+	release = func(read int, waited bool) {
 		mu.Lock()
 		defer mu.Unlock()
 		if !attached || read != reads {
 			return
 		}
+		if pa.tell != nil {
+			// Held, or just given back: a full idle time again before the place is given up.
+			if held := pa.isHeld(); held || waited {
+				time.AfterFunc(idle, func() { release(read, held) })
+				return
+			}
+		}
 		attached = false
 		detachPanelAudio(pa)
 		// Off the arbiter's stack, a hold on it is never lifted; a retake during one is stood down anew.
 		pa.mu.Lock()
-		pa.held = false
+		pa.held, pa.paused = false, false
 		pa.mu.Unlock()
 	}
 	defer func() {
@@ -330,6 +345,7 @@ func runPanelAudio(ctx context.Context, _ string, r io.Reader, quiet func() bool
 		pa.mu.Lock()
 		pa.closed = true
 		pa.mu.Unlock()
+		defer pa.report()
 		mu.Lock()
 		defer mu.Unlock()
 		reads++
@@ -369,7 +385,7 @@ func runPanelAudio(ctx context.Context, _ string, r io.Reader, quiet func() bool
 		var quietFor *time.Timer
 		if idle > 0 {
 			read := reads
-			quietFor = time.AfterFunc(idle, func() { release(read) })
+			quietFor = time.AfterFunc(idle, func() { release(read, false) })
 		}
 		n, err := readPCMChunk(r, raw)
 		if quietFor != nil {
@@ -458,7 +474,7 @@ func (pa *panelAudio) Render(_ uint64, out []int16) {
 func (pa *panelAudio) drain(out []int16, silentOnly bool) {
 	silent := silentOnly || (pa.quiet != nil && pa.quiet())
 	pa.mu.Lock()
-	if pa.held {
+	if pa.held || pa.paused {
 		silent = true
 	}
 	gain := pa.gainVal
@@ -503,6 +519,7 @@ func (pa *panelAudio) Suspend() {
 	pa.mu.Lock()
 	pa.held = true
 	pa.mu.Unlock()
+	pa.report()
 }
 
 func (pa *panelAudio) Resume() {
@@ -510,16 +527,46 @@ func (pa *panelAudio) Resume() {
 	pa.held = false
 	closed := pa.closed
 	pa.mu.Unlock()
+	pa.report()
 	if !closed {
 		speaker.Get().Attach(pa)
 	}
 }
 
+// Duck lowers the stream. An audio.play add-on set to pause under a turn is held instead, as the
+// device's own stream is (media.Stream.Duck).
 func (pa *panelAudio) Duck(db int) {
 	pa.mu.Lock()
-	pa.duckDB = min(db, 0)
+	switch {
+	case db >= 0:
+		pa.paused, pa.duckDB = false, 0
+	case pa.tell != nil && config.Get().Media.OnTurn == config.OnTurnPause:
+		pa.paused = true
+	default:
+		pa.duckDB = db
+	}
 	pa.updateGainLocked()
 	pa.mu.Unlock()
+	pa.report()
+}
+
+func (pa *panelAudio) isHeld() bool {
+	pa.mu.Lock()
+	defer pa.mu.Unlock()
+	return !pa.closed && (pa.held || pa.paused)
+}
+
+// report passes a change of held on to tell.
+func (pa *panelAudio) report() {
+	if pa.tell == nil {
+		return
+	}
+	pa.tellMu.Lock()
+	defer pa.tellMu.Unlock()
+	if held := pa.isHeld(); held != pa.told {
+		pa.told = held
+		pa.tell(held)
+	}
 }
 
 func (pa *panelAudio) Lower(db int) {
