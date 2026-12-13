@@ -18,11 +18,14 @@ import (
 )
 
 // alarmPanels is a view with an alarm panel's tile, for a tap to land on.
-func alarmPanels() dashboard.Drawn {
+func alarmPanels() dashboard.Drawn { return alarmPanelsIn("disarmed") }
+
+// alarmPanelsIn is the same page with the house's tile showing state, as the panel would.
+func alarmPanelsIn(state string) dashboard.Drawn {
 	return dashboard.Drawn{Sections: []dashboard.Section{{Blocks: []dashboard.Block{
 		{Heading: "Security"},
 		{Tiles: []dashboard.Tile{
-			{Entity: "alarm_control_panel.house", Name: "House", Icon: "shield-home", Value: "Disarmed"},
+			{Entity: "alarm_control_panel.house", Name: "House", Icon: "shield-home", Value: alarmWords[""][state]},
 			{Entity: "alarm_control_panel.shed", Name: "Shed", Icon: "shield-home", Value: "Disarmed", Tap: &dashboard.Action{}},
 		}},
 	}}}}
@@ -464,6 +467,7 @@ func TestTheAlarmSheetPreviews(t *testing.T) {
 		{"keypad", alarmView{now: armed, buttons: alarmButtonsOf(armed), keypad: true, digits: 3, chosen: "alarm_control_panel.alarm_disarm"}, showWide, showHigh, true},
 		{"locked", alarmView{now: armed, buttons: alarmButtonsOf(armed), keypad: true, msg: "not_accepted", locked: 30 * time.Second,
 			chosen: "alarm_control_panel.alarm_disarm"}, showWide, showHigh, true},
+		{"open", alarmView{now: house("disarmed", "", true), buttons: alarmButtonsOf(house("disarmed", "", true)), msg: "open", names: "Kitchen window, Back door"}, showWide, showHigh, false},
 		{"no-key", alarmView{now: house("armed_home", "number", true), noKey: true}, showWide, showHigh, false},
 		{"keypad", alarmView{now: armed, buttons: alarmButtonsOf(armed), keypad: true, digits: 2}, 1280, 800, true},
 		{"keypad", alarmView{now: armed, buttons: alarmButtonsOf(armed), keypad: true, digits: 2}, skylightWide, skylightHigh, true},
@@ -471,7 +475,7 @@ func TestTheAlarmSheetPreviews(t *testing.T) {
 		img := image.NewRGBA(image.Rect(0, 0, c.wide, c.high))
 		r := newRenderer(img)
 		v := c.view
-		r.draw(scene{now: at, phase: "idle", showDash: true, dashMode: config.DashboardDrawn, drawn: alarmPanels(), dashAlarm: &v})
+		r.draw(scene{now: at, phase: "idle", showDash: true, dashMode: config.DashboardDrawn, drawn: alarmPanelsIn(c.view.now.State), dashAlarm: &v})
 		r.zmu.Lock()
 		zones, card := r.alarmZones, r.alarmCard
 		r.zmu.Unlock()
@@ -502,5 +506,177 @@ func TestTheAlarmSheetPreviews(t *testing.T) {
 			png.Encode(f, img)
 			f.Close()
 		}
+	}
+}
+
+// The dots are one for each digit typed, with no rings for the rest, unless a Tessera tile says how
+// long the code is (send_after, 4 to 8).
+func TestTheKeypadNeverGuessesTheCodeLength(t *testing.T) {
+	panel := house("armed_home", "number", true)
+	fakeAlarm(t, &panel, true)
+	s := &alarmSheet{entity: panel.Entity}
+	if v := s.view(panel, alarmClock()); v.slots != 0 || v.sends {
+		t.Errorf("slots %d sends %v with no option", v.slots, v.sends)
+	}
+	panel.SendAfter = 6
+	if v := s.view(panel, alarmClock()); v.slots != 6 || !v.sends {
+		t.Errorf("slots %d sends %v with send_after 6", v.slots, v.sends)
+	}
+}
+
+// A code that sends itself goes on its last digit, with no Enter key, only once an action is chosen.
+func TestACodeThatSendsItself(t *testing.T) {
+	panel := house("armed_home", "number", true)
+	panel.SendAfter = 4
+	calls, _ := fakeAlarm(t, &panel, true)
+	d, r := alarmRig(t)
+	d.openAlarm(panel.Entity)
+	typeCode(t, d, r, "123")
+	if len(calls.list) != 0 {
+		t.Fatalf("sent early: %v", calls.list)
+	}
+	typeCode(t, d, r, "4")
+	if want := [3]string{panel.Entity, "alarm_control_panel.alarm_disarm", "1234"}; len(calls.list) != 1 || calls.list[0] != want {
+		t.Fatalf("calls %v", calls.list)
+	}
+	// No Enter key, and no fifth digit.
+	r.zmu.Lock()
+	for _, z := range r.alarmZones {
+		if z.kind == alarmPartKey && alarmKeys[z.index] == "enter" {
+			t.Error("an Enter key with send_after")
+		}
+	}
+	r.zmu.Unlock()
+	// Disarmed: the code typed first goes when the arm button is chosen.
+	panel = house("disarmed", "number", true)
+	panel.SendAfter = 4
+	d.alarmDrop()
+	d.openAlarm(panel.Entity)
+	typeCode(t, d, r, "9876")
+	if len(calls.list) != 1 {
+		t.Fatalf("no action chosen yet, but %v", calls.list)
+	}
+	tapAlarm(t, d, r, alarmPartAction, 0)
+	if want := [3]string{panel.Entity, "alarm_control_panel.alarm_arm_home", "9876"}; len(calls.list) != 2 || calls.list[1] != want {
+		t.Errorf("calls %v", calls.list)
+	}
+}
+
+// A code saved on Home Assistant's side needs no keypad: the action goes out with no code.
+func TestASavedCodeNeedsNoKeypad(t *testing.T) {
+	panel := house("armed_home", "number", true)
+	panel = dashboard.AlarmOf(panel.Entity, "armed_home", map[string]any{"code_format": "number", "supported_features": 63.0, "techo5_code_saved": true})
+	calls, _ := fakeAlarm(t, &panel, true)
+	d, r := alarmRig(t)
+	d.openAlarm(panel.Entity)
+	if v := d.alarmViewNow(); v.keypad || v.noKey {
+		t.Errorf("view %+v", v)
+	}
+	tapAlarm(t, d, r, alarmPartAction, 0)
+	if len(calls.list) != 1 || calls.list[0] != [3]string{panel.Entity, "alarm_control_panel.alarm_disarm", ""} {
+		t.Errorf("calls %v", calls.list)
+	}
+}
+
+// A refusal passed on while a code is in flight: a wrong code at once, counted toward the back-off; an
+// open zone shown for 6 s and not counted; one already handled, or from before the sheet opened, ignored.
+func TestAnAlarmRefusalAnswersTheAttempt(t *testing.T) {
+	panel := house("armed_home", "number", true)
+	panel.Refusal = dashboard.AlarmRefusal{ID: 1, Kind: "code", Some: true} // old
+	_, clock := fakeAlarm(t, &panel, true)
+	d, r := alarmRig(t)
+	d.openAlarm(panel.Entity)
+	send := func() {
+		typeCode(t, d, r, "1111")
+		typeCode(t, d, r, "e")
+	}
+	send()
+	if v := d.alarmViewNow(); v.msg != "" {
+		t.Fatalf("an old refusal answered: %q", v.msg)
+	}
+	panel.Refusal = dashboard.AlarmRefusal{ID: 2, Kind: "code", Some: true}
+	v := d.alarmViewNow()
+	if v.msg != "wrong_code" || v.digits != 0 {
+		t.Fatalf("view %+v", v)
+	}
+	alarmGuard.mu.Lock()
+	f := alarmGuard.fails
+	alarmGuard.mu.Unlock()
+	if f != 1 {
+		t.Errorf("fails %d after a wrong code", f)
+	}
+	d.alarmViewNow() // handled once
+	alarmGuard.mu.Lock()
+	f = alarmGuard.fails
+	alarmGuard.mu.Unlock()
+	if f != 1 {
+		t.Errorf("the same refusal counted twice: %d", f)
+	}
+	// Open: shown, not counted, gone after 6 s.
+	send()
+	panel.Refusal = dashboard.AlarmRefusal{ID: 3, Kind: "open", Names: "Kitchen window", Some: true}
+	if v := d.alarmViewNow(); v.msg != "open" || v.names != "Kitchen window" {
+		t.Fatalf("view %+v", v)
+	}
+	alarmGuard.mu.Lock()
+	f = alarmGuard.fails
+	alarmGuard.mu.Unlock()
+	if f != 1 {
+		t.Errorf("an open zone counted as a wrong code: %d", f)
+	}
+	*clock = clock.Add(5 * time.Second)
+	if v := d.alarmViewNow(); v.msg != "open" {
+		t.Errorf("gone early: %q", v.msg)
+	}
+	*clock = clock.Add(2 * time.Second)
+	if v := d.alarmViewNow(); v.msg != "" {
+		t.Errorf("still there after 6 s: %q", v.msg)
+	}
+	// No attempt in flight: a refusal is not this sheet's.
+	panel.Refusal = dashboard.AlarmRefusal{ID: 4, Kind: "code", Some: true}
+	if v := d.alarmViewNow(); v.msg != "" {
+		t.Errorf("a refusal with nothing sent: %q", v.msg)
+	}
+	for _, w := range []string{"wrong_code", "open"} {
+		for lang, m := range alarmWords {
+			if m[w] == "" {
+				t.Errorf("%q lacks %q", lang, w)
+			}
+		}
+	}
+}
+
+// Locked out, the keys, Enter and a button that needs the code do nothing; one that needs none still
+// works.
+func TestALockedKeypadDisablesTheButtonsThatNeedTheCode(t *testing.T) {
+	panel := house("armed_home", "number", true)
+	calls, clock := fakeAlarm(t, &panel, true)
+	d, r := alarmRig(t)
+	d.openAlarm(panel.Entity)
+	for range alarmTries {
+		alarmRejected(*clock)
+	}
+	typeCode(t, d, r, "1")
+	tapAlarm(t, d, r, alarmPartAction, 0)
+	typeCode(t, d, r, "e")
+	if codeOf(d.dashAlarm) != "" || d.dashAlarm.action != "" || len(calls.list) != 0 {
+		t.Errorf("locked: code %q action %q calls %v", codeOf(d.dashAlarm), d.dashAlarm.action, calls.list)
+	}
+}
+
+// Alarmo says code_format only while armed: each tap reads the panel as it is then, so a disarmed panel
+// with none needs no code, and the same panel armed does.
+func TestTheCodeIsDecidedFromTheAttributesAtTheTap(t *testing.T) {
+	panel := house("disarmed", "", true)
+	calls, _ := fakeAlarm(t, &panel, true)
+	d, r := alarmRig(t)
+	d.openAlarm(panel.Entity)
+	tapAlarm(t, d, r, alarmPartAction, 0)
+	if len(calls.list) != 1 || calls.list[0][2] != "" {
+		t.Fatalf("calls %v", calls.list)
+	}
+	panel = house("armed_home", "number", false)
+	if v := d.alarmViewNow(); !v.keypad || !v.buttons[0].coded {
+		t.Errorf("armed: %+v", v)
 	}
 }

@@ -100,7 +100,15 @@ type alarmSheet struct {
 	sent    bool
 	sentAt  time.Time
 	sentOld string // the state when it was sent
-	idle    *time.Timer
+	// attempt is a call in flight, which a refusal from the panel (Alarmo's) answers; seenAF is the
+	// refusal already handled.
+	attempt   bool
+	attemptAt time.Time
+	seenAF    uint
+	seenSome  bool
+	names     string    // what is open, for the "open" message
+	openUntil time.Time // how long that message stays
+	idle      *time.Timer
 }
 
 // alarmButton is one of the panel's buttons as the sheet shows it.
@@ -119,6 +127,9 @@ type alarmView struct {
 	keypad  bool          // the keypad is offered
 	noKey   bool          // the keypad is needed but the link has no encryption key
 	digits  int           // dots to show
+	slots   int           // dots to show at least (the code's length, when the tile says), or 0
+	sends   bool          // the code sends itself after slots digits: there is no Enter
+	names   string        // what is open, for the "open" message
 	msg     string        // a key of alarmWords, or empty
 	locked  time.Duration // the keypad is locked for this long
 }
@@ -130,49 +141,49 @@ var alarmWords = map[string]map[string]string{
 		"disarming": "Disarming", "triggered": "Triggered",
 		"arm_home": "Arm home", "arm_away": "Arm away", "arm_night": "Arm night", "arm_vacation": "Arm vacation",
 		"arm_custom_bypass": "Custom bypass", "disarm": "Disarm", "done": "Done", "clear": "Clear", "enter": "Enter",
-		"not_accepted": "Not accepted", "locked": "Too many tries. Try again in", "sec": "s", "min": "min",
+		"not_accepted": "Not accepted", "wrong_code": "Wrong code", "open": "open", "locked": "Too many tries. Try again in", "sec": "s", "min": "min",
 		"no_key": "Set an encryption key to use the keypad"},
 	"de": {"disarmed": "Unscharf", "armed_home": "Scharf, zu Hause", "armed_away": "Scharf, abwesend", "armed_night": "Scharf, Nacht",
 		"armed_vacation": "Scharf, Urlaub", "armed_custom_bypass": "Scharf, Umgehung", "pending": "Ausstehend", "arming": "Wird scharf",
 		"disarming": "Wird unscharf", "triggered": "Alarm ausgelöst",
 		"arm_home": "Zu Hause scharf", "arm_away": "Abwesend scharf", "arm_night": "Nacht scharf", "arm_vacation": "Urlaub scharf",
 		"arm_custom_bypass": "Umgehung", "disarm": "Unscharf schalten", "done": "Fertig", "clear": "Löschen", "enter": "Eingabe",
-		"not_accepted": "Nicht akzeptiert", "locked": "Zu viele Versuche. Nochmal in", "sec": "s", "min": "Min.",
+		"not_accepted": "Nicht akzeptiert", "wrong_code": "Falscher Code", "open": "offen", "locked": "Zu viele Versuche. Nochmal in", "sec": "s", "min": "Min.",
 		"no_key": "Verschlüsselungsschlüssel festlegen, um das Tastenfeld zu nutzen"},
 	"es": {"disarmed": "Desarmada", "armed_home": "Armada en casa", "armed_away": "Armada fuera", "armed_night": "Armada noche",
 		"armed_vacation": "Armada vacaciones", "armed_custom_bypass": "Omisión personalizada", "pending": "Pendiente", "arming": "Armando",
 		"disarming": "Desarmando", "triggered": "Disparada",
 		"arm_home": "Armar en casa", "arm_away": "Armar fuera", "arm_night": "Armar noche", "arm_vacation": "Armar vacaciones",
 		"arm_custom_bypass": "Omisión personalizada", "disarm": "Desarmar", "done": "Listo", "clear": "Borrar", "enter": "Aceptar",
-		"not_accepted": "No aceptado", "locked": "Demasiados intentos. Vuelve a intentarlo en", "sec": "s", "min": "min",
+		"not_accepted": "No aceptado", "wrong_code": "Código incorrecto", "open": "abierto", "locked": "Demasiados intentos. Vuelve a intentarlo en", "sec": "s", "min": "min",
 		"no_key": "Define una clave de cifrado para usar el teclado"},
 	"fr": {"disarmed": "Désactivée", "armed_home": "Activée présent", "armed_away": "Activée absent", "armed_night": "Activée nuit",
 		"armed_vacation": "Activée vacances", "armed_custom_bypass": "Contournement perso", "pending": "En attente", "arming": "Activation",
 		"disarming": "Désactivation", "triggered": "Déclenchée",
 		"arm_home": "Activer présent", "arm_away": "Activer absent", "arm_night": "Activer nuit", "arm_vacation": "Activer vacances",
 		"arm_custom_bypass": "Contournement perso", "disarm": "Désactiver", "done": "OK", "clear": "Effacer", "enter": "Valider",
-		"not_accepted": "Refusé", "locked": "Trop d'essais. Réessayez dans", "sec": "s", "min": "min",
+		"not_accepted": "Refusé", "wrong_code": "Code erroné", "open": "ouvert", "locked": "Trop d'essais. Réessayez dans", "sec": "s", "min": "min",
 		"no_key": "Définissez une clé de chiffrement pour utiliser le clavier"},
 	"it": {"disarmed": "Disattivato", "armed_home": "Attivo in casa", "armed_away": "Attivo fuori casa", "armed_night": "Attivo notte",
 		"armed_vacation": "Attivo vacanza", "armed_custom_bypass": "Esclusione personalizzata", "pending": "In attesa", "arming": "Attivazione",
 		"disarming": "Disattivazione", "triggered": "Scattato",
 		"arm_home": "Attiva in casa", "arm_away": "Attiva fuori casa", "arm_night": "Attiva notte", "arm_vacation": "Attiva vacanza",
 		"arm_custom_bypass": "Esclusione personalizzata", "disarm": "Disattiva", "done": "Fatto", "clear": "Cancella", "enter": "Invio",
-		"not_accepted": "Non accettato", "locked": "Troppi tentativi. Riprova tra", "sec": "s", "min": "min",
+		"not_accepted": "Non accettato", "wrong_code": "Codice errato", "open": "aperto", "locked": "Troppi tentativi. Riprova tra", "sec": "s", "min": "min",
 		"no_key": "Imposta una chiave di crittografia per usare il tastierino"},
 	"pt": {"disarmed": "Desarmado", "armed_home": "Armado em casa", "armed_away": "Armado ausente", "armed_night": "Armado noite",
 		"armed_vacation": "Armado férias", "armed_custom_bypass": "Bypass personalizado", "pending": "Pendente", "arming": "Armando",
 		"disarming": "Desarmando", "triggered": "Disparado",
 		"arm_home": "Armar em casa", "arm_away": "Armar ausente", "arm_night": "Armar noite", "arm_vacation": "Armar férias",
 		"arm_custom_bypass": "Bypass personalizado", "disarm": "Desarmar", "done": "Pronto", "clear": "Limpar", "enter": "Confirmar",
-		"not_accepted": "Não aceito", "locked": "Tentativas demais. Tente de novo em", "sec": "s", "min": "min",
+		"not_accepted": "Não aceito", "wrong_code": "Código incorreto", "open": "aberto", "locked": "Tentativas demais. Tente de novo em", "sec": "s", "min": "min",
 		"no_key": "Defina uma chave de criptografia para usar o teclado"},
 	"ru": {"disarmed": "Снято с охраны", "armed_home": "Охрана: дома", "armed_away": "Охрана: уехали", "armed_night": "Охрана: ночь",
 		"armed_vacation": "Охрана: отпуск", "armed_custom_bypass": "Охрана с исключениями", "pending": "Ожидание", "arming": "Постановка",
 		"disarming": "Снятие", "triggered": "Тревога",
 		"arm_home": "Охрана: дома", "arm_away": "Охрана: уехали", "arm_night": "Охрана: ночь", "arm_vacation": "Охрана: отпуск",
 		"arm_custom_bypass": "С исключениями", "disarm": "Снять с охраны", "done": "Готово", "clear": "Сброс", "enter": "Ввод",
-		"not_accepted": "Не принято", "locked": "Слишком много попыток. Повторите через", "sec": "с", "min": "мин",
+		"not_accepted": "Не принято", "wrong_code": "Неверный код", "open": "открыто", "locked": "Слишком много попыток. Повторите через", "sec": "с", "min": "мин",
 		"no_key": "Задайте ключ шифрования, чтобы пользоваться клавиатурой"},
 }
 
@@ -245,6 +256,9 @@ func (d *Display) openAlarm(entity string) bool {
 	}
 	slog.Info("dashboard alarm sheet", "entity", entity)
 	s := &alarmSheet{entity: entity}
+	if now, ok := alarmNow(entity); ok && now.Refusal.Some {
+		s.seenAF, s.seenSome = now.Refusal.ID, true // a refusal from before the sheet opened is not its attempt's
+	}
 	s.touch(d)
 	d.mu.Lock()
 	old := d.dashAlarm
@@ -330,17 +344,35 @@ func (d *Display) alarmViewNow() *alarmView {
 // alarmSettle going by without (not accepted, the keypad cleared).
 func (s *alarmSheet) judge(now dashboard.AlarmNow, at time.Time) {
 	s.mu.Lock()
+	// A refusal that came while a call was in flight answers it: a wrong code at once, or something open,
+	// which is not a wrong code. One already handled is not handled again.
+	if rf := now.Refusal; rf.Some && s.attempt && (!s.seenSome || rf.ID != s.seenAF) && at.Sub(s.attemptAt) < 20*time.Second {
+		s.seenAF, s.seenSome, s.attempt = rf.ID, true, false
+		s.sent, s.code, s.action = false, "", ""
+		if rf.Kind == "code" {
+			s.msg = "wrong_code"
+			s.mu.Unlock()
+			alarmRejected(at)
+			return
+		}
+		s.msg, s.names, s.openUntil = "open", rf.Names, at.Add(6*time.Second)
+		s.mu.Unlock()
+		return
+	}
+	if s.msg == "open" && !at.Before(s.openUntil) {
+		s.msg, s.names = "", ""
+	}
 	if !s.sent {
 		s.mu.Unlock()
 		return
 	}
 	switch {
 	case now.State != s.sentOld:
-		s.sent = false
+		s.sent, s.attempt = false, false
 		s.mu.Unlock()
 		alarmAccepted()
 	case at.Sub(s.sentAt) >= alarmSettle:
-		s.sent, s.code, s.action = false, "", ""
+		s.sent, s.attempt, s.code, s.action = false, false, "", ""
 		s.msg = "not_accepted"
 		s.mu.Unlock()
 		alarmRejected(at)
@@ -353,7 +385,8 @@ func (s *alarmSheet) judge(now dashboard.AlarmNow, at time.Time) {
 func (s *alarmSheet) view(now dashboard.AlarmNow, at time.Time) *alarmView {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	v := &alarmView{now: now, digits: len(s.code), msg: s.msg, locked: alarmLocked(at), chosen: s.action}
+	v := &alarmView{now: now, digits: len(s.code), msg: s.msg, names: s.names, locked: alarmLocked(at), chosen: s.action,
+		slots: now.SendAfter, sends: now.SendAfter > 0}
 	v.buttons = alarmButtonsOf(now)
 	coded := false
 	for _, b := range v.buttons {
@@ -394,7 +427,7 @@ func (d *Display) alarmTap(x, y int) bool {
 	switch {
 	case !in || z.kind == alarmPartDone:
 		d.alarmClose(s)
-	case z.kind == alarmPartAction && z.index < len(v.buttons):
+	case z.kind == alarmPartAction && z.index < len(v.buttons) && !(v.buttons[z.index].coded && v.locked > 0):
 		d.alarmButton(s, v, v.buttons[z.index], at)
 	case z.kind == alarmPartKey && v.keypad && v.locked == 0 && z.index < len(alarmKeys):
 		d.alarmKey(s, v, alarmKeys[z.index], at)
@@ -412,7 +445,11 @@ func (d *Display) alarmButton(s *alarmSheet, v *alarmView, b alarmButton, at tim
 	}
 	s.mu.Lock()
 	s.action, s.msg = b.service, ""
+	code := s.code
 	s.mu.Unlock()
+	if v.sends && len(code) == v.slots {
+		d.alarmSend(s, v, b.service, code, at) // the code was all there before the button was chosen
+	}
 }
 
 // alarmKey is a tap on a key of the keypad.
@@ -423,6 +460,9 @@ func (d *Display) alarmKey(s *alarmSheet, v *alarmView, key string, at time.Time
 		s.code, s.msg = "", ""
 		s.mu.Unlock()
 	case "enter":
+		if v.sends {
+			return // the code sends itself
+		}
 		s.mu.Lock()
 		code, service := s.code, v.chosen
 		s.mu.Unlock()
@@ -431,11 +471,20 @@ func (d *Display) alarmKey(s *alarmSheet, v *alarmView, key string, at time.Time
 		}
 	default:
 		s.mu.Lock()
-		if len(s.code) < alarmMaxCode {
+		limit := alarmMaxCode
+		if v.sends {
+			limit = v.slots
+		}
+		if len(s.code) < limit {
 			s.code += key
 		}
 		s.msg = ""
+		code, service := s.code, v.chosen
 		s.mu.Unlock()
+		if v.sends && len(code) == v.slots && service != "" {
+			d.alarmSend(s, v, service, code, at)
+		}
+		return
 	}
 }
 
@@ -447,6 +496,7 @@ func (d *Display) alarmSend(s *alarmSheet, v *alarmView, service, code string, a
 	alarmCall(s.entity, service, code)
 	s.mu.Lock()
 	s.action, s.msg = "", ""
+	s.attempt, s.attemptAt = true, at
 	if code != "" {
 		s.code, s.sent, s.sentAt, s.sentOld = "", true, at, v.now.State
 	}
@@ -503,6 +553,8 @@ func (r *renderer) alarmSheet(v *alarmView, th dashboard.Theme) {
 		} else {
 			say = alarmWord("locked") + " " + strconv.Itoa(secs) + " " + alarmWord("sec")
 		}
+	case v.msg == "open":
+		say = v.names + " " + alarmWord("open")
 	case v.msg != "":
 		say = alarmWord(v.msg)
 	case v.noKey:
@@ -511,6 +563,8 @@ func (r *renderer) alarmSheet(v *alarmView, th dashboard.Theme) {
 	sayColor := color.RGBA{0xE5, 0x39, 0x35, 0xFF}
 	if v.noKey && v.msg == "" && v.locked == 0 {
 		sayColor = pal.sub
+	} else if v.msg == "open" && v.locked == 0 {
+		sayColor = pal.accent
 	}
 	var lines []string
 	if say != "" {
@@ -563,7 +617,7 @@ func (r *renderer) alarmSheet(v *alarmView, th dashboard.Theme) {
 	// The dots, for a code being typed: one for each digit, rings for the rest of four.
 	if v.keypad {
 		cx, rad, step := x0+pad+r.s(12), r.s(9), r.s(30)
-		for i := range max(v.digits, 4) {
+		for i := range max(v.digits, v.slots) {
 			if i < v.digits {
 				r.disc(cx+i*step, y+r.s(8), rad, pal.accent)
 			} else {
@@ -580,6 +634,9 @@ func (r *renderer) alarmSheet(v *alarmView, th dashboard.Theme) {
 		if b.coded && b.service == v.chosen {
 			fill, fg = pal.accent, pal.bg
 		}
+		if b.coded && v.locked > 0 {
+			fill, fg = lerp(pal.card, pal.text, 0.05), pal.sub // locked out with the keys
+		}
 		r.roundFill(br, pal.rad*0.6, fill, fill)
 		word := r.fit(fc.button, alarmWord(b.word), left-r.s(16))
 		r.text(fc.button, word, br.Min.X+(left-r.width(fc.button, word))/2, br.Min.Y+bh/2+r.s(9), fg)
@@ -593,6 +650,9 @@ func (r *renderer) alarmSheet(v *alarmView, th dashboard.Theme) {
 		cell := (kw - 2*gap) / 3
 		ky := y0 + pad
 		for i, k := range alarmKeys {
+			if k == "enter" && v.sends {
+				continue // no Enter: the code sends itself
+			}
 			kr := image.Rect(kx+(i%3)*(cell+gap), ky+(i/3)*(keyH+gap), kx+(i%3)*(cell+gap)+cell, ky+(i/3)*(keyH+gap)+keyH)
 			fill := lerp(pal.card, pal.text, 0.12)
 			if v.locked > 0 {
