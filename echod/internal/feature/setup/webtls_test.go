@@ -429,8 +429,8 @@ func TestHTTPSOffOverTLSGoesToThePlainPort(t *testing.T) {
 		}
 		to := postVia(t, f, c, host(tc.host), url.Values{"what": {tc.what}})
 		at := to.Scheme + "://" + to.Host
-		if tc.want == "" {
-			at = ""
+		if to.Scheme == "" && to.Host == "" {
+			at = "" // a relative redirect: no host taken from the request
 		}
 		if at != tc.want || to.Path != "/setup" || to.Query().Get("tab") != "network" || to.Query().Get("saved") == "" {
 			t.Errorf("%s with Host %q: sent to %s", tc.what, tc.host, to)

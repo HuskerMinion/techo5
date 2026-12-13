@@ -339,6 +339,9 @@ func runPanelAudio(ctx context.Context, _ string, r io.Reader, quiet func() bool
 		pa.mu.Lock()
 		pa.held, pa.paused = false, false
 		pa.mu.Unlock()
+		// A hold that came between the check above and the detach was told; nothing will lift it now
+		// the stream is off the stack, so the add-on is told it is not held (Gemini, release review).
+		pa.report()
 	}
 	defer func() {
 		close(done)
