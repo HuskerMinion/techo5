@@ -503,105 +503,120 @@
    "name": "Home Assistant Assist satellite",
    "section": "Voice",
    "def": "Yes: the device appears in HA as an Assist satellite on its own; Partly: only through a separate app from another project",
-   "fact": false
+   "fact": false,
+   "mic": true
   },
   {
    "id": "follow-up",
    "name": "Follow-up listening",
    "section": "Voice",
    "def": "Yes: listens again after a reply (HA continue_conversation) without the wake word; Partly: only after a question",
-   "fact": false
+   "fact": false,
+   "mic": true
   },
   {
    "id": "ask-question",
    "name": "HA can start a conversation",
    "section": "Voice",
    "def": "Yes: supports HA's start_conversation and ask_question actions; Partly: only one of the two",
-   "fact": false
+   "fact": false,
+   "mic": true
   },
   {
    "id": "wake-word",
    "name": "On-device wake word",
    "section": "Voice",
    "def": "Yes: the wake word is detected on the device itself; Partly: on-device detection only on some models or engines",
-   "fact": false
+   "fact": false,
+   "mic": true
   },
   {
    "id": "custom-wake",
    "name": "Custom wake word models",
    "section": "Voice",
    "def": "Yes: users can add their own wake word model files and use them on the device; Partly: own models only through HA's server-side engine",
-   "fact": false
+   "fact": false,
+   "mic": true
   },
   {
    "id": "two-wake",
    "name": "Two wake words, two assistants",
    "section": "Voice",
    "def": "Yes: two wake words listened for at once, each starting its own pipeline; Partly: two words but one pipeline",
-   "fact": false
+   "fact": false,
+   "mic": true
   },
   {
    "id": "server-wake",
    "name": "Wake word on a server",
    "section": "Voice",
    "def": "Yes: an option to stream idle mic audio to HA or a controller so the wake word is detected there; Partly: the server only double-checks uncertain on-device wakes",
-   "fact": false
+   "fact": false,
+   "mic": true
   },
   {
    "id": "no-wake-start",
    "name": "Start a turn without the wake word",
    "section": "Voice",
    "def": "Yes: a button on the device, a screen control or an HA button starts listening; Partly: only a hardware button",
-   "fact": false
+   "fact": false,
+   "mic": true
   },
   {
    "id": "cancel-turn",
    "name": "Cancel a request in progress",
    "section": "Voice",
    "def": "Yes: a button, the wake word or an HA button cancels while the assistant listens or thinks; Partly: cancel only by voice \"stop\" during the reply",
-   "fact": false
+   "fact": false,
+   "mic": true
   },
   {
    "id": "stop-word",
    "name": "Stop without the wake word",
    "section": "Voice",
    "def": "Yes: saying \"stop\" (no wake word) ends a reply, timer or alarm; Partly: stopping needs the wake word first (barge-in) or works only for some sounds or engines",
-   "fact": false
+   "fact": false,
+   "mic": true
   },
   {
    "id": "arbitration",
    "name": "Nearest device answers",
    "section": "Voice",
    "def": "Yes: several devices hearing the same wake word settle locally so only one answers; Partly: works only with a server or only within part of the fleet/engines",
-   "fact": false
+   "fact": false,
+   "mic": true
   },
   {
    "id": "echo-cancel",
    "name": "Echo cancellation",
    "section": "Voice",
    "def": "Yes: the wake word and speech work over the device's own playback through echo cancellation; Partly: only for some sources or models",
-   "fact": false
+   "fact": false,
+   "mic": true
   },
   {
    "id": "noise-suppression",
    "name": "Noise suppression",
    "section": "Voice",
    "def": "Yes: a noise suppressor cleans mic audio sent to the assistant; Partly: only for wake scoring, or only experimental",
-   "fact": false
+   "fact": false,
+   "mic": true
   },
   {
    "id": "mic-gain",
    "name": "Mic gain and leveling",
    "section": "Voice",
    "def": "Yes: adjustable mic gain or automatic leveling for speech sent to HA; Partly: fixed presets only",
-   "fact": false
+   "fact": false,
+   "mic": true
   },
   {
    "id": "mic-array",
    "name": "Mic array mixing",
    "section": "Voice",
    "def": "Yes: combines several mics (averaging, beam choice or delay-and-sum) with a user choice of mode; Partly: fixed mixing only",
-   "fact": false
+   "fact": false,
+   "mic": true
   },
   {
    "id": "external-mic",
@@ -615,98 +630,112 @@
    "name": "End of speech detected on device",
    "section": "Voice",
    "def": "Yes: the device itself decides when speech ends (VAD), with adjustable timing; Partly: only a choice of HA's VAD sensitivity",
-   "fact": false
+   "fact": false,
+   "mic": true
   },
   {
    "id": "no-wake-gap",
    "name": "Speech right after the wake word",
    "section": "Voice",
    "def": "Yes: words said straight after the wake word, without waiting for a tone, reach HA; Partly: only with the wake sound turned off",
-   "fact": false
+   "fact": false,
+   "mic": true
   },
   {
    "id": "streaming-replies",
    "name": "Replies start while being generated",
    "section": "Voice",
    "def": "Yes: speech starts before the full TTS reply is ready (streamed); Partly: streaming only for some agents or TTS engines",
-   "fact": false
+   "fact": false,
+   "mic": true
   },
   {
    "id": "voice-recordings",
    "name": "Saved voice recordings",
    "section": "Voice",
    "def": "Yes: keeps recent request audio that can be played back or fetched; Partly: a short live replay buffer only",
-   "fact": false
+   "fact": false,
+   "mic": true
   },
   {
    "id": "turn-history",
    "name": "Voice-turn history",
    "section": "Voice",
    "def": "Yes: a browsable log of past turns with transcript and reply; Partly: last-turn sensors only",
-   "fact": false
+   "fact": false,
+   "mic": true
   },
   {
    "id": "last-turn-sensors",
    "name": "Last-turn sensors in HA",
    "section": "Voice",
    "def": "Yes: HA sensors for the last wake word or transcript and the reply; Partly: one of those",
-   "fact": false
+   "fact": false,
+   "mic": true
   },
   {
    "id": "wake-clips",
    "name": "Wake-word clips and near misses",
    "section": "Voice",
    "def": "Yes: saves clips of wakes, false wakes or near misses for tuning or training; Partly: counts near misses without audio",
-   "fact": false
+   "fact": false,
+   "mic": true
   },
   {
    "id": "vendor-frontend",
    "name": "Uses the stock audio front end",
    "section": "Voice",
    "def": "Yes: keeps the original vendor's mic processing and wake-word engine and feeds HA from it; Partly: a vendor engine is an option beside the project's own",
-   "fact": false
+   "fact": false,
+   "mic": true
   },
   {
    "id": "whisper",
    "name": "Whisper detection",
    "section": "Voice",
    "def": "Yes: detects whispered requests and passes that to HA/the agent so replies can match; Partly: documented as a template or recipe only",
-   "fact": false
+   "fact": false,
+   "mic": true
   },
   {
    "id": "realtime-voice",
    "name": "Realtime speech-to-speech AI",
    "section": "Voice",
    "def": "Yes: the wake word can open a live speech-to-speech session with a cloud model (user's key or relay) that can control HA; Partly: realtime session without HA control",
-   "fact": false
+   "fact": false,
+   "mic": true
   },
   {
    "id": "voice-without-ha",
    "name": "Assistant without Home Assistant",
    "section": "Voice",
    "def": "Yes: speech-to-text, a chat model and text-to-speech can answer on the device with no HA pipeline; Partly: some on-device commands (keywords, local radio) work without HA but no general assistant",
-   "fact": false
+   "fact": false,
+   "mic": true
   },
   {
    "id": "voice-command-library",
    "name": "Library of voice-command add-ons",
    "section": "Voice",
    "def": "Yes: ships a pick-and-choose set of voice-command packages (sentences plus responses/views) users install; Partly: one or a few example automations or blueprints for its own features",
-   "fact": false
+   "fact": false,
+   "mic": true
   },
   {
    "id": "music-by-voice",
    "name": "Music by voice",
    "section": "Voice",
    "def": "Yes: a documented way to ask for an artist, album or song and have it play on the device (for example through Music Assistant); Partly: radio or a fixed stream only",
-   "fact": false
+   "fact": false,
+   "mic": true
   },
   {
    "id": "chatgpt-assistant",
    "name": "Assistant on a ChatGPT subscription or local LLM",
    "section": "Voice",
    "def": "Yes: the on-device assistant answers with the user's ChatGPT subscription sign-in or an OpenAI-compatible local endpoint, no API key; Partly: one of the two",
-   "fact": false
+   "fact": false,
+   "mic": true
   },
   {
    "id": "media-player",
@@ -864,7 +893,8 @@
    "name": "Nursery baby monitor",
    "section": "Audio and media",
    "def": "Yes: streams the room microphone live to a phone or browser from the device's web page; Partly: audio through a recipe or another app only",
-   "fact": false
+   "fact": false,
+   "mic": true
   },
   {
    "id": "speaker-tuning",
@@ -1152,7 +1182,8 @@
    "name": "Intercom between devices",
    "section": "Communication",
    "def": "Yes: two-way calls from one device to another on the LAN; Partly: only between some models",
-   "fact": false
+   "fact": false,
+   "mic": true
   },
   {
    "id": "broadcast",
@@ -1166,14 +1197,16 @@
    "name": "Auto-answer (Drop In)",
    "section": "Communication",
    "def": "Yes: an intercom call can connect without a tap, after a chime or countdown; Partly: only from chosen devices",
-   "fact": false
+   "fact": false,
+   "mic": true
   },
   {
    "id": "call-by-voice",
    "name": "Call by voice",
    "section": "Communication",
    "def": "Yes: \"call the kitchen\" style requests start a call, through a shipped blueprint or built-in; Partly: an example automation the user adapts",
-   "fact": false
+   "fact": false,
+   "mic": true
   },
   {
    "id": "video-calls",
@@ -1181,14 +1214,16 @@
    "section": "Communication",
    "def": "Yes: device-to-device calls with video; Partly: video on some models only, the rest audio",
    "fact": false,
-   "needs": "screen"
+   "needs": "screen",
+   "mic": true
   },
   {
    "id": "phone-calls",
    "name": "Phone calls",
    "section": "Communication",
    "def": "Yes: real phone calls (for example through a SIP provider) in and out; Partly: outgoing only or by recipe only",
-   "fact": false
+   "fact": false,
+   "mic": true
   },
   {
    "id": "buttons",
@@ -1202,7 +1237,8 @@
    "name": "Mic mute reported to HA",
    "section": "Sensors and controls",
    "def": "Yes: mic mute state is an HA entity; Partly: mute works but is not reported",
-   "fact": false
+   "fact": false,
+   "mic": true
   },
   {
    "id": "light-sensor",
@@ -1245,7 +1281,8 @@
    "name": "Clap detection",
    "section": "Sensors and controls",
    "def": "Yes: claps detected and usable as a trigger; Partly: experimental only",
-   "fact": false
+   "fact": false,
+   "mic": true
   },
   {
    "id": "proximity",
@@ -1260,7 +1297,8 @@
    "name": "Room loudness sensor",
    "section": "Sensors and controls",
    "def": "Yes: room sound level as an HA sensor (number only); Partly: used on the device only",
-   "fact": false
+   "fact": false,
+   "mic": true
   },
   {
    "id": "camera-shutter",
@@ -1289,7 +1327,8 @@
    "name": "Sound event detection",
    "section": "Sensors and controls",
    "def": "Yes: on-device detection of sounds such as smoke alarms or glass breaking, sent to HA; Partly: only a loudness level",
-   "fact": false
+   "fact": false,
+   "mic": true
   },
   {
    "id": "wifi-motion",
@@ -1631,7 +1670,8 @@
    "name": "Wake word training",
    "section": "Extensibility",
    "def": "Yes: ships a tool that trains wake word models; Partly: a written guide to training with outside tools",
-   "fact": false
+   "fact": false,
+   "mic": true
   },
   {
    "id": "deck",
@@ -4192,7 +4232,7 @@
    ],
    "os-replaced": [
     "Partly",
-    "its own LineageOS images on the Echo Dot 2nd and 3rd gen, Show 5 1st and 2nd gen and Show 8 1st and 2nd gen; LineageOS on a Raspberry Pi; a community LineageOS build on the Echo 2nd gen and Spot, per user reports; an app on the stock OS on Fire tablets, Portals and other Android devices",
+    "its own LineageOS images on the Echo Dot 2nd and 3rd gen, Show 5 1st and 2nd gen and Show 8 1st and 2nd gen; LineageOS on a Raspberry Pi; on the Spot, a fork of its image by jfarcher or community LineageOS 18.1, and on the Echo 2nd gen a community build, per user reports; an app on the stock OS on Fire tablets, Portals and other Android devices",
     "https://github.com/jxlarrea/lineageos-echo-kiosk-satellite/releases/tag/cronos-2026.12.3"
    ],
    "third-party-parts": [
@@ -7600,20 +7640,66 @@
     "name": "Fire tablets"
    },
    {
-    "id": "meta-portal",
-    "name": "Meta Portal"
-   },
-   {
-    "id": "raspberry-pi",
-    "name": "Raspberry Pi"
-   },
-   {
     "id": "android-other",
     "name": "Other Android devices"
    },
    {
+    "id": "echo-input",
+    "name": "Echo Input",
+    "lacks": [
+     "screen",
+     "camera"
+    ],
+    "more": true
+   },
+   {
+    "id": "thinksmart-view",
+    "name": "Lenovo ThinkSmart View",
+    "more": true
+   },
+   {
+    "id": "skylight-calendar",
+    "name": "Skylight Calendar 15",
+    "more": true,
+    "lacks": [
+     "microphone",
+     "camera"
+    ]
+   },
+   {
+    "id": "meta-portal",
+    "name": "Meta Portal",
+    "more": true
+   },
+   {
+    "id": "raspberry-pi",
+    "name": "Raspberry Pi",
+    "more": true
+   },
+   {
+    "id": "echo-4",
+    "name": "Echo 4th gen",
+    "lacks": [
+     "screen",
+     "camera"
+    ],
+    "more": true
+   },
+   {
+    "id": "xiaomi-clock",
+    "name": "Xiaomi Smart Clock",
+    "more": true
+   },
+   {
+    "id": "nspanel-pro",
+    "name": "Sonoff NSPanel Pro",
+    "more": true
+   },
+   {
     "id": "other",
-    "name": "Other devices"
+    "name": "Other devices",
+    "more": true,
+    "nopick": true
    }
   ],
   "cells": {
@@ -7683,11 +7769,6 @@
      "",
      ""
     ],
-    "other": [
-     "yes",
-     "Echo Input (cupcake), micro-USB, released; Echo 4th gen (laser) in progress, soldered USB, manual install",
-     "https://github.com/Gamer92000/echo-dot-assist/blob/v2026.12.08.160405/README.md#L31"
-    ],
     "echo-dot-4": [
      "progress",
      "brownie port in beta releases since 2026-12-06: rooted from stock with firebreak and the port's layer (USB wires on test pads); runs on one Echo Dot 4, set up into Home Assistant; voice not tried there yet",
@@ -7697,6 +7778,16 @@
      "progress",
      "Works, manual install only (no guided setup); firebreak unlock with its overlay, not yet run on a Dot in that shape",
      "https://github.com/Gamer92000/echo-dot-assist/blob/17b63803410a/README.md#L32"
+    ],
+    "echo-input": [
+     "yes",
+     "Echo Input (cupcake), micro-USB, released",
+     "https://github.com/Gamer92000/echo-dot-assist/blob/v2026.12.08.160405/README.md#L31"
+    ],
+    "echo-4": [
+     "progress",
+     "Echo 4th gen (laser) in progress, soldered USB, manual install",
+     "https://github.com/Gamer92000/echo-dot-assist/blob/v2026.12.08.160405/README.md#L31"
     ]
    },
    "echolocal": {
@@ -7981,11 +8072,6 @@
      "TECHO5 Panel app; Galaxy Tab S6 Lite and a Moderness MB1001 wall panel tested; other Android 7.1+ ARM tablets may work, untested",
      "https://github.com/HuskerMinion/techo5/blob/v1.6.74/README.md#L75"
     ],
-    "other": [
-     "yes",
-     "Echo Input (cupcake): TECHO5 Dot, the Dot 3rd gen's release, unlocked with kamakiri-cupcake over micro-USB, no speaker (line out), one unit. Skylight Calendar 15 (150-CAL); no unlock; no microphone, so a screen and speaker only, no voice. Lenovo ThinkSmart View (CD-18781Y): community port, installed over EDL from stock Android, release images since v1.6.72",
-     "https://github.com/HuskerMinion/techo5/blob/v1.6.42/docs/install-skylight.md"
-    ],
     "echo-dot-4": [
      "yes",
      "TECHO5 Dot since dot-v1.0.91: tools/install-brownie.py from stock Fire OS, which builds the unit's image itself in the same run (firebreak's Laser route adapted; USB wires on the pads once), Fire OS kept in slot A, or TECHO5 in both slots with --techo5-only (dot-v1.0.92); one unit",
@@ -8005,6 +8091,21 @@
      "progress",
      "Port in progress: the Dot 5 board with its LED clock display; not in a release yet",
      ""
+    ],
+    "echo-input": [
+     "yes",
+     "TECHO5 Dot, the Dot 3rd gen's release, unlocked with kamakiri-cupcake over micro-USB; no speaker (line out); one unit",
+     "https://github.com/HuskerMinion/techo5-dot/blob/main/README.md#echo-input"
+    ],
+    "skylight-calendar": [
+     "yes",
+     "Skylight Calendar 15 (150-CAL); no unlock; no microphone, so a screen and speaker only, no voice",
+     "https://github.com/HuskerMinion/techo5/blob/v1.6.42/docs/install-skylight.md"
+    ],
+    "thinksmart-view": [
+     "yes",
+     "Lenovo ThinkSmart View (CD-18781Y): community port, installed over EDL from stock Android, release images since v1.6.72",
+     "https://github.com/HuskerMinion/techo5/blob/v1.6.74/docs/install-thinksmart.md"
     ]
    },
    "view-assist": {
@@ -8073,9 +8174,24 @@
      "Android 8+; Android 7 in open PR #58",
      "https://github.com/msp1974/ViewAssist_Companion_App/wiki"
     ],
-    "other": [
+    "thinksmart-view": [
      "yes",
-     "Lenovo ThinkSmart View/Smart Display, Xiaomi Clock, NSPanel Pro, ESPHome satellites",
+     "Lenovo ThinkSmart View/Smart Display",
+     "https://dinki.github.io/View-Assist/docs/supported-devices"
+    ],
+    "xiaomi-clock": [
+     "yes",
+     "Listed in its supported devices",
+     "https://dinki.github.io/View-Assist/docs/supported-devices"
+    ],
+    "nspanel-pro": [
+     "yes",
+     "Listed in its supported devices",
+     "https://dinki.github.io/View-Assist/docs/supported-devices"
+    ],
+    "other": [
+     "unknown",
+     "Also pairs a screen with an ESPHome voice satellite (such as the Home Assistant Voice PE) as its microphone and speaker",
      "https://dinki.github.io/View-Assist/docs/supported-devices"
     ]
    },
@@ -8147,7 +8263,12 @@
     ],
     "other": [
      "unknown",
-     "Echo Plus 1st gen and Echo Input are listed as likely, untested in the web UI; Echo Studio is a candidate; Echo Plus 2nd gen is an experimental target on the unreleased 0.15.0 branch (PR #403)",
+     "Echo Plus 1st gen listed as likely, untested; Echo Studio is a candidate; Echo Plus 2nd gen is an experimental target on the unreleased 0.15.0 branch (PR #403)",
+     "https://github.com/aslater3/LibreEcho-UI/blob/f50547a22cc749ce0ad2d4c1ac3d60a64986171d/web/js/app.js"
+    ],
+    "echo-input": [
+     "unknown",
+     "Listed as likely, untested in the web UI",
      "https://github.com/aslater3/LibreEcho-UI/blob/f50547a22cc749ce0ad2d4c1ac3d60a64986171d/web/js/app.js"
     ]
    }
@@ -8171,7 +8292,7 @@
       "echo-dot-2",
       "echo-dot-3",
       "echo-2",
-      "other"
+      "echo-input"
      ],
      "a": "No",
      "n": "DLNA renderer is only available on Echo Shows"
@@ -8450,8 +8571,14 @@
     },
     {
      "devs": [
-      "echo-2",
       "echo-spot-1"
+     ],
+     "a": "Yes",
+     "n": "A fork of its image by jfarcher, or community LineageOS 18.1, per user reports."
+    },
+    {
+     "devs": [
+      "echo-2"
      ],
      "a": "Yes",
      "n": "Runs on a community LineageOS build installed first, per user reports."
@@ -8481,7 +8608,9 @@
       "echo-show-8-1",
       "echo-show-8-2",
       "echo-spot-1",
-      "other"
+      "echo-input",
+      "thinksmart-view",
+      "skylight-calendar"
      ],
      "a": "Yes",
      "n": "Replaces the stock OS with TECHO5's own Linux."
@@ -8508,7 +8637,8 @@
       "echo-dot-3",
       "echo-dot-5",
       "echo-2",
-      "other"
+      "thinksmart-view",
+      "skylight-calendar"
      ],
      "a": "Yes",
      "n": "Supported as a Bluetooth A2DP speaker for phones."
@@ -8542,7 +8672,9 @@
       "echo-show-8-1",
       "echo-show-8-2",
       "echo-spot-1",
-      "other"
+      "echo-input",
+      "thinksmart-view",
+      "skylight-calendar"
      ],
      "a": "Yes",
      "n": "Plays audio to a paired Bluetooth speaker with AVRCP volume sync."
@@ -8571,7 +8703,8 @@
       "echo-show-8-1",
       "echo-spot-1",
       "echo-dot-2",
-      "echo-dot-3"
+      "echo-dot-3",
+      "echo-input"
      ],
      "a": "Yes",
      "n": "3.5 mm line-out jack is supported."
@@ -8604,7 +8737,9 @@
       "echo-show-8-1",
       "echo-show-8-2",
       "echo-spot-1",
-      "other"
+      "echo-input",
+      "thinksmart-view",
+      "skylight-calendar"
      ],
      "a": "Yes",
      "n": "Supported as an AirPlay 2 receiver (off by default)."
@@ -8655,7 +8790,8 @@
       "echo-show-5-2",
       "echo-show-8-1",
       "echo-show-8-2",
-      "echo-spot-1"
+      "echo-spot-1",
+      "skylight-calendar"
      ],
      "a": "Yes",
      "n": "Text size setting scales screen text from 70% to 125%."
@@ -8690,10 +8826,11 @@
      "devs": [
       "echo-2",
       "echo-dot-2",
-      "echo-dot-3"
+      "echo-dot-3",
+      "echo-input"
      ],
      "a": "Partly",
-     "n": "Passive BLE scanning only on the older Dots and the Echo 2nd gen."
+     "n": "Passive BLE scanning only on the older Dots, the Echo Input and the Echo 2nd gen."
     },
     {
      "devs": [
@@ -8715,7 +8852,8 @@
       "echo-show-5-2",
       "echo-show-8-1",
       "echo-show-8-2",
-      "echo-spot-1"
+      "echo-spot-1",
+      "echo-input"
      ],
      "a": "Yes",
      "n": "Supports Stable and Dev update channels."
@@ -8742,7 +8880,8 @@
       "echo-show-5-2",
       "echo-show-8-1",
       "echo-show-8-2",
-      "echo-spot-1"
+      "echo-spot-1",
+      "echo-input"
      ],
      "a": "Yes",
      "n": "Automatic A/B slot rollback on failed updates."

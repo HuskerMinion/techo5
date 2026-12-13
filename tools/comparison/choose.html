@@ -105,12 +105,15 @@ const LISTED = ["yes", "lineage", "progress"];
 const DEVWORD = { yes: "supported", lineage: "with another OS first", progress: "in progress", no: "not supported", unknown: "not found" };
 
 // The answers: picked devices, all/any, picked groups, and want/avoid per row.
-const st = { dev: new Set(), mode: "all", secs: new Set(), ans: {}, step: 0 };
+const st = { more: false, dev: new Set(), mode: "all", secs: new Set(), ans: {}, step: 0 };
 // A row that needs a screen or a camera is not asked, and an answer to it is not counted, when every
 // picked device has none: each project's answer there is about its screen devices, not a Dot.
 const lacks = need => !!need && st.dev.size > 0 && [...st.dev].every(id => (DV.find(x => x.id === id).lacks || []).includes(need));
 const onLed = r => !!r.led && lacks(r.needs) && [...st.dev].every(id => DV.find(x => x.id === id).led);
-const off = r => lacks(r.needs) && !onLed(r);
+// The hardware a row needs that every picked device lacks: its screen or camera need, or a microphone.
+const lackOf = r => (r.needs && lacks(r.needs) ? r.needs : r.mic && lacks("microphone") ? "microphone" : null);
+const words = xs => xs.length < 2 ? xs.join("") : xs.slice(0, -1).join(", ") + " or " + xs[xs.length - 1];
+const off = r => !!lackOf(r) && !onLed(r);
 // On an LED clock display, the clock, timer and message rows follow the project's support for the devices.
 const ledAns = k => { const ss = [...st.dev].map(id => dev(k, id)[0]);
   return ss.every(s => s === "yes") ? ["Yes", "On the LED display.", ""]
@@ -128,13 +131,13 @@ const byDevAns = (k, r) => {
 };
 const cell = (k, r) => onLed(r) ? ledAns(k) : byDevAns(k, r) || C[k][r.id];
 const allOff = s => R.filter(r => r.section === s).every(off);
-const offWhat = rs => [...new Set(rs.filter(off).map(r => r.needs))].join(" or ");
+const offWhat = rs => words([...new Set(rs.filter(off).map(lackOf))]);
 const yours = () => st.dev.size > 1 ? "your devices" : "your device";
 const stepList = () => ["devices", "groups", ...SECS.filter(s => st.secs.has(s) && !allOff(s)), "results"];
 
 function load() {
   const h = new URLSearchParams(location.hash.slice(1));
-  (h.get("d") || "").split(",").filter(id => DV.some(x => x.id === id)).forEach(id => st.dev.add(id));
+  (h.get("d") || "").split(",").filter(id => DV.some(x => x.id === id && !x.nopick)).forEach(id => st.dev.add(id));
   if (h.get("m") === "any") st.mode = "any";
   for (const [key, a] of [["w", "want"], ["x", "avoid"]])
     (h.get(key) || "").split(",").filter(id => R.some(r => r.id === id)).forEach(id => { st.ans[id] = a; st.secs.add(R.find(r => r.id === id).section); });
@@ -199,19 +202,23 @@ function nav(nextLabel) {
     (st.step < L.length - 1 ? `<button class="btn" data-move="1">${esc(nextLabel || "Next")}</button>` : "") + "</div>";
 }
 
+// The less common devices fold under "More devices"; it stays open while one of them is picked.
+const moreOpen = () => st.more || DV.some(d => d.more && st.dev.has(d.id));
+const chip = d => `<button class="chip" data-dev="${esc(d.id)}" aria-pressed="${st.dev.has(d.id)}">${esc(d.name)}</button>`;
 function devStep() {
   return `<h2>What devices do you have?</h2><p class="muted">Pick every device you want to use. Leave them all off if you haven't got one yet.</p>
-    <div class="chips">${DV.map(d => `<button class="chip" data-dev="${esc(d.id)}" aria-pressed="${st.dev.has(d.id)}">${esc(d.name)}</button>`).join("")}</div>
+    <div class="chips">${DV.filter(d => !d.more).map(chip).join("")}<button class="chip" data-more="1" aria-expanded="${moreOpen()}">${moreOpen() ? "Fewer devices ▾" : `More devices (${DV.filter(d => d.more && !d.nopick).length}) ▸`}</button>
+      ${moreOpen() ? `<span style="flex-basis:100%;height:0"></span>` + DV.filter(d => d.more && !d.nopick).map(chip).join("") : ""}</div>
     ${st.dev.size > 1 ? `<p><span class="label">A project has to list</span> <span class="chips" style="display:inline-flex">
       <button class="chip" data-mode="all" aria-pressed="${st.mode === "all"}">All of them</button>
       <button class="chip" data-mode="any" aria-pressed="${st.mode === "any"}">Any of them</button></span></p>` : ""}` + devNote() + nav();
 }
 
 function devNote() {
-  const hw = ["screen", "camera"].filter(lacks);
+  const hw = ["screen", "camera", "microphone"].filter(lacks);
   if (!hw.length) return "";
   const ids = [...st.dev], disp = ids.filter(id => DV.find(x => x.id === id).display).map(id => (ids.length > 1 ? DV.find(x => x.id === id).name.replace(/^Echo /, "") + ": " + DV.find(x => x.id === id).display.replace(/^./, c => c.toLowerCase()) : DV.find(x => x.id === id).display));
-  return `<p class="muted">${st.dev.size > 1 ? "None of them has a" : "It has no"} ${esc(hw.join(" or "))}, so questions about one are skipped.${hw.includes("screen") && [...st.dev].every(id => DV.find(x => x.id === id).led) ? " Clock, timer and message questions are about its LED display." : ""}${disp.length ? " " + esc(disp.join(" ")) : ""}</p>`;
+  return `<p class="muted">${st.dev.size > 1 ? "None of them has a" : "It has no"} ${esc(words(hw))}, so questions about one are skipped.${hw.includes("screen") && [...st.dev].every(id => DV.find(x => x.id === id).led) ? " Clock, timer and message questions are about its LED display." : ""}${disp.length ? " " + esc(disp.join(" ")) : ""}</p>`;
 }
 
 function groupStep() {
@@ -231,7 +238,7 @@ function secStep(s) {
   return `<h2>${esc(s)}</h2><p class="muted">Each line says what counts. "Don't want it" is for things you'd rather avoid, like a project that replaces the OS.</p>
     <p><button class="chip" data-clear="${esc(s)}">No preference for this whole group</button></p>` +
     rows.map(r => off(r)
-      ? `<div class="q" style="opacity:.5"><div><b>${esc(r.name)}</b> <span class="has">· not asked: no ${esc(r.needs)} on ${yours()}</span></div></div>`
+      ? `<div class="q" style="opacity:.5"><div><b>${esc(r.name)}</b> <span class="has">· not asked: no ${esc(lackOf(r))} on ${yours()}</span></div></div>`
       : `<div class="q"><div><b>${esc(r.name)}</b>${onLed(r) ? ' <span class="has">· on the LED display</span>' : ""} <span class="has">· ${has(r)} of ${P.length} have it</span></div>${seg(r)}<div class="def">${esc(r.def)}</div></div>`).join("") + nav();
 }
 
@@ -272,7 +279,8 @@ document.addEventListener("click", e => {
   const t = e.target.closest("button");
   if (!t) return;
   const top = () => document.getElementById("steps").scrollIntoView({ block: "start" });
-  if (t.dataset.dev) { st.dev.has(t.dataset.dev) ? st.dev.delete(t.dataset.dev) : st.dev.add(t.dataset.dev); render(); }
+  if (t.dataset.more) { st.more = !moreOpen(); if (!st.more) DV.forEach(d => d.more && st.dev.delete(d.id)); render(); }
+  else if (t.dataset.dev) { st.dev.has(t.dataset.dev) ? st.dev.delete(t.dataset.dev) : st.dev.add(t.dataset.dev); render(); }
   else if (t.dataset.mode) { st.mode = t.dataset.mode; render(); }
   else if (t.dataset.sec) {
     if (t.dataset.sec === "*") st.secs.size === SECS.length ? st.secs.clear() : SECS.forEach(s => st.secs.add(s));
