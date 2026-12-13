@@ -39,25 +39,34 @@ func house(state, format string, armRequired bool) dashboard.AlarmNow {
 		CodeFormat: format, ArmRequired: armRequired}
 }
 
-type alarmCalls struct{ list [][3]string }
+type alarmCalls struct {
+	list [][3]string
+	via  []string // "secret" (the device's encrypted action) or "link" (the dashboard's own)
+}
 
 // fakeAlarm stands in for Home Assistant: the panel the sheet reads (changed by the test), what it asks
 // for, a clock the test moves, and whether the link is encrypted.
 func fakeAlarm(t *testing.T, panel *dashboard.AlarmNow, encrypted bool) (*alarmCalls, *time.Time) {
 	t.Helper()
 	calls, clock := &alarmCalls{}, time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC)
-	pn, pc, pe, pk := alarmNow, alarmCall, alarmEncrypted, alarmClock
+	pn, ps, pl, ph, pe, pk := alarmNow, alarmSecret, alarmLink, alarmHTTPS, alarmEncrypted, alarmClock
 	alarmNow = func(entity string) (dashboard.AlarmNow, bool) { return *panel, entity == panel.Entity }
-	alarmCall = func(entity, service, code string) { calls.list = append(calls.list, [3]string{entity, service, code}) }
+	alarmSecret = func(entity, service, code string) {
+		calls.list, calls.via = append(calls.list, [3]string{entity, service, code}), append(calls.via, "secret")
+	}
+	alarmLink = func(entity, service, code string) {
+		calls.list, calls.via = append(calls.list, [3]string{entity, service, code}), append(calls.via, "link")
+	}
+	alarmHTTPS = func() bool { return false }
 	alarmEncrypted = func() bool { return encrypted }
 	alarmClock = func() time.Time { return clock }
 	alarmGuard.mu.Lock()
-	alarmGuard.fails, alarmGuard.next, alarmGuard.until = 0, 0, time.Time{}
+	alarmGuard.fails, alarmGuard.next, alarmGuard.until, alarmGuard.pend = 0, 0, time.Time{}, nil
 	alarmGuard.mu.Unlock()
 	t.Cleanup(func() {
-		alarmNow, alarmCall, alarmEncrypted, alarmClock = pn, pc, pe, pk
+		alarmNow, alarmSecret, alarmLink, alarmHTTPS, alarmEncrypted, alarmClock = pn, ps, pl, ph, pe, pk
 		alarmGuard.mu.Lock()
-		alarmGuard.fails, alarmGuard.next, alarmGuard.until = 0, 0, time.Time{}
+		alarmGuard.fails, alarmGuard.next, alarmGuard.until, alarmGuard.pend = 0, 0, time.Time{}, nil
 		alarmGuard.mu.Unlock()
 	})
 	return calls, &clock
@@ -678,5 +687,200 @@ func TestTheCodeIsDecidedFromTheAttributesAtTheTap(t *testing.T) {
 	panel = house("armed_home", "number", false)
 	if v := d.alarmViewNow(); !v.keypad || !v.buttons[0].coded {
 		t.Errorf("armed: %+v", v)
+	}
+}
+
+// A call that carries a code leaves only over an encrypted link: the device's encrypted action when it
+// has a key, the dashboard's own link when that is https; otherwise there is no keypad and nothing goes.
+// A call without a code may use the dashboard's link.
+func TestACodeLeavesOnlyOverAnEncryptedLink(t *testing.T) {
+	panel := house("armed_home", "number", true)
+	calls, _ := fakeAlarm(t, &panel, true)
+	alarmCall(panel.Entity, "alarm_control_panel.alarm_disarm", "1234")
+	alarmCall(panel.Entity, "alarm_control_panel.alarm_arm_home", "")
+	if len(calls.via) != 2 || calls.via[0] != "secret" || calls.via[1] != "link" {
+		t.Errorf("encrypted: %v", calls.via)
+	}
+	alarmEncrypted = func() bool { return false }
+	alarmHTTPS = func() bool { return true }
+	alarmCall(panel.Entity, "alarm_control_panel.alarm_disarm", "1234")
+	if len(calls.via) != 3 || calls.via[2] != "link" {
+		t.Errorf("https: %v", calls.via)
+	}
+	if v := (&alarmSheet{entity: panel.Entity}).view(panel, alarmClock()); !v.keypad || v.noKey {
+		t.Errorf("https: view %+v", v)
+	}
+	alarmHTTPS = func() bool { return false }
+	alarmCall(panel.Entity, "alarm_control_panel.alarm_disarm", "1234") // a code that got here anyway goes nowhere
+	if len(calls.via) != 3 {
+		t.Errorf("plain: a code was sent: %v", calls.via)
+	}
+	alarmCall(panel.Entity, "alarm_control_panel.alarm_arm_home", "")
+	if len(calls.via) != 4 {
+		t.Errorf("plain: a call with no code was held back: %v", calls.via)
+	}
+	if v := (&alarmSheet{entity: panel.Entity}).view(panel, alarmClock()); v.keypad || !v.noKey {
+		t.Errorf("plain: view %+v", v)
+	}
+}
+
+func fails() int {
+	alarmGuard.mu.Lock()
+	defer alarmGuard.mu.Unlock()
+	return alarmGuard.fails
+}
+
+// While a code is being answered the keys, Enter and a coded button do nothing, so quick sends cannot
+// keep the 5 s from running out: three codes not acted on lock the keypad however fast they come.
+func TestQuickSendsStillLockTheKeypadOut(t *testing.T) {
+	panel := house("armed_home", "number", true)
+	calls, clock := fakeAlarm(t, &panel, true)
+	d, r := alarmRig(t)
+	d.openAlarm(panel.Entity)
+	for i := range alarmTries {
+		typeCode(t, d, r, "1111")
+		typeCode(t, d, r, "e")
+		*clock = clock.Add(time.Second)
+		typeCode(t, d, r, "2222") // in flight: nothing is taken
+		typeCode(t, d, r, "e")
+		tapAlarm(t, d, r, alarmPartAction, 0)
+		if len(calls.list) != i+1 || codeOf(d.dashAlarm) != "" {
+			t.Fatalf("round %d: calls %v, code %q", i, calls.list, codeOf(d.dashAlarm))
+		}
+		*clock = clock.Add(alarmSettle)
+		d.alarmViewNow()
+	}
+	if alarmLocked(*clock) != alarmFirst {
+		t.Errorf("locked for %v", alarmLocked(*clock))
+	}
+}
+
+// Closing the sheet does not hide a code from the back-off: it is judged by the panel's state later, and
+// a refusal that comes after the sheet is opened again still answers it.
+func TestClosingTheSheetDoesNotHideACode(t *testing.T) {
+	panel := house("armed_home", "number", true)
+	_, clock := fakeAlarm(t, &panel, true)
+	d, r := alarmRig(t)
+	d.openAlarm(panel.Entity)
+	typeCode(t, d, r, "1111")
+	typeCode(t, d, r, "e")
+	d.alarmClose(d.dashAlarm)
+	d.alarmSettled() // too soon: nothing yet
+	if fails() != 0 || !alarmPending() {
+		t.Fatalf("fails %d pending %v", fails(), alarmPending())
+	}
+	*clock = clock.Add(alarmSettle + time.Second)
+	d.alarmSettled()
+	if fails() != 1 || alarmPending() {
+		t.Errorf("after the window: fails %d pending %v", fails(), alarmPending())
+	}
+	// A refusal for a call whose sheet was closed and opened again.
+	panel.Refusal = dashboard.AlarmRefusal{ID: 5, Kind: "code", Some: true}
+	panel.Refusal = dashboard.AlarmRefusal{}
+	d.openAlarm(panel.Entity)
+	typeCode(t, d, r, "1111")
+	typeCode(t, d, r, "e")
+	d.alarmDrop()
+	d.openAlarm(panel.Entity)
+	panel.Refusal = dashboard.AlarmRefusal{ID: 6, Kind: "code", Some: true}
+	if v := d.alarmViewNow(); v.msg != "wrong_code" || fails() != 2 {
+		t.Errorf("view %+v fails %d", v, fails())
+	}
+}
+
+// A code is accepted only when the panel reaches the state the service is for: arming or the matching
+// armed state for an arm, disarmed for a disarm; any other change is not.
+func TestOnlyTheTargetStateIsAcceptance(t *testing.T) {
+	for _, c := range []struct {
+		service, to string
+		accepted    bool
+	}{
+		{"alarm_disarm", "disarmed", true},
+		{"alarm_disarm", "triggered", false},
+		{"alarm_disarm", "pending", false},
+		{"alarm_arm_away", "arming", true},
+		{"alarm_arm_away", "armed_away", true},
+		{"alarm_arm_away", "armed_home", false},
+		{"alarm_arm_home", "triggered", false},
+	} {
+		panel := house("armed_home", "number", true)
+		if c.service != "alarm_disarm" {
+			panel = house("disarmed", "number", true)
+		}
+		_, clock := fakeAlarm(t, &panel, true)
+		alarmRejected(*clock) // one already, to see whether acceptance forgets it
+		alarmBegin(panel.Entity, "alarm_control_panel."+c.service, panel.State, true, dashboard.AlarmRefusal{}, *clock)
+		panel.State = c.to
+		alarmJudgeAttempt(panel, clock.Add(time.Second))
+		if c.accepted && (fails() != 0 || alarmPending()) {
+			t.Errorf("%s to %s: not accepted (fails %d)", c.service, c.to, fails())
+		}
+		if !c.accepted && (fails() != 1 || !alarmPending()) {
+			t.Errorf("%s to %s: taken as accepted (fails %d)", c.service, c.to, fails())
+		}
+		if !c.accepted {
+			alarmJudgeAttempt(panel, clock.Add(alarmSettle+time.Second))
+			if fails() != 2 {
+				t.Errorf("%s to %s: not counted after the window (%d)", c.service, c.to, fails())
+			}
+		}
+	}
+}
+
+// What was chosen does not outlive the panel's state: armed elsewhere after Arm away was chosen, Enter
+// sends nothing. A tap lands on the button of the frame it was drawn in, found among the buttons as
+// they are now.
+func TestAChosenActionDoesNotSurviveAStateFlip(t *testing.T) {
+	panel := house("disarmed", "number", true)
+	calls, _ := fakeAlarm(t, &panel, true)
+	d, r := alarmRig(t)
+	d.openAlarm(panel.Entity)
+	tapAlarm(t, d, r, alarmPartAction, 1) // Arm away, chosen
+	typeCode(t, d, r, "12")
+	panel = house("armed_home", "number", true) // armed elsewhere; Disarm is the only button
+	if v := d.alarmViewNow(); v.chosen != "alarm_control_panel.alarm_disarm" {
+		t.Errorf("chosen %q", v.chosen)
+	}
+	panel = house("armed_home", "number", true)
+	panel.Features = dashboard.AlarmArmHome
+	d.alarmDrop()
+	d.openAlarm(panel.Entity)
+	// A frame drawn with the old buttons, the panel then changed: the tap on the old Arm away is not
+	// Disarm.
+	panel = house("disarmed", "number", true)
+	d.alarmDrop()
+	d.openAlarm(panel.Entity)
+	r.draw(scene{now: time.Now(), phase: "idle", showDash: true, dashMode: config.DashboardDrawn, drawn: alarmPanels(), dashAlarm: d.alarmViewNow()})
+	r.zmu.Lock()
+	zones := append([]mediaZone(nil), r.alarmZones...)
+	r.zmu.Unlock()
+	panel = house("armed_home", "number", true)
+	for _, z := range zones {
+		if z.kind == alarmPartAction && z.index == 1 {
+			d.drawnTap((z.r.Min.X+z.r.Max.X)/2, (z.r.Min.Y+z.r.Max.Y)/2)
+		}
+	}
+	if d.dashAlarm != nil && d.dashAlarm.action != "" {
+		t.Errorf("a tap on a button that is gone chose %q", d.dashAlarm.action)
+	}
+	if len(calls.list) != 0 {
+		t.Errorf("calls %v", calls.list)
+	}
+}
+
+// A sheet whose panel has gone closes, with what was typed.
+func TestASheetWhosePanelWentCloses(t *testing.T) {
+	panel := house("armed_home", "number", true)
+	fakeAlarm(t, &panel, true)
+	d, r := alarmRig(t)
+	d.openAlarm(panel.Entity)
+	s := d.dashAlarm
+	typeCode(t, d, r, "123")
+	panel.Entity = "alarm_control_panel.gone"
+	if d.alarmViewNow() != nil {
+		t.Error("a view of a panel that is gone")
+	}
+	if d.dashAlarm != nil || codeOf(s) != "" {
+		t.Errorf("sheet %v code %q", d.dashAlarm, codeOf(s))
 	}
 }

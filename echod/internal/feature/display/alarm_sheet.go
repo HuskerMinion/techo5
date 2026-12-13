@@ -9,11 +9,15 @@ import (
 	"log/slog"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
+	"github.com/HuskerMinion/techo5/echod/internal/config"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/dashboard"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/security"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/tessera"
+	"github.com/HuskerMinion/techo5/echod/internal/lib/hass"
 )
 
 // The alarm panel sheet: a tap on an alarm panel's tile, on the drawn dashboard or the Tessera page,
@@ -54,6 +58,123 @@ var alarmGuard struct {
 	fails int
 	next  time.Duration // the next lockout's length
 	until time.Time
+	// pend is the call in flight, kept here and not in the sheet so that closing the sheet (or sleeping,
+	// or opening it again) neither hides it from the back-off nor loses a refusal that answers it.
+	pend *alarmAttempt
+}
+
+// alarmAttempt is a call asked of a panel that the panel has not yet answered.
+type alarmAttempt struct {
+	entity, service string
+	from            string // the state when it was asked
+	at              time.Time
+	coded           bool // it carried a code: not being acted on counts toward the back-off
+	seenAF          uint // the refusal already there when it was asked, which is not its answer
+	seenSome        bool
+}
+
+// alarmRefusalWindow is how long after a call a refusal from the panel is taken to answer it.
+const alarmRefusalWindow = 20 * time.Second
+
+// alarmTargets are the states a service has reached, or is reaching, when the panel acts on it.
+func alarmTargets(service string) []string {
+	switch service {
+	case "alarm_control_panel.alarm_disarm":
+		return []string{"disarmed", "disarming"}
+	case "alarm_control_panel.alarm_arm_home":
+		return []string{"arming", "armed_home"}
+	case "alarm_control_panel.alarm_arm_away":
+		return []string{"arming", "armed_away"}
+	case "alarm_control_panel.alarm_arm_night":
+		return []string{"arming", "armed_night"}
+	case "alarm_control_panel.alarm_arm_vacation":
+		return []string{"arming", "armed_vacation"}
+	case "alarm_control_panel.alarm_arm_custom_bypass":
+		return []string{"arming", "armed_custom_bypass"}
+	}
+	return nil
+}
+
+// alarmBegin notes a call in flight. A call with a code that is still unanswered is not replaced by one
+// without, so that no run of calls hides one from the back-off.
+func alarmBegin(entity, service, from string, coded bool, rf dashboard.AlarmRefusal, at time.Time) {
+	g := &alarmGuard
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.pend != nil && g.pend.coded && !coded {
+		return
+	}
+	g.pend = &alarmAttempt{entity: entity, service: service, from: from, at: at, coded: coded, seenAF: rf.ID, seenSome: rf.Some}
+}
+
+// alarmPending is whether a call that carried a code has not yet been answered.
+func alarmPending() bool {
+	g := &alarmGuard
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.pend != nil && g.pend.coded
+}
+
+// alarmJudgeAttempt says whether the panel has answered the call in flight, from what it is now: with a
+// refusal (a wrong code at once; something open, which is not a wrong code), by reaching the state the
+// service is for (accepted), or by alarmSettle going by without (a code not accepted). It returns the
+// message to show, when there is one.
+func alarmJudgeAttempt(now dashboard.AlarmNow, at time.Time) (msg, names string) {
+	g := &alarmGuard
+	g.mu.Lock()
+	p := g.pend
+	if p == nil || p.entity != now.Entity {
+		g.mu.Unlock()
+		return "", ""
+	}
+	rf := now.Refusal
+	reject, accept := false, false
+	switch {
+	case rf.Some && (!p.seenSome || rf.ID != p.seenAF) && at.Sub(p.at) < alarmRefusalWindow:
+		g.pend = nil
+		if rf.Kind == "code" {
+			msg, reject = "wrong_code", p.coded
+		} else {
+			msg, names = "open", rf.Names
+		}
+	case slices.Contains(alarmTargets(p.service), now.State):
+		g.pend = nil
+		accept = p.coded
+	case at.Sub(p.at) >= alarmSettle:
+		g.pend = nil
+		if p.coded {
+			msg, reject = "not_accepted", true
+		}
+	}
+	g.mu.Unlock()
+	if reject {
+		alarmRejected(at)
+	}
+	if accept {
+		alarmAccepted()
+	}
+	return msg, names
+}
+
+// alarmSettled judges the call in flight once its time is up, whether or not a sheet is showing: a panel
+// that has gone, or that did not move, is a code not accepted.
+func (d *Display) alarmSettled() {
+	g := &alarmGuard
+	g.mu.Lock()
+	var entity string
+	if g.pend != nil {
+		entity = g.pend.entity
+	}
+	g.mu.Unlock()
+	if entity == "" {
+		return
+	}
+	now, ok := alarmNow(entity)
+	if !ok {
+		now = dashboard.AlarmNow{Entity: entity}
+	}
+	alarmJudgeAttempt(now, alarmClock())
+	d.wake()
 }
 
 // alarmRejected notes a code that was not accepted, and locks the keypad once alarmTries have been.
@@ -91,21 +212,11 @@ func alarmLocked(now time.Time) time.Duration {
 // alarmSheet is the sheet while it is up. Its fields are guarded by mu, and the code is in no other
 // place: not in a view, a log line or the configuration.
 type alarmSheet struct {
-	mu     sync.Mutex
-	entity string
-	code   string // the digits typed, until sent
-	action string // the service chosen, when it needs a code that is still to be typed
-	msg    string // "Not accepted", until the next touch
-	// sent is the call that carried a code, until the panel's state answers it.
-	sent    bool
-	sentAt  time.Time
-	sentOld string // the state when it was sent
-	// attempt is a call in flight, which a refusal from the panel (Alarmo's) answers; seenAF is the
-	// refusal already handled.
-	attempt   bool
-	attemptAt time.Time
-	seenAF    uint
-	seenSome  bool
+	mu        sync.Mutex
+	entity    string
+	code      string    // the digits typed, until sent
+	action    string    // the service chosen, when it needs a code that is still to be typed
+	msg       string    // "Not accepted", until the next touch
 	names     string    // what is open, for the "open" message
 	openUntil time.Time // how long that message stays
 	idle      *time.Timer
@@ -130,6 +241,7 @@ type alarmView struct {
 	slots   int           // dots to show at least (the code's length, when the tile says), or 0
 	sends   bool          // the code sends itself after slots digits: there is no Enter
 	names   string        // what is open, for the "open" message
+	busy    bool          // a code was sent and the panel has not answered: nothing more is taken
 	msg     string        // a key of alarmWords, or empty
 	locked  time.Duration // the keypad is locked for this long
 }
@@ -207,9 +319,32 @@ func alarmWord(key string) string {
 // variables so that a test can see what they are asked.
 var (
 	alarmNow       = func(entity string) (dashboard.AlarmNow, bool) { return sheets().AlarmNow(entity) }
-	alarmCall      = func(entity, service, code string) { sheets().Alarm(entity, service, code) }
 	alarmEncrypted = security.Encrypted
+	// alarmHTTPS is whether the drawn dashboard's own link to Home Assistant is https://, which may carry
+	// a code when the device has no encryption key of its own. The Tessera page has no such link.
+	alarmHTTPS = func() bool {
+		return dashboard.Get().ActiveMode() != config.DashboardTessera &&
+			strings.HasPrefix(strings.ToLower(hass.Get().Address()), "https://")
+	}
+	// alarmSecret sends a call that carries a code as the device's own action, logged without its data;
+	// alarmLink sends the rest by the dashboard whose sheet it is.
+	alarmSecret = func(entity, service, code string) { tessera.CallSecret(entity, service, map[string]any{"code": code}) }
+	alarmLink   = func(entity, service, code string) { sheets().Alarm(entity, service, code) }
 )
+
+// alarmCall sends a call. One that carries a code leaves only over an encrypted link: the device's
+// encrypted API when it has a key, else the dashboard's own link when that is https (the sheet offers no
+// keypad otherwise, so a code does not get here).
+func alarmCall(entity, service, code string) {
+	if code != "" && alarmEncrypted() {
+		alarmSecret(entity, service, code)
+		return
+	}
+	if code != "" && !alarmHTTPS() {
+		return
+	}
+	alarmLink(entity, service, code)
+}
 
 // alarmButtonsOf is the buttons a panel has in its state: its arm buttons while it is disarmed, Disarm
 // while it is armed, arming, pending or triggered. Trigger is never offered. A button that needs a code
@@ -256,9 +391,6 @@ func (d *Display) openAlarm(entity string) bool {
 	}
 	slog.Info("dashboard alarm sheet", "entity", entity)
 	s := &alarmSheet{entity: entity}
-	if now, ok := alarmNow(entity); ok && now.Refusal.Some {
-		s.seenAF, s.seenSome = now.Refusal.ID, true // a refusal from before the sheet opened is not its attempt's
-	}
 	s.touch(d)
 	d.mu.Lock()
 	old := d.dashAlarm
@@ -334,50 +466,27 @@ func (d *Display) alarmViewNow() *alarmView {
 	}
 	now, ok := alarmNow(s.entity)
 	if !ok {
+		d.alarmClose(s) // the panel is gone: so is the sheet, and what was typed
 		return nil
 	}
 	s.judge(now, alarmClock())
 	return s.view(now, alarmClock())
 }
 
-// judge says whether a code that was sent has been answered: by the state changing (accepted), or by
-// alarmSettle going by without (not accepted, the keypad cleared).
+// judge takes the panel's answer to a call in flight (alarmJudgeAttempt) into the sheet: what it says,
+// and the code and choice cleared by it.
 func (s *alarmSheet) judge(now dashboard.AlarmNow, at time.Time) {
+	msg, names := alarmJudgeAttempt(now, at)
 	s.mu.Lock()
-	// A refusal that came while a call was in flight answers it: a wrong code at once, or something open,
-	// which is not a wrong code. One already handled is not handled again.
-	if rf := now.Refusal; rf.Some && s.attempt && (!s.seenSome || rf.ID != s.seenAF) && at.Sub(s.attemptAt) < 20*time.Second {
-		s.seenAF, s.seenSome, s.attempt = rf.ID, true, false
-		s.sent, s.code, s.action = false, "", ""
-		if rf.Kind == "code" {
-			s.msg = "wrong_code"
-			s.mu.Unlock()
-			alarmRejected(at)
-			return
+	defer s.mu.Unlock()
+	if msg != "" {
+		s.msg, s.names, s.code, s.action = msg, names, "", ""
+		if msg == "open" {
+			s.openUntil = at.Add(6 * time.Second)
 		}
-		s.msg, s.names, s.openUntil = "open", rf.Names, at.Add(6*time.Second)
-		s.mu.Unlock()
-		return
 	}
 	if s.msg == "open" && !at.Before(s.openUntil) {
 		s.msg, s.names = "", ""
-	}
-	if !s.sent {
-		s.mu.Unlock()
-		return
-	}
-	switch {
-	case now.State != s.sentOld:
-		s.sent, s.attempt = false, false
-		s.mu.Unlock()
-		alarmAccepted()
-	case at.Sub(s.sentAt) >= alarmSettle:
-		s.sent, s.attempt, s.code, s.action = false, false, "", ""
-		s.msg = "not_accepted"
-		s.mu.Unlock()
-		alarmRejected(at)
-	default:
-		s.mu.Unlock()
 	}
 }
 
@@ -385,15 +494,18 @@ func (s *alarmSheet) judge(now dashboard.AlarmNow, at time.Time) {
 func (s *alarmSheet) view(now dashboard.AlarmNow, at time.Time) *alarmView {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	v := &alarmView{now: now, digits: len(s.code), msg: s.msg, names: s.names, locked: alarmLocked(at), chosen: s.action,
+	v := &alarmView{busy: alarmPending(), now: now, digits: len(s.code), msg: s.msg, names: s.names, locked: alarmLocked(at), chosen: s.action,
 		slots: now.SendAfter, sends: now.SendAfter > 0}
 	v.buttons = alarmButtonsOf(now)
+	if v.chosen != "" && !slices.ContainsFunc(v.buttons, func(b alarmButton) bool { return b.service == v.chosen }) {
+		v.chosen, s.action = "", "" // the panel moved on: what was chosen is no longer on offer
+	}
 	coded := false
 	for _, b := range v.buttons {
 		coded = coded || b.coded
 	}
 	switch {
-	case coded && !alarmEncrypted():
+	case coded && !alarmEncrypted() && !alarmHTTPS():
 		v.noKey = true
 		v.buttons = slices.DeleteFunc(v.buttons, func(b alarmButton) bool { return b.coded })
 	case coded:
@@ -427,9 +539,14 @@ func (d *Display) alarmTap(x, y int) bool {
 	switch {
 	case !in || z.kind == alarmPartDone:
 		d.alarmClose(s)
-	case z.kind == alarmPartAction && z.index < len(v.buttons) && !(v.buttons[z.index].coded && v.locked > 0):
-		d.alarmButton(s, v, v.buttons[z.index], at)
-	case z.kind == alarmPartKey && v.keypad && v.locked == 0 && z.index < len(alarmKeys):
+	case z.kind == alarmPartAction:
+		// The button is the one the frame drew there, found among the buttons as they are now.
+		svc := d.r.alarmService(z.index)
+		if i := slices.IndexFunc(v.buttons, func(b alarmButton) bool { return b.service == svc }); i >= 0 &&
+			!(v.buttons[i].coded && (v.locked > 0 || v.busy)) {
+			d.alarmButton(s, v, v.buttons[i], at)
+		}
+	case z.kind == alarmPartKey && v.keypad && v.locked == 0 && !v.busy && z.index < len(alarmKeys):
 		d.alarmKey(s, v, alarmKeys[z.index], at)
 	}
 	d.wake()
@@ -492,19 +609,17 @@ func (d *Display) alarmKey(s *alarmSheet, v *alarmView, key string, at time.Time
 // the code is cleared as it is sent, and kept nowhere else. A call that carried one is judged later by
 // the state that follows (judge).
 func (d *Display) alarmSend(s *alarmSheet, v *alarmView, service, code string, at time.Time) {
+	if code != "" && alarmPending() {
+		return // one is still being answered: no second code until it is
+	}
 	slog.Info("dashboard alarm", "entity", s.entity, "service", service)
+	alarmBegin(s.entity, service, v.now.State, code != "", v.now.Refusal, at)
 	alarmCall(s.entity, service, code)
 	s.mu.Lock()
-	s.action, s.msg = "", ""
-	s.attempt, s.attemptAt = true, at
-	if code != "" {
-		s.code, s.sent, s.sentAt, s.sentOld = "", true, at, v.now.State
-	}
+	s.action, s.msg, s.code = "", "", ""
 	s.mu.Unlock()
-	if code != "" {
-		// The judging needs a frame after alarmSettle, and nobody may touch the screen till then.
-		time.AfterFunc(alarmSettle, d.wake)
-	}
+	// Judged once its time is up, with or without a sheet to show it, and with a frame to draw it.
+	time.AfterFunc(alarmSettle, d.alarmSettled)
 }
 
 // alarmColor is the color a state is shown in.
@@ -523,7 +638,7 @@ func alarmColor(state string, pal dashPal) color.RGBA {
 // Settings Lock's pad has them.
 func (r *renderer) alarmSheet(v *alarmView, th dashboard.Theme) {
 	if v == nil {
-		r.setAlarm(nil, image.Rectangle{})
+		r.setAlarm(nil, image.Rectangle{}, nil)
 		return
 	}
 	a := v.now
@@ -634,7 +749,7 @@ func (r *renderer) alarmSheet(v *alarmView, th dashboard.Theme) {
 		if b.coded && b.service == v.chosen {
 			fill, fg = pal.accent, pal.bg
 		}
-		if b.coded && v.locked > 0 {
+		if b.coded && (v.locked > 0 || v.busy) {
 			fill, fg = lerp(pal.card, pal.text, 0.05), pal.sub // locked out with the keys
 		}
 		r.roundFill(br, pal.rad*0.6, fill, fill)
@@ -655,7 +770,7 @@ func (r *renderer) alarmSheet(v *alarmView, th dashboard.Theme) {
 			}
 			kr := image.Rect(kx+(i%3)*(cell+gap), ky+(i/3)*(keyH+gap), kx+(i%3)*(cell+gap)+cell, ky+(i/3)*(keyH+gap)+keyH)
 			fill := lerp(pal.card, pal.text, 0.12)
-			if v.locked > 0 {
+			if v.locked > 0 || v.busy {
 				fill = lerp(pal.card, pal.text, 0.05)
 			}
 			r.roundFill(kr, pal.rad*0.5, fill, fill)
@@ -670,7 +785,7 @@ func (r *renderer) alarmSheet(v *alarmView, th dashboard.Theme) {
 				base = kr.Min.Y + keyH/2 + r.s(7)
 			}
 			fg := pal.text
-			if v.locked > 0 {
+			if v.locked > 0 || v.busy {
 				fg = pal.sub
 			}
 			r.text(face, label, kr.Min.X+(cell-r.width(face, label))/2, base, fg)
@@ -687,7 +802,11 @@ func (r *renderer) alarmSheet(v *alarmView, th dashboard.Theme) {
 	if z, ok := r.pressPart(zones, card); ok {
 		r.pressOnPart(z.r, pal)
 	}
-	r.setAlarm(zones, card)
+	services := make([]string, len(v.buttons))
+	for i, b := range v.buttons {
+		services[i] = b.service
+	}
+	r.setAlarm(zones, card, services)
 }
 
 // alarmParts is the alarm sheet's parts and the sheet itself where they were last drawn, under zmu:
@@ -695,12 +814,14 @@ func (r *renderer) alarmSheet(v *alarmView, th dashboard.Theme) {
 type alarmParts struct {
 	alarmZones []mediaZone
 	alarmCard  image.Rectangle
+	// alarmServices are the services of the buttons as drawn, by their index in the zones.
+	alarmServices []string
 }
 
 // setAlarm keeps the alarm sheet's parts where they were drawn, for the touch goroutine.
-func (r *renderer) setAlarm(zones []mediaZone, card image.Rectangle) {
+func (r *renderer) setAlarm(zones []mediaZone, card image.Rectangle, services []string) {
 	r.zmu.Lock()
-	r.alarmZones, r.alarmCard = zones, card
+	r.alarmZones, r.alarmCard, r.alarmServices = zones, card, services
 	r.zmu.Unlock()
 }
 
@@ -711,4 +832,14 @@ func (r *renderer) alarmAt(x, y int) (mediaZone, bool) {
 	r.zmu.Unlock()
 	z, _, in := mediaHit(zones, card, x, y, r.s(sheetSlop))
 	return z, in
+}
+
+// alarmService is the service of the button drawn as the i'th, in the frame last drawn.
+func (r *renderer) alarmService(i int) string {
+	r.zmu.Lock()
+	defer r.zmu.Unlock()
+	if i < 0 || i >= len(r.alarmServices) {
+		return ""
+	}
+	return r.alarmServices[i]
 }
