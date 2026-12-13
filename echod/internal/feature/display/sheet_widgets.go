@@ -789,6 +789,9 @@ func (r *paint) settingRow(card image.Rectangle, top int, row settingRow) {
 		if len(plan.sub) > 0 {
 			row.sub = plan.sub[0]
 		}
+		if plan.stacked {
+			cy = top + plan.controlY
+		}
 	} else {
 		labels, subs = r.wordLines(card, row)
 		row.label, row.sub, labelEnd = r.rowWords(card, row, face)
@@ -845,7 +848,11 @@ func (r *paint) settingRow(card image.Rectangle, top int, row settingRow) {
 		}
 		if row.rowTap {
 			add(whole, partRow)
-			add(image.Rect(x-r.s(14), top, card.Max.X-r.s(8), top+rh), partMain)
+			ctrlTop := top
+			if planned && plan.stacked {
+				ctrlTop = cy - r.s(24)
+			}
+			add(image.Rect(x-r.s(14), ctrlTop, card.Max.X-r.s(8), top+rh), partMain)
 			break
 		}
 		add(whole, partMain) // the whole row flips the switch: a small target otherwise
@@ -854,6 +861,10 @@ func (r *paint) settingRow(card image.Rectangle, top int, row settingRow) {
 	case ctlDays:
 		chipW, chipGap := r.dayChip()
 		x0 := right - 7*chipW - 6*chipGap
+		ctrlTop := top
+		if planned && plan.stacked {
+			ctrlTop = cy - r.s(25)
+		}
 		for i, name := range weekdayInitials() {
 			b := image.Rect(x0+i*(chipW+chipGap), cy-r.s(21), x0+i*(chipW+chipGap)+chipW, cy+r.s(21))
 			ink, rad := cream, r.sf(21)
@@ -867,7 +878,7 @@ func (r *paint) settingRow(card image.Rectangle, top int, row settingRow) {
 			}
 			r.text(fc.button, name, b.Min.X+(chipW-r.width(fc.button, name))/2, cy+r.s(8), ink)
 			if row.id != "" {
-				r.addZone(zone{r: image.Rect(b.Min.X-chipGap/2, top, b.Max.X+chipGap/2, top+rh), kind: zoneRow, id: row.id, part: partDay, opt: i, label: row.label})
+				r.addZone(zone{r: image.Rect(b.Min.X-chipGap/2, ctrlTop, b.Max.X+chipGap/2, top+rh), kind: zoneRow, id: row.id, part: partDay, opt: i, label: row.label})
 			}
 		}
 	case ctlStepper:
@@ -907,7 +918,11 @@ func (r *paint) settingRow(card image.Rectangle, top int, row settingRow) {
 		if row.rowTap {
 			add(whole, partMain) // the whole row does what its button does
 		}
-		add(image.Rect(x-r.s(8), top+r.s(4), card.Max.X-r.s(12), top+rh-r.s(4)), partMain)
+		ctrlTop := top + r.s(4)
+		if planned && plan.stacked {
+			ctrlTop = cy - r.s(24)
+		}
+		add(image.Rect(x-r.s(8), ctrlTop, card.Max.X-r.s(12), top+rh-r.s(4)), partMain)
 	}
 }
 

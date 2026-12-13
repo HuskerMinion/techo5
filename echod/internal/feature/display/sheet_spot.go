@@ -235,10 +235,12 @@ func spotFaces(k fontKey) *sheetFaces {
 
 // The round card's frame: rows between spotListTop and spotListBottom, their labels and controls
 // between spotCardLeft and spotCardRight (where the circle is wide enough for both), and its
-// buttons centered on spotButtonsY.
+// buttons centered on spotButtonsY. spotListBottom stops well clear of the buttons' top edge
+// (spotButtonsY - 20) and tap zone (spotButtonsY - 26) so a row fading out at the bottom never
+// crowds the buttons on either one- or two-button cards.
 const (
 	spotListTop    = 106
-	spotListBottom = 404
+	spotListBottom = 390
 	spotCardLeft   = 32
 	spotCardRight  = 448
 	spotButtonsY   = 433

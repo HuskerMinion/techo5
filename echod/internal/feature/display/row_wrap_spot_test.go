@@ -25,6 +25,9 @@ func TestRoundRowsWrapBeforeTheyCut(t *testing.T) {
 	} {
 		p := r.planRow(card, row)
 		room := right - left - r.controlBase(row)
+		if p.stacked {
+			room = right - left // a stacked row's words have the row's width; its control is on the line under them
+		}
 		for _, l := range p.label {
 			if w := r.width(p.labelFace, l); w > room {
 				t.Errorf("%q: line %q is %d wide, the row has %d", row.label, l, w, room)
