@@ -153,6 +153,12 @@ func ExecChild() error {
 	}
 
 	// 10. Chroot into the prepared root and move working directory to /.
+	// Intentionally do NOT mount /proc inside the chroot: exposing procfs
+	// widens the kernel attack surface (/proc/self/mem, /proc/self/exe, host
+	// and namespace metadata, sysctls) and neither pryon_stream nor
+	// libpryon.so needs it. All setup steps that touch /proc (/proc/self/fd/N
+	// for O_PATH bind mounts and /proc/self/oom_score_adj) complete before
+	// this chroot.
 	if err := unix.Chroot(cfg.RootDir); err != nil {
 		return fmt.Errorf("chroot(%s): %w", cfg.RootDir, err)
 	}

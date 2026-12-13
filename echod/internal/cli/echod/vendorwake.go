@@ -105,7 +105,10 @@ func newVendorWakeTestCmd() *cobra.Command {
 		Short: "Stream a 16 kHz mono 16-bit WAV file through the sandboxed Pryon helper",
 		Long: "Spawns the sandboxed pryon_stream helper using adopted files from --store,\n" +
 			"streams a 16 kHz mono 16-bit PCM WAV file in 20 ms chunks faster than real time,\n" +
-			"and prints each detection with its timestamp in the file. Must be run as root.",
+			"and prints each detection with its timestamp in the file. Must be run as root.\n\n" +
+			"For syscall discovery on Linux 4.14+, set VENDORWAKE_SECCOMP_LOG=1 to log\n" +
+			"disallowed syscalls via SECCOMP_RET_LOG. On older 3.x/4.9 kernels, SECCOMP_RET_LOG\n" +
+			"is unsupported and refused; use strace for syscall discovery instead.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if os.Geteuid() != 0 {

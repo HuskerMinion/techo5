@@ -4,6 +4,7 @@ package vendorwake
 
 import (
 	"encoding/binary"
+	"strings"
 	"testing"
 
 	"golang.org/x/sys/unix"
@@ -81,6 +82,7 @@ func TestARMSyscallNumbersPinned(t *testing.T) {
 		{"lseek", armSysLseek, 19},
 		{"getpid", armSysGetpid, 20},
 		{"getuid", armSysGetuid, 24},
+		{"dup", armSysDup, 41},
 		{"brk", armSysBrk, 45},
 		{"getgid", armSysGetgid, 47},
 		{"geteuid", armSysGeteuid, 49},
@@ -89,22 +91,31 @@ func TestARMSyscallNumbersPinned(t *testing.T) {
 		{"getppid", armSysGetppid, 64},
 		{"gettimeofday", armSysGettimeofday, 78},
 		{"munmap", armSysMunmap, 91},
+		{"getpriority", armSysGetpriority, 96},
+		{"setpriority", armSysSetpriority, 97},
 		{"fstat", armSysFstat, 108},
+		{"sysinfo", armSysSysinfo, 116},
 		{"sigreturn", armSysSigreturn, 119},
 		{"clone", armSysClone, 120},
+		{"uname", armSysUname, 122},
 		{"mprotect", armSysMprotect, 125},
 		{"_llseek", armSysLlseek, 140},
 		{"readv", armSysReadv, 145},
 		{"writev", armSysWritev, 146},
+		{"sched_getparam", armSysSchedGetparam, 155},
+		{"sched_setscheduler", armSysSchedSetscheduler, 156},
+		{"sched_getscheduler", armSysSchedGetscheduler, 157},
 		{"sched_yield", armSysSchedYield, 158},
 		{"nanosleep", armSysNanosleep, 162},
 		{"mremap", armSysMremap, 163},
+		{"poll", armSysPoll, 168},
 		{"prctl", armSysPrctl, 172},
 		{"rt_sigreturn", armSysRtSigreturn, 173},
 		{"rt_sigaction", armSysRtSigaction, 174},
 		{"rt_sigprocmask", armSysRtSigprocmask, 175},
 		{"pread64", armSysPread64, 180},
 		{"sigaltstack", armSysSigaltstack, 186},
+		{"ugetrlimit", armSysUgetrlimit, 191},
 		{"mmap2", armSysMmap2, 192},
 		{"stat64", armSysStat64, 195},
 		{"lstat64", armSysLstat64, 196},
@@ -118,18 +129,29 @@ func TestARMSyscallNumbersPinned(t *testing.T) {
 		{"fcntl64", armSysFcntl64, 221},
 		{"gettid", armSysGettid, 224},
 		{"futex", armSysFutex, 240},
+		{"sched_setaffinity", armSysSchedSetaffinity, 241},
 		{"sched_getaffinity", armSysSchedGetaffinity, 242},
 		{"exit_group", armSysExitGroup, 248},
+		{"epoll_ctl", armSysEpollCtl, 251},
+		{"epoll_wait", armSysEpollWait, 252},
 		{"set_tid_address", armSysSetTidAddress, 256},
 		{"clock_gettime", armSysClockGettime, 263},
 		{"clock_getres", armSysClockGetres, 264},
 		{"clock_nanosleep", armSysClockNanosleep, 265},
+		{"fstatfs64", armSysFstatfs64, 267},
 		{"tgkill", armSysTgkill, 268},
 		{"openat", armSysOpenat, 322},
 		{"fstatat64", armSysFstatat64, 327},
 		{"readlinkat", armSysReadlinkat, 332},
 		{"faccessat", armSysFaccessat, 334},
+		{"ppoll", armSysPpoll, 336},
 		{"set_robust_list", armSysSetRobustList, 338},
+		{"epoll_pwait", armSysEpollPwait, 346},
+		{"eventfd2", armSysEventfd2, 356},
+		{"epoll_create1", armSysEpollCreate1, 357},
+		{"dup3", armSysDup3, 358},
+		{"pipe2", armSysPipe2, 359},
+		{"prlimit64", armSysPrlimit64, 369},
 		{"getrandom", armSysGetrandom, 384},
 		{"membarrier", armSysMembarrier, 389},
 		{"statx", armSysStatx, 397},
@@ -231,7 +253,30 @@ func TestSeccompFilterBehavior(t *testing.T) {
 		})
 	}
 
-	// 5. rseq returns ENOSYS so libc cleanly disables it.
+	// 5. prlimit64(pid, resource, new_limit, old_limit): allow only read-only
+	// queries where args[2] (new_limit) is NULL; deny non-NULL new_limit.
+	t.Run("prlimit64_readonly_allowed", func(t *testing.T) {
+		d := seccompData{
+			nr:   armSysPrlimit64,
+			arch: auditArchARM,
+			args: [6]uint64{0, uint64(unix.RLIMIT_STACK), 0, 0x1000},
+		}
+		if got := evalClassicBPF(t, prog, d.bytes()); got != seccompRetAllow {
+			t.Fatalf("prlimit64(new_limit=NULL) returned 0x%x, want ALLOW (0x%x)", got, seccompRetAllow)
+		}
+	})
+	t.Run("prlimit64_nonnull_newlimit_denied", func(t *testing.T) {
+		d := seccompData{
+			nr:   armSysPrlimit64,
+			arch: auditArchARM,
+			args: [6]uint64{0, uint64(unix.RLIMIT_NOFILE), 0x2000, 0},
+		}
+		if got := evalClassicBPF(t, prog, d.bytes()); got != wantEPERM {
+			t.Fatalf("prlimit64(new_limit!=NULL) returned 0x%x, want ERRNO|EPERM (0x%x)", got, wantEPERM)
+		}
+	})
+
+	// 6. rseq returns ENOSYS so libc cleanly disables it.
 	t.Run("rseq_enosys", func(t *testing.T) {
 		got := evalClassicBPF(t, prog, seccompData{nr: armSysRseq, arch: auditArchARM}.bytes())
 		if got != wantENOSYS {
@@ -239,7 +284,7 @@ func TestSeccompFilterBehavior(t *testing.T) {
 		}
 	})
 
-	// 6. Unlisted syscalls must default to SECCOMP_RET_ERRNO|EPERM.
+	// 7. Unlisted syscalls must default to SECCOMP_RET_ERRNO|EPERM.
 	denied := []struct {
 		name string
 		nr   uint32
@@ -299,5 +344,41 @@ func TestSeccompFilterLogMode(t *testing.T) {
 		if got := evalClassicBPF(t, prog, seccompData{nr: nr, arch: auditArchARM}.bytes()); got != seccompRetLog {
 			t.Fatalf("syscall %d in log mode returned 0x%x, want LOG (0x%x)", nr, got, seccompRetLog)
 		}
+	}
+}
+
+func TestSeccompLogModeRefusedWhenUnsupported(t *testing.T) {
+	origProbe := seccompActionProbe
+	t.Cleanup(func() { seccompActionProbe = origProbe })
+
+	for _, probeErr := range []error{unix.EINVAL, unix.ENOSYS, unix.EOPNOTSUPP} {
+		var probedAction uint32
+		seccompActionProbe = func(action uint32) error {
+			probedAction = action
+			return probeErr
+		}
+
+		err := installSeccompFilter(true)
+		if err == nil {
+			t.Fatalf("installSeccompFilter(true) succeeded when probe returned %v, want error", probeErr)
+		}
+		if probedAction != seccompRetLog {
+			t.Errorf("probe called with action 0x%x, want SECCOMP_RET_LOG (0x%x)", probedAction, seccompRetLog)
+		}
+		for _, want := range []string{"SECCOMP_RET_LOG", "4.14", "strace"} {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("error %q missing %q", err.Error(), want)
+			}
+		}
+	}
+
+	seccompActionProbe = func(action uint32) error {
+		if action != seccompRetLog {
+			t.Errorf("probe called with action 0x%x, want SECCOMP_RET_LOG (0x%x)", action, seccompRetLog)
+		}
+		return nil
+	}
+	if err := checkSeccompLogAvailable(); err != nil {
+		t.Fatalf("checkSeccompLogAvailable() = %v when probe succeeded, want nil", err)
 	}
 }

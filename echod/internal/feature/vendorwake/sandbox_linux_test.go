@@ -4,15 +4,20 @@ package vendorwake
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 func TestSpawnRejectsNonRoot(t *testing.T) {
@@ -235,6 +240,166 @@ func TestRejectSymlinkPath(t *testing.T) {
 	throughDirLink := filepath.Join(dirLink, "file")
 	if err := rejectSymlinkPath(throughDirLink); err == nil || !strings.Contains(err.Error(), "symlink not allowed") {
 		t.Fatalf("rejectSymlinkPath(intermediate symlink) = %v, want symlink error", err)
+	}
+}
+
+func TestHelperForceKillSkipsAfterExit(t *testing.T) {
+	t.Run("no signal after markExited", func(t *testing.T) {
+		var procKills, groupKills atomic.Int32
+		h := &Helper{
+			killCh: make(chan struct{}),
+			killProcFn: func() error {
+				procKills.Add(1)
+				return nil
+			},
+			killGroupFn: func(int) error {
+				groupKills.Add(1)
+				return nil
+			},
+		}
+		h.markExited(nil)
+		h.forceKill()
+
+		if procKills.Load() != 0 {
+			t.Errorf("killProcFn called %d times after exit, want 0", procKills.Load())
+		}
+		if groupKills.Load() != 0 {
+			t.Errorf("killGroupFn called %d times after exit, want 0", groupKills.Load())
+		}
+	})
+
+	t.Run("no custom killFn after markExited", func(t *testing.T) {
+		var called atomic.Int32
+		h := &Helper{
+			killCh: make(chan struct{}),
+			killFn: func() { called.Add(1) },
+		}
+		h.markExited(nil)
+		h.forceKill()
+
+		if called.Load() != 0 {
+			t.Errorf("killFn called %d times after exit, want 0", called.Load())
+		}
+	})
+
+	t.Run("without pidns kills process and group while running", func(t *testing.T) {
+		var procKills, groupKills atomic.Int32
+		h := &Helper{
+			usePIDNS: false,
+			killCh:   make(chan struct{}),
+			killProcFn: func() error {
+				procKills.Add(1)
+				return nil
+			},
+			killGroupFn: func(int) error {
+				groupKills.Add(1)
+				return nil
+			},
+		}
+		h.forceKill()
+
+		if procKills.Load() != 1 || groupKills.Load() != 1 {
+			t.Errorf("got procKills=%d groupKills=%d, want 1 and 1", procKills.Load(), groupKills.Load())
+		}
+	})
+
+	t.Run("with pidns skips group kill", func(t *testing.T) {
+		var procKills, groupKills atomic.Int32
+		h := &Helper{
+			usePIDNS: true,
+			killCh:   make(chan struct{}),
+			killProcFn: func() error {
+				procKills.Add(1)
+				return nil
+			},
+			killGroupFn: func(int) error {
+				groupKills.Add(1)
+				return nil
+			},
+		}
+		h.forceKill()
+
+		if procKills.Load() != 1 || groupKills.Load() != 0 {
+			t.Errorf("got procKills=%d groupKills=%d, want 1 and 0", procKills.Load(), groupKills.Load())
+		}
+	})
+
+	t.Run("exit during process kill suppresses group kill", func(t *testing.T) {
+		var groupKills atomic.Int32
+		var h *Helper
+		h = &Helper{
+			usePIDNS: false,
+			killCh:   make(chan struct{}),
+			killProcFn: func() error {
+				h.markExited(nil)
+				return nil
+			},
+			killGroupFn: func(int) error {
+				groupKills.Add(1)
+				return nil
+			},
+		}
+		h.forceKill()
+
+		if groupKills.Load() != 0 {
+			t.Errorf("killGroupFn called %d times after exit during proc kill, want 0", groupKills.Load())
+		}
+	})
+}
+
+func TestHelperSpawnerUsesSingleLockedOSThread(t *testing.T) {
+	// Pin the test goroutine to its own OS thread so the spawner thread is
+	// guaranteed to have a distinct TID from the caller.
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	callerTID := unix.Gettid()
+
+	const calls = 8
+	tids := make([]int, calls)
+	var wg sync.WaitGroup
+	wg.Add(calls)
+	for i := 0; i < calls; i++ {
+		i := i
+		go func() {
+			defer wg.Done()
+			err := defaultHelperSpawner.start(func() error {
+				tids[i] = unix.Gettid()
+				return nil
+			})
+			if err != nil {
+				t.Errorf("spawner call %d failed: %v", i, err)
+			}
+		}()
+	}
+	wg.Wait()
+
+	wantTID := tids[0]
+	if wantTID == 0 {
+		t.Fatal("spawner reported TID 0")
+	}
+	if wantTID == callerTID {
+		t.Fatalf("spawner ran on caller's locked thread %d, want dedicated thread", callerTID)
+	}
+	for i, tid := range tids {
+		if tid != wantTID {
+			t.Errorf("call %d ran on TID %d, want consistent spawner TID %d", i, tid, wantTID)
+		}
+	}
+
+	// Verify errors propagate cleanly and the spawner stays alive on the same TID.
+	wantErr := errors.New("simulated start failure")
+	if err := defaultHelperSpawner.start(func() error { return wantErr }); !errors.Is(err, wantErr) {
+		t.Fatalf("spawner error = %v, want %v", err, wantErr)
+	}
+	var afterTID int
+	if err := defaultHelperSpawner.start(func() error {
+		afterTID = unix.Gettid()
+		return nil
+	}); err != nil {
+		t.Fatalf("spawner follow-up call failed: %v", err)
+	}
+	if afterTID != wantTID {
+		t.Errorf("follow-up call ran on TID %d, want %d", afterTID, wantTID)
 	}
 }
 

@@ -22,6 +22,9 @@ import (
 	"sort"
 	"strings"
 	"syscall"
+	"time"
+
+	"github.com/HuskerMinion/techo5/echod/internal/layout"
 )
 
 const (
@@ -43,6 +46,10 @@ const (
 	// exhaust memory or stack depth during adoption.
 	maxModelFiles = 400
 	maxModelDepth = 8
+
+	// fullHashInterval bounds how long the size+mtime boot fast path may skip
+	// full SHA-256 verification of the adopted files.
+	fullHashInterval = 7 * 24 * time.Hour
 )
 
 // ELFInfo holds the ELF header fields and DT_NEEDED library names that adoption checks.
@@ -101,22 +108,26 @@ func inspectELFSafe(inspector ELFInspector, filePath string) (info ELFInfo, err 
 // Options configures an adoption run from a mounted Fire OS /system directory
 // into the device store.
 type Options struct {
-	SystemDir string       // mounted Fire OS /system directory (read-only)
-	StoreDir  string       // writable device store directory; destination is <StoreDir>/vendor-wake
-	Locales   []string     // extra locales to adopt alongside en-US when present
-	DryRun    bool         // validate and plan without writing to StoreDir
-	MaxBytes  int64        // maximum total adopted bytes; defaults to DefaultMaxBytes when <= 0
-	Inspector ELFInspector // defaults to the debug/elf reader when nil
+	SystemDir   string           // mounted Fire OS /system directory (read-only)
+	StoreDir    string           // writable device store directory; destination is <StoreDir>/vendor-wake
+	Locales     []string         // extra locales to adopt alongside en-US when present
+	DryRun      bool             // validate and plan without writing to StoreDir
+	MaxBytes    int64            // maximum total adopted bytes; defaults to DefaultMaxBytes when <= 0
+	Inspector   ELFInspector     // defaults to the debug/elf reader when nil
+	TECHO5Build string           // current TECHO5 build identifier; defaults to layout.VersionString() when empty
+	Now         func() time.Time // clock for periodic full-hash checks; defaults to time.Now when nil
 }
 
 // Manifest records the adopted firmware build, locales, and per-file checksums
 // so later boots can verify the store in place without rewriting flash.
 type Manifest struct {
-	Version      int            `json:"version"`
-	BuildID      string         `json:"build_id"`
-	Locales      []string       `json:"locales"`
-	ManifestHash string         `json:"manifest_hash,omitempty"`
-	Files        []ManifestFile `json:"files"`
+	Version        int            `json:"version"`
+	BuildID        string         `json:"build_id"`
+	TECHO5Build    string         `json:"techo5_build,omitempty"`
+	LastFullHashAt int64          `json:"last_full_hash_at,omitempty"`
+	Locales        []string       `json:"locales"`
+	ManifestHash   string         `json:"manifest_hash,omitempty"`
+	Files          []ManifestFile `json:"files"`
 }
 
 // ManifestFile describes one adopted file relative to the vendor-wake root.
@@ -164,6 +175,15 @@ func Adopt(opts Options) (Result, error) {
 	if inspector == nil {
 		inspector = stdELFInspector{}
 	}
+	techo5Build := opts.TECHO5Build
+	if techo5Build == "" {
+		techo5Build = layout.VersionString()
+	}
+	nowFn := opts.Now
+	if nowFn == nil {
+		nowFn = time.Now
+	}
+	now := nowFn().UTC()
 
 	systemDir := filepath.Clean(opts.SystemDir)
 	storeDir := filepath.Clean(opts.StoreDir)
@@ -247,7 +267,24 @@ func Adopt(opts Options) (Result, error) {
 		return Result{}, fmt.Errorf("adopted files total %d bytes, exceeding %d-byte limit", totalBytes, maxBytes)
 	}
 
-	if isUpToDate(dstDir, buildID, adoptedLocales, planned) {
+	outcome, refreshed := verifyStore(dstDir, buildID, techo5Build, adoptedLocales, planned, now)
+	switch outcome {
+	case verifyUpToDate:
+		return Result{
+			Found:    true,
+			UpToDate: true,
+			DryRun:   opts.DryRun,
+			BuildID:  buildID,
+			Locales:  adoptedLocales,
+			Files:    len(planned),
+			Bytes:    totalBytes,
+		}, nil
+	case verifyUpToDateRefreshManifest:
+		if !opts.DryRun {
+			if err := writeManifestAtomic(dstDir, refreshed); err != nil {
+				return Result{}, err
+			}
+		}
 		return Result{
 			Found:    true,
 			UpToDate: true,
@@ -270,7 +307,7 @@ func Adopt(opts Options) (Result, error) {
 		}, nil
 	}
 
-	writtenBytes, err := stageAndReplace(storeDir, dstDir, stageDir, backupDir, buildID, adoptedLocales, planned, maxBytes)
+	writtenBytes, err := stageAndReplace(storeDir, dstDir, stageDir, backupDir, buildID, techo5Build, adoptedLocales, planned, maxBytes, now)
 	if err != nil {
 		return Result{}, err
 	}
@@ -556,71 +593,119 @@ func walkModelDir(realSystem, dir, relPrefix string, visitedDirs map[string]bool
 	return planned, nil
 }
 
-// isUpToDate reports whether dstDir already holds a valid manifest matching
+type verifyOutcome int
+
+const (
+	verifyMismatch verifyOutcome = iota
+	verifyUpToDate
+	verifyUpToDateRefreshManifest
+)
+
+// verifyStore checks whether dstDir already holds a valid manifest matching
 // buildID, locales, and every planned file. On normal boots it verifies the
 // stored manifest hash plus each file's size, permissions, and mtime to avoid
-// re-hashing up to 80 MiB of adopted files on every boot; whenever a file's
-// mtime differs (or a legacy manifest lacks mtime/manifest_hash), it falls back
-// to a full SHA-256 check of that file.
-func isUpToDate(dstDir, buildID string, locales []string, planned []plannedFile) bool {
+// re-hashing up to 80 MiB of adopted files on every boot. It forces a full
+// SHA-256 re-hash of every file whenever the TECHO5 build changes, the last
+// full hash is older than fullHashInterval (7 days), or a legacy manifest
+// lacks manifest_hash/last_full_hash_at. Any mismatch triggers re-adoption; if
+// a forced full re-hash succeeds, the caller refreshes manifest.json in place
+// so subsequent boots return to the zero-write fast path.
+func verifyStore(dstDir, buildID, techo5Build string, locales []string, planned []plannedFile, now time.Time) (verifyOutcome, Manifest) {
 	raw, err := os.ReadFile(filepath.Join(dstDir, ManifestName))
 	if err != nil {
-		return false
+		return verifyMismatch, Manifest{}
 	}
 	var m Manifest
 	if err := json.Unmarshal(raw, &m); err != nil {
-		return false
+		return verifyMismatch, Manifest{}
 	}
 	if m.Version != manifestVersion || m.BuildID != buildID || !slices.Equal(m.Locales, locales) {
-		return false
+		return verifyMismatch, Manifest{}
 	}
 	if len(m.Files) != len(planned) {
-		return false
+		return verifyMismatch, Manifest{}
 	}
 
 	hasManifestHash := m.ManifestHash != ""
-	if hasManifestHash && m.ManifestHash != computeManifestHash(m.Version, m.BuildID, m.Locales, m.Files) {
-		return false
+	if hasManifestHash && m.ManifestHash != computeManifestHash(m) {
+		return verifyMismatch, Manifest{}
 	}
+
+	needFullHash := !hasManifestHash ||
+		m.TECHO5Build != techo5Build ||
+		m.LastFullHashAt <= 0 ||
+		now.Sub(time.Unix(m.LastFullHashAt, 0)) >= fullHashInterval
 
 	for i, mf := range m.Files {
 		p := planned[i]
 		if mf.Path != p.rel || mf.Size != p.size {
-			return false
+			return verifyMismatch, Manifest{}
 		}
 		target := filepath.Join(dstDir, filepath.FromSlash(mf.Path))
 		st, err := os.Lstat(target)
 		if err != nil || !st.Mode().IsRegular() || st.Size() != mf.Size || st.Mode().Perm() != p.mode {
-			return false
+			return verifyMismatch, Manifest{}
 		}
-		if hasManifestHash && mf.ModTimeUnix != 0 && st.ModTime().UnixNano() == mf.ModTimeUnix {
+		if !needFullHash && mf.ModTimeUnix != 0 && st.ModTime().UnixNano() == mf.ModTimeUnix {
 			continue
 		}
 		sum, err := sha256File(target)
 		if err != nil || sum != mf.SHA256 {
-			return false
+			return verifyMismatch, Manifest{}
 		}
 	}
-	return true
+
+	if needFullHash {
+		m.TECHO5Build = techo5Build
+		m.LastFullHashAt = now.Unix()
+		m.ManifestHash = computeManifestHash(m)
+		return verifyUpToDateRefreshManifest, m
+	}
+	return verifyUpToDate, m
 }
 
-func computeManifestHash(version int, buildID string, locales []string, files []ManifestFile) string {
+func computeManifestHash(m Manifest) string {
 	h := sha256.New()
-	fmt.Fprintf(h, "v=%d\nbuild=%s\nlocales=%s\n", version, buildID, strings.Join(locales, ","))
-	for _, f := range files {
+	fmt.Fprintf(h, "v=%d\nbuild=%s\ntecho5=%s\nfull_hash=%d\nlocales=%s\n",
+		m.Version, m.BuildID, m.TECHO5Build, m.LastFullHashAt, strings.Join(m.Locales, ","))
+	for _, f := range m.Files {
 		fmt.Fprintf(h, "%s\t%d\t%d\t%s\n", f.Path, f.Size, f.ModTimeUnix, f.SHA256)
 	}
 	return hex.EncodeToString(h.Sum(nil))
+}
+
+func writeManifestAtomic(dstDir string, m Manifest) error {
+	data, err := json.MarshalIndent(m, "", "  ")
+	if err != nil {
+		return fmt.Errorf("marshal manifest: %w", err)
+	}
+	data = append(data, '\n')
+
+	tmpPath := filepath.Join(dstDir, ManifestName+".tmp")
+	finalPath := filepath.Join(dstDir, ManifestName)
+	if err := writeFileSync(tmpPath, data, 0o644); err != nil {
+		_ = os.Remove(tmpPath)
+		return fmt.Errorf("write manifest: %w", err)
+	}
+	if err := os.Rename(tmpPath, finalPath); err != nil {
+		_ = os.Remove(tmpPath)
+		return fmt.Errorf("replace manifest: %w", err)
+	}
+	if err := syncDir(dstDir); err != nil {
+		return fmt.Errorf("sync manifest directory: %w", err)
+	}
+	return nil
 }
 
 // stageAndReplace writes all planned files and manifest.json into stageDir,
 // fsyncs them, and swaps stageDir into dstDir without discarding the previous
 // copy until the new tree is ready.
 func stageAndReplace(
-	storeDir, dstDir, stageDir, backupDir, buildID string,
+	storeDir, dstDir, stageDir, backupDir, buildID, techo5Build string,
 	locales []string,
 	planned []plannedFile,
 	maxBytes int64,
+	now time.Time,
 ) (int64, error) {
 	if err := os.MkdirAll(storeDir, 0o755); err != nil {
 		return 0, fmt.Errorf("create store directory: %w", err)
@@ -671,12 +756,14 @@ func stageAndReplace(
 	}
 
 	manifest := Manifest{
-		Version:      manifestVersion,
-		BuildID:      buildID,
-		Locales:      locales,
-		ManifestHash: computeManifestHash(manifestVersion, buildID, locales, manifestFiles),
-		Files:        manifestFiles,
+		Version:        manifestVersion,
+		BuildID:        buildID,
+		TECHO5Build:    techo5Build,
+		LastFullHashAt: now.Unix(),
+		Locales:        locales,
+		Files:          manifestFiles,
 	}
+	manifest.ManifestHash = computeManifestHash(manifest)
 	data, err := json.MarshalIndent(manifest, "", "  ")
 	if err != nil {
 		return 0, fmt.Errorf("marshal manifest: %w", err)

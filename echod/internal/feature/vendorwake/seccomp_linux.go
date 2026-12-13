@@ -18,6 +18,11 @@ const (
 	seccompDataNrOff   uint32 = 0  // offsetof(struct seccomp_data, nr)
 	seccompDataArchOff uint32 = 4  // offsetof(struct seccomp_data, arch)
 	seccompDataArg0Lo  uint32 = 16 // offsetof(struct seccomp_data, args[0]) on little-endian ARM
+	seccompDataArg2Lo  uint32 = 32 // offsetof(struct seccomp_data, args[2]) on little-endian ARM
+
+	// seccompGetActionAvail is SECCOMP_GET_ACTION_AVAIL from linux/seccomp.h
+	// (Linux 4.14+). Older kernels return EINVAL or ENOSYS.
+	seccompGetActionAvail uintptr = 2
 
 	// SECCOMP_RET_KILL (0x00000000) is supported on every Linux kernel since 3.5,
 	// including the 3.18/4.4/4.9 Amazon kernels that predate SECCOMP_RET_KILL_PROCESS.
@@ -50,28 +55,39 @@ const (
 	armSysTgkill        uint32 = 268
 	armSysSetRobustList uint32 = 338
 
-	// File and pipe I/O (fds 0-2 and read-only files under /system).
-	armSysRead       uint32 = 3
-	armSysWrite      uint32 = 4
-	armSysOpen       uint32 = 5
-	armSysClose      uint32 = 6
-	armSysLseek      uint32 = 19
-	armSysFcntl      uint32 = 55
-	armSysFstat      uint32 = 108
-	armSysLlseek     uint32 = 140
-	armSysReadv      uint32 = 145
-	armSysWritev     uint32 = 146
-	armSysPread64    uint32 = 180
-	armSysStat64     uint32 = 195
-	armSysLstat64    uint32 = 196
-	armSysFstat64    uint32 = 197
-	armSysGetdents64 uint32 = 217
-	armSysFcntl64    uint32 = 221
-	armSysOpenat     uint32 = 322
-	armSysFstatat64  uint32 = 327
-	armSysReadlinkat uint32 = 332
-	armSysFaccessat  uint32 = 334
-	armSysStatx      uint32 = 397
+	// File, pipe, and descriptor I/O (fds 0-2, event loops, read-only files under /system).
+	armSysRead         uint32 = 3
+	armSysWrite        uint32 = 4
+	armSysOpen         uint32 = 5
+	armSysClose        uint32 = 6
+	armSysLseek        uint32 = 19
+	armSysDup          uint32 = 41
+	armSysFcntl        uint32 = 55
+	armSysFstat        uint32 = 108
+	armSysLlseek       uint32 = 140
+	armSysReadv        uint32 = 145
+	armSysWritev       uint32 = 146
+	armSysPoll         uint32 = 168
+	armSysPread64      uint32 = 180
+	armSysStat64       uint32 = 195
+	armSysLstat64      uint32 = 196
+	armSysFstat64      uint32 = 197
+	armSysGetdents64   uint32 = 217
+	armSysFcntl64      uint32 = 221
+	armSysEpollCtl     uint32 = 251
+	armSysEpollWait    uint32 = 252
+	armSysFstatfs64    uint32 = 267
+	armSysOpenat       uint32 = 322
+	armSysFstatat64    uint32 = 327
+	armSysReadlinkat   uint32 = 332
+	armSysFaccessat    uint32 = 334
+	armSysPpoll        uint32 = 336
+	armSysEpollPwait   uint32 = 346
+	armSysEventfd2     uint32 = 356
+	armSysEpollCreate1 uint32 = 357
+	armSysDup3         uint32 = 358
+	armSysPipe2        uint32 = 359
+	armSysStatx        uint32 = 397
 
 	// Memory management (dlopen, linker, allocator, worker stacks).
 	armSysBrk        uint32 = 45
@@ -82,12 +98,24 @@ const (
 	armSysMadvise    uint32 = 220
 	armSysMembarrier uint32 = 389
 
-	// Synchronization, scheduling, and thread creation.
-	armSysClone            uint32 = 120
-	armSysSchedYield       uint32 = 158
-	armSysFutex            uint32 = 240
-	armSysSchedGetaffinity uint32 = 242
-	armSysRseq             uint32 = 398
+	// Synchronization, scheduling, priority, and thread creation.
+	armSysGetpriority       uint32 = 96
+	armSysSetpriority       uint32 = 97
+	armSysClone             uint32 = 120
+	armSysSchedGetparam     uint32 = 155
+	armSysSchedSetscheduler uint32 = 156
+	armSysSchedGetscheduler uint32 = 157
+	armSysSchedYield        uint32 = 158
+	armSysFutex             uint32 = 240
+	armSysSchedSetaffinity  uint32 = 241
+	armSysSchedGetaffinity  uint32 = 242
+	armSysRseq              uint32 = 398
+
+	// System and resource limit queries.
+	armSysSysinfo    uint32 = 116
+	armSysUname      uint32 = 122
+	armSysUgetrlimit uint32 = 191
+	armSysPrlimit64  uint32 = 369
 
 	// Time and entropy.
 	armSysGettimeofday   uint32 = 78
@@ -130,10 +158,10 @@ type armSyscallEntry struct {
 
 // armAllowedSyscalls is the unconditional allow-list for the 32-bit ARM bionic
 // pryon_stream helper. Everything not listed here (or allowed conditionally
-// below for clone and prctl) returns SECCOMP_RET_ERRNO|EPERM by default,
-// including fork, vfork, clone3, ioctl, socket*, mount*, ptrace, keyctl, bpf,
-// perf_event_open, io_uring_*, userfaultfd, syslog, SysV IPC, kexec_file_load,
-// and personality.
+// below for clone, prctl, and read-only prlimit64) returns
+// SECCOMP_RET_ERRNO|EPERM by default, including fork, vfork, clone3, ioctl,
+// socket*, mount*, ptrace, keyctl, bpf, perf_event_open, io_uring_*,
+// userfaultfd, syslog, SysV IPC, kexec_file_load, and personality.
 var armAllowedSyscalls = []armSyscallEntry{
 	// Process lifecycle and single execve into /pryon_stream right after the
 	// filter is installed inside the read-only chroot with NO_NEW_PRIVS.
@@ -144,27 +172,39 @@ var armAllowedSyscalls = []armSyscallEntry{
 	{"tgkill", armSysTgkill},
 	{"set_robust_list", armSysSetRobustList},
 
-	// Pipe and read-only /system file I/O (linker, dlopen, model loading).
+	// Pipe, descriptor, event-loop, and read-only /system file I/O (linker,
+	// dlopen, model loading, and internal worker signaling).
 	{"read", armSysRead},
 	{"write", armSysWrite},
 	{"open", armSysOpen},
 	{"close", armSysClose},
 	{"lseek", armSysLseek},
+	{"dup", armSysDup}, // duplicate already-open fds (bounded by RLIMIT_NOFILE)
 	{"fcntl", armSysFcntl},
 	{"fstat", armSysFstat},
 	{"_llseek", armSysLlseek},
 	{"readv", armSysReadv},
 	{"writev", armSysWritev},
+	{"poll", armSysPoll}, // wait on already-open pipes/eventfds
 	{"pread64", armSysPread64},
 	{"stat64", armSysStat64},
 	{"lstat64", armSysLstat64},
 	{"fstat64", armSysFstat64},
 	{"getdents64", armSysGetdents64},
-	{"fcntl64", armSysFcntl64},
+	{"fcntl64", armSysFcntl64},      // 32-bit ARM large-file fcntl (F_GETFL/F_SETFL/F_DUPFD_CLOEXEC)
+	{"epoll_ctl", armSysEpollCtl},   // manage helper-private epoll instance
+	{"epoll_wait", armSysEpollWait}, // wait on helper-private epoll instance
+	{"fstatfs64", armSysFstatfs64},  // read-only filesystem metadata on an open fd
 	{"openat", armSysOpenat},
 	{"fstatat64", armSysFstatat64},
 	{"readlinkat", armSysReadlinkat},
 	{"faccessat", armSysFaccessat},
+	{"ppoll", armSysPpoll},                // poll with signal mask on already-open fds
+	{"epoll_pwait", armSysEpollPwait},     // epoll_wait with signal mask
+	{"eventfd2", armSysEventfd2},          // in-process thread wakeup primitive (bounded by RLIMIT_NOFILE)
+	{"epoll_create1", armSysEpollCreate1}, // create in-process epoll fd (bounded by RLIMIT_NOFILE)
+	{"dup3", armSysDup3},                  // duplicate already-open fd with flags (bounded by RLIMIT_NOFILE)
+	{"pipe2", armSysPipe2},                // in-process thread signaling pipe (bounded by RLIMIT_NOFILE)
 	{"statx", armSysStatx},
 
 	// Memory management for the bionic linker, allocator, and Pryon model maps.
@@ -176,10 +216,24 @@ var armAllowedSyscalls = []armSyscallEntry{
 	{"madvise", armSysMadvise},
 	{"membarrier", armSysMembarrier},
 
-	// Synchronization and scheduler hints.
+	// Synchronization, scheduler hints, and thread priority. Unprivileged
+	// processes without CAP_SYS_NICE cannot raise priority or switch to
+	// real-time scheduling classes, so setpriority/sched_setscheduler/
+	// sched_setaffinity cannot escape the nice 10 ceiling.
+	{"getpriority", armSysGetpriority},
+	{"setpriority", armSysSetpriority},
+	{"sched_getparam", armSysSchedGetparam},
+	{"sched_setscheduler", armSysSchedSetscheduler},
+	{"sched_getscheduler", armSysSchedGetscheduler},
 	{"sched_yield", armSysSchedYield},
 	{"futex", armSysFutex},
+	{"sched_setaffinity", armSysSchedSetaffinity},
 	{"sched_getaffinity", armSysSchedGetaffinity},
+
+	// Read-only system and resource limit queries used by bionic and C++ runtimes.
+	{"sysinfo", armSysSysinfo},
+	{"uname", armSysUname},
+	{"ugetrlimit", armSysUgetrlimit},
 
 	// Clocks, sleep, and entropy.
 	{"gettimeofday", armSysGettimeofday},
@@ -221,9 +275,11 @@ var armAllowedSyscalls = []armSyscallEntry{
 //  3. For clone, allow only thread creation (CLONE_THREAD and CLONE_VM both
 //     set, and no CLONE_NEW* bits set); deny process forks and new namespaces.
 //  4. For prctl, allow only PR_SET_NAME, PR_GET_NAME, and PR_SET_VMA.
-//  5. For rseq, return SECCOMP_RET_ERRNO|ENOSYS so libc cleanly disables it.
-//  6. Default to SECCOMP_RET_ERRNO|EPERM (or SECCOMP_RET_LOG when logOnly is
-//     true for the root-only vendor-wake-test debug mode).
+//  5. For prlimit64(pid, resource, new_limit, old_limit), allow only when
+//     args[2] (new_limit) is NULL (read-only query).
+//  6. For rseq, return SECCOMP_RET_ERRNO|ENOSYS so libc cleanly disables it.
+//  7. Default to SECCOMP_RET_ERRNO|EPERM (or SECCOMP_RET_LOG when logOnly is
+//     true for the root-only vendor-wake-test debug mode on Linux 4.14+).
 func buildSeccompFilter(logOnly bool) []unix.SockFilter {
 	const (
 		ldW    = unix.BPF_LD | unix.BPF_W | unix.BPF_ABS
@@ -239,25 +295,26 @@ func buildSeccompFilter(logOnly bool) []unix.SockFilter {
 
 	nAllowed := len(armAllowedSyscalls)
 	// Layout:
-	//   [0..2]           arch check + KILL
-	//   [3]              load syscall nr
+	//   [0..2]            arch check + KILL
+	//   [3]               load syscall nr
 	//   [4..4+nAllowed-1] unconditional allow checks -> jump to allowIdx
-	//   [c+0..c+4]       clone check (CLONE_THREAD && CLONE_VM && !CLONE_NEW*)
-	//   [c+5..c+9]       prctl check (PR_SET_NAME / PR_GET_NAME / PR_SET_VMA)
-	//   [c+10]           rseq -> enosysIdx, else denyIdx
-	//   [c+11]           RET ALLOW
-	//   [c+12]           RET ERRNO|ENOSYS
-	//   [c+13]           RET defaultRet (ERRNO|EPERM or LOG)
+	//   [c+0..c+4]        clone check (CLONE_THREAD && CLONE_VM && !CLONE_NEW*)
+	//   [c+5..c+9]        prctl check (PR_SET_NAME / PR_GET_NAME / PR_SET_VMA)
+	//   [c+10..c+12]      prlimit64 check (args[2] new_limit == NULL)
+	//   [c+13]            rseq -> enosysIdx, else denyIdx
+	//   [c+14]            RET ALLOW
+	//   [c+15]            RET ERRNO|ENOSYS
+	//   [c+16]            RET defaultRet (ERRNO|EPERM or LOG)
 	c := 4 + nAllowed
-	allowIdx := c + 11
-	enosysIdx := c + 12
-	denyIdx := c + 13
+	allowIdx := c + 14
+	enosysIdx := c + 15
+	denyIdx := c + 16
 
 	if allowIdx-5 > 255 {
 		panic("seccomp allow-list exceeds classic BPF 8-bit jump offset")
 	}
 
-	filter := make([]unix.SockFilter, 0, c+14)
+	filter := make([]unix.SockFilter, 0, c+17)
 	filter = append(filter,
 		unix.SockFilter{Code: ldW, K: seccompDataArchOff},
 		unix.SockFilter{Code: jmpEQ, Jt: 1, Jf: 0, K: auditArchARM},
@@ -296,9 +353,17 @@ func buildSeccompFilter(logOnly bool) []unix.SockFilter {
 		unix.SockFilter{Code: jmpEQ, Jt: uint8(allowIdx - (c + 10)), Jf: uint8(denyIdx - (c + 10)), K: prSetVMA},
 	)
 
+	// Conditional check for prlimit64(pid, resource, new_limit, old_limit):
+	// allow only read-only queries where args[2] (new_limit) is NULL.
+	filter = append(filter,
+		unix.SockFilter{Code: jmpEQ, Jt: 0, Jf: 2, K: armSysPrlimit64},
+		unix.SockFilter{Code: ldW, K: seccompDataArg2Lo},
+		unix.SockFilter{Code: jmpEQ, Jt: uint8(allowIdx - (c + 13)), Jf: uint8(denyIdx - (c + 13)), K: 0},
+	)
+
 	// rseq returns ENOSYS so libc cleanly disables restartable sequences.
 	filter = append(filter,
-		unix.SockFilter{Code: jmpEQ, Jt: uint8(enosysIdx - (c + 11)), Jf: uint8(denyIdx - (c + 11)), K: armSysRseq},
+		unix.SockFilter{Code: jmpEQ, Jt: uint8(enosysIdx - (c + 14)), Jf: uint8(denyIdx - (c + 14)), K: armSysRseq},
 	)
 
 	// Terminal allow, ENOSYS, and default deny/log returns.
@@ -311,10 +376,45 @@ func buildSeccompFilter(logOnly bool) []unix.SockFilter {
 	return filter
 }
 
+// seccompActionProbe checks whether the running kernel supports a seccomp
+// return action via seccomp(SECCOMP_GET_ACTION_AVAIL, 0, &action). Overridable
+// in unit tests.
+var seccompActionProbe = probeSeccompActionAvail
+
+func probeSeccompActionAvail(action uint32) error {
+	act := action
+	_, _, errno := unix.Syscall(
+		unix.SYS_SECCOMP,
+		seccompGetActionAvail,
+		0,
+		uintptr(unsafe.Pointer(&act)),
+	)
+	runtime.KeepAlive(&act)
+	if errno != 0 {
+		return errno
+	}
+	return nil
+}
+
+// checkSeccompLogAvailable refuses SECCOMP_RET_LOG debug mode on kernels older
+// than 4.14 (such as the Dots' 3.18/4.4/4.9 kernels), where an unknown action
+// is silently treated as SECCOMP_RET_KILL.
+func checkSeccompLogAvailable() error {
+	if err := seccompActionProbe(seccompRetLog); err != nil {
+		return fmt.Errorf("seccomp log-only mode (SECCOMP_RET_LOG) is not supported by this kernel (%w); requires Linux 4.14+; use strace for syscall discovery on older kernels", err)
+	}
+	return nil
+}
+
 // installSeccompFilter attaches the BPF allow-list filter to the calling OS
 // thread via prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER). PR_SET_NO_NEW_PRIVS
 // must already be set on this thread.
 func installSeccompFilter(logOnly bool) error {
+	if logOnly {
+		if err := checkSeccompLogAvailable(); err != nil {
+			return err
+		}
+	}
 	filter := buildSeccompFilter(logOnly)
 	prog := unix.SockFprog{
 		Len:    uint16(len(filter)),

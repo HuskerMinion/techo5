@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -38,8 +39,9 @@ const (
 // Callers feed 16 kHz mono s16le audio via Write, read keyword detections from
 // Lines, and shut the process down cleanly via Close.
 type Helper struct {
-	cmd    *exec.Cmd
-	logger *slog.Logger
+	cmd      *exec.Cmd
+	logger   *slog.Logger
+	usePIDNS bool
 
 	// writeMu serializes concurrent Write callers and protects writeBuf.
 	// Close never acquires writeMu so a child that stops reading stdin cannot
@@ -49,6 +51,7 @@ type Helper struct {
 
 	stdin          io.WriteCloser
 	closed         atomic.Bool
+	exited         atomic.Bool
 	stdinCloseOnce sync.Once
 
 	lines            chan Detection
@@ -66,11 +69,51 @@ type Helper struct {
 	stderrLen  int
 
 	// Overridable in unit tests; zero/nil uses production defaults.
-	closeWait time.Duration
-	killFn    func()
+	closeWait   time.Duration
+	killFn      func()
+	killProcFn  func() error
+	killGroupFn func(pid int) error
 
 	closeOnce sync.Once
 	killOnce  sync.Once
+}
+
+type startRequest struct {
+	start func() error
+	reply chan error
+}
+
+// helperSpawner runs cmd.Start calls from one dedicated, long-lived OS thread.
+//
+// Linux's PR_SET_PDEATHSIG fires when the parent thread that called clone(2)
+// exits, not when the parent process exits. Because echod uses
+// runtime.LockOSThread elsewhere (causing the Go runtime to terminate retired
+// OS threads), starting a helper from an arbitrary goroutine could spuriously
+// SIGKILL the helper if that thread exits. Pinning one dedicated goroutine
+// with runtime.LockOSThread and never unlocking or returning keeps the parent
+// thread alive while helpers run.
+type helperSpawner struct {
+	once sync.Once
+	req  chan startRequest
+}
+
+var defaultHelperSpawner helperSpawner
+
+func (s *helperSpawner) start(fn func() error) error {
+	s.once.Do(func() {
+		s.req = make(chan startRequest)
+		go func() {
+			runtime.LockOSThread()
+			// Never unlock or return so this OS thread stays alive for every
+			// helper that arms PR_SET_PDEATHSIG(SIGKILL).
+			for r := range s.req {
+				r.reply <- r.start()
+			}
+		}()
+	})
+	reply := make(chan error, 1)
+	s.req <- startRequest{start: fn, reply: reply}
+	return <-reply
 }
 
 type startedCmd struct {
@@ -93,6 +136,11 @@ func Spawn(ctx context.Context, cfg Config) (*Helper, error) {
 	if err != nil {
 		return nil, err
 	}
+	if cc.SeccompLog {
+		if err := checkSeccompLogAvailable(); err != nil {
+			return nil, err
+		}
+	}
 	if err := verifyHostInputs(cfg.Store, cc); err != nil {
 		return nil, err
 	}
@@ -113,10 +161,12 @@ func Spawn(ctx context.Context, cfg Config) (*Helper, error) {
 	// Start the child in its own PID namespace (so killing PID 1 tears down any
 	// descendants) and its own process group. Fall back to no CLONE_NEWPID only
 	// when the kernel lacks CONFIG_PID_NS (EINVAL/ENOSYS).
+	usePIDNS := true
 	started, err := startHelperCmd(payload, true)
 	if err != nil {
 		if errors.Is(err, unix.EINVAL) || errors.Is(err, unix.ENOSYS) {
 			logger.Info("vendor-wake: pidns unavailable; retrying without CLONE_NEWPID", "err", err)
+			usePIDNS = false
 			started, err = startHelperCmd(payload, false)
 		}
 		if err != nil {
@@ -127,13 +177,14 @@ func Spawn(ctx context.Context, cfg Config) (*Helper, error) {
 	}
 
 	h := &Helper{
-		cmd:     started.cmd,
-		logger:  logger,
-		stdin:   started.stdin,
-		lines:   make(chan Detection, linesChanBuffer),
-		readyCh: make(chan struct{}),
-		killCh:  make(chan struct{}),
-		doneCh:  make(chan struct{}),
+		cmd:      started.cmd,
+		logger:   logger,
+		usePIDNS: usePIDNS,
+		stdin:    started.stdin,
+		lines:    make(chan Detection, linesChanBuffer),
+		readyCh:  make(chan struct{}),
+		killCh:   make(chan struct{}),
+		doneCh:   make(chan struct{}),
 	}
 
 	var ioWG sync.WaitGroup
@@ -153,7 +204,7 @@ func Spawn(ctx context.Context, cfg Config) (*Helper, error) {
 		// bounded grace window to drain buffered output. If a stray descendant
 		// still holds stdout/stderr open past pipeWaitDelay, close the read ends
 		// so ioWG and doneCh always complete.
-		h.setWaitErr(started.cmd.Wait())
+		h.markExited(started.cmd.Wait())
 		ioDone := make(chan struct{})
 		go func() {
 			ioWG.Wait()
@@ -242,7 +293,7 @@ func startHelperCmd(payload []byte, usePIDNS bool) (startedCmd, error) {
 		return startedCmd{}, fmt.Errorf("create stdin pipe: %w", err)
 	}
 
-	if err := cmd.Start(); err != nil {
+	if err := defaultHelperSpawner.start(cmd.Start); err != nil {
 		_ = stdin.Close()
 		_ = cfgR.Close()
 		_ = cfgW.Close()
@@ -445,21 +496,45 @@ func (h *Helper) closeStdin() {
 func (h *Helper) forceKill() {
 	h.killOnce.Do(func() {
 		close(h.killCh)
+		if h.exited.Load() {
+			return
+		}
 		if h.killFn != nil {
 			h.killFn()
 			return
 		}
-		if h.cmd != nil && h.cmd.Process != nil {
-			pid := h.cmd.Process.Pid
-			if pid > 0 {
-				// Kill the entire process group created by Setpgid; when
-				// CLONE_NEWPID is active, killing PID 1 also tears down the
-				// whole PID namespace.
-				_ = unix.Kill(-pid, unix.SIGKILL)
-			}
+		// Prefer cmd.Process.Kill first: Go guards it against PID reuse after
+		// Wait (and uses pidfd where available), and under CLONE_NEWPID killing
+		// PID 1 tears down the entire PID namespace automatically.
+		if h.killProcFn != nil {
+			_ = h.killProcFn()
+		} else if h.cmd != nil && h.cmd.Process != nil {
 			_ = h.cmd.Process.Kill()
 		}
+		// Never signal a raw PID or process group once the waiter goroutine has
+		// reaped the child, because the kernel may have already reused that PID.
+		// When CLONE_NEWPID is active, killing PID 1 above already took every
+		// descendant with it, so a group kill is only needed without pidns.
+		if h.usePIDNS || h.exited.Load() {
+			return
+		}
+		var pid int
+		if h.cmd != nil && h.cmd.Process != nil {
+			pid = h.cmd.Process.Pid
+		}
+		if h.killGroupFn != nil {
+			_ = h.killGroupFn(pid)
+			return
+		}
+		if pid > 0 {
+			_ = unix.Kill(-pid, unix.SIGKILL)
+		}
 	})
+}
+
+func (h *Helper) markExited(err error) {
+	h.exited.Store(true)
+	h.setWaitErr(err)
 }
 
 func (h *Helper) setWaitErr(err error) {

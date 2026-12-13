@@ -26,6 +26,10 @@
  * -k is accepted for CLI compatibility with technolexa's tool.
  * -v writes all of the library's log output to stderr.
  *
+ * Sandbox contract: runs inside a read-only chroot with only /system,
+ * /dev/null, /dev/urandom, and inherited pipes; /proc is intentionally absent,
+ * so this helper must never open or depend on /proc.
+ *
  * Build (NDK r28c, armv7a-linux-androideabi21):
  *   tools/vendorwake/build.sh
  */

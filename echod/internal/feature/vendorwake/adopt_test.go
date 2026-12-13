@@ -699,3 +699,233 @@ func TestAdoptManifestHashTamperTriggersReadopt(t *testing.T) {
 		t.Fatal("expected re-adoption after manifest_hash tamper, got UpToDate=true")
 	}
 }
+
+func TestAdoptFullRehashOnBuildChangeAndAfterSevenDays(t *testing.T) {
+	sys := makeFakeSystem(t, "NS6575/8349")
+	store := t.TempDir()
+	insp := fakeInspector{byName: map[string]ELFInfo{
+		"linker":      arm32(),
+		"libpryon.so": arm32("libc.so"),
+		"libc.so":     arm32(),
+	}}
+
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	clock := func() time.Time { return now }
+
+	// Initial adoption records TECHO5Build and LastFullHashAt.
+	first, err := Adopt(Options{
+		SystemDir:   sys,
+		StoreDir:    store,
+		Inspector:   insp,
+		TECHO5Build: "v1.6.70",
+		Now:         clock,
+	})
+	if err != nil {
+		t.Fatalf("initial Adopt failed: %v", err)
+	}
+	if first.UpToDate {
+		t.Fatal("initial Adopt should not report UpToDate")
+	}
+
+	manifestPath := filepath.Join(store, DirName, ManifestName)
+	pryonDst := filepath.Join(store, DirName, "system", "lib", "libpryon.so")
+
+	readManifest := func(t *testing.T) Manifest {
+		t.Helper()
+		raw, err := os.ReadFile(manifestPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var m Manifest
+		if err := json.Unmarshal(raw, &m); err != nil {
+			t.Fatal(err)
+		}
+		return m
+	}
+
+	m := readManifest(t)
+	if m.TECHO5Build != "v1.6.70" {
+		t.Fatalf("manifest techo5_build = %q, want v1.6.70", m.TECHO5Build)
+	}
+	if m.LastFullHashAt != now.Unix() {
+		t.Fatalf("manifest last_full_hash_at = %d, want %d", m.LastFullHashAt, now.Unix())
+	}
+
+	// Corrupt libpryon.so with same-length bytes while preserving its exact mtime.
+	// Within 7 days and on the same TECHO5 build, the size+mtime fast path runs
+	// without hashing or writing.
+	origStat, err := os.Stat(pryonDst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	corruptSameSizePreserveMtime := func(t *testing.T) {
+		t.Helper()
+		corrupt := strings.Repeat("X", len("fake-libpryon"))
+		if err := os.WriteFile(pryonDst, []byte(corrupt), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(pryonDst, origStat.ModTime(), origStat.ModTime()); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	past := time.Date(2020, 1, 2, 3, 4, 5, 0, time.UTC)
+	if err := os.Chtimes(manifestPath, past, past); err != nil {
+		t.Fatal(err)
+	}
+	corruptSameSizePreserveMtime(t)
+
+	now = now.Add(6*24*time.Hour + 23*time.Hour)
+	fast, err := Adopt(Options{
+		SystemDir:   sys,
+		StoreDir:    store,
+		Inspector:   insp,
+		TECHO5Build: "v1.6.70",
+		Now:         clock,
+	})
+	if err != nil {
+		t.Fatalf("fast-path Adopt failed: %v", err)
+	}
+	if !fast.UpToDate {
+		t.Fatal("expected fast-path Adopt within 7 days to report UpToDate")
+	}
+	if st, err := os.Stat(manifestPath); err != nil || !st.ModTime().Equal(past) {
+		t.Fatalf("manifest.json was rewritten on fast-path boot (mtime=%v, err=%v)", st.ModTime(), err)
+	}
+
+	// Changing TECHO5Build forces a full re-hash, catches the same-size/same-mtime
+	// corruption, and re-adopts clean files.
+	rebuilt, err := Adopt(Options{
+		SystemDir:   sys,
+		StoreDir:    store,
+		Inspector:   insp,
+		TECHO5Build: "v1.6.71",
+		Now:         clock,
+	})
+	if err != nil {
+		t.Fatalf("Adopt on TECHO5 build change failed: %v", err)
+	}
+	if rebuilt.UpToDate {
+		t.Fatal("expected re-adoption when full re-hash on TECHO5 build change detects corruption")
+	}
+	if got, err := os.ReadFile(pryonDst); err != nil || string(got) != "fake-libpryon" {
+		t.Fatalf("libpryon.so after build-change repair = %q (err=%v), want fake-libpryon", got, err)
+	}
+	m = readManifest(t)
+	if m.TECHO5Build != "v1.6.71" || m.LastFullHashAt != now.Unix() {
+		t.Fatalf("manifest after build-change repair = {build:%q last:%d}, want {v1.6.71 %d}",
+			m.TECHO5Build, m.LastFullHashAt, now.Unix())
+	}
+
+	// Changing TECHO5Build when all files are intact refreshes manifest.json
+	// without rewriting the adopted files.
+	if err := os.Chtimes(pryonDst, past, past); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(time.Hour)
+	cleanUpgrade, err := Adopt(Options{
+		SystemDir:   sys,
+		StoreDir:    store,
+		Inspector:   insp,
+		TECHO5Build: "v1.6.72",
+		Now:         clock,
+	})
+	if err != nil {
+		t.Fatalf("Adopt on clean TECHO5 build change failed: %v", err)
+	}
+	if !cleanUpgrade.UpToDate {
+		t.Fatal("expected UpToDate=true when full re-hash on build change finds intact files")
+	}
+	if st, err := os.Stat(pryonDst); err != nil || !st.ModTime().Equal(past) {
+		t.Fatalf("libpryon.so was rewritten on clean build-change re-hash (mtime=%v, err=%v)", st.ModTime(), err)
+	}
+	m = readManifest(t)
+	if m.TECHO5Build != "v1.6.72" || m.LastFullHashAt != now.Unix() {
+		t.Fatalf("manifest after clean build change = {build:%q last:%d}, want {v1.6.72 %d}",
+			m.TECHO5Build, m.LastFullHashAt, now.Unix())
+	}
+
+	// After 7 days with intact files, full re-hash refreshes LastFullHashAt
+	// without rewriting adopted files; a follow-up boot writes nothing.
+	now = now.Add(7*24*time.Hour + time.Minute)
+	weeklyClean, err := Adopt(Options{
+		SystemDir:   sys,
+		StoreDir:    store,
+		Inspector:   insp,
+		TECHO5Build: "v1.6.72",
+		Now:         clock,
+	})
+	if err != nil {
+		t.Fatalf("Adopt after 7 days failed: %v", err)
+	}
+	if !weeklyClean.UpToDate {
+		t.Fatal("expected UpToDate=true on 7-day full re-hash with intact files")
+	}
+	if st, err := os.Stat(pryonDst); err != nil || !st.ModTime().Equal(past) {
+		t.Fatalf("libpryon.so was rewritten on clean 7-day re-hash (mtime=%v, err=%v)", st.ModTime(), err)
+	}
+	m = readManifest(t)
+	if m.LastFullHashAt != now.Unix() {
+		t.Fatalf("last_full_hash_at after 7-day refresh = %d, want %d", m.LastFullHashAt, now.Unix())
+	}
+
+	if err := os.Chtimes(manifestPath, past, past); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(time.Hour)
+	afterWeekly, err := Adopt(Options{
+		SystemDir:   sys,
+		StoreDir:    store,
+		Inspector:   insp,
+		TECHO5Build: "v1.6.72",
+		Now:         clock,
+	})
+	if err != nil {
+		t.Fatalf("follow-up Adopt after 7-day refresh failed: %v", err)
+	}
+	if !afterWeekly.UpToDate {
+		t.Fatal("expected UpToDate=true on follow-up boot")
+	}
+	if st, err := os.Stat(manifestPath); err != nil || !st.ModTime().Equal(past) {
+		t.Fatalf("manifest.json was rewritten on follow-up boot (mtime=%v, err=%v)", st.ModTime(), err)
+	}
+
+	// After 7 days with same-size/same-mtime corruption (matching the manifest's
+	// recorded mtime so the fast path would otherwise skip hashing), full re-hash
+	// catches the mismatch and re-adopts.
+	var recordedMtime time.Time
+	for _, f := range m.Files {
+		if f.Path == "system/lib/libpryon.so" {
+			recordedMtime = time.Unix(0, f.ModTimeUnix)
+			break
+		}
+	}
+	if recordedMtime.IsZero() {
+		t.Fatal("manifest missing system/lib/libpryon.so mtime_unix")
+	}
+	corrupt := strings.Repeat("Y", len("fake-libpryon"))
+	if err := os.WriteFile(pryonDst, []byte(corrupt), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(pryonDst, recordedMtime, recordedMtime); err != nil {
+		t.Fatal(err)
+	}
+
+	now = now.Add(7*24*time.Hour + time.Minute)
+	weeklyRepair, err := Adopt(Options{
+		SystemDir:   sys,
+		StoreDir:    store,
+		Inspector:   insp,
+		TECHO5Build: "v1.6.72",
+		Now:         clock,
+	})
+	if err != nil {
+		t.Fatalf("Adopt on 7-day corruption failed: %v", err)
+	}
+	if weeklyRepair.UpToDate {
+		t.Fatal("expected re-adoption when 7-day full re-hash detects corruption")
+	}
+	if got, err := os.ReadFile(pryonDst); err != nil || string(got) != "fake-libpryon" {
+		t.Fatalf("libpryon.so after 7-day repair = %q (err=%v), want fake-libpryon", got, err)
+	}
+}
