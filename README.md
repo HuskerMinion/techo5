@@ -31,9 +31,9 @@
 
 ---
 
-> **New in v1.6.73: wake words from add-ons.** An add-on can bring wake words of its own, chosen like
-> TECHO5's in Home Assistant ([docs/addon-wake-plan.md](docs/addon-wake-plan.md)), and the setup page
-> takes a certificate authority of your own for servers on your network. [What's new](#whats-new).
+> **New in v1.6.74: the setup page over HTTPS or the tailnet only.** Load a certificate of your own and
+> the setup page is served over HTTPS, or keep it to your tailnet; alarms ring as long as you set,
+> Now Playing has Shuffle and Repeat, and a TECHO5 Panel turns with the tablet. [What's new](#whats-new).
 
 **TECHO5** (Tech Echo 5) is open firmware that turns smart displays and speakers into fast, private Home
 Assistant devices, voice satellites where they have microphones: **Amazon's Echo Show 5 and Show 8**
@@ -97,6 +97,14 @@ How it compares with EchoLocal, EchoMuse, echo-dot-assist, Kiosk Satellite and V
 
 The bigger changes of September to December 2026. Every release lists the rest.
 
+- 🔒 **The setup page over HTTPS or the tailnet only, alarm length, Shuffle and Repeat, Panel portrait**
+  (v1.6.74, spot-v1.4.74, dot-v1.0.101, Panel 0.1.498258). Opt-in HTTPS with a certificate of your own
+  ([#976](https://github.com/HuskerMinion/techo5/issues/976)) and a switch to open the setup page only over
+  the tailnet ([#975](https://github.com/HuskerMinion/techo5/issues/975)); how long an alarm rings
+  ([#977](https://github.com/HuskerMinion/techo5/issues/977)); Shuffle and Repeat on Now Playing; an add-on
+  page that stands in for the forecast page ([#903](https://github.com/HuskerMinion/techo5/issues/903));
+  a TECHO5 Panel that turns to portrait with the tablet ([#972](https://github.com/HuskerMinion/techo5/issues/972));
+  and calls no longer woken by the other end's wake word ([#948](https://github.com/HuskerMinion/techo5/issues/948)).
 - 🗣️ **Wake words from add-ons, and a certificate authority of your own** (v1.6.73, spot-v1.4.73,
   dot-v1.0.100). An add-on granted `wake.detect` can bring up to 8 wake words of its own, listed as
   "<word> (<add-on>)" in the wake word lists, and a wake it reports takes the same path as TECHO5's own
