@@ -15,13 +15,19 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
+	"syscall"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 const (
 	startupTimeout    = 15 * time.Second
 	closeTimeout      = 3 * time.Second
+	pipeWaitDelay     = 1 * time.Second
 	stderrLogCapBytes = 64 * 1024
+	stdoutLogCapBytes = stderrLogCapBytes
 	stderrTailCap     = 4 * 1024
 	stdoutLineMax     = 8 * 1024
 	stderrLineMax     = 4 * 1024
@@ -35,15 +41,22 @@ type Helper struct {
 	cmd    *exec.Cmd
 	logger *slog.Logger
 
-	writeMu     sync.Mutex
-	stdin       io.WriteCloser
-	stdinClosed bool
-	writeBuf    []byte
+	// writeMu serializes concurrent Write callers and protects writeBuf.
+	// Close never acquires writeMu so a child that stops reading stdin cannot
+	// deadlock Close.
+	writeMu  sync.Mutex
+	writeBuf []byte
 
-	lines   chan Detection
-	readyCh chan struct{}
-	killCh  chan struct{}
-	doneCh  chan struct{}
+	stdin          io.WriteCloser
+	closed         atomic.Bool
+	stdinCloseOnce sync.Once
+
+	lines            chan Detection
+	droppedLines     atomic.Uint64
+	droppedInvalidKW atomic.Uint64
+	readyCh          chan struct{}
+	killCh           chan struct{}
+	doneCh           chan struct{}
 
 	errMu   sync.Mutex
 	waitErr error
@@ -52,8 +65,19 @@ type Helper struct {
 	stderrTail []string
 	stderrLen  int
 
+	// Overridable in unit tests; zero/nil uses production defaults.
+	closeWait time.Duration
+	killFn    func()
+
 	closeOnce sync.Once
 	killOnce  sync.Once
+}
+
+type startedCmd struct {
+	cmd   *exec.Cmd
+	stdin io.WriteCloser
+	outR  *os.File
+	errR  *os.File
 }
 
 // Spawn validates cfg, prepares the sandbox mount point, and launches the
@@ -81,57 +105,31 @@ func Spawn(ctx context.Context, cfg Config) (*Helper, error) {
 		return nil, err
 	}
 
-	cfgR, cfgW, err := os.Pipe()
-	if err != nil {
-		return nil, fmt.Errorf("create config pipe: %w", err)
-	}
-
-	cmd := exec.Command("/proc/self/exe", "tools", "vendor-wake-exec")
-	cmd.Env = []string{"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"}
-	cmd.ExtraFiles = []*os.File{cfgR}
-
-	stdin, err := cmd.StdinPipe()
-	if err != nil {
-		_ = cfgR.Close()
-		_ = cfgW.Close()
-		return nil, fmt.Errorf("create stdin pipe: %w", err)
-	}
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		_ = cfgR.Close()
-		_ = cfgW.Close()
-		return nil, fmt.Errorf("create stdout pipe: %w", err)
-	}
-	stderr, err := cmd.StderrPipe()
-	if err != nil {
-		_ = cfgR.Close()
-		_ = cfgW.Close()
-		return nil, fmt.Errorf("create stderr pipe: %w", err)
-	}
-
-	if err := cmd.Start(); err != nil {
-		_ = cfgR.Close()
-		_ = cfgW.Close()
-		return nil, fmt.Errorf("start vendor-wake-exec: %w", err)
-	}
-	// Close the read end in the parent so the child sees EOF after cfgW closes.
-	_ = cfgR.Close()
-
-	// Write the JSON config asynchronously so startup never blocks even on small pipe buffers.
-	go func() {
-		_, _ = cfgW.Write(payload)
-		_ = cfgW.Close()
-	}()
-
 	logger := cfg.Logger
 	if logger == nil {
 		logger = slog.Default()
 	}
 
+	// Start the child in its own PID namespace (so killing PID 1 tears down any
+	// descendants) and its own process group. Fall back to no CLONE_NEWPID only
+	// when the kernel lacks CONFIG_PID_NS (EINVAL/ENOSYS).
+	started, err := startHelperCmd(payload, true)
+	if err != nil {
+		if errors.Is(err, unix.EINVAL) || errors.Is(err, unix.ENOSYS) {
+			logger.Info("vendor-wake: pidns unavailable; retrying without CLONE_NEWPID", "err", err)
+			started, err = startHelperCmd(payload, false)
+		}
+		if err != nil {
+			return nil, fmt.Errorf("start vendor-wake-exec: %w", err)
+		}
+	} else {
+		logger.Info("vendor-wake: pidns enabled")
+	}
+
 	h := &Helper{
-		cmd:     cmd,
+		cmd:     started.cmd,
 		logger:  logger,
-		stdin:   stdin,
+		stdin:   started.stdin,
 		lines:   make(chan Detection, linesChanBuffer),
 		readyCh: make(chan struct{}),
 		killCh:  make(chan struct{}),
@@ -142,15 +140,34 @@ func Spawn(ctx context.Context, cfg Config) (*Helper, error) {
 	ioWG.Add(2)
 	go func() {
 		defer ioWG.Done()
-		h.readStdout(stdout)
+		defer started.outR.Close()
+		h.readStdout(started.outR)
 	}()
 	go func() {
 		defer ioWG.Done()
-		h.readStderr(stderr)
+		defer started.errR.Close()
+		h.readStderr(started.errR)
 	}()
 	go func() {
-		ioWG.Wait()
-		h.setWaitErr(cmd.Wait())
+		// Wait for the direct child process first, then give the pipe readers a
+		// bounded grace window to drain buffered output. If a stray descendant
+		// still holds stdout/stderr open past pipeWaitDelay, close the read ends
+		// so ioWG and doneCh always complete.
+		h.setWaitErr(started.cmd.Wait())
+		ioDone := make(chan struct{})
+		go func() {
+			ioWG.Wait()
+			close(ioDone)
+		}()
+		waitTimer := time.NewTimer(pipeWaitDelay)
+		select {
+		case <-ioDone:
+			waitTimer.Stop()
+		case <-waitTimer.C:
+			_ = started.outR.Close()
+			_ = started.errR.Close()
+			<-ioDone
+		}
 		close(h.doneCh)
 	}()
 
@@ -180,8 +197,111 @@ func Spawn(ctx context.Context, cfg Config) (*Helper, error) {
 	}
 }
 
+func startHelperCmd(payload []byte, usePIDNS bool) (startedCmd, error) {
+	cfgR, cfgW, err := os.Pipe()
+	if err != nil {
+		return startedCmd{}, fmt.Errorf("create config pipe: %w", err)
+	}
+	outR, outW, err := os.Pipe()
+	if err != nil {
+		_ = cfgR.Close()
+		_ = cfgW.Close()
+		return startedCmd{}, fmt.Errorf("create stdout pipe: %w", err)
+	}
+	errR, errW, err := os.Pipe()
+	if err != nil {
+		_ = cfgR.Close()
+		_ = cfgW.Close()
+		_ = outR.Close()
+		_ = outW.Close()
+		return startedCmd{}, fmt.Errorf("create stderr pipe: %w", err)
+	}
+
+	cmd := exec.Command("/proc/self/exe", "tools", "vendor-wake-exec")
+	cmd.Env = []string{"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"}
+	cmd.ExtraFiles = []*os.File{cfgR}
+	cmd.Stdout = outW
+	cmd.Stderr = errW
+	cmd.WaitDelay = pipeWaitDelay
+	sysAttr := &syscall.SysProcAttr{
+		Setpgid: true,
+	}
+	if usePIDNS {
+		sysAttr.Cloneflags = unix.CLONE_NEWPID
+	}
+	cmd.SysProcAttr = sysAttr
+
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		_ = cfgR.Close()
+		_ = cfgW.Close()
+		_ = outR.Close()
+		_ = outW.Close()
+		_ = errR.Close()
+		_ = errW.Close()
+		return startedCmd{}, fmt.Errorf("create stdin pipe: %w", err)
+	}
+
+	if err := cmd.Start(); err != nil {
+		_ = stdin.Close()
+		_ = cfgR.Close()
+		_ = cfgW.Close()
+		_ = outR.Close()
+		_ = outW.Close()
+		_ = errR.Close()
+		_ = errW.Close()
+		return startedCmd{}, err
+	}
+
+	// Close child-side pipe ends in the parent so EOF propagates cleanly.
+	_ = cfgR.Close()
+	_ = outW.Close()
+	_ = errW.Close()
+
+	// Write the JSON config asynchronously so startup never blocks even on small pipe buffers.
+	go func() {
+		_, _ = cfgW.Write(payload)
+		_ = cfgW.Close()
+	}()
+
+	return startedCmd{
+		cmd:   cmd,
+		stdin: stdin,
+		outR:  outR,
+		errR:  errR,
+	}, nil
+}
+
+// rejectSymlinkPath runs Lstat on every path component from / down to target
+// and returns an error if any component is a symlink or cannot be inspected.
+func rejectSymlinkPath(target string) error {
+	clean := filepath.Clean(target)
+	if !filepath.IsAbs(clean) {
+		return fmt.Errorf("path %q must be absolute", target)
+	}
+	trimmed := strings.TrimPrefix(clean, "/")
+	if trimmed == "" {
+		return nil
+	}
+	cur := "/"
+	for _, part := range strings.Split(trimmed, "/") {
+		cur = filepath.Join(cur, part)
+		st, err := os.Lstat(cur)
+		if err != nil {
+			return fmt.Errorf("lstat %s: %w", cur, err)
+		}
+		if st.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("symlink not allowed in path %s (at %s)", clean, cur)
+		}
+	}
+	return nil
+}
+
 func verifyHostInputs(store string, cc childConfig) error {
-	st, err := os.Stat(cc.StoreSystem)
+	if err := rejectSymlinkPath(cc.StoreSystem); err != nil {
+		return fmt.Errorf("adopted system directory %s: %w", cc.StoreSystem, err)
+	}
+	st, err := os.Lstat(cc.StoreSystem)
 	if err != nil {
 		return fmt.Errorf("adopted system directory %s: %w", cc.StoreSystem, err)
 	}
@@ -190,7 +310,10 @@ func verifyHostInputs(store string, cc childConfig) error {
 	}
 	for _, rel := range []string{"bin/linker", "lib/libpryon.so"} {
 		p := filepath.Join(cc.StoreSystem, filepath.FromSlash(rel))
-		fst, err := os.Stat(p)
+		if err := rejectSymlinkPath(p); err != nil {
+			return fmt.Errorf("adopted %s: %w", rel, err)
+		}
+		fst, err := os.Lstat(p)
 		if err != nil {
 			return fmt.Errorf("adopted %s: %w", rel, err)
 		}
@@ -199,7 +322,10 @@ func verifyHostInputs(store string, cc childConfig) error {
 		}
 	}
 
-	hst, err := os.Stat(cc.HelperPath)
+	if err := rejectSymlinkPath(cc.HelperPath); err != nil {
+		return fmt.Errorf("helper binary %s: %w", cc.HelperPath, err)
+	}
+	hst, err := os.Lstat(cc.HelperPath)
 	if err != nil {
 		return fmt.Errorf("helper binary %s: %w", cc.HelperPath, err)
 	}
@@ -208,7 +334,10 @@ func verifyHostInputs(store string, cc childConfig) error {
 	}
 
 	hostManifest := filepath.Join(filepath.Clean(store), DirName, filepath.FromSlash(strings.TrimPrefix(cc.Manifest, "/")))
-	mst, err := os.Stat(hostManifest)
+	if err := rejectSymlinkPath(hostManifest); err != nil {
+		return fmt.Errorf("manifest %s (host %s): %w", cc.Manifest, hostManifest, err)
+	}
+	mst, err := os.Lstat(hostManifest)
 	if err != nil {
 		return fmt.Errorf("manifest %s (host %s): %w", cc.Manifest, hostManifest, err)
 	}
@@ -219,15 +348,26 @@ func verifyHostInputs(store string, cc childConfig) error {
 }
 
 // Write encodes 16 kHz mono s16le PCM samples and writes them to the helper's stdin.
+// If the helper has exited or Close has been called, Write fails rather than
+// blocking indefinitely.
 func (h *Helper) Write(pcm []int16) error {
 	if len(pcm) == 0 {
 		return nil
 	}
+	if h.closed.Load() {
+		return errors.New("vendor-wake helper is closed")
+	}
+
 	h.writeMu.Lock()
 	defer h.writeMu.Unlock()
 
-	if h.stdinClosed {
+	if h.closed.Load() {
 		return errors.New("vendor-wake helper is closed")
+	}
+	select {
+	case <-h.doneCh:
+		return errors.New("vendor-wake helper has exited")
+	default:
 	}
 
 	need := len(pcm) * 2
@@ -249,6 +389,18 @@ func (h *Helper) Lines() <-chan Detection {
 	return h.lines
 }
 
+// DroppedLines returns the number of KW detections dropped because no caller
+// drained Lines() before its buffer filled.
+func (h *Helper) DroppedLines() uint64 {
+	return h.droppedLines.Load()
+}
+
+// DroppedInvalidKeywords returns the number of KW lines dropped because the
+// keyword failed [A-Z0-9_]{1,32} validation.
+func (h *Helper) DroppedInvalidKeywords() uint64 {
+	return h.droppedInvalidKW.Load()
+}
+
 // Err returns the child process exit error once the helper has exited.
 func (h *Helper) Err() error {
 	h.errMu.Lock()
@@ -257,17 +409,19 @@ func (h *Helper) Err() error {
 }
 
 // Close closes the helper's stdin to request a clean exit, waits briefly for
-// pryon_stream to flush and exit, and kills the process if it does not stop in time.
+// pryon_stream to flush and exit, and kills the process group if it does not
+// stop in time. Close never acquires writeMu, so a helper that stops reading
+// stdin cannot deadlock Close or Ctrl-C shutdown.
 func (h *Helper) Close() error {
 	h.closeOnce.Do(func() {
-		h.writeMu.Lock()
-		if !h.stdinClosed {
-			h.stdinClosed = true
-			_ = h.stdin.Close()
-		}
-		h.writeMu.Unlock()
+		h.closed.Store(true)
+		h.closeStdin()
 
-		timer := time.NewTimer(closeTimeout)
+		wait := h.closeWait
+		if wait <= 0 {
+			wait = closeTimeout
+		}
+		timer := time.NewTimer(wait)
 		defer timer.Stop()
 
 		select {
@@ -280,10 +434,29 @@ func (h *Helper) Close() error {
 	return h.Err()
 }
 
+func (h *Helper) closeStdin() {
+	h.stdinCloseOnce.Do(func() {
+		if h.stdin != nil {
+			_ = h.stdin.Close()
+		}
+	})
+}
+
 func (h *Helper) forceKill() {
 	h.killOnce.Do(func() {
 		close(h.killCh)
-		if h.cmd.Process != nil {
+		if h.killFn != nil {
+			h.killFn()
+			return
+		}
+		if h.cmd != nil && h.cmd.Process != nil {
+			pid := h.cmd.Process.Pid
+			if pid > 0 {
+				// Kill the entire process group created by Setpgid; when
+				// CLONE_NEWPID is active, killing PID 1 also tears down the
+				// whole PID namespace.
+				_ = unix.Kill(-pid, unix.SIGKILL)
+			}
 			_ = h.cmd.Process.Kill()
 		}
 	})
@@ -301,6 +474,21 @@ func (h *Helper) readStdout(r io.Reader) {
 	scanner := bufio.NewScanner(r)
 	scanner.Buffer(make([]byte, 0, 1024), stdoutLineMax)
 	ready := false
+	var logged int
+	logCapped := false
+
+	canLog := func(line string) bool {
+		if logCapped {
+			return false
+		}
+		logged += len(line) + 1
+		if logged > stdoutLogCapBytes {
+			logCapped = true
+			h.logger.Warn("vendor-wake helper stdout log cap reached; suppressing further lines")
+			return false
+		}
+		return true
+	}
 
 	for scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())
@@ -318,23 +506,39 @@ func (h *Helper) readStdout(r io.Reader) {
 
 		det, isKW, err := ParseKWLine(line)
 		if err != nil {
-			h.logger.Warn("vendor-wake protocol parse error", "line", line, "err", err)
+			if errors.Is(err, ErrInvalidKeyword) {
+				if h.droppedInvalidKW.Add(1) == 1 {
+					h.logger.Warn("vendor-wake helper emitted invalid keyword; dropping line", "err", err)
+				}
+				continue
+			}
+			if canLog(line) {
+				h.logger.Warn("vendor-wake protocol parse error", "line", line, "err", err)
+			}
 			continue
 		}
 		if !isKW {
-			h.logger.Debug("vendor-wake helper", "line", line)
+			if canLog(line) {
+				h.logger.Debug("vendor-wake helper", "line", line)
+			}
 			continue
 		}
 
+		// Never block the stdout reader if the caller stops draining Lines().
 		select {
 		case h.lines <- det:
-		case <-h.killCh:
-			return
+		default:
+			if h.droppedLines.Add(1) == 1 {
+				h.logger.Warn("vendor-wake detection channel full; dropping detections")
+			}
 		}
 	}
 	if err := scanner.Err(); err != nil {
 		h.logger.Debug("vendor-wake stdout read ended", "err", err)
 	}
+	// Drain any remaining bytes (including after a >8 KiB line scanner error)
+	// so a noisy child never wedges on a full stdout pipe.
+	_, _ = io.Copy(io.Discard, r)
 }
 
 func (h *Helper) readStderr(r io.Reader) {

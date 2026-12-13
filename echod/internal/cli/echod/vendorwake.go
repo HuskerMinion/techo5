@@ -111,8 +111,13 @@ func newVendorWakeTestCmd() *cobra.Command {
 			if os.Geteuid() != 0 {
 				return errors.New("vendor-wake-test must be run as root to set up the sandbox")
 			}
-			if uid <= 0 {
-				return fmt.Errorf("--uid must be > 0, got %d", uid)
+			if err := vendorwake.ValidateReservedID("--uid", uid); err != nil {
+				return err
+			}
+
+			seccompLog := os.Getenv("VENDORWAKE_SECCOMP_LOG") == "1"
+			if seccompLog {
+				fmt.Fprintln(cmd.ErrOrStderr(), "warning: VENDORWAKE_SECCOMP_LOG=1 enabled; seccomp will log and allow unlisted syscalls")
 			}
 
 			manifest, err := vendorwake.DefaultManifest(locale)
@@ -135,6 +140,7 @@ func newVendorWakeTestCmd() *cobra.Command {
 				UID:        uid,
 				GID:        uid,
 				Verbose:    verbose,
+				SeccompLog: seccompLog,
 			})
 			if err != nil {
 				return err
@@ -167,7 +173,7 @@ func newVendorWakeTestCmd() *cobra.Command {
 					}
 					beginSec := float64(det.Begin) / float64(vendorwake.SampleRate)
 					endSec := float64(det.End) / float64(vendorwake.SampleRate)
-					fmt.Fprintf(out, "  %-9s keyword=%s type=%d begin=%.3fs end=%.3fs (samples %d..%d)\n",
+					fmt.Fprintf(out, "  %-9s keyword=%q type=%d begin=%.3fs end=%.3fs (samples %d..%d)\n",
 						kind, det.Keyword, det.Type, beginSec, endSec, det.Begin, det.End)
 				}
 			}()
@@ -204,7 +210,7 @@ func newVendorWakeTestCmd() *cobra.Command {
 	c.Flags().StringVar(&helperPath, "helper", vendorwake.DefaultHelperPath, "path to the shipped pryon_stream binary")
 	c.Flags().StringVar(&wavPath, "wav", "", "path to a 16 kHz mono 16-bit PCM WAV file")
 	c.Flags().StringVar(&locale, "locale", "en-US", "keyword model locale inside vendor-wake/")
-	c.Flags().IntVar(&uid, "uid", vendorwake.DefaultUID, "unprivileged numeric UID/GID for the sandboxed helper")
+	c.Flags().IntVar(&uid, "uid", vendorwake.DefaultUID, fmt.Sprintf("unprivileged numeric UID/GID for the sandboxed helper (%d-%d)", vendorwake.ReservedUIDMin, vendorwake.ReservedUIDMax))
 	c.Flags().BoolVar(&verbose, "verbose", false, "forward Pryon library logs to stderr")
 	_ = c.MarkFlagRequired("store")
 	_ = c.MarkFlagRequired("wav")

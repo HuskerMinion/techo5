@@ -3,6 +3,7 @@ package vendorwake
 import (
 	"debug/elf"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -581,5 +582,120 @@ func TestStdELFInspectorOnHostExecutable(t *testing.T) {
 	}
 	if info.Class == elf.ELFCLASSNONE || info.Machine == elf.EM_NONE {
 		t.Errorf("unexpected ELF header from %s: %+v", exe, info)
+	}
+}
+
+type panickingInspector struct{}
+
+func (panickingInspector) Inspect(string) (ELFInfo, error) {
+	panic("simulated debug/elf panic")
+}
+
+func TestAdoptELFInspectorPanicRecovered(t *testing.T) {
+	sys := makeFakeSystem(t, "NS6575/8349")
+	store := t.TempDir()
+
+	_, err := Adopt(Options{
+		SystemDir: sys,
+		StoreDir:  store,
+		Inspector: panickingInspector{},
+	})
+	if err == nil || !strings.Contains(err.Error(), "parser panic") {
+		t.Fatalf("Adopt with panicking inspector err = %v, want parser panic error", err)
+	}
+}
+
+func TestAdoptModelCaps(t *testing.T) {
+	baseInspector := fakeInspector{byName: map[string]ELFInfo{
+		"linker":      arm32(),
+		"libpryon.so": arm32("libc.so"),
+		"libc.so":     arm32(),
+	}}
+
+	t.Run("file count cap", func(t *testing.T) {
+		sys := makeFakeSystem(t, "NS6575/8349")
+		store := t.TempDir()
+		alexaDir := filepath.Join(sys, "local", "models", "keyword", "en-US", "ALEXA")
+		for i := 0; i < maxModelFiles; i++ {
+			writeFile(t, filepath.Join(alexaDir, fmt.Sprintf("f%03d.bin", i)), "x")
+		}
+
+		_, err := Adopt(Options{
+			SystemDir: sys,
+			StoreDir:  store,
+			Inspector: baseInspector,
+		})
+		if err == nil || !strings.Contains(err.Error(), "model file count exceeds limit") {
+			t.Fatalf("Adopt with >%d model files err = %v, want file count limit error", maxModelFiles, err)
+		}
+	})
+
+	t.Run("directory depth cap", func(t *testing.T) {
+		sys := makeFakeSystem(t, "NS6575/8349")
+		store := t.TempDir()
+		deep := filepath.Join(sys, "local", "models", "keyword", "en-US", "ALEXA")
+		for i := 0; i <= maxModelDepth+1; i++ {
+			deep = filepath.Join(deep, fmt.Sprintf("d%d", i))
+		}
+		writeFile(t, filepath.Join(deep, "leaf.bin"), "x")
+
+		_, err := Adopt(Options{
+			SystemDir: sys,
+			StoreDir:  store,
+			Inspector: baseInspector,
+		})
+		if err == nil || !strings.Contains(err.Error(), "model directory depth exceeds limit") {
+			t.Fatalf("Adopt with depth >%d err = %v, want depth limit error", maxModelDepth, err)
+		}
+	})
+}
+
+func TestAdoptManifestHashTamperTriggersReadopt(t *testing.T) {
+	sys := makeFakeSystem(t, "NS6575/8349")
+	store := t.TempDir()
+	insp := fakeInspector{byName: map[string]ELFInfo{
+		"linker":      arm32(),
+		"libpryon.so": arm32("libc.so"),
+		"libc.so":     arm32(),
+	}}
+
+	if _, err := Adopt(Options{SystemDir: sys, StoreDir: store, Inspector: insp}); err != nil {
+		t.Fatalf("initial Adopt failed: %v", err)
+	}
+
+	manifestPath := filepath.Join(store, DirName, ManifestName)
+	raw, err := os.ReadFile(manifestPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m Manifest
+	if err := json.Unmarshal(raw, &m); err != nil {
+		t.Fatal(err)
+	}
+	if m.ManifestHash == "" {
+		t.Fatal("expected manifest_hash to be populated at adoption")
+	}
+	for _, f := range m.Files {
+		if f.ModTimeUnix == 0 {
+			t.Errorf("expected mtime_unix to be populated for %s", f.Path)
+		}
+	}
+
+	// Tampering with manifest_hash must invalidate the fast path and trigger re-adoption.
+	m.ManifestHash = strings.Repeat("0", 64)
+	tampered, err := json.MarshalIndent(m, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(manifestPath, tampered, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	res, err := Adopt(Options{SystemDir: sys, StoreDir: store, Inspector: insp})
+	if err != nil {
+		t.Fatalf("Adopt after manifest_hash tamper failed: %v", err)
+	}
+	if res.UpToDate {
+		t.Fatal("expected re-adoption after manifest_hash tamper, got UpToDate=true")
 	}
 }

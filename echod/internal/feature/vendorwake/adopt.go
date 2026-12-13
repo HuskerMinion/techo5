@@ -38,6 +38,11 @@ const (
 	manifestVersion = 1
 	requiredLocale  = "en-US"
 	keywordWord     = "ALEXA"
+
+	// Caps for walking model directories so a malformed or hostile tree cannot
+	// exhaust memory or stack depth during adoption.
+	maxModelFiles = 400
+	maxModelDepth = 8
 )
 
 // ELFInfo holds the ELF header fields and DT_NEEDED library names that adoption checks.
@@ -56,7 +61,14 @@ type ELFInspector interface {
 // stdELFInspector reads ELF headers and DT_NEEDED entries with debug/elf.
 type stdELFInspector struct{}
 
-func (stdELFInspector) Inspect(filePath string) (ELFInfo, error) {
+func (stdELFInspector) Inspect(filePath string) (info ELFInfo, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			info = ELFInfo{}
+			err = fmt.Errorf("malformed ELF binary (parser panic: %v)", r)
+		}
+	}()
+
 	f, err := elf.Open(filePath)
 	if err != nil {
 		return ELFInfo{}, err
@@ -74,6 +86,18 @@ func (stdELFInspector) Inspect(filePath string) (ELFInfo, error) {
 	}, nil
 }
 
+// inspectELFSafe wraps any ELFInspector in recover() so a malformed binary
+// that triggers a parser panic is rejected as an error instead of crashing.
+func inspectELFSafe(inspector ELFInspector, filePath string) (info ELFInfo, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			info = ELFInfo{}
+			err = fmt.Errorf("malformed ELF binary (parser panic: %v)", r)
+		}
+	}()
+	return inspector.Inspect(filePath)
+}
+
 // Options configures an adoption run from a mounted Fire OS /system directory
 // into the device store.
 type Options struct {
@@ -88,17 +112,19 @@ type Options struct {
 // Manifest records the adopted firmware build, locales, and per-file checksums
 // so later boots can verify the store in place without rewriting flash.
 type Manifest struct {
-	Version int            `json:"version"`
-	BuildID string         `json:"build_id"`
-	Locales []string       `json:"locales"`
-	Files   []ManifestFile `json:"files"`
+	Version      int            `json:"version"`
+	BuildID      string         `json:"build_id"`
+	Locales      []string       `json:"locales"`
+	ManifestHash string         `json:"manifest_hash,omitempty"`
+	Files        []ManifestFile `json:"files"`
 }
 
 // ManifestFile describes one adopted file relative to the vendor-wake root.
 type ManifestFile struct {
-	Path   string `json:"path"`
-	Size   int64  `json:"size"`
-	SHA256 string `json:"sha256"`
+	Path        string `json:"path"`
+	Size        int64  `json:"size"`
+	ModTimeUnix int64  `json:"mtime_unix,omitempty"`
+	SHA256      string `json:"sha256"`
 }
 
 // Result summarizes what Adopt found and did.
@@ -307,7 +333,7 @@ func planLinker(realSystem, systemDir string, inspector ELFInspector) (plannedFi
 		return plannedFile{}, errors.New("bin/linker is not a regular file")
 	}
 
-	info, err := inspector.Inspect(realLinker)
+	info, err := inspectELFSafe(inspector, realLinker)
 	if err != nil {
 		return plannedFile{}, fmt.Errorf("inspect bin/linker: %w", err)
 	}
@@ -358,7 +384,7 @@ func planLibraryClosure(realSystem, systemDir string, inspector ELFInspector) ([
 			return nil, fmt.Errorf("lib/%s is not a regular file", name)
 		}
 
-		info, err := inspector.Inspect(realLib)
+		info, err := inspectELFSafe(inspector, realLib)
 		if err != nil {
 			return nil, fmt.Errorf("inspect lib/%s: %w", name, err)
 		}
@@ -419,6 +445,7 @@ func planModels(realSystem, systemDir string, extraLocales []string) ([]plannedF
 	var (
 		planned        []plannedFile
 		adoptedLocales []string
+		fileCount      int
 	)
 
 	for _, loc := range requested {
@@ -447,7 +474,7 @@ func planModels(realSystem, systemDir string, extraLocales []string) ([]plannedF
 
 		relPrefix := path.Join("system/local/models/keyword", loc, keywordWord)
 		visitedDirs := map[string]bool{realAlexa: true}
-		files, err := walkModelDir(realSystem, realAlexa, relPrefix, visitedDirs)
+		files, err := walkModelDir(realSystem, realAlexa, relPrefix, visitedDirs, 0, &fileCount)
 		if err != nil {
 			return nil, nil, fmt.Errorf("locale %s: %w", loc, err)
 		}
@@ -459,8 +486,12 @@ func planModels(realSystem, systemDir string, extraLocales []string) ([]plannedF
 }
 
 // walkModelDir walks a resolved ALEXA model directory and collects real files,
-// following any in-tree symlinks while guarding against symlink cycles or escapes.
-func walkModelDir(realSystem, dir, relPrefix string, visitedDirs map[string]bool) ([]plannedFile, error) {
+// following any in-tree symlinks while guarding against symlink cycles, escapes,
+// excessive directory depth, and excessive file counts.
+func walkModelDir(realSystem, dir, relPrefix string, visitedDirs map[string]bool, depth int, fileCount *int) ([]plannedFile, error) {
+	if depth > maxModelDepth {
+		return nil, fmt.Errorf("model directory depth exceeds limit of %d at %s", maxModelDepth, relPrefix)
+	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil, err
@@ -498,7 +529,7 @@ func walkModelDir(realSystem, dir, relPrefix string, visitedDirs map[string]bool
 				continue
 			}
 			visitedDirs[realPath] = true
-			sub, err := walkModelDir(realSystem, realPath, relPath, visitedDirs)
+			sub, err := walkModelDir(realSystem, realPath, relPath, visitedDirs, depth+1, fileCount)
 			if err != nil {
 				return nil, err
 			}
@@ -508,6 +539,11 @@ func walkModelDir(realSystem, dir, relPrefix string, visitedDirs map[string]bool
 
 		if !st.Mode().IsRegular() {
 			return nil, fmt.Errorf("%s is not a regular file", relPath)
+		}
+
+		*fileCount++
+		if *fileCount > maxModelFiles {
+			return nil, fmt.Errorf("model file count exceeds limit of %d", maxModelFiles)
 		}
 
 		planned = append(planned, plannedFile{
@@ -521,7 +557,11 @@ func walkModelDir(realSystem, dir, relPrefix string, visitedDirs map[string]bool
 }
 
 // isUpToDate reports whether dstDir already holds a valid manifest matching
-// buildID, locales, and every planned file's size, permissions, and SHA-256.
+// buildID, locales, and every planned file. On normal boots it verifies the
+// stored manifest hash plus each file's size, permissions, and mtime to avoid
+// re-hashing up to 80 MiB of adopted files on every boot; whenever a file's
+// mtime differs (or a legacy manifest lacks mtime/manifest_hash), it falls back
+// to a full SHA-256 check of that file.
 func isUpToDate(dstDir, buildID string, locales []string, planned []plannedFile) bool {
 	raw, err := os.ReadFile(filepath.Join(dstDir, ManifestName))
 	if err != nil {
@@ -538,6 +578,11 @@ func isUpToDate(dstDir, buildID string, locales []string, planned []plannedFile)
 		return false
 	}
 
+	hasManifestHash := m.ManifestHash != ""
+	if hasManifestHash && m.ManifestHash != computeManifestHash(m.Version, m.BuildID, m.Locales, m.Files) {
+		return false
+	}
+
 	for i, mf := range m.Files {
 		p := planned[i]
 		if mf.Path != p.rel || mf.Size != p.size {
@@ -548,12 +593,24 @@ func isUpToDate(dstDir, buildID string, locales []string, planned []plannedFile)
 		if err != nil || !st.Mode().IsRegular() || st.Size() != mf.Size || st.Mode().Perm() != p.mode {
 			return false
 		}
+		if hasManifestHash && mf.ModTimeUnix != 0 && st.ModTime().UnixNano() == mf.ModTimeUnix {
+			continue
+		}
 		sum, err := sha256File(target)
 		if err != nil || sum != mf.SHA256 {
 			return false
 		}
 	}
 	return true
+}
+
+func computeManifestHash(version int, buildID string, locales []string, files []ManifestFile) string {
+	h := sha256.New()
+	fmt.Fprintf(h, "v=%d\nbuild=%s\nlocales=%s\n", version, buildID, strings.Join(locales, ","))
+	for _, f := range files {
+		fmt.Fprintf(h, "%s\t%d\t%d\t%s\n", f.Path, f.Size, f.ModTimeUnix, f.SHA256)
+	}
+	return hex.EncodeToString(h.Sum(nil))
 }
 
 // stageAndReplace writes all planned files and manifest.json into stageDir,
@@ -596,7 +653,7 @@ func stageAndReplace(
 		}
 
 		dstPath := filepath.Join(stageDir, filepath.FromSlash(p.rel))
-		n, sum, err := copyFileSync(p.src, dstPath, p.mode, maxBytes-writtenBytes)
+		n, mtimeUnix, sum, err := copyFileSync(p.src, dstPath, p.mode, maxBytes-writtenBytes)
 		if err != nil {
 			return 0, fmt.Errorf("copy %s: %w", p.rel, err)
 		}
@@ -606,17 +663,19 @@ func stageAndReplace(
 		}
 
 		manifestFiles = append(manifestFiles, ManifestFile{
-			Path:   p.rel,
-			Size:   n,
-			SHA256: sum,
+			Path:        p.rel,
+			Size:        n,
+			ModTimeUnix: mtimeUnix,
+			SHA256:      sum,
 		})
 	}
 
 	manifest := Manifest{
-		Version: manifestVersion,
-		BuildID: buildID,
-		Locales: locales,
-		Files:   manifestFiles,
+		Version:      manifestVersion,
+		BuildID:      buildID,
+		Locales:      locales,
+		ManifestHash: computeManifestHash(manifestVersion, buildID, locales, manifestFiles),
+		Files:        manifestFiles,
 	}
 	data, err := json.MarshalIndent(manifest, "", "  ")
 	if err != nil {
@@ -691,40 +750,45 @@ func mkdirAllExact(base, relSlash string, perm os.FileMode, created map[string]b
 	return nil
 }
 
-func copyFileSync(srcPath, dstPath string, mode os.FileMode, remaining int64) (int64, string, error) {
+func copyFileSync(srcPath, dstPath string, mode os.FileMode, remaining int64) (int64, int64, string, error) {
 	in, err := os.Open(srcPath)
 	if err != nil {
-		return 0, "", err
+		return 0, 0, "", err
 	}
 	defer in.Close()
 
 	out, err := os.OpenFile(dstPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, mode)
 	if err != nil {
-		return 0, "", err
+		return 0, 0, "", err
 	}
 
 	h := sha256.New()
 	n, copyErr := io.Copy(io.MultiWriter(out, h), io.LimitReader(in, remaining+1))
 	if copyErr != nil {
 		out.Close()
-		return 0, "", copyErr
+		return 0, 0, "", copyErr
 	}
 	if n > remaining {
 		out.Close()
-		return 0, "", errors.New("file grew past size limit during copy")
+		return 0, 0, "", errors.New("file grew past size limit during copy")
 	}
 	if err := out.Chmod(mode); err != nil {
 		out.Close()
-		return 0, "", err
+		return 0, 0, "", err
 	}
 	if err := out.Sync(); err != nil {
 		out.Close()
-		return 0, "", err
+		return 0, 0, "", err
+	}
+	st, err := out.Stat()
+	if err != nil {
+		out.Close()
+		return 0, 0, "", err
 	}
 	if err := out.Close(); err != nil {
-		return 0, "", err
+		return 0, 0, "", err
 	}
-	return n, hex.EncodeToString(h.Sum(nil)), nil
+	return n, st.ModTime().UnixNano(), hex.EncodeToString(h.Sum(nil)), nil
 }
 
 func writeFileSync(dstPath string, data []byte, mode os.FileMode) error {

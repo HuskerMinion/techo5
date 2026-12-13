@@ -28,6 +28,12 @@ func (*Helper) Write(_ []int16) error { return errUnsupportedOS }
 // Lines returns a nil channel on non-Linux platforms.
 func (*Helper) Lines() <-chan Detection { return nil }
 
+// DroppedLines returns 0 on non-Linux platforms.
+func (*Helper) DroppedLines() uint64 { return 0 }
+
+// DroppedInvalidKeywords returns 0 on non-Linux platforms.
+func (*Helper) DroppedInvalidKeywords() uint64 { return 0 }
+
 // Err returns errUnsupportedOS on non-Linux platforms.
 func (*Helper) Err() error { return errUnsupportedOS }
 

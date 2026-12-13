@@ -72,72 +72,83 @@ func TestARMSyscallNumbersPinned(t *testing.T) {
 		got  uint32
 		want uint32
 	}{
-		{"mount", armSysMount, 21},
-		{"setuid", armSysSetuid, 23},
-		{"ptrace", armSysPtrace, 26},
-		{"setgid", armSysSetgid, 46},
-		{"acct", armSysAcct, 51},
-		{"umount2", armSysUmount2, 52},
-		{"ioctl", armSysIoctl, 54},
-		{"chroot", armSysChroot, 61},
-		{"setreuid", armSysSetreuid, 70},
-		{"setregid", armSysSetregid, 71},
-		{"setgroups", armSysSetgroups, 81},
-		{"swapon", armSysSwapon, 87},
-		{"reboot", armSysReboot, 88},
-		{"swapoff", armSysSwapoff, 115},
+		{"exit", armSysExit, 1},
+		{"read", armSysRead, 3},
+		{"write", armSysWrite, 4},
+		{"open", armSysOpen, 5},
+		{"close", armSysClose, 6},
+		{"execve", armSysExecve, 11},
+		{"lseek", armSysLseek, 19},
+		{"getpid", armSysGetpid, 20},
+		{"getuid", armSysGetuid, 24},
+		{"brk", armSysBrk, 45},
+		{"getgid", armSysGetgid, 47},
+		{"geteuid", armSysGeteuid, 49},
+		{"getegid", armSysGetegid, 50},
+		{"fcntl", armSysFcntl, 55},
+		{"getppid", armSysGetppid, 64},
+		{"gettimeofday", armSysGettimeofday, 78},
+		{"munmap", armSysMunmap, 91},
+		{"fstat", armSysFstat, 108},
+		{"sigreturn", armSysSigreturn, 119},
 		{"clone", armSysClone, 120},
-		{"init_module", armSysInitModule, 128},
-		{"delete_module", armSysDeleteModule, 129},
-		{"setresuid", armSysSetresuid, 164},
-		{"setresgid", armSysSetresgid, 170},
-		{"capset", armSysCapset, 185},
-		{"setreuid32", armSysSetreuid32, 203},
-		{"setregid32", armSysSetregid32, 204},
-		{"setgroups32", armSysSetgroups32, 206},
-		{"setresuid32", armSysSetresuid32, 208},
-		{"setresgid32", armSysSetresgid32, 210},
-		{"setuid32", armSysSetuid32, 213},
-		{"setgid32", armSysSetgid32, 214},
-		{"pivot_root", armSysPivotRoot, 218},
-		{"socket", armSysSocket, 281},
-		{"bind", armSysBind, 282},
-		{"connect", armSysConnect, 283},
-		{"listen", armSysListen, 284},
-		{"accept", armSysAccept, 285},
-		{"socketpair", armSysSocketpair, 288},
-		{"sendto", armSysSendto, 290},
-		{"recvfrom", armSysRecvfrom, 292},
-		{"sendmsg", armSysSendmsg, 296},
-		{"recvmsg", armSysRecvmsg, 297},
-		{"add_key", armSysAddKey, 309},
-		{"request_key", armSysRequestKey, 310},
-		{"keyctl", armSysKeyctl, 311},
-		{"unshare", armSysUnshare, 337},
-		{"kexec_load", armSysKexecLoad, 347},
-		{"perf_event_open", armSysPerfEventOpen, 364},
-		{"accept4", armSysAccept4, 366},
-		{"name_to_handle_at", armSysNameToHandleAt, 370},
-		{"open_by_handle_at", armSysOpenByHandleAt, 371},
-		{"sendmmsg", armSysSendmmsg, 374},
-		{"setns", armSysSetns, 375},
-		{"process_vm_readv", armSysProcessVMReadv, 376},
-		{"process_vm_writev", armSysProcessVMWritev, 377},
-		{"finit_module", armSysFinitModule, 379},
-		{"bpf", armSysBPF, 386},
-		{"clone3", armSysClone3, 435},
+		{"mprotect", armSysMprotect, 125},
+		{"_llseek", armSysLlseek, 140},
+		{"readv", armSysReadv, 145},
+		{"writev", armSysWritev, 146},
+		{"sched_yield", armSysSchedYield, 158},
+		{"nanosleep", armSysNanosleep, 162},
+		{"mremap", armSysMremap, 163},
+		{"prctl", armSysPrctl, 172},
+		{"rt_sigreturn", armSysRtSigreturn, 173},
+		{"rt_sigaction", armSysRtSigaction, 174},
+		{"rt_sigprocmask", armSysRtSigprocmask, 175},
+		{"pread64", armSysPread64, 180},
+		{"sigaltstack", armSysSigaltstack, 186},
+		{"mmap2", armSysMmap2, 192},
+		{"stat64", armSysStat64, 195},
+		{"lstat64", armSysLstat64, 196},
+		{"fstat64", armSysFstat64, 197},
+		{"getuid32", armSysGetuid32, 199},
+		{"getgid32", armSysGetgid32, 200},
+		{"geteuid32", armSysGeteuid32, 201},
+		{"getegid32", armSysGetegid32, 202},
+		{"getdents64", armSysGetdents64, 217},
+		{"madvise", armSysMadvise, 220},
+		{"fcntl64", armSysFcntl64, 221},
+		{"gettid", armSysGettid, 224},
+		{"futex", armSysFutex, 240},
+		{"sched_getaffinity", armSysSchedGetaffinity, 242},
+		{"exit_group", armSysExitGroup, 248},
+		{"set_tid_address", armSysSetTidAddress, 256},
+		{"clock_gettime", armSysClockGettime, 263},
+		{"clock_getres", armSysClockGetres, 264},
+		{"clock_nanosleep", armSysClockNanosleep, 265},
+		{"tgkill", armSysTgkill, 268},
+		{"openat", armSysOpenat, 322},
+		{"fstatat64", armSysFstatat64, 327},
+		{"readlinkat", armSysReadlinkat, 332},
+		{"faccessat", armSysFaccessat, 334},
+		{"set_robust_list", armSysSetRobustList, 338},
+		{"getrandom", armSysGetrandom, 384},
+		{"membarrier", armSysMembarrier, 389},
+		{"statx", armSysStatx, 397},
+		{"rseq", armSysRseq, 398},
+		{"__ARM_NR_cacheflush", armSysCacheflush, 0x0f0002},
+		{"__ARM_NR_set_tls", armSysSetTLS, 0x0f0005},
 	}
 
 	for _, tc := range pinned {
 		if tc.got != tc.want {
-			t.Errorf("ARM EABI %s = %d, want %d", tc.name, tc.got, tc.want)
+			t.Errorf("ARM EABI %s = %d (0x%x), want %d (0x%x)", tc.name, tc.got, tc.got, tc.want, tc.want)
 		}
 	}
 }
 
 func TestSeccompFilterBehavior(t *testing.T) {
-	prog := buildSeccompFilter()
+	prog := buildSeccompFilter(false)
 	wantEPERM := seccompRetErrno | uint32(unix.EPERM)
+	wantENOSYS := seccompRetErrno | uint32(unix.ENOSYS)
 
 	// 1. Wrong architecture must return SECCOMP_RET_KILL even for benign syscalls.
 	for _, tc := range []struct {
@@ -149,15 +160,120 @@ func TestSeccompFilterBehavior(t *testing.T) {
 		{"zero", 0},
 	} {
 		t.Run("wrong_arch_"+tc.name, func(t *testing.T) {
-			got := evalClassicBPF(t, prog, seccompData{nr: 3, arch: tc.arch}.bytes())
+			got := evalClassicBPF(t, prog, seccompData{nr: armSysRead, arch: tc.arch}.bytes())
 			if got != seccompRetKill {
 				t.Fatalf("arch 0x%x returned 0x%x, want KILL (0x%x)", tc.arch, got, seccompRetKill)
 			}
 		})
 	}
 
-	// 2. Every syscall in armDeniedSyscalls must return SECCOMP_RET_ERRNO|EPERM.
-	for _, sc := range armDeniedSyscalls {
+	// 2. Every syscall in armAllowedSyscalls must return SECCOMP_RET_ALLOW,
+	// including ARM private __ARM_NR_cacheflush and __ARM_NR_set_tls.
+	for _, sc := range armAllowedSyscalls {
+		t.Run("allow_"+sc.name, func(t *testing.T) {
+			got := evalClassicBPF(t, prog, seccompData{nr: sc.nr, arch: auditArchARM}.bytes())
+			if got != seccompRetAllow {
+				t.Fatalf("syscall %s (%d) returned 0x%x, want ALLOW (0x%x)", sc.name, sc.nr, got, seccompRetAllow)
+			}
+		})
+	}
+
+	// 3. clone: allow only pthread creation (CLONE_THREAD and CLONE_VM set, no CLONE_NEW*).
+	t.Run("clone_pthread_allowed", func(t *testing.T) {
+		threadFlags := uint64(unix.CLONE_VM | unix.CLONE_FS | unix.CLONE_FILES | unix.CLONE_SIGHAND | unix.CLONE_THREAD)
+		d := seccompData{nr: armSysClone, arch: auditArchARM, args: [6]uint64{threadFlags}}
+		if got := evalClassicBPF(t, prog, d.bytes()); got != seccompRetAllow {
+			t.Fatalf("pthread clone returned 0x%x, want ALLOW (0x%x)", got, seccompRetAllow)
+		}
+	})
+
+	for _, tc := range []struct {
+		name  string
+		flags uint64
+	}{
+		{"sigchld_fork", uint64(unix.SIGCHLD)},
+		{"vm_without_thread", uint64(unix.CLONE_VM)},
+		{"thread_without_vm", uint64(unix.CLONE_THREAD)},
+		{"thread_with_NEWNS", uint64(unix.CLONE_THREAD | unix.CLONE_VM | unix.CLONE_NEWNS)},
+		{"thread_with_NEWCGROUP", uint64(unix.CLONE_THREAD | unix.CLONE_VM | unix.CLONE_NEWCGROUP)},
+		{"thread_with_NEWUTS", uint64(unix.CLONE_THREAD | unix.CLONE_VM | unix.CLONE_NEWUTS)},
+		{"thread_with_NEWIPC", uint64(unix.CLONE_THREAD | unix.CLONE_VM | unix.CLONE_NEWIPC)},
+		{"thread_with_NEWUSER", uint64(unix.CLONE_THREAD | unix.CLONE_VM | unix.CLONE_NEWUSER)},
+		{"thread_with_NEWPID", uint64(unix.CLONE_THREAD | unix.CLONE_VM | unix.CLONE_NEWPID)},
+		{"thread_with_NEWNET", uint64(unix.CLONE_THREAD | unix.CLONE_VM | unix.CLONE_NEWNET)},
+	} {
+		t.Run("clone_deny_"+tc.name, func(t *testing.T) {
+			d := seccompData{nr: armSysClone, arch: auditArchARM, args: [6]uint64{tc.flags}}
+			if got := evalClassicBPF(t, prog, d.bytes()); got != wantEPERM {
+				t.Fatalf("clone(%s) returned 0x%x, want ERRNO|EPERM (0x%x)", tc.name, got, wantEPERM)
+			}
+		})
+	}
+
+	// 4. prctl: allow PR_SET_NAME, PR_GET_NAME, and PR_SET_VMA; deny others.
+	for _, tc := range []struct {
+		name   string
+		option uint64
+		want   uint32
+	}{
+		{"PR_SET_NAME", uint64(unix.PR_SET_NAME), seccompRetAllow},
+		{"PR_GET_NAME", uint64(unix.PR_GET_NAME), seccompRetAllow},
+		{"PR_SET_VMA", uint64(prSetVMA), seccompRetAllow},
+		{"PR_SET_DUMPABLE", uint64(unix.PR_SET_DUMPABLE), wantEPERM},
+		{"PR_SET_SECCOMP", uint64(unix.PR_SET_SECCOMP), wantEPERM},
+		{"PR_SET_PDEATHSIG", uint64(unix.PR_SET_PDEATHSIG), wantEPERM},
+	} {
+		t.Run("prctl_"+tc.name, func(t *testing.T) {
+			d := seccompData{nr: armSysPrctl, arch: auditArchARM, args: [6]uint64{tc.option}}
+			if got := evalClassicBPF(t, prog, d.bytes()); got != tc.want {
+				t.Fatalf("prctl(%s) returned 0x%x, want 0x%x", tc.name, got, tc.want)
+			}
+		})
+	}
+
+	// 5. rseq returns ENOSYS so libc cleanly disables it.
+	t.Run("rseq_enosys", func(t *testing.T) {
+		got := evalClassicBPF(t, prog, seccompData{nr: armSysRseq, arch: auditArchARM}.bytes())
+		if got != wantENOSYS {
+			t.Fatalf("rseq returned 0x%x, want ERRNO|ENOSYS (0x%x)", got, wantENOSYS)
+		}
+	})
+
+	// 6. Unlisted syscalls must default to SECCOMP_RET_ERRNO|EPERM.
+	denied := []struct {
+		name string
+		nr   uint32
+	}{
+		{"fork", 2},
+		{"mount", 21},
+		{"ptrace", 26},
+		{"ioctl", 54},
+		{"chroot", 61},
+		{"syslog", 103},
+		{"personality", 136},
+		{"vfork", 190},
+		{"pivot_root", 218},
+		{"socket", 281},
+		{"connect", 283},
+		{"sendto", 290},
+		{"recvfrom", 292},
+		{"semget", 299},
+		{"msgget", 303},
+		{"shmget", 307},
+		{"keyctl", 311},
+		{"unshare", 337},
+		{"kexec_load", 347},
+		{"perf_event_open", 364},
+		{"setns", 375},
+		{"bpf", 386},
+		{"userfaultfd", 388},
+		{"kexec_file_load", 401},
+		{"io_uring_setup", 425},
+		{"io_uring_enter", 426},
+		{"clone3", 435},
+		{"unknown_999", 999},
+	}
+	for _, sc := range denied {
 		t.Run("deny_"+sc.name, func(t *testing.T) {
 			got := evalClassicBPF(t, prog, seccompData{nr: sc.nr, arch: auditArchARM}.bytes())
 			if got != wantEPERM {
@@ -165,83 +281,23 @@ func TestSeccompFilterBehavior(t *testing.T) {
 			}
 		})
 	}
+}
 
-	// 3. clone with any CLONE_NEW* flag must return EPERM; plain thread/fork clone must ALLOW.
-	cloneNewFlags := []struct {
-		name string
-		flag uint64
-	}{
-		{"CLONE_NEWNS", unix.CLONE_NEWNS},
-		{"CLONE_NEWCGROUP", unix.CLONE_NEWCGROUP},
-		{"CLONE_NEWUTS", unix.CLONE_NEWUTS},
-		{"CLONE_NEWIPC", unix.CLONE_NEWIPC},
-		{"CLONE_NEWUSER", unix.CLONE_NEWUSER},
-		{"CLONE_NEWPID", unix.CLONE_NEWPID},
-		{"CLONE_NEWNET", unix.CLONE_NEWNET},
+func TestSeccompFilterLogMode(t *testing.T) {
+	prog := buildSeccompFilter(true)
+
+	// Wrong arch still returns KILL even in debug log mode.
+	if got := evalClassicBPF(t, prog, seccompData{nr: armSysRead, arch: 0xc000003e}.bytes()); got != seccompRetKill {
+		t.Fatalf("wrong arch in log mode returned 0x%x, want KILL (0x%x)", got, seccompRetKill)
 	}
-	for _, tc := range cloneNewFlags {
-		t.Run("clone_"+tc.name, func(t *testing.T) {
-			d := seccompData{
-				nr:   armSysClone,
-				arch: auditArchARM,
-				args: [6]uint64{unix.CLONE_VM | tc.flag},
-			}
-			got := evalClassicBPF(t, prog, d.bytes())
-			if got != wantEPERM {
-				t.Fatalf("clone(%s) returned 0x%x, want ERRNO|EPERM (0x%x)", tc.name, got, wantEPERM)
-			}
-		})
+	// Allowed syscalls still return ALLOW.
+	if got := evalClassicBPF(t, prog, seccompData{nr: armSysRead, arch: auditArchARM}.bytes()); got != seccompRetAllow {
+		t.Fatalf("read in log mode returned 0x%x, want ALLOW (0x%x)", got, seccompRetAllow)
 	}
-
-	t.Run("plain_clone_thread", func(t *testing.T) {
-		threadFlags := uint64(unix.CLONE_VM | unix.CLONE_FS | unix.CLONE_FILES | unix.CLONE_SIGHAND | unix.CLONE_THREAD)
-		d := seccompData{nr: armSysClone, arch: auditArchARM, args: [6]uint64{threadFlags}}
-		if got := evalClassicBPF(t, prog, d.bytes()); got != seccompRetAllow {
-			t.Fatalf("plain thread clone returned 0x%x, want ALLOW (0x%x)", got, seccompRetAllow)
+	// Disallowed syscalls return SECCOMP_RET_LOG instead of ERRNO|EPERM.
+	for _, nr := range []uint32{2 /* fork */, 54 /* ioctl */, 281 /* socket */, 425 /* io_uring_setup */} {
+		if got := evalClassicBPF(t, prog, seccompData{nr: nr, arch: auditArchARM}.bytes()); got != seccompRetLog {
+			t.Fatalf("syscall %d in log mode returned 0x%x, want LOG (0x%x)", nr, got, seccompRetLog)
 		}
-	})
-
-	t.Run("plain_clone_sigchld", func(t *testing.T) {
-		d := seccompData{nr: armSysClone, arch: auditArchARM, args: [6]uint64{uint64(unix.SIGCHLD)}}
-		if got := evalClassicBPF(t, prog, d.bytes()); got != seccompRetAllow {
-			t.Fatalf("clone(SIGCHLD) returned 0x%x, want ALLOW (0x%x)", got, seccompRetAllow)
-		}
-	})
-
-	// 4. ioctl with TIOCSTI must return EPERM; benign ioctl must ALLOW.
-	t.Run("ioctl_TIOCSTI", func(t *testing.T) {
-		d := seccompData{nr: armSysIoctl, arch: auditArchARM, args: [6]uint64{0, uint64(unix.TIOCSTI)}}
-		if got := evalClassicBPF(t, prog, d.bytes()); got != wantEPERM {
-			t.Fatalf("ioctl(TIOCSTI) returned 0x%x, want ERRNO|EPERM (0x%x)", got, wantEPERM)
-		}
-	})
-
-	t.Run("ioctl_TCGETS", func(t *testing.T) {
-		d := seccompData{nr: armSysIoctl, arch: auditArchARM, args: [6]uint64{0, uint64(unix.TCGETS)}}
-		if got := evalClassicBPF(t, prog, d.bytes()); got != seccompRetAllow {
-			t.Fatalf("ioctl(TCGETS) returned 0x%x, want ALLOW (0x%x)", got, seccompRetAllow)
-		}
-	})
-
-	// 5. Benign runtime syscalls must ALLOW.
-	for _, tc := range []struct {
-		name string
-		nr   uint32
-	}{
-		{"read", 3},
-		{"write", 4},
-		{"close", 6},
-		{"execve", 11},
-		{"mmap2", 192},
-		{"futex", 240},
-		{"exit_group", 248},
-		{"openat", 322},
-	} {
-		t.Run("allow_"+tc.name, func(t *testing.T) {
-			got := evalClassicBPF(t, prog, seccompData{nr: tc.nr, arch: auditArchARM}.bytes())
-			if got != seccompRetAllow {
-				t.Fatalf("syscall %s (%d) returned 0x%x, want ALLOW (0x%x)", tc.name, tc.nr, got, seccompRetAllow)
-			}
-		})
 	}
 }

@@ -21,6 +21,12 @@ const (
 	DefaultUID = 1990
 	DefaultGID = 1990
 
+	// ReservedUIDMin and ReservedUIDMax bound the dedicated unprivileged UID/GID
+	// range reserved for sandboxed vendor-wake helpers. Zero (root) and any ID
+	// outside this range are rejected.
+	ReservedUIDMin = 1990
+	ReservedUIDMax = 1999
+
 	// DefaultHelperPath is where TECHO5 Linux images install the bionic helper.
 	DefaultHelperPath = "/usr/local/lib/techo5/pryon_stream"
 
@@ -34,17 +40,21 @@ const (
 	// allowing runaway allocations.
 	DefaultMemoryLimitBytes uint64 = 256 * 1024 * 1024
 
-	// DefaultCPULimitSeconds sets a generous RLIMIT_CPU soft limit (24 CPU-hours).
-	// The hard limit is set 60 seconds above the soft limit.
-	DefaultCPULimitSeconds uint64 = 86400
+	// DefaultCPULimitSeconds is 0 (no RLIMIT_CPU) by default. Because the helper
+	// runs as a long-lived audio stream daemon, a cumulative CPU time cap would
+	// eventually kill a healthy helper after days of uptime while doing nothing
+	// to prevent short-term CPU spikes; the child runs at nice 10 instead so it
+	// yields to real-time audio and UI work. Callers that want a hard CPU time
+	// cap (for example, bounded offline tests) can still set CPULimitSeconds > 0.
+	DefaultCPULimitSeconds uint64 = 0
 
 	// DefaultNofileLimit caps open file descriptors in the sandboxed helper.
 	DefaultNofileLimit uint64 = 32
 
 	// DefaultNprocLimit caps the total threads/processes for the helper's UID.
-	// libpryon.so spawns internal worker threads, so a small non-zero ceiling
-	// permits normal operation while preventing fork bombs.
-	DefaultNprocLimit uint64 = 16
+	// Seccomp denies fork, vfork, and non-thread clone, so only the main thread
+	// and libpryon.so's internal worker threads count toward this ceiling.
+	DefaultNprocLimit uint64 = 8
 
 	// SampleRate is the PCM sample rate Pryon expects (16 kHz mono s16le).
 	SampleRate = 16000
@@ -54,7 +64,11 @@ const (
 
 	maxChildConfigBytes = 16 * 1024
 	maxPropNameLen      = 31
+	maxKeywordLen       = 32
 )
+
+// ErrInvalidKeyword reports a KW line whose keyword token is outside [A-Z0-9_]{1,32}.
+var ErrInvalidKeyword = errors.New("invalid KW keyword")
 
 // Config describes how Spawn launches and sandboxes the pryon_stream helper.
 type Config struct {
@@ -69,19 +83,25 @@ type Config struct {
 	// Defaults to DefaultRootDir when empty.
 	RootDir string
 	// UID and GID are the unprivileged numeric IDs the child drops to before
-	// exec. Zero selects DefaultUID/DefaultGID (1990); negative values are
-	// rejected so the helper can never run as root.
+	// exec. Both must fall within ReservedUIDMin..ReservedUIDMax (1990-1999);
+	// zero and any other value are rejected.
 	UID int
 	GID int
 	// MemoryLimitBytes sets RLIMIT_AS in bytes. Zero selects DefaultMemoryLimitBytes.
 	MemoryLimitBytes uint64
-	// CPULimitSeconds sets the generous RLIMIT_CPU soft limit in seconds.
-	// Zero selects DefaultCPULimitSeconds.
+	// CPULimitSeconds optionally sets an RLIMIT_CPU soft limit in seconds.
+	// Zero leaves RLIMIT_CPU unset because the helper is a long-running stream
+	// and relies on nice 10 instead of a cumulative CPU time cap.
 	CPULimitSeconds uint64
 	// Properties are optional "name=integer" client properties passed via -p.
 	Properties []string
 	// Verbose passes -v to pryon_stream to forward all library logs to stderr.
 	Verbose bool
+	// SeccompLog switches the seccomp default action from SECCOMP_RET_ERRNO|EPERM
+	// to SECCOMP_RET_LOG so missing syscalls can be discovered in dmesg. This is
+	// a debug option for the root-only vendor-wake-test tool only and must never
+	// be enabled by the daemon.
+	SeccompLog bool
 	// Logger receives helper stderr lines and protocol debug logs. Defaults to slog.Default().
 	Logger *slog.Logger
 }
@@ -120,6 +140,9 @@ func ParseKWLine(line string) (Detection, bool, error) {
 	if len(fields) != 5 {
 		return Detection{}, false, fmt.Errorf("malformed KW line %q: expected 5 fields, got %d", trimmed, len(fields))
 	}
+	if !isValidKeyword(fields[1]) {
+		return Detection{}, false, fmt.Errorf("%w %q: must match [A-Z0-9_]{1,%d}", ErrInvalidKeyword, fields[1], maxKeywordLen)
+	}
 
 	typ, err := strconv.Atoi(fields[2])
 	if err != nil {
@@ -145,6 +168,21 @@ func ParseKWLine(line string) (Detection, bool, error) {
 	}, true, nil
 }
 
+// isValidKeyword reports whether s matches [A-Z0-9_]{1,32}.
+func isValidKeyword(s string) bool {
+	if len(s) == 0 || len(s) > maxKeywordLen {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
 // childConfig is the validated JSON payload passed from Spawn to the hidden
 // vendor-wake-exec child over an inherited pipe (fd 3), avoiding any config
 // file on disk.
@@ -155,10 +193,12 @@ type childConfig struct {
 	RootDir          string   `json:"root_dir"`
 	UID              int      `json:"uid"`
 	GID              int      `json:"gid"`
+	ParentPID        int      `json:"parent_pid"`
 	MemoryLimitBytes uint64   `json:"memory_limit_bytes"`
-	CPULimitSeconds  uint64   `json:"cpu_limit_seconds"`
+	CPULimitSeconds  uint64   `json:"cpu_limit_seconds,omitempty"`
 	Properties       []string `json:"properties,omitempty"`
 	Verbose          bool     `json:"verbose,omitempty"`
+	SeccompLog       bool     `json:"seccomp_log,omitempty"`
 }
 
 func (c Config) toChildConfig() (childConfig, error) {
@@ -183,22 +223,9 @@ func (c Config) toChildConfig() (childConfig, error) {
 		rootDir = DefaultRootDir
 	}
 
-	uid := c.UID
-	if uid == 0 {
-		uid = DefaultUID
-	}
-	gid := c.GID
-	if gid == 0 {
-		gid = DefaultGID
-	}
-
 	memLimit := c.MemoryLimitBytes
 	if memLimit == 0 {
 		memLimit = DefaultMemoryLimitBytes
-	}
-	cpuLimit := c.CPULimitSeconds
-	if cpuLimit == 0 {
-		cpuLimit = DefaultCPULimitSeconds
 	}
 
 	cc := childConfig{
@@ -206,12 +233,14 @@ func (c Config) toChildConfig() (childConfig, error) {
 		HelperPath:       filepath.Clean(c.HelperPath),
 		Manifest:         manifest,
 		RootDir:          filepath.Clean(rootDir),
-		UID:              uid,
-		GID:              gid,
+		UID:              c.UID,
+		GID:              c.GID,
+		ParentPID:        os.Getpid(),
 		MemoryLimitBytes: memLimit,
-		CPULimitSeconds:  cpuLimit,
+		CPULimitSeconds:  c.CPULimitSeconds,
 		Properties:       append([]string(nil), c.Properties...),
 		Verbose:          c.Verbose,
+		SeccompLog:       c.SeccompLog,
 	}
 	if err := cc.validate(); err != nil {
 		return childConfig{}, err
@@ -239,17 +268,17 @@ func (c childConfig) validate() error {
 	if cleanManifest != c.Manifest || !strings.HasPrefix(cleanManifest, "/system/") {
 		return fmt.Errorf("manifest %q must be a clean path under /system/", c.Manifest)
 	}
-	if c.UID <= 0 {
-		return fmt.Errorf("uid must be > 0, got %d", c.UID)
+	if err := ValidateReservedID("uid", c.UID); err != nil {
+		return err
 	}
-	if c.GID <= 0 {
-		return fmt.Errorf("gid must be > 0, got %d", c.GID)
+	if err := ValidateReservedID("gid", c.GID); err != nil {
+		return err
+	}
+	if c.ParentPID <= 0 {
+		return fmt.Errorf("parent_pid must be > 0, got %d", c.ParentPID)
 	}
 	if c.MemoryLimitBytes == 0 {
 		return errors.New("memory_limit_bytes must be > 0")
-	}
-	if c.CPULimitSeconds == 0 {
-		return errors.New("cpu_limit_seconds must be > 0")
 	}
 	if len(c.Properties) > 8 {
 		return fmt.Errorf("too many properties (%d, max 8)", len(c.Properties))
@@ -258,6 +287,15 @@ func (c childConfig) validate() error {
 		if err := validateProperty(prop); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+// ValidateReservedID ensures a UID or GID falls within the dedicated
+// unprivileged vendor-wake range (ReservedUIDMin..ReservedUIDMax).
+func ValidateReservedID(label string, id int) error {
+	if id < ReservedUIDMin || id > ReservedUIDMax {
+		return fmt.Errorf("%s %d is outside reserved range %d-%d", label, id, ReservedUIDMin, ReservedUIDMax)
 	}
 	return nil
 }

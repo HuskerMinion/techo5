@@ -3,6 +3,7 @@ package vendorwake
 import (
 	"bytes"
 	"encoding/binary"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -74,6 +75,38 @@ func TestParseKWLine(t *testing.T) {
 			wantErr: "malformed KW end",
 		},
 		{
+			name:   "valid underscore and digits",
+			line:   "KW WAKE_WORD_1 2 0 16000",
+			want:   Detection{Keyword: "WAKE_WORD_1", Type: 2, Begin: 0, End: 16000},
+			wantKW: true,
+		},
+		{
+			name:   "valid max 32-char keyword",
+			line:   "KW " + strings.Repeat("A", 32) + " 2 0 100",
+			want:   Detection{Keyword: strings.Repeat("A", 32), Type: 2, Begin: 0, End: 100},
+			wantKW: true,
+		},
+		{
+			name:    "invalid lowercase keyword",
+			line:    "KW alexa 2 100 200",
+			wantErr: "invalid KW keyword",
+		},
+		{
+			name:    "invalid punctuation in keyword",
+			line:    "KW ALEXA! 2 100 200",
+			wantErr: "invalid KW keyword",
+		},
+		{
+			name:    "invalid escape sequence in keyword",
+			line:    "KW ALEXA\x1b[31m 2 100 200",
+			wantErr: "invalid KW keyword",
+		},
+		{
+			name:    "invalid 33-char keyword",
+			line:    "KW " + strings.Repeat("A", 33) + " 2 100 200",
+			wantErr: "invalid KW keyword",
+		},
+		{
 			name:    "end before begin",
 			line:    "KW ALEXA 2 500 400",
 			wantErr: "end 400 < begin 500",
@@ -100,6 +133,9 @@ func TestParseKWLine(t *testing.T) {
 			}
 		})
 	}
+	if _, _, err := ParseKWLine("KW bad!kw 2 10 20"); !errors.Is(err, ErrInvalidKeyword) {
+		t.Fatalf("ParseKWLine invalid keyword err = %v, want ErrInvalidKeyword", err)
+	}
 }
 
 func TestDefaultManifest(t *testing.T) {
@@ -123,6 +159,8 @@ func TestChildConfigEncodeDecode(t *testing.T) {
 	cfg := Config{
 		Store:      "/data/misc/techo5",
 		HelperPath: "/usr/local/lib/techo5/pryon_stream",
+		UID:        DefaultUID,
+		GID:        DefaultGID,
 		Properties: []string{"AudioPlayerState=1", "AlarmState=0"},
 		Verbose:    true,
 	}
@@ -131,7 +169,10 @@ func TestChildConfigEncodeDecode(t *testing.T) {
 		t.Fatalf("toChildConfig failed: %v", err)
 	}
 	if cc.UID != DefaultUID || cc.GID != DefaultGID {
-		t.Errorf("defaults UID/GID = %d/%d, want %d/%d", cc.UID, cc.GID, DefaultUID, DefaultGID)
+		t.Errorf("UID/GID = %d/%d, want %d/%d", cc.UID, cc.GID, DefaultUID, DefaultGID)
+	}
+	if cc.ParentPID <= 0 {
+		t.Errorf("ParentPID = %d, want > 0", cc.ParentPID)
 	}
 	if cc.RootDir != DefaultRootDir {
 		t.Errorf("default RootDir = %q, want %q", cc.RootDir, DefaultRootDir)
@@ -139,9 +180,9 @@ func TestChildConfigEncodeDecode(t *testing.T) {
 	if cc.Manifest != "/system/local/models/keyword/en-US/ALEXA/pryon.manifest" {
 		t.Errorf("default Manifest = %q", cc.Manifest)
 	}
-	if cc.MemoryLimitBytes != DefaultMemoryLimitBytes || cc.CPULimitSeconds != DefaultCPULimitSeconds {
-		t.Errorf("default limits = (%d, %d), want (%d, %d)",
-			cc.MemoryLimitBytes, cc.CPULimitSeconds, DefaultMemoryLimitBytes, DefaultCPULimitSeconds)
+	if cc.MemoryLimitBytes != DefaultMemoryLimitBytes || cc.CPULimitSeconds != 0 {
+		t.Errorf("default limits = (%d, %d), want (%d, 0)",
+			cc.MemoryLimitBytes, cc.CPULimitSeconds, DefaultMemoryLimitBytes)
 	}
 
 	wire, err := encodeChildConfig(cc)
@@ -179,42 +220,57 @@ func TestChildConfigValidationRejectsUnsafe(t *testing.T) {
 		},
 		{
 			name:    "uid zero rejected",
-			rawJSON: `{"store_system":"/s/vendor-wake/system","helper_path":"/h","manifest":"/system/m","root_dir":"/run/vw","uid":0,"gid":1990,"memory_limit_bytes":1024,"cpu_limit_seconds":60}`,
-			wantErr: "uid must be > 0",
+			rawJSON: `{"store_system":"/s/vendor-wake/system","helper_path":"/h","manifest":"/system/m","root_dir":"/run/vw","uid":0,"gid":1990,"parent_pid":100,"memory_limit_bytes":1024}`,
+			wantErr: "outside reserved range 1990-1999",
+		},
+		{
+			name:    "uid below reserved range rejected",
+			rawJSON: `{"store_system":"/s/vendor-wake/system","helper_path":"/h","manifest":"/system/m","root_dir":"/run/vw","uid":1989,"gid":1990,"parent_pid":100,"memory_limit_bytes":1024}`,
+			wantErr: "outside reserved range 1990-1999",
+		},
+		{
+			name:    "uid above reserved range rejected",
+			rawJSON: `{"store_system":"/s/vendor-wake/system","helper_path":"/h","manifest":"/system/m","root_dir":"/run/vw","uid":2000,"gid":1990,"parent_pid":100,"memory_limit_bytes":1024}`,
+			wantErr: "outside reserved range 1990-1999",
 		},
 		{
 			name:    "gid zero rejected",
-			rawJSON: `{"store_system":"/s/vendor-wake/system","helper_path":"/h","manifest":"/system/m","root_dir":"/run/vw","uid":1990,"gid":0,"memory_limit_bytes":1024,"cpu_limit_seconds":60}`,
-			wantErr: "gid must be > 0",
+			rawJSON: `{"store_system":"/s/vendor-wake/system","helper_path":"/h","manifest":"/system/m","root_dir":"/run/vw","uid":1990,"gid":0,"parent_pid":100,"memory_limit_bytes":1024}`,
+			wantErr: "outside reserved range 1990-1999",
+		},
+		{
+			name:    "parent_pid zero rejected",
+			rawJSON: `{"store_system":"/s/vendor-wake/system","helper_path":"/h","manifest":"/system/m","root_dir":"/run/vw","uid":1990,"gid":1990,"parent_pid":0,"memory_limit_bytes":1024}`,
+			wantErr: "parent_pid must be > 0",
 		},
 		{
 			name:    "manifest traversal rejected",
-			rawJSON: `{"store_system":"/s/vendor-wake/system","helper_path":"/h","manifest":"/system/../etc/passwd","root_dir":"/run/vw","uid":1990,"gid":1990,"memory_limit_bytes":1024,"cpu_limit_seconds":60}`,
+			rawJSON: `{"store_system":"/s/vendor-wake/system","helper_path":"/h","manifest":"/system/../etc/passwd","root_dir":"/run/vw","uid":1990,"gid":1990,"parent_pid":100,"memory_limit_bytes":1024}`,
 			wantErr: "must be a clean path under /system/",
 		},
 		{
 			name:    "root dir slash rejected",
-			rawJSON: `{"store_system":"/s/vendor-wake/system","helper_path":"/h","manifest":"/system/m","root_dir":"/","uid":1990,"gid":1990,"memory_limit_bytes":1024,"cpu_limit_seconds":60}`,
+			rawJSON: `{"store_system":"/s/vendor-wake/system","helper_path":"/h","manifest":"/system/m","root_dir":"/","uid":1990,"gid":1990,"parent_pid":100,"memory_limit_bytes":1024}`,
 			wantErr: "root_dir must not be /",
 		},
 		{
 			name:    "relative helper path rejected",
-			rawJSON: `{"store_system":"/s/vendor-wake/system","helper_path":"rel/pryon_stream","manifest":"/system/m","root_dir":"/run/vw","uid":1990,"gid":1990,"memory_limit_bytes":1024,"cpu_limit_seconds":60}`,
+			rawJSON: `{"store_system":"/s/vendor-wake/system","helper_path":"rel/pryon_stream","manifest":"/system/m","root_dir":"/run/vw","uid":1990,"gid":1990,"parent_pid":100,"memory_limit_bytes":1024}`,
 			wantErr: "must be an absolute path",
 		},
 		{
 			name:    "unknown json field rejected",
-			rawJSON: `{"store_system":"/s/vendor-wake/system","helper_path":"/h","manifest":"/system/m","root_dir":"/run/vw","uid":1990,"gid":1990,"memory_limit_bytes":1024,"cpu_limit_seconds":60,"extra":true}`,
+			rawJSON: `{"store_system":"/s/vendor-wake/system","helper_path":"/h","manifest":"/system/m","root_dir":"/run/vw","uid":1990,"gid":1990,"parent_pid":100,"memory_limit_bytes":1024,"extra":true}`,
 			wantErr: "decode child config",
 		},
 		{
 			name:    "bad property value rejected",
-			rawJSON: `{"store_system":"/s/vendor-wake/system","helper_path":"/h","manifest":"/system/m","root_dir":"/run/vw","uid":1990,"gid":1990,"memory_limit_bytes":1024,"cpu_limit_seconds":60,"properties":["foo=bar"]}`,
+			rawJSON: `{"store_system":"/s/vendor-wake/system","helper_path":"/h","manifest":"/system/m","root_dir":"/run/vw","uid":1990,"gid":1990,"parent_pid":100,"memory_limit_bytes":1024,"properties":["foo=bar"]}`,
 			wantErr: "value must be an integer",
 		},
 		{
 			name:    "trailing json rejected",
-			rawJSON: `{"store_system":"/s/vendor-wake/system","helper_path":"/h","manifest":"/system/m","root_dir":"/run/vw","uid":1990,"gid":1990,"memory_limit_bytes":1024,"cpu_limit_seconds":60}{}`,
+			rawJSON: `{"store_system":"/s/vendor-wake/system","helper_path":"/h","manifest":"/system/m","root_dir":"/run/vw","uid":1990,"gid":1990,"parent_pid":100,"memory_limit_bytes":1024}{}`,
 			wantErr: "trailing data",
 		},
 	}
@@ -228,14 +284,27 @@ func TestChildConfigValidationRejectsUnsafe(t *testing.T) {
 		})
 	}
 
-	// Negative UID in Config must be rejected rather than defaulted.
-	_, err := (Config{
-		Store:      "/data/misc/techo5",
-		HelperPath: "/usr/local/lib/techo5/pryon_stream",
-		UID:        -1,
-	}).toChildConfig()
-	if err == nil || !strings.Contains(err.Error(), "uid must be > 0") {
-		t.Fatalf("negative UID error = %v, want uid > 0 error", err)
+	// Config.UID outside the reserved 1990-1999 range (including 0) must be rejected.
+	for _, badUID := range []int{-1, 0, 1, 1000, 1989, 2000, 65534} {
+		_, err := (Config{
+			Store:      "/data/misc/techo5",
+			HelperPath: "/usr/local/lib/techo5/pryon_stream",
+			UID:        badUID,
+			GID:        DefaultGID,
+		}).toChildConfig()
+		if err == nil || !strings.Contains(err.Error(), "outside reserved range 1990-1999") {
+			t.Fatalf("UID=%d error = %v, want reserved range error", badUID, err)
+		}
+	}
+	for id := ReservedUIDMin; id <= ReservedUIDMax; id++ {
+		if _, err := (Config{
+			Store:      "/data/misc/techo5",
+			HelperPath: "/usr/local/lib/techo5/pryon_stream",
+			UID:        id,
+			GID:        id,
+		}).toChildConfig(); err != nil {
+			t.Fatalf("UID/GID=%d unexpectedly rejected: %v", id, err)
+		}
 	}
 }
 

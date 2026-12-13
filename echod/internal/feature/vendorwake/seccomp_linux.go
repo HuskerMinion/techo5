@@ -18,12 +18,12 @@ const (
 	seccompDataNrOff   uint32 = 0  // offsetof(struct seccomp_data, nr)
 	seccompDataArchOff uint32 = 4  // offsetof(struct seccomp_data, arch)
 	seccompDataArg0Lo  uint32 = 16 // offsetof(struct seccomp_data, args[0]) on little-endian ARM
-	seccompDataArg1Lo  uint32 = 24 // offsetof(struct seccomp_data, args[1]) on little-endian ARM
 
 	// SECCOMP_RET_KILL (0x00000000) is supported on every Linux kernel since 3.5,
 	// including the 3.18/4.4/4.9 Amazon kernels that predate SECCOMP_RET_KILL_PROCESS.
 	seccompRetKill  uint32 = 0x00000000
 	seccompRetErrno uint32 = 0x00050000
+	seccompRetLog   uint32 = 0x7ffc0000
 	seccompRetAllow uint32 = 0x7fff0000
 
 	// cloneNewMask covers every CLONE_NEW* namespace flag valid in clone(2):
@@ -31,67 +31,96 @@ const (
 	// CLONE_NEWIPC (0x8000000), CLONE_NEWUSER (0x10000000), CLONE_NEWPID (0x20000000),
 	// CLONE_NEWNET (0x40000000).
 	cloneNewMask uint32 = 0x7e020000
+
+	// prSetVMA is PR_SET_VMA (0x53564d41), used by Android bionic to name
+	// anonymous memory mappings (stacks, allocator arenas).
+	prSetVMA uint32 = 0x53564d41
 )
 
 // ARM EABI syscall numbers (arch/arm/tools/syscall.tbl). Kept as explicit
 // constants so the filter always targets the 32-bit ARM helper even when unit
-// tests run on an amd64 or arm64 host; seccomp_arm_test.go pins every number
-// against golang.org/x/sys/unix when GOARCH=arm.
+// tests run on an amd64 or arm64 host; seccomp_arm_test.go pins every standard
+// number against golang.org/x/sys/unix when GOARCH=arm.
 const (
-	armSysMount           uint32 = 21
-	armSysSetuid          uint32 = 23
-	armSysPtrace          uint32 = 26
-	armSysSetgid          uint32 = 46
-	armSysAcct            uint32 = 51
-	armSysUmount2         uint32 = 52
-	armSysIoctl           uint32 = 54
-	armSysChroot          uint32 = 61
-	armSysSetreuid        uint32 = 70
-	armSysSetregid        uint32 = 71
-	armSysSetgroups       uint32 = 81
-	armSysSwapon          uint32 = 87
-	armSysReboot          uint32 = 88
-	armSysSwapoff         uint32 = 115
-	armSysClone           uint32 = 120
-	armSysInitModule      uint32 = 128
-	armSysDeleteModule    uint32 = 129
-	armSysSetresuid       uint32 = 164
-	armSysSetresgid       uint32 = 170
-	armSysCapset          uint32 = 185
-	armSysSetreuid32      uint32 = 203
-	armSysSetregid32      uint32 = 204
-	armSysSetgroups32     uint32 = 206
-	armSysSetresuid32     uint32 = 208
-	armSysSetresgid32     uint32 = 210
-	armSysSetuid32        uint32 = 213
-	armSysSetgid32        uint32 = 214
-	armSysPivotRoot       uint32 = 218
-	armSysSocket          uint32 = 281
-	armSysBind            uint32 = 282
-	armSysConnect         uint32 = 283
-	armSysListen          uint32 = 284
-	armSysAccept          uint32 = 285
-	armSysSocketpair      uint32 = 288
-	armSysSendto          uint32 = 290
-	armSysRecvfrom        uint32 = 292
-	armSysSendmsg         uint32 = 296
-	armSysRecvmsg         uint32 = 297
-	armSysAddKey          uint32 = 309
-	armSysRequestKey      uint32 = 310
-	armSysKeyctl          uint32 = 311
-	armSysUnshare         uint32 = 337
-	armSysKexecLoad       uint32 = 347
-	armSysPerfEventOpen   uint32 = 364
-	armSysAccept4         uint32 = 366
-	armSysNameToHandleAt  uint32 = 370
-	armSysOpenByHandleAt  uint32 = 371
-	armSysSendmmsg        uint32 = 374
-	armSysSetns           uint32 = 375
-	armSysProcessVMReadv  uint32 = 376
-	armSysProcessVMWritev uint32 = 377
-	armSysFinitModule     uint32 = 379
-	armSysBPF             uint32 = 386
-	armSysClone3          uint32 = 435
+	// Process lifecycle and exec.
+	armSysExit          uint32 = 1
+	armSysExecve        uint32 = 11
+	armSysExitGroup     uint32 = 248
+	armSysSetTidAddress uint32 = 256
+	armSysTgkill        uint32 = 268
+	armSysSetRobustList uint32 = 338
+
+	// File and pipe I/O (fds 0-2 and read-only files under /system).
+	armSysRead       uint32 = 3
+	armSysWrite      uint32 = 4
+	armSysOpen       uint32 = 5
+	armSysClose      uint32 = 6
+	armSysLseek      uint32 = 19
+	armSysFcntl      uint32 = 55
+	armSysFstat      uint32 = 108
+	armSysLlseek     uint32 = 140
+	armSysReadv      uint32 = 145
+	armSysWritev     uint32 = 146
+	armSysPread64    uint32 = 180
+	armSysStat64     uint32 = 195
+	armSysLstat64    uint32 = 196
+	armSysFstat64    uint32 = 197
+	armSysGetdents64 uint32 = 217
+	armSysFcntl64    uint32 = 221
+	armSysOpenat     uint32 = 322
+	armSysFstatat64  uint32 = 327
+	armSysReadlinkat uint32 = 332
+	armSysFaccessat  uint32 = 334
+	armSysStatx      uint32 = 397
+
+	// Memory management (dlopen, linker, allocator, worker stacks).
+	armSysBrk        uint32 = 45
+	armSysMunmap     uint32 = 91
+	armSysMprotect   uint32 = 125
+	armSysMremap     uint32 = 163
+	armSysMmap2      uint32 = 192
+	armSysMadvise    uint32 = 220
+	armSysMembarrier uint32 = 389
+
+	// Synchronization, scheduling, and thread creation.
+	armSysClone            uint32 = 120
+	armSysSchedYield       uint32 = 158
+	armSysFutex            uint32 = 240
+	armSysSchedGetaffinity uint32 = 242
+	armSysRseq             uint32 = 398
+
+	// Time and entropy.
+	armSysGettimeofday   uint32 = 78
+	armSysNanosleep      uint32 = 162
+	armSysClockGettime   uint32 = 263
+	armSysClockGetres    uint32 = 264
+	armSysClockNanosleep uint32 = 265
+	armSysGetrandom      uint32 = 384
+
+	// Process and thread identity queries.
+	armSysGetpid    uint32 = 20
+	armSysGetuid    uint32 = 24
+	armSysGetgid    uint32 = 47
+	armSysGeteuid   uint32 = 49
+	armSysGetegid   uint32 = 50
+	armSysGetppid   uint32 = 64
+	armSysGetuid32  uint32 = 199
+	armSysGetgid32  uint32 = 200
+	armSysGeteuid32 uint32 = 201
+	armSysGetegid32 uint32 = 202
+	armSysGettid    uint32 = 224
+
+	// Signals and thread naming/VMA control.
+	armSysSigreturn     uint32 = 119
+	armSysPrctl         uint32 = 172
+	armSysRtSigreturn   uint32 = 173
+	armSysRtSigaction   uint32 = 174
+	armSysRtSigprocmask uint32 = 175
+	armSysSigaltstack   uint32 = 186
+
+	// ARM private syscalls (__ARM_NR_BASE = 0x0f0000).
+	armSysCacheflush uint32 = 0x0f0002
+	armSysSetTLS     uint32 = 0x0f0005
 )
 
 type armSyscallEntry struct {
@@ -99,75 +128,103 @@ type armSyscallEntry struct {
 	nr   uint32
 }
 
-// armDeniedSyscalls is the unconditional deny list returning EPERM.
-// clone3 is denied unconditionally because classic BPF cannot dereference its
-// user-space struct clone_args pointer to check for CLONE_NEW* flags, and
-// Android bionic uses clone rather than clone3.
-var armDeniedSyscalls = []armSyscallEntry{
-	{"socket", armSysSocket},
-	{"socketpair", armSysSocketpair},
-	{"connect", armSysConnect},
-	{"bind", armSysBind},
-	{"listen", armSysListen},
-	{"accept", armSysAccept},
-	{"accept4", armSysAccept4},
-	{"sendto", armSysSendto},
-	{"sendmsg", armSysSendmsg},
-	{"sendmmsg", armSysSendmmsg},
-	{"recvfrom", armSysRecvfrom},
-	{"recvmsg", armSysRecvmsg},
-	{"ptrace", armSysPtrace},
-	{"mount", armSysMount},
-	{"umount2", armSysUmount2},
-	{"pivot_root", armSysPivotRoot},
-	{"chroot", armSysChroot},
-	{"unshare", armSysUnshare},
-	{"setns", armSysSetns},
-	{"init_module", armSysInitModule},
-	{"finit_module", armSysFinitModule},
-	{"delete_module", armSysDeleteModule},
-	{"kexec_load", armSysKexecLoad},
-	{"reboot", armSysReboot},
-	{"swapon", armSysSwapon},
-	{"swapoff", armSysSwapoff},
-	{"acct", armSysAcct},
-	{"keyctl", armSysKeyctl},
-	{"add_key", armSysAddKey},
-	{"request_key", armSysRequestKey},
-	{"bpf", armSysBPF},
-	{"perf_event_open", armSysPerfEventOpen},
-	{"process_vm_readv", armSysProcessVMReadv},
-	{"process_vm_writev", armSysProcessVMWritev},
-	{"open_by_handle_at", armSysOpenByHandleAt},
-	{"name_to_handle_at", armSysNameToHandleAt},
-	{"setuid32", armSysSetuid32},
-	{"setgid32", armSysSetgid32},
-	{"setresuid32", armSysSetresuid32},
-	{"setresgid32", armSysSetresgid32},
-	{"setreuid32", armSysSetreuid32},
-	{"setregid32", armSysSetregid32},
-	{"setgroups32", armSysSetgroups32},
-	{"setuid", armSysSetuid},
-	{"setgid", armSysSetgid},
-	{"setresuid", armSysSetresuid},
-	{"setresgid", armSysSetresgid},
-	{"setreuid", armSysSetreuid},
-	{"setregid", armSysSetregid},
-	{"setgroups", armSysSetgroups},
-	{"capset", armSysCapset},
-	{"clone3", armSysClone3},
+// armAllowedSyscalls is the unconditional allow-list for the 32-bit ARM bionic
+// pryon_stream helper. Everything not listed here (or allowed conditionally
+// below for clone and prctl) returns SECCOMP_RET_ERRNO|EPERM by default,
+// including fork, vfork, clone3, ioctl, socket*, mount*, ptrace, keyctl, bpf,
+// perf_event_open, io_uring_*, userfaultfd, syslog, SysV IPC, kexec_file_load,
+// and personality.
+var armAllowedSyscalls = []armSyscallEntry{
+	// Process lifecycle and single execve into /pryon_stream right after the
+	// filter is installed inside the read-only chroot with NO_NEW_PRIVS.
+	{"exit", armSysExit},
+	{"execve", armSysExecve},
+	{"exit_group", armSysExitGroup},
+	{"set_tid_address", armSysSetTidAddress},
+	{"tgkill", armSysTgkill},
+	{"set_robust_list", armSysSetRobustList},
+
+	// Pipe and read-only /system file I/O (linker, dlopen, model loading).
+	{"read", armSysRead},
+	{"write", armSysWrite},
+	{"open", armSysOpen},
+	{"close", armSysClose},
+	{"lseek", armSysLseek},
+	{"fcntl", armSysFcntl},
+	{"fstat", armSysFstat},
+	{"_llseek", armSysLlseek},
+	{"readv", armSysReadv},
+	{"writev", armSysWritev},
+	{"pread64", armSysPread64},
+	{"stat64", armSysStat64},
+	{"lstat64", armSysLstat64},
+	{"fstat64", armSysFstat64},
+	{"getdents64", armSysGetdents64},
+	{"fcntl64", armSysFcntl64},
+	{"openat", armSysOpenat},
+	{"fstatat64", armSysFstatat64},
+	{"readlinkat", armSysReadlinkat},
+	{"faccessat", armSysFaccessat},
+	{"statx", armSysStatx},
+
+	// Memory management for the bionic linker, allocator, and Pryon model maps.
+	{"brk", armSysBrk},
+	{"munmap", armSysMunmap},
+	{"mprotect", armSysMprotect},
+	{"mremap", armSysMremap},
+	{"mmap2", armSysMmap2},
+	{"madvise", armSysMadvise},
+	{"membarrier", armSysMembarrier},
+
+	// Synchronization and scheduler hints.
+	{"sched_yield", armSysSchedYield},
+	{"futex", armSysFutex},
+	{"sched_getaffinity", armSysSchedGetaffinity},
+
+	// Clocks, sleep, and entropy.
+	{"gettimeofday", armSysGettimeofday},
+	{"nanosleep", armSysNanosleep},
+	{"clock_gettime", armSysClockGettime},
+	{"clock_getres", armSysClockGetres},
+	{"clock_nanosleep", armSysClockNanosleep},
+	{"getrandom", armSysGetrandom},
+
+	// Read-only process and thread identity queries.
+	{"getpid", armSysGetpid},
+	{"getuid", armSysGetuid},
+	{"getgid", armSysGetgid},
+	{"geteuid", armSysGeteuid},
+	{"getegid", armSysGetegid},
+	{"getppid", armSysGetppid},
+	{"getuid32", armSysGetuid32},
+	{"getgid32", armSysGetgid32},
+	{"geteuid32", armSysGeteuid32},
+	{"getegid32", armSysGetegid32},
+	{"gettid", armSysGettid},
+
+	// Signal setup and return.
+	{"sigreturn", armSysSigreturn},
+	{"rt_sigreturn", armSysRtSigreturn},
+	{"rt_sigaction", armSysRtSigaction},
+	{"rt_sigprocmask", armSysRtSigprocmask},
+	{"sigaltstack", armSysSigaltstack},
+
+	// ARM private syscalls required by the bionic linker and pthreads.
+	{"__ARM_NR_cacheflush", armSysCacheflush},
+	{"__ARM_NR_set_tls", armSysSetTLS},
 }
 
-// buildSeccompFilter returns the classic BPF seccomp program for the 32-bit ARM
-// helper:
+// buildSeccompFilter returns the classic BPF seccomp allow-list program for
+// the 32-bit ARM helper:
 //  1. Require seccomp_data.arch == AUDIT_ARCH_ARM, else SECCOMP_RET_KILL.
-//  2. Return SECCOMP_RET_ERRNO|EPERM for every syscall in armDeniedSyscalls.
-//  3. For clone, return SECCOMP_RET_ERRNO|EPERM when any CLONE_NEW* flag is set.
-//  4. For ioctl, return SECCOMP_RET_ERRNO|EPERM when the request is TIOCSTI.
-//  5. Return SECCOMP_RET_ALLOW for everything else (including execve, which
-//     runs once right after the filter is installed inside the read-only chroot
-//     with NO_NEW_PRIVS).
-func buildSeccompFilter() []unix.SockFilter {
+//  2. Return SECCOMP_RET_ALLOW for every syscall in armAllowedSyscalls.
+//  3. For clone, allow only thread creation (CLONE_THREAD and CLONE_VM both
+//     set, and no CLONE_NEW* bits set); deny process forks and new namespaces.
+//  4. For prctl, allow only PR_SET_NAME, PR_GET_NAME, and PR_SET_VMA.
+//  5. For rseq, return SECCOMP_RET_ERRNO|ENOSYS so libc cleanly disables it.
+//  6. Default to SECCOMP_RET_ERRNO|EPERM (or SECCOMP_RET_LOG when logOnly is
+//     true for the root-only vendor-wake-test debug mode).
+func buildSeccompFilter(logOnly bool) []unix.SockFilter {
 	const (
 		ldW    = unix.BPF_LD | unix.BPF_W | unix.BPF_ABS
 		jmpEQ  = unix.BPF_JMP | unix.BPF_JEQ | unix.BPF_K
@@ -175,19 +232,32 @@ func buildSeccompFilter() []unix.SockFilter {
 		retK   = unix.BPF_RET | unix.BPF_K
 	)
 
-	nDenied := len(armDeniedSyscalls)
-	// Layout:
-	//   [0..2]          arch check + KILL
-	//   [3]             load syscall nr
-	//   [4..4+nDenied-1] unconditional deny checks -> jump to denyIdx
-	//   [c+0..c+2]      clone CLONE_NEW* check -> denyIdx or allowIdx
-	//   [c+3..c+5]      ioctl TIOCSTI check -> denyIdx or allowIdx
-	//   [c+6]           RET ALLOW
-	//   [c+7]           RET ERRNO|EPERM
-	c := 4 + nDenied
-	denyIdx := c + 7
+	defaultRet := seccompRetErrno | uint32(unix.EPERM)
+	if logOnly {
+		defaultRet = seccompRetLog
+	}
 
-	filter := make([]unix.SockFilter, 0, c+8)
+	nAllowed := len(armAllowedSyscalls)
+	// Layout:
+	//   [0..2]           arch check + KILL
+	//   [3]              load syscall nr
+	//   [4..4+nAllowed-1] unconditional allow checks -> jump to allowIdx
+	//   [c+0..c+4]       clone check (CLONE_THREAD && CLONE_VM && !CLONE_NEW*)
+	//   [c+5..c+9]       prctl check (PR_SET_NAME / PR_GET_NAME / PR_SET_VMA)
+	//   [c+10]           rseq -> enosysIdx, else denyIdx
+	//   [c+11]           RET ALLOW
+	//   [c+12]           RET ERRNO|ENOSYS
+	//   [c+13]           RET defaultRet (ERRNO|EPERM or LOG)
+	c := 4 + nAllowed
+	allowIdx := c + 11
+	enosysIdx := c + 12
+	denyIdx := c + 13
+
+	if allowIdx-5 > 255 {
+		panic("seccomp allow-list exceeds classic BPF 8-bit jump offset")
+	}
+
+	filter := make([]unix.SockFilter, 0, c+14)
 	filter = append(filter,
 		unix.SockFilter{Code: ldW, K: seccompDataArchOff},
 		unix.SockFilter{Code: jmpEQ, Jt: 1, Jf: 0, K: auditArchARM},
@@ -195,45 +265,57 @@ func buildSeccompFilter() []unix.SockFilter {
 		unix.SockFilter{Code: ldW, K: seccompDataNrOff},
 	)
 
-	for i, sc := range armDeniedSyscalls {
+	for i, sc := range armAllowedSyscalls {
 		idx := 4 + i
-		jumpToDeny := denyIdx - (idx + 1)
+		jumpToAllow := allowIdx - (idx + 1)
 		filter = append(filter, unix.SockFilter{
 			Code: jmpEQ,
-			Jt:   uint8(jumpToDeny),
+			Jt:   uint8(jumpToAllow),
 			Jf:   0,
 			K:    sc.nr,
 		})
 	}
 
-	// Conditional check for clone(flags, ...): deny when any CLONE_NEW* bit is set.
+	// Conditional check for clone(flags, ...): allow only pthread creation
+	// (CLONE_THREAD and CLONE_VM both set, and no CLONE_NEW* bits set).
 	filter = append(filter,
-		unix.SockFilter{Code: jmpEQ, Jt: 0, Jf: 2, K: armSysClone},
+		unix.SockFilter{Code: jmpEQ, Jt: 0, Jf: 4, K: armSysClone},
 		unix.SockFilter{Code: ldW, K: seccompDataArg0Lo},
-		unix.SockFilter{Code: jmpSet, Jt: 4, Jf: 3, K: cloneNewMask},
+		unix.SockFilter{Code: jmpSet, Jt: uint8(denyIdx - (c + 3)), Jf: 0, K: cloneNewMask},
+		unix.SockFilter{Code: jmpSet, Jt: 0, Jf: uint8(denyIdx - (c + 4)), K: uint32(unix.CLONE_THREAD)},
+		unix.SockFilter{Code: jmpSet, Jt: uint8(allowIdx - (c + 5)), Jf: uint8(denyIdx - (c + 5)), K: uint32(unix.CLONE_VM)},
 	)
 
-	// Conditional check for ioctl(fd, request, ...): deny TIOCSTI.
+	// Conditional check for prctl(option, ...): allow only thread naming and
+	// anonymous VMA naming used by bionic.
 	filter = append(filter,
-		unix.SockFilter{Code: jmpEQ, Jt: 0, Jf: 2, K: armSysIoctl},
-		unix.SockFilter{Code: ldW, K: seccompDataArg1Lo},
-		unix.SockFilter{Code: jmpEQ, Jt: 1, Jf: 0, K: uint32(unix.TIOCSTI)},
+		unix.SockFilter{Code: jmpEQ, Jt: 0, Jf: 4, K: armSysPrctl},
+		unix.SockFilter{Code: ldW, K: seccompDataArg0Lo},
+		unix.SockFilter{Code: jmpEQ, Jt: uint8(allowIdx - (c + 8)), Jf: 0, K: uint32(unix.PR_SET_NAME)},
+		unix.SockFilter{Code: jmpEQ, Jt: uint8(allowIdx - (c + 9)), Jf: 0, K: uint32(unix.PR_GET_NAME)},
+		unix.SockFilter{Code: jmpEQ, Jt: uint8(allowIdx - (c + 10)), Jf: uint8(denyIdx - (c + 10)), K: prSetVMA},
 	)
 
-	// Terminal allow and deny returns.
+	// rseq returns ENOSYS so libc cleanly disables restartable sequences.
+	filter = append(filter,
+		unix.SockFilter{Code: jmpEQ, Jt: uint8(enosysIdx - (c + 11)), Jf: uint8(denyIdx - (c + 11)), K: armSysRseq},
+	)
+
+	// Terminal allow, ENOSYS, and default deny/log returns.
 	filter = append(filter,
 		unix.SockFilter{Code: retK, K: seccompRetAllow},
-		unix.SockFilter{Code: retK, K: seccompRetErrno | uint32(unix.EPERM)},
+		unix.SockFilter{Code: retK, K: seccompRetErrno | uint32(unix.ENOSYS)},
+		unix.SockFilter{Code: retK, K: defaultRet},
 	)
 
 	return filter
 }
 
-// installSeccompFilter attaches the BPF filter to the calling OS thread via
-// prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER). PR_SET_NO_NEW_PRIVS must already
-// be set on this thread.
-func installSeccompFilter() error {
-	filter := buildSeccompFilter()
+// installSeccompFilter attaches the BPF allow-list filter to the calling OS
+// thread via prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER). PR_SET_NO_NEW_PRIVS
+// must already be set on this thread.
+func installSeccompFilter(logOnly bool) error {
+	filter := buildSeccompFilter(logOnly)
 	prog := unix.SockFprog{
 		Len:    uint16(len(filter)),
 		Filter: &filter[0],

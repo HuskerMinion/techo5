@@ -4,9 +4,15 @@ package vendorwake
 
 import (
 	"context"
+	"fmt"
+	"io"
+	"log/slog"
 	"os"
+	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func TestSpawnRejectsNonRoot(t *testing.T) {
@@ -17,9 +23,218 @@ func TestSpawnRejectsNonRoot(t *testing.T) {
 	_, err := Spawn(context.Background(), Config{
 		Store:      t.TempDir(),
 		HelperPath: DefaultHelperPath,
+		UID:        DefaultUID,
+		GID:        DefaultGID,
 	})
 	if err == nil || !strings.Contains(err.Error(), "requires root") {
 		t.Fatalf("Spawn as non-root err = %v, want root required error", err)
+	}
+}
+
+// TestHelperCloseUnblocksStuckWrite verifies that Close does not deadlock when
+// a helper stops reading stdin and Write is blocked inside stdin.Write.
+func TestHelperCloseUnblocksStuckWrite(t *testing.T) {
+	stdinR, stdinW, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stdinR.Close()
+	defer stdinW.Close()
+
+	stdoutR, stdoutW, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stdoutR.Close()
+	defer stdoutW.Close()
+
+	var killed atomic.Bool
+	doneCh := make(chan struct{})
+	h := &Helper{
+		logger:    slog.New(slog.NewTextHandler(io.Discard, nil)),
+		stdin:     stdinW,
+		lines:     make(chan Detection, linesChanBuffer),
+		readyCh:   make(chan struct{}),
+		killCh:    make(chan struct{}),
+		doneCh:    doneCh,
+		closeWait: 100 * time.Millisecond,
+		killFn: func() {
+			killed.Store(true)
+			// Simulate killing the child: close the child's pipe ends and
+			// complete doneCh.
+			_ = stdinR.Close()
+			_ = stdoutW.Close()
+			close(doneCh)
+		},
+	}
+
+	go h.readStdout(stdoutR)
+
+	// Fill the OS pipe buffer in a goroutine until Write blocks holding writeMu.
+	// A 1 MiB total write easily overflows the default 64 KiB Linux pipe buffer.
+	chunk := make([]int16, 4096) // 8 KiB per Write
+	writeReturned := make(chan error, 1)
+	writeStarted := make(chan struct{})
+	go func() {
+		close(writeStarted)
+		for i := 0; i < 128; i++ {
+			if err := h.Write(chunk); err != nil {
+				writeReturned <- err
+				return
+			}
+		}
+		writeReturned <- nil
+	}()
+	<-writeStarted
+	// Give the writer a moment to fill the pipe and block in stdin.Write.
+	time.Sleep(50 * time.Millisecond)
+
+	start := time.Now()
+	closeDone := make(chan error, 1)
+	go func() {
+		closeDone <- h.Close()
+	}()
+
+	select {
+	case err := <-closeDone:
+		if err != nil {
+			t.Fatalf("Close returned unexpected error: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("Close deadlocked while Write was blocked on unread stdin")
+	}
+	elapsed := time.Since(start)
+	if !killed.Load() {
+		t.Fatalf("expected Close to invoke forceKill after closeWait")
+	}
+	if elapsed > time.Second {
+		t.Fatalf("Close took %v, expected return near 100ms timeout", elapsed)
+	}
+
+	select {
+	case err := <-writeReturned:
+		if err == nil {
+			t.Fatal("expected blocked Write to fail after Close/kill, got nil")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("Write remained blocked after Close/kill")
+	}
+}
+
+// TestHelperReadStdoutDrainsOversizedAndDropsUnread verifies that readStdout:
+//   - never blocks when nobody drains Lines(), counting dropped detections;
+//   - drops invalid keywords and counts them;
+//   - drains stdout to io.Discard after a >8 KiB line scanner error.
+func TestHelperReadStdoutDrainsOversizedAndDropsUnread(t *testing.T) {
+	stdoutR, stdoutW, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stdoutR.Close()
+
+	h := &Helper{
+		logger:  slog.New(slog.NewTextHandler(io.Discard, nil)),
+		lines:   make(chan Detection, linesChanBuffer),
+		readyCh: make(chan struct{}),
+		killCh:  make(chan struct{}),
+		doneCh:  make(chan struct{}),
+	}
+
+	readerDone := make(chan struct{})
+	go func() {
+		defer close(readerDone)
+		h.readStdout(stdoutR)
+	}()
+
+	writerDone := make(chan error, 1)
+	go func() {
+		defer stdoutW.Close()
+		if _, err := fmt.Fprintln(stdoutW, "READY"); err != nil {
+			writerDone <- err
+			return
+		}
+		if _, err := fmt.Fprintln(stdoutW, "KW bad!word 2 10 20"); err != nil {
+			writerDone <- err
+			return
+		}
+		// Send more valid detections than linesChanBuffer without reading Lines().
+		for i := 0; i < linesChanBuffer+16; i++ {
+			if _, err := fmt.Fprintf(stdoutW, "KW ALEXA 2 %d %d\n", i*10, i*10+5); err != nil {
+				writerDone <- err
+				return
+			}
+		}
+		// Emit a >8 KiB line to trigger bufio.ErrTooLong, followed by 128 KiB of
+		// trailing data that would block the writer if stdout were not drained.
+		oversized := strings.Repeat("X", stdoutLineMax+1024) + "\n"
+		if _, err := io.WriteString(stdoutW, oversized); err != nil {
+			writerDone <- err
+			return
+		}
+		trailing := strings.Repeat("Y", 128*1024)
+		_, err := io.WriteString(stdoutW, trailing)
+		writerDone <- err
+	}()
+
+	select {
+	case err := <-writerDone:
+		if err != nil {
+			t.Fatalf("fake stdout writer failed: %v", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("fake stdout writer blocked; readStdout failed to drain or blocked on Lines()")
+	}
+
+	select {
+	case <-readerDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("readStdout did not finish after stdout EOF")
+	}
+
+	select {
+	case <-h.readyCh:
+	default:
+		t.Fatal("readyCh was not closed on READY")
+	}
+
+	if got := h.DroppedInvalidKeywords(); got != 1 {
+		t.Errorf("DroppedInvalidKeywords = %d, want 1", got)
+	}
+	if got := h.DroppedLines(); got != 16 {
+		t.Errorf("DroppedLines = %d, want 16", got)
+	}
+}
+
+func TestRejectSymlinkPath(t *testing.T) {
+	dir := t.TempDir()
+	realSub := filepath.Join(dir, "real")
+	if err := os.MkdirAll(realSub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	realFile := filepath.Join(realSub, "file")
+	if err := os.WriteFile(realFile, []byte("ok"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := rejectSymlinkPath(realFile); err != nil {
+		t.Fatalf("rejectSymlinkPath(%s) failed on clean path: %v", realFile, err)
+	}
+
+	leafLink := filepath.Join(realSub, "link")
+	if err := os.Symlink(realFile, leafLink); err != nil {
+		t.Fatal(err)
+	}
+	if err := rejectSymlinkPath(leafLink); err == nil || !strings.Contains(err.Error(), "symlink not allowed") {
+		t.Fatalf("rejectSymlinkPath(leaf symlink) = %v, want symlink error", err)
+	}
+
+	dirLink := filepath.Join(dir, "dirlink")
+	if err := os.Symlink(realSub, dirLink); err != nil {
+		t.Fatal(err)
+	}
+	throughDirLink := filepath.Join(dirLink, "file")
+	if err := rejectSymlinkPath(throughDirLink); err == nil || !strings.Contains(err.Error(), "symlink not allowed") {
+		t.Fatalf("rejectSymlinkPath(intermediate symlink) = %v, want symlink error", err)
 	}
 }
 
@@ -37,6 +252,8 @@ func TestSpawnDeviceIntegration(t *testing.T) {
 	h, err := Spawn(context.Background(), Config{
 		Store:      store,
 		HelperPath: helperPath,
+		UID:        DefaultUID,
+		GID:        DefaultGID,
 	})
 	if err != nil {
 		t.Fatalf("Spawn failed: %v", err)
