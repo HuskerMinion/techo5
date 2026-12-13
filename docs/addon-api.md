@@ -152,8 +152,10 @@ At most 16 fields. With `"test": true` the card has a Test button.
 
 `sensor` (a number, with `unit`; or words, with `"text": true`), `binary_sensor`, `switch`, `select`
 (with `options`), `button` and `number` (with `min`, `max`, `step`, `unit`), at most 16, each with an
-`id`, a `name` and an `icon` (`mdi:…`) if it likes. Their object ids in Home Assistant are
-`addon_<id>_<entity id>`, the add-on id's dashes as underscores, so `sensor.<device>_addon_meals_step`.
+`id`, a `name` and an `icon` (`mdi:…`) if it likes. Each is named in Home Assistant as the add-on's
+name followed by the entity's, and Home Assistant builds the entity ID from that name, so the Meals
+add-on's *Step* sensor is `sensor.<device>_meals_step`. (Their object ids on the device's side are
+`addon_<id>_<entity id>`, the add-on id's dashes as underscores.)
 
 ### Home Assistant reads and calls
 
@@ -2402,8 +2404,8 @@ In Go, `addonapi.DialMic(ctx, "")` connects to `mic.sock` beside `TECHO5_ADDON_A
 - **Visible to the owner.** While any add-on receives room audio, Shows and the Spot draw a small
   amber listening mark in the device's pill (a dim red one on the red night clock), and every device with
   microphones (Dots included) turns on its diagnostic Home Assistant binary sensor *Add-on listening*
-  (`binary_sensor.<device>_addon_listening`) and lists the listening add-ons' names in the companion
-  diagnostic text sensor *Add-on listening names* (`sensor.<device>_addon_listening_names`).
+  (`binary_sensor.<device>_add_on_listening`) and lists the listening add-ons' names in the companion
+  diagnostic text sensor *Add-on listening names* (`sensor.<device>_add_on_listening_names`).
 - **Never stored by TECHO5 and never blocking.** The daemon keeps nothing of the audio it sends.
   Each listening add-on gets a bounded in-memory ring of 16 frames (~10 KB); if the add-on falls
   behind, incoming frames are dropped (shown by a gap in `seq`) rather than backing up the audio
