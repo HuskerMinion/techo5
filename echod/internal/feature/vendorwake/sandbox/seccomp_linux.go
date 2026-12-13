@@ -41,6 +41,9 @@ const (
 	// CLONE_NEWNET (0x40000000).
 	cloneNewMask uint32 = 0x7e020000
 
+	// armIoctlRndGetEntCnt is RNDGETENTCNT, _IOR('R', 0x00, int).
+	armIoctlRndGetEntCnt uint32 = 0x80045200
+
 	// prSetVMA is PR_SET_VMA (0x53564d41), used by Android bionic to name
 	// anonymous memory mappings (stacks, allocator arenas).
 	prSetVMA uint32 = 0x53564d41
@@ -114,6 +117,8 @@ const (
 	armSysSchedSetaffinity  uint32 = 241
 	armSysSchedGetaffinity  uint32 = 242
 	armSysRseq              uint32 = 398
+	armSysIoctl             uint32 = 54
+	armSysPersonality       uint32 = 136
 
 	// System and resource limit queries and self RLIMIT_AS lowering.
 	armSysSetrlimit  uint32 = 75
@@ -164,9 +169,9 @@ type armSyscallEntry struct {
 // armAllowedSyscalls is the unconditional allow-list for the 32-bit ARM bionic
 // pryon_stream helper. Everything not listed here (or allowed conditionally
 // below for clone, prctl, and read-only prlimit64) returns
-// SECCOMP_RET_ERRNO|EPERM by default, including fork, vfork, clone3, ioctl,
+// SECCOMP_RET_ERRNO|EPERM by default, including fork, vfork, clone3, ioctl (except RNDGETENTCNT),
 // socket*, mount*, ptrace, keyctl, bpf, perf_event_open, io_uring_*,
-// userfaultfd, syslog, SysV IPC, kexec_file_load, and personality.
+// userfaultfd, syslog, SysV IPC, kexec_file_load, and personality (except the query and PER_LINUX32).
 var armAllowedSyscalls = []armSyscallEntry{
 	// Process lifecycle and single execve into /pryon_stream right after the
 	// filter is installed inside the read-only chroot with NO_NEW_PRIVS.
@@ -317,15 +322,15 @@ func buildSeccompFilter(logOnly bool) []unix.SockFilter {
 	//   [c+22]            RET ERRNO|ENOSYS
 	//   [c+23]            RET defaultRet (ERRNO|EPERM or LOG)
 	c := 4 + nAllowed
-	allowIdx := c + 21
-	enosysIdx := c + 22
-	denyIdx := c + 23
+	allowIdx := c + 28
+	enosysIdx := c + 29
+	denyIdx := c + 30
 
 	if allowIdx-5 > 255 {
 		panic("seccomp allow-list exceeds classic BPF 8-bit jump offset")
 	}
 
-	filter := make([]unix.SockFilter, 0, c+24)
+	filter := make([]unix.SockFilter, 0, c+31)
 	filter = append(filter,
 		unix.SockFilter{Code: ldW, K: seccompDataArchOff},
 		unix.SockFilter{Code: jmpEQ, Jt: 1, Jf: 0, K: auditArchARM},
@@ -387,7 +392,29 @@ func buildSeccompFilter(logOnly bool) []unix.SockFilter {
 
 	// rseq returns ENOSYS so libc cleanly disables restartable sequences.
 	filter = append(filter,
-		unix.SockFilter{Code: jmpEQ, Jt: uint8(enosysIdx - (c + 21)), Jf: uint8(denyIdx - (c + 21)), K: armSysRseq},
+		unix.SockFilter{Code: jmpEQ, Jt: uint8(enosysIdx - (c + 21)), Jf: 0, K: armSysRseq},
+	)
+
+	// ioctl: allow only RNDGETENTCNT (read the entropy count). The unit's bionic
+	// libc issues it at startup; with EPERM the helper is SIGKILLed before main
+	// on the Dot 3 (found by bisecting with a hello helper). It is a read-only
+	// query on an fd the helper already holds; every other ioctl stays denied.
+	filter = append(filter,
+		unix.SockFilter{Code: jmpEQ, Jt: 0, Jf: 2, K: armSysIoctl},
+		unix.SockFilter{Code: ldW, K: seccompDataArg1Lo},
+		unix.SockFilter{Code: jmpEQ, Jt: uint8(allowIdx - (c + 24)), Jf: uint8(denyIdx - (c + 24)), K: armIoctlRndGetEntCnt},
+	)
+
+	// personality: allow only the query personality(0xffffffff) and PER_LINUX32
+	// (0x8), which the unit's bionic linker issues at startup on a 64-bit kernel
+	// ("error getting old personality value" / "error setting PER_LINUX32
+	// personality" and abort when refused). Both leave a 32-bit process as it is;
+	// every other persona stays denied.
+	filter = append(filter,
+		unix.SockFilter{Code: jmpEQ, Jt: 0, Jf: uint8(denyIdx - (c + 25)), K: armSysPersonality},
+		unix.SockFilter{Code: ldW, K: seccompDataArg0Lo},
+		unix.SockFilter{Code: jmpEQ, Jt: uint8(allowIdx - (c + 27)), Jf: 0, K: 0xffffffff},
+		unix.SockFilter{Code: jmpEQ, Jt: uint8(allowIdx - (c + 28)), Jf: uint8(denyIdx - (c + 28)), K: 0x0008},
 	)
 
 	// Terminal allow, ENOSYS, and default deny/log returns.

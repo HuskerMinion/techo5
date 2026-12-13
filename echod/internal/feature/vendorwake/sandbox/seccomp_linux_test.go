@@ -4,6 +4,7 @@ package sandbox
 
 import (
 	"encoding/binary"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -338,6 +339,42 @@ func TestSeccompFilterBehavior(t *testing.T) {
 		}
 	})
 
+	// 6b. ioctl is allowed only for RNDGETENTCNT (bionic's startup probe).
+	t.Run("ioctl_rndgetentcnt_allow", func(t *testing.T) {
+		d := seccompData{nr: armSysIoctl, arch: auditArchARM, args: [6]uint64{0, 0x80045200}}
+		if got := evalClassicBPF(t, prog, d.bytes()); got != seccompRetAllow {
+			t.Fatalf("ioctl(RNDGETENTCNT) returned 0x%x, want ALLOW", got)
+		}
+	})
+	for _, cmd := range []uint64{0x5401 /* TCGETS */, 0x40045201 /* RNDADDTOENTCNT */, 0x80045201, 0x5452 /* FIONBIO-ish */} {
+		t.Run(fmt.Sprintf("ioctl_deny_%#x", cmd), func(t *testing.T) {
+			d := seccompData{nr: armSysIoctl, arch: auditArchARM, args: [6]uint64{0, cmd}}
+			if got := evalClassicBPF(t, prog, d.bytes()); got != wantEPERM {
+				t.Fatalf("ioctl(%#x) returned 0x%x, want ERRNO|EPERM", cmd, got)
+			}
+		})
+	}
+
+	// 6c. personality: only the 0xffffffff query is allowed.
+	t.Run("personality_query_allow", func(t *testing.T) {
+		d := seccompData{nr: 136, arch: auditArchARM, args: [6]uint64{0xffffffff}}
+		if got := evalClassicBPF(t, prog, d.bytes()); got != seccompRetAllow {
+			t.Fatalf("personality(0xffffffff) returned 0x%x, want ALLOW", got)
+		}
+	})
+	t.Run("personality_linux32_allow", func(t *testing.T) {
+		d := seccompData{nr: 136, arch: auditArchARM, args: [6]uint64{8}}
+		if got := evalClassicBPF(t, prog, d.bytes()); got != seccompRetAllow {
+			t.Fatalf("personality(PER_LINUX32) returned 0x%x, want ALLOW", got)
+		}
+	})
+	t.Run("personality_set_deny", func(t *testing.T) {
+		d := seccompData{nr: 136, arch: auditArchARM, args: [6]uint64{0x0400000}}
+		if got := evalClassicBPF(t, prog, d.bytes()); got != wantEPERM {
+			t.Fatalf("personality(set) returned 0x%x, want EPERM", got)
+		}
+	})
+
 	// 7. Unlisted syscalls must default to SECCOMP_RET_ERRNO|EPERM.
 	denied := []struct {
 		name string
@@ -349,7 +386,6 @@ func TestSeccompFilterBehavior(t *testing.T) {
 		{"ioctl", 54},
 		{"chroot", 61},
 		{"syslog", 103},
-		{"personality", 136},
 		{"vfork", 190},
 		{"pivot_root", 218},
 		{"socket", 281},
