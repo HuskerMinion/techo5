@@ -26,7 +26,7 @@ t5_banner() {
 	# The CPU's own zone where the kernel names one (Amazon's mtktscpu, mainline's cpu-thermal), else none.
 	for z in /sys/class/thermal/thermal_zone*; do
 		case $(cat "$z/type" 2>/dev/null) in
-		mtktscpu|cpu-thermal|cpu_thermal|cpu0-thermal) temp=$(awk '{printf "%d", $1/1000}' "$z/temp" 2>/dev/null); break ;;
+		mtktscpu|cpu-thermal|cpu_thermal|cpu0-thermal|soc-thermal|soc_thermal|soc_max) temp=$(awk '{printf "%d", $1/1000}' "$z/temp" 2>/dev/null); break ;;
 		esac
 	done
 	slot=$(cat /run/techo5/slot 2>/dev/null)
@@ -34,9 +34,11 @@ t5_banner() {
 	# follows the button on every board, rather than one board's latch file.
 	muted=$(awk '/"microphone"[[:space:]]*:/{m=1; next} m && /^[[:space:]]*}/{exit} m && /"muted"[[:space:]]*:[[:space:]]*true/{print "yes"; exit}' \
 		/data/misc/techo5/state.json 2>/dev/null)
-	# A first-boot trial of a new kernel (the Shows' trial init writes /run/boot-slot-state): it goes back
-	# to the unit's own kernel by itself.
-	[ -e /run/boot-slot-state ] && trial=1
+	# A trial boot of a new kernel: the trial init writes its boot-slot restore state here, and nothing
+	# writes it on a normal boot. Pending, restored or already-original go back to the unit's own kernel
+	# by themselves; a FAILED restore holds the unit up instead.
+	[ -e /run/boot-slot-state ] && trial=$(head -n 1 /run/boot-slot-state 2>/dev/null)
+	[ -z "$trial" ] && [ -e /run/boot-slot-state ] && trial=unknown
 	log="techo5, its log /data/techo5-linux/techo5.log"
 	[ -e /data/techo5-linux/echod.log ] && log="echod, its log /data/techo5-linux/echod.log"
 	printf "$c"
@@ -47,12 +49,18 @@ t5_banner() {
    |_| |___\___|_||_|\___/|___/
 LOGO
 	printf "$r"
-	if [ -n "$trial" ]; then
+	case $trial in
+	'') ;;
+	pending|restored|already-original)
 		printf "$c"
 		printf '  TRIAL BOOT: this kernel goes back to the unit'"'"'s own by itself.\n'
 		printf '  touch /run/stay to keep it up, touch /run/trial-exit to leave now.\n'
-		printf "$r\n"
-	fi
+		printf "$r\n" ;;
+	*)
+		printf "$c"
+		printf '  TRIAL BOOT, boot slot not restored (%s): the unit stays up on this kernel.\n' "$trial"
+		printf "$r\n" ;;
+	esac
 	printf '  %-9s %s%s\n' device "$name" "${model:+ ($model)}"
 	printf '  %-9s %s\n' version "${ver:-unknown}"
 	printf '  %-9s %s\n' kernel "$kern"
