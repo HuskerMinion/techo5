@@ -316,6 +316,9 @@ instructions and notes before you install it. Those not in the catalog yet, run 
   outlasts updates. Its sound classes are for information only; it is not a life-safety device.
 - [techo5-netbird](https://github.com/tioan/techo5-netbird) by tioan: NetBird's own client, run from `/data`
   through `rc.local`, so it outlasts updates.
+- [techo5-aww](https://github.com/xSzamanx/techo5-aww-addon) by xSzamanx: Amazon's own wake words (Alexa, Echo,
+  Computer, Amazon) from the device's firmware, offered as wake words through the add-on API. It needs its root
+  bridge and firmware folder set up over SSH, as its README says.
 
 In the catalog:
 
