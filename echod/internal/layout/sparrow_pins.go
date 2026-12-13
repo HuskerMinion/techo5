@@ -5,6 +5,7 @@ package layout
 import (
 	"bufio"
 	"fmt"
+	"io"
 	"os"
 	"strconv"
 	"strings"
@@ -24,12 +25,17 @@ func SparrowPinLevels(pins ...int) (map[int]bool, error) {
 		return nil, err
 	}
 	defer f.Close()
+	return sparrowPinLevels(f, pins...)
+}
+
+// sparrowPinLevels is SparrowPinLevels on a table already open.
+func sparrowPinLevels(r io.Reader, pins ...int) (map[int]bool, error) {
 	want := map[int]bool{}
 	for _, p := range pins {
 		want[p] = true
 	}
 	got := map[int]bool{}
-	sc := bufio.NewScanner(f)
+	sc := bufio.NewScanner(r)
 	for sc.Scan() {
 		num, rest, ok := strings.Cut(strings.TrimSpace(sc.Text()), ":")
 		if !ok {
