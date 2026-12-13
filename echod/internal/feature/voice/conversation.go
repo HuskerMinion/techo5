@@ -3049,11 +3049,13 @@ func activeWakeWords(models []wake.Model, slots int) []string {
 			}
 			return false
 		}
-		if m, ok := wake.Find(models, wake.DefaultModel); ok && m.Kind != wake.KindAddon && !used(m.ID) {
+		// Never an add-on's word, nor the vendor engine's: a fallback must not copy Amazon's engine from
+		// Fire OS without the owner choosing it.
+		if m, ok := wake.Find(models, wake.DefaultModel); ok && m.Kind != wake.KindAddon && m.Kind != wake.KindVendor && !used(m.ID) {
 			slotIDs[0] = m.ID
 		} else {
 			for _, m := range models {
-				if m.Kind != wake.KindAddon && !used(m.ID) {
+				if m.Kind != wake.KindAddon && m.Kind != wake.KindVendor && !used(m.ID) {
 					slotIDs[0] = m.ID
 					break
 				}

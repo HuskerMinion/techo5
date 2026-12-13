@@ -47,6 +47,11 @@ type Library struct {
 	muAddons sync.Mutex
 	addons   []Model
 
+	// muVendor guards the wake words the unit's own Amazon engine offers (SetVendorWords): in memory
+	// only, like the add-ons', and offered for the assistant slots only.
+	muVendor sync.Mutex
+	vendor   []Model
+
 	// muOwn keeps two models sent from the setup page at once from both counting the same room, and a
 	// removal from deleting a model a selection is about to load (own.go).
 	muOwn sync.Mutex
@@ -198,20 +203,68 @@ func (l *Library) AddonModels() []Model {
 	return out
 }
 
+// SetVendorWords replaces the wake words the unit's own Amazon engine offers (vendorwake). Each is
+// KindVendor; when the list changes, Version advances and Changed fires.
+func (l *Library) SetVendorWords(words []Model) {
+	next := make([]Model, 0, len(words))
+	for _, w := range words {
+		w.Kind = KindVendor
+		w.Languages = slices.Clone(w.Languages)
+		next = append(next, w)
+	}
+	slices.SortFunc(next, func(a, b Model) int { return strings.Compare(a.ID, b.ID) })
+
+	l.muVendor.Lock()
+	same := slices.EqualFunc(next, l.vendor, func(a, b Model) bool {
+		return a.ID == b.ID && a.Phrase == b.Phrase && slices.Equal(a.Languages, b.Languages)
+	})
+	l.vendor = next
+	l.muVendor.Unlock()
+
+	if !same {
+		l.version.Add(1)
+		l.Changed.Emit(struct{}{})
+	}
+}
+
+// VendorModels returns a copy of the wake words the unit's own Amazon engine offers.
+func (l *Library) VendorModels() []Model {
+	l.muVendor.Lock()
+	defer l.muVendor.Unlock()
+	if len(l.vendor) == 0 {
+		return nil
+	}
+	out := make([]Model, len(l.vendor))
+	for i, w := range l.vendor {
+		w.Languages = slices.Clone(w.Languages)
+		out[i] = w
+	}
+	return out
+}
+
 // AssistantModels returns every wake word available for the assistant slots (Wake word 1 and 2):
-// disk models from Ours followed by live add-on wake words whose ids do not collide with disk ones.
+// disk models from Ours, then the unit's own Amazon engine's words, then live add-on wake words, each
+// only where its id does not collide with one before it.
 func (l *Library) AssistantModels() []Model {
 	ours := l.Ours()
+	vendor := l.VendorModels()
 	addons := l.AddonModels()
-	if len(addons) == 0 {
+	if len(addons) == 0 && len(vendor) == 0 {
 		return ours
 	}
 	seen := make(map[string]bool, len(ours))
 	for _, m := range ours {
 		seen[m.ID] = true
 	}
-	out := make([]Model, 0, len(ours)+len(addons))
+	out := make([]Model, 0, len(ours)+len(vendor)+len(addons))
 	out = append(out, ours...)
+	for _, m := range vendor {
+		if seen[m.ID] {
+			continue
+		}
+		seen[m.ID] = true
+		out = append(out, m)
+	}
 	for _, m := range addons {
 		if seen[m.ID] {
 			continue
@@ -227,7 +280,7 @@ func (l *Library) AssistantModels() []Model {
 func (l *Library) Offered(offers []esphome.ExternalWakeWord) {
 	next := make(map[string]esphome.ExternalWakeWord, len(offers))
 	for _, o := range offers {
-		if strings.HasPrefix(o.ID, AddonPrefix) {
+		if reservedID(o.ID) {
 			continue
 		}
 		next[o.ID] = o
@@ -243,24 +296,25 @@ func (l *Library) Offered(offers []esphome.ExternalWakeWord) {
 //
 // A phrase appears once. Home Assistant keys its wake word selects by phrase rather than by id, so two
 // entries saying "Glados" collapse to whichever came last, and if the survivor is not the one that is
-// active the select shows nothing. Ours are laid down first, then add-on words (which never shadow a
-// disk word), and then offers from Home Assistant.
+// active the select shows nothing. Ours are laid down first, then the unit's own Amazon engine's words,
+// then add-on words (neither ever shadows a disk word), and then offers from Home Assistant.
 //
 // Being left out only affects what Home Assistant displays. Every offer keeps its URL in the map above,
 // because Home Assistant selects by id and can ask for one it was never shown.
 func (l *Library) Advertise() ([]esphome.WakeWord, int) {
 	ours := l.Ours()
+	vendor := l.VendorModels()
 	addons := l.AddonModels()
 
-	words := make([]esphome.WakeWord, 0, len(ours)+len(addons))
-	taken := make(map[string]bool, len(ours)+len(addons))
-	seenID := make(map[string]bool, len(ours)+len(addons))
+	words := make([]esphome.WakeWord, 0, len(ours)+len(vendor)+len(addons))
+	taken := make(map[string]bool, len(ours)+len(vendor)+len(addons))
+	seenID := make(map[string]bool, len(ours)+len(vendor)+len(addons))
 	for _, m := range ours {
 		words = append(words, esphome.WakeWord{ID: m.ID, Phrase: m.Phrase, TrainedLanguages: m.Languages})
 		taken[m.Phrase] = true
 		seenID[m.ID] = true
 	}
-	for _, m := range addons {
+	for _, m := range append(vendor, addons...) {
 		if seenID[m.ID] || taken[m.Phrase] {
 			continue
 		}
@@ -271,7 +325,7 @@ func (l *Library) Advertise() ([]esphome.WakeWord, int) {
 
 	var shadowed int
 	for _, o := range l.sorted() {
-		if strings.HasPrefix(o.ID, AddonPrefix) {
+		if reservedID(o.ID) {
 			continue
 		}
 		if taken[o.Phrase] {
@@ -314,7 +368,7 @@ func (l *Library) Ensure(ids []string) []Model {
 
 	var fetched bool
 	for _, id := range ids {
-		if id == "" || strings.HasPrefix(id, AddonPrefix) {
+		if id == "" || reservedID(id) {
 			continue
 		}
 		o := l.offer(id)

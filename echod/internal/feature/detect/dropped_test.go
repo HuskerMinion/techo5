@@ -94,3 +94,25 @@ func TestADroppedWakeWordIsPutBackOnceAndThenHeld(t *testing.T) {
 		t.Errorf("a failure long after was not put back: %d", len(scheduled))
 	}
 }
+
+// A vendor word given up on shows the engine's reason and is not put back by itself.
+func TestAVendorWordDropShowsItsReasonAndStaysOut(t *testing.T) {
+	var scheduled int
+	was := later
+	later = func(time.Duration, func()) { scheduled++ }
+	t.Cleanup(func() { later = was })
+
+	d := &Detect{wakeProblem: newWakeProblemEntity()}
+	d.setWakeProblem(nil)
+	vendorWhy.Store("vendor_alexa", "this unit's Fire OS has no Amazon wake engine")
+	d.wakeDropped(1, "vendor_alexa", time.Now())
+	if scheduled != 0 {
+		t.Errorf("put back %d times", scheduled)
+	}
+	if got := d.wakeProblem.Get(); !strings.Contains(got, "Wake word 2 (vendor_alexa): this unit's Fire OS has no Amazon wake engine") {
+		t.Errorf("problem says %q", got)
+	}
+	if _, ok := vendorDropReason("vendor_alexa"); ok {
+		t.Error("reason kept after it was shown")
+	}
+}

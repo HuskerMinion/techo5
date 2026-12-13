@@ -131,8 +131,8 @@ func CheckOwn(manifestJSON, model []byte) (Model, error) {
 	}
 
 	id := OwnID(phrase)
-	if strings.HasPrefix(id, AddonPrefix) {
-		return Model{}, fmt.Errorf("the wake word id %q starts with %q, which is reserved for add-ons", id, AddonPrefix)
+	if reservedID(id) {
+		return Model{}, fmt.Errorf("the wake word id %q starts with %q or %q, which are reserved for add-ons and the vendor engine", id, AddonPrefix, VendorPrefix)
 	}
 
 	if _, err := microInput(model); err != nil {

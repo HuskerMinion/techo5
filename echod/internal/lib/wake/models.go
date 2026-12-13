@@ -33,6 +33,15 @@ const (
 // pkg/addonapi.WakePrefix). Built-in, uploaded, and Home Assistant custom wake words never use it.
 const AddonPrefix = "addon_"
 
+// VendorPrefix is the wake word id prefix reserved for the unit's own Amazon engine (KindVendor).
+// Nothing uploaded or offered by Home Assistant may use it, so no model can pose as that engine.
+const VendorPrefix = "vendor_"
+
+// reservedID is whether an id belongs to an add-on or to the vendor engine, never to a model file.
+func reservedID(id string) bool {
+	return strings.HasPrefix(id, AddonPrefix) || strings.HasPrefix(id, VendorPrefix)
+}
+
 // Kind is which engine runs a wake word.
 type Kind string
 
@@ -42,6 +51,9 @@ const (
 	// KindAddon is a wake word detected by a running add-on over the mic1 stream rather than by
 	// TECHO5's own local TFLite engine.
 	KindAddon Kind = "addon"
+	// KindVendor is a wake word heard by the unit's own copy of Amazon's engine (Pryon), adopted from
+	// its Fire OS and run in the vendorwake sandbox. Dots only; nothing of Amazon's ships with TECHO5.
+	KindVendor Kind = "vendor"
 )
 
 type Model struct {

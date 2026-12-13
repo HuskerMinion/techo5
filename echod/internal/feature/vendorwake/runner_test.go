@@ -1,0 +1,157 @@
+package vendorwake
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/HuskerMinion/techo5/echod/internal/feature/vendorwake/sandbox"
+)
+
+// adoptedStore makes a store that already holds the en-US manifest.
+func adoptedStore(t *testing.T) string {
+	t.Helper()
+	store := t.TempDir()
+	m, _ := sandbox.DefaultManifest(Locale)
+	p := filepath.Join(store, DirName, filepath.FromSlash(strings.TrimPrefix(m, "/")))
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte("m"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return store
+}
+
+type fakeHelper struct {
+	mu     sync.Mutex
+	frames int
+	lines  chan sandbox.Detection
+	closed bool
+}
+
+func (f *fakeHelper) Write(pcm []int16) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.frames++
+	return nil
+}
+func (f *fakeHelper) Lines() <-chan sandbox.Detection { return f.lines }
+func (f *fakeHelper) Close() error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.closed = true
+	return nil
+}
+
+func swap[T any](t *testing.T, p *T, v T) {
+	old := *p
+	*p = v
+	t.Cleanup(func() { *p = old })
+}
+
+func eventually(t *testing.T, what string, ok func() bool) {
+	t.Helper()
+	for end := time.Now().Add(3 * time.Second); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+		if ok() {
+			return
+		}
+	}
+	t.Fatal(what)
+}
+
+// A unit whose Fire OS has no engine gives up with a reason for the owner, and never spawns.
+func TestRunnerAdoptFailureIsReported(t *testing.T) {
+	swap(t, &adoptRun, func(context.Context, string) (string, int, error) { return "no engine\n", 6, nil })
+	swap(t, &spawn, func(context.Context, string, string) (helper, error) {
+		t.Error("spawned without an adopted engine")
+		return nil, errors.New("no")
+	})
+	r := Start(t.TempDir(), Locale)
+	defer r.Stop()
+	eventually(t, "no failure reported", func() bool { _, ok := r.Failed(); return ok })
+	if msg, _ := r.Failed(); !strings.Contains(msg, "no Amazon wake engine") {
+		t.Errorf("reason %q", msg)
+	}
+}
+
+// Adopting succeeds when the script leaves the manifest; a script that says 0 but leaves none fails.
+func TestEnsureAdopted(t *testing.T) {
+	store := t.TempDir()
+	swap(t, &adoptRun, func(context.Context, string) (string, int, error) { return "", 0, nil })
+	if err := EnsureAdopted(context.Background(), store, Locale); err == nil {
+		t.Fatal("no manifest after adopting: want an error")
+	}
+	calls := 0
+	swap(t, &adoptRun, func(context.Context, string) (string, int, error) { calls++; return "", 0, nil })
+	if err := EnsureAdopted(context.Background(), adoptedStore(t), Locale); err != nil || calls != 0 {
+		t.Fatalf("already adopted: err=%v calls=%d", err, calls)
+	}
+}
+
+// Frames reach the helper; an accepted detection is heard once, a turned-down candidate never.
+func TestRunnerFeedsAndHears(t *testing.T) {
+	fh := &fakeHelper{lines: make(chan sandbox.Detection, 4)}
+	swap(t, &spawn, func(context.Context, string, string) (helper, error) { return fh, nil })
+	r := Start(adoptedStore(t), Locale)
+	defer r.Stop()
+	eventually(t, "frames never reached the helper", func() bool {
+		r.Feed(make([]int16, 320))
+		fh.mu.Lock()
+		defer fh.mu.Unlock()
+		return fh.frames > 0
+	})
+	fh.lines <- sandbox.Detection{Keyword: "ALEXA", Type: 0}
+	time.Sleep(50 * time.Millisecond)
+	if r.Heard() {
+		t.Fatal("a turned-down candidate was heard")
+	}
+	fh.lines <- sandbox.Detection{Keyword: "ALEXA", Type: 2}
+	eventually(t, "accepted detection not heard", r.Heard)
+	if r.Heard() {
+		t.Error("heard twice for one detection")
+	}
+}
+
+// A helper that keeps stopping is restarted with a pause, then given up on after crashCap stops.
+func TestRunnerGivesUpAfterCrashes(t *testing.T) {
+	swap(t, &backoffMin, time.Millisecond)
+	swap(t, &backoffMax, 4*time.Millisecond)
+	var mu sync.Mutex
+	spawns := 0
+	swap(t, &spawn, func(context.Context, string, string) (helper, error) {
+		mu.Lock()
+		spawns++
+		mu.Unlock()
+		lines := make(chan sandbox.Detection)
+		close(lines) // ends at once, as a crashed helper's output does
+		return &fakeHelper{lines: lines}, nil
+	})
+	r := Start(adoptedStore(t), Locale)
+	defer r.Stop()
+	eventually(t, "never gave up", func() bool { _, ok := r.Failed(); return ok })
+	mu.Lock()
+	defer mu.Unlock()
+	if spawns != crashCap {
+		t.Errorf("spawned %d times, want %d", spawns, crashCap)
+	}
+}
+
+// Feed never blocks, however far behind the engine is.
+func TestRunnerFeedNeverBlocks(t *testing.T) {
+	swap(t, &adoptRun, func(ctx context.Context, _ string) (string, int, error) { <-ctx.Done(); return "", 1, nil })
+	r := Start(t.TempDir(), Locale)
+	defer r.Stop()
+	start := time.Now()
+	for i := 0; i < 10*frameQueue; i++ {
+		r.Feed(make([]int16, 320))
+	}
+	if time.Since(start) > time.Second || r.dropped.Load() == 0 {
+		t.Fatalf("took %v, dropped %d", time.Since(start), r.dropped.Load())
+	}
+}

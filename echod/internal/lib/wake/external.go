@@ -11,7 +11,6 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"strings"
 	"time"
 
 	esphome "github.com/ygelfand/go-esphome-device"
@@ -36,7 +35,7 @@ const fetchTimeout = 30 * time.Second
 
 // Have reports whether the offered model is already on disk and is the one being offered.
 func Have(dir string, o esphome.ExternalWakeWord) bool {
-	if !safename.OK(o.ID) || strings.HasPrefix(o.ID, AddonPrefix) {
+	if !safename.OK(o.ID) || reservedID(o.ID) {
 		return false
 	}
 
@@ -49,8 +48,8 @@ func Have(dir string, o esphome.ExternalWakeWord) bool {
 
 // Adopt downloads a model unless it is already there, and returns it ready to load.
 func Adopt(ctx context.Context, dir string, o esphome.ExternalWakeWord) (Model, error) {
-	if strings.HasPrefix(o.ID, AddonPrefix) {
-		return Model{}, fmt.Errorf("wake: %q uses the %q prefix reserved for add-ons", o.ID, AddonPrefix)
+	if reservedID(o.ID) {
+		return Model{}, fmt.Errorf("wake: %q uses a prefix reserved for add-ons (%q) or the vendor engine (%q)", o.ID, AddonPrefix, VendorPrefix)
 	}
 	if !safename.OK(o.ID) {
 		return Model{}, fmt.Errorf("wake: %q is not a name a model can be kept under", o.ID)

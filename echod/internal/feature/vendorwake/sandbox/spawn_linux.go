@@ -521,9 +521,6 @@ func (h *Helper) Write(pcm []int16) error {
 // writeTimeout bounds one Write to a helper that has stopped reading its stdin.
 const writeTimeout = 200 * time.Millisecond
 
-// ErrHelperStalled is Write's answer when the helper did not take a frame within writeTimeout.
-var ErrHelperStalled = errors.New("vendor-wake helper is not reading audio; frame dropped")
-
 // Lines returns the channel of parsed KW detections from the helper.
 // The channel closes once the helper's stdout reaches EOF.
 func (h *Helper) Lines() <-chan Detection {

@@ -110,3 +110,16 @@ func TestChooseFallbackWakeWordSticksWhileHAEchoKeepsAddon(t *testing.T) {
 		t.Fatalf("after explicit ChooseWakeWord, slot 1 = %+v, want offline add-on choice preserved", sw)
 	}
 }
+
+// A fresh device never falls back to the vendor engine's word: that would copy Amazon's engine from
+// Fire OS without the owner choosing it.
+func TestFallbackSkipsTheVendorWord(t *testing.T) {
+	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	vendor := wake.Model{ID: wake.VendorPrefix + "alexa", Phrase: "Alexa (Amazon's engine)", Kind: wake.KindVendor}
+	if got := activeWakeWords([]wake.Model{vendor, {ID: "hey_jarvis", Phrase: "jarvis"}}, wakeword.Slots); len(got) != 1 || got[0] != "hey_jarvis" {
+		t.Errorf("fallback = %v, want hey_jarvis", got)
+	}
+	if got := activeWakeWords([]wake.Model{vendor}, wakeword.Slots); len(got) != 0 {
+		t.Errorf("fallback with only the vendor word = %v, want none", got)
+	}
+}

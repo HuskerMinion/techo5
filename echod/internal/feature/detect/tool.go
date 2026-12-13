@@ -55,6 +55,8 @@ func EngineName(k wake.Kind) string {
 		return "an openWakeWord"
 	case wake.KindAddon:
 		return "an add-on's"
+	case wake.KindVendor:
+		return "Amazon's"
 	}
 	return "a microWakeWord"
 }

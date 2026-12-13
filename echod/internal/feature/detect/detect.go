@@ -19,6 +19,7 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/feature/ring"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/takes"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/talkback"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/vendorwake"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/voice"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/wakeword"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/led"
@@ -532,7 +533,14 @@ func (d *Detect) selected() {
 
 func (d *Detect) Name() string { return "wake" }
 
-func (d *Detect) Start(ctx context.Context) error { return d.engine.Start(ctx) }
+func (d *Detect) Start(ctx context.Context) error {
+	// The unit's own Amazon engine is offered where the image can run it (the Dots), before the saved
+	// choices load, so a unit that chose it gets it back after a restart.
+	if vendorwake.Offerable() {
+		wake.Lib().SetVendorWords([]wake.Model{vendorwake.Word()})
+	}
+	return d.engine.Start(ctx)
+}
 
 func (d *Detect) Run(ctx context.Context) error {
 	// The clip sender runs for as long as the engine does, and is let go of with it.

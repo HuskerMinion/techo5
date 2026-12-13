@@ -1,0 +1,84 @@
+package detect
+
+import (
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/HuskerMinion/techo5/echod/internal/hardware/mic"
+	"github.com/HuskerMinion/techo5/echod/internal/lib/wake"
+)
+
+type fakeVendor struct {
+	fed     atomic.Int64
+	heard   atomic.Bool
+	why     atomic.Pointer[string]
+	stopped atomic.Bool
+}
+
+func (f *fakeVendor) Feed([]int16) { f.fed.Add(1) }
+func (f *fakeVendor) Heard() bool  { return f.heard.Swap(false) }
+func (f *fakeVendor) Stop()        { f.stopped.Store(true) }
+func (f *fakeVendor) Failed() (string, bool) {
+	if p := f.why.Load(); p != nil {
+		return *p, true
+	}
+	return "", false
+}
+
+func useFakeVendor(t *testing.T) *fakeVendor {
+	fv := &fakeVendor{}
+	was := startVendor
+	startVendor = func(wake.Model) vendorRunner { return fv }
+	t.Cleanup(func() { startVendor = was })
+	return fv
+}
+
+// An acceptance from the unit's own Amazon engine fires the slot once through the normal engine path,
+// with nothing in between counted as a near miss; feeding goes on every frame.
+func TestVendorWordFiresThroughEngine(t *testing.T) {
+	fv := useFakeVendor(t)
+	e := New(2, mic.New())
+	t.Cleanup(func() { _ = e.Close() })
+	if err := e.Use(0, wake.Model{ID: "vendor_alexa", Phrase: "Alexa (Amazon's engine)", Kind: wake.KindVendor}); err != nil {
+		t.Fatal(err)
+	}
+	e.Threshold = func(int) float64 { return 0.97 }
+	frame := make([]int16, mic.FrameSamples)
+	for i := 0; i < 5; i++ {
+		e.score(frame, e.source)
+	}
+	if p, _ := e.Detection(0); p != 0 {
+		t.Fatalf("fired with nothing heard: %v", p)
+	}
+	fv.heard.Store(true)
+	e.score(frame, e.source)
+	if p, c := e.Detection(0); p != 1 || c != 0.97 {
+		t.Fatalf("Detection = (%v, %v), want (1, 0.97)", p, c)
+	}
+	if fv.fed.Load() != 6 {
+		t.Errorf("fed %d frames, want 6", fv.fed.Load())
+	}
+}
+
+// An engine that was given up on (no Fire OS engine, or crashing) leaves its slot, and is stopped.
+func TestVendorWordFailureClearsSlot(t *testing.T) {
+	fv := useFakeVendor(t)
+	e := New(2, mic.New())
+	t.Cleanup(func() { _ = e.Close() })
+	if err := e.Use(1, wake.Model{ID: "vendor_alexa", Kind: wake.KindVendor}); err != nil {
+		t.Fatal(err)
+	}
+	why := "this unit's Fire OS has no Amazon wake engine"
+	fv.why.Store(&why)
+	e.score(make([]int16, mic.FrameSamples), e.source)
+	if e.slots[1].loaded {
+		t.Fatal("slot still holds a failed vendor word")
+	}
+	for end := time.Now().Add(3 * time.Second); !fv.stopped.Load() && time.Now().Before(end); {
+		time.Sleep(5 * time.Millisecond) // Stop runs off the audio path
+	}
+	if !fv.stopped.Load() {
+		t.Error("failed engine not stopped")
+	}
+}

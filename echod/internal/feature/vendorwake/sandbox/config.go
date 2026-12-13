@@ -88,6 +88,9 @@ const (
 	maxKeywordLen       = 32
 )
 
+// ErrHelperStalled is Helper.Write's answer when the helper did not take a frame in time.
+var ErrHelperStalled = errors.New("vendor-wake helper is not reading audio; frame dropped")
+
 // ErrInvalidKeyword reports a KW line whose keyword token is outside [A-Z0-9_]{1,32}.
 var ErrInvalidKeyword = errors.New("invalid KW keyword")
 

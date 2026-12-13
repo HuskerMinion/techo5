@@ -37,6 +37,12 @@ func (d *Detect) dropped(slot int, id string) {
 }
 
 func (d *Detect) wakeDropped(slot int, id string, now time.Time) {
+	// The unit's own Amazon engine is not put back by itself: what stopped it (no engine in Fire OS, or
+	// one that keeps crashing) is not fixed by trying again, and trying again would copy from Fire OS again.
+	if why, ok := vendorDropReason(id); ok {
+		d.addWakeProblem(fmt.Sprintf("Wake word %d (%s): %s; choose it again to retry, or choose another word", slot+1, id, why))
+		return
+	}
 	d.dropMu.Lock()
 	last, again := d.lastDrop[id]
 	if d.lastDrop == nil {

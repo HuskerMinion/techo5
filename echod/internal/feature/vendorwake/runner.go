@@ -1,0 +1,301 @@
+package vendorwake
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/HuskerMinion/techo5/echod/internal/feature/vendorwake/sandbox"
+	"github.com/HuskerMinion/techo5/echod/internal/lib/wake"
+)
+
+// The wake word the unit's own Amazon engine offers. It is a choice of its own beside our "Alexa"
+// (owner, 2026-12-13): the same word, heard by Amazon's engine instead of our model, until it is
+// measured better and becomes the default.
+const (
+	WordID     = wake.VendorPrefix + "alexa"
+	WordPhrase = "Alexa (Amazon's engine)"
+
+	// Locale is the keyword model set the helper loads. The sandbox only knows en-US's for now.
+	Locale = "en-US"
+
+	// StoreDir is the Dots' device store, where the boot script and AdoptScript put the adopted engine.
+	StoreDir = "/store/techo5"
+
+	// AdoptScript is the board's own script that mounts its Fire OS system read-only, adopts the engine
+	// into StoreDir and unmounts again (techo5-dot rootfs). Only Dot images have it.
+	AdoptScript = "/usr/local/sbin/techo5-vendor-wake-adopt"
+)
+
+// Word is the wake word Model for the vendor engine.
+func Word() wake.Model {
+	return wake.Model{ID: WordID, Phrase: WordPhrase, Languages: []string{"en"}, Kind: wake.KindVendor}
+}
+
+// Offerable is whether this image can run the vendor engine at all: the helper, its launcher and the
+// board's adopt script are all there. Whether the unit's Fire OS has the engine is found out when
+// somebody chooses the word (EnsureAdopted), not before, so no unit copies it unasked.
+func Offerable() bool {
+	for _, p := range []string{sandbox.DefaultHelperPath, sandbox.DefaultExecPath, AdoptScript} {
+		if st, err := os.Stat(p); err != nil || !st.Mode().IsRegular() {
+			return false
+		}
+	}
+	return true
+}
+
+// Adopted is whether the store already holds the engine and the locale's keyword models.
+func Adopted(store, locale string) bool {
+	m, err := sandbox.DefaultManifest(locale)
+	if err != nil {
+		return false
+	}
+	st, err := os.Lstat(filepath.Join(store, DirName, filepath.FromSlash(strings.TrimPrefix(m, "/"))))
+	return err == nil && st.Mode().IsRegular()
+}
+
+// adoptRun runs AdoptScript; a test replaces it.
+var adoptRun = func(ctx context.Context, locale string) (string, int, error) {
+	cmd := exec.CommandContext(ctx, AdoptScript, "--locales", locale)
+	var out bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &out
+	err := cmd.Run()
+	code := 0
+	var ee *exec.ExitError
+	if errors.As(err, &ee) {
+		code, err = ee.ExitCode(), nil
+	}
+	return out.String(), code, err
+}
+
+// EnsureAdopted copies the engine from the unit's own Fire OS into the store when it is not there yet
+// (owner, 2026-12-13: on choosing the word, with no restart; only units that choose it pay the write).
+// The error is worded for the owner.
+func EnsureAdopted(ctx context.Context, store, locale string) error {
+	if Adopted(store, locale) {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
+	defer cancel()
+	out, code, err := adoptRun(ctx, locale)
+	if err != nil {
+		return fmt.Errorf("Amazon's engine could not be copied from Fire OS: %w", err)
+	}
+	switch code {
+	case 0:
+	case 5:
+		return errors.New("this unit has no Fire OS left to take Amazon's engine from")
+	case 6:
+		return errors.New("this unit's Fire OS has no Amazon wake engine")
+	case 4:
+		return errors.New("Amazon's engine is already being copied; try again in a minute")
+	default:
+		return fmt.Errorf("Amazon's engine could not be copied from Fire OS (code %d): %s", code, lastLine(out))
+	}
+	if !Adopted(store, locale) {
+		return fmt.Errorf("Amazon's engine was copied, but without the %s keyword models", locale)
+	}
+	return nil
+}
+
+func lastLine(s string) string {
+	s = strings.TrimSpace(s)
+	if i := strings.LastIndexByte(s, '\n'); i >= 0 {
+		s = s[i+1:]
+	}
+	if len(s) > 200 {
+		s = s[:200]
+	}
+	return s
+}
+
+// helper is what Runner needs of a running sandboxed helper; a test replaces it.
+type helper interface {
+	Write(pcm []int16) error
+	Lines() <-chan sandbox.Detection
+	Close() error
+}
+
+// spawn starts one sandboxed helper; a test replaces it.
+var spawn = func(ctx context.Context, store, locale string) (helper, error) {
+	manifest, err := sandbox.DefaultManifest(locale)
+	if err != nil {
+		return nil, err
+	}
+	return sandbox.Spawn(ctx, sandbox.Config{
+		Store:      store,
+		HelperPath: sandbox.DefaultHelperPath,
+		Manifest:   manifest,
+		UID:        sandbox.DefaultUID,
+		GID:        sandbox.DefaultGID,
+		Logger:     slog.Default().With("engine", "vendor"),
+	})
+}
+
+// Restart policy: a helper that stops is started again after a growing pause; crashCap stops in
+// crashWindow and the engine is given up on (the word falls back to being unloaded, with the reason
+// logged), which also caps what a crashing helper can write to the log over restarts.
+const (
+	crashCap    = 5
+	crashWindow = 10 * time.Minute
+
+	// frameQueue is how many frames wait for the helper before the newest are dropped: the audio path
+	// never waits on it.
+	frameQueue = 64
+)
+
+// The pause before a restart doubles from backoffMin to backoffMax (variables for tests).
+var backoffMin, backoffMax = time.Second, time.Minute
+
+// Runner keeps one vendor engine running for the detect engine: adopted if need be, sandboxed,
+// restarted when it stops. Feed and Heard never block.
+type Runner struct {
+	store, locale string
+	frames        chan []int16
+	heard         atomic.Bool
+	dropped       atomic.Uint64
+	failure       atomic.Pointer[string]
+	cancel        context.CancelFunc
+	done          chan struct{}
+	pool          sync.Pool
+}
+
+// Start begins adopting (when needed) and running the engine in the background.
+func Start(store, locale string) *Runner {
+	ctx, cancel := context.WithCancel(context.Background())
+	r := &Runner{store: store, locale: locale, frames: make(chan []int16, frameQueue), cancel: cancel, done: make(chan struct{})}
+	go r.run(ctx)
+	return r
+}
+
+// Feed hands one frame of 16 kHz mono audio to the engine, or drops it when the engine is behind.
+func (r *Runner) Feed(frame []int16) {
+	var buf []int16
+	if p, ok := r.pool.Get().(*[]int16); ok && cap(*p) >= len(frame) {
+		buf = (*p)[:len(frame)]
+	} else {
+		buf = make([]int16, len(frame))
+	}
+	copy(buf, frame)
+	select {
+	case r.frames <- buf:
+	default:
+		r.dropped.Add(1)
+		r.pool.Put(&buf)
+	}
+}
+
+// Heard is whether the engine accepted the word since the last call.
+func (r *Runner) Heard() bool { return r.heard.Swap(false) }
+
+// Failed is why the engine was given up on, once it has been.
+func (r *Runner) Failed() (string, bool) {
+	if p := r.failure.Load(); p != nil {
+		return *p, true
+	}
+	return "", false
+}
+
+// Stop ends the engine and waits for it.
+func (r *Runner) Stop() {
+	r.cancel()
+	<-r.done
+}
+
+func (r *Runner) fail(msg string) {
+	slog.Error("vendor wake: given up", "reason", msg)
+	r.failure.Store(&msg)
+}
+
+func (r *Runner) run(ctx context.Context) {
+	defer close(r.done)
+	if err := EnsureAdopted(ctx, r.store, r.locale); err != nil {
+		if ctx.Err() == nil {
+			r.fail(err.Error())
+		}
+		return
+	}
+	var crashes []time.Time
+	pause := backoffMin
+	for ctx.Err() == nil {
+		started := time.Now()
+		err := r.once(ctx)
+		if ctx.Err() != nil {
+			return
+		}
+		now := time.Now()
+		if now.Sub(started) > crashWindow {
+			crashes, pause = nil, backoffMin
+		}
+		kept := crashes[:0]
+		for _, c := range crashes {
+			if now.Sub(c) < crashWindow {
+				kept = append(kept, c)
+			}
+		}
+		crashes = append(kept, now)
+		if len(crashes) >= crashCap {
+			r.fail(fmt.Sprintf("Amazon's engine stopped %d times in %v (last: %v)", len(crashes), crashWindow, err))
+			return
+		}
+		slog.Warn("vendor wake: the engine stopped; starting it again", "err", err, "in", pause)
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(pause):
+		}
+		pause = min(pause*2, backoffMax)
+	}
+}
+
+// once runs one helper until it stops or ctx ends, and says why it stopped.
+func (r *Runner) once(ctx context.Context) error {
+	h, err := spawn(ctx, r.store, r.locale)
+	if err != nil {
+		return err
+	}
+	defer h.Close()
+	// Frames queued while no helper ran are stale.
+	for len(r.frames) > 0 {
+		<-r.frames
+	}
+	lines := h.Lines()
+	stalls := 0
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case d, ok := <-lines:
+			if !ok {
+				return errors.New("the helper ended its output")
+			}
+			// Type 2 is an accepted detection; 0 is a candidate the engine turned down.
+			if d.Type == 2 {
+				r.heard.Store(true)
+			}
+		case f := <-r.frames:
+			err := h.Write(f)
+			r.pool.Put(&f)
+			switch {
+			case err == nil:
+				stalls = 0
+			case errors.Is(err, sandbox.ErrHelperStalled):
+				// A stalled frame is dropped; a helper that stays stalled is started again.
+				if stalls++; stalls >= 10 {
+					return err
+				}
+			default:
+				return err
+			}
+		}
+	}
+}
