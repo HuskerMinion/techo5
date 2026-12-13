@@ -63,6 +63,12 @@ show/settings-sound-show8.png
 show/settings-connections-show8.png
 show/color-sheet-colors.png
 show/climate-sheet-den-1280.png
+show/alarm-sheet-no-key.png
+show/alarm-sheet-locked.png
+show/alarm-sheet-keypad.png
+show/alarm-sheet-triggered.png
+show/alarm-sheet-armed.png
+show/alarm-sheet-disarmed.png
 show/camera-buttons-show8.png
 show/camera-talk-show8.png
 show/camera-captioned-show8.png
