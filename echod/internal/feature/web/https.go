@@ -193,8 +193,8 @@ func (f *Feature) serveTLS(want bool, mux http.Handler, listen func() (net.Liste
 		go func() {
 			if err := srv.ServeTLS(ln, "", ""); err != nil && !errors.Is(err, http.ErrServerClosed) {
 				slog.Error("web port over TLS: the server stopped, so the setup page stays plain HTTP until it is started again", "err", err)
+				f.tlsDead.Store(srv) // the next round starts it afresh (serveTLS); stored first, for doorCheck
 				tlsState.set(false, TLSPortInUse)
-				f.tlsDead.Store(srv) // the next round starts it afresh (serveTLS)
 			}
 		}()
 		f.doorClosed = false
@@ -238,10 +238,16 @@ func (f *Feature) doorCheck() {
 		return
 	}
 	f.doorFailed = false
-	if f.tlsSrv != nil && f.tlsDead.Load() == f.tlsSrv {
+	dead := func() bool { return f.tlsSrv != nil && f.tlsDead.Load() == f.tlsSrv }
+	if dead() {
 		return // the server stopped while the door was being opened: not ready, the next round starts it
 	}
 	tlsState.set(true, "")
+	// The server may stop between the look above and the set: it stores tlsDead before it says not
+	// ready, so a stop that the set just overwrote is seen here and said again.
+	if dead() {
+		tlsState.set(false, TLSPortInUse)
+	}
 }
 
 // closeDoor shuts the firewall's door once, until it is next opened.
