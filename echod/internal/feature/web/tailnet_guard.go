@@ -126,7 +126,7 @@ func (f *Feature) guardTailnet() {
 	for i, t := range doorTools {
 		list, g := lists[i], &f.guard[i]
 		key := strings.Join(list, ",")
-		if g.built && key == g.key && (len(list) == 0 || guardFirst(t)) {
+		if g.built && key == g.key && (len(list) == 0 || guardDropsIn(t, list) && guardFirst(t)) {
 			in = appendAddrs(in, list)
 			continue
 		}
@@ -205,15 +205,31 @@ func guardBuild(t string, list []string) error {
 	return nil
 }
 
+// guardDropsIn is whether the chain still drops for each of list's addresses, as guardBuild made it:
+// a flushed chain (iptables -F) keeps its jump and lets everything through, so the jump alone is not
+// the guard.
+func guardDropsIn(t string, list []string) bool {
+	for _, s := range list {
+		a, err := netip.ParseAddr(s)
+		if err != nil {
+			return false
+		}
+		rules := guardRules(a)
+		if doorRun(t, append([]string{"-C", guardChain}, rules[len(rules)-1]...)...) != nil {
+			return false
+		}
+	}
+	return true
+}
+
 // guardFirst makes the guard's jump the first rule of INPUT, and the only copy of it, and reports whether
-// it is. The rules are read (iptables -S); where they cannot be, the jump's being there at all is what
-// is looked for.
+// it is. The rules are read (iptables -S); where they cannot be, where the jump is cannot be told, and
+// it is not counted as first: the round builds the guard again, which inserts it at the top.
 func guardFirst(tool string) bool {
 	jump := "-A INPUT -j " + guardChain
 	rules := inputRules(tool)
 	if rules == nil {
-		return doorRun(tool, "-C", "INPUT", "-j", guardChain) == nil ||
-			doorRun(tool, "-I", "INPUT", "1", "-j", guardChain) == nil
+		return false
 	}
 	if len(rules) == 0 || rules[0] != jump {
 		if err := doorRun(tool, "-I", "INPUT", "1", "-j", guardChain); err != nil {

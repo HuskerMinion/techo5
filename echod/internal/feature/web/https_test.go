@@ -18,6 +18,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -924,5 +925,49 @@ func TestTLSPortClosesAfterTheResponseInFlight(t *testing.T) {
 	}
 	if f.tlsSrv != nil || f.tlsDead.Load() != nil {
 		t.Errorf("after the shutdown: server %v, dead %v", f.tlsSrv, f.tlsDead.Load())
+	}
+}
+
+// A guard chain emptied under its jump (iptables -F) is built again at the next round, and so is one
+// whose INPUT cannot be read, where the jump's place cannot be told.
+func TestTailnetGuardRebuildsAFlushedChain(t *testing.T) {
+	oldOn, oldAddrs := doorOn, guardAddrs
+	defer func() { doorOn, guardAddrs = oldOn, oldAddrs; guarded.Store(nil) }()
+	doorOn = func() bool { return true }
+	guardAddrs = func() []netip.Addr {
+		return []netip.Addr{netip.MustParseAddr("100.64.0.9"), netip.MustParseAddr("fd7a:115c:a1e0::9")}
+	}
+	ft := newFakeTables()
+	ft.install(t)
+	f := &Feature{poke: make(chan struct{}, 1)}
+	f.guardTailnet()
+	drop4, drop6 := "-d 100.64.0.9/32 -j DROP", "-d fd7a:115c:a1e0::9/128 -j DROP"
+	has := func(tool, rule string) bool { return slices.Contains(ft.chains[tool+" TECHO5-TSGUARD"], rule) }
+	if !has("iptables-legacy", drop4) || !has("ip6tables-legacy", drop6) {
+		t.Fatalf("not built: %v", ft.chains)
+	}
+	ft.chains["iptables-legacy TECHO5-TSGUARD"] = []string{} // iptables -F TECHO5-TSGUARD
+	ft.calls = nil
+	f.guardTailnet()
+	if !has("iptables-legacy", drop4) {
+		t.Errorf("the flushed chain was not built again: %v", ft.chains["iptables-legacy TECHO5-TSGUARD"])
+	}
+	for _, c := range ft.calls {
+		if strings.HasPrefix(c, "ip6tables-legacy -A") {
+			t.Errorf("the IPv6 guard, in place, was redone: %q", c)
+		}
+	}
+	// INPUT unreadable: built again, not taken on the jump's being there somewhere.
+	doorOutput = func(string, ...string) (string, error) { return "", io.ErrClosedPipe }
+	ft.calls = nil
+	f.guardTailnet()
+	rebuilt := false
+	for _, c := range ft.calls {
+		if c == "iptables-legacy -I INPUT 1 -j TECHO5-TSGUARD" {
+			rebuilt = true
+		}
+	}
+	if !rebuilt || ft.first("iptables-legacy") != "-A INPUT -j TECHO5-TSGUARD" || !has("iptables-legacy", drop4) {
+		t.Errorf("not built again with INPUT unreadable: %v", ft.calls)
 	}
 }
