@@ -446,5 +446,11 @@ int main(int argc, char **argv) {
 
     say("END %llu\n", (unsigned long long)total);
     sleep(1); /* Allow final asynchronous callbacks to flush before exit. */
-    return 0;
+    if (!dead) {
+        DecDel(dec);
+    }
+    /* _exit: the library's static destructors would otherwise abort ("destruction with joinable worker
+     * thread") after the stream has ended cleanly. */
+    fflush(NULL);
+    _exit(0);
 }

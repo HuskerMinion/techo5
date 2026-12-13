@@ -83,6 +83,7 @@ func TestARMSyscallNumbersMatchUnix(t *testing.T) {
 		{"clock_getres", armSysClockGetres, unix.SYS_CLOCK_GETRES},
 		{"clock_nanosleep", armSysClockNanosleep, unix.SYS_CLOCK_NANOSLEEP},
 		{"fstatfs64", armSysFstatfs64, unix.SYS_FSTATFS64},
+		{"getcwd", armSysGetcwd, unix.SYS_GETCWD},
 		{"tgkill", armSysTgkill, unix.SYS_TGKILL},
 		{"openat", armSysOpenat, unix.SYS_OPENAT},
 		{"fstatat64", armSysFstatat64, unix.SYS_FSTATAT64},

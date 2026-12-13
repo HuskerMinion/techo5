@@ -48,6 +48,7 @@ func (f *fakeChildOps) createEmptyFile(string, os.FileMode) error           { re
 func (f *fakeChildOps) bindMountNoFollow(string, string, bool) error        { return nil }
 func (f *fakeChildOps) makeCharDevice(string, uint32, uint32) error         { return nil }
 func (f *fakeChildOps) symlink(string, string) error                        { return nil }
+func (f *fakeChildOps) writeCPUInfo(string) error                           { return nil }
 func (f *fakeChildOps) writeOOMScoreAdj([]byte) error                       { return nil }
 func (f *fakeChildOps) setpriority(int, int, int) error                     { return nil }
 func (f *fakeChildOps) chroot(string) error                                 { return nil }
@@ -197,5 +198,20 @@ func TestExecChildNoTraceAndNoMemoryLimit(t *testing.T) {
 	}
 	if slices.Contains(ops.execEnv, "VENDORWAKE_TRACE=1") {
 		t.Errorf("execEnv %v unexpectedly contains VENDORWAKE_TRACE=1 when Trace=false", ops.execEnv)
+	}
+}
+
+func TestFilterCPUInfoDropsIdentifiers(t *testing.T) {
+	in := "processor\t: 0\nmodel name\t: ARMv8 Processor\nFeatures\t: half thumb\nCPU part\t: 0xd04\n\nHardware\t: Board\nSerial\t\t: 123\nRevision\t: 1\n"
+	got := string(filterCPUInfo([]byte(in)))
+	for _, bad := range []string{"Hardware", "Serial", "Revision", "Board", "123"} {
+		if strings.Contains(got, bad) {
+			t.Fatalf("filtered cpuinfo still contains %q:\n%s", bad, got)
+		}
+	}
+	for _, want := range []string{"processor", "model name", "Features", "CPU part"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("filtered cpuinfo lost %q:\n%s", want, got)
+		}
 	}
 }

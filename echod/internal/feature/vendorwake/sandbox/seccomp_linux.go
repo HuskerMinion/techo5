@@ -84,6 +84,7 @@ const (
 	armSysEpollCtl     uint32 = 251
 	armSysEpollWait    uint32 = 252
 	armSysFstatfs64    uint32 = 267
+	armSysGetcwd       uint32 = 183
 	armSysOpenat       uint32 = 322
 	armSysFstatat64    uint32 = 327
 	armSysReadlinkat   uint32 = 332
@@ -204,6 +205,7 @@ var armAllowedSyscalls = []armSyscallEntry{
 	{"fcntl64", armSysFcntl64},      // 32-bit ARM large-file fcntl (F_GETFL/F_SETFL/F_DUPFD_CLOEXEC)
 	{"epoll_ctl", armSysEpollCtl},   // manage helper-private epoll instance
 	{"epoll_wait", armSysEpollWait}, // wait on helper-private epoll instance
+	{"getcwd", armSysGetcwd},        // boost::filesystem::current_path while loading the model set (cwd is the empty read-only root)
 	{"fstatfs64", armSysFstatfs64},  // read-only filesystem metadata on an open fd
 	{"openat", armSysOpenat},
 	{"fstatat64", armSysFstatat64},

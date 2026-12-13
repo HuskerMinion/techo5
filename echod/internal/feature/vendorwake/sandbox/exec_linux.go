@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strconv"
+	"strings"
 
 	"golang.org/x/sys/unix"
 )
@@ -31,6 +32,7 @@ type childOps interface {
 	bindMountNoFollow(src, dst string, expectDir bool) error
 	makeCharDevice(devPath string, major, minor uint32) error
 	symlink(target, path string) error
+	writeCPUInfo(rootDir string) error
 	writeOOMScoreAdj(val []byte) error
 	setpriority(which, who, prio int) error
 	chroot(path string) error
@@ -73,6 +75,7 @@ func (realChildOps) makeCharDevice(devPath string, major, minor uint32) error {
 }
 
 func (realChildOps) symlink(target, path string) error { return os.Symlink(target, path) }
+func (realChildOps) writeCPUInfo(rootDir string) error { return writeCPUInfoFiles(rootDir) }
 func (realChildOps) writeOOMScoreAdj(val []byte) error {
 	return os.WriteFile("/proc/self/oom_score_adj", val, 0)
 }
@@ -262,6 +265,12 @@ func execChild(cfg ChildConfig, ops childOps) error {
 	}
 	if err := ops.symlink("/pryon_stream", filepath.Join(dstProcSelf, "exe")); err != nil {
 		return fmt.Errorf("symlink proc/self/exe: %w", err)
+	}
+	// The engine's ONNX runtime (cpuinfo) reads the CPU count and features at model load and refuses
+	// to start without them. Give it copies of exactly those files in the read-only root: the CPU
+	// count, and /proc/cpuinfo reduced to the architecture and feature lines (no serial or board).
+	if err := ops.writeCPUInfo(cfg.RootDir); err != nil {
+		return err
 	}
 	traceStep(6, "mknod-dev")
 
@@ -529,4 +538,56 @@ func formatRlimitsSummary(cfg ChildConfig) string {
 	}
 	return fmt.Sprintf("nofile=%d nproc=%d core=0 fsize=0 cpu=%s helper_as=%s",
 		DefaultNofileLimit, DefaultNprocLimit, cpu, helperAS)
+}
+
+// cpuinfoKeepPrefixes are the /proc/cpuinfo lines copied into the sandbox root. Anything else (Serial,
+// Hardware, Revision, board names) stays out.
+var cpuinfoKeepPrefixes = []string{"processor", "model name", "Processor", "BogoMIPS", "Features", "CPU "}
+
+// filterCPUInfo keeps only architecture/feature lines and the blank separators of /proc/cpuinfo.
+func filterCPUInfo(in []byte) []byte {
+	var out []byte
+	for _, line := range strings.Split(string(in), "\n") {
+		keep := line == ""
+		for _, p := range cpuinfoKeepPrefixes {
+			if strings.HasPrefix(line, p) {
+				keep = true
+				break
+			}
+		}
+		if keep {
+			out = append(out, line...)
+			out = append(out, '\n')
+		}
+	}
+	return out
+}
+
+// writeCPUInfoFiles creates root/proc/cpuinfo and root/sys/devices/system/cpu/{possible,present} from the
+// host's files, before the root is remounted read-only.
+func writeCPUInfoFiles(rootDir string) error {
+	info, err := os.ReadFile("/proc/cpuinfo")
+	if err != nil {
+		return fmt.Errorf("read /proc/cpuinfo: %w", err)
+	}
+	if err := os.WriteFile(filepath.Join(rootDir, "proc", "cpuinfo"), filterCPUInfo(info), 0o444); err != nil {
+		return fmt.Errorf("write proc/cpuinfo: %w", err)
+	}
+	cpuDir := filepath.Join(rootDir, "sys", "devices", "system", "cpu")
+	if err := os.MkdirAll(cpuDir, 0o555); err != nil {
+		return fmt.Errorf("mkdir %s: %w", cpuDir, err)
+	}
+	for _, name := range []string{"possible", "present"} {
+		data, err := os.ReadFile("/sys/devices/system/cpu/" + name)
+		if err != nil {
+			return fmt.Errorf("read cpu %s: %w", name, err)
+		}
+		if len(data) > 64 {
+			return fmt.Errorf("cpu %s too long", name)
+		}
+		if err := os.WriteFile(filepath.Join(cpuDir, name), data, 0o444); err != nil {
+			return fmt.Errorf("write cpu %s: %w", name, err)
+		}
+	}
+	return nil
 }

@@ -141,6 +141,7 @@ func TestARMSyscallNumbersPinned(t *testing.T) {
 		{"clock_getres", armSysClockGetres, 264},
 		{"clock_nanosleep", armSysClockNanosleep, 265},
 		{"fstatfs64", armSysFstatfs64, 267},
+		{"getcwd", armSysGetcwd, 183},
 		{"tgkill", armSysTgkill, 268},
 		{"openat", armSysOpenat, 322},
 		{"fstatat64", armSysFstatat64, 327},
