@@ -27,6 +27,10 @@ func (f *Feature) registerScreen() {
 		q := r.URL.Query()
 		if q.Get("demo") != "" {
 			display.Get().Demo(20 * time.Second)
+			// A frame drawn after the placeholders went in: a frame already under way when they did read
+			// the owner's details first, and answering with it showed them (an open Privacy sheet's
+			// Setup page address on the Spot).
+			time.Sleep(500 * time.Millisecond)
 		}
 		if name := q.Get("sheet"); name != "" && display.Get().OpenSheet(name) {
 			time.Sleep(500 * time.Millisecond)

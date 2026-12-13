@@ -30,6 +30,10 @@ func (f *Feature) registerScreen() {
 		if r.URL.Query().Get("demo") != "" {
 			// Placeholders for the name, network, address and key names, for screenshots to publish.
 			display.Get().Demo(20 * time.Second)
+			// A frame drawn after the placeholders went in: a frame already under way when they did read
+			// the owner's details first, and answering with it showed them (an open Privacy sheet's
+			// Setup page address on the Spot).
+			time.Sleep(500 * time.Millisecond)
 		}
 		if theme := r.URL.Query().Get("theme"); theme != "" {
 			display.Get().SetTheme(theme)
