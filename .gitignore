@@ -19,3 +19,6 @@ inputs/
 # Per-unit backups and installer keys: never committed.
 backups/
 build/
+
+# Built vendor-wake bionic helper binary: never committed.
+tools/vendorwake/out/

@@ -1,0 +1,35 @@
+//go:build !linux
+
+package vendorwake
+
+import (
+	"context"
+	"errors"
+)
+
+var errUnsupportedOS = errors.New("vendor-wake sandbox is only supported on Linux")
+
+// Helper is a stub on non-Linux hosts so CLI packages compile cleanly everywhere.
+type Helper struct{}
+
+// Spawn always returns errUnsupportedOS on non-Linux platforms.
+func Spawn(_ context.Context, _ Config) (*Helper, error) {
+	return nil, errUnsupportedOS
+}
+
+// ExecChild always returns errUnsupportedOS on non-Linux platforms.
+func ExecChild() error {
+	return errUnsupportedOS
+}
+
+// Write always returns errUnsupportedOS on non-Linux platforms.
+func (*Helper) Write(_ []int16) error { return errUnsupportedOS }
+
+// Lines returns a nil channel on non-Linux platforms.
+func (*Helper) Lines() <-chan Detection { return nil }
+
+// Err returns errUnsupportedOS on non-Linux platforms.
+func (*Helper) Err() error { return errUnsupportedOS }
+
+// Close returns nil on non-Linux platforms.
+func (*Helper) Close() error { return nil }

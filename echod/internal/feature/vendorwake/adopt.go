@@ -1,8 +1,9 @@
 // Package vendorwake adopts Amazon's Pryon wake-word libraries, 32-bit bionic
 // linker, and Alexa keyword models from a unit's own read-only Fire OS system
-// partition into the device store. Every unit uses only its own firmware copy:
-// none of these files are ever shipped in TECHO5 images, included in backups,
-// or exported in diagnostics.
+// partition into the device store, and runs the bionic pryon_stream helper
+// inside a read-only chroot, namespace, rlimit, and seccomp sandbox. Every unit
+// uses only its own firmware copy: none of these files are ever shipped in
+// TECHO5 images, included in backups, or exported in diagnostics.
 package vendorwake
 
 import (

@@ -2,6 +2,7 @@ package echod
 
 import (
 	"bytes"
+	"os"
 	"strings"
 	"testing"
 )
@@ -23,5 +24,28 @@ func TestVendorWakeAdoptCmdNoPryon(t *testing.T) {
 	}
 	if got := strings.TrimSpace(out.String()); got != "no Pryon in this firmware" {
 		t.Errorf("stdout = %q, want %q", got, "no Pryon in this firmware")
+	}
+}
+
+func TestVendorWakeExecCmdIsHidden(t *testing.T) {
+	cmd := newVendorWakeExecCmd()
+	if !cmd.Hidden {
+		t.Errorf("vendor-wake-exec must be a hidden subcommand")
+	}
+}
+
+func TestVendorWakeTestCmdRequiresRoot(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("running as root")
+	}
+
+	cmd := newVendorWakeTestCmd()
+	cmd.SilenceUsage = true
+	cmd.SilenceErrors = true
+	cmd.SetArgs([]string{"--store", t.TempDir(), "--wav", "/nonexistent.wav"})
+
+	err := cmd.Execute()
+	if err == nil || !strings.Contains(err.Error(), "root") {
+		t.Fatalf("vendor-wake-test as non-root err = %v, want root required error", err)
 	}
 }
