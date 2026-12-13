@@ -223,13 +223,27 @@ func guardDropsIn(t string, list []string) bool {
 }
 
 // guardFirst makes the guard's jump the first rule of INPUT, and the only copy of it, and reports whether
-// it is. The rules are read (iptables -S); where they cannot be, where the jump is cannot be told, and
-// it is not counted as first: the round builds the guard again, which inserts it at the top.
+// it is. The rules are read (iptables -S), twice if the first read fails (the xtables lock held a
+// moment). Where they still cannot be read, every copy of the jump is taken out and one put back at the
+// top, which puts it first without knowing where it was, and the guard's chain itself is left as it is:
+// flushing and building it again for a read that failed would leave the tailnet unguarded meanwhile.
 func guardFirst(tool string) bool {
 	jump := "-A INPUT -j " + guardChain
 	rules := inputRules(tool)
 	if rules == nil {
-		return false
+		rules = inputRules(tool)
+	}
+	if rules == nil {
+		for range 16 {
+			if doorRun(tool, "-D", "INPUT", "-j", guardChain) != nil {
+				break
+			}
+		}
+		if err := doorRun(tool, "-I", "INPUT", "1", "-j", guardChain); err != nil {
+			slog.Warn("tailnet guard: the jump could not be put first", "tool", tool, "err", err)
+			return false
+		}
+		return true
 	}
 	if len(rules) == 0 || rules[0] != jump {
 		if err := doorRun(tool, "-I", "INPUT", "1", "-j", guardChain); err != nil {

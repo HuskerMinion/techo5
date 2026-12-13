@@ -928,8 +928,8 @@ func TestTLSPortClosesAfterTheResponseInFlight(t *testing.T) {
 	}
 }
 
-// A guard chain emptied under its jump (iptables -F) is built again at the next round, and so is one
-// whose INPUT cannot be read, where the jump's place cannot be told.
+// A guard chain emptied under its jump (iptables -F) is built again at the next round. Where INPUT cannot
+// be read, the jump is put back first without knowing where it was, and the chain is not flushed.
 func TestTailnetGuardRebuildsAFlushedChain(t *testing.T) {
 	oldOn, oldAddrs := doorOn, guardAddrs
 	defer func() { doorOn, guardAddrs = oldOn, oldAddrs; guarded.Store(nil) }()
@@ -957,17 +957,23 @@ func TestTailnetGuardRebuildsAFlushedChain(t *testing.T) {
 			t.Errorf("the IPv6 guard, in place, was redone: %q", c)
 		}
 	}
-	// INPUT unreadable: built again, not taken on the jump's being there somewhere.
+	// INPUT unreadable: the jump is put first again, and the chain is left in place, not flushed.
 	doorOutput = func(string, ...string) (string, error) { return "", io.ErrClosedPipe }
 	ft.calls = nil
 	f.guardTailnet()
-	rebuilt := false
+	first := false
 	for _, c := range ft.calls {
 		if c == "iptables-legacy -I INPUT 1 -j TECHO5-TSGUARD" {
-			rebuilt = true
+			first = true
+		}
+		if strings.HasPrefix(c, "iptables-legacy -F") {
+			t.Errorf("the chain was flushed for a read that failed: %q", c)
 		}
 	}
-	if !rebuilt || ft.first("iptables-legacy") != "-A INPUT -j TECHO5-TSGUARD" || !has("iptables-legacy", drop4) {
-		t.Errorf("not built again with INPUT unreadable: %v", ft.calls)
+	if !first || ft.first("iptables-legacy") != "-A INPUT -j TECHO5-TSGUARD" || !has("iptables-legacy", drop4) {
+		t.Errorf("the jump not put first with INPUT unreadable: %v", ft.calls)
+	}
+	if !Guarded(netip.MustParseAddr("100.64.0.9")) {
+		t.Error("the IPv4 address stopped counting as guarded for a read that failed")
 	}
 }
