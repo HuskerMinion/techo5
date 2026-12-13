@@ -30,6 +30,19 @@ type AlarmNow struct {
 	// ArmRequired is whether arming needs the code as disarming does (code_arm_required, true when the
 	// panel does not say).
 	ArmRequired bool
+	// SendAfter is the number of digits (4 to 8) after which a Tessera tile's code sends itself, or 0 for
+	// Enter. The drawn dashboard has no such option.
+	SendAfter int
+	// Refusal is the panel's latest refusal to arm or to take a code, as the Tessera add-on passes it on.
+	Refusal AlarmRefusal
+}
+
+// AlarmRefusal is Alarmo's alarmo_failed_to_arm, as the add-on passes it on for a few seconds: its id,
+// whether the code was wrong ("code") or something is open ("open"), and what is open.
+type AlarmRefusal struct {
+	ID          uint
+	Kind, Names string
+	Some        bool
 }
 
 // Can is whether the panel supports a feature.
@@ -86,6 +99,24 @@ func alarmNow(e hass.LiveEntity) AlarmNow {
 	}
 	if b, ok := e.Attrs["code_arm_required"].(bool); ok {
 		a.ArmRequired = b
+	}
+	// What a Tessera tile adds (tessera.Entity puts them in the attributes): the code sends itself after
+	// so many digits; the code is kept on Home Assistant's side, so no keypad is needed; the latest
+	// refusal.
+	if n, ok := e.Attrs["techo5_send_after"].(float64); ok && n >= 4 && n <= 8 {
+		a.SendAfter = int(n)
+	}
+	if saved, _ := e.Attrs["techo5_code_saved"].(bool); saved {
+		a.CodeFormat = ""
+	}
+	if af, ok := e.Attrs["techo5_failed"].([]any); ok && len(af) >= 2 {
+		id, _ := af[0].(float64)
+		kind, _ := af[1].(string)
+		names := ""
+		if len(af) > 2 {
+			names, _ = af[2].(string)
+		}
+		a.Refusal = AlarmRefusal{ID: uint(id), Kind: kind, Names: names, Some: kind == "code" || kind == "open"}
 	}
 	return a
 }

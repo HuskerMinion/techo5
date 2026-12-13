@@ -423,6 +423,28 @@ func Entity(id string) (string, map[string]any, bool) {
 	if artist := str(attrs(t.X), "artist"); artist != "" && str(a, "media_artist") == "" {
 		a["media_artist"] = artist
 	}
+	if domain(id) == "alarm_control_panel" {
+		// What the add-on sends a panel's tile beyond Home Assistant's attributes: the option that sends
+		// the code on its own, extras saying the code is saved on Home Assistant's side, and the latest
+		// refusal ([id, "code" or "open", what is open]).
+		n := 0 // "off", or "4" to "8", as text or as a number
+		switch v := attrs(t.O)["send_after"].(type) {
+		case string:
+			n, _ = strconv.Atoi(v)
+		case float64:
+			n = int(v)
+		}
+		if n >= 4 && n <= 8 {
+			a["techo5_send_after"] = float64(n)
+		}
+		x := attrs(t.X)
+		if n, ok := num(x, "dc"); ok && n == 1 {
+			a["techo5_code_saved"] = true
+		}
+		if af, ok := x["af"].([]any); ok {
+			a["techo5_failed"] = af
+		}
+	}
 	if domain(id) == "light" && str(a, "color_mode") == "" {
 		// The add-on sends a light's white only while it is on one, and its hue whatever it is on.
 		if _, white := num(a, "color_temp_kelvin"); white {

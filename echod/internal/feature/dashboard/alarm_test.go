@@ -24,3 +24,21 @@ func TestAnAlarmPanelIsReadForItsSheet(t *testing.T) {
 		t.Errorf("read %+v", c)
 	}
 }
+
+// A Tessera tile's extras are read: the code that sends itself, the code saved on Home Assistant's side
+// (so no keypad), and the refusal.
+func TestAnAlarmPanelReadsATessTilesExtras(t *testing.T) {
+	a := AlarmOf("alarm_control_panel.house", "armed_home", map[string]any{"code_format": "number",
+		"techo5_send_after": 5.0, "techo5_failed": []any{3.0, "code", ""}})
+	if a.SendAfter != 5 || a.CodeFormat != "number" || !a.Refusal.Some || a.Refusal.ID != 3 || a.Refusal.Kind != "code" {
+		t.Errorf("read %+v", a)
+	}
+	b := AlarmOf("alarm_control_panel.house", "armed_home", map[string]any{"code_format": "number", "techo5_code_saved": true,
+		"techo5_failed": []any{4.0, "open", "Back door"}})
+	if b.CodeFormat != "" || b.Refusal.Kind != "open" || b.Refusal.Names != "Back door" {
+		t.Errorf("read %+v", b)
+	}
+	if c := AlarmOf("alarm_control_panel.house", "armed_home", map[string]any{"techo5_send_after": 9.0, "techo5_failed": []any{1.0, "other"}}); c.SendAfter != 0 || c.Refusal.Some {
+		t.Errorf("read %+v", c)
+	}
+}

@@ -681,3 +681,31 @@ func TestACallWithACodeIsSecret(t *testing.T) {
 		t.Errorf("calls %+v", c)
 	}
 }
+
+// A panel's tile gives its sheet what the add-on sends beside Home Assistant's attributes: the option
+// that sends the code on its own (4 to 8 digits, text or number; off or anything else is none), the
+// extra saying the code is saved on Home Assistant's side, and the latest refusal.
+func TestAnAlarmTileGivesItsSheetTheAddonsExtras(t *testing.T) {
+	old := current.Swap(screenOf(t,
+		[5]string{"alarm_control_panel.a", "armed_home", `{}`, `{"send_after":"6"}`, `{"dc":1,"af":[7,"open","Kitchen window"]}`},
+		[5]string{"alarm_control_panel.b", "armed_home", `{}`, `{"send_after":4}`, ""},
+		[5]string{"alarm_control_panel.c", "armed_home", `{}`, `{"send_after":"off"}`, `{"dc":0}`},
+		[5]string{"alarm_control_panel.d", "armed_home", `{}`, `{"send_after":"9"}`, ""},
+	))
+	t.Cleanup(func() { current.Store(old) })
+	_, a, _ := Entity("alarm_control_panel.a")
+	if a["techo5_send_after"] != 6.0 || a["techo5_code_saved"] != true {
+		t.Errorf("a: %v", a)
+	}
+	if af, _ := a["techo5_failed"].([]any); len(af) != 3 || af[0] != 7.0 || af[1] != "open" || af[2] != "Kitchen window" {
+		t.Errorf("refusal %v", a["techo5_failed"])
+	}
+	if _, b, _ := Entity("alarm_control_panel.b"); b["techo5_send_after"] != 4.0 || b["techo5_code_saved"] != nil {
+		t.Errorf("b: %v", b)
+	}
+	for _, e := range []string{"c", "d"} {
+		if _, x, _ := Entity("alarm_control_panel." + e); x["techo5_send_after"] != nil || x["techo5_code_saved"] != nil {
+			t.Errorf("%s: %v", e, x)
+		}
+	}
+}
