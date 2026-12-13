@@ -64,6 +64,8 @@ td.sel { outline: 2px solid var(--accent); outline-offset: -2px; }
 .p-No { color: var(--no); background: var(--no-bg); } .p-Not { color: var(--nf); background: var(--nf-bg); }
 .p-In { color: var(--prog); background: var(--prog-bg); } .p-na { color: var(--na); }
 .dag { color: var(--muted); font-size: 11px; vertical-align: super; }
+tr.lacks th.feat, tr.lacks td { opacity: .45; } /* a row the picked devices have no hardware for */
+.secnote { font: 400 12px var(--body); color: var(--muted); text-transform: none; letter-spacing: 0; margin-left: 8px; }
 .detail { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; position: sticky; top: 12px; min-width: 0; }
 .detail h3 { margin: 4px 0 6px; font-size: 17px; }
 .detail p { margin: 6px 0; overflow-wrap: anywhere; }
@@ -183,6 +185,10 @@ const fits = k => !st.dev.size || [...st.dev][st.mode === "all" ? "every" : "som
 const shown = () => P.filter(p => !st.hide.has(p.key) && fits(p.key));
 const short = id => DV.find(x => x.id === id).name.replace(/^Echo /, "");
 const lower = w => w.replace(/^./, c => c.toLowerCase());
+// A row that needs a screen or a camera, when every picked device has none: its answers are about
+// the projects' other devices, so the row is grayed and says so rather than showing Yes for a Dot.
+const lacks = need => !!need && st.dev.size > 0 && [...st.dev].every(id => (DV.find(x => x.id === id).lacks || []).includes(need));
+const NOHW = { screen: "No screen", camera: "No camera" };
 
 function devChips() {
   document.getElementById("devChips").innerHTML = [["", "Any device"], ...DV.map(d => [d.id, d.name])].map(([id, n]) =>
@@ -192,17 +198,22 @@ function devChips() {
   const el = document.getElementById("devNote");
   if (!st.dev.size) { el.textContent = "Pick one or more to see only the projects that list them."; return; }
   const ids = [...st.dev], ps = shown();
+  const hw = ["screen", "camera"].filter(lacks), disp = ids.map(id => DV.find(x => x.id === id).display).filter(Boolean);
+  const gray = (hw.length ? ` ${ids.length === 1 ? "It has no" : "None of them has a"} ${hw.join(" or ")}, so the rows that need one are grayed out.` : "") +
+    (hw.length && disp.length ? " " + [...new Set(disp)].join(" ") : "");
   if (ids.length === 1) {
     const d = DV.find(x => x.id === ids[0]);
     el.textContent = ps.length
       ? `${d.name}: ${ps.map(p => `${p.name} (${lower(DEVWORD[dev(p.key, d.id)[0]])})`).join(", ")}. The others don't list it.`
       : `None of the projects list the ${d.name}.`;
+    el.textContent += gray;
     return;
   }
   const what = st.mode === "all" ? "all of them" : "at least one of them";
   el.textContent = ps.length
     ? `Projects that list ${what}: ${ps.map(p => p.name).join(", ")}. Each column header shows every picked device: green supported, amber with another OS first, blue in progress, gray not listed.`
     : `No project lists ${what}.` + (st.mode === "all" ? " Try Any of them." : "");
+  el.textContent += gray;
 }
 function chips() {
   document.getElementById("secChips").innerHTML = ["All", ...SECS].map(s =>
@@ -234,17 +245,20 @@ function table() {
   for (const s of SECS) {
     if (st.sec !== "All" && st.sec !== s) continue;
     let rs = feat.filter(r => r.section === s);
-    if (st.diff) rs = rs.filter(r => new Set(ps.map(p => ans(p.key, r.id)[0])).size > 1);
+    if (st.diff) rs = rs.filter(r => !lacks(r.needs) && new Set(ps.map(p => ans(p.key, r.id)[0])).size > 1);
     if (st.starOnly) rs = rs.filter(r => st.star.has(r.id));
     if (!rs.length) continue;
     any = true;
-    h += `<tr class="sec"><th class="feat">${esc(s)}</th>` + ps.map(() => "<td></td>").join("") + "</tr>";
+    const off = rs.filter(r => lacks(r.needs));
+    h += `<tr class="sec"><th class="feat">${esc(s)}${off.length === rs.length ? `<span class="secnote">No ${esc([...new Set(off.map(r => r.needs))].join(" or "))} on the picked device${st.dev.size > 1 ? "s" : ""}</span>` : ""}</th>` + ps.map(() => "<td></td>").join("") + "</tr>";
     for (const r of rs) {
       const on = st.star.has(r.id);
-      h += `<tr><th class="feat" scope="row"><button class="star" data-star="${esc(r.id)}" aria-pressed="${on}" aria-label="Pick ${esc(r.name)}">${on ? "★" : "☆"}</button>${esc(r.name)}</th>` + ps.map(p => {
+      const no = lacks(r.needs);
+      h += `<tr${no ? ' class="lacks"' : ""}><th class="feat" scope="row"><button class="star" data-star="${esc(r.id)}" aria-pressed="${on}" aria-label="Pick ${esc(r.name)}">${on ? "★" : "☆"}</button>${esc(r.name)}</th>` + ps.map(p => {
         const [a, n] = ans(p.key, r.id);
         const sel = st.sel && st.sel[0] === p.key && st.sel[1] === r.id ? " sel" : "";
-        return `<td class="cell${sel}" tabindex="0" data-k="${esc(p.key)}" data-r="${esc(r.id)}"><span class="pill p-${esc(kind(a))}">${esc(a)}</span>${n ? '<span class="dag">†</span>' : ""}</td>`;
+        return `<td class="cell${sel}" tabindex="0" data-k="${esc(p.key)}" data-r="${esc(r.id)}">${no ? `<span class="pill p-na" title="${esc(a)} on the project's other devices">${esc(NOHW[r.needs])}</span>`
+          : `<span class="pill p-${esc(kind(a))}">${esc(a)}</span>${n ? '<span class="dag">†</span>' : ""}`}</td>`;
       }).join("") + "</tr>";
     }
   }
@@ -275,7 +289,8 @@ function detail(k, id) {
   el.innerHTML = `<span class="label">${esc(p.name)} · ${esc(r.section)}</span><h3>${esc(r.name)}</h3>
     <p><span class="pill p-${esc(kind(a))}">${esc(a)}</span></p>${n ? `<p>${esc(n)}</p>` : ""}
     ${u ? `<p><a href="${link(u)}" target="_blank" rel="noopener">Source</a></p>` : ""}
-    <p class="muted"><b>What counts:</b> ${esc(r.def)}</p>`;
+    <p class="muted"><b>What counts:</b> ${esc(r.def)}</p>` +
+    (lacks(r.needs) ? `<p class="muted">The picked device${st.dev.size > 1 ? "s have" : " has"} no ${esc(r.needs)}: this answer is for the project's devices that have one.</p>` : "");
   if (window.matchMedia("(max-width: 960px)").matches) el.scrollIntoView({ block: "nearest" });
 }
 document.addEventListener("click", e => {

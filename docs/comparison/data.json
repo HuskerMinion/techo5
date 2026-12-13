@@ -832,28 +832,32 @@
    "name": "Now playing screen",
    "section": "Audio and media",
    "def": "Yes: an on-screen now-playing view with artwork and controls; Partly: a small card or strip only",
-   "fact": false
+   "fact": false,
+   "needs": "screen"
   },
   {
    "id": "follow-player",
    "name": "Show and control another player",
    "section": "Audio and media",
    "def": "Yes: the now-playing view can follow and control another HA, Music Assistant or Sonos player; Partly: shows another player without control",
-   "fact": false
+   "fact": false,
+   "needs": "screen"
   },
   {
    "id": "lyrics",
    "name": "Synced lyrics",
    "section": "Audio and media",
    "def": "Yes: shows lyrics in time with the music; Partly: plain lyrics only",
-   "fact": false
+   "fact": false,
+   "needs": "screen"
   },
   {
    "id": "video",
    "name": "Video playback on screen",
    "section": "Audio and media",
    "def": "Yes: plays video sent from HA, DLNA or a cast app full screen; Partly: video only from one narrow source",
-   "fact": false
+   "fact": false,
+   "needs": "screen"
   },
   {
    "id": "nursery-monitor",
@@ -874,231 +878,264 @@
    "name": "Home Assistant dashboard on screen",
    "section": "Screen",
    "def": "Yes: shows a chosen HA dashboard (web view, drawn or streamed) on the device; Partly: shows only its own tiles for HA entities or third-party tile pages",
-   "fact": false
+   "fact": false,
+   "needs": "screen"
   },
   {
    "id": "web-pages",
    "name": "Other web pages on screen",
    "section": "Screen",
    "def": "Yes: can show non-HA web pages full screen or as a screensaver; Partly: only through a voice command or view",
-   "fact": false
+   "fact": false,
+   "needs": "screen"
   },
   {
    "id": "on-screen-settings",
    "name": "Settings on the device screen",
    "section": "Screen",
    "def": "Yes: most settings can be changed on the device's own screen; Partly: a few quick settings only",
-   "fact": false
+   "fact": false,
+   "needs": "screen"
   },
   {
    "id": "app-drawer",
    "name": "App drawer or launcher on screen",
    "section": "Screen",
    "def": "Yes: a drawer, dock or launcher on the device screen opens its built-in apps or chosen Android apps; Partly: a fixed set of tabs only",
-   "fact": false
+   "fact": false,
+   "needs": "screen"
   },
   {
    "id": "return-home",
    "name": "Return to home view",
    "section": "Screen",
    "def": "Yes: the screen goes back to a default view after inactivity; Partly: only back to the clock",
-   "fact": false
+   "fact": false,
+   "needs": "screen"
   },
   {
    "id": "orientation",
    "name": "Screen orientation",
    "section": "Screen",
    "def": "Yes: orientation can be forced or follows a sensor, set from the app or HA; Partly: layout follows orientation but cannot be set",
-   "fact": false
+   "fact": false,
+   "needs": "screen"
   },
   {
    "id": "keep-screen-on",
    "name": "Keep screen on",
    "section": "Screen",
    "def": "Yes: a switch keeps the display from timing out; Partly: only while a screensaver runs",
-   "fact": false
+   "fact": false,
+   "needs": "screen"
   },
   {
    "id": "ui-scale",
    "name": "UI scale",
    "section": "Screen",
    "def": "Yes: the app's own interface (menus, text, keyboard) can be resized; Partly: web zoom only",
-   "fact": false
+   "fact": false,
+   "needs": "screen"
   },
   {
    "id": "clock",
    "name": "Clock faces",
    "section": "Screen",
    "def": "Yes: several built-in clock styles; Partly: one clock view",
-   "fact": false
+   "fact": false,
+   "needs": "screen"
   },
   {
    "id": "weather",
    "name": "Weather display",
    "section": "Screen",
    "def": "Yes: current weather and forecast on screen from an HA weather entity; Partly: current conditions only",
-   "fact": false
+   "fact": false,
+   "needs": "screen"
   },
   {
    "id": "screensaver",
    "name": "Screensaver",
    "section": "Screen",
    "def": "Yes: an idle screensaver with choices of what it shows; Partly: a dim or black screen only",
-   "fact": false
+   "fact": false,
+   "needs": "screen"
   },
   {
    "id": "photos",
    "name": "Photo slideshow",
    "section": "Screen",
    "def": "Yes: built-in photo slideshow from HA media, a device folder or a photo server; Partly: through a community view or tip only",
-   "fact": false
+   "fact": false,
+   "needs": "screen"
   },
   {
    "id": "immich",
    "name": "Immich photos",
    "section": "Screen",
    "def": "Yes: reads Immich directly with album or person filters; Partly: through a community tip only",
-   "fact": false
+   "fact": false,
+   "needs": "screen"
   },
   {
    "id": "glance-chips",
    "name": "Entity chips on the idle screen",
    "section": "Screen",
    "def": "Yes: a row of HA entity states shown over the clock or screensaver; Partly: status icons on a dashboard only",
-   "fact": false
+   "fact": false,
+   "needs": "screen"
   },
   {
    "id": "screen-messages",
    "name": "HA notifications on screen",
    "section": "Screen",
    "def": "Yes: HA can push a message/card (title and text) to the screen; Partly: only by switching to a full-screen alert view or by TTS with text",
-   "fact": false
+   "fact": false,
+   "needs": "screen"
   },
   {
    "id": "timers-on-screen",
    "name": "Timers on screen",
    "section": "Screen",
    "def": "Yes: running timers count down on screen; Partly: only in a separate view",
-   "fact": false
+   "fact": false,
+   "needs": "screen"
   },
   {
    "id": "calendar",
    "name": "Calendar on screen",
    "section": "Screen",
    "def": "Yes: shows HA calendars as an agenda or calendar view on the device; Partly: only through a voice command",
-   "fact": false
+   "fact": false,
+   "needs": "screen"
   },
   {
    "id": "todo-lists",
    "name": "To-do and shopping lists",
    "section": "Screen",
    "def": "Yes: shows HA to-do lists and lets items be checked or added; Partly: view only",
-   "fact": false
+   "fact": false,
+   "needs": "screen"
   },
   {
    "id": "answer-views",
    "name": "Answers shown as views",
    "section": "Screen",
    "def": "Yes: the screen switches to an answer-specific view or panel (weather, info, list, camera) for voice replies; Partly: shows what was said and the reply as text only",
-   "fact": false
+   "fact": false,
+   "needs": "screen"
   },
   {
    "id": "display-modes",
    "name": "Display modes",
    "section": "Screen",
    "def": "Yes: named device modes (for example music, night, hold, cycle views) that HA or voice can switch; Partly: one or two such modes (for example hold or view rotation only)",
-   "fact": false
+   "fact": false,
+   "needs": "screen"
   },
   {
    "id": "weather-radar",
    "name": "Weather radar and alerts",
    "section": "Screen",
    "def": "Yes: radar map and official weather alerts on screen; Partly: one of the two",
-   "fact": false
+   "fact": false,
+   "needs": "screen"
   },
   {
    "id": "night-mode",
    "name": "Night mode",
    "section": "Screen",
    "def": "Yes: the screen dims or changes to a night clock in a dark room or set hours; Partly: only a manual dark theme",
-   "fact": false
+   "fact": false,
+   "needs": "screen"
   },
   {
    "id": "auto-brightness",
    "name": "Automatic brightness",
    "section": "Screen",
    "def": "Yes: backlight follows a light sensor; Partly: only fixed levels set from HA",
-   "fact": false
+   "fact": false,
+   "needs": "screen"
   },
   {
    "id": "themes",
    "name": "Themes",
    "section": "Screen",
    "def": "Yes: selectable color themes for the device UI; Partly: light/dark only",
-   "fact": false
+   "fact": false,
+   "needs": "screen"
   },
   {
    "id": "fonts",
    "name": "Fonts",
    "section": "Screen",
    "def": "Yes: a choice of screen fonts; Partly: font size only",
-   "fact": false
+   "fact": false,
+   "needs": "screen"
   },
   {
    "id": "screen-control",
    "name": "Screen on/off and brightness from HA",
    "section": "Screen",
    "def": "Yes: HA entities turn the screen on or off and set brightness; Partly: one of the two",
-   "fact": false
+   "fact": false,
+   "needs": "screen"
   },
   {
    "id": "camera-view",
    "name": "Show cameras on screen",
    "section": "Cameras",
    "def": "Yes: shows live feeds from HA or NVR cameras, including several at once; Partly: one camera at a time or snapshots only",
-   "fact": false
+   "fact": false,
+   "needs": "screen"
   },
   {
    "id": "go2rtc",
    "name": "go2rtc camera import",
    "section": "Cameras",
    "def": "Yes: reads camera streams from a go2rtc server directly; Partly: only through HA's camera entities",
-   "fact": false
+   "fact": false,
+   "needs": "screen"
   },
   {
    "id": "camera-sound",
    "name": "Camera sound",
    "section": "Cameras",
    "def": "Yes: plays a camera's own audio on the device; Partly: only for some protocols",
-   "fact": false
+   "fact": false,
+   "needs": "screen"
   },
   {
    "id": "device-camera-entity",
    "name": "Device camera as an HA camera",
    "section": "Cameras",
    "def": "Yes: the device's own camera is an HA camera entity; Partly: stills only on request",
-   "fact": false
+   "fact": false,
+   "needs": "camera"
   },
   {
    "id": "device-camera-stream",
    "name": "Device camera as RTSP/ONVIF",
    "section": "Cameras",
    "def": "Yes: the device's camera is offered as an RTSP stream found by ONVIF; Partly: RTSP or ONVIF with stated limits (for example not found by discovery)",
-   "fact": false
+   "fact": false,
+   "needs": "camera"
   },
   {
    "id": "camera-preview",
    "name": "Camera preview on the device",
    "section": "Cameras",
    "def": "Yes: an on-screen view of the device's own camera; Partly: a brief preview only for tuning detection",
-   "fact": false
+   "fact": false,
+   "needs": "camera"
   },
   {
    "id": "camera-vision",
    "name": "Camera presence, face and hand detection",
    "section": "Cameras",
    "def": "Yes: on-device camera detection of motion/presence plus face detection or hand/finger gestures; Partly: motion/presence only",
-   "fact": false
+   "fact": false,
+   "needs": "camera"
   },
   {
    "id": "announcements",
@@ -1140,7 +1177,8 @@
    "name": "Video calls between devices",
    "section": "Communication",
    "def": "Yes: device-to-device calls with video; Partly: video on some models only, the rest audio",
-   "fact": false
+   "fact": false,
+   "needs": "screen"
   },
   {
    "id": "phone-calls",
@@ -1196,7 +1234,8 @@
    "name": "Touch gestures",
    "section": "Sensors and controls",
    "def": "Yes: touch gestures that can run actions or send HA events; Partly: fixed gestures for built-in navigation only",
-   "fact": false
+   "fact": false,
+   "needs": "screen"
   },
   {
    "id": "clap",
@@ -1210,7 +1249,8 @@
    "name": "Proximity sensor",
    "section": "Sensors and controls",
    "def": "Yes: the device's proximity sensor wakes the screen or is an HA event; Partly: used on the device only",
-   "fact": false
+   "fact": false,
+   "needs": "screen"
   },
   {
    "id": "room-loudness",
@@ -1224,7 +1264,8 @@
    "name": "Camera shutter state",
    "section": "Sensors and controls",
    "def": "Yes: the lens cover or shutter state is detected and reported; Partly: detected but not reported",
-   "fact": false
+   "fact": false,
+   "needs": "camera"
   },
   {
    "id": "dnd",
@@ -1294,14 +1335,16 @@
    "name": "Change the view from HA",
    "section": "Home Assistant",
    "def": "Yes: HA can send the device to a chosen dashboard view or page; Partly: only open a URL over the screen",
-   "fact": false
+   "fact": false,
+   "needs": "screen"
   },
   {
    "id": "launch-apps",
    "name": "Launch Android apps",
    "section": "Home Assistant",
    "def": "Yes: HA or dashboard links can open installed Android apps; Partly: through a launcher list only",
-   "fact": false
+   "fact": false,
+   "needs": "screen"
   },
   {
    "id": "time-from-ha",
@@ -1399,7 +1442,8 @@
    "name": "Remote screenshot",
    "section": "Management",
    "def": "Yes: a screenshot of the device screen over HTTP, an API or as an HA camera; Partly: only by an on-device command",
-   "fact": false
+   "fact": false,
+   "needs": "screen"
   },
   {
    "id": "diag-bundle",
@@ -1546,7 +1590,8 @@
    "name": "Mic and camera indicators",
    "section": "Privacy and security",
    "def": "Yes: on-screen marks while mic or camera is in use, and camera off with mute; Partly: one of those",
-   "fact": false
+   "fact": false,
+   "needs": "screen"
   },
   {
    "id": "no-telemetry",
@@ -1560,14 +1605,16 @@
    "name": "Kiosk lockdown",
    "section": "Privacy and security",
    "def": "Yes: locks the device to the app (exit PIN, system UI and button blocking, relaunch); Partly: a settings PIN or launcher role only",
-   "fact": false
+   "fact": false,
+   "needs": "screen"
   },
   {
    "id": "custom-pages",
    "name": "User-made screen pages",
    "section": "Extensibility",
    "def": "Yes: users can add their own pages, views or HTML as screens; Partly: only custom styling or templates",
-   "fact": false
+   "fact": false,
+   "needs": "screen"
   },
   {
    "id": "plugins",
@@ -1588,7 +1635,8 @@
    "name": "Stream deck and computer control",
    "section": "Extensibility",
    "def": "Yes: the screen works as a button deck that drives OBS or a computer; Partly: buttons that call HA only",
-   "fact": false
+   "fact": false,
+   "needs": "screen"
   }
  ],
  "cells": {
@@ -7456,27 +7504,54 @@
   "list": [
    {
     "id": "echo-dot-2",
-    "name": "Echo Dot 2nd gen"
+    "name": "Echo Dot 2nd gen",
+    "lacks": [
+     "screen",
+     "camera"
+    ]
    },
    {
     "id": "echo-dot-3",
-    "name": "Echo Dot 3rd gen (2018)"
+    "name": "Echo Dot 3rd gen (2018)",
+    "lacks": [
+     "screen",
+     "camera"
+    ]
    },
    {
     "id": "echo-dot-3-later",
-    "name": "Echo Dot 3rd gen (2019, 2020, with clock)"
+    "name": "Echo Dot 3rd gen (2019, 2020, with clock)",
+    "lacks": [
+     "screen",
+     "camera"
+    ],
+    "display": "The 2019 and 2020 models with a clock have a small LED clock display, not a screen."
    },
    {
     "id": "echo-dot-4",
-    "name": "Echo Dot 4th gen"
+    "name": "Echo Dot 4th gen",
+    "lacks": [
+     "screen",
+     "camera"
+    ],
+    "display": "The model with a clock has a small LED clock display, not a screen."
    },
    {
     "id": "echo-dot-5",
-    "name": "Echo Dot 5th gen"
+    "name": "Echo Dot 5th gen",
+    "lacks": [
+     "screen",
+     "camera"
+    ],
+    "display": "The model with a clock has a small LED clock display, not a screen."
    },
    {
     "id": "echo-2",
-    "name": "Echo 2nd gen"
+    "name": "Echo 2nd gen",
+    "lacks": [
+     "screen",
+     "camera"
+    ]
    },
    {
     "id": "echo-show-5-1",
