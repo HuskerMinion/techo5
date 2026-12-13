@@ -902,7 +902,11 @@ func (r *paint) settingRow(card image.Rectangle, top int, row settingRow) {
 		if row.button != "" {
 			bx := r.pillButton(x-r.s(12), cy, row.button, btnSecondary)
 			add(whole, partMain)
-			add(image.Rect(bx-r.s(6), top, x-r.s(6), top+rh), partExtra)
+			btop := top
+			if planned && plan.stacked {
+				btop = cy - r.s(24) // the words run over this column on a stacked row: a tap on them opens the choice
+			}
+			add(image.Rect(bx-r.s(6), btop, x-r.s(6), top+rh), partExtra)
 			break
 		}
 		add(whole, partMain)
