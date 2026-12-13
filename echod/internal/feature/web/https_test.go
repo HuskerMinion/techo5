@@ -728,10 +728,22 @@ func TestTailnetGuardRules(t *testing.T) {
 			t.Errorf("%s while unreadable: %d rules", tool, len(ft.input[tool]))
 		}
 	}
+	// At the cap, a flushed INPUT is noticed (by -C) and the jump goes back.
+	ft.input["iptables-legacy"] = nil
+	f.guardTailnet()
+	if ft.first("iptables-legacy") != jump {
+		t.Errorf("flushed at the cap: the jump was not put back: %v", ft.input["iptables-legacy"])
+	}
 	ft.failS = false
 	f.guardTailnet()
 	for _, tool := range doorTools {
-		if ft.first(tool) != jump || len(ft.input[tool]) != 2 || blindTops[tool] != 0 {
+		n := 0
+		for _, r := range ft.input[tool] {
+			if r == jump {
+				n++
+			}
+		}
+		if ft.first(tool) != jump || n != 1 || blindTops[tool] != 0 {
 			t.Errorf("%s after a readable round: %v", tool, ft.input[tool])
 		}
 	}

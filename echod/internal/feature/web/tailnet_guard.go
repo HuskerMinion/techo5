@@ -222,18 +222,18 @@ func guardDropsIn(t string, list []string) bool {
 	return true
 }
 
-// guardFirst makes the guard's jump the first rule of INPUT, and the only copy of it, and reports whether
-// it is. The rules are read (iptables -S), twice if the first read fails (the xtables lock held a
-// moment). Where they still cannot be read, one more copy of the jump is put at the top, which puts it
-// first without knowing where the others are (the next round that reads INPUT takes them out), and the
-// guard's chain itself is left as it is:
-// flushing and building it again for a read that failed would leave the tailnet unguarded meanwhile.
 // guardBlindMax caps the copies of the jump put on top while INPUT cannot be read; blindTops counts
 // them per tool since INPUT was last read. Only the guard loop touches it.
 const guardBlindMax = 16
 
 var blindTops = map[string]int{}
 
+// guardFirst makes the guard's jump the first rule of INPUT, and the only copy of it, and reports whether
+// it is. The rules are read (iptables -S), twice if the first read fails (the xtables lock held a
+// moment). Where they still cannot be read, one more copy of the jump is put at the top, which puts it
+// first without knowing where the others are (the next round that reads INPUT takes them out), and the
+// guard's chain itself is left as it is:
+// flushing and building it again for a read that failed would leave the tailnet unguarded meanwhile.
 func guardFirst(tool string) bool {
 	jump := "-A INPUT -j " + guardChain
 	rules := inputRules(tool)
@@ -246,7 +246,9 @@ func guardFirst(tool string) bool {
 		// round that can read INPUT keeps one ([ring]'s check). While INPUT stays unreadable, at most
 		// guardBlindMax copies go in this way, so a lock that never clears does not grow INPUT for ever.
 		if blindTops[tool] >= guardBlindMax {
-			return true
+			// No more copies; but a jump that is gone (INPUT flushed meanwhile) is not reported as in
+			// place: -C needs no -S, and false lets the caller build the guard again ([ring]'s check).
+			return doorRun(tool, "-C", "INPUT", "-j", guardChain) == nil
 		}
 		if err := doorRun(tool, "-I", "INPUT", "1", "-j", guardChain); err != nil {
 			slog.Warn("tailnet guard: the jump could not be put first", "tool", tool, "err", err)
