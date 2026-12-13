@@ -406,3 +406,29 @@ func TestStandInFromAssistantPage(t *testing.T) {
 		t.Error("the forecast came up while the add-on was asked")
 	}
 }
+
+// A weather question while the add-on's page is up, which counts as answered at once, still gets the
+// forecast when page.show cannot be sent.
+func TestWeatherPageQuestionWhileUpFallsBackWhenNotTold(t *testing.T) {
+	h, d := useStandInHost(t)
+	refreshStandIns()
+	d.setWeatherPage("Live Weather (Add-on)")
+	if !d.standinWeather(standinWhyTap, false, func() { t.Error("fallback for the tap") }) {
+		t.Fatal("the add-on did not take the weather page")
+	}
+	eventuallyTrue(t, "page.show", func() bool { n, _ := h.counts(); return n == 1 })
+	d.openAddon("techo5-weather", "Live Weather")
+	d.standinSettle("techo5-weather", time.Now())
+	h.mu.Lock()
+	h.tell = false
+	h.mu.Unlock()
+	var fell atomic.Bool
+	d.standinWeather(standinWhyQuestion, false, func() { fell.Store(true) })
+	eventuallyTrue(t, "the forecast when page.show was not sent", fell.Load)
+	d.mu.Lock()
+	left := d.addon.standin.id
+	d.mu.Unlock()
+	if left != "" {
+		t.Errorf("the stand-in is still in hand: %q", left)
+	}
+}

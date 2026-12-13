@@ -288,7 +288,7 @@ func (d *Display) standinWeatherLocked(why string, radar bool, fallback func()) 
 		}
 		if !standinRunning(id) || !h.ShowStandIn(id, ev) {
 			slog.Info("screen: the weather page's add-on is not there; TECHO5's page instead", "addon", id)
-			d.standinFallBack(now)
+			d.standinFallBack(now, true) // answered already when its page was up: falls back all the same
 			return
 		}
 		// Dropped while page.show was going out: take back the window it opened. Not when a newer ask of
@@ -314,11 +314,12 @@ func (d *Display) standinWeather(why string, radar bool, fallback func()) bool {
 }
 
 // standinFallBack puts the device's own page up for the page.show sent at asked, if it is still
-// waiting on the add-on.
-func (d *Display) standinFallBack(asked time.Time) {
+// waiting on the add-on, or with force, still the ask in hand though counted as answered (its page was up
+// when it was asked, and page.show then could not be sent).
+func (d *Display) standinFallBack(asked time.Time, force bool) {
 	d.mu.Lock()
 	st := d.addon.standin
-	waiting := st.id != "" && st.asked.Equal(asked) && st.opened.IsZero()
+	waiting := st.id != "" && st.asked.Equal(asked) && (st.opened.IsZero() || force)
 	if waiting {
 		d.addon.standin = standinUI{}
 	}
@@ -365,7 +366,7 @@ func (d *Display) standinSettle(inView string, now time.Time) {
 		d.mu.Unlock()
 		if now.Sub(st.asked) > addonapi.StandInFallback {
 			slog.Info("screen: the weather page's add-on did not open its page; TECHO5's page instead", "addon", st.id)
-			d.standinFallBack(st.asked)
+			d.standinFallBack(st.asked, false)
 		}
 		return
 	}
