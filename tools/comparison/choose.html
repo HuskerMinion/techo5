@@ -106,7 +106,14 @@ const DEVWORD = { yes: "supported", lineage: "with another OS first", progress: 
 
 // The answers: picked devices, all/any, picked groups, and want/avoid per row.
 const st = { dev: new Set(), mode: "all", secs: new Set(), ans: {}, step: 0 };
-const stepList = () => ["devices", "groups", ...SECS.filter(s => st.secs.has(s)), "results"];
+// A row that needs a screen or a camera is not asked, and an answer to it is not counted, when every
+// picked device has none: each project's answer there is about its screen devices, not a Dot.
+const lacks = need => !!need && st.dev.size > 0 && [...st.dev].every(id => (DV.find(x => x.id === id).lacks || []).includes(need));
+const off = r => lacks(r.needs);
+const allOff = s => R.filter(r => r.section === s).every(off);
+const offWhat = rs => [...new Set(rs.filter(off).map(r => r.needs))].join(" or ");
+const yours = () => st.dev.size > 1 ? "your devices" : "your device";
+const stepList = () => ["devices", "groups", ...SECS.filter(s => st.secs.has(s) && !allOff(s)), "results"];
 
 function load() {
   const h = new URLSearchParams(location.hash.slice(1));
@@ -142,7 +149,7 @@ function score(p) {
   }
   for (const row of R) {
     const a = st.ans[row.id];
-    if (!a) continue;
+    if (!a || off(row)) continue;
     const c = C[p.key][row.id], k = kind(c[0]), it = { row, c, a };
     if (a === "want") (k === "Yes" ? r.ok : k === "Partly" ? r.part : k === "Not" ? r.unsure : r.miss).push(it);
     else (k === "Yes" ? r.miss : k === "Partly" ? r.part : r.ok).push(it);
@@ -180,12 +187,21 @@ function devStep() {
     <div class="chips">${DV.map(d => `<button class="chip" data-dev="${esc(d.id)}" aria-pressed="${st.dev.has(d.id)}">${esc(d.name)}</button>`).join("")}</div>
     ${st.dev.size > 1 ? `<p><span class="label">A project has to list</span> <span class="chips" style="display:inline-flex">
       <button class="chip" data-mode="all" aria-pressed="${st.mode === "all"}">All of them</button>
-      <button class="chip" data-mode="any" aria-pressed="${st.mode === "any"}">Any of them</button></span></p>` : ""}` + nav();
+      <button class="chip" data-mode="any" aria-pressed="${st.mode === "any"}">Any of them</button></span></p>` : ""}` + devNote() + nav();
+}
+
+function devNote() {
+  const hw = ["screen", "camera"].filter(lacks);
+  if (!hw.length) return "";
+  const disp = [...new Set([...st.dev].map(id => DV.find(x => x.id === id).display).filter(Boolean))];
+  return `<p class="muted">${st.dev.size > 1 ? "None of them has a" : "It has no"} ${esc(hw.join(" or "))}, so questions about one are skipped.${disp.length ? " " + esc(disp.join(" ")) : ""}</p>`;
 }
 
 function groupStep() {
   return `<h2>What matters to you?</h2><p class="muted">Pick the groups you have wishes in. You'll get one page of questions for each; the rest stay at No preference.</p>
-    <div class="chips">${SECS.map(s => `<button class="chip" data-sec="${esc(s)}" aria-pressed="${st.secs.has(s)}">${esc(s)} <span class="muted">${R.filter(r => r.section === s).length}</span></button>`).join("")}
+    <div class="chips">${SECS.map(s => allOff(s)
+      ? `<button class="chip" disabled title="No ${esc(offWhat(R.filter(r => r.section === s)))} on ${yours()}">${esc(s)} <span class="muted">not on ${yours()}</span></button>`
+      : `<button class="chip" data-sec="${esc(s)}" aria-pressed="${st.secs.has(s)}">${esc(s)} <span class="muted">${R.filter(r => r.section === s && !off(r)).length}</span></button>`).join("")}
     <button class="chip" data-sec="*">${st.secs.size === SECS.length ? "None" : "All of them"}</button></div>` +
     nav(st.secs.size ? "Next" : "Skip to results");
 }
@@ -197,7 +213,9 @@ function secStep(s) {
   const has = r => P.filter(p => C[p.key][r.id][0] === "Yes").length;
   return `<h2>${esc(s)}</h2><p class="muted">Each line says what counts. "Don't want it" is for things you'd rather avoid, like a project that replaces the OS.</p>
     <p><button class="chip" data-clear="${esc(s)}">No preference for this whole group</button></p>` +
-    rows.map(r => `<div class="q"><div><b>${esc(r.name)}</b> <span class="has">· ${has(r)} of ${P.length} have it</span></div>${seg(r)}<div class="def">${esc(r.def)}</div></div>`).join("") + nav();
+    rows.map(r => off(r)
+      ? `<div class="q" style="opacity:.5"><div><b>${esc(r.name)}</b> <span class="has">· not asked: no ${esc(r.needs)} on ${yours()}</span></div></div>`
+      : `<div class="q"><div><b>${esc(r.name)}</b> <span class="has">· ${has(r)} of ${P.length} have it</span></div>${seg(r)}<div class="def">${esc(r.def)}</div></div>`).join("") + nav();
 }
 
 function line(it) {
