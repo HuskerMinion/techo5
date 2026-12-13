@@ -377,8 +377,10 @@ other music, and, with
 talk back. (With it set to lower the music, those only lower the stream, and nothing is sent.) What is
 sent to `audio.sock` while held is read at playing speed and thrown away, so stop reading the source,
 pause it, or, for live radio, carry on. Keep the connection open: closing it gives up the stream's place,
-and `held` is then `false`. When other music has taken the speaker, a new connection to `audio.sock`
-takes it back. A stream that has sent nothing yet is not held.
+and `held` is then `false`. When the other music stops, the stream gets the speaker back by itself,
+as the device's own music does, and `held` turns `false`: be ready to play again then, however long it
+was held. To take the speaker back sooner, open a new connection to `audio.sock`. A stream that has
+sent nothing yet is not held.
 
 ### media.state
 
