@@ -29,11 +29,13 @@ func (f *Feature) registerScreen() {
 		}
 		if r.URL.Query().Get("demo") != "" {
 			// Placeholders for the name, network, address and key names, for screenshots to publish.
-			display.Get().Demo(20 * time.Second)
 			// A frame drawn after the placeholders went in: a frame already under way when they did read
 			// the owner's details first, and answering with it showed them (an open Privacy sheet's
-			// Setup page address on the Spot).
-			time.Sleep(500 * time.Millisecond)
+			// Setup page address on the Spot). None in time, nothing is sent rather than the owner's.
+			if !display.Get().Demo(20*time.Second, 3*time.Second) {
+				http.Error(w, "the screen did not draw the placeholders in time; try again", http.StatusServiceUnavailable)
+				return
+			}
 		}
 		if theme := r.URL.Query().Get("theme"); theme != "" {
 			display.Get().SetTheme(theme)

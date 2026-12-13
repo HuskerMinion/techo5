@@ -247,6 +247,10 @@ type Display struct {
 	// has said what the helper is set to, and that moment is not the light being over.
 	lightOffWaits atomic.Int64
 
+	// frameStarts counts the frames begun and frameDone is the number of the last one drawn, for Demo to
+	// know when a frame begun after its placeholders went in has been drawn.
+	frameStarts, frameDone atomic.Uint64
+
 	view      voice.State
 	viewAt    time.Time
 	turnBegan time.Time // when the current or most recent voice turn started (addonPageInTurn)
@@ -2925,12 +2929,13 @@ func (d *Display) SetTheme(name string) {
 	d.wake()
 }
 
-// Demo puts placeholders in for the owner's details for a while, for published screenshots.
-func (d *Display) Demo(for_ time.Duration) {
+// Demo puts placeholders in for the owner's details for a while, for published screenshots, and waits up
+// to wait for a frame drawn with them (demoDrawn), reporting whether one was.
+func (d *Display) Demo(for_, wait time.Duration) bool {
 	d.mu.Lock()
 	d.demoUntil = time.Now().Add(for_)
 	d.mu.Unlock()
-	d.wake()
+	return d.demoDrawn(wait)
 }
 
 // OpenSheet puts the settings sheet up on the named tab, or takes it down for "off". It reports whether
@@ -3149,7 +3154,9 @@ func (d *Display) Run(ctx context.Context) error {
 	}()
 	for {
 		d.calmNext = -1
+		n := d.frameStarts.Add(1) // before the frame reads anything (Demo)
 		wait := d.frame()
+		d.frameDone.Store(n)
 		// A frame whose wait something lengthened or shortened on the way out (Rainbow, a cue, an
 		// add-on's pictures) moves more than the clock does.
 		d.clockCalm = wait == d.calmNext

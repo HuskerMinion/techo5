@@ -162,6 +162,9 @@ type Display struct {
 	fontSel    *esphome.Select
 	fontOpts   *component.Options
 	fontsReady atomic.Bool
+	// frameStarts counts the frames begun and frameDone is the number of the last one drawn, for Demo to
+	// know when a frame begun after its placeholders went in has been drawn.
+	frameStarts, frameDone atomic.Uint64
 	// textSizeSel is Screen text size, how large those words are drawn (text_size.go).
 	textSizeSel *esphome.Select
 	// styleNamed is the clock style a swipe turned to, said on the clock until styleNamedUntil.
@@ -1705,7 +1708,9 @@ func (d *Display) Run(ctx context.Context) error {
 	}()
 	go d.settle(ctx)
 	for {
+		n := d.frameStarts.Add(1) // before the frame reads anything (Demo)
 		wait := d.frame()
+		d.frameDone.Store(n)
 		if d.videoPainting {
 			d.vp.paint(ctx, d.dev, d.poke, wait, d.videoOver)
 			if ctx.Err() != nil {

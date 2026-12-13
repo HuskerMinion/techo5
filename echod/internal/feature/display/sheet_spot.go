@@ -569,12 +569,13 @@ func (d *Display) OpenSheet(name string) bool {
 	return true
 }
 
-// Demo puts placeholders in for the owner's details for a while, for screenshots to be published.
-func (d *Display) Demo(for_ time.Duration) {
+// Demo puts placeholders in for the owner's details for a while, for screenshots to be published, and
+// waits up to wait for a frame drawn with them (demoDrawn), reporting whether one was.
+func (d *Display) Demo(for_, wait time.Duration) bool {
 	d.mu.Lock()
 	d.demoUntil = time.Now().Add(for_)
 	d.mu.Unlock()
-	d.wake()
+	return d.demoDrawn(wait)
 }
 
 func atNightSubText() string { return tr("night_description_spot") }
