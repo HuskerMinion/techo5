@@ -825,9 +825,12 @@ func (d *Display) changed(s voice.State) {
 	if s.Phase == "idle" && d.weatherArmed {
 		d.weatherArmed = false
 		// An add-on chosen for the weather page (addon_standin.go) puts its page up instead, and the
-		// weather face comes up only if it does not.
-		if !d.standinWeatherLocked(standinWhyQuestion, d.radar, d.showWeatherAnswered) {
-			d.showWeatherAnsweredLocked()
+		// weather face comes up only if it does not. Neither over a menu opened meanwhile, which the
+		// weather face leaves be (showWeatherAnsweredLocked) and the add-on's page would close.
+		if !d.menuOpen || d.menuMode == modeWeather {
+			if !d.standinWeatherLocked(standinWhyQuestion, d.radar, d.showWeatherAnswered) {
+				d.showWeatherAnsweredLocked()
+			}
 		}
 	}
 	d.mu.Unlock()
