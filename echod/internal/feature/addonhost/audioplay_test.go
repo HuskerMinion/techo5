@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"context"
 	"io"
+	"path/filepath"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/HuskerMinion/techo5/echod/internal/config"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/speaker"
 )
 
@@ -35,7 +37,7 @@ func TestAudioPlayTakesAndGivesTheSpeaker(t *testing.T) {
 	r, w := io.Pipe()
 	ended := make(chan struct{})
 	go func() {
-		runPanelAudio(context.Background(), "player", r, func() bool { return false }, 0)
+		runPanelAudio(context.Background(), "player", r, func() bool { return false }, 0, nil)
 		close(ended)
 	}()
 
@@ -76,7 +78,7 @@ func TestAudioPlayIsNotSilencedInQuietHours(t *testing.T) {
 	panelQuiet = func() bool { return true }
 
 	h := newHost(t.TempDir(), func() string { return t.TempDir() }, func(uint32) bool { return true }, &device{})
-	h.srv.Audio(context.Background(), "player", bytes.NewReader(make([]byte, 4*960)))
+	h.srv.Audio(context.Background(), "player", bytes.NewReader(make([]byte, 4*960)), nil)
 	if got == nil {
 		t.Fatal("the audio did not take the speaker")
 	}
@@ -107,7 +109,7 @@ func TestAudioPlayOnTheRealArbiter(t *testing.T) {
 	r, w := io.Pipe()
 	ended := make(chan struct{})
 	go func() {
-		runPanelAudio(context.Background(), "player", r, nil, 300*time.Millisecond)
+		runPanelAudio(context.Background(), "player", r, nil, 300*time.Millisecond, nil)
 		close(ended)
 	}()
 
@@ -195,4 +197,62 @@ func TestAudioPlayOnTheRealArbiter(t *testing.T) {
 	if below.held() {
 		t.Fatal("what was below did not carry on after the disconnect")
 	}
+}
+
+// A held audio.play stream is told so and keeps its place however long it then sends nothing; a turn
+// with Music during a turn set to Pause holds it too.
+func TestAudioPlayToldWhenHeld(t *testing.T) {
+	bg := speaker.Sound().Backgrounds()
+	r, w := io.Pipe()
+	told := make(chan bool, 8)
+	ended := make(chan struct{})
+	go func() {
+		runPanelAudio(context.Background(), "player", r, nil, 100*time.Millisecond, func(held bool) { told <- held })
+		close(ended)
+	}()
+	next := func(want bool, what string) {
+		t.Helper()
+		select {
+		case got := <-told:
+			if got != want {
+				t.Fatalf("%s: held=%v", what, got)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal(what + ": nothing told")
+		}
+	}
+
+	w.Write(make([]byte, 4*960))
+	waitFor(t, func() bool { _, ok := bg.Playing().(*panelAudio); return ok }, "the audio did not take the speaker")
+	pa := bg.Playing().(*panelAudio)
+
+	newer := &other{}
+	bg.Took(newer)
+	next(true, "a newer source")
+	time.Sleep(350 * time.Millisecond) // several idle times, sending nothing
+	bg.Gave(newer)
+	next(false, "the newer source ended")
+	if bg.Playing() != speaker.Producer(pa) {
+		t.Fatal("the held stream lost its place")
+	}
+	waitFor(t, func() bool { return bg.Playing() != speaker.Producer(pa) }, "a silent stream kept the speaker")
+
+	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	if err := config.Set().Media().OnTurn(config.OnTurnPause); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = config.Set().Media().OnTurn("") })
+	w.Write(make([]byte, 4*960))
+	waitFor(t, func() bool { return bg.Playing() == speaker.Producer(pa) }, "new audio did not take the speaker")
+	bg.Duck("turn", true)
+	next(true, "a turn set to pause")
+	bg.Duck("turn", false)
+	next(false, "the turn ended")
+
+	bg.Took(newer)
+	t.Cleanup(func() { bg.Gave(newer) })
+	next(true, "held again")
+	w.Close()
+	<-ended
+	next(false, "the stream ended while held")
 }

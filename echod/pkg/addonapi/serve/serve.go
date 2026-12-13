@@ -162,8 +162,9 @@ type Server struct {
 	// NoTurnScreen is a device with a light ring and no screen (a Dot): an add-on's turn frames are
 	// taken and let go, so one add-on serves every device, and only its pack's ring look is kept.
 	NoTurnScreen bool
-	// Audio plays an audio.play add-on's PCM, as Panel.AudioStream does; nil gives it no socket.
-	Audio func(ctx context.Context, id string, r io.Reader)
+	// Audio plays an audio.play add-on's PCM, as Panel.AudioStream does; nil gives it no socket. held is
+	// called when the device holds the stream or gives it back, for audio.state.
+	Audio func(ctx context.Context, id string, r io.Reader, held func(bool))
 
 	mu                sync.Mutex
 	addons            map[string]*addon
@@ -258,6 +259,9 @@ type addon struct {
 	ha  haWatch      // ha.state events waiting their turn, and calls waiting for Home Assistant; under mu
 	lib libraryState // open library handles and data socket; under mu
 	mic micState     // room audio socket, ring and state (mic1); under mu
+
+	audioMu   sync.Mutex // keeps audio.state events in order; taken before Server.mu
+	audioHeld bool       // the last audio.state; under audioMu
 }
 
 // pending is a call waiting for the add-on's reply: a command's, or a settings test's, which is
@@ -779,6 +783,11 @@ func (c *conn) worker() {
 				resp.Result = b
 			}
 			c.send(resp)
+			if req.Op == addonapi.OpHello && c.a.grant.Has(addonapi.CapAudioPlay) && c.s.Audio != nil {
+				c.a.audioMu.Lock()
+				c.send(addonapi.Event{Event: addonapi.EventAudioState, Data: mustJSON(addonapi.AudioState{Held: c.a.audioHeld})})
+				c.a.audioMu.Unlock()
+			}
 		}
 	}
 }

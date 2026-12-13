@@ -102,7 +102,7 @@ Each is one line on the consent screen, word for word:
 | `entities` | Adds entities to Home Assistant: *sensor.step*. | `entity.set` |
 | `media` | Plays video and audio from the network on this device. | `media.play`, `media.pause`, `media.resume`, `media.stop`, `media.status` |
 | `radio.control` | Sees this device's radio stations and plays them on its radio. | `radio.list`, `radio.play`, `radio.stop`, `radio.status`; the `radio.state` event (requires `radio1`; the Shows and the Spot; refused on the Dots) |
-| `audio.play` | Plays its own audio on this device's speaker, whenever it runs. | none: `audio.sock`, beside the socket in `TECHO5_ADDON_API`, takes what `panel`'s does (S16_LE, 48000 Hz, stereo) for as long as the add-on runs, on every device, the Dots too. The PCM is not checked: anything but S16_LE, 48000 Hz, stereo plays as noise at the user's volume. Connect to play, close when quiet; after 3 s with nothing sent the speaker is given back to what was playing, and the next audio takes it again, with the connection left open. Quiet hours do not silence it: as for music, the night volume (none unless one is set) turns the device down once as they start and holds what a phone's or a room's volume slider may raise it to afterwards; the device's own buttons still go higher. Not with `panel` (requires `audio1`). |
+| `audio.play` | Plays its own audio on this device's speaker, whenever it runs. | `audio.state` events; `audio.sock`, beside the socket in `TECHO5_ADDON_API`, takes what `panel`'s does (S16_LE, 48000 Hz, stereo) for as long as the add-on runs, on every device, the Dots too. The PCM is not checked: anything but S16_LE, 48000 Hz, stereo plays as noise at the user's volume. Connect to play, close when quiet; after 3 s with nothing sent the speaker is given back to what was playing, and the next audio takes it again, with the connection left open. While `audio.state` says the stream is held, it keeps its place however long it is quiet. Quiet hours do not silence it: as for music, the night volume (none unless one is set) turns the device down once as they start and holds what a phone's or a room's volume slider may raise it to afterwards; the device's own buttons still go higher. Not with `panel` (requires `audio1`). |
 | `screen` | Shows a page of its own under the Add-ons tab, and a small card over the clock, which may stay over the night clock, dimmed. | `scene.set`, `scene.patch`, `screen.open`, `screen.close`, `card.clear`, `image.put`, `image.drop` (stage 2, requires `screen1`) |
 | `screen.full` | Can show its page on the whole screen, without the name bar; the × in its corner and a swipe down from the top always leave it. | none: its page is drawn on the whole screen (requires `screen1` and `page1`; only beside `screen`, never with `screen.hold`; not on the Dots) |
 | `screen.face` | Can be chosen as the home screen, shown instead of the clock when nothing else is on the screen. | `face.status`; the `face.state` event (requires `screen1` and `face1`; only beside `screen`, never with `screen.hold` or `panel`; the Shows and the Spot; refused on the Dots) |
@@ -365,6 +365,20 @@ follows.
 
 `{"call": 4, "values": {…}}`: the owner pressed Test, with these values in the form (a secret left
 empty is the one saved). Nothing is saved. Answer with `settings.reply` within 10 seconds.
+
+### audio.state
+
+`{"held": true}`: whether the device holds this add-on's `audio.sock` stream, with the `audio.play`
+capability. Sent once after `hello`, with what it is then, and after that on each change.
+
+The stream is held while something else has the speaker: a call or drop in, a notification's chime,
+other music, and, with
+*Music during a turn* set to Pause, a reply or announcement, a voice turn, a ringing timer or alarm and
+talk back. (With it set to lower the music, those only lower the stream, and nothing is sent.) What is
+sent to `audio.sock` while held is read at playing speed and thrown away, so stop reading the source,
+pause it, or, for live radio, carry on. Keep the connection open: closing it gives up the stream's place,
+and `held` is then `false`. When other music has taken the speaker, a new connection to `audio.sock`
+takes it back. A stream that has sent nothing yet is not held.
 
 ### media.state
 

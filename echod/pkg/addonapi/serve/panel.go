@@ -161,12 +161,17 @@ func (s *Server) serveAudio(a *addon, nc net.Conn) {
 		return
 	}
 	s.mu.Lock()
+	var gen uint64
 	var play func(context.Context, string, io.Reader)
+	own := false // audio.play's stream, not the panel lease's
 	if s.addons[a.grant.ID] == a {
 		if a.panel.active && s.panel != nil {
 			play = s.panel.AudioStream
-		} else if a.grant.Has(addonapi.CapAudioPlay) {
-			play = s.Audio
+		} else if a.grant.Has(addonapi.CapAudioPlay) && s.Audio != nil {
+			own = true
+			play = func(ctx context.Context, id string, r io.Reader) {
+				s.Audio(ctx, id, r, func(held bool) { s.setAudioHeld(a, gen, held) })
+			}
 		}
 	}
 	if play == nil {
@@ -178,7 +183,7 @@ func (s *Server) serveAudio(a *addon, nc net.Conn) {
 	}
 	ctx, cancel := context.WithCancel(a.ctx)
 	a.panel.audioGen++
-	gen := a.panel.audioGen
+	gen = a.panel.audioGen
 	a.panel.audioCancel = func() {
 		cancel()
 		_ = nc.Close()
@@ -194,7 +199,24 @@ func (s *Server) serveAudio(a *addon, nc net.Conn) {
 		s.mu.Unlock()
 	}()
 
+	if own {
+		s.setAudioHeld(a, gen, false) // a new stream: whatever the one before was told no longer counts
+	}
 	play(ctx, a.grant.ID, nc)
+}
+
+// setAudioHeld tells the add-on audio.state when it changes; a stream a newer one replaced says nothing.
+func (s *Server) setAudioHeld(a *addon, gen uint64, held bool) {
+	a.audioMu.Lock()
+	defer a.audioMu.Unlock()
+	s.mu.Lock()
+	stale := a.panel.audioGen != gen
+	s.mu.Unlock()
+	if stale || a.audioHeld == held {
+		return
+	}
+	a.audioHeld = held
+	s.Emit(a.grant.ID, addonapi.EventAudioState, addonapi.AudioState{Held: held})
 }
 
 func (s *Server) panelOp(c *conn, req addonapi.Request) (any, error) {
