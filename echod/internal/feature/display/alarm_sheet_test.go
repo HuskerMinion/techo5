@@ -1,0 +1,506 @@
+//go:build !dot && !spot
+
+package display
+
+import (
+	"bytes"
+	"image"
+	"image/png"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/HuskerMinion/techo5/echod/internal/config"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/dashboard"
+)
+
+// alarmPanels is a view with an alarm panel's tile, for a tap to land on.
+func alarmPanels() dashboard.Drawn {
+	return dashboard.Drawn{Sections: []dashboard.Section{{Blocks: []dashboard.Block{
+		{Heading: "Security"},
+		{Tiles: []dashboard.Tile{
+			{Entity: "alarm_control_panel.house", Name: "House", Icon: "shield-home", Value: "Disarmed"},
+			{Entity: "alarm_control_panel.shed", Name: "Shed", Icon: "shield-home", Value: "Disarmed", Tap: &dashboard.Action{}},
+		}},
+	}}}}
+}
+
+const allArms = dashboard.AlarmArmHome | dashboard.AlarmArmAway | dashboard.AlarmArmNight | dashboard.AlarmTrigger |
+	dashboard.AlarmArmCustomBypass | dashboard.AlarmArmVacation
+
+func house(state, format string, armRequired bool) dashboard.AlarmNow {
+	return dashboard.AlarmNow{Entity: "alarm_control_panel.house", Name: "House", State: state, Features: allArms,
+		CodeFormat: format, ArmRequired: armRequired}
+}
+
+type alarmCalls struct{ list [][3]string }
+
+// fakeAlarm stands in for Home Assistant: the panel the sheet reads (changed by the test), what it asks
+// for, a clock the test moves, and whether the link is encrypted.
+func fakeAlarm(t *testing.T, panel *dashboard.AlarmNow, encrypted bool) (*alarmCalls, *time.Time) {
+	t.Helper()
+	calls, clock := &alarmCalls{}, time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC)
+	pn, pc, pe, pk := alarmNow, alarmCall, alarmEncrypted, alarmClock
+	alarmNow = func(entity string) (dashboard.AlarmNow, bool) { return *panel, entity == panel.Entity }
+	alarmCall = func(entity, service, code string) { calls.list = append(calls.list, [3]string{entity, service, code}) }
+	alarmEncrypted = func() bool { return encrypted }
+	alarmClock = func() time.Time { return clock }
+	alarmGuard.mu.Lock()
+	alarmGuard.fails, alarmGuard.next, alarmGuard.until = 0, 0, time.Time{}
+	alarmGuard.mu.Unlock()
+	t.Cleanup(func() {
+		alarmNow, alarmCall, alarmEncrypted, alarmClock = pn, pc, pe, pk
+		alarmGuard.mu.Lock()
+		alarmGuard.fails, alarmGuard.next, alarmGuard.until = 0, 0, time.Time{}
+		alarmGuard.mu.Unlock()
+	})
+	return calls, &clock
+}
+
+// alarmRig is a display with the drawn dashboard drawn, for taps.
+func alarmRig(t *testing.T) (*Display, *renderer) {
+	t.Helper()
+	r := newRenderer(image.NewRGBA(image.Rect(0, 0, showWide, showHigh)))
+	r.draw(scene{now: time.Now(), phase: "idle", showDash: true, dashMode: config.DashboardDrawn, drawn: alarmPanels()})
+	return &Display{r: r, on: true, poke: make(chan struct{}, 1)}, r
+}
+
+// tapAlarm draws the sheet as it is and taps the part of kind and index.
+func tapAlarm(t *testing.T, d *Display, r *renderer, kind, index int) {
+	t.Helper()
+	r.draw(scene{now: time.Now(), phase: "idle", showDash: true, dashMode: config.DashboardDrawn, drawn: alarmPanels(),
+		dashAlarm: d.alarmViewNow()})
+	r.zmu.Lock()
+	zones := append([]mediaZone(nil), r.alarmZones...)
+	r.zmu.Unlock()
+	for _, z := range zones {
+		if z.kind == kind && z.index == index {
+			d.drawnTap((z.r.Min.X+z.r.Max.X)/2, (z.r.Min.Y+z.r.Max.Y)/2)
+			return
+		}
+	}
+	t.Fatalf("no part %d/%d", kind, index)
+}
+
+func typeCode(t *testing.T, d *Display, r *renderer, code string) {
+	t.Helper()
+	for _, c := range code {
+		tapAlarm(t, d, r, alarmPartKey, strings.Index("123456789c0e", string(c)))
+	}
+}
+
+// codeOf is what is typed in a sheet, read as the idle timer may be clearing it.
+func codeOf(s *alarmSheet) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.code
+}
+
+func words(bs []alarmButton) []string {
+	var out []string
+	for _, b := range bs {
+		out = append(out, b.word)
+	}
+	return out
+}
+
+// The buttons follow the panel's supported features and its state, and Trigger is never one.
+func TestAlarmButtonsFollowFeaturesAndState(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		panel dashboard.AlarmNow
+		want  string
+	}{
+		{"disarmed, all", house("disarmed", "", true), "arm_home arm_away arm_night arm_vacation arm_custom_bypass"},
+		{"disarmed, home and away", func() dashboard.AlarmNow {
+			a := house("disarmed", "", true)
+			a.Features = dashboard.AlarmArmHome | dashboard.AlarmArmAway | dashboard.AlarmTrigger
+			return a
+		}(), "arm_home arm_away"},
+		{"armed home", house("armed_home", "", true), "disarm"},
+		{"armed away", house("armed_away", "", true), "disarm"},
+		{"arming", house("arming", "", true), "disarm"},
+		{"pending", house("pending", "", true), "disarm"},
+		{"triggered", house("triggered", "", true), "disarm"},
+		{"disarming", house("disarming", "", true), ""},
+		{"unavailable", house("unavailable", "", true), ""},
+		{"text code: nothing that needs it", house("disarmed", "text", true), ""},
+		{"text code, arming needs none", house("disarmed", "text", false), "arm_home arm_away arm_night arm_vacation arm_custom_bypass"},
+		{"text code, armed", house("armed_away", "text", true), ""},
+	} {
+		if got := strings.Join(words(alarmButtonsOf(c.panel)), " "); got != c.want {
+			t.Errorf("%s: buttons %q, want %q", c.name, got, c.want)
+		}
+	}
+}
+
+// A code is needed to disarm when the panel has a format, and to arm only when code_arm_required is
+// true; the keypad is offered only when the link is encrypted, otherwise the sheet says why.
+func TestAlarmCodeRulesAndTheEncryptionGate(t *testing.T) {
+	for _, c := range []struct {
+		name                       string
+		panel                      dashboard.AlarmNow
+		encrypted                  bool
+		keypad, noKey, armCoded, n bool
+	}{
+		{"no code", house("disarmed", "", true), true, false, false, false, true},
+		{"number, arm requires", house("disarmed", "number", true), true, true, false, true, true},
+		{"number, arm does not", house("disarmed", "number", false), true, false, false, false, true},
+		{"number, armed", house("armed_home", "number", false), true, true, false, true, true},
+		{"number, no key", house("disarmed", "number", true), false, false, true, false, false},
+		{"number, armed, no key", house("armed_home", "number", true), false, false, true, false, false},
+		{"number, arm does not, no key", house("disarmed", "number", false), false, false, false, false, true},
+	} {
+		calls, _ := fakeAlarm(t, &c.panel, c.encrypted)
+		s := &alarmSheet{entity: c.panel.Entity}
+		v := s.view(c.panel, alarmClock())
+		if v.keypad != c.keypad || v.noKey != c.noKey {
+			t.Errorf("%s: keypad %v, no key %v; want %v, %v", c.name, v.keypad, v.noKey, c.keypad, c.noKey)
+		}
+		if got := len(v.buttons) > 0; got != c.n {
+			t.Errorf("%s: buttons %v, want some %v", c.name, words(v.buttons), c.n)
+		}
+		if len(calls.list) != 0 {
+			t.Errorf("%s: a view called %v", c.name, calls.list)
+		}
+	}
+	// The words for the missing key are there in every language.
+	for lang, w := range alarmWords {
+		if w["no_key"] == "" {
+			t.Errorf("language %q has no words for the missing key", lang)
+		}
+		for k := range alarmWords[""] {
+			if w[k] == "" {
+				t.Errorf("language %q lacks %q", lang, k)
+			}
+		}
+	}
+}
+
+// A button that needs no code is sent at once; one that does is chosen, and Enter sends it with the
+// code, which is then gone from the sheet. With no code on the panel, nothing is sent with one.
+func TestAlarmSendsTheServiceAndTheCode(t *testing.T) {
+	panel := house("disarmed", "number", true)
+	calls, _ := fakeAlarm(t, &panel, true)
+	d, r := alarmRig(t)
+	if !d.openAlarm(panel.Entity) {
+		t.Fatal("the sheet did not open")
+	}
+	// Arm away needs the code: choose, type, Enter.
+	tapAlarm(t, d, r, alarmPartAction, 1)
+	if len(calls.list) != 0 {
+		t.Fatalf("choosing a button called %v", calls.list)
+	}
+	typeCode(t, d, r, "1234")
+	if v := d.alarmViewNow(); v.digits != 4 || v.chosen != "alarm_control_panel.alarm_arm_away" {
+		t.Errorf("view %+v", v)
+	}
+	typeCode(t, d, r, "e")
+	want := [3]string{panel.Entity, "alarm_control_panel.alarm_arm_away", "1234"}
+	if len(calls.list) != 1 || calls.list[0] != want {
+		t.Fatalf("calls %v, want %v", calls.list, want)
+	}
+	if codeOf(d.dashAlarm) != "" || d.alarmViewNow().digits != 0 {
+		t.Error("the code stayed in the sheet after it was sent")
+	}
+	// Clear empties it; Enter with nothing typed sends nothing.
+	typeCode(t, d, r, "99c")
+	if d.alarmViewNow().digits != 0 {
+		t.Error("Clear left digits")
+	}
+	typeCode(t, d, r, "e")
+	if len(calls.list) != 1 {
+		t.Errorf("Enter on nothing called %v", calls.list)
+	}
+
+	// A panel that needs no code to arm sends the tap at once, with no code field.
+	panel2 := house("disarmed", "number", false)
+	panel = panel2
+	d.alarmClose(d.dashAlarm)
+	d.openAlarm(panel.Entity)
+	tapAlarm(t, d, r, alarmPartAction, 0)
+	if got := calls.list[len(calls.list)-1]; got != [3]string{panel.Entity, "alarm_control_panel.alarm_arm_home", ""} {
+		t.Errorf("call %v", got)
+	}
+	// Armed with a code: Disarm is the one thing to send, so Enter sends it.
+	panel = house("armed_away", "number", true)
+	d.alarmClose(d.dashAlarm)
+	d.openAlarm(panel.Entity)
+	typeCode(t, d, r, "42")
+	typeCode(t, d, r, "e")
+	if got := calls.list[len(calls.list)-1]; got != [3]string{panel.Entity, "alarm_control_panel.alarm_disarm", "42"} {
+		t.Errorf("call %v", got)
+	}
+	// Trigger is never sent.
+	for _, c := range calls.list {
+		if strings.Contains(c[1], "trigger") {
+			t.Errorf("sent %v", c)
+		}
+	}
+}
+
+// A tap on the tile opens the sheet; a card that sets a tap of its own keeps it.
+func TestATapOnAnAlarmTileOpensItsSheet(t *testing.T) {
+	panel := house("disarmed", "", true)
+	fakeAlarm(t, &panel, true)
+	d, r := alarmRig(t)
+	tiles, _ := r.dash()
+	for _, tl := range tiles {
+		pt := image.Pt((tl.r.Min.X+tl.r.Max.X)/2, (tl.r.Min.Y+tl.r.Max.Y)/2)
+		d.drawnTap(pt.X, pt.Y)
+		open := d.dashAlarm != nil
+		if tl.entity == "alarm_control_panel.house" && !open {
+			t.Error("a tap on the panel's tile did not open its sheet")
+		}
+		if tl.entity == "alarm_control_panel.shed" && open {
+			t.Error("a card with a tap of its own opened the sheet")
+		}
+		d.alarmDrop()
+	}
+}
+
+// Nothing a tap or a call logs carries the code, and nothing is saved.
+func TestTheAlarmCodeIsNeverLoggedOrSaved(t *testing.T) {
+	var logs bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+	state := filepath.Join(t.TempDir(), "state.json")
+	config.Use(state)
+
+	panel := house("armed_home", "number", true)
+	calls, _ := fakeAlarm(t, &panel, true)
+	d, r := alarmRig(t)
+	d.openAlarm(panel.Entity)
+	typeCode(t, d, r, "7391")
+	typeCode(t, d, r, "e")
+	if len(calls.list) != 1 || calls.list[0][2] != "7391" {
+		t.Fatalf("calls %v", calls.list)
+	}
+	typeCode(t, d, r, "5528") // typed and left
+	d.alarmDrop()
+	if !strings.Contains(logs.String(), "alarm_disarm") || !strings.Contains(logs.String(), panel.Entity) {
+		t.Errorf("the call was not logged by entity and service: %q", logs.String())
+	}
+	for _, code := range []string{"7391", "5528"} {
+		if strings.Contains(logs.String(), code) {
+			t.Errorf("the log has the code %s: %s", code, logs.String())
+		}
+	}
+	if err := config.Set().Dashboard().Idle(false); err != nil { // makes sure the state file is written
+		t.Fatal(err)
+	}
+	if b, err := os.ReadFile(state); err == nil {
+		for _, code := range []string{"7391", "5528"} {
+			if bytes.Contains(b, []byte(code)) {
+				t.Errorf("the state file has the code %s", code)
+			}
+		}
+	}
+}
+
+// The code goes when the sheet closes, when it sits 30 s, and when the screen sleeps.
+func TestTheAlarmCodeIsClearedWhenTheSheetGoes(t *testing.T) {
+	panel := house("armed_home", "number", true)
+	fakeAlarm(t, &panel, true)
+	prev := alarmIdle
+	alarmIdle = 10 * time.Second
+	t.Cleanup(func() { alarmIdle = prev })
+	d, r := alarmRig(t)
+
+	typed := func() *alarmSheet {
+		t.Helper()
+		d.openAlarm(panel.Entity)
+		s := d.dashAlarm
+		typeCode(t, d, r, "246")
+		if codeOf(s) != "246" {
+			t.Fatalf("code %q", codeOf(s))
+		}
+		return s
+	}
+	gone := func(what string, s *alarmSheet) {
+		t.Helper()
+		if codeOf(s) != "" || d.dashAlarm != nil {
+			t.Errorf("%s: code %q, sheet %v", what, codeOf(s), d.dashAlarm)
+		}
+	}
+	s := typed()
+	d.alarmClose(s)
+	gone("close", s)
+
+	s = typed()
+	tapAlarm(t, d, r, alarmPartDone, 0)
+	gone("Done", s)
+
+	s = typed()
+	d.mu.Lock()
+	d.on = false
+	d.mu.Unlock()
+	if d.alarmViewNow() != nil {
+		t.Error("a sheet drew with the screen off")
+	}
+	gone("sleep", s)
+	d.mu.Lock()
+	d.on = true
+	d.mu.Unlock()
+
+	s = typed()
+	d.alarmDrop()
+	gone("drop", s)
+
+	alarmIdle = 200 * time.Millisecond
+	s = typed()
+	time.Sleep(time.Second) // idle
+	d.mu.Lock()
+	up := d.dashAlarm
+	d.mu.Unlock()
+	if up != nil || codeOf(s) != "" {
+		t.Errorf("idle: sheet %v, code %q", up, codeOf(s))
+	}
+
+	// A touch restarts the half minute.
+	alarmIdle = 1500 * time.Millisecond
+	s = typed()
+	for range 4 {
+		time.Sleep(500 * time.Millisecond)
+		typeCode(t, d, r, "c")
+	}
+	d.mu.Lock()
+	up = d.dashAlarm
+	d.mu.Unlock()
+	if up == nil {
+		t.Error("touches did not keep the sheet up")
+	}
+	d.alarmDrop()
+}
+
+// A code the panel does not act on within 5 s reads "Not accepted" and clears; three of those lock the
+// keypad for 30 s, then 60 s, 2 min, doubling to 5 min; a code it does act on resets it.
+func TestTheAlarmKeypadBacksOff(t *testing.T) {
+	panel := house("armed_home", "number", true)
+	_, clock := fakeAlarm(t, &panel, true)
+	d, r := alarmRig(t)
+	d.openAlarm(panel.Entity)
+
+	try := func() {
+		t.Helper()
+		typeCode(t, d, r, "1111")
+		typeCode(t, d, r, "e")
+		if v := d.alarmViewNow(); v.msg != "" {
+			t.Fatalf("judged at once: %q", v.msg)
+		}
+		*clock = clock.Add(alarmSettle + time.Second)
+	}
+	lock := func(want time.Duration) {
+		t.Helper()
+		for range alarmTries {
+			if l := alarmLocked(*clock); l != 0 {
+				t.Fatalf("locked for %v before the third", l)
+			}
+			try()
+			if v := d.alarmViewNow(); v.msg != "not_accepted" || v.digits != 0 {
+				t.Fatalf("view after a code not accepted: %+v", v)
+			}
+		}
+		if l := alarmLocked(*clock); l != want {
+			t.Fatalf("locked for %v, want %v", l, want)
+		}
+		// While locked the keys do nothing.
+		typeCode(t, d, r, "9")
+		if codeOf(d.dashAlarm) != "" {
+			t.Error("a key worked while locked")
+		}
+		*clock = clock.Add(want)
+		if l := alarmLocked(*clock); l != 0 {
+			t.Fatalf("still locked %v after it ran out", l)
+		}
+	}
+	for _, want := range []time.Duration{30 * time.Second, time.Minute, 2 * time.Minute, 4 * time.Minute, 5 * time.Minute, 5 * time.Minute} {
+		lock(want)
+	}
+
+	// A code that is acted on forgets the lot.
+	try0 := func() {
+		typeCode(t, d, r, "1111")
+		typeCode(t, d, r, "e")
+	}
+	try()
+	try()
+	try0()
+	panel.State = "disarmed"
+	if v := d.alarmViewNow(); v.msg != "" {
+		t.Errorf("an accepted code read %q", v.msg)
+	}
+	alarmGuard.mu.Lock()
+	f, n := alarmGuard.fails, alarmGuard.next
+	alarmGuard.mu.Unlock()
+	if f != 0 || n != 0 {
+		t.Errorf("guard after an accepted code: fails %d next %v", f, n)
+	}
+}
+
+// The sheet draws in every state it has: parts on the sheet and on the panel. With SHOW_PREVIEW set, the
+// screens are written there.
+func TestTheAlarmSheetPreviews(t *testing.T) {
+	dir := os.Getenv("SHOW_PREVIEW")
+	at := time.Date(2026, 12, 13, 9, 30, 0, 0, time.Local)
+	calls, _ := fakeAlarm(t, &dashboard.AlarmNow{}, true)
+	_ = calls
+	armed := house("armed_away", "number", true)
+	for _, c := range []struct {
+		name   string
+		view   alarmView
+		wide   int
+		high   int
+		keypad bool
+	}{
+		{"disarmed", alarmView{now: house("disarmed", "", true), buttons: alarmButtonsOf(house("disarmed", "", true))}, showWide, showHigh, false},
+		{"armed", alarmView{now: armed, buttons: alarmButtonsOf(armed), keypad: true, chosen: "alarm_control_panel.alarm_disarm"}, showWide, showHigh, true},
+		{"triggered", alarmView{now: house("triggered", "number", true), buttons: alarmButtonsOf(house("triggered", "number", true)), keypad: true,
+			chosen: "alarm_control_panel.alarm_disarm"}, showWide, showHigh, true},
+		{"keypad", alarmView{now: armed, buttons: alarmButtonsOf(armed), keypad: true, digits: 3, chosen: "alarm_control_panel.alarm_disarm"}, showWide, showHigh, true},
+		{"locked", alarmView{now: armed, buttons: alarmButtonsOf(armed), keypad: true, msg: "not_accepted", locked: 30 * time.Second,
+			chosen: "alarm_control_panel.alarm_disarm"}, showWide, showHigh, true},
+		{"no-key", alarmView{now: house("armed_home", "number", true), noKey: true}, showWide, showHigh, false},
+		{"keypad", alarmView{now: armed, buttons: alarmButtonsOf(armed), keypad: true, digits: 2}, 1280, 800, true},
+		{"keypad", alarmView{now: armed, buttons: alarmButtonsOf(armed), keypad: true, digits: 2}, skylightWide, skylightHigh, true},
+	} {
+		img := image.NewRGBA(image.Rect(0, 0, c.wide, c.high))
+		r := newRenderer(img)
+		v := c.view
+		r.draw(scene{now: at, phase: "idle", showDash: true, dashMode: config.DashboardDrawn, drawn: alarmPanels(), dashAlarm: &v})
+		r.zmu.Lock()
+		zones, card := r.alarmZones, r.alarmCard
+		r.zmu.Unlock()
+		keys := 0
+		for _, z := range zones {
+			if !z.r.In(card) {
+				t.Errorf("%s: part %d at %v outside the sheet %v", c.name, z.kind, z.r, card)
+			}
+			if z.kind == alarmPartKey {
+				keys++
+			}
+		}
+		if !card.In(img.Bounds()) {
+			t.Errorf("%s: the sheet %v is bigger than the panel", c.name, card)
+		}
+		if (keys == len(alarmKeys)) != c.keypad {
+			t.Errorf("%s: %d keys, keypad %v", c.name, keys, c.keypad)
+		}
+		if dir != "" {
+			name := "alarm-sheet-" + c.name
+			if c.wide != showWide {
+				name += "-" + map[int]string{1280: "1280", skylightWide: "skylight"}[c.wide]
+			}
+			f, err := os.Create(filepath.Join(dir, name+".png"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			png.Encode(f, img)
+			f.Close()
+		}
+	}
+}

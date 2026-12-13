@@ -113,6 +113,7 @@ type scene struct {
 	dashMedia   *mediaView            // the media sheet over the page, while it is up
 	dashClimate *climateView          // the thermostat sheet over the page, while it is up
 	dashFan     *fanView              // the fan sheet over the page, while it is up
+	dashAlarm   *alarmView            // the alarm sheet over the page, while it is up
 	dashLibrary *libraryView          // the music library over the page, while it is up
 	// The Tessera layout, when that is the dashboard: whether Tessera screen is on, and the page shown.
 	tessera  tessera.View
@@ -416,6 +417,7 @@ type renderer struct {
 	paint                    // the canvas, its size, and the settings screen's tap zones
 	climateParts             // the thermostat sheet's, where it was last drawn (climate_sheet.go)
 	fanParts                 // the fan sheet's, where it was last drawn (fan_sheet.go)
+	alarmParts               // the alarm sheet's, where it was last drawn (alarm_sheet.go)
 
 	// portalPill is where the header's pill said the network wants a sign-in, in the last frame that drew
 	// it (portal_page.go): a tap there brings the notice back.

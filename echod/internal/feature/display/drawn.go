@@ -247,6 +247,9 @@ func (d *Display) tileTap(t *dashTile, x int) {
 		// A thermostat whose card sets no tap of its own (more-info, Home Assistant's default for it):
 		// its controls (climatePress).
 		d.climatePress(t, x)
+	case strings.HasPrefix(t.entity, "alarm_control_panel."):
+		// An alarm panel whose card sets no tap of its own (more-info): its buttons and keypad.
+		d.alarmPress(t)
 	}
 }
 

@@ -74,6 +74,9 @@ func (d *Display) longPress(t *dashTile) {
 	if strings.HasPrefix(t.entity, "fan.") && fanOwnTap(t) && d.openFan(t.entity) {
 		return
 	}
+	if strings.HasPrefix(t.entity, "alarm_control_panel.") && t.action == nil && d.openAlarm(t.entity) {
+		return
+	}
 	if t.adjust != nil && t.adjust.Kind == "brightness" {
 		if c, ok := dashboard.Get().LightColor(t.adjust.Entity); ok {
 			slog.Info("dashboard color sheet", "entity", c.Entity, "whites", c.Kelvin, "colors", c.Colors)
@@ -91,7 +94,7 @@ func (d *Display) longPress(t *dashTile) {
 func (d *Display) colorOpen() bool {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	return d.dashColor != nil || d.dashMedia != nil || d.dashClimate != nil || d.dashFan != nil || d.dashLibrary != nil
+	return d.dashColor != nil || d.dashMedia != nil || d.dashClimate != nil || d.dashFan != nil || d.dashLibrary != nil || d.dashAlarm != nil
 }
 
 // onColorSheet is whether x, y is on the sheet that is up: the color sheet, or the media sheet.
@@ -103,8 +106,9 @@ func (d *Display) onColorSheet(x, y int) bool {
 	_, _, onMedia := d.r.mediaAt(x, y)
 	_, onClimate := d.r.climateAt(x, y)
 	_, onFan := d.r.fanAt(x, y)
+	_, onAlarm := d.r.alarmAt(x, y)
 	_, _, onLibrary := d.r.libraryAt(x, y)
-	return in || onMedia || onClimate || onFan || onLibrary
+	return in || onMedia || onClimate || onFan || onAlarm || onLibrary
 }
 
 // sliderAt is the slider of the sheet that is up under x, y: the color sheet's whites or colors, the
@@ -185,6 +189,11 @@ func (d *Display) samePartOnSheet(a, b image.Point) bool {
 	fb, inb := d.r.fanAt(b.X, b.Y)
 	if ina || inb {
 		return ina == inb && fa.kind == fb.kind && fa.index == fb.index
+	}
+	aa, ina := d.r.alarmAt(a.X, a.Y)
+	ab, inb := d.r.alarmAt(b.X, b.Y)
+	if ina || inb {
+		return ina == inb && aa.kind == ab.kind && aa.index == ab.index
 	}
 	return true
 }
@@ -415,7 +424,7 @@ func (d *Display) sendSheet(s sheetSlider, value float64, final bool, c *dashboa
 // colorTap is a finger lifted at x, y while the color sheet is up, which the sheet always takes: the
 // page under it is not tapped. It says whether the sheet was up.
 func (d *Display) colorTap(x, y int) bool {
-	if d.libraryTap(x, y) || d.mediaTap(x, y) || d.climateTap(x, y) || d.fanTap(x, y) {
+	if d.libraryTap(x, y) || d.mediaTap(x, y) || d.climateTap(x, y) || d.fanTap(x, y) || d.alarmTap(x, y) {
 		return true
 	}
 	d.mu.Lock()

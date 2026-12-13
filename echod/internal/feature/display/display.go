@@ -286,6 +286,7 @@ type Display struct {
 	dashMedia     *mediaSheet           // the media sheet, while it is up
 	dashClimate   *climateSheet         // the thermostat sheet, while it is up
 	dashFan       *fanSheet             // the fan sheet, while it is up
+	dashAlarm     *alarmSheet           // the alarm sheet, while it is up
 	dashLibrary   *librarySheet         // the music library, while it is up
 	sheetSent     sliderSent            // what a sheet's slider last sent, while a finger moves it
 	dashHolds     bool                  // the drawn dashboard is up, and wants a finger held still reported
@@ -927,6 +928,9 @@ func (d *Display) apply(on bool, pct int, save bool) {
 		d.nightDark = false
 	}
 	d.mu.Unlock()
+	if !on {
+		d.alarmDrop() // the screen is going to sleep: an alarm code half typed goes with it
+	}
 	if save && !on {
 		d.turnedOff(time.Now())
 	}
