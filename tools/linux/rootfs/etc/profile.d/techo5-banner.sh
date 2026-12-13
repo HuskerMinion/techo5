@@ -3,7 +3,7 @@
 case $- in *i*) ;; *) return 0 2>/dev/null ;; esac
 
 t5_banner() {
-	local c= r= name model ver ip mem disk up load log kern temp slot muted trial
+	local c= r= name model ver ip mem disk up load log kern temp slot muted trial state
 	if [ -t 1 ] && [ "${TERM:-dumb}" != dumb ]; then c='\033[38;5;214m'; r='\033[0m'; fi
 	# The codename, as the project calls the board: the daemon's (it writes /run/techo5/board as it
 	# starts), else the device tree's amzn,<codename>, else the panel named on the kernel command line,
@@ -31,9 +31,12 @@ t5_banner() {
 	done
 	slot=$(cat /run/techo5/slot 2>/dev/null)
 	# The daemon's own record of the microphones' mute (state.json "microphone": {"muted": true}), which
-	# follows the button on every board, rather than one board's latch file.
+	# follows the button on every board, rather than one board's latch file. The Dots keep their state in
+	# /data/misc/echolocal (the same file in both builds, so the Dot's is looked for first).
+	state=/data/misc/techo5/state.json
+	[ -r /data/misc/echolocal/state.json ] && state=/data/misc/echolocal/state.json
 	muted=$(awk '/"microphone"[[:space:]]*:/{m=1; next} m && /^[[:space:]]*}/{exit} m && /"muted"[[:space:]]*:[[:space:]]*true/{print "yes"; exit}' \
-		/data/misc/techo5/state.json 2>/dev/null)
+		"$state" 2>/dev/null)
 	# A trial boot of a new kernel: the trial init writes its boot-slot restore state here, and nothing
 	# writes it on a normal boot. Pending, restored or already-original go back to the unit's own kernel
 	# by themselves; a FAILED restore holds the unit up instead.
