@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -348,6 +349,44 @@ func (f *Feature) switchHTTPS(on bool) (problem, done string) {
 		return "", "https-on"
 	}
 	return "", "https-off"
+}
+
+// overPlain is where the page goes after HTTPS was turned off or removed over the TLS port, which closes
+// at that: the same page on the plain web port of the host the browser asked for, since a relative
+// redirect would send it back to the port being closed. A Host that is not a plain name or address is
+// not put in an address; the relative redirect is kept for it.
+func overPlain(asked, to string) string {
+	host := asked
+	if h, _, err := net.SplitHostPort(asked); err == nil {
+		host = h
+	} else if strings.HasPrefix(asked, "[") && strings.HasSuffix(asked, "]") {
+		host = asked[1 : len(asked)-1]
+	}
+	if !plainHost(host) {
+		return to
+	}
+	return "http://" + net.JoinHostPort(host, strconv.Itoa(web.Port)) + to
+}
+
+// plainHost is whether h is an IP address (no zone) or a DNS name of letters, digits and hyphens.
+func plainHost(h string) bool {
+	if a, err := netip.ParseAddr(h); err == nil {
+		return a.Zone() == ""
+	}
+	if h == "" || len(h) > 253 {
+		return false
+	}
+	for _, label := range strings.Split(h, ".") {
+		if label == "" || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+			return false
+		}
+		for _, c := range label {
+			if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-') {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // httpsRefusals are the keys of what the page says for each refusal; one ending in _s is given the

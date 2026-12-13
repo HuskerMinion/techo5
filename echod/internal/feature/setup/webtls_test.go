@@ -17,6 +17,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -394,5 +395,52 @@ func TestHTTPSStateSaysWhenThePortIsNotServing(t *testing.T) {
 	f.refreshHTTPS()
 	if got := f.https.state.Get(); !strings.HasPrefix(got, "on, expires") {
 		t.Errorf("sensor %q", got)
+	}
+}
+
+// HTTPS turned off or removed over the TLS port sends the browser to the plain web port of the host it
+// asked for, since the TLS port closes; a Host that is not a plain name or address keeps the relative
+// redirect, and so does the same over plain HTTP.
+func TestHTTPSOffOverTLSGoesToThePlainPort(t *testing.T) {
+	httpsTest(t)
+	f, c := in(t)
+	cert, key := serverPair(t, time.Now().AddDate(0, 0, 80), "kitchen.example.test")
+	host := func(h string) func(*http.Request) {
+		return func(r *http.Request) { overTLS(r); r.Host = h }
+	}
+	plain := ":" + strconv.Itoa(web.Port)
+	for _, tc := range []struct {
+		what, host, want string
+	}{
+		{"webtls-off", "kitchen.example.test:8443", "http://kitchen.example.test" + plain},
+		{"webtls-remove", "kitchen.example.test:8443", "http://kitchen.example.test" + plain},
+		{"webtls-off", "192.0.2.50:8443", "http://192.0.2.50" + plain},
+		{"webtls-off", "[2001:db8::5]:8443", "http://[2001:db8::5]" + plain},
+		{"webtls-off", "kitchen.example.test", "http://kitchen.example.test" + plain},
+		{"webtls-off", "evil.test/x", ""},
+		{"webtls-off", "a b:8443", ""},
+		{"webtls-off", "", ""},
+	} {
+		if _, _, err := webtls.Save(cert, key, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		if err := webtls.SetEnabled(true); err != nil {
+			t.Fatal(err)
+		}
+		to := postVia(t, f, c, host(tc.host), url.Values{"what": {tc.what}})
+		at := to.Scheme + "://" + to.Host
+		if tc.want == "" {
+			at = ""
+		}
+		if at != tc.want || to.Path != "/setup" || to.Query().Get("tab") != "network" || to.Query().Get("saved") == "" {
+			t.Errorf("%s with Host %q: sent to %s", tc.what, tc.host, to)
+		}
+	}
+	// Over plain HTTP the relative redirect stays.
+	webtls.Save(cert, key, time.Now())
+	webtls.SetEnabled(true)
+	to := postVia(t, f, c, func(*http.Request) {}, url.Values{"what": {"webtls-off"}})
+	if to.Host != "" || to.Scheme != "" {
+		t.Errorf("over plain HTTP: sent to %s", to)
 	}
 }

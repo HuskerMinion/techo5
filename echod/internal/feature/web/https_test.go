@@ -870,3 +870,59 @@ func TestTailnetGuardWithoutIPv6(t *testing.T) {
 		t.Error("trust does not follow the guard")
 	}
 }
+
+// HTTPS turned off over the TLS port is answered in full: the server is shut down, not closed, so the
+// response in flight (the setup page's redirect to the plain port) reaches the browser.
+func TestTLSPortClosesAfterTheResponseInFlight(t *testing.T) {
+	c, pool := leafFor(t, "kitchen.example.test")
+	var cur atomic.Pointer[tls.Certificate]
+	cur.Store(c)
+	old := HTTPSCert
+	HTTPSCert = func() *tls.Certificate { return cur.Load() }
+	defer func() { HTTPSCert = old; tlsState.set(false, "") }()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := &Feature{poke: make(chan struct{}, 1), listenTLS: func() (net.Listener, error) { return ln, nil }}
+	started, proceed := make(chan struct{}), make(chan struct{})
+	mux := http.NewServeMux()
+	mux.HandleFunc("/setup/save", func(w http.ResponseWriter, r *http.Request) {
+		close(started)
+		<-proceed
+		_, _ = io.WriteString(w, "answered")
+	})
+	f.serveTLS(true, mux, f.tlsListener)
+	defer f.closeTLS()
+	client := &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{TLSClientConfig: &tls.Config{
+		RootCAs: pool, ServerName: "kitchen.example.test"}}}
+	type result struct {
+		body string
+		err  error
+	}
+	got := make(chan result, 1)
+	go func() {
+		resp, err := client.Post("https://"+ln.Addr().String()+"/setup/save", "text/plain", nil)
+		if err != nil {
+			got <- result{err: err}
+			return
+		}
+		b, err := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		got <- result{string(b), err}
+	}()
+	<-started
+	cur.Store(nil) // HTTPS turned off while the request is being answered
+	closed := make(chan struct{})
+	go func() { f.serveTLS(true, mux, f.tlsListener); close(closed) }()
+	time.Sleep(100 * time.Millisecond)
+	close(proceed)
+	r := <-got
+	<-closed
+	if r.err != nil || r.body != "answered" {
+		t.Errorf("the response in flight: %q, %v", r.body, r.err)
+	}
+	if f.tlsSrv != nil || f.tlsDead.Load() != nil {
+		t.Errorf("after the shutdown: server %v, dead %v", f.tlsSrv, f.tlsDead.Load())
+	}
+}

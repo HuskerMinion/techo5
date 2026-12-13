@@ -507,6 +507,9 @@ func (f *Feature) save(w http.ResponseWriter, r *http.Request) {
 	if sectionOf(what) == "addons" && (what != "addon-remove" || problem != "") {
 		to = backAddon(to, r.PostFormValue("id"))
 	}
+	if r.TLS != nil && problem == "" && (done == "https-off" || done == "https-removed") {
+		to = overPlain(r.Host, to) // the TLS port this came over is being closed (webtls.go)
+	}
 	http.Redirect(w, r, to, http.StatusSeeOther)
 }
 

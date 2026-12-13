@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"crypto/tls"
 	"errors"
 	"log"
@@ -202,7 +203,15 @@ func (f *Feature) serveTLS(want bool, mux http.Handler, listen func() (net.Liste
 	case should && f.tlsSrv != nil:
 		f.doorCheck() // still up: put back what something flushed (idempotent)
 	case !should && f.tlsSrv != nil:
-		_ = f.tlsSrv.Close()
+		// Shut down, not closed: HTTPS turned off or removed from the page over this port is answered
+		// with a redirect to the plain port, which a Close would cut off mid-response. The listener is
+		// closed at once; a connection still busy after 2 s is cut. ServeTLS returns ErrServerClosed,
+		// so tlsDead is not set.
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		if err := f.tlsSrv.Shutdown(ctx); err != nil {
+			_ = f.tlsSrv.Close()
+		}
+		cancel()
 		f.tlsSrv = nil
 		f.closeDoor()
 		tlsState.set(false, "")
