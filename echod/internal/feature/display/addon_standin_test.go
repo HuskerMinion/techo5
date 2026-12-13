@@ -72,6 +72,7 @@ func useStandInHost(t *testing.T) (*fakeStandInHost, *Display) {
 	turnReconnect = func() {}
 	standinRunning = func(string) bool { return true }
 	t.Cleanup(func() {
+		standinSends.Wait() // a page.show still going out calls the hooks put back here
 		addonStandInHost, turnReconnect, standinRunning = oldHost, oldRe, oldRun
 		standinTable.Store(nil)
 		standinSel.mu.Lock()

@@ -277,7 +277,9 @@ func (d *Display) standinWeatherLocked(why string, radar bool, fallback func()) 
 		}
 	}
 	ev := addonapi.PageShow{Page: addonapi.StandInWeather, Why: why, Radar: radar, Entity: config.Get().Home.WeatherEntity()}
+	standinSends.Add(1)
 	go func() {
+		defer standinSends.Done()
 		// Not when the ask was dropped meanwhile (a dashboard, "go home"): page.show would open the
 		// add-on's window again over what came after it.
 		d.mu.Lock()
@@ -305,6 +307,10 @@ func (d *Display) standinWeatherLocked(why string, radar bool, fallback func()) 
 	time.AfterFunc(addonapi.StandInFallback+50*time.Millisecond, d.wake)
 	return true
 }
+
+// standinSends counts the page.show sends under way, so a test can wait for them before it puts back
+// the hooks they call (standinRunning, addonStandInHost).
+var standinSends sync.WaitGroup
 
 // standinWeather is standinWeatherLocked taking Display.mu.
 func (d *Display) standinWeather(why string, radar bool, fallback func()) bool {
