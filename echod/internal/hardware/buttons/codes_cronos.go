@@ -33,4 +33,7 @@ var codes = map[uint16]Name{
 // in TECHO5's mainline device tree (KEY_VOLUMEUP and KEY_VOLUMEDOWN, read as any other). Its RK809
 // PMIC's power key ("rk805 pwrkey", the rk808 driver's name for the whole family) reports KEY_POWER,
 // which would read as the mute, so it is not read.
-var notButtons = map[string]bool{"fts_ts": true, "mtk-pmic-keys": true, "rk805 pwrkey": true}
+//
+// The Lenovo Smart Clock's touchscreen (mtk-tpd) is left to the touch package the same way; its buttons
+// are read off its pins (sparrow.go).
+var notButtons = map[string]bool{"fts_ts": true, "mtk-pmic-keys": true, "rk805 pwrkey": true, "mtk-tpd": true}

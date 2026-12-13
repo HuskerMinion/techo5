@@ -250,6 +250,11 @@ func (c *Controller) Run(ctx context.Context) error {
 	devices := c.devices
 	c.mu.Unlock()
 
+	// The readers get a context of this run's own: when one node fails and Run returns, the board's
+	// poller, which nothing else stops, stops with it rather than running on beside the next run's.
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
 	failed := make(chan error, len(devices)+1)
 	for _, d := range devices {
 		go func(d *input.Device) { failed <- c.watch(ctx, d) }(d)
