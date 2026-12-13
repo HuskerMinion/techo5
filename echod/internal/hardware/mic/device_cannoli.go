@@ -32,7 +32,13 @@ import (
 // speech at -46 to -51; ch3 stays at -80 whatever is said, the unwired input, so the frame takes the
 // first three. The samples are left-aligned in the 32 bits (micFull 1<<31): read against 2^23, as
 // athena's on the same converter are, that room would sit 48 dB louder than full scale allows.
-// Which channel is which microphone on the top is not known yet.
+//
+// Which channel is which microphone on the top, measured on one unit (2026-12-13, a phone tone held a
+// few mm at each top port in turn, echod held and `echod tools mic` recording, ~18 to 40 dB over the
+// other two): ch0 is the front-right port (between Volume-Up and Mute), ch1 the front-left (between Mute
+// and Volume-Down), ch2 the rear-left (between Volume-Down and Action). The fourth corner, rear-right
+// (between Action and Volume-Up), is the unpopulated slot MK3 — bare on the board and silent to a tone
+// at it, so the three are an L with ch1 in the corner, as geometry_cannoli.go's fit found independently.
 const (
 	Channels      = 5
 	CaptureDevice = cannoliMicDevice

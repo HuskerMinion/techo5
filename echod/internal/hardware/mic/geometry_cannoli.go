@@ -16,6 +16,11 @@ import "github.com/HuskerMinion/techo5/echod/internal/lib/array"
 // Through the daemon's finder all 24 takes localize within 20 degrees, 7.7 on average. That scatter is
 // the phone's placement and the room: the same LED in the two rounds differs by up to 22 degrees, and
 // the geometry of either round alone does as well on both.
+//
+// Which corner each channel is on the top was then named by a tone held at each port in turn (2026-12-13,
+// echod held, `echod tools mic`): ch0 front-right (between Volume-Up and Mute), ch1 front-left (between
+// Mute and Volume-Down, the L's corner), ch2 rear-left (between Volume-Down and Action); the rear-right
+// port (between Action and Volume-Up) is the unpopulated slot MK3. This agrees with ch1 in the corner.
 var arrayGeometry = array.Geometry{
 	{X: 0.00172, Y: 0.01668},
 	{X: -0.01035, Y: -0.00230},
