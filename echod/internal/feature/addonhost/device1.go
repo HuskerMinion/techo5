@@ -245,6 +245,7 @@ func (d *device) DeviceState() addonapi.DeviceState {
 	st := addonapi.DeviceState{
 		Muted:        muted,
 		Volume:       round2(float64(media.Get().Volume()) / media.VolumeSteps),
+		SpeakerMuted: media.Get().Muted(),
 		DoNotDisturb: c.Home.DoNotDisturb,
 		QuietHours:   config.Quiet(),
 		Home:         api.Get().Connected(),

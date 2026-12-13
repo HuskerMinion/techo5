@@ -96,6 +96,7 @@ Each is one line on the consent screen, word for word:
 | `speak` | Says words on this device. | `speak`, `speak.cancel` |
 | `sound` | Plays short sounds on this device. | `sound.play` |
 | `sound.tone` | Changes the tone of everything this device plays, with up to 5 filters, within 6 dB. | `tone.set`, `tone.clear` (requires `sound1`; Shows, Spot and Dots) |
+| `volume.set` | Changes the volume of this device and mutes or unmutes its speaker. | `volume.set` (requires `volume1`) |
 | `timers` | Sets timers that ring on this device (silent in quiet hours). | `timer.start`, `timer.cancel`, `timer.list` |
 | `keepawake` | Keeps the screen on while you use it. | `awake.hold`, `awake.renew`, `awake.release` |
 | `settings` | Has settings of its own on this page. | `settings.get`, `settings.reply` |
@@ -118,7 +119,7 @@ Each is one line on the consent screen, word for word:
 | `ha.read` | **Reads these from Home Assistant, as they change: *light.example, weather.example (its temperature)*.** | `ha.get`; `ha.state` events (stage 3, requires `voice1`) |
 | `ha.call` | **Asks Home Assistant to run these actions, on the entities it reads and no others: *light.turn_on*.** | `ha.call` (stage 3, requires `voice1`) |
 | `buttons` | Is told when this device's buttons are pressed; the device still does what it always does. | the `button` event (stage 4, requires `device1`) |
-| `device.state` | Knows whether the microphones are muted, the volume, the screen, night, Do not disturb and quiet hours, and whether Home Assistant and Wi-Fi are connected, with the signal's strength. | `device.status`; the `device.state` event (stage 4, requires `device1`) |
+| `device.state` | Knows whether the microphones are muted, the volume, whether the speaker is muted, the screen, night, Do not disturb and quiet hours, and whether Home Assistant and Wi-Fi are connected, with the signal's strength. | `device.status`; the `device.state` event (stage 4, requires `device1`) |
 | `alarms.read` | Sees the alarms and timers set on this device. | `alarms.list`; the `alarms` event (stage 4, requires `device1`) |
 | `library.read` | **Reads the files in the folders of your network libraries that you choose for it: *Your game collection (.nes, .gba, .chd); System firmware files*.** | `library.status`, `library.list`, `library.stat`, `library.open`, `library.close`, `library.forget`; `library.state` events and `files.sock` (requires `library1`; not on the Dots) |
 
@@ -2148,7 +2149,7 @@ and the Spot have no action button); `press` is `press`, `hold`, `long_hold`, or
 field changes, all of it, so an add-on keeps only the latest:
 
 ```json
-{"muted": false, "volume": 0.3, "screen": "on", "night": false, "do_not_disturb": false,
+{"muted": false, "volume": 0.3, "speaker_muted": false, "screen": "on", "night": false, "do_not_disturb": false,
  "quiet_hours": false, "home": true, "wifi": {"connected": true, "signal_dbm": -58}}
 ```
 
@@ -2156,6 +2157,7 @@ field changes, all of it, so an add-on keeps only the latest:
 | --- | --- |
 | `muted` | the microphones are cut (the mute button, or Home Assistant's switch) |
 | `volume` | the speaker's volume, 0 to 1, as Home Assistant's media player has it |
+| `speaker_muted` | the speaker is muted: its volume is kept, nothing is heard |
 | `screen` | `on`, `dim` or `off`; left out on a device without a screen |
 | `night` | the night clock is up |
 | `do_not_disturb` | Do not disturb is on: intercom calls are turned away |
@@ -2293,6 +2295,42 @@ filters) and leaves any previously active filters untouched.
 ### tone.clear
 
 Clears the add-on's peaking filters and releases `sound.tone`. Takes `{}` (no arguments).
+
+## Volume (`volume1`)
+
+With `volume.set` an add-on can set the device's volume and mute its speaker: the device's own music
+volume, the one Sendspin and Spotify Connect set, not a volume of the add-on's own. A version that uses
+`volume.set` requires `volume1` beside `api1`, so a device built before `volume1` skips the version
+rather than refusing the catalog.
+
+```json
+{"id": "player", "api": 1, "capabilities": ["volume.set", "device.state"], "...": "the rest as for any add-on"}
+{"version": "0.1.0", "requires": ["api1", "device1", "volume1"], "api": 1, "capabilities": ["volume.set", "device.state"], "...": "..."}
+```
+
+### volume.set
+
+```json
+{"level": 40}
+{"muted": true}
+{"level": 40, "muted": false}
+```
+
+| Field | Means |
+| --- | --- |
+| `level` | the volume in percent, 0 to 100; the device takes it in its 30 steps, rounded down |
+| `muted` | mute or unmute the speaker; the volume is kept |
+
+A field left out stays as it is, and one of them is needed. A `level` out of range is refused with
+`bad_request`. In quiet hours a raise stops at the night volume, as it does for Spotify Connect; the
+`device.state` event says where the volume ended, with `volume` as step/30 (0 to 1). A level of `0` is
+the volume at its lowest, not a mute. The volume and the mute stay as set when the add-on stops, and the
+device remembers the volume as it does any other. A new level is heard at once and saved 2 seconds after
+the last one, or when the add-on disconnects, so a fade costs the flash one write.
+
+A request for the volume and mute the device already has changes nothing: nothing is saved and nothing is
+shown. A request with both mutes before it sets the level, and sets the level before it unmutes. At most 4
+times a second after a burst of 10 (`rate_limited` past that, counting as a strike toward the ban).
 
 ## Room audio (`mic1`)
 

@@ -44,7 +44,8 @@ func TestEveryCapabilityHasItsConsentLine(t *testing.T) {
 		"ha.call":           "Asks Home Assistant to run these actions, on the entities it reads and no others: light.turn_on, light.turn_off.",
 		"buttons":           "Is told when this device's buttons are pressed; the device still does what it always does.",
 		"sound.tone":        "Changes the tone of everything this device plays, with up to 5 filters, within 6 dB.",
-		"device.state":      "Knows whether the microphones are muted, the volume, the screen, night, Do not disturb and quiet hours, and whether Home Assistant and Wi-Fi are connected, with the signal's strength.",
+		"volume.set":        "Changes the volume of this device and mutes or unmutes its speaker.",
+		"device.state":      "Knows whether the microphones are muted, the volume, whether the speaker is muted, the screen, night, Do not disturb and quiet hours, and whether Home Assistant and Wi-Fi are connected, with the signal's strength.",
 		"alarms.read":       "Sees the alarms and timers set on this device.",
 		"audio.play":        "Plays its own audio on this device's speaker, whenever it runs, and is told when the device needs the speaker (a call, a voice request, an alarm).",
 	}

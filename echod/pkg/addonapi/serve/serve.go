@@ -177,6 +177,7 @@ type Server struct {
 	faceShown         bool   // whether the chosen face is on the screen now
 	faceReason        string // addonapi.FaceReason* for faceChosen
 	tone              Tone   // the speaker's side of add-on tone filters; nil without one (SetTone)
+	volume            Volume // the speaker's side of add-on volume; nil without one (SetVolume)
 	toneOwner         string // add-on id holding sound.tone, "" when none does
 	toneFilters       []addonapi.ToneFilter
 	panelTaking       string  // add-on id currently inside Panel.Take
@@ -194,6 +195,7 @@ type Server struct {
 	awakeMu   sync.Mutex
 	awakeSent bool
 	toneMu    sync.Mutex // serializes Tone.SetTone calls
+	volumeMu  sync.Mutex // serializes Volume sink calls
 	faceMu    sync.Mutex // serializes SetFaceState compute, flush and face.state emits
 	micMu     sync.Mutex // serializes mic state transitions and Mic.ActiveChanged calls
 	micActive []string   // last active listener IDs sent to Mic.ActiveChanged
@@ -237,6 +239,7 @@ type addon struct {
 	plays      bucket             // media.play
 	radioPlays bucket             // radio.play
 	toneSets   bucket             // tone.set
+	volumeSets bucket             // volume.set
 	wakeReg    bucket             // wake.register and wake.unregister together
 	wakeRep    bucket             // wake.report
 	wakeStop   bucket             // wake.report with stop
@@ -348,6 +351,7 @@ func (s *Server) Open(g Grant) (string, error) {
 		plays:      bucket{rate: 1 / addonapi.MediaPlayEvery.Seconds(), burst: addonapi.MediaPlayBurst},
 		radioPlays: bucket{rate: 1 / addonapi.RadioPlayEvery.Seconds(), burst: addonapi.RadioPlayBurst},
 		toneSets:   bucket{rate: addonapi.ToneSetsPerSecond, burst: addonapi.ToneSetBurst},
+		volumeSets: bucket{rate: addonapi.VolumeSetsPerSecond, burst: addonapi.VolumeSetBurst},
 		wakeReg:    bucket{rate: 1 / addonapi.WakeRegisterEvery.Seconds(), burst: addonapi.WakeRegisterBurst},
 		wakeRep:    bucket{rate: 1 / addonapi.WakeReportEvery.Seconds(), burst: addonapi.WakeReportBurst},
 		wakeStop:   bucket{rate: 1 / addonapi.WakeStopEvery.Seconds(), burst: addonapi.WakeStopBurst},
@@ -624,6 +628,7 @@ func (c *conn) close() {
 			c.s.libraryDrop(c.a)
 			c.s.wakeDrop(c.a, false)
 			c.s.micDrop(c.a)
+			c.s.volumeDrop()
 		}
 	})
 }

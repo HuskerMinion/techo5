@@ -44,6 +44,11 @@ func TestStateMoved(t *testing.T) {
 	if !stateMoved(base, muted, time.Second) {
 		t.Error("a mute was not news")
 	}
+	spoken := base
+	spoken.SpeakerMuted = true
+	if !stateMoved(base, spoken, time.Second) {
+		t.Error("the speaker's mute was not news")
+	}
 	if stateMoved(base, base, time.Hour) {
 		t.Error("nothing changed, and it was news")
 	}
