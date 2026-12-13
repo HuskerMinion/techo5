@@ -216,7 +216,7 @@ func (c *Controller) Start(context.Context) error {
 		kept = append(kept, d)
 	}
 	devices = kept
-	if len(devices) == 0 {
+	if len(devices) == 0 && boardPoll == nil {
 		return fmt.Errorf("buttons: no input devices")
 	}
 
@@ -250,9 +250,17 @@ func (c *Controller) Run(ctx context.Context) error {
 	devices := c.devices
 	c.mu.Unlock()
 
-	failed := make(chan error, len(devices))
+	// The readers get a context of this run's own: when one node fails and Run returns, the board's
+	// poller, which nothing else stops, stops with it rather than running on beside the next run's.
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	failed := make(chan error, len(devices)+1)
 	for _, d := range devices {
 		go func(d *input.Device) { failed <- c.watch(ctx, d) }(d)
+	}
+	if boardPoll != nil {
+		go func() { failed <- boardPoll(ctx, c) }()
 	}
 
 	// Returning on cancellation without waiting is deliberate: the readers are blocked in a read that
@@ -403,6 +411,11 @@ func (c *Controller) watch(ctx context.Context, d *input.Device) error {
 		}
 	}
 }
+
+// boardPoll, where a board sets it, reads buttons that are no input device's (sparrow.go: the Lenovo
+// Smart Clock's, read off its pins) alongside the input nodes, until ctx ends. An error restarts the
+// buttons as a failed node does.
+var boardPoll func(ctx context.Context, c *Controller) error
 
 // switchTaps, where a board sets it, are switches (EV_SW codes) reported as a tap of a button each
 // time they move: a slide switch where another device has a button. Nil on every Echo.
