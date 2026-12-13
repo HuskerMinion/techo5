@@ -162,9 +162,9 @@ func TestIndicatorFollowsListeners(t *testing.T) {
 	if m.sensor.Get() {
 		t.Error("the sensor stays on after the last listener left")
 	}
-	if changes.Load() < 4 {
-		t.Errorf("the screen was told %d times, want at least 4", changes.Load())
-	}
+	// The screen is told as listeners come and go, on the hook's own goroutine, so the last telling
+	// can land just after the count reads zero: wait for it rather than read it once.
+	waitFor(t, "the screen told of each change", func() bool { return changes.Load() >= 4 })
 }
 
 func TestAtMostMaxListeners(t *testing.T) {
