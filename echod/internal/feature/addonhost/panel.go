@@ -322,7 +322,14 @@ func runPanelAudio(ctx context.Context, _ string, r io.Reader, quiet func() bool
 	var release func(read int, waited bool)
 	release = func(read int, waited bool) {
 		mu.Lock()
-		defer mu.Unlock()
+		told := false
+		defer func() {
+			mu.Unlock()
+			if told {
+				// After the lock, as the stream's end does: telling the add-on never holds up the reads.
+				pa.report()
+			}
+		}()
 		if !attached || read != reads {
 			return
 		}
@@ -341,7 +348,7 @@ func runPanelAudio(ctx context.Context, _ string, r io.Reader, quiet func() bool
 		pa.mu.Unlock()
 		// A hold that came between the check above and the detach was told; nothing will lift it now
 		// the stream is off the stack, so the add-on is told it is not held (Gemini, release review).
-		pa.report()
+		told = true
 	}
 	defer func() {
 		close(done)
