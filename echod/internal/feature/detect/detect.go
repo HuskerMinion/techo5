@@ -537,7 +537,7 @@ func (d *Detect) Start(ctx context.Context) error {
 	// The unit's own Amazon engine is offered where the image can run it (the Dots), before the saved
 	// choices load, so a unit that chose it gets it back after a restart.
 	if vendorwake.Offerable() {
-		wake.Lib().SetVendorWords([]wake.Model{vendorwake.Word()})
+		wake.Lib().SetVendorWords([]wake.Model{vendorWord()})
 	}
 	return d.engine.Start(ctx)
 }

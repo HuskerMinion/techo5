@@ -17,8 +17,10 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 
+	"github.com/HuskerMinion/techo5/echod/internal/feature/vendorwake"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/vendorwake/sandbox"
 )
 
@@ -40,6 +42,14 @@ func main() {
 			fmt.Fprintf(os.Stderr, "vendorwake-exec test: %v\n", err)
 			os.Exit(1)
 		}
+	case "adopt":
+		if err := runAdopt(os.Args[2:], os.Stdout); err != nil {
+			if errors.Is(err, flag.ErrHelp) {
+				os.Exit(0)
+			}
+			fmt.Fprintf(os.Stderr, "vendorwake-exec adopt: %v\n", err)
+			os.Exit(1)
+		}
 	case "-h", "--help", "help":
 		printUsage(os.Stdout)
 	default:
@@ -56,6 +66,51 @@ func printUsage(w io.Writer) {
 	fmt.Fprintln(w, "")
 	fmt.Fprintln(w, "  vendorwake-exec test --store DIR --wav FILE [--helper PATH] [--locale LOCALE] [--uid UID] [--as-limit-mb MB] [--trace] [--verbose]")
 	fmt.Fprintln(w, "      Stream a 16 kHz mono 16-bit PCM WAV file through the sandboxed Pryon helper.")
+	fmt.Fprintln(w, "")
+	fmt.Fprintln(w, "  vendorwake-exec adopt --system DIR --store DIR [--locales L1,L2] [--dry-run]")
+	fmt.Fprintln(w, "      Copy the engine from a read-only Fire OS /system into <store>/vendor-wake (as echod tools")
+	fmt.Fprintln(w, "      vendor-wake-adopt does, without starting a second echod beside the daemon).")
+}
+
+// runAdopt is echod tools vendor-wake-adopt in the small launcher, for the copy made while the daemon
+// runs (techo5-vendor-wake-adopt): echod's own start would take about 200 MB and its components beside
+// the running daemon.
+func runAdopt(args []string, out io.Writer) error {
+	fs := flag.NewFlagSet("adopt", flag.ContinueOnError)
+	system := fs.String("system", "", "mounted Fire OS /system directory (read-only)")
+	store := fs.String("store", "", "writable device store directory")
+	locales := fs.String("locales", "", "extra comma-separated locales to adopt alongside en-US")
+	dryRun := fs.Bool("dry-run", false, "plan and verify without writing to --store")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() != 0 || *system == "" || *store == "" {
+		return errors.New("needs --system and --store, and nothing else")
+	}
+	var ls []string
+	for _, l := range strings.Split(*locales, ",") {
+		if l = strings.TrimSpace(l); l != "" {
+			ls = append(ls, l)
+		}
+	}
+	res, err := vendorwake.Adopt(vendorwake.Options{SystemDir: *system, StoreDir: *store, Locales: ls, DryRun: *dryRun})
+	if err != nil {
+		return err
+	}
+	if !res.Found {
+		fmt.Fprintln(out, "no Pryon in this firmware")
+		return nil
+	}
+	action := "adopted"
+	switch {
+	case res.UpToDate:
+		action = "up to date"
+	case res.DryRun:
+		action = "dry-run (would adopt)"
+	}
+	fmt.Fprintf(out, "vendor-wake: %s: %d files, %d bytes, locales %s, build %s\n",
+		action, res.Files, res.Bytes, strings.Join(res.Locales, ","), res.BuildID)
+	return nil
 }
 
 type testOptions struct {

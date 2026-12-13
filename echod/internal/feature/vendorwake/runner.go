@@ -16,14 +16,13 @@ import (
 	"time"
 
 	"github.com/HuskerMinion/techo5/echod/internal/feature/vendorwake/sandbox"
-	"github.com/HuskerMinion/techo5/echod/internal/lib/wake"
 )
 
 // The wake word the unit's own Amazon engine offers. It is a choice of its own beside our "Alexa"
 // (owner, 2026-12-13): the same word, heard by Amazon's engine instead of our model, until it is
 // measured better and becomes the default.
 const (
-	WordID     = wake.VendorPrefix + "alexa"
+	WordID     = "vendor_alexa" // wake.VendorPrefix + "alexa"; this package stays free of lib/wake (and TFLite) for vendorwake-exec
 	WordPhrase = "Alexa (Amazon's engine)"
 
 	// Locale is the keyword model set the helper loads. The sandbox only knows en-US's for now.
@@ -36,11 +35,6 @@ const (
 	// into StoreDir and unmounts again (techo5-dot rootfs). Only Dot images have it.
 	AdoptScript = "/usr/local/sbin/techo5-vendor-wake-adopt"
 )
-
-// Word is the wake word Model for the vendor engine.
-func Word() wake.Model {
-	return wake.Model{ID: WordID, Phrase: WordPhrase, Languages: []string{"en"}, Kind: wake.KindVendor}
-}
 
 // Offerable is whether this image can run the vendor engine at all: the helper, its launcher and the
 // board's adopt script are all there. Whether the unit's Fire OS has the engine is found out when
@@ -64,14 +58,20 @@ func Adopted(store, locale string) bool {
 	return err == nil && st.Mode().IsRegular()
 }
 
+// adoptScript is AdoptScript, a variable for tests.
+var adoptScript = AdoptScript
+
 // adoptRun runs AdoptScript; a test replaces it.
 var adoptRun = func(ctx context.Context, locale string) (string, int, error) {
-	cmd := exec.CommandContext(ctx, AdoptScript, "--locales", locale)
+	cmd := exec.CommandContext(ctx, adoptScript, "--locales", locale)
 	// Stopped (the word let go, the timeout, shutdown), the script gets SIGTERM rather than SIGKILL, so
 	// its trap unmounts Fire OS, removes a ubiblock it made and frees the lock; the shell runs the trap
-	// once its foreground adopt step (at most 120 s) ends, so the wait allows for that ([ring]'s check).
-	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
-	cmd.WaitDelay = 130 * time.Second
+	// ([ring]'s check).
+	// The script and what it starts are one process group, all sent SIGTERM: the copy ends at once and
+	// the script's trap cleans up straight after (a lone shell would wait for its foreground copy).
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM) }
+	cmd.WaitDelay = 30 * time.Second
 	var out bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &out
 	err := cmd.Run()
@@ -181,6 +181,7 @@ type Runner struct {
 	store, locale string
 	frames        chan []int16
 	heard         atomic.Bool
+	ready         atomic.Bool
 	dropped       atomic.Uint64
 	failure       atomic.Pointer[string]
 	cancel        context.CancelFunc
@@ -188,13 +189,31 @@ type Runner struct {
 	pool          sync.Pool
 }
 
-// Start begins adopting (when needed) and running the engine in the background.
-func Start(store, locale string) *Runner {
+// Start begins adopting (when needed) and running the engine in the background, once after (the same
+// word's previous Runner, still stopping; nil for none) has ended: two helpers at once would share the
+// sandbox uid's process limit and its memory cgroup.
+func Start(store, locale string, after <-chan struct{}) *Runner {
 	ctx, cancel := context.WithCancel(context.Background())
 	r := &Runner{store: store, locale: locale, frames: make(chan []int16, frameQueue), cancel: cancel, done: make(chan struct{})}
-	go r.run(ctx)
+	go func() {
+		if after != nil {
+			select {
+			case <-after:
+			case <-ctx.Done():
+				close(r.done)
+				return
+			}
+		}
+		r.run(ctx)
+	}()
 	return r
 }
+
+// Done is closed once the Runner has stopped.
+func (r *Runner) Done() <-chan struct{} { return r.done }
+
+// Ready is whether a helper is up and listening (its READY seen); words are not scored before.
+func (r *Runner) Ready() bool { return r.ready.Load() }
 
 // Feed hands one frame of 16 kHz mono audio to the engine, or drops it when the engine is behind.
 func (r *Runner) Feed(frame []int16) {
@@ -303,6 +322,8 @@ func (r *Runner) once(ctx context.Context) error {
 		return err
 	}
 	defer h.Close()
+	r.ready.Store(true)
+	defer r.ready.Store(false)
 	// Frames queued while no helper ran are stale.
 	for len(r.frames) > 0 {
 		<-r.frames

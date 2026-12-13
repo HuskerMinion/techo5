@@ -72,7 +72,7 @@ func TestRunnerAdoptFailureIsReported(t *testing.T) {
 		t.Error("spawned without an adopted engine")
 		return nil, errors.New("no")
 	})
-	r := Start(t.TempDir(), Locale)
+	r := Start(t.TempDir(), Locale, nil)
 	defer r.Stop()
 	eventually(t, "no failure reported", func() bool { _, ok := r.Failed(); return ok })
 	if msg, _ := r.Failed(); !strings.Contains(msg, "no Amazon wake engine") {
@@ -98,7 +98,7 @@ func TestEnsureAdopted(t *testing.T) {
 func TestRunnerFeedsAndHears(t *testing.T) {
 	fh := &fakeHelper{lines: make(chan sandbox.Detection, 4)}
 	swap(t, &spawn, func(context.Context, string, string) (helper, error) { return fh, nil })
-	r := Start(adoptedStore(t), Locale)
+	r := Start(adoptedStore(t), Locale, nil)
 	defer r.Stop()
 	eventually(t, "frames never reached the helper", func() bool {
 		r.Feed(make([]int16, 320))
@@ -132,7 +132,7 @@ func TestRunnerGivesUpAfterCrashes(t *testing.T) {
 		close(lines) // ends at once, as a crashed helper's output does
 		return &fakeHelper{lines: lines}, nil
 	})
-	r := Start(adoptedStore(t), Locale)
+	r := Start(adoptedStore(t), Locale, nil)
 	defer r.Stop()
 	eventually(t, "never gave up", func() bool { _, ok := r.Failed(); return ok })
 	mu.Lock()
@@ -145,7 +145,7 @@ func TestRunnerGivesUpAfterCrashes(t *testing.T) {
 // Feed never blocks, however far behind the engine is.
 func TestRunnerFeedNeverBlocks(t *testing.T) {
 	swap(t, &adoptRun, func(ctx context.Context, _ string) (string, int, error) { <-ctx.Done(); return "", 1, nil })
-	r := Start(t.TempDir(), Locale)
+	r := Start(t.TempDir(), Locale, nil)
 	defer r.Stop()
 	start := time.Now()
 	for i := 0; i < 10*frameQueue; i++ {
@@ -184,7 +184,7 @@ func TestRunnerWaitsOutABusyCopy(t *testing.T) {
 		}
 		return fh, nil
 	})
-	r := Start(store, Locale)
+	r := Start(store, Locale, nil)
 	defer r.Stop()
 	select {
 	case <-spawned:
@@ -193,5 +193,58 @@ func TestRunnerWaitsOutABusyCopy(t *testing.T) {
 	}
 	if why, failed := r.Failed(); failed {
 		t.Fatalf("gave up: %s", why)
+	}
+}
+
+// A Runner waits for the one before it to end, and is not ready until its helper is up.
+func TestRunnerWaitsForThePreviousAndReportsReady(t *testing.T) {
+	fh := &fakeHelper{lines: make(chan sandbox.Detection)}
+	swap(t, &spawn, func(context.Context, string, string) (helper, error) { return fh, nil })
+	prev := make(chan struct{})
+	r := Start(adoptedStore(t), Locale, prev)
+	defer r.Stop()
+	time.Sleep(50 * time.Millisecond)
+	if r.Ready() {
+		t.Fatal("ready while the previous one still runs")
+	}
+	close(prev)
+	eventually(t, "never ready", r.Ready)
+}
+
+// Stopped while it waits for the previous one, a Runner ends without starting anything.
+func TestRunnerStoppedWhileWaiting(t *testing.T) {
+	swap(t, &spawn, func(context.Context, string, string) (helper, error) {
+		t.Error("spawned")
+		return nil, errors.New("no")
+	})
+	r := Start(adoptedStore(t), Locale, make(chan struct{}))
+	if !r.StopWithin(time.Second) {
+		t.Fatal("did not stop")
+	}
+}
+
+// Stopped mid-copy, the script's whole process group gets SIGTERM: its long child ends at once and its
+// trap runs (which on a Dot unmounts Fire OS and frees the lock), well inside the wait.
+func TestAdoptRunStopsTheScriptsGroupGently(t *testing.T) {
+	dir := t.TempDir()
+	script := filepath.Join(dir, "adopt")
+	mark := filepath.Join(dir, "trapped")
+	body := "#!/bin/sh\ntrap 'echo yes > " + mark + "; exit 143' TERM\nsleep 60\n"
+	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	swap(t, &adoptScript, script)
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	_, _, err := adoptRun(ctx, Locale)
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("err = %v, want the deadline", err)
+	}
+	if took := time.Since(start); took > 5*time.Second {
+		t.Errorf("took %v: the child was not stopped with the script", took)
+	}
+	if b, _ := os.ReadFile(mark); strings.TrimSpace(string(b)) != "yes" {
+		t.Error("the script's TERM trap did not run")
 	}
 }

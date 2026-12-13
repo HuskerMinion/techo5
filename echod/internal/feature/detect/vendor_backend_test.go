@@ -1,6 +1,7 @@
 package detect
 
 import (
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -14,6 +15,16 @@ type fakeVendor struct {
 	heard   atomic.Bool
 	why     atomic.Pointer[string]
 	stopped atomic.Bool
+	notUp   atomic.Bool
+	done    chan struct{}
+}
+
+func (f *fakeVendor) Ready() bool { return !f.notUp.Load() }
+func (f *fakeVendor) Done() <-chan struct{} {
+	if f.done == nil {
+		return nil
+	}
+	return f.done
 }
 
 func (f *fakeVendor) Feed([]int16)                  { f.fed.Add(1) }
@@ -30,7 +41,7 @@ func (f *fakeVendor) Failed() (string, bool) {
 func useFakeVendor(t *testing.T) *fakeVendor {
 	fv := &fakeVendor{}
 	was := startVendor
-	startVendor = func(wake.Model) vendorRunner { return fv }
+	startVendor = func(wake.Model, <-chan struct{}) vendorRunner { return fv }
 	t.Cleanup(func() { startVendor = was })
 	return fv
 }
@@ -81,5 +92,52 @@ func TestVendorWordFailureClearsSlot(t *testing.T) {
 	}
 	if !fv.stopped.Load() {
 		t.Error("failed engine not stopped")
+	}
+}
+
+// The vendor engine's id carries the reserved prefix, so nothing uploaded can take it.
+func TestVendorWordIDIsReserved(t *testing.T) {
+	if m := vendorWord(); !strings.HasPrefix(m.ID, wake.VendorPrefix) || m.Kind != wake.KindVendor {
+		t.Fatalf("vendorWord = %+v", m)
+	}
+}
+
+// A word whose engine is not up yet gets no score at all, so the slot is not counted ready.
+func TestVendorWordNotScoredUntilReady(t *testing.T) {
+	fv := useFakeVendor(t)
+	fv.notUp.Store(true)
+	b := newVendorBackend()
+	_ = b.load(wake.Model{ID: "vendor_alexa", Kind: wake.KindVendor})
+	if scores, _ := b.feed(make([]int16, 160)); len(scores) != 0 {
+		t.Fatalf("scored before ready: %v", scores)
+	}
+	fv.notUp.Store(false)
+	if scores, _ := b.feed(make([]int16, 160)); scores["vendor_alexa"] != 0 || len(scores) != 1 {
+		t.Fatalf("after ready: %v", scores)
+	}
+}
+
+// The word chosen again starts its engine after the last one has ended.
+func TestVendorWordChosenAgainWaitsForTheLast(t *testing.T) {
+	first := &fakeVendor{done: make(chan struct{})}
+	var got <-chan struct{}
+	calls := 0
+	was := startVendor
+	startVendor = func(_ wake.Model, after <-chan struct{}) vendorRunner {
+		calls++
+		if calls == 1 {
+			return first
+		}
+		got = after
+		return &fakeVendor{}
+	}
+	t.Cleanup(func() { startVendor = was })
+	b := newVendorBackend()
+	m := wake.Model{ID: "vendor_alexa", Kind: wake.KindVendor}
+	_ = b.load(m)
+	b.unload(m.ID)
+	_ = b.load(m)
+	if got == nil || got != (<-chan struct{})(first.done) {
+		t.Fatal("the second engine was not told to wait for the first")
 	}
 }

@@ -9,18 +9,25 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/lib/wake"
 )
 
+// vendorWord is the wake word Model for the unit's own Amazon engine.
+func vendorWord() wake.Model {
+	return wake.Model{ID: vendorwake.WordID, Phrase: vendorwake.WordPhrase, Languages: []string{"en"}, Kind: wake.KindVendor}
+}
+
 // vendorRunner is what the backend needs of a running vendor engine (vendorwake.Runner).
 type vendorRunner interface {
 	Feed(frame []int16)
+	Ready() bool
 	Heard() bool
 	Failed() (string, bool)
 	Stop()
 	StopWithin(d time.Duration) bool
+	Done() <-chan struct{}
 }
 
 // startVendor starts the unit's own Amazon engine for a word; a test replaces it.
-var startVendor = func(wake.Model) vendorRunner {
-	return vendorwake.Start(vendorwake.StoreDir, vendorwake.Locale)
+var startVendor = func(_ wake.Model, after <-chan struct{}) vendorRunner {
+	return vendorwake.Start(vendorwake.StoreDir, vendorwake.Locale, after)
 }
 
 // vendorBackend runs the words of the unit's own Amazon engine (KindVendor). The engine says only
@@ -29,19 +36,23 @@ var startVendor = func(wake.Model) vendorRunner {
 // clips work on it as on any other word. It never near-misses.
 type vendorBackend struct {
 	runners map[string]vendorRunner
-	scores  map[string]float64
-	gone    []string
+	// stopping is each let-go word's last engine until it has ended, so the word chosen again waits for it.
+	stopping map[string]<-chan struct{}
+	scores   map[string]float64
+	gone     []string
 }
 
 func newVendorBackend() *vendorBackend {
-	return &vendorBackend{runners: map[string]vendorRunner{}, scores: map[string]float64{}}
+	return &vendorBackend{runners: map[string]vendorRunner{}, stopping: map[string]<-chan struct{}{}, scores: map[string]float64{}}
 }
 
 func (b *vendorBackend) load(m wake.Model) error {
 	if _, ok := b.runners[m.ID]; ok {
 		return nil
 	}
-	b.runners[m.ID] = startVendor(m)
+	after := b.stopping[m.ID]
+	delete(b.stopping, m.ID)
+	b.runners[m.ID] = startVendor(m, after)
 	return nil
 }
 
@@ -51,6 +62,7 @@ func (b *vendorBackend) unload(id string) {
 	if r, ok := b.runners[id]; ok {
 		delete(b.runners, id)
 		delete(b.scores, id)
+		b.stopping[id] = r.Done()
 		go r.Stop()
 	}
 }
@@ -65,6 +77,12 @@ func (b *vendorBackend) feed(frame []int16) (map[string]float64, bool) {
 			continue
 		}
 		r.Feed(frame)
+		if !r.Ready() {
+			// Not scored until its helper is up: the slot is not "ready" while Amazon's engine is still
+			// being copied or started.
+			delete(b.scores, id)
+			continue
+		}
 		if r.Heard() {
 			b.scores[id] = 1
 		} else {
