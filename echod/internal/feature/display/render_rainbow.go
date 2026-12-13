@@ -62,6 +62,8 @@ type rainbowPageKey struct {
 	addonID                                                    string
 	addonHeld                                                  bool
 	addonRev                                                   uint64
+	// demo: a copy kept from before the placeholders went in carries the owner's details (?demo=1).
+	demo bool
 }
 
 func rainbowKeyOf(s scene) (rainbowPageKey, bool) {
@@ -73,6 +75,7 @@ func rainbowKeyOf(s scene) (rainbowPageKey, bool) {
 	k := rainbowPageKey{
 		second: s.now.Unix(), dash: s.showDash, sheet: s.showSheet, weather: s.showWeather, drawer: s.showDrawer,
 		calendar: s.showCalendar, deck: s.showDeck, alert: s.showAlert, strip: s.strip, tess: s.tessPage,
+		demo: s.demo,
 	}
 	if s.addonPage != nil {
 		k.addonID, k.addonHeld, k.addonRev = s.addonPage.id, s.addonPage.held, s.addonPage.sc.Rev

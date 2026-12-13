@@ -915,6 +915,11 @@ func (d *Display) addonPageInTurnLocked() bool {
 	if d.addon.page == "" {
 		return false
 	}
+	// The forecast, the calendar or an alert over the page: the frame draws that, not the page, so the
+	// turn is not laid over a page nobody sees; it takes the screen as before (release review).
+	if now := time.Now(); now.Before(d.weatherUntil) || now.Before(d.calUntil) || now.Before(d.alertUntil) {
+		return false
+	}
 	return d.addon.voiced || (!d.turnBegan.IsZero() && d.addon.opened.After(d.turnBegan))
 }
 

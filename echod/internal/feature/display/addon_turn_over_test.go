@@ -132,6 +132,18 @@ func TestAddonPageOpenedMidTurnClassicShow(t *testing.T) {
 		t.Fatal("a page put up by voice went behind the follow-up turn")
 	}
 
+	// The forecast over the page (a weather question answered meanwhile): the turn takes the screen,
+	// as the page is not what the frame draws.
+	d.mu.Lock()
+	d.weatherUntil = time.Now().Add(time.Minute)
+	d.mu.Unlock()
+	if d.addonPageInTurn() {
+		t.Fatal("a turn was laid over a page the forecast covers")
+	}
+	d.mu.Lock()
+	d.weatherUntil = time.Time{}
+	d.mu.Unlock()
+
 	// A turn begun well after the last one ended, from a quiet screen, is a new request: the page
 	// waits behind it again, so a tap stops or answers that turn instead of reaching the page.
 	d.changed(voice.State{Phase: "idle"})
