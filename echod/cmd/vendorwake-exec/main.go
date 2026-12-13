@@ -19,6 +19,7 @@ import (
 	"os/signal"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/HuskerMinion/techo5/echod/internal/feature/vendorwake"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/vendorwake/sandbox"
@@ -124,6 +125,7 @@ type testOptions struct {
 	memoryLimitBytes uint64
 	noMemoryLimit    bool
 	verbose          bool
+	realtime         bool
 	trace            bool
 	seccompLog       bool
 }
@@ -151,12 +153,14 @@ func parseTestFlags(args []string, stderr io.Writer) (testOptions, error) {
 	fs.IntVar(&asLimitMB, "as-limit-mb", defaultASLimitMB, fmt.Sprintf("RLIMIT_AS cap in MiB for pryon_stream (0 = no RLIMIT_AS, max %d)", maxASLimitMB))
 	fs.BoolVar(&opts.trace, "trace", false, "enable sandbox launcher and helper step tracing on stderr (also VENDORWAKE_TRACE=1)")
 	fs.BoolVar(&opts.verbose, "verbose", false, "forward Pryon library logs to stderr")
+	fs.BoolVar(&opts.realtime, "realtime", false, "stream at real-time pace (20 ms per chunk) instead of as fast as the helper reads")
 
 	fs.Usage = func() {
 		fmt.Fprintln(stderr, "Usage: vendorwake-exec test --store DIR --wav FILE [--helper PATH] [--locale LOCALE] [--uid UID] [--as-limit-mb MB] [--trace] [--verbose]")
 		fmt.Fprintln(stderr, "")
 		fmt.Fprintln(stderr, "Spawns the sandboxed pryon_stream helper using adopted files from --store,")
-		fmt.Fprintln(stderr, "streams a 16 kHz mono 16-bit PCM WAV file in 20 ms chunks faster than real time,")
+		fmt.Fprintln(stderr, "streams a 16 kHz mono 16-bit PCM WAV file in 20 ms chunks, faster than real time unless")
+		fmt.Fprintln(stderr, "--realtime (Pryon drops words when fed fast: use --realtime for any measurement),")
 		fmt.Fprintln(stderr, "and prints each detection with its timestamp in the file. Must be run as root.")
 		fmt.Fprintln(stderr, "")
 		fmt.Fprintln(stderr, "For syscall discovery on Linux 4.14+, set VENDORWAKE_SECCOMP_LOG=1 to log")
@@ -287,6 +291,9 @@ func runTest(args []string, stdout, stderr io.Writer) error {
 		end := off + sandbox.FrameSamples
 		if end > len(samples) {
 			end = len(samples)
+		}
+		if opts.realtime {
+			time.Sleep(time.Duration(end-off) * time.Second / time.Duration(sandbox.SampleRate))
 		}
 		if err := helper.Write(samples[off:end]); err != nil {
 			writeErr = fmt.Errorf("write audio at %.2fs: %w", float64(off)/float64(sandbox.SampleRate), err)
