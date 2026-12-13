@@ -155,3 +155,43 @@ func TestRunnerFeedNeverBlocks(t *testing.T) {
 		t.Fatalf("took %v, dropped %d", time.Since(start), r.dropped.Load())
 	}
 }
+
+// A copy still held by the word's previous run (let go a moment ago) is waited out, not reported.
+func TestRunnerWaitsOutABusyCopy(t *testing.T) {
+	swap(t, &busyRetry, time.Millisecond)
+	store := t.TempDir()
+	var mu sync.Mutex
+	tries := 0
+	swap(t, &adoptRun, func(context.Context, string) (string, int, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		if tries++; tries < 3 {
+			return "busy", 4, nil
+		}
+		// The third try finds the copy free and adopts.
+		m, _ := sandbox.DefaultManifest(Locale)
+		p := filepath.Join(store, DirName, filepath.FromSlash(strings.TrimPrefix(m, "/")))
+		_ = os.MkdirAll(filepath.Dir(p), 0o755)
+		_ = os.WriteFile(p, []byte("m"), 0o644)
+		return "", 0, nil
+	})
+	fh := &fakeHelper{lines: make(chan sandbox.Detection)}
+	spawned := make(chan struct{}, 1)
+	swap(t, &spawn, func(context.Context, string, string) (helper, error) {
+		select {
+		case spawned <- struct{}{}:
+		default:
+		}
+		return fh, nil
+	})
+	r := Start(store, Locale)
+	defer r.Stop()
+	select {
+	case <-spawned:
+	case <-time.After(3 * time.Second):
+		t.Fatal("never spawned after the copy came free")
+	}
+	if why, failed := r.Failed(); failed {
+		t.Fatalf("gave up: %s", why)
+	}
+}

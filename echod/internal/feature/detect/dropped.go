@@ -3,11 +3,13 @@ package detect
 import (
 	"fmt"
 	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/HuskerMinion/techo5/echod/internal/feature/voice"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/wakeword"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/safe"
+	"github.com/HuskerMinion/techo5/echod/internal/lib/wake"
 )
 
 // A wake word whose model failed on live audio is taken out of its slot (Engine.dropFailed). Home
@@ -39,7 +41,13 @@ func (d *Detect) dropped(slot int, id string) {
 func (d *Detect) wakeDropped(slot int, id string, now time.Time) {
 	// The unit's own Amazon engine is not put back by itself: what stopped it (no engine in Fire OS, or
 	// one that keeps crashing) is not fixed by trying again, and trying again would copy from Fire OS again.
-	if why, ok := vendorDropReason(id); ok {
+	// Keyed on the id's prefix, not on the reason being there: with the word in both slots the first
+	// drop takes the reason, and the second must still not be put back ([ring]'s check).
+	if strings.HasPrefix(id, wake.VendorPrefix) {
+		why, ok := vendorDropReason(id)
+		if !ok {
+			why = "Amazon's engine stopped"
+		}
 		d.addWakeProblem(fmt.Sprintf("Wake word %d (%s): %s; choose it again to retry, or choose another word", slot+1, id, why))
 		return
 	}

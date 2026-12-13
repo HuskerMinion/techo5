@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/HuskerMinion/techo5/echod/internal/feature/vendorwake/sandbox"
@@ -66,9 +67,17 @@ func Adopted(store, locale string) bool {
 // adoptRun runs AdoptScript; a test replaces it.
 var adoptRun = func(ctx context.Context, locale string) (string, int, error) {
 	cmd := exec.CommandContext(ctx, AdoptScript, "--locales", locale)
+	// Stopped (the word let go, the timeout, shutdown), the script gets SIGTERM rather than SIGKILL, so
+	// its trap unmounts Fire OS, removes a ubiblock it made and frees the lock; the shell runs the trap
+	// once its foreground adopt step (at most 120 s) ends, so the wait allows for that ([ring]'s check).
+	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
+	cmd.WaitDelay = 130 * time.Second
 	var out bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &out
 	err := cmd.Run()
+	if ctx.Err() != nil {
+		return out.String(), -1, ctx.Err()
+	}
 	code := 0
 	var ee *exec.ExitError
 	if errors.As(err, &ee) {
@@ -76,6 +85,13 @@ var adoptRun = func(ctx context.Context, locale string) (string, int, error) {
 	}
 	return out.String(), code, err
 }
+
+// errAdoptBusy is EnsureAdopted's answer while another copy holds the script's lock (often the one a
+// moment ago for the same word, still tidying up after being let go).
+var errAdoptBusy = errors.New("Amazon's engine is already being copied; try again in a minute")
+
+// busyRetry is how long Runner waits between tries while the copy is busy, up to busyFor.
+var busyRetry, busyFor = 5 * time.Second, 3 * time.Minute
 
 // EnsureAdopted copies the engine from the unit's own Fire OS into the store when it is not there yet
 // (owner, 2026-12-13: on choosing the word, with no restart; only units that choose it pay the write).
@@ -87,6 +103,9 @@ func EnsureAdopted(ctx context.Context, store, locale string) error {
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
 	defer cancel()
 	out, code, err := adoptRun(ctx, locale)
+	if errors.Is(err, context.DeadlineExceeded) {
+		return errors.New("copying Amazon's engine from Fire OS took too long")
+	}
 	if err != nil {
 		return fmt.Errorf("Amazon's engine could not be copied from Fire OS: %w", err)
 	}
@@ -97,7 +116,7 @@ func EnsureAdopted(ctx context.Context, store, locale string) error {
 	case 6:
 		return errors.New("this unit's Fire OS has no Amazon wake engine")
 	case 4:
-		return errors.New("Amazon's engine is already being copied; try again in a minute")
+		return errAdoptBusy
 	default:
 		return fmt.Errorf("Amazon's engine could not be copied from Fire OS (code %d): %s", code, lastLine(out))
 	}
@@ -211,6 +230,17 @@ func (r *Runner) Stop() {
 	<-r.done
 }
 
+// StopWithin ends the engine and waits for it at most d, reporting whether it had stopped.
+func (r *Runner) StopWithin(d time.Duration) bool {
+	r.cancel()
+	select {
+	case <-r.done:
+		return true
+	case <-time.After(d):
+		return false
+	}
+}
+
 func (r *Runner) fail(msg string) {
 	slog.Error("vendor wake: given up", "reason", msg)
 	r.failure.Store(&msg)
@@ -218,7 +248,16 @@ func (r *Runner) fail(msg string) {
 
 func (r *Runner) run(ctx context.Context) {
 	defer close(r.done)
-	if err := EnsureAdopted(ctx, r.store, r.locale); err != nil {
+	err := EnsureAdopted(ctx, r.store, r.locale)
+	for end := time.Now().Add(busyFor); errors.Is(err, errAdoptBusy) && time.Now().Before(end); {
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(busyRetry):
+		}
+		err = EnsureAdopted(ctx, r.store, r.locale)
+	}
+	if err != nil {
 		if ctx.Err() == nil {
 			r.fail(err.Error())
 		}

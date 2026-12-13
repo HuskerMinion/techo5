@@ -16,9 +16,10 @@ type fakeVendor struct {
 	stopped atomic.Bool
 }
 
-func (f *fakeVendor) Feed([]int16) { f.fed.Add(1) }
-func (f *fakeVendor) Heard() bool  { return f.heard.Swap(false) }
-func (f *fakeVendor) Stop()        { f.stopped.Store(true) }
+func (f *fakeVendor) Feed([]int16)                  { f.fed.Add(1) }
+func (f *fakeVendor) Heard() bool                   { return f.heard.Swap(false) }
+func (f *fakeVendor) Stop()                         { f.stopped.Store(true) }
+func (f *fakeVendor) StopWithin(time.Duration) bool { f.stopped.Store(true); return true }
 func (f *fakeVendor) Failed() (string, bool) {
 	if p := f.why.Load(); p != nil {
 		return *p, true

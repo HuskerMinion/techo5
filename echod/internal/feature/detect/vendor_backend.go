@@ -3,6 +3,7 @@ package detect
 import (
 	"log/slog"
 	"sync"
+	"time"
 
 	"github.com/HuskerMinion/techo5/echod/internal/feature/vendorwake"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/wake"
@@ -14,6 +15,7 @@ type vendorRunner interface {
 	Heard() bool
 	Failed() (string, bool)
 	Stop()
+	StopWithin(d time.Duration) bool
 }
 
 // startVendor starts the unit's own Amazon engine for a word; a test replaces it.
@@ -43,6 +45,8 @@ func (b *vendorBackend) load(m wake.Model) error {
 	return nil
 }
 
+// unload stops an engine off the audio path. A word chosen again while the last one still tidies up
+// finds the copy busy, which the new Runner waits out (vendorwake's busy retry).
 func (b *vendorBackend) unload(id string) {
 	if r, ok := b.runners[id]; ok {
 		delete(b.runners, id)
@@ -76,11 +80,26 @@ func (b *vendorBackend) failed() []string {
 	return out
 }
 
+// close stops every engine and waits a moment for them, so helpers do not outlive the daemon's stop:
+// the sandbox's parent-death signal ends any that are still going when it exits.
 func (b *vendorBackend) close() {
-	for id := range b.runners {
-		b.unload(id)
+	var wg sync.WaitGroup
+	for id, r := range b.runners {
+		delete(b.runners, id)
+		delete(b.scores, id)
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if !r.StopWithin(closeWait) {
+				slog.Warn("vendor wake engine still stopping at close", "id", id)
+			}
+		}()
 	}
+	wg.Wait()
 }
+
+// closeWait bounds close's wait for the engines.
+const closeWait = 5 * time.Second
 
 // vendorWhy is why each vendor word was last given up on, for the problem shown to the owner
 // (dropped.go): the engine's own reason, not a model failing on live audio.

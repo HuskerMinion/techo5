@@ -115,4 +115,9 @@ func TestAVendorWordDropShowsItsReasonAndStaysOut(t *testing.T) {
 	if _, ok := vendorDropReason("vendor_alexa"); ok {
 		t.Error("reason kept after it was shown")
 	}
+	// The same word in the other slot, its reason already taken: still not put back.
+	d.wakeDropped(0, "vendor_alexa", time.Now())
+	if scheduled != 0 {
+		t.Errorf("second slot put back %d times", scheduled)
+	}
 }
