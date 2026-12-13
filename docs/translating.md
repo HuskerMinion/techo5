@@ -17,7 +17,7 @@ can be complete and still never have been looked at on a real screen.
 |---|---:|---:|---|---|
 | English | 3087 | source | | |
 | Catalan (ca) | 3087 | 100% | adocampo | Echo Show 5 1st gen, v1.6.46 (local build) |
-| Dutch (nl) | 3050 | 98% | christianschmidt (#365) | Echo Show 5 1st gen, v1.6.36 (local build) |
+| Dutch (nl) | 3087 | 100% | christianschmidt (#365) | Echo Show 5 1st gen, v1.6.36 (local build) |
 | French (fr) | 3087 | 100% | royto (#346) | Not yet |
 | Galician (gl) | 3087 | 100% | Xocko12 (#368) | Echo Show 5 2nd gen, v1.6.17 |
 | German (de) | 3087 | 100% | christianschmidt (#322) | Echo Show 5 1st gen, v1.6.12 (#322) |
