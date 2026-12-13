@@ -1008,3 +1008,47 @@ func TestAnUpdateWithManyNewHAReadsIsRefusedFromHomeAssistant(t *testing.T) {
 		t.Errorf("from Home Assistant: %v", err)
 	}
 }
+
+// An update adding only reads whose summary said something else (it cannot be installed here, or it was
+// rolled back) is not agreed to from Home Assistant: Install is refused until a summary with the list
+// has been published (#983).
+func TestHAReadsNotAgreedUnlessTheSummaryListedThem(t *testing.T) {
+	r := haReadRig(t, nil)
+	s := r.state("techo5-plex")
+	if s.Update == nil || !s.Update.HAReadOnly {
+		t.Fatalf("offered: %+v", s.Update)
+	}
+	f := &Feature{summarized: map[string]string{}}
+	problem := s
+	up := *s.Update
+	up.Problem = "it needs more memory than is free"
+	problem.Update = &up
+	if st := f.stateFor(problem); strings.Contains(st.ReleaseSummary, "New in this version") {
+		t.Fatalf("the problem's summary lists the reads: %q", st.ReleaseSummary)
+	}
+	rolled := s
+	rolled.RolledBack = s.Update.Version
+	f.stateFor(rolled)
+	if shown, ok := f.summarized["techo5-plex"]; ok {
+		t.Fatalf("remembered as summarized: %q", shown)
+	}
+	// The problem clears before the next summary: Install is not agreed.
+	if err := r.m.Update(context.Background(), "techo5-plex", f.summarized["techo5-plex"], false, true); !errors.Is(err, ErrChanged) {
+		t.Fatalf("installed from Home Assistant with the reads never shown: %v", err)
+	}
+	if r.state("techo5-plex").Version != "0.1.0" {
+		t.Fatal("updated")
+	}
+	// Published again with the list: Install works.
+	f.stateFor(s)
+	done := make(chan error, 1)
+	go func() {
+		done <- r.m.Update(context.Background(), "techo5-plex", f.summarized["techo5-plex"], false, true)
+	}()
+	eventually(t, "the new version to start", func() bool { return r.procs.count() == 2 })
+	r.clock.waitPending(t, 1, trialFor)
+	r.clock.Advance(trialFor)
+	if err := <-done; err != nil {
+		t.Fatalf("from Home Assistant after the list was shown: %v", err)
+	}
+}

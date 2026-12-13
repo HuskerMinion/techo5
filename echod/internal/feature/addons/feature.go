@@ -221,9 +221,13 @@ func (f *Feature) publish(entitiesChanged bool) {
 	}
 }
 
-// stateFor is entityState, remembering which listing it told Home Assistant about. f.mu is held.
+// stateFor is entityState, remembering which listing it told Home Assistant about. f.mu is held. An
+// update that adds reads is remembered only when the summary listed them: one that cannot be installed
+// here, or that was rolled back, says that instead, and Install must not agree to a list never shown
+// once the problem clears (it is refused, ErrChanged, until a summary with the list is published).
 func (f *Feature) stateFor(s Status) esphome.UpdateState {
-	if s.Update != nil && (len(s.Update.More) == 0 || s.Update.HAReadOnly) {
+	listed := s.Update != nil && s.Update.Problem == "" && s.RolledBack != s.Update.Version
+	if s.Update != nil && (len(s.Update.More) == 0 || s.Update.HAReadOnly && listed) {
 		f.summarized[s.ID] = s.Update.Shown
 	} else {
 		delete(f.summarized, s.ID)
