@@ -189,6 +189,15 @@ const lower = w => w.replace(/^./, c => c.toLowerCase());
 // the projects' other devices, so the row is grayed and says so rather than showing Yes for a Dot.
 const lacks = need => !!need && st.dev.size > 0 && [...st.dev].every(id => (DV.find(x => x.id === id).lacks || []).includes(need));
 const NOHW = { screen: "No screen", camera: "No camera" };
+// The Dots with a clock have an LED display, not a screen: the rows it can do (clock, timers, short
+// messages) follow each project's support for the picked devices rather than its screen answer.
+const onLed = r => !!r.led && lacks(r.needs) && [...st.dev].every(id => DV.find(x => x.id === id).led);
+const ledAns = k => { const ss = [...st.dev].map(id => dev(k, id)[0]);
+  return ss.every(s => s === "yes") ? ["Yes", "On the LED display."]
+    : ss.every(s => ["yes", "lineage", "progress"].includes(s)) ? ["In progress", "On the LED display, with the port of the device."]
+    : ["No", "The project doesn't list the picked device."]; };
+const rowAns = (k, r) => onLed(r) ? ledAns(k) : ans(k, r.id);
+const grayed = r => lacks(r.needs) && !onLed(r);
 
 function devChips() {
   document.getElementById("devChips").innerHTML = [["", "Any device"], ...DV.map(d => [d.id, d.name])].map(([id, n]) =>
@@ -198,8 +207,9 @@ function devChips() {
   const el = document.getElementById("devNote");
   if (!st.dev.size) { el.textContent = "Pick one or more to see only the projects that list them."; return; }
   const ids = [...st.dev], ps = shown();
-  const hw = ["screen", "camera"].filter(lacks), disp = ids.map(id => DV.find(x => x.id === id).display).filter(Boolean);
+  const hw = ["screen", "camera"].filter(lacks), disp = ids.filter(id => DV.find(x => x.id === id).display).map(id => (ids.length > 1 ? short(id) + ": " + lower(DV.find(x => x.id === id).display) : DV.find(x => x.id === id).display));
   const gray = (hw.length ? ` ${ids.length === 1 ? "It has no" : "None of them has a"} ${hw.join(" or ")}, so the rows that need one are grayed out.` : "") +
+    (hw.includes("screen") && ids.every(id => DV.find(x => x.id === id).led) ? " Clock faces, timers and notifications follow each project's support for its LED display." : "") +
     (hw.length && disp.length ? " " + [...new Set(disp)].join(" ") : "");
   if (ids.length === 1) {
     const d = DV.find(x => x.id === ids[0]);
@@ -245,20 +255,20 @@ function table() {
   for (const s of SECS) {
     if (st.sec !== "All" && st.sec !== s) continue;
     let rs = feat.filter(r => r.section === s);
-    if (st.diff) rs = rs.filter(r => !lacks(r.needs) && new Set(ps.map(p => ans(p.key, r.id)[0])).size > 1);
+    if (st.diff) rs = rs.filter(r => !grayed(r) && new Set(ps.map(p => rowAns(p.key, r)[0])).size > 1);
     if (st.starOnly) rs = rs.filter(r => st.star.has(r.id));
     if (!rs.length) continue;
     any = true;
-    const off = rs.filter(r => lacks(r.needs));
+    const off = rs.filter(grayed);
     h += `<tr class="sec"><th class="feat">${esc(s)}${off.length === rs.length ? `<span class="secnote">No ${esc([...new Set(off.map(r => r.needs))].join(" or "))} on the picked device${st.dev.size > 1 ? "s" : ""}</span>` : ""}</th>` + ps.map(() => "<td></td>").join("") + "</tr>";
     for (const r of rs) {
       const on = st.star.has(r.id);
-      const no = lacks(r.needs);
+      const no = grayed(r), led = onLed(r);
       h += `<tr${no ? ' class="lacks"' : ""}><th class="feat" scope="row"><button class="star" data-star="${esc(r.id)}" aria-pressed="${on}" aria-label="Pick ${esc(r.name)}">${on ? "★" : "☆"}</button>${esc(r.name)}</th>` + ps.map(p => {
-        const [a, n] = ans(p.key, r.id);
+        const [a, n] = rowAns(p.key, r);
         const sel = st.sel && st.sel[0] === p.key && st.sel[1] === r.id ? " sel" : "";
         return `<td class="cell${sel}" tabindex="0" data-k="${esc(p.key)}" data-r="${esc(r.id)}">${no ? `<span class="pill p-na" title="${esc(a)} on the project's other devices">${esc(NOHW[r.needs])}</span>`
-          : `<span class="pill p-${esc(kind(a))}">${esc(a)}</span>${n ? '<span class="dag">†</span>' : ""}`}</td>`;
+          : `<span class="pill p-${esc(kind(a))}"${led ? ` title="${esc(n)}"` : ""}>${esc(a)}${led ? " · LED" : ""}</span>${n && !led ? '<span class="dag">†</span>' : ""}`}</td>`;
       }).join("") + "</tr>";
     }
   }
@@ -284,13 +294,13 @@ function stars() {
   document.getElementById("starClear").hidden = !st.star.size;
 }
 function detail(k, id) {
-  const r = R.find(x => x.id === id), p = P.find(x => x.key === k), [a, n, u] = ans(k, id);
+  const r = R.find(x => x.id === id), p = P.find(x => x.key === k), [a, n, u] = rowAns(k, r);
   const el = document.getElementById("detail");
   el.innerHTML = `<span class="label">${esc(p.name)} · ${esc(r.section)}</span><h3>${esc(r.name)}</h3>
     <p><span class="pill p-${esc(kind(a))}">${esc(a)}</span></p>${n ? `<p>${esc(n)}</p>` : ""}
     ${u ? `<p><a href="${link(u)}" target="_blank" rel="noopener">Source</a></p>` : ""}
     <p class="muted"><b>What counts:</b> ${esc(r.def)}</p>` +
-    (lacks(r.needs) ? `<p class="muted">The picked device${st.dev.size > 1 ? "s have" : " has"} no ${esc(r.needs)}: this answer is for the project's devices that have one.</p>` : "");
+    (grayed(r) ? `<p class="muted">The picked device${st.dev.size > 1 ? "s have" : " has"} no ${esc(r.needs)}: this answer is for the project's devices that have one.</p>` : "");
   if (window.matchMedia("(max-width: 960px)").matches) el.scrollIntoView({ block: "nearest" });
 }
 document.addEventListener("click", e => {

@@ -109,7 +109,14 @@ const st = { dev: new Set(), mode: "all", secs: new Set(), ans: {}, step: 0 };
 // A row that needs a screen or a camera is not asked, and an answer to it is not counted, when every
 // picked device has none: each project's answer there is about its screen devices, not a Dot.
 const lacks = need => !!need && st.dev.size > 0 && [...st.dev].every(id => (DV.find(x => x.id === id).lacks || []).includes(need));
-const off = r => lacks(r.needs);
+const onLed = r => !!r.led && lacks(r.needs) && [...st.dev].every(id => DV.find(x => x.id === id).led);
+const off = r => lacks(r.needs) && !onLed(r);
+// On an LED clock display, the clock, timer and message rows follow the project's support for the devices.
+const ledAns = k => { const ss = [...st.dev].map(id => dev(k, id)[0]);
+  return ss.every(s => s === "yes") ? ["Yes", "On the LED display.", ""]
+    : ss.every(s => LISTED.includes(s)) ? ["In progress", "On the LED display, with the port of the device.", ""]
+    : ["No", "Doesn't list the picked device.", ""]; };
+const cell = (k, r) => onLed(r) ? ledAns(k) : C[k][r.id];
 const allOff = s => R.filter(r => r.section === s).every(off);
 const offWhat = rs => [...new Set(rs.filter(off).map(r => r.needs))].join(" or ");
 const yours = () => st.dev.size > 1 ? "your devices" : "your device";
@@ -150,7 +157,7 @@ function score(p) {
   for (const row of R) {
     const a = st.ans[row.id];
     if (!a || off(row)) continue;
-    const c = C[p.key][row.id], k = kind(c[0]), it = { row, c, a };
+    const c = cell(p.key, row), k = kind(c[0]), it = { row, c, a };
     if (a === "want") (k === "Yes" ? r.ok : k === "Partly" ? r.part : k === "Not" ? r.unsure : r.miss).push(it);
     else (k === "Yes" ? r.miss : k === "Partly" ? r.part : r.ok).push(it);
   }
@@ -193,8 +200,8 @@ function devStep() {
 function devNote() {
   const hw = ["screen", "camera"].filter(lacks);
   if (!hw.length) return "";
-  const disp = [...new Set([...st.dev].map(id => DV.find(x => x.id === id).display).filter(Boolean))];
-  return `<p class="muted">${st.dev.size > 1 ? "None of them has a" : "It has no"} ${esc(hw.join(" or "))}, so questions about one are skipped.${disp.length ? " " + esc(disp.join(" ")) : ""}</p>`;
+  const ids = [...st.dev], disp = ids.filter(id => DV.find(x => x.id === id).display).map(id => (ids.length > 1 ? DV.find(x => x.id === id).name.replace(/^Echo /, "") + ": " + DV.find(x => x.id === id).display.replace(/^./, c => c.toLowerCase()) : DV.find(x => x.id === id).display));
+  return `<p class="muted">${st.dev.size > 1 ? "None of them has a" : "It has no"} ${esc(hw.join(" or "))}, so questions about one are skipped.${hw.includes("screen") && [...st.dev].every(id => DV.find(x => x.id === id).led) ? " Clock, timer and message questions are about its LED display." : ""}${disp.length ? " " + esc(disp.join(" ")) : ""}</p>`;
 }
 
 function groupStep() {
@@ -210,12 +217,12 @@ function secStep(s) {
   const rows = R.filter(r => r.section === s);
   const seg = r => `<div class="seg" role="group" aria-label="${esc(r.name)}">` + [["want", "Want it"], ["avoid", "Don't want it"], ["", "No preference"]].map(([a, t]) =>
     `<button data-row="${esc(r.id)}" data-a="${a}" aria-pressed="${(st.ans[r.id] || "") === a}">${t}</button>`).join("") + "</div>";
-  const has = r => P.filter(p => C[p.key][r.id][0] === "Yes").length;
+  const has = r => P.filter(p => cell(p.key, r)[0] === "Yes").length;
   return `<h2>${esc(s)}</h2><p class="muted">Each line says what counts. "Don't want it" is for things you'd rather avoid, like a project that replaces the OS.</p>
     <p><button class="chip" data-clear="${esc(s)}">No preference for this whole group</button></p>` +
     rows.map(r => off(r)
       ? `<div class="q" style="opacity:.5"><div><b>${esc(r.name)}</b> <span class="has">· not asked: no ${esc(r.needs)} on ${yours()}</span></div></div>`
-      : `<div class="q"><div><b>${esc(r.name)}</b> <span class="has">· ${has(r)} of ${P.length} have it</span></div>${seg(r)}<div class="def">${esc(r.def)}</div></div>`).join("") + nav();
+      : `<div class="q"><div><b>${esc(r.name)}</b>${onLed(r) ? ' <span class="has">· on the LED display</span>' : ""} <span class="has">· ${has(r)} of ${P.length} have it</span></div>${seg(r)}<div class="def">${esc(r.def)}</div></div>`).join("") + nav();
 }
 
 function line(it) {

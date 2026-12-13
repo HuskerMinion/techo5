@@ -943,7 +943,8 @@
    "section": "Screen",
    "def": "Yes: several built-in clock styles; Partly: one clock view",
    "fact": false,
-   "needs": "screen"
+   "needs": "screen",
+   "led": true
   },
   {
    "id": "weather",
@@ -991,7 +992,8 @@
    "section": "Screen",
    "def": "Yes: HA can push a message/card (title and text) to the screen; Partly: only by switching to a full-screen alert view or by TTS with text",
    "fact": false,
-   "needs": "screen"
+   "needs": "screen",
+   "led": true
   },
   {
    "id": "timers-on-screen",
@@ -999,7 +1001,8 @@
    "section": "Screen",
    "def": "Yes: running timers count down on screen; Partly: only in a separate view",
    "fact": false,
-   "needs": "screen"
+   "needs": "screen",
+   "led": true
   },
   {
    "id": "calendar",
@@ -7525,7 +7528,8 @@
      "screen",
      "camera"
     ],
-    "display": "The 2019 and 2020 models with a clock have a small LED clock display, not a screen."
+    "display": "The clock is an LED display, not a screen.",
+    "led": true
    },
    {
     "id": "echo-dot-4",
@@ -7533,8 +7537,7 @@
     "lacks": [
      "screen",
      "camera"
-    ],
-    "display": "The model with a clock has a small LED clock display, not a screen."
+    ]
    },
    {
     "id": "echo-dot-5",
@@ -7542,8 +7545,27 @@
     "lacks": [
      "screen",
      "camera"
+    ]
+   },
+   {
+    "id": "echo-dot-4-clock",
+    "name": "Echo Dot 4th gen with clock",
+    "lacks": [
+     "screen",
+     "camera"
     ],
-    "display": "The model with a clock has a small LED clock display, not a screen."
+    "led": true,
+    "display": "Its LED display shows the clock, timers and short messages; it is not a screen."
+   },
+   {
+    "id": "echo-dot-5-clock",
+    "name": "Echo Dot 5th gen with clock",
+    "lacks": [
+     "screen",
+     "camera"
+    ],
+    "led": true,
+    "display": "Its LED display shows the clock, timers and short messages; it is not a screen."
    },
    {
     "id": "echo-2",
@@ -7973,6 +7995,16 @@
      "yes",
      "TECHO5 Dot: firebreak unlock, then tools/install-cannoli.py; its own daemon build; several units across board revisions",
      "https://github.com/HuskerMinion/techo5-dot/blob/ac451fd3b94e/README.md#echo-dot-5th-gen"
+    ],
+    "echo-dot-4-clock": [
+     "progress",
+     "Port in progress: the Dot 4 board with its LED clock display; not in a release yet",
+     ""
+    ],
+    "echo-dot-5-clock": [
+     "progress",
+     "Port in progress: the Dot 5 board with its LED clock display; not in a release yet",
+     ""
     ]
    },
    "view-assist": {
