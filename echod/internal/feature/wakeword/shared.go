@@ -16,11 +16,15 @@ var trialSuffix = regexp.MustCompile(`(?i)[\s_-]+v[0-9]+[a-z]*$`)
 // so a house trying a new version of its word on one device still has one word to share. Compared by ID, a
 // kitchen on "Hey Alfred v8test" and the rest on v7test each took the word for theirs alone, and two or
 // more of them answered (seen 2026-12-06). Add-on wake words (addon_<addon>:<local>) are kept intact so
-// nearest-device arbitration always matches them by exact id. Nothing else changes: an ID with no
-// version on the end is the same as it was, so a device on an older release still matches it.
+// nearest-device arbitration always matches them by exact id. A word of the unit's own Amazon engine
+// (vendor_alexa) is the same spoken word as ours ("alexa"), so it is shared as that: compared by ID, a
+// Dot on Amazon's engine and one on our Alexa each took "Alexa" for theirs alone and both answered (seen
+// 2026-12-13). Nothing else changes: an ID with no version on the end is the same as it was, so a device
+// on an older release still matches it.
 func SharedName(id string) string {
 	if strings.HasPrefix(id, wake.AddonPrefix) {
 		return id
 	}
+	id = strings.TrimPrefix(id, wake.VendorPrefix)
 	return trialSuffix.ReplaceAllString(id, "")
 }
