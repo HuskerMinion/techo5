@@ -116,7 +116,17 @@ const ledAns = k => { const ss = [...st.dev].map(id => dev(k, id)[0]);
   return ss.every(s => s === "yes") ? ["Yes", "On the LED display.", ""]
     : ss.every(s => LISTED.includes(s)) ? ["In progress", "On the LED display, with the port of the device.", ""]
     : ["No", "Doesn't list the picked device.", ""]; };
-const cell = (k, r) => onLed(r) ? ledAns(k) : C[k][r.id];
+// Where a project's answer differs by device (data.bydev), the picked devices' answer counts, as on the table.
+const byDevAns = (k, r) => {
+  const G = D.bydev && D.bydev[k] && D.bydev[k][r.id];
+  if (!G || !st.dev.size) return null;
+  const per = [...st.dev].filter(id => LISTED.includes(dev(k, id)[0])).map(id => [id, G.find(g => g.devs.includes(id))]);
+  if (!per.length || per.some(([, g]) => !g)) return null;
+  const u = C[k][r.id][2], nm = id => DV.find(x => x.id === id).name.replace(/^Echo /, "");
+  if (new Set(per.map(([, g]) => g.a)).size === 1) return [per[0][1].a, [...new Set(per.map(([, g]) => g.n))].join(" "), u];
+  return ["Partly", per.map(([id, g]) => `${nm(id)}: ${g.a}. ${g.n.replace(/\.?$/, ".")}`).join(" "), u];
+};
+const cell = (k, r) => onLed(r) ? ledAns(k) : byDevAns(k, r) || C[k][r.id];
 const allOff = s => R.filter(r => r.section === s).every(off);
 const offWhat = rs => [...new Set(rs.filter(off).map(r => r.needs))].join(" or ");
 const yours = () => st.dev.size > 1 ? "your devices" : "your device";

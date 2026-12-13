@@ -474,7 +474,7 @@
    "id": "os-replaced",
    "name": "Replaces the device's OS",
    "section": "Basics",
-   "def": "Yes: a release installs its own Linux userspace or image so that no Android/Fire OS process runs on the device; Partly: that is one of several install paths or covers only some supported models",
+   "def": "Yes: used with this project, the device runs an OS other than its maker's (Fire OS, stock Android): the project's own image, or one it needs installed first such as LineageOS, named in the note; Partly: only on some of its devices or one of several install paths; No: it runs on the maker's OS",
    "fact": false
   },
   {
@@ -4181,7 +4181,7 @@
     "https://github.com/jxlarrea/lineageos-echo-kiosk-satellite/blob/2fbcb18b93833936916bd6dae38b5a1f986792c1/README.md"
    ],
    "on-device": [
-    "Stock Android or Fire OS stays (Echo Dot, Echo Show 5 and Echo Show 8: Kiosk Satellite Edition LineageOS 18.1 image); the app and its foreground service run; no separate server",
+    "Stock Android or Fire OS stays on tablets, Portals and other Android devices; the Echo Dot, Echo Show 5 and Echo Show 8 run its own Kiosk Satellite Edition LineageOS 18.1 image; the app and its foreground service run; no separate server",
     "",
     "https://github.com/jxlarrea/kiosk-satellite/blob/2026.10.42/docs/echo-dot.md"
    ],
@@ -4191,9 +4191,9 @@
     "https://github.com/jxlarrea/lineageos-echo-kiosk-satellite/blob/66cbb7ca7402f1320a75e5a7753d429a9d9b0665/docs/echo-show-8.md"
    ],
    "os-replaced": [
-    "No",
-    "app on the existing OS; the Echo Dot and Echo Show 5 images are LineageOS, still Android",
-    "https://github.com/jxlarrea/kiosk-satellite/blob/2026.10.42/README.md"
+    "Partly",
+    "its own LineageOS images on the Echo Dot 2nd and 3rd gen, Show 5 1st and 2nd gen and Show 8 1st and 2nd gen; LineageOS on a Raspberry Pi; a community LineageOS build on the Echo 2nd gen and Spot, per user reports; an app on the stock OS on Fire tablets, Portals and other Android devices",
+    "https://github.com/jxlarrea/lineageos-echo-kiosk-satellite/releases/tag/cronos-2026.12.3"
    ],
    "third-party-parts": [
     "Partly",
@@ -5865,8 +5865,8 @@
     "https://github.com/msp1974/ViewAssist_Companion_App/wiki/Getting-Started"
    ],
    "os-replaced": [
-    "No",
-    "app on stock Android",
+    "Partly",
+    "LineageOS 18.1 installed first on the Echo Show 5 1st and 2nd gen and Show 8 1st gen, and on the Spot per user reports; LineageOS on a Raspberry Pi per the maintainer's report; an app on the stock OS on Fire tablets, Portals and other Android devices",
     "https://github.com/msp1974/ViewAssist_Companion_App/wiki/Getting-Started"
    ],
    "third-party-parts": [
@@ -7845,12 +7845,12 @@
    },
    "kiosk-satellite": {
     "echo-dot-2": [
-     "lineage",
+     "yes",
      "Own Kiosk Satellite Edition LineageOS 18.1 image, ready; headless, no screen. CM14.1 image archived; latest biscuit-2026.12.3 (2026-12-06)",
      "https://github.com/jxlarrea/kiosk-satellite/blob/2026.10.44/docs/echo-dot.md"
     ],
     "echo-dot-3": [
-     "lineage",
+     "yes",
      "Project's own image (donut, 2018 model) released 2026-11-13 (donut-2026.11.2; latest donut-2026.12.2, 2026-12-06); headless; Echo Dot 3rd-gen guide added; the unlock needs a USB cable soldered to test pads",
      "https://github.com/jxlarrea/lineageos-echo-kiosk-satellite/releases/tag/donut-2026.12.2"
     ],
@@ -7865,22 +7865,22 @@
      "https://github.com/jxlarrea/kiosk-satellite/discussions/730#discussioncomment-19017072"
     ],
     "echo-show-5-1": [
-     "lineage",
+     "yes",
      "Project's own image (checkers) released 2026-11-10 (checkers-2026.11.1; latest checkers-2026.12.3, 2026-12-06); Show 5 1st-gen guide added; also community LineageOS 18.1 per user reports (issues 82, 214)",
      "https://github.com/jxlarrea/lineageos-echo-kiosk-satellite/releases/tag/checkers-2026.12.3"
     ],
     "echo-show-5-2": [
-     "lineage",
+     "yes",
      "Project's own image (cronos) released 2026-10-26; latest cronos-2026.12.3 (2026-12-06); also named in bug reports on community LineageOS 18.1",
      "https://github.com/jxlarrea/lineageos-echo-kiosk-satellite/releases/tag/cronos-2026.12.3"
     ],
     "echo-show-8-1": [
-     "lineage",
+     "yes",
      "Project's own image (crown) released 2026-10-27 (release crown-2026.10.2; latest crown-2026.12.3, 2026-12-06) with system updates; Amazon wake word engine removed in 2026.11.3; also runs on community LineageOS 18.1 per user reports (issues 49, 416)",
      "https://github.com/jxlarrea/lineageos-echo-kiosk-satellite/releases/tag/crown-2026.12.3"
     ],
     "echo-show-8-2": [
-     "lineage",
+     "yes",
      "Project's own image (athena) released 2026-11-11 (athena-2026.11.2; latest athena-2026.12.3, 2026-12-08, phones can play to it over Bluetooth); Show 8 2nd-gen guide added; also community LineageOS 18.1 per user reports (issues 236, 1079, 1115)",
      "https://github.com/jxlarrea/lineageos-echo-kiosk-satellite/releases/tag/athena-2026.12.3"
     ],
@@ -8151,6 +8151,648 @@
      "https://github.com/aslater3/LibreEcho-UI/blob/f50547a22cc749ce0ad2d4c1ac3d60a64986171d/web/js/app.js"
     ]
    }
+  }
+ },
+ "bydev": {
+  "echo-dot-assist": {
+   "dlna": [
+    {
+     "devs": [
+      "echo-show-5-1",
+      "echo-show-5-2",
+      "echo-show-8-1",
+      "echo-show-8-2"
+     ],
+     "a": "Yes",
+     "n": "DLNA renderer through the optional Kiosk Satellite app"
+    },
+    {
+     "devs": [
+      "echo-dot-2",
+      "echo-dot-3",
+      "echo-2",
+      "other"
+     ],
+     "a": "No",
+     "n": "DLNA renderer is only available on Echo Shows"
+    }
+   ]
+  },
+  "echolocal": {
+   "voice-without-ha": [
+    {
+     "devs": [
+      "echo-show-5-1",
+      "echo-show-5-2",
+      "echo-show-8-1",
+      "echo-show-8-2"
+     ],
+     "a": "Partly",
+     "n": "On-device keyword commands only (\"radar\", \"mirror\"), no general assistant."
+    },
+    {
+     "devs": [
+      "echo-dot-2",
+      "echo-2"
+     ],
+     "a": "No",
+     "n": "On-device keyword commands are available on Shows only."
+    }
+   ],
+   "bluetooth-in": [
+    {
+     "devs": [
+      "echo-show-5-1",
+      "echo-show-5-2",
+      "echo-show-8-1",
+      "echo-show-8-2"
+     ],
+     "a": "Yes",
+     "n": "Bluetooth A2DP speaker mode is supported on Shows."
+    },
+    {
+     "devs": [
+      "echo-dot-2",
+      "echo-2"
+     ],
+     "a": "No",
+     "n": "Bluetooth A2DP speaker mode is available on Shows only."
+    }
+   ],
+   "airplay": [
+    {
+     "devs": [
+      "echo-show-5-1",
+      "echo-show-5-2",
+      "echo-show-8-1",
+      "echo-show-8-2"
+     ],
+     "a": "Yes",
+     "n": "AirPlay receiver with screen mirroring, audio, and video; off by default."
+    },
+    {
+     "devs": [
+      "echo-dot-2",
+      "echo-2"
+     ],
+     "a": "No",
+     "n": "AirPlay receiver is available on Shows only."
+    }
+   ],
+   "cast-receiver": [
+    {
+     "devs": [
+      "echo-dot-2"
+     ],
+     "a": "Partly",
+     "n": "Audio only on the Echo Dot; off by default."
+    }
+   ],
+   "radio": [
+    {
+     "devs": [
+      "echo-show-5-1",
+      "echo-show-5-2",
+      "echo-show-8-1",
+      "echo-show-8-2"
+     ],
+     "a": "Yes",
+     "n": "Built-in radio player on Shows; needs Radio Browser in HA."
+    },
+    {
+     "devs": [
+      "echo-dot-2",
+      "echo-2"
+     ],
+     "a": "No",
+     "n": "Internet radio player is available on Shows only."
+    }
+   ],
+   "video-calls": [
+    {
+     "devs": [
+      "echo-show-5-1",
+      "echo-show-5-2",
+      "echo-show-8-1",
+      "echo-show-8-2"
+     ],
+     "a": "Yes",
+     "n": "Video calls are supported on Shows."
+    },
+    {
+     "devs": [
+      "echo-dot-2"
+     ],
+     "a": "Partly",
+     "n": "Audio calls only on the Dot."
+    }
+   ],
+   "led-ring": [
+    {
+     "devs": [
+      "echo-dot-2"
+     ],
+     "a": "Yes",
+     "n": "LED ring control from HA is supported on the Echo Dot."
+    },
+    {
+     "devs": [
+      "echo-2",
+      "echo-show-5-1",
+      "echo-show-5-2",
+      "echo-show-8-1",
+      "echo-show-8-2"
+     ],
+     "a": "No",
+     "n": "LED ring control from HA is available on the Echo Dot only."
+    }
+   ],
+   "ring-styles": [
+    {
+     "devs": [
+      "echo-dot-2"
+     ],
+     "a": "Yes",
+     "n": "Selectable LED ring styles are supported on the Echo Dot."
+    },
+    {
+     "devs": [
+      "echo-2",
+      "echo-show-5-1",
+      "echo-show-5-2",
+      "echo-show-8-1",
+      "echo-show-8-2"
+     ],
+     "a": "No",
+     "n": "LED ring styles are available on the Echo Dot only."
+    }
+   ]
+  },
+  "kiosk-satellite": {
+   "bluetooth-in": [
+    {
+     "devs": [
+      "echo-dot-2",
+      "echo-dot-3",
+      "echo-show-5-1",
+      "echo-show-5-2",
+      "echo-show-8-1",
+      "echo-show-8-2"
+     ],
+     "a": "Yes",
+     "n": "Phones can pair with Echo Dot and Echo Show images as a Bluetooth speaker via adb"
+    },
+    {
+     "devs": [
+      "fire-tablet",
+      "meta-portal",
+      "raspberry-pi",
+      "android-other"
+     ],
+     "a": "No",
+     "n": "Bluetooth speaker input is only in the Echo images"
+    }
+   ],
+   "speaker-gain": [
+    {
+     "devs": [
+      "echo-dot-2"
+     ],
+     "a": "Yes",
+     "n": "Speaker gain setting from -6 to 29 dB through adb, default 3 dB"
+    },
+    {
+     "devs": [
+      "echo-2",
+      "echo-show-5-1",
+      "echo-show-5-2",
+      "echo-show-8-1",
+      "echo-show-8-2",
+      "echo-spot-1",
+      "fire-tablet",
+      "meta-portal",
+      "raspberry-pi",
+      "android-other"
+     ],
+     "a": "No",
+     "n": "Speaker gain boost is only in the Echo Dot image"
+    }
+   ],
+   "speaker-tuning": [
+    {
+     "devs": [
+      "echo-dot-2"
+     ],
+     "a": "Partly",
+     "n": "3 dB gain with optional high-pass filter and limiter, both off by default"
+    },
+    {
+     "devs": [
+      "echo-2",
+      "echo-show-5-1",
+      "echo-show-5-2",
+      "echo-show-8-1",
+      "echo-show-8-2",
+      "echo-spot-1",
+      "fire-tablet",
+      "meta-portal",
+      "raspberry-pi",
+      "android-other"
+     ],
+     "a": "No",
+     "n": "Speaker DSP is only in the Echo Dot image"
+    }
+   ],
+   "ring-styles": [
+    {
+     "devs": [
+      "echo-dot-2"
+     ],
+     "a": "Partly",
+     "n": "Echo-style states with adjustable colors"
+    },
+    {
+     "devs": [
+      "echo-2",
+      "echo-show-5-1",
+      "echo-show-5-2",
+      "echo-show-8-1",
+      "echo-show-8-2",
+      "echo-spot-1",
+      "fire-tablet",
+      "meta-portal",
+      "raspberry-pi",
+      "android-other"
+     ],
+     "a": "No",
+     "n": "LED ring styles are only on Echo Dot"
+    }
+   ],
+   "os-replaced": [
+    {
+     "devs": [
+      "echo-dot-2",
+      "echo-dot-3",
+      "echo-show-5-1",
+      "echo-show-5-2",
+      "echo-show-8-1",
+      "echo-show-8-2"
+     ],
+     "a": "Yes",
+     "n": "Its own LineageOS image replaces Fire OS."
+    },
+    {
+     "devs": [
+      "raspberry-pi"
+     ],
+     "a": "Yes",
+     "n": "Runs on LineageOS on the Pi."
+    },
+    {
+     "devs": [
+      "echo-2",
+      "echo-spot-1"
+     ],
+     "a": "Yes",
+     "n": "Runs on a community LineageOS build installed first, per user reports."
+    },
+    {
+     "devs": [
+      "fire-tablet",
+      "meta-portal",
+      "android-other"
+     ],
+     "a": "No",
+     "n": "An app on the device's stock OS."
+    }
+   ]
+  },
+  "techo5": {
+   "os-replaced": [
+    {
+     "devs": [
+      "echo-dot-2",
+      "echo-dot-3",
+      "echo-dot-4",
+      "echo-dot-5",
+      "echo-2",
+      "echo-show-5-1",
+      "echo-show-5-2",
+      "echo-show-8-1",
+      "echo-show-8-2",
+      "echo-spot-1",
+      "other"
+     ],
+     "a": "Yes",
+     "n": "Replaces the stock OS with TECHO5's own Linux."
+    },
+    {
+     "devs": [
+      "fire-tablet",
+      "meta-portal",
+      "android-other"
+     ],
+     "a": "No",
+     "n": "The Panel app runs on the device's own Fire OS or Android."
+    }
+   ],
+   "bluetooth-in": [
+    {
+     "devs": [
+      "echo-show-5-1",
+      "echo-show-5-2",
+      "echo-show-8-1",
+      "echo-show-8-2",
+      "echo-spot-1",
+      "echo-dot-2",
+      "echo-dot-3",
+      "echo-dot-5",
+      "echo-2",
+      "other"
+     ],
+     "a": "Yes",
+     "n": "Supported as a Bluetooth A2DP speaker for phones."
+    },
+    {
+     "devs": [
+      "echo-dot-4"
+     ],
+     "a": "No",
+     "n": "Bluetooth speaker mode is not yet supported on Echo Dot 4th gen."
+    },
+    {
+     "devs": [
+      "fire-tablet",
+      "meta-portal",
+      "android-other"
+     ],
+     "a": "No",
+     "n": "Panel app leaves Bluetooth audio to Android."
+    }
+   ],
+   "bluetooth-out": [
+    {
+     "devs": [
+      "echo-dot-2",
+      "echo-dot-3",
+      "echo-dot-5",
+      "echo-2",
+      "echo-show-5-1",
+      "echo-show-5-2",
+      "echo-show-8-1",
+      "echo-show-8-2",
+      "echo-spot-1",
+      "other"
+     ],
+     "a": "Yes",
+     "n": "Plays audio to a paired Bluetooth speaker with AVRCP volume sync."
+    },
+    {
+     "devs": [
+      "echo-dot-4"
+     ],
+     "a": "No",
+     "n": "Bluetooth speaker output is not yet supported on Echo Dot 4th gen."
+    },
+    {
+     "devs": [
+      "fire-tablet",
+      "meta-portal",
+      "android-other"
+     ],
+     "a": "No",
+     "n": "Panel app leaves Bluetooth audio to Android."
+    }
+   ],
+   "line-out": [
+    {
+     "devs": [
+      "echo-show-5-1",
+      "echo-show-8-1",
+      "echo-spot-1",
+      "echo-dot-2",
+      "echo-dot-3"
+     ],
+     "a": "Yes",
+     "n": "3.5 mm line-out jack is supported."
+    },
+    {
+     "devs": [
+      "echo-2"
+     ],
+     "a": "Partly",
+     "n": "3.5 mm line-out jack works in mono only."
+    },
+    {
+     "devs": [
+      "echo-dot-4"
+     ],
+     "a": "No",
+     "n": "3.5 mm line-out jack is not yet supported on Echo Dot 4th gen."
+    }
+   ],
+   "airplay": [
+    {
+     "devs": [
+      "echo-dot-2",
+      "echo-dot-3",
+      "echo-dot-4",
+      "echo-dot-5",
+      "echo-2",
+      "echo-show-5-1",
+      "echo-show-5-2",
+      "echo-show-8-1",
+      "echo-show-8-2",
+      "echo-spot-1",
+      "other"
+     ],
+     "a": "Yes",
+     "n": "Supported as an AirPlay 2 receiver (off by default)."
+    },
+    {
+     "devs": [
+      "fire-tablet",
+      "meta-portal",
+      "android-other"
+     ],
+     "a": "No",
+     "n": "Not supported in the Panel app."
+    }
+   ],
+   "speaker-gain": [
+    {
+     "devs": [
+      "echo-dot-2",
+      "echo-dot-3",
+      "echo-dot-5",
+      "echo-2",
+      "echo-spot-1",
+      "echo-show-8-2"
+     ],
+     "a": "Yes",
+     "n": "Extra speaker gain boost is supported on these models."
+    },
+    {
+     "devs": [
+      "echo-show-5-2"
+     ],
+     "a": "Partly",
+     "n": "Supported only on Show 5 2nd gen units with a TI TAS5805M amp."
+    },
+    {
+     "devs": [
+      "echo-show-5-1",
+      "echo-show-8-1"
+     ],
+     "a": "No",
+     "n": "Not supported on Echo Show 5 1st gen or Echo Show 8 1st gen."
+    }
+   ],
+   "ui-scale": [
+    {
+     "devs": [
+      "echo-show-5-1",
+      "echo-show-5-2",
+      "echo-show-8-1",
+      "echo-show-8-2",
+      "echo-spot-1"
+     ],
+     "a": "Yes",
+     "n": "Text size setting scales screen text from 70% to 125%."
+    },
+    {
+     "devs": [
+      "fire-tablet",
+      "meta-portal",
+      "android-other"
+     ],
+     "a": "No",
+     "n": "Text size setting is not yet available in the Panel app."
+    }
+   ],
+   "ble-proxy": [
+    {
+     "devs": [
+      "echo-show-5-1",
+      "echo-show-5-2",
+      "echo-show-8-1",
+      "echo-show-8-2",
+      "echo-spot-1",
+      "echo-dot-5",
+      "fire-tablet",
+      "meta-portal",
+      "android-other"
+     ],
+     "a": "Yes",
+     "n": "Supports BLE proxy with active connections (off by default)."
+    },
+    {
+     "devs": [
+      "echo-2",
+      "echo-dot-2",
+      "echo-dot-3"
+     ],
+     "a": "Partly",
+     "n": "Passive BLE scanning only on the older Dots and the Echo 2nd gen."
+    },
+    {
+     "devs": [
+      "echo-dot-4"
+     ],
+     "a": "No",
+     "n": "Not yet on the Echo Dot 4th gen."
+    }
+   ],
+   "update-channels": [
+    {
+     "devs": [
+      "echo-dot-2",
+      "echo-dot-3",
+      "echo-dot-4",
+      "echo-dot-5",
+      "echo-2",
+      "echo-show-5-1",
+      "echo-show-5-2",
+      "echo-show-8-1",
+      "echo-show-8-2",
+      "echo-spot-1"
+     ],
+     "a": "Yes",
+     "n": "Supports Stable and Dev update channels."
+    },
+    {
+     "devs": [
+      "fire-tablet",
+      "meta-portal",
+      "android-other"
+     ],
+     "a": "No",
+     "n": "Panel app has no Stable or Dev update channel choice."
+    }
+   ],
+   "update-rollback": [
+    {
+     "devs": [
+      "echo-dot-2",
+      "echo-dot-3",
+      "echo-dot-4",
+      "echo-dot-5",
+      "echo-2",
+      "echo-show-5-1",
+      "echo-show-5-2",
+      "echo-show-8-1",
+      "echo-show-8-2",
+      "echo-spot-1"
+     ],
+     "a": "Yes",
+     "n": "Automatic A/B slot rollback on failed updates."
+    },
+    {
+     "devs": [
+      "fire-tablet",
+      "meta-portal",
+      "android-other"
+     ],
+     "a": "No",
+     "n": "Panel app has no A/B slots for automatic rollback."
+    }
+   ]
+  },
+  "view-assist": {
+   "os-replaced": [
+    {
+     "devs": [
+      "echo-show-5-1",
+      "echo-show-5-2",
+      "echo-show-8-1"
+     ],
+     "a": "Yes",
+     "n": "Runs on LineageOS 18.1, installed first."
+    },
+    {
+     "devs": [
+      "echo-spot-1"
+     ],
+     "a": "Yes",
+     "n": "Runs on LineageOS 18.1, installed first, per user reports."
+    },
+    {
+     "devs": [
+      "raspberry-pi"
+     ],
+     "a": "Yes",
+     "n": "Runs on LineageOS on the Pi, per the maintainer's report."
+    },
+    {
+     "devs": [
+      "fire-tablet",
+      "meta-portal",
+      "android-other"
+     ],
+     "a": "No",
+     "n": "An app on the device's stock OS."
+    }
+   ]
   }
  }
 }

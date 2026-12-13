@@ -65,6 +65,7 @@ td.sel { outline: 2px solid var(--accent); outline-offset: -2px; }
 .p-In { color: var(--prog); background: var(--prog-bg); } .p-na { color: var(--na); }
 .dag { color: var(--muted); font-size: 11px; vertical-align: super; }
 tr.lacks th.feat, tr.lacks td { opacity: .45; } /* a row the picked devices have no hardware for */
+.pill.bydev { outline: 1px dashed currentColor; outline-offset: 1px; } /* an answer for the picked devices, not the whole project */
 .secnote { font: 400 12px var(--body); color: var(--muted); text-transform: none; letter-spacing: 0; margin-left: 8px; }
 .detail { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; position: sticky; top: 12px; min-width: 0; }
 .detail h3 { margin: 4px 0 6px; font-size: 17px; }
@@ -196,7 +197,19 @@ const ledAns = k => { const ss = [...st.dev].map(id => dev(k, id)[0]);
   return ss.every(s => s === "yes") ? ["Yes", "On the LED display."]
     : ss.every(s => ["yes", "lineage", "progress"].includes(s)) ? ["In progress", "On the LED display, with the port of the device."]
     : ["No", "The project doesn't list the picked device."]; };
-const rowAns = (k, r) => onLed(r) ? ledAns(k) : ans(k, r.id);
+// Where a project's answer differs by device, data.bydev splits it: groups of device ids, each with its
+// own answer and reason. A cell follows the picked devices only when every picked device the project
+// lists is in a group; otherwise (or with no device picked) it keeps the project-wide answer.
+const byDevAns = (k, r) => {
+  const G = D.bydev && D.bydev[k] && D.bydev[k][r.id];
+  if (!G || !st.dev.size) return null;
+  const per = [...st.dev].filter(id => lists(k, id)).map(id => [id, G.find(g => g.devs.includes(id))]);
+  if (!per.length || per.some(([, g]) => !g)) return null;
+  const u = ans(k, r.id)[2];
+  if (new Set(per.map(([, g]) => g.a)).size === 1) return [per[0][1].a, [...new Set(per.map(([, g]) => g.n))].join(" "), u, true];
+  return ["Partly", per.map(([id, g]) => `${short(id)}: ${g.a}. ${g.n.replace(/\.?$/, ".")}`).join(" "), u, true];
+};
+const rowAns = (k, r) => onLed(r) ? ledAns(k) : byDevAns(k, r) || ans(k, r.id);
 const grayed = r => lacks(r.needs) && !onLed(r);
 
 function devChips() {
@@ -216,14 +229,14 @@ function devChips() {
     el.textContent = ps.length
       ? `${d.name}: ${ps.map(p => `${p.name} (${lower(DEVWORD[dev(p.key, d.id)[0]])})`).join(", ")}. The others don't list it.`
       : `None of the projects list the ${d.name}.`;
-    el.textContent += gray;
+    el.textContent += gray + " Answers with a dashed outline are for the picked device; click one for the reason.";
     return;
   }
   const what = st.mode === "all" ? "all of them" : "at least one of them";
   el.textContent = ps.length
     ? `Projects that list ${what}: ${ps.map(p => p.name).join(", ")}. Each column header shows every picked device: green supported, amber with another OS first, blue in progress, gray not listed.`
     : `No project lists ${what}.` + (st.mode === "all" ? " Try Any of them." : "");
-  el.textContent += gray;
+  el.textContent += gray + " Answers with a dashed outline are for the picked devices; click one for the reason.";
 }
 function chips() {
   document.getElementById("secChips").innerHTML = ["All", ...SECS].map(s =>
@@ -265,10 +278,10 @@ function table() {
       const on = st.star.has(r.id);
       const no = grayed(r), led = onLed(r);
       h += `<tr${no ? ' class="lacks"' : ""}><th class="feat" scope="row"><button class="star" data-star="${esc(r.id)}" aria-pressed="${on}" aria-label="Pick ${esc(r.name)}">${on ? "★" : "☆"}</button>${esc(r.name)}</th>` + ps.map(p => {
-        const [a, n] = rowAns(p.key, r);
+        const [a, n, , by] = rowAns(p.key, r);
         const sel = st.sel && st.sel[0] === p.key && st.sel[1] === r.id ? " sel" : "";
         return `<td class="cell${sel}" tabindex="0" data-k="${esc(p.key)}" data-r="${esc(r.id)}">${no ? `<span class="pill p-na" title="${esc(a)} on the project's other devices">${esc(NOHW[r.needs])}</span>`
-          : `<span class="pill p-${esc(kind(a))}"${led ? ` title="${esc(n)}"` : ""}>${esc(a)}${led ? " · LED" : ""}</span>${n && !led ? '<span class="dag">†</span>' : ""}`}</td>`;
+          : `<span class="pill p-${esc(kind(a))}${by ? " bydev" : ""}"${led ? ` title="${esc(n)}"` : by ? ' title="For the picked devices"' : ""}>${esc(a)}${led ? " · LED" : ""}</span>${n && !led ? '<span class="dag">†</span>' : ""}`}</td>`;
       }).join("") + "</tr>";
     }
   }
@@ -294,12 +307,13 @@ function stars() {
   document.getElementById("starClear").hidden = !st.star.size;
 }
 function detail(k, id) {
-  const r = R.find(x => x.id === id), p = P.find(x => x.key === k), [a, n, u] = rowAns(k, r);
+  const r = R.find(x => x.id === id), p = P.find(x => x.key === k), [a, n, u, by] = rowAns(k, r), whole = ans(k, id);
   const el = document.getElementById("detail");
   el.innerHTML = `<span class="label">${esc(p.name)} · ${esc(r.section)}</span><h3>${esc(r.name)}</h3>
     <p><span class="pill p-${esc(kind(a))}">${esc(a)}</span></p>${n ? `<p>${esc(n)}</p>` : ""}
     ${u ? `<p><a href="${link(u)}" target="_blank" rel="noopener">Source</a></p>` : ""}
     <p class="muted"><b>What counts:</b> ${esc(r.def)}</p>` +
+    (by ? `<p class="muted">This is the answer for the picked device${st.dev.size > 1 ? "s" : ""}. Across all its devices the project's answer is ${esc(whole[0])}${whole[1] ? ": " + esc(whole[1]) : "."}</p>` : "") +
     (grayed(r) ? `<p class="muted">The picked device${st.dev.size > 1 ? "s have" : " has"} no ${esc(r.needs)}: this answer is for the project's devices that have one.</p>` : "");
   if (window.matchMedia("(max-width: 960px)").matches) el.scrollIntoView({ block: "nearest" });
 }
