@@ -1186,7 +1186,7 @@ func (d *Display) changed(s voice.State) {
 		d.weatherArmed = false
 		// An add-on chosen for the weather page (addon_standin.go) puts its page up instead, and the
 		// forecast comes up only if it does not.
-		if !d.standinWeatherLocked(standinWhyQuestion, d.radar, d.showWeatherAnswered) {
+		if !d.standinWeatherLocked(standinWhyQuestion, d.radar, d.showWeatherAnsweredLocked) {
 			d.weatherUntil = time.Now().Add(weatherShow)
 		}
 	}
@@ -1990,7 +1990,7 @@ func (d *Display) gesture(g touch.Gesture) {
 		// sits in the top band, so it is looked for before that band's rule below.
 		if idle && !weatherUp && !overButtons && d.r != nil && d.r.weatherTapped(image.Pt(g.X, g.Y)) {
 			slog.Info("screen: forecast by touch")
-			if !d.standinWeather(standinWhyTap, false, func() { d.ShowWeather(false) }) {
+			if !d.standinWeather(standinWhyTap, false, func() { d.showWeatherLocked(false) }) {
 				d.ShowWeather(false)
 			}
 			return
@@ -2438,22 +2438,25 @@ func (d *Display) showSheet(on bool) {
 	d.wake()
 }
 
-// showWeatherAnswered puts the forecast or rain map up for a question answered, when the add-on chosen
-// for the weather page did not (addon_standin.go): d.radar is as the question left it.
-func (d *Display) showWeatherAnswered() {
-	d.mu.Lock()
+// showWeatherAnsweredLocked puts the forecast or rain map up for a question answered, when the add-on
+// chosen for the weather page did not (addon_standin.go): d.radar is as the question left it. Under d.mu.
+func (d *Display) showWeatherAnsweredLocked() {
 	d.weatherUntil = time.Now().Add(weatherShow)
-	d.mu.Unlock()
 }
 
 // ShowWeather puts the weather page up, the forecast or the rain map, as a question would.
 func (d *Display) ShowWeather(radar bool) {
 	d.mu.Lock()
+	d.showWeatherLocked(radar)
+	d.mu.Unlock()
+	d.wake()
+}
+
+// showWeatherLocked is ShowWeather under d.mu, without the wake.
+func (d *Display) showWeatherLocked(radar bool) {
 	d.weatherUntil, d.radar, d.sheet = time.Now().Add(weatherShow), radar, false
 	d.calUntil, d.calDetail = time.Time{}, nil // the forecast comes up over the calendar, not under it
 	d.closeAlert()                             // and over an alert
-	d.mu.Unlock()
-	d.wake()
 }
 
 func (d *Display) ceilingOrDefault() int {

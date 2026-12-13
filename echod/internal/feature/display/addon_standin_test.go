@@ -432,3 +432,26 @@ func TestWeatherPageQuestionWhileUpFallsBackWhenNotTold(t *testing.T) {
 		t.Errorf("the stand-in is still in hand: %q", left)
 	}
 }
+
+// The fallback runs in the same hold of the display's lock that clears the ask, so a dashboard or "go
+// home" cannot come in between and be covered by the forecast after it.
+func TestStandInFallbackRunsUnderTheLock(t *testing.T) {
+	_, d := useStandInHost(t)
+	refreshStandIns()
+	d.setWeatherPage("Live Weather (Add-on)")
+	var ran atomic.Bool
+	d.standinWeather(standinWhyQuestion, false, func() {
+		ran.Store(true)
+		if d.mu.TryLock() {
+			d.mu.Unlock()
+			t.Error("the fallback ran without the display's lock")
+		}
+		if d.addon.standin.id != "" {
+			t.Error("the ask is still in hand as the fallback runs")
+		}
+	})
+	d.standinSettle("", time.Now().Add(addonapi.StandInFallback+time.Second))
+	if !ran.Load() {
+		t.Fatal("no fallback")
+	}
+}

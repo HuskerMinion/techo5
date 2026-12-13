@@ -58,7 +58,7 @@ type standinUI struct {
 	asked  time.Time // when page.show was sent
 	opened time.Time // when the add-on brought its page up for it, zero until then
 	seen   bool      // its page has been in view since it opened
-	// fallback puts the device's own page up instead; it takes Display.mu itself.
+	// fallback puts the device's own page up instead; it runs under Display.mu.
 	fallback func()
 }
 
@@ -258,7 +258,7 @@ func refreshStandIns() {
 
 // standinWeatherLocked sends page.show to the add-on chosen for the forecast page, if there is one,
 // and says whether it took the page over: when it did, the caller puts nothing up itself, and fallback
-// (which takes Display.mu itself) puts the device's own page up if the add-on does not open its page
+// (run under Display.mu) puts the device's own page up if the add-on does not open its page
 // in time. Under Display.mu.
 func (d *Display) standinWeatherLocked(why string, radar bool, fallback func()) bool {
 	id := weatherStandIn()
@@ -321,7 +321,12 @@ func (d *Display) standinFallBack(asked time.Time, force bool) {
 	st := d.addon.standin
 	waiting := st.id != "" && st.asked.Equal(asked) && (st.opened.IsZero() || force)
 	if waiting {
+		// Cleared and fallen back in one hold of the lock: a dashboard or "go home" asked for after
+		// this finds the device's own page up and drops it, or finds the ask in hand and drops that.
 		d.addon.standin = standinUI{}
+		if st.fallback != nil {
+			st.fallback()
+		}
 	}
 	d.mu.Unlock()
 	if !waiting {
@@ -332,10 +337,7 @@ func (d *Display) standinFallBack(asked time.Time, force bool) {
 	if h := addonStandInHost(); h != nil {
 		h.HideStandIn(st.id, st.page)
 	}
-	if st.fallback != nil {
-		st.fallback()
-		d.wake()
-	}
+	d.wake()
 }
 
 // standinOpenedLocked is the add-on's page coming up (openAddon): it is the page.show answered when

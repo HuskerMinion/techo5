@@ -828,7 +828,7 @@ func (d *Display) changed(s voice.State) {
 		// weather face comes up only if it does not. Neither over a menu opened meanwhile, which the
 		// weather face leaves be (showWeatherAnsweredLocked) and the add-on's page would close.
 		if !d.menuOpen || d.menuMode == modeWeather {
-			if !d.standinWeatherLocked(standinWhyQuestion, d.radar, d.showWeatherAnswered) {
+			if !d.standinWeatherLocked(standinWhyQuestion, d.radar, d.showWeatherAnsweredLocked) {
 				d.showWeatherAnsweredLocked()
 			}
 		}
@@ -2313,10 +2313,6 @@ func (d *Display) showWeatherAnsweredLocked() {
 		d.closeAlert() // the forecast or the rain map asked for comes up over an alert
 	}
 }
-
-// showWeatherAnswered is showWeatherAnsweredLocked taking d.mu, for an add-on that did not open its
-// page (addon_standin.go).
-func (d *Display) showWeatherAnswered() { d.locked(d.showWeatherAnsweredLocked) }
 
 // showPageSpot is the voice assistant putting a face up (feature/assistant): the forecast or the rain
 // map once the answer has been said, as a question about the weather does, or the calendar.
