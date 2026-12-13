@@ -79,10 +79,8 @@ Smart Clock, and the Panel. The Spot is left out for now: its round sheets are s
 - **Estimate:** a day or two, then the usual [ring] and Gemini checks and the owner's look at the
   screens.
 
-## Questions for the owner
+## Owner's decisions (2026-12-13)
 
-1. Does a tap on the tile open the sheet (as the thermostat does), or does a long press open it
-   with the tap doing nothing? Recommended: **tap opens**, since a tap does nothing there today.
-2. Is the back-off right (3 tries, then 30 s and doubling to 5 min)?
-3. Is Trigger (the panic button) left out? Recommended: **yes**, since a false alarm from a
-   brushed screen costs more than the button is worth.
+1. **A tap on the tile opens the sheet.**
+2. **The back-off is 3 tries, then 30 s doubling to 5 min.** Adjust later if the reporter asks.
+3. **Trigger (panic) is left out.**
