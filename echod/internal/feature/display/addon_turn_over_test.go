@@ -132,6 +132,20 @@ func TestAddonPageOpenedMidTurnClassicShow(t *testing.T) {
 		t.Fatal("a page put up by voice went behind the follow-up turn")
 	}
 
+	// A turn begun well after the last one ended, from a quiet screen, is a new request: the page
+	// waits behind it again, so a tap stops or answers that turn instead of reaching the page.
+	d.changed(voice.State{Phase: "idle"})
+	d.mu.Lock()
+	d.viewAt = time.Now().Add(-voicedFollowUp - time.Second)
+	d.mu.Unlock()
+	d.changed(voice.State{Phase: "listening"})
+	d.mu.Lock()
+	d.turnBegan = d.addon.opened.Add(time.Second)
+	d.mu.Unlock()
+	if d.addonPageInTurn() {
+		t.Fatal("a page put up by voice stayed over a new turn begun later")
+	}
+
 	// A page opened by hand waits behind the next turn, even with the last answer's words still up
 	// (Answer time set to until tapped, so they never time out).
 	if err := config.Set().Screen().AnswerSeconds(-1); err != nil {

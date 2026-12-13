@@ -1154,6 +1154,13 @@ func (d *Display) changed(s voice.State) {
 	newTurn := s.Phase == "listening" && d.view.Phase != "listening"
 	if newTurn || (wasIdle && s.Phase != "" && s.Phase != "idle") {
 		d.turnBegan = now
+		// An add-on page put up in answer to a turn stays under the turns that follow straight on from
+		// it (a follow-up question, opened as the answer ends); a turn begun later, from a quiet
+		// screen, is a new request, and the page waits behind it again, so its taps stop or answer the
+		// turn rather than reaching a page drawn under it.
+		if wasIdle && d.addon.voiced && now.Sub(d.viewAt) > voicedFollowUp {
+			d.addon.voiced = false
+		}
 	}
 	if newTurn || s.Failed != "" {
 		// A request that failed is said whatever was put away before it: it is a new thing to say.

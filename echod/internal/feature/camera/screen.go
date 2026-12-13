@@ -87,6 +87,12 @@ func (f *Feature) registerScreen() {
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
 		defer cancel()
+		if r.URL.Query().Get("demo") != "" && !display.Get().Demo(20*time.Second, 3*time.Second) {
+			// Again, after the options above: a Wi-Fi list and a radar take long enough together to
+			// outlast the first 20 seconds, and the shot must still come from a frame drawn with them.
+			http.Error(w, "the screen did not draw the placeholders in time; try again", http.StatusServiceUnavailable)
+			return
+		}
 		img, err := display.Get().Screenshot(ctx)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusServiceUnavailable)

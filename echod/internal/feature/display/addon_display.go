@@ -918,6 +918,10 @@ func (d *Display) addonPageInTurnLocked() bool {
 	return d.addon.voiced || (!d.turnBegan.IsZero() && d.addon.opened.After(d.turnBegan))
 }
 
+// voicedFollowUp is how soon after a turn ends the next one counts as following straight on from it
+// (a follow-up question opens as the answer finishes), for an add-on page put up in answer to it.
+const voicedFollowUp = 4 * time.Second
+
 // turnUnderwayLocked is a voice turn being under way, or its words still being up after it (not put
 // away), at now: a page an add-on puts up then was put up in answer to it. Caller holds d.mu.
 func (d *Display) turnUnderwayLocked(now time.Time) bool {

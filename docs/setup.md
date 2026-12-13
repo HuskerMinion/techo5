@@ -1296,7 +1296,8 @@ other Shows don't have the switches.
   captions over it. When an add-on opens its page in answer to a voice turn (such as a picker list
   answering a voice search), that page shows right away under every Turn screen: cue screens leave it
   up as usual, page-replacing screens draw their picture and captions over it, and taps go straight to
-  the page. A follow-up question about it is drawn over it the same way, until the page is put away.
+  the page. A follow-up question about it is drawn over it the same way; a new request later waits
+  in front of it as usual.
 - **Timers** (Show; **Timers on the clock** in Home Assistant): how running timers show on the clock.
   **Line** is the soonest under the date with a thin bar, as before. **Ring** is a ring for each (up
   to three) that empties as it runs, and on the Analog style a wedge on the dial from the minute hand
