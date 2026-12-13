@@ -1,0 +1,797 @@
+// Package vendorwake adopts Amazon's Pryon wake-word libraries, 32-bit bionic
+// linker, and Alexa keyword models from a unit's own read-only Fire OS system
+// partition into the device store. Every unit uses only its own firmware copy:
+// none of these files are ever shipped in TECHO5 images, included in backups,
+// or exported in diagnostics.
+package vendorwake
+
+import (
+	"bufio"
+	"crypto/sha256"
+	"debug/elf"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path"
+	"path/filepath"
+	"slices"
+	"sort"
+	"strings"
+	"syscall"
+)
+
+const (
+	// DefaultMaxBytes is the safety ceiling on total adopted bytes so a
+	// misconfigured tree or unexpected model dump cannot fill flash.
+	DefaultMaxBytes int64 = 80 * 1024 * 1024
+
+	// DirName is the subdirectory under StoreDir that holds the adopted mini root.
+	DirName = "vendor-wake"
+
+	// ManifestName is the manifest written inside DirName.
+	ManifestName = "manifest.json"
+
+	manifestVersion = 1
+	requiredLocale  = "en-US"
+	keywordWord     = "ALEXA"
+)
+
+// ELFInfo holds the ELF header fields and DT_NEEDED library names that adoption checks.
+type ELFInfo struct {
+	Class   elf.Class
+	Machine elf.Machine
+	Needed  []string
+}
+
+// ELFInspector reads ELF metadata from a file on disk. Tests substitute a fake
+// implementation so they do not have to craft 32-bit ARM ELF binaries by hand.
+type ELFInspector interface {
+	Inspect(path string) (ELFInfo, error)
+}
+
+// stdELFInspector reads ELF headers and DT_NEEDED entries with debug/elf.
+type stdELFInspector struct{}
+
+func (stdELFInspector) Inspect(filePath string) (ELFInfo, error) {
+	f, err := elf.Open(filePath)
+	if err != nil {
+		return ELFInfo{}, err
+	}
+	defer f.Close()
+
+	needed, err := f.ImportedLibraries()
+	if err != nil {
+		return ELFInfo{}, err
+	}
+	return ELFInfo{
+		Class:   f.Class,
+		Machine: f.Machine,
+		Needed:  needed,
+	}, nil
+}
+
+// Options configures an adoption run from a mounted Fire OS /system directory
+// into the device store.
+type Options struct {
+	SystemDir string       // mounted Fire OS /system directory (read-only)
+	StoreDir  string       // writable device store directory; destination is <StoreDir>/vendor-wake
+	Locales   []string     // extra locales to adopt alongside en-US when present
+	DryRun    bool         // validate and plan without writing to StoreDir
+	MaxBytes  int64        // maximum total adopted bytes; defaults to DefaultMaxBytes when <= 0
+	Inspector ELFInspector // defaults to the debug/elf reader when nil
+}
+
+// Manifest records the adopted firmware build, locales, and per-file checksums
+// so later boots can verify the store in place without rewriting flash.
+type Manifest struct {
+	Version int            `json:"version"`
+	BuildID string         `json:"build_id"`
+	Locales []string       `json:"locales"`
+	Files   []ManifestFile `json:"files"`
+}
+
+// ManifestFile describes one adopted file relative to the vendor-wake root.
+type ManifestFile struct {
+	Path   string `json:"path"`
+	Size   int64  `json:"size"`
+	SHA256 string `json:"sha256"`
+}
+
+// Result summarizes what Adopt found and did.
+type Result struct {
+	Found    bool     // false when lib/libpryon.so is absent from SystemDir
+	UpToDate bool     // true when the existing store already matches and nothing was written
+	DryRun   bool     // true when Options.DryRun was set
+	BuildID  string   // ro.build.display.id from SystemDir/build.prop
+	Locales  []string // sorted list of locales adopted (or planned)
+	Files    int      // number of adopted files (excluding manifest.json)
+	Bytes    int64    // total bytes of adopted files (excluding manifest.json)
+}
+
+type plannedFile struct {
+	src  string      // resolved source path within SystemDir
+	rel  string      // slash-separated path relative to vendor-wake/
+	mode os.FileMode // destination file mode (0644, or 0755 for linker)
+	size int64
+}
+
+// Adopt inspects a mounted Fire OS /system tree and copies Pryon, its DT_NEEDED
+// closure, the 32-bit bionic linker, and the requested ALEXA keyword model sets
+// into <StoreDir>/vendor-wake as a mini root for the helper's chroot.
+func Adopt(opts Options) (Result, error) {
+	if opts.SystemDir == "" {
+		return Result{}, errors.New("system directory is required")
+	}
+	if opts.StoreDir == "" {
+		return Result{}, errors.New("store directory is required")
+	}
+
+	maxBytes := opts.MaxBytes
+	if maxBytes <= 0 {
+		maxBytes = DefaultMaxBytes
+	}
+	inspector := opts.Inspector
+	if inspector == nil {
+		inspector = stdELFInspector{}
+	}
+
+	systemDir := filepath.Clean(opts.SystemDir)
+	storeDir := filepath.Clean(opts.StoreDir)
+
+	realSystem, err := filepath.EvalSymlinks(systemDir)
+	if err != nil {
+		return Result{}, fmt.Errorf("system directory %s: %w", systemDir, err)
+	}
+	sysInfo, err := os.Stat(realSystem)
+	if err != nil {
+		return Result{}, fmt.Errorf("system directory %s: %w", systemDir, err)
+	}
+	if !sysInfo.IsDir() {
+		return Result{}, fmt.Errorf("system path %s is not a directory", systemDir)
+	}
+
+	dstDir := filepath.Join(storeDir, DirName)
+	stageDir := filepath.Join(storeDir, DirName+".new")
+	backupDir := filepath.Join(storeDir, DirName+".old")
+
+	// Clean up leftovers from an interrupted prior run before doing any work.
+	// Checking with Lstat first avoids touching the store when nothing is stale.
+	if !opts.DryRun {
+		if _, err := os.Lstat(stageDir); err == nil {
+			if err := os.RemoveAll(stageDir); err != nil {
+				return Result{}, fmt.Errorf("remove stale staging directory: %w", err)
+			}
+		}
+		if _, err := os.Lstat(dstDir); err == nil {
+			if _, err := os.Lstat(backupDir); err == nil {
+				if err := os.RemoveAll(backupDir); err != nil {
+					return Result{}, fmt.Errorf("remove stale backup directory: %w", err)
+				}
+			}
+		}
+	}
+
+	// Absence of libpryon.so is not an error: some firmware images do not carry Pryon.
+	pryonPath := filepath.Join(systemDir, "lib", "libpryon.so")
+	if _, err := os.Lstat(pryonPath); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return Result{Found: false, DryRun: opts.DryRun}, nil
+		}
+		return Result{}, fmt.Errorf("stat lib/libpryon.so: %w", err)
+	}
+
+	buildID, err := readBuildID(realSystem, systemDir)
+	if err != nil {
+		return Result{}, err
+	}
+
+	var planned []plannedFile
+
+	linkerFile, err := planLinker(realSystem, systemDir, inspector)
+	if err != nil {
+		return Result{}, err
+	}
+	planned = append(planned, linkerFile)
+
+	libFiles, err := planLibraryClosure(realSystem, systemDir, inspector)
+	if err != nil {
+		return Result{}, err
+	}
+	planned = append(planned, libFiles...)
+
+	modelFiles, adoptedLocales, err := planModels(realSystem, systemDir, opts.Locales)
+	if err != nil {
+		return Result{}, err
+	}
+	planned = append(planned, modelFiles...)
+
+	sort.Slice(planned, func(i, j int) bool {
+		return planned[i].rel < planned[j].rel
+	})
+
+	var totalBytes int64
+	for _, p := range planned {
+		totalBytes += p.size
+	}
+	if totalBytes > maxBytes {
+		return Result{}, fmt.Errorf("adopted files total %d bytes, exceeding %d-byte limit", totalBytes, maxBytes)
+	}
+
+	if isUpToDate(dstDir, buildID, adoptedLocales, planned) {
+		return Result{
+			Found:    true,
+			UpToDate: true,
+			DryRun:   opts.DryRun,
+			BuildID:  buildID,
+			Locales:  adoptedLocales,
+			Files:    len(planned),
+			Bytes:    totalBytes,
+		}, nil
+	}
+
+	if opts.DryRun {
+		return Result{
+			Found:   true,
+			DryRun:  true,
+			BuildID: buildID,
+			Locales: adoptedLocales,
+			Files:   len(planned),
+			Bytes:   totalBytes,
+		}, nil
+	}
+
+	writtenBytes, err := stageAndReplace(storeDir, dstDir, stageDir, backupDir, buildID, adoptedLocales, planned, maxBytes)
+	if err != nil {
+		return Result{}, err
+	}
+
+	return Result{
+		Found:   true,
+		BuildID: buildID,
+		Locales: adoptedLocales,
+		Files:   len(planned),
+		Bytes:   writtenBytes,
+	}, nil
+}
+
+// readBuildID parses ro.build.display.id from <system>/build.prop.
+func readBuildID(realSystem, systemDir string) (string, error) {
+	propPath, err := resolveWithin(realSystem, filepath.Join(systemDir, "build.prop"))
+	if err != nil {
+		return "", fmt.Errorf("read build.prop: %w", err)
+	}
+	f, err := os.Open(propPath)
+	if err != nil {
+		return "", fmt.Errorf("open build.prop: %w", err)
+	}
+	defer f.Close()
+
+	scanner := bufio.NewScanner(f)
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		k, v, ok := strings.Cut(line, "=")
+		if !ok {
+			continue
+		}
+		if strings.TrimSpace(k) == "ro.build.display.id" {
+			id := strings.TrimSpace(v)
+			if id != "" {
+				return id, nil
+			}
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		return "", fmt.Errorf("scan build.prop: %w", err)
+	}
+	return "", errors.New("ro.build.display.id not found in build.prop")
+}
+
+// planLinker validates that <system>/bin/linker is a 32-bit ARM ELF binary.
+func planLinker(realSystem, systemDir string, inspector ELFInspector) (plannedFile, error) {
+	realLinker, err := resolveWithin(realSystem, filepath.Join(systemDir, "bin", "linker"))
+	if err != nil {
+		return plannedFile{}, fmt.Errorf("bin/linker: %w", err)
+	}
+	st, err := os.Stat(realLinker)
+	if err != nil {
+		return plannedFile{}, fmt.Errorf("bin/linker: %w", err)
+	}
+	if !st.Mode().IsRegular() {
+		return plannedFile{}, errors.New("bin/linker is not a regular file")
+	}
+
+	info, err := inspector.Inspect(realLinker)
+	if err != nil {
+		return plannedFile{}, fmt.Errorf("inspect bin/linker: %w", err)
+	}
+	if err := checkARM32ELF("bin/linker", info); err != nil {
+		return plannedFile{}, err
+	}
+
+	return plannedFile{
+		src:  realLinker,
+		rel:  "system/bin/linker",
+		mode: 0o755,
+		size: st.Size(),
+	}, nil
+}
+
+// planLibraryClosure walks DT_NEEDED recursively from lib/libpryon.so within <system>/lib.
+func planLibraryClosure(realSystem, systemDir string, inspector ELFInspector) ([]plannedFile, error) {
+	queue := []string{"libpryon.so"}
+	seen := map[string]bool{"libpryon.so": true}
+	neededBy := map[string]string{}
+	var planned []plannedFile
+
+	for len(queue) > 0 {
+		name := queue[0]
+		queue = queue[1:]
+
+		if !isSafeBaseName(name) {
+			return nil, fmt.Errorf("invalid library name %q", name)
+		}
+
+		libPath := filepath.Join(systemDir, "lib", name)
+		realLib, err := resolveWithin(realSystem, libPath)
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				if parent := neededBy[name]; parent != "" {
+					return nil, fmt.Errorf("missing dependency %q (needed by %q)", name, parent)
+				}
+				return nil, fmt.Errorf("missing library %q", name)
+			}
+			return nil, fmt.Errorf("lib/%s: %w", name, err)
+		}
+
+		st, err := os.Stat(realLib)
+		if err != nil {
+			return nil, fmt.Errorf("lib/%s: %w", name, err)
+		}
+		if !st.Mode().IsRegular() {
+			return nil, fmt.Errorf("lib/%s is not a regular file", name)
+		}
+
+		info, err := inspector.Inspect(realLib)
+		if err != nil {
+			return nil, fmt.Errorf("inspect lib/%s: %w", name, err)
+		}
+		if err := checkARM32ELF("lib/"+name, info); err != nil {
+			return nil, err
+		}
+
+		planned = append(planned, plannedFile{
+			src:  realLib,
+			rel:  path.Join("system/lib", name),
+			mode: 0o644,
+			size: st.Size(),
+		})
+
+		for _, dep := range info.Needed {
+			if !isSafeBaseName(dep) {
+				return nil, fmt.Errorf("invalid DT_NEEDED entry %q in lib/%s", dep, name)
+			}
+			if !seen[dep] {
+				seen[dep] = true
+				neededBy[dep] = name
+				queue = append(queue, dep)
+			}
+		}
+	}
+
+	return planned, nil
+}
+
+func checkARM32ELF(label string, info ELFInfo) error {
+	if info.Class != elf.ELFCLASS32 || info.Machine != elf.EM_ARM {
+		return fmt.Errorf("%s is %s/%s, want %s/%s", label, info.Class, info.Machine, elf.ELFCLASS32, elf.EM_ARM)
+	}
+	return nil
+}
+
+// planModels collects ALEXA keyword model files for en-US (always) and any extra
+// requested locales that exist in <system>/local/models/keyword.
+func planModels(realSystem, systemDir string, extraLocales []string) ([]plannedFile, []string, error) {
+	reqSet := map[string]bool{requiredLocale: true}
+	for _, raw := range extraLocales {
+		loc := strings.TrimSpace(raw)
+		if loc == "" {
+			continue
+		}
+		if !isSafeBaseName(loc) {
+			return nil, nil, fmt.Errorf("invalid locale name %q", loc)
+		}
+		reqSet[loc] = true
+	}
+
+	requested := make([]string, 0, len(reqSet))
+	for loc := range reqSet {
+		requested = append(requested, loc)
+	}
+	sort.Strings(requested)
+
+	var (
+		planned        []plannedFile
+		adoptedLocales []string
+	)
+
+	for _, loc := range requested {
+		alexaPath := filepath.Join(systemDir, "local", "models", "keyword", loc, keywordWord)
+		realAlexa, err := resolveWithin(realSystem, alexaPath)
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				if loc == requiredLocale {
+					return nil, nil, fmt.Errorf("required %s %s model directory not found", requiredLocale, keywordWord)
+				}
+				continue
+			}
+			return nil, nil, fmt.Errorf("locale %s: %w", loc, err)
+		}
+
+		st, err := os.Stat(realAlexa)
+		if err != nil {
+			return nil, nil, fmt.Errorf("locale %s: %w", loc, err)
+		}
+		if !st.IsDir() {
+			if loc == requiredLocale {
+				return nil, nil, fmt.Errorf("required %s %s model path is not a directory", requiredLocale, keywordWord)
+			}
+			continue
+		}
+
+		relPrefix := path.Join("system/local/models/keyword", loc, keywordWord)
+		visitedDirs := map[string]bool{realAlexa: true}
+		files, err := walkModelDir(realSystem, realAlexa, relPrefix, visitedDirs)
+		if err != nil {
+			return nil, nil, fmt.Errorf("locale %s: %w", loc, err)
+		}
+		planned = append(planned, files...)
+		adoptedLocales = append(adoptedLocales, loc)
+	}
+
+	return planned, adoptedLocales, nil
+}
+
+// walkModelDir walks a resolved ALEXA model directory and collects real files,
+// following any in-tree symlinks while guarding against symlink cycles or escapes.
+func walkModelDir(realSystem, dir, relPrefix string, visitedDirs map[string]bool) ([]plannedFile, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, err
+	}
+
+	var planned []plannedFile
+	for _, entry := range entries {
+		name := entry.Name()
+		fullPath := filepath.Join(dir, name)
+		relPath := path.Join(relPrefix, name)
+
+		var (
+			realPath string
+			st       os.FileInfo
+		)
+		if entry.Type()&os.ModeSymlink != 0 {
+			realPath, err = resolveWithin(realSystem, fullPath)
+			if err != nil {
+				return nil, err
+			}
+			st, err = os.Stat(realPath)
+			if err != nil {
+				return nil, err
+			}
+		} else {
+			realPath = fullPath
+			st, err = entry.Info()
+			if err != nil {
+				return nil, err
+			}
+		}
+
+		if st.IsDir() {
+			if visitedDirs[realPath] {
+				continue
+			}
+			visitedDirs[realPath] = true
+			sub, err := walkModelDir(realSystem, realPath, relPath, visitedDirs)
+			if err != nil {
+				return nil, err
+			}
+			planned = append(planned, sub...)
+			continue
+		}
+
+		if !st.Mode().IsRegular() {
+			return nil, fmt.Errorf("%s is not a regular file", relPath)
+		}
+
+		planned = append(planned, plannedFile{
+			src:  realPath,
+			rel:  relPath,
+			mode: 0o644,
+			size: st.Size(),
+		})
+	}
+	return planned, nil
+}
+
+// isUpToDate reports whether dstDir already holds a valid manifest matching
+// buildID, locales, and every planned file's size, permissions, and SHA-256.
+func isUpToDate(dstDir, buildID string, locales []string, planned []plannedFile) bool {
+	raw, err := os.ReadFile(filepath.Join(dstDir, ManifestName))
+	if err != nil {
+		return false
+	}
+	var m Manifest
+	if err := json.Unmarshal(raw, &m); err != nil {
+		return false
+	}
+	if m.Version != manifestVersion || m.BuildID != buildID || !slices.Equal(m.Locales, locales) {
+		return false
+	}
+	if len(m.Files) != len(planned) {
+		return false
+	}
+
+	for i, mf := range m.Files {
+		p := planned[i]
+		if mf.Path != p.rel || mf.Size != p.size {
+			return false
+		}
+		target := filepath.Join(dstDir, filepath.FromSlash(mf.Path))
+		st, err := os.Lstat(target)
+		if err != nil || !st.Mode().IsRegular() || st.Size() != mf.Size || st.Mode().Perm() != p.mode {
+			return false
+		}
+		sum, err := sha256File(target)
+		if err != nil || sum != mf.SHA256 {
+			return false
+		}
+	}
+	return true
+}
+
+// stageAndReplace writes all planned files and manifest.json into stageDir,
+// fsyncs them, and swaps stageDir into dstDir without discarding the previous
+// copy until the new tree is ready.
+func stageAndReplace(
+	storeDir, dstDir, stageDir, backupDir, buildID string,
+	locales []string,
+	planned []plannedFile,
+	maxBytes int64,
+) (int64, error) {
+	if err := os.MkdirAll(storeDir, 0o755); err != nil {
+		return 0, fmt.Errorf("create store directory: %w", err)
+	}
+	if err := os.Mkdir(stageDir, 0o755); err != nil {
+		return 0, fmt.Errorf("create staging directory: %w", err)
+	}
+	if err := os.Chmod(stageDir, 0o755); err != nil {
+		_ = os.RemoveAll(stageDir)
+		return 0, fmt.Errorf("chmod staging directory: %w", err)
+	}
+
+	committed := false
+	defer func() {
+		if !committed {
+			_ = os.RemoveAll(stageDir)
+		}
+	}()
+
+	createdDirs := map[string]bool{stageDir: true}
+	manifestFiles := make([]ManifestFile, 0, len(planned))
+	var writtenBytes int64
+
+	for _, p := range planned {
+		relDir := path.Dir(p.rel)
+		if relDir != "." {
+			if err := mkdirAllExact(stageDir, relDir, 0o755, createdDirs); err != nil {
+				return 0, err
+			}
+		}
+
+		dstPath := filepath.Join(stageDir, filepath.FromSlash(p.rel))
+		n, sum, err := copyFileSync(p.src, dstPath, p.mode, maxBytes-writtenBytes)
+		if err != nil {
+			return 0, fmt.Errorf("copy %s: %w", p.rel, err)
+		}
+		writtenBytes += n
+		if writtenBytes > maxBytes {
+			return 0, fmt.Errorf("adopted files exceed %d-byte limit", maxBytes)
+		}
+
+		manifestFiles = append(manifestFiles, ManifestFile{
+			Path:   p.rel,
+			Size:   n,
+			SHA256: sum,
+		})
+	}
+
+	manifest := Manifest{
+		Version: manifestVersion,
+		BuildID: buildID,
+		Locales: locales,
+		Files:   manifestFiles,
+	}
+	data, err := json.MarshalIndent(manifest, "", "  ")
+	if err != nil {
+		return 0, fmt.Errorf("marshal manifest: %w", err)
+	}
+	data = append(data, '\n')
+
+	if err := writeFileSync(filepath.Join(stageDir, ManifestName), data, 0o644); err != nil {
+		return 0, fmt.Errorf("write manifest: %w", err)
+	}
+
+	for dir := range createdDirs {
+		if err := syncDir(dir); err != nil {
+			return 0, fmt.Errorf("sync %s: %w", dir, err)
+		}
+	}
+
+	if _, err := os.Lstat(dstDir); err != nil {
+		if !errors.Is(err, os.ErrNotExist) {
+			return 0, fmt.Errorf("stat %s: %w", dstDir, err)
+		}
+		if err := os.Rename(stageDir, dstDir); err != nil {
+			return 0, fmt.Errorf("rename %s into place: %w", stageDir, err)
+		}
+		committed = true
+		if err := syncDir(storeDir); err != nil {
+			return 0, fmt.Errorf("sync store directory: %w", err)
+		}
+		return writtenBytes, nil
+	}
+
+	// POSIX rename cannot overwrite a non-empty directory in one call, so move
+	// the old tree aside first and roll back if the second rename fails.
+	if err := os.RemoveAll(backupDir); err != nil {
+		return 0, fmt.Errorf("clear backup directory: %w", err)
+	}
+	if err := os.Rename(dstDir, backupDir); err != nil {
+		return 0, fmt.Errorf("move previous adoption aside: %w", err)
+	}
+	if err := os.Rename(stageDir, dstDir); err != nil {
+		_ = os.Rename(backupDir, dstDir)
+		return 0, fmt.Errorf("rename new adoption into place: %w", err)
+	}
+	committed = true
+	if err := syncDir(storeDir); err != nil {
+		return 0, fmt.Errorf("sync store directory: %w", err)
+	}
+	_ = os.RemoveAll(backupDir)
+	_ = syncDir(storeDir)
+
+	return writtenBytes, nil
+}
+
+func mkdirAllExact(base, relSlash string, perm os.FileMode, created map[string]bool) error {
+	cur := base
+	for _, part := range strings.Split(relSlash, "/") {
+		if part == "" || part == "." {
+			continue
+		}
+		cur = filepath.Join(cur, part)
+		if created[cur] {
+			continue
+		}
+		if err := os.Mkdir(cur, perm); err != nil && !errors.Is(err, os.ErrExist) {
+			return fmt.Errorf("create directory %s: %w", cur, err)
+		}
+		if err := os.Chmod(cur, perm); err != nil {
+			return fmt.Errorf("chmod directory %s: %w", cur, err)
+		}
+		created[cur] = true
+	}
+	return nil
+}
+
+func copyFileSync(srcPath, dstPath string, mode os.FileMode, remaining int64) (int64, string, error) {
+	in, err := os.Open(srcPath)
+	if err != nil {
+		return 0, "", err
+	}
+	defer in.Close()
+
+	out, err := os.OpenFile(dstPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, mode)
+	if err != nil {
+		return 0, "", err
+	}
+
+	h := sha256.New()
+	n, copyErr := io.Copy(io.MultiWriter(out, h), io.LimitReader(in, remaining+1))
+	if copyErr != nil {
+		out.Close()
+		return 0, "", copyErr
+	}
+	if n > remaining {
+		out.Close()
+		return 0, "", errors.New("file grew past size limit during copy")
+	}
+	if err := out.Chmod(mode); err != nil {
+		out.Close()
+		return 0, "", err
+	}
+	if err := out.Sync(); err != nil {
+		out.Close()
+		return 0, "", err
+	}
+	if err := out.Close(); err != nil {
+		return 0, "", err
+	}
+	return n, hex.EncodeToString(h.Sum(nil)), nil
+}
+
+func writeFileSync(dstPath string, data []byte, mode os.FileMode) error {
+	out, err := os.OpenFile(dstPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, mode)
+	if err != nil {
+		return err
+	}
+	if _, err := out.Write(data); err != nil {
+		out.Close()
+		return err
+	}
+	if err := out.Chmod(mode); err != nil {
+		out.Close()
+		return err
+	}
+	if err := out.Sync(); err != nil {
+		out.Close()
+		return err
+	}
+	return out.Close()
+}
+
+func syncDir(dir string) error {
+	f, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	syncErr := f.Sync()
+	closeErr := f.Close()
+	if syncErr != nil && !errors.Is(syncErr, syscall.EINVAL) {
+		return syncErr
+	}
+	return closeErr
+}
+
+func sha256File(filePath string) (string, error) {
+	f, err := os.Open(filePath)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+// resolveWithin resolves symlinks on target and rejects any path that escapes realRoot.
+func resolveWithin(realRoot, target string) (string, error) {
+	resolved, err := filepath.EvalSymlinks(target)
+	if err != nil {
+		return "", err
+	}
+	rel, err := filepath.Rel(realRoot, resolved)
+	if err != nil {
+		return "", fmt.Errorf("%s resolves outside %s", target, realRoot)
+	}
+	if rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "", fmt.Errorf("%s resolves outside %s", target, realRoot)
+	}
+	return resolved, nil
+}
+
+func isSafeBaseName(name string) bool {
+	if name == "" || name == "." || name == ".." {
+		return false
+	}
+	return !strings.ContainsAny(name, `/\`)
+}
