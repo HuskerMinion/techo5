@@ -16,6 +16,7 @@ type volumeSink struct {
 	level []int
 	muted []bool
 	order []string
+	saves int
 	hold  chan struct{} // when set, SetLevel waits for it
 	held  chan struct{} // told when SetLevel starts waiting
 }
@@ -29,6 +30,18 @@ func (k *volumeSink) SetLevel(percent int) {
 	defer k.mu.Unlock()
 	k.level = append(k.level, percent)
 	k.order = append(k.order, fmt.Sprintf("level %d", percent))
+}
+
+func (k *volumeSink) Save() {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	k.saves++
+}
+
+func (k *volumeSink) saved() int {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	return k.saves
 }
 
 func (k *volumeSink) SetMuted(muted bool) {
@@ -191,5 +204,25 @@ func TestVolumeSetRateLimit(t *testing.T) {
 	r.advance(time.Second)
 	if err := c.SetVolume(ctx(t), 50); err != nil {
 		t.Errorf("a second later: %v", err)
+	}
+}
+
+// An add-on that goes leaves no level unsaved.
+func TestVolumeSavedWhenAddonDisconnects(t *testing.T) {
+	r := newRig(t, voiceGrant(addonapi.CapVolumeSet))
+	sink := &volumeSink{}
+	r.s.SetVolume(sink)
+	c := r.dial()
+	if err := c.SetVolume(ctx(t), 40); err != nil {
+		t.Fatalf("SetVolume: %v", err)
+	}
+	if n := sink.saved(); n != 0 {
+		t.Fatalf("saved %d times while connected", n)
+	}
+	c.Close()
+	for end := time.Now().Add(5 * time.Second); sink.saved() == 0; time.Sleep(time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("not saved on disconnect")
+		}
 	}
 }

@@ -20,6 +20,9 @@ func (f fakeVolume) SetLevel(percent int) {
 	}
 }
 
+// Save has nothing to do: the fake keeps no settings on flash.
+func (fakeVolume) Save() {}
+
 func (f fakeVolume) SetMuted(muted bool) {
 	f.d.mu.Lock()
 	moved := f.d.state.SpeakerMuted != muted

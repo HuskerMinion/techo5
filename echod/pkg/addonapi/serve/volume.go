@@ -7,10 +7,12 @@ import "github.com/HuskerMinion/techo5/echod/pkg/addonapi"
 
 // Volume is the speaker's side of add-on volume (Server.SetVolume). Level is in percent, 0 to 100. Both
 // are called outside the server's lock, serialized by volumeMu so two requests cannot leave the saved
-// level behind the live one. A call that would change nothing is the sink's to skip.
+// level behind the live one. A call that would change nothing is the sink's to skip, and so is when a level
+// is saved: Save, called when an add-on's last connection goes, stores one that still waits to be.
 type Volume interface {
 	SetLevel(percent int)
 	SetMuted(muted bool)
+	Save()
 }
 
 // SetVolume gives the server the speaker's side of add-on volume; nil refuses volume ops as unavailable.
@@ -18,6 +20,16 @@ func (s *Server) SetVolume(v Volume) {
 	s.mu.Lock()
 	s.volume = v
 	s.mu.Unlock()
+}
+
+// volumeDrop saves a level that still waits to be saved, when an add-on's last connection goes.
+func (s *Server) volumeDrop() {
+	s.mu.Lock()
+	v := s.volume
+	s.mu.Unlock()
+	if v != nil {
+		v.Save()
+	}
 }
 
 // volumeOp answers volume.set.

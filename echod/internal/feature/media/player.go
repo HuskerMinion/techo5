@@ -2023,6 +2023,17 @@ func (p *Player) Set(step int) {
 	}
 }
 
+// SetUnsaved applies a level as Set does, without saving it, for a caller whose levels come in bursts:
+// each save rewrites the settings file on the flash. SaveVolume stores it once it has settled.
+func (p *Player) SetUnsaved(step int) { p.apply(step, true) }
+
+// SaveVolume remembers the level the player is at.
+func (p *Player) SaveVolume() {
+	if err := config.Set().Speaker().Volume(p.Volume()); err != nil {
+		slog.Error("saving volume failed", "err", err)
+	}
+}
+
 // apply drives the speaker and reports the step it settled on. tell is false when nothing happened that
 // anyone needs to see or read about, which is a restore: the arc is a response to being turned up, not a
 // readout of the current level.

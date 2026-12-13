@@ -17,7 +17,6 @@ import (
 	ssync "github.com/Sendspin/sendspin-go/pkg/sync"
 	"github.com/gorilla/websocket"
 
-	"github.com/HuskerMinion/techo5/echod/internal/config"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/home"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/media"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/speaker"
@@ -708,7 +707,7 @@ func (s *session) told(cmd protocol.PlayerCommand) {
 // (time filter count >= 1): before that the player has no offset at all to schedule against. The clock
 // loop says it again once it has (noteClock).
 func (s *session) reported() {
-	s.state(config.Get().Speaker.Volume)
+	s.state(int(s.level.Load()))
 }
 
 // levelMoved and muteMoved note what the player has just applied and wake the sender. The step comes

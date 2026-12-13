@@ -624,6 +624,7 @@ func (c *conn) close() {
 			c.s.libraryDrop(c.a)
 			c.s.wakeDrop(c.a, false)
 			c.s.micDrop(c.a)
+			c.s.volumeDrop()
 		}
 	})
 }

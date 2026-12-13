@@ -228,6 +228,25 @@ func TestALevelMovedOnTheDeviceIsReported(t *testing.T) {
 	}
 }
 
+// What answers a command, and what a new connection says, is the level the speaker is at too: an add-on's
+// level is saved only once it has settled, so the saved one can be seconds old.
+func TestReportedSaysTheLevelNotTheSavedOne(t *testing.T) {
+	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	if err := config.Set().Speaker().Volume(0); err != nil {
+		t.Fatal(err)
+	}
+
+	step := speaker.VolumeSteps / 2
+	payload, b := stateSent(t, converged(), func(s *session) {
+		s.levelMoved(step)
+		s.reported()
+	})
+	p, _ := payload["player"].(map[string]any)
+	if v := p["volume"]; v != float64(step*100/speaker.VolumeSteps) {
+		t.Errorf("volume = %v, want %d: %s", v, step*100/speaker.VolumeSteps, b)
+	}
+}
+
 // A mute or unmute on the device - Home Assistant, or a volume button bringing a muted speaker back -
 // goes to the server too. Before, the state carried only the mute the server had set, so a button press
 // after Music Assistant's mute told it muted again while the speaker played.

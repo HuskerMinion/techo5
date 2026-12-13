@@ -2303,7 +2303,8 @@ A field left out stays as it is, and one of them is needed. A `level` out of ran
 `bad_request`. In quiet hours a raise stops at the night volume, as it does for Spotify Connect; the
 `device.state` event says where the volume ended, with `volume` as step/30 (0 to 1). A level of `0` is
 the volume at its lowest, not a mute. The volume and the mute stay as set when the add-on stops, and the
-device remembers the volume as it does any other.
+device remembers the volume as it does any other. A new level is heard at once and saved 2 seconds after
+the last one, or when the add-on disconnects, so a fade costs the flash one write.
 
 A request for the volume and mute the device already has changes nothing: nothing is saved and nothing is
 shown. A request with both mutes before it sets the level, and sets the level before it unmutes. At most 4
