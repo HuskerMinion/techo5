@@ -4,6 +4,7 @@ package display
 
 import (
 	"bytes"
+	"errors"
 	"image"
 	"image/png"
 	"log/slog"
@@ -13,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/HuskerMinion/techo5/echod/internal/component"
 	"github.com/HuskerMinion/techo5/echod/internal/config"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/dashboard"
 )
@@ -42,6 +44,11 @@ func house(state, format string, armRequired bool) dashboard.AlarmNow {
 type alarmCalls struct {
 	list [][3]string
 	via  []string // "secret" (the device's encrypted action) or "link" (the dashboard's own)
+	// reply is how Home Assistant answers the device's own action: nil, an error; silent is no answer
+	// until the test gives it (late).
+	reply  error
+	silent bool
+	late   []func(error)
 }
 
 // fakeAlarm stands in for Home Assistant: the panel the sheet reads (changed by the test), what it asks
@@ -51,8 +58,13 @@ func fakeAlarm(t *testing.T, panel *dashboard.AlarmNow, encrypted bool) (*alarmC
 	calls, clock := &alarmCalls{}, time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC)
 	pn, ps, pl, ph, pe, pk := alarmNow, alarmSecret, alarmLink, alarmHTTPS, alarmEncrypted, alarmClock
 	alarmNow = func(entity string) (dashboard.AlarmNow, bool) { return *panel, entity == panel.Entity }
-	alarmSecret = func(entity, service, code string) {
+	alarmSecret = func(entity, service, code string, reply func(error)) {
 		calls.list, calls.via = append(calls.list, [3]string{entity, service, code}), append(calls.via, "secret")
+		if calls.silent {
+			calls.late = append(calls.late, reply)
+		} else {
+			reply(calls.reply)
+		}
 	}
 	alarmLink = func(entity, service, code string) {
 		calls.list, calls.via = append(calls.list, [3]string{entity, service, code}), append(calls.via, "link")
@@ -696,27 +708,31 @@ func TestTheCodeIsDecidedFromTheAttributesAtTheTap(t *testing.T) {
 func TestACodeLeavesOnlyOverAnEncryptedLink(t *testing.T) {
 	panel := house("armed_home", "number", true)
 	calls, _ := fakeAlarm(t, &panel, true)
-	alarmCall(panel.Entity, "alarm_control_panel.alarm_disarm", "1234")
-	alarmCall(panel.Entity, "alarm_control_panel.alarm_arm_home", "")
+	alarmCall(panel.Entity, "alarm_control_panel.alarm_disarm", "1234", func(error) {})
+	alarmCall(panel.Entity, "alarm_control_panel.alarm_arm_home", "", func(error) {})
 	if len(calls.via) != 2 || calls.via[0] != "secret" || calls.via[1] != "link" {
 		t.Errorf("encrypted: %v", calls.via)
 	}
-	alarmEncrypted = func() bool { return false }
-	alarmHTTPS = func() bool { return true }
-	alarmCall(panel.Entity, "alarm_control_panel.alarm_disarm", "1234")
+	alarmHTTPS = func() bool { return true } // https wins over the device's own action: it needs no option
+	alarmCall(panel.Entity, "alarm_control_panel.alarm_disarm", "1234", func(error) {})
 	if len(calls.via) != 3 || calls.via[2] != "link" {
+		t.Errorf("https and a key: %v", calls.via)
+	}
+	alarmEncrypted = func() bool { return false }
+	alarmCall(panel.Entity, "alarm_control_panel.alarm_disarm", "1234", func(error) {})
+	if len(calls.via) != 4 || calls.via[3] != "link" {
 		t.Errorf("https: %v", calls.via)
 	}
 	if v := (&alarmSheet{entity: panel.Entity}).view(panel, alarmClock()); !v.keypad || v.noKey {
 		t.Errorf("https: view %+v", v)
 	}
 	alarmHTTPS = func() bool { return false }
-	alarmCall(panel.Entity, "alarm_control_panel.alarm_disarm", "1234") // a code that got here anyway goes nowhere
-	if len(calls.via) != 3 {
+	alarmCall(panel.Entity, "alarm_control_panel.alarm_disarm", "1234", func(error) {}) // a code that got here anyway goes nowhere
+	if len(calls.via) != 4 {
 		t.Errorf("plain: a code was sent: %v", calls.via)
 	}
-	alarmCall(panel.Entity, "alarm_control_panel.alarm_arm_home", "")
-	if len(calls.via) != 4 {
+	alarmCall(panel.Entity, "alarm_control_panel.alarm_arm_home", "", func(error) {})
+	if len(calls.via) != 5 {
 		t.Errorf("plain: a call with no code was held back: %v", calls.via)
 	}
 	if v := (&alarmSheet{entity: panel.Entity}).view(panel, alarmClock()); v.keypad || !v.noKey {
@@ -809,7 +825,7 @@ func TestOnlyTheTargetStateIsAcceptance(t *testing.T) {
 		}
 		_, clock := fakeAlarm(t, &panel, true)
 		alarmRejected(*clock) // one already, to see whether acceptance forgets it
-		alarmBegin(panel.Entity, "alarm_control_panel."+c.service, panel.State, true, dashboard.AlarmRefusal{}, *clock)
+		alarmBegin(panel.Entity, "alarm_control_panel."+c.service, panel.State, true, false, dashboard.AlarmRefusal{}, *clock)
 		panel.State = c.to
 		alarmJudgeAttempt(panel, clock.Add(time.Second))
 		if c.accepted && (fails() != 0 || alarmPending()) {
@@ -882,5 +898,75 @@ func TestASheetWhosePanelWentCloses(t *testing.T) {
 	}
 	if d.dashAlarm != nil || codeOf(s) != "" {
 		t.Errorf("sheet %v code %q", d.dashAlarm, codeOf(s))
+	}
+}
+
+// With Home Assistant not allowing the device to perform actions the action is never answered: the sheet
+// says what to turn on, and the owner who typed the right code is not counted as having typed a wrong one.
+// An error answer is a code not accepted; a success with no state change is judged as before.
+func TestAnActionNobodyAnswersIsNotAWrongCode(t *testing.T) {
+	panel := house("armed_home", "number", true)
+	calls, clock := fakeAlarm(t, &panel, true)
+	calls.silent = true
+	d, r := alarmRig(t)
+	d.openAlarm(panel.Entity)
+	typeCode(t, d, r, "1111")
+	typeCode(t, d, r, "e")
+	*clock = clock.Add(alarmSettle + time.Second)
+	if v := d.alarmViewNow(); v.msg != "" || fails() != 0 || !alarmPending() {
+		t.Fatalf("judged before the answer was due: %+v fails %d", v, fails())
+	}
+	calls.late[0](component.ErrNoAnswer)
+	if v := d.alarmViewNow(); v.msg != "no_action" || fails() != 0 || alarmPending() {
+		t.Errorf("view %+v fails %d pending %v", v, fails(), alarmPending())
+	}
+
+	// An error answer is not accepted, and counted.
+	typeCode(t, d, r, "2222")
+	typeCode(t, d, r, "e")
+	calls.late[1](errors.New("Invalid alarm code"))
+	if v := d.alarmViewNow(); v.msg != "not_accepted" || fails() != 1 {
+		t.Errorf("view %+v fails %d", v, fails())
+	}
+
+	// A success and no state change: judged when the window is up, counted.
+	calls.silent, calls.reply = false, nil
+	typeCode(t, d, r, "3333")
+	typeCode(t, d, r, "e")
+	if fails() != 1 {
+		t.Fatalf("counted before the window: %d", fails())
+	}
+	*clock = clock.Add(alarmSettle + time.Second)
+	if v := d.alarmViewNow(); v.msg != "not_accepted" || fails() != 2 {
+		t.Errorf("view %+v fails %d", v, fails())
+	}
+	// Never answered at all, not even by the grace: not counted.
+	calls.silent = true
+	typeCode(t, d, r, "4444")
+	typeCode(t, d, r, "e")
+	*clock = clock.Add(alarmReplyGrace + time.Second)
+	if v := d.alarmViewNow(); v.msg != "no_action" || fails() != 2 {
+		t.Errorf("view %+v fails %d", v, fails())
+	}
+	for lang, m := range alarmWords {
+		if m["no_action"] == "" {
+			t.Errorf("%q lacks no_action", lang)
+		}
+	}
+}
+
+// The timer that judges a call puts its verdict on the sheet that is up, rather than leaving the next
+// frame to find nothing pending.
+func TestTheSettleTimerSpeaksToTheSheetThatIsUp(t *testing.T) {
+	panel := house("armed_home", "number", true)
+	_, clock := fakeAlarm(t, &panel, true)
+	d, r := alarmRig(t)
+	d.openAlarm(panel.Entity)
+	typeCode(t, d, r, "1111")
+	typeCode(t, d, r, "e")
+	*clock = clock.Add(alarmSettle + time.Second)
+	d.alarmSettled()
+	if v := d.alarmViewNow(); v.msg != "not_accepted" || fails() != 1 {
+		t.Errorf("view %+v fails %d", v, fails())
 	}
 }
