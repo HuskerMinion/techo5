@@ -181,8 +181,9 @@ func (d *Display) openAddon(id, name string) {
 	if d.addon.page != id {
 		d.addon.scrolls = [maxSceneLists]int{}
 	}
-	d.addon.page, d.addon.name, d.addon.touched = id, name, time.Now()
-	d.standinOpenedLocked(id, d.addon.touched)
+	now := time.Now()
+	d.addon.page, d.addon.name, d.addon.opened, d.addon.touched, d.addon.voiced = id, name, now, now, false
+	d.standinOpenedLocked(id, now)
 	if d.menuOpen {
 		d.closeMenu()
 	}
@@ -199,7 +200,8 @@ func (d *Display) holdAddon(id, name string) {
 	if d.addon.page != id {
 		d.addon.scrolls = [maxSceneLists]int{}
 	}
-	d.addon.page, d.addon.name, d.addon.touched = id, name, time.Now()
+	now := time.Now()
+	d.addon.page, d.addon.name, d.addon.opened, d.addon.touched, d.addon.voiced = id, name, now, now, false
 	d.sheetOpen = false
 	if d.menuOpen {
 		d.closeMenu()

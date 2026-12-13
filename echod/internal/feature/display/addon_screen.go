@@ -16,7 +16,8 @@ import (
 // drawer's Add-ons tab, or brought up by the add-on in answer to somebody (the server allows screen.open
 // only then), and is drawn full screen under a name bar that is the daemon's: the add-on's name and
 // mark, and the way out, which always leaves. It waits behind everything more pressing, as the deck
-// does: a turn, a ring, a call, the settings and their PIN pad, the setup page's and a video's questions,
+// does: a turn (unless the page was brought up during that turn, in which case the turn draws over
+// it), a ring, a call, the settings and their PIN pad, the setup page's and a video's questions,
 // Cast, a camera, the Wi-Fi and Bluetooth pages, first-run, and the pages Home Assistant or a turn put
 // up. While one of those is up the page is not drawn and gets no finger, and the add-on is told it is out
 // of view. The card shows on the clock and the night clock alone, at the foot, at most a third of the
@@ -242,8 +243,9 @@ func (d *Display) openAddon(id, name string) {
 	if d.addon.page != id {
 		d.addon.scrolls = [maxSceneLists]int{}
 	}
-	d.addon.page, d.addon.name, d.addon.touched = id, name, time.Now()
-	d.standinOpenedLocked(id, d.addon.touched)
+	now := time.Now()
+	d.addon.page, d.addon.name, d.addon.opened, d.addon.touched, d.addon.voiced = id, name, now, now, false
+	d.standinOpenedLocked(id, now)
 	d.drawer, d.drawerPick, d.appsPop = false, "", false
 	d.mu.Unlock()
 	slog.Info("add-on page up", "addon", id)
@@ -259,7 +261,8 @@ func (d *Display) holdAddon(id, name string) {
 	if d.addon.page != id {
 		d.addon.scrolls = [maxSceneLists]int{}
 	}
-	d.addon.page, d.addon.name, d.addon.touched = id, name, time.Now()
+	now := time.Now()
+	d.addon.page, d.addon.name, d.addon.opened, d.addon.touched, d.addon.voiced = id, name, now, now, false
 	d.sheet, d.wifiOpen, d.drawer, d.drawerPick, d.appsPop, d.dashNight = false, false, false, "", false, false
 	d.mu.Unlock()
 	slog.Info("add-on holding the screen", "addon", id)

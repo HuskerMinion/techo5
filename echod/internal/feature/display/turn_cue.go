@@ -90,6 +90,28 @@ func turnOverBase(over string) string {
 // the same page the frame drew.
 func pageIdle(phase string) bool { return phase == "idle" || cueOn() }
 
+// pageIdleLocked is pageIdle for d's current voice phase, also true when an add-on's page came up
+// during this turn so the turn draws over it rather than in its place. Caller holds d.mu.
+func (d *Display) pageIdleLocked() bool {
+	return pageIdle(d.view.Phase) || d.addonPageInTurnLocked()
+}
+
+// turnScene applies the turn screen mode to a turn in phase: under a cue, or when an add-on's page
+// came up during this turn under a page-replacing turn screen, the turn moves off the page (phase
+// becomes "idle", cue carries the turn's phase, and turnOver is set in the latter case so turnCue
+// lays the chosen turn screen's picture and captions over the page).
+func (d *Display) turnScene(phase, heard, reply, failed string) (cue, page, h, r string, turnOver bool) {
+	if cueOn() {
+		cue, page, h, r = cueFailed(phase, heard, reply, failed, captionsOn())
+		return cue, page, h, r, false
+	}
+	if phase != "idle" && phase != "" && d.addonPageInTurn() {
+		cue, page, h, r = cueFailed(phase, heard, reply, failed, true)
+		return cue, page, h, r, cue != ""
+	}
+	return "", phase, heard, reply, false
+}
+
 // cueTurn takes a turn off the page when turns are a cue: page is the phase the page is drawn for,
 // idle, so whatever was up stays up; cue is the turn's own phase, for the light; and the words are
 // kept only for captions. Outside a turn it changes nothing, and nor does a finished one with no

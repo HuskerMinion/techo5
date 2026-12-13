@@ -5,6 +5,8 @@ package display
 import (
 	"image"
 	"time"
+
+	"github.com/HuskerMinion/techo5/echod/pkg/addonapi"
 )
 
 // An add-on's look laid over the Spot's face (addonapi.TurnPack.Over, render_pack_over.go): the face
@@ -32,6 +34,18 @@ func (r *roundRenderer) packOverView() *turnPackView {
 	return addonTurnPack(style)
 }
 
+// packOverViewFor is packOverView, or for a turn drawn over an add-on's page opened during this turn
+// (s.turnOver) the chosen add-on's pack even when it did not ask to be laid over a face.
+func (r *roundRenderer) packOverViewFor(s roundScene) *turnPackView {
+	if v := r.packOverView(); v != nil {
+		return v
+	}
+	if !s.turnOver {
+		return nil
+	}
+	return addonTurnPack(turnStyleValue())
+}
+
 // packOverRoom is the square the look's pictures are drawn in: where the look says, kept on the face's
 // square, or in the middle of the face, above the captions when there are some.
 func packOverRoom(v *turnPackView, captions bool) image.Rectangle {
@@ -56,18 +70,79 @@ func (r *roundRenderer) packOverCue(s roundScene, v *turnPackView, captions bool
 	drawTurnPack(r.dst, band, v, s.cue, s.failed != "", eqFor(s.cue, s.nightClockFace(), s.now), s.now)
 }
 
-// packOverEvery is how often the face is drawn again for an add-on's pictures over a cue, when they
-// are up and still moving: as fast as they play.
+// turnOverCue draws a built-in picture turn screen (Wave, Bars, VU meters, Orb, HAL 9000, Face) over
+// an add-on's page that opened during this turn, shaded behind it as an add-on's pictures are
+// (packOverCue). Classic has no picture and draws nothing here; add-on looks go through packOverCue.
+func (r *roundRenderer) turnOverCue(s roundScene, captions bool) {
+	if s.cue == "" {
+		return
+	}
+	style := turnStyleValue()
+	if style == "" || addonTurnPack(style) != nil {
+		return
+	}
+	ev := eqFor(s.cue, s.nightClockFace(), s.now)
+	ev.wave = style == "wave"
+	switch style {
+	case "orb", "hal", "face":
+		bottom := packOverFoot
+		if captions {
+			bottom = captionTop - 30 - 10
+		}
+		sideLen := bottom - packOverTop
+		band := image.Rect(side/2-sideLen/2, packOverTop, side/2-sideLen/2+sideLen, packOverTop+sideLen)
+		turnShade(r.dst, band.Inset(-band.Dx()/5), addonapi.DefaultTurnShade, 0.4, image.Rectangle{})
+		switch style {
+		case "orb":
+			drawOrb(r.dst, band, ev, s.cue, s.now)
+		case "hal":
+			drawHAL(r.dst, band, ev, s.cue, s.now)
+		default:
+			drawFace(r.dst, band, ev, s.now, colBackground)
+		}
+	case "wave":
+		if r.wb == nil {
+			r.wb = &waveBuf{}
+		}
+		turnShade(r.dst, turnWaveBand.Inset(-turnWavePad), addonapi.DefaultTurnShade, 0.4, image.Rectangle{})
+		drawWave(r.dst, r.wb, turnWaveBand, turnWavePad, ev, colBackground, s.now, 2, 0.22)
+	case "vu":
+		turnShade(r.dst, turnBarsBand.Inset(-20), addonapi.DefaultTurnShade, 0.4, image.Rectangle{})
+		drawVU(r.dst, turnBarsBand, ev, colBackground)
+	default:
+		turnShade(r.dst, turnBarsBand.Inset(-20), addonapi.DefaultTurnShade, 0.4, image.Rectangle{})
+		drawBars(r.dst, turnBarsBand, ev, colBackground, 1, 3)
+	}
+}
+
+// packOverEvery is how often the face is drawn again for an add-on's pictures (or a built-in turn
+// screen's picture over a mid-turn add-on page) over a cue, when they are up and still moving: as fast
+// as they play.
 func (r *roundRenderer) packOverEvery(s roundScene) (time.Duration, bool) {
-	if r.packOverView() == nil || !cueFace(s) {
+	if !cueFace(s) {
 		return 0, false
 	}
 	style := turnStyleValue()
+	if r.packOverViewFor(s) != nil {
+		if !cueLit(s.cue) {
+			ev := &eqView{style: style, phase: "lingering", night: s.nightClockFace()}
+			if turnPackSettled(ev, s.failed != "", s.now) {
+				return 0, false
+			}
+		}
+		return turnPackEvery(style)
+	}
+	if !s.turnOver || style == "" {
+		return 0, false
+	}
 	if !cueLit(s.cue) {
-		ev := &eqView{style: style, phase: "lingering", night: s.nightClockFace()}
-		if turnPackSettled(ev, s.failed != "", s.now) {
+		ev := eqFor("lingering", s.nightClockFace(), s.now)
+		if ev.quiet && faceSettled(ev) {
 			return 0, false
 		}
 	}
-	return turnPackEvery(style)
+	if style == "wave" || style == "orb" || style == "face" {
+		return waveFrame, true
+	}
+	return eqFrame, true
 }

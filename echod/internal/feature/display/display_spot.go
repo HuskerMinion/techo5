@@ -240,6 +240,7 @@ type Display struct {
 	dimLux        luxHold // the room's light auto-brightness goes by, held a moment before it dims
 	view          voice.State
 	viewAt        time.Time
+	turnBegan     time.Time // when the current or most recent voice turn started (addonPageInTurn)
 	link          linkWatch // whether Home Assistant and the Wi-Fi are there, for the clock faces to say
 	volume        int
 	volAt         time.Time
@@ -781,14 +782,19 @@ func (d *Display) changed(s voice.State) {
 	var standin standinUI
 	standinClosed := ""
 	d.mu.Lock()
+	now := time.Now()
+	wasIdle := d.view.Phase == "" || d.view.Phase == "idle"
 	newHeard := s.Heard != "" && s.Heard != d.view.Heard
 	newTurn := s.Phase == "listening" && d.view.Phase != "listening"
+	if newTurn || (wasIdle && s.Phase != "" && s.Phase != "idle") {
+		d.turnBegan = now
+	}
 	if newTurn || s.Failed != "" {
 		// A request that failed is said whatever was put away before it: it is a new thing to say.
 		d.quiet = false
 	}
 	d.view = s
-	d.viewAt = time.Now()
+	d.viewAt = now
 	// A question about the weather brings the weather face up once the answer is done. Not when the
 	// device answers directly: its assistant knows where a question was about and puts the face up
 	// itself (showPageSpot).
@@ -1238,7 +1244,7 @@ func (d *Display) gesture(g touch.Gesture) {
 		// (clock_tap_spot.go). A turn under way still takes the tap either way, as the way to stop or
 		// answer it, and the ring menu stays a hold away.
 		d.mu.Lock()
-		idle := pageIdle(d.view.Phase)
+		idle := d.pageIdleLocked()
 		d.mu.Unlock()
 		// The network wanting a sign-in, its notice put away: the clock brings it back (portal_spot.go).
 		if idle && portalNoticeAgain() {
@@ -1265,7 +1271,7 @@ func (d *Display) gesture(g touch.Gesture) {
 		// Across the clock face, the next clock style or the one before: only on the face itself, not
 		// while a turn is on or its words are up, nor over the screensaver or the light before an alarm.
 		d.mu.Lock()
-		idle, up := pageIdle(d.view.Phase), d.clockUp
+		idle, up := d.pageIdleLocked(), d.clockUp
 		d.mu.Unlock()
 		if !idle || !up || d.answerUp(time.Now()) || !styleSwipeOn() {
 			return
@@ -1898,14 +1904,12 @@ func (d *Display) frame() (next time.Duration) {
 		// A screen command: the screen it asked for is the answer, not the words.
 		s.phase, s.heard, s.reply, s.failed = "idle", "", "", ""
 	}
-	if cueOn() {
-		s.cue, s.phase, s.heard, s.reply = cueFailed(s.phase, s.heard, s.reply, s.failed, captionsOn())
-	}
+	s.cue, s.phase, s.heard, s.reply, s.turnOver = d.turnScene(s.phase, s.heard, s.reply, s.failed)
 	s.said = voice.Spoken(s.reply, now)
 	if equalizerOn() && (s.phase == "listening" || s.phase == "thinking" || s.phase == "replying" || s.phase == "lingering") {
 		s.eq = eqFor(s.phase, nightNow(now), now)
 		s.eq.wave = waveOn()
-	} else {
+	} else if !s.turnOver {
 		resetAddonTurnPhase()
 	}
 	s.muted, _ = mute.Get().Muted()

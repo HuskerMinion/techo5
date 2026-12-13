@@ -39,6 +39,18 @@ func (r *renderer) packOverView() *turnPackView {
 	return addonTurnPack(style)
 }
 
+// packOverViewFor is packOverView, or for a turn drawn over an add-on's page opened during this turn
+// (s.turnOver) the chosen add-on's pack even when it did not ask to be laid over a page.
+func (r *renderer) packOverViewFor(s scene) *turnPackView {
+	if v := r.packOverView(); v != nil {
+		return v
+	}
+	if !s.turnOver {
+		return nil
+	}
+	return addonTurnPack(turnStyleValue())
+}
+
 // packOverBeside is whether Rainbow's card moves to the left, for pictures at its right.
 func (r *renderer) packOverBeside() bool {
 	v := r.packOverView()
@@ -97,9 +109,75 @@ func (r *renderer) packOverCue(s scene, v *turnPackView, words bool) {
 	if s.cue == "" {
 		return
 	}
-	band := r.packOverRoom(v, words && (s.failed != "" || turnPageStyles[turnOverBase(v.pack.Over)]))
+	band := r.packOverRoom(v, words && (s.turnOver || s.failed != "" || turnPageStyles[turnOverBase(v.pack.Over)]))
 	night := s.redClockFace() || nightNow(s.now)
 	r.packOverDraw(s, v, band, s.cue, night, image.Rectangle{}, 1)
+}
+
+// turnOverCue draws a built-in picture turn screen (Wave, Bars, VU meters, Orb, HAL 9000, Face) over
+// an add-on's page that opened during this turn, shaded behind it as an add-on's pictures are
+// (packOverCue). Classic has no picture and draws nothing here; add-on looks go through packOverCue.
+func (r *renderer) turnOverCue(s scene, captions bool) {
+	if s.cue == "" {
+		return
+	}
+	style := turnStyleValue()
+	if style == "" || addonTurnPack(style) != nil {
+		return
+	}
+	top := r.cueTop() + r.s(cueBand+36+12)
+	foot := r.h
+	if r.footAt > 0 {
+		foot = r.footAt
+	}
+	bottom := foot - r.s(24)
+	if captions {
+		bottom = foot - r.s(2*42+16+12)
+	}
+	if bottom-top < turnSideStep {
+		return
+	}
+	night := s.redClockFace() || nightNow(s.now)
+	ev := eqFor(s.cue, night, s.now)
+	ev.wave = style == "wave"
+	switch style {
+	case "face":
+		// On the right, as a TurnBeside pack is laid over a page, leaving the page's left side clear.
+		side := min(bottom-top, r.w*38/100)
+		x := r.w - r.margin - side
+		y := (top + bottom - side) / 2
+		band := image.Rect(x, y, x+side, y+side)
+		turnShade(r.dst, band.Inset(-band.Dx()/5), addonapi.DefaultTurnShade, 0.4, image.Rectangle{})
+		drawFace(r.dst, band, ev, s.now, eqGround)
+	case "orb", "hal":
+		band := squareIn(image.Rect(r.w/4, top, r.w-r.w/4, bottom))
+		turnShade(r.dst, band.Inset(-band.Dx()/5), addonapi.DefaultTurnShade, 0.4, image.Rectangle{})
+		if style == "orb" {
+			drawOrb(r.dst, band, ev, s.cue, s.now)
+		} else {
+			drawHAL(r.dst, band, ev, s.cue, s.now)
+		}
+	default:
+		// Wave, Bars and VU meters are wide: a centered strip between the light and the captions.
+		h := min(bottom-top, r.h*36/100)
+		y := (top + bottom - h) / 2
+		band := image.Rect(r.w/6, y, r.w-r.w/6, y+h)
+		switch style {
+		case "wave":
+			if r.wb == nil {
+				r.wb = &waveBuf{}
+			}
+			pad := r.s(20)
+			turnShade(r.dst, band.Inset(-pad), addonapi.DefaultTurnShade, 0.4, image.Rectangle{})
+			drawWave(r.dst, r.wb, band, pad, ev, eqGround, s.now, max(2, r.s(5)/2), 0)
+		case "vu":
+			turnShade(r.dst, band.Inset(-r.s(24)), addonapi.DefaultTurnShade, 0.4, image.Rectangle{})
+			drawVU(r.dst, band, ev, eqGround)
+		default:
+			turnShade(r.dst, band.Inset(-r.s(24)), addonapi.DefaultTurnShade, 0.4, image.Rectangle{})
+			drawBars(r.dst, band, ev, eqGround, max(1, r.s(2)), r.s(4))
+		}
+	}
 }
 
 // packOverRoom is where the look's pictures go over a cue's turn: where the look says, or a square
@@ -141,24 +219,39 @@ func (r *renderer) packOverDraw(s scene, v *turnPackView, band image.Rectangle, 
 	drawTurnPackFaded(r.dst, band, v, phase, s.failed != "", eqFor(phase, night, s.now), s.now, alpha)
 }
 
-// packOverEvery is how often the frame is drawn again for an add-on's pictures over a cue, when they
-// are up and still moving: as fast as they play. Rainbow keeps its own pace, which is no slower.
+// packOverEvery is how often the frame is drawn again for an add-on's pictures (or a built-in turn
+// screen's picture over a mid-turn add-on page) over a cue, when they are up and still moving: as fast
+// as they play. Rainbow keeps its own pace, which is no slower.
 func (r *renderer) packOverEvery(s scene) (time.Duration, bool) {
-	v := r.packOverView()
-	if v == nil || s.cue == "" || rainbowHere(s) {
+	if s.cue == "" || rainbowHere(s) {
 		return 0, false
 	}
 	if light, _ := cueOver(s); !light {
 		return 0, false
 	}
 	style := turnStyleValue()
+	if r.packOverViewFor(s) != nil {
+		if !cueLit(s.cue) {
+			ev := &eqView{style: style, phase: "lingering", night: s.redClockFace() || nightNow(s.now)}
+			if turnPackSettled(ev, s.failed != "", s.now) {
+				return 0, false
+			}
+		}
+		return turnPackEvery(style)
+	}
+	if !s.turnOver || style == "" {
+		return 0, false
+	}
 	if !cueLit(s.cue) {
-		ev := &eqView{style: style, phase: "lingering", night: s.redClockFace() || nightNow(s.now)}
-		if turnPackSettled(ev, s.failed != "", s.now) {
+		ev := eqFor("lingering", s.redClockFace() || nightNow(s.now), s.now)
+		if ev.quiet && faceSettled(ev) {
 			return 0, false
 		}
 	}
-	return turnPackEvery(style)
+	if style == "wave" || style == "orb" || style == "face" {
+		return waveFrame, true
+	}
+	return eqFrame, true
 }
 
 // renderTurnPackOver draws a turn in the look v, which asks to be laid over a page, with the built-in

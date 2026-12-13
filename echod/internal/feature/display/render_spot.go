@@ -104,6 +104,7 @@ type roundScene struct {
 	said           float64 // how much of the reply the voice has said, 0 to 1 (voice.Spoken)
 	eq             *eqView // a turn's picture, when turns are drawn as the wave or the bars
 	cue            string  // a turn's phase, when turns are a cue over the face and phase is idle (turn_cue.go)
+	turnOver       bool    // a page-replacing turn screen drawn over an add-on's page opened during this turn (turn_cue.go)
 	muted          bool
 	mutedSubtle    bool   // the muted ring drawn thin and dim (mutering_spot.go)
 	linkDown       string // what the device has lost, its Wi-Fi or Home Assistant, for the clock faces to say (link_status.go)

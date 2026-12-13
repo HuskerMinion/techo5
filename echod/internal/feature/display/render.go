@@ -52,18 +52,19 @@ type scene struct {
 	streaming bool // the camera is being streamed (feature/camstream)
 	listening bool // the room is being listened to in a browser (feature/babymon)
 
-	now     time.Time
-	phase   string  // idle, listening, thinking, replying, lingering
-	eq      *eqView // a turn's bars, when turns are drawn as the equalizer
-	cue     string  // a turn's phase, when turns are a cue over the page and phase is idle (turn_cue.go)
-	heard   string
-	reply   string
-	failed  string  // why the request failed, while its line lingers in the answer's place (turn_failed.go)
-	said    float64 // how much of the reply the voice has said, 0 to 1 (voice.Spoken)
-	since   time.Time
-	playing bool
-	paused  bool
-	muted   bool
+	now      time.Time
+	phase    string  // idle, listening, thinking, replying, lingering
+	eq       *eqView // a turn's bars, when turns are drawn as the equalizer
+	cue      string  // a turn's phase, when turns are a cue over the page and phase is idle (turn_cue.go)
+	turnOver bool    // a page-replacing turn screen drawn over an add-on's page opened during this turn (turn_cue.go)
+	heard    string
+	reply    string
+	failed   string  // why the request failed, while its line lingers in the answer's place (turn_failed.go)
+	said     float64 // how much of the reply the voice has said, 0 to 1 (voice.Spoken)
+	since    time.Time
+	playing  bool
+	paused   bool
+	muted    bool
 	// unlitMute is a mute on that no mute light shows: the software mute on the 2nd gen Show 8 on
 	// TECHO5's mainline kernel, whose red light is the button's latch alone (mute.UnlitMute). Show
 	// Microphone off never takes the pill away for it (micOffSaid).

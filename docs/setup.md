@@ -1276,7 +1276,7 @@ other Shows don't have the switches.
   face of glowing strokes with the words beside it (under it on the Spot): wide eyes while it listens,
   a squint and a sideways mouth while it thinks, a mouth moving with the answer, and smiling eyes after
   ([see it move](screenshots/turn-face.gif)). **Cue light** leaves
-  the screen as it is (the clock, the dashboard, the music, the photos, the night clock) and shows the
+  the screen as it is (the clock, the dashboard, the music, the photos, an add-on's page, the night clock) and shows the
   request as a light along the top edge instead, with a microphone on it while the device listens: it
   breathes while the device listens, runs while it thinks and stays on while it answers. On the Spot
   it's the rim. **Cue and captions** adds what was heard and the answer as captions at the bottom of
@@ -1293,7 +1293,10 @@ other Shows don't have the switches.
   The screen under a cue keeps working: a tap there does what it always does, and a tap on the
   captions (or Rainbow's card) puts them away. Stop a request by voice or with the stop word. A page
   with buttons to answer (a call, a ringing alarm, the settings, a camera) gets neither the light nor
-  captions over it.
+  captions over it. When an add-on opens its page during a voice turn (such as a picker list answering
+  a voice search), that page shows right away under every Turn screen: cue screens leave it up as
+  usual, page-replacing screens draw their picture and captions over it, and taps go straight to the
+  page while the turn finishes.
 - **Timers** (Show; **Timers on the clock** in Home Assistant): how running timers show on the clock.
   **Line** is the soonest under the date with a thin bar, as before. **Ring** is a ring for each (up
   to three) that empties as it runs, and on the Analog style a wedge on the dial from the minute hand

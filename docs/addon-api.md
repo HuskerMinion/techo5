@@ -758,8 +758,13 @@ and its open lights the screen at night like any other. That is the owner's auto
 choose; an add-on cannot run its own commands. Allowed at night, it lifts the night light, as a long press does, since somebody asked for the
 page; and where the night turns the screen off (Screen at night set to off) it turns the screen on for
 the page, as a tap on the dark screen does. Either way the night takes the screen back by its usual
-rules, once the room has been quiet as long as after a touch. It still waits behind whatever is more pressing (a ring, a call, a turn, the settings, any
+rules, once the room has been quiet as long as after a touch. It still waits behind whatever is more pressing (a ring, a call, the settings, any
 screen the device reserves), as the dashboard and Cast do, and `screen.state` says when it is in view.
+When `screen.open` brings the page up during an active voice turn (in answer to that turn, such as a
+picker list for a voice search), the page shows right away with the turn drawn over it — its light,
+picture and captions, whatever **Turn screen** is set to — and keeps its taps until the turn finishes,
+when the page simply stays. A page that was already up before the turn began still waits behind a
+page-replacing turn screen as before.
 `bad_request` with no page set. `screen.close` asks for it to be put away (and ends a `screen.hold` if
 the add-on was holding the screen).
 

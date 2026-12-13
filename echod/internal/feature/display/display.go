@@ -247,10 +247,11 @@ type Display struct {
 	// has said what the helper is set to, and that moment is not the light being over.
 	lightOffWaits atomic.Int64
 
-	view   voice.State
-	viewAt time.Time
-	volume int
-	volAt  time.Time
+	view      voice.State
+	viewAt    time.Time
+	turnBegan time.Time // when the current or most recent voice turn started (addonPageInTurn)
+	volume    int
+	volAt     time.Time
 	// volFollowed is the level shown being the followed player's on Now Playing, a percentage, rather
 	// than this device's steps (volume_swipe.go).
 	volFollowed bool
@@ -1143,14 +1144,19 @@ func (d *Display) changed(s voice.State) {
 	var standin standinUI
 	standinClosed := ""
 	d.mu.Lock()
+	now := time.Now()
+	wasIdle := d.view.Phase == "" || d.view.Phase == "idle"
 	newHeard := s.Heard != "" && s.Heard != d.view.Heard
 	newTurn := s.Phase == "listening" && d.view.Phase != "listening"
+	if newTurn || (wasIdle && s.Phase != "" && s.Phase != "idle") {
+		d.turnBegan = now
+	}
 	if newTurn || s.Failed != "" {
 		// A request that failed is said whatever was put away before it: it is a new thing to say.
 		d.quiet = false
 	}
 	d.view = s
-	d.viewAt = time.Now()
+	d.viewAt = now
 	// A question about the weather brings the forecast page up once the answer is done, for a
 	// while, and then the screen goes back to whatever it was showing.
 	// Not when the device answers directly: its assistant knows where a question was about and puts
@@ -1446,7 +1452,7 @@ func (d *Display) gesture(g touch.Gesture) {
 	// tap to put it away, at the night light's level. Only its taps: a swipe still opens nothing over
 	// the night and a long press still lifts the night light. The calendar takes every finger, as by
 	// day (calendarUp, which this holds mu for).
-	calUp := time.Now().Before(d.calUntil) && pageIdle(d.view.Phase)
+	calUp := time.Now().Before(d.calUntil) && d.pageIdleLocked()
 	askedAtNight := glowing && !holding && d.askedUp(time.Now()) && (g.Kind == touch.Tap || calUp)
 	d.mu.Unlock()
 	if glowing && !dashAtNight && !askedAtNight {
@@ -1943,7 +1949,7 @@ func (d *Display) gesture(g touch.Gesture) {
 	case touch.Tap:
 		d.mu.Lock()
 		weatherUp := time.Now().Before(d.weatherUntil)
-		idle := pageIdle(d.view.Phase) // under a cue the page is up, and the tap is its (turn_cue.go)
+		idle := d.pageIdleLocked() // under a cue, or a mid-turn add-on page, the page is up and the tap is its (turn_cue.go)
 		d.mu.Unlock()
 		// A finished turn's words: a tap puts them away. It used to start another turn, which is not
 		// what a hand put on an answer to clear it means.
@@ -3442,14 +3448,12 @@ func (d *Display) frame() (next time.Duration) {
 		// A screen command: the screen it asked for is the answer, not the words.
 		s.phase, s.heard, s.reply, s.failed = "idle", "", "", ""
 	}
-	if cueOn() {
-		s.cue, s.phase, s.heard, s.reply = cueFailed(s.phase, s.heard, s.reply, s.failed, captionsOn())
-	}
+	s.cue, s.phase, s.heard, s.reply, s.turnOver = d.turnScene(s.phase, s.heard, s.reply, s.failed)
 	s.said = voice.Spoken(s.reply, now)
 	if equalizerOn() && (s.phase == "listening" || s.phase == "thinking" || s.phase == "replying" || s.phase == "lingering") {
 		s.eq = eqFor(s.phase, nightNow(now), now)
 		s.eq.wave = waveOn()
-	} else {
+	} else if !s.turnOver {
 		resetAddonTurnPhase()
 	}
 	// A stream this player is carrying is the room's when it is what is being heard: the page names it,

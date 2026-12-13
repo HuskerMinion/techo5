@@ -23,8 +23,14 @@ import (
 
 // addonUI is the add-on screen between frames, under d.mu.
 type addonUI struct {
-	page    string    // the add-on whose page is up, "" for none
-	name    string    // its name, for its name bar
+	page   string    // the add-on whose page is up, "" for none
+	name   string    // its name, for its name bar
+	opened time.Time // when it was opened, to tell a page put up during a voice turn from one already up
+	// voiced is the page having been put up by its add-on (screen.open, screen.hold) while a turn was
+	// under way or its answer was still up: in answer to somebody, so the turns after it (a follow-up
+	// question about it, above all) draw over it too, until it is put away. A page opened by hand waits
+	// behind the next turn.
+	voiced  bool
 	touched time.Time // when it was opened or last touched
 	scrolls [maxSceneLists]int
 	// scrollSet is the scene (serve.Scene.Set) the scrolls are of: a new scene.set starts its lists at
@@ -664,6 +670,11 @@ func (k addonSink) bringUp(id string, hold bool) {
 		d.openAddon(id, addonName(id))
 	}
 	d.mu.Lock()
+	// Put up by the add-on in answer to somebody: during a turn, or with its words still up, the turns
+	// after it draw over it (addonPageInTurnLocked). Only here, never on a tap in the drawer or on the card.
+	if d.addon.page == id && d.turnUnderwayLocked(time.Now()) {
+		d.addon.voiced = true
+	}
 	glow := d.nightGlow
 	dark := d.nightDark && !d.on
 	// Somebody asked for it: the night waits as long after this as after a touch.
@@ -698,7 +709,7 @@ func (k addonSink) Close(id string) {
 	d.mu.Lock()
 	up := d.addon.page == id
 	if up {
-		d.addon.page = ""
+		d.addon.page, d.addon.opened, d.addon.voiced = "", time.Time{}, false
 	}
 	d.mu.Unlock()
 	if up {
@@ -720,7 +731,7 @@ func (d *Display) closeAddon() {
 // Display.mu is let go. Under Display.mu.
 func (d *Display) closeAddonLocked() string {
 	id := d.addon.page
-	d.addon.page = ""
+	d.addon.page, d.addon.opened, d.addon.voiced = "", time.Time{}, false
 	return id
 }
 
@@ -891,10 +902,44 @@ func (d *Display) addonPageGone(id string, touched time.Time) bool {
 	}
 	d.mu.Lock()
 	if d.addon.page == id {
-		d.addon.page = ""
+		d.addon.page, d.addon.opened, d.addon.voiced = "", time.Time{}, false
 	}
 	d.mu.Unlock()
 	return true
+}
+
+// addonPageInTurnLocked reports whether an add-on's page was opened during the current voice turn
+// (after turnBegan) or was put up in answer to an earlier one and is still up (voiced), so a
+// page-replacing turn screen draws over it rather than hiding it until the turn ends. Caller holds d.mu.
+func (d *Display) addonPageInTurnLocked() bool {
+	if d.addon.page == "" {
+		return false
+	}
+	return d.addon.voiced || (!d.turnBegan.IsZero() && d.addon.opened.After(d.turnBegan))
+}
+
+// turnUnderwayLocked is a voice turn being under way, or its words still being up after it (not put
+// away), at now: a page an add-on puts up then was put up in answer to it. Caller holds d.mu.
+func (d *Display) turnUnderwayLocked(now time.Time) bool {
+	if p := d.view.Phase; p != "" && p != "idle" {
+		return true
+	}
+	return !d.quiet && (d.view.Heard != "" || d.view.Reply != "" || d.view.Failed != "") && now.Sub(d.viewAt) < linger()
+}
+
+// addonPageInTurn is addonPageInTurnLocked, also checking that the add-on host is up and the page
+// has not timed out or stopped.
+func (d *Display) addonPageInTurn() bool {
+	if addonHost() == nil {
+		return false
+	}
+	d.mu.Lock()
+	id, touched, inTurn := d.addon.page, d.addon.touched, d.addonPageInTurnLocked()
+	d.mu.Unlock()
+	if !inTurn {
+		return false
+	}
+	return !d.addonPageGone(id, touched)
 }
 
 // addonDrawn is what the renderer keeps of the add-on screen between frames: the layouts, made again

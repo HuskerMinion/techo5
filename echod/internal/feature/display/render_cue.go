@@ -61,13 +61,18 @@ func (r *renderer) turnCue(s scene) {
 		// over it.
 	}
 	light, words := cueOver(s)
-	over := r.packOverView() // an add-on's pictures over the page (render_pack_over.go)
+	over := r.packOverViewFor(s) // an add-on's pictures over the page (render_pack_over.go)
 	wordsNone := over != nil && over.pack.WordsNone()
-	packCaptions := over != nil && turnPageStyles[turnOverBase(over.pack.Over)]
+	packCaptions := over != nil && (s.turnOver || turnPageStyles[turnOverBase(over.pack.Over)])
 	if over != nil && light && !rainbow {
 		// Under the captions, which are drawn after them: words are never behind a picture.
 		hasStrip := words && (s.failed != "" || !wordsNone || (packCaptions && turnPackHeading(&over.pack, s.cue) != ""))
 		r.packOverCue(s, over, hasStrip)
+	} else if s.turnOver && light && !rainbow {
+		// A built-in picture turn screen (Wave, Bars, VU, Orb, HAL 9000, Face) over a page opened
+		// during this turn, drawn before the light and captions as an add-on's pictures are.
+		hasStrip := words && (s.failed != "" || cueWords(s.cue, s.heard, s.reply) != "")
+		r.turnOverCue(s, hasStrip)
 	}
 	if light && cueLit(s.cue) && !rainbow {
 		// The device's own light that it is listening, always, and over an add-on's pictures, so no

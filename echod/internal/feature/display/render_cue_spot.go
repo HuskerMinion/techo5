@@ -47,7 +47,7 @@ func (r *roundRenderer) turnCue(s roundScene) {
 	if !cueFace(s) {
 		return
 	}
-	over := r.packOverView() // an add-on's pictures over the face (render_pack_over_spot.go)
+	over := r.packOverViewFor(s) // an add-on's pictures over the face (render_pack_over_spot.go)
 	switch {
 	case s.failed != "" && !s.nightClockFace():
 		r.rim(s) // the failed request's red, over a face that painted the rim out
@@ -76,7 +76,7 @@ func (r *roundRenderer) turnCue(s roundScene) {
 		// A request that failed: why, in the captions' place (turn_failed.go).
 		text, c, failed = line, colTimer, true
 	}
-	packCaptions := over != nil && turnPageStyles[turnOverBase(over.pack.Over)]
+	packCaptions := over != nil && (s.turnOver || turnPageStyles[turnOverBase(over.pack.Over)])
 	heading := ""
 	if packCaptions && !failed {
 		heading = turnPackHeading(&over.pack, s.cue)
@@ -85,6 +85,10 @@ func (r *roundRenderer) turnCue(s roundScene) {
 	if over != nil {
 		// Under the captions, which are drawn after them: words are never behind a picture.
 		r.packOverCue(s, over, hasStrip)
+	} else if s.turnOver {
+		// A built-in picture turn screen (Wave, Bars, VU, Orb, HAL 9000, Face) over a page opened
+		// during this turn, drawn before the captions as an add-on's pictures are.
+		r.turnOverCue(s, hasStrip)
 	}
 	if !hasStrip {
 		return
