@@ -25,6 +25,7 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/led"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/mic"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/speaker"
+	"github.com/HuskerMinion/techo5/echod/internal/layout"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/bootreason"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/safe"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/wake"
@@ -536,6 +537,7 @@ func (d *Detect) Name() string { return "wake" }
 func (d *Detect) Start(ctx context.Context) error {
 	// The unit's own Amazon engine is offered where the image can run it (the Dots), before the saved
 	// choices load, so a unit that chose it gets it back after a restart.
+	vendorwake.TECHO5Build = layout.VersionString()
 	if vendorwake.Offerable() {
 		wake.Lib().SetVendorWords([]wake.Model{vendorWord()})
 	}

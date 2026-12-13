@@ -11,12 +11,13 @@ import (
 )
 
 const (
-	unixPkgPath    = "golang.org/x/sys/unix"
-	sandboxPkgPath = "github.com/HuskerMinion/techo5/echod/internal/feature/vendorwake/sandbox"
+	unixPkgPath       = "golang.org/x/sys/unix"
+	sandboxPkgPath    = "github.com/HuskerMinion/techo5/echod/internal/feature/vendorwake/sandbox"
+	vendorwakePkgPath = "github.com/HuskerMinion/techo5/echod/internal/feature/vendorwake"
 )
 
-// TestImportAllowList verifies that every .go file in the sandbox package and
-// in cmd/vendorwake-exec imports ONLY the Go standard library,
+// TestImportAllowList verifies that every .go file in the sandbox package, in
+// vendorwake, and in cmd/vendorwake-exec imports ONLY the Go standard library,
 // golang.org/x/sys/unix, and (for cmd/vendorwake-exec) the sandbox package
 // itself. This guarantees vendorwake-exec never pulls in echod's component,
 // hardware, feature, config, or layout packages.
@@ -34,6 +35,12 @@ func TestImportAllowList(t *testing.T) {
 		{
 			name:         "cmd/vendorwake-exec",
 			dir:          filepath.Join("..", "..", "..", "..", "cmd", "vendorwake-exec"),
+			allowSandbox: true,
+		},
+		{
+			// vendorwake-exec's adopt subcommand imports vendorwake, so vendorwake keeps the same rule.
+			name:         "vendorwake",
+			dir:          "..",
 			allowSandbox: true,
 		},
 	}
@@ -83,6 +90,10 @@ func isAllowedImport(pkgPath string, allowSandbox bool) bool {
 		return true
 	}
 	if allowSandbox && pkgPath == sandboxPkgPath {
+		return true
+	}
+	// vendorwake is held to the same list (its own entry above), so the launcher may import it.
+	if allowSandbox && pkgPath == vendorwakePkgPath {
 		return true
 	}
 	// Go standard library packages never have a dot in their first path segment.

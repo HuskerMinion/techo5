@@ -81,6 +81,7 @@ func runAdopt(args []string, out io.Writer) error {
 	store := fs.String("store", "", "writable device store directory")
 	locales := fs.String("locales", "", "extra comma-separated locales to adopt alongside en-US")
 	dryRun := fs.Bool("dry-run", false, "plan and verify without writing to --store")
+	build := fs.String("techo5-build", os.Getenv("TECHO5_BUILD"), "TECHO5 build string for the manifest (default: $TECHO5_BUILD, which echod sets)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -93,7 +94,7 @@ func runAdopt(args []string, out io.Writer) error {
 			ls = append(ls, l)
 		}
 	}
-	res, err := vendorwake.Adopt(vendorwake.Options{SystemDir: *system, StoreDir: *store, Locales: ls, DryRun: *dryRun})
+	res, err := vendorwake.Adopt(vendorwake.Options{SystemDir: *system, StoreDir: *store, Locales: ls, DryRun: *dryRun, TECHO5Build: *build})
 	if err != nil {
 		return err
 	}

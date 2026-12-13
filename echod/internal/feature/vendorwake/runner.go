@@ -58,6 +58,11 @@ func Adopted(store, locale string) bool {
 	return err == nil && st.Mode().IsRegular()
 }
 
+// TECHO5Build is the daemon's build string (layout.VersionString()), set by detect at start, handed to
+// the adopt script as TECHO5_BUILD for the copy's manifest: this package does not import layout, to stay
+// within vendorwake-exec's import allow-list.
+var TECHO5Build string
+
 // adoptScript is AdoptScript, a variable for tests.
 var adoptScript = AdoptScript
 
@@ -72,6 +77,7 @@ var adoptRun = func(ctx context.Context, locale string) (string, int, error) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM) }
 	cmd.WaitDelay = 30 * time.Second
+	cmd.Env = append(os.Environ(), "TECHO5_BUILD="+TECHO5Build)
 	var out bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &out
 	err := cmd.Run()

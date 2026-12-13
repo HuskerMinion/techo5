@@ -10,6 +10,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/HuskerMinion/techo5/echod/internal/feature/vendorwake"
+	"github.com/HuskerMinion/techo5/echod/internal/layout"
 )
 
 // newVendorWakeAdoptCmd adopts Amazon's Pryon wake-word libraries, 32-bit bionic
@@ -44,6 +45,9 @@ func newVendorWakeAdoptCmd() *cobra.Command {
 				StoreDir:  storeDir,
 				Locales:   locales,
 				DryRun:    dryRun,
+				// The same string the daemon hands the on-demand copy (vendorwake.TECHO5Build), so the two
+				// agree and neither makes the other rewrite the manifest.
+				TECHO5Build: layout.VersionString(),
 			})
 			if err != nil {
 				return err

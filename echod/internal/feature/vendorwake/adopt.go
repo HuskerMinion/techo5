@@ -23,8 +23,6 @@ import (
 	"strings"
 	"syscall"
 	"time"
-
-	"github.com/HuskerMinion/techo5/echod/internal/layout"
 )
 
 const (
@@ -114,7 +112,7 @@ type Options struct {
 	DryRun      bool             // validate and plan without writing to StoreDir
 	MaxBytes    int64            // maximum total adopted bytes; defaults to DefaultMaxBytes when <= 0
 	Inspector   ELFInspector     // defaults to the debug/elf reader when nil
-	TECHO5Build string           // current TECHO5 build identifier; defaults to layout.VersionString() when empty
+	TECHO5Build string           // current TECHO5 build identifier (layout.VersionString()), recorded in the manifest; callers pass it
 	Now         func() time.Time // clock for periodic full-hash checks; defaults to time.Now when nil
 }
 
@@ -176,9 +174,6 @@ func Adopt(opts Options) (Result, error) {
 		inspector = stdELFInspector{}
 	}
 	techo5Build := opts.TECHO5Build
-	if techo5Build == "" {
-		techo5Build = layout.VersionString()
-	}
 	nowFn := opts.Now
 	if nowFn == nil {
 		nowFn = time.Now
