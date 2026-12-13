@@ -8,6 +8,7 @@ import (
 	"image"
 	"log/slog"
 	"os"
+	"runtime"
 	"unsafe"
 
 	"golang.org/x/sys/unix"
@@ -133,8 +134,14 @@ func init() {
 }
 
 func openSparrow() (*Device, error) {
+	// The kernel takes these through its 32-bit compat layer, and ION's custom calls carry the address
+	// of their argument in a 32-bit field: only a 32-bit build can make them. The structs are all fixed
+	// width, so their sizes alone would not tell an arm64 build apart.
+	if unsafe.Sizeof(uintptr(0)) != 4 {
+		return nil, errors.Join(errNoOutput, fmt.Errorf("screen: the Smart Clock's display needs a 32-bit build"))
+	}
 	if unsafe.Sizeof(dispInput{}) != 100 || unsafe.Sizeof(dispSessionInput{}) != 1284 {
-		return nil, fmt.Errorf("screen: display structs are %d/%d bytes, not the kernel's 100/1284 (a 64-bit build?)",
+		return nil, fmt.Errorf("screen: display structs are %d/%d bytes, not the kernel's 100/1284",
 			unsafe.Sizeof(dispInput{}), unsafe.Sizeof(dispSessionInput{}))
 	}
 	ion, err := os.OpenFile(ionDev, os.O_RDWR, 0)
@@ -180,6 +187,17 @@ func openSparrow() (*Device, error) {
 	return d, nil
 }
 
+// custom is one of ION's custom calls. Its argument travels as an address in a 32-bit field the kernel
+// reads during the call, so the argument is pinned for it: a Go value's address is otherwise free to
+// change (a goroutine's stack can move), and an integer holding it would not follow.
+func (o *sparrowOut) custom(cmd uint32, arg unsafe.Pointer) error {
+	var pin runtime.Pinner
+	pin.Pin(arg)
+	defer pin.Unpin()
+	c := ionCustom{Cmd: cmd, Arg: uint32(uintptr(arg))}
+	return ioctl(o.ion.Fd(), ionIocCustom, unsafe.Pointer(&c))
+}
+
 // alloc is one page: an ION buffer, its address in the overlay's IOMMU port, and its memory mapped.
 func (o *sparrowOut) alloc(size int) (sparrowPage, error) {
 	a := ionAlloc{Len: uint32(size), Align: 0x1000, HeapMask: ionHeapMultimediaMask}
@@ -187,14 +205,15 @@ func (o *sparrowOut) alloc(size int) (sparrowPage, error) {
 		return sparrowPage{}, fmt.Errorf("screen: ION alloc: %w", err)
 	}
 	mm := ionMM{Cmd: ionMMConfigBuffer, Handle: a.Handle, Module: m4uPortDispOVL0, Coherent: 1}
-	c := ionCustom{Cmd: ionCmdMultimedia, Arg: uint32(uintptr(unsafe.Pointer(&mm)))}
-	if err := ioctl(o.ion.Fd(), ionIocCustom, unsafe.Pointer(&c)); err != nil {
+	if err := o.custom(ionCmdMultimedia, unsafe.Pointer(&mm)); err != nil {
 		return sparrowPage{}, fmt.Errorf("screen: ION config buffer: %w", err)
 	}
 	sys := ionSys{Cmd: ionSysGetPhys, Handle: a.Handle}
-	c = ionCustom{Cmd: ionCmdSystem, Arg: uint32(uintptr(unsafe.Pointer(&sys)))}
-	if err := ioctl(o.ion.Fd(), ionIocCustom, unsafe.Pointer(&c)); err != nil || sys.Phys == 0 {
-		return sparrowPage{}, fmt.Errorf("screen: ION get address: %v", err)
+	if err := o.custom(ionCmdSystem, unsafe.Pointer(&sys)); err != nil {
+		return sparrowPage{}, fmt.Errorf("screen: ION get address: %w", err)
+	}
+	if sys.Phys == 0 {
+		return sparrowPage{}, errors.New("screen: ION get address: the kernel gave address 0")
 	}
 	s := ionFD{Handle: a.Handle, FD: -1}
 	if err := ioctl(o.ion.Fd(), ionIocShare, unsafe.Pointer(&s)); err != nil {
