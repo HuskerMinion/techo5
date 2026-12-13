@@ -32,6 +32,7 @@ func TestJoinStage(t *testing.T) {
 		{"taken on, then gone", []Status{{SSID: "Home", State: "associated"}, {State: "disconnected"}}, "disconnected", JoinDropped},
 		{"taken on and waiting, open", []Status{{SSID: "Home", State: "associated"}}, "associated", JoinDropped},
 		{"no supplicant", []Status{{State: "no supplicant"}}, "no supplicant", JoinUnknown},
+		{"joined, then gone", []Status{{SSID: "Home", State: "4way_handshake"}, {SSID: "Home", State: "completed", Connected: true}, {State: "disconnected"}}, "disconnected", JoinDropped},
 		// Still on, or back on, the network it was on: that says nothing about the one asked for.
 		{"another network's link", []Status{{SSID: "Old", State: "completed", Connected: true, Freq: 2437}}, "completed", JoinUnknown},
 	} {
@@ -140,5 +141,52 @@ esac
 		if strings.Contains(log, leak) || strings.Contains(err.Error(), leak) {
 			t.Errorf("%q is in the log or the error:\n%s\n%v", leak, log, err)
 		}
+	}
+}
+
+// A join whose reading after the deadline finds it completed is joined, not failed with the old
+// configuration put back.
+func TestAJoinCompletedAtTheDeadlineIsJoined(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("needs /bin/sh")
+	}
+	withConf(t, conf([]string{block("Old", "hunter2hunter")}))
+	dir := t.TempDir()
+	oldTimeout, oldIface := joinTimeout, iface
+	wp, ws, wo, wst, wn := dhcpPid, dhcpScripts, dhcpOwn, startDHC, netTool
+	t.Cleanup(func() {
+		joinTimeout, iface = oldTimeout, oldIface
+		dhcpPid, dhcpScripts, dhcpOwn, startDHC, netTool = wp, ws, wo, wst, wn
+	})
+	joinTimeout = 0 // the wait is over before the first reading: only the last one is taken
+	iface = func() string { return "lo" }
+	dhcpPid, dhcpScripts, dhcpOwn = filepath.Join(dir, "udhcpc.pid"), nil, filepath.Join(dir, "own", "udhcpc.sh")
+	startDHC = func(...string) error { return nil }
+	netTool = filepath.Join(dir, "techo5-net")
+
+	script := `#!/bin/sh
+shift 4
+case "$1" in
+list_networks)
+	printf 'network id / ssid / bssid / flags\n0\tUpstairs\tany\t\n1\tOld\tany\t\n'
+	;;
+status)
+	printf 'ssid=Upstairs\nwpa_state=COMPLETED\nfreq=5180\n'
+	;;
+*)
+	echo OK
+	;;
+esac
+`
+	if err := os.WriteFile(filepath.Join(dir, "wpa_cli"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	if err := Join(context.Background(), "Upstairs", "correct-horse-battery"); err != nil {
+		t.Fatalf("a join completed at the deadline failed: %v", err)
+	}
+	b, err := os.ReadFile(Conf)
+	if err != nil || len(blocks(string(b))) != 2 || ssidOf(blocks(string(b))[0]) != "Upstairs" {
+		t.Errorf("the new network was not kept: %q %v", b, err)
 	}
 }

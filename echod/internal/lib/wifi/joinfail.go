@@ -42,6 +42,9 @@ func (e *JoinError) Error() string {
 // Stage is how far the join came.
 func (e *JoinError) Stage() JoinStage {
 	switch r := stateRank[e.Reached]; {
+	case r == stateRank["completed"]:
+		// The keys were right and the link came up, then went before the wait ended: not a passphrase.
+		return JoinDropped
 	case r >= stateRank["4way_handshake"]:
 		return JoinKeys
 	case r == stateRank["associated"] && e.State != "associated":

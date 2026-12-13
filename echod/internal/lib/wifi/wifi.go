@@ -279,21 +279,24 @@ func join(ctx context.Context, ssid, stanza string) error {
 	// setup page gives the whole join 70 (setup.joinWifi).
 	deadline := time.Now().Add(joinTimeout)
 	seen := joinProgress{ssid: ssid, secured: !strings.Contains(stanza, "key_mgmt=NONE")}
+	done := func() error {
+		joined = true
+		// Everything else comes back now that this one has been joined: the way home is only kept
+		// by being usable, and a device carried back to it should find it without being told again.
+		if _, err := cli(ctx, "enable_network", "all"); err != nil {
+			slog.Warn("wifi: the other saved networks are disabled until the next restart", "err", err)
+		}
+		renewLease()
+		for i := 0; i < 20 && address() == ""; i++ {
+			time.Sleep(time.Second)
+		}
+		return nil
+	}
 	for time.Now().Before(deadline) {
 		st := Current(ctx)
 		seen.see(st)
 		if st.Connected && st.SSID == ssid {
-			joined = true
-			// Everything else comes back now that this one has been joined: the way home is only kept
-			// by being usable, and a device carried back to it should find it without being told again.
-			if _, err := cli(ctx, "enable_network", "all"); err != nil {
-				slog.Warn("wifi: the other saved networks are disabled until the next restart", "err", err)
-			}
-			renewLease()
-			for i := 0; i < 20 && address() == ""; i++ {
-				time.Sleep(time.Second)
-			}
-			return nil
+			return done()
 		}
 		select {
 		case <-ctx.Done():
@@ -302,8 +305,12 @@ func join(ctx context.Context, ssid, stanza string) error {
 		case <-time.After(joinPoll):
 		}
 	}
+	// The last reading, after the deadline: a join that completed just then is joined, not failed.
 	st := Current(ctx)
 	seen.see(st)
+	if st.Connected && st.SSID == ssid {
+		return done()
+	}
 	return seen.failed(st, nil)
 }
 
