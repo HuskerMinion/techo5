@@ -31,9 +31,9 @@
 
 ---
 
-> **New in v1.6.74: the setup page over HTTPS or the tailnet only.** Load a certificate of your own and
-> the setup page is served over HTTPS, or keep it to your tailnet; alarms ring as long as you set,
-> Now Playing has Shuffle and Repeat, and a TECHO5 Panel turns with the tablet. [What's new](#whats-new).
+> **New in v1.6.75: add-on pages that answer a voice request show right away.** A picker an add-on puts up
+> for a voice search comes up under the turn, ready to tap; add-ons playing their own audio hear when the
+> device needs the speaker, and the login banner shows the kernel, temperature and slot. [What's new](#whats-new).
 
 **TECHO5** (Tech Echo 5) is open firmware that turns smart displays and speakers into fast, private Home
 Assistant devices, voice satellites where they have microphones: **Amazon's Echo Show 5 and Show 8**
@@ -97,6 +97,13 @@ How it compares with EchoLocal, EchoMuse, echo-dot-assist, Kiosk Satellite and V
 
 The bigger changes of September to December 2026. Every release lists the rest.
 
+- 👆 **Add-on pages that answer a voice request show right away, and `audio.state`** (v1.6.75,
+  spot-v1.4.75, dot-v1.0.102, Panel 0.1.499182). A page an add-on puts up in answer to a voice request comes
+  up at once with the turn drawn over it, and a follow-up question keeps it there
+  ([#989](https://github.com/HuskerMinion/techo5/issues/989)); an add-on playing its own audio is told when the
+  device needs the speaker ([#981](https://github.com/HuskerMinion/techo5/issues/981)); a login banner with
+  the kernel, CPU temperature, muted microphones and boot slot on every device; and Spot settings rows that
+  no longer cut their words off.
 - 🔒 **The setup page over HTTPS or the tailnet only, alarm length, Shuffle and Repeat, Panel portrait**
   (v1.6.74, spot-v1.4.74, dot-v1.0.101, Panel 0.1.498258). Opt-in HTTPS with a certificate of your own
   ([#976](https://github.com/HuskerMinion/techo5/issues/976)) and a switch to open the setup page only over
