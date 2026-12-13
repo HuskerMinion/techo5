@@ -47,11 +47,17 @@ const (
 	// tmpfs root inside its mount namespace.
 	DefaultRootDir = "/run/techo5/vw-root"
 
-	// DefaultMemoryLimitBytes caps RLIMIT_AS for the helper process.
-	// Dots have 512 MiB of RAM; 256 MiB of virtual address space covers
-	// libpryon.so, the bionic linker, model mappings, and worker stacks without
-	// allowing runaway allocations.
-	DefaultMemoryLimitBytes uint64 = 256 * 1024 * 1024
+	// DefaultMemoryLimitBytes caps RLIMIT_AS for the helper process (applied by
+	// pryon_stream itself via -A before dlopen, never by the Go launcher).
+	// Dots have 512 MiB of RAM; 512 MiB of virtual address space accommodates
+	// the 32-bit bionic linker and libc (which reserve more VA than they
+	// commit), libpryon.so, model mappings, and worker stacks without allowing
+	// runaway allocations.
+	DefaultMemoryLimitBytes uint64 = 512 * 1024 * 1024
+
+	// MaxMemoryLimitBytes bounds RLIMIT_AS passed to the 32-bit ARM
+	// pryon_stream helper so it stays strictly below 32-bit RLIM_INFINITY.
+	MaxMemoryLimitBytes uint64 = 4095 * 1024 * 1024
 
 	// DefaultCPULimitSeconds is 0 (no RLIMIT_CPU) by default. Because the helper
 	// runs as a long-lived audio stream daemon, a cumulative CPU time cap would
@@ -105,8 +111,13 @@ type Config struct {
 	// zero and any other value are rejected.
 	UID int
 	GID int
-	// MemoryLimitBytes sets RLIMIT_AS in bytes. Zero selects DefaultMemoryLimitBytes.
+	// MemoryLimitBytes sets RLIMIT_AS in bytes (applied by pryon_stream via -A
+	// before dlopen). Zero selects DefaultMemoryLimitBytes unless NoMemoryLimit
+	// is true.
 	MemoryLimitBytes uint64
+	// NoMemoryLimit disables RLIMIT_AS (omits -A). Diagnostic option for
+	// vendorwake-exec test --as-limit-mb=0; must not be enabled in production.
+	NoMemoryLimit bool
 	// CPULimitSeconds optionally sets an RLIMIT_CPU soft limit in seconds.
 	// Zero leaves RLIMIT_CPU unset because the helper is a long-running stream
 	// and relies on nice 10 instead of a cumulative CPU time cap.
@@ -115,6 +126,10 @@ type Config struct {
 	Properties []string
 	// Verbose passes -v to pryon_stream to forward all library logs to stderr.
 	Verbose bool
+	// Trace enables step-by-step stderr tracing in vendorwake-exec and
+	// pryon_stream (also enabled when VENDORWAKE_TRACE=1 is set in the
+	// environment). Trace mode never weakens the sandbox.
+	Trace bool
 	// SeccompLog switches the seccomp default action from SECCOMP_RET_ERRNO|EPERM
 	// to SECCOMP_RET_LOG so missing syscalls can be discovered in dmesg. This is
 	// a debug option for the root-only vendorwake-exec test tool only and must
@@ -220,9 +235,11 @@ type ChildConfig struct {
 	GID              int      `json:"gid"`
 	ParentPID        int      `json:"parent_pid"`
 	MemoryLimitBytes uint64   `json:"memory_limit_bytes"`
+	NoMemoryLimit    bool     `json:"no_memory_limit,omitempty"`
 	CPULimitSeconds  uint64   `json:"cpu_limit_seconds,omitempty"`
 	Properties       []string `json:"properties,omitempty"`
 	Verbose          bool     `json:"verbose,omitempty"`
+	Trace            bool     `json:"trace,omitempty"`
 	SeccompLog       bool     `json:"seccomp_log,omitempty"`
 }
 
@@ -264,9 +281,15 @@ func (c Config) ToChildConfig() (ChildConfig, error) {
 	}
 
 	memLimit := c.MemoryLimitBytes
-	if memLimit == 0 {
+	if c.NoMemoryLimit {
+		if memLimit != 0 {
+			return ChildConfig{}, errors.New("memory_limit_bytes must be 0 when no_memory_limit is set")
+		}
+	} else if memLimit == 0 {
 		memLimit = DefaultMemoryLimitBytes
 	}
+
+	trace := c.Trace || os.Getenv("VENDORWAKE_TRACE") == "1"
 
 	cc := ChildConfig{
 		StoreSystem:      filepath.Join(filepath.Clean(c.Store), DirName, "system"),
@@ -277,9 +300,11 @@ func (c Config) ToChildConfig() (ChildConfig, error) {
 		GID:              c.GID,
 		ParentPID:        os.Getpid(),
 		MemoryLimitBytes: memLimit,
+		NoMemoryLimit:    c.NoMemoryLimit,
 		CPULimitSeconds:  c.CPULimitSeconds,
 		Properties:       append([]string(nil), c.Properties...),
 		Verbose:          c.Verbose,
+		Trace:            trace,
 		SeccompLog:       c.SeccompLog,
 	}
 	if err := cc.Validate(); err != nil {
@@ -318,8 +343,17 @@ func (c ChildConfig) Validate() error {
 	if c.ParentPID <= 0 {
 		return fmt.Errorf("parent_pid must be > 0, got %d", c.ParentPID)
 	}
-	if c.MemoryLimitBytes == 0 {
-		return errors.New("memory_limit_bytes must be > 0")
+	if c.NoMemoryLimit {
+		if c.MemoryLimitBytes != 0 {
+			return errors.New("memory_limit_bytes must be 0 when no_memory_limit is set")
+		}
+	} else {
+		if c.MemoryLimitBytes == 0 {
+			return errors.New("memory_limit_bytes must be > 0")
+		}
+		if c.MemoryLimitBytes > MaxMemoryLimitBytes {
+			return fmt.Errorf("memory_limit_bytes %d exceeds maximum %d", c.MemoryLimitBytes, MaxMemoryLimitBytes)
+		}
 	}
 	if len(c.Properties) > 8 {
 		return fmt.Errorf("too many properties (%d, max 8)", len(c.Properties))

@@ -9,7 +9,7 @@
  * option parsing and EINTR handling are tightened. Nothing of Amazon's is in
  * this file.
  *
- *   pryon_stream [-m manifest] [-M ntt-mode] [-p name=value]... [-c fd] [-k KEYWORD] [-v]
+ *   pryon_stream [-A bytes] [-m manifest] [-M ntt-mode] [-p name=value]... [-c fd] [-k KEYWORD] [-v]
  *
  *   KW <keyword> <type> <begin> <end>   a result: type 2 accept, 0 a candidate
  *                                       the classifier rejected (near miss);
@@ -19,12 +19,15 @@
  *                                       recreation fails)
  *   READY / END <samples>               the decoder is ready; stdin ended
  *
+ * -A sets RLIMIT_AS (soft and hard, in bytes) before dlopen.
  * -m sets the manifest path inside the chroot (default en-US ALEXA).
  * -M sets the NTT configuration mode (requires PryonDecoder_SetNttConfiguration).
  * -p sets a client property on every decoder created (repeatable, up to 8).
  * -c reads live "name=value" property lines from fd (non-blocking, between blocks).
  * -k is accepted for CLI compatibility with technolexa's tool.
  * -v writes all of the library's log output to stderr.
+ * VENDORWAKE_TRACE=1 writes startup trace lines ("pryon_stream: main",
+ * "pryon_stream: dlopen ok" / dlerror text) to stderr.
  *
  * Sandbox contract: runs inside a read-only chroot with only /system,
  * /dev/null, /dev/urandom, and inherited pipes; /proc is intentionally absent,
@@ -43,6 +46,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/resource.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -233,18 +237,57 @@ static int parse_int(const char *s, int *out) {
     return 0;
 }
 
+/* Parse a positive decimal byte count for -A (RLIMIT_AS). Rejects empty
+ * strings, signs, leading whitespace, trailing garbage, zero, overflow,
+ * values >= RLIM_INFINITY, and values that would truncate in rlim_t. */
+static int parse_rlimit_bytes(const char *s, rlim_t *out) {
+    if (!s || s[0] < '0' || s[0] > '9') {
+        return -1;
+    }
+    char *end = NULL;
+    errno = 0;
+    unsigned long long v = strtoull(s, &end, 10);
+    if (errno != 0 || end == s || *end != '\0' || v == 0) {
+        return -1;
+    }
+    if (v >= (unsigned long long)RLIM_INFINITY) {
+        return -1;
+    }
+    rlim_t r = (rlim_t)v;
+    if ((unsigned long long)r != v) {
+        return -1;
+    }
+    *out = r;
+    return 0;
+}
+
 int main(int argc, char **argv) {
+    const char *trace_env = getenv("VENDORWAKE_TRACE");
+    int trace = (trace_env != NULL && strcmp(trace_env, "1") == 0);
+    if (trace) {
+        fprintf(stderr, "pryon_stream: main\n");
+        fflush(stderr);
+    }
+
     const char *manifest = "/system/local/models/keyword/en-US/ALEXA/pryon.manifest";
     const char *ms = "stream-ms";
     const char *keyword = NULL;
     char dec[32];
+    rlim_t as_limit = 0;
+    int as_limit_set = 0;
     int mode = 0, mode_set = 0, opt, serial = 0, dead = 0, restarts = 0;
     long long next = 0;
 
     setvbuf(stdout, NULL, _IOLBF, 0);
 
-    while ((opt = getopt(argc, argv, "m:M:p:c:k:v")) != -1) {
-        if (opt == 'm') {
+    while ((opt = getopt(argc, argv, "A:m:M:p:c:k:v")) != -1) {
+        if (opt == 'A') {
+            if (parse_rlimit_bytes(optarg, &as_limit) != 0) {
+                fprintf(stderr, "invalid -A value: %s\n", optarg);
+                return 1;
+            }
+            as_limit_set = 1;
+        } else if (opt == 'm') {
             manifest = optarg;
         } else if (opt == 'M') {
             if (parse_int(optarg, &mode) != 0) {
@@ -269,12 +312,28 @@ int main(int argc, char **argv) {
             keyword = optarg;
         } else {
             fprintf(stderr,
-                    "usage: %s [-m manifest] [-M ntt-mode] [-p name=value]... [-c fd] [-k KEYWORD] [-v] < s16le-16k-mono\n",
+                    "usage: %s [-A bytes] [-m manifest] [-M ntt-mode] [-p name=value]... [-c fd] [-k KEYWORD] [-v] < s16le-16k-mono\n",
                     argv[0]);
             return 1;
         }
     }
     (void)keyword;
+
+    if (as_limit_set) {
+        struct rlimit rl;
+        rl.rlim_cur = as_limit;
+        rl.rlim_max = as_limit;
+        if (setrlimit(RLIMIT_AS, &rl) != 0) {
+            fprintf(stderr, "setrlimit(RLIMIT_AS=%llu): %s\n",
+                    (unsigned long long)as_limit, strerror(errno));
+            return 1;
+        }
+        if (trace) {
+            fprintf(stderr, "pryon_stream: rlimit_as %llu ok\n",
+                    (unsigned long long)as_limit);
+            fflush(stderr);
+        }
+    }
 
     if (ctl >= 0) {
         int flags = fcntl(ctl, F_GETFL);
@@ -285,8 +344,18 @@ int main(int argc, char **argv) {
 
     void *h = dlopen("/system/lib/libpryon.so", RTLD_NOW);
     if (!h) {
-        fprintf(stderr, "dlopen: %s\n", dlerror());
+        const char *err = dlerror();
+        if (trace) {
+            fprintf(stderr, "pryon_stream: dlopen failed: %s\n", err ? err : "(unknown)");
+            fflush(stderr);
+        } else {
+            fprintf(stderr, "dlopen: %s\n", err ? err : "(unknown)");
+        }
         return 2;
+    }
+    if (trace) {
+        fprintf(stderr, "pryon_stream: dlopen ok\n");
+        fflush(stderr);
     }
 
     SetLog = sym(h, "PryonApi_SetLoggingCallback");

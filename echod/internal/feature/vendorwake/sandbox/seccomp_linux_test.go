@@ -89,6 +89,7 @@ func TestARMSyscallNumbersPinned(t *testing.T) {
 		{"getegid", armSysGetegid, 50},
 		{"fcntl", armSysFcntl, 55},
 		{"getppid", armSysGetppid, 64},
+		{"setrlimit", armSysSetrlimit, 75},
 		{"gettimeofday", armSysGettimeofday, 78},
 		{"munmap", armSysMunmap, 91},
 		{"getpriority", armSysGetpriority, 96},
@@ -253,8 +254,9 @@ func TestSeccompFilterBehavior(t *testing.T) {
 		})
 	}
 
-	// 5. prlimit64(pid, resource, new_limit, old_limit): allow only read-only
-	// queries where args[2] (new_limit) is NULL; deny non-NULL new_limit.
+	// 5. prlimit64(pid, resource, new_limit, old_limit): allow read-only
+	// queries (new_limit == NULL) and self RLIMIT_AS updates (pid == 0 &&
+	// resource == RLIMIT_AS); deny other resources or other pids.
 	t.Run("prlimit64_readonly_allowed", func(t *testing.T) {
 		d := seccompData{
 			nr:   armSysPrlimit64,
@@ -265,16 +267,68 @@ func TestSeccompFilterBehavior(t *testing.T) {
 			t.Fatalf("prlimit64(new_limit=NULL) returned 0x%x, want ALLOW (0x%x)", got, seccompRetAllow)
 		}
 	})
-	t.Run("prlimit64_nonnull_newlimit_denied", func(t *testing.T) {
+	t.Run("prlimit64_self_rlimit_as_allowed", func(t *testing.T) {
+		d := seccompData{
+			nr:   armSysPrlimit64,
+			arch: auditArchARM,
+			args: [6]uint64{0, uint64(armRlimitAS), 0x2000, 0},
+		}
+		if got := evalClassicBPF(t, prog, d.bytes()); got != seccompRetAllow {
+			t.Fatalf("prlimit64(self, RLIMIT_AS) returned 0x%x, want ALLOW (0x%x)", got, seccompRetAllow)
+		}
+	})
+	t.Run("prlimit64_other_pid_rlimit_as_denied", func(t *testing.T) {
+		d := seccompData{
+			nr:   armSysPrlimit64,
+			arch: auditArchARM,
+			args: [6]uint64{1234, uint64(armRlimitAS), 0x2000, 0},
+		}
+		if got := evalClassicBPF(t, prog, d.bytes()); got != wantEPERM {
+			t.Fatalf("prlimit64(pid=1234, RLIMIT_AS) returned 0x%x, want ERRNO|EPERM (0x%x)", got, wantEPERM)
+		}
+	})
+	t.Run("prlimit64_nonnull_other_resource_denied", func(t *testing.T) {
 		d := seccompData{
 			nr:   armSysPrlimit64,
 			arch: auditArchARM,
 			args: [6]uint64{0, uint64(unix.RLIMIT_NOFILE), 0x2000, 0},
 		}
 		if got := evalClassicBPF(t, prog, d.bytes()); got != wantEPERM {
-			t.Fatalf("prlimit64(new_limit!=NULL) returned 0x%x, want ERRNO|EPERM (0x%x)", got, wantEPERM)
+			t.Fatalf("prlimit64(RLIMIT_NOFILE, new_limit!=NULL) returned 0x%x, want ERRNO|EPERM (0x%x)", got, wantEPERM)
 		}
 	})
+
+	// 5b. setrlimit(resource, rlim): allow RLIMIT_AS only; deny other resources.
+	t.Run("setrlimit_rlimit_as_allowed", func(t *testing.T) {
+		d := seccompData{
+			nr:   armSysSetrlimit,
+			arch: auditArchARM,
+			args: [6]uint64{uint64(armRlimitAS), 0x2000},
+		}
+		if got := evalClassicBPF(t, prog, d.bytes()); got != seccompRetAllow {
+			t.Fatalf("setrlimit(RLIMIT_AS) returned 0x%x, want ALLOW (0x%x)", got, seccompRetAllow)
+		}
+	})
+	for _, tc := range []struct {
+		name string
+		res  uint64
+	}{
+		{"RLIMIT_NOFILE", uint64(unix.RLIMIT_NOFILE)},
+		{"RLIMIT_NPROC", uint64(unix.RLIMIT_NPROC)},
+		{"RLIMIT_FSIZE", uint64(unix.RLIMIT_FSIZE)},
+		{"RLIMIT_CORE", uint64(unix.RLIMIT_CORE)},
+	} {
+		t.Run("setrlimit_deny_"+tc.name, func(t *testing.T) {
+			d := seccompData{
+				nr:   armSysSetrlimit,
+				arch: auditArchARM,
+				args: [6]uint64{tc.res, 0x2000},
+			}
+			if got := evalClassicBPF(t, prog, d.bytes()); got != wantEPERM {
+				t.Fatalf("setrlimit(%s) returned 0x%x, want ERRNO|EPERM (0x%x)", tc.name, got, wantEPERM)
+			}
+		})
+	}
 
 	// 6. rseq returns ENOSYS so libc cleanly disables it.
 	t.Run("rseq_enosys", func(t *testing.T) {

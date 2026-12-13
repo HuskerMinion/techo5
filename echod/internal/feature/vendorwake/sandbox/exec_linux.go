@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 
 	"golang.org/x/sys/unix"
 )
@@ -17,6 +18,96 @@ const (
 	childConfigFD   = 3
 	helperNiceLevel = 10
 )
+
+// childOps abstracts the privileged OS operations performed by execChild so
+// unit tests can verify step ordering, trace lines, rlimits, and execve
+// arguments without root privileges.
+type childOps interface {
+	unshare(flags int) error
+	mount(source, target, fstype string, flags uintptr, data string) error
+	mkdir(path string, perm os.FileMode) error
+	chmod(path string, perm os.FileMode) error
+	createEmptyFile(path string, perm os.FileMode) error
+	bindMountNoFollow(src, dst string, expectDir bool) error
+	makeCharDevice(devPath string, major, minor uint32) error
+	symlink(target, path string) error
+	writeOOMScoreAdj(val []byte) error
+	setpriority(which, who, prio int) error
+	chroot(path string) error
+	chdir(path string) error
+	setrlimit(resource int, rlim *unix.Rlimit) error
+	setgroups(gids []int) error
+	setgid(gid int) error
+	setuid(uid int) error
+	getuid() int
+	geteuid() int
+	getgid() int
+	getegid() int
+	prctl(option int, arg2, arg3, arg4, arg5 uintptr) error
+	verifyParentAlive(parentPID int) error
+	installSeccompFilter(logOnly bool) error
+	writeStderr(p []byte)
+	exec(argv0 string, argv, envv []string) error
+}
+
+type realChildOps struct{}
+
+func (realChildOps) unshare(flags int) error { return unix.Unshare(flags) }
+func (realChildOps) mount(source, target, fstype string, flags uintptr, data string) error {
+	return unix.Mount(source, target, fstype, flags, data)
+}
+func (realChildOps) mkdir(path string, perm os.FileMode) error { return os.Mkdir(path, perm) }
+func (realChildOps) chmod(path string, perm os.FileMode) error { return os.Chmod(path, perm) }
+func (realChildOps) createEmptyFile(path string, perm os.FileMode) error {
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_EXCL, perm)
+	if err != nil {
+		return err
+	}
+	return f.Close()
+}
+func (realChildOps) bindMountNoFollow(src, dst string, expectDir bool) error {
+	return bindMountNoFollow(src, dst, expectDir)
+}
+func (realChildOps) makeCharDevice(devPath string, major, minor uint32) error {
+	return makeCharDevice(devPath, major, minor)
+}
+
+func (realChildOps) symlink(target, path string) error { return os.Symlink(target, path) }
+func (realChildOps) writeOOMScoreAdj(val []byte) error {
+	return os.WriteFile("/proc/self/oom_score_adj", val, 0)
+}
+func (realChildOps) setpriority(which, who, prio int) error {
+	return unix.Setpriority(which, who, prio)
+}
+func (realChildOps) chroot(path string) error { return unix.Chroot(path) }
+func (realChildOps) chdir(path string) error  { return unix.Chdir(path) }
+func (realChildOps) setrlimit(resource int, rlim *unix.Rlimit) error {
+	return unix.Setrlimit(resource, rlim)
+}
+func (realChildOps) setgroups(gids []int) error { return unix.Setgroups(gids) }
+func (realChildOps) setgid(gid int) error       { return unix.Setgid(gid) }
+func (realChildOps) setuid(uid int) error       { return unix.Setuid(uid) }
+func (realChildOps) getuid() int                { return unix.Getuid() }
+func (realChildOps) geteuid() int               { return unix.Geteuid() }
+func (realChildOps) getgid() int                { return unix.Getgid() }
+func (realChildOps) getegid() int               { return unix.Getegid() }
+func (realChildOps) prctl(option int, arg2, arg3, arg4, arg5 uintptr) error {
+	return unix.Prctl(option, arg2, arg3, arg4, arg5)
+}
+func (realChildOps) verifyParentAlive(parentPID int) error {
+	return verifyParentAlive(parentPID)
+}
+func (realChildOps) installSeccompFilter(logOnly bool) error {
+	return installSeccompFilter(logOnly)
+}
+func (realChildOps) writeStderr(p []byte) {
+	// Raw write(2) avoids Go allocations and is safe to call after seccomp is
+	// installed because write is unconditionally in the allow-list.
+	_, _ = unix.Write(2, p)
+}
+func (realChildOps) exec(argv0 string, argv, envv []string) error {
+	return unix.Exec(argv0, argv, envv)
+}
 
 // ExecChild runs inside the standalone vendorwake-exec binary. It pins itself
 // to one OS thread, reads the validated configuration from fd 3, builds the
@@ -48,10 +139,33 @@ func ExecChild() error {
 		return fmt.Errorf("close config pipe: %w", closeErr)
 	}
 
+	return execChild(cfg, realChildOps{})
+}
+
+func execChild(cfg ChildConfig, ops childOps) error {
+	traceStep := func(step int, name string) {
+		if cfg.Trace {
+			ops.writeStderr([]byte(fmt.Sprintf("vendor-wake: step %d %s ok\n", step, name)))
+		}
+	}
+
 	// Build argv and env before chroot, rlimits, and seccomp so no allocations
 	// or lookups happen between installing the filter and calling execve.
-	args := make([]string, 0, 3+2*len(cfg.Properties)+1)
-	args = append(args, "/pryon_stream", "-m", cfg.Manifest)
+	//
+	// RLIMIT_AS is passed to /pryon_stream via -A <bytes> instead of being set
+	// here in the Go launcher: a 32-bit Go runtime reserves a large virtual
+	// address arena (> 256 MiB) and runs background runtime threads, so setting
+	// RLIMIT_AS in the launcher can cause Go allocations or the kernel's
+	// execve/linker mappings to fail past the point of no return with a silent
+	// SIGKILL. pryon_stream applies setrlimit(RLIMIT_AS) (cur=max) before
+	// dlopen("/system/lib/libpryon.so"), while already unprivileged and under
+	// NO_NEW_PRIVS, so the untrusted library can never raise the hard limit.
+	args := make([]string, 0, 5+2*len(cfg.Properties)+1)
+	args = append(args, "/pryon_stream")
+	if !cfg.NoMemoryLimit && cfg.MemoryLimitBytes > 0 {
+		args = append(args, "-A", strconv.FormatUint(cfg.MemoryLimitBytes, 10))
+	}
+	args = append(args, "-m", cfg.Manifest)
 	for _, prop := range cfg.Properties {
 		args = append(args, "-p", prop)
 	}
@@ -64,94 +178,124 @@ func ExecChild() error {
 		"ANDROID_DATA=/nonexistent",
 		"PATH=/system/bin",
 	}
+	if cfg.Trace {
+		env = append(env, "VENDORWAKE_TRACE=1")
+	}
+
+	// Pre-format post-seccomp trace lines so no Go heap allocations happen
+	// after installSeccompFilter.
+	var step15Trace, step16Trace []byte
+	if cfg.Trace {
+		step15Trace = []byte("vendor-wake: step 15 seccomp ok\n")
+		step16Trace = []byte(fmt.Sprintf("vendor-wake: step 16 pre-exec ok (%s)\n", formatRlimitsSummary(cfg)))
+	}
 
 	// 1. Detach into a private mount namespace. This step is mandatory and
 	// never retried without CLONE_NEWNS.
-	if err := unix.Unshare(unix.CLONE_NEWNS); err != nil {
+	if err := ops.unshare(unix.CLONE_NEWNS); err != nil {
 		return fmt.Errorf("unshare(CLONE_NEWNS): %w", err)
 	}
+	traceStep(1, "unshare-mnt")
 
 	// 2. Make / recursively private so mount changes never propagate to the host.
-	if err := unix.Mount("", "/", "", unix.MS_REC|unix.MS_PRIVATE, ""); err != nil {
+	if err := ops.mount("", "/", "", unix.MS_REC|unix.MS_PRIVATE, ""); err != nil {
 		return fmt.Errorf("make / recursively private: %w", err)
 	}
+	traceStep(2, "mount-private")
 
 	// 3. Mount a small tmpfs at the fixed sandbox root directory.
-	if err := unix.Mount("tmpfs", cfg.RootDir, "tmpfs", unix.MS_NOSUID, "size=1m,mode=0755"); err != nil {
+	if err := ops.mount("tmpfs", cfg.RootDir, "tmpfs", unix.MS_NOSUID, "size=1m,mode=0755"); err != nil {
 		return fmt.Errorf("mount tmpfs at %s: %w", cfg.RootDir, err)
 	}
+	traceStep(3, "mount-tmpfs")
 
 	// 4. Bind-mount <store>/vendor-wake/system read-only, nosuid, nodev at
 	// root/system via an O_PATH|O_NOFOLLOW fd so a swapped symlink cannot
 	// redirect the bind.
 	dstSystem := filepath.Join(cfg.RootDir, "system")
-	if err := os.Mkdir(dstSystem, 0o755); err != nil {
+	if err := ops.mkdir(dstSystem, 0o755); err != nil {
 		return fmt.Errorf("mkdir %s: %w", dstSystem, err)
 	}
-	if err := os.Chmod(dstSystem, 0o755); err != nil {
+	if err := ops.chmod(dstSystem, 0o755); err != nil {
 		return fmt.Errorf("chmod %s: %w", dstSystem, err)
 	}
-	if err := bindMountNoFollow(cfg.StoreSystem, dstSystem, true); err != nil {
+	if err := ops.bindMountNoFollow(cfg.StoreSystem, dstSystem, true); err != nil {
 		return err
 	}
+	traceStep(4, "bind-system")
 
 	// 5. Bind-mount the helper binary read-only, nosuid, nodev at
 	// root/pryon_stream via an O_PATH|O_NOFOLLOW fd.
 	dstHelper := filepath.Join(cfg.RootDir, "pryon_stream")
-	mountFile, err := os.OpenFile(dstHelper, os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0o555)
-	if err != nil {
+	if err := ops.createEmptyFile(dstHelper, 0o555); err != nil {
 		return fmt.Errorf("create mount point %s: %w", dstHelper, err)
 	}
-	if err := mountFile.Close(); err != nil {
-		return fmt.Errorf("close mount point %s: %w", dstHelper, err)
-	}
-	if err := bindMountNoFollow(cfg.HelperPath, dstHelper, false); err != nil {
+	if err := ops.bindMountNoFollow(cfg.HelperPath, dstHelper, false); err != nil {
 		return err
 	}
+	traceStep(5, "bind-helper")
 
 	// 6. Create root/dev containing only null (1,3) and urandom (1,9) with mode 0666.
 	dstDev := filepath.Join(cfg.RootDir, "dev")
-	if err := os.Mkdir(dstDev, 0o755); err != nil {
+	if err := ops.mkdir(dstDev, 0o755); err != nil {
 		return fmt.Errorf("mkdir %s: %w", dstDev, err)
 	}
-	if err := os.Chmod(dstDev, 0o755); err != nil {
+	if err := ops.chmod(dstDev, 0o755); err != nil {
 		return fmt.Errorf("chmod %s: %w", dstDev, err)
 	}
-	if err := makeCharDevice(filepath.Join(dstDev, "null"), 1, 3); err != nil {
+	if err := ops.makeCharDevice(filepath.Join(dstDev, "null"), 1, 3); err != nil {
 		return err
 	}
-	if err := makeCharDevice(filepath.Join(dstDev, "urandom"), 1, 9); err != nil {
+	if err := ops.makeCharDevice(filepath.Join(dstDev, "urandom"), 1, 9); err != nil {
 		return err
 	}
+	// A fake /proc holding only self/exe, a link to the helper: the unit's own bionic linker stats and
+	// reads /proc/self/exe at start and stops before main without it (seen on the Dot 3's Fire OS 6
+	// linker), while a real procfs would show the helper the whole device (no PID namespace on the
+	// 4.4 kernels). It is part of the read-only tmpfs root: nothing else is there.
+	dstProcSelf := filepath.Join(cfg.RootDir, "proc", "self")
+	if err := ops.mkdir(filepath.Join(cfg.RootDir, "proc"), 0o555); err != nil {
+		return fmt.Errorf("mkdir proc: %w", err)
+	}
+	if err := ops.mkdir(dstProcSelf, 0o555); err != nil {
+		return fmt.Errorf("mkdir proc/self: %w", err)
+	}
+	if err := ops.symlink("/pryon_stream", filepath.Join(dstProcSelf, "exe")); err != nil {
+		return fmt.Errorf("symlink proc/self/exe: %w", err)
+	}
+	traceStep(6, "mknod-dev")
 
 	// 7. Remount the tmpfs root read-only and nosuid (without MS_NODEV so /dev/null
 	// and /dev/urandom remain usable inside the chroot).
-	if err := unix.Mount("", cfg.RootDir, "", unix.MS_REMOUNT|unix.MS_RDONLY|unix.MS_NOSUID, ""); err != nil {
+	if err := ops.mount("", cfg.RootDir, "", unix.MS_REMOUNT|unix.MS_RDONLY|unix.MS_NOSUID, ""); err != nil {
 		return fmt.Errorf("remount tmpfs %s read-only: %w", cfg.RootDir, err)
 	}
+	traceStep(7, "remount-ro")
 
 	// 8. Mark the helper as first to be killed under memory pressure (while /proc
 	// is still visible and before dropping privileges) and lower its CPU priority
 	// to nice 10 so it yields to real-time audio and UI work.
-	if err := os.WriteFile("/proc/self/oom_score_adj", []byte("1000\n"), 0); err != nil {
+	if err := ops.writeOOMScoreAdj([]byte("1000\n")); err != nil {
 		return fmt.Errorf("write /proc/self/oom_score_adj: %w", err)
 	}
-	if err := unix.Setpriority(unix.PRIO_PROCESS, 0, helperNiceLevel); err != nil {
+	if err := ops.setpriority(unix.PRIO_PROCESS, 0, helperNiceLevel); err != nil {
 		return fmt.Errorf("setpriority(nice=%d): %w", helperNiceLevel, err)
 	}
+	traceStep(8, "oom-nice")
 
 	// 9. Enter private network, IPC, and UTS namespaces where the kernel supports
 	// them; older Amazon 3.18/4.4/4.9 kernels omit some namespaces and rely on
 	// the seccomp allow-list instead.
-	if err := unshareOptional("netns", unix.CLONE_NEWNET, true); err != nil {
+	if err := unshareOptional(ops, "netns", unix.CLONE_NEWNET, true); err != nil {
 		return err
 	}
-	if err := unshareOptional("ipcns", unix.CLONE_NEWIPC, false); err != nil {
+	if err := unshareOptional(ops, "ipcns", unix.CLONE_NEWIPC, false); err != nil {
 		return err
 	}
-	if err := unshareOptional("utsns", unix.CLONE_NEWUTS, false); err != nil {
+	if err := unshareOptional(ops, "utsns", unix.CLONE_NEWUTS, false); err != nil {
 		return err
 	}
+	traceStep(9, "unshare-opt")
 
 	// 10. Chroot into the prepared root and move working directory to /.
 	// Intentionally do NOT mount /proc inside the chroot: exposing procfs
@@ -160,66 +304,83 @@ func ExecChild() error {
 	// libpryon.so needs it. All setup steps that touch /proc (/proc/self/fd/N
 	// for O_PATH bind mounts and /proc/self/oom_score_adj) complete before
 	// this chroot.
-	if err := unix.Chroot(cfg.RootDir); err != nil {
+	//
+	// Bionic linker note: the unit's /system/bin/linker stats and reads
+	// /proc/self/exe at start and fails without it, so step 6 puts a fake
+	// /proc/self/exe (a link to /pryon_stream) in the root; a real procfs is
+	// never mounted. /dev/__properties__ missing reads as no properties.
+	if err := ops.chroot(cfg.RootDir); err != nil {
 		return fmt.Errorf("chroot(%s): %w", cfg.RootDir, err)
 	}
-	if err := unix.Chdir("/"); err != nil {
+	if err := ops.chdir("/"); err != nil {
 		return fmt.Errorf("chdir(/): %w", err)
 	}
+	traceStep(10, "chroot")
 
-	// 11. Apply resource limits before dropping privileges.
-	if err := applyResourceLimits(cfg); err != nil {
+	// 11. Apply resource limits before dropping privileges (RLIMIT_AS is
+	// applied by pryon_stream itself via -A after execve).
+	if err := applyResourceLimits(cfg, ops); err != nil {
 		return err
 	}
+	traceStep(11, "rlimits")
 
 	// 12. Drop supplementary groups, GID, and UID, then verify real and effective IDs.
-	if err := unix.Setgroups([]int{}); err != nil {
+	if err := ops.setgroups([]int{}); err != nil {
 		return fmt.Errorf("setgroups(empty): %w", err)
 	}
-	if err := unix.Setgid(cfg.GID); err != nil {
+	if err := ops.setgid(cfg.GID); err != nil {
 		return fmt.Errorf("setgid(%d): %w", cfg.GID, err)
 	}
-	if err := unix.Setuid(cfg.UID); err != nil {
+	if err := ops.setuid(cfg.UID); err != nil {
 		return fmt.Errorf("setuid(%d): %w", cfg.UID, err)
 	}
-	if got := unix.Getuid(); got != cfg.UID {
+	if got := ops.getuid(); got != cfg.UID {
 		return fmt.Errorf("uid verification failed: got %d, want %d", got, cfg.UID)
 	}
-	if got := unix.Geteuid(); got != cfg.UID {
+	if got := ops.geteuid(); got != cfg.UID {
 		return fmt.Errorf("euid verification failed: got %d, want %d", got, cfg.UID)
 	}
-	if got := unix.Getgid(); got != cfg.GID {
+	if got := ops.getgid(); got != cfg.GID {
 		return fmt.Errorf("gid verification failed: got %d, want %d", got, cfg.GID)
 	}
-	if got := unix.Getegid(); got != cfg.GID {
+	if got := ops.getegid(); got != cfg.GID {
 		return fmt.Errorf("egid verification failed: got %d, want %d", got, cfg.GID)
 	}
+	traceStep(12, "drop-privs")
 
 	// 13. Arm PR_SET_PDEATHSIG(SIGKILL) AFTER setuid because changing credentials
 	// clears the parent-death signal, then verify the parent is still alive so
 	// we cannot survive if the parent exited before prctl ran.
-	if err := unix.Prctl(unix.PR_SET_PDEATHSIG, uintptr(unix.SIGKILL), 0, 0, 0); err != nil {
+	if err := ops.prctl(unix.PR_SET_PDEATHSIG, uintptr(unix.SIGKILL), 0, 0, 0); err != nil {
 		return fmt.Errorf("prctl(PR_SET_PDEATHSIG): %w", err)
 	}
-	if err := verifyParentAlive(cfg.ParentPID); err != nil {
+	if err := ops.verifyParentAlive(cfg.ParentPID); err != nil {
 		return err
 	}
+	traceStep(13, "pdeathsig")
 
 	// 14. Prevent regaining privileges across execve and enable unprivileged seccomp.
-	if err := unix.Prctl(unix.PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0); err != nil {
+	if err := ops.prctl(unix.PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0); err != nil {
 		return fmt.Errorf("prctl(PR_SET_NO_NEW_PRIVS): %w", err)
 	}
+	traceStep(14, "no-new-privs")
 
 	// 15. Install the 32-bit ARM seccomp-bpf allow-list filter.
 	if cfg.SeccompLog {
-		fmt.Fprintln(os.Stderr, "vendor-wake: WARNING: seccomp log-only mode enabled (VENDORWAKE_SECCOMP_LOG=1); disallowed syscalls will be logged and allowed")
+		ops.writeStderr([]byte("vendor-wake: WARNING: seccomp log-only mode enabled (VENDORWAKE_SECCOMP_LOG=1); disallowed syscalls will be logged and allowed\n"))
 	}
-	if err := installSeccompFilter(cfg.SeccompLog); err != nil {
+	if err := ops.installSeccompFilter(cfg.SeccompLog); err != nil {
 		return err
+	}
+	if len(step15Trace) > 0 {
+		ops.writeStderr(step15Trace)
 	}
 
 	// 16. Replace this process with the sandboxed bionic helper.
-	if err := unix.Exec("/pryon_stream", args, env); err != nil {
+	if len(step16Trace) > 0 {
+		ops.writeStderr(step16Trace)
+	}
+	if err := ops.exec("/pryon_stream", args, env); err != nil {
 		return fmt.Errorf("exec /pryon_stream: %w", err)
 	}
 	return errors.New("exec /pryon_stream returned unexpectedly")
@@ -265,15 +426,15 @@ func bindMountNoFollow(src, dst string, expectDir bool) error {
 	return nil
 }
 
-func unshareOptional(name string, flag int, allowOpNotSupp bool) error {
-	if err := unix.Unshare(flag); err != nil {
+func unshareOptional(ops childOps, name string, flag int, allowOpNotSupp bool) error {
+	if err := ops.unshare(flag); err != nil {
 		if errors.Is(err, unix.EINVAL) || errors.Is(err, unix.ENOSYS) || (allowOpNotSupp && errors.Is(err, unix.EOPNOTSUPP)) {
-			fmt.Fprintf(os.Stderr, "vendor-wake: %s unavailable (%v); continuing\n", name, err)
+			ops.writeStderr([]byte(fmt.Sprintf("vendor-wake: %s unavailable (%v); continuing\n", name, err)))
 			return nil
 		}
 		return fmt.Errorf("unshare(%s): %w", name, err)
 	}
-	fmt.Fprintf(os.Stderr, "vendor-wake: %s enabled\n", name)
+	ops.writeStderr([]byte(fmt.Sprintf("vendor-wake: %s enabled\n", name)))
 	return nil
 }
 
@@ -309,13 +470,17 @@ func makeCharDevice(devPath string, major, minor uint32) error {
 	return nil
 }
 
-func applyResourceLimits(cfg ChildConfig) error {
-	limits := []struct {
-		name string
-		res  int
-		rlim unix.Rlimit
-	}{
-		{"RLIMIT_AS", unix.RLIMIT_AS, unix.Rlimit{Cur: cfg.MemoryLimitBytes, Max: cfg.MemoryLimitBytes}},
+type rlimitSpec struct {
+	name string
+	res  int
+	rlim unix.Rlimit
+}
+
+func launcherResourceLimits(cfg ChildConfig) []rlimitSpec {
+	// RLIMIT_AS is intentionally omitted here and applied inside pryon_stream
+	// via -A <bytes> after execve so the Go launcher's own virtual address
+	// reservation cannot trigger a kernel SIGKILL during execve.
+	limits := []rlimitSpec{
 		{"RLIMIT_NOFILE", unix.RLIMIT_NOFILE, unix.Rlimit{Cur: DefaultNofileLimit, Max: DefaultNofileLimit}},
 		{"RLIMIT_NPROC", unix.RLIMIT_NPROC, unix.Rlimit{Cur: DefaultNprocLimit, Max: DefaultNprocLimit}},
 		{"RLIMIT_CORE", unix.RLIMIT_CORE, unix.Rlimit{Cur: 0, Max: 0}},
@@ -330,17 +495,38 @@ func applyResourceLimits(cfg ChildConfig) error {
 		if cfg.CPULimitSeconds > math.MaxUint64-60 {
 			cpuHard = math.MaxUint64
 		}
-		limits = append(limits, struct {
-			name string
-			res  int
-			rlim unix.Rlimit
-		}{"RLIMIT_CPU", unix.RLIMIT_CPU, unix.Rlimit{Cur: cfg.CPULimitSeconds, Max: cpuHard}})
+		limits = append(limits, rlimitSpec{
+			name: "RLIMIT_CPU",
+			res:  unix.RLIMIT_CPU,
+			rlim: unix.Rlimit{Cur: cfg.CPULimitSeconds, Max: cpuHard},
+		})
 	}
-	for _, item := range limits {
+	return limits
+}
+
+func applyResourceLimits(cfg ChildConfig, ops childOps) error {
+	for _, item := range launcherResourceLimits(cfg) {
 		r := item.rlim
-		if err := unix.Setrlimit(item.res, &r); err != nil {
+		if err := ops.setrlimit(item.res, &r); err != nil {
 			return fmt.Errorf("setrlimit(%s): %w", item.name, err)
 		}
 	}
 	return nil
+}
+
+func formatRlimitsSummary(cfg ChildConfig) string {
+	cpu := "unset"
+	if cfg.CPULimitSeconds > 0 {
+		cpuHard := cfg.CPULimitSeconds + 60
+		if cfg.CPULimitSeconds > math.MaxUint64-60 {
+			cpuHard = math.MaxUint64
+		}
+		cpu = fmt.Sprintf("%d/%d", cfg.CPULimitSeconds, cpuHard)
+	}
+	helperAS := "unset"
+	if !cfg.NoMemoryLimit && cfg.MemoryLimitBytes > 0 {
+		helperAS = strconv.FormatUint(cfg.MemoryLimitBytes, 10)
+	}
+	return fmt.Sprintf("nofile=%d nproc=%d core=0 fsize=0 cpu=%s helper_as=%s",
+		DefaultNofileLimit, DefaultNprocLimit, cpu, helperAS)
 }

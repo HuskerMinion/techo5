@@ -181,9 +181,12 @@ func TestChildConfigEncodeDecode(t *testing.T) {
 	if cc.Manifest != "/system/local/models/keyword/en-US/ALEXA/pryon.manifest" {
 		t.Errorf("default Manifest = %q", cc.Manifest)
 	}
-	if cc.MemoryLimitBytes != DefaultMemoryLimitBytes || cc.CPULimitSeconds != 0 {
-		t.Errorf("default limits = (%d, %d), want (%d, 0)",
-			cc.MemoryLimitBytes, cc.CPULimitSeconds, DefaultMemoryLimitBytes)
+	if DefaultMemoryLimitBytes != 512*1024*1024 {
+		t.Errorf("DefaultMemoryLimitBytes = %d, want 512 MiB", DefaultMemoryLimitBytes)
+	}
+	if cc.MemoryLimitBytes != DefaultMemoryLimitBytes || cc.CPULimitSeconds != 0 || cc.NoMemoryLimit {
+		t.Errorf("default limits = (%d, %d, noMem=%v), want (%d, 0, false)",
+			cc.MemoryLimitBytes, cc.CPULimitSeconds, cc.NoMemoryLimit, DefaultMemoryLimitBytes)
 	}
 
 	wire, err := EncodeChildConfig(cc)
@@ -221,6 +224,7 @@ func TestChildConfigPipeRoundTrip(t *testing.T) {
 		CPULimitSeconds:  30,
 		Properties:       []string{"AudioPlayerState=1"},
 		Verbose:          true,
+		Trace:            true,
 		SeccompLog:       true,
 	}
 	cc, err := cfg.ToChildConfig()
@@ -265,8 +269,10 @@ func TestChildConfigPipeRoundTrip(t *testing.T) {
 		decoded.GID != cc.GID ||
 		decoded.ParentPID != cc.ParentPID ||
 		decoded.MemoryLimitBytes != cc.MemoryLimitBytes ||
+		decoded.NoMemoryLimit != cc.NoMemoryLimit ||
 		decoded.CPULimitSeconds != cc.CPULimitSeconds ||
 		decoded.Verbose != cc.Verbose ||
+		decoded.Trace != cc.Trace ||
 		decoded.SeccompLog != cc.SeccompLog ||
 		!slices.Equal(decoded.Properties, cc.Properties) {
 		t.Errorf("pipe round-trip mismatch:\n got: %+v\nwant: %+v", decoded, cc)
@@ -339,6 +345,21 @@ func TestChildConfigValidationRejectsUnsafe(t *testing.T) {
 			rawJSON: `{"store_system":"/s/vendor-wake/system","helper_path":"/h","manifest":"/system/m","root_dir":"/run/vw","uid":1990,"gid":1990,"parent_pid":100,"memory_limit_bytes":1024}{}`,
 			wantErr: "trailing data",
 		},
+		{
+			name:    "memory_limit_bytes zero without no_memory_limit rejected",
+			rawJSON: `{"store_system":"/s/vendor-wake/system","helper_path":"/h","manifest":"/system/m","root_dir":"/run/vw","uid":1990,"gid":1990,"parent_pid":100,"memory_limit_bytes":0}`,
+			wantErr: "memory_limit_bytes must be > 0",
+		},
+		{
+			name:    "memory_limit_bytes nonzero with no_memory_limit rejected",
+			rawJSON: `{"store_system":"/s/vendor-wake/system","helper_path":"/h","manifest":"/system/m","root_dir":"/run/vw","uid":1990,"gid":1990,"parent_pid":100,"memory_limit_bytes":1024,"no_memory_limit":true}`,
+			wantErr: "memory_limit_bytes must be 0 when no_memory_limit is set",
+		},
+		{
+			name:    "memory_limit_bytes above 32-bit rlim_t max rejected",
+			rawJSON: `{"store_system":"/s/vendor-wake/system","helper_path":"/h","manifest":"/system/m","root_dir":"/run/vw","uid":1990,"gid":1990,"parent_pid":100,"memory_limit_bytes":4294967296}`,
+			wantErr: "exceeds maximum",
+		},
 	}
 
 	for _, tc := range tests {
@@ -372,6 +393,66 @@ func TestChildConfigValidationRejectsUnsafe(t *testing.T) {
 			t.Fatalf("UID/GID=%d unexpectedly rejected: %v", id, err)
 		}
 	}
+}
+
+func TestChildConfigTraceAndNoMemoryLimit(t *testing.T) {
+	t.Run("VENDORWAKE_TRACE env enables trace", func(t *testing.T) {
+		t.Setenv("VENDORWAKE_TRACE", "1")
+		cc, err := (Config{
+			Store:      "/data/misc/techo5",
+			HelperPath: DefaultHelperPath,
+			UID:        DefaultUID,
+			GID:        DefaultGID,
+		}).ToChildConfig()
+		if err != nil {
+			t.Fatalf("ToChildConfig failed: %v", err)
+		}
+		if !cc.Trace {
+			t.Fatal("cc.Trace = false when VENDORWAKE_TRACE=1, want true")
+		}
+	})
+
+	t.Run("NoMemoryLimit round-trip", func(t *testing.T) {
+		t.Setenv("VENDORWAKE_TRACE", "")
+		cc, err := (Config{
+			Store:         "/data/misc/techo5",
+			HelperPath:    DefaultHelperPath,
+			UID:           DefaultUID,
+			GID:           DefaultGID,
+			NoMemoryLimit: true,
+		}).ToChildConfig()
+		if err != nil {
+			t.Fatalf("ToChildConfig(NoMemoryLimit) failed: %v", err)
+		}
+		if !cc.NoMemoryLimit || cc.MemoryLimitBytes != 0 {
+			t.Fatalf("got NoMemoryLimit=%v MemoryLimitBytes=%d, want true and 0", cc.NoMemoryLimit, cc.MemoryLimitBytes)
+		}
+		wire, err := EncodeChildConfig(cc)
+		if err != nil {
+			t.Fatalf("EncodeChildConfig failed: %v", err)
+		}
+		decoded, err := DecodeChildConfig(bytes.NewReader(wire))
+		if err != nil {
+			t.Fatalf("DecodeChildConfig failed: %v", err)
+		}
+		if !decoded.NoMemoryLimit || decoded.MemoryLimitBytes != 0 {
+			t.Fatalf("decoded NoMemoryLimit=%v MemoryLimitBytes=%d, want true and 0", decoded.NoMemoryLimit, decoded.MemoryLimitBytes)
+		}
+	})
+
+	t.Run("NoMemoryLimit with nonzero MemoryLimitBytes rejected", func(t *testing.T) {
+		_, err := (Config{
+			Store:            "/data/misc/techo5",
+			HelperPath:       DefaultHelperPath,
+			UID:              DefaultUID,
+			GID:              DefaultGID,
+			NoMemoryLimit:    true,
+			MemoryLimitBytes: 128 * 1024 * 1024,
+		}).ToChildConfig()
+		if err == nil || !strings.Contains(err.Error(), "memory_limit_bytes must be 0") {
+			t.Fatalf("expected conflict error, got %v", err)
+		}
+	})
 }
 
 // buildTestWAV assembles a minimal RIFF/WAVE byte slice for WAV parser tests.

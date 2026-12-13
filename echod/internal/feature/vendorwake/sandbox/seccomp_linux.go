@@ -18,7 +18,11 @@ const (
 	seccompDataNrOff   uint32 = 0  // offsetof(struct seccomp_data, nr)
 	seccompDataArchOff uint32 = 4  // offsetof(struct seccomp_data, arch)
 	seccompDataArg0Lo  uint32 = 16 // offsetof(struct seccomp_data, args[0]) on little-endian ARM
+	seccompDataArg1Lo  uint32 = 24 // offsetof(struct seccomp_data, args[1]) on little-endian ARM
 	seccompDataArg2Lo  uint32 = 32 // offsetof(struct seccomp_data, args[2]) on little-endian ARM
+
+	// armRlimitAS is RLIMIT_AS from linux/resource.h (asm-generic: 9).
+	armRlimitAS uint32 = 9
 
 	// seccompGetActionAvail is SECCOMP_GET_ACTION_AVAIL from linux/seccomp.h
 	// (Linux 4.14+). Older kernels return EINVAL or ENOSYS.
@@ -111,7 +115,8 @@ const (
 	armSysSchedGetaffinity  uint32 = 242
 	armSysRseq              uint32 = 398
 
-	// System and resource limit queries.
+	// System and resource limit queries and self RLIMIT_AS lowering.
+	armSysSetrlimit  uint32 = 75
 	armSysSysinfo    uint32 = 116
 	armSysUname      uint32 = 122
 	armSysUgetrlimit uint32 = 191
@@ -275,8 +280,13 @@ var armAllowedSyscalls = []armSyscallEntry{
 //  3. For clone, allow only thread creation (CLONE_THREAD and CLONE_VM both
 //     set, and no CLONE_NEW* bits set); deny process forks and new namespaces.
 //  4. For prctl, allow only PR_SET_NAME, PR_GET_NAME, and PR_SET_VMA.
-//  5. For prlimit64(pid, resource, new_limit, old_limit), allow only when
-//     args[2] (new_limit) is NULL (read-only query).
+//  5. For prlimit64(pid, resource, new_limit, old_limit), allow read-only
+//     queries (args[2] == NULL) and self RLIMIT_AS updates (args[0] == 0 and
+//     args[1] == RLIMIT_AS). For setrlimit(resource, rlim), allow RLIMIT_AS
+//     only. pryon_stream uses this before dlopen to apply -A <bytes> (lowering
+//     both soft and hard RLIMIT_AS); because the helper runs unprivileged with
+//     NO_NEW_PRIVS and no CAP_SYS_RESOURCE, the kernel forbids raising the
+//     hard limit back up afterward.
 //  6. For rseq, return SECCOMP_RET_ERRNO|ENOSYS so libc cleanly disables it.
 //  7. Default to SECCOMP_RET_ERRNO|EPERM (or SECCOMP_RET_LOG when logOnly is
 //     true for the root-only vendorwake-exec test debug mode on Linux 4.14+).
@@ -300,21 +310,22 @@ func buildSeccompFilter(logOnly bool) []unix.SockFilter {
 	//   [4..4+nAllowed-1] unconditional allow checks -> jump to allowIdx
 	//   [c+0..c+4]        clone check (CLONE_THREAD && CLONE_VM && !CLONE_NEW*)
 	//   [c+5..c+9]        prctl check (PR_SET_NAME / PR_GET_NAME / PR_SET_VMA)
-	//   [c+10..c+12]      prlimit64 check (args[2] new_limit == NULL)
-	//   [c+13]            rseq -> enosysIdx, else denyIdx
-	//   [c+14]            RET ALLOW
-	//   [c+15]            RET ERRNO|ENOSYS
-	//   [c+16]            RET defaultRet (ERRNO|EPERM or LOG)
+	//   [c+10..c+16]      prlimit64 check (new_limit == NULL || (pid == 0 && resource == RLIMIT_AS))
+	//   [c+17..c+19]      setrlimit check (resource == RLIMIT_AS)
+	//   [c+20]            rseq -> enosysIdx, else denyIdx
+	//   [c+21]            RET ALLOW
+	//   [c+22]            RET ERRNO|ENOSYS
+	//   [c+23]            RET defaultRet (ERRNO|EPERM or LOG)
 	c := 4 + nAllowed
-	allowIdx := c + 14
-	enosysIdx := c + 15
-	denyIdx := c + 16
+	allowIdx := c + 21
+	enosysIdx := c + 22
+	denyIdx := c + 23
 
 	if allowIdx-5 > 255 {
 		panic("seccomp allow-list exceeds classic BPF 8-bit jump offset")
 	}
 
-	filter := make([]unix.SockFilter, 0, c+17)
+	filter := make([]unix.SockFilter, 0, c+24)
 	filter = append(filter,
 		unix.SockFilter{Code: ldW, K: seccompDataArchOff},
 		unix.SockFilter{Code: jmpEQ, Jt: 1, Jf: 0, K: auditArchARM},
@@ -354,16 +365,29 @@ func buildSeccompFilter(logOnly bool) []unix.SockFilter {
 	)
 
 	// Conditional check for prlimit64(pid, resource, new_limit, old_limit):
-	// allow only read-only queries where args[2] (new_limit) is NULL.
+	// allow read-only queries (new_limit == NULL) and self RLIMIT_AS updates
+	// (pid == 0 && resource == RLIMIT_AS) so pryon_stream can lower RLIMIT_AS
+	// before dlopen; the kernel blocks unprivileged hard-limit increases.
 	filter = append(filter,
-		unix.SockFilter{Code: jmpEQ, Jt: 0, Jf: 2, K: armSysPrlimit64},
+		unix.SockFilter{Code: jmpEQ, Jt: 0, Jf: 6, K: armSysPrlimit64},
 		unix.SockFilter{Code: ldW, K: seccompDataArg2Lo},
-		unix.SockFilter{Code: jmpEQ, Jt: uint8(allowIdx - (c + 13)), Jf: uint8(denyIdx - (c + 13)), K: 0},
+		unix.SockFilter{Code: jmpEQ, Jt: uint8(allowIdx - (c + 13)), Jf: 0, K: 0},
+		unix.SockFilter{Code: ldW, K: seccompDataArg0Lo},
+		unix.SockFilter{Code: jmpEQ, Jt: 0, Jf: uint8(denyIdx - (c + 15)), K: 0},
+		unix.SockFilter{Code: ldW, K: seccompDataArg1Lo},
+		unix.SockFilter{Code: jmpEQ, Jt: uint8(allowIdx - (c + 17)), Jf: uint8(denyIdx - (c + 17)), K: armRlimitAS},
+	)
+
+	// Conditional check for setrlimit(resource, rlim): allow RLIMIT_AS only.
+	filter = append(filter,
+		unix.SockFilter{Code: jmpEQ, Jt: 0, Jf: 2, K: armSysSetrlimit},
+		unix.SockFilter{Code: ldW, K: seccompDataArg0Lo},
+		unix.SockFilter{Code: jmpEQ, Jt: uint8(allowIdx - (c + 20)), Jf: uint8(denyIdx - (c + 20)), K: armRlimitAS},
 	)
 
 	// rseq returns ENOSYS so libc cleanly disables restartable sequences.
 	filter = append(filter,
-		unix.SockFilter{Code: jmpEQ, Jt: uint8(enosysIdx - (c + 14)), Jf: uint8(denyIdx - (c + 14)), K: armSysRseq},
+		unix.SockFilter{Code: jmpEQ, Jt: uint8(enosysIdx - (c + 21)), Jf: uint8(denyIdx - (c + 21)), K: armSysRseq},
 	)
 
 	// Terminal allow, ENOSYS, and default deny/log returns.

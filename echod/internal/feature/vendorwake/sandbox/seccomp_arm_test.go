@@ -32,6 +32,7 @@ func TestARMSyscallNumbersMatchUnix(t *testing.T) {
 		{"getegid", armSysGetegid, unix.SYS_GETEGID},
 		{"fcntl", armSysFcntl, unix.SYS_FCNTL},
 		{"getppid", armSysGetppid, unix.SYS_GETPPID},
+		{"setrlimit", armSysSetrlimit, unix.SYS_SETRLIMIT},
 		{"gettimeofday", armSysGettimeofday, unix.SYS_GETTIMEOFDAY},
 		{"munmap", armSysMunmap, unix.SYS_MUNMAP},
 		{"getpriority", armSysGetpriority, unix.SYS_GETPRIORITY},
@@ -105,5 +106,8 @@ func TestARMSyscallNumbersMatchUnix(t *testing.T) {
 		if tc.got != tc.want {
 			t.Errorf("%s: constant %d != unix.SYS %d", tc.name, tc.got, tc.want)
 		}
+	}
+	if armRlimitAS != unix.RLIMIT_AS {
+		t.Errorf("armRlimitAS = %d, want unix.RLIMIT_AS (%d)", armRlimitAS, unix.RLIMIT_AS)
 	}
 }

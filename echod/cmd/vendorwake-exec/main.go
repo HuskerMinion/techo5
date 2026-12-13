@@ -54,34 +54,50 @@ func printUsage(w io.Writer) {
 	fmt.Fprintln(w, "  vendorwake-exec")
 	fmt.Fprintln(w, "      Internal sandbox launcher (reads config from inherited fd 3, execs /pryon_stream).")
 	fmt.Fprintln(w, "")
-	fmt.Fprintln(w, "  vendorwake-exec test --store DIR --wav FILE [--helper PATH] [--locale LOCALE] [--uid UID] [--verbose]")
+	fmt.Fprintln(w, "  vendorwake-exec test --store DIR --wav FILE [--helper PATH] [--locale LOCALE] [--uid UID] [--as-limit-mb MB] [--trace] [--verbose]")
 	fmt.Fprintln(w, "      Stream a 16 kHz mono 16-bit PCM WAV file through the sandboxed Pryon helper.")
 }
 
-func runTest(args []string, stdout, stderr io.Writer) error {
+type testOptions struct {
+	storeDir         string
+	helperPath       string
+	execPath         string
+	wavPath          string
+	locale           string
+	uid              int
+	memoryLimitBytes uint64
+	noMemoryLimit    bool
+	verbose          bool
+	trace            bool
+	seccompLog       bool
+}
+
+const (
+	defaultASLimitMB = int(sandbox.DefaultMemoryLimitBytes / (1024 * 1024))
+	maxASLimitMB     = int(sandbox.MaxMemoryLimitBytes / (1024 * 1024))
+)
+
+func parseTestFlags(args []string, stderr io.Writer) (testOptions, error) {
 	fs := flag.NewFlagSet("vendorwake-exec test", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 
 	var (
-		storeDir   string
-		helperPath string
-		execPath   string
-		wavPath    string
-		locale     string
-		uid        int
-		verbose    bool
+		opts      testOptions
+		asLimitMB int
 	)
 
-	fs.StringVar(&storeDir, "store", "", "store directory containing vendor-wake/ (required)")
-	fs.StringVar(&helperPath, "helper", sandbox.DefaultHelperPath, "path to the shipped pryon_stream binary")
-	fs.StringVar(&execPath, "exec", "", "path to vendorwake-exec binary (defaults to this executable)")
-	fs.StringVar(&wavPath, "wav", "", "path to a 16 kHz mono 16-bit PCM WAV file (required)")
-	fs.StringVar(&locale, "locale", "en-US", "keyword model locale inside vendor-wake/")
-	fs.IntVar(&uid, "uid", sandbox.DefaultUID, fmt.Sprintf("unprivileged numeric UID/GID for the sandboxed helper (%d-%d)", sandbox.ReservedUIDMin, sandbox.ReservedUIDMax))
-	fs.BoolVar(&verbose, "verbose", false, "forward Pryon library logs to stderr")
+	fs.StringVar(&opts.storeDir, "store", "", "store directory containing vendor-wake/ (required)")
+	fs.StringVar(&opts.helperPath, "helper", sandbox.DefaultHelperPath, "path to the shipped pryon_stream binary")
+	fs.StringVar(&opts.execPath, "exec", "", "path to vendorwake-exec binary (defaults to this executable)")
+	fs.StringVar(&opts.wavPath, "wav", "", "path to a 16 kHz mono 16-bit PCM WAV file (required)")
+	fs.StringVar(&opts.locale, "locale", "en-US", "keyword model locale inside vendor-wake/")
+	fs.IntVar(&opts.uid, "uid", sandbox.DefaultUID, fmt.Sprintf("unprivileged numeric UID/GID for the sandboxed helper (%d-%d)", sandbox.ReservedUIDMin, sandbox.ReservedUIDMax))
+	fs.IntVar(&asLimitMB, "as-limit-mb", defaultASLimitMB, fmt.Sprintf("RLIMIT_AS cap in MiB for pryon_stream (0 = no RLIMIT_AS, max %d)", maxASLimitMB))
+	fs.BoolVar(&opts.trace, "trace", false, "enable sandbox launcher and helper step tracing on stderr (also VENDORWAKE_TRACE=1)")
+	fs.BoolVar(&opts.verbose, "verbose", false, "forward Pryon library logs to stderr")
 
 	fs.Usage = func() {
-		fmt.Fprintln(stderr, "Usage: vendorwake-exec test --store DIR --wav FILE [--helper PATH] [--locale LOCALE] [--uid UID] [--verbose]")
+		fmt.Fprintln(stderr, "Usage: vendorwake-exec test --store DIR --wav FILE [--helper PATH] [--locale LOCALE] [--uid UID] [--as-limit-mb MB] [--trace] [--verbose]")
 		fmt.Fprintln(stderr, "")
 		fmt.Fprintln(stderr, "Spawns the sandboxed pryon_stream helper using adopted files from --store,")
 		fmt.Fprintln(stderr, "streams a 16 kHz mono 16-bit PCM WAV file in 20 ms chunks faster than real time,")
@@ -95,24 +111,48 @@ func runTest(args []string, stdout, stderr io.Writer) error {
 	}
 
 	if err := fs.Parse(args); err != nil {
-		return err
+		return testOptions{}, err
 	}
 	if fs.NArg() > 0 {
-		return fmt.Errorf("unexpected positional arguments: %v", fs.Args())
+		return testOptions{}, fmt.Errorf("unexpected positional arguments: %v", fs.Args())
+	}
+	if opts.storeDir == "" {
+		return testOptions{}, errors.New("--store is required")
+	}
+	if opts.wavPath == "" {
+		return testOptions{}, errors.New("--wav is required")
+	}
+	if err := sandbox.ValidateReservedID("--uid", opts.uid); err != nil {
+		return testOptions{}, err
+	}
+	if asLimitMB < 0 {
+		return testOptions{}, fmt.Errorf("--as-limit-mb must be >= 0, got %d", asLimitMB)
+	}
+	if asLimitMB > maxASLimitMB {
+		return testOptions{}, fmt.Errorf("--as-limit-mb %d exceeds maximum %d", asLimitMB, maxASLimitMB)
+	}
+	if asLimitMB == 0 {
+		opts.noMemoryLimit = true
+		opts.memoryLimitBytes = 0
+	} else {
+		opts.memoryLimitBytes = uint64(asLimitMB) * 1024 * 1024
+	}
+
+	opts.trace = opts.trace || os.Getenv("VENDORWAKE_TRACE") == "1"
+	opts.seccompLog = os.Getenv("VENDORWAKE_SECCOMP_LOG") == "1"
+	return opts, nil
+}
+
+func runTest(args []string, stdout, stderr io.Writer) error {
+	opts, err := parseTestFlags(args, stderr)
+	if err != nil {
+		return err
 	}
 	if os.Geteuid() != 0 {
 		return errors.New("must be run as root to set up the sandbox")
 	}
-	if storeDir == "" {
-		return errors.New("--store is required")
-	}
-	if wavPath == "" {
-		return errors.New("--wav is required")
-	}
-	if err := sandbox.ValidateReservedID("--uid", uid); err != nil {
-		return err
-	}
 
+	execPath := opts.execPath
 	if execPath == "" {
 		if self, err := os.Executable(); err == nil && self != "" {
 			execPath = self
@@ -121,17 +161,16 @@ func runTest(args []string, stdout, stderr io.Writer) error {
 		}
 	}
 
-	seccompLog := os.Getenv("VENDORWAKE_SECCOMP_LOG") == "1"
-	if seccompLog {
+	if opts.seccompLog {
 		fmt.Fprintln(stderr, "warning: VENDORWAKE_SECCOMP_LOG=1 enabled; seccomp will log and allow unlisted syscalls")
 	}
 
-	manifest, err := sandbox.DefaultManifest(locale)
+	manifest, err := sandbox.DefaultManifest(opts.locale)
 	if err != nil {
 		return err
 	}
 
-	samples, err := sandbox.ReadWAVPCM16(wavPath)
+	samples, err := sandbox.ReadWAVPCM16(opts.wavPath)
 	if err != nil {
 		return err
 	}
@@ -140,14 +179,17 @@ func runTest(args []string, stdout, stderr io.Writer) error {
 	defer stop()
 
 	helper, err := sandbox.Spawn(ctx, sandbox.Config{
-		Store:      storeDir,
-		HelperPath: helperPath,
-		ExecPath:   execPath,
-		Manifest:   manifest,
-		UID:        uid,
-		GID:        uid,
-		Verbose:    verbose,
-		SeccompLog: seccompLog,
+		Store:            opts.storeDir,
+		HelperPath:       opts.helperPath,
+		ExecPath:         execPath,
+		Manifest:         manifest,
+		UID:              opts.uid,
+		GID:              opts.uid,
+		MemoryLimitBytes: opts.memoryLimitBytes,
+		NoMemoryLimit:    opts.noMemoryLimit,
+		Verbose:          opts.verbose,
+		Trace:            opts.trace,
+		SeccompLog:       opts.seccompLog,
 	})
 	if err != nil {
 		return err
@@ -155,7 +197,7 @@ func runTest(args []string, stdout, stderr io.Writer) error {
 
 	durationSec := float64(len(samples)) / float64(sandbox.SampleRate)
 	fmt.Fprintf(stdout, "%s: %d samples (%.2fs at %d Hz), locale %s, uid %d\n",
-		wavPath, len(samples), durationSec, sandbox.SampleRate, locale, uid)
+		opts.wavPath, len(samples), durationSec, sandbox.SampleRate, opts.locale, opts.uid)
 
 	var (
 		accepts    int
