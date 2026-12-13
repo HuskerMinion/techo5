@@ -67,5 +67,3 @@ The round screen gets its own layouts.
 | **Clock** | **Now playing**, with the cover | **Settings** |
 | ![Settings: Display on the Spot](spot/settings-display.png) | ![Settings: Sound and Voice on the Spot](spot/settings-sound.png) | ![Settings: Alarms and Timers on the Spot](spot/settings-alarms.png) |
 | **Display** | **Sound & Voice** | **Alarms & Timers** |
-| ![A dashboard drawn by the Spot in one column](spot/dashboard-drawn.png) | ![The same dashboard streamed to the Spot's round face](spot/dashboard-streamed.png) | |
-| **A dashboard, drawn** in one column | **The same dashboard, streamed** | |
