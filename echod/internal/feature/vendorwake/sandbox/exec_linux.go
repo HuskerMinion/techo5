@@ -440,7 +440,7 @@ func bindMountNoFollow(src, dst string, expectDir bool) error {
 	if expectDir {
 		flags |= unix.O_DIRECTORY
 	}
-	fd, err := unix.Open(src, flags, 0)
+	fd, err := unix.Open(src, flags|unix.O_CLOEXEC, 0) // flags has it already; said here for the source check
 	if err != nil {
 		return fmt.Errorf("open bind source %s with O_PATH|O_NOFOLLOW: %w", src, err)
 	}
