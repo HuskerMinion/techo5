@@ -40,7 +40,14 @@ type Entry struct {
 // Recent returns the last of what logd is holding, oldest first. logd is asked to dump and hang up
 // rather than to follow, so this returns instead of waiting for more.
 func Recent(lines int) ([]Entry, error) {
+	// Close-on-exec, under ForkLock as Go's net package does, so no child (the vendor wake helper
+	// among them) inherits the log socket.
+	syscall.ForkLock.RLock()
 	fd, err := syscall.Socket(syscall.AF_UNIX, syscall.SOCK_SEQPACKET, 0)
+	if err == nil {
+		syscall.CloseOnExec(fd)
+	}
+	syscall.ForkLock.RUnlock()
 	if err != nil {
 		return nil, fmt.Errorf("logcat: socket: %w", err)
 	}

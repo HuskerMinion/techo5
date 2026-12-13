@@ -6,7 +6,9 @@ import (
 	"bytes"
 	"errors"
 	"os"
+	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -26,11 +28,23 @@ type fakeChildOps struct {
 	execPath      string
 	execArgs      []string
 	execEnv       []string
+	cloexecCalled bool
+	cloexecErr    error
+	memcgLimit    uint64
+	memcgOK       bool
+	memcgErr      error
+}
+
+func (f *fakeChildOps) cloexecInherited() error { f.cloexecCalled = true; return f.cloexecErr }
+func (f *fakeChildOps) joinMemoryCgroup(_ string, limit uint64) (bool, error) {
+	f.memcgLimit = limit
+	return f.memcgOK, f.memcgErr
 }
 
 func newFakeChildOps() *fakeChildOps {
 	return &fakeChildOps{
 		rlimits: make(map[int]unix.Rlimit),
+		memcgOK: true,
 	}
 }
 
@@ -117,8 +131,10 @@ func TestExecChildTraceStepsInOrder(t *testing.T) {
 	}
 
 	wantSteps := []string{
+		"vendor-wake: step 0 cloexec ok",
 		"vendor-wake: step 1 unshare-mnt ok",
 		"vendor-wake: step 2 mount-private ok",
+		"vendor-wake: step 2 memcg ok",
 		"vendor-wake: step 3 mount-tmpfs ok",
 		"vendor-wake: step 4 bind-system ok",
 		"vendor-wake: step 5 bind-helper ok",
@@ -132,7 +148,7 @@ func TestExecChildTraceStepsInOrder(t *testing.T) {
 		"vendor-wake: step 13 pdeathsig ok",
 		"vendor-wake: step 14 no-new-privs ok",
 		"vendor-wake: step 15 seccomp ok",
-		"vendor-wake: step 16 pre-exec ok (nofile=32 nproc=8 core=0 fsize=0 cpu=unset helper_as=536870912)",
+		"vendor-wake: step 16 pre-exec ok (nofile=32 nproc=8 core=0 fsize=0 rtprio=0 nice=0 memlock=65536 cpu=unset helper_as=536870912)",
 	}
 	if !slices.Equal(stepLines, wantSteps) {
 		t.Fatalf("trace step lines mismatch:\n got:\n%s\nwant:\n%s",
@@ -142,7 +158,15 @@ func TestExecChildTraceStepsInOrder(t *testing.T) {
 	if _, hasAS := ops.rlimits[unix.RLIMIT_AS]; hasAS {
 		t.Error("launcher unexpectedly set RLIMIT_AS; it must be delegated to pryon_stream -A")
 	}
-	for _, res := range []int{unix.RLIMIT_NOFILE, unix.RLIMIT_NPROC, unix.RLIMIT_CORE, unix.RLIMIT_FSIZE} {
+	if ops.memcgLimit != DefaultMemoryLimitBytes {
+		t.Errorf("memory cgroup limit = %d, want %d", ops.memcgLimit, DefaultMemoryLimitBytes)
+	}
+	for _, res := range []int{unix.RLIMIT_RTPRIO, unix.RLIMIT_NICE} {
+		if r, ok := ops.rlimits[res]; !ok || r.Cur != 0 || r.Max != 0 {
+			t.Errorf("rlimit %d = %+v (set %v), want 0/0", res, r, ok)
+		}
+	}
+	for _, res := range []int{unix.RLIMIT_NOFILE, unix.RLIMIT_NPROC, unix.RLIMIT_CORE, unix.RLIMIT_FSIZE, unix.RLIMIT_MEMLOCK} {
 		if _, ok := ops.rlimits[res]; !ok {
 			t.Errorf("launcher did not set expected rlimit %d", res)
 		}
@@ -196,6 +220,9 @@ func TestExecChildNoTraceAndNoMemoryLimit(t *testing.T) {
 	if slices.Contains(ops.execArgs, "-A") {
 		t.Errorf("execArgs %v unexpectedly contains -A when NoMemoryLimit=true", ops.execArgs)
 	}
+	if ops.memcgLimit != 0 {
+		t.Errorf("memory cgroup joined (%d) when NoMemoryLimit=true", ops.memcgLimit)
+	}
 	if slices.Contains(ops.execEnv, "VENDORWAKE_TRACE=1") {
 		t.Errorf("execEnv %v unexpectedly contains VENDORWAKE_TRACE=1 when Trace=false", ops.execEnv)
 	}
@@ -213,5 +240,78 @@ func TestFilterCPUInfoDropsIdentifiers(t *testing.T) {
 		if !strings.Contains(got, want) {
 			t.Fatalf("filtered cpuinfo lost %q:\n%s", want, got)
 		}
+	}
+}
+
+// A failed close-on-exec pass or memory cgroup setup stops the launcher before any mount or exec;
+// a kernel with no memory controller falls back to the helper's own RLIMIT_AS, and says so.
+func TestExecChildFailsClosedOnCloexecAndMemcg(t *testing.T) {
+	cfg := ChildConfig{
+		StoreSystem: "/data/misc/techo5/vendor-wake/system", HelperPath: DefaultHelperPath,
+		Manifest: "/m", RootDir: DefaultRootDir, UID: DefaultUID, GID: DefaultGID, ParentPID: 1,
+		MemoryLimitBytes: DefaultMemoryLimitBytes,
+	}
+	ops := newFakeChildOps()
+	ops.cloexecErr = unix.EMFILE
+	if err := execChild(cfg, ops); err == nil || errors.Is(err, errFakeExecReached) || ops.memcgLimit != 0 {
+		t.Fatalf("cloexec failure: err=%v memcg=%d", err, ops.memcgLimit)
+	}
+	ops = newFakeChildOps()
+	ops.memcgErr = unix.EACCES
+	if err := execChild(cfg, ops); err == nil || errors.Is(err, errFakeExecReached) || ops.seccompCalled {
+		t.Fatalf("memcg failure: err=%v", err)
+	}
+	ops = newFakeChildOps()
+	ops.memcgOK = false
+	if err := execChild(cfg, ops); !errors.Is(err, errFakeExecReached) {
+		t.Fatalf("no memcg: err=%v", err)
+	}
+	if !strings.Contains(ops.stderr.String(), "memory cgroup unavailable") {
+		t.Errorf("no note of the missing memory cgroup: %q", ops.stderr.String())
+	}
+}
+
+// cloexecInherited marks an inherited descriptor close-on-exec and leaves 0-2 alone.
+func TestCloexecInheritedMarksDescriptors(t *testing.T) {
+	fd, err := unix.Open(os.DevNull, unix.O_RDONLY, 0) // no O_CLOEXEC, as an inherited fd
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unix.Close(fd)
+	before, _ := unix.FcntlInt(uintptr(2), unix.F_GETFD, 0)
+	if err := cloexecInherited(); err != nil {
+		t.Fatal(err)
+	}
+	if fl, _ := unix.FcntlInt(uintptr(fd), unix.F_GETFD, 0); fl&unix.FD_CLOEXEC == 0 {
+		t.Errorf("fd %d not close-on-exec", fd)
+	}
+	if after, _ := unix.FcntlInt(uintptr(2), unix.F_GETFD, 0); after != before {
+		t.Errorf("stderr flags changed: %d -> %d", before, after)
+	}
+}
+
+// enterMemoryCgroup writes the limit then the pid, needs the control files to exist already, and
+// rejects a limit that reads back higher than asked.
+func TestEnterMemoryCgroupFiles(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), memoryCgroupName)
+	if err := enterMemoryCgroup(dir, 1<<20); err == nil {
+		t.Fatal("no control files: want an error, not files made")
+	}
+	for _, n := range []string{"memory.limit_in_bytes", "cgroup.procs"} {
+		if err := os.WriteFile(filepath.Join(dir, n), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := enterMemoryCgroup(dir, 1<<20); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "memory.limit_in_bytes")); string(b) != "1048576" {
+		t.Errorf("limit file = %q", b)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "cgroup.procs")); string(b) != strconv.Itoa(os.Getpid()) {
+		t.Errorf("procs file = %q", b)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "memory.memsw.limit_in_bytes")); err == nil {
+		t.Error("memsw file was created")
 	}
 }

@@ -403,6 +403,23 @@ func verifyTrustedBinary(label, target string) error {
 	return nil
 }
 
+// ownedNotShared is whether an adopted path belongs to the user running echod (root on a device)
+// and no one else can write it, as the adopt step leaves it (0755/0644): a file another user could
+// change would be code run in the helper.
+func ownedNotShared(p string, fi os.FileInfo) error {
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	if !ok {
+		return fmt.Errorf("%s: no owner information", p)
+	}
+	if int(st.Uid) != os.Geteuid() {
+		return fmt.Errorf("%s is owned by uid %d, not %d", p, st.Uid, os.Geteuid())
+	}
+	if fi.Mode().Perm()&0o022 != 0 {
+		return fmt.Errorf("%s is writable by group or others (mode %#o)", p, fi.Mode().Perm())
+	}
+	return nil
+}
+
 func verifyHostInputs(store string, cc ChildConfig) error {
 	if err := rejectSymlinkPath(cc.StoreSystem); err != nil {
 		return fmt.Errorf("adopted system directory %s: %w", cc.StoreSystem, err)
@@ -426,6 +443,12 @@ func verifyHostInputs(store string, cc ChildConfig) error {
 		if !fst.Mode().IsRegular() {
 			return fmt.Errorf("adopted %s is not a regular file", rel)
 		}
+		if err := ownedNotShared(p, fst); err != nil {
+			return fmt.Errorf("adopted %s: %w", rel, err)
+		}
+	}
+	if err := ownedNotShared(cc.StoreSystem, st); err != nil {
+		return fmt.Errorf("adopted system directory: %w", err)
 	}
 
 	if err := verifyTrustedBinary("helper binary", cc.HelperPath); err != nil {
@@ -478,9 +501,28 @@ func (h *Helper) Write(pcm []int16) error {
 		binary.LittleEndian.PutUint16(buf[i*2:i*2+2], uint16(s))
 	}
 
-	_, err := h.stdin.Write(buf)
+	// A helper that stops reading must not hold the caller (the audio path) for longer than
+	// writeTimeout: the frame is dropped and ErrHelperStalled returned. A frame cut part-way would
+	// leave the PCM stream off by a byte, so then the helper is stopped and must be started again.
+	if d, ok := h.stdin.(interface{ SetWriteDeadline(time.Time) error }); ok {
+		_ = d.SetWriteDeadline(time.Now().Add(writeTimeout))
+	}
+	n, err := h.stdin.Write(buf)
+	if errors.Is(err, os.ErrDeadlineExceeded) {
+		if n > 0 {
+			h.logger.Warn("vendor-wake helper stalled part-way through a frame; stopping it", "written", n)
+			go h.Close()
+		}
+		return ErrHelperStalled
+	}
 	return err
 }
+
+// writeTimeout bounds one Write to a helper that has stopped reading its stdin.
+const writeTimeout = 200 * time.Millisecond
+
+// ErrHelperStalled is Write's answer when the helper did not take a frame within writeTimeout.
+var ErrHelperStalled = errors.New("vendor-wake helper is not reading audio; frame dropped")
 
 // Lines returns the channel of parsed KW detections from the helper.
 // The channel closes once the helper's stdout reaches EOF.
@@ -657,7 +699,10 @@ func (h *Helper) readStdout(r io.Reader) {
 		}
 	}
 	if err := scanner.Err(); err != nil {
-		h.logger.Debug("vendor-wake stdout read ended", "err", err)
+		// A line over the limit ends the scanner, and every later detection would be lost while the
+		// helper still looks alive: stop it instead, so the owner starts a fresh one.
+		h.logger.Warn("vendor-wake stdout unreadable; stopping the helper", "err", err)
+		go h.Close()
 	}
 	// Drain any remaining bytes (including after a >8 KiB line scanner error)
 	// so a noisy child never wedges on a full stdout pipe.

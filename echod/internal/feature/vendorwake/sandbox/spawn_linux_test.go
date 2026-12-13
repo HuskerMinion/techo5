@@ -240,12 +240,16 @@ func TestHelperReadStdoutDrainsOversizedAndDropsUnread(t *testing.T) {
 	}
 	defer stdoutR.Close()
 
+	var stopped atomic.Bool
+	doneCh := make(chan struct{})
 	h := &Helper{
-		logger:  slog.New(slog.NewTextHandler(io.Discard, nil)),
-		lines:   make(chan Detection, linesChanBuffer),
-		readyCh: make(chan struct{}),
-		killCh:  make(chan struct{}),
-		doneCh:  make(chan struct{}),
+		logger:    slog.New(slog.NewTextHandler(io.Discard, nil)),
+		lines:     make(chan Detection, linesChanBuffer),
+		readyCh:   make(chan struct{}),
+		killCh:    make(chan struct{}),
+		doneCh:    doneCh,
+		closeWait: 10 * time.Millisecond,
+		killFn:    func() { stopped.Store(true); close(doneCh) },
 	}
 
 	readerDone := make(chan struct{})
@@ -311,6 +315,52 @@ func TestHelperReadStdoutDrainsOversizedAndDropsUnread(t *testing.T) {
 	if got := h.DroppedLines(); got != 16 {
 		t.Errorf("DroppedLines = %d, want 16", got)
 	}
+	// The oversized line ended the scanner: the helper is stopped rather than left alive and deaf.
+	deadline := time.Now().Add(2 * time.Second)
+	for !stopped.Load() && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if !stopped.Load() {
+		t.Error("helper not stopped after an unreadable stdout line")
+	}
+}
+
+// A helper that stops reading stdin costs the caller at most about writeTimeout per frame: Write
+// returns ErrHelperStalled instead of blocking the audio path.
+func TestHelperWriteStallReturns(t *testing.T) {
+	stdinR, stdinW, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stdinR.Close()
+	defer stdinW.Close()
+	doneCh := make(chan struct{})
+	var once sync.Once
+	h := &Helper{
+		logger:    slog.New(slog.NewTextHandler(io.Discard, nil)),
+		stdin:     stdinW,
+		lines:     make(chan Detection, linesChanBuffer),
+		readyCh:   make(chan struct{}),
+		killCh:    make(chan struct{}),
+		doneCh:    doneCh,
+		closeWait: 10 * time.Millisecond,
+		killFn:    func() { once.Do(func() { close(doneCh) }) },
+	}
+	frame := make([]int16, 160) // 10 ms of 16 kHz audio, 320 bytes: fills the pipe in whole frames
+	for i := 0; i < 1000; i++ {
+		start := time.Now()
+		err := h.Write(frame)
+		if took := time.Since(start); took > writeTimeout+300*time.Millisecond {
+			t.Fatalf("Write blocked %v", took)
+		}
+		if err != nil {
+			if !errors.Is(err, ErrHelperStalled) {
+				t.Fatalf("Write err = %v, want ErrHelperStalled", err)
+			}
+			return
+		}
+	}
+	t.Fatal("Write never reported the stall")
 }
 
 func TestRejectSymlinkPath(t *testing.T) {

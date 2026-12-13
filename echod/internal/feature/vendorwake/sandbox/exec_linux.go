@@ -16,8 +16,9 @@ import (
 )
 
 const (
-	childConfigFD   = 3
-	helperNiceLevel = 10
+	childConfigFD      = 3
+	helperNiceLevel    = 10
+	helperMemlockBytes = 64 * 1024
 )
 
 // childOps abstracts the privileged OS operations performed by execChild so
@@ -50,6 +51,13 @@ type childOps interface {
 	installSeccompFilter(logOnly bool) error
 	writeStderr(p []byte)
 	exec(argv0 string, argv, envv []string) error
+	// cloexecInherited marks every descriptor above 2 close-on-exec, so nothing echod or a launch
+	// script left open (a directory, a socket) reaches the helper.
+	cloexecInherited() error
+	// joinMemoryCgroup puts this process (and so the helper after execve) under a memory cgroup with
+	// the given limit, using mnt as a scratch mount point. It reports false when the kernel has no
+	// memory controller.
+	joinMemoryCgroup(mnt string, limit uint64) (bool, error)
 }
 
 type realChildOps struct{}
@@ -103,6 +111,10 @@ func (realChildOps) verifyParentAlive(parentPID int) error {
 func (realChildOps) installSeccompFilter(logOnly bool) error {
 	return installSeccompFilter(logOnly)
 }
+func (realChildOps) cloexecInherited() error { return cloexecInherited() }
+func (realChildOps) joinMemoryCgroup(mnt string, limit uint64) (bool, error) {
+	return joinMemoryCgroup(mnt, limit)
+}
 func (realChildOps) writeStderr(p []byte) {
 	// Raw write(2) avoids Go allocations and is safe to call after seccomp is
 	// installed because write is unconditionally in the allow-list.
@@ -155,14 +167,16 @@ func execChild(cfg ChildConfig, ops childOps) error {
 	// Build argv and env before chroot, rlimits, and seccomp so no allocations
 	// or lookups happen between installing the filter and calling execve.
 	//
-	// RLIMIT_AS is passed to /pryon_stream via -A <bytes> instead of being set
-	// here in the Go launcher: a 32-bit Go runtime reserves a large virtual
-	// address arena (> 256 MiB) and runs background runtime threads, so setting
-	// RLIMIT_AS in the launcher can cause Go allocations or the kernel's
-	// execve/linker mappings to fail past the point of no return with a silent
-	// SIGKILL. pryon_stream applies setrlimit(RLIMIT_AS) (cur=max) before
-	// dlopen("/system/lib/libpryon.so"), while already unprivileged and under
-	// NO_NEW_PRIVS, so the untrusted library can never raise the hard limit.
+	// Memory is capped two ways. Where the kernel has a memory cgroup (step 2b),
+	// the launcher joins one with the limit before execve, so the cap holds from
+	// the first instruction of the adopted vendor linker. RLIMIT_AS is also
+	// passed to /pryon_stream via -A <bytes> rather than set here: a 32-bit Go
+	// runtime reserves a large virtual address arena (> 256 MiB), so setting
+	// RLIMIT_AS in the launcher can make Go allocations or the kernel's
+	// execve/linker mappings fail past the point of no return. -A is weaker:
+	// the adopted vendor linker and libc run before pryon_stream's main sets it
+	// and could skip or undo it, so without a memory cgroup the cap holds for
+	// libpryon only, not against the vendor linker or libc.
 	args := make([]string, 0, 5+2*len(cfg.Properties)+1)
 	args = append(args, "/pryon_stream")
 	if !cfg.NoMemoryLimit && cfg.MemoryLimitBytes > 0 {
@@ -193,6 +207,12 @@ func execChild(cfg ChildConfig, ops childOps) error {
 		step16Trace = []byte(fmt.Sprintf("vendor-wake: step 16 pre-exec ok (%s)\n", formatRlimitsSummary(cfg)))
 	}
 
+	// 0. Nothing inherited beyond stdin, stdout and stderr crosses execve.
+	if err := ops.cloexecInherited(); err != nil {
+		return fmt.Errorf("mark inherited descriptors close-on-exec: %w", err)
+	}
+	traceStep(0, "cloexec")
+
 	// 1. Detach into a private mount namespace. This step is mandatory and
 	// never retried without CLONE_NEWNS.
 	if err := ops.unshare(unix.CLONE_NEWNS); err != nil {
@@ -205,6 +225,19 @@ func execChild(cfg ChildConfig, ops childOps) error {
 		return fmt.Errorf("make / recursively private: %w", err)
 	}
 	traceStep(2, "mount-private")
+
+	// 2b. Join the memory cgroup (the empty sandbox root is the scratch mount
+	// point; it is unmounted again before step 3 mounts the tmpfs there).
+	if !cfg.NoMemoryLimit && cfg.MemoryLimitBytes > 0 {
+		ok, err := ops.joinMemoryCgroup(cfg.RootDir, cfg.MemoryLimitBytes)
+		if err != nil {
+			return fmt.Errorf("memory cgroup: %w", err)
+		}
+		if !ok {
+			ops.writeStderr([]byte("vendor-wake: memory cgroup unavailable; RLIMIT_AS in the helper only\n"))
+		}
+		traceStep(2, "memcg")
+	}
 
 	// 3. Mount a small tmpfs at the fixed sandbox root directory.
 	if err := ops.mount("tmpfs", cfg.RootDir, "tmpfs", unix.MS_NOSUID, "size=1m,mode=0755"); err != nil {
@@ -494,6 +527,11 @@ func launcherResourceLimits(cfg ChildConfig) []rlimitSpec {
 		{"RLIMIT_NPROC", unix.RLIMIT_NPROC, unix.Rlimit{Cur: DefaultNprocLimit, Max: DefaultNprocLimit}},
 		{"RLIMIT_CORE", unix.RLIMIT_CORE, unix.Rlimit{Cur: 0, Max: 0}},
 		{"RLIMIT_FSIZE", unix.RLIMIT_FSIZE, unix.Rlimit{Cur: 0, Max: 0}},
+		// Pinned so a limit echod might raise one day (real-time audio) never reaches the helper:
+		// no SCHED_FIFO/RR, no nice below its own, and little locked memory.
+		{"RLIMIT_RTPRIO", unix.RLIMIT_RTPRIO, unix.Rlimit{Cur: 0, Max: 0}},
+		{"RLIMIT_NICE", unix.RLIMIT_NICE, unix.Rlimit{Cur: 0, Max: 0}},
+		{"RLIMIT_MEMLOCK", unix.RLIMIT_MEMLOCK, unix.Rlimit{Cur: helperMemlockBytes, Max: helperMemlockBytes}},
 	}
 	// Omit RLIMIT_CPU by default (CPULimitSeconds == 0): a long-running wake-word
 	// stream would otherwise be killed after accumulating N hours of healthy CPU
@@ -536,8 +574,8 @@ func formatRlimitsSummary(cfg ChildConfig) string {
 	if !cfg.NoMemoryLimit && cfg.MemoryLimitBytes > 0 {
 		helperAS = strconv.FormatUint(cfg.MemoryLimitBytes, 10)
 	}
-	return fmt.Sprintf("nofile=%d nproc=%d core=0 fsize=0 cpu=%s helper_as=%s",
-		DefaultNofileLimit, DefaultNprocLimit, cpu, helperAS)
+	return fmt.Sprintf("nofile=%d nproc=%d core=0 fsize=0 rtprio=0 nice=0 memlock=%d cpu=%s helper_as=%s",
+		DefaultNofileLimit, DefaultNprocLimit, helperMemlockBytes, cpu, helperAS)
 }
 
 // cpuinfoKeepPrefixes are the /proc/cpuinfo lines copied into the sandbox root. Anything else (Serial,
@@ -590,4 +628,141 @@ func writeCPUInfoFiles(rootDir string) error {
 		}
 	}
 	return nil
+}
+
+// cloexecInherited sets FD_CLOEXEC on every open descriptor above 2. Go's os/exec closes only
+// descriptors that already have it, and close_range is newer than these kernels; closing outright
+// would also pull descriptors out from under the Go runtime, which still runs until execve.
+func cloexecInherited() error {
+	d, err := os.Open("/proc/self/fd")
+	if err != nil {
+		return err
+	}
+	names, err := d.Readdirnames(-1)
+	d.Close()
+	if err != nil {
+		return err
+	}
+	for _, n := range names {
+		fd, err := strconv.Atoi(n)
+		if err != nil {
+			return fmt.Errorf("unexpected /proc/self/fd entry %q", n)
+		}
+		if fd <= 2 {
+			continue
+		}
+		if _, err := unix.FcntlInt(uintptr(fd), unix.F_SETFD, unix.FD_CLOEXEC); err != nil && !errors.Is(err, unix.EBADF) {
+			return fmt.Errorf("fd %d: %w", fd, err) // EBADF: the listing's own descriptor, closed above
+		}
+	}
+	return nil
+}
+
+// memoryCgroupName is the helper's cgroup under the memory hierarchy; one helper runs at a time.
+const memoryCgroupName = "techo5-vendorwake"
+
+// joinMemoryCgroup is ops.joinMemoryCgroup. It uses a memory hierarchy already mounted if there is
+// one, else mounts the v1 memory controller at mnt for the moment it takes (in this private mount
+// namespace) and lazily unmounts it again. Any failure once the controller exists fails closed.
+func joinMemoryCgroup(mnt string, limit uint64) (bool, error) {
+	if !memoryControllerEnabled() {
+		return false, nil
+	}
+	base, mounted := memoryHierarchy(), false
+	if base == "" {
+		if err := unix.Mount("cgroup", mnt, "cgroup", unix.MS_NOSUID|unix.MS_NODEV|unix.MS_NOEXEC, "memory"); err != nil {
+			return false, fmt.Errorf("mount the memory controller: %w", err)
+		}
+		base, mounted = mnt, true
+	}
+	err := enterMemoryCgroup(filepath.Join(base, memoryCgroupName), limit)
+	if mounted {
+		if uerr := unix.Unmount(mnt, unix.MNT_DETACH); uerr != nil && err == nil {
+			err = fmt.Errorf("unmount the scratch memory hierarchy: %w", uerr)
+		}
+	}
+	if err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+func enterMemoryCgroup(dir string, limit uint64) error {
+	if err := os.Mkdir(dir, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
+		return err
+	}
+	if st, err := os.Lstat(dir); err != nil {
+		return err
+	} else if !st.IsDir() {
+		return fmt.Errorf("%s is not a directory", dir)
+	}
+	v := strconv.FormatUint(limit, 10)
+	if err := writeExisting(filepath.Join(dir, "memory.limit_in_bytes"), v); err != nil {
+		return fmt.Errorf("memory.limit_in_bytes: %w", err)
+	}
+	// With swap accounting, swap counts as well (it must not be below limit_in_bytes, so it goes second).
+	if err := writeExisting(filepath.Join(dir, "memory.memsw.limit_in_bytes"), v); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("memory.memsw.limit_in_bytes: %w", err)
+	}
+	got, err := os.ReadFile(filepath.Join(dir, "memory.limit_in_bytes"))
+	if err != nil {
+		return err
+	}
+	if n, err := strconv.ParseUint(strings.TrimSpace(string(got)), 10, 64); err != nil || n == 0 || n > limit {
+		return fmt.Errorf("memory.limit_in_bytes reads back %q, want at most %d", strings.TrimSpace(string(got)), limit)
+	}
+	// cgroup.procs moves every thread of this process; the helper inherits the group across execve.
+	if err := writeExisting(filepath.Join(dir, "cgroup.procs"), strconv.Itoa(unix.Getpid())); err != nil {
+		return fmt.Errorf("cgroup.procs: %w", err)
+	}
+	return nil
+}
+
+// memoryControllerEnabled reads /proc/cgroups for an enabled memory controller.
+func memoryControllerEnabled() bool {
+	b, err := os.ReadFile("/proc/cgroups")
+	if err != nil {
+		return false
+	}
+	for _, l := range strings.Split(string(b), "\n") {
+		f := strings.Fields(l)
+		if len(f) == 4 && f[0] == "memory" && f[3] == "1" {
+			return true
+		}
+	}
+	return false
+}
+
+// memoryHierarchy is where a v1 hierarchy holding the memory controller is mounted, or "".
+func memoryHierarchy() string {
+	b, err := os.ReadFile("/proc/self/mounts")
+	if err != nil {
+		return ""
+	}
+	for _, l := range strings.Split(string(b), "\n") {
+		f := strings.Fields(l)
+		if len(f) < 4 || f[2] != "cgroup" {
+			continue
+		}
+		for _, o := range strings.Split(f[3], ",") {
+			if o == "memory" {
+				return f[1]
+			}
+		}
+	}
+	return ""
+}
+
+// writeExisting writes v to a control file that must already exist (cgroupfs makes them; nothing
+// is created by mistake in a plain directory).
+func writeExisting(path, v string) error {
+	f, err := os.OpenFile(path, os.O_WRONLY, 0)
+	if err != nil {
+		return err
+	}
+	_, err = f.WriteString(v)
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	return err
 }
