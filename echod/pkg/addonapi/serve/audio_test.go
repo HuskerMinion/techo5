@@ -260,6 +260,25 @@ func TestAudioState(t *testing.T) {
 	held(false)
 	want(c, `{"held":false}`, "given back")
 
+	// A new connection to audio.sock starts as not held, and the stream it replaced says nothing more.
+	held(true)
+	want(c, `{"held":true}`, "held again")
+	b, err := net.Dial("unix", filepath.Join(dir, "x", AudioSocketName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	newer := <-tells
+	want(c, `{"held":false}`, "a new stream")
+	newer(true)
+	want(c, `{"held":true}`, "the new stream held")
+	held(false)
+	select {
+	case ev := <-c.Events():
+		t.Fatalf("the replaced stream told: %s %s", ev.Event, ev.Data)
+	case <-time.After(200 * time.Millisecond):
+	}
+
 	other := hello(open("y", addonapi.CapMedia))
 	select {
 	case ev := <-other.Events():

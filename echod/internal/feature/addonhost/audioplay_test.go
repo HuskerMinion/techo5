@@ -250,9 +250,13 @@ func TestAudioPlayToldWhenHeld(t *testing.T) {
 		bg.Duck(why, false)
 		next(false, why+" ended")
 	}
-	// A call and a drop in are the same claim; an announcement or a reply stands the stream down too.
+	// A call and a drop in are the same claim; an announcement or a reply and a notification's chime stand
+	// the stream down too.
+	chime := func(name string, play func(context.Context, *speaker.Player) error) *speaker.Claim {
+		return speaker.Sound().ClaimTurn(name, time.Second, play)
+	}
 	for what, claim := range map[string]func(string, func(context.Context, *speaker.Player) error) *speaker.Claim{
-		"a call": speaker.Sound().ClaimCall, "an announcement": speaker.Sound().ClaimSpeech,
+		"a call": speaker.Sound().ClaimCall, "an announcement": speaker.Sound().ClaimSpeech, "a chime": chime,
 	} {
 		hang := make(chan struct{})
 		c := claim(what, func(ctx context.Context, _ *speaker.Player) error {
