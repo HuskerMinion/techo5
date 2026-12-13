@@ -142,6 +142,7 @@ func runFake(manifest, values, socket, family string, program []string, in io.Re
 	s.SetTurn(fakeTurn{d: d})
 	// sound.tone (sound1, #927) and mic.listen (mic1) are available on every device family, including dots.
 	s.SetTone(fakeTone{d: d})
+	s.SetVolume(fakeVolume{d: d})
 	// The name bar says the name the add-on's catalog entry gives it; the fake has only its id.
 	// Assigned before s.Open starts accepting so request/draw goroutines never race on them.
 	d.id, d.name = m.ID, m.ID

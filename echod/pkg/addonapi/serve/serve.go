@@ -194,6 +194,7 @@ type Server struct {
 	awakeMu   sync.Mutex
 	awakeSent bool
 	toneMu    sync.Mutex // serializes Tone.SetTone calls
+	volumeMu  sync.Mutex // serializes Volume sink calls
 	faceMu    sync.Mutex // serializes SetFaceState compute, flush and face.state emits
 	micMu     sync.Mutex // serializes mic state transitions and Mic.ActiveChanged calls
 	micActive []string   // last active listener IDs sent to Mic.ActiveChanged
@@ -237,6 +238,7 @@ type addon struct {
 	plays      bucket             // media.play
 	radioPlays bucket             // radio.play
 	toneSets   bucket             // tone.set
+	volumeSets bucket             // volume.set
 	wakeReg    bucket             // wake.register and wake.unregister together
 	wakeRep    bucket             // wake.report
 	wakeStop   bucket             // wake.report with stop
@@ -345,6 +347,7 @@ func (s *Server) Open(g Grant) (string, error) {
 		plays:      bucket{rate: 1 / addonapi.MediaPlayEvery.Seconds(), burst: addonapi.MediaPlayBurst},
 		radioPlays: bucket{rate: 1 / addonapi.RadioPlayEvery.Seconds(), burst: addonapi.RadioPlayBurst},
 		toneSets:   bucket{rate: addonapi.ToneSetsPerSecond, burst: addonapi.ToneSetBurst},
+		volumeSets: bucket{rate: addonapi.VolumeSetsPerSecond, burst: addonapi.VolumeSetBurst},
 		wakeReg:    bucket{rate: 1 / addonapi.WakeRegisterEvery.Seconds(), burst: addonapi.WakeRegisterBurst},
 		wakeRep:    bucket{rate: 1 / addonapi.WakeReportEvery.Seconds(), burst: addonapi.WakeReportBurst},
 		wakeStop:   bucket{rate: 1 / addonapi.WakeStopEvery.Seconds(), burst: addonapi.WakeStopBurst},

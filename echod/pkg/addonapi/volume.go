@@ -15,6 +15,13 @@ const CapVolumeSet = "volume.set"
 // OpVolumeSet is volume.set's op.
 const OpVolumeSet = "volume.set"
 
+// VolumeSetsPerSecond and VolumeSetBurst bound how fast an add-on may call volume.set: each change is
+// saved to flash and shown on the device.
+const (
+	VolumeSetsPerSecond = 4
+	VolumeSetBurst      = 10
+)
+
 // VolumeSet is volume.set's arguments: Level is the volume in percent, Muted the speaker's mute. A field
 // left out is left as it is; one of them is needed.
 type VolumeSet struct {

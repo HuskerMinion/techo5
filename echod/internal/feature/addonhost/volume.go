@@ -7,23 +7,36 @@ import (
 
 // Add-on volume ("volume1"): wires pkg/addonapi/serve's volume sink to the device's own player, as
 // Sendspin's volume is: the player owns the level, shows it in Home Assistant and remembers it. In quiet
-// hours a raise stops at the night volume (CapRaise), and device.state says where it ended.
+// hours a raise stops at the night volume (CapRaise), and device.state says where it ended. A request for
+// what the player already has does nothing: a Set saves to flash and shows the volume on the device.
 
 type speakerVolume struct{}
 
 // player is the part of media.Player the sink uses; a seam for the tests.
 type player interface {
 	Set(step int)
+	Volume() int
+	Muted() bool
 	CapRaise(to int) int
 	Mute(muted bool)
 }
 
 func (speakerVolume) SetLevel(percent int) { setLevel(media.Get(), percent) }
 
-func (speakerVolume) SetMuted(muted bool) { media.Get().Mute(muted) }
+func (speakerVolume) SetMuted(muted bool) { setMuted(media.Get(), muted) }
 
 // setLevel turns percent into the device's steps and sets them through CapRaise, as Sendspin does.
-func setLevel(p player, percent int) { p.Set(p.CapRaise(percent * media.VolumeSteps / 100)) }
+func setLevel(p player, percent int) {
+	if step := p.CapRaise(percent * media.VolumeSteps / 100); step != p.Volume() {
+		p.Set(step)
+	}
+}
+
+func setMuted(p player, muted bool) {
+	if muted != p.Muted() {
+		p.Mute(muted)
+	}
+}
 
 // startVolume hooks the server's volume.set sink to the device's player.
 func (h *Host) startVolume() { h.srv.SetVolume(speakerVolume{}) }

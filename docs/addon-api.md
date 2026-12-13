@@ -2305,6 +2305,10 @@ A field left out stays as it is, and one of them is needed. A `level` out of ran
 the volume at its lowest, not a mute. The volume and the mute stay as set when the add-on stops, and the
 device remembers the volume as it does any other.
 
+A request for the volume and mute the device already has changes nothing: nothing is saved and nothing is
+shown. A request with both mutes before it sets the level, and sets the level before it unmutes. At most 4
+times a second after a burst of 10 (`rate_limited` past that, counting as a strike toward the ban).
+
 ## Room audio (`mic1`)
 
 With `mic.listen` an add-on receives the same 16 kHz mono room audio stream TECHO5 sends to wake

@@ -12,12 +12,16 @@ import (
 
 type fakePlayer struct {
 	limit    int // CapRaise holds a raise to this step; 0 for no limit
+	step     int
+	muted    bool
 	set      []int
 	muteCall []bool
 }
 
-func (f *fakePlayer) Set(step int) { f.set = append(f.set, step) }
-func (f *fakePlayer) Mute(m bool)  { f.muteCall = append(f.muteCall, m) }
+func (f *fakePlayer) Set(step int) { f.set, f.step = append(f.set, step), step }
+func (f *fakePlayer) Mute(m bool)  { f.muteCall, f.muted = append(f.muteCall, m), m }
+func (f *fakePlayer) Volume() int  { return f.step }
+func (f *fakePlayer) Muted() bool  { return f.muted }
 func (f *fakePlayer) CapRaise(to int) int {
 	if f.limit > 0 {
 		return min(to, f.limit)
@@ -33,7 +37,7 @@ func TestSetLevelGoesThroughCapRaise(t *testing.T) {
 		{100, 9, 9}, // quiet hours: a raise is held to the night volume
 		{10, 9, 3},  // a lower level is taken
 	} {
-		f := &fakePlayer{limit: c.limit}
+		f := &fakePlayer{limit: c.limit, step: 5} // a step none of the cases ask for
 		setLevel(f, c.percent)
 		if len(f.set) != 1 || f.set[0] != c.want {
 			t.Errorf("percent %d, limit %d: set %v; want [%d]", c.percent, c.limit, f.set, c.want)
@@ -41,6 +45,28 @@ func TestSetLevelGoesThroughCapRaise(t *testing.T) {
 		if len(f.muteCall) != 0 {
 			t.Errorf("percent %d: a level touched the mute: %v", c.percent, f.muteCall)
 		}
+	}
+}
+
+// What the player already has is not set again: no save to flash, no ring, no overlay.
+func TestSetLevelAndMutedSkipWhatIsAlreadyThere(t *testing.T) {
+	f := &fakePlayer{step: media.VolumeSteps / 2}
+	setLevel(f, 50)
+	setLevel(f, 51) // the same step, rounded down
+	setMuted(f, false)
+	if len(f.set) != 0 || len(f.muteCall) != 0 {
+		t.Errorf("nothing changes: set %v, mute %v", f.set, f.muteCall)
+	}
+	// In quiet hours a raise held to where the device already is changes nothing either.
+	f.limit = f.step
+	setLevel(f, 100)
+	if len(f.set) != 0 {
+		t.Errorf("a raise held to the current step: set %v", f.set)
+	}
+	setMuted(f, true)
+	setMuted(f, true)
+	if len(f.muteCall) != 1 || !f.muteCall[0] {
+		t.Errorf("mute calls %v, want [true]", f.muteCall)
 	}
 }
 

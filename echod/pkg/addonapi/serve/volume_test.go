@@ -1,8 +1,11 @@
 package serve
 
 import (
+	"fmt"
+	"slices"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/HuskerMinion/techo5/echod/pkg/addonapi"
 )
@@ -12,18 +15,27 @@ type volumeSink struct {
 	mu    sync.Mutex
 	level []int
 	muted []bool
+	order []string
+	hold  chan struct{} // when set, SetLevel waits for it
+	held  chan struct{} // told when SetLevel starts waiting
 }
 
 func (k *volumeSink) SetLevel(percent int) {
+	if k.hold != nil {
+		k.held <- struct{}{}
+		<-k.hold
+	}
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	k.level = append(k.level, percent)
+	k.order = append(k.order, fmt.Sprintf("level %d", percent))
 }
 
 func (k *volumeSink) SetMuted(muted bool) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	k.muted = append(k.muted, muted)
+	k.order = append(k.order, fmt.Sprintf("muted %v", muted))
 }
 
 func (k *volumeSink) calls() (level []int, muted []bool) {
@@ -104,5 +116,80 @@ func TestVolumeSetNeedsCapabilityAndSink(t *testing.T) {
 	c = r.dial()
 	if err := c.SetVolume(ctx(t), 40); code(err) != addonapi.CodeUnavailable {
 		t.Errorf("with no sink: err=%v, want CodeUnavailable", err)
+	}
+}
+
+// A mute goes to the speaker before the level sent with it, and an unmute after.
+func TestVolumeSetMutesBeforeTheLevel(t *testing.T) {
+	r := newRig(t, voiceGrant(addonapi.CapVolumeSet))
+	sink := &volumeSink{}
+	r.s.SetVolume(sink)
+	c := r.dial()
+	on, off, level := true, false, 80
+	for _, req := range []addonapi.VolumeSet{{Level: &level, Muted: &on}, {Level: &level, Muted: &off}} {
+		if err := c.Call(ctx(t), addonapi.OpVolumeSet, req, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := []string{"muted true", "level 80", "level 80", "muted false"}
+	sink.mu.Lock()
+	defer sink.mu.Unlock()
+	if !slices.Equal(sink.order, want) {
+		t.Errorf("sink calls %q, want %q", sink.order, want)
+	}
+}
+
+// A second volume.set does not reach the speaker while an earlier one is still in it.
+func TestVolumeSetCallsAreSerialized(t *testing.T) {
+	r := newRig(t, voiceGrant(addonapi.CapVolumeSet))
+	sink := &volumeSink{hold: make(chan struct{}), held: make(chan struct{}, 1)}
+	r.s.SetVolume(sink)
+	c1, c2 := r.dial(), r.dial()
+	first, second := make(chan error, 1), make(chan error, 1)
+	cx := ctx(t)
+	go func() { first <- c1.SetVolume(cx, 40) }()
+	<-sink.held
+	go func() { second <- c2.SetMuted(cx, true) }()
+	select {
+	case err := <-second:
+		t.Errorf("the second request went through beside the first: %v", err)
+		second <- err
+	case <-time.After(200 * time.Millisecond):
+	}
+	close(sink.hold)
+	for _, ch := range []chan error{first, second} {
+		if err := <-ch; err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// volume.set is rate-limited per add-on, and going past the limit is a strike.
+func TestVolumeSetRateLimit(t *testing.T) {
+	r := newRig(t, voiceGrant(addonapi.CapVolumeSet))
+	r.freeze()
+	sink := &volumeSink{}
+	r.s.SetVolume(sink)
+	c := r.dial()
+	for i := range addonapi.VolumeSetBurst {
+		if err := c.SetVolume(ctx(t), i); err != nil {
+			t.Fatalf("volume.set #%d within the burst: %v", i+1, err)
+		}
+	}
+	if err := c.SetVolume(ctx(t), 50); code(err) != addonapi.CodeRateLimited {
+		t.Fatalf("volume.set past the burst: err=%v, want CodeRateLimited", err)
+	}
+	r.s.mu.Lock()
+	strikes := len(r.s.addons["meals"].strikes)
+	r.s.mu.Unlock()
+	if strikes != 1 {
+		t.Errorf("%d strikes, want 1", strikes)
+	}
+	if level, _ := sink.calls(); len(level) != addonapi.VolumeSetBurst {
+		t.Errorf("%d levels reached the speaker, want %d", len(level), addonapi.VolumeSetBurst)
+	}
+	r.advance(time.Second)
+	if err := c.SetVolume(ctx(t), 50); err != nil {
+		t.Errorf("a second later: %v", err)
 	}
 }

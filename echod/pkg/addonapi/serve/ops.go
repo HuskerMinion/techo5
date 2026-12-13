@@ -387,7 +387,7 @@ func (s *Server) handle(c *conn, req addonapi.Request) (any, error) {
 	case addonapi.OpToneSet, addonapi.OpToneClear:
 		return s.toneOp(c, req)
 	case addonapi.OpVolumeSet:
-		return s.volumeOp(req)
+		return s.volumeOp(c, req)
 
 	case addonapi.OpDeviceStatus:
 		if err := args(req, &addonapi.None{}); err != nil {
