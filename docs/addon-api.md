@@ -760,11 +760,12 @@ page; and where the night turns the screen off (Screen at night set to off) it t
 the page, as a tap on the dark screen does. Either way the night takes the screen back by its usual
 rules, once the room has been quiet as long as after a touch. It still waits behind whatever is more pressing (a ring, a call, the settings, any
 screen the device reserves), as the dashboard and Cast do, and `screen.state` says when it is in view.
-When `screen.open` brings the page up during an active voice turn (in answer to that turn, such as a
-picker list for a voice search), the page shows right away with the turn drawn over it — its light,
-picture and captions, whatever **Turn screen** is set to — and keeps its taps until the turn finishes,
-when the page simply stays. A page that was already up before the turn began still waits behind a
-page-replacing turn screen as before.
+When `screen.open` or `screen.hold` brings the page up during a voice turn, or while that turn's
+answer is still on the screen (in answer to it, such as a picker list for a voice search), the page
+shows right away with the turn drawn over it: its light, picture and captions, whatever **Turn screen**
+is set to. The page keeps its taps, and the turns after it (a follow-up question about the list, say)
+are drawn over it too, until the page is put away. A page opened by hand, from the drawer or the
+card, still waits behind a page-replacing turn screen as before.
 `bad_request` with no page set. `screen.close` asks for it to be put away (and ends a `screen.hold` if
 the add-on was holding the screen).
 

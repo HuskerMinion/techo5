@@ -1293,10 +1293,10 @@ other Shows don't have the switches.
   The screen under a cue keeps working: a tap there does what it always does, and a tap on the
   captions (or Rainbow's card) puts them away. Stop a request by voice or with the stop word. A page
   with buttons to answer (a call, a ringing alarm, the settings, a camera) gets neither the light nor
-  captions over it. When an add-on opens its page during a voice turn (such as a picker list answering
-  a voice search), that page shows right away under every Turn screen: cue screens leave it up as
-  usual, page-replacing screens draw their picture and captions over it, and taps go straight to the
-  page while the turn finishes.
+  captions over it. When an add-on opens its page in answer to a voice turn (such as a picker list
+  answering a voice search), that page shows right away under every Turn screen: cue screens leave it
+  up as usual, page-replacing screens draw their picture and captions over it, and taps go straight to
+  the page. A follow-up question about it is drawn over it the same way, until the page is put away.
 - **Timers** (Show; **Timers on the clock** in Home Assistant): how running timers show on the clock.
   **Line** is the soonest under the date with a thin bar, as before. **Ring** is a ring for each (up
   to three) that empties as it runs, and on the Analog style a wedge on the dial from the minute hand
