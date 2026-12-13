@@ -199,8 +199,8 @@ func TestAudioPlayOnTheRealArbiter(t *testing.T) {
 	}
 }
 
-// A held audio.play stream is told so and keeps its place however long it then sends nothing; a turn
-// with Music during a turn set to Pause holds it too.
+// A held audio.play stream is told so and keeps its place however long it then sends nothing: other
+// music, a call, an announcement, and with Music during a turn set to Pause a turn, ring or talk back.
 func TestAudioPlayToldWhenHeld(t *testing.T) {
 	bg := speaker.Sound().Backgrounds()
 	r, w := io.Pipe()
@@ -244,10 +244,40 @@ func TestAudioPlayToldWhenHeld(t *testing.T) {
 	t.Cleanup(func() { _ = config.Set().Media().OnTurn("") })
 	w.Write(make([]byte, 4*960))
 	waitFor(t, func() bool { return bg.Playing() == speaker.Producer(pa) }, "new audio did not take the speaker")
+	for _, why := range []string{"turn", "ring", "talk back"} {
+		bg.Duck(why, true)
+		next(true, why+" set to pause")
+		bg.Duck(why, false)
+		next(false, why+" ended")
+	}
+	// A call and a drop in are the same claim; an announcement or a reply stands the stream down too.
+	for what, claim := range map[string]func(string, func(context.Context, *speaker.Player) error) *speaker.Claim{
+		"a call": speaker.Sound().ClaimCall, "an announcement": speaker.Sound().ClaimSpeech,
+	} {
+		hang := make(chan struct{})
+		c := claim(what, func(ctx context.Context, _ *speaker.Player) error {
+			select {
+			case <-hang:
+			case <-ctx.Done():
+			}
+			return nil
+		})
+		next(true, what)
+		close(hang)
+		<-c.Done()
+		next(false, what+" ended")
+	}
+	// Set to lower the music, a turn only ducks: nothing is told.
+	if err := config.Set().Media().OnTurn(config.OnTurnDuck); err != nil {
+		t.Fatal(err)
+	}
 	bg.Duck("turn", true)
-	next(true, "a turn set to pause")
 	bg.Duck("turn", false)
-	next(false, "the turn ended")
+	select {
+	case got := <-told:
+		t.Fatalf("a ducked turn: told held=%v", got)
+	default:
+	}
 
 	bg.Took(newer)
 	t.Cleanup(func() { bg.Gave(newer) })
