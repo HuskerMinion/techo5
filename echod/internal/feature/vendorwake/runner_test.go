@@ -119,7 +119,8 @@ func TestRunnerFeedsAndHears(t *testing.T) {
 }
 
 // One word reported twice (the Dot 4 and Dot 5 engine's second report, beginning inside the first) wakes
-// once, a STOP the ALEXA set spots after the word not at all, and the next word again (bench Dot 5).
+// once, a STOP the ALEXA set spots right after it reports a stop rather than a second wake, and the next
+// word wakes again (bench Dot 5).
 func TestRunnerHearsEachWordOnce(t *testing.T) {
 	fh := &fakeHelper{lines: make(chan sandbox.Detection, 4)}
 	swap(t, &spawn, func(context.Context, string, string) (helper, error) { return fh, nil })
@@ -130,12 +131,65 @@ func TestRunnerHearsEachWordOnce(t *testing.T) {
 	eventually(t, "first report not heard", r.Heard)
 	fh.lines <- sandbox.Detection{Keyword: "ALEXA", Type: 2, Begin: 118880, End: 136320}
 	fh.lines <- sandbox.Detection{Keyword: "STOP", Type: 2, Begin: 137000, End: 142000}
-	time.Sleep(50 * time.Millisecond)
+	eventually(t, "STOP after ALEXA not reported", r.HeardStop)
 	if r.Heard() {
-		t.Fatal("the same word, or its STOP, was heard again")
+		t.Fatal("the same word, or its STOP, was heard as a wake again")
+	}
+	if r.HeardStop() {
+		t.Fatal("STOP reported twice for one detection")
 	}
 	fh.lines <- sandbox.Detection{Keyword: "ALEXA", Type: 2, Begin: 150560, End: 158400}
 	eventually(t, "the next word not heard", r.Heard)
+}
+
+// STOP is reported only once within stopWindowSamples (2 s) after an accepted ALEXA wake; STOP alone,
+// outside the window, at or before the wake's end, turned down (Type 0), or after a duplicate ALEXA
+// report is ignored.
+func TestRunnerStopWindow(t *testing.T) {
+	fh := &fakeHelper{lines: make(chan sandbox.Detection, 16)}
+	swap(t, &spawn, func(context.Context, string, string) (helper, error) { return fh, nil })
+	r := Start(adoptedStore(t), Locale, nil)
+	defer r.Stop()
+	eventually(t, "never ready", r.Ready)
+
+	// STOP without a preceding ALEXA is ignored.
+	fh.lines <- sandbox.Detection{Keyword: "STOP", Type: 2, Begin: 1000, End: 8000}
+	time.Sleep(50 * time.Millisecond)
+	if r.Heard() || r.HeardStop() {
+		t.Fatal("STOP alone woke or stopped without a preceding ALEXA")
+	}
+
+	// ALEXA followed by a candidate STOP (Type 0), an out-of-order STOP ending at wakeEnd, and then
+	// an accepted STOP right at the 2 s window edge: only the accepted STOP fires, once.
+	const wake1End = 32000
+	fh.lines <- sandbox.Detection{Keyword: "ALEXA", Type: 2, Begin: 20000, End: wake1End}
+	eventually(t, "wake 1 not heard", r.Heard)
+	fh.lines <- sandbox.Detection{Keyword: "STOP", Type: 0, Begin: wake1End + 1000, End: wake1End + 6000}
+	fh.lines <- sandbox.Detection{Keyword: "STOP", Type: 2, Begin: wake1End - 4000, End: wake1End}
+	time.Sleep(50 * time.Millisecond)
+	if r.HeardStop() {
+		t.Fatal("candidate STOP or STOP at wakeEnd fired")
+	}
+	fh.lines <- sandbox.Detection{Keyword: "STOP", Type: 2, Begin: wake1End + 24000, End: wake1End + stopWindowSamples}
+	eventually(t, "STOP at window edge not reported", r.HeardStop)
+	// A second STOP for the same wake and a duplicate overlapping ALEXA after it do not fire or re-arm.
+	fh.lines <- sandbox.Detection{Keyword: "STOP", Type: 2, Begin: wake1End + 26000, End: wake1End + stopWindowSamples}
+	fh.lines <- sandbox.Detection{Keyword: "ALEXA", Type: 2, Begin: wake1End - 1000, End: wake1End + 8000}
+	fh.lines <- sandbox.Detection{Keyword: "STOP", Type: 2, Begin: wake1End + 9000, End: wake1End + 14000}
+	time.Sleep(50 * time.Millisecond)
+	if r.Heard() || r.HeardStop() {
+		t.Fatal("second STOP or duplicate ALEXA woke or re-armed STOP")
+	}
+
+	// ALEXA followed by STOP just past the 2 s window (wakeEnd + stopWindowSamples + 1) is ignored.
+	const wake2End = 120000
+	fh.lines <- sandbox.Detection{Keyword: "ALEXA", Type: 2, Begin: 110000, End: wake2End}
+	eventually(t, "wake 2 not heard", r.Heard)
+	fh.lines <- sandbox.Detection{Keyword: "STOP", Type: 2, Begin: wake2End + 25000, End: wake2End + stopWindowSamples + 1}
+	time.Sleep(50 * time.Millisecond)
+	if r.HeardStop() {
+		t.Fatal("STOP outside the 2 s window was reported")
+	}
 }
 
 // A helper that keeps stopping is restarted with a pause, then given up on after crashCap stops.

@@ -591,3 +591,147 @@ func TestSpawnDeviceIntegration(t *testing.T) {
 		t.Fatalf("Close failed: %v", err)
 	}
 }
+
+type recordedLog struct {
+	level slog.Level
+	msg   string
+}
+
+type captureHandler struct {
+	mu      sync.Mutex
+	records []recordedLog
+}
+
+func (c *captureHandler) Enabled(context.Context, slog.Level) bool { return true }
+func (c *captureHandler) Handle(_ context.Context, r slog.Record) error {
+	c.mu.Lock()
+	c.records = append(c.records, recordedLog{level: r.Level, msg: r.Message})
+	c.mu.Unlock()
+	return nil
+}
+func (c *captureHandler) WithAttrs([]slog.Attr) slog.Handler { return c }
+func (c *captureHandler) WithGroup(string) slog.Handler      { return c }
+
+func (c *captureHandler) snapshot() []recordedLog {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	out := make([]recordedLog, len(c.records))
+	copy(out, c.records)
+	return out
+}
+
+func resetOptionalNSLog() {
+	optionalNSLog.mu.Lock()
+	clear(optionalNSLog.seen)
+	optionalNSLog.mu.Unlock()
+}
+
+// Expected-unavailable optional namespaces (pid via clone, net/ipc/uts via child stderr) log one
+// calm Info line per namespace per process and drop to Debug on helper restarts, without Warn lines
+// or stderrTail pollution, while unexpected errors still fail hard or warn.
+func TestOptionalNamespaceLoggedOncePerProcess(t *testing.T) {
+	resetOptionalNSLog()
+	t.Cleanup(resetOptionalNSLog)
+
+	rec := &captureHandler{}
+	logger := slog.New(rec)
+
+	// First start: CLONE_NEWPID rejected with EINVAL -> retries without flag, logs one Info line.
+	var sawFlags []uintptr
+	_, active, err := startWithOptionalCloneFlags(logger, func(flags uintptr) (startedCmd, error) {
+		sawFlags = append(sawFlags, flags)
+		if flags&unix.CLONE_NEWPID != 0 {
+			return startedCmd{}, unix.EINVAL
+		}
+		return startedCmd{}, nil
+	})
+	if err != nil || active != 0 {
+		t.Fatalf("first start: active=%#x err=%v, want 0 and nil", active, err)
+	}
+	if len(sawFlags) != 2 || sawFlags[0]&unix.CLONE_NEWPID == 0 || sawFlags[1] != 0 {
+		t.Fatalf("first start flags = %#v, want [CLONE_NEWPID, 0]", sawFlags)
+	}
+
+	// Second start (restart) with EPERM / ENOSYS: retries without flag, logs at Debug, not Info again.
+	for _, restartErr := range []error{unix.EPERM, unix.ENOSYS} {
+		_, active, err = startWithOptionalCloneFlags(logger, func(flags uintptr) (startedCmd, error) {
+			if flags&unix.CLONE_NEWPID != 0 {
+				return startedCmd{}, restartErr
+			}
+			return startedCmd{}, nil
+		})
+		if err != nil || active != 0 {
+			t.Fatalf("restart (%v): active=%#x err=%v, want 0 and nil", restartErr, active, err)
+		}
+	}
+
+	// Non-optional error (ENOMEM) must fail hard without retrying.
+	calls := 0
+	if _, _, err := startWithOptionalCloneFlags(logger, func(uintptr) (startedCmd, error) {
+		calls++
+		return startedCmd{}, unix.ENOMEM
+	}); !errors.Is(err, unix.ENOMEM) || calls != 1 {
+		t.Fatalf("ENOMEM start: calls=%d err=%v, want 1 and ENOMEM", calls, err)
+	}
+
+	wantPID := "vendor-wake: this kernel has no pid namespace; the helper runs without it"
+	var pidInfo, pidDebug int
+	for _, r := range rec.snapshot() {
+		if r.msg != wantPID {
+			t.Errorf("unexpected log record: %+v", r)
+			continue
+		}
+		switch r.level {
+		case slog.LevelInfo:
+			pidInfo++
+		case slog.LevelDebug:
+			pidDebug++
+		default:
+			t.Errorf("unexpected level %v for %q", r.level, r.msg)
+		}
+	}
+	if pidInfo != 1 || pidDebug != 2 {
+		t.Fatalf("pid logs: info=%d debug=%d, want 1 and 2", pidInfo, pidDebug)
+	}
+
+	// Child stderr notices for net/ipc/uts: logged at Info once per process across two helper starts,
+	// at Debug on the second start, never at Warn, and never added to stderrTail. Unknown namespace
+	// names and real stderr lines still log at Warn and stay in stderrTail.
+	rec2 := &captureHandler{}
+	childLines := strings.Join([]string{
+		optionalNSUnavailableLine("net"),
+		optionalNSUnavailableLine("ipc"),
+		optionalNSUnavailableLine("uts"),
+	}, "\n") + "\n"
+
+	h1 := &Helper{logger: slog.New(rec2)}
+	h1.readStderr(strings.NewReader(childLines))
+	if len(h1.stderrTail) != 0 {
+		t.Fatalf("optional ns notices polluted stderrTail: %v", h1.stderrTail)
+	}
+
+	h2 := &Helper{logger: slog.New(rec2)}
+	h2.readStderr(strings.NewReader(childLines +
+		"vendor-wake: this kernel has no bogus namespace; the helper runs without it\n" +
+		"real helper error\n"))
+	if len(h2.stderrTail) != 2 {
+		t.Fatalf("h2.stderrTail = %v, want 2 real/unrecognized lines", h2.stderrTail)
+	}
+
+	counts := map[recordedLog]int{}
+	for _, r := range rec2.snapshot() {
+		counts[r]++
+	}
+	for _, ns := range []string{"net", "ipc", "uts"} {
+		msg := optionalNSUnavailableLine(ns)
+		if got := counts[recordedLog{slog.LevelInfo, msg}]; got != 1 {
+			t.Errorf("%s Info count = %d, want 1", ns, got)
+		}
+		if got := counts[recordedLog{slog.LevelDebug, msg}]; got != 1 {
+			t.Errorf("%s Debug count = %d, want 1", ns, got)
+		}
+	}
+	if got := counts[recordedLog{slog.LevelWarn, "vendor-wake helper"}]; got != 2 {
+		t.Errorf("Warn count = %d, want 2 (unrecognized ns + real error)", got)
+	}
+}

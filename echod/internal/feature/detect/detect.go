@@ -135,6 +135,7 @@ type Detect struct {
 	addonRefractory  [wakeword.Slots]time.Time
 	addonLastEnd     map[string]uint64
 	addonLastWake    map[string]addonWake
+	vendorLastWake   map[string]time.Time
 	addonSettleUntil time.Time
 	// ownStopAt and addonStopAt are when TECHO5's stop word and an add-on's "<word>, stop" last
 	// interrupted, so one "stop" heard by both interrupts once (stopOverlap).
@@ -358,7 +359,7 @@ func newDetect() *Detect {
 			if d.ownStop() {
 				voice.Get().Interrupt()
 			} else {
-				slog.Info("stop word heard just after an add-on's stop, already interrupted")
+				slog.Info("stop word heard just after a wake word's stop, already interrupted")
 			}
 		case routeFarEnd:
 			attrs := []any{"slot", slot + 1, "far_end_talking", talking, "far_end_ref_loud", refLoud, "far_end_audible", audible, "erle_db", mic.Get().ERLE(), "near_over_echo", near}
@@ -493,6 +494,11 @@ func newDetect() *Detect {
 	})
 	e.OnReady = d.busy.scored
 	e.OnDropped = d.dropped
+	e.OnVendorStop = func(id string) {
+		if slot, reason := d.reportVendorStop(id); slot == 0 {
+			slog.Debug("vendor stop ignored", "id", id, "reason", reason)
+		}
+	}
 
 	// The engine loads on every start, including a restart. Home Assistant only pushes a selection when
 	// the user changes one, so an engine that came back empty would leave the device deaf while it went

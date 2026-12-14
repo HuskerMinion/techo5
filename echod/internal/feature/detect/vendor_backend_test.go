@@ -11,12 +11,13 @@ import (
 )
 
 type fakeVendor struct {
-	fed     atomic.Int64
-	heard   atomic.Bool
-	why     atomic.Pointer[string]
-	stopped atomic.Bool
-	notUp   atomic.Bool
-	done    chan struct{}
+	fed       atomic.Int64
+	heard     atomic.Bool
+	heardStop atomic.Bool
+	why       atomic.Pointer[string]
+	stopped   atomic.Bool
+	notUp     atomic.Bool
+	done      chan struct{}
 }
 
 func (f *fakeVendor) Ready() bool { return !f.notUp.Load() }
@@ -29,6 +30,7 @@ func (f *fakeVendor) Done() <-chan struct{} {
 
 func (f *fakeVendor) Feed([]int16)                  { f.fed.Add(1) }
 func (f *fakeVendor) Heard() bool                   { return f.heard.Swap(false) }
+func (f *fakeVendor) HeardStop() bool               { return f.heardStop.Swap(false) }
 func (f *fakeVendor) Stop()                         { f.stopped.Store(true) }
 func (f *fakeVendor) StopWithin(time.Duration) bool { f.stopped.Store(true); return true }
 func (f *fakeVendor) Failed() (string, bool) {
@@ -168,4 +170,42 @@ func TestANewVendorBackendWaitsForOneStillClosing(t *testing.T) {
 		t.Fatalf("the new engine does not wait for the closing one: %v", got)
 	}
 	close(old.done)
+}
+
+// A follow-up STOP from the vendor engine is routed through Engine.OnVendorStop rather than as a
+// second wake crossing, and waits one frame behind a concurrent Heard so OnDetect runs first.
+func TestVendorWordStopRoutesThroughEngine(t *testing.T) {
+	fv := useFakeVendor(t)
+	e := New(2, mic.New())
+	t.Cleanup(func() { _ = e.Close() })
+	if err := e.Use(0, wake.Model{ID: "vendor_alexa", Phrase: "Alexa (Amazon's engine)", Kind: wake.KindVendor}); err != nil {
+		t.Fatal(err)
+	}
+	e.Threshold = func(int) float64 { return 0.9 }
+
+	stops := make(chan string, 2)
+	e.OnVendorStop = func(id string) { stops <- id }
+
+	frame := make([]int16, mic.FrameSamples)
+	fv.heard.Store(true)
+	fv.heardStop.Store(true)
+	e.score(frame, e.source)
+	if p, _ := e.Detection(0); p != 1 {
+		t.Fatalf("Detection after Heard = %v, want 1", p)
+	}
+	select {
+	case id := <-stops:
+		t.Fatalf("OnVendorStop(%q) fired on the same frame as Heard", id)
+	case <-time.After(30 * time.Millisecond):
+	}
+
+	e.score(frame, e.source)
+	select {
+	case id := <-stops:
+		if id != "vendor_alexa" {
+			t.Fatalf("OnVendorStop id = %q, want vendor_alexa", id)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("OnVendorStop did not fire on the frame after Heard")
+	}
 }

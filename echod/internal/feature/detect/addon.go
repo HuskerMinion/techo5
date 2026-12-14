@@ -29,6 +29,12 @@ const addonContestMargin = 0
 // end, as a sample count at 16 kHz (2 s): "Alexa, stop" said as one phrase, as a stock Echo takes it.
 const addonStopWindow = 2 * mic.Rate
 
+// vendorStopGrace bounds how long after Detect accepted a vendor wake word its follow-up STOP may
+// arrive in wall time: vendorwake.Runner already enforces the exact 2 s sample window on the
+// helper's stream, and this leaves room for helper buffering and scheduling while keeping an old
+// wake from pairing with a later STOP whose own wake was suppressed.
+const vendorStopGrace = 4 * time.Second
+
 // stopOverlap is how close TECHO5's own stop word and an add-on's "<word>, stop" are taken as one
 // "stop" heard by both: the second does not interrupt again, which would end a ring and then pause
 // the music under it.
@@ -171,6 +177,7 @@ func (d *Detect) setAddonSettle(forDur time.Duration) {
 	now := d.addonNow()
 	d.addonMu.Lock()
 	d.addonSettleUntil = now.Add(forDur)
+	clear(d.vendorLastWake)
 	d.addonMu.Unlock()
 }
 
@@ -390,6 +397,56 @@ func (d *Detect) ReportAddonWake(addonID, globalID string, score, cutoff float64
 	return slotIdx + 1, ""
 }
 
+// stopAfterWake runs the shared "<word>, stop" gates (mute, call/talk-back/takes, sounding, and
+// overlap with TECHO5's own stop word) and calls voice.Interrupt when accepted. consume runs under
+// addonMu only once every gate passes and reports whether the preceding wake is still open for
+// this stop.
+func (d *Detect) stopAfterWake(consume func() bool, logAccept func()) (bool, string) {
+	g := d.gates()
+	if g.muted() || g.softwareCut() {
+		return false, "microphones are muted"
+	}
+	st := g.phoneState()
+	h := heard{
+		phase:    st.Phase,
+		talkBack: g.talkBack(),
+		ringing:  g.ringing(),
+		stopHang: g.stopHang(),
+		turnOpen: g.turnOpen(),
+		waiting:  st.Waiting,
+		takes:    g.takes(),
+	}
+	if routeFor(StopSlot, h) != routeInterrupt {
+		return false, "device is busy on a call, camera talk-back, or recording"
+	}
+	if !g.sounding() {
+		return false, "nothing is sounding to stop"
+	}
+
+	// One stop per wake: taken only if no other report replaced or used the wake meanwhile.
+	// One "stop" heard by TECHO5's stop word too interrupts once: the wake is used up either way.
+	now := g.now()
+	d.addonMu.Lock()
+	ok := consume()
+	already := !d.ownStopAt.IsZero() && now.Sub(d.ownStopAt) < stopOverlap
+	if ok && !already {
+		d.addonStopAt = now
+	}
+	d.addonMu.Unlock()
+	if !ok {
+		return false, "stop follows no accepted wake of this word"
+	}
+	if already {
+		return false, "the stop word already stopped it"
+	}
+
+	if logAccept != nil {
+		logAccept()
+	}
+	g.interrupt()
+	return true, ""
+}
+
 // ReportAddonStop takes an add-on's "<word>, stop" (wake.report with stop): the "stop" its engine
 // heard right after a wake of its own word, which TECHO5 then handles as its own stop word, through
 // voice.Interrupt. It is not a stop word of the add-on's: the Stop word stays TECHO5's
@@ -405,8 +462,6 @@ func (d *Detect) ReportAddonWake(addonID, globalID string, score, cutoff float64
 // turn. One wake is followed by one stop at most. It returns the 1-based slot on accept, or
 // (0, reason).
 func (d *Detect) ReportAddonStop(addonID, globalID string, endSample uint64) (int, string) {
-	g := d.gates()
-
 	d.addonMu.Lock()
 	slotIdx := -1
 	for i, m := range d.addonSlots {
@@ -427,47 +482,77 @@ func (d *Detect) ReportAddonStop(addonID, globalID string, endSample uint64) (in
 	if endSample <= last.endSample || endSample-last.endSample > addonStopWindow {
 		return 0, "stop is not within 2 s after the wake word"
 	}
-	if g.muted() || g.softwareCut() {
-		return 0, "microphones are muted"
+
+	ok, reason := d.stopAfterWake(func() bool {
+		cur, ok := d.addonLastWake[addonID]
+		if !ok || cur != last {
+			return false
+		}
+		delete(d.addonLastWake, addonID)
+		return true
+	}, func() {
+		slog.Info("stop after an add-on wake word", "addon", addonID, "slot", slotIdx+1, "id", globalID)
+	})
+	if !ok {
+		return 0, reason
 	}
-	st := g.phoneState()
-	h := heard{
-		phase:    st.Phase,
-		talkBack: g.talkBack(),
-		ringing:  g.ringing(),
-		stopHang: g.stopHang(),
-		turnOpen: g.turnOpen(),
-		waiting:  st.Waiting,
-		takes:    g.takes(),
+	return slotIdx + 1, ""
+}
+
+func (d *Detect) vendorSlotOf(id string) int {
+	if d.engine == nil {
+		return -1
 	}
-	if routeFor(StopSlot, h) != routeInterrupt {
-		return 0, "device is busy on a call, camera talk-back, or recording"
+	for slot := range wakeword.Slots {
+		if m, ok := d.engine.Loaded(slot); ok && m.Kind == wake.KindVendor && m.ID == id {
+			return slot
+		}
 	}
-	if !g.sounding() {
-		return 0, "nothing is sounding to stop"
+	return -1
+}
+
+// noteVendorWake records an accepted vendor wake word so a follow-up STOP from the same engine
+// can interrupt through stopAfterWake.
+func (d *Detect) noteVendorWake(id string) {
+	now := d.addonNow()
+	d.addonMu.Lock()
+	if d.vendorLastWake == nil {
+		d.vendorLastWake = map[string]time.Time{}
+	}
+	d.vendorLastWake[id] = now
+	d.addonMu.Unlock()
+}
+
+// reportVendorStop handles a follow-up STOP reported by the built-in vendor engine right after an
+// accepted wake word, reusing stopAfterWake (the same gates, overlap suppression, and
+// voice.Interrupt path as ReportAddonStop).
+func (d *Detect) reportVendorStop(id string) (int, string) {
+	slotIdx := d.vendorSlotOf(id)
+	if slotIdx < 0 {
+		return 0, "wake word is not selected in any slot"
 	}
 
-	// One stop per wake: taken only if no other report replaced or used the wake meanwhile.
-	// One "stop" heard by TECHO5's stop word too interrupts once: the wake is used up either way.
-	now := g.now()
+	now := d.addonNow()
 	d.addonMu.Lock()
-	cur, ok := d.addonLastWake[addonID]
-	if ok && cur == last {
-		delete(d.addonLastWake, addonID)
-	}
-	already := !d.ownStopAt.IsZero() && now.Sub(d.ownStopAt) < stopOverlap
-	if ok && cur == last && !already {
-		d.addonStopAt = now
-	}
+	wakeAt, hadWake := d.vendorLastWake[id]
 	d.addonMu.Unlock()
-	if !ok || cur != last {
+	elapsed := now.Sub(wakeAt)
+	if !hadWake || elapsed < 0 || elapsed > vendorStopGrace {
 		return 0, "stop follows no accepted wake of this word"
 	}
-	if already {
-		return 0, "the stop word already stopped it"
-	}
 
-	slog.Info("stop after an add-on wake word", "addon", addonID, "slot", slotIdx+1, "id", globalID)
-	g.interrupt()
+	ok, reason := d.stopAfterWake(func() bool {
+		cur, ok := d.vendorLastWake[id]
+		if !ok || !cur.Equal(wakeAt) {
+			return false
+		}
+		delete(d.vendorLastWake, id)
+		return true
+	}, func() {
+		slog.Info("stop after a vendor wake word", "slot", slotIdx+1, "id", id)
+	})
+	if !ok {
+		return 0, reason
+	}
 	return slotIdx + 1, ""
 }

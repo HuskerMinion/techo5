@@ -27,6 +27,12 @@ const (
 
 	// wordKeyword is the keyword the word's model set reports for the word itself.
 	wordKeyword = "ALEXA"
+	// stopKeyword is the follow-up keyword the ALEXA model set reports right after the word itself.
+	stopKeyword = "STOP"
+	// stopWindowSamples is how long after an accepted ALEXA wake a following STOP may end, in
+	// 16 kHz helper samples (2 s): matches detect's addonStopWindow for "<word>, stop" said as one
+	// phrase, leaving room for a short pause while ignoring stray later STOP reports.
+	stopWindowSamples = 2 * sandbox.SampleRate
 	// Locale is the keyword model set the helper loads. The sandbox only knows en-US's for now.
 	Locale = "en-US"
 
@@ -194,6 +200,7 @@ type Runner struct {
 	store, locale string
 	frames        chan []int16
 	heard         atomic.Bool
+	heardStop     atomic.Bool
 	ready         atomic.Bool
 	dropped       atomic.Uint64
 	failure       atomic.Pointer[string]
@@ -250,6 +257,10 @@ func (r *Runner) Feed(frame []int16) {
 
 // Heard is whether the engine accepted the word since the last call.
 func (r *Runner) Heard() bool { return r.heard.Swap(false) }
+
+// HeardStop is whether the engine accepted STOP within stopWindowSamples after an accepted word
+// since the last call.
+func (r *Runner) HeardStop() bool { return r.heardStop.Swap(false) }
 
 // Failed is why the engine was given up on, once it has been.
 func (r *Runner) Failed() (string, bool) {
@@ -341,6 +352,7 @@ func (r *Runner) once(ctx context.Context) error {
 	// A detection the last helper made as it stopped is not this one's: it would wake the device the
 	// moment this helper is ready.
 	r.heard.Store(false)
+	r.heardStop.Store(false)
 	r.ready.Store(true)
 	defer r.ready.Store(false)
 	// Frames queued while no helper ran are stale.
@@ -349,7 +361,11 @@ func (r *Runner) once(ctx context.Context) error {
 	}
 	lines := h.Lines()
 	stalls := 0
-	var lastEnd uint64 // where the last accepted word ended, in this helper's samples
+	var (
+		lastEnd   uint64 // where the last accepted word ended, in this helper's samples
+		wakeEnd   uint64 // where the accepted word that armed STOP ended, in this helper's samples
+		stopArmed bool   // whether an accepted word is open for one following STOP
+	)
 	for {
 		select {
 		case <-ctx.Done():
@@ -359,15 +375,29 @@ func (r *Runner) once(ctx context.Context) error {
 				return errors.New("the helper ended its output")
 			}
 			// Type 2 is an accepted detection; 0 is a candidate the engine turned down. Only the word's own
-			// keyword wakes: the ALEXA set also spots STOP right after it, which would make "Alexa, stop"
-			// two wakes. And the Dot 4 and Dot 5 engine reports one word a second time about a second
-			// later, past the detector's refractory (bench Dot 5, 2026-12-14): an accept that begins
-			// before the last one ended is that word again.
-			if d.Type == 2 && d.Keyword == wordKeyword {
+			// keyword wakes: the ALEXA set also spots STOP right after it, which is handled as "<word>, stop"
+			// rather than a second wake, and only once within stopWindowSamples after an accepted word.
+			// And the Dot 4 and Dot 5 engine reports one word a second time about a second later, past the
+			// detector's refractory (bench Dot 5, 2026-12-14): an accept that begins before the last one
+			// ended is that word again, so it neither wakes again nor re-arms STOP.
+			if d.Type != 2 {
+				continue
+			}
+			switch d.Keyword {
+			case wordKeyword:
 				if lastEnd == 0 || d.Begin >= lastEnd {
 					r.heard.Store(true)
+					wakeEnd = d.End
+					stopArmed = true
 				}
 				lastEnd = max(lastEnd, d.End)
+			case stopKeyword:
+				if stopArmed && d.End > wakeEnd && d.End-wakeEnd <= stopWindowSamples {
+					r.heardStop.Store(true)
+					stopArmed = false
+				} else if stopArmed && d.End > wakeEnd {
+					stopArmed = false
+				}
 			}
 		case f := <-r.frames:
 			err := h.Write(f)

@@ -20,6 +20,7 @@ type vendorRunner interface {
 	Feed(frame []int16)
 	Ready() bool
 	Heard() bool
+	HeardStop() bool
 	Failed() (string, bool)
 	Stop()
 	StopWithin(d time.Duration) bool
@@ -39,6 +40,7 @@ type vendorBackend struct {
 	runners map[string]vendorRunner
 	scores  map[string]float64
 	gone    []string
+	stops   []string
 }
 
 func newVendorBackend() *vendorBackend {
@@ -106,9 +108,20 @@ func (b *vendorBackend) feed(frame []int16) (map[string]float64, bool) {
 			b.scores[id] = 1
 		} else {
 			b.scores[id] = 0
+			// Wait for a frame after Heard before taking a follow-up STOP so the wake's
+			// OnDetect is dispatched first if both arrive in the same tick.
+			if r.HeardStop() {
+				b.stops = append(b.stops, id)
+			}
 		}
 	}
 	return b.scores, true
+}
+
+func (b *vendorBackend) stopped() []string {
+	out := b.stops
+	b.stops = nil
+	return out
 }
 
 func (b *vendorBackend) failed() []string {
@@ -120,6 +133,7 @@ func (b *vendorBackend) failed() []string {
 // close stops every engine and waits a moment for them, so helpers do not outlive the daemon's stop:
 // the sandbox's parent-death signal ends any that are still going when it exits.
 func (b *vendorBackend) close() {
+	b.stops = nil
 	var wg sync.WaitGroup
 	for id, r := range b.runners {
 		delete(b.runners, id)

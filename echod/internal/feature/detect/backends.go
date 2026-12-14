@@ -41,6 +41,12 @@ type backend interface {
 	close()
 }
 
+// stopBackend is an optional backend interface for engines (such as vendorBackend) that report a
+// follow-up STOP right after an accepted wake word, off the wake-word scoring path.
+type stopBackend interface {
+	stopped() []string
+}
+
 // newBackend builds the engine for one of them.
 func newBackend(k wake.Kind) (backend, error) {
 	if k == wake.KindVendor {

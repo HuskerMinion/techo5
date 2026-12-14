@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/HuskerMinion/techo5/echod/internal/feature/nearest"
+	"github.com/HuskerMinion/techo5/echod/internal/lib/wake"
 )
 
 // contestWindow is how far apart a wake word and a command word can cross and still be one thing said.
@@ -125,6 +126,9 @@ func (d *Detect) wakeHeard(slot int) {
 	gate, ok := d.contest.wakeHeard(d.engine.Margin(slot), hold)
 	if !ok {
 		return
+	}
+	if m, loaded := d.engine.Loaded(slot); loaded && m.Kind == wake.KindVendor {
+		d.noteVendorWake(m.ID)
 	}
 	if !hold {
 		nearest.Get().Woke(slot)

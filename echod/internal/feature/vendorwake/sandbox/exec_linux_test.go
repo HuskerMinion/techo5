@@ -20,7 +20,9 @@ var errFakeExecReached = errors.New("fake exec reached")
 type fakeChildOps struct {
 	uid           int
 	gid           int
+	unshareMntErr error
 	unshareOptErr error
+	unshareErrBy  map[int]error
 	rlimits       map[int]unix.Rlimit
 	seccompCalled bool
 	seccompLog    bool
@@ -49,7 +51,13 @@ func newFakeChildOps() *fakeChildOps {
 }
 
 func (f *fakeChildOps) unshare(flags int) error {
-	if flags != unix.CLONE_NEWNS && f.unshareOptErr != nil {
+	if flags == unix.CLONE_NEWNS {
+		return f.unshareMntErr
+	}
+	if err, ok := f.unshareErrBy[flags]; ok {
+		return err
+	}
+	if f.unshareOptErr != nil {
 		return f.unshareOptErr
 	}
 	return nil
@@ -314,4 +322,81 @@ func TestEnterMemoryCgroupFiles(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dir, "memory.memsw.limit_in_bytes")); err == nil {
 		t.Error("memsw file was created")
 	}
+}
+
+// Optional namespaces returning EINVAL/ENOSYS/EPERM (and EOPNOTSUPP for netns) write the expected
+// non-error wording; unexpected errors on optional namespaces and any error on mandatory CLONE_NEWNS
+// still fail hard before exec.
+func TestExecChildOptionalNSUnavailableWordingAndRequiredFail(t *testing.T) {
+	cfg := ChildConfig{
+		StoreSystem:      "/data/misc/techo5/vendor-wake/system",
+		HelperPath:       DefaultHelperPath,
+		Manifest:         "/system/local/models/keyword/en-US/ALEXA/pryon.manifest",
+		RootDir:          DefaultRootDir,
+		UID:              DefaultUID,
+		GID:              DefaultGID,
+		ParentPID:        1234,
+		MemoryLimitBytes: DefaultMemoryLimitBytes,
+	}
+
+	for _, tc := range []struct {
+		name string
+		errs map[int]error
+	}{
+		{
+			name: "EINVAL",
+			errs: map[int]error{unix.CLONE_NEWNET: unix.EINVAL, unix.CLONE_NEWIPC: unix.EINVAL, unix.CLONE_NEWUTS: unix.EINVAL},
+		},
+		{
+			name: "ENOSYS and EPERM and net EOPNOTSUPP",
+			errs: map[int]error{unix.CLONE_NEWNET: unix.EOPNOTSUPP, unix.CLONE_NEWIPC: unix.ENOSYS, unix.CLONE_NEWUTS: unix.EPERM},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ops := newFakeChildOps()
+			ops.unshareErrBy = tc.errs
+			if err := execChild(cfg, ops); !errors.Is(err, errFakeExecReached) {
+				t.Fatalf("execChild err = %v, want errFakeExecReached", err)
+			}
+			got := ops.stderr.String()
+			for _, ns := range []string{"net", "ipc", "uts"} {
+				want := "vendor-wake: this kernel has no " + ns + " namespace; the helper runs without it\n"
+				if !strings.Contains(got, want) {
+					t.Errorf("stderr missing %q:\n%s", want, got)
+				}
+			}
+			if strings.Contains(got, "unavailable") {
+				t.Errorf("stderr still uses old unavailable wording:\n%s", got)
+			}
+		})
+	}
+
+	t.Run("unexpected optional unshare error fails hard", func(t *testing.T) {
+		ops := newFakeChildOps()
+		ops.unshareOptErr = unix.ENOMEM
+		err := execChild(cfg, ops)
+		if err == nil || errors.Is(err, errFakeExecReached) {
+			t.Fatalf("execChild(ENOMEM on optional ns) err = %v, want failure before exec", err)
+		}
+	})
+
+	t.Run("EOPNOTSUPP on non-net optional ns fails hard", func(t *testing.T) {
+		ops := newFakeChildOps()
+		ops.unshareErrBy = map[int]error{unix.CLONE_NEWIPC: unix.EOPNOTSUPP}
+		err := execChild(cfg, ops)
+		if err == nil || errors.Is(err, errFakeExecReached) {
+			t.Fatalf("execChild(EOPNOTSUPP on ipcns) err = %v, want failure before exec", err)
+		}
+	})
+
+	t.Run("mandatory CLONE_NEWNS fails hard even on EINVAL or EPERM", func(t *testing.T) {
+		for _, mntErr := range []error{unix.EINVAL, unix.EPERM} {
+			ops := newFakeChildOps()
+			ops.unshareMntErr = mntErr
+			err := execChild(cfg, ops)
+			if err == nil || errors.Is(err, errFakeExecReached) {
+				t.Fatalf("execChild(CLONE_NEWNS %v) err = %v, want failure before exec", mntErr, err)
+			}
+		}
+	})
 }

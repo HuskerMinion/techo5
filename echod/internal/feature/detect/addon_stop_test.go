@@ -252,3 +252,119 @@ func TestAddonWakeLosingTheContestLeavesNoStop(t *testing.T) {
 		t.Fatal("a stop followed a wake refused in the command-word contest")
 	}
 }
+
+// A vendor engine's "<word>, stop" reuses the same stopAfterWake gates, sounding check, one-stop-per-wake
+// rule, and overlap suppression with TECHO5's own stop word as ReportAddonStop.
+func TestReportVendorStop(t *testing.T) {
+	d, _ := newAddonDetectRig(t)
+	if err := d.engine.Use(0, wake.Model{ID: "vendor_alexa", Phrase: "Alexa (Amazon's engine)", Kind: wake.KindVendor}); err != nil {
+		t.Fatal(err)
+	}
+
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	var (
+		muted, softCut, talkBack, ringing, takesHeld, sounding bool
+		phoneSt                                                = phone.State{Phase: phone.Idle}
+		interrupts                                             int
+	)
+	d.addonGates = &addonWakeGates{
+		now:          func() time.Time { return now },
+		muted:        func() bool { return muted },
+		softwareCut:  func() bool { return softCut },
+		listening:    func() bool { return false },
+		turnOpen:     func() bool { return false },
+		canAnswer:    func(int) bool { return true },
+		phoneState:   func() phone.State { return phoneSt },
+		farEnd:       func() bool { return false },
+		farAudible:   func() bool { return false },
+		nearOverEcho: func() bool { return false },
+		talkBack:     func() bool { return talkBack },
+		ringing:      func() bool { return ringing },
+		takes:        func() bool { return takesHeld },
+		stopHang:     func() bool { return false },
+		commands:     func() int { return 0 },
+		sounding:     func() bool { return sounding },
+		interrupt:    func() { interrupts++ },
+	}
+	refused := func(what, id string) {
+		t.Helper()
+		if slot, reason := d.reportVendorStop(id); slot != 0 || reason == "" {
+			t.Fatalf("%s: got (%d, %q), want refusal", what, slot, reason)
+		}
+	}
+
+	// Refused without an accepted wake or for an unselected word.
+	sounding = true
+	refused("no wake", "vendor_alexa")
+	refused("unselected word", "vendor_other")
+
+	d.noteVendorWake("vendor_alexa")
+
+	// Refused when nothing is sounding, muted, softwareCut, in a call, camera talk-back, or takes.
+	sounding = false
+	refused("nothing sounding", "vendor_alexa")
+	sounding = true
+	muted = true
+	refused("muted", "vendor_alexa")
+	muted = false
+	softCut = true
+	refused("software cut", "vendor_alexa")
+	softCut = false
+	phoneSt = phone.State{Phase: phone.Talking}
+	refused("in a call", "vendor_alexa")
+	phoneSt = phone.State{Phase: phone.Idle}
+	talkBack = true
+	refused("camera talk-back", "vendor_alexa")
+	talkBack = false
+	takesHeld = true
+	refused("takes without ring", "vendor_alexa")
+	takesHeld = false
+
+	if interrupts != 0 {
+		t.Fatalf("refused stops interrupted %d times", interrupts)
+	}
+
+	// Accepted while sounding -> interrupts once, then refuses a second stop for the same wake.
+	if slot, reason := d.reportVendorStop("vendor_alexa"); slot != 1 || reason != "" {
+		t.Fatalf("vendor stop: got (%d, %q), want (1, \"\")", slot, reason)
+	}
+	if interrupts != 1 {
+		t.Fatalf("interrupts = %d, want 1", interrupts)
+	}
+	refused("second stop for one wake", "vendor_alexa")
+
+	// Overlap with TECHO5's own stop word: right after vendor stop, ownStop does not interrupt again.
+	now = now.Add(stopOverlap - time.Millisecond)
+	if d.ownStop() {
+		t.Fatal("ownStop interrupted right after vendor stop")
+	}
+	now = now.Add(stopOverlap)
+	if !d.ownStop() {
+		t.Fatal("ownStop did not interrupt after stopOverlap")
+	}
+	// Right after ownStop, vendor stop is refused and consumes its wake.
+	d.noteVendorWake("vendor_alexa")
+	now = now.Add(stopOverlap - time.Millisecond)
+	refused("vendor stop right after ownStop", "vendor_alexa")
+	if interrupts != 1 {
+		t.Fatalf("interrupts = %d after overlapping vendor stop, want 1", interrupts)
+	}
+
+	// Past vendorStopGrace, a stale wake is refused.
+	now = now.Add(stopOverlap)
+	d.noteVendorWake("vendor_alexa")
+	now = now.Add(vendorStopGrace + time.Millisecond)
+	refused("past vendorStopGrace", "vendor_alexa")
+
+	// Unmute settle clears any pre-mute vendor wake.
+	d.noteVendorWake("vendor_alexa")
+	d.setAddonSettle(time.Second)
+	refused("cleared by unmute settle", "vendor_alexa")
+
+	// During takes with a ring sounding, vendor stop still ends the ring.
+	d.noteVendorWake("vendor_alexa")
+	takesHeld, ringing = true, true
+	if slot, reason := d.reportVendorStop("vendor_alexa"); slot != 1 || reason != "" || interrupts != 2 {
+		t.Fatalf("vendor stop during takes over ring: got (%d, %q), interrupts=%d", slot, reason, interrupts)
+	}
+}

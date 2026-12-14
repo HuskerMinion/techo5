@@ -328,13 +328,13 @@ func execChild(cfg ChildConfig, ops childOps) error {
 	// 9. Enter private network, IPC, and UTS namespaces where the kernel supports
 	// them; older Amazon 3.18/4.4/4.9 kernels omit some namespaces and rely on
 	// the seccomp allow-list instead.
-	if err := unshareOptional(ops, "netns", unix.CLONE_NEWNET, true); err != nil {
+	if err := unshareOptional(ops, "net", unix.CLONE_NEWNET, true); err != nil {
 		return err
 	}
-	if err := unshareOptional(ops, "ipcns", unix.CLONE_NEWIPC, false); err != nil {
+	if err := unshareOptional(ops, "ipc", unix.CLONE_NEWIPC, false); err != nil {
 		return err
 	}
-	if err := unshareOptional(ops, "utsns", unix.CLONE_NEWUTS, false); err != nil {
+	if err := unshareOptional(ops, "uts", unix.CLONE_NEWUTS, false); err != nil {
 		return err
 	}
 	traceStep(9, "unshare-opt")
@@ -468,15 +468,52 @@ func bindMountNoFollow(src, dst string, expectDir bool) error {
 	return nil
 }
 
+const (
+	optionalNSUnavailablePrefix = "vendor-wake: this kernel has no "
+	optionalNSUnavailableSuffix = " namespace; the helper runs without it"
+)
+
+func isKnownOptionalNS(name string) bool {
+	switch name {
+	case "pid", "net", "ipc", "uts":
+		return true
+	default:
+		return false
+	}
+}
+
+func optionalNSUnavailableLine(name string) string {
+	return optionalNSUnavailablePrefix + name + optionalNSUnavailableSuffix
+}
+
+func parseOptionalNSUnavailableLine(line string) (string, bool) {
+	rest, ok := strings.CutPrefix(line, optionalNSUnavailablePrefix)
+	if !ok {
+		return "", false
+	}
+	ns, ok := strings.CutSuffix(rest, optionalNSUnavailableSuffix)
+	if !ok || !isKnownOptionalNS(ns) {
+		return "", false
+	}
+	return ns, true
+}
+
+func isOptionalNSUnavailable(err error, allowOpNotSupp bool) bool {
+	return errors.Is(err, unix.EINVAL) ||
+		errors.Is(err, unix.ENOSYS) ||
+		errors.Is(err, unix.EPERM) ||
+		(allowOpNotSupp && errors.Is(err, unix.EOPNOTSUPP))
+}
+
 func unshareOptional(ops childOps, name string, flag int, allowOpNotSupp bool) error {
 	if err := ops.unshare(flag); err != nil {
-		if errors.Is(err, unix.EINVAL) || errors.Is(err, unix.ENOSYS) || (allowOpNotSupp && errors.Is(err, unix.EOPNOTSUPP)) {
-			ops.writeStderr([]byte(fmt.Sprintf("vendor-wake: %s unavailable (%v); continuing\n", name, err)))
+		if isOptionalNSUnavailable(err, allowOpNotSupp) {
+			ops.writeStderr([]byte(optionalNSUnavailableLine(name) + "\n"))
 			return nil
 		}
-		return fmt.Errorf("unshare(%s): %w", name, err)
+		return fmt.Errorf("unshare(%sns): %w", name, err)
 	}
-	ops.writeStderr([]byte(fmt.Sprintf("vendor-wake: %s enabled\n", name)))
+	ops.writeStderr([]byte(fmt.Sprintf("vendor-wake: %sns enabled\n", name)))
 	return nil
 }
 

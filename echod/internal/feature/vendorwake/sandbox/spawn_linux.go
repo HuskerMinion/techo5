@@ -41,14 +41,64 @@ var effectiveUID = os.Geteuid
 
 // optionalCloneFlags lists every optional namespace flag passed via
 // SysProcAttr.Cloneflags. Older Amazon 3.18/4.4/4.9 kernels may omit some
-// namespaces (such as CONFIG_PID_NS) and reject Cloneflags with EINVAL/ENOSYS,
-// so Spawn retries without each unsupported optional flag. CLONE_NEWNS is
-// intentionally NOT here: it is unshared inside ExecChild and is mandatory.
+// namespaces (such as CONFIG_PID_NS) and reject Cloneflags with
+// EINVAL/ENOSYS/EPERM, so Spawn retries without each unsupported optional
+// flag. CLONE_NEWNS is intentionally NOT here: it is unshared inside
+// ExecChild and is mandatory.
 var optionalCloneFlags = []struct {
 	name string
 	flag uintptr
 }{
-	{"pidns", unix.CLONE_NEWPID},
+	{"pid", unix.CLONE_NEWPID},
+}
+
+// optionalNSLog records optional namespaces already reported absent on this
+// kernel so each is logged at Info once per process and at Debug on helper
+// restarts rather than looking like a recurring error on 3.18/4.4 kernels.
+var optionalNSLog = struct {
+	mu   sync.Mutex
+	seen map[string]bool
+}{seen: map[string]bool{}}
+
+func logOptionalNSUnavailable(logger *slog.Logger, ns string, err error) {
+	msg := optionalNSUnavailableLine(ns)
+	optionalNSLog.mu.Lock()
+	first := !optionalNSLog.seen[ns]
+	if first {
+		optionalNSLog.seen[ns] = true
+	}
+	optionalNSLog.mu.Unlock()
+	if first {
+		logger.Info(msg)
+		return
+	}
+	if err != nil {
+		logger.Debug(msg, "err", err)
+		return
+	}
+	logger.Debug(msg)
+}
+
+func startWithOptionalCloneFlags(logger *slog.Logger, start func(cloneFlags uintptr) (startedCmd, error)) (startedCmd, uintptr, error) {
+	activeFlags := uintptr(0)
+	for _, opt := range optionalCloneFlags {
+		activeFlags |= opt.flag
+	}
+	started, err := start(activeFlags)
+	if err != nil && activeFlags != 0 && isOptionalNSUnavailable(err, false) {
+		for _, opt := range optionalCloneFlags {
+			if activeFlags&opt.flag == 0 {
+				continue
+			}
+			logOptionalNSUnavailable(logger, opt.name, err)
+			activeFlags &^= opt.flag
+			started, err = start(activeFlags)
+			if err == nil || !isOptionalNSUnavailable(err, false) {
+				break
+			}
+		}
+	}
+	return started, activeFlags, err
 }
 
 // Helper represents a running, sandboxed pryon_stream child process.
@@ -185,25 +235,10 @@ func Spawn(ctx context.Context, cfg Config) (*Helper, error) {
 	// Start the child with all optional Cloneflags namespaces (currently
 	// CLONE_NEWPID so killing PID 1 tears down any descendants) and its own
 	// process group. Retry without any optional flag rejected with
-	// EINVAL/ENOSYS on older kernels (e.g., Echo Dot 3 kernel 4.4).
-	activeFlags := uintptr(0)
-	for _, opt := range optionalCloneFlags {
-		activeFlags |= opt.flag
-	}
-	started, err := startHelperCmd(execPath, payload, activeFlags)
-	if err != nil && activeFlags != 0 && (errors.Is(err, unix.EINVAL) || errors.Is(err, unix.ENOSYS)) {
-		for _, opt := range optionalCloneFlags {
-			if activeFlags&opt.flag == 0 {
-				continue
-			}
-			logger.Info("vendor-wake: optional namespace unavailable; retrying without flag", "ns", opt.name, "err", err)
-			activeFlags &^= opt.flag
-			started, err = startHelperCmd(execPath, payload, activeFlags)
-			if err == nil || (!errors.Is(err, unix.EINVAL) && !errors.Is(err, unix.ENOSYS)) {
-				break
-			}
-		}
-	}
+	// EINVAL/ENOSYS/EPERM on older kernels (e.g., Echo 2/Dot 2/Dot 3).
+	started, activeFlags, err := startWithOptionalCloneFlags(logger, func(flags uintptr) (startedCmd, error) {
+		return startHelperCmd(execPath, payload, flags)
+	})
 	if err != nil {
 		return nil, fmt.Errorf("start vendorwake-exec: %w", err)
 	}
@@ -714,6 +749,18 @@ func (h *Helper) readStderr(r io.Reader) {
 
 	for scanner.Scan() {
 		line := scanner.Text()
+		if ns, ok := parseOptionalNSUnavailableLine(line); ok {
+			if !capped {
+				logged += len(line) + 1
+				if logged > stderrLogCapBytes {
+					capped = true
+					h.logger.Warn("vendor-wake helper stderr log cap reached; suppressing further lines")
+				} else {
+					logOptionalNSUnavailable(h.logger, ns, nil)
+				}
+			}
+			continue
+		}
 		h.appendStderrTail(line)
 
 		if capped {
