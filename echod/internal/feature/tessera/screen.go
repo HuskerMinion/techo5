@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"log/slog"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -444,6 +445,17 @@ func Entity(id string) (string, map[string]any, bool) {
 		if af, ok := x["af"].([]any); ok {
 			a["techo5_failed"] = af
 		}
+		// The entry delay: when it ends (epoch seconds) and how long it is.
+		if n, ok := num(x, "ae"); ok && n > 0 {
+			a["techo5_ae"] = n
+		}
+		if n, ok := num(x, "ad"); ok && n > 0 {
+			a["techo5_ad"] = n
+		}
+		// A screen that stays quiet when the alarm goes off; its tile still opens the card.
+		if str(attrs(t.O), "alarm_wake") == "off" {
+			a["techo5_wake_off"] = true
+		}
 	}
 	if domain(id) == "light" && str(a, "color_mode") == "" {
 		// The add-on sends a light's white only while it is on one, and its hue whatever it is on.
@@ -454,6 +466,27 @@ func Entity(id string) (string, map[string]any, bool) {
 		}
 	}
 	return t.State, a, true
+}
+
+// Entities are the entities of the layout in force that are of a domain, every tile of them, with or
+// without a cell on a page (a tile the add-on sends only so that its card can open).
+func Entities(domain string) []string {
+	s := current.Load()
+	if s == nil {
+		return nil
+	}
+	var out []string
+	s.recv.with(func(l *Layout) {
+		if l == nil {
+			return
+		}
+		for _, x := range l.Tiles {
+			if strings.HasPrefix(x.Entity, domain+".") && !slices.Contains(out, x.Entity) {
+				out = append(out, x.Entity)
+			}
+		}
+	})
+	return out
 }
 
 // Call runs a Home Assistant action for a sheet, as a tap does: on entity, with data. Every field of a

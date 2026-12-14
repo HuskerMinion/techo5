@@ -4,6 +4,7 @@ package dashboard
 
 import (
 	"testing"
+	"time"
 )
 
 // An alarm panel is read for its sheet: the features it supports, the kind of code it asks for, and
@@ -40,5 +41,13 @@ func TestAnAlarmPanelReadsATessTilesExtras(t *testing.T) {
 	}
 	if c := AlarmOf("alarm_control_panel.house", "armed_home", map[string]any{"techo5_send_after": 9.0, "techo5_failed": []any{1.0, "other"}}); c.SendAfter != 0 || c.Refusal.Some {
 		t.Errorf("read %+v", c)
+	}
+}
+
+// The entry delay and the quiet option are read.
+func TestAnAlarmPanelReadsTheEntryDelay(t *testing.T) {
+	a := AlarmOf("alarm_control_panel.house", "pending", map[string]any{"techo5_ae": 1800000000.0, "techo5_ad": 30.0, "techo5_wake_off": true})
+	if a.EndsAt.Unix() != 1800000000 || a.Delay != 30*time.Second || !a.WakeOff {
+		t.Errorf("read %+v", a)
 	}
 }

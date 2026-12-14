@@ -4,6 +4,7 @@ package dashboard
 
 import (
 	"strings"
+	"time"
 
 	"github.com/HuskerMinion/techo5/echod/internal/lib/hass"
 )
@@ -35,6 +36,12 @@ type AlarmNow struct {
 	SendAfter int
 	// Refusal is the panel's latest refusal to arm or to take a code, as the Tessera add-on passes it on.
 	Refusal AlarmRefusal
+	// EndsAt is when a Tessera tile says the entry delay ends, and Delay how long it is; zero when it says
+	// neither.
+	EndsAt time.Time
+	Delay  time.Duration
+	// WakeOff is a Tessera tile told to stay quiet when the alarm goes off.
+	WakeOff bool
 }
 
 // AlarmRefusal is Alarmo's alarmo_failed_to_arm, as the add-on passes it on for a few seconds: its id,
@@ -109,6 +116,13 @@ func alarmNow(e hass.LiveEntity) AlarmNow {
 	if saved, _ := e.Attrs["techo5_code_saved"].(bool); saved {
 		a.CodeFormat = ""
 	}
+	if n, ok := e.Attrs["techo5_ae"].(float64); ok && n > 0 {
+		a.EndsAt = time.Unix(int64(n), 0)
+	}
+	if n, ok := e.Attrs["techo5_ad"].(float64); ok && n > 0 {
+		a.Delay = time.Duration(n * float64(time.Second))
+	}
+	a.WakeOff, _ = e.Attrs["techo5_wake_off"].(bool)
 	if af, ok := e.Attrs["techo5_failed"].([]any); ok && len(af) >= 2 {
 		id, _ := af[0].(float64)
 		kind, _ := af[1].(string)

@@ -725,3 +725,24 @@ func TestACodedCallAsksForAnAnswer(t *testing.T) {
 		t.Errorf("answer %v", answered)
 	}
 }
+
+// A panel's tile gives its sheet the entry delay (when it ends, how long) and whether this screen stays
+// quiet, and every alarm tile is listed, those with no cell too.
+func TestAnAlarmTileGivesTheEntryDelayAndTheWakeOption(t *testing.T) {
+	old := current.Swap(screenOf(t,
+		[5]string{"alarm_control_panel.a", "pending", `{}`, `{"alarm_wake":"off"}`, `{"ae":1800000000,"ad":30}`},
+		[5]string{"alarm_control_panel.b", "pending", `{}`, `{}`, ""},
+		[5]string{"light.c", "on", `{}`, `{}`, ""},
+	))
+	t.Cleanup(func() { current.Store(old) })
+	_, a, _ := Entity("alarm_control_panel.a")
+	if a["techo5_ae"] != 1800000000.0 || a["techo5_ad"] != 30.0 || a["techo5_wake_off"] != true {
+		t.Errorf("a: %v", a)
+	}
+	if _, b, _ := Entity("alarm_control_panel.b"); b["techo5_ae"] != nil || b["techo5_wake_off"] != nil {
+		t.Errorf("b: %v", b)
+	}
+	if got := Entities("alarm_control_panel"); len(got) != 2 || got[0] != "alarm_control_panel.a" || got[1] != "alarm_control_panel.b" {
+		t.Errorf("entities %v", got)
+	}
+}
