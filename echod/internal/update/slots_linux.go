@@ -66,6 +66,19 @@ func roomHint(err error) error {
 // rootfsDir is where tarballs land: the data partition survives slot changes.
 var rootfsDir = "/data/techo5-linux"
 
+// tarballDir is where the rootfs tarball is downloaded. On the Echo Dot 5th gen it is a folder inside
+// the store itself, never rootfsDir: the store is a separate (bind) mount of the same userdata, a
+// rename between the two mounts fails with EXDEV, and slotctl inplace would have to copy the whole
+// tarball a second time, which the room check never counts. Inside the store, staging is a rename.
+func tarballDir() string {
+	if inPlaceBoard {
+		if root := storeRoot(); root != storeDir {
+			return filepath.Join(root, "incoming")
+		}
+	}
+	return rootfsDir
+}
+
 // slotSystem reports whether this daemon runs from a rootfs slot.
 func slotSystem() bool {
 	_, err := os.Stat(slotFile)
@@ -105,17 +118,38 @@ func installRootfs(ctx context.Context, m Manifest, progress func(float32), phas
 	if kernel.OnTrial(kernel.Default) {
 		return fmt.Errorf("update: a new kernel is on trial; %s waits until it is over", m.Version)
 	}
-	if err := os.MkdirAll(rootfsDir, 0o755); err != nil {
+	dir := tarballDir()
+	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
-	to := filepath.Join(rootfsDir, "techo5-rootfs-"+m.Version+".tar.gz")
+	to := filepath.Join(dir, "techo5-rootfs-"+m.Version+".tar.gz")
+	if dir != rootfsDir {
+		// An earlier build downloaded here; its leftovers only take the room the store needs.
+		if old, _ := filepath.Glob(filepath.Join(rootfsDir, "techo5-rootfs-*")); len(old) > 0 {
+			for _, f := range old {
+				os.Remove(f)
+			}
+		}
+	}
 	sweepRootfs(to, b)
+	if inPlaceBoard {
+		sweepStaleInPlace()
+	}
 	// Before the fetch, not after it: a tarball this size arriving on a full data partition is how the
 	// device ends up with no room for its own state either.
-	if err := room(rootfsDir, b.Size-partial(to, b)); err != nil {
+	if err := room(dir, b.Size-partial(to, b)); err != nil {
 		return roomHint(err)
 	}
 	if err := download(ctx, b, to, progress); err != nil {
+		return err
+	}
+	// A store with room for one slot only (the Echo Dot 5th gen with Fire OS kept) cannot take a second:
+	// found out here, before slotctl unpacks anything, and the running slot is replaced at the reboot.
+	if plan, unpacked, _ := installPlan(to); plan == planInPlace {
+		err := installInPlace(ctx, to, unpacked, phase)
+		if err != nil {
+			os.Remove(to)
+		}
 		return err
 	}
 	slog.Info("update: installing the rootfs into the other slot", "version", m.Version, "file", to)
@@ -134,7 +168,7 @@ func installRootfs(ctx context.Context, m Manifest, progress func(float32), phas
 			// usual reason is a store that never grew past the size it was installed at (#192).
 			return fmt.Errorf("update: the store has no room for the new slot (%w). If it never grew after "+
 				"the install (STORE=/store slotctl status, /data/techo5-linux/grow.log), grow it as your device's "+
-				"install guide says (the Show 8 2nd gen's from TWRP: docs/install-athena.md, \"The store did not grow\")", err)
+				"install guide says (%s)", err, noRoomGuide())
 		}
 		return fmt.Errorf("update: slotctl install: %w: %s", err, out)
 	}
@@ -218,6 +252,15 @@ func pairInstallOK(booted, key string) error {
 		return fmt.Errorf("update: slot %s is active next boot, not the running %s; a switch is pending", bytes.TrimSpace(b), booted)
 	}
 	return nil
+}
+
+// noRoomGuide names the guide of this device for the store's room: the Echo Dot 5th gen's, else the
+// Show 8 2nd gen's.
+func noRoomGuide() string {
+	if inPlaceBoard {
+		return "docs/install-cannoli.md in techo5-dot, \"TECHO5 only: no Fire OS, and the slots on its volumes\""
+	}
+	return "the Show 8 2nd gen's from TWRP: docs/install-athena.md, \"The store did not grow\""
 }
 
 // rebootIntoSlot restarts the device into the slot that was just installed. It is called with the
